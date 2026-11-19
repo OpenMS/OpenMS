@@ -16,6 +16,7 @@ IndexedMzMLHandler.h
 MascotXMLHandler.h
 MzDataHandler.h
 MzIdentMLHandler.h
+MzIdentMLProteinDetection.h
 MzMLHandler.h
 MzMLHandlerHelper.h
 MzMLSpectrumDecoder.h
@@ -47,10 +48,13 @@ set(OpenMS_sources_h ${OpenMS_sources_h} ${sources_h})
 ### Private parser implementation and metadata headers, never installed or wrapped.
 set(private_headers_list_h
 ThermoRawFileMetadata.h
-MzIdentMLDOMHandler.h
+MzIdentMLSAXHandler.h
 )
 if (WITH_THERMO_RAW)
   list(APPEND private_headers_list_h ThermoRawScanReader.h)
+endif()
+if (WITH_SCIEX_WIFF)
+  list(APPEND private_headers_list_h SciexWiffDecoder.h)
 endif()
 set(private_sources_h)
 foreach(i ${private_headers_list_h})

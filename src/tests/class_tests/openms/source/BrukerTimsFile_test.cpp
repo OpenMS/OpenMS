@@ -30,13 +30,16 @@
 #include <OpenMS/FORMAT/DATAACCESS/SwathFileConsumer.h>
 
 #include <algorithm>
+#include <clocale>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
+#include <thread>
 #include <tuple>
 
 using namespace OpenMS;
@@ -1736,7 +1739,7 @@ START_SECTION([EXTRA] frames that cannot be decoded are reported as ParseError)
   frame_mode.export_mode = BrukerTimsFile::Config::FRAME;
   const std::string d = makeSyntheticTdf(tmp.getPath() + "/corrupt.d", {{1, 0, '+', 0}, {2, 0, '+', 5}, {3, 0, '+', 0}});
 
-  const std::string expected = "Cannot read the Bruker TDF data: Error uncompressing frame";
+  const std::string expected = "Cannot read the Bruker TDF data: Frame 2: error uncompressing frame";
   TEST_EQUAL(hasText(parseErrorOf([&] { f.load(d, exp, frame_mode); }), expected), true)
   TEST_EQUAL(hasText(parseErrorOf([&] { f.load(d, exp); }), expected), true)
   TEST_EQUAL(hasText(parseErrorOf([&] { MSDataStoringConsumer consumer; f.transform(d, &consumer, frame_mode); }), expected), true)
@@ -1747,6 +1750,37 @@ START_SECTION([EXTRA] frames that cannot be decoded are reported as ParseError)
   first_frame.frame_id_max = 1;
   f.load(d, exp, first_frame);
   TEST_EQUAL(exp.size(), 1)
+}
+END_SECTION
+
+START_SECTION([EXTRA] reading a TDF leaves the C locale of the process as it is)
+{
+  // opentims before 1.2.1 set the global locale to "C" while it read the Frames table, and with it the C locale of the
+  // whole process. Every C locale other than "C" shows that, so no decimal-comma locale is needed.
+  const std::string initial = std::setlocale(LC_ALL, nullptr);
+  std::string before;
+  for (const char* name : {"C.UTF-8", "C.utf8", "en_US.UTF-8", ".UTF-8"})
+  {
+    const char* set = std::setlocale(LC_ALL, name);
+    if (set != nullptr && std::string(set) != "C")
+    {
+      before = set;
+      break;
+    }
+  }
+  if (before.empty())
+  {
+    STATUS("no C locale other than \"C\" available: skipped")
+  }
+  else
+  {
+    TempDir tmp;
+    BrukerTimsFile f;
+    MSExperiment exp;
+    f.load(makeSyntheticTdf(tmp.getPath() + "/locale.d", {{1, 0, '+', 0}}), exp);
+    TEST_STRING_EQUAL(std::setlocale(LC_ALL, nullptr), before)
+  }
+  std::setlocale(LC_ALL, initial.c_str());
 }
 END_SECTION
 
@@ -1862,6 +1896,119 @@ START_SECTION([EXTRA] DIA-PASEF frames that the Frames table lacks are skipped)
   TEST_EQUAL(consumer.ms1Map() != nullptr, true)
   ABORT_IF(consumer.ms1Map() == nullptr)
   TEST_EQUAL(consumer.ms1Map()->size(), 2)
+}
+END_SECTION
+
+START_SECTION([EXTRA] loadDIAStreaming() gives the same MS2 spectra in the same order with any number of decoding threads)
+{
+  // The MS2 frames of loadDIAStreaming() are decoded in batches of 256 frames, by a team of its own
+  // (dia_ms2_decode_threads) or by the threads of the caller (dia_ms2_parallel_for). The spectra and their order are
+  // those of decoding one frame after the other, over several batches and with frames that give no spectrum. Errors
+  // in the data and errors of the caller's loop leave the parallel work as exceptions.
+  TempDir tmp;
+  BrukerTimsFile f;
+  std::vector<SyntheticFrame> frames{{1, 0, '+', 0}};
+  std::map<uint32_t, std::vector<SyntheticPeak>> peaks{{1, {{100, 1000, 10}}}};
+  std::vector<uint32_t> dia;
+  for (uint32_t id = 2; id <= 600; ++id) // one window group of 599 frames: three batches
+  {
+    frames.push_back({id, 9, '+', 0});
+    dia.push_back(id);
+    if (id % 7 == 0) continue; // no peaks: no spectra
+    peaks[id] = {{100, 1000 + id, 10 + id}, {200, 900 + id, 5}};
+    if (id % 5 != 0) peaks[id].push_back({700, 2000 + 2 * id, 20 + id}); // the second window only sometimes
+  }
+  const std::string d = makeSyntheticTdf(tmp.getPath() + "/many.d", frames, peaks);
+  addSyntheticDIAWindows(d, dia);
+  // frame 300, in the second batch, cannot be decoded
+  std::vector<SyntheticFrame> corrupt_frames = frames;
+  corrupt_frames[299] = {300, 9, '+', 5};
+  std::map<uint32_t, std::vector<SyntheticPeak>> corrupt_peaks = peaks;
+  corrupt_peaks.erase(300);
+  const std::string corrupt = makeSyntheticTdf(tmp.getPath() + "/corrupt.d", corrupt_frames, corrupt_peaks);
+  addSyntheticDIAWindows(corrupt, dia);
+
+  const auto stream = [&f](const std::string& path, const BrukerTimsFile::Config& config)
+  {
+    ExperimentalSettings settings;
+    auto consumer = std::make_unique<InspectableSwathConsumer>(f.readDIAMetadata(path, settings, config).boundaries);
+    consumer->setExperimentalSettings(settings);
+    f.loadDIAStreaming(path, *consumer, config);
+    return consumer;
+  };
+  const auto difference = [](const InspectableSwathConsumer& expected, const InspectableSwathConsumer& actual)
+  {
+    std::string result;
+    for (Size window = 0; window < 2; ++window)
+    {
+      if (expected.swathMap(window) == nullptr || actual.swathMap(window) == nullptr)
+      {
+        result += "no map of window " + std::to_string(window) + "; ";
+        continue;
+      }
+      result += spectraDifference(spectrumPointers(*expected.swathMap(window)), spectrumPointers(*actual.swathMap(window)));
+    }
+    return result;
+  };
+  // a loop of the caller: thread t runs the indices t, t + threads, ... with slot t
+  const auto threadLoop = [](int threads)
+  {
+    return [threads](long n, const std::function<void(long, int)>& body)
+    {
+      std::vector<std::thread> team;
+      for (int t = 0; t < threads; ++t)
+      {
+        team.emplace_back([&body, n, threads, t] { for (long i = t; i < n; i += threads) body(i, t); });
+      }
+      for (std::thread& thread : team) thread.join();
+    };
+  };
+
+  BrukerTimsFile::Config serial;
+  serial.dia_ms2_decode_threads = 1;
+  const auto expected = stream(d, serial);
+  TEST_EQUAL(expected->swathMap(0) != nullptr && expected->swathMap(1) != nullptr, true)
+  ABORT_IF(expected->swathMap(0) == nullptr || expected->swathMap(1) == nullptr)
+  TEST_EQUAL(expected->swathMap(0)->size(), 514) // the 599 frames less the 85 without peaks
+  TEST_EQUAL(expected->swathMap(1)->size(), 411) // less those without a peak in the second window as well
+  for (const int threads : {2, 4, 7})
+  {
+    BrukerTimsFile::Config config;
+    config.dia_ms2_decode_threads = threads;
+    TEST_STRING_EQUAL(difference(*expected, *stream(d, config)), "")
+  }
+  for (const int threads : {1, 3})
+  {
+    BrukerTimsFile::Config config;
+    config.dia_ms2_parallel_for = threadLoop(threads);
+    config.dia_ms2_parallel_for_slots = threads;
+    TEST_STRING_EQUAL(difference(*expected, *stream(d, config)), "")
+  }
+
+  // a frame that cannot be decoded is a ParseError, with a team of its own and with the caller's loop
+  const std::string expected_error = "Cannot read the Bruker TDF data: Frame 300: error uncompressing frame";
+  for (const int threads : {1, 4})
+  {
+    BrukerTimsFile::Config config;
+    config.dia_ms2_decode_threads = threads;
+    TEST_EQUAL(hasText(parseErrorOf([&] { stream(corrupt, config); }), expected_error), true)
+  }
+  BrukerTimsFile::Config caller;
+  caller.dia_ms2_parallel_for = threadLoop(3);
+  caller.dia_ms2_parallel_for_slots = 3;
+  TEST_EQUAL(hasText(parseErrorOf([&] { stream(corrupt, caller); }), expected_error), true)
+
+  // a slot out of range and an index that the loop leaves out are errors of the caller
+  BrukerTimsFile::Config bad_slot;
+  bad_slot.dia_ms2_parallel_for = threadLoop(3);
+  bad_slot.dia_ms2_parallel_for_slots = 2;
+  TEST_EXCEPTION(Exception::InvalidParameter, stream(d, bad_slot))
+  BrukerTimsFile::Config skipping;
+  skipping.dia_ms2_parallel_for = [](long n, const std::function<void(long, int)>& body) { for (long i = 1; i < n; ++i) body(i, 0); };
+  TEST_EXCEPTION(Exception::InvalidParameter, stream(d, skipping))
+  BrukerTimsFile::Config twice;
+  twice.dia_ms2_parallel_for = [](long n, const std::function<void(long, int)>& body) { for (long i = 0; i < n; ++i) body(i, 0); body(0, 0); };
+  TEST_EXCEPTION(Exception::InvalidParameter, stream(d, twice))
 }
 END_SECTION
 
@@ -2133,6 +2280,76 @@ START_SECTION([EXTRA] spectra have the polarity of their frames)
   TEST_EQUAL(consumer.ms1Map() != nullptr, true)
   ABORT_IF(consumer.ms1Map() == nullptr)
   TEST_STRING_EQUAL(polarities(*consumer.ms1Map()), "--")
+}
+END_SECTION
+
+START_SECTION([EXTRA] spectra of MALDI runs have the spot of their frames)
+{
+  // MaldiFrameInfo.SpotName was read for TSF data only, so the spectra of TDF MALDI runs had no spot name
+  TempDir tmp;
+  BrukerTimsFile f;
+  BrukerTimsFile::Config frame_mode;
+  frame_mode.export_mode = BrukerTimsFile::Config::FRAME;
+  // the spot names of the spectra, '-' for none
+  const auto spots = [](const MSExperiment& exp)
+  {
+    std::string result;
+    for (const MSSpectrum& s : exp)
+    {
+      result += (result.empty() ? "" : ",") + (s.metaValueExists("maldi_spot_id") ? s.getMetaValue("maldi_spot_id").toString() : "-");
+    }
+    return result;
+  };
+  const auto addSpots = [](const std::string& d, const std::string& rows)
+  {
+    SqliteConnector conn(d + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE MaldiFrameInfo (Frame INTEGER PRIMARY KEY, Chip INTEGER, SpotName TEXT, "
+                          "RegionNumber INTEGER, XIndexPos INTEGER, YIndexPos INTEGER);");
+    conn.executeStatement("INSERT INTO MaldiFrameInfo VALUES " + rows + ";");
+  };
+
+  // a MALDI spot run of MS1 frames: frame 3 has no spot name (NULL), frame 4 no row
+  const std::string ms1 = makeSyntheticTdf(tmp.getPath() + "/ms1.d", {{1, 0, '+', 0}, {2, 0, '+', 0}, {3, 0, '+', 0}, {4, 0, '+', 0}});
+  addSpots(ms1, "(1, 0, 'A1', 0, 1, 1), (2, 0, 'A2', 0, 2, 1), (3, 0, NULL, 0, 3, 1)");
+  MSExperiment exp;
+  f.load(ms1, exp, frame_mode);
+  TEST_STRING_EQUAL(spots(exp), "A1,A2,-,-")
+  f.load(ms1, exp); // AUTO: the MS1 frames of a run without DDA-PASEF precursors
+  TEST_STRING_EQUAL(spots(exp), "A1,A2,-,-")
+  MSDataStoringConsumer streamed;
+  f.transform(ms1, &streamed);
+  TEST_STRING_EQUAL(spots(streamed.getData()), "A1,A2,-,-")
+  // the mzML writer writes it as the spotID attribute
+  std::string mzml;
+  MzMLFile().storeBuffer(mzml, exp);
+  TEST_TRUE(hasText(mzml, "spotID=\"A1\""))
+  TEST_TRUE(hasText(mzml, "spotID=\"A2\""))
+
+  // a run without MaldiFrameInfo (LC-MS) gives no spot names
+  const std::string lc = makeSyntheticTdf(tmp.getPath() + "/lc.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+  f.load(lc, exp, frame_mode);
+  TEST_STRING_EQUAL(spots(exp), "-,-")
+
+  // a DDA-PASEF MS2 spectrum has the spot of the first frame of its precursor
+  const std::string dda = makeSyntheticTdf(tmp.getPath() + "/dda.d", {{1, 8, '+', 0}, {2, 8, '+', 0}},
+    {{1, {{150, 20000, 100}}}, {2, {{150, 20000, 100}}}});
+  {
+    SqliteConnector conn(dda + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE Precursors (Id INTEGER PRIMARY KEY, LargestPeakMz REAL, AverageMz REAL, MonoisotopicMz REAL, "
+                          "Charge INTEGER, ScanNumber REAL, Intensity REAL, Parent INTEGER);");
+    conn.executeStatement("INSERT INTO Precursors VALUES (1, 500.25, 500.3, 500.25, 2, 150.0, 1000.0, NULL);");
+    conn.executeStatement("CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER NOT NULL, ScanNumBegin INTEGER NOT NULL, "
+                          "ScanNumEnd INTEGER NOT NULL, IsolationMz REAL NOT NULL, IsolationWidth REAL NOT NULL, "
+                          "CollisionEnergy REAL NOT NULL, Precursor INTEGER, PRIMARY KEY(Frame, ScanNumBegin)) WITHOUT ROWID;");
+    conn.executeStatement("INSERT INTO PasefFrameMsMsInfo VALUES (1, 100, 201, 500.25, 2.0, 30.0, 1), "
+                          "(2, 100, 201, 500.25, 2.0, 30.0, 1);");
+  }
+  addSpots(dda, "(1, 0, 'B1', 0, 1, 1), (2, 0, 'B2', 0, 2, 1)");
+  f.load(dda, exp);
+  TEST_EQUAL(exp.size(), 1)
+  ABORT_IF(exp.size() != 1)
+  TEST_STRING_EQUAL(exp[0].getNativeID(), "frame=1 scan=100 precursor=1")
+  TEST_STRING_EQUAL(spots(exp), "B1")
 }
 END_SECTION
 

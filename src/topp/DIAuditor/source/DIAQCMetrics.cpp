@@ -187,6 +187,7 @@ namespace OpenMS
       {
         case FileTypes::RAW: return {"MS:1000563", "Thermo RAW format"};
         case FileTypes::BRUKER_TDF: return {"MS:1002817", "Bruker TDF format"};
+        case FileTypes::WIFF: return {"MS:1000562", "ABI WIFF format"};
         default: return {"MS:1000584", "mzML format"};
       }
     }

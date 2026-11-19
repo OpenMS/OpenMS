@@ -102,6 +102,16 @@ frame aggregation and centroiding along the ion mobility axis. TSF data (timsTOF
 spot runs, LC-MS with TIMS off) gives one centroided spectrum per frame, MS2 spectra with their precursor; the
 bruker:* options for ion mobility, aggregation and recalibration do not apply to it.
 
+SCIEX .wiff files from TripleTOF instruments (SWATH-MS/DIA runs with MS1 and SWATH MS2 spectra) are read with the
+built-in reader when OpenMS is built with WITH_SCIEX_WIFF (the default). The spectra are stored in the companion
+.wiff.scan file, which must lie next to the .wiff file under the same name (run.wiff + run.wiff.scan). The TOF
+profile data are always centroided, with the centroider of the andes project; the intensity of a centroid is the
+(trapezoid) area of its profile peak, so it differs from the intensities SCIEX software (e.g. via msconvert)
+reports, and isolated single-bin samples (mostly single ions) give no centroid. Only single-sample,
+single-period .wiff files are read: a file with several samples or periods is refused with an error (not
+converted with only its first sample); convert it with msconvert, which writes each sample to its own mzML file. DDA (IDA) runs, triple quadrupole/QTRAP data, ZenoTOF/.wiff2 files and compressed .wiff files are
+not supported; convert those with msconvert.
+
 For MaxQuant-flavoured mzXML the use of the advanced option '-force_MaxQuant_compatibility' is recommended.
 
 Many different format conversions are supported, and some may be more useful than others. Depending on the
@@ -119,6 +129,7 @@ reading or writing.
 Some information about the supported input types:
 raw (Thermo Fisher, see above)
 d (Bruker timsTOF, see above)
+wiff (SCIEX TripleTOF SWATH, see above)
 @ref OpenMS::MzMLFile "mzML"
 @ref OpenMS::MzXMLFile "mzXML"
 @ref OpenMS::MzDataFile "mzData"
@@ -233,6 +244,9 @@ protected:
 #ifdef WITH_OPENTIMS
     "d",
 #endif
+#ifdef WITH_SCIEX_WIFF
+    "wiff",
+#endif
 #ifdef WITH_MZPEAK
     "mzpeak",
 #endif
@@ -267,7 +281,7 @@ protected:
     registerFlag_("zstd_compression", "[mzML output only] Compress binary data arrays with Zstandard (zstd) instead of zlib (lossless; can be combined with 'lossy_compression'). Attention: not all external tools can read zstd-compressed mzML files yet.", true);
     registerDoubleOption_("lossy_mass_accuracy", "<error>", -1.0, "Desired (absolute) m/z accuracy for lossy compression (e.g. use 0.0001 for a mass accuracy of 0.2 ppm at 500 m/z, default uses -1.0 for maximal accuracy).", false, true);
 
-    registerFlag_("process_lowmemory", "Whether to process the file on the fly without loading the whole file into memory first (only for conversions of mzXML/mzML/Bruker .d to mzML, mzML/Bruker .d to cachedMzML and, with RawToMzML:reader inprocess, Thermo RAW to mzML or cachedMzML).\nNote: this flag will prevent conversion from spectra to chromatograms.", true);
+    registerFlag_("process_lowmemory", "Whether to process the file on the fly without loading the whole file into memory first (only for conversions of mzXML/mzML/Bruker .d/SCIEX .wiff to mzML, mzML/Bruker .d/SCIEX .wiff to cachedMzML and, with RawToMzML:reader inprocess, Thermo RAW to mzML or cachedMzML).\nNote: this flag will prevent conversion from spectra to chromatograms.", true);
     
 #ifdef WITH_OPENTIMS
     registerTOPPSubsection_("bruker", "Options for reading Bruker TimsTOF .d files (requires WITH_OPENTIMS)");
@@ -865,7 +879,8 @@ protected:
       // loading the complete data into memory. PlainMSDataWritingConsumer will
       // write out mzML to disk as they are read from the input.
 
-      if ((in_type == FileTypes::MZXML || in_type == FileTypes::MZML || in_type == FileTypes::BRUKER_TDF) && out_type == FileTypes::MZML)
+      if ((in_type == FileTypes::MZXML || in_type == FileTypes::MZML || in_type == FileTypes::BRUKER_TDF || in_type == FileTypes::WIFF)
+          && out_type == FileTypes::MZML)
       {
         // Prepare the consumer
         PlainMSDataWritingConsumer consumer(out);
@@ -898,8 +913,16 @@ protected:
           return EXECUTION_OK;
         }
 #endif
+#ifdef WITH_SCIEX_WIFF
+        else if (in_type == FileTypes::WIFF)
+        {
+          // the spectra are written as they are read and centroided; the source file is rewritten as by loadExperiment()
+          fh.transformExperiment(in, &consumer, {FileTypes::WIFF}, log_type_, true, true);
+          return EXECUTION_OK;
+        }
+#endif
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          "Process_lowmemory: OpenMS was built without support for reading Bruker .d input.");
+          "Process_lowmemory: OpenMS was built without support for reading " + FileTypes::typeToName(in_type) + " input.");
       }
       else if (in_type == FileTypes::MZML && out_type == FileTypes::CACHEDMZML)
       {
@@ -946,10 +969,34 @@ protected:
         return EXECUTION_OK;
       }
 #endif
+#ifdef WITH_SCIEX_WIFF
+      else if (in_type == FileTypes::WIFF && out_type == FileTypes::CACHEDMZML)
+      {
+        const std::string out_meta = extractCachedMetaFilename(out);
+        if (out_meta.empty())
+        {
+          return ILLEGAL_PARAMETERS;
+        }
+        // as for Bruker .d above: the spectra go to the cache as they are read, their metadata is kept
+        PeakMap exp_meta;
+        {
+          MSDataCachedConsumer cache(out);
+          MSDataTransformingConsumer keep_meta;
+          keep_meta.setExperimentalSettingsFunc([&exp_meta](const ExperimentalSettings& settings) { static_cast<ExperimentalSettings&>(exp_meta) = settings; });
+          keep_meta.setSpectraProcessingFunc([&exp_meta](MSSpectrum& spectrum) { exp_meta.addSpectrum(spectrum); });
+          MSDataChainingConsumer consumer(std::vector<Interfaces::IMSDataConsumer*>{&cache, &keep_meta});
+          fh.transformExperiment(in, &consumer, {FileTypes::WIFF}, log_type_, true, true);
+        }
+        Internal::CachedMzMLHandler cacher;
+        cacher.setLogType(log_type_);
+        cacher.writeMetadata(exp_meta, out_meta);
+        return EXECUTION_OK;
+      }
+#endif
       else
       {
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          "Process_lowmemory option can only be used with mzML / mzXML / Bruker .d input and mzML output, or with mzML / Bruker .d input and cachedMzML output.");
+          "Process_lowmemory option can only be used with mzML / mzXML / Bruker .d / SCIEX .wiff input and mzML output, or with mzML / Bruker .d / SCIEX .wiff input and cachedMzML output.");
       }
     }
 #ifdef WITH_OPENTIMS

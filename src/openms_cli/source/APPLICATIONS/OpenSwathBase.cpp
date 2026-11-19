@@ -154,6 +154,18 @@ namespace OpenMS
           }
         }
 #endif
+#ifdef WITH_SCIEX_WIFF
+        else if (in_file_type == FileTypes::WIFF)
+        {
+          // Stream the .wiff (+ .wiff.scan) in-process into the SWATH maps (no temporary mzML, no full load)
+          auto maps = swath_file.loadSciexWiff(f, tmp, exp_meta, readoptions, plugin_consumer);
+          for (auto & m : maps)
+          {
+            swath_maps.push_back(m);
+            swath_map_sources.push_back(f);
+          }
+        }
+#endif
         else
         {
           throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -164,6 +176,9 @@ namespace OpenMS
 #endif
 #ifdef WITH_THERMO_RAW
                                            ", raw (Thermo)"
+#endif
+#ifdef WITH_SCIEX_WIFF
+                                           ", wiff (SCIEX)"
 #endif
                                            ")");
         }
@@ -210,6 +225,15 @@ namespace OpenMS
         for (Size i = 0; i < swath_maps.size(); ++i) swath_map_sources.push_back(file_list[0]);
       }
 #endif
+#ifdef WITH_SCIEX_WIFF
+      else if (in_file_type == FileTypes::WIFF)
+      {
+        // Stream the .wiff (+ .wiff.scan) in-process into the SWATH maps (no temporary mzML, no full load)
+        swath_maps = swath_file.loadSciexWiff(file_list[0], tmp, exp_meta, readoptions, plugin_consumer);
+        swath_map_sources.clear();
+        for (Size i = 0; i < swath_maps.size(); ++i) swath_map_sources.push_back(file_list[0]);
+      }
+#endif
       else
       {
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -220,6 +244,9 @@ namespace OpenMS
 #endif
 #ifdef WITH_THERMO_RAW
                                          ", raw (Thermo)"
+#endif
+#ifdef WITH_SCIEX_WIFF
+                                         ", wiff (SCIEX)"
 #endif
                                          ")");
       }
