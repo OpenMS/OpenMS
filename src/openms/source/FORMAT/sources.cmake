@@ -11,6 +11,7 @@ Bzip2Ifstream.cpp
 Bzip2InputStream.cpp
 CachedMzML.cpp
 ChromeleonFile.cpp
+CompoundFileReader.cpp
 CompressedInputSource.cpp
 DecompressingInputStream.cpp
 CVMappingFile.cpp
@@ -59,6 +60,7 @@ MzDataFile.cpp
 MzIdentMLFile.cpp
 MzMLFile.cpp
 MzPeakFile.cpp
+MzQC.cpp
 MzQCFile.cpp
 MzTab.cpp
 MzTabBase.cpp
@@ -144,6 +146,10 @@ endif()
 
 if (WITH_THERMO_RAW)
   list(APPEND sources_list OnDiscThermoRawExperiment.cpp ThermoRawFile.cpp)
+endif()
+
+if (WITH_SCIEX_WIFF)
+  list(APPEND sources_list SciexWiffFile.cpp)
 endif()
 
 ### add path to the filenames

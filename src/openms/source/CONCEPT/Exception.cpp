@@ -227,6 +227,11 @@ namespace OpenMS
       GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
+    InvalidMetaValueName::InvalidMetaValueName(const char* file, int line, const char* function, const std::string& name) noexcept :
+      InvalidValue(file, line, function, "Meta value names must not contain non-ASCII characters!", name)
+    {
+    }
+
     InvalidParameter::InvalidParameter(const char* file, int line, const char* function, const std::string& message) noexcept :
       BaseException(file, line, function, "InvalidParameter", message)
     {

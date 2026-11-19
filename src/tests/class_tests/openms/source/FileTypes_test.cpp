@@ -113,6 +113,13 @@ START_SECTION((static Type nameToType(const std::string& name)))
   TEST_STRING_EQUAL(FileTypes::typeToName(FileTypes::PEAKMAPPARQUET), "xipm");
   TEST_EQUAL(FileTypes::typeToName(FileTypes::BRUKER_TDF), "d");
   TEST_EQUAL(FileTypes::BRUKER_TDF, FileTypes::nameToType("d"));
+  TEST_STRING_EQUAL(FileTypes::typeToName(FileTypes::WIFF), "wiff");
+  TEST_EQUAL(FileTypes::WIFF, FileTypes::nameToType("wiff"));
+  TEST_EQUAL(FileTypes::WIFF, FileTypes::nameToType("WIFF"));
+  TEST_STRING_EQUAL(FileTypes::typeToDescription(FileTypes::WIFF), "SCIEX WIFF (TripleTOF) raw data file");
+  TEST_STRING_EQUAL(FileTypes::typeToMZML(FileTypes::WIFF), "ABI WIFF format");
+  // the .wiff.scan companion is not a type of its own
+  TEST_EQUAL(FileTypes::UNKNOWN, FileTypes::nameToType("wiff.scan"));
 
   TEST_EQUAL(FileTypes::UNKNOWN, FileTypes::nameToType("somethingunknown"));
 
@@ -178,6 +185,7 @@ START_SECTION(([EXTRA] isDirectoryType))
   TEST_TRUE(FileTypes::isDirectoryType(FileTypes::BRUKER_TDF));
   TEST_FALSE(FileTypes::isDirectoryType(FileTypes::IDXML));
   TEST_FALSE(FileTypes::isDirectoryType(FileTypes::PARQUET));
+  TEST_FALSE(FileTypes::isDirectoryType(FileTypes::WIFF));
   TEST_FALSE(FileTypes::isDirectoryType(FileTypes::UNKNOWN));
 }
 END_SECTION
@@ -290,6 +298,12 @@ START_SECTION((static bool supportsCompressedReading(Type type, Type compression
     TEST_FALSE(FileTypes::supportsCompressedReading(type, FileTypes::BZ2))
   }
 
+  // SCIEX .wiff needs its .wiff.scan next to it, so no compressed form is read
+  for (auto comp : {FileTypes::ZIP, FileTypes::GZ, FileTypes::BZ2})
+  {
+    TEST_FALSE(FileTypes::supportsCompressedReading(FileTypes::WIFF, comp))
+  }
+
   // a non-compression type is never a container
   TEST_FALSE(FileTypes::supportsCompressedReading(FileTypes::MZML, FileTypes::MZML))
   TEST_FALSE(FileTypes::supportsCompressedReading(FileTypes::MZML, FileTypes::UNKNOWN))
@@ -338,7 +352,8 @@ END_SECTION
     f.push_back(FileTypes::FileProperties::READABLE);
     FileTypeList g = FileTypeList::typesWithProperties(f);
     TEST_EQUAL(g.contains(FileTypes::PEAKMAPPARQUET), true);
-    TEST_EQUAL(g.getTypes().size(), 51); // YAML is WRITEABLE-only, so the readable count includes the new xipm type and mzPeak
+    TEST_EQUAL(g.contains(FileTypes::WIFF), true);
+    TEST_EQUAL(g.getTypes().size(), 52); // YAML is WRITEABLE-only, so the readable count includes xipm, mzPeak and SCIEX WIFF
     // Test that empty filter returns the full list, equal to the list of known file types
     TEST_EQUAL(FileTypeList::typesWithProperties({}).size(),static_cast<size_t>(FileTypes::Type::SIZE_OF_TYPE));
     // Check that we don't have duplicate Types in our type_with_annotation__
