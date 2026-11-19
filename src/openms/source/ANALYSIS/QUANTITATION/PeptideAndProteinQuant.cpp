@@ -11,6 +11,7 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/PeptideAndProteinQuant.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/EnzymaticDigestion.h>
+#include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
@@ -26,8 +27,10 @@
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
+#include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <algorithm>
+#include <array>
 
 using namespace std;
 
@@ -40,7 +43,7 @@ namespace OpenMS
   {
     std::vector<std::string> true_false = {"true","false"};
 
-    defaults_.setValue("method", "top", "- top - quantify based on three most abundant peptides (number can be changed in 'top').\n- iBAQ (intensity based absolute quantification), calculate the sum of all peptide peak intensities divided by the number of theoretically observable tryptic peptides (https://rdcu.be/cND1J). Warning: only consensusXML or featureXML input is allowed!");
+    defaults_.setValue("method", "top", "- top - quantify based on three most abundant peptides (number can be changed in 'top').\n- iBAQ (intensity based absolute quantification), calculate the sum of all peptide peak intensities divided by the number of theoretically observable tryptic peptides (https://rdcu.be/cND1J): the fully tryptic peptides of the protein sequence (OpenMS' 'Trypsin': cleavage after K, R or X, not before P; no missed cleavages) whose length is within 'ibaq:min_length' and 'ibaq:max_length'. Warning: only consensusXML or featureXML input is allowed!");
     defaults_.setValidStrings("method", {"top","iBAQ"});
 
     defaults_.setValue("top:N", 3, "Calculate protein abundance from this number of proteotypic peptides (most abundant first; '0' for all)");
@@ -53,6 +56,13 @@ namespace OpenMS
     defaults_.setValidStrings("top:include_all", true_false);
 
     defaults_.setSectionDescription("top", "Additional options for custom quantification using top N peptides.");
+
+    defaults_.setValue("ibaq:min_length", 6, "Minimum length (in amino acids) of a theoretically observable peptide. The defaults (6 to 30) follow the original definition of iBAQ (Schwanhaeusser et al., Nature 2011).");
+    defaults_.setMinInt("ibaq:min_length", 1);
+    defaults_.setValue("ibaq:max_length", 30, "Maximum length (in amino acids) of a theoretically observable peptide ('0' for no limit); otherwise at least 'min_length'. 'min_length' 1 and 'max_length' 0 count every tryptic peptide, as OpenMS did before these options existed.");
+    defaults_.setMinInt("ibaq:max_length", 0);
+
+    defaults_.setSectionDescription("ibaq", "Options for 'method' 'iBAQ': the peptides of a protein sequence that count as theoretically observable (the divisor of the protein abundance). They depend only on the sequence, not on the data. A protein without any such peptide has no iBAQ value and is not quantified.");
 
     defaults_.setValue("fractions:aggregate", "sum", "How the fractions of one fraction group are combined into that group's (fraction group, label) assay values.\n- sum - add up every fraction, i.e. treat them as the parts of one separated sample that they are.\n- best - keep a single fraction per peptide and fraction group and discard the others. The fraction is chosen ONCE per peptide, ranked by the number of labels in which it has a positive abundance and then by the total of those abundances (an exact tie keeps the lowest fraction number), and ALL of its labels are then taken from it. The choice is deliberately not made per label: taking one channel from one fraction and another channel from a different fraction would mix physical aliquots and destroy the reporter-ion ratios that isobaric quantification consists of.\nOnly the assay values are affected. Per-(file, channel) quantities are per fraction by definition and always report every file.");
     defaults_.setValidStrings("fractions:aggregate", {"sum","best"});
@@ -70,6 +80,17 @@ namespace OpenMS
     defaults_.setValidStrings("consensus:fix_peptides", true_false);
 
     defaults_.setSectionDescription("consensus", "Additional options for consensus maps (and identification results comprising multiple runs)");
+
+    std::vector<std::string> all_mods;
+    ModificationsDB::getInstance()->getAllSearchModifications(all_mods);
+
+    defaults_.setValue("modifications:exclude", std::vector<std::string>(), "Leave peptides with these modifications out of the protein quantification, e.g. a regulated modification whose peptides do not follow the abundance of the protein ('Phospho (S)' 'Phospho (T)' 'Phospho (Y)'). A peptide form that carries at least one of them does not contribute to the protein abundances; whether the other forms of the same peptide sequence still do is decided by 'exclude_counterparts'.\nModifications are matched by their full name including the specificity, as by the 'blacklist:modifications' option of IDFilter, so every residue or terminus to leave out has to be listed. Fixed modifications and labels are affected only if they are listed.\nOnly the protein quantities change: peptide-level results keep every form, and the identifications are not touched, so - unlike after filtering the identifications beforehand - the peptides still take part in protein inference. A protein all of whose peptides are left out is not quantified; whether it is still reported, without an abundance, depends on the tool. With 'method' 'iBAQ', a peptide that is left out still counts as theoretically observable, like a peptide that was not detected: the divisor depends only on the protein sequence.\nEmpty (the default): the forms of a peptide are summed up, whatever their modifications.", {"advanced"});
+    defaults_.setValidStrings("modifications:exclude", all_mods);
+
+    defaults_.setValue("modifications:exclude_counterparts", "true", "Also leave out every other form of a peptide sequence of which at least one form carries a modification listed in 'exclude': the unmodified form and the forms that carry other modifications. Their abundance depends on the share of the peptide that is modified, so where this share differs between samples they do not follow the abundance of the protein either.\nSet to 'false' to leave out only the forms that carry a listed modification themselves.\nA form counts as observed once it was identified, whether or not it was quantified. No effect while 'exclude' is empty.", {"advanced"});
+    defaults_.setValidStrings("modifications:exclude_counterparts", true_false);
+
+    defaults_.setSectionDescription("modifications", "Options to leave modified peptides out of the protein quantification.");
 
     defaultsToParam_();
   }
@@ -663,8 +684,22 @@ namespace OpenMS
       return;
     }
 
+    // Reverse index: unmodified peptide -> all pep_quant_ entries (modified peptidoforms)
+    // sharing that unmodified sequence. Built once by a single forward pass over pep_quant_.
+    // This replaces the previous full rescan of pep_quant_ (with a toUnmodifiedString() per
+    // entry) that calculateFileAndChannelLevelProteinAbundances_ performed for every
+    // (protein, selected peptide) pair - the dominant O(N_pep^2) cost on large inputs.
+    UnmodifiedToEntriesIndex unmod_to_entries;
+    for (const auto& pep_q : pep_quant_)
+    {
+      unmod_to_entries[pep_q.first.toUnmodifiedString()].push_back(&pep_q);
+    }
+
+    // none by default; see findPeptidoformsExcludedFromProteins_()
+    const ExcludedPeptidoforms excluded = findPeptidoformsExcludedFromProteins_(unmod_to_entries);
+
     // Phase 1: Transfer peptide data to protein structures
-    transferPeptideDataToProteins_(proteins);
+    transferPeptideDataToProteins_(proteins, excluded);
 
     // Phase 2: Extract and validate parameters
     std::string method = param_.getValue("method");
@@ -686,17 +721,6 @@ namespace OpenMS
     // build it once here instead of rebuilding it inside the per-protein loop (which made
     // this phase O(P^2) in the number of proteins).
     const std::map<std::string, std::string> accession_to_leader = mapAccessionToLeader(proteins);
-
-    // Reverse index: unmodified peptide -> all pep_quant_ entries (modified peptidoforms)
-    // sharing that unmodified sequence. Built once by a single forward pass over pep_quant_.
-    // This replaces the previous full rescan of pep_quant_ (with a toUnmodifiedString() per
-    // entry) that calculateFileAndChannelLevelProteinAbundances_ performed for every
-    // (protein, selected peptide) pair - the dominant O(N_pep^2) cost on large inputs.
-    UnmodifiedToEntriesIndex unmod_to_entries;
-    for (const auto& pep_q : pep_quant_)
-    {
-      unmod_to_entries[pep_q.first.toUnmodifiedString()].push_back(&pep_q);
-    }
 
     for (auto& prot_q : prot_quant_)
     {
@@ -738,7 +762,8 @@ namespace OpenMS
       // accession_to_leader and unmod_to_entries are loop-invariant and computed once before
       // the loop (see above).
       calculateFileAndChannelLevelProteinAbundances_(accession, selected_peptides, aggregate,
-                                          top_n, include_all, accession_to_leader, unmod_to_entries);
+                                          top_n, include_all, accession_to_leader, unmod_to_entries,
+                                          excluded);
 
       // Update statistics
       if (prot_q.second.fraction_group_abundances.empty())
@@ -1032,6 +1057,17 @@ namespace OpenMS
 
   void PeptideAndProteinQuant::updateMembers_()
   {
+    // An empty iBAQ length range is a configuration error: reject it when the parameters are set,
+    // not only after a whole quantification has run. ('ibaq:max_length' 0 means "no limit".)
+    const Size ibaq_min_length = param_.getValue("ibaq:min_length");
+    const Size ibaq_max_length = param_.getValue("ibaq:max_length");
+    if ((ibaq_max_length != 0) && (ibaq_max_length < ibaq_min_length))
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "'ibaq:max_length' (" + std::to_string(ibaq_max_length) + ") must be 0 (no limit) or at least 'ibaq:min_length' (" +
+        std::to_string(ibaq_min_length) + ").");
+    }
+
     // reset everything:
     stats_ = Statistics();
     pep_quant_.clear();
@@ -1091,6 +1127,27 @@ namespace OpenMS
       it->clear();
       return *it;
     }
+
+    /// The arrays annotateQuantificationsToProteins() writes on a protein group, by container, in
+    /// the order the consensusXML writer emits them in.
+    const std::array<const char*, 4> QUANT_FLOAT_ARRAYS = {"psm_count", "distinct_peptides", "file_channel_level_abundance", "fraction_group_level_abundance"};
+    const std::array<const char*, 4> QUANT_INTEGER_ARRAYS = {"file_channel_level_channel", "file_level_psm_count", "fraction_group_level_fraction_group", "fraction_group_level_label"};
+    const std::array<const char*, 2> QUANT_STRING_ARRAYS = {"file_channel_level_filename", "file_level_filename"};
+
+    /// Sample-level abundance array of a grain that is no longer written. Files of older versions
+    /// still carry it and the mzTab and QPX exporters still look for it, so it is removed with the
+    /// arrays above - but it is not one of them, because that list is also what gets created.
+    const std::array<const char*, 1> LEGACY_QUANT_FLOAT_ARRAYS = {"abundances"};
+
+    /// Remove (not merely empty) the data arrays named @p names; arrays of other names are kept.
+    template <typename ArraysT, typename NamesT>
+    void removeArraysByName(ArraysT& arrays, const NamesT& names)
+    {
+      std::erase_if(arrays, [&names](const typename ArraysT::value_type& data_array)
+      {
+        return std::find(names.begin(), names.end(), data_array.getName()) != names.end();
+      });
+    }
   } // namespace
 
   void PeptideAndProteinQuant::annotateQuantificationsToProteins(
@@ -1114,6 +1171,21 @@ namespace OpenMS
     }
 
     auto & id_groups = proteins.getIndistinguishableProteins();
+
+    // No group keeps the quantities of an earlier annotation. The protein groups of a consensusXML
+    // written by a workflow carry them, and the exporters write every array of a group: a protein
+    // that is not quantified now (e.g. because of 'top:N') would be reported with the abundances
+    // it had then, and a quantified one would keep the sample-level array of an older file next
+    // to its new values. The arrays are removed rather than emptied, so that a group without
+    // quantities carries no quantity array at all. Arrays of other annotators (other names) are
+    // not touched.
+    for (auto& g : id_groups)
+    {
+      removeArraysByName(g.getFloatDataArrays(), QUANT_FLOAT_ARRAYS);
+      removeArraysByName(g.getFloatDataArrays(), LEGACY_QUANT_FLOAT_ARRAYS);
+      removeArraysByName(g.getIntegerDataArrays(), QUANT_INTEGER_ARRAYS);
+      removeArraysByName(g.getStringDataArrays(), QUANT_STRING_ARRAYS);
+    }
 
     // Build an accession -> protein-group index once. Previously the group for each
     // quantified protein was located with a linear std::find_if over all groups, making
@@ -1156,16 +1228,9 @@ namespace OpenMS
         // Created here, all of them, before any reference is taken below: clearedArrayByName() may
         // append, which would invalidate a reference taken earlier. The order is the order the
         // consensusXML writer emits them in, which is not the order they are filled in below.
-        clearedArrayByName(id_group->getFloatDataArrays(), "psm_count");
-        clearedArrayByName(id_group->getFloatDataArrays(), "distinct_peptides");
-        clearedArrayByName(id_group->getFloatDataArrays(), "file_channel_level_abundance");
-        clearedArrayByName(id_group->getFloatDataArrays(), "fraction_group_level_abundance");
-        clearedArrayByName(id_group->getIntegerDataArrays(), "file_channel_level_channel");
-        clearedArrayByName(id_group->getIntegerDataArrays(), "file_level_psm_count");
-        clearedArrayByName(id_group->getIntegerDataArrays(), "fraction_group_level_fraction_group");
-        clearedArrayByName(id_group->getIntegerDataArrays(), "fraction_group_level_label");
-        clearedArrayByName(id_group->getStringDataArrays(), "file_channel_level_filename");
-        clearedArrayByName(id_group->getStringDataArrays(), "file_level_filename");
+        for (const char* name : QUANT_FLOAT_ARRAYS) { clearedArrayByName(id_group->getFloatDataArrays(), name); }
+        for (const char* name : QUANT_INTEGER_ARRAYS) { clearedArrayByName(id_group->getIntegerDataArrays(), name); }
+        for (const char* name : QUANT_STRING_ARRAYS) { clearedArrayByName(id_group->getStringDataArrays(), name); }
         
         // Spectral-count metadata remains sample-indexed independently of abundance grain. Do not
         // pre-size these arrays: psm_counts currently has no producer, and an empty array round
@@ -1290,7 +1355,9 @@ namespace OpenMS
 
     if (remove_unquantified)
     {
-      // remove all protein groups that have not been quantified
+      // remove all protein groups that have not been quantified. They are recognized by carrying
+      // no float array; with the quantities of earlier annotations removed above, a group that was
+      // quantified in an earlier run only no longer passes as quantified.
       auto notQuantified = [] (const ProteinIdentification::ProteinGroup& g)->bool { return g.getFloatDataArrays().empty(); };
       id_groups.erase(
           remove_if(id_groups.begin(), id_groups.end(), notQuantified),
@@ -1299,7 +1366,54 @@ namespace OpenMS
   } 
 
 
-  void PeptideAndProteinQuant::transferPeptideDataToProteins_(const ProteinIdentification& proteins)
+  PeptideAndProteinQuant::ExcludedPeptidoforms PeptideAndProteinQuant::findPeptidoformsExcludedFromProteins_(
+    const UnmodifiedToEntriesIndex& unmod_to_entries) const
+  {
+    ExcludedPeptidoforms excluded;
+
+    const std::vector<std::string> names = param_.getValue("modifications:exclude").toStringVector();
+    if (names.empty()) { return excluded; } // the default: every peptidoform contributes
+
+    const std::set<std::string> modifications(names.begin(), names.end());
+    const bool exclude_counterparts = param_.getValue("modifications:exclude_counterparts") == "true";
+
+    // The index holds the forms of each peptide sequence together. Its iteration order is
+    // unspecified, but only a set and a count are filled here.
+    Size n_modified = 0; // peptidoforms that carry a listed modification themselves
+    for (const auto& [unmodified, forms] : unmod_to_entries)
+    {
+      (void)unmodified;
+      Size n_carrying = 0;
+      for (const PeptideQuant::value_type* form : forms)
+      {
+        if (!IDFilter::hasMatchingModification(form->first, modifications)) { continue; }
+        ++n_carrying;
+        if (!exclude_counterparts) { excluded.insert(form); }
+      }
+      // with the counterparts: every form of the peptide sequence, the unmodified one included
+      if (exclude_counterparts && (n_carrying > 0)) { excluded.insert(forms.begin(), forms.end()); }
+      n_modified += n_carrying;
+    }
+
+    if (n_modified == 0)
+    {
+      // Not an error - the data may simply not contain the modification - but worth a warning: names
+      // are matched exactly, so e.g. 'Acetyl (Protein N-term)' does not match 'Acetyl (N-term)'.
+      OPENMS_LOG_WARN << "Warning: no peptide form carries a modification listed in 'modifications:exclude' ("
+                      << ListUtils::concatenate(names, ", ") << "). Nothing is left out of the protein quantification." << endl;
+    }
+    else
+    {
+      OPENMS_LOG_INFO << "Protein quantification ('modifications:exclude'): left out " << excluded.size() << " of "
+                      << pep_quant_.size() << " peptide forms (with a listed modification: " << n_modified
+                      << ", other forms of the same peptide sequences: " << (excluded.size() - n_modified) << ")." << endl;
+    }
+
+    return excluded;
+  }
+
+  void PeptideAndProteinQuant::transferPeptideDataToProteins_(const ProteinIdentification& proteins,
+                                                              const ExcludedPeptidoforms& excluded)
   {
     // if information about (indistinguishable) protein groups is available, map
     // each accession to the accession of the leader of its group of proteins:
@@ -1323,13 +1437,20 @@ namespace OpenMS
       prot_quant_[leader_accession].psm_count += pep_q.second.psm_count; // total PSM count for this group of proteins (represented by the leader accession)
 
       // Transfer assay abundances and counts from peptides to proteins, summing modified
-      // peptidoforms into their unmodified peptide sequence.
-      for (const auto& [fraction_group, label_abundances] : pep_q.second.fraction_group_abundances)
+      // peptidoforms into their unmodified peptide sequence. A peptidoform that
+      // 'modifications:exclude' leaves out contributes no abundance, so a peptide all of whose
+      // forms are left out never becomes a key of peptide_fraction_group_abundances: it is not
+      // selected, not counted towards 'top:N' and not part of any protein quantity. Its
+      // identification evidence (the PSM counts above and below) is deliberately kept.
+      if (!excluded.contains(&pep_q))
       {
-        for (const auto& [label, abundance] : label_abundances)
+        for (const auto& [fraction_group, label_abundances] : pep_q.second.fraction_group_abundances)
         {
-          prot_quant_[leader_accession]
-            .peptide_fraction_group_abundances[peptide][fraction_group][label] += abundance;
+          for (const auto& [label, abundance] : label_abundances)
+          {
+            prot_quant_[leader_accession]
+              .peptide_fraction_group_abundances[peptide][fraction_group][label] += abundance;
+          }
         }
       }
 
@@ -1526,7 +1647,8 @@ namespace OpenMS
                                                                   Size top_n,
                                                                   bool include_all,
                                                                   const std::map<std::string, std::string>& accession_to_leader,
-                                                                  const UnmodifiedToEntriesIndex& unmod_to_entries)
+                                                                  const UnmodifiedToEntriesIndex& unmod_to_entries,
+                                                                  const ExcludedPeptidoforms& excluded)
   {
     auto prot_it = prot_quant_.find(protein_accession);
     if ( prot_it == prot_quant_.end())
@@ -1567,6 +1689,10 @@ namespace OpenMS
 
       for (const auto* pep_q_ptr : idx_it->second)
       {
+        // Left out by 'modifications:exclude' - the same entries the assay level skipped in
+        // transferPeptideDataToProteins_().
+        if (excluded.contains(pep_q_ptr)) { continue; }
+
         const auto& pep_q_check = *pep_q_ptr;
         std::string check_accession = getAccession_(pep_q_check.second.accessions, accession_to_leader);
         if (check_accession != protein_accession) { continue; } // peptidoform of another protein
@@ -1667,46 +1793,92 @@ namespace OpenMS
 
   void PeptideAndProteinQuant::performIbaqNormalization_(const ProteinIdentification& proteins)
   {
-    EnzymaticDigestion digest{};
-    for (auto & hit : proteins.getHits())
-    {
-      const std::string & hit_accession = hit.getAccession();
-      const std::string & hit_sequence = hit.getSequence();
+    // The divisor is the number of theoretically observable peptides of the protein sequence,
+    // independent of the data. A peptide that 'modifications:exclude' leaves out is still
+    // theoretically observable; it counts like a peptide that was not detected.
+    // As in the original definition (Schwanhaeusser et al., Nature 2011), these are the fully
+    // tryptic peptides without missed cleavages (the defaults of EnzymaticDigestion) within a
+    // length range, by default 6 to 30 amino acids. (The range was validated in updateMembers_().)
+    const Size min_length = param_.getValue("ibaq:min_length");
+    const Size max_length = param_.getValue("ibaq:max_length"); // 0: no limit
 
-      if (prot_quant_.contains(hit_accession))
+    // A protein without an iBAQ value leaves the results. quantifyProteins() has already counted it
+    // as quantified if it has abundances, so the statistics have to forget it again.
+    auto remove_protein = [this](const std::string& accession)
+    {
+      auto it = prot_quant_.find(accession);
+      if (!it->second.fraction_group_abundances.empty() && (stats_.quant_proteins > 0))
       {
-        if (hit_sequence.empty())
+        --stats_.quant_proteins;
+      }
+      prot_quant_.erase(it);
+    };
+
+    // Every quantified protein needs its sequence, from its hit in @p proteins. The loop runs over the
+    // results, not over the hits: a protein without a hit (e.g. when no protein inference results were
+    // given at all) must not keep its summed abundance under the name iBAQ.
+    std::unordered_map<std::string, const std::string*> sequence_of; // accession -> sequence
+    for (const auto& hit : proteins.getHits())
+    {
+      sequence_of.emplace(hit.getAccession(), &hit.getSequence());
+    }
+    // without any hit, one warning instead of one per protein
+    const bool warn_each_missing_sequence = !sequence_of.empty();
+    if (!warn_each_missing_sequence && !prot_quant_.empty())
+    {
+      OPENMS_LOG_WARN << "iBAQ needs the protein sequences, but no protein hits (e.g. protein inference results) "
+                      << "were given: none of the " << prot_quant_.size() << " proteins can be quantified!" << endl;
+    }
+
+    EnzymaticDigestion digest{};
+    std::vector<std::string> to_remove;
+    for (auto& [accession, pd] : prot_quant_)
+    {
+      const auto seq_it = sequence_of.find(accession);
+      if ((seq_it == sequence_of.end()) || seq_it->second->empty())
+      {
+        if (warn_each_missing_sequence)
         {
-          prot_quant_.erase(hit_accession);
-          OPENMS_LOG_WARN << "Removed " << hit_accession <<  ", no protein sequence found!" << endl;
+          OPENMS_LOG_WARN << "Removed " << accession << ", no protein sequence found!" << endl;
         }
-        else
+        to_remove.push_back(accession);
+        continue;
+      }
+      std::vector<std::string_view> peptides {};
+      digest.digestUnmodified(*seq_it->second, peptides, min_length, max_length);
+      if (peptides.empty())
+      {
+        // the divisor would be 0: iBAQ is not defined for this protein
+        OPENMS_LOG_WARN << "Removed " << accession << ", its sequence has no theoretically observable peptide "
+                        << "(fully tryptic, length " << min_length << " to "
+                        << (max_length == 0 ? std::string("unlimited") : std::to_string(max_length))
+                        << "; see 'ibaq:min_length' and 'ibaq:max_length')!" << endl;
+        to_remove.push_back(accession);
+        continue;
+      }
+      const double n_theoretical_peptides = double(peptides.size());
+      // the file+channel level abundances are the same quantity at a finer
+      // granularity, so they need the same normalization
+      for (auto& file_entry : pd.channel_level_abundances)
+      {
+        for (auto& channel_entry : file_entry.second)
         {
-          std::vector<std::string_view> peptides {};
-          digest.digestUnmodified(hit_sequence, peptides);
-          const double n_theoretical_peptides = double(peptides.size());
-          ProteinData& pd = prot_quant_[hit_accession];
-          // the file+channel level abundances are the same quantity at a finer
-          // granularity, so they need the same normalization
-          for (auto& file_entry : pd.channel_level_abundances)
-          {
-            for (auto& channel_entry : file_entry.second)
-            {
-              channel_entry.second /= n_theoretical_peptides;
-            }
-          }
-          for (auto& [fraction_group, label_abundances] :
-               prot_quant_[hit_accession].fraction_group_abundances)
-          {
-            (void)fraction_group;
-            for (auto& [label, abundance] : label_abundances)
-            {
-              (void)label;
-              abundance /= n_theoretical_peptides;
-            }
-          }
+          channel_entry.second /= n_theoretical_peptides;
         }
       }
+      for (auto& [fraction_group, label_abundances] : pd.fraction_group_abundances)
+      {
+        (void)fraction_group;
+        for (auto& [label, abundance] : label_abundances)
+        {
+          (void)label;
+          abundance /= n_theoretical_peptides;
+        }
+      }
+    }
+    for (const std::string& accession : to_remove)
+    {
+      remove_protein(accession);
     }
   }
 }

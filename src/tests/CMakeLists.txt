@@ -193,9 +193,10 @@ if(OPENMS_TEST_INSTALLED_CONSUMER AND "${PACKAGE_TYPE}" STREQUAL "none")
 
   # 1. The full development installation (no applications, documentation or
   #    packaging extras): what a library consumer that also builds TOPP-style
-  #    tools has.
+  #    tools and class tests has -- the components of the SDK (tools/ci/package_sdk.sh).
   set(_full_components
-    library library_cli OpenMS_headers OpenMS_CLI_headers OpenSwathAlgo_headers cmake cmake_cli share)
+    library library_cli OpenMS_headers OpenMS_CLI_headers OpenSwathAlgo_headers cmake cmake_cli
+    OpenMSTestFramework OpenMSTestFramework_headers cmake_testframework share)
   set(_full_prefix "${CMAKE_BINARY_DIR}/installed-consumer/prefix")
   _openms_add_installed_consumer_tests(TestExternalCode
     "${CMAKE_SOURCE_DIR}/src/tests/external"
@@ -277,6 +278,17 @@ if(OPENMS_TEST_INSTALLED_CONSUMER AND "${PACKAGE_TYPE}" STREQUAL "none")
     FIXTURES_REQUIRED TestExternalCodeCore_installed
     PASS_REGULAR_EXPRESSION "does not include the TOPP tool framework library"
     LABELS installed_consumer)
+  #    ... and one that requires the class-test framework.
+  add_test(NAME TestExternalCodeCore_reject_testframework
+    COMMAND ${CMAKE_COMMAND} -S "${CMAKE_SOURCE_DIR}/src/tests/external/core_only"
+            -B "${CMAKE_BINARY_DIR}/installed-consumer/build-core-reject-testframework"
+            -G "${CMAKE_GENERATOR}" "-DCMAKE_BUILD_TYPE=$<CONFIG>"
+            -DOPENMS_CORE_ONLY_REQUIRE_TESTFRAMEWORK=ON
+            "-DOpenMS_DIR=${_core_prefix}/${INSTALL_CMAKE_DIR}" ${_configure_args})
+  set_tests_properties(TestExternalCodeCore_reject_testframework PROPERTIES
+    FIXTURES_REQUIRED TestExternalCodeCore_installed
+    PASS_REGULAR_EXPRESSION "does not include the class-test framework"
+    LABELS installed_consumer)
 
   # 3. A relocated installation: the prefix is renamed once the install is
   #    complete and the consumer is pointed at the new location. That is what
@@ -319,7 +331,8 @@ if(OPENMS_TEST_INSTALLED_CONSUMER AND "${PACKAGE_TYPE}" STREQUAL "none")
   # (a) core and CLI layer, no GUI package
   add_test(NAME PackageLayers_configure
     COMMAND ${CMAKE_COMMAND} -S "${_layers_source}" -B "${_layers_build}"
-            -G "${CMAKE_GENERATOR}" -DWITH_CLI=ON -DWITH_GUI_PACKAGE=OFF -DGUI_PACKAGE_VERSION= ${_configure_args})
+            -G "${CMAKE_GENERATOR}" -DWITH_CLI=ON -DWITH_GUI_PACKAGE=OFF -DGUI_PACKAGE_VERSION=
+            -DINSTALL_SHARE_DIR:PATH=share/OpenMS ${_configure_args})
   set_tests_properties(PackageLayers_configure PROPERTIES
     FIXTURES_SETUP package_layers_cli)
   add_test(NAME PackageLayers_probe_cli
@@ -335,11 +348,21 @@ if(OPENMS_TEST_INSTALLED_CONSUMER AND "${PACKAGE_TYPE}" STREQUAL "none")
     FIXTURES_SETUP package_layers_probed_cli)
   set_tests_properties(PackageLayers_reject_gui PROPERTIES
     PASS_REGULAR_EXPRESSION "No[ \n]+OpenMSGUI[ \n]+package[ \n]+was[ \n]+found[ \n]+next[ \n]+to[ \n]+this[ \n]+OpenMS[ \n]+installation")
+  # (a2) a project built against the package installs its tool registry with
+  #      openms_install_tool_registry() next to the registry of OpenMS (the probe's Probe.tsv
+  #      next to the stub's OpenMS.tsv), where ToolHandler reads both
+  add_test(NAME PackageLayers_registries_together
+    COMMAND ${CMAKE_COMMAND} "-DSTUB_BUILD=${_layers_build}" "-DPROBE_BUILD=${_layers_build}-probe-cli"
+            "-DPREFIX=${_layers_build}-registries" -DSHARE_DIR=share/OpenMS
+            -P "${_layers_source}/registries_together.cmake")
+  set_tests_properties(PackageLayers_registries_together PROPERTIES
+    FIXTURES_REQUIRED package_layers_probed_cli
+    FIXTURES_SETUP package_layers_registries)
   # (b) the same with the GUI package next to it
   add_test(NAME PackageLayers_reconfigure_with_gui
     COMMAND ${CMAKE_COMMAND} -S "${_layers_source}" -B "${_layers_build}" -DWITH_GUI_PACKAGE=ON)
   set_tests_properties(PackageLayers_reconfigure_with_gui PROPERTIES
-    FIXTURES_REQUIRED package_layers_probed_cli
+    FIXTURES_REQUIRED package_layers_registries
     FIXTURES_SETUP package_layers_gui)
   add_test(NAME PackageLayers_probe_gui
     COMMAND ${_layers_probe} -B "${_layers_build}-probe-gui" -DEXPECT_CLI=ON -DEXPECT_GUI=ON)
@@ -385,9 +408,33 @@ if(OPENMS_TEST_INSTALLED_CONSUMER AND "${PACKAGE_TYPE}" STREQUAL "none")
   add_test(NAME PackageLayers_reject_cli
     COMMAND ${_layers_probe} -B "${_layers_build}-probe-reject-cli" -DREQUIRE_CLI=ON)
   set_tests_properties(PackageLayers_probe_core_only PackageLayers_reject_cli PROPERTIES
-    FIXTURES_REQUIRED package_layers_core_only)
+    FIXTURES_REQUIRED package_layers_core_only
+    FIXTURES_SETUP package_layers_probed_core_only)
   set_tests_properties(PackageLayers_reject_cli PROPERTIES
     PASS_REGULAR_EXPRESSION "does not include the TOPP tool framework library")
+  # (d) reconfigured with the CLI layer and another INSTALL_SHARE_DIR: the package says where
+  #     its registries are installed (OPENMS_TOOL_REGISTRY_DESTINATION), and a project's
+  #     registry is installed there by default, again next to the one of OpenMS. Typed as PATH
+  #     on the command line, so that it stays relative (CMake makes an untyped relative value
+  #     of a PATH cache entry absolute, relative to the working directory).
+  add_test(NAME PackageLayers_reconfigure_custom_share
+    COMMAND ${CMAKE_COMMAND} -S "${_layers_source}" -B "${_layers_build}" -DWITH_CLI=ON
+            -DINSTALL_SHARE_DIR:PATH=custom-data/OpenMS)
+  set_tests_properties(PackageLayers_reconfigure_custom_share PROPERTIES
+    FIXTURES_REQUIRED package_layers_probed_core_only
+    FIXTURES_SETUP package_layers_custom_share)
+  add_test(NAME PackageLayers_probe_custom_share
+    COMMAND ${_layers_probe} -B "${_layers_build}-probe-custom-share" -DEXPECT_CLI=ON -DEXPECT_GUI=OFF
+            -DEXPECT_REGISTRY_DESTINATION=custom-data/OpenMS/TOOLS)
+  set_tests_properties(PackageLayers_probe_custom_share PROPERTIES
+    FIXTURES_REQUIRED package_layers_custom_share
+    FIXTURES_SETUP package_layers_probed_custom_share)
+  add_test(NAME PackageLayers_registries_together_custom_share
+    COMMAND ${CMAKE_COMMAND} "-DSTUB_BUILD=${_layers_build}" "-DPROBE_BUILD=${_layers_build}-probe-custom-share"
+            "-DPREFIX=${_layers_build}-registries-custom-share" -DSHARE_DIR=custom-data/OpenMS
+            -P "${_layers_source}/registries_together.cmake")
+  set_tests_properties(PackageLayers_registries_together_custom_share PROPERTIES
+    FIXTURES_REQUIRED package_layers_probed_custom_share)
   set_tests_properties(PackageLayers_configure PackageLayers_probe_cli
     PackageLayers_probe_cli_no_components PackageLayers_reject_gui
     PackageLayers_reconfigure_with_gui PackageLayers_probe_gui
@@ -395,6 +442,8 @@ if(OPENMS_TEST_INSTALLED_CONSUMER AND "${PACKAGE_TYPE}" STREQUAL "none")
     PackageLayers_reconfigure_gui_other_version PackageLayers_probe_gui_other_version
     PackageLayers_reject_gui_other_version
     PackageLayers_reconfigure_core_only PackageLayers_probe_core_only PackageLayers_reject_cli
+    PackageLayers_registries_together PackageLayers_reconfigure_custom_share
+    PackageLayers_probe_custom_share PackageLayers_registries_together_custom_share
     PROPERTIES LABELS "installed_consumer;package_layers")
 
   # 5. The TOPP tools built as a layer of their own against the installation of

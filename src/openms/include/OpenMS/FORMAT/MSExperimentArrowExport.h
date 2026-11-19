@@ -181,8 +181,9 @@ struct OPENMS_DLLAPI ParquetWriteConfig
   /// rows, the same encodings and compression; only its uuid and creation_date differ between two writes.
   int threads = 1;
 
-  /// The table passed the QPX value validation already (ArrowIOHelpers::validateQPXTable() of the same table): the
-  /// write does not check it again. For a table written twice, e.g. as a run's file and as the merged file of one run.
+  /// The write does not run the QPX value validation: the table passed it already (ArrowIOHelpers::validateQPXTable()
+  /// of the same table), e.g. a table written twice, as a run's file and as the merged file of one run. Or the producer
+  /// checks its view itself, e.g. a view with an identity of its own that the validation does not know.
   bool validated = false;
 };
 

@@ -93,7 +93,7 @@ OpenMS/
 - libxml2 2.13+, Boost 1.81+ (date_time, regex, iostreams), Eigen3 (3.4.0+), libSVM (2.91+), HiGHS (LP solver; fetched automatically if not found), ZLIB, BZip2, zstd, libcurl
 - No Qt: the Qt-based GUI library and the GUI tools (TOPPView, TOPPAS, INIFileEditor, ExecutePipeline, ImageCreator) live in the separate repository [OpenMS-TOPP-GUI](https://github.com/OpenMS/OpenMS-TOPP-GUI), built against an installed OpenMS of the same version. GUI and Qt questions (build, tests, `QT_QPA_PLATFORM`, WebEngine) belong there.
 
-**Optional:** Bruker TimsTOF `.d` directory support via opentims (`-DWITH_OPENTIMS=ON`, default on; set `-DENABLE_OPENTIMS_TESTS=ON` to also fetch and run integration tests); Thermo RAW file reading via openms-thermo-bridge (`-DWITH_THERMO_RAW=ON`, default on except on Linux/aarch64; requires .NET 8+ runtime at run time; set `-DENABLE_THERMO_RAW_TESTS=ON` to download test data and run integration tests)
+**Optional:** Bruker TimsTOF `.d` directory support via opentims (`-DWITH_OPENTIMS=ON`, default on; set `-DENABLE_OPENTIMS_TESTS=ON` to also fetch and run integration tests); Thermo RAW file reading via openms-thermo-bridge (`-DWITH_THERMO_RAW=ON`, default on except on Linux/aarch64; requires .NET 8+ runtime at run time; set `-DENABLE_THERMO_RAW_TESTS=ON` to download test data and run integration tests); SCIEX TripleTOF SWATH `.wiff` reading (`-DWITH_SCIEX_WIFF=ON`, default on, no third-party dependency; set `-DSCIEX_WIFF_TEST_DATA=<run.wiff>` and optionally `-DSCIEX_WIFF_MZML_TEST_DATA=<run.mzML>` to run integration tests against a local run)
 
 **Disabled by default (fetched via FetchContent when enabled; requires network or `FETCHCONTENT_SOURCE_DIR_*` override):** WNetAlign/WNet/PyLMCF for `FeatureLinkerWNet` (`-DWITH_WNETALIGN=ON` to enable)
 
@@ -378,6 +378,10 @@ void MyClass::process(const MSSpectrum& spectrum)
 - Declaring it with `openms_topp_tool(<Tool> "<Category>")` also registers it: the build generates the
   tool registry `share/OpenMS/TOOLS/OpenMS.tsv` from those declarations, so `ToolHandler` lists it and
   Doxygen help output is generated. There is no separate registry file to edit.
+- The same macros (`cmake/topp_tool_macros.cmake`) are installed with the CLI layer as
+  `OpenMSToolMacros.cmake`, which `OpenMSConfig.cmake` includes for `COMPONENTS CLI`: add-ons
+  (OpenMS-TOPP-GUI, OpenMS-MetaProSIP) register their tools with them, so keep their signatures stable
+  (`check_tool_macros.cmake` and `src/tests/external` test them).
 - Define parameters in `registerOptionsAndFlags_()`; read with `getStringOption_` and related helpers.
 - Document the tool and add to `doc/doxygen/public/TOPP.doxygen` where applicable.
 - Add TOPP tests in `src/tests/topp/CMakeLists.txt`.
@@ -587,7 +591,9 @@ perf report
   components `library`/`cmake`) and CLI (`OpenMSCLITargets`, `library_cli`/`cmake_cli`); headers have their own
   `<target>_headers` components. `openms_add_library(... EXPORT_SET <set>)` selects the layer. An installation
   may stop at any layer (the pyOpenMS wheels install the core layer only); `OpenMSConfig.cmake` includes the
-  target files that exist and sets `OpenMS_CLI_FOUND`. The GUI layer (`OpenMS::OpenMS_GUI`) comes from
+  target files that exist and sets `OpenMS_CLI_FOUND`. The CLI layer also carries the TOPP tool macros
+  (`OpenMSToolMacros.cmake`, a copy of `cmake/topp_tool_macros.cmake`, written and installed by
+  `openms_export_targets()`), included for `COMPONENTS CLI`. The GUI layer (`OpenMS::OpenMS_GUI`) comes from
   OpenMS-TOPP-GUI with a CMake package of its own (`OpenMSGUI`, export set `OpenMSGUITargets`); installed into
   the same prefix, `COMPONENTS GUI` delegates to it and sets `OpenMS_GUI_FOUND`/`OpenMS_WITH_GUI`; without
   that component, the GUI layer's `OpenMSGUITargets.cmake` (of the same version) is included directly, without

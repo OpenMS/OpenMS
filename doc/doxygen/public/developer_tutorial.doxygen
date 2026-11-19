@@ -168,7 +168,7 @@ The extensible %OpenMS library implements common mass spectrometric data process
             - ID-based label-free (Tool FeatureFinderIdentification “new”)
             - SILAC-labeling (Tool FeatureFinderMultiplex)
             - iTRAQ/TMT (Tool IsobaricAnalyzer)
-            - Dynamically labeled (SIP) peptides (Tool MetaProSIP)
+            - Dynamically labeled (SIP) peptides (Tool MetaProSIP, in the separate repository OpenMS-MetaProSIP)
         - Retention Time Alignment:
             - Linear map alignment (Tool MapAlignerPoseClustering)
             - (Non-)linear map alignment (Tool MapAlignerIdentification “new”)

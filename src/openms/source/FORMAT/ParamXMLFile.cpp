@@ -17,9 +17,10 @@
 namespace OpenMS
 {
 
-  std::string writeXMLEscape(const std::string& to_escape)
+  // The file is declared as ISO-8859-1, so non-ASCII (UTF-8) text is written as numeric character references
+  static std::string writeXMLEscapeASCII(const std::string& to_escape)
   {
-    return Internal::XMLHandler::writeXMLEscape(to_escape);
+    return Internal::XMLHandler::writeXMLEscapeASCII(to_escape);
   }
 
   ParamXMLFile::ParamXMLFile() :
@@ -80,7 +81,7 @@ namespace OpenMS
           StringUtils::substitute(d, "\n", "#br#");
           //StringUtils::substitute(d, "<","&lt;");
           //StringUtils::substitute(d, ">","&gt;");
-          os << indentation  << "<NODE name=\"" << writeXMLEscape(it2.name) << "\" description=\"" << writeXMLEscape(d) << "\">" << "\n";
+          os << indentation  << "<NODE name=\"" << writeXMLEscapeASCII(it2.name) << "\" description=\"" << writeXMLEscapeASCII(d) << "\">" << "\n";
           indentation += "  ";
         }
         else //closed node
@@ -103,27 +104,27 @@ namespace OpenMS
         switch (value_type)
         {
         case ParamValue::INT_VALUE:
-          os << indentation << "<ITEM name=\"" << writeXMLEscape(it->name) << "\" value=\"" << it->value.toString() << R"(" type="int")";
+          os << indentation << "<ITEM name=\"" << writeXMLEscapeASCII(it->name) << "\" value=\"" << it->value.toString() << R"(" type="int")";
           break;
 
         case ParamValue::DOUBLE_VALUE:
-          os << indentation << "<ITEM name=\"" << writeXMLEscape(it->name) << "\" value=\"" << it->value.toString() << R"(" type="double")";
+          os << indentation << "<ITEM name=\"" << writeXMLEscapeASCII(it->name) << "\" value=\"" << it->value.toString() << R"(" type="double")";
           break;
 
         case ParamValue::STRING_VALUE:
           if (tag_list.contains("input file"))
           {
-            os << indentation << "<ITEM name=\"" << writeXMLEscape(it->name) << "\" value=\"" << writeXMLEscape(it->value.toString()) << R"(" type="input-file")";
+            os << indentation << "<ITEM name=\"" << writeXMLEscapeASCII(it->name) << "\" value=\"" << writeXMLEscapeASCII(it->value.toString()) << R"(" type="input-file")";
             tag_list.erase("input file");
           }
           else if (tag_list.contains("output file"))
           {
-            os << indentation << "<ITEM name=\"" << writeXMLEscape(it->name) << "\" value=\"" << writeXMLEscape(it->value.toString()) << R"(" type="output-file")";
+            os << indentation << "<ITEM name=\"" << writeXMLEscapeASCII(it->name) << "\" value=\"" << writeXMLEscapeASCII(it->value.toString()) << R"(" type="output-file")";
             tag_list.erase("output file");
           }
           else if (tag_list.contains("output prefix"))
           {
-            os << indentation << "<ITEM name=\"" << writeXMLEscape(it->name) << "\" value=\"" << writeXMLEscape(it->value.toString()) << R"(" type="output-prefix")";
+            os << indentation << "<ITEM name=\"" << writeXMLEscapeASCII(it->name) << "\" value=\"" << writeXMLEscapeASCII(it->value.toString()) << R"(" type="output-prefix")";
             tag_list.erase("output prefix");
           }
 
@@ -132,37 +133,37 @@ namespace OpenMS
           it->value == "false")
           {
             stringParamIsFlag = true;
-            os << indentation << "<ITEM name=\"" << writeXMLEscape(it->name) << "\" value=\"" << Internal::encodeTab(writeXMLEscape(it->value.toString())) << R"(" type="bool")";
+            os << indentation << "<ITEM name=\"" << writeXMLEscapeASCII(it->name) << "\" value=\"" << Internal::encodeTab(writeXMLEscapeASCII(it->value.toString())) << R"(" type="bool")";
           }
           else
           {
-            os << indentation << "<ITEM name=\"" << writeXMLEscape(it->name) << "\" value=\"" << Internal::encodeTab(writeXMLEscape(it->value.toString())) << R"(" type="string")";
+            os << indentation << "<ITEM name=\"" << writeXMLEscapeASCII(it->name) << "\" value=\"" << Internal::encodeTab(writeXMLEscapeASCII(it->value.toString())) << R"(" type="string")";
           }
           break;
 
         case ParamValue::STRING_LIST:
           if (tag_list.contains("input file"))
           {
-            os << indentation << "<ITEMLIST name=\"" << writeXMLEscape(it->name) << R"(" type="input-file")";
+            os << indentation << "<ITEMLIST name=\"" << writeXMLEscapeASCII(it->name) << R"(" type="input-file")";
             tag_list.erase("input file");
           }
           else if (tag_list.contains("output file"))
           {
-            os << indentation << "<ITEMLIST name=\"" << writeXMLEscape(it->name) << R"(" type="output-file")";
+            os << indentation << "<ITEMLIST name=\"" << writeXMLEscapeASCII(it->name) << R"(" type="output-file")";
             tag_list.erase("output file");
           }
           else
           {
-            os << indentation << "<ITEMLIST name=\"" << writeXMLEscape(it->name) << R"(" type="string")";
+            os << indentation << "<ITEMLIST name=\"" << writeXMLEscapeASCII(it->name) << R"(" type="string")";
           }
           break;
 
         case ParamValue::INT_LIST:
-          os << indentation << "<ITEMLIST name=\"" << writeXMLEscape(it->name) << R"(" type="int")";
+          os << indentation << "<ITEMLIST name=\"" << writeXMLEscapeASCII(it->name) << R"(" type="int")";
           break;
 
         case ParamValue::DOUBLE_LIST:
-          os << indentation << "<ITEMLIST name=\"" << writeXMLEscape(it->name) << R"(" type="double")";
+          os << indentation << "<ITEMLIST name=\"" << writeXMLEscapeASCII(it->name) << R"(" type="double")";
           break;
 
         default:
@@ -175,7 +176,7 @@ namespace OpenMS
         StringUtils::substitute(d, "\n", "#br#");
         //StringUtils::substitute(d, "<","&lt;");
         //StringUtils::substitute(d, ">","&gt;");
-        os << " description=\"" << writeXMLEscape(d) << "\"";
+        os << " description=\"" << writeXMLEscapeASCII(d) << "\"";
 
         // required
         if (tag_list.contains("required"))
@@ -209,7 +210,7 @@ namespace OpenMS
               list += ",";
             list += *tag_it;
           }
-          os << " tags=\"" << writeXMLEscape(list) << "\"";
+          os << " tags=\"" << writeXMLEscapeASCII(list) << "\"";
         }
 
         //restrictions
@@ -277,11 +278,11 @@ namespace OpenMS
               || it->tags.contains("output file")
               || it->tags.contains("output prefix"))
             {
-              os << " supported_formats=\"" << writeXMLEscape(restrictions) << "\"";
+              os << " supported_formats=\"" << writeXMLEscapeASCII(restrictions) << "\"";
             }
             else
             {
-              os << " restrictions=\"" << writeXMLEscape(restrictions) << "\"";
+              os << " restrictions=\"" << writeXMLEscapeASCII(restrictions) << "\"";
             }
           }
         }
@@ -301,7 +302,7 @@ namespace OpenMS
           const std::vector<std::string>& list = it->value;
           for (Size i = 0; i < list.size(); ++i)
           {
-            os << indentation << "  <LISTITEM value=\"" << Internal::encodeTab(writeXMLEscape(list[i])) << "\"/>" << "\n";
+            os << indentation << "  <LISTITEM value=\"" << Internal::encodeTab(writeXMLEscapeASCII(list[i])) << "\"/>" << "\n";
           }
           os << indentation << "</ITEMLIST>" << "\n";
         }

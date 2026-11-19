@@ -73,8 +73,9 @@ The most important CMake variables are:
     directly (without prior conversion to mzML) via the
     <a href="https://github.com/michalsta/opentims">opentims</a> library.
     When enabled, OpenMS will attempt to locate a system installation of
-    opentims; if none is found, it is fetched and built automatically from
-    source via CMake FetchContent.
+    opentims 1.2.1 or newer with its CMake package (select one with
+    <code>opentims_ROOT</code> or <code>opentims_DIR</code>); if none is found,
+    it is fetched and built automatically from source via CMake FetchContent.
     Adds <code>.d</code> (and <code>.d.zip</code>) input to CometAdapter,
     FeatureFinderIdentification, FeatureFinderLFQ, FeatureFinderMetaboIdent, FileConverter,
     IonMobilityBinning, MetaboliteSpectralMatcher, NucleicAcidSearchEngine,
@@ -89,6 +90,27 @@ The most important CMake variables are:
     The test data are fetched automatically via CMake FetchContent when this
     option is turned on.
     (Default: Off)</td>
+  </tr>
+  <tr>
+    <th valign="top">WITH_SCIEX_WIFF=On/Off</td>
+    <td>Enables native reading of SCIEX TripleTOF SWATH (DIA) <code>.wiff</code> files (with their
+    <code>.wiff.scan</code> file next to them), without prior conversion to mzML. The reader is a port of the one of the
+    <a href="https://github.com/bigbio/andes">andes</a> project and has no third-party dependency; no SCIEX
+    software or runtime is needed. The time-of-flight profile spectra are always centroided by OpenMS.
+    Adds <code>.wiff</code> input to DIAuditor, FileConverter, OpenSwathPeakMapExtractor, OpenSwathWorkflow and
+    TransitionListEvidenceFilter, and the <code>SciexWiffFile</code> class to pyOpenMS.
+    (Default: On)</td>
+  </tr>
+  <tr>
+    <th valign="top">SCIEX_WIFF_TEST_DATA=&lt;path&gt;</td>
+    <td>Path to a local SCIEX TripleTOF SWATH <code>.wiff</code> file (with its <code>.wiff.scan</code> next to it)
+    for integration testing. When set (and <code>WITH_SCIEX_WIFF=On</code>), SciexWiffFile_test and the pyOpenMS
+    tests load the run and sanity-check it. No such file is downloaded automatically. (Default: empty)</td>
+  </tr>
+  <tr>
+    <th valign="top">SCIEX_WIFF_MZML_TEST_DATA=&lt;path&gt;</td>
+    <td>Path to an mzML conversion of the run given in <code>SCIEX_WIFF_TEST_DATA</code> (for example by msconvert).
+    When both are set, SciexWiffFile_test also compares the native reader against it. (Default: empty)</td>
   </tr>
   <tr>
     <th valign="top">ENABLE_DOCS=On/Off</td>
@@ -267,10 +289,14 @@ cmake -S OpenMS-TOPP-GUI -B build-gui -DCMAKE_PREFIX_PATH="<prefix>;<Qt prefix>"
 cmake --build build-gui && cmake --install build-gui
 \endcode
 
-Each application layer installs the registry of the tools it builds into
-<code>share/OpenMS/TOOLS</code>: <code>OpenMS-TOPP.tsv</code> (install component
+Each application layer installs the registry of the tools it builds into the registry directory of
+the library layer (<code>OPENMS_TOOL_REGISTRY_DESTINATION</code> of its CMake package:
+<code>share/OpenMS/TOOLS</code>, or <code>&lt;INSTALL_SHARE_DIR&gt;/TOOLS</code> of the library build),
+whatever the <code>INSTALL_SHARE_DIR</code> of the layer itself: <code>OpenMS-TOPP.tsv</code> (install component
 <code>Applications</code>) and, from OpenMS-TOPP-GUI, <code>OpenMS-GUI.tsv</code> (for ExecutePipeline
-and ImageCreator). A tool finds the registries in the shared data directory of the library (see
+and ImageCreator); other add-ons install a file named after them (e.g. <code>MetaProSIP.tsv</code> of
+OpenMS-MetaProSIP), written with the TOPP tool macros the CMake package provides with its
+<code>CLI</code> component. A tool name may be registered only once across all of them. A tool finds the registries in the shared data directory of the library (see
 <code>OPENMS_INSTALL_DATA_PATH</code>) or, failing that, in <code>../share/OpenMS/TOOLS</code> next to
 its executable; <code>OPENMS_TOOL_REGISTRY_PATH</code> names an additional directory. Installed into one
 prefix, or linked into one tree, all layers meet in the same directory. The GUI tools (TOPPView,

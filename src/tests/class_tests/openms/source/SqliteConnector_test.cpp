@@ -142,6 +142,36 @@ START_SECTION([EXTRA] (open modes: existing DB read-only and missing-file errors
 }
 END_SECTION
 
+START_SECTION([EXTRA] SqliteQuery: rows of a SELECT without SQLite types)
+{
+  {
+    SqliteConnector conn(tmp_db, Mode::READWRITE_OR_CREATE);
+    conn.executeStatement("DROP TABLE IF EXISTS Q");
+    conn.executeStatement("CREATE TABLE Q (ID INT, MZ REAL, NAME TEXT)");
+    conn.executeStatement("INSERT INTO Q (ID, MZ, NAME) VALUES (1, 500.25, 'PEPTIDE')");
+    conn.executeStatement("INSERT INTO Q (ID, MZ, NAME) VALUES (9000000000, NULL, NULL)");
+  }
+  SqliteConnector conn(tmp_db, Mode::READ_ONLY);
+  SqliteQuery query(conn, "SELECT ID, MZ, NAME FROM Q ORDER BY ID");
+  TEST_EQUAL(query.columnCount(), 3)
+  TEST_EQUAL(query.next(), true)
+  TEST_EQUAL(query.getInt64(0), 1)
+  TEST_REAL_SIMILAR(query.getDouble(1), 500.25)
+  TEST_STRING_EQUAL(std::string(query.getText(2)), "PEPTIDE")
+  TEST_EQUAL(query.isNull(2), false)
+  TEST_EQUAL(query.next(), true)
+  TEST_EQUAL(query.getInt64(0), 9000000000LL)
+  TEST_EQUAL(query.isNull(1), true)
+  TEST_EQUAL(query.isNull(2), true)
+  TEST_EQUAL(query.getText(2).empty(), true)
+  TEST_EQUAL(query.next(), false)
+  // a done query is not stepped again (SQLite would start it anew)
+  TEST_EXCEPTION(Exception::SqlOperationFailed, query.next())
+  // a statement SQLite cannot prepare
+  TEST_EXCEPTION(Exception::IllegalArgument, SqliteQuery(conn, "SELECT X FROM UNKNOWN"))
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

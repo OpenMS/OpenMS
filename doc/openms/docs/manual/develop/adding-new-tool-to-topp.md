@@ -20,6 +20,8 @@ The recommended way is to inherit from the class TOPPBase as in existing TOPP to
   A tool built outside the OpenMS source tree registers itself with a line holding its name and category, separated by a tab,
   in a `*.tsv` file of `share/OpenMS/TOOLS`, or of a directory named by the `OPENMS_TOOL_REGISTRY_PATH` environment
   variable (`OPENMS_TTD_INTERNAL_PATH`, its name in earlier releases, is still read); OpenMS need not be rebuilt.
+  A CMake project built against an installed OpenMS writes and installs that file with the same macros, which the
+  CMake package provides with the `CLI` component (see [External Code using OpenMS](link-external-code-to-openms.md)).
   Registration creates a doxygen page with the `--help` output of the tool (using `TOPPDocumenter`). This page must be
   included at the end of the doxygen documentation of your tool (see other tools for an example).
 - Add it to the TOPP docu page (in `doc/doxygen/public/TOPP.doxygen`)
