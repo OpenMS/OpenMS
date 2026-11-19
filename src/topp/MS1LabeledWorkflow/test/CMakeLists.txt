@@ -6,8 +6,8 @@
 # --------------------------------------------------------------------------
 
 # This directory is added by the OpenMS class-test project, which defines the class-test
-# conventions in cmake/class_test_macros.cmake. Building it on its own is not supported:
-# that needs OpenMS to export its test framework, which it deliberately does not (see
+# conventions in cmake/class_test_macros.cmake. Building it on its own is not supported
+# (a tool that moves out of OpenMS uses the exported test framework instead, see
 # src/testframework/CMakeLists.txt). State the dependency rather than leave a caller to
 # discover it as an unknown command.
 if(NOT COMMAND openms_add_tool_class_test)
