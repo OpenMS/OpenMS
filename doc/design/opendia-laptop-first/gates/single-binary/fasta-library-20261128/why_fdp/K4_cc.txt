@@ -1,0 +1,4 @@
+loading reference FbF
+FbF {"T": 49, "D": 37, "by_cat": {"A": {"T": 2, "D": 0, "excess": 2, "share_of_excess": 0.16666666666666666}, "B_lib": {"T": 0, "D": 0, "excess": 0, "share_of_excess": 0.0}, "B_cut": {"T": 0, "D": 0, "excess": 0, "share_of_excess": 0.0}, "C": {"T": 13, "D": 13, "excess": 0, "share_of_excess": 0.0}, "D": {"T": 34, "D": 24, "excess": 10, "share_of_excess": 0.8333333333333334}}}
+CcV1 {"T": 119, "D": 65, "by_cat": {"A": {"T": 13, "D": 1, "excess": 12, "share_of_excess": 0.2222222222222222}, "B_lib": {"T": 0, "D": 0, "excess": 0, "share_of_excess": 0.0}, "B_cut": {"T": 0, "D": 0, "excess": 0, "share_of_excess": 0.0}, "C": {"T": 30, "D": 28, "excess": 2, "share_of_excess": 0.037037037037037035}, "D": {"T": 76, "D": 36, "excess": 40, "share_of_excess": 0.7407407407407407}}}
+K = 0 (FbF) T 49 D 37 {'A': (2, 0, 2, 0.17), 'B_lib': (0, 0, 0, 0.0), 'B_cut': (0, 0, 0, 0.0), 'C': (13, 13, 0, 0.0), 'D': (34, 24, 10, 0.83)}

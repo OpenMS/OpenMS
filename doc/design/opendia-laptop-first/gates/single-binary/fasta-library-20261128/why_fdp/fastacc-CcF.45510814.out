@@ -1,0 +1,17 @@
+node hl-codon-cn-075.ebi.ac.uk cpu AMD EPYC 9555 64-Core Processor arm CcF
+a84ed805915b9d4d5d090ed4713f4e5f3819e978514aafeead12e0fd862b26ce  /nfs/research/juan/singj/opendia/fasta-20261128/opendia-fasta-cc-20261128.sif
+4d6272d48b9a25c7761e8a016ddbd7458fc179a870782d675c6300412d4ef20f  /nfs/research/juan/singj/opendia/fasta-20261128/fasta/human_fdrbench.fasta
+CcF exit=0 2:51:14 maxrss_kb=78353968
+FASTA library: /nfs/research/juan/singj/opendia/fasta-20261128/fasta/human_fdrbench.fasta instrument=timsTOF nce=30.000000 im=on prefilter_pairs=0
+FASTA: proteins=40862 peptides=2630176 skipped_nonstandard=138 seconds=2.047390
+FASTA candidates: target_peptidoforms=3444350 pairs=6855713 target_peptides=2547971 dropped_no_decoy=2470 dropped_collision=5296 seconds=12.302720
+FASTA RT: peptidoforms=6707386 seconds=75.863431
+FASTA 1/K0: precursors=13711426 seconds=164.344610
+FASTA survey library: /nfs/research/juan/singj/opendia/fasta-20261128/cache_cc/CcF/human_fdrbench.candidates.parquet precursors=13711426 panel_pairs=38563 dropped_without_fragments=0 seconds=47.706911
+FASTA final library: predicting MS2 for 6855713 pairs (38563 calibration panel pairs first)
+FASTA final library: /nfs/research/juan/singj/opendia/fasta-20261128/cache_cc/CcF/human_fdrbench.library.parquet pairs=6054379 (dropped below 3 fragments: 801334) fragments=124214918 seconds=1079.761228
+FASTA library: calibration pairs=38563
+  Calibration: passes=1 used anchors=213 rss_mb=10369 peak_mb=13126
+  Claim competition: first-pass claimants target=7414 decoy=73 at q <= 0.010000 rss_mb=35348 peak_mb=75328
+  Claim competition: claimant windows=8176 of 39682004 rss_mb=38276 peak_mb=75328
+Combined: 8075 target precursors at global q <= 0.010000, 8075 run-level rows; seconds=10262.401807

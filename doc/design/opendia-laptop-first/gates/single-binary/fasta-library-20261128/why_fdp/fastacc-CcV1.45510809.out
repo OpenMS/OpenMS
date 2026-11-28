@@ -1,0 +1,158 @@
+node hl-codon-cn-035.ebi.ac.uk cpu AMD EPYC 9555 64-Core Processor arm CcV1
+a84ed805915b9d4d5d090ed4713f4e5f3819e978514aafeead12e0fd862b26ce  /nfs/research/juan/singj/opendia/fasta-20261128/opendia-fasta-cc-20261128.sif
+4d6272d48b9a25c7761e8a016ddbd7458fc179a870782d675c6300412d4ef20f  /nfs/research/juan/singj/opendia/fasta-20261128/fasta/human_fdrbench.fasta
+CcV1 exit=0 44:53.98 maxrss_kb=35502448
+FASTA library: /nfs/research/juan/singj/opendia/fasta-20261128/fasta/human_fdrbench.fasta instrument=timsTOF nce=30.000000 im=on prefilter_pairs=800000
+FASTA: proteins=40862 peptides=2630176 skipped_nonstandard=138 seconds=2.071548
+FASTA candidates: target_peptidoforms=3444350 pairs=6855713 target_peptides=2547971 dropped_no_decoy=2470 dropped_collision=5296 seconds=12.375182
+FASTA RT: peptidoforms=6707386 seconds=76.572685
+FASTA 1/K0: precursors=13711426 seconds=165.471254
+FASTA survey library: predicted 50000/6817150 pairs, seconds=11.391320
+FASTA survey library: predicted 100000/6817150 pairs, seconds=18.853943
+FASTA survey library: predicted 150000/6817150 pairs, seconds=26.341200
+FASTA survey library: predicted 200000/6817150 pairs, seconds=33.388836
+FASTA survey library: predicted 250000/6817150 pairs, seconds=40.803960
+FASTA survey library: predicted 300000/6817150 pairs, seconds=47.865972
+FASTA survey library: predicted 350000/6817150 pairs, seconds=55.294299
+FASTA survey library: predicted 400000/6817150 pairs, seconds=62.212106
+FASTA survey library: predicted 450000/6817150 pairs, seconds=69.686266
+FASTA survey library: predicted 500000/6817150 pairs, seconds=76.675381
+FASTA survey library: predicted 550000/6817150 pairs, seconds=84.185559
+FASTA survey library: predicted 600000/6817150 pairs, seconds=91.219953
+FASTA survey library: predicted 650000/6817150 pairs, seconds=98.572793
+FASTA survey library: predicted 700000/6817150 pairs, seconds=105.632200
+FASTA survey library: predicted 750000/6817150 pairs, seconds=113.098445
+FASTA survey library: predicted 800000/6817150 pairs, seconds=120.371055
+FASTA survey library: predicted 850000/6817150 pairs, seconds=127.788469
+FASTA survey library: predicted 900000/6817150 pairs, seconds=134.818384
+FASTA survey library: predicted 950000/6817150 pairs, seconds=142.282107
+FASTA survey library: predicted 1000000/6817150 pairs, seconds=149.313667
+FASTA survey library: predicted 1050000/6817150 pairs, seconds=156.691689
+FASTA survey library: predicted 1100000/6817150 pairs, seconds=163.759769
+FASTA survey library: predicted 1150000/6817150 pairs, seconds=171.306660
+FASTA survey library: predicted 1200000/6817150 pairs, seconds=178.859786
+FASTA survey library: predicted 1250000/6817150 pairs, seconds=185.960945
+FASTA survey library: predicted 1300000/6817150 pairs, seconds=193.410649
+FASTA survey library: predicted 1350000/6817150 pairs, seconds=200.512178
+FASTA survey library: predicted 1400000/6817150 pairs, seconds=207.901208
+FASTA survey library: predicted 1450000/6817150 pairs, seconds=215.134093
+FASTA survey library: predicted 1500000/6817150 pairs, seconds=222.572208
+FASTA survey library: predicted 1550000/6817150 pairs, seconds=229.679083
+FASTA survey library: predicted 1600000/6817150 pairs, seconds=237.118771
+FASTA survey library: predicted 1650000/6817150 pairs, seconds=244.151027
+FASTA survey library: predicted 1700000/6817150 pairs, seconds=251.644679
+FASTA survey library: predicted 1750000/6817150 pairs, seconds=258.641786
+FASTA survey library: predicted 1800000/6817150 pairs, seconds=266.027219
+FASTA survey library: predicted 1850000/6817150 pairs, seconds=273.043005
+FASTA survey library: predicted 1900000/6817150 pairs, seconds=280.466820
+FASTA survey library: predicted 1950000/6817150 pairs, seconds=287.535152
+FASTA survey library: predicted 2000000/6817150 pairs, seconds=294.948532
+FASTA survey library: predicted 2050000/6817150 pairs, seconds=301.985664
+FASTA survey library: predicted 2100000/6817150 pairs, seconds=309.235432
+FASTA survey library: predicted 2150000/6817150 pairs, seconds=316.699281
+FASTA survey library: predicted 2200000/6817150 pairs, seconds=323.721488
+FASTA survey library: predicted 2250000/6817150 pairs, seconds=331.064129
+FASTA survey library: predicted 2300000/6817150 pairs, seconds=337.947652
+FASTA survey library: predicted 2350000/6817150 pairs, seconds=345.297272
+FASTA survey library: predicted 2400000/6817150 pairs, seconds=352.364942
+FASTA survey library: predicted 2450000/6817150 pairs, seconds=359.715920
+FASTA survey library: predicted 2500000/6817150 pairs, seconds=366.675499
+FASTA survey library: predicted 2550000/6817150 pairs, seconds=374.008347
+FASTA survey library: predicted 2600000/6817150 pairs, seconds=381.059852
+FASTA survey library: predicted 2650000/6817150 pairs, seconds=388.411323
+FASTA survey library: predicted 2700000/6817150 pairs, seconds=395.320335
+FASTA survey library: predicted 2750000/6817150 pairs, seconds=402.760696
+FASTA survey library: predicted 2800000/6817150 pairs, seconds=409.762525
+FASTA survey library: predicted 2850000/6817150 pairs, seconds=417.148115
+FASTA survey library: predicted 2900000/6817150 pairs, seconds=424.328530
+FASTA survey library: predicted 2950000/6817150 pairs, seconds=431.904320
+FASTA survey library: predicted 3000000/6817150 pairs, seconds=438.868014
+FASTA survey library: predicted 3050000/6817150 pairs, seconds=446.329858
+FASTA survey library: predicted 3100000/6817150 pairs, seconds=453.440600
+FASTA survey library: predicted 3150000/6817150 pairs, seconds=460.780973
+FASTA survey library: predicted 3200000/6817150 pairs, seconds=468.184268
+FASTA survey library: predicted 3250000/6817150 pairs, seconds=475.265973
+FASTA survey library: predicted 3300000/6817150 pairs, seconds=482.699657
+FASTA survey library: predicted 3350000/6817150 pairs, seconds=489.749040
+FASTA survey library: predicted 3400000/6817150 pairs, seconds=497.086548
+FASTA survey library: predicted 3450000/6817150 pairs, seconds=504.246688
+FASTA survey library: predicted 3500000/6817150 pairs, seconds=511.585491
+FASTA survey library: predicted 3550000/6817150 pairs, seconds=518.595966
+FASTA survey library: predicted 3600000/6817150 pairs, seconds=525.988685
+FASTA survey library: predicted 3650000/6817150 pairs, seconds=533.057522
+FASTA survey library: predicted 3700000/6817150 pairs, seconds=540.484567
+FASTA survey library: predicted 3750000/6817150 pairs, seconds=547.551928
+FASTA survey library: predicted 3800000/6817150 pairs, seconds=554.963997
+FASTA survey library: predicted 3850000/6817150 pairs, seconds=561.974763
+FASTA survey library: predicted 3900000/6817150 pairs, seconds=569.529552
+FASTA survey library: predicted 3950000/6817150 pairs, seconds=576.597659
+FASTA survey library: predicted 4000000/6817150 pairs, seconds=584.059230
+FASTA survey library: predicted 4050000/6817150 pairs, seconds=591.108175
+FASTA survey library: predicted 4100000/6817150 pairs, seconds=598.469100
+FASTA survey library: predicted 4150000/6817150 pairs, seconds=605.884775
+FASTA survey library: predicted 4200000/6817150 pairs, seconds=612.887655
+FASTA survey library: predicted 4250000/6817150 pairs, seconds=620.301521
+FASTA survey library: predicted 4300000/6817150 pairs, seconds=627.370676
+FASTA survey library: predicted 4350000/6817150 pairs, seconds=634.856792
+FASTA survey library: predicted 4400000/6817150 pairs, seconds=641.872932
+FASTA survey library: predicted 4450000/6817150 pairs, seconds=649.275425
+FASTA survey library: predicted 4500000/6817150 pairs, seconds=656.410452
+FASTA survey library: predicted 4550000/6817150 pairs, seconds=663.790164
+FASTA survey library: predicted 4600000/6817150 pairs, seconds=670.880088
+FASTA survey library: predicted 4650000/6817150 pairs, seconds=678.337011
+FASTA survey library: predicted 4700000/6817150 pairs, seconds=685.411309
+FASTA survey library: predicted 4750000/6817150 pairs, seconds=692.906475
+FASTA survey library: predicted 4800000/6817150 pairs, seconds=700.086575
+FASTA survey library: predicted 4850000/6817150 pairs, seconds=707.516238
+FASTA survey library: predicted 4900000/6817150 pairs, seconds=714.571093
+FASTA survey library: predicted 4950000/6817150 pairs, seconds=721.993753
+FASTA survey library: predicted 5000000/6817150 pairs, seconds=729.117727
+FASTA survey library: predicted 5050000/6817150 pairs, seconds=736.540166
+FASTA survey library: predicted 5100000/6817150 pairs, seconds=743.632597
+FASTA survey library: predicted 5150000/6817150 pairs, seconds=751.076692
+FASTA survey library: predicted 5200000/6817150 pairs, seconds=758.569891
+FASTA survey library: predicted 5250000/6817150 pairs, seconds=765.634803
+FASTA survey library: predicted 5300000/6817150 pairs, seconds=773.107834
+FASTA survey library: predicted 5350000/6817150 pairs, seconds=780.166412
+FASTA survey library: predicted 5400000/6817150 pairs, seconds=787.557310
+FASTA survey library: predicted 5450000/6817150 pairs, seconds=794.642189
+FASTA survey library: predicted 5500000/6817150 pairs, seconds=802.046649
+FASTA survey library: predicted 5550000/6817150 pairs, seconds=809.175355
+FASTA survey library: predicted 5600000/6817150 pairs, seconds=816.618409
+FASTA survey library: predicted 5650000/6817150 pairs, seconds=823.734522
+FASTA survey library: predicted 5700000/6817150 pairs, seconds=831.192405
+FASTA survey library: predicted 5750000/6817150 pairs, seconds=838.213656
+FASTA survey library: predicted 5800000/6817150 pairs, seconds=845.668895
+FASTA survey library: predicted 5850000/6817150 pairs, seconds=852.744986
+FASTA survey library: predicted 5900000/6817150 pairs, seconds=860.173082
+FASTA survey library: predicted 5950000/6817150 pairs, seconds=867.209708
+FASTA survey library: predicted 6000000/6817150 pairs, seconds=874.611442
+FASTA survey library: predicted 6050000/6817150 pairs, seconds=881.665145
+FASTA survey library: predicted 6100000/6817150 pairs, seconds=888.989293
+FASTA survey library: predicted 6150000/6817150 pairs, seconds=896.253415
+FASTA survey library: predicted 6200000/6817150 pairs, seconds=903.626121
+FASTA survey library: predicted 6250000/6817150 pairs, seconds=910.962834
+FASTA survey library: predicted 6300000/6817150 pairs, seconds=917.995713
+FASTA survey library: predicted 6350000/6817150 pairs, seconds=925.396569
+FASTA survey library: predicted 6400000/6817150 pairs, seconds=932.413817
+FASTA survey library: predicted 6450000/6817150 pairs, seconds=940.068850
+FASTA survey library: predicted 6500000/6817150 pairs, seconds=947.011569
+FASTA survey library: predicted 6550000/6817150 pairs, seconds=954.363576
+FASTA survey library: predicted 6600000/6817150 pairs, seconds=961.275152
+FASTA survey library: predicted 6650000/6817150 pairs, seconds=968.554162
+FASTA survey library: predicted 6700000/6817150 pairs, seconds=975.593226
+FASTA survey library: predicted 6750000/6817150 pairs, seconds=982.977608
+FASTA survey library: predicted 6800000/6817150 pairs, seconds=989.924035
+FASTA survey library: predicted 6817150/6817150 pairs, seconds=992.639770
+FASTA survey library: /nfs/research/juan/singj/opendia/fasta-20261128/cache_cc/CcV1/human_fdrbench.candidates.parquet precursors=13604010 panel_pairs=38563 dropped_without_fragments=53708 seconds=993.036387
+FASTA survey: library precursors=13604010 calibration pairs=38563
+FASTA survey: run 1/1: /nfs/research/juan/singj/opendia/entlib-hela-20261118/data/20200505_Evosep_200SPD_SG06-16_MLHeLa_200ng_py8_S3-A1_1_2737.d
+  Calibration: passes=1 used anchors=213 rss_mb=13709 peak_mb=16125
+FASTA prefilter: kept 800000 of 6855713 pairs (5531653 with a survey candidate)
+FASTA final library: predicting MS2 for 800000 pairs (7419 calibration panel pairs first)
+FASTA final library: /nfs/research/juan/singj/opendia/fasta-20261128/cache_cc/CcV1/human_fdrbench.library.parquet pairs=771321 (dropped below 3 fragments: 28679) fragments=15916617 seconds=135.123606
+FASTA library: calibration pairs=7419
+  Calibration: passes=1 used anchors=220 rss_mb=2416 peak_mb=34670
+  Claim competition: first-pass claimants target=14731 decoy=146 at q <= 0.010000 rss_mb=8485 peak_mb=34670
+  Claim competition: claimant windows=15551 of 6027225 rss_mb=9945 peak_mb=34670
+Combined: 15347 target precursors at global q <= 0.010000, 15347 run-level rows; seconds=2687.451566

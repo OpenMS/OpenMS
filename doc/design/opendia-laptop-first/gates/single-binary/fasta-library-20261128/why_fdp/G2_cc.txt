@@ -1,0 +1,7 @@
+{
+ "windows": 6027225,
+ "share_i_nclaim_pos": 0.9993200851137961,
+ "share_cc_nclaim_pos": 0.3403768732708668,
+ "ratio": 0.3406084580318496,
+ "pass": true
+}

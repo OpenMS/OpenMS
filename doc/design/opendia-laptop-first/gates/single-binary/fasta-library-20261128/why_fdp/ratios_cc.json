@@ -1,0 +1,72 @@
+{
+ "candidates_CcV1": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_CcV1": {
+  "entrapment_targets": 377532,
+  "human_targets": 393789,
+  "ratio": 0.9587164699877345
+ },
+ "candidates_CcV1_s1": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_CcV1_s1": {
+  "entrapment_targets": 377532,
+  "human_targets": 393789,
+  "ratio": 0.9587164699877345
+ },
+ "candidates_CcP": {
+  "entrapment_targets": 3427194,
+  "human_targets": 3428519,
+  "ratio": 0.9996135357569843
+ },
+ "library_CcP": {
+  "entrapment_targets": 356402,
+  "human_targets": 367294,
+  "ratio": 0.9703452819811922
+ },
+ "candidates_CcPp": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_CcPp": {
+  "entrapment_targets": 330075,
+  "human_targets": 410729,
+  "ratio": 0.8036320785724894
+ },
+ "candidates_CcF": {
+  "entrapment_targets": 3427194,
+  "human_targets": 3428519,
+  "ratio": 0.9996135357569843
+ },
+ "library_CcF": {
+  "entrapment_targets": 3026240,
+  "human_targets": 3028139,
+  "ratio": 0.9993728821563344
+ },
+ "candidates_Ce": {
+  "entrapment_targets": 2023491,
+  "human_targets": 3433231,
+  "ratio": 0.5893838777524728
+ },
+ "library_Ce": {
+  "entrapment_targets": 1835712,
+  "human_targets": 3031266,
+  "ratio": 0.6055925148106435
+ },
+ "candidates_CcPep": {
+  "entrapment_targets": 2010917,
+  "human_targets": 3406940,
+  "ratio": 0.5902413896340998
+ },
+ "library_CcPep": {
+  "entrapment_targets": 101674,
+  "human_targets": 638605,
+  "ratio": 0.15921265884232036
+ }
+}

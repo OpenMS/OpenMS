@@ -1,0 +1,84 @@
+CcV1     N  15347 (before  14994)  N_e  119 ( 129)  FDP_c 1.55 % (1.27-1.83; before 1.72 %)  human x1.024  wall 2694 s  rss 33.9 GB
+CcV1_s1  N  15272 (before  14774)  N_e  123 ( 118)  FDP_c 1.61 % (1.33-1.90; before 1.60 %)  human x1.034  wall 2728 s  rss 33.9 GB
+CcP      N  11411 (before  11120)  N_e   71 (  85)  FDP_c 1.24 % (0.96-1.53; before 1.53 %)  human x1.028  wall 1715 s  rss 35.0 GB
+CcPp     N  20714 (before  20258)  N_e  135 ( 149)  FDP_c 1.30 % (1.08-1.52; before 1.47 %)  human x1.023  wall 2393 s  rss 33.9 GB
+CcF      N   8075 (before   8074)  N_e   49 (  49)  FDP_c 1.21 % (0.87-1.55; before 1.21 %)  human x1.000  wall 10274 s  rss 74.7 GB
+Ce       N   9245 (before   9270)  N_e   49 (  56)  FDP_c 1.43 % (1.03-1.83; before 1.63 %)  human x0.998  wall 7510 s  rss 57.5 GB
+CcPep    N  23770 (before  23546)  N_e   75 (  82)  FDP_c 0.85 % (0.66-1.04; before 0.94 %)  human x1.010  wall 2255 s  rss 25.5 GB
+{
+ "K1": {
+  "excess_before": 0.003659250000000001,
+  "excess_after": 0.0021390318763709563,
+  "limit": 0.0018296250000000005,
+  "CcV1_minus_CcF": [
+   0.003373993486937529,
+   -0.0010214870253858477,
+   0.007769473999260906
+  ],
+  "pass": false
+ },
+ "K2": {
+  "CcF": {
+   "after": 0.012138568924967567,
+   "before": 0.01214,
+   "pass": true
+  },
+  "Ce": {
+   "after": 0.014292878966304623,
+   "before": 0.016291,
+   "pass": true
+  },
+  "CcPep": {
+   "after": 0.008500911091907891,
+   "before": 0.009383,
+   "pass": true
+  },
+  "pass": true
+ },
+ "K3": {
+  "CcV1": {
+   "human_after": 15228,
+   "human_before": 14865,
+   "ratio": 1.024419778002018,
+   "pass": true
+  },
+  "CcV1_s1": {
+   "human_after": 15149,
+   "human_before": 14656,
+   "ratio": 1.0336381004366813,
+   "pass": true
+  },
+  "CcP": {
+   "human_after": 11340,
+   "human_before": 11035,
+   "ratio": 1.027639329406434,
+   "pass": true
+  },
+  "CcPp": {
+   "human_after": 20579,
+   "human_before": 20109,
+   "ratio": 1.0233726192252226,
+   "pass": true
+  },
+  "CcF": {
+   "human_after": 8026,
+   "human_before": 8025,
+   "ratio": 1.0001246105919004,
+   "pass": true
+  },
+  "Ce": {
+   "human_after": 9196,
+   "human_before": 9214,
+   "ratio": 0.9980464510527458,
+   "pass": true
+  },
+  "CcPep": {
+   "human_after": 23695,
+   "human_before": 23464,
+   "ratio": 1.0098448687350836,
+   "pass": true
+  },
+  "pass": true
+ },
+ "verdict": "fails (K1)"
+}

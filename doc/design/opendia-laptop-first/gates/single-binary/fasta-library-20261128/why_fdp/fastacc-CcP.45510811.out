@@ -1,0 +1,21 @@
+node hl-codon-cn-048.ebi.ac.uk cpu AMD EPYC 9555 64-Core Processor arm CcP
+a84ed805915b9d4d5d090ed4713f4e5f3819e978514aafeead12e0fd862b26ce  /nfs/research/juan/singj/opendia/fasta-20261128/opendia-fasta-cc-20261128.sif
+4d6272d48b9a25c7761e8a016ddbd7458fc179a870782d675c6300412d4ef20f  /nfs/research/juan/singj/opendia/fasta-20261128/fasta/human_fdrbench.fasta
+CcP exit=0 28:34.54 maxrss_kb=36675256
+FASTA library: /nfs/research/juan/singj/opendia/fasta-20261128/fasta/human_fdrbench.fasta instrument=timsTOF nce=30.000000 im=on prefilter_pairs=800000
+FASTA: proteins=40862 peptides=2630176 skipped_nonstandard=138 seconds=2.044172
+FASTA candidates: target_peptidoforms=3444350 pairs=6855713 target_peptides=2547971 dropped_no_decoy=2470 dropped_collision=5296 seconds=12.418533
+FASTA RT: peptidoforms=6707386 seconds=75.312547
+FASTA 1/K0: precursors=13711426 seconds=163.759993
+FASTA survey library: /nfs/research/juan/singj/opendia/fasta-20261128/cache_cc/CcP/human_fdrbench.candidates.parquet precursors=13711426 panel_pairs=38563 dropped_without_fragments=0 seconds=48.383853
+FASTA survey: library precursors=13711426 calibration pairs=38563
+FASTA survey: run 1/1: /nfs/research/juan/singj/opendia/entlib-hela-20261118/data/20200505_Evosep_200SPD_SG06-16_MLHeLa_200ng_py8_S3-A1_1_2737.d
+  Calibration: passes=1 used anchors=213 rss_mb=14219 peak_mb=16335
+FASTA prefilter: kept 800000 of 6855713 pairs (5666149 with a survey candidate)
+FASTA final library: predicting MS2 for 800000 pairs (6950 calibration panel pairs first)
+FASTA final library: /nfs/research/juan/singj/opendia/fasta-20261128/cache_cc/CcP/human_fdrbench.library.parquet pairs=723696 (dropped below 3 fragments: 76304) fragments=14792101 seconds=132.406409
+FASTA library: calibration pairs=6950
+  Calibration: passes=1 used anchors=231 rss_mb=2469 peak_mb=35815
+  Claim competition: first-pass claimants target=11109 decoy=110 at q <= 0.010000 rss_mb=8064 peak_mb=35815
+  Claim competition: claimant windows=11697 of 5533547 rss_mb=9272 peak_mb=35815
+Combined: 11411 target precursors at global q <= 0.010000, 11411 run-level rows; seconds=1708.198238
