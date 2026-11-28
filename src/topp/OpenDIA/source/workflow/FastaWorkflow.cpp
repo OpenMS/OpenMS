@@ -219,7 +219,8 @@ namespace OpenMS::OpenDIA
                       "\nmz=" + number(c.min_mz) + "-" + number(c.max_mz) + "\nfixed=" + join(c.fixed_mods) + "\nvariable=" +
                       join(c.variable_mods) + "\nmax_variable=" + std::to_string(c.max_variable_mods) + "\ninstrument=" + p.instrument +
                       "\nnce=" + number(p.nce) + "\nim=" + (p.predict_im ? "1" : "0") + "\nfragment_mz=" + number(f.min_mz) + "-" +
-                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\npredicted_survey=1\n" +
+                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\n" +
+                      (f.predicted_survey ? "predicted_survey=1\n" : "") +
                       modelKey(p, "peptdeep_rt_dynamic.onnx") + modelKey(p, "peptdeep_ms2_dynamic.onnx") +
                       (p.predict_im ? modelKey(p, "peptdeep_ccs_dynamic.onnx") : std::string()) + "openms=" + VersionInfo::getVersion() +
                       " " + VersionInfo::getRevision() + "\n";
