@@ -119,3 +119,6 @@ Bruker's SDK is not needed: m/z and ion mobility are computed from the calibrati
 file. If Bruker's SDK library (``timsdata.dll`` or ``libtimsdata.so``) is installed, set
 ``config.bruker_sdk_path``, or the environment variable ``OPENMS_BRUKER_SDK_PATH``, to its path
 to convert ion mobility with Bruker's own code.
+
+MALDI imaging runs of timsTOF instruments are read with :py:class:`~.BrukerTimsImagingFile`, which also
+provides the position of every pixel; see :doc:`ms_imaging`.

@@ -24,7 +24,8 @@ namespace OpenMS
 
       This file adapter exposes the internal MzIdentML processing capabilities to the library. The file
       adapter interface is kept the same as idXML file adapter for downward capability reasons.
-      For now, read-in will be performed with DOM write-out with STREAM
+      Files are read with a SAX2 parser (Internal::MzIdentMLSAXHandler), one @c SpectrumIdentificationResult
+      at a time, and written as a stream (Internal::MzIdentMLHandler).
 
       @note due to the limited capabilities of idXML/PeptideIdentification/ProteinIdentification not all
         MzIdentML features can be supported. Development for these structures will be discontinued, a new

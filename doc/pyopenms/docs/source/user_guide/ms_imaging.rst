@@ -45,6 +45,38 @@ Pixel coordinates start at 0. The spectrum of the top-left pixel is:
 
     8399
 
+An :py:class:`~.MSImagingExperiment` is also a container of its pixels: ``len(img)`` is the number of pixels, and
+``img[i]`` and a ``for`` loop return the spectra in the order of the pixels of the geometry. This is not always the
+order of the spectra in the file, because the geometry leaves out spectra without a pixel, such as those of other
+planes. Without a geometry, an experiment has no pixels, even if it holds spectra.
+
+.. code-block:: python
+    :linenos:
+
+    print(len(img))
+    print(sum(spectrum.size() for spectrum in img))
+
+.. code-block:: output
+
+    9
+    75591
+
+``img[i]`` and ``getSpectrum(x, y)`` return copies, so changing them does not change the experiment. To change a
+spectrum in place, use ``spectrum_view(i)`` or ``spectrum_view(x, y)``:
+
+.. code-block:: python
+    :linenos:
+
+    img.spectrum_view(0, 0).setMetaValue("checked", "yes")
+    print(img.getSpectrum(0, 0).getMetaValue("checked"))
+
+.. code-block:: output
+
+    yes
+
+Likewise, ``experiment_view()`` and ``geometry_view()`` give access to the spectra and the geometry that the
+experiment holds, whereas ``getMSExperiment()`` and ``getGeometry()`` return copies of them.
+
 Ion images
 **********
 
@@ -63,15 +95,28 @@ width), for example to show it with matplotlib's ``imshow``:
 
     (3, 3)
 
-A region limits the image to part of the pixels. Regions belong to the geometry, so add them to a copy of it and
-set the copy:
+``get_data()`` returns a copy. ``data_view()`` returns a view of the same shape that shares its memory with the
+image, so that the image can be changed in place, for example to normalize it:
+
+.. code-block:: python
+    :linenos:
+
+    view = ion.data_view()
+    view /= view.max()
+    print(ion.get_data().max())
+
+.. code-block:: output
+
+    1.0
+
+A region limits the image to part of the pixels. Regions belong to the geometry, so add them through
+``geometry_view()``:
 
 .. code-block:: python
     :linenos:
 
     left = oms.MSImagingRegion.rectangle(1, "left", 0, 0, 1, 2)  # id, name, min x, min y, max x, max y
-    geometry.addRegion(left)
-    img.setGeometry(geometry)
+    img.geometry_view().addRegion(left)
     ion_left = img.extractIonImage(450.0, 10.0, 1)
     print(ion_left.get_mask().sum())
 
@@ -102,6 +147,32 @@ Like :py:class:`~.MSImagingExperiment`, it maps only the plane ``z = 1`` to pixe
 an error for other values of ``z``, and ``extractIonImage`` leaves those spectra out. ``getSpectrum(i)`` reads any
 spectrum by its index, and ``getIndex(i)`` returns its coordinates (``x``, ``y`` and ``z``) without reading the
 peaks.
+
+``len(on_disc)``, ``on_disc[i]`` and a ``for`` loop follow the pixels, as they do for an
+:py:class:`~.MSImagingExperiment`; every access reads the spectrum from the ``.ibd`` file. ``getNrSpectra()`` and
+``getSpectrum(i)`` count all spectra of the file instead, so ``on_disc[i]`` and ``getSpectrum(i)`` can be different
+spectra.
+
+Bruker timsTOF imaging data
+***************************
+
+:py:class:`~.BrukerTimsImagingFile` reads the ``.d`` directory (or ``.d.zip`` archive) of a MALDI imaging run of a
+timsTOF instrument into an :py:class:`~.MSImagingExperiment`. Each frame becomes the spectrum of one pixel, and
+the pixel coordinates come from the metadata of the run. Like :py:class:`~.BrukerTimsFile` (see
+:doc:`vendor_formats`), it is only available if OpenMS was built with ``WITH_OPENTIMS``, which holds for the
+pyOpenMS wheels. The example reads ``my_imaging_run.d``; use one of your own data sets instead.
+
+.. code-block:: python
+    :linenos:
+
+    if oms.BrukerTimsImagingFile.isImagingDataset("my_imaging_run.d"):
+        tims_img = oms.BrukerTimsImagingFile().load("my_imaging_run.d")
+        ion = tims_img.extractIonImage(450.0, 10.0)
+
+Data sets with more than one section (several values of ``z``) are not supported. A
+:py:class:`~.BrukerTimsImagingFile.Config` passed to ``load`` changes how the frames are read: its
+``inner_config`` is a :py:class:`~.BrukerTimsFile.Config`. If that limits the frames that are read, for example
+with ``frame_id_min`` and ``frame_id_max``, the pixels of the other frames are missing from the image.
 
 Writing imzML
 *************
