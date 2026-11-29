@@ -1,6 +1,6 @@
 # RESULT_K0_COST: direct K = 0 library path
 
-Written 29 November 2026 after the real-data K = 0 check started. This note records the library-equivalence gate for the cost fix. The downstream OpenDIA search was still running when the note was written, so the final `precursors.tsv` comparison is intentionally not claimed here.
+Written 29 November 2026 after the real-data K = 0 check completed. This note records the full real-data equivalence gate for the cost fix.
 
 ## Change
 
@@ -18,7 +18,7 @@ This removes the unused top-six survey MS2 prediction for all 6,855,713 pairs. I
 - Calibration panel: 38,563 pairs.
 - Direct final MS2 prediction: 1,101.250821 seconds, including the final writer's completion message.
 
-The two completed library outputs are byte-identical to the read-only PLAN_GENERALIZE D K = 0 cache:
+The two library outputs are byte-identical to the read-only PLAN_GENERALIZE D K = 0 cache:
 
 | output | SHA256 |
 |---|---|
@@ -27,10 +27,18 @@ The two completed library outputs are byte-identical to the read-only PLAN_GENER
 
 The same SHA256 was obtained for each file in both `generalize/cache/D_K0/` and `generalize/k0check/cache/`, and `cmp` reported `SAME_BYTES` for both files.
 
+The complete downstream output is also byte-identical:
+
+| output | SHA256 |
+|---|---|
+| `precursors.tsv` | `b8a24921f0d9dadb49e26a3e259e622509c85d0620e4ceeede2eac25936a8e69` |
+
+`cmp` reported `SAME_BYTES precursors.tsv` between `generalize/runs/D_K0/` and the direct K = 0 run.
+
 ## Cost comparison
 
-The old PLAN_GENERALIZE D K = 0 run took 3:14:39 wall time. The direct route avoids the unused survey prediction stage, which was observed to take about 1,101 seconds, or 18 minutes 21 seconds, on this same input and configuration. The direct route's end-to-end wall time and precursor-table comparison are recorded separately when the downstream run exits.
+The old PLAN_GENERALIZE D K = 0 run took 3:14:39 wall time. The direct route took 2:50:29 wall time, saving 24 minutes 10 seconds end to end. The direct route avoids the unused survey prediction stage, which took 1,101.250821 seconds, or 18 minutes 21 seconds, on this same input and configuration. Peak resident memory was 77,673,556 kB.
 
 ## Caveat
 
-This gate proves real-data equivalence of the final and search libraries, which is the output consumed by the subsequent workflow. It does not substitute for the pending full-run `precursors.tsv` comparison. No label-dependent rule or post-search filter is involved.
+This gate proves real-data equivalence of the final and search libraries and the complete downstream `precursors.tsv` output. No label-dependent rule or post-search filter is involved.
