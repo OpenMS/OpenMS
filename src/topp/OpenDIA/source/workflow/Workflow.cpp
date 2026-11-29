@@ -113,6 +113,30 @@ namespace OpenMS::OpenDIA
       return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
     }
 
+    double calibrationR2(const CalibrationResult& calibration)
+    {
+      double mean = 0.0;
+      std::size_t count = 0;
+      for (const auto& anchor : calibration.anchors)
+      {
+        if (!anchor.used || !std::isfinite(anchor.run_rt)) continue;
+        mean += anchor.run_rt;
+        ++count;
+      }
+      if (count < 2) return std::numeric_limits<double>::quiet_NaN();
+      mean /= static_cast<double>(count);
+      double total = 0.0;
+      double residual = 0.0;
+      for (const auto& anchor : calibration.anchors)
+      {
+        if (!anchor.used || !std::isfinite(anchor.run_rt)) continue;
+        const double predicted = calibration.runRT(anchor.library_rt);
+        total += (anchor.run_rt - mean) * (anchor.run_rt - mean);
+        residual += (anchor.run_rt - predicted) * (anchor.run_rt - predicted);
+      }
+      return total > 0.0 ? 1.0 - residual / total : 1.0;
+    }
+
     /// Query list for StreamSearch from the library calibrated by @p cal (RTs shifted by @p rt_correction when given), in
     /// the order of the former calibrated-library sort (precursor m/z, product m/z, RT, transition ID, precursor ID).
     std::vector<TransitionQuery> makeQueries(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction)
@@ -647,6 +671,7 @@ namespace OpenMS::OpenDIA
       return out.fragments != 0;
     };
     std::vector<std::pair<std::string, double>> anchors;  // used anchors: precursor id, run RT
+    double rt_r2 = std::numeric_limits<double>::quiet_NaN();
     {
       CalibrationOptions copt = options_.calibration;
       std::optional<CalibrationResult> calibrated;
@@ -681,6 +706,7 @@ namespace OpenMS::OpenDIA
       std::ostringstream json;
       writeCalibrationJSON(*calibrated, copt, json);
       result.calibration_json = json.str();
+      rt_r2 = calibrationR2(*calibrated);
       std::istringstream in(result.calibration_json);
       result.calibration = readCalibrationRT(in, path);
       for (const auto& a : calibrated->anchors)
@@ -691,8 +717,10 @@ namespace OpenMS::OpenDIA
       result.calibration.im_tolerance *= options_.im_tolerance_scale;
     const CalibrationRT& cal = result.calibration;
     if (!cal.has_ms2) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Calibration has no fragment mass model", path);
-    say("Calibration: rt_tolerance_s=" + std::to_string(cal.tolerance_s) + " ms2_offset_ppm=" + std::to_string(cal.ms2_offset_ppm) +
-        " ms2_tolerance_ppm=" + std::to_string(cal.ms2_tolerance_ppm) + " boundary_half_widths=" + std::to_string(cal.boundary_half_widths) +
+    say("Calibration fit: anchors=" + std::to_string(anchors.size()) + " rt_r2=" + std::to_string(rt_r2) +
+        " rt_tolerance_s=" + std::to_string(cal.tolerance_s) + " ms2_offset_ppm=" + std::to_string(cal.ms2_offset_ppm) +
+        " ms2_tolerance_ppm=" + std::to_string(cal.ms2_tolerance_ppm) + " im_tolerance=" +
+        (cal.has_im ? std::to_string(cal.im_tolerance) : "NA") + " boundary_half_widths=" + std::to_string(cal.boundary_half_widths) +
         " seconds=" + std::to_string(seconds(t_run)));
     return anchors;
   }

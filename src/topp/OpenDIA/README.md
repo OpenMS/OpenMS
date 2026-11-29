@@ -9,10 +9,18 @@ or external identifications are used.
 OpenDIA -in run1.raw run2.raw ... -lib library.pqp [-scoring_lib library12.pqp] -out_dir results -threads 8
 ```
 
+### Logging
+
+The default `-debug 0` output is a concise run summary. It reports library construction or loading, run progress,
+calibration anchors and fit quality, calibrated RT/mass/mobility tolerances, candidate search and scoring totals,
+one-percent-FDR precursor/peptide/protein counts, output timing, and the overall analysis time. Use `-debug 1` through
+`-debug 9` for stage details without memory diagnostics, or `-debug 10` for the full diagnostic log including memory
+and scorer diagnostics.
+
 Per run:
 1. **Calibration**, identification-free: library RT to run RT map and tolerance, fragment m/z offset and fitted ppm
    tolerance, 1/K0 line, peak-boundary cap. A windowed second pass runs when the whole-run pass finds too few anchors.
-   The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-im_tolerance_scale`; PLAN_IMNARROW,
+   The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-im_tolerance_scale 1` restores
    the calibrated width.
 2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 5 peaks per precursor.
@@ -39,7 +47,7 @@ Per run:
 Decoys come from the library, or with `-decoys predict` (`-decoy_model_dir`, `-decoy_cache`) pseudo-reversed decoys are
 predicted like the targets.
 
-**FASTA library** (`-fasta` instead of `-lib`; needs a WITH_ONNX build; PLAN_FASTA):
+**FASTA library** (`-fasta` instead of `-lib`; needs a WITH_ONNX build):
 
 ```
 OpenDIA -in run1.d run2.d ... -fasta human.fasta -prefilter_pairs K -out_dir results -threads 16
@@ -74,7 +82,7 @@ library also the search settings, K and each run's path and size). A file whose 
 for prediction once (`-library_cache`, default `out_dir`). `-survey_only` stops after the survey and logs the full survey path (the file name holds the key hash).
 
 Caveat: the survey uses the same runs as the analysis. Selection by max(target, decoy) keeps a null pair's target and
-decoy exchangeable, but the entrapment check in PLAN_FASTA is the evidence that this holds in practice.
+decoy exchangeable, and this behavior is checked on entrapment data.
 
 **Library format.** `-lib` and `-scoring_lib` take a PQP or an OpenDIA Parquet library (`.parquet`). A PQP of at least
 100,000 fragments is converted once, without any option: `<stem>.opendia.parquet` is written next to it (temporary name,
@@ -115,8 +123,7 @@ areas are unchanged by the export layer.
 | `<run>.calibration.json` | Full calibration sidecar |
 | `parameters.ini` | Effective CLI parameters, including libraries, seed, threads and reporting cuts |
 | `<run>.xipm`, with `-peakmaps_out` | Optional measured MS1/MS2 peak maps for visualization |
-| `<run>.features.tsv`, with `-features_out` | Optional legacy-style scorer-feature dump |
-| `legacy/`, with `-legacy_outputs` | Original per-run and filtered combined precursor TSVs, for exact comparisons |
+| `<run>.features.tsv`, with `-features_out` | Optional scorer-feature dump |
 
 `-output_format tsv|parquet|both` chooses the high-level table/matrix formats. The default is TSV. QPX and XIPM
 remain Parquet regardless of this option. The precursor table includes original precursor ID, modified and
@@ -194,7 +201,7 @@ result:
 - `i_dlibcos`: the change in that cosine;
 - `i_nclaim`: log(1 + claimants).
 
-**Validation** (`gap-20261114`, PLAN_GAP arm I; Astral entrapment raws 01/02, 12-fragment DIALibGen library):
+**Validation** (Astral entrapment raws 01/02, 12-fragment DIALibGen library):
 - **Python prototype:** added to the prototype's scorer, it raised N at entrapment FDP 1 % from 1694 / 1628 to 1879 / 1921 (frozen seed).
 - **C++ implementation:**
   - +143..+185 (raw01) and +260..+367 (raw02) at 1 % over five training seeds, against +118..+185 and +199..+351 for the Python features.
