@@ -1,0 +1,2 @@
+category-D diag dry run (label-blind gate, passes): 45541623
+category-D diag main: 45541873
