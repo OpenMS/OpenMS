@@ -31,7 +31,7 @@ namespace OpenMS::OpenDIA
 
   struct FastaLibraryPaths
   {
-    std::string candidates;   ///< Survey library: every pair, top 6 predicted fragments.
+    std::string candidates;   ///< Survey library: every pair, top 6 predicted fragments (may be absent with K = 0).
     std::string survey;       ///< Survey statistics TSV (empty without prefilter).
     std::string library;      ///< Final library (N fragments), empty with survey_only.
     std::string search;       ///< Final search library (top 6), empty with survey_only.
@@ -41,7 +41,9 @@ namespace OpenMS::OpenDIA
   /**
     @brief Build (or reuse from FastaLibraryOptions::cache_dir) the fixed library of a FASTA for @p runs.
 
-    1. The candidates parquet file contains candidates with PeptDeep RT (and 1/K0) and survey fragments.
+    1. With K > 0 (or survey_only), the candidates parquet file contains candidates with PeptDeep RT (and 1/K0) and survey fragments.
+       With K = 0 the survey library is not needed: the final library is written from the candidates directly (an
+       existing survey library with a matching key is reused instead; both routes keep the same pairs).
     2. With K > 0, the survey TSV contains per-pair largest search co-elution of target and decoy over all runs
        (RunAnalysis::survey with @p run_options, calibration restricted to the panel pairs).
     3. The final library parquet and final search-library parquet contain predicted MS2 for the selected pairs.
