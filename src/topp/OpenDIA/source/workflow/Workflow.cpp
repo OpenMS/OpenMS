@@ -1051,6 +1051,9 @@ namespace OpenMS::OpenDIA
     // Claim competition (second pass only): per window its precursor's first-pass claimant rank (NaN = not a claimant)
     // and peptide family. A precursor's own rank is also the bar a claimant must beat.
     const bool claims_on = claim_rank != nullptr;
+    // Sibling competition (every pass, rank-free): per window its precursor's m/z and charge for the isobaric test.
+    const bool siblings_on = options_.sibling_competition;
+    std::vector<float> sibling_block(siblings_on ? n * InterferenceResolver::FEATURES : 0, 0.0f);
     std::vector<float> claim_block(claims_on ? n * InterferenceResolver::FEATURES : 0, 0.0f);
     std::vector<double> window_rank, window_own;
     std::vector<std::uint64_t> window_family;
@@ -1373,6 +1376,30 @@ namespace OpenMS::OpenDIA
           for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
             claim_block[members[j] * InterferenceResolver::FEATURES + k] = group_claims[j * InterferenceResolver::FEATURES + k];
       }
+      if (siblings_on)
+      {
+        std::vector<double> gm(members.size());
+        std::vector<int> gc(members.size());
+        std::vector<std::uint64_t> gf(members.size());
+        for (std::size_t j = 0; j < members.size(); ++j)
+        {
+          const auto& p = lib.precursors[windows[members[j]].precursor];
+          gm[j] = p.mz;
+          gc[j] = p.charge;
+          gf[j] = p.family_seed;
+        }
+        InterferenceResolver::ClaimFilter sf;
+        sf.family = &gf;
+        sf.precursor_mz = &gm;
+        sf.charge = &gc;
+        sf.isobaric_ppm = options_.sibling_ppm;
+        const auto group_siblings = InterferenceResolver::compute(rp, gw, cal.ms2_tolerance_ppm,
+                                                                  2.0 * options_.grid_half_width_s / InterferenceResolver::BINS, group_threads,
+                                                                  nullptr, cal.has_im ? 2.0 * cal.im_tolerance : 0.0, &sf);
+        for (std::size_t j = 0; j < members.size(); ++j)
+          for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
+            sibling_block[members[j] * InterferenceResolver::FEATURES + k] = group_siblings[j * InterferenceResolver::FEATURES + k];
+      }
       st.interference_s = seconds(t_i);
     };
     {
@@ -1460,6 +1487,8 @@ namespace OpenMS::OpenDIA
     auto names = runFeatureNames();
     if (claims_on)
       for (const char* s : InterferenceResolver::claimFeatureNames()) names.emplace_back(s);
+    if (siblings_on)
+      for (const char* s : InterferenceResolver::siblingFeatureNames()) names.emplace_back(s);
     const std::size_t d = names.size();
     result.feature_names = names;
     // Capacity for the sibling columns added after the first scorer pass, so widening never reallocates (untouched
@@ -1505,6 +1534,8 @@ namespace OpenMS::OpenDIA
         for (std::size_t k = 0; k < MATCHED_FILTER_FEATURES; ++k) f[o++] = mf_block[i * MATCHED_FILTER_FEATURES + k];
         if (claims_on)
           for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k) f[o++] = claim_block[i * InterferenceResolver::FEATURES + k];
+        if (siblings_on)
+          for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k) f[o++] = sibling_block[i * InterferenceResolver::FEATURES + k];
       }
     }
     say("Features: " + std::to_string(d) + " per window, noise=" + std::to_string(noise) + " seconds=" + std::to_string(seconds(t_features)) +
@@ -1516,6 +1547,7 @@ namespace OpenMS::OpenDIA
     std::vector<FragmentGrid::Values>().swap(core_areas);
     std::vector<float>().swap(interference);
     std::vector<float>().swap(claim_block);
+    std::vector<float>().swap(sibling_block);
     std::vector<FragmentGridCollector::Precursor>().swap(grid_precursors);
     std::vector<InterferenceResolver::Precursor>().swap(resolver_precursors);
     std::vector<float>().swap(boundary);
