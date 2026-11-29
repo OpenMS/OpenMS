@@ -1,0 +1,12 @@
+paired.py vs FDRBench 1.1.1 (-level precursor -fold 1 -pep pairs_fb.txt -score score:1) on CcPp collapsed to best row per (peptide, charge)
+alpha N N_E paired_py | fdrbench_N n_p paired_fdrbench n_p_t_s(E>T>=s) n_p_s_t(E>=s>T) | py n1 n2
+0.001 16060 17 0.001993 | 16060 17 0.001993 1 13 | 13 1
+0.0025 17419 32 0.003502 | 17419 32 0.003502 2 25 | 25 2
+0.005 18413 60 0.006083 | 18413 60 0.006083 2 48 | 48 2
+0.0075 19244 101 0.009925 | 19244 101 0.009925 2 86 | 86 2
+0.01 19785 135 0.01299 | 19785 135 0.01299 2 118 | 118 2
+0.015 20425 193 0.018164 | 20425 193 0.018164 2 174 | 174 2
+0.02 20887 252 0.023316 | 20887 253 0.023412 2 232 | 231 2
+0.03 21548 364 0.032578 | 21548 366 0.03281 3 335 | 334 2
+0.05 22618 607 0.052038 | 22618 609 0.052171 3 565 | 566 2
+alpha>=0.02 differences: LKEESLK and LEEEKEK are shuffled entrapments that are also human peptides (FDRBench: entrapment by pair type; OpenDIA: human protein mapping wins)

@@ -1,0 +1,81 @@
+arm           N   N_E   human   lower    comb  paired     se wall_h   rss
+D_s0      20714   135   20579   0.65%   1.30%   1.24%  0.08   0.66  33.9
+D_s1      15272   123   15149   0.81%   1.61%   1.53%  0.10   0.76  33.9
+H_s0    FAILED_OR_MISSING
+H_s1    FAILED_OR_MISSING
+N2_s0   FAILED_OR_MISSING
+A1_s0   FAILED_OR_MISSING
+A2_s0   FAILED_OR_MISSING
+A3_s0   FAILED_OR_MISSING
+D_K0       8075    49    8026   0.61%   1.21%   1.20%  0.12   2.85  74.7
+H_K0    FAILED_OR_MISSING
+N2_K0   FAILED_OR_MISSING
+A1_K0   FAILED_OR_MISSING
+{
+ "C1": {
+  "per_arm": {
+   "D_s0": {
+    "lower": 0.006517331273534807,
+    "paired": 0.012407067683692189,
+    "limit": 0.011528665108909476,
+    "pass": false
+   },
+   "D_s1": {
+    "lower": 0.008053954950235725,
+    "paired": 0.015256678889470927,
+    "limit": 0.011967406433004292,
+    "pass": false
+   },
+   "H_s0": {
+    "pass": false,
+    "reason": "run failed or missing"
+   },
+   "H_s1": {
+    "pass": false,
+    "reason": "run failed or missing"
+   },
+   "N2_s0": {
+    "pass": false,
+    "reason": "run failed or missing"
+   },
+   "A1_s0": {
+    "pass": false,
+    "reason": "run failed or missing"
+   },
+   "A2_s0": {
+    "pass": false,
+    "reason": "run failed or missing"
+   },
+   "A3_s0": {
+    "pass": false,
+    "reason": "run failed or missing"
+   }
+  },
+  "all_pass": false
+ },
+ "C2": {
+  "D": {
+   "delta": 0.0003946837827633956,
+   "ci95": [
+    -0.0024428482062059304,
+    0.0032322157717327217
+   ],
+   "excess_present": false
+  },
+  "H": null,
+  "N2": null,
+  "A1": null
+ },
+ "C3": {
+  "D": {
+   "human_default": 20579,
+   "human_K0": 8026,
+   "ratio": 2.564041863942188
+  },
+  "H": null,
+  "N2": null,
+  "A1": null
+ }
+}
+selfcheck: no G1
+
