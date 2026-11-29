@@ -728,7 +728,7 @@ namespace OpenMS::OpenDIA
   std::pair<std::vector<SearchCandidate>, std::vector<std::uint32_t>> RunAnalysis::search_(const std::string& path, const CalibrationRT& cal,
                                                                                            const std::vector<double>& rt_correction,
                                                                                            double rt_tolerance_s, const Log& say,
-                                                                                           bool normalized_coelution)
+                                                                                           bool normalized_coelution, std::string_view pass)
   {
     auto& lib = library_;
     const auto t_search = std::chrono::steady_clock::now();
@@ -756,7 +756,8 @@ namespace OpenMS::OpenDIA
       search_to_library.resize(search.precursorCount());
       for (std::size_t p = 0; p < search.precursorCount(); ++p) search_to_library[p] = lib.find(search.precursorId(p));
     }
-    say("Search: candidates=" + std::to_string(candidates.size()) + " seconds=" + std::to_string(seconds(t_search)) + search_io);
+    say("Search: pass=" + std::string(pass) + " candidates=" + std::to_string(candidates.size()) + " seconds=" +
+        std::to_string(seconds(t_search)) + search_io);
     return {std::move(candidates), std::move(search_to_library)};
   }
 
@@ -778,7 +779,7 @@ namespace OpenMS::OpenDIA
     openCache_(say);
     calibrate_(path, result, say, t_run);
     const auto [candidates, search_to_library] =
-      search_(path, result.calibration, {}, result.calibration.tolerance_s, say, options_.survey_normalized_coelution);
+      search_(path, result.calibration, {}, result.calibration.tolerance_s, say, options_.survey_normalized_coelution, "survey");
     Survey survey;
     survey.coelution.assign(library_.precursors.size(), 0.0);
     SearchCandidate none;
@@ -852,7 +853,7 @@ namespace OpenMS::OpenDIA
       say("Peak maps: " + options_.peakmaps_path + " seconds=" + std::to_string(seconds(start)));
     };
     // Steps 2-6.
-    searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run);
+    searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run, nullptr, "initial");
     if (!options_.rt_refine)
     {
       export_maps();
@@ -910,7 +911,7 @@ namespace OpenMS::OpenDIA
     std::vector<RunWindow>().swap(result.windows);
     std::vector<float>().swap(result.features);
     result.feature_names.clear();
-    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank);
+    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
     export_maps();
     return result;
   }
@@ -990,13 +991,13 @@ namespace OpenMS::OpenDIA
   void RunAnalysis::searchAndScore_(const std::string& path, RunResult& result,
                                     const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                                     double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
-                                    const std::vector<double>* claim_rank)
+                                    const std::vector<double>* claim_rank, std::string_view pass)
   {
     auto& lib = library_;
     const CalibrationRT& cal = result.calibration;
 
     // 2. Search with the calibrated library (RTs shifted by the per-precursor correction when given).
-    auto [candidates, search_to_library] = search_(path, cal, rt_correction, rt_tolerance_s, say);
+    auto [candidates, search_to_library] = search_(path, cal, rt_correction, rt_tolerance_s, say, false, pass);
 
     // 3. Population: every candidate of pairs whose best candidate has enough supporting fragments.
     std::vector<std::uint32_t> pair_support(lib.pairs, 0);
@@ -1686,7 +1687,8 @@ namespace OpenMS::OpenDIA
     }
     std::size_t at1 = 0;
     for (std::size_t i = 0; i < n; ++i) at1 += !lib.precursors[windows[i].precursor].decoy && windows[i].q_value <= 0.01;
-    say("Scoring: target precursors at q <= 0.01: " + std::to_string(at1) + " seconds=" + std::to_string(seconds(t_score)) +
+    say("Scoring: pass=" + std::string(pass) + " target precursors at q <= 0.01: " + std::to_string(at1) + " seconds=" +
+        std::to_string(seconds(t_score)) +
         "; run total seconds=" + std::to_string(seconds(t_run)));
   }
 }

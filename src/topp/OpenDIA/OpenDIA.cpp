@@ -430,7 +430,6 @@ protected:
 
   ExitCodes main_(int, const char**) override
   {
-    const auto t0 = std::chrono::steady_clock::now();
     const std::vector<std::string> inputs = getStringList_("in");
     const std::string out_dir = getOutputDirOption("out_dir");
     const double q_cut = getDoubleOption_("q");
@@ -714,12 +713,13 @@ protected:
       }
       return count;
     };
-    logInfo_("Run summary:");
+    logInfo_("");
+    logInfo_("Run summaries:");
     double run_total_seconds = 0.0;
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       run_total_seconds += run_seconds[r];
-      logInfo_("Run summary: run=" + std::filesystem::path(inputs[r]).filename().string() + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
+      logInfo_("Run " + std::filesystem::path(inputs[r]).filename().string() + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
                " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
                " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
                " seconds=" + std::to_string(run_seconds[r]));
@@ -727,11 +727,11 @@ protected:
     std::size_t global_targets = 0;
     for (std::uint32_t p = 0; p < library.precursors.size(); ++p)
       if (!library.precursors[p].decoy && p < global_q.size() && global_q[p] <= q_cut) ++global_targets;
+    logInfo_("");
     logInfo_("Overall: precursors=" + std::to_string(global_targets) + " peptides=" +
              std::to_string(countEntities(quantification.peptides, 0, reporting.peptide_fdr, true)) + " proteins=" +
              std::to_string(countEntities(quantification.protein_groups, 0, reporting.protein_fdr, true)) + " run_seconds=" +
              std::to_string(run_total_seconds));
-    logInfo_("OpenDIA total: seconds=" + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()));
     return EXECUTION_OK;
   }
 
