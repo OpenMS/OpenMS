@@ -168,9 +168,10 @@ protected:
     setValidFormats_("lib", {"pqp", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs (PLAN_FASTA). "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
-                       "survey of every run with theoretical fragments that keeps the -prefilter_pairs best target-decoy pairs (by "
-                       "the larger co-elution of target and decoy, so both are treated alike), then PeptDeep fragment intensities "
-                       "for the kept pairs only. Cached in -library_cache. Needs a WITH_ONNX build", false);
+                       "survey of every run with the top 6 predicted fragments of every pair that keeps the -prefilter_pairs best target-decoy "
+                       "pairs (by the larger co-elution of target and decoy, so both are treated alike, pooled over charge siblings plus "
+                       "0.5 x the protein's top-3 mean), then the -fragments best PeptDeep fragments for the kept pairs. Cached in -library_cache. Needs a "
+                       "WITH_ONNX build", false);
     setValidFormats_("fasta", {"fasta"});
     registerStringOption_("enzyme", "<name>", "Trypsin/P", "FASTA library: digestion enzyme (OpenMS enzyme name)", false);
     registerIntOption_("missed_cleavages", "<n>", 1, "FASTA library: maximum missed cleavages", false);
@@ -211,13 +212,9 @@ protected:
                           "installed models", false, true);
     registerFlag_("survey_only", "Advanced: FASTA library: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
                   "(the log gives the full path, design stage)", true);
-    registerFlag_("survey_predicted", "Advanced: FASTA library: survey with the top 6 predicted fragments of every pair instead of theoretical "
-                  "y ions (MS2 prediction for every candidate; PLAN_SURVEY V1)", true);
     registerFlag_("survey_normalized", "Advanced: FASTA library: survey co-elution on fragments scaled to their own maximum (PLAN_SURVEY V2)", true);
     registerFlag_("survey_features", "Advanced: FASTA library: also write <fasta stem>.survey.features.<key hash>.tsv (best survey candidate per "
                   "precursor and run)", true);
-    registerFlag_("survey_pool", "Advanced: FASTA library: select pairs on the survey statistic pooled over charge siblings plus 0.5 x "
-                  "the protein's top-3 mean (PLAN_SURVEY +pool)", true);
     registerInputFile_("scoring_lib", "<file>", "", "Optional library (PQP or OpenDIA .parquet) with up to 12 scoring fragments per precursor "
                        "(same precursor IDs); default: the search fragments", false);
     setValidFormats_("scoring_lib", {"pqp", "parquet"});
@@ -271,12 +268,6 @@ protected:
     registerFlag_("no_rt_refine", "Advanced: skip the per-run RT refinement (PLAN_RTR): by default a ridge RT correction on sequence composition is fitted from the run's own q<=0.01 IDs after a first pass, then search, extraction and scoring run again with corrected RTs and a narrower RT window (about 1.8-1.9x wall time)", true);
     registerIntOption_("rt_refine_min_ids", "<n>", 500, "Advanced: skip the RT refinement with fewer training IDs", false, true);
     setMinInt_("rt_refine_min_ids", 1);
-    registerFlag_("claim_competition", "Advanced, experimental (PLAN_CLAIM_COMPETITION): in the RT-refined second pass add claim-competition "
-                  "features: shared-fragment signal of each window explained only by first-pass pair winners (q <= claim_q, targets and decoys "
-                  "alike) that outrank it and are of another peptide family", true);
-    registerDoubleOption_("claim_q", "<q>", 0.01, "Advanced, experimental: first-pass pooled q of claim-competition claimants", false, true);
-    setMinFloat_("claim_q", 0.0001);
-    setMaxFloat_("claim_q", 1.0);
     registerFlag_("no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
@@ -506,8 +497,6 @@ protected:
     options.trace_tensor_gb = static_cast<std::size_t>(getIntOption_("trace_tensor_gb"));
     options.rt_refine = !getFlag_("no_rt_refine");
     options.rt_refine_min_ids = static_cast<std::size_t>(getIntOption_("rt_refine_min_ids"));
-    options.claim_competition = getFlag_("claim_competition");
-    options.claim_q = getDoubleOption_("claim_q");
     options.calibration.panel_targets = 40000;
     if (!getFlag_("no_spectrum_cache"))
     {
@@ -592,9 +581,7 @@ protected:
       fo.prefilter_pairs = static_cast<std::size_t>(getIntOption_("prefilter_pairs"));
       fo.panel_pairs = options.calibration.panel_targets;
       fo.survey_only = getFlag_("survey_only");
-      fo.fragments.predicted_survey = getFlag_("survey_predicted");
       fo.survey_features = getFlag_("survey_features");
-      fo.survey_pool = getFlag_("survey_pool");
       options.survey_normalized_coelution = getFlag_("survey_normalized");
       writeLogInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                     (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));

@@ -16,7 +16,7 @@
 
 /**
   FASTA in silico library (PLAN_FASTA): candidates from a FASTA with one pseudo-reversed decoy per target, cheap
-  coordinates (PeptDeep RT, CCS) for all of them, a survey library with theoretical fragments for the data-driven
+  coordinates (PeptDeep RT, CCS) for all of them, a survey library with the top 6 predicted fragments for the data-driven
   prefilter, and the final library with predicted fragment intensities for the kept pairs only.
 */
 namespace OpenMS::OpenDIA::Preparation
@@ -117,13 +117,6 @@ namespace OpenMS::OpenDIA::Preparation
   };
 
   /**
-    @brief The 6 theoretical survey fragments (PLAN_FASTA step 3): y1+ of ordinal 3 .. n-1 in [@p min_mz, @p max_mz],
-    the 6 closest to ordinal 7 (lower first on ties), topped up with b1+ (ordinal 3 .. n-1, closest to 5, lower first).
-    Intensity 1, in selection order.
-  */
-  std::vector<FragmentIon> surveyFragments(const IonLadder& ladder, double min_mz, double max_mz);
-
-  /**
     @brief Final fragments from a PeptDeep MS2 prediction (8 channels per cleavage, b/y at z = 1, 2 first): ordinal >= 3,
     fragment charge <= max(1, min(2, z - 1)), m/z in range, intensity > 0; the top @p count by intensity (ties: lower
     m/z), in that order.
@@ -189,9 +182,6 @@ namespace OpenMS::OpenDIA::Preparation
     double max_mz = 1800.0;
     std::size_t count = 12;        ///< Final library fragments per precursor (at most 99).
     std::size_t min_count = 3;     ///< A pair is dropped if a member has fewer.
-    /// PLAN_SURVEY V1/V3: survey fragments are the top 6 PeptDeep fragments of every pair instead of theoretical
-    /// y ions (slower: MS2 for every candidate). Default off.
-    bool predicted_survey = false;
   };
 
   /// Library RT (100 x PeptDeep RT) for every peptidoform and, with @p settings.predict_im, 1/K0 for every precursor.
@@ -199,8 +189,8 @@ namespace OpenMS::OpenDIA::Preparation
                           const std::function<void(const std::string&)>& log = {});
 
   /**
-    @brief Write the survey library: every pair with survey fragments, except the @p panel pairs, which come first and
-    have their top 6 predicted fragments (so the identification-free calibration sees intensities). The footer key
+    @brief Write the survey library: every pair with its top 6 predicted fragments (PLAN_SURVEY V1). The @p panel pairs
+    (at least 5 fragments per member, for the identification-free calibration) come first; the footer key
     opendia.fasta.panel_precursors holds the number of leading panel precursors.
   */
   void writeSurveyLibrary(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel, const PredictionSettings& settings,
