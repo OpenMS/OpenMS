@@ -1,0 +1,1979 @@
+{
+ "params": {
+  "MZ": 25.0,
+  "IM": 0.05,
+  "PPM": 1e-05,
+  "dry": false
+ },
+ "SbV1": {
+  "accepted_null_pairs": 188,
+  "missing_fragments": 0,
+  "parent_mapped": 188,
+  "T": 124,
+  "D": 64,
+  "by_cat": {
+   "A": {
+    "T": 10,
+    "D": 2,
+    "excess": 8,
+    "share_of_excess": 0.13333333333333333
+   },
+   "B_lib": {
+    "T": 0,
+    "D": 0,
+    "excess": 0,
+    "share_of_excess": 0.0
+   },
+   "B_cut": {
+    "T": 0,
+    "D": 0,
+    "excess": 0,
+    "share_of_excess": 0.0
+   },
+   "C": {
+    "T": 33,
+    "D": 26,
+    "excess": 7,
+    "share_of_excess": 0.11666666666666667
+   },
+   "D": {
+    "T": 81,
+    "D": 36,
+    "excess": 45,
+    "share_of_excess": 0.75
+   }
+  },
+  "Q4_A_targets": {
+   "n": 10,
+   "parent_outscores": 10,
+   "shared_hist": {
+    "0": 0,
+    "1": 0,
+    "2": 0,
+    "3": 1,
+    "4": 5,
+    "5": 3,
+    "6": 1
+   }
+  },
+  "pairs": [
+   {
+    "pid": 1747,
+    "target_pid": 1746,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LVC(UniMod:4)GLLMTGLLLLAVMMGYTQSK",
+    "charge": 3,
+    "apex": 311.3428654954304
+   },
+   {
+    "pid": 9417,
+    "target_pid": 9416,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GPGAC(UniMod:4)PAEPLSAAAQER",
+    "charge": 2,
+    "apex": 116.43799609392175
+   },
+   {
+    "pid": 89735,
+    "target_pid": 89734,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "FGLYWLALALTESLC(UniMod:4)AVLPSFYVGR",
+    "charge": 4,
+    "apex": 323.44940641687793
+   },
+   {
+    "pid": 184048,
+    "target_pid": 184048,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GAWESLLNC(UniMod:4)LLER",
+    "charge": 2,
+    "apex": 310.9884408062011
+   },
+   {
+    "pid": 222532,
+    "target_pid": 222532,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LLQALTLFR",
+    "charge": 2,
+    "apex": 274.91696104185564
+   },
+   {
+    "pid": 257317,
+    "target_pid": 257316,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LPNVGSLYTQVATKYYVSLFLK",
+    "charge": 4,
+    "apex": 307.3705455723787
+   },
+   {
+    "pid": 345189,
+    "target_pid": 345188,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "PSM(UniMod:35)SVTGVDK",
+    "charge": 2,
+    "apex": 87.9454223344388
+   },
+   {
+    "pid": 444029,
+    "target_pid": 444028,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "C(UniMod:4)RVVDTC(UniMod:4)SLSGEMTLVR",
+    "charge": 3,
+    "apex": 166.79978544135457
+   },
+   {
+    "pid": 446702,
+    "target_pid": 446702,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LSSYHFQSK",
+    "charge": 2,
+    "apex": 98.5362685634018
+   },
+   {
+    "pid": 504138,
+    "target_pid": 504138,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "NMLLEVGALFYSAAGGM(UniMod:35)MGVFNATAPK",
+    "charge": 4,
+    "apex": 319.4761571873898
+   },
+   {
+    "pid": 603594,
+    "target_pid": 603594,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ELGQELELLMHK",
+    "charge": 2,
+    "apex": 253.9186422390156
+   },
+   {
+    "pid": 623902,
+    "target_pid": 623902,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "EDLEVGFLDLLVDQYATRADALLR",
+    "charge": 4,
+    "apex": 307.5813855258108
+   },
+   {
+    "pid": 661896,
+    "target_pid": 661896,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "KEHPLTGNNPNEFEFYLWFK",
+    "charge": 4,
+    "apex": 296.53474630726095
+   },
+   {
+    "pid": 698866,
+    "target_pid": 698866,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "SWTGQATLNEPLQLGR",
+    "charge": 2,
+    "apex": 234.9611281703895
+   },
+   {
+    "pid": 796778,
+    "target_pid": 796778,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "NNC(UniMod:4)TTPDSFLEVLELTYGR",
+    "charge": 3,
+    "apex": 313.7463572126091
+   },
+   {
+    "pid": 853028,
+    "target_pid": 853028,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "QETALADTMLEAAMSAHQLK",
+    "charge": 3,
+    "apex": 323.44940641687793
+   },
+   {
+    "pid": 1064278,
+    "target_pid": 1064278,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "KPVLPVFSVR",
+    "charge": 2,
+    "apex": 149.40997907374333
+   },
+   {
+    "pid": 1122570,
+    "target_pid": 1122570,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ELVYEKEEMK",
+    "charge": 2,
+    "apex": 110.66358794394243
+   },
+   {
+    "pid": 1289037,
+    "target_pid": 1289036,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "MELLLAEATSTLKTNEMSQR",
+    "charge": 4,
+    "apex": 309.86926466025693
+   },
+   {
+    "pid": 1355124,
+    "target_pid": 1355124,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "APDLAQDKYWTFYPPLM(UniMod:35)R",
+    "charge": 3,
+    "apex": 266.846774212846
+   },
+   {
+    "pid": 1400095,
+    "target_pid": 1400094,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "DEQDLQLLELASDLKVR",
+    "charge": 3,
+    "apex": 289.633899990323
+   },
+   {
+    "pid": 1463566,
+    "target_pid": 1463566,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ADLGWPHPAVELGM(UniMod:35)PSVTSWFTEK",
+    "charge": 4,
+    "apex": 311.4482627453402
+   },
+   {
+    "pid": 1526686,
+    "target_pid": 1526686,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 5
+    },
+    "tseq": "LEAAGLEAKK",
+    "charge": 2,
+    "apex": 93.5891554542868
+   },
+   {
+    "pid": 1536622,
+    "target_pid": 1536622,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "RTAAPTYDR",
+    "charge": 2,
+    "apex": 82.26476797836987
+   },
+   {
+    "pid": 1591168,
+    "target_pid": 1591168,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "RM(UniMod:35)FLATEQDVDEGALMLLLNNSAK",
+    "charge": 3,
+    "apex": 295.73963183747
+   },
+   {
+    "pid": 1596848,
+    "target_pid": 1596848,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 5
+    },
+    "tseq": "HLQLLAR",
+    "charge": 2,
+    "apex": 123.29976608691308
+   },
+   {
+    "pid": 1609680,
+    "target_pid": 1609680,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "FQPFGM(UniMod:35)VLHFR",
+    "charge": 2,
+    "apex": 241.96377591662338
+   },
+   {
+    "pid": 1714992,
+    "target_pid": 1714992,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "FELGGLGQALM(UniMod:35)GTFLEELYGVLGNRK",
+    "charge": 3,
+    "apex": 309.7644020034786
+   },
+   {
+    "pid": 1807396,
+    "target_pid": 1807396,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "SLKEELER",
+    "charge": 2,
+    "apex": 87.8406271249563
+   },
+   {
+    "pid": 1836456,
+    "target_pid": 1836456,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "EQDGGLAGSVYFKLTLHLFASFEK",
+    "charge": 4,
+    "apex": 311.4482627453402
+   },
+   {
+    "pid": 1836626,
+    "target_pid": 1836626,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "TYFAMMLTMSAR",
+    "charge": 2,
+    "apex": 275.80278684601797
+   },
+   {
+    "pid": 1862682,
+    "target_pid": 1862682,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "SLKEEDLR",
+    "charge": 2,
+    "apex": 90.60256984167474
+   },
+   {
+    "pid": 1975488,
+    "target_pid": 1975488,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "DELYLKLPQR",
+    "charge": 2,
+    "apex": 140.99338146724247
+   },
+   {
+    "pid": 1995204,
+    "target_pid": 1995204,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "KLEEAEEQR",
+    "charge": 2,
+    "apex": 92.83553485412315
+   },
+   {
+    "pid": 2119638,
+    "target_pid": 2119638,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "APQMLLAAPPSVGPAAR",
+    "charge": 2,
+    "apex": 229.70601229300286
+   },
+   {
+    "pid": 2143072,
+    "target_pid": 2143072,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "DGLLLTNVPLFDTESATGK",
+    "charge": 4,
+    "apex": 295.73963183747
+   },
+   {
+    "pid": 2312266,
+    "target_pid": 2312266,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "DLFEEGKEEEK",
+    "charge": 2,
+    "apex": 116.64821934447087
+   },
+   {
+    "pid": 2316052,
+    "target_pid": 2316052,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LLEVPTTERK",
+    "charge": 2,
+    "apex": 100.66191583750471
+   },
+   {
+    "pid": 2441950,
+    "target_pid": 2441950,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 4
+    },
+    "tseq": "KAVLALVK",
+    "charge": 2,
+    "apex": 115.36804767644058
+   },
+   {
+    "pid": 2498944,
+    "target_pid": 2498944,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "NLLQLVLAPC(UniMod:4)RELSTSK",
+    "charge": 4,
+    "apex": 304.6487870747527
+   },
+   {
+    "pid": 2511499,
+    "target_pid": 2511498,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "KSAYFGVQAALVC(UniMod:4)FLVVDGR",
+    "charge": 3,
+    "apex": 323.44940641687793
+   },
+   {
+    "pid": 2532524,
+    "target_pid": 2532524,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "EAARLALSMEHLFSVLAHLNR",
+    "charge": 4,
+    "apex": 294.17638533519863
+   },
+   {
+    "pid": 2578922,
+    "target_pid": 2578922,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "QVLKEELK",
+    "charge": 2,
+    "apex": 105.04496809156404
+   },
+   {
+    "pid": 2585073,
+    "target_pid": 2585072,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "FKEYQSLLQGHK",
+    "charge": 3,
+    "apex": 126.57220125686558
+   },
+   {
+    "pid": 2644181,
+    "target_pid": 2644180,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "EGSC(UniMod:4)TVLK",
+    "charge": 2,
+    "apex": 78.16250145598177
+   },
+   {
+    "pid": 2772740,
+    "target_pid": 2772740,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LLQLEDELREDEEVAR",
+    "charge": 3,
+    "apex": 206.93040446090572
+   },
+   {
+    "pid": 2965488,
+    "target_pid": 2965488,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 4
+    },
+    "tseq": "LLLNNLDNLR",
+    "charge": 2,
+    "apex": 209.43592076995512
+   },
+   {
+    "pid": 3013602,
+    "target_pid": 3013602,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LLQLLPVLDHK",
+    "charge": 2,
+    "apex": 276.4731686856869
+   },
+   {
+    "pid": 3027194,
+    "target_pid": 3027194,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "DLLQLEGVDM(UniMod:35)LASLLSPVC(UniMod:4)SVR",
+    "charge": 3,
+    "apex": 311.2414631781759
+   },
+   {
+    "pid": 3260415,
+    "target_pid": 3260414,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "ELLVLFPK",
+    "charge": 2,
+    "apex": 259.7656318902545
+   },
+   {
+    "pid": 3277539,
+    "target_pid": 3277538,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LAAFVNYPELSDVSK",
+    "charge": 2,
+    "apex": 310.3574091851494
+   },
+   {
+    "pid": 3308914,
+    "target_pid": 3308914,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GQTLLHEGHK",
+    "charge": 2,
+    "apex": 82.36929985014964
+   },
+   {
+    "pid": 3309866,
+    "target_pid": 3309866,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "NTDGTVLGLALRGLAATALDYLALPENK",
+    "charge": 4,
+    "apex": 303.76259734844217
+   },
+   {
+    "pid": 3489174,
+    "target_pid": 3489174,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "VTNLLRPGDEK",
+    "charge": 2,
+    "apex": 105.69249321568172
+   },
+   {
+    "pid": 3489176,
+    "target_pid": 3489176,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "VTNLLRPGDEK",
+    "charge": 3,
+    "apex": 105.69249321568172
+   },
+   {
+    "pid": 3530136,
+    "target_pid": 3530136,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LDFTHTEQRYQR",
+    "charge": 3,
+    "apex": 118.79847256507927
+   },
+   {
+    "pid": 3553159,
+    "target_pid": 3553158,
+    "decoy_won": true,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 0
+    },
+    "tseq": "PSYTELELMTK",
+    "charge": 2,
+    "apex": 188.85130021964378
+   },
+   {
+    "pid": 3553161,
+    "target_pid": 3553160,
+    "decoy_won": true,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 0
+    },
+    "tseq": "PSYTELELMTK",
+    "charge": 3,
+    "apex": 187.74382999175998
+   },
+   {
+    "pid": 3785586,
+    "target_pid": 3785586,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 3
+    },
+    "tseq": "EDMAAETEEAR",
+    "charge": 2,
+    "apex": 96.17299801470342
+   },
+   {
+    "pid": 3785964,
+    "target_pid": 3785964,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 5
+    },
+    "tseq": "LKEEELEAR",
+    "charge": 2,
+    "apex": 97.66833330107579
+   },
+   {
+    "pid": 3786020,
+    "target_pid": 3786020,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "EAEMEHERELHK",
+    "charge": 3,
+    "apex": 74.5839271158656
+   },
+   {
+    "pid": 4056463,
+    "target_pid": 4056462,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "SSLGTDER",
+    "charge": 2,
+    "apex": 81.73855707947337
+   },
+   {
+    "pid": 4137576,
+    "target_pid": 4137576,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "QLEKEQTAELTELK",
+    "charge": 3,
+    "apex": 136.6268775538331
+   },
+   {
+    "pid": 4198054,
+    "target_pid": 4198054,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "QLSLDLFDLTEVLNTFNRYGTK",
+    "charge": 3,
+    "apex": 296.64117286155454
+   },
+   {
+    "pid": 4381603,
+    "target_pid": 4381602,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LTAATALLVLAPLLLAAGTR",
+    "charge": 3,
+    "apex": 307.3705455723787
+   },
+   {
+    "pid": 4480313,
+    "target_pid": 4480312,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "KLVLFQLDAFWR",
+    "charge": 3,
+    "apex": 279.7745141126137
+   },
+   {
+    "pid": 4482189,
+    "target_pid": 4482188,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "SPGSETALLDQLVK",
+    "charge": 2,
+    "apex": 172.1535558918147
+   },
+   {
+    "pid": 4555095,
+    "target_pid": 4555094,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "VLEQGTNYK",
+    "charge": 2,
+    "apex": 100.45320281988336
+   },
+   {
+    "pid": 4560140,
+    "target_pid": 4560140,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "SALAAASHM(UniMod:35)LVELGLSGR",
+    "charge": 2,
+    "apex": 257.8162569507371
+   },
+   {
+    "pid": 4626566,
+    "target_pid": 4626566,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 6
+    },
+    "tseq": "EKLEMEMAAER",
+    "charge": 2,
+    "apex": 129.2893223130316
+   },
+   {
+    "pid": 4661867,
+    "target_pid": 4661866,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LSMDWSSALAALVESK",
+    "charge": 2,
+    "apex": 308.47063677285263
+   },
+   {
+    "pid": 4689498,
+    "target_pid": 4689498,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "QANDLAEVAAK",
+    "charge": 2,
+    "apex": 105.36006895459617
+   },
+   {
+    "pid": 4696633,
+    "target_pid": 4696632,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "ELTSEEQHDK",
+    "charge": 2,
+    "apex": 100.89895847885812
+   },
+   {
+    "pid": 4712438,
+    "target_pid": 4712438,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "ATLASYNEGMFVAFTNALGEMGYR",
+    "charge": 4,
+    "apex": 311.4482627453402
+   },
+   {
+    "pid": 4712446,
+    "target_pid": 4712446,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ATLASYNEGM(UniMod:35)FVAFTNALGEMGYR",
+    "charge": 4,
+    "apex": 311.4482627453402
+   },
+   {
+    "pid": 4712486,
+    "target_pid": 4712486,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "DKAAVVTGSNHGFYYGVLK",
+    "charge": 4,
+    "apex": 142.30390089939493
+   },
+   {
+    "pid": 4795444,
+    "target_pid": 4795444,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "PPEPEM(UniMod:35)EALKLPSTASDLLAQSK",
+    "charge": 4,
+    "apex": 220.77136403065055
+   },
+   {
+    "pid": 4831664,
+    "target_pid": 4831664,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "EADLAVSLELY",
+    "charge": 2,
+    "apex": 312.23224342608864
+   },
+   {
+    "pid": 4950680,
+    "target_pid": 4950680,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ELDLM(UniMod:35)FLLLLDTEQR",
+    "charge": 2,
+    "apex": 312.754010427939
+   },
+   {
+    "pid": 4950682,
+    "target_pid": 4950682,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "ELDLM(UniMod:35)FLLLLDTEQR",
+    "charge": 3,
+    "apex": 313.22466205679126
+   },
+   {
+    "pid": 5272999,
+    "target_pid": 5272998,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "NELEDREDR",
+    "charge": 2,
+    "apex": 89.95856898538733
+   },
+   {
+    "pid": 5291827,
+    "target_pid": 5291826,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "PNC(UniMod:4)TVLTEVLVMLR",
+    "charge": 2,
+    "apex": 277.37278159685894
+   },
+   {
+    "pid": 5452376,
+    "target_pid": 5452376,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 4
+    },
+    "tseq": "TALALPLC(UniMod:4)LDLK",
+    "charge": 2,
+    "apex": 302.5653137149684
+   },
+   {
+    "pid": 5474010,
+    "target_pid": 5474010,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "NPASLPFQELK",
+    "charge": 2,
+    "apex": 191.69665324758753
+   },
+   {
+    "pid": 5515832,
+    "target_pid": 5515832,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 4
+    },
+    "tseq": "GLAFDELLR",
+    "charge": 2,
+    "apex": 282.87925653725586
+   },
+   {
+    "pid": 5620864,
+    "target_pid": 5620864,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LAAGLADNHMK",
+    "charge": 2,
+    "apex": 114.0742460829249
+   },
+   {
+    "pid": 5640606,
+    "target_pid": 5640606,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "MYPGEYPQC(UniMod:4)C(UniMod:4)VNVR",
+    "charge": 2,
+    "apex": 169.91417517528976
+   },
+   {
+    "pid": 5749552,
+    "target_pid": 5749552,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "PADLALSFNLEVR",
+    "charge": 2,
+    "apex": 315.6349187377391
+   },
+   {
+    "pid": 5881065,
+    "target_pid": 5881064,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "PKNDVFTLLNFSLGEK",
+    "charge": 3,
+    "apex": 315.2183501629005
+   },
+   {
+    "pid": 5976862,
+    "target_pid": 5976862,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "NTAQELLMVR",
+    "charge": 2,
+    "apex": 181.32326149903122
+   },
+   {
+    "pid": 6079750,
+    "target_pid": 6079750,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "FGTQMALLLPR",
+    "charge": 2,
+    "apex": 279.35829860970614
+   },
+   {
+    "pid": 6116540,
+    "target_pid": 6116540,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "APDAVAC(UniMod:4)R",
+    "charge": 2,
+    "apex": 86.57901665948201
+   },
+   {
+    "pid": 6171252,
+    "target_pid": 6171252,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LGLEASLLVFLR",
+    "charge": 3,
+    "apex": 300.49547086716757
+   },
+   {
+    "pid": 6267045,
+    "target_pid": 6267044,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "FTFFC(UniMod:4)LLVYGLGK",
+    "charge": 2,
+    "apex": 315.95226794171447
+   },
+   {
+    "pid": 6270261,
+    "target_pid": 6270260,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "ANGFGLELLEEEVR",
+    "charge": 2,
+    "apex": 242.2766982320011
+   },
+   {
+    "pid": 6338986,
+    "target_pid": 6338986,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "EM(UniMod:35)TFLANALTLLLTGYR",
+    "charge": 3,
+    "apex": 307.3705455723787
+   },
+   {
+    "pid": 6338988,
+    "target_pid": 6338988,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "EM(UniMod:35)TFLANALTLLLTGYR",
+    "charge": 4,
+    "apex": 307.5813855258108
+   },
+   {
+    "pid": 6417832,
+    "target_pid": 6417832,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LAMDHQYAKEK",
+    "charge": 2,
+    "apex": 101.10587211992707
+   },
+   {
+    "pid": 6584549,
+    "target_pid": 6584548,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "SEVLGPALGPGEK",
+    "charge": 3,
+    "apex": 148.88240515297332
+   },
+   {
+    "pid": 6596866,
+    "target_pid": 6596866,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "TLLSSSGWDRK",
+    "charge": 2,
+    "apex": 145.97102503467664
+   },
+   {
+    "pid": 6624779,
+    "target_pid": 6624778,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "QDEATPYPLAFSRWDR",
+    "charge": 3,
+    "apex": 231.78532855337286
+   },
+   {
+    "pid": 6700012,
+    "target_pid": 6700012,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "GQELLQEALVLK",
+    "charge": 2,
+    "apex": 236.83656562475252
+   },
+   {
+    "pid": 6737652,
+    "target_pid": 6737652,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "DAFDLMMLPSFRDQLK",
+    "charge": 3,
+    "apex": 310.3574091851494
+   },
+   {
+    "pid": 6798210,
+    "target_pid": 6798210,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "FPTHLLLLALLVYMLGK",
+    "charge": 2,
+    "apex": 306.9270479315678
+   },
+   {
+    "pid": 6798212,
+    "target_pid": 6798212,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "FPTHLLLLALLVYMLGK",
+    "charge": 3,
+    "apex": 307.3705455723787
+   },
+   {
+    "pid": 7059708,
+    "target_pid": 7059708,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "SMAELEGLK",
+    "charge": 2,
+    "apex": 143.1736220488141
+   },
+   {
+    "pid": 7059710,
+    "target_pid": 7059710,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "SM(UniMod:35)AELEGLK",
+    "charge": 2,
+    "apex": 143.1736220488141
+   },
+   {
+    "pid": 7085684,
+    "target_pid": 7085684,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "MEAEMLEYTSAKLAQVK",
+    "charge": 4,
+    "apex": 234.9611281703895
+   },
+   {
+    "pid": 7347670,
+    "target_pid": 7347670,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "PQLM(UniMod:35)VEVQLVFDHSKLLGSVLC(UniMod:4)K",
+    "charge": 4,
+    "apex": 311.4482627453402
+   },
+   {
+    "pid": 7386968,
+    "target_pid": 7386968,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "REVELER",
+    "charge": 2,
+    "apex": 90.49710367822354
+   },
+   {
+    "pid": 7431365,
+    "target_pid": 7431364,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LGNGSANLR",
+    "charge": 2,
+    "apex": 81.84438100684143
+   },
+   {
+    "pid": 7598320,
+    "target_pid": 7598320,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "MLPTLLGPFRASDSTAGNTQGLLDLR",
+    "charge": 4,
+    "apex": 308.57518154759333
+   },
+   {
+    "pid": 7728321,
+    "target_pid": 7728320,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "EVWTATQNK",
+    "charge": 2,
+    "apex": 125.8113250871682
+   },
+   {
+    "pid": 8061935,
+    "target_pid": 8061934,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "MAFGANKMAK",
+    "charge": 2,
+    "apex": 109.15028499121712
+   },
+   {
+    "pid": 8125756,
+    "target_pid": 8125756,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "QQRMDDNLHLVLR",
+    "charge": 3,
+    "apex": 151.261414381523
+   },
+   {
+    "pid": 8125758,
+    "target_pid": 8125758,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "QQRMDDNLHLVLR",
+    "charge": 4,
+    "apex": 151.76490052696866
+   },
+   {
+    "pid": 8159530,
+    "target_pid": 8159530,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "PSVYLVLLGQLVGGAR",
+    "charge": 2,
+    "apex": 294.44208017430753
+   },
+   {
+    "pid": 8270221,
+    "target_pid": 8270220,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "RPNFMLR",
+    "charge": 2,
+    "apex": 106.86122963458222
+   },
+   {
+    "pid": 8328920,
+    "target_pid": 8328920,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ERPQNLELLLHQYLQLETK",
+    "charge": 3,
+    "apex": 295.1732768946095
+   },
+   {
+    "pid": 8374008,
+    "target_pid": 8374008,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ALDEVLKR",
+    "charge": 2,
+    "apex": 108.83495568712658
+   },
+   {
+    "pid": 8582046,
+    "target_pid": 8582046,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ESLLETLR",
+    "charge": 2,
+    "apex": 158.00122617424265
+   },
+   {
+    "pid": 8721730,
+    "target_pid": 8721730,
+    "decoy_won": false,
+    "cat": "A",
+    "q4": {
+     "parent_outscores": true,
+     "shared_of_6": 4
+    },
+    "tseq": "AQQAAVALLVPR",
+    "charge": 2,
+    "apex": 208.7013587228417
+   },
+   {
+    "pid": 8960795,
+    "target_pid": 8960794,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "VTALVSSAVGLSFVGLPFFLLSLASRLDR",
+    "charge": 4,
+    "apex": 310.88563353245013
+   },
+   {
+    "pid": 9035845,
+    "target_pid": 9035844,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "HM(UniMod:35)WGLLLGDWAEGLLSRQSENK",
+    "charge": 3,
+    "apex": 296.64117286155454
+   },
+   {
+    "pid": 9116763,
+    "target_pid": 9116762,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "EGQDMVWGNLLLNGGR",
+    "charge": 2,
+    "apex": 276.5787873386765
+   },
+   {
+    "pid": 9336713,
+    "target_pid": 9336712,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GQEKGVTELK",
+    "charge": 2,
+    "apex": 91.87277749137108
+   },
+   {
+    "pid": 9377360,
+    "target_pid": 9377360,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "C(UniMod:4)C(UniMod:4)PGHKSSGDFALYLR",
+    "charge": 4,
+    "apex": 126.36437561105772
+   },
+   {
+    "pid": 9405200,
+    "target_pid": 9405200,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LEENTPNER",
+    "charge": 2,
+    "apex": 89.95856898538733
+   },
+   {
+    "pid": 9560678,
+    "target_pid": 9560678,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LVFLGFYVNQLFGYEDHLR",
+    "charge": 3,
+    "apex": 282.1774929370951
+   },
+   {
+    "pid": 9628479,
+    "target_pid": 9628478,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LSEEFFTVK",
+    "charge": 2,
+    "apex": 221.397844132232
+   },
+   {
+    "pid": 9658961,
+    "target_pid": 9658960,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LFFVWSLLR",
+    "charge": 2,
+    "apex": 293.1413115683845
+   },
+   {
+    "pid": 9675597,
+    "target_pid": 9675596,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "VPYLFLFM(UniMod:35)VLALFAK",
+    "charge": 3,
+    "apex": 290.3987224133231
+   },
+   {
+    "pid": 9762062,
+    "target_pid": 9762062,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "DSKELAEEPETFETEVK",
+    "charge": 3,
+    "apex": 177.82747138328568
+   },
+   {
+    "pid": 9794312,
+    "target_pid": 9794312,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "EFLLFLR",
+    "charge": 2,
+    "apex": 302.5653137149684
+   },
+   {
+    "pid": 10000206,
+    "target_pid": 10000206,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LDLLNLLK",
+    "charge": 2,
+    "apex": 290.6086113598843
+   },
+   {
+    "pid": 10050409,
+    "target_pid": 10050408,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "VRLVEENYVGLLETR",
+    "charge": 3,
+    "apex": 208.43883977161784
+   },
+   {
+    "pid": 10087865,
+    "target_pid": 10087864,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "AESQEPTC(UniMod:4)AEPMSR",
+    "charge": 3,
+    "apex": 75.52948805742984
+   },
+   {
+    "pid": 10207890,
+    "target_pid": 10207890,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "WMLRHNYLYNNNNGLLPASDSLR",
+    "charge": 4,
+    "apex": 222.07032768828807
+   },
+   {
+    "pid": 10427870,
+    "target_pid": 10427870,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GFLSELVTAGLGVM(UniMod:35)VMAANLLGPAASTLK",
+    "charge": 4,
+    "apex": 311.6596150049712
+   },
+   {
+    "pid": 10429830,
+    "target_pid": 10429830,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LWLELLK",
+    "charge": 2,
+    "apex": 264.53758730465944
+   },
+   {
+    "pid": 10547106,
+    "target_pid": 10547106,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "NLAKVLSLLQLTNLYAK",
+    "charge": 3,
+    "apex": 307.3705455723787
+   },
+   {
+    "pid": 10577131,
+    "target_pid": 10577130,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ASGLEEAGLFLQSPRGAAAR",
+    "charge": 3,
+    "apex": 176.84181390411365
+   },
+   {
+    "pid": 10661808,
+    "target_pid": 10661808,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "KGLVAHDVPSEPVSSDSK",
+    "charge": 3,
+    "apex": 124.19330551572249
+   },
+   {
+    "pid": 10727932,
+    "target_pid": 10727932,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "AAPNTVFSM(UniMod:35)ELVLQAAK",
+    "charge": 4,
+    "apex": 269.53172760089967
+   },
+   {
+    "pid": 10848348,
+    "target_pid": 10848348,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LSGVLPGLSLLTFLAGGLK",
+    "charge": 3,
+    "apex": 288.4279616958011
+   },
+   {
+    "pid": 10933243,
+    "target_pid": 10933242,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "EAELEMLVLK",
+    "charge": 2,
+    "apex": 233.66104840663098
+   },
+   {
+    "pid": 10939378,
+    "target_pid": 10939378,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ASLFGLLGVALALTMSFGTLK",
+    "charge": 3,
+    "apex": 323.44940641687793
+   },
+   {
+    "pid": 11087622,
+    "target_pid": 11087622,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "NKFYAGGVLLSFMGEVR",
+    "charge": 3,
+    "apex": 311.3428654954304
+   },
+   {
+    "pid": 11088695,
+    "target_pid": 11088694,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "LVNNMEEVK",
+    "charge": 2,
+    "apex": 125.8113250871682
+   },
+   {
+    "pid": 11120022,
+    "target_pid": 11120022,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GKLSQYDNVLAGR",
+    "charge": 3,
+    "apex": 121.42327528173901
+   },
+   {
+    "pid": 11210738,
+    "target_pid": 11210738,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "SPMLC(UniMod:4)LVPYEGTWR",
+    "charge": 2,
+    "apex": 308.47063677285263
+   },
+   {
+    "pid": 11253048,
+    "target_pid": 11253048,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GC(UniMod:4)NYLKAASLLLMLFASFK",
+    "charge": 3,
+    "apex": 323.44940641687793
+   },
+   {
+    "pid": 11326503,
+    "target_pid": 11326502,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "PYGVTEPPLLVESPFFK",
+    "charge": 2,
+    "apex": 307.8976285941349
+   },
+   {
+    "pid": 11379898,
+    "target_pid": 11379898,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "AMKPLVETLR",
+    "charge": 2,
+    "apex": 162.3668761462374
+   },
+   {
+    "pid": 11453371,
+    "target_pid": 11453370,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "M(UniMod:35)SVVYLANEWAMLWK",
+    "charge": 4,
+    "apex": 297.6487037920047
+   },
+   {
+    "pid": 11518375,
+    "target_pid": 11518374,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "FYLYSTYM(UniMod:35)TRVHR",
+    "charge": 3,
+    "apex": 157.4320979745283
+   },
+   {
+    "pid": 11568660,
+    "target_pid": 11568660,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ALLPLEERR",
+    "charge": 2,
+    "apex": 141.41417282929663
+   },
+   {
+    "pid": 11611300,
+    "target_pid": 11611300,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "SLLLQFLR",
+    "charge": 2,
+    "apex": 298.74059780004575
+   },
+   {
+    "pid": 11659582,
+    "target_pid": 11659582,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "SAVLAVGLLGDLAAGVFALGK",
+    "charge": 2,
+    "apex": 306.9270479315678
+   },
+   {
+    "pid": 11705399,
+    "target_pid": 11705398,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "HC(UniMod:4)TC(UniMod:4)LQNLDMK",
+    "charge": 2,
+    "apex": 136.41583613826097
+   },
+   {
+    "pid": 11716363,
+    "target_pid": 11716362,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "YGTELLMQVLC(UniMod:4)SEKELSAFDLSGNLDQLPK",
+    "charge": 4,
+    "apex": 307.4757413601485
+   },
+   {
+    "pid": 11801235,
+    "target_pid": 11801234,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "AEVQM(UniMod:35)LR",
+    "charge": 2,
+    "apex": 95.10330765644099
+   },
+   {
+    "pid": 11938682,
+    "target_pid": 11938682,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GTLWTAGAAALLALR",
+    "charge": 2,
+    "apex": 307.79202460360096
+   },
+   {
+    "pid": 11948003,
+    "target_pid": 11948002,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "YELFSYDQWDFRSK",
+    "charge": 2,
+    "apex": 276.0128332673524
+   },
+   {
+    "pid": 11948007,
+    "target_pid": 11948006,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "YELFSYDQWDFRSK",
+    "charge": 4,
+    "apex": 275.69697582161086
+   },
+   {
+    "pid": 11971341,
+    "target_pid": 11971340,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "EVLVDLLLK",
+    "charge": 2,
+    "apex": 265.8512808652022
+   },
+   {
+    "pid": 11985360,
+    "target_pid": 11985360,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "TGSAQTPGLSVLPLTGLR",
+    "charge": 3,
+    "apex": 282.1774929370951
+   },
+   {
+    "pid": 11991864,
+    "target_pid": 11991864,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "QELLALVMALTQPK",
+    "charge": 2,
+    "apex": 284.1724484658673
+   },
+   {
+    "pid": 12053909,
+    "target_pid": 12053908,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "DLHLEAR",
+    "charge": 2,
+    "apex": 99.93086808775176
+   },
+   {
+    "pid": 12067828,
+    "target_pid": 12067828,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "QPC(UniMod:4)LAWPPHSELLVR",
+    "charge": 3,
+    "apex": 213.7511140064575
+   },
+   {
+    "pid": 12102602,
+    "target_pid": 12102602,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LALNSGALM(UniMod:35)FLLSLLMSK",
+    "charge": 4,
+    "apex": 304.6487870747527
+   },
+   {
+    "pid": 12212927,
+    "target_pid": 12212926,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ESMFLLQGFANGR",
+    "charge": 2,
+    "apex": 315.6349187377391
+   },
+   {
+    "pid": 12212929,
+    "target_pid": 12212928,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "ESMFLLQGFANGR",
+    "charge": 3,
+    "apex": 315.5329431184703
+   },
+   {
+    "pid": 12271150,
+    "target_pid": 12271150,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GRNLC(UniMod:4)LEFSVWPQPGSFAYER",
+    "charge": 4,
+    "apex": 297.5400417997289
+   },
+   {
+    "pid": 12321169,
+    "target_pid": 12321168,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "AENYDSDELAR",
+    "charge": 3,
+    "apex": 95.10330765644099
+   },
+   {
+    "pid": 12442054,
+    "target_pid": 12442054,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "QVMEVWSFGVEQFVEELMATYR",
+    "charge": 4,
+    "apex": 311.4482627453402
+   },
+   {
+    "pid": 12594389,
+    "target_pid": 12594388,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "FPRSLLLLLDK",
+    "charge": 2,
+    "apex": 293.65197909133855
+   },
+   {
+    "pid": 12651693,
+    "target_pid": 12651692,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "PAC(UniMod:4)LASPELVLEAMALGK",
+    "charge": 3,
+    "apex": 311.3428654954304
+   },
+   {
+    "pid": 12653031,
+    "target_pid": 12653030,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "SAGATM(UniMod:35)EPR",
+    "charge": 2,
+    "apex": 77.21109342036962
+   },
+   {
+    "pid": 12702561,
+    "target_pid": 12702560,
+    "decoy_won": true,
+    "cat": "C",
+    "q4": null,
+    "tseq": "ELEFLELYQLSVQEK",
+    "charge": 3,
+    "apex": 291.5206146325444
+   },
+   {
+    "pid": 12964803,
+    "target_pid": 12964802,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "VNLPLLLLYLSMYTSLLSLSR",
+    "charge": 4,
+    "apex": 309.9738205784639
+   },
+   {
+    "pid": 13081532,
+    "target_pid": 13081532,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "LFQLHSTR",
+    "charge": 2,
+    "apex": 117.72868220886956
+   },
+   {
+    "pid": 13165143,
+    "target_pid": 13165142,
+    "decoy_won": true,
+    "cat": "D",
+    "q4": null,
+    "tseq": "NREDLLTWVEM(UniMod:35)GQR",
+    "charge": 3,
+    "apex": 177.3675148428041
+   },
+   {
+    "pid": 13268472,
+    "target_pid": 13268472,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "MLTLLAKPLTLTSSTPSLTR",
+    "charge": 4,
+    "apex": 293.9691678880495
+   },
+   {
+    "pid": 13305548,
+    "target_pid": 13305548,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "HLAQLSRR",
+    "charge": 2,
+    "apex": 89.64349920676108
+   },
+   {
+    "pid": 13394356,
+    "target_pid": 13394356,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "GPGVSSGGGGGGWGR",
+    "charge": 3,
+    "apex": 94.1395514872128
+   },
+   {
+    "pid": 13444332,
+    "target_pid": 13444332,
+    "decoy_won": false,
+    "cat": "D",
+    "q4": null,
+    "tseq": "RAEEMQALLQANDEDAEVQEMLMNTQTK",
+    "charge": 4,
+    "apex": 290.3987224133231
+   },
+   {
+    "pid": 13558446,
+    "target_pid": 13558446,
+    "decoy_won": false,
+    "cat": "C",
+    "q4": null,
+    "tseq": "ESLDLFLGGR",
+    "charge": 2,
+    "apex": 260.0807999073333
+   }
+  ]
+ },
+ "pooled": {}
+}

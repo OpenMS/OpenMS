@@ -1,0 +1,23 @@
+node hl-codon-cn-015.ebi.ac.uk cpu AMD EPYC 9555 64-Core Processor arm SbP
+1fa79d585cc3f4e4dc596707f43d21a452b185f969b510d40a159a6bc6a49c84  /nfs/research/juan/singj/opendia/fasta-20261128/opendia-fasta-sb-20261129.sif
+4d6272d48b9a25c7761e8a016ddbd7458fc179a870782d675c6300412d4ef20f  /nfs/research/juan/singj/opendia/fasta-20261128/fasta/human_fdrbench.fasta
+SbP exit=0 36:16.47 maxrss_kb=36598020
+FASTA library: /nfs/research/juan/singj/opendia/fasta-20261128/fasta/human_fdrbench.fasta instrument=timsTOF nce=30.000000 im=on prefilter_pairs=800000
+FASTA: proteins=40862 peptides=2630176 skipped_nonstandard=138 seconds=2.143857
+FASTA candidates: target_peptidoforms=3444350 pairs=6855713 target_peptides=2547971 dropped_no_decoy=2470 dropped_collision=5296 seconds=12.743430
+FASTA RT: peptidoforms=6707386 seconds=79.734523
+FASTA 1/K0: precursors=13711426 seconds=174.512452
+FASTA survey library: /nfs/research/juan/singj/opendia/fasta-20261128/cache_sb/SbP/human_fdrbench.candidates.parquet precursors=13711426 panel_pairs=38563 dropped_without_fragments=0 seconds=49.906720
+FASTA survey: library precursors=13711426 calibration pairs=38563
+FASTA survey: run 1/1: /nfs/research/juan/singj/opendia/entlib-hela-20261118/data/20200505_Evosep_200SPD_SG06-16_MLHeLa_200ng_py8_S3-A1_1_2737.d
+  Calibration: passes=1 used anchors=213 rss_mb=14283 peak_mb=16507
+FASTA prefilter: kept 800000 of 6855713 pairs (5666149 with a survey candidate)
+FASTA final library: predicting MS2 for 800000 pairs (6950 calibration panel pairs first)
+FASTA final library: /nfs/research/juan/singj/opendia/fasta-20261128/cache_sb/SbP/human_fdrbench.library.parquet pairs=723696 (dropped below 3 fragments: 76304) fragments=14792101 seconds=145.505716
+FASTA library: calibration pairs=6950
+  Calibration: passes=1 used anchors=231 rss_mb=2428 peak_mb=35740
+  Sibling features: windows with a co-eluting sibling target=103211 decoy=102167; rescored rss_mb=9168 peak_mb=35740
+  Claim competition: first-pass claimants target=11271 decoy=111 at q <= 0.010000 rss_mb=9172 peak_mb=35740
+  Claim competition: claimant windows=11861 of 5545211 rss_mb=10622 peak_mb=35740
+  Sibling features: windows with a co-eluting sibling target=105754 decoy=104675; rescored rss_mb=9797 peak_mb=35740
+Combined: 11564 target precursors at global q <= 0.010000, 11564 run-level rows; seconds=2169.507390

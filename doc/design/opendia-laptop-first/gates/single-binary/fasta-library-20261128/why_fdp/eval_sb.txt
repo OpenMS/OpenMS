@@ -1,0 +1,85 @@
+SbV1     N  15364 (cc  15347)  N_e  124 ( 119)  FDP_c 1.61 % (1.33-1.90; cc 1.55 %, original 1.72 %)  human x1.001  wall 3915 s  rss 33.9 GB
+SbV1_s1  N  15266 (cc  15272)  N_e  118 ( 123)  FDP_c 1.55 % (1.27-1.83; cc 1.61 %, original 1.60 %)  human x1.000  wall 3034 s  rss 33.9 GB
+SbP      N  11564 (cc  11411)  N_e   80 (  71)  FDP_c 1.38 % (1.08-1.69; cc 1.24 %, original 1.53 %)  human x1.013  wall 2176 s  rss 34.9 GB
+SbPp     N  20678 (cc  20714)  N_e  129 ( 135)  FDP_c 1.25 % (1.03-1.46; cc 1.30 %, original 1.47 %)  human x0.999  wall 2434 s  rss 33.9 GB
+SbF      N   8060 (cc   8075)  N_e   50 (  49)  FDP_c 1.24 % (0.90-1.58; cc 1.21 %, original 1.21 %)  human x0.998  wall 10997 s  rss 73.5 GB
+Se       N   9237 (cc   9245)  N_e   45 (  49)  FDP_c 1.31 % (0.93-1.70; cc 1.43 %, original 1.63 %)  human x1.000  wall 7779 s  rss 57.6 GB
+SbPep    N  23892 (cc  23770)  N_e   71 (  75)  FDP_c 0.80 % (0.61-0.99; cc 0.85 %, original 0.94 %)  human x1.005  wall 2186 s  rss 25.3 GB
+{
+ "S1": {
+  "excess_original": 0.003659250000000001,
+  "excess_cc": 0.0021390318763709563,
+  "excess_after": 0.0020730963443754535,
+  "limit": 0.0018296250000000005,
+  "SbV1_minus_SbF": [
+   0.003737118935736255,
+   -0.0007247658865066637,
+   0.008199003757979174
+  ],
+  "pass": false
+ },
+ "S2": {
+  "SbF": {
+   "after": 0.012409346238556882,
+   "cc": 0.012138568924967567,
+   "pass": true
+  },
+  "Se": {
+   "after": 0.013137481627697128,
+   "cc": 0.014292878966304623,
+   "pass": true
+  },
+  "SbPep": {
+   "after": 0.008006435974373676,
+   "cc": 0.008500911091907891,
+   "pass": true
+  },
+  "pass": true
+ },
+ "S3": {
+  "SbV1": {
+   "human_after": 15240,
+   "human_cc": 15228,
+   "ratio": 1.0007880220646177,
+   "pass": true
+  },
+  "SbV1_s1": {
+   "human_after": 15148,
+   "human_cc": 15149,
+   "ratio": 0.999933989042181,
+   "pass": true
+  },
+  "SbP": {
+   "human_after": 11484,
+   "human_cc": 11340,
+   "ratio": 1.0126984126984127,
+   "pass": true
+  },
+  "SbPp": {
+   "human_after": 20549,
+   "human_cc": 20579,
+   "ratio": 0.9985422032168716,
+   "pass": true
+  },
+  "SbF": {
+   "human_after": 8010,
+   "human_cc": 8026,
+   "ratio": 0.9980064789434339,
+   "pass": true
+  },
+  "Se": {
+   "human_after": 9192,
+   "human_cc": 9196,
+   "ratio": 0.9995650282731623,
+   "pass": true
+  },
+  "SbPep": {
+   "human_after": 23821,
+   "human_cc": 23695,
+   "ratio": 1.0053175775480059,
+   "pass": true
+  },
+  "pass": true
+ },
+ "verdict": "fails (S1)"
+}

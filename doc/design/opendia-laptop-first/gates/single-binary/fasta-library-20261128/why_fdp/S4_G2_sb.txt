@@ -1,0 +1,15 @@
+loading reference FbF
+SbV1 {"T": 124, "D": 64, "by_cat": {"A": {"T": 10, "D": 2, "excess": 8, "share_of_excess": 0.13333333333333333}, "B_lib": {"T": 0, "D": 0, "excess": 0, "share_of_excess": 0.0}, "B_cut": {"T": 0, "D": 0, "excess": 0, "share_of_excess": 0.0}, "C": {"T": 33, "D": 26, "excess": 7, "share_of_excess": 0.11666666666666667}, "D": {"T": 81, "D": 36, "excess": 45, "share_of_excess": 0.75}}}
+loading FbF
+loading FbF fragments
+human neighbours 2421001
+SbV1 {"pairs_D": 117, "pairs_A": 12, "target_row": 117, "parent_mapped": 117, "winner_fragments": 117, "A_F1_positive_control": 1.0}
+SbV1: D T 81 D 36 excess 45; s_par T [0.23343396186053564, 0.024671739537725855, 81] D [0.1931362613443959, 0.02282575969758201, 36]
+   F1       T_F  24 D_F   6 rate_T 0.296 rate_D 0.167 diff +0.130 (-0.028, +0.287) carried 0.4
+   F1_lib   T_F  15 D_F   1 rate_T 0.185 rate_D 0.028 diff +0.157 (+0.057, +0.258) carried 0.3111111111111111
+   F1_cut   T_F   9 D_F   5 rate_T 0.111 rate_D 0.139 diff -0.028 (-0.160, +0.104) carried 0.08888888888888889
+   F2_3     T_F  17 D_F  12 rate_T 0.210 rate_D 0.333 diff -0.123 (-0.301, +0.054) carried 0.1111111111111111
+   F2_2     T_F  39 D_F  24 rate_T 0.481 rate_D 0.667 diff -0.185 (-0.374, +0.003) carried 0.3333333333333333
+   F2_4     T_F   2 D_F   3 rate_T 0.025 rate_D 0.083 diff -0.059 (-0.155, +0.038) carried -0.022222222222222223
+   F1|F2_3  T_F  41 D_F  18 rate_T 0.506 rate_D 0.500 diff +0.006 (-0.190, +0.202) carried 0.5111111111111111
+G2 {"windows": 6027179, "share_i": 0.9993199140095226, "share_cc": 0.34164009398094863, "share_sb": 0.31216776538410423, "ratio_sb_i": 0.31238021078916434, "G2_pass": true}
