@@ -604,22 +604,13 @@ namespace OpenMS::OpenDIA::Preparation
       for (std::size_t s = 0; s < std::min(count, ions.size()); ++s) out.push_back(row(precursor, s, ions[s]));
       return out;
     }
-  }
 
-  void writeSurveyLibrary(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel, const PredictionSettings& settings,
-                          const FragmentOptions& fragments, const std::string& path,
-                          const std::vector<std::pair<std::string, std::string>>& metadata, const Log& log)
-  {
-#ifndef WITH_ONNX
-    (void)candidates; (void)panel; (void)settings; (void)fragments; (void)path; (void)metadata; (void)log;
-    needsOnnx();
-#else
-    const auto start = std::chrono::steady_clock::now();
-    // Panel pairs (acceptPanel) with predicted fragments; a pair with a member below the calibration's 5 fragments is not
-    // a panel pair. panel_ions holds the fragments of accepted pair i at 2 i and 2 i + 1.
-    std::vector<std::vector<FragmentIon>> panel_ions;
-    std::vector<bool> is_panel(candidates.pairs(), false);
-    std::vector<std::uint32_t> panel_pairs;
+#ifdef WITH_ONNX
+    /// The calibration panel pairs (acceptPanel) that keep >= PANEL_MIN_FRAGMENTS of their top PANEL_FRAGMENTS predicted
+    /// fragments in both members, as pair indices; @p ions gets the fragments of accepted pair i at 2 i and 2 i + 1.
+    std::vector<std::uint32_t> acceptedPanel(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
+                                             const PredictionSettings& settings, const FragmentOptions& fragments,
+                                             std::vector<std::vector<FragmentIon>>& ions)
     {
       PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
       std::unordered_map<std::uint32_t, std::array<std::vector<FragmentIon>, 2>> kept;
@@ -651,15 +642,51 @@ namespace OpenMS::OpenDIA::Preparation
         }
         return ok;
       };
-      panel_pairs = acceptPanel(candidates, panel, accepts);
-      panel_ions.assign(2 * panel_pairs.size(), {});
-      for (std::size_t i = 0; i < panel_pairs.size(); ++i)
+      const auto accepted = acceptPanel(candidates, panel, accepts);
+      ions.assign(2 * accepted.size(), {});
+      for (std::size_t i = 0; i < accepted.size(); ++i)
       {
-        is_panel[panel_pairs[i]] = true;
-        auto& pair_ions = kept.at(panel_pairs[i]);
-        for (std::size_t m = 0; m < 2; ++m) panel_ions[2 * i + m] = std::move(pair_ions[m]);
+        auto& pair_ions = kept.at(accepted[i]);
+        for (std::size_t m = 0; m < 2; ++m) ions[2 * i + m] = std::move(pair_ions[m]);
       }
+      return accepted;
     }
+
+    /// One precursor of the final library before its MS2 prediction.
+    struct FinalRecord
+    {
+      std::size_t id = 0;
+      std::string sequence;
+      std::vector<std::string> proteins;
+      double mz = 0.0, rt = 0.0, im = -1.0;
+      int charge = 0;
+      bool panel = false;
+    };
+  }
+
+  /// Shared tail of both writeFinalLibrary overloads: MS2 for every complete pair of @p records (panel pairs first).
+  static FinalLibraryStats writeFinal(std::vector<FinalRecord>& records, const PredictionSettings& settings, const FragmentOptions& fragments,
+                                      const std::string& path, const std::string& search_path,
+                                      const std::vector<std::pair<std::string, std::string>>& metadata, const Log& log,
+                                      std::chrono::steady_clock::time_point start);
+#else
+  }
+#endif
+
+  void writeSurveyLibrary(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel, const PredictionSettings& settings,
+                          const FragmentOptions& fragments, const std::string& path,
+                          const std::vector<std::pair<std::string, std::string>>& metadata, const Log& log)
+  {
+#ifndef WITH_ONNX
+    (void)candidates; (void)panel; (void)settings; (void)fragments; (void)path; (void)metadata; (void)log;
+    needsOnnx();
+#else
+    const auto start = std::chrono::steady_clock::now();
+    // Panel pairs with predicted fragments; a pair with a member below the calibration's 5 fragments is not a panel pair.
+    std::vector<std::vector<FragmentIon>> panel_ions;
+    const auto panel_pairs = acceptedPanel(candidates, panel, settings, fragments, panel_ions);
+    std::vector<bool> is_panel(candidates.pairs(), false);
+    for (const auto k : panel_pairs) is_panel[k] = true;
     auto meta = metadata;
     meta.emplace_back(PANEL_KEY, std::to_string(2 * panel_pairs.size()));
     ParquetLibraryWriter writer(path, meta);
@@ -751,15 +778,7 @@ namespace OpenMS::OpenDIA::Preparation
 #else
     if (fragments.count < 1 || fragments.count > 99) invalid("Library fragments per precursor must be in 1-99", std::to_string(fragments.count));
     const auto start = std::chrono::steady_clock::now();
-    struct Record
-    {
-      std::size_t id = 0;
-      std::string sequence;
-      std::vector<std::string> proteins;
-      double mz = 0.0, rt = 0.0, im = -1.0;
-      int charge = 0;
-      bool panel = false;
-    };
+    using Record = FinalRecord;
     // The kept precursors of the survey library (both members of a kept pair), one record each.
     // The panel pairs (the leading survey precursors) that are kept come first in the final library: they are its
     // calibration pairs, as in the survey. The kept set itself is unchanged (keep alone decides).
@@ -794,7 +813,53 @@ namespace OpenMS::OpenDIA::Preparation
     } collector(keep, lead);
     // Precursor m/z is recomputed from the sequence and the decoy flag is implied by the ID (odd = decoy).
     visitParquetLibrary(survey, collector);
-    auto& records = collector.records;
+    return writeFinal(collector.records, settings, fragments, path, search_path, metadata, log, start);
+#endif
+  }
+
+  FinalLibraryStats writeFinalLibrary(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
+                                      const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
+                                      const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
+                                      const Log& log)
+  {
+#ifndef WITH_ONNX
+    (void)candidates; (void)panel; (void)settings; (void)fragments; (void)path; (void)search_path; (void)metadata; (void)log;
+    needsOnnx();
+#else
+    if (fragments.count < 1 || fragments.count > 99) invalid("Library fragments per precursor must be in 1-99", std::to_string(fragments.count));
+    const auto start = std::chrono::steady_clock::now();
+    // Every pair, without a survey library (K = 0): the records the survey library would carry, with the same panel rule.
+    std::vector<std::vector<FragmentIon>> panel_ions;
+    std::vector<bool> is_panel(candidates.pairs(), false);
+    for (const auto k : acceptedPanel(candidates, panel, settings, fragments, panel_ions)) is_panel[k] = true;
+    std::vector<FinalRecord> records;
+    records.reserve(candidates.precursors.size());
+    for (std::size_t id = 0; id < candidates.precursors.size(); ++id)
+    {
+      const auto& p = candidates.precursors[id];
+      const auto& f = candidates.peptidoforms[p.peptidoform];
+      FinalRecord rec;
+      rec.id = id;
+      rec.panel = is_panel[id / 2];
+      rec.sequence = f.sequence;
+      rec.proteins = candidates.protein_sets[f.proteins];
+      rec.rt = f.rt;
+      rec.im = p.im;
+      rec.charge = p.charge;
+      records.push_back(std::move(rec));
+    }
+    say(log, "FASTA final library: every candidate pair, no survey library (prefilter_pairs = 0)");
+    return writeFinal(records, settings, fragments, path, search_path, metadata, log, start);
+#endif
+  }
+
+#ifdef WITH_ONNX
+  static FinalLibraryStats writeFinal(std::vector<FinalRecord>& records, const PredictionSettings& settings, const FragmentOptions& fragments,
+                                      const std::string& path, const std::string& search_path,
+                                      const std::vector<std::pair<std::string, std::string>>& metadata, const Log& log,
+                                      std::chrono::steady_clock::time_point start)
+  {
+    using Record = FinalRecord;
     // Panel pairs first (as in the survey library), then by ID.
     std::sort(records.begin(), records.end(), [](const Record& a, const Record& b) { return a.panel != b.panel ? a.panel : a.id < b.id; });
     // Complete pairs only.
@@ -847,7 +912,9 @@ namespace OpenMS::OpenDIA::Preparation
           pairs[i + m].mz = ladder.precursor(pairs[i + m].charge);
           ions[m] = predictedFragments(ladder, pairs[i + m].charge, ms2[i + m - begin], fragments.min_mz, fragments.max_mz, fragments.count);
         }
-        if (ions[0].size() < fragments.min_count || ions[1].size() < fragments.min_count)
+        // At least one fragment per member also with min_count 0: the survey route has no pair without fragments either.
+        const std::size_t min_count = std::max<std::size_t>(1, fragments.min_count);
+        if (ions[0].size() < min_count || ions[1].size() < min_count)
         {
           if (pairs[i].panel)
             invalid("FASTA calibration panel pair lost fragments in the final library (min_count above 5?)", pairs[i].sequence);
@@ -885,6 +952,6 @@ namespace OpenMS::OpenDIA::Preparation
              std::to_string(fragments.min_count) + " fragments: " + std::to_string(stats.pairs_in - stats.pairs_out) + ") fragments=" +
              std::to_string(stats.fragments) + " seconds=" + std::to_string(since(start)));
     return stats;
-#endif
   }
+#endif
 }
