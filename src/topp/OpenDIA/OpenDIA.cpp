@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -231,7 +232,6 @@ protected:
     setValidStrings_("inference_context", {"run-specific", "experiment-wide"});
     registerStringOption_("output_format", "<format>", "tsv", "High-level tables and matrix format (canonical QPX is always Parquet)", false);
     setValidStrings_("output_format", {"tsv", "parquet", "both"});
-    registerFlag_("legacy_outputs", "Also write the original byte-compatible precursor TSVs in legacy/");
     registerFlag_("peakmaps_out", "Also export measured MS1/MS2 peak maps as <run>.xipm (additional spectrum replay)");
     registerDoubleOption_("peakmaps_q", "<q>", 0.01, "Run q-value cut for optional XIPM peak maps", false);
     setMinFloat_("peakmaps_q", 0.0);
@@ -330,7 +330,7 @@ protected:
            startsWith_(line, "FASTA 1/K0:") || startsWith_(line, "FASTA survey library:") || startsWith_(line, "FASTA final library:") ||
            startsWith_(line, "Survey only:") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
            startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") ||
-           startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summaries:") ||
+           startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summary:") ||
            startsWith_(line, "Overall:");
   }
 
@@ -342,7 +342,7 @@ protected:
     writeLogInfo_(debug_level_ >= 10 ? line : withoutMemory_(line));
   }
 
-  /// -library:decoys predict: drop the library's decoys and give every target a pseudo-reversed decoy predicted like a target
+  /// -decoys predict: drop the library's decoys and give every target a pseudo-reversed decoy predicted like a target
   /// (library/preparation, settings estimated from the library). Returns the path of the target/decoy PQP it writes to
   /// @p cache_dir. The library is predicted once per input: \<stem\>.predicted_decoys.pqp.key holds the SHA-1 of the input
   /// library, the model directory and the OpenMS
@@ -361,7 +361,7 @@ protected:
       const std::string cached((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
       if (cached == key && std::filesystem::exists(out))
       {
-        writeLogInfo_("Decoy prediction: reusing " + out + " (same input library, models and OpenMS revision)");
+        logInfo_("Decoy prediction: reusing " + out + " (same input library, models and OpenMS revision)");
         return out;
       }
     }
@@ -391,8 +391,8 @@ protected:
       if (used.contains(p.id)) targets.proteins.push_back(std::move(p));
     }
     all = OpenSwath::LightTargetedExperiment();
-    writeLogInfo_("Predicting decoys for " + std::to_string(targets.compounds.size()) + " target precursors (" +
-                  std::to_string(decoy_ids.size()) + " library decoys dropped)");
+    logInfo_("Predicting decoys for " + std::to_string(targets.compounds.size()) + " target precursors (" +
+             std::to_string(decoy_ids.size()) + " library decoys dropped)");
 
     const std::string tag = "." + std::to_string(SysInfo::getProcessId()) + ".tmp.pqp";
     const std::string targets_pqp = cache_dir + "/" + stem + ".targets" + tag;
@@ -586,12 +586,12 @@ protected:
         writeLogInfo_("WARNING: -prefilter_pairs 0 runs no survey. -survey_features has no effect.");
       }
       options.survey_normalized_coelution = getFlag_("survey_normalized");
-      writeLogInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
-                    (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
-      const auto paths = OpenDIA::buildFastaLibrary(fo, inputs, options, [this](const std::string& line) { writeLogInfo_(line); });
+      logInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
+               (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
+      const auto paths = OpenDIA::buildFastaLibrary(fo, inputs, options, [this](const std::string& line) { logInfo_(line); });
       if (fo.survey_only)
       {
-        writeLogInfo_("Survey only: " + paths.survey);
+        logInfo_("Survey only: " + paths.survey);
         return EXECUTION_OK;
       }
       lib_path = paths.search;
@@ -614,74 +614,57 @@ protected:
       const std::string cache = getStringOption_("decoy_cache");
       lib_path = predictDecoys_(lib_path, cache.empty() ? out_dir : cache);
     }
-    writeLogInfo_("Reading library " + lib_path);
+    logInfo_("Reading library " + lib_path);
     OpenDIA::AnalysisLibrary library =
-      OpenDIA::AnalysisLibrary::read(lib_path, scoring_path, [this](const std::string& line) { writeLogInfo_(line); });
+      OpenDIA::AnalysisLibrary::read(lib_path, scoring_path, [this](const std::string& line) { logInfo_(line); });
     if (!fasta.empty())
     {
       // As in the survey: only the panel pairs (the leading precursors of the FASTA library) calibrate.
       const std::size_t panel = OpenDIA::Preparation::surveyPanelPrecursors(lib_path);
       std::erase_if(library.calibration_pairs, [&](const auto& pair) { return pair.first >= panel; });
-      writeLogInfo_("FASTA library: calibration pairs=" + std::to_string(library.calibration_pairs.size()));
+      logInfo_("FASTA library: calibration pairs=" + std::to_string(library.calibration_pairs.size()));
     }
     std::size_t library_rss = 0;
     SysInfo::getProcessMemoryConsumption(library_rss);
-    writeLogInfo_("Library: precursors=" + std::to_string(library.precursors.size()) + " pairs=" + std::to_string(library.pairs) +
-                  " rss_mb=" + std::to_string(library_rss / 1024));
+    logInfo_("Library: precursors=" + std::to_string(library.precursors.size()) + " pairs=" + std::to_string(library.pairs) +
+             " rss_mb=" + std::to_string(library_rss / 1024));
 
     const auto genes = OpenDIA::readGeneAnnotations(lib_path);
     const OpenDIA::ReportingOptions reporting{q_cut, getDoubleOption_("peptide_q"), getDoubleOption_("protein_q"), getStringOption_("inference_context")};
-    const bool legacy_outputs = getFlag_("legacy_outputs");
-    const std::string legacy_dir = out_dir + "/legacy";
     const std::string qpx_dir = out_dir + "/qpx";
     std::filesystem::create_directories(qpx_dir);
     ParamXMLFile().store(out_dir + "/parameters.ini", getParam_());
-    if (legacy_outputs) std::filesystem::create_directories(legacy_dir);
 
-    // Best (calibrated) score of each precursor per run, for the global q-value.
-    struct Hit
-    {
-      std::size_t run;
-      std::uint32_t window;
-      float score;
-      double q;
-    };
-    std::vector<std::vector<Hit>> hits(library.precursors.size());
-    // The survey keyed the library to the runs. Stop if a run changed since then (size and mtime only).
-    if (!fasta.empty()) OpenDIA::checkFastaRuns(fasta_options, inputs, fasta_paths);
     std::vector<OpenDIA::RunResult> results;
+    std::vector<double> run_seconds;
+    run_seconds.reserve(inputs.size());
     for (std::size_t r = 0; r < inputs.size(); ++r)
     {
       const std::string name = stem_(inputs[r]);
-      writeLogInfo_("Run " + std::to_string(r + 1) + "/" + std::to_string(inputs.size()) + ": " + inputs[r]);
+      if (r != 0) logInfo_("");
+      logInfo_("Run " + std::to_string(r + 1) + "/" + std::to_string(inputs.size()) + ": " + std::filesystem::path(inputs[r]).filename().string());
       options.peakmaps_path = getFlag_("peakmaps_out") ? out_dir + "/" + name + ".xipm" : "";
       options.peakmaps_q = getDoubleOption_("peakmaps_q");
       options.peakmaps_rt_padding_s = getDoubleOption_("peakmaps_rt_padding");
       options.peakmaps_include_decoys = getFlag_("peakmaps_decoys");
       options.peakmaps_run_id = r;
-      OpenDIA::RunAnalysis analysis(library, options, [&](const std::string& line) { writeLogInfo_("  " + line); });
+      const auto run_start = std::chrono::steady_clock::now();
+      OpenDIA::RunAnalysis analysis(library, options, [&](const std::string& line) { logInfo_(line); });
       OpenDIA::RunResult result = analysis.run(inputs[r]);
+      run_seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count());
       {
         std::ofstream json(out_dir + "/" + name + ".calibration.json");
         json << result.calibration_json;
-      }
-      if (legacy_outputs && !writeRun_(legacy_dir + "/" + name + ".precursors.tsv", name, library, result))
-      {
-        return CANNOT_WRITE_OUTPUT_FILE;
       }
       if (getFlag_("features_out") && !writeFeatures_(out_dir + "/" + name + ".features.tsv", library, result))
       {
         return CANNOT_WRITE_OUTPUT_FILE;
       }
-      for (std::uint32_t i = 0; i < result.windows.size(); ++i)
-      {
-        const auto& w = result.windows[i];
-        if (w.score > OpenDIA::CrossFitScorer::NOT_KEPT) hits[w.precursor].push_back({r, i, w.score, w.q_value});
-      }
       const auto evidence_start = std::chrono::steady_clock::now();
       OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
-      writeLogInfo_("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
-                    std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
+      logInfo_("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
+               std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
+      logInfo_("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(run_seconds.back()));
       // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
       std::vector<float>().swap(result.features);
       results.push_back(std::move(result));
@@ -690,64 +673,66 @@ protected:
     const auto reporting_start = std::chrono::steady_clock::now();
     const auto quantification = OpenDIA::quantify(library, results, reporting);
     for (const auto& warning : quantification.inference_warnings)
-      writeLogInfo_("WARNING: entity inference unavailable: " + warning);
+      logInfo_("WARNING: entity inference unavailable: " + warning);
     const auto& global_q = quantification.global_precursor_q;
     OpenDIA::writeQpxDataset(qpx_dir, library, results, quantification, genes, reporting);
     OpenDIA::writeReports(out_dir, library, results, quantification, genes, reporting, getStringOption_("output_format"));
-    writeLogInfo_("QPX and reports: seconds=" +
-                  std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - reporting_start).count()));
+    logInfo_("QPX and reports: seconds=" +
+             std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - reporting_start).count()));
 
-    std::ofstream all;
-    if (legacy_outputs)
+    auto countRunPrecursors = [&](const OpenDIA::RunResult& result)
     {
-      all.open(legacy_dir + "/precursors.tsv");
-      all << "run\tprecursor_id\tsequence\tcharge\tproteins\trt_apex\trt_start\trt_end\tarea\tscore\tq_value\tglobal_q_value\n";
-    }
-    std::size_t rows = 0, global_targets = 0;
-    for (std::uint32_t p = 0; p < library.precursors.size(); ++p)
-    {
-      const auto& pre = library.precursors[p];
-      if (pre.decoy) continue;
-      if (global_q[p] <= q_cut) ++global_targets;
-      for (const auto& h : hits[p])
+      std::vector<bool> seen(library.precursors.size(), false);
+      std::size_t count = 0;
+      for (const auto& window : result.windows)
       {
-        if (h.q > q_cut || global_q[p] > q_cut) continue;
-        const auto& w = results[h.run].windows[h.window];
-        const auto& proteins = library.protein_sets[pre.proteins];
-        std::string row = stem_(inputs[h.run]) + '\t' + std::string(pre.id) + '\t' + pre.sequence + '\t' + std::to_string(pre.charge) + '\t' + proteins;
-        for (double v : {w.peak.rt_apex, w.peak.rt_start, w.peak.rt_end, w.peak.area, static_cast<double>(w.score), w.q_value, global_q[p]}) number_(row, v);
-        if (legacy_outputs) all << row << '\n';
-        ++rows;
+        if (window.precursor >= library.precursors.size() || library.precursors[window.precursor].decoy || seen[window.precursor] || window.q_value > q_cut) continue;
+        seen[window.precursor] = true;
+        ++count;
       }
-    }
-    if (legacy_outputs)
+      return count;
+    };
+    const auto countEntities = [](const std::vector<OpenDIA::QuantifiedEntity>& entities, std::size_t run, double cut, bool global)
     {
-      all.close();
-      if (!all) return CANNOT_WRITE_OUTPUT_FILE;
+      std::size_t count = 0;
+      for (const auto& entity : entities)
+      {
+        if (entity.decoy) continue;
+        bool pass = global && entity.global_q_value <= cut;
+        if (!global)
+        {
+          for (const auto& entity_run : entity.runs)
+          {
+            if (entity_run.run == run && entity_run.q_value <= cut)
+            {
+              pass = true;
+              break;
+            }
+          }
+        }
+        if (pass) ++count;
+      }
+      return count;
+    };
+    logInfo_("Run summary:");
+    double run_total_seconds = 0.0;
+    for (std::size_t r = 0; r < results.size(); ++r)
+    {
+      run_total_seconds += run_seconds[r];
+      logInfo_("Run summary: run=" + std::filesystem::path(inputs[r]).filename().string() + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
+               " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
+               " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
+               " seconds=" + std::to_string(run_seconds[r]));
     }
-    writeLogInfo_("Combined: " + std::to_string(global_targets) + " target precursors at global q <= " + std::to_string(q_cut) + ", " +
-                  std::to_string(rows) + " run-level rows; seconds=" +
-                  std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()));
+    std::size_t global_targets = 0;
+    for (std::uint32_t p = 0; p < library.precursors.size(); ++p)
+      if (!library.precursors[p].decoy && p < global_q.size() && global_q[p] <= q_cut) ++global_targets;
+    logInfo_("Overall: precursors=" + std::to_string(global_targets) + " peptides=" +
+             std::to_string(countEntities(quantification.peptides, 0, reporting.peptide_fdr, true)) + " proteins=" +
+             std::to_string(countEntities(quantification.protein_groups, 0, reporting.protein_fdr, true)) + " run_seconds=" +
+             std::to_string(run_total_seconds));
+    logInfo_("OpenDIA total: seconds=" + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()));
     return EXECUTION_OK;
-  }
-
-  /// One row per precursor winner (the kept window), with its run q-value.
-  static bool writeRun_(const std::string& path, const std::string& run, const OpenDIA::AnalysisLibrary& library, const OpenDIA::RunResult& result)
-  {
-    std::ofstream out(path);
-    out << "run\tcandidate_row\tprecursor_id\tis_decoy\tsequence\tcharge\trt_apex\trt_start\trt_end\tarea\ttransition_support\tscore\tq_value\n";
-    for (const auto& w : result.windows)
-    {
-      if (!(w.score > OpenDIA::CrossFitScorer::NOT_KEPT)) continue;
-      const auto& p = library.precursors[w.precursor];
-      std::string row = run + '\t' + std::to_string(w.candidate) + '\t' + std::string(p.id) + '\t' + (p.decoy ? "1" : "0") + '\t' + p.sequence + '\t' + std::to_string(p.charge);
-      for (double v : {w.peak.rt_apex, w.peak.rt_start, w.peak.rt_end, w.peak.area}) number_(row, v);
-      row += '\t' + std::to_string(w.peak.transition_support);
-      for (double v : {static_cast<double>(w.score), w.q_value}) number_(row, v);
-      out << row << '\n';
-    }
-    out.close();
-    return static_cast<bool>(out);
   }
 
   /// Every scored window with its features (candidate_row = search feature table row).
@@ -774,6 +759,7 @@ protected:
     out.close();
     return static_cast<bool>(out);
   }
+
 };
 
 int main(int argc, const char** argv)
