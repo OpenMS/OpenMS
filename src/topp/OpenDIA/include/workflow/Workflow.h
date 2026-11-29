@@ -166,12 +166,6 @@ namespace OpenMS::OpenDIA
     std::uint64_t peakmaps_run_id = 0;
     /// PLAN_SURVEY V2/V3: XicPickerOptions::normalized_coelution in the FASTA survey search only (RunAnalysis::survey).
     bool survey_normalized_coelution = false;
-    /// PLAN_CLAIM_COMPETITION (experimental, off by default): in the second (RT-refined) pass, add four claim-competition
-    /// features (cc_*). Claimants are the first-pass pair winners at pooled q <= claim_q, target or decoy alike, ranked by
-    /// their first-pass score; a claimant claims only from lower-ranked precursors of other peptide families. Needs
-    /// rt_refine; without a second pass the features are not added.
-    bool claim_competition = false;
-    double claim_q = 0.01;
   };
 
   /// One scored candidate window of the run (the population), with its features and result.

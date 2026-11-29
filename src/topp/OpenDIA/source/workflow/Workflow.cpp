@@ -858,10 +858,11 @@ namespace OpenMS::OpenDIA
       return result;
     }
     // Release the first pass before the second.
-    // Claim competition: per library precursor, the first pass's pooled paired TDC pair winners at q <= claim_q (targets
-    // and decoys by the same rule) rank by their first-pass score; every other precursor gets NaN (no claimant).
+    // Claim competition (PLAN_CLAIM_COMPETITION): per library precursor, the first pass's pooled paired TDC pair winners at
+    // q <= CLAIM_Q (targets and decoys by the same rule) rank by their first-pass score; every other precursor gets NaN (no
+    // claimant). The second pass adds the four cc_* features; without a second pass they are not added.
+    constexpr double CLAIM_Q = 0.01;
     std::vector<double> claim_rank;
-    if (options_.claim_competition)
     {
       // Two values per precursor: [2 pi] the rank, [2 pi + 1] the first-pass apex (run seconds) of the claiming peak.
       claim_rank.assign(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
@@ -870,19 +871,18 @@ namespace OpenMS::OpenDIA
       {
         if (best[pi] == UINT32_MAX) continue;
         const auto& w = result.windows[best[pi]];
-        if (!(w.q_value <= options_.claim_q)) continue;
+        if (!(w.q_value <= CLAIM_Q)) continue;
         claim_rank[2 * pi] = w.score;
         claim_rank[2 * pi + 1] = w.peak.rt_apex;
         (lib.precursors[pi].decoy ? claim_d : claim_t) += 1;
       }
       say("Claim competition: first-pass claimants target=" + std::to_string(claim_t) + " decoy=" + std::to_string(claim_d) +
-          " at q <= " + std::to_string(options_.claim_q));
+          " at q <= " + std::to_string(CLAIM_Q));
     }
     std::vector<RunWindow>().swap(result.windows);
     std::vector<float>().swap(result.features);
     result.feature_names.clear();
-    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run,
-                    options_.claim_competition ? &claim_rank : nullptr);
+    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank);
     export_maps();
     return result;
   }

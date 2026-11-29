@@ -27,13 +27,11 @@ namespace OpenMS::OpenDIA
     bool survey_only = false;                      ///< Stop after the survey statistics (design stage).
     /// PLAN_SURVEY: also write <stem>.survey.features.tsv, the best survey candidate's features per precursor and run.
     bool survey_features = false;
-    /// PLAN_SURVEY +pool: select on Preparation::pooledStatistic of the survey statistic. Default off.
-    bool survey_pool = false;
   };
 
   struct FastaLibraryPaths
   {
-    std::string candidates;   ///< Survey library: every pair, theoretical fragments (panel: predicted).
+    std::string candidates;   ///< Survey library: every pair, top 6 predicted fragments.
     std::string survey;       ///< Survey statistics TSV (empty without prefilter).
     std::string library;      ///< Final library (N fragments), empty with survey_only.
     std::string search;       ///< Final search library (top 6), empty with survey_only.
