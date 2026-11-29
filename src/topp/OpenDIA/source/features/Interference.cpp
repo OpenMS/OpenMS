@@ -133,12 +133,6 @@ namespace OpenMS::OpenDIA
     return names;
   }
 
-  const std::array<const char*, InterferenceResolver::FEATURES>& InterferenceResolver::siblingFeatureNames()
-  {
-    static const std::array<const char*, FEATURES> names = {"sb_explained", "sb_libcos_resid", "sb_dlibcos", "sb_nclaim"};
-    return names;
-  }
-
   std::vector<float> InterferenceResolver::compute(const std::vector<Precursor>& precursors, const std::vector<Window>& windows,
                                                    double fragment_tolerance_ppm, double rt_bin_seconds, int threads, Statistics* stats,
                                                    double im_link_width, const ClaimFilter* claims)
@@ -150,34 +144,16 @@ namespace OpenMS::OpenDIA
     }
     const double tol = fragment_tolerance_ppm * 1e-6;
     const std::size_t n = windows.size();
-    if (claims)
+    if (claims && (!claims->rank || !claims->own || !claims->family || claims->rank->size() != n || claims->own->size() != n ||
+                   claims->family->size() != n))
     {
-      const bool ranked = claims->rank || claims->own;
-      const bool isobaric = claims->precursor_mz || claims->charge;
-      if (!claims->family || claims->family->size() != n ||
-          (ranked && (!claims->rank || !claims->own || claims->rank->size() != n || claims->own->size() != n)) ||
-          (isobaric && (!claims->precursor_mz || !claims->charge || claims->precursor_mz->size() != n || claims->charge->size() != n ||
-                        !std::isfinite(claims->isobaric_ppm) || !(claims->isobaric_ppm > 0.0))))
-      {
-        throw std::invalid_argument("InterferenceResolver: the claim filter needs family (and rank with own, or precursor_mz with charge "
-                                    "and a positive isobaric_ppm) sized like the windows.");
-      }
+      throw std::invalid_argument("InterferenceResolver: the claim filter needs rank, own and family sized like the windows.");
     }
-    const bool ranked = claims && claims->rank;
-    const bool isobaric = claims && claims->precursor_mz;
-    const double iso_tol = isobaric ? claims->isobaric_ppm * 1e-6 : 0.0;
-    // A claimant b may claim from a (claim / sibling competition); always true without a filter.
-    const auto claimant = [&](std::uint32_t b) { return !ranked || std::isfinite((*claims->rank)[b]); };
+    // A claimant b may claim from a (claim competition); always true without a filter.
+    const auto claimant = [&](std::uint32_t b) { return !claims || std::isfinite((*claims->rank)[b]); };
     const auto may_claim = [&](std::uint32_t b, std::uint32_t a)
     {
-      if (!claims) return true;
-      if ((*claims->family)[b] == (*claims->family)[a]) return false;
-      if (isobaric)
-      {
-        const double ma = (*claims->precursor_mz)[a];
-        if ((*claims->charge)[b] != (*claims->charge)[a] || !(std::abs((*claims->precursor_mz)[b] - ma) <= iso_tol * ma)) return false;
-      }
-      return !ranked || (*claims->rank)[b] > (*claims->own)[a];
+      return !claims || ((*claims->rank)[b] > (*claims->own)[a] && (*claims->family)[b] != (*claims->family)[a]);
     };
     for (const auto& w : windows)
     {

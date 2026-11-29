@@ -277,12 +277,6 @@ protected:
     registerDoubleOption_("claim_q", "<q>", 0.01, "Advanced, experimental: first-pass pooled q of claim-competition claimants", false, true);
     setMinFloat_("claim_q", 0.0001);
     setMaxFloat_("claim_q", 1.0);
-    registerFlag_("sibling_competition", "Advanced, experimental (PLAN_SIBLING_COMPETITION): add sibling-competition features: shared-fragment "
-                  "signal of each window explained by co-eluting isobaric windows (same charge, precursor m/z within sibling_ppm) of other "
-                  "peptide families, whatever their score; targets and decoys alike", true);
-    registerDoubleOption_("sibling_ppm", "<ppm>", 10.0, "Advanced, experimental: precursor m/z half width of sibling competition", false, true);
-    setMinFloat_("sibling_ppm", 0.001);
-    setMaxFloat_("sibling_ppm", 1000.0);
     registerFlag_("no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
@@ -514,8 +508,6 @@ protected:
     options.rt_refine_min_ids = static_cast<std::size_t>(getIntOption_("rt_refine_min_ids"));
     options.claim_competition = getFlag_("claim_competition");
     options.claim_q = getDoubleOption_("claim_q");
-    options.sibling_competition = getFlag_("sibling_competition");
-    options.sibling_ppm = getDoubleOption_("sibling_ppm");
     options.calibration.panel_targets = 40000;
     if (!getFlag_("no_spectrum_cache"))
     {
