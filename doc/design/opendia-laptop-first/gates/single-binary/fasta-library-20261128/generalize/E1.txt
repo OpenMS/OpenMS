@@ -1,0 +1,9 @@
+E1 (PLAN_GENERALIZE, descriptive): empirical-library D, new default binary efdf3695c46e, vs read-only out_pasef_owned
+target precursors at run q <= 0.01: reference 27410, new 27344 (-66, -0.24 %)
+CHANGED 20200505_Evosep_200SPD_SG06-16_MLHeLa_200ng_py8_S3-A1_1_2737.precursors.tsv
+CHANGED precursors.tsv
+SAME 20200505_Evosep_200SPD_SG06-16_MLHeLa_200ng_py8_S3-A1_1_2737.calibration.json
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 5:07.83
+	Maximum resident set size (kbytes): 4258576
+  Claim competition: first-pass claimants target=27049 decoy=269 at q <= 0.010000 rss_mb=1317 peak_mb=4158
+  Claim competition: claimant windows=30651 of 228492 rss_mb=1182 peak_mb=4158
