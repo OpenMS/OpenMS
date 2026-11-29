@@ -197,56 +197,6 @@ namespace
     require(threw, "mis-sized filter throws");
   }
 
-  /// Sibling competition: rank-free, isobaric-only filter (same charge, precursor m/z within isobaric_ppm, other family).
-  void testSiblingFilter()
-  {
-    // b and a are isobaric siblings (same charge, m/z within 10 ppm), c shares the same fragment but is not isobaric.
-    auto pb = precursor(300.0, 0), pa = precursor(1300.0, 0), pc = precursor(2300.0, 0);
-    pb.fragment_mz[0] = pa.fragment_mz[0] = pc.fragment_mz[0] = 500.0;
-    const auto prof = gaussian(15.5, 2.0);
-    const auto b = window(0, pb, 100.0, prof), a = window(1, pa, 10.0, prof), c = window(2, pc, 100.0, prof);
-    const auto plain = InterferenceResolver::compute({pb, pa, pc}, {b, a, c}, 7.0, 30.0 / 32);
-    require(plain[1 * 4 + 3] > std::log1p(1.5), "unfiltered: b and c both claim a");
-    std::vector<double> mz{800.0, 800.004, 820.0};
-    std::vector<int> charge{2, 2, 2};
-    std::vector<std::uint64_t> family{10, 20, 30};
-    InterferenceResolver::ClaimFilter sf;
-    sf.family = &family;
-    sf.precursor_mz = &mz;
-    sf.charge = &charge;
-    sf.isobaric_ppm = 10.0;
-    auto f = InterferenceResolver::compute({pb, pa, pc}, {b, a, c}, 7.0, 30.0 / 32, 1, nullptr, 0.0, &sf);
-    // Only b claims a (and, rank-free, a claims b back); c is neither claimed nor claims.
-    require(near(f[1 * 4 + 3], std::log1p(1.0)) && f[1 * 4 + 0] > 0.0f, "isobaric sibling b claims a");
-    require(f[0 * 4 + 3] > 0.0f, "rank-free: a claims b back");
-    require(f[2 * 4 + 3] == 0.0f && f[2 * 4 + 0] == 0.0f, "non-isobaric c is not claimed");
-    // b alone explains a's fragment 0 exactly as in the unfiltered run when c is absent.
-    const auto two = InterferenceResolver::compute({pb, pa}, {b, a}, 7.0, 30.0 / 32);
-    require(near(f[1 * 4 + 0], two[1 * 4 + 0]), "sibling claim equals the plain two-window claim");
-    // A different charge or the same family never claims.
-    charge = {3, 2, 2};
-    f = InterferenceResolver::compute({pb, pa, pc}, {b, a, c}, 7.0, 30.0 / 32, 1, nullptr, 0.0, &sf);
-    require(f[1 * 4 + 3] == 0.0f, "different charge: no claim");
-    charge = {2, 2, 2};
-    family = {10, 10, 30};
-    f = InterferenceResolver::compute({pb, pa, pc}, {b, a, c}, 7.0, 30.0 / 32, 1, nullptr, 0.0, &sf);
-    require(f[1 * 4 + 3] == 0.0f, "same family: no claim");
-    family = {10, 20, 30};
-    // Thread independence and bad inputs.
-    const auto one = InterferenceResolver::compute({pb, pa, pc}, {b, a, c}, 7.0, 30.0 / 32, 1, nullptr, 0.0, &sf);
-    const auto four = InterferenceResolver::compute({pb, pa, pc}, {b, a, c}, 7.0, 30.0 / 32, 4, nullptr, 0.0, &sf);
-    require(one == four, "sibling result independent of thread count");
-    bool threw = false;
-    sf.isobaric_ppm = 0.0;
-    try { InterferenceResolver::compute({pb, pa, pc}, {b, a, c}, 7.0, 30.0 / 32, 1, nullptr, 0.0, &sf); } catch (const std::invalid_argument&) { threw = true; }
-    require(threw, "zero isobaric_ppm throws");
-    threw = false;
-    sf.isobaric_ppm = 10.0;
-    sf.charge = nullptr;
-    try { InterferenceResolver::compute({pb, pa, pc}, {b, a, c}, 7.0, 30.0 / 32, 1, nullptr, 0.0, &sf); } catch (const std::invalid_argument&) { threw = true; }
-    require(threw, "m/z without charge throws");
-  }
-
   /// Brute-force reference (all pairs) against the sweep, on random data; also thread independence.
   void testRandomAgainstBruteForce()
   {
@@ -365,7 +315,6 @@ int main()
     testExplainedShare();
     testNoOverlapNoSharedNoUnshared();
     testClaimFilter();
-    testSiblingFilter();
     testRandomAgainstBruteForce();
   }
   catch (const std::exception& error)

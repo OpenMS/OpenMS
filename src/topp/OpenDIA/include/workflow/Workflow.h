@@ -172,12 +172,6 @@ namespace OpenMS::OpenDIA
     /// rt_refine; without a second pass the features are not added.
     bool claim_competition = false;
     double claim_q = 0.01;
-    /// PLAN_SIBLING_COMPETITION (experimental, off by default): in every pass, add four sibling-competition features
-    /// (sb_*): the resolver restricted to isobaric siblings (same charge, precursor m/z within sibling_ppm, another
-    /// peptide family), every scored window a claimant whatever its score, so a sub-threshold present sibling still
-    /// explains the fragments it shares. Identical for targets and decoys; reads no labels.
-    bool sibling_competition = false;
-    double sibling_ppm = 10.0;
   };
 
   /// One scored candidate window of the run (the population), with its features and result.
