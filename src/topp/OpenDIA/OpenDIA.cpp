@@ -166,7 +166,7 @@ protected:
                        "up to 6 per precursor). A PQP is converted once to <stem>.opendia.parquet next to it, which later runs read instead. "
                        "Either -lib or -fasta", false);
     setValidFormats_("lib", {"pqp", "parquet"});
-    registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs (PLAN_FASTA). "
+    registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
                        "survey of every run with the top 6 predicted fragments of every pair that keeps the -prefilter_pairs best target-decoy "
                        "pairs (by the larger co-elution of target and decoy, so both are treated alike, pooled over charge siblings plus "
@@ -198,7 +198,7 @@ protected:
     registerDoubleOption_("fragment_min_mz", "<m/z>", 200.0, "FASTA library: minimum fragment m/z", false);
     registerDoubleOption_("fragment_max_mz", "<m/z>", 1800.0, "FASTA library: maximum fragment m/z", false);
     registerIntOption_("prefilter_pairs", "<n>", 1600000, "FASTA library: target-decoy pairs kept by the survey prefilter and predicted "
-                       "(0 = no prefilter, every candidate pair is predicted; default K = 1.6M fixed compromise from PLAN_KSWEEP)", false);
+                       "(0 = no prefilter, every candidate pair is predicted; default K = 1.6M fixed validated compromise)", false);
     setMinInt_("prefilter_pairs", 0);
     registerStringOption_("instrument", "<name>", "auto", "FASTA library: PeptDeep instrument (auto: timsTOF for .d runs, SciexTOF for "
                           ".wiff, QE otherwise)", false);
@@ -210,10 +210,9 @@ protected:
                           "built earlier with the same FASTA, settings, runs, models and OpenMS revision is reused", false);
     registerStringOption_("model_dir", "<dir>", "", "FASTA library: directory with peptdeep_{rt,ms2,ccs}_dynamic.onnx; empty uses the "
                           "installed models", false, true);
-    registerFlag_("survey_only", "Advanced: FASTA library: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
-                  "(the log gives the full path, design stage)", true);
-    registerFlag_("survey_normalized", "Advanced: FASTA library: survey co-elution on fragments scaled to their own maximum (PLAN_SURVEY V2)", true);
-    registerFlag_("survey_features", "Advanced: FASTA library: also write <fasta stem>.survey.features.<key hash>.tsv (best survey candidate per "
+    registerFlag_("survey_only", "Advanced: FASTA library: stop after the survey and write <fasta stem>.survey.tsv (design stage)", true);
+    registerFlag_("survey_normalized", "Advanced: FASTA library: survey co-elution on fragments scaled to their own maximum", true);
+    registerFlag_("survey_features", "Advanced: FASTA library: also write <fasta stem>.survey.features.tsv (best survey candidate per "
                   "precursor and run)", true);
     registerInputFile_("scoring_lib", "<file>", "", "Optional library (PQP or OpenDIA .parquet) with up to 12 scoring fragments per precursor "
                        "(same precursor IDs); default: the search fragments", false);
@@ -251,21 +250,21 @@ protected:
     setMinFloat_("valley_fraction", 0.0);
     setMaxFloat_("valley_fraction", 1.0);
     registerDoubleOption_("im_tolerance_scale", "<factor>", 0.6, "Advanced: multiply the calibrated 1/K0 half width used for search and extraction "
-                          "(PLAN_IMNARROW: 0.6; 1 = as calibrated)", false, true);
+                          "(default 0.6; 1 = as calibrated)", false, true);
     setMinFloat_("im_tolerance_scale", 0.05);
     setMaxFloat_("im_tolerance_scale", 4.0);
     registerDoubleOption_("trace_tolerance_ppm", "<ppm>", 10.0, "Advanced: fragment m/z half width of the 6-fragment trace tensor in ppm "
-                          "(PLAN_TRPPM: 10, +18 % IDs at 1 % true FDP on the r ~ 7 HeLa entrapment)", false, true);
+                          "(default 10; +18 % IDs at 1 % true FDP on the r ~ 7 HeLa entrapment)", false, true);
     setMinFloat_("trace_tolerance_ppm", 0.0);
-    registerIntOption_("gbm_rounds", "<n>", 3, "Advanced, experimental (PRECHECK_GBMFIX): hard-negative GBM rescore rounds", false, true);
+    registerIntOption_("gbm_rounds", "<n>", 3, "Advanced, experimental: hard-negative GBM rescore rounds", false, true);
     setMinInt_("gbm_rounds", 1);
-    registerDoubleOption_("gbm_positive_q", "<q>", 0.01, "Advanced, experimental (PRECHECK_GBMFIX): GBM positives are target winners at this pooled q", false, true);
+    registerDoubleOption_("gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this pooled q", false, true);
     setMinFloat_("gbm_positive_q", 0.0001);
     setMaxFloat_("gbm_positive_q", 1.0);
     registerIntOption_("trace_tensor_gb", "<GiB>", 64, "Advanced: hard cap on the 6-fragment trace tensor in GiB (about 6.1 KiB per candidate window with ion mobility); "
                        "raise it for very large libraries, memory permitting", false, true);
     setMinInt_("trace_tensor_gb", 1);
-    registerFlag_("no_rt_refine", "Advanced: skip the per-run RT refinement (PLAN_RTR): by default a ridge RT correction on sequence composition is fitted from the run's own q<=0.01 IDs after a first pass, then search, extraction and scoring run again with corrected RTs and a narrower RT window (about 1.8-1.9x wall time)", true);
+    registerFlag_("no_rt_refine", "Advanced: skip the per-run RT refinement: by default a ridge RT correction on sequence composition is fitted from the run's own q<=0.01 IDs after a first pass, then search, extraction and scoring run again with corrected RTs and a narrower RT window (about 1.8-1.9x wall time)", true);
     registerIntOption_("rt_refine_min_ids", "<n>", 500, "Advanced: skip the RT refinement with fewer training IDs", false, true);
     setMinInt_("rt_refine_min_ids", 1);
     registerFlag_("no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "

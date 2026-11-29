@@ -150,7 +150,7 @@ namespace
     }
   }
 
-  /// Claim filter (PLAN_CLAIM_COMPETITION): only ranked windows claim, only from lower-ranked windows of other families.
+  /// Claim filter: only ranked windows claim, only from lower-ranked windows of other families.
   void testClaimFilter()
   {
     auto pb = precursor(300.0, 0), pa = precursor(1300.0, 0);

@@ -1,7 +1,10 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 #include <library/preparation/FastaLibrary.h>
 
 #include <library/Library.h>
@@ -713,7 +716,7 @@ namespace OpenMS::OpenDIA::Preparation
     }
     std::size_t dropped = 0;
     {
-      // PLAN_SURVEY V1: the top 6 predicted fragments for every pair (same model and rule as the final library,
+      // The top 6 predicted fragments for every pair (same model and rule as the final library,
       // 6 instead of N), in batches; a pair whose member has none is dropped.
       PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
       constexpr std::size_t CHUNK = 50000;  // pairs

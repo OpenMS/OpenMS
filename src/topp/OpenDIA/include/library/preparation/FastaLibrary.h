@@ -1,7 +1,10 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 #pragma once
 
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -15,13 +18,13 @@
 #include <vector>
 
 /**
-  FASTA in silico library (PLAN_FASTA): candidates from a FASTA with one pseudo-reversed decoy per target, cheap
+  FASTA in silico library: candidates from a FASTA with one pseudo-reversed decoy per target, cheap
   coordinates (PeptDeep RT, CCS) for all of them, a survey library with the top 6 predicted fragments for the data-driven
   prefilter, and the final library with predicted fragment intensities for the kept pairs only.
 */
 namespace OpenMS::OpenDIA::Preparation
 {
-  /// FASTA digestion and precursor settings (PLAN_FASTA defaults).
+  /// FASTA digestion and precursor settings.
   struct CandidateOptions
   {
     std::string enzyme = "Trypsin/P";
@@ -152,7 +155,7 @@ namespace OpenMS::OpenDIA::Preparation
   std::vector<std::uint32_t> selectPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie, std::size_t keep);
 
   /**
-    @brief PLAN_SURVEY +pool: per pair, the largest @p statistic over the pairs with the same target modified sequence
+    @brief Pooled survey: per pair, the largest @p statistic over the pairs with the same target modified sequence
     (charge siblings) plus @p protein_weight x the protein evidence, the largest over the pair's proteins of the mean
     of that protein's top 3 pair statistics. @p sequence and @p proteins are the target's, per pair (label-free
     attributes: the result is a symmetric function of each pair's max(target, decoy)). A pair with an empty @p sequence
@@ -189,7 +192,7 @@ namespace OpenMS::OpenDIA::Preparation
                           const std::function<void(const std::string&)>& log = {});
 
   /**
-    @brief Write the survey library: every pair with its top 6 predicted fragments (PLAN_SURVEY V1). The @p panel pairs
+    @brief Write the survey library: every pair with its top 6 predicted fragments. The @p panel pairs
     (at least 5 fragments per member, for the identification-free calibration) come first; the footer key
     opendia.fasta.panel_precursors holds the number of leading panel precursors.
   */

@@ -858,7 +858,7 @@ namespace OpenMS::OpenDIA
       return result;
     }
     // Release the first pass before the second.
-    // Claim competition (PLAN_CLAIM_COMPETITION): per library precursor, the first pass's pooled paired TDC pair winners at
+    // Claim competition: per library precursor, the first pass's pooled paired TDC pair winners at
     // q <= CLAIM_Q (targets and decoys by the same rule) rank by their first-pass score; every other precursor gets NaN (no
     // claimant). The second pass adds the four cc_* features; without a second pass they are not added.
     constexpr double CLAIM_Q = 0.01;
@@ -1610,7 +1610,7 @@ namespace OpenMS::OpenDIA
     so.threads = options_.threads;
     auto scored = CrossFitScorer::run(input, so, [&](const std::string& l) { say("Scorer " + l); });
     {
-      // Charge-state sibling rescoring (PLAN_SIB): siblings share the family fold, so first-pass scores are out-of-fold for each other.
+      // Charge-state sibling rescoring: siblings share the family fold, so first-pass scores are out-of-fold for each other.
       std::vector<std::uint32_t> group(n), prec(n);
       std::vector<double> rt(n);
       for (std::size_t i = 0; i < n; ++i)
@@ -1640,7 +1640,7 @@ namespace OpenMS::OpenDIA
       say("Sibling features: windows with a co-eluting sibling target=" + std::to_string(co_t) + " decoy=" + std::to_string(co_d) + "; rescored");
     }
     {
-      // Hard-negative GBM rescoring (PLAN_GBT) on the hardest 2 % of decoy precursors.
+      // Hard-negative GBM rescoring on the hardest 2 % of decoy precursors.
       for (std::size_t i = 0; i < n; ++i)
       {
         windows[i].network_score = scored.score[i];
