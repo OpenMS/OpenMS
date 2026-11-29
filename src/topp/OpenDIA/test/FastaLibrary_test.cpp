@@ -1,8 +1,11 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
-// FASTA library (PLAN_FASTA): candidate enumeration, the shared decoy rule, fragment rules, the calibration panel,
+// --------------------------------------------------------------------------
+// FASTA library: candidate enumeration, the shared decoy rule, fragment rules, the calibration panel,
 // pair selection and, with WITH_ONNX, the survey and final library round trip.
 #include <library/Library.h>
 #include <library/preparation/DecoySequences.h>

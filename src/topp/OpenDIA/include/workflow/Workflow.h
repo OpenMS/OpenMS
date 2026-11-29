@@ -128,11 +128,11 @@ namespace OpenMS::OpenDIA
     std::size_t max_peaks = 5;
     double search_valley_fraction = 0.5;        ///< XicPickerOptions::valley_fraction of the candidate search.
     /// Multiplies the calibrated 1/K0 half width used by the search, the grid, the trace tensor and the interference
-    /// resolver (PLAN_IMNARROW D pass: 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
+    /// resolver (default 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
     double im_tolerance_scale = 0.6;
-    double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (PLAN_TRPPM D pass: 10). Must be positive.
-    int gbm_rounds = 3;                 ///< GBM rescore rounds (PRECHECK_GBMFIX; default 3 = PLAN_GBT).
-    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this pooled q (default 0.01 = PLAN_GBT).
+    double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (default 10). Must be positive.
+    int gbm_rounds = 3;                 ///< GBM rescore rounds (default 3).
+    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this pooled q (default 0.01).
     std::size_t min_transitions = 1;
     std::size_t population_min_support = 3;     ///< Pairs whose best candidate has fewer supporting fragments are dropped.
     double grid_half_width_s = 15.0;
@@ -146,7 +146,7 @@ namespace OpenMS::OpenDIA
     int threads = 1;
     bool im_array_as_vssc = false;
     std::size_t trace_tensor_gb = 64;  ///< Hard cap on the 6-fragment trace tensor (raw floats), in GiB.
-    /// Per-run ridge RT correction and a second search/extract/score pass (PLAN_RTR D pass; -no_rt_refine turns it off).
+    /// Per-run ridge RT correction and a second search/extract/score pass (-no_rt_refine turns it off).
     bool rt_refine = true;
     std::size_t rt_refine_min_ids = 500;  ///< Fewer training IDs skip the refinement.
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
@@ -164,7 +164,7 @@ namespace OpenMS::OpenDIA
     double peakmaps_rt_padding_s = 15.0;
     bool peakmaps_include_decoys = false;
     std::uint64_t peakmaps_run_id = 0;
-    /// PLAN_SURVEY V2/V3: XicPickerOptions::normalized_coelution in the FASTA survey search only (RunAnalysis::survey).
+    /// XicPickerOptions::normalized_coelution in the FASTA survey search only (RunAnalysis::survey).
     bool survey_normalized_coelution = false;
   };
 
@@ -220,7 +220,7 @@ namespace OpenMS::OpenDIA
     struct Survey
     {
       std::vector<double> coelution;  ///< Per library precursor: the largest search candidate co-elution, 0 without a candidate.
-      /// The best (largest co-elution) candidate per precursor, for the PLAN_SURVEY feature dump; precursor = UINT32_MAX without one.
+      /// The best (largest co-elution) candidate per precursor, for the survey feature dump; precursor = UINT32_MAX without one.
       std::vector<SearchCandidate> best;
       std::string calibration_json;
       std::vector<std::string> log;
