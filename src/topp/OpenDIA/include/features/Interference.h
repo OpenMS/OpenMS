@@ -81,12 +81,21 @@ namespace OpenMS::OpenDIA
       With a filter only windows with a finite rank are claimants, and b claims from a only when rank[b] > own[a] and
       family[b] != family[a] (a charge sibling, modified form or the pair partner of a never claims). The same rule
       applies to target and decoy windows; the filter reads no labels.
+
+      Without rank and own (both nullptr) every window claims, subject to the family and, if given, the isobaric test:
+      isobaric siblings explain each other's shared fragments in both directions, and the intensity model (scale from
+      each claimant's unshared fragments) decides how much.
     */
     struct ClaimFilter
     {
-      const std::vector<double>* rank = nullptr;          ///< Claimant rank per window; NaN = not a claimant.
+      const std::vector<double>* rank = nullptr;          ///< Claimant rank per window; NaN = not a claimant. nullptr with own: no rank test.
       const std::vector<double>* own = nullptr;           ///< Rank of the window's own precursor (claims need rank[b] > own[a]).
-      const std::vector<std::uint64_t>* family = nullptr; ///< Peptide family per window.
+      const std::vector<std::uint64_t>* family = nullptr; ///< Peptide family per window (required).
+      /// Optional isobaric test (sibling competition, PLAN_SIBLING_COMPETITION): b claims from a only when both windows'
+      /// precursors have the same charge and precursor m/z within isobaric_ppm (of a's m/z). Both vectors or neither.
+      const std::vector<double>* precursor_mz = nullptr;
+      const std::vector<int>* charge = nullptr;
+      double isobaric_ppm = 0.0;
     };
 
     struct Statistics
@@ -118,6 +127,9 @@ namespace OpenMS::OpenDIA
 
     /// Claim-competition feature names (the same four quantities with the claimant filter), in output order.
     static const std::array<const char*, FEATURES>& claimFeatureNames();
+
+    /// Sibling-competition feature names (the same four quantities with the isobaric, rank-free filter), in output order.
+    static const std::array<const char*, FEATURES>& siblingFeatureNames();
 
     /// Feature column names, in output order.
     static const std::array<const char*, FEATURES>& featureNames();
