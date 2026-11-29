@@ -1,0 +1,90 @@
+loading FbF
+loading FbF fragments
+human neighbours 2421001
+CcV1 {"pairs_D": 112, "pairs_A": 14, "target_row": 112, "parent_mapped": 112, "winner_fragments": 112, "A_F1_positive_control": 1.0}
+CcV1_s1 {"pairs_D": 119, "pairs_A": 13, "target_row": 119, "parent_mapped": 119, "winner_fragments": 119, "A_F1_positive_control": 1.0}
+FbV1 {"pairs_D": 78, "pairs_A": 20, "target_row": 78, "parent_mapped": 78, "winner_fragments": 78, "A_F1_positive_control": 1.0}
+FbV1_s1 {"pairs_D": 80, "pairs_A": 19, "target_row": 80, "parent_mapped": 80, "winner_fragments": 80, "A_F1_positive_control": 1.0}
+FbV1_s2 {"pairs_D": 79, "pairs_A": 19, "target_row": 79, "parent_mapped": 79, "winner_fragments": 79, "A_F1_positive_control": 1.0}
+FbV1_g1 {"pairs_D": 88, "pairs_A": 19, "target_row": 88, "parent_mapped": 88, "winner_fragments": 88, "A_F1_positive_control": 1.0}
+FbF {"pairs_D": 58, "pairs_A": 2, "target_row": 58, "parent_mapped": 58, "winner_fragments": 58, "A_F1_positive_control": 1.0}
+Cc V1 (CcV1, CcV1_s1): D T 154 D 77 excess 77; s_par T [0.24961021419986584, 0.018615297215031672, 154] D [0.1947184317923359, 0.01584465551644158, 77]
+   F1       T_F  50 D_F  10 rate_T 0.325 rate_D 0.130 diff +0.195 (+0.089, +0.300) carried 0.5194805194805194
+   F1_lib   T_F  31 D_F   3 rate_T 0.201 rate_D 0.039 diff +0.162 (+0.086, +0.239) carried 0.36363636363636365
+   F1_cut   T_F  19 D_F   7 rate_T 0.123 rate_D 0.091 diff +0.032 (-0.050, +0.115) carried 0.15584415584415584
+   F2_3     T_F  25 D_F  21 rate_T 0.162 rate_D 0.273 diff -0.110 (-0.226, +0.005) carried 0.05194805194805195
+   F2_2     T_F  67 D_F  52 rate_T 0.435 rate_D 0.675 diff -0.240 (-0.371, -0.110) carried 0.19480519480519481
+   F2_4     T_F   3 D_F   7 rate_T 0.019 rate_D 0.091 diff -0.071 (-0.139, -0.004) carried -0.05194805194805195
+   F1|F2_3  T_F  75 D_F  31 rate_T 0.487 rate_D 0.403 diff +0.084 (-0.051, +0.219) carried 0.5714285714285714
+Fb V1 (FbV1 s0/s1/s2/g1): D T 218 D 107 excess 111; s_par T [0.24936498847060906, 0.015346796258808046, 218] D [0.21444975776641637, 0.01554333285664667, 107]
+   F1       T_F  64 D_F  13 rate_T 0.294 rate_D 0.121 diff +0.172 (+0.086, +0.259) carried 0.4594594594594595
+   F1_lib   T_F  40 D_F   7 rate_T 0.183 rate_D 0.065 diff +0.118 (+0.049, +0.188) carried 0.2972972972972973
+   F1_cut   T_F  24 D_F   6 rate_T 0.110 rate_D 0.056 diff +0.054 (-0.006, +0.114) carried 0.16216216216216217
+   F2_3     T_F  42 D_F  30 rate_T 0.193 rate_D 0.280 diff -0.088 (-0.188, +0.012) carried 0.10810810810810811
+   F2_2     T_F 103 D_F  70 rate_T 0.472 rate_D 0.654 diff -0.182 (-0.294, -0.070) carried 0.2972972972972973
+   F2_4     T_F   8 D_F  14 rate_T 0.037 rate_D 0.131 diff -0.094 (-0.163, -0.026) carried -0.05405405405405406
+   F1|F2_3  T_F 106 D_F  43 rate_T 0.486 rate_D 0.402 diff +0.084 (-0.030, +0.199) carried 0.5675675675675675
+K = 0 (FbF): D T 34 D 24 excess 10; s_par T [0.23297911831485774, 0.033644736779172346, 34] D [0.17405377380459588, 0.01833142197407238, 24]
+   F1       T_F  14 D_F   5 rate_T 0.412 rate_D 0.208 diff +0.203 (-0.028, +0.435) carried 0.9
+   F1_lib   T_F  14 D_F   5 rate_T 0.412 rate_D 0.208 diff +0.203 (-0.028, +0.435) carried 0.9
+   F1_cut   T_F   0 D_F   0 rate_T 0.000 rate_D 0.000 diff +0.000 (+0.000, +0.000) carried 0.0
+   F2_3     T_F   2 D_F   4 rate_T 0.059 rate_D 0.167 diff -0.108 (-0.277, +0.061) carried -0.2
+   F2_2     T_F   9 D_F  13 rate_T 0.265 rate_D 0.542 diff -0.277 (-0.525, -0.029) carried -0.4
+   F2_4     T_F   0 D_F   0 rate_T 0.000 rate_D 0.000 diff +0.000 (+0.000, +0.000) carried 0.0
+   F1|F2_3  T_F  16 D_F   9 rate_T 0.471 rate_D 0.375 diff +0.096 (-0.161, +0.352) carried 0.7
+CcV1: D T 76 D 36 excess 40; s_par T [0.2615385223417746, 0.027118855166008402, 76] D [0.20296382419261874, 0.024499966140626873, 36]
+   F1       T_F  23 D_F   4 rate_T 0.303 rate_D 0.111 diff +0.192 (+0.046, +0.337) carried 0.475
+   F1_lib   T_F  13 D_F   1 rate_T 0.171 rate_D 0.028 diff +0.143 (+0.043, +0.244) carried 0.3
+   F1_cut   T_F  10 D_F   3 rate_T 0.132 rate_D 0.083 diff +0.048 (-0.070, +0.166) carried 0.175
+   F2_3     T_F  14 D_F  10 rate_T 0.184 rate_D 0.278 diff -0.094 (-0.264, +0.077) carried 0.1
+   F2_2     T_F  34 D_F  25 rate_T 0.447 rate_D 0.694 diff -0.247 (-0.435, -0.060) carried 0.225
+   F2_4     T_F   2 D_F   3 rate_T 0.026 rate_D 0.083 diff -0.057 (-0.154, +0.040) carried -0.025
+   F1|F2_3  T_F  37 D_F  14 rate_T 0.487 rate_D 0.389 diff +0.098 (-0.097, +0.293) carried 0.575
+CcV1_s1: D T 78 D 41 excess 37; s_par T [0.23798776011287787, 0.02565041052559789, 78] D [0.18747857505062418, 0.02078128453615064, 41]
+   F1       T_F  27 D_F   6 rate_T 0.346 rate_D 0.146 diff +0.200 (+0.049, +0.351) carried 0.5675675675675675
+   F1_lib   T_F  18 D_F   2 rate_T 0.231 rate_D 0.049 diff +0.182 (+0.068, +0.296) carried 0.43243243243243246
+   F1_cut   T_F   9 D_F   4 rate_T 0.115 rate_D 0.098 diff +0.018 (-0.097, +0.133) carried 0.13513513513513514
+   F2_3     T_F  11 D_F  11 rate_T 0.141 rate_D 0.268 diff -0.127 (-0.283, +0.029) carried 0.0
+   F2_2     T_F  33 D_F  27 rate_T 0.423 rate_D 0.659 diff -0.235 (-0.417, -0.054) carried 0.16216216216216217
+   F2_4     T_F   1 D_F   4 rate_T 0.013 rate_D 0.098 diff -0.085 (-0.179, +0.009) carried -0.08108108108108109
+   F1|F2_3  T_F  38 D_F  17 rate_T 0.487 rate_D 0.415 diff +0.073 (-0.115, +0.260) carried 0.5675675675675675
+FbV1: D T 54 D 24 excess 30; s_par T [0.2511204376448474, 0.03117434073314283, 54] D [0.2212214455167549, 0.03145847879238344, 24]
+   F1       T_F  15 D_F   3 rate_T 0.278 rate_D 0.125 diff +0.153 (-0.025, +0.331) carried 0.4
+   F1_lib   T_F  10 D_F   2 rate_T 0.185 rate_D 0.083 diff +0.102 (-0.050, +0.253) carried 0.26666666666666666
+   F1_cut   T_F   5 D_F   1 rate_T 0.093 rate_D 0.042 diff +0.051 (-0.060, +0.162) carried 0.13333333333333333
+   F2_3     T_F  11 D_F   7 rate_T 0.204 rate_D 0.292 diff -0.088 (-0.299, +0.123) carried 0.13333333333333333
+   F2_2     T_F  28 D_F  16 rate_T 0.519 rate_D 0.667 diff -0.148 (-0.379, +0.083) carried 0.4
+   F2_4     T_F   3 D_F   4 rate_T 0.056 rate_D 0.167 diff -0.111 (-0.272, +0.050) carried -0.03333333333333333
+   F1|F2_3  T_F  26 D_F  10 rate_T 0.481 rate_D 0.417 diff +0.065 (-0.173, +0.303) carried 0.5333333333333333
+FbV1_s1: D T 53 D 27 excess 26; s_par T [0.24878358338842513, 0.030455651360651495, 53] D [0.23311186605927045, 0.033494768208363584, 27]
+   F1       T_F  18 D_F   2 rate_T 0.340 rate_D 0.074 diff +0.266 (+0.104, +0.427) carried 0.6153846153846154
+   F1_lib   T_F  11 D_F   1 rate_T 0.208 rate_D 0.037 diff +0.171 (+0.040, +0.301) carried 0.38461538461538464
+   F1_cut   T_F   7 D_F   1 rate_T 0.132 rate_D 0.037 diff +0.095 (-0.021, +0.211) carried 0.23076923076923078
+   F2_3     T_F   9 D_F   9 rate_T 0.170 rate_D 0.333 diff -0.164 (-0.368, +0.041) carried 0.0
+   F2_2     T_F  23 D_F  18 rate_T 0.434 rate_D 0.667 diff -0.233 (-0.455, -0.010) carried 0.19230769230769232
+   F2_4     T_F   2 D_F   4 rate_T 0.038 rate_D 0.148 diff -0.110 (-0.254, +0.033) carried -0.07692307692307693
+   F1|F2_3  T_F  27 D_F  11 rate_T 0.509 rate_D 0.407 diff +0.102 (-0.127, +0.331) carried 0.6153846153846154
+FbV1_s2: D T 52 D 27 excess 25; s_par T [0.24433770226993595, 0.032821235199410354, 52] D [0.20629663069079537, 0.03242122780978523, 27]
+   F1       T_F  13 D_F   4 rate_T 0.250 rate_D 0.148 diff +0.102 (-0.076, +0.280) carried 0.36
+   F1_lib   T_F   9 D_F   1 rate_T 0.173 rate_D 0.037 diff +0.136 (+0.011, +0.261) carried 0.32
+   F1_cut   T_F   4 D_F   3 rate_T 0.077 rate_D 0.111 diff -0.034 (-0.173, +0.105) carried 0.04
+   F2_3     T_F  10 D_F   7 rate_T 0.192 rate_D 0.259 diff -0.067 (-0.264, +0.130) carried 0.12
+   F2_2     T_F  25 D_F  17 rate_T 0.481 rate_D 0.630 diff -0.149 (-0.376, +0.078) carried 0.32
+   F2_4     T_F   1 D_F   3 rate_T 0.019 rate_D 0.111 diff -0.092 (-0.216, +0.032) carried -0.08
+   F1|F2_3  T_F  23 D_F  11 rate_T 0.442 rate_D 0.407 diff +0.035 (-0.194, +0.264) carried 0.48
+FbV1_g1: D T 59 D 29 excess 30; s_par T [0.2527114138330136, 0.0293361173668551, 59] D [0.19906137849491926, 0.028276798311277204, 29]
+   F1       T_F  18 D_F   4 rate_T 0.305 rate_D 0.138 diff +0.167 (-0.005, +0.339) carried 0.4666666666666667
+   F1_lib   T_F  10 D_F   3 rate_T 0.169 rate_D 0.103 diff +0.066 (-0.080, +0.213) carried 0.23333333333333334
+   F1_cut   T_F   8 D_F   1 rate_T 0.136 rate_D 0.034 diff +0.101 (-0.009, +0.211) carried 0.23333333333333334
+   F2_3     T_F  12 D_F   7 rate_T 0.203 rate_D 0.241 diff -0.038 (-0.225, +0.149) carried 0.16666666666666666
+   F2_2     T_F  27 D_F  19 rate_T 0.458 rate_D 0.655 diff -0.198 (-0.412, +0.017) carried 0.26666666666666666
+   F2_4     T_F   2 D_F   3 rate_T 0.034 rate_D 0.103 diff -0.070 (-0.190, +0.051) carried -0.03333333333333333
+   F1|F2_3  T_F  30 D_F  11 rate_T 0.508 rate_D 0.379 diff +0.129 (-0.089, +0.347) carried 0.6333333333333333
+FbF: D T 34 D 24 excess 10; s_par T [0.23297911831485774, 0.033644736779172346, 34] D [0.17405377380459588, 0.01833142197407238, 24]
+   F1       T_F  14 D_F   5 rate_T 0.412 rate_D 0.208 diff +0.203 (-0.028, +0.435) carried 0.9
+   F1_lib   T_F  14 D_F   5 rate_T 0.412 rate_D 0.208 diff +0.203 (-0.028, +0.435) carried 0.9
+   F1_cut   T_F   0 D_F   0 rate_T 0.000 rate_D 0.000 diff +0.000 (+0.000, +0.000) carried 0.0
+   F2_3     T_F   2 D_F   4 rate_T 0.059 rate_D 0.167 diff -0.108 (-0.277, +0.061) carried -0.2
+   F2_2     T_F   9 D_F  13 rate_T 0.265 rate_D 0.542 diff -0.277 (-0.525, -0.029) carried -0.4
+   F2_4     T_F   0 D_F   0 rate_T 0.000 rate_D 0.000 diff +0.000 (+0.000, +0.000) carried 0.0
+   F1|F2_3  T_F  16 D_F   9 rate_T 0.471 rate_D 0.375 diff +0.096 (-0.161, +0.352) carried 0.7

@@ -1,0 +1,12 @@
+CcV1     all      n=  369064 target-apex-in-parent-span 0.1834  decoy-apex-in-parent-span 0.1626  diff +0.0207
+CcV1     top1%    n=    3690 target-apex-in-parent-span 0.2201  decoy-apex-in-parent-span 0.1789  diff +0.0412
+CcV1     top0.1%  n=     369 target-apex-in-parent-span 0.2358  decoy-apex-in-parent-span 0.1545  diff +0.0813
+CcV1_s1  all      n=  369060 target-apex-in-parent-span 0.1867  decoy-apex-in-parent-span 0.1649  diff +0.0218
+CcV1_s1  top1%    n=    3690 target-apex-in-parent-span 0.2228  decoy-apex-in-parent-span 0.1762  diff +0.0466
+CcV1_s1  top0.1%  n=     369 target-apex-in-parent-span 0.2791  decoy-apex-in-parent-span 0.1680  diff +0.1111
+FbV1     all      n=  369064 target-apex-in-parent-span 0.1851  decoy-apex-in-parent-span 0.1646  diff +0.0204
+FbV1     top1%    n=    3690 target-apex-in-parent-span 0.2163  decoy-apex-in-parent-span 0.1729  diff +0.0434
+FbV1     top0.1%  n=     369 target-apex-in-parent-span 0.2791  decoy-apex-in-parent-span 0.1707  diff +0.1084
+FbF      all      n= 2330168 target-apex-in-parent-span 0.1638  decoy-apex-in-parent-span 0.1431  diff +0.0208
+FbF      top1%    n=   23301 target-apex-in-parent-span 0.2000  decoy-apex-in-parent-span 0.1669  diff +0.0331
+FbF      top0.1%  n=    2330 target-apex-in-parent-span 0.2262  decoy-apex-in-parent-span 0.1811  diff +0.0451
