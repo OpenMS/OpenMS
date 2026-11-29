@@ -1,5 +1,6 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
 // --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
@@ -432,7 +433,7 @@ int main()
   }
 
   // One-pass calibration on a gradient that bends at the start (run RT rises 1.6x faster below library RT 20; HeLa's
-  // stage-1 anchors bend by about this much, PRECHECK_RTCENTRE). Stage 3 is centred on the stage-1 map, which follows
+  // stage-1 anchors bend by about this much). Stage 3 is centred on the stage-1 map, which follows
   // its anchors, so the final map is right at the start (the smooth stage-2 EM map must not set the window).
   {
     const auto bentRT = [](double library_rt) { return library_rt < 20.0 ? 200.0 + 8.0 * library_rt : 360.0 + 5.0 * (library_rt - 20.0); };
