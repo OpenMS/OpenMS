@@ -1,0 +1,23 @@
+	Command being timed: "singularity exec --cleanenv --no-home --home /tmp/gen-45656247:/tmp --env TMPDIR=/tmp --bind /nfs/research/juan/singj/opendia --bind /tmp/gen-45656247:/tmp /nfs/research/juan/singj/opendia/fasta-20261128/opendia-fasta-def-20261129.sif OpenDIA -in /nfs/research/juan/singj/opendia/evshare-20261126/data/20210507_TIMS01_LC01_PaSk_SA_HeLa_400ng_diaPASEF_high_speed_A1_1_7546.d -fasta /nfs/research/juan/singj/opendia/fasta-20261128/fasta/human_fdrbench.fasta -library_cache /nfs/research/juan/singj/opendia/fasta-20261128/generalize/cache/N2_s0 -out_dir /nfs/research/juan/singj/opendia/fasta-20261128/generalize/runs/N2_s0 -threads 16 -seed 0 -legacy_outputs -trace_tensor_gb 200 -spectrum_cache_dir /tmp"
+	User time (seconds): 41562.79
+	System time (seconds): 317.76
+	Percent of CPU this job got: 976%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:11:30
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 69212028
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 615
+	Minor (reclaiming a frame) page faults: 119946584
+	Voluntary context switches: 17621449
+	Involuntary context switches: 552724
+	Swaps: 0
+	File system inputs: 101842
+	File system outputs: 397844808
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

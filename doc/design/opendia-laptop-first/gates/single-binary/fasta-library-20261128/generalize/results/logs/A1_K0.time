@@ -1,0 +1,23 @@
+	Command being timed: "singularity exec --cleanenv --no-home --home /tmp/gen-45656252:/tmp --env TMPDIR=/tmp --bind /nfs/research/juan/singj/opendia --bind /tmp/gen-45656252:/tmp /nfs/research/juan/singj/opendia/fasta-20261128/opendia-fasta-def-20261129.sif OpenDIA -in /nfs/research/juan/singj/opendia/proteobench-astral-entrapment/transfer/raw/LFQ_Astral_DIA_15min_50ng_Human_01.raw -fasta /nfs/research/juan/singj/opendia/proteobench-astral-entrapment/transfer/full_fasta/ProteoBenchFASTA_Entrapment_Human_with_contaminants_entrapment_pep.fasta -enzyme no cleavage -missed_cleavages 0 -max_variable_mods 0 -min_mz 380 -max_mz 980 -instrument ThermoTOF -nce 25 -prefilter_pairs 0 -library_cache /nfs/research/juan/singj/opendia/fasta-20261128/generalize/cache/A1_K0 -out_dir /nfs/research/juan/singj/opendia/fasta-20261128/generalize/runs/A1_K0 -threads 16 -seed 0 -legacy_outputs -trace_tensor_gb 200 -spectrum_cache_dir /tmp"
+	User time (seconds): 29462.22
+	System time (seconds): 242.83
+	Percent of CPU this job got: 545%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:30:48
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 40061184
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 894
+	Minor (reclaiming a frame) page faults: 145169510
+	Voluntary context switches: 22545915
+	Involuntary context switches: 1195619
+	Swaps: 0
+	File system inputs: 125632
+	File system outputs: 3352888
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

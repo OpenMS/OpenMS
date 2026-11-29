@@ -1,0 +1,54 @@
+node hl-codon-cn-024.ebi.ac.uk cpu AMD EPYC 9555 64-Core Processor arm A3_s0
+fda6f93ed67ff6f4522805f5f196a82b31d97f8234113fb3097ec53f220f4bdf  /nfs/research/juan/singj/opendia/fasta-20261128/opendia-fasta-def-20261129.sif
+0e2da771a618a002722f0e15c67dfe8a90fabd4cb4280af2b2fc4e2c03dbccac  /nfs/research/juan/singj/opendia/proteobench-astral-entrapment/transfer/full_fasta/ProteoBenchFASTA_Entrapment_Human_with_contaminants_entrapment_pep.fasta
+A3_s0 exit=0 35:31.09 maxrss_kb=22395412
+FASTA library: /nfs/research/juan/singj/opendia/proteobench-astral-entrapment/transfer/full_fasta/ProteoBenchFASTA_Entrapment_Human_with_contaminants_entrapment_pep.fasta instrument=ThermoTOF nce=25.000000 im=off prefilter_pairs=800000
+FASTA: proteins=2841736 peptides=2692422 skipped_nonstandard=140 seconds=3.177198
+FASTA candidates: target_peptidoforms=2692422 pairs=4934989 target_peptides=2647581 dropped_no_decoy=1312 dropped_collision=5323 seconds=11.512976
+FASTA RT: peptidoforms=5295162 seconds=63.317710
+FASTA survey library: /nfs/research/juan/singj/opendia/fasta-20261128/generalize/cache/A3_s0/ProteoBenchFASTA_Entrapment_Human_with_contaminants_entrapment_pep.candidates.parquet precursors=9868852 panel_pairs=38457 dropped_without_fragments=563 seconds=768.44
+FASTA survey: library precursors=9868852 calibration pairs=38457
+FASTA survey: run 1/1: /nfs/research/juan/singj/opendia/proteobench-astral-entrapment/transfer/raw/LFQ_Astral_DIA_15min_50ng_Human_03.raw
+  Calibration: passes=1 used anchors=370 rss_mb=10157 peak_mb=14816
+FASTA prefilter: pooled statistic (charge siblings + 0.5 x protein top-3)
+FASTA prefilter: kept 800000 of 4934989 pairs (4012805 with a survey candidate)
+FASTA final library: predicting MS2 for 800000 pairs (8986 calibration panel pairs first)
+FASTA final library: 25000/800000 pairs predicted, seconds=14.538158
+FASTA final library: 50000/800000 pairs predicted, seconds=17.939944
+FASTA final library: 75000/800000 pairs predicted, seconds=21.272719
+FASTA final library: 100000/800000 pairs predicted, seconds=25.341968
+FASTA final library: 125000/800000 pairs predicted, seconds=28.565036
+FASTA final library: 150000/800000 pairs predicted, seconds=32.181418
+FASTA final library: 175000/800000 pairs predicted, seconds=35.454229
+FASTA final library: 200000/800000 pairs predicted, seconds=39.392762
+FASTA final library: 225000/800000 pairs predicted, seconds=42.617698
+FASTA final library: 250000/800000 pairs predicted, seconds=46.274465
+FASTA final library: 275000/800000 pairs predicted, seconds=49.879255
+FASTA final library: 300000/800000 pairs predicted, seconds=53.498142
+FASTA final library: 325000/800000 pairs predicted, seconds=56.719030
+FASTA final library: 350000/800000 pairs predicted, seconds=60.376457
+FASTA final library: 375000/800000 pairs predicted, seconds=64.032383
+FASTA final library: 400000/800000 pairs predicted, seconds=67.700464
+FASTA final library: 425000/800000 pairs predicted, seconds=71.009398
+FASTA final library: 450000/800000 pairs predicted, seconds=75.071809
+FASTA final library: 475000/800000 pairs predicted, seconds=78.345362
+FASTA final library: 500000/800000 pairs predicted, seconds=81.982092
+FASTA final library: 525000/800000 pairs predicted, seconds=85.273818
+FASTA final library: 550000/800000 pairs predicted, seconds=89.354843
+FASTA final library: 575000/800000 pairs predicted, seconds=92.614821
+FASTA final library: 600000/800000 pairs predicted, seconds=96.228998
+FASTA final library: 625000/800000 pairs predicted, seconds=99.922428
+FASTA final library: 650000/800000 pairs predicted, seconds=103.536721
+FASTA final library: 675000/800000 pairs predicted, seconds=106.833092
+FASTA final library: 700000/800000 pairs predicted, seconds=110.474190
+FASTA final library: 725000/800000 pairs predicted, seconds=114.199108
+FASTA final library: 750000/800000 pairs predicted, seconds=117.803475
+FASTA final library: 775000/800000 pairs predicted, seconds=121.066691
+FASTA final library: 800000/800000 pairs predicted, seconds=125.036078
+FASTA final library: /nfs/research/juan/singj/opendia/fasta-20261128/generalize/cache/A3_s0/ProteoBenchFASTA_Entrapment_Human_with_contaminants_entrapment_pep.library.parquet pairs=799477 (dropped below 3 fragments: 523) fragments=17210382 seconds=125.268865
+Reading library /nfs/research/juan/singj/opendia/fasta-20261128/generalize/cache/A3_s0/ProteoBenchFASTA_Entrapment_Human_with_contaminants_entrapment_pep.library.search.parquet
+FASTA library: calibration pairs=8986
+  Calibration: passes=1 used anchors=425 rss_mb=3050 peak_mb=21870
+  Claim competition: first-pass claimants target=71985 decoy=718 at q <= 0.010000 rss_mb=7692 peak_mb=21870
+  Claim competition: claimant windows=72395 of 6211193 rss_mb=8820 peak_mb=21870
+Combined: 74722 target precursors at global q <= 0.010000, 74722 run-level rows; seconds=2124.411681
