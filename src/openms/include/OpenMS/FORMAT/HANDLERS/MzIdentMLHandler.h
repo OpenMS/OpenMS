@@ -239,7 +239,7 @@ protected:
         identifications to the provided PeptideIdentifications and ProteinIdentifications.
 
         @note Do not use this class. It is only needed in MzIdentMLFile.
-        @note DOM and STREAM handler for MzIdentML have the same interface for legacy id structures.
+        @note This handler and MzIdentMLSAXHandler, the reader that MzIdentMLFile uses, have the same interface for legacy id structures.
     */
     class OPENMS_DLLAPI MzIdentMLHandler :
       public XMLHandler

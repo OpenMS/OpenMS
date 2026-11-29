@@ -387,7 +387,7 @@ protected:
     registerOutputFile_("mztab", "<file>", "", "Output file (mzTab)", false);
     setValidFormats_("mztab", ListUtils::create<std::string>("mzTab"));
 
-    registerOutputDir_("out_qpx", "<directory>", "", "Output directory for QPX Parquet files (quantms.feature.parquet, quantms.psm.parquet, quantms.pg.parquet). Only supported for consensusXML input.\nQPX has a strict value contract; input that does not meet it is refused outright and no files are written. Maps produced by ProteomicsLFQ or IsobaricWorkflow satisfy it by construction, other pipelines may not. The contract is documented on the OpenMS::QPXValueValidation class, which enforces it.", false, false);
+    registerOutputDir_("out_qpx", "<directory>", "", "Output directory for QPX Parquet files (quantms.feature.parquet, quantms.psm.parquet, quantms.pg.parquet). Only supported for consensusXML input.\nQPX has a strict value contract; input that does not meet it is refused: the tool ends with an error and removes the QPX files that this run has written (files that were in the directory before are kept). The other outputs (out, peptide_out, mztab) are written before the export and are not affected. The export is also refused if no protein is quantified. Maps produced by ProteomicsLFQ or IsobaricWorkflow satisfy it by construction, other pipelines may not. The contract is documented on the OpenMS::QPXValueValidation class, which enforces it.", false, false);
 
     // algorithm parameters:
     addEmptyLine_();

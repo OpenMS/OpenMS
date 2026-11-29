@@ -657,7 +657,7 @@ This class supports direct iteration in Python.
     // -----------------------------------------------------------------------
     // ProteinGroup
     // -----------------------------------------------------------------------
-    nb::class_<OpenMS::ProteinIdentification::ProteinGroup>(m, "ProteinGroup", "ProteinIdentification")
+    nb::class_<OpenMS::ProteinIdentification::ProteinGroup>(m, "ProteinGroup", "Bundles multiple (e.g. indistinguishable) proteins in a group; probability is the group score, of the protein score type of the ProteinIdentification (not necessarily a probability)")
         .def(nb::init<>())
         .def(nb::init<const OpenMS::ProteinIdentification::ProteinGroup &>())
         .def("__copy__", [](const OpenMS::ProteinIdentification::ProteinGroup& self) { return OpenMS::ProteinIdentification::ProteinGroup(self); })

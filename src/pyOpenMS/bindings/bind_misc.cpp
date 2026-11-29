@@ -2779,7 +2779,7 @@ Extracts chromatographic peaks from a mass trace
         .def("computeMassTraceSNR", [](OpenMS::ElutionPeakDetection& self, const OpenMS::MassTrace& p0) { return self.computeMassTraceSNR(p0); }, "trace"_a, "Compute the signal to noise ratio (estimated by computeMassTraceNoise)")
         .def("computeApexSNR", [](OpenMS::ElutionPeakDetection& self, const OpenMS::MassTrace& p0) { return self.computeApexSNR(p0); }, "trace"_a, "Compute the signal to noise ratio at the apex (estimated by computeMassTraceNoise)")
         .def("findLocalExtrema", [](const OpenMS::ElutionPeakDetection& self, const OpenMS::MassTrace& tr, const size_t& num_neighboring_peaks) { std::vector<size_t> chrom_maxes; std::vector<size_t> chrom_mins; self.findLocalExtrema(tr, num_neighboring_peaks, chrom_maxes, chrom_mins); return std::make_tuple(chrom_maxes, chrom_mins); }, "tr"_a, "num_neighboring_peaks"_a)
-        .def("smoothData", [](const OpenMS::ElutionPeakDetection& self, OpenMS::MassTrace& mt, int win_size) { return self.smoothData(mt, win_size); }, "mt"_a, "win_size"_a)
+        .def("smoothData", [](const OpenMS::ElutionPeakDetection& self, OpenMS::MassTrace& mt, int win_size) { return self.smoothData(mt, win_size); }, "mt"_a, "win_size"_a, "Savitzky-Golay smoothing (second order) of the mass trace's intensities with a frame of win_size data points; the frame narrows towards the ends of the trace instead of extrapolating, and each smoothed intensity is limited to the range of the raw intensities within its frame")
         ;
     def_ProgressLogger<OpenMS::ElutionPeakDetection>(elutionpeakdetection_class);
 

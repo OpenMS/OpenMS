@@ -74,12 +74,13 @@ public:
         - <b>Indistinguishable protein groups</b> (getIndistinguishableProteins()): proteins that the peptide evidence
           cannot tell apart, i.e. that were identified by the same peptides. This is the "protein group" that most
           tools report and that downstream processing uses (ProteinQuantifier, FalseDiscoveryRate, IDFilter, mzTab).
-          They are filled by the protein inference tools (Epifany, ProteinInference) and by protXML import
-          (a @c protein element together with its @c indistinguishable_protein elements). @p accessions[0] is the
+          They are filled by the protein inference tools (Epifany, ProteinInference) by protXML import
+          (a @c protein element together with its @c indistinguishable_protein elements) and by mzIdentML import
+          (the leading proteins of a @c ProteinAmbiguityGroup, see MzIdentMLFile). @p accessions[0] is the
           group representative ("group leader").
         - <b>General protein groups</b> (getProteinGroups()): sets of indistinguishable groups that share peptides,
           i.e. connected components of the protein-peptide graph ("clusters"). They are filled by protXML import
-          (@c protein_group elements) and by PeptideProteinResolution. Each general group should consist of complete
+          (@c protein_group elements), by mzIdentML import ("cluster identifier"s) and by PeptideProteinResolution. Each general group should consist of complete
           indistinguishable groups.
 
         In both cases, @p probability is the score of the group, of the protein score type of the

@@ -384,7 +384,10 @@ namespace OpenMS
       inline const std::string   TARGET_DECOY = "target_decoy";
 
       /** User parameter name for the score cutoff that protein groups of a ProteinIdentification had to reach (set by
-          IDFilter's 'score:proteingroup'). Exported as the protein detection threshold in mzIdentML.
+          IDFilter's 'score:proteingroup' and by FalseDiscoveryRate's 'FDR:protein' with 'proteingroup', or read from the
+          ProteinDetectionProtocol threshold of mzIdentML; removed when protein inference or FDR calculation gives the
+          groups new scores, see IDFilter::recordGroupScoreThreshold() and IDFilter::removeGroupScoreThreshold()).
+          Exported as the protein detection threshold in mzIdentML.
               double
       */
       inline const std::string   PROTEIN_GROUP_SCORE_THRESHOLD = "protein_group_score_threshold";

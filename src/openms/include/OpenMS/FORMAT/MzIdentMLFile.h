@@ -24,7 +24,8 @@ namespace OpenMS
 
       This file adapter exposes the internal MzIdentML processing capabilities to the library. The file
       adapter interface is kept the same as idXML file adapter for downward capability reasons.
-      For now, read-in will be performed with DOM write-out with STREAM
+      Files are read with the SAX2 interface of libxml2 (Internal::MzIdentMLSAXHandler, one
+      SpectrumIdentificationResult at a time) and written with Internal::MzIdentMLHandler.
 
       @note due to the limited capabilities of idXML/PeptideIdentification/ProteinIdentification not all
         MzIdentML features can be supported. Development for these structures will be discontinued, a new
@@ -46,12 +47,15 @@ namespace OpenMS
       - Only one identification run may have protein inference results (mzIdentML allows only one
         @c ProteinDetectionList); otherwise no protein groups are written.
       - Each protein references the top-ranked PSMs that support it; proteins without PSMs are not written.
-      - A cutoff on group scores recorded by IDFilter becomes the threshold of the @c ProteinDetectionProtocol, if the run
-        has indistinguishable groups (it does not apply to the protein scores of one group per protein).
+      - A cutoff on group scores recorded by IDFilter (@p score:proteingroup) or FalseDiscoveryRate (@p FDR:protein with
+        @p proteingroup) becomes the threshold of the @c ProteinDetectionProtocol, if the run has indistinguishable
+        groups (it does not apply to the protein scores of one group per protein).
 
       When reading, the protein groups of a @c ProteinDetectionList are added to the identification run that they
       were inferred from. Files without "leading protein" annotations (e.g. mzIdentML 1.1) are supported: there, the
       proteins of an ambiguity group with the same, largest set of peptides become an indistinguishable group.
+      The threshold of the @c ProteinDetectionProtocol is read back as the cutoff on group scores
+      (Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD).
       See Internal::MzIdentMLProteinDetection for details of the mapping.
 
       @ingroup FileIO

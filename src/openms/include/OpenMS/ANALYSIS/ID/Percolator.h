@@ -63,8 +63,9 @@ namespace OpenMS
     @section thread_safety Thread safety
     A single instance is not concurrent-safe; construct one instance per
     worker. The vendored Percolator code additionally relies on several
-    process-wide statics (FeatureNames::numFeatures,
-    SanityCheck::initDefaultDir*, etc.) that are reset at the start of
+    process-wide statics (FeatureNames::numFeatures, the settings of
+    PosteriorEstimator, the warnings of DataSet, the spectrum file names
+    of PSMDescription, etc.) that are reset at the start of
     each rescore() / train() / score() call. Concurrent calls across
     *different instances* therefore also race on these globals; serialize
     at the call site if parallelism is required.

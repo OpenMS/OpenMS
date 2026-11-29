@@ -45,6 +45,29 @@ Pixel coordinates start at 0. The spectrum of the top-left pixel is:
 
     8399
 
+An :py:class:`~.MSImagingExperiment` is also a container of its pixels: ``len(img)`` is the number of pixels,
+``img[i]`` the spectrum of the i-th pixel (negative indices count from the end) and a ``for`` loop visits the
+spectrum of every pixel. An experiment without a geometry has no pixels, although it may hold spectra;
+``getNumberOfSpectra()`` counts those.
+
+.. code-block:: python
+    :linenos:
+
+    print(len(img))
+    for spectrum in img:
+        pass  # one spectrum per pixel
+
+``img[i]`` and ``getSpectrum(x, y)`` return copies, so changing them does not change the experiment. To change a
+spectrum in place, take a view with ``spectrum_view(i)`` or ``spectrum_view(x, y)``; ``setSpectrum(x, y, spectrum)``
+and ``img[i] = spectrum`` replace a spectrum. A view is valid only as long as the spectra of the experiment are not
+added to, removed or reordered.
+
+.. code-block:: python
+    :linenos:
+
+    view = img.spectrum_view(0, 0)
+    view.setMetaValue("checked", "yes")  # changes the spectrum in img
+
 Ion images
 **********
 
@@ -62,6 +85,10 @@ width), for example to show it with matplotlib's ``imshow``:
 .. code-block:: output
 
     (3, 3)
+
+``get_data()`` returns a copy. ``data_view()`` returns the same array without copying it; writing to it changes the
+image (but not its mask, which ``setIntensity`` keeps up to date). In pyOpenMS 3.6, ``get_data()`` returned such a
+view.
 
 A region limits the image to part of the pixels. Regions belong to the geometry, so add them to a copy of it and
 set the copy:
@@ -101,7 +128,23 @@ that :py:class:`~.MSImagingExperiment` calls ``(0, 0)``.
 Like :py:class:`~.MSImagingExperiment`, it maps only the plane ``z = 1`` to pixels: ``getSpectrumAtCoord`` raises
 an error for other values of ``z``, and ``extractIonImage`` leaves those spectra out. ``getSpectrum(i)`` reads any
 spectrum by its index, and ``getIndex(i)`` returns its coordinates (``x``, ``y`` and ``z``) without reading the
-peaks.
+peaks. ``len(on_disc)``, ``on_disc[i]`` and iteration follow the pixels instead, as they do for an
+:py:class:`~.MSImagingExperiment`.
+
+Bruker timsTOF imaging data
+***************************
+
+:py:class:`~.BrukerTimsImagingFile` reads the ``.d`` directory (or ``.d.zip`` archive) of a timsTOF MALDI imaging
+run into an :py:class:`~.MSImagingExperiment` and builds the pixel geometry from the positions that the file
+stores. It is available in builds with Bruker timsTOF support, which the pyOpenMS wheels have (see
+:doc:`vendor_formats`). It does not read data sets with more than one z section.
+
+.. code-block:: python
+    :linenos:
+
+    if hasattr(oms, "BrukerTimsImagingFile"):
+        tims_img = oms.BrukerTimsImagingFile().load("my_imaging_run.d")
+        ion = tims_img.extractIonImage(450.0, 10.0)
 
 Writing imzML
 *************
