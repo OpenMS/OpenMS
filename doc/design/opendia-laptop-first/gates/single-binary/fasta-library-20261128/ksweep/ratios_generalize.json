@@ -1,0 +1,122 @@
+{
+ "candidates_A1_K0": {
+  "entrapment_targets": 2467225,
+  "human_targets": 2467201,
+  "ratio": 1.0000097276225164
+ },
+ "library_A1_K0": {
+  "entrapment_targets": 2464241,
+  "human_targets": 2464093,
+  "ratio": 1.0000600626680893
+ },
+ "candidates_A1_s0": {
+  "entrapment_targets": 2467225,
+  "human_targets": 2467201,
+  "ratio": 1.0000097276225164
+ },
+ "library_A1_s0": {
+  "entrapment_targets": 359893,
+  "human_targets": 439619,
+  "ratio": 0.818647510685389
+ },
+ "candidates_A2_s0": {
+  "entrapment_targets": 2467225,
+  "human_targets": 2467201,
+  "ratio": 1.0000097276225164
+ },
+ "library_A2_s0": {
+  "entrapment_targets": 359387,
+  "human_targets": 440113,
+  "ratio": 0.8165789240490511
+ },
+ "candidates_A3_s0": {
+  "entrapment_targets": 2467225,
+  "human_targets": 2467201,
+  "ratio": 1.0000097276225164
+ },
+ "library_A3_s0": {
+  "entrapment_targets": 359917,
+  "human_targets": 439560,
+  "ratio": 0.8188119938119938
+ },
+ "candidates_D_K0": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_D_K0": {
+  "entrapment_targets": 3026240,
+  "human_targets": 3028139,
+  "ratio": 0.9993728821563344
+ },
+ "candidates_D_s0": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_D_s0": {
+  "entrapment_targets": 330075,
+  "human_targets": 410729,
+  "ratio": 0.8036320785724894
+ },
+ "candidates_D_s1": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_D_s1": {
+  "entrapment_targets": 330075,
+  "human_targets": 410729,
+  "ratio": 0.8036320785724894
+ },
+ "candidates_H_K0": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_H_K0": {
+  "entrapment_targets": 3026240,
+  "human_targets": 3028139,
+  "ratio": 0.9993728821563344
+ },
+ "candidates_H_s0": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_H_s0": {
+  "entrapment_targets": 279278,
+  "human_targets": 460675,
+  "ratio": 0.6062365007868888
+ },
+ "candidates_H_s1": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_H_s1": {
+  "entrapment_targets": 279278,
+  "human_targets": 460675,
+  "ratio": 0.6062365007868888
+ },
+ "candidates_N2_K0": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_N2_K0": {
+  "entrapment_targets": 3026240,
+  "human_targets": 3028139,
+  "ratio": 0.9993728821563344
+ },
+ "candidates_N2_s0": {
+  "entrapment_targets": 3399984,
+  "human_targets": 3402021,
+  "ratio": 0.9994012382639613
+ },
+ "library_N2_s0": {
+  "entrapment_targets": 221388,
+  "human_targets": 524293,
+  "ratio": 0.42226007213523736
+ }
+}
