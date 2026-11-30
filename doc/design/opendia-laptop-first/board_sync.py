@@ -7,7 +7,8 @@ Source of truth: BOARD.md, sections "## R-WPn: ..." (the "## Now" table repeats 
   An existing draft with the same title is updated, not duplicated. Drafts that are no longer in BOARD.md are left
   untouched and listed, or archived with --archive-stale (archiving is reversible in the project UI).
 - State mapping to the project Status field:
-    Done* -> Done, In progress / Partial -> In progress, Next -> Ready, Blocked / Open -> Backlog, Stopped -> Done.
+    Done* -> Done, In review -> In review, In progress / Partial -> In progress, Next -> Ready, Blocked / Open -> Backlog,
+    Stopped -> Done.
 Usage: board_sync.py [--dry-run] [--archive-stale]. Needs `gh` with the `project` scope.
 """
 import json, re, subprocess, sys, pathlib
@@ -18,7 +19,7 @@ BOARD = HERE / 'BOARD.md'
 DOC_URL = 'https://github.com/OpenMS/OpenMS/blob/docs/opendia-wp00-design-plan/doc/design/opendia-laptop-first/'
 WP_ISSUES = {'R-WP1': 10848, 'R-WP2': 10849, 'R-WP3': 10850, 'R-WP4': 10851, 'R-WP5': 10852, 'R-WP6': 10853}
 WP_STATUS = {'R-WP1': 'In review', 'R-WP2': 'In progress', 'R-WP3': 'In progress', 'R-WP4': 'In progress',
-             'R-WP5': 'In progress', 'R-WP6': 'Backlog'}
+             'R-WP5': 'In progress', 'R-WP6': 'In review'}
 DRY = '--dry-run' in sys.argv
 ARCHIVE = '--archive-stale' in sys.argv
 
@@ -32,6 +33,8 @@ def status_of(state):
     s = re.sub(r'[*]', '', state).strip().lower()
     if s.startswith('done') or s.startswith('stopped'):
         return 'Done'
+    if s.startswith('in review'):
+        return 'In review'
     if s.startswith('in progress') or s.startswith('partial'):
         return 'In progress'
     if s.startswith('next'):
