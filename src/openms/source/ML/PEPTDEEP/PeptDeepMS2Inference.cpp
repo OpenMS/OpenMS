@@ -99,6 +99,17 @@ std::vector<std::vector<float>> PeptDeepMS2Inference::predictMS2(
         int64_t num_ions = out_shape.back();
         int64_t elements_per_batch = actual_rows * num_ions;
 
+        // The predictions are decoded with the layout of PeptDeep's MS2 model (ION_CHANNELS channels per cleavage
+        // position, see Channel), by predictSpectra() and pyOpenMS alike. A model (model_path) with another layout
+        // would have its values attached to the wrong ions, silently, so it is refused here.
+        if (num_ions != static_cast<int64_t>(ION_CHANNELS))
+        {
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "The MS2 model predicts " + std::to_string(num_ions) + " values per cleavage position, but PeptDeepMS2Inference "
+            "decodes the " + std::to_string(ION_CHANNELS) + " channels of PeptDeep's MS2 model "
+            "[b_z1, b_z2, y_z1, y_z2, b_modloss_z1, b_modloss_z2, y_modloss_z1, y_modloss_z2].", std::to_string(num_ions));
+        }
+
         for (size_t j = 0; j < n; ++j) {
             const OpenMS::AASequence& current_seq = chunk_peptides[j];
 
@@ -108,6 +119,14 @@ std::vector<std::vector<float>> PeptDeepMS2Inference::predictMS2(
             }
 
             int64_t valid_fragments = static_cast<int64_t>(parsed_size) - 1;
+            // too few rows would leave the last cleavage positions without a prediction (a shorter result)
+            if (actual_rows < valid_fragments)
+            {
+              throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                "The MS2 model predicts " + std::to_string(actual_rows) + " cleavage positions for a peptide of " +
+                std::to_string(parsed_size) + " residues, which has " + std::to_string(valid_fragments) + ".",
+                std::to_string(actual_rows));
+            }
 
             int64_t start_row = (actual_rows > valid_fragments) ? (actual_rows - valid_fragments) / 2 : 0;
 

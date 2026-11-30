@@ -564,6 +564,21 @@ START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::stri
     TEST_EXCEPTION(Exception::IllegalArgument, ms2_engine.predictSpectra({"PEPTIDEK"}, {0}, {30.0f}, {qe}))
 END_SECTION
 
+START_SECTION(PeptDeepMS2Inference refuses MS2 output layouts it cannot decode)
+    // Models (tools/scripts/make_peptdeep_layout_test_models.py) whose output is decoded with PeptDeep's layout
+    // would attach their values to the wrong ions (four channels: b2+ would read the b_z1 value of the third
+    // cleavage position) or drop the last positions (too few rows): an exception rather than wrong spectra.
+    const vector<int64_t> qe = {ML::instrumentIndex("QE")};
+    PeptDeepMS2Inference four_channels(OPENMS_GET_TEST_DATA_PATH("peptdeep_ms2_layout_4channels.onnx"));
+    TEST_EXCEPTION(Exception::InvalidValue, four_channels.predictMS2({"PEPTIDEK"}, {2.0f}, {30.0f}, qe))
+    TEST_EXCEPTION(Exception::InvalidValue, four_channels.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, qe))
+    TEST_EXCEPTION(Exception::InvalidValue, four_channels.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, qe, 0.01, false))
+
+    PeptDeepMS2Inference short_rows(OPENMS_GET_TEST_DATA_PATH("peptdeep_ms2_layout_short.onnx"));
+    TEST_EXCEPTION(Exception::InvalidValue, short_rows.predictMS2({"PEPTIDEK"}, {2.0f}, {30.0f}, qe))
+    TEST_EXCEPTION(Exception::InvalidValue, short_rows.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, qe))
+END_SECTION
+
 START_SECTION(PeptDeepMS2Inference ONNX parity with Python ONNX Runtime predictions)
     STATUS("Verifying MS2 fragment intensities against saved Python ONNX Runtime intensity_onnx values using forced chunking (batch_size=2)...");
 

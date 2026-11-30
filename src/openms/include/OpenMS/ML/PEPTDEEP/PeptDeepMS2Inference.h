@@ -48,6 +48,9 @@ public:
     ///         Each cleavage position contains eight contiguous AlphaPeptDeep channels in this order:
     ///         [b_z1, b_z2, y_z1, y_z2, b_modloss_z1, b_modloss_z2, y_modloss_z1, y_modloss_z2].
     /// @throws Exception::IllegalArgument if peptides is empty, size constraints fail, or a sequence is chemically invalid.
+    /// @throws Exception::InvalidValue if the model's output does not have this layout: rank 3, a batch dimension of the
+    ///         batch's peptides, at least (length - 1) cleavage positions and ION_CHANNELS channels. (A model with
+    ///         another layout is refused rather than decoded onto the wrong ions.)
     std::vector<std::vector<float>> predictMS2(
         const std::vector<std::string>& peptides,
         const std::vector<float>& charges,
@@ -77,6 +80,7 @@ public:
       @param modloss Emit the modification neutral-loss fragments (default); without, only the b and y ions.
       @return One spectrum per peptide, in input order.
       @throws Exception::IllegalArgument as predictMS2(), or if a precursor charge is not positive.
+      @throws Exception::InvalidValue as predictMS2().
     */
     std::vector<MSSpectrum> predictSpectra(
         const std::vector<std::string>& peptides,

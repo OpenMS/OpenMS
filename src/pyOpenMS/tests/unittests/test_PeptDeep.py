@@ -243,6 +243,19 @@ def test_predict_spectra_modloss(ms2):
 
 
 @needs_onnx
+@pytest.mark.skipif(not (CLASS_TEST_DATA / "peptdeep_ms2_layout_4channels.onnx").exists(),
+                    reason="needs the OpenMS source tree")
+@pytest.mark.parametrize("fixture", ["peptdeep_ms2_layout_4channels.onnx", "peptdeep_ms2_layout_short.onnx"])
+def test_incompatible_model_layout_is_refused(fixture):
+    """A model (model_path) whose output is not PeptDeep's 8-channel layout raises instead of mislabelling ions."""
+    model = oms.PeptDeepMS2Inference(str(CLASS_TEST_DATA / fixture), threads=1)
+    with pytest.raises(RuntimeError, match="MS2 model predicts"):
+        model.predictMS2("PEPTIDEK", 2)
+    with pytest.raises(RuntimeError, match="MS2 model predicts"):
+        model.predictSpectra("PEPTIDEK", 2, modloss=False)
+
+
+@needs_onnx
 def test_predict_spectra_errors(ms2):
     with pytest.raises(ValueError, match="Unknown PeptDeep instrument"):
         ms2.predictSpectra("PEPTIDEK", 2, instrument="Q Exactiv")
