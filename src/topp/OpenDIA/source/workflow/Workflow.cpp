@@ -1231,9 +1231,10 @@ namespace OpenMS::OpenDIA
       }
       else
       {
-        // std::jthread joins on destruction: if a later worker fails to start, the started ones stop at their next
-        // group and are joined before the state they reference goes away. The startup error then propagates.
-        std::vector<std::jthread> pool;
+        // If a later worker fails to start, the started workers stop at their next group (failed) and are joined
+        // before the state they reference goes away. The startup error then propagates. std::thread, not std::jthread:
+        // Apple libc++ does not provide std::jthread.
+        std::vector<std::thread> pool;
         try
         {
           for (std::size_t t = 0; t < parallel; ++t) pool.emplace_back(worker);
@@ -1241,6 +1242,7 @@ namespace OpenMS::OpenDIA
         catch (...)
         {
           failed = true;
+          for (auto& t : pool) t.join();
           throw;
         }
         for (auto& t : pool) t.join();
