@@ -69,8 +69,13 @@ file) with the [opentims](https://github.com/michalsta/opentims) library. A `.d`
 packed into a ZIP archive (`.d.zip`) can be given instead; it is unpacked into a temporary
 directory while the tool runs, so that directory needs space for the unpacked data.
 
-Other Bruker data in `.d` directories cannot be read, and the tools say so: TSF data
-(`analysis.tsf`, timsTOF without ion mobility separation, e.g. most MALDI imaging runs), BAF
+It also reads TSF data (`analysis.tsf`), which timsTOF instruments write without ion mobility
+separation: most MALDI imaging runs, MALDI spot runs and LC-MS runs with TIMS off. Every frame
+gives one centroided spectrum without ion mobility; the spectra of MS/MS frames are MS2 spectra
+with their precursor. The options for ion mobility, frame aggregation and recalibration do not
+apply to TSF data, and a tool that is given one of them for such a run stops with an error.
+
+Other Bruker data in `.d` directories cannot be read, and the tools say so: BAF
 data (`analysis.baf`, QTOF instruments), and TDF data of early timsTOF software whose frames
 are not zstd-compressed. Convert such runs to mzML with another tool first.
 

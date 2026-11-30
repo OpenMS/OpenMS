@@ -119,3 +119,11 @@ Bruker's SDK is not needed: m/z and ion mobility are computed from the calibrati
 file. If Bruker's SDK library (``timsdata.dll`` or ``libtimsdata.so``) is installed, set
 ``config.bruker_sdk_path``, or the environment variable ``OPENMS_BRUKER_SDK_PATH``, to its path
 to convert ion mobility with Bruker's own code.
+
+The reader also reads TSF data (``analysis.tsf``), which timsTOF instruments write without ion mobility
+separation, for example :term:`MALDI` runs and :term:`LC-MS` runs with TIMS off. Every frame gives one centroided spectrum
+without ion mobility, in every export mode. The options for ion mobility do not apply to such runs, and ``load``
+raises an error if one of them is changed from its default.
+
+:term:`MALDI` imaging runs are not lists of spectra but images. :py:class:`~.BrukerTimsImagingFile` reads them into an
+:py:class:`~.MSImagingExperiment`, see :doc:`ms_imaging`.
