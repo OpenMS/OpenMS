@@ -198,7 +198,7 @@ namespace OpenMS::OpenDIA
     const auto final_key_of = [&](const std::string& base)
     {
       return base + "final=2\nprefilter_pairs=" + std::to_string(options.prefilter_pairs) + "\nfragments=" + std::to_string(f.count) +
-             "\nmin_fragments=" + std::to_string(f.min_count) + "\n" + (options.survey_pool ? "survey_pool=1\n" : "");
+             "\nmin_fragments=" + std::to_string(f.min_count) + "\nsurvey_pool=1\n";
     };
     const std::vector<std::pair<std::string, std::string>> final_meta{
       {"opendia.fasta.source", fs::absolute(options.fasta).string()}, {"opendia.fasta.prefilter_pairs", std::to_string(options.prefilter_pairs)}};
@@ -233,7 +233,8 @@ namespace OpenMS::OpenDIA
                    number(run_options.search_valley_fraction) + "\nim_tolerance_scale=" + number(run_options.im_tolerance_scale) +
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
-                   "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) + "\n";
+                   "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) +
+                   "\nsurvey_normalized=" + (run_options.survey_normalized_coelution ? "1" : "0") + "\n";
       paths.runs_key = runsKey(runs, cache_dir);
       survey_key += paths.runs_key;
       paths.survey = keyedPath(stem, ".survey.", survey_key, ".tsv");
