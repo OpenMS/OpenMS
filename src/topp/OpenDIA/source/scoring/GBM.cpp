@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -118,7 +119,7 @@ namespace OpenMS::OpenDIA
     std::vector<double> raw(nt, init), g(nt), h(nt), raw_valid(valid.size(), init), loss_valid(valid.size());
     std::vector<std::uint32_t> idx(nt), tmp(nt);
 
-    const auto validLoss = [&]()
+    const auto validLoss = [&, threads]()
     {
 #pragma omp parallel for num_threads(threads) schedule(static)
       for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(valid.size()); ++i)
@@ -136,7 +137,7 @@ namespace OpenMS::OpenDIA
     double best_loss = valid.empty() ? 0.0 : validLoss();
     int since_best = 0;
 
-    const auto buildHist = [&](Leaf& leaf)
+    const auto buildHist = [&, threads](Leaf& leaf)
     {
       leaf.hist.assign(d * 256, Bin());
 #pragma omp parallel for num_threads(threads) schedule(dynamic)
@@ -155,7 +156,7 @@ namespace OpenMS::OpenDIA
         }
       }
     };
-    const auto findSplit = [&](Leaf& leaf)
+    const auto findSplit = [&, threads](Leaf& leaf)
     {
       std::vector<Split> per(d);
       const std::size_t count = leaf.end - leaf.begin;

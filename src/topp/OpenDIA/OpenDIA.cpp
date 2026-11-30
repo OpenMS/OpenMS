@@ -25,7 +25,6 @@
 #include <map>
 #include <set>
 #include <sstream>
-#include <unistd.h>
 
 using namespace OpenMS;
 
@@ -176,7 +175,7 @@ protected:
     writeLogInfo_("Predicting decoys for " + std::to_string(targets.compounds.size()) + " target precursors (" +
                   std::to_string(decoy_ids.size()) + " library decoys dropped)");
 
-    const std::string tag = "." + std::to_string(::getpid()) + ".tmp.pqp";
+    const std::string tag = "." + std::to_string(SysInfo::getProcessId()) + ".tmp.pqp";
     const std::string targets_pqp = cache_dir + "/" + stem + ".targets" + tag;
     const std::string partial = cache_dir + "/" + stem + ".predicted_decoys" + tag;
     std::filesystem::remove(targets_pqp);

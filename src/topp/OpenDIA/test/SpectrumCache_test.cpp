@@ -10,6 +10,7 @@
 
 #include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 #include <OpenMS/METADATA/Precursor.h>
+#include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -127,7 +128,7 @@ namespace
 
 int main()
 {
-  const auto base = std::filesystem::temp_directory_path() / ("opendia_cache_test_" + std::to_string(::getpid()));
+  const auto base = std::filesystem::temp_directory_path() / ("opendia_cache_test_" + std::to_string(SysInfo::getProcessId()));
   std::vector<MSSpectrum> input;
   input.push_back(make(1, 10.0, 50, false, false, true));
   input.push_back(make(2, 10.5, 40, true, false, true));

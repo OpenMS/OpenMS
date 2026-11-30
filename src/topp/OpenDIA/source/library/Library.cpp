@@ -14,6 +14,7 @@
 #include <sqlite3.h>
 
 #include <memory>
+#include <limits>
 #include <unordered_set>
 
 #ifdef _OPENMP
@@ -60,7 +61,8 @@ namespace OpenMS::OpenDIA
     struct Statement
     {
       sqlite3_stmt* stmt = nullptr;
-      Statement(Database& d, const std::string& sql)
+      sqlite3* db = nullptr;
+      Statement(Database& d, const std::string& sql) : db(d.db)
       {
         if (sqlite3_prepare_v2(d.db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
           throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, d.path + ": " + sqlite3_errmsg(d.db), sql);
@@ -68,7 +70,13 @@ namespace OpenMS::OpenDIA
       ~Statement() { sqlite3_finalize(stmt); }
       Statement(const Statement&) = delete;
       Statement& operator=(const Statement&) = delete;
-      bool step() { return sqlite3_step(stmt) == SQLITE_ROW; }
+      bool step()
+      {
+        const int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_ROW) return true;
+        if (rc == SQLITE_DONE) return false;
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, sqlite3_errmsg(db), "sqlite3_step");
+      }
       bool null(int c) const { return sqlite3_column_type(stmt, c) == SQLITE_NULL; }
       void get(int c, double& v) const { if (!null(c)) v = sqlite3_column_double(stmt, c); }
       void get(int c, int& v) const { if (!null(c)) v = sqlite3_column_int(stmt, c); }
@@ -226,7 +234,7 @@ namespace OpenMS::OpenDIA
     {
       if (s.null(0)) break;
       LibraryTransition t;
-      double rt = 0.0, im = -1.0;
+      double rt = std::numeric_limits<double>::quiet_NaN(), im = -1.0;
       int decoy = 0, charge = 0, fragment_charge = 0, fragment_nr = -1;
       std::string peptide, proteins, modified, type, compound_name;
       s.get(0, t.precursor_mz);

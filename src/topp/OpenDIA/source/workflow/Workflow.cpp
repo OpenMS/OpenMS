@@ -954,6 +954,7 @@ namespace OpenMS::OpenDIA
       parallel = std::clamp<std::size_t>(parallel, 1, group_count);
     }
     const int group_threads = std::max(1, threads / static_cast<int>(parallel));
+    const std::size_t group_tensor_bytes = (options_.trace_tensor_gb << 30) / parallel;
 
     struct GroupStats
     {
@@ -1006,7 +1007,7 @@ namespace OpenMS::OpenDIA
       // calibrated 1/K0 tolerance of each precursor, as the search is; without one it pools all points.
       if (cal.has_im && cal.im_tolerance > 0.0) grids.enableIonMobility(cal.im_tolerance, options_.im_array_as_vssc);
       grids.setThreads(group_threads);
-      TraceCollector::CloseCallback on_close = [&](const std::vector<std::uint32_t>& closed, const TraceCollector& tc)
+      TraceCollector::CloseCallback on_close = [&, group_threads](const std::vector<std::uint32_t>& closed, const TraceCollector& tc)
       {
 #pragma omp parallel num_threads(group_threads)
         {
@@ -1027,7 +1028,7 @@ namespace OpenMS::OpenDIA
         }
       };
       TraceCollector traces(apex, precursor_of, tp, 0.02, options_.grid_half_width_s, TRACE_IM_HALF_WIDTH, members.size(),
-                            options_.trace_tensor_gb << 30, on_close);
+                            group_tensor_bytes, on_close);
       std::vector<double>().swap(apex);
       std::vector<std::uint32_t>().swap(precursor_of);
       std::vector<TracePrecursor>().swap(tp);
@@ -1335,7 +1336,7 @@ namespace OpenMS::OpenDIA
       std::size_t co_t = 0, co_d = 0;
       for (std::size_t i = n; i-- > 0;)
       {
-        std::copy_backward(f.data() + i * d, f.data() + i * d + d, f.data() + i * d2 + d);
+        if (i != 0) std::copy_backward(f.data() + i * d, f.data() + i * d + d, f.data() + i * d2 + d);
         std::copy_n(sib.data() + i * S, S, f.data() + i * d2 + d);
         if (sib[i * S + 1] > 0.0f) (lib.precursors[prec[i]].decoy ? co_d : co_t) += 1;
       }
