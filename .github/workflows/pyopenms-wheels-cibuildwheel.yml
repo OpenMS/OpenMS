@@ -394,6 +394,7 @@ jobs:
             libzip \
             sqlite \
             libxml2 \
+            onnxruntime \
             zstd
 
       # OpenMSThermoBridge needs the nethost headers/library from the .NET host
@@ -442,6 +443,7 @@ jobs:
             -DINSTALL_OPENMS_EXAMPLES=OFF \
             -DWITH_THERMO_RAW=ON \
             $THERMO_MANAGED_OPT \
+            -DWITH_ONNX=ON \
             -DENABLE_TUTORIALS=OFF \
             -DENABLE_DOCS=OFF \
             -DMT_ENABLE_OPENMP=ON
@@ -596,7 +598,8 @@ jobs:
             -DOPENMS_USE_VCPKG=ON \
             -DCMAKE_TOOLCHAIN_FILE="$ws/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
-            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;sqlitecpp" \
+            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;sqlitecpp;onnxruntime" \
+            -DWITH_ONNX=ON \
             -DUSE_EXTERNAL_SQLITECPP=ON \
             -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge=ON \
             -DPYOPENMS=OFF \

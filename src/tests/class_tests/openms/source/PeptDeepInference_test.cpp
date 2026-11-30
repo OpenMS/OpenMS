@@ -9,6 +9,8 @@
 #include <OpenMS/ML/PEPTDEEP/PeptDeepInput.h>
 #include <OpenMS/ML/PEPTDEEP/PeptDeepUtils.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/KERNEL/MSSpectrum.h>
 
 #include <algorithm>
 #include <cmath>
@@ -134,13 +136,37 @@ START_SECTION(InstrumentEncoding)
     TEST_EQUAL(ML::instrumentIndex("TIMSTOF"), 2)
     TEST_EQUAL(ML::instrumentIndex("sciextof"), 3)
 
-    // Anything unknown goes to the catch-all slot rather than to a neighbouring instrument, so a
-    // name that is merely close to a known one must not be rounded onto it.
-    TEST_EQUAL(ML::instrumentIndex("Astral"), ML::PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX)
-    TEST_EQUAL(ML::instrumentIndex("Q Exactive HF"), ML::PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX)
-    TEST_EQUAL(ML::instrumentIndex("Q"), ML::PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX)
-    TEST_EQUAL(ML::instrumentIndex("QE2"), ML::PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX)
-    TEST_EQUAL(ML::instrumentIndex(""), ML::PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX)
+    // peptdeep's instrument_group (default_settings.yaml): instruments it predicts as one of the classes.
+    TEST_EQUAL(ML::instrumentIndex("Astral"), 1)
+    TEST_EQUAL(ML::instrumentIndex("Eclipse"), 1)
+    TEST_EQUAL(ML::instrumentIndex("QEHFX"), 0)
+    TEST_EQUAL(ML::instrumentIndex("Exploris480"), 0)
+    TEST_EQUAL(ML::instrumentIndex("QE+"), 0)
+    // ... also as vendors and mzML files spell them: case, spaces, '-', '_' and "Orbitrap" do not matter.
+    TEST_EQUAL(ML::instrumentIndex("Orbitrap Astral"), 1)
+    TEST_EQUAL(ML::instrumentIndex("Orbitrap Fusion Lumos"), 1)
+    TEST_EQUAL(ML::instrumentIndex("Orbitrap Exploris 480"), 0)
+    TEST_EQUAL(ML::instrumentIndex("Q Exactive HF-X"), 0)
+    TEST_EQUAL(ML::instrumentIndex("q_exactive_plus"), 0)
+    TEST_EQUAL(ML::instrumentIndex("timsTOF Pro 2"), 2)
+    TEST_EQUAL(ML::resolveInstrument("Orbitrap Astral"), "Lumos")
+    TEST_EQUAL(ML::resolveInstrument("sciextof"), "SciexTOF")
+    TEST_EQUAL(ML::normalizeInstrumentName("Orbitrap Exploris 480"), "EXPLORIS480")
+
+    // Every alias has to name one of the classes.
+    for (const ML::PeptDeepInstrumentAlias& alias : ML::ALPHAPEPTDEEP_INSTRUMENT_ALIASES)
+    {
+        TEST_EQUAL(std::find(ML::ALPHAPEPTDEEP_INSTRUMENTS.begin(), ML::ALPHAPEPTDEEP_INSTRUMENTS.end(), alias.instrument)
+                   != ML::ALPHAPEPTDEEP_INSTRUMENTS.end(), true)
+    }
+
+    // An unknown name is refused rather than given the catch-all slot: a misspelt or unlisted instrument
+    // would otherwise be predicted without its instrument, and a name merely close to a known one must not
+    // be rounded onto it.
+    TEST_EXCEPTION(Exception::IllegalArgument, ML::instrumentIndex("Q"))
+    TEST_EXCEPTION(Exception::IllegalArgument, ML::instrumentIndex("QE2"))
+    TEST_EXCEPTION(Exception::IllegalArgument, ML::instrumentIndex("Orbitrap"))
+    TEST_EXCEPTION(Exception::IllegalArgument, ML::instrumentIndex(""))
     TEST_EQUAL(ML::PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX, 7)
 
     // Every name has to be encodable, and no two may share a slot.
@@ -446,6 +472,60 @@ START_SECTION(PeptDeepMS2Inference)
     }
     TEST_REAL_SIMILAR(max_intensity, 1.0f);
 
+END_SECTION
+
+START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::string>& peptides, const std::vector<int>& charges, const std::vector<float>& nces, const std::vector<int64_t>& instrument_indices, double min_intensity = 0.01))
+    PeptDeepMS2Inference ms2_engine(ms2_model);
+    const int64_t qe = ML::instrumentIndex("QE");
+
+    vector<MSSpectrum> spectra = ms2_engine.predictSpectra({"PEPTIDEK", "PEPTIDEK"}, {2, 1}, {30.0f, 30.0f}, {qe, qe});
+    TEST_EQUAL(spectra.size(), 2)
+
+    // annotated as TheoreticalSpectrumGenerator annotates its spectra
+    const MSSpectrum& z2 = spectra[0];
+    TEST_EQUAL(z2.getMSLevel(), 2)
+    TEST_EQUAL(z2.getName(), "PEPTIDEK/2")
+    TEST_EQUAL(z2.isSorted(), true)
+    TEST_EQUAL(z2.getStringDataArrays().size(), 1)
+    TEST_EQUAL(z2.getStringDataArrays()[0].getName(), Constants::UserParam::IonNames)
+    TEST_EQUAL(z2.getStringDataArrays()[0].size(), z2.size())
+    TEST_EQUAL(z2.getIntegerDataArrays()[0].getName(), "Charges")
+    TEST_EQUAL(z2.getIntegerDataArrays()[0].size(), z2.size())
+    TEST_EQUAL(z2.getPrecursors().size(), 1)
+    TEST_EQUAL(z2.getPrecursors()[0].getCharge(), 2)
+    TEST_REAL_SIMILAR(z2.getPrecursors()[0].getMZ(), AASequence::fromString("PEPTIDEK").getMZ(2))
+
+    // the base peak is y6+ (Python ONNX Runtime reference) at intensity 1, at the m/z of y6+
+    const Size base = std::max_element(z2.begin(), z2.end(), [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); }) - z2.begin();
+    TEST_EQUAL(z2.getStringDataArrays()[0][base], "y6+")
+    TEST_REAL_SIMILAR(z2[base].getIntensity(), 1.0)
+    TEST_REAL_SIMILAR(z2[base].getMZ(), AASequence::fromString("PTIDEK").getMZ(1, Residue::YIon))
+
+    // the intensities are those of predictMS2(), at the fragments ionIndex() names
+    const vector<float> raw = ms2_engine.predictMS2({"PEPTIDEK"}, {2.0f}, {30.0f}, {qe})[0];
+    for (Size i = 0; i < z2.size(); ++i)
+    {
+      const std::string name = z2.getStringDataArrays()[0][i];
+      const int charge = z2.getIntegerDataArrays()[0][i];
+      const size_t ordinal = std::stoul(name.substr(1, name.size() - 1 - charge));
+      const size_t index = PeptDeepMS2Inference::ionIndex(8, name[0], ordinal, charge);
+      TEST_REAL_SIMILAR(z2[i].getIntensity(), raw[index] / raw[PeptDeepMS2Inference::ionIndex(8, 'y', 6, 1)])
+      TEST_EQUAL(z2[i].getIntensity() >= 0.01, true)
+    }
+
+    // a singly charged precursor gets no doubly charged fragments
+    const MSSpectrum& z1 = spectra[1];
+    TEST_EQUAL(z1.getName(), "PEPTIDEK/1")
+    TEST_EQUAL(z1.empty(), false)
+    TEST_EQUAL(std::all_of(z1.getIntegerDataArrays()[0].begin(), z1.getIntegerDataArrays()[0].end(), [](int c) { return c == 1; }), true)
+
+    // min_intensity 0 keeps every fragment predicted above zero, so more than the default 0.01
+    TEST_EQUAL(ms2_engine.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, {qe}, 0.0)[0].size() >= z2.size(), true)
+    // modified peptides: the modification moves the fragment m/z
+    const MSSpectrum ox = ms2_engine.predictSpectra({"PEPTM(Oxidation)IDEK"}, {2}, {30.0f}, {qe}, 0.0)[0];
+    TEST_EQUAL(ox.getName(), "PEPTM(Oxidation)IDEK/2")
+
+    TEST_EXCEPTION(Exception::IllegalArgument, ms2_engine.predictSpectra({"PEPTIDEK"}, {0}, {30.0f}, {qe}))
 END_SECTION
 
 START_SECTION(PeptDeepMS2Inference ONNX parity with Python ONNX Runtime predictions)

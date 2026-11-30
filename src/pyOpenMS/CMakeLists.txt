@@ -638,11 +638,14 @@ else()
   # Addon files
   _copy_assets("${PROJECT_SOURCE_DIR}/pyopenms/addons/" "*.py" "${PYOPENMS_BUILD_DIR}/pyopenms/addons/")
 
-  # Copy share data if requested and directory exists
+  # Copy share data if requested and directory exists. The PeptDeep ONNX models (~22 MB) are left
+  # out: pyopenms/_peptdeep_models.py downloads them on first use into a per-user cache, checked
+  # against the SHA256s of models/peptdeep_models.tsv, which is copied.
   if(NOT NO_SHARE AND DEFINED OPENMS_SHARE_DIR AND EXISTS "${OPENMS_SHARE_DIR}")
     file(MAKE_DIRECTORY ${PYOPENMS_BUILD_DIR}/pyopenms/share)
     file(COPY ${OPENMS_SHARE_DIR} DESTINATION ${PYOPENMS_BUILD_DIR}/pyopenms/share
-        PATTERN "examples" EXCLUDE)
+        PATTERN "examples" EXCLUDE
+        PATTERN "*.onnx" EXCLUDE)
   endif()
 
   # --------------------------------------------------------------------------

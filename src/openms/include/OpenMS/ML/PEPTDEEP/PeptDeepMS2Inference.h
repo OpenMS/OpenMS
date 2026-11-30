@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <OpenMS/config.h>
 #include <OpenMS/ML/ONNX/ONNXPredictorBase.h>
+#include <OpenMS/KERNEL/MSSpectrum.h>
 
 namespace OpenMS {
 
@@ -50,6 +51,33 @@ public:
         const std::vector<float>& charges,
         const std::vector<float>& nces,
         const std::vector<int64_t>& instrument_indices);
+
+    /**
+      @brief Predicts annotated MS2 spectra: the b and y ions of each peptide with their predicted intensities
+
+      Runs predictMS2() and turns each prediction into a centroided MS2 spectrum annotated the way
+      TheoreticalSpectrumGenerator annotates its spectra, so that it can be used in its place (e.g. with
+      SpectrumAlignment): peaks sorted by m/z, a string data array "IonNames" ("b2+", "y6++", ...), an
+      integer data array "Charges", and a precursor with the peptide's m/z and charge. The spectrum's name
+      is the peptide with its charge ("PEPTIDEK/2").
+
+      Of the eight channels per cleavage position, the four without neutral loss (b and y ions of charge 1
+      and 2) are emitted; fragment charges above the precursor charge are left out, as peptdeep masks them.
+      Intensities are relative to the most intense emitted fragment (1.0).
+
+      @param peptides, charges, nces, instrument_indices As in predictMS2() (one each per peptide), except that the
+             charges are integers here.
+      @param min_intensity Fragments whose relative intensity is below this are left out (default 0.01; 0 keeps all
+             fragments predicted above zero).
+      @return One spectrum per peptide, in input order.
+      @throws Exception::IllegalArgument as predictMS2(), or if a precursor charge is not positive.
+    */
+    std::vector<MSSpectrum> predictSpectra(
+        const std::vector<std::string>& peptides,
+        const std::vector<int>& charges,
+        const std::vector<float>& nces,
+        const std::vector<int64_t>& instrument_indices,
+        double min_intensity = 0.01);
 
     /// The values per cleavage position of a prediction of predictMS2(), in this order (Channel)
     static constexpr size_t ION_CHANNELS = 8;

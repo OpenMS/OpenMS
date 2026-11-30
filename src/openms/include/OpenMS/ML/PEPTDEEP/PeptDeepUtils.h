@@ -62,33 +62,110 @@ namespace OpenMS {
       "QE", "Lumos", "timsTOF", "SciexTOF", "ThermoTOF"
     };
 
+    /// @brief An instrument name and the instrument class of ALPHAPEPTDEEP_INSTRUMENTS whose model encoding it uses
+    struct PeptDeepInstrumentAlias
+    {
+      std::string_view alias;      ///< as written in peptdeep's settings; matched by normalizeInstrumentName()
+      std::string_view instrument; ///< one of ALPHAPEPTDEEP_INSTRUMENTS
+    };
+
     /**
-     * @brief Instrument index for @p name, mirroring peptdeep's parse_instrument_indices().
+     * @brief Instrument names that are predicted as one of the classes in ALPHAPEPTDEEP_INSTRUMENTS
      *
-     * Case-insensitive, as peptdeep's own lookup is, and a name that is not in
-     * ALPHAPEPTDEEP_INSTRUMENTS lands on the catch-all slot rather than on a neighbouring
-     * instrument. Prefer this over writing index literals: the order is peptdeep's, not ours.
+     * The first block is peptdeep's own @p instrument_group (peptdeep/constants/default_settings.yaml),
+     * which peptdeep applies before it encodes an instrument -- e.g. an Astral is predicted as a Lumos
+     * and an Exploris as a QE. The second block spells out the same instruments the way vendors and
+     * mzML files name them; it maps onto the same classes and adds no new decision.
+     */
+    inline constexpr std::array<PeptDeepInstrumentAlias, 26> ALPHAPEPTDEEP_INSTRUMENT_ALIASES = {{
+      // peptdeep's instrument_group
+      {"Astral", "Lumos"}, {"Fusion", "Lumos"}, {"Eclipse", "Lumos"}, {"Velos", "Lumos"}, {"Elite", "Lumos"},
+      {"OrbitrapTribrid", "Lumos"}, {"ThermoTribrid", "Lumos"},
+      {"QE+", "QE"}, {"QEHF", "QE"}, {"QEHFX", "QE"}, {"Exploris", "QE"}, {"Exploris480", "QE"},
+      // the same instruments spelled out (matched without spaces, '-' and '_', and without a leading "Orbitrap")
+      {"FusionLumos", "Lumos"}, {"Ascend", "Lumos"},
+      {"QExactive", "QE"}, {"QExactivePlus", "QE"}, {"QExactive+", "QE"}, {"QExactiveHF", "QE"},
+      {"QExactiveHFX", "QE"}, {"Exploris240", "QE"}, {"Exploris120", "QE"},
+      {"timsTOFPro", "timsTOF"}, {"timsTOFPro2", "timsTOF"}, {"timsTOFSCP", "timsTOF"}, {"timsTOFHT", "timsTOF"},
+      {"timsTOFUltra", "timsTOF"}
+    }};
+
+    /**
+     * @brief The form in which instrument names are compared: upper case, without spaces, '-' and '_',
+     *        and without a leading "ORBITRAP" (so that "Orbitrap Exploris 480" is "EXPLORIS480")
+     */
+    inline std::string normalizeInstrumentName(std::string_view name)
+    {
+      std::string normalized;
+      normalized.reserve(name.size());
+      for (const char c : name)
+      {
+        if (c == ' ' || c == '-' || c == '_' || c == '\t') { continue; }
+        normalized.push_back((c >= 'a' && c <= 'z') ? static_cast<char>(c - ('a' - 'A')) : c);
+      }
+      constexpr std::string_view orbitrap = "ORBITRAP";
+      if (normalized.size() > orbitrap.size() && normalized.compare(0, orbitrap.size(), orbitrap) == 0)
+      {
+        normalized.erase(0, orbitrap.size());
+      }
+      return normalized;
+    }
+
+    /**
+     * @brief The instrument class of ALPHAPEPTDEEP_INSTRUMENTS that PeptDeep predicts @p name as
      *
-     * @param name Instrument name, e.g. "QE" or "timsTOF".
-     * @return Index in [0, PEPTDEEP_MAX_INSTRUMENT_NUM).
+     * @p name is either one of ALPHAPEPTDEEP_INSTRUMENTS or one of ALPHAPEPTDEEP_INSTRUMENT_ALIASES,
+     * compared in normalizeInstrumentName() form (so case, spaces, '-', '_' and a leading "Orbitrap" do
+     * not matter).
+     *
+     * @param name Instrument name, e.g. "QE", "Lumos", "Orbitrap Astral" or "Q Exactive HF".
+     * @return The class, e.g. "Lumos" for "Orbitrap Astral".
+     * @throws Exception::IllegalArgument for a name that is neither; the message lists the classes. An
+     *         unknown name is not quietly given peptdeep's catch-all slot (PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX):
+     *         a misspelt or unlisted instrument would otherwise be predicted without its instrument.
+     */
+    inline std::string_view resolveInstrument(std::string_view name)
+    {
+      const std::string normalized = normalizeInstrumentName(name);
+      for (const std::string_view candidate : ALPHAPEPTDEEP_INSTRUMENTS)
+      {
+        if (normalizeInstrumentName(candidate) == normalized) { return candidate; }
+      }
+      for (const PeptDeepInstrumentAlias& alias : ALPHAPEPTDEEP_INSTRUMENT_ALIASES)
+      {
+        if (normalizeInstrumentName(alias.alias) == normalized) { return alias.instrument; }
+      }
+
+      std::string known;
+      for (const std::string_view candidate : ALPHAPEPTDEEP_INSTRUMENTS)
+      {
+        known += (known.empty() ? "" : ", ") + std::string(candidate);
+      }
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "Unknown PeptDeep instrument '" + std::string(name) + "'. Use one of the instrument classes the models "
+        "were trained on (" + known + ") or a known alias of one (e.g. 'Astral' or 'Exploris 480'); for another "
+        "instrument, pick the class closest to it (an Orbitrap: QE or Lumos, a TOF: SciexTOF or ThermoTOF).");
+    }
+
+    /**
+     * @brief Instrument index (the model's encoding) for @p name, mirroring peptdeep's parse_instrument_indices()
+     *
+     * Resolves @p name with resolveInstrument(), as peptdeep resolves it through its instrument_group,
+     * and returns the position of the class in ALPHAPEPTDEEP_INSTRUMENTS. Prefer this over writing index
+     * literals: the order is peptdeep's, not ours.
+     *
+     * @param name Instrument name, e.g. "QE", "timsTOF" or "Orbitrap Astral".
+     * @return Index in [0, ALPHAPEPTDEEP_INSTRUMENTS.size()).
+     * @throws Exception::IllegalArgument for an unknown name (see resolveInstrument()).
      */
     inline int64_t instrumentIndex(std::string_view name)
     {
-      auto upper = [](char c) { return (c >= 'a' && c <= 'z') ? static_cast<char>(c - ('a' - 'A')) : c; };
-
+      const std::string_view instrument = resolveInstrument(name);
       for (Size i = 0; i < ALPHAPEPTDEEP_INSTRUMENTS.size(); ++i)
       {
-        const std::string_view candidate = ALPHAPEPTDEEP_INSTRUMENTS[i];
-        if (candidate.size() != name.size()) { continue; }
-
-        bool same = true;
-        for (Size c = 0; c < name.size(); ++c)
-        {
-          if (upper(name[c]) != upper(candidate[c])) { same = false; break; }
-        }
-        if (same) { return static_cast<int64_t>(i); }
+        if (ALPHAPEPTDEEP_INSTRUMENTS[i] == instrument) { return static_cast<int64_t>(i); }
       }
-      return PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX;
+      return PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX; // unreachable: every alias names a listed class
     }
 
     /**

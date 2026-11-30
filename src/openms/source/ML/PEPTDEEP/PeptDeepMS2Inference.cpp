@@ -12,7 +12,10 @@
 #include <OpenMS/ML/PEPTDEEP/PeptDeepInput.h>
 #include <OpenMS/ML/PEPTDEEP/PeptDeepUtils.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/METADATA/Precursor.h>
 #include <onnxruntime_cxx_api.h>
+#include <array>
 #include <stdexcept>
 #include <algorithm>
 #include <string>
@@ -140,6 +143,94 @@ std::vector<std::vector<float>> PeptDeepMS2Inference::predictMS2(
     });
 
     return predictions;
+}
+
+std::vector<MSSpectrum> PeptDeepMS2Inference::predictSpectra(
+    const std::vector<std::string>& peptides,
+    const std::vector<int>& charges,
+    const std::vector<float>& nces,
+    const std::vector<int64_t>& instrument_indices,
+    double min_intensity)
+{
+    for (const int charge : charges)
+    {
+        if (charge < 1)
+        {
+            throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                "Precursor charge " + std::to_string(charge) + " is not positive.");
+        }
+    }
+    const std::vector<float> float_charges(charges.begin(), charges.end());
+    const std::vector<std::vector<float>> predictions = predictMS2(peptides, float_charges, nces, instrument_indices);
+
+    // the ions of the channels emitted (B_Z1, B_Z2, Y_Z1, Y_Z2; ionIndex() maps them onto the channels)
+    struct Ion { char type; Residue::ResidueType residue_type; int charge; };
+    constexpr std::array<Ion, 4> ions = {{
+        {'b', Residue::BIon, 1}, {'b', Residue::BIon, 2},
+        {'y', Residue::YIon, 1}, {'y', Residue::YIon, 2}}};
+
+    std::vector<MSSpectrum> spectra;
+    spectra.reserve(peptides.size());
+    for (size_t i = 0; i < peptides.size(); ++i)
+    {
+        const AASequence peptide = AASequence::fromString(peptides[i]);
+        const size_t length = peptide.size();
+        const std::vector<float>& prediction = predictions[i];
+
+        struct Fragment { double mz; float intensity; std::string name; int charge; };
+        std::vector<Fragment> fragments;
+        for (size_t ordinal = 1; ordinal < length; ++ordinal)
+        {
+            for (const Ion& ion : ions)
+            {
+                if (ion.charge > charges[i]) { continue; } // peptdeep masks fragments above the precursor charge
+                const size_t index = ionIndex(length, ion.type, ordinal, ion.charge);
+                if (index == NO_ION || index >= prediction.size()) { continue; }
+                const float intensity = prediction[index];
+                if (intensity <= 0.0f) { continue; }
+
+                const AASequence fragment = ion.type == 'b' ? peptide.getPrefix(ordinal) : peptide.getSuffix(ordinal);
+                fragments.push_back({fragment.getMZ(ion.charge, ion.residue_type), intensity,
+                                     std::string(1, ion.type) + std::to_string(ordinal) + std::string(ion.charge, '+'),
+                                     ion.charge});
+            }
+        }
+        // predictMS2() normalises over all channels, including the neutral-loss ones and masked charges: rescale
+        // so that the most intense emitted fragment is 1, then apply min_intensity to the rescaled values
+        float apex = 0.0f;
+        for (const Fragment& fragment : fragments) { apex = std::max(apex, fragment.intensity); }
+        for (Fragment& fragment : fragments) { fragment.intensity /= apex; }
+        fragments.erase(std::remove_if(fragments.begin(), fragments.end(),
+                                       [min_intensity](const Fragment& f) { return f.intensity < min_intensity; }),
+                        fragments.end());
+        std::sort(fragments.begin(), fragments.end(), [](const Fragment& a, const Fragment& b) { return a.mz < b.mz; });
+
+        MSSpectrum spectrum;
+        spectrum.reserve(fragments.size());
+        MSSpectrum::StringDataArray ion_names;
+        ion_names.setName(Constants::UserParam::IonNames);
+        MSSpectrum::IntegerDataArray ion_charges;
+        ion_charges.setName("Charges");
+        for (Fragment& fragment : fragments)
+        {
+            spectrum.emplace_back(fragment.mz, fragment.intensity);
+            ion_names.push_back(std::move(fragment.name));
+            ion_charges.push_back(fragment.charge);
+        }
+        spectrum.getStringDataArrays().push_back(std::move(ion_names));
+        spectrum.getIntegerDataArrays().push_back(std::move(ion_charges));
+        spectrum.setMSLevel(2);
+        spectrum.setType(MSSpectrum::SpectrumSettings::SpectrumType::CENTROID);
+        spectrum.setName(peptide.toString() + "/" + std::to_string(charges[i]));
+
+        Precursor precursor;
+        precursor.setCharge(charges[i]);
+        precursor.setMZ(peptide.getMZ(charges[i], Residue::Full));
+        spectrum.getPrecursors().push_back(precursor);
+
+        spectra.push_back(std::move(spectrum));
+    }
+    return spectra;
 }
 
 size_t PeptDeepMS2Inference::ionIndex(size_t length, char type, size_t ordinal, int charge, size_t channels)

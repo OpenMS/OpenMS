@@ -1,0 +1,280 @@
+"""PeptDeep (ONNX) prediction: instrument names, model download cache, and the predictors."""
+
+import csv
+import hashlib
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import pyopenms as oms
+from pyopenms import _peptdeep_models as models
+
+needs_onnx = pytest.mark.skipif(not oms.HAS_ONNX, reason="pyOpenMS built without ONNX Runtime")
+
+# reference predictions shared with the C++ class test (PeptDeepInference_test)
+CLASS_TEST_DATA = Path(__file__).resolve().parents[3] / "tests" / "class_tests" / "openms" / "data"
+
+
+# --------------------------------------------------------------------------------------------
+# PeptDeepInstrument (available in every build)
+# --------------------------------------------------------------------------------------------
+
+def test_instrument_classes():
+    assert oms.PeptDeepInstrument.names() == ["QE", "Lumos", "timsTOF", "SciexTOF", "ThermoTOF"]
+    for i, name in enumerate(oms.PeptDeepInstrument.names()):
+        assert oms.PeptDeepInstrument.index(name) == i
+        assert oms.PeptDeepInstrument.resolve(name.lower()) == name
+
+
+@pytest.mark.parametrize("name, instrument", [
+    ("Astral", "Lumos"),                # peptdeep's instrument_group
+    ("Orbitrap Astral", "Lumos"),
+    ("Orbitrap Eclipse", "Lumos"),
+    ("Orbitrap Fusion Lumos", "Lumos"),
+    ("Exploris 480", "QE"),
+    ("Q Exactive HF-X", "QE"),
+    ("q_exactive_plus", "QE"),
+    ("timsTOF Pro 2", "timsTOF"),
+])
+def test_instrument_aliases(name, instrument):
+    assert oms.PeptDeepInstrument.resolve(name) == instrument
+    assert oms.PeptDeepInstrument.index(name) == oms.PeptDeepInstrument.names().index(instrument)
+
+
+def test_instrument_alias_table():
+    aliases = oms.PeptDeepInstrument.aliases()
+    assert aliases["Astral"] == "Lumos" and aliases["Exploris480"] == "QE"
+    assert set(aliases.values()) <= set(oms.PeptDeepInstrument.names())
+
+
+@pytest.mark.parametrize("name", ["", "Q", "QE2", "Orbitrap", "Synapt"])
+def test_unknown_instrument_is_an_error(name):
+    with pytest.raises(ValueError, match="Unknown PeptDeep instrument"):
+        oms.PeptDeepInstrument.resolve(name)
+
+
+def test_instrument_index_range():
+    assert oms.PeptDeepInstrument.index(7) == 7
+    with pytest.raises(ValueError):
+        oms.PeptDeepInstrument.index(8)
+    with pytest.raises(ValueError):
+        oms.PeptDeepInstrument.index(-1)
+
+
+# --------------------------------------------------------------------------------------------
+# Model download and cache (offline: "downloads" from a file:// URL)
+# --------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def fake_models(tmp_path, monkeypatch):
+    """A share directory whose manifest lists a fake model, a 'server' that has it, and an empty cache."""
+    payload = b"not really an ONNX model"
+    sha256 = hashlib.sha256(payload).hexdigest()
+    share = tmp_path / "share"
+    (share / "models").mkdir(parents=True)
+    (share / "models" / models.MANIFEST_NAME).write_text(
+        "# comment\nfake_model.onnx\t%s\n" % sha256, encoding="utf-8")
+    server = tmp_path / "server"
+    server.mkdir()
+    (server / "fake_model.onnx").write_bytes(payload)
+
+    monkeypatch.setenv("OPENMS_DATA_PATH", str(share))
+    monkeypatch.setenv("PYOPENMS_MODEL_URL", server.as_uri())
+    monkeypatch.setenv("PYOPENMS_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("PYOPENMS_PEPTDEEP_MODEL_DIR", raising=False)
+    return {"payload": payload, "server": server, "cache": tmp_path / "cache" / "models", "share": share}
+
+
+def test_download_on_first_use(fake_models, monkeypatch):
+    path = Path(models.peptdeep_model_path("fake_model.onnx"))
+    assert path == fake_models["cache"] / "fake_model.onnx"
+    assert path.read_bytes() == fake_models["payload"]
+    assert not list(fake_models["cache"].glob("*.part"))
+
+    # the second time, the cached file is used without downloading
+    def no_download(*args):
+        raise AssertionError("downloaded again")
+    monkeypatch.setattr(models, "_download", no_download)
+    assert Path(models.peptdeep_model_path("fake_model.onnx")) == path
+
+
+def test_corrupted_cache_is_replaced(fake_models):
+    fake_models["cache"].mkdir(parents=True)
+    (fake_models["cache"] / "fake_model.onnx").write_bytes(b"truncated")
+    path = models.peptdeep_model_path("fake_model.onnx")
+    assert Path(path).read_bytes() == fake_models["payload"]
+
+
+def test_download_with_wrong_checksum_is_discarded(fake_models):
+    (fake_models["server"] / "fake_model.onnx").write_bytes(b"tampered")
+    with pytest.raises(RuntimeError, match="SHA256"):
+        models.peptdeep_model_path("fake_model.onnx")
+    assert not fake_models["cache"].exists() or not list(fake_models["cache"].iterdir())
+
+
+def test_download_failure_explains_what_to_do(fake_models):
+    (fake_models["server"] / "fake_model.onnx").unlink()
+    with pytest.raises(RuntimeError, match="PYOPENMS_PEPTDEEP_MODEL_DIR"):
+        models.peptdeep_model_path("fake_model.onnx")
+
+
+def test_no_download(fake_models):
+    with pytest.raises(RuntimeError, match="download_peptdeep_models"):
+        models.peptdeep_model_path("fake_model.onnx", download=False)
+
+
+def test_model_dir_and_share_take_precedence(fake_models, tmp_path, monkeypatch):
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / "fake_model.onnx").write_bytes(fake_models["payload"])
+    monkeypatch.setenv("PYOPENMS_PEPTDEEP_MODEL_DIR", str(own))
+    assert Path(models.peptdeep_model_path("fake_model.onnx")) == own / "fake_model.onnx"
+
+    monkeypatch.delenv("PYOPENMS_PEPTDEEP_MODEL_DIR")
+    (fake_models["share"] / "models" / "fake_model.onnx").write_bytes(fake_models["payload"])
+    assert Path(models.peptdeep_model_path("fake_model.onnx")) == fake_models["share"] / "models" / "fake_model.onnx"
+    assert not fake_models["cache"].exists()
+
+
+def test_download_all_to_directory(fake_models, tmp_path):
+    paths = oms.download_peptdeep_models(str(tmp_path / "offline"))
+    assert paths == [str(tmp_path / "offline" / "fake_model.onnx")]
+
+
+def test_unknown_model():
+    with pytest.raises(ValueError, match="Unknown PeptDeep model"):
+        models.peptdeep_model_path("nonexistent")
+
+
+def test_manifest_lists_the_models():
+    assert set(models.MODELS.values()) <= set(models._manifest())
+
+
+# --------------------------------------------------------------------------------------------
+# Predictors (need ONNX and the real models; skipped if they cannot be downloaded)
+# --------------------------------------------------------------------------------------------
+
+def _model(which):
+    try:
+        return models.peptdeep_model_path(which)
+    except RuntimeError as e:
+        pytest.skip("PeptDeep model not available: %s" % e)
+
+
+@pytest.fixture(scope="module")
+def ms2():
+    return oms.PeptDeepMS2Inference(_model("ms2"), threads=2)
+
+
+@needs_onnx
+def test_default_constructor_finds_the_model():
+    _model("ms2")  # skip if it cannot be downloaded
+    assert oms.PeptDeepMS2Inference().predictMS2("PEPTIDEK", 2)[0].shape == (7, 8)
+
+
+@needs_onnx
+def test_predict_spectra(ms2):
+    spec, = ms2.predictSpectra(["PEPTIDEK"], charges=2, nce=30, instrument="QE")
+    assert spec.getMSLevel() == 2
+    assert spec.getName() == "PEPTIDEK/2"
+    mz, intensity = spec.get_peaks()
+    assert np.all(np.diff(mz) > 0)
+    names = list(spec.getStringDataArrays()[0])
+    assert spec.getStringDataArrays()[0].getName() == "IonNames"
+    assert len(names) == spec.size() == len(spec.getIntegerDataArrays()[0])
+    # base peak y6+ (reference: Python ONNX Runtime), at its theoretical m/z
+    base = int(np.argmax(intensity))
+    assert names[base] == "y6+"
+    assert intensity[base] == pytest.approx(1.0)
+    y6 = oms.AASequence.fromString("PTIDEK").getMonoWeight(oms.Residue.ResidueType.YIon, 1)
+    assert mz[base] == pytest.approx(y6, abs=1e-6)
+    assert intensity.min() >= 0.01
+    prec = spec.getPrecursors()[0]
+    assert prec.getCharge() == 2
+    assert prec.getMZ() == pytest.approx(oms.AASequence.fromString("PEPTIDEK").getMZ(2))
+
+
+@needs_onnx
+def test_predict_spectra_inputs(ms2):
+    peps = ["PEPTIDEK", oms.AASequence.fromString("PEPTM(Oxidation)IDEK")]
+    spectra = ms2.predictSpectra(peps, charges=[2, 3], nce=[28, 32], instrument=["QE", "Orbitrap Astral"])
+    assert [s.getName() for s in spectra] == ["PEPTIDEK/2", "PEPTM(Oxidation)IDEK/3"]
+    # a single peptide (str) is a list of one
+    assert ms2.predictSpectra("PEPTIDEK", 2)[0].getName() == "PEPTIDEK/2"
+    # an instrument index selects the same as its name
+    by_name = ms2.predictMS2("PEPTIDEK", 2, instrument="Lumos")[0]
+    by_index = ms2.predictMS2("PEPTIDEK", 2, instrument=1)[0]
+    np.testing.assert_array_equal(by_name, by_index)
+    # numpy scalars and arrays
+    ms2.predictSpectra(["PEPTIDEK", "PEPTIDER"], charges=np.array([2, 3]), nce=np.float32(30))
+    # min_intensity=0 keeps every predicted fragment
+    assert ms2.predictSpectra("PEPTIDEK", 2, min_intensity=0)[0].size() >= ms2.predictSpectra("PEPTIDEK", 2)[0].size()
+    # a singly charged precursor has no doubly charged fragments
+    assert set(ms2.predictSpectra("PEPTIDEK", 1)[0].getIntegerDataArrays()[0]) == {1}
+
+
+@needs_onnx
+def test_predict_spectra_errors(ms2):
+    with pytest.raises(ValueError, match="Unknown PeptDeep instrument"):
+        ms2.predictSpectra("PEPTIDEK", 2, instrument="Q Exactiv")
+    with pytest.raises(ValueError, match="one per peptide"):
+        ms2.predictSpectra(["PEPTIDEK", "PEPTIDER"], charges=[2, 2, 2])
+    with pytest.raises(ValueError, match="no peptides"):
+        ms2.predictSpectra([], 2)
+    with pytest.raises(TypeError):
+        ms2.predictSpectra([42], 2)
+
+
+@needs_onnx
+def test_predict_ms2_layout(ms2):
+    pred, = ms2.predictMS2(["PEPTIDEK"], 2)
+    assert pred.dtype == np.float32 and pred.shape == (7, 8)
+    assert pred.max() == pytest.approx(1.0)
+    assert len(oms.PeptDeepMS2Inference.CHANNELS) == 8
+    # ionIndex addresses the flattened array
+    assert pred.ravel()[oms.PeptDeepMS2Inference.ionIndex(8, "y", 6, 1)] == pytest.approx(1.0)
+
+
+@needs_onnx
+@pytest.mark.skipif(not (CLASS_TEST_DATA / "proteomicsml_test_data_ms2_spectra.csv").exists(),
+                    reason="needs the OpenMS source tree")
+def test_predict_ms2_matches_reference(ms2):
+    with open(CLASS_TEST_DATA / "proteomicsml_test_data_ms2_spectra.csv") as f:
+        rows = list(csv.DictReader(f))
+    preds = ms2.predictMS2([r["sequence"] for r in rows], [float(r["charge"]) for r in rows],
+                           [float(r["nce"]) for r in rows], [int(r["instrument_index"]) for r in rows])
+    max_error = 0.0
+    with open(CLASS_TEST_DATA / "proteomicsml_test_data_ms2_predicted_intensities.csv") as f:
+        for r in csv.DictReader(f):
+            value = preds[int(r["row_id"])][int(r["fragment_position"]), int(r["ion_index"])]
+            max_error = max(max_error, abs(value - float(r["intensity_onnx"])))
+    assert max_error < 1e-4
+
+
+@needs_onnx
+def test_predict_rt():
+    rt_model = oms.PeptDeepRTInference(_model("rt"), threads=2)
+    # iRT peptides in elution order (iRT -24.9, 0.2, 28.7, 100)
+    peps = ["LGGNETQVR", "GAGSSEPVTGLDAK", "TPVITGAPYEYR", "LFLQFGAQGSPFLK"]
+    rt = rt_model.predictRT(peps)
+    assert rt.dtype == np.float32 and rt.shape == (4,)
+    assert np.all(np.diff(rt) > 0)
+    assert 0 < rt.min() and rt.max() < 1.2  # normalised, not seconds
+
+
+@needs_onnx
+def test_predict_ccs():
+    ccs_model = oms.PeptDeepCCSInference(_model("ccs"), threads=2)
+    ccs = ccs_model.predictCCS(["PEPTIDEK", "PEPTIDEK"], [2, 3])
+    assert ccs.shape == (2,)
+    assert np.all((ccs > 200) & (ccs < 1000))  # Å²
+    assert ccs[1] > ccs[0]
+
+
+def test_unavailable_predictors_explain_themselves():
+    if oms.HAS_ONNX:
+        pytest.skip("pyOpenMS has ONNX Runtime")
+    with pytest.raises(ImportError, match="without ONNX Runtime"):
+        oms.PeptDeepMS2Inference()

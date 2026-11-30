@@ -20,7 +20,8 @@
 
 find_path(ONNXRuntime_INCLUDE_DIR
   NAMES onnxruntime_cxx_api.h
-  PATH_SUFFIXES include onnxruntime/core/session
+  # include/onnxruntime: Homebrew's and conda-forge's layout; core/session: the source tree's
+  PATH_SUFFIXES include onnxruntime include/onnxruntime onnxruntime/core/session
 )
 
 find_library(ONNXRuntime_LIBRARY

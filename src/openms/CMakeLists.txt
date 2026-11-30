@@ -184,19 +184,22 @@ if(WITH_ONNX)
   set(OPENMS_PEPTDEEP_MODEL_DIR "${PROJECT_BINARY_DIR}/share/OpenMS/models" CACHE INTERNAL
       "Build-tree directory containing downloaded PeptDeep ONNX models")
 
-  set(OPENMS_PEPTDEEP_MODELS
-      peptdeep_ccs_dynamic.onnx
-      peptdeep_ms2_dynamic.onnx
-      peptdeep_rt_dynamic.onnx
-      CACHE INTERNAL "PeptDeep ONNX models required by OpenMS"
-  )
-
-  set(OPENMS_PEPTDEEP_MODEL_SHA256S
-      41816f325cdd838897b7e7dcaf291da5d4d3903a1532fc5dc9db7e0725015801
-      4141ea233d663b6f5b98ad80b8923ee685dae5cfdbe12243e2e30cd9c44ecf00
-      3f3b847ea37a9333ac163409f3d4b343d021471548091c61aed6cfa398ce62fd
-      CACHE INTERNAL "SHA256 checksums for PeptDeep ONNX models"
-  )
+  # The models and their checksums are listed once, in share/OpenMS/models/peptdeep_models.tsv
+  # (file<TAB>sha256), which pyOpenMS reads too, to download them on first use.
+  set(_peptdeep_manifest "${OPENMS_HOST_DIRECTORY}/share/OpenMS/models/peptdeep_models.tsv")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_peptdeep_manifest}")
+  file(STRINGS "${_peptdeep_manifest}" _peptdeep_manifest_lines REGEX "^[^#]")
+  set(_peptdeep_models)
+  set(_peptdeep_sha256s)
+  foreach(_line IN LISTS _peptdeep_manifest_lines)
+    if(NOT _line MATCHES "^([^\t]+)\t([0-9a-f]+)$")
+      message(FATAL_ERROR "Malformed line in ${_peptdeep_manifest}: '${_line}' (expected file<TAB>sha256)")
+    endif()
+    list(APPEND _peptdeep_models "${CMAKE_MATCH_1}")
+    list(APPEND _peptdeep_sha256s "${CMAKE_MATCH_2}")
+  endforeach()
+  set(OPENMS_PEPTDEEP_MODELS ${_peptdeep_models} CACHE INTERNAL "PeptDeep ONNX models required by OpenMS")
+  set(OPENMS_PEPTDEEP_MODEL_SHA256S ${_peptdeep_sha256s} CACHE INTERNAL "SHA256 checksums for PeptDeep ONNX models")
 
   file(MAKE_DIRECTORY "${OPENMS_PEPTDEEP_MODEL_DIR}")
 

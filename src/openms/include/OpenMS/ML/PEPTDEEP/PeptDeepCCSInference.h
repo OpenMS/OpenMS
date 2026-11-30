@@ -32,7 +32,8 @@ namespace OpenMS
     /// @brief Predicts CCS values for a batch of peptide sequences.
     /// @param peptides A vector of peptide strings. Supports OpenMS AASequence modification notation (e.g., "PEPTIDEK", "M(Oxidation)PEP").
     /// @param charges A vector of precursor charge states. Must match peptides size.
-    /// @return A vector of predicted CCS values corresponding to the input peptides.
+    /// @return A vector of predicted CCS values (in Å²) corresponding to the input peptides; IMTypes::ccsToOneOverK0()
+    ///         converts them to reduced inverse ion mobility (1/K0).
     /// @throws Exception::IllegalArgument if peptides is empty, size constraints fail, or a sequence is chemically invalid.
     std::vector<float> predictCCS(
       const std::vector<std::string>& peptides,
