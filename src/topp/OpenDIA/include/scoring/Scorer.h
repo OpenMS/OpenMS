@@ -52,6 +52,9 @@ namespace OpenMS::OpenDIA
 
     /**
       @brief h of one row from transposed weights; bit-identical to embed(z, h).
+      @param[in] t Transposed weights from transposed().
+      @param[in] z Input row (dimension() values).
+      @param[out] h Embedding (outputs() values).
       @param[out] act Post-ReLU hidden activations (hidden values; scratch if not needed).
       @param[out] u Pre-tanh embedding sums (embed values; scratch).
     */

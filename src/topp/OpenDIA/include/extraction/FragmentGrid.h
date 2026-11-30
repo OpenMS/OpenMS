@@ -67,6 +67,9 @@ namespace OpenMS::OpenDIA
       is log10(scale library_f + noise) - log10(area_f + noise): how far it falls below the abundance its siblings imply.
       d_max is the largest deficit over the library fragments, d6_max over the search-library fragments, and d_lib the
       library-intensity share of fragments with a deficit above 1.
+      @param[in] core_area Central area per fragment slot.
+      @param[in] library Library intensity per fragment slot.
+      @param[in] search Whether each fragment slot is in the search library.
       @param[in] noise The run's noise floor (noiseLevel()).
     */
     static std::array<float, DEFICIT> deficit(const Values& core_area, const Values& library, const Flags& search, double noise);

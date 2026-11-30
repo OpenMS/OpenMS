@@ -113,6 +113,9 @@ namespace OpenMS::OpenDIA
   /**
     @brief Evidence block of one window; identical for targets and decoys and free of training.
     @param[in] tensor One window of TraceCollector::SAMPLE_SIZE floats ([6,32,8]).
+    @param[in] library_intensities Library intensity per fragment channel.
+    @param[in] fragment_mz Fragment m/z per channel; zero marks padding.
+    @param[in] evidence Window evidence from TraceCollector::enableEvidence().
     @param[in] options Window geometry and run mass offsets (as coreFeatures()).
   */
   std::array<double, EVIDENCE_FEATURES> evidenceFeatures(const float* tensor, const std::array<double, 6>& library_intensities,
@@ -216,6 +219,8 @@ namespace OpenMS::OpenDIA
     @param[in] rt Apex RT per window (seconds).
     @param[in] score Score per window, not_kept for non-kept windows.
     @param[in] group_precursors Library-wide number of precursors per group.
+    @param[in] not_kept Score marking windows that are not kept.
+    @param[in] rt_tolerance Maximum apex RT distance (seconds) of a co-eluting sibling window.
     @return Row-major n x SIBLING_FEATURES.
   */
   std::vector<float> siblingFeatures(const std::vector<std::uint32_t>& group, const std::vector<std::uint32_t>& precursor,

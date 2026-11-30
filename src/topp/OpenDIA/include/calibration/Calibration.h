@@ -221,8 +221,12 @@ namespace OpenMS::OpenDIA
     /**
       @brief Select the panel from candidate (target, decoy) precursor pairs without a Library: the same panel as the
       Library constructor when @p pairs lists, in compound order, every target with a TRAML_ID not starting with DECOY_
-      and the precursor named DECOY_<its TRAML_ID>.
+      and the precursor named DECOY_\<its TRAML_ID\>.
+      @param[in] pairs Candidate (target, decoy) precursor index pairs.
       @param[in] describe Fills the library side of a precursor; false if it has no fragments.
+      @param[in] options Fixed calibration settings.
+      @param[in] window If set, collect each member only inside its stage-3 window around this stage-1 map
+                        (plus a 30 s margin), and let calibrate() skip stages 1 and 2.
     */
     CalibrationCollector(const std::vector<std::pair<std::uint32_t, std::uint32_t>>& pairs,
                          const std::function<bool(std::uint32_t, CalibrationPrecursor&)>& describe,
@@ -351,6 +355,7 @@ namespace OpenMS::OpenDIA
 
   /**
     @brief Read the RT map and tolerance from a calibration JSON written by writeCalibrationJSON().
+    @param[in] in Stream with the calibration JSON.
     @param[in] name Used in error messages.
     @throws std::invalid_argument If the JSON is not version 1, or the map or tolerance is invalid.
   */

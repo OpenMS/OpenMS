@@ -57,8 +57,13 @@ namespace OpenMS::OpenDIA
 
     /**
       @brief Fit on rows `train` of the row-major matrix `x` (n x d); rows `valid` drive early stopping (may be empty).
-      @param label 1 positive, 0 negative, indexed like `x` rows.
-      @param weight Sample weight, indexed like `x` rows.
+      @param[in] x Row-major feature matrix (n x d).
+      @param[in] d Number of features (columns) of `x`.
+      @param[in] train Row indices used for training.
+      @param[in] valid Row indices used for early stopping (may be empty).
+      @param[in] label 1 positive, 0 negative, indexed like `x` rows.
+      @param[in] weight Sample weight, indexed like `x` rows.
+      @param[in] options Boosting settings.
     */
     void fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
              const std::vector<std::uint8_t>& label, const std::vector<double>& weight, const Options& options);

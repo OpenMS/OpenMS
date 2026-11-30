@@ -75,6 +75,8 @@ namespace OpenMS::OpenDIA
 
     /**
       @brief Feed the cached spectra whose MS level is in @p levels to @p consumer, in their original order.
+      @param[in,out] consumer Receives the replayed spectra.
+      @param[in] levels MS levels to replay.
       @param[in] prefetch Records decoded ahead on a separate thread (0 decodes on the calling thread).
       @param[in] keep If set, only records for which it returns true are fed (the order is kept).
       @throws std::logic_error if the cache is not complete; consumer exceptions are rethrown.

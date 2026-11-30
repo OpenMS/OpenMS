@@ -123,10 +123,50 @@ protected:
     row.append(1, '\t').append(buffer, r.ptr);
   }
 
-  /// -decoys predict: drop the library's decoys and give every target a pseudo-reversed decoy predicted like a target
-  /// (OpenSwathLibraryPreparation::generateDecoys with predict_decoys and predict_keep_short, settings estimated from the
-  /// library). Returns the path of the target/decoy PQP it writes to @p cache_dir. The library is predicted once per
-  /// input: <stem>.predicted_decoys.pqp.key holds the SHA-1 of the input library, the model directory and the OpenMS
+  static bool startsWith_(const std::string& line, std::string_view prefix)
+  {
+    return line.size() >= prefix.size() && line.compare(0, prefix.size(), prefix) == 0;
+  }
+
+  static std::string withoutMemory_(std::string line)
+  {
+    const auto memory = line.find(" rss_mb=");
+    if (memory != std::string::npos) line.erase(memory);
+    return line;
+  }
+
+  static bool isHighLevel_(const std::string& line)
+  {
+    if (line.empty() || startsWith_(line, "WARNING:")) return true;
+    if (startsWith_(line, "FASTA survey library: predicted")) return false;
+    if (startsWith_(line, "FASTA final library:") && line.find(" pairs predicted") != std::string::npos) return false;
+    if (startsWith_(line, "Library:"))
+    {
+      return startsWith_(line, "Library: precursors") || startsWith_(line, "Library: cannot");
+    }
+    if (startsWith_(line, "Calibration:")) return startsWith_(line, "Calibration fit:");
+    if (startsWith_(line, "Candidate evidence:")) return false;
+    return startsWith_(line, "Decoy prediction:") || startsWith_(line, "Predicting decoys") || startsWith_(line, "FASTA library:") ||
+           startsWith_(line, "FASTA:") || startsWith_(line, "FASTA candidates:") || startsWith_(line, "FASTA RT:") ||
+           startsWith_(line, "FASTA 1/K0:") || startsWith_(line, "FASTA survey library:") || startsWith_(line, "FASTA final library:") ||
+           startsWith_(line, "Survey only:") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
+           startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") ||
+           startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summaries:") ||
+           startsWith_(line, "Overall:");
+  }
+
+  void logInfo_(const std::string& line)
+  {
+    // TOPPBase owns -debug: level 0 keeps only the concise lifecycle summary, while level 10 retains every
+    // diagnostic suffix.
+    if (debug_level_ == 0 && !isHighLevel_(line)) return;
+    writeLogInfo_(debug_level_ >= 10 ? line : withoutMemory_(line));
+  }
+
+  /// -library:decoys predict: drop the library's decoys and give every target a pseudo-reversed decoy predicted like a target
+  /// (library/preparation, settings estimated from the library). Returns the path of the target/decoy PQP it writes to
+  /// @p cache_dir. The library is predicted once per input: \<stem\>.predicted_decoys.pqp.key holds the SHA-1 of the input
+  /// library, the model directory and the OpenMS
   /// revision, and a library with a matching key is reused. Prediction writes to a temporary name and renames, so a
   /// concurrent or interrupted call never leaves a partial library under the final name.
   /// ponytail: the only remaining OpenSWATH dependency of OpenDIA; to be removed or replaced (decision pending).
