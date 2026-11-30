@@ -52,6 +52,7 @@ namespace OpenMS::OpenDIA
     @param[in] bins Equal-count bins (knots); default 20.
     @return The fitted map.
     @throws std::invalid_argument If there are too few or non-finite anchors.
+    @throws std::runtime_error If outlier rejection leaves fewer than 20 anchors.
   */
   RTMap fitRTMap(std::vector<std::pair<double, double>> anchors, std::size_t bins = 20);
 
@@ -68,7 +69,8 @@ namespace OpenMS::OpenDIA
 
     @param[in] anchors (library RT, run RT in seconds) pairs; at least 20 finite pairs.
     @return The fitted map.
-    @throws std::invalid_argument If there are too few or non-finite anchors, or rejection leaves fewer than 20.
+    @throws std::invalid_argument If there are too few or non-finite anchors.
+    @throws std::runtime_error If outlier rejection leaves fewer than 20 anchors.
   */
   RTMap fitMonotoneRTMap(std::vector<std::pair<double, double>> anchors);
 }

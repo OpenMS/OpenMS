@@ -149,6 +149,9 @@ namespace OpenMS::OpenDIA
       std::vector<std::uint8_t> decoy;        ///< 1 for decoy rows.
       std::vector<std::uint8_t> fold;         ///< Fold per row; one per pair.
       std::vector<std::uint64_t> pair_hash;   ///< Validation split key per row (same within a pair).
+      /// Optional (empty = all paired): 1 for target rows whose library has no decoy partner. These rows never enter
+      /// the paired competition, so they keep q = 1 and cannot win a pair without an opponent.
+      std::vector<std::uint8_t> unpaired;
       std::vector<Seed> seeds;                ///< Round-0 training rows (any fold; each fold's model uses the others).
       std::size_t rows() const { return precursor.size(); }
     };
@@ -181,7 +184,8 @@ namespace OpenMS::OpenDIA
 
       Precursor winners are the highest-scoring row of each precursor (ties: lower row). Scores of winners are
       standardised per fold by the median and 1.4826 MAD of that fold's decoy winners. The better winner of each pair
-      competes (ties: the decoy). Over all folds together q = min(1, (D + 1) / T) with a reverse cumulative minimum.
+      competes (ties: the decoy). Winners flagged in Input::unpaired do not compete. Over all folds together
+      q = min(1, (D + 1) / T) with a reverse cumulative minimum.
       @throws std::invalid_argument If a fold has no decoy winners or a zero decoy spread.
     */
     static Competition pooledPairedTDC(const Input& input, const std::vector<float>& score, const std::vector<std::uint32_t>& rows);

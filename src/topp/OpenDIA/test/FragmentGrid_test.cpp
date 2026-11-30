@@ -242,6 +242,49 @@ int main()
     check(threw, "enableIonMobility after the first spectrum throws");
   }
 
+  // 4. A multi-precursor spectrum with two overlapping isolation windows that both contain the precursor adds its
+  // fragment sums once, as a spectrum with one window does.
+  {
+    std::vector<FragmentGridCollector::Precursor> precursors(1);
+    precursors[0].mz = 450.0;
+    for (std::size_t s = 0; s < K; ++s)
+    {
+      precursors[0].extraction_mz[s] = s < 6 ? 300.0 + 50.0 * s : 0.0;
+      precursors[0].library[s] = s < 6 ? 1.0 : 0.0;
+      precursors[0].search[s] = s < 6;
+    }
+    std::vector<InterferenceResolver::Window> base(1);
+    base[0].precursor = 0;
+    base[0].rt_apex = 50.0;
+    std::vector<MSSpectrum> single, overlapping;
+    for (double rt = 40.0; rt < 60.0; rt += 1.0)
+    {
+      std::vector<std::pair<double, float>> peaks;
+      for (std::size_t s = 0; s < 6; ++s) peaks.emplace_back(300.0 + 50.0 * s, 100.0f);
+      MSSpectrum spec = spectrum(rt, 440.0, 460.0, peaks);
+      single.push_back(spec);
+      OpenMS::Precursor second;
+      second.setMZ(452.0);
+      second.setIsolationWindowLowerOffset(10.0);
+      second.setIsolationWindowUpperOffset(10.0);
+      auto both = spec.getPrecursors();
+      both.push_back(second);
+      spec.setPrecursors(both);
+      overlapping.push_back(std::move(spec));
+    }
+    const auto area = [](const InterferenceResolver::Window& w) { double a = 0.0; for (double v : w.core_area) a += v; return a; };
+    auto one = base;
+    FragmentGridCollector a(precursors, one, 15.0, 10.0);
+    for (auto s : single) a.consumeSpectrum(s);
+    a.finish();
+    auto two = base;
+    FragmentGridCollector b(precursors, two, 15.0, 10.0);
+    for (auto s : overlapping) b.consumeSpectrum(s);
+    b.finish();
+    check(area(one[0]) > 0.0, "single window collects signal");
+    check(std::abs(area(two[0]) - area(one[0])) < 1e-6 * area(one[0]), "overlapping windows of one spectrum count once");
+  }
+
   if (failures) return EXIT_FAILURE;
   std::cerr << "OpenDIAFragmentGrid_test passed\n";
   return EXIT_SUCCESS;

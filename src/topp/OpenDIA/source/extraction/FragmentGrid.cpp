@@ -325,6 +325,9 @@ namespace OpenMS::OpenDIA
     // (independent, read-only on the spectrum). Serially again: the grid additions in that same order, so every grid
     // cell receives the same sums in the same order as before (thread-count invariant, byte-identical).
     reached_.clear();
+    // A precursor inside two overlapping isolation windows of this spectrum is reached once (as Search merges them).
+    if (reached_stamp_.size() != rt_low_.size()) reached_stamp_.assign(rt_low_.size(), 0);
+    ++spectrum_stamp_;
     for (const OpenMS::Precursor& precursor : spectrum.getPrecursors())
     {
       std::pair<double, double> key;
@@ -348,6 +351,8 @@ namespace OpenMS::OpenDIA
         const double precursor_im = im_[p];
         const bool filter_im = spectrum_has_im && precursor_im > 0.0;
         if (filter_im && mobilities == nullptr && std::abs(scalar_im - precursor_im) > im_half_) continue;
+        if (reached_stamp_[p] == spectrum_stamp_) continue;
+        reached_stamp_[p] = spectrum_stamp_;
         reached_.push_back(p);
       }
     }

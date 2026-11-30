@@ -49,6 +49,7 @@ namespace OpenMS::OpenDIA
       double library_im = -1.0;  ///< Library 1/K0 (uncalibrated), -1 if absent.
       bool has_library_rt = false;
       bool decoy = false;
+      bool unpaired = false;     ///< Target without a decoy in the library (excluded from the paired competition).
       bool trace_safe = false;   ///< ID and family are non-empty and free of tabs and line breaks.
       std::uint8_t fold = 0;     ///< FNV-1a of the family mod 3 (the target's fold for a pair).
       std::uint8_t rt_fold = 0;  ///< FNV-1a of the family mod 5 (RT refinement folds).
@@ -90,6 +91,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::pair<std::uint32_t, std::uint32_t>> calibration_pairs;
     std::vector<std::uint32_t> sibling_group_sizes;
     std::size_t pairs = 0;
+    std::size_t unpaired_targets = 0;  ///< Targets without a decoy (Precursor::unpaired).
 
     AnalysisLibrary() = default;
     AnalysisLibrary(AnalysisLibrary&&) = default;

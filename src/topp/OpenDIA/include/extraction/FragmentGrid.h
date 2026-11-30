@@ -194,6 +194,9 @@ namespace OpenMS::OpenDIA
     bool finished_ = false;
     int threads_ = 1;
     std::vector<std::uint32_t> reached_;                         ///< Precursors reached by the current spectrum.
+    /// Spectrum number at which each precursor was last reached, so overlapping windows of one spectrum count it once.
+    std::vector<std::uint64_t> reached_stamp_;
+    std::uint64_t spectrum_stamp_ = 0;
     std::vector<std::array<double, FragmentGrid::FRAGMENTS>> sums_; ///< Their fragment sums.
     std::vector<std::uint8_t> any_;
     SpectrumMzIndex mz_index_;

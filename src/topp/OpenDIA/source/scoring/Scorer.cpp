@@ -414,6 +414,8 @@ namespace OpenMS::OpenDIA
     std::vector<std::uint32_t> pair_best(n_pairs, NONE);
     for (std::uint32_t r : out.winners)
     {
+      // A target without a library decoy has no opponent and would win its pair automatically.
+      if (!input.unpaired.empty() && input.unpaired[r]) continue;
       auto& b = pair_best[input.pair[r]];
       if (b == NONE) { b = r; continue; }
       const double sr = standard(r), sb = standard(b);
@@ -620,7 +622,7 @@ namespace OpenMS::OpenDIA
   {
     const std::size_t n = in.rows(), d = in.dimension;
     if (d == 0 || in.features.size() != n * d || in.pair.size() != n || in.decoy.size() != n || in.fold.size() != n ||
-        in.pair_hash.size() != n)
+        in.pair_hash.size() != n || (!in.unpaired.empty() && in.unpaired.size() != n))
     {
       throw std::invalid_argument("CrossFitScorer: inconsistent input sizes.");
     }

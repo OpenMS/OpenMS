@@ -230,6 +230,26 @@ int main(int argc, char** argv)
   }
   if (argc > 2)
   {
+    // IPF library (OpenSwathAssayGenerator -enable_ipf): 19 target precursors, 114 detecting and 2326 identifying
+    // transitions. Only detecting transitions are read, and no target has a decoy partner.
+    const auto ipf = fs::path(argv[2]).parent_path() / "OpenSwathAssayGenerator_output_4.pqp";
+    if (fs::exists(ipf))
+    {
+      const auto ipf_copy = (dir / "ipf.pqp").string();
+      fs::copy_file(ipf, ipf_copy);
+      const auto ipf_library = readLibrary(ipf_copy);
+      require(ipf_library.transitions.size() == 114 && ipf_library.compounds.size() == 19, "IPF PQP reads only detecting transitions");
+      require(std::none_of(ipf_library.transitions.begin(), ipf_library.transitions.end(), [](const auto& t) { return t.decoy; }),
+              "IPF PQP decoy flag comes from the precursor");
+      std::size_t warnings = 0;
+      const auto ipf_analysis = AnalysisLibrary::read(ipf_copy, "", [&](const std::string& m)
+      {
+        warnings += m.find("have no decoy") != std::string::npos;
+      });
+      require(ipf_analysis.unpaired_targets == 19 && warnings == 1, "targets without decoys are counted and reported");
+      require(std::all_of(ipf_analysis.precursors.begin(), ipf_analysis.precursors.end(), [](const auto& p) { return p.unpaired; }),
+              "targets without decoys are flagged unpaired");
+    }
     const auto pqp = (dir / "fixture.pqp").string();
     fs::copy_file(argv[2], pqp);
     const auto legacy = readLibrary(pqp);

@@ -38,6 +38,34 @@ namespace
 
 int main()
 {
+  // Near-threshold RT maps: with exactly 20 anchors, rejecting one outlier leaves 19. Both fits throw
+  // std::runtime_error (a data-dependent failure that the windowed retry catches), not std::invalid_argument.
+  for (int monotone = 0; monotone < 2; ++monotone)
+  {
+    std::vector<std::pair<double, double>> anchors;
+    for (int i = 0; i < 20; ++i)
+    {
+      anchors.emplace_back(10.0 * i, 100.0 + 20.0 * i + (i % 3) * 0.5);
+    }
+    anchors.back().second += 2000.0;
+    bool runtime = false;
+    try
+    {
+      if (monotone) OpenDIA::fitMonotoneRTMap(anchors);
+      else OpenDIA::fitRTMap(anchors, 4);
+    }
+    catch (const std::runtime_error&)
+    {
+      runtime = true;
+    }
+    require(runtime, "near-threshold RT map rejection throws std::runtime_error");
+    // With 22 anchors the same outlier is dropped and the fit succeeds.
+    anchors.back().second -= 2000.0;
+    anchors.emplace_back(200.0, 500.0);
+    anchors.emplace_back(210.0, 9000.0);
+    const auto map = monotone ? OpenDIA::fitMonotoneRTMap(anchors) : OpenDIA::fitRTMap(anchors, 4);
+    require(map.anchors >= 20 && map.anchors < 22, "RT map with 22 anchors drops the outlier");
+  }
   const std::size_t pairs = 300;
   std::mt19937 rng(7);
   std::uniform_real_distribution<double> uniform(0.0, 1.0);

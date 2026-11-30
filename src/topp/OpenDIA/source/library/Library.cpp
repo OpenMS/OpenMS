@@ -155,19 +155,25 @@ namespace OpenMS::OpenDIA
     const bool compounds = tableExists(d, "PRECURSOR_COMPOUND_MAPPING") && tableHasRows(d, "PRECURSOR_COMPOUND_MAPPING");
 
     std::size_t transitions = 0;
+    // IPF libraries (OpenSwathAssayGenerator -enable_ipf) also hold identifying transitions with DETECTING = 0, and with
+    // UIS decoys their decoy transitions sit on target precursors. Only detecting transitions are fragments here, and
+    // the decoy flag comes from the precursor.
+    const bool detecting = columnExists(d, "TRANSITION", "DETECTING");
+    const std::string only_detecting = detecting ? "WHERE TRANSITION.DETECTING = 1 " : "";
     {
-      Statement count(d, "SELECT COUNT(*) FROM TRANSITION;");
+      Statement count(d, detecting ? "SELECT COUNT(*) FROM TRANSITION WHERE DETECTING = 1;" : "SELECT COUNT(*) FROM TRANSITION;");
       if (count.step()) transitions = static_cast<std::size_t>(sqlite3_column_int64(count.stmt, 0));
     }
-    // The query of the OpenMS PQP reader (same joins and, for small libraries, the same explicit order), so the row
-    // order and with it every downstream ordering is unchanged. Unused columns are kept to keep the plan identical.
+    // The query follows the joins of the OpenMS PQP reader. Only libraries with at most STABLE_ORDER_LIMIT transitions
+    // get its explicit ORDER BY, so only for those the row order (and every downstream ordering) matches that reader.
+    // Larger libraries are read in SQLite's join order. Unused columns are retained for a consistent query.
     const bool drift_time = columnExists(d, "PRECURSOR", "LIBRARY_DRIFT_TIME");
     const bool gene = tableExists(d, "GENE") && tableHasRows(d, "GENE");
     const bool peptidoforms = tableExists(d, "TRANSITION_PEPTIDE_MAPPING") && tableHasRows(d, "TRANSITION_PEPTIDE_MAPPING");
     const std::string annotation = columnExists(d, "TRANSITION", "ANNOTATION") ? "TRANSITION.ANNOTATION AS Annotation, " : "'' AS Annotation, ";
     std::string sql = "SELECT PRECURSOR.PRECURSOR_MZ AS precursor, TRANSITION.PRODUCT_MZ AS product, PRECURSOR.LIBRARY_RT AS rt_calibrated, "
                       "TRANSITION.ID AS transition_name, -1 AS CE, TRANSITION.LIBRARY_INTENSITY AS library_intensity, "
-                      "PRECURSOR.ID AS group_id, TRANSITION.DECOY AS decoy, PEPTIDE.UNMODIFIED_SEQUENCE AS PeptideSequence, "
+                      "PRECURSOR.ID AS group_id, PRECURSOR.DECOY AS decoy, PEPTIDE.UNMODIFIED_SEQUENCE AS PeptideSequence, "
                       "PROTEIN_AGGREGATED.PROTEIN_ACCESSION AS ProteinName, " + annotation +
                       "PEPTIDE.MODIFIED_SEQUENCE AS FullPeptideName, NULL AS CompoundName, NULL AS SMILES, NULL AS SumFormula, "
                       "NULL AS Adducts, PRECURSOR.CHARGE AS precursor_charge, PRECURSOR.GROUP_LABEL AS peptide_group_label, "
@@ -199,13 +205,14 @@ namespace OpenMS::OpenDIA
              "INNER JOIN PEPTIDE ON TRANSITION_PEPTIDE_MAPPING.PEPTIDE_ID = PEPTIDE.ID GROUP BY TRANSITION_ID) "
              "AS PEPTIDE_AGGREGATED ON TRANSITION.ID = PEPTIDE_AGGREGATED.TRANSITION_ID ";
     }
+    sql += only_detecting;
     if (compounds)
     {
       // Non-peptide compounds (as the OpenMS reader's second branch): no sequence or proteins.
       const std::string adducts = columnExists(d, "COMPOUND", "ADDUCTS") ? "COMPOUND.ADDUCTS AS Adducts, " : "'' AS Adducts, ";
       sql += "UNION ALL SELECT PRECURSOR.PRECURSOR_MZ AS precursor, TRANSITION.PRODUCT_MZ AS product, PRECURSOR.LIBRARY_RT AS rt_calibrated, "
              "TRANSITION.ID AS transition_name, -1 AS CE, TRANSITION.LIBRARY_INTENSITY AS library_intensity, "
-             "PRECURSOR.ID AS group_id, TRANSITION.DECOY AS decoy, NULL AS PeptideSequence, NULL AS ProteinName, " + annotation +
+             "PRECURSOR.ID AS group_id, PRECURSOR.DECOY AS decoy, NULL AS PeptideSequence, NULL AS ProteinName, " + annotation +
              "NULL AS FullPeptideName, COMPOUND.COMPOUND_NAME AS CompoundName, COMPOUND.SMILES AS SMILES, "
              "COMPOUND.SUM_FORMULA AS SumFormula, " + adducts +
              "PRECURSOR.CHARGE AS precursor_charge, PRECURSOR.GROUP_LABEL AS peptide_group_label, NULL AS label_type, "
@@ -219,7 +226,7 @@ namespace OpenMS::OpenDIA
              "INNER JOIN TRANSITION_PRECURSOR_MAPPING ON PRECURSOR.ID = TRANSITION_PRECURSOR_MAPPING.PRECURSOR_ID "
              "INNER JOIN TRANSITION ON TRANSITION_PRECURSOR_MAPPING.TRANSITION_ID = TRANSITION.ID "
              "INNER JOIN PRECURSOR_COMPOUND_MAPPING ON PRECURSOR.ID = PRECURSOR_COMPOUND_MAPPING.PRECURSOR_ID "
-             "INNER JOIN COMPOUND ON PRECURSOR_COMPOUND_MAPPING.COMPOUND_ID = COMPOUND.ID ";
+             "INNER JOIN COMPOUND ON PRECURSOR_COMPOUND_MAPPING.COMPOUND_ID = COMPOUND.ID " + only_detecting;
     }
     if (transitions <= STABLE_ORDER_LIMIT) sql += "ORDER BY precursor, product, rt_calibrated, transition_name, group_id ";
     sql += "; ";

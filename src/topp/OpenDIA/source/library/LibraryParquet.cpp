@@ -40,7 +40,7 @@ namespace OpenMS::OpenDIA
     constexpr const char* SOURCE_SIZE_KEY = "opendia.source.size";
     constexpr const char* SOURCE_MTIME_KEY = "opendia.source.mtime";
     constexpr const char* READER_KEY = "opendia.source.reader_version";
-    constexpr const char* READER_VALUE = "1";
+    constexpr const char* READER_VALUE = "2";
     constexpr std::int64_t ROW_GROUP = 1 << 20;
 
     // Column order of schema version 1.

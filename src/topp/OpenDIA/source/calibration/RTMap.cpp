@@ -139,7 +139,8 @@ namespace OpenMS::OpenDIA
       }
       if (kept.size() < 20)
       {
-        throw std::invalid_argument("RT calibration rejected too many anchors");
+        // Data-dependent failure: a runtime_error, so the callers' windowed retry and per-run handling catch it.
+        throw std::runtime_error("RT calibration rejected too many anchors");
       }
       anchors = std::move(kept);
     }
@@ -267,7 +268,8 @@ namespace OpenMS::OpenDIA
       }
       if (kept.size() < 20)
       {
-        throw std::invalid_argument("RT calibration rejected too many anchors");
+        // Data-dependent failure: a runtime_error, so the callers' windowed retry and per-run handling catch it.
+        throw std::runtime_error("RT calibration rejected too many anchors");
       }
       anchors = std::move(kept);
     }

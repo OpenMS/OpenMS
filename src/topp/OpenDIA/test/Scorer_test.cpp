@@ -163,6 +163,23 @@ int main()
     check(c.ranked == std::vector<std::uint32_t>({0, 4, 7, 5}), "paired competition order");
     // raw q: 1/1, 2/1 -> 1, 3/1 -> 1, 3/2 -> 1 ; reverse min -> 1, 1, 1, 1; first is min(1, 1) = 1.
     check(std::abs(c.q[0] - 1.0) < 1e-12 && std::abs(c.q[3] - 1.0) < 1e-12, "q values with (D + 1) / T");
+
+    // An unpaired target (pair 4, no decoy in the library) with the top score never enters the ranking.
+    in.precursor.push_back(7);
+    in.pair.push_back(4);
+    in.decoy.push_back(0);
+    in.fold.push_back(0);
+    in.pair_hash.push_back(0);
+    in.features.push_back(0.0f);
+    score.push_back(10.0f);
+    in.unpaired.assign(in.rows(), 0);
+    in.unpaired.back() = 1;
+    const auto u = CrossFitScorer::pooledPairedTDC(in, score, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+    check(u.winners.size() == 8, "unpaired target is still a precursor winner");
+    check(u.ranked == std::vector<std::uint32_t>({0, 4, 7, 5}), "unpaired target does not compete");
+    in.unpaired.clear();
+    const auto w = CrossFitScorer::pooledPairedTDC(in, score, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+    check(!w.ranked.empty() && w.ranked[0] == 8, "without the flag the decoy-less target wins its pair");
   }
 
   // 4. Tail calibration is monotone within a fold and keeps NOT_KEPT rows.

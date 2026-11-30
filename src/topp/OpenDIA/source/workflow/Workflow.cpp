@@ -18,6 +18,7 @@
 
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/OPTIONS/PeakFileOptions.h>
@@ -30,6 +31,7 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <fstream>
 #include <map>
@@ -266,7 +268,19 @@ namespace OpenMS::OpenDIA
             WriteThrough(SpectrumCache& c, Interfaces::IMSDataConsumer& i, std::vector<Int> l) : cache(c), inner(i), levels(std::move(l)) {}
             void consumeSpectrum(MSSpectrum& s) override
             {
-              cache.append(s);
+              // A cache write error (for example a full disk) must not stop the run: drop the cache, keep streaming.
+              if (cache.usable())
+              {
+                try
+                {
+                  cache.append(s);
+                }
+                catch (const std::runtime_error& e)
+                {
+                  failure = e.what();
+                  cache.discard();
+                }
+              }
               if (std::find(levels.begin(), levels.end(), static_cast<Int>(s.getMSLevel())) != levels.end()) inner.consumeSpectrum(s);
             }
             void consumeChromatogram(MSChromatogram& c) override { inner.consumeChromatogram(c); }
@@ -275,20 +289,41 @@ namespace OpenMS::OpenDIA
             SpectrumCache& cache;
             Interfaces::IMSDataConsumer& inner;
             std::vector<Int> levels;
+            std::string failure;
           } through(*cache, timed, levels);
           options.setMSLevels({1, 2});
           reader.setOptions(options);
           try
           {
             reader.transformExperiment(path, &through, {}, ProgressLogger::NONE);
-            cache->finishWriting();
+            if (cache->usable())
+            {
+              try
+              {
+                cache->finishWriting();
+              }
+              catch (const std::runtime_error& e)
+              {
+                through.failure = e.what();
+                cache->discard();
+              }
+            }
           }
           catch (...)
           {
             cache->discard();
             throw;
           }
-          source = " source=raw+cache_write cache_mb=" + std::to_string(cache->bytes() >> 20);
+          if (cache->usable())
+          {
+            source = " source=raw+cache_write cache_mb=" + std::to_string(cache->bytes() >> 20);
+          }
+          else
+          {
+            OPENMS_LOG_WARN << "Warning: spectrum cache disabled after a write error (" << through.failure
+                            << "). Later passes read the raw file.\n";
+            source = " source=raw cache_write_failed";
+          }
         }
         else
         {
@@ -473,6 +508,23 @@ namespace OpenMS::OpenDIA
       std::vector<int> pair_fold(lib.pairs, -1);
       for (const auto& p : lib.precursors) if (!p.decoy) pair_fold[p.pair] = p.fold;
       for (auto& p : lib.precursors) if (pair_fold[p.pair] >= 0) p.fold = static_cast<std::uint8_t>(pair_fold[p.pair]);
+      // Targets without a decoy have no opponent in the paired competition. Flag them so they do not compete.
+      std::vector<std::uint8_t> pair_has_decoy(lib.pairs, 0);
+      for (const auto& p : lib.precursors) if (p.decoy) pair_has_decoy[p.pair] = 1;
+      std::size_t n_targets = 0;
+      for (auto& p : lib.precursors)
+      {
+        if (p.decoy) continue;
+        ++n_targets;
+        p.unpaired = !pair_has_decoy[p.pair];
+        if (p.unpaired) ++lib.unpaired_targets;
+      }
+      if (lib.unpaired_targets > 0 && log)
+      {
+        log("Warning: " + std::to_string(lib.unpaired_targets) + " of " + std::to_string(n_targets) +
+            " library targets (" + std::to_string(100.0 * lib.unpaired_targets / n_targets) +
+            " %) have no decoy. They are excluded from the target-decoy competition and get q-value 1.");
+      }
     }
     if (scoring_pqp.empty())
     {
@@ -579,8 +631,16 @@ namespace OpenMS::OpenDIA
     if (!options_.spectrum_cache_dir.empty())
     {
       const std::string dir = options_.spectrum_cache_dir + "/opendia_cache_" + File::getUniqueName(false);
-      cache_ = std::make_unique<SpectrumCache>(dir);
-      say("Spectrum cache: " + dir);
+      try
+      {
+        cache_ = std::make_unique<SpectrumCache>(dir);
+        say("Spectrum cache: " + dir);
+      }
+      catch (const std::runtime_error& e)
+      {
+        // The cache is optional: without it every pass reads the raw file.
+        say(std::string("Warning: spectrum cache disabled (") + e.what() + "). Passes read the raw file.");
+      }
     }
 
     // 1. Calibration (uncalibrated library).
@@ -713,6 +773,9 @@ namespace OpenMS::OpenDIA
       const auto f = model.features(p.sequence, p.charge, p.mz);
       refine.correction[i] = refine.fit.predict(f.data());
     }
+    // Training targets get their cross-fitted prediction, so their own first-pass apex does not shift their RT. All
+    // other precursors (decoys included) get the final model, which never saw them either.
+    for (std::size_t k = 0; k < train.size(); ++k) refine.correction[train[k]] = refine.out_of_fold[k];
     const auto p95 = [](std::vector<double> v)
     {
       for (auto& e : v) e = std::abs(e);
@@ -1249,6 +1312,7 @@ namespace OpenMS::OpenDIA
       input.decoy.push_back(p.decoy);
       input.fold.push_back(p.fold);
       input.pair_hash.push_back(p.pair_seed);
+      input.unpaired.push_back(p.unpaired);
     }
     // Seeds: the window nearest each used anchor (|apex - anchor run RT| <= anchor_apex_s) is positive; the decoy partner's
     // best search window (most supporting fragments, then most scans, then lowest row) and a sample of other decoy windows
