@@ -996,6 +996,8 @@ namespace OpenMS::OpenDIA
       // No candidate passed the population filter. The scorer needs folds, so return an empty result with the normal
       // feature columns (sibling columns included). The result tables are still written.
       result.feature_names = runFeatureNames();
+      if (claim_rank != nullptr)
+        for (const char* s : InterferenceResolver::claimFeatureNames()) result.feature_names.emplace_back(s);
       for (const char* nm : {"s_n", "s_co", "s_best", "s_best_d"}) result.feature_names.emplace_back(nm);
       result.features.clear();
       say("Scoring: no candidates passed the population filter; run total seconds=" +

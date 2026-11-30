@@ -339,8 +339,13 @@ namespace OpenMS::OpenDIA
         }
         if (options.survey_features)
         {
-          features.flush();
-          if (!features) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+          features.close();
+          if (!features)
+          {
+            std::error_code ignored;
+            fs::remove(partial, ignored);
+            throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+          }
         }
         fs::remove(paths.survey + ".key");
         fs::rename(partial, paths.survey);
@@ -375,17 +380,19 @@ namespace OpenMS::OpenDIA
         struct Targets final : LibraryVisitor
         {
           std::vector<std::string> sequence;
+          std::vector<int> charge;
           std::vector<std::vector<std::string>> proteins;
           std::string last;
-          void reset() override { sequence.clear(); proteins.clear(); last.clear(); }
+          void reset() override { sequence.clear(); charge.clear(); proteins.clear(); last.clear(); }
           void fragment(const FragmentView& f, const PrecursorView& c) override
           {
             if (c.id == last) return;
             last.assign(c.id.data(), c.id.size());
             if (f.decoy) return;
             const std::size_t k = std::stoull(std::string(c.id)) / 2;
-            if (k >= sequence.size()) { sequence.resize(k + 1); proteins.resize(k + 1); }
+            if (k >= sequence.size()) { sequence.resize(k + 1); charge.resize(k + 1); proteins.resize(k + 1); }
             sequence[k] = c.sequence;
+            charge[k] = c.charge;
             proteins[k].assign(c.proteins->begin(), c.proteins->end());
           }
         } targets;
@@ -394,7 +401,18 @@ namespace OpenMS::OpenDIA
           throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA survey has fewer pairs than the survey library",
                                         paths.survey);
         targets.sequence.resize(statistic.size());
+        targets.charge.resize(statistic.size());
         targets.proteins.resize(statistic.size());
+        // Each survey row must name its pair's target in the survey library (empty for a pair absent from it).
+        // A present pair with statistic 0 and a lost ID would otherwise pass as absent.
+        for (std::size_t k = 0; k < statistic.size(); ++k)
+        {
+          const std::string expected =
+            targets.sequence[k].empty() ? std::string() : targets.sequence[k] + "/" + std::to_string(targets.charge[k]);
+          if (tie[k] != CrossFitScorer::fnv1a(expected))
+            throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "The FASTA survey does not match the survey library at pair " + std::to_string(k), paths.survey);
+        }
         statistic = Preparation::pooledStatistic(statistic, targets.sequence, targets.proteins);
         say("FASTA prefilter: pooled statistic (charge siblings + 0.5 x protein top-3)");
       }

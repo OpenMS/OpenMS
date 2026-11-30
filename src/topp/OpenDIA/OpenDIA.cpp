@@ -582,6 +582,10 @@ protected:
       fo.panel_pairs = options.calibration.panel_targets;
       fo.survey_only = getFlag_("survey_only");
       fo.survey_features = getFlag_("survey_features");
+      if (fo.survey_features && fo.prefilter_pairs == 0 && !fo.survey_only)
+      {
+        writeLogInfo_("WARNING: -prefilter_pairs 0 runs no survey. -survey_features has no effect.");
+      }
       options.survey_normalized_coelution = getFlag_("survey_normalized");
       writeLogInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                     (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
