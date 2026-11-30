@@ -9,7 +9,7 @@ or external identifications are used.
 OpenDIA -in run1.raw run2.raw ... -lib library.pqp [-library:scoring_lib library12.pqp] -out_dir results -threads 8
 ```
 
-The OpenDIA-specific options are grouped into the `library`, `fasta`, `calibration`, `extraction`, `scoring`, and `report` TOPP sections. Shared OpenMS options such as `-debug`, `-threads`, `-log`, and `-no_progress` remain at the top level. Resource-heavy and experimental controls are marked advanced and stay out of the normal parameter view, while remaining available in the generated INI and extended help.
+The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `calibration`, `extraction`, `scoring`, and `report` TOPP sections. Shared OpenMS options such as `-debug`, `-threads`, `-log`, and `-no_progress` remain at the top level. Resource-heavy and experimental controls are marked advanced and stay out of the normal parameter view, while remaining available in the generated INI and extended help.
 
 ### Logging
 
@@ -52,36 +52,36 @@ predicted like the targets.
 **FASTA library** (`-fasta` instead of `-lib`; needs a WITH_ONNX build):
 
 ```
-OpenDIA -in run1.d run2.d ... -fasta human.fasta -fasta:prefilter_pairs K -out_dir results -threads 16
+OpenDIA -in run1.d run2.d ... -fasta human.fasta -fasta_library:prefilter_pairs K -out_dir results -threads 16
 ```
 
 One fixed library is built for all runs, then the analysis runs on it unchanged.
-1. **Candidates.** OpenMS digestion (`-fasta:enzyme` Trypsin/P, `-fasta:missed_cleavages` 1, `-fasta:min_length`/`-fasta:max_length` 7-30)
-   and modifications (`-fasta:fixed_mods` Carbamidomethyl (C), `-fasta:variable_mods` Oxidation (M), `-fasta:max_variable_mods` 1) give
+1. **Candidates.** OpenMS digestion (`-fasta_library:enzyme` Trypsin/P, `-fasta_library:missed_cleavages` 1, `-fasta_library:min_length`/`-fasta_library:max_length` 7-30)
+   and modifications (`-fasta_library:fixed_mods` Carbamidomethyl (C), `-fasta_library:variable_mods` Oxidation (M), `-fasta_library:max_variable_mods` 1) give
    target peptidoforms, each with every protein it occurs in. Each target gets one pseudo-reversed decoy (the
-   `decoySequences` rule, shared code), and each pair is kept at every charge (`-fasta:min_charge`/`-fasta:max_charge` 2-4) at which
-   the target m/z is in `-fasta:min_mz`/`-fasta:max_mz` (400-1200). A target with no admissible decoy, or whose decoy equals a
+   `decoySequences` rule, shared code), and each pair is kept at every charge (`-fasta_library:min_charge`/`-fasta_library:max_charge` 2-4) at which
+   the target m/z is in `-fasta_library:min_mz`/`-fasta_library:max_mz` (400-1200). A target with no admissible decoy, or whose decoy equals a
    target or an earlier decoy, is dropped. The library holds complete pairs only. Only residue modifications with a
    UniMod formula are accepted: a terminal modification leaves no pseudo-reversed decoy.
 2. **Coordinates.** PeptDeep RT for every peptidoform (library RT = 100 x PeptDeep RT; the calibration maps any
-   monotone scale) and, with `-fasta:library_im` (auto: for `.d` runs), CCS converted to 1/K0 for every precursor.
+   monotone scale) and, with `-fasta_library:library_im` (auto: for `.d` runs), CCS converted to 1/K0 for every precursor.
 3. **Survey library** (`<stem>.candidates.parquet`): 6 theoretical fragments per precursor (y1+ ordinal 3 to n-1, the 6
    closest to y7, topped up with b1+ closest to b5). Up to 40,000 calibration panel pairs (charge 2, no variable
    modification or missed cleavage, length 7-20, even stride over RT) get their top 6 predicted fragments instead, and
    only they calibrate.
-4. **Survey** (`-fasta:prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
+4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
    scoring. Each pair's statistic is the largest search co-elution of its target *or* decoy over all runs, so targets
    and decoys are selected alike. The K pairs with the largest statistic > 0 are kept (ties by FNV-1a of the target
    TRAML_ID). `<stem>.survey.tsv` holds every pair's target and decoy statistic. `K = 0` predicts every pair.
-5. **Final library**: PeptDeep MS2 (`-fasta:instrument` auto: timsTOF for `.d`, SciexTOF for `.wiff`, QE otherwise; `-fasta:nce` 30)
+5. **Final library**: PeptDeep MS2 (`-fasta_library:instrument` auto: timsTOF for `.d`, SciexTOF for `.wiff`, QE otherwise; `-fasta_library:nce` 30)
    for both members of each kept pair. b/y ions of ordinal >= 3, fragment charge <= max(1, min(2, z - 1)), m/z in
-   `-fasta:fragment_min_mz`/`-fasta:fragment_max_mz` (200-1800), top `-fasta:fragments` (12) by intensity. A pair is dropped if a member
+   `-fasta_library:fragment_min_mz`/`-fasta_library:fragment_max_mz` (200-1800), top `-fasta_library:fragments` (12) by intensity. A pair is dropped if a member
    has fewer than 3. `<stem>.library.parquet` holds them all (scoring uses the top 12) and
    `<stem>.library.search.parquet` the top 6 (search).
 
 Every file has a `.key` next to it (FASTA SHA-1, settings, model SHA-1s, OpenMS revision; for the survey and final
 library also the search settings, K and each run's path and size). A file whose key matches is reused, so a study pays
-for prediction once (`-fasta:library_cache`, default `out_dir`). `-fasta:survey_only` stops after the survey.
+for prediction once (`-fasta_library:library_cache`, default `out_dir`). `-fasta_library:survey_only` stops after the survey.
 
 Caveat: the survey uses the same runs as the analysis. Selection by max(target, decoy) keeps a null pair's target and
 decoy exchangeable, and this behavior is checked on entrapment data.
