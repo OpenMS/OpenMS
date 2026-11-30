@@ -10,11 +10,10 @@ foreach(_output_test IN ITEMS Quantification EntityInferenceParity QpxExport Rep
   add_executable(OpenDIA${_output_test}_test ${_output_test}_test.cpp)
   target_link_libraries(OpenDIA${_output_test}_test PRIVATE OpenDIA_impl)
   add_test(NAME OpenDIA${_output_test}_test COMMAND OpenDIA${_output_test}_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA${_output_test}_test_data)
-  # The output tests inspect Parquet directly, so link the selected Arrow and Parquet targets explicitly.
+  # The output tests inspect Parquet directly, so expose the selected Arrow and Parquet targets through OpenDIA_impl.
   foreach(_output_arrow IN ITEMS ${OPENMS_ARROW_TARGET} ${OPENMS_PARQUET_TARGET} Arrow::arrow_shared Parquet::parquet_shared)
     if(TARGET ${_output_arrow})
       target_include_directories(OpenDIA${_output_test}_test SYSTEM PRIVATE $<TARGET_PROPERTY:${_output_arrow},INTERFACE_INCLUDE_DIRECTORIES>)
-      target_link_libraries(OpenDIA${_output_test}_test PRIVATE ${_output_arrow})
     endif()
   endforeach()
 endforeach()
