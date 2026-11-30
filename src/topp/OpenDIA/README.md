@@ -62,7 +62,7 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
 4. **Survey** (`-prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
    scoring. Each pair's statistic is the largest search co-elution of its target *or* decoy over all runs, so targets
    and decoys are selected alike. The K pairs with the largest statistic > 0 are kept (ties by FNV-1a of the target
-   TRAML_ID). `<stem>.survey.tsv` holds every pair's target and decoy statistic. `K = 0` predicts every pair.
+   TRAML_ID). `<stem>.survey.<key hash>.tsv` holds every pair's target and decoy statistic. `K = 0` predicts every pair.
 5. **Final library**: PeptDeep MS2 (`-instrument` auto: timsTOF for `.d`, SciexTOF for `.wiff`, QE otherwise; `-nce` 30)
    for both members of each kept pair. b/y ions of ordinal >= 3, fragment charge <= max(1, min(2, z - 1)), m/z in
    `-fragment_min_mz`/`-fragment_max_mz` (200-1800), top `-fragments` (12) by intensity. A pair is dropped if a member
@@ -71,7 +71,7 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
 
 Every file has a `.key` next to it (FASTA SHA-1, settings, model SHA-1s, OpenMS revision; for the survey and final
 library also the search settings, K and each run's path and size). A file whose key matches is reused, so a study pays
-for prediction once (`-library_cache`, default `out_dir`). `-survey_only` stops after the survey.
+for prediction once (`-library_cache`, default `out_dir`). `-survey_only` stops after the survey and logs the full survey path (the file name holds the key hash).
 
 Caveat: the survey uses the same runs as the analysis. Selection by max(target, decoy) keeps a null pair's target and
 decoy exchangeable, but the entrapment check in PLAN_FASTA is the evidence that this holds in practice.

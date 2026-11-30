@@ -51,7 +51,13 @@ namespace OpenMS::OpenDIA
       {
         std::ofstream out(partial, std::ios::binary);
         out << key;
-        if (!out) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial);
+        out.close();
+        if (!out)
+        {
+          std::error_code ignored;
+          fs::remove(partial, ignored);
+          throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial);
+        }
       }
       fs::rename(partial, path + ".key");
     }
@@ -118,6 +124,21 @@ namespace OpenMS::OpenDIA
       return key;
     }
 
+    /// runKey of every run, in order.
+    std::string runsKey(const std::vector<std::string>& runs, const fs::path& cache_dir)
+    {
+      std::string key;
+      for (const auto& run : runs) key += runKey(run, cache_dir);
+      return key;
+    }
+
+    /// The canonical cache directory of @p options (as buildFastaLibrary keys the runs).
+    fs::path canonicalCache(const FastaLibraryOptions& options)
+    {
+      std::error_code error;
+      return fs::weakly_canonical(options.cache_dir, error);
+    }
+
     /// The pair statistic and FNV-1a of the target TRAML_ID per pair, from a survey TSV.
     void readSurvey(const std::string& path, std::vector<double>& statistic, std::vector<std::uint64_t>& tie)
     {
@@ -161,6 +182,8 @@ namespace OpenMS::OpenDIA
           throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey row", path);
         }
       }
+      // getline also stops on a read error: a survey cut short by one must not pass as complete.
+      if (in.bad() || !in.eof()) throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
       if (statistic.empty()) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Empty FASTA survey", path);
     }
   }
@@ -172,13 +195,20 @@ namespace OpenMS::OpenDIA
     const auto& c = options.candidates;
     const auto& p = options.prediction;
     const auto& f = options.fragments;
-    // The calibration needs 5 fragments per panel member in the final library.
-    if (f.count < 5)
+    // The calibration needs 5 fragments per panel member in the final library. A survey-only run builds no final library.
+    if (!options.survey_only && f.count < 5)
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "FASTA library fragments must be at least 5 (calibration)",
                                     std::to_string(f.count));
     fs::create_directories(options.cache_dir);
     std::error_code cache_error;
     const fs::path cache_dir = fs::weakly_canonical(options.cache_dir, cache_error);
+    for (const auto& run : runs)
+    {
+      // The cache files would change the run key on every build, so a run directory cannot hold the cache itself.
+      std::error_code same_error;
+      if (fs::equivalent(run, cache_dir, same_error))
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA library cache must not be a run directory", run);
+    }
     const std::string stem = (fs::path(options.cache_dir) / fs::path(options.fasta).stem()).string();
     FastaLibraryPaths paths;
 
@@ -234,10 +264,8 @@ namespace OpenMS::OpenDIA
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
                    "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) + "\n";
-      for (const auto& run : runs)
-      {
-        survey_key += runKey(run, cache_dir);
-      }
+      paths.runs_key = runsKey(runs, cache_dir);
+      survey_key += paths.runs_key;
       paths.survey = keyedPath(stem, ".survey.", survey_key, ".tsv");
       if (cached(paths.survey, survey_key))
       {
@@ -284,7 +312,14 @@ namespace OpenMS::OpenDIA
           {
             out << k << '\t' << traml[k] << '\t' << best_target[k] << '\t' << best_decoy[k] << '\t' << std::max(best_target[k], best_decoy[k]) << '\n';
           }
-          if (!out) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial);
+          // close() writes the buffer: only a closed stream shows that the whole file reached the disk.
+          out.close();
+          if (!out)
+          {
+            std::error_code ignored;
+            fs::remove(partial, ignored);
+            throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial);
+          }
         }
         fs::remove(paths.survey + ".key");
         fs::rename(partial, paths.survey);
@@ -350,5 +385,14 @@ namespace OpenMS::OpenDIA
       final_meta, log);
     finish(stats, final_key);
     return paths;
+  }
+
+  void checkFastaRuns(const FastaLibraryOptions& options, const std::vector<std::string>& runs, const FastaLibraryPaths& paths)
+  {
+    // Size and mtime only: a content hash of every raw file would cost a full read of each run.
+    if (paths.runs_key.empty()) return;
+    if (runsKey(runs, canonicalCache(options)) != paths.runs_key)
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                    "A run changed after the FASTA library was built for it. Run OpenDIA again.", paths.survey);
   }
 }

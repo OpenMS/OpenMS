@@ -13,8 +13,10 @@
 #include <OpenMS/CHEMISTRY/Residue.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/config.h>
+#include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -196,6 +198,44 @@ namespace
     try { P::enumerateCandidates(fasta, bad); }
     catch (const Exception::InvalidValue&) { threw = true; }
     require(threw, "terminal modification rejected");
+
+    // A ';' in an accession would split it in the joined protein lists: rejected with a clear error.
+    {
+      const auto semicolon = (dir / "semicolon.fasta").string();
+      std::ofstream(semicolon) << ">P;1 protein\nSAMPLEPEPTIDEK\n";
+      threw = false;
+      try { P::enumerateCandidates(semicolon, o); }
+      catch (const Exception::InvalidValue& e) { threw = std::string(e.what()).find("';'") != std::string::npos; }
+      require(threw, "accession with ';' rejected");
+    }
+    // A length range without 5 b/y fragments of ordinal >= 3 gives no calibration panel: rejected before prediction.
+    {
+      P::CandidateOptions short_range = o;
+      short_range.min_length = 4;
+      short_range.max_length = 5;
+      short_range.max_charge = 2;
+      threw = false;
+      try { P::enumerateCandidates(fasta, short_range); }
+      catch (const Exception::InvalidValue&) { threw = true; }
+      require(threw, "length range without panel fragments rejected");
+      short_range.max_charge = 3;  // b3, b4, y3, y4 at z = 1 and 2: 8 fragments
+      P::enumerateCandidates(fasta, short_range);
+    }
+    // GGGGGGA and GGGGGGP give the same decoy GGGGGGH. GGGGGGA (first) has no precursor in range: it reserves nothing.
+    {
+      const auto shared_decoy = (dir / "shared_decoy.fasta").string();
+      std::ofstream(shared_decoy) << ">A1\nGGGGGGA\n>A2\nGGGGGGP\n";
+      P::CandidateOptions one = o;
+      one.min_length = 7;
+      one.max_length = 7;
+      one.min_charge = 1;
+      one.max_charge = 1;
+      one.min_mz = 450.0;
+      one.max_mz = 470.0;
+      const auto pair = P::enumerateCandidates(shared_decoy, one);
+      require(pair.pairs() == 1 && pair.dropped_collision == 0, "out-of-range target reserves no decoy");
+      require(pair.peptidoforms[pair.precursors[0].peptidoform].sequence == "GGGGGGP", "the in-range target keeps its decoy");
+    }
   }
 
   void panelAndSelectionTests()
@@ -244,6 +284,42 @@ namespace
       for (auto& p : mixed.precursors) p.charge = 3;
       require(P::calibrationPanel(mixed, 100).size() == 7, "a charge range without charge 2 still gives a panel");
     }
+    {
+      // acceptPanel: 60 preferred pairs, a 50-pair panel. A pair that fails the fragment check is replaced after the check.
+      P::CandidateSet many;
+      for (std::uint32_t k = 0; k < 60; ++k)
+      {
+        P::Peptidoform t, d;
+        t.sequence = "AAAAAAAAAK";
+        t.length = 10;
+        t.rt = static_cast<float>(k);
+        d = t;
+        d.decoy = true;
+        many.peptidoforms.push_back(t);
+        many.peptidoforms.push_back(d);
+        many.precursors.push_back({2 * k, 500.0, -1.0f, 2});
+        many.precursors.push_back({2 * k + 1, 500.0, -1.0f, 2});
+      }
+      const auto full = P::calibrationPanel(many, 50);
+      require(full.size() == 50, "50-pair panel");
+      const auto all_pass = [](const std::vector<std::uint32_t>& b) { return std::vector<bool>(b.size(), true); };
+      require(P::acceptPanel(many, full, all_pass) == full, "a passing panel is unchanged");
+      const std::uint32_t failing = full[0];
+      std::size_t calls = 0;
+      const auto one_fails = [&](const std::vector<std::uint32_t>& b)
+      {
+        ++calls;
+        std::vector<bool> ok(b.size());
+        for (std::size_t i = 0; i < b.size(); ++i) ok[i] = b[i] != failing;
+        return ok;
+      };
+      const auto accepted = P::acceptPanel(many, full, one_fails);
+      require(accepted.size() == 50 && calls == 2, "the panel is supplemented after the fragment check");
+      require(std::find(accepted.begin(), accepted.end(), failing) == accepted.end(), "the failing pair is not a panel pair");
+      require(std::is_sorted(accepted.begin(), accepted.end()), "supplemented panel in RT order");
+      const auto none_pass = [](const std::vector<std::uint32_t>& b) { return std::vector<bool>(b.size(), false); };
+      require(P::acceptPanel(many, full, none_pass).empty(), "no passing pair gives an empty panel");
+    }
 
     const std::vector<double> s{0.0, 2.0, 1.0, 2.0, 3.0};
     const std::vector<std::uint64_t> tie{0, 7, 0, 5, 0};
@@ -287,7 +363,7 @@ namespace
       OpenDIA::ParquetLibraryWriter abandoned((dir / "abandoned.parquet").string());
     }
     for (const auto& e : fs::directory_iterator(dir))
-      require(e.path().string().find(".tmp") == std::string::npos, "abandoned writer leaves no temporary file");
+      require(e.path().filename().string().find(".tmp") == std::string::npos, "abandoned writer leaves no temporary file");
   }
 
 #ifdef WITH_ONNX
@@ -353,8 +429,9 @@ int main(int argc, char** argv)
   try
   {
     require(argc >= 2, "usage: FastaLibrary_test SCRATCH");
-    const fs::path dir(argv[1]);
-    fs::remove_all(dir);
+    // Only a child of argv[1] that is unique to this run is written and removed.
+    const fs::path dir = fs::path(argv[1]) / ("OpenDIAFastaLibrary_test." + std::to_string(SysInfo::getProcessId()) + "." +
+                                              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
     decoyRuleTests();
     ladderTests();
@@ -365,6 +442,7 @@ int main(int argc, char** argv)
 #ifdef WITH_ONNX
     predictionTests(dir / "prediction");
 #endif
+    fs::remove_all(dir);
     std::cout << "FASTA library tests passed\n";
     return 0;
   }

@@ -33,6 +33,7 @@ namespace OpenMS::OpenDIA
     std::string survey;       ///< Survey statistics TSV (empty without prefilter).
     std::string library;      ///< Final library (N fragments), empty with survey_only.
     std::string search;       ///< Final search library (top 6), empty with survey_only.
+    std::string runs_key;     ///< Size and mtime of every run file in the survey key (empty without survey).
   };
 
   /**
@@ -46,4 +47,14 @@ namespace OpenMS::OpenDIA
   */
   FastaLibraryPaths buildFastaLibrary(const FastaLibraryOptions& options, const std::vector<std::string>& runs,
                                       const RunOptions& run_options, const std::function<void(const std::string&)>& log = {});
+
+  /**
+    @brief Check that @p runs still have the size and mtime that buildFastaLibrary keyed in FastaLibraryPaths::runs_key.
+
+    Call it just before the search reads the runs. A library selected by the survey of a replaced run must not search
+    the replacement. Nothing is checked when @p paths has no runs_key (no survey).
+
+    @throws Exception::InvalidValue if a run changed
+  */
+  void checkFastaRuns(const FastaLibraryOptions& options, const std::vector<std::string>& runs, const FastaLibraryPaths& paths);
 }

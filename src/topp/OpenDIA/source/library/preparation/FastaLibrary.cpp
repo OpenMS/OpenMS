@@ -27,6 +27,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -106,6 +107,37 @@ namespace OpenMS::OpenDIA::Preparation
     constexpr std::size_t PANEL_FRAGMENTS = 6;
     constexpr std::size_t PANEL_MIN_FRAGMENTS = 5;  ///< CalibrationOptions::strict_min_fragments.
     constexpr std::size_t SEARCH_FRAGMENTS = 6;
+    constexpr std::size_t PANEL_MIN_PAIRS = 50;  ///< The calibration's minimum panel size.
+
+    /// Tiers of unmodified pairs without missed cleavages:
+    ///   1. charge 2, length 7-20 (preferred)
+    ///   2. other charges, length 7-20 (the full panel when tier 1 is empty: then tier 2 is empty)
+    ///   3. other lengths (fill only a panel below PANEL_MIN_PAIRS)
+    std::array<std::vector<std::uint32_t>, 3> panelTiers(const CandidateSet& candidates)
+    {
+      std::array<std::vector<std::uint32_t>, 3> tiers;
+      for (std::uint32_t k = 0; k < candidates.pairs(); ++k)
+      {
+        const auto& p = candidates.precursors[2 * k];
+        const auto& f = candidates.peptidoforms[p.peptidoform];
+        if (f.variable_mods != 0 || f.missed_cleavages != 0) continue;
+        const bool length_ok = f.length >= 7 && f.length <= 20;
+        tiers[length_ok && p.charge == 2 ? 0 : length_ok ? 1 : 2].push_back(k);
+      }
+      if (tiers[0].empty()) tiers[0].swap(tiers[1]);
+      return tiers;
+    }
+
+    /// Pair order by target RT (ties: pair index).
+    auto byTargetRT(const CandidateSet& candidates)
+    {
+      return [&candidates](std::uint32_t a, std::uint32_t b)
+      {
+        const float ra = candidates.peptidoforms[candidates.precursors[2 * a].peptidoform].rt;
+        const float rb = candidates.peptidoforms[candidates.precursors[2 * b].peptidoform].rt;
+        return ra != rb ? ra < rb : a < b;
+      };
+    }
 
 #ifdef WITH_ONNX
     /// PeptDeep MS2 for a batch of (sequence, charge), with one setting.
@@ -150,6 +182,15 @@ namespace OpenMS::OpenDIA::Preparation
       invalid("Peptide lengths must satisfy 2 <= min <= max <= 60", std::to_string(options.min_length) + "-" + std::to_string(options.max_length));
     if (options.min_charge < 1 || options.max_charge < options.min_charge || options.max_charge > 10)
       invalid("Precursor charges must satisfy 1 <= min <= max <= 10", std::to_string(options.min_charge) + "-" + std::to_string(options.max_charge));
+    {
+      // The longest peptide has b and y ions of ordinal 3 to length - 1, at up to min(2, charge - 1) fragment charges.
+      // A calibration panel member needs PANEL_MIN_FRAGMENTS of them.
+      const std::size_t ordinals = static_cast<std::size_t>(std::max(0, options.max_length - 3));
+      const std::size_t fragment_charges = static_cast<std::size_t>(std::clamp(options.max_charge - 1, 1, 2));
+      if (2 * ordinals * fragment_charges < PANEL_MIN_FRAGMENTS)
+        invalid("The maximum peptide length gives no calibration panel (5 b/y fragments of ordinal >= 3 per precursor). Increase it.",
+                std::to_string(options.max_length));
+    }
     const auto fixed = modifications(options.fixed_mods);
     const auto variable = modifications(options.variable_mods);
 
@@ -172,6 +213,9 @@ namespace OpenMS::OpenDIA::Preparation
       {
         const auto protein = static_cast<std::uint32_t>(proteins.size());
         proteins.push_back(accession(entry.identifier));
+        // Protein lists are joined with ';' (Workflow, Quantification): an accession with ';' would split into several proteins.
+        if (proteins.back().find(';') != std::string::npos)
+          invalid("FASTA protein accessions must not contain ';'", proteins.back());
         products.clear();
         digestion.digestUnmodified(entry.sequence, products, static_cast<Size>(options.min_length), static_cast<Size>(options.max_length));
         for (const auto product : products)
@@ -254,13 +298,21 @@ namespace OpenMS::OpenDIA::Preparation
         continue;
       }
       std::string decoy = uniModSequence(reversed, mods);
+      const AASequence target_peptide = AASequence::fromString(t.sequence);
+      const IonLadder ladder(target_peptide);
+      // A target without a precursor in the m/z range contributes no pair: it must not reserve its decoy sequence.
+      bool admissible = false;
+      for (int z = options.min_charge; z <= options.max_charge && !admissible; ++z)
+      {
+        const double mz = ladder.precursor(z);
+        admissible = mz >= options.min_mz && mz <= options.max_mz;
+      }
+      if (!admissible) continue;
       if (target_sequences.count(decoy) || !decoy_sequences.insert(decoy).second)
       {
         ++set.dropped_collision;
         continue;
       }
-      const AASequence target_peptide = AASequence::fromString(t.sequence);
-      const IonLadder ladder(target_peptide);
       sites.clear();
       cleavage.digestUnmodified(peptides[t.peptide], sites, 1, 0);
       Peptidoform tp, dp;
@@ -381,27 +433,8 @@ namespace OpenMS::OpenDIA::Preparation
 
   std::vector<std::uint32_t> calibrationPanel(const CandidateSet& candidates, std::size_t count)
   {
-    // Tiers of unmodified pairs without missed cleavages:
-    //   1. charge 2, length 7-20 (preferred)
-    //   2. other charges, length 7-20 (the full panel when tier 1 is empty)
-    //   3. other lengths (fill only a panel below PANEL_MIN_PAIRS)
-    constexpr std::size_t PANEL_MIN_PAIRS = 50;  ///< The calibration's minimum panel size.
-    std::vector<std::uint32_t> eligible;
-    std::vector<std::uint32_t> other_charge;
-    std::vector<std::uint32_t> other_length;
-    for (std::uint32_t k = 0; k < candidates.pairs(); ++k)
-    {
-      const auto& p = candidates.precursors[2 * k];
-      const auto& f = candidates.peptidoforms[p.peptidoform];
-      if (f.variable_mods != 0 || f.missed_cleavages != 0) continue;
-      const bool length_ok = f.length >= 7 && f.length <= 20;
-      if (length_ok && p.charge == 2) eligible.push_back(k);
-      else if (length_ok) other_charge.push_back(k);
-      else other_length.push_back(k);
-    }
-    if (eligible.empty()) eligible.swap(other_charge);
-    const auto rt = [&](std::uint32_t k) { return candidates.peptidoforms[candidates.precursors[2 * k].peptidoform].rt; };
-    const auto by_rt = [&](auto a, auto b) { return rt(a) != rt(b) ? rt(a) < rt(b) : a < b; };
+    auto [eligible, other_charge, other_length] = panelTiers(candidates);
+    const auto by_rt = byTargetRT(candidates);
     // An even RT stride over the sorted list @p from: @p take of them, appended to @p to.
     const auto stride = [&](std::vector<std::uint32_t>& from, std::size_t take, std::vector<std::uint32_t>& to)
     {
@@ -419,6 +452,46 @@ namespace OpenMS::OpenDIA::Preparation
       std::sort(panel.begin(), panel.end(), by_rt);
     }
     return panel;
+  }
+
+  std::vector<std::uint32_t> acceptPanel(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
+                                         const std::function<std::vector<bool>(const std::vector<std::uint32_t>&)>& accepts)
+  {
+    std::vector<std::uint32_t> accepted;
+    const auto test = [&](const std::vector<std::uint32_t>& batch)
+    {
+      if (batch.empty()) return;
+      const auto ok = accepts(batch);
+      if (ok.size() != batch.size()) invalid("acceptPanel: one flag per pair", std::to_string(ok.size()));
+      for (std::size_t i = 0; i < batch.size(); ++i)
+        if (ok[i]) accepted.push_back(batch[i]);
+    };
+    test(panel);
+    // Supplement after the fragment check: a panel of exactly 50 pairs that loses one would fail the calibration.
+    const std::size_t target = std::min(panel.size(), PANEL_MIN_PAIRS);
+    if (accepted.size() >= target) return accepted;
+    const std::unordered_set<std::uint32_t> used(panel.begin(), panel.end());
+    const auto by_rt = byTargetRT(candidates);
+    auto tiers = panelTiers(candidates);
+    for (auto& tier : tiers)
+    {
+      std::erase_if(tier, [&](std::uint32_t k) { return used.count(k) != 0; });
+      std::sort(tier.begin(), tier.end(), by_rt);
+      while (accepted.size() < target && !tier.empty())
+      {
+        // An even RT stride over the untested pairs of the tier, as in calibrationPanel.
+        const std::size_t take = std::min(target - accepted.size(), tier.size());
+        std::vector<bool> taken(tier.size(), false);
+        std::vector<std::uint32_t> batch;
+        for (std::size_t i = 0; i < take; ++i) taken[i * tier.size() / take] = true;
+        std::vector<std::uint32_t> rest;
+        for (std::size_t i = 0; i < tier.size(); ++i) (taken[i] ? batch : rest).push_back(tier[i]);
+        tier.swap(rest);
+        test(batch);
+      }
+    }
+    std::sort(accepted.begin(), accepted.end(), by_rt);
+    return accepted;
   }
 
   std::vector<std::uint32_t> selectPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie, std::size_t keep)
@@ -536,38 +609,49 @@ namespace OpenMS::OpenDIA::Preparation
     needsOnnx();
 #else
     const auto start = std::chrono::steady_clock::now();
-    // Panel pairs with predicted fragments; a pair with a member below the calibration's 5 fragments is not a panel pair.
-    std::vector<std::vector<FragmentIon>> panel_ions(2 * panel.size());
+    // Panel pairs (acceptPanel) with predicted fragments; a pair with a member below the calibration's 5 fragments is not
+    // a panel pair. panel_ions holds the fragments of accepted pair i at 2 i and 2 i + 1.
+    std::vector<std::vector<FragmentIon>> panel_ions;
     std::vector<bool> is_panel(candidates.pairs(), false);
     std::vector<std::uint32_t> panel_pairs;
     {
       PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
-      std::vector<std::string> sequences;
-      std::vector<int> charges;
-      for (const auto k : panel)
+      std::unordered_map<std::uint32_t, std::array<std::vector<FragmentIon>, 2>> kept;
+      const auto accepts = [&](const std::vector<std::uint32_t>& batch)
       {
-        for (std::size_t m = 0; m < 2; ++m)
+        std::vector<std::string> sequences;
+        std::vector<int> charges;
+        for (const auto k : batch)
         {
-          const auto& p = candidates.precursors[2 * k + m];
-          sequences.push_back(candidates.peptidoforms[p.peptidoform].sequence);
-          charges.push_back(p.charge);
+          for (std::size_t m = 0; m < 2; ++m)
+          {
+            const auto& p = candidates.precursors[2 * k + m];
+            sequences.push_back(candidates.peptidoforms[p.peptidoform].sequence);
+            charges.push_back(p.charge);
+          }
         }
-      }
-      const auto ms2 = sequences.empty() ? std::vector<std::vector<float>>() : predictMS2(model, sequences, charges, settings);
-      for (std::size_t i = 0; i < panel.size(); ++i)
+        const auto ms2 = predictMS2(model, sequences, charges, settings);
+        std::vector<bool> ok(batch.size(), true);
+        for (std::size_t i = 0; i < batch.size(); ++i)
+        {
+          std::array<std::vector<FragmentIon>, 2> pair_ions;
+          for (std::size_t m = 0; m < 2; ++m)
+          {
+            const IonLadder ladder(AASequence::fromString(sequences[2 * i + m]));
+            pair_ions[m] = predictedFragments(ladder, charges[2 * i + m], ms2[2 * i + m], fragments.min_mz, fragments.max_mz, PANEL_FRAGMENTS);
+            ok[i] = ok[i] && pair_ions[m].size() >= PANEL_MIN_FRAGMENTS;
+          }
+          if (ok[i]) kept[batch[i]] = std::move(pair_ions);
+        }
+        return ok;
+      };
+      panel_pairs = acceptPanel(candidates, panel, accepts);
+      panel_ions.assign(2 * panel_pairs.size(), {});
+      for (std::size_t i = 0; i < panel_pairs.size(); ++i)
       {
-        bool ok = true;
-        for (std::size_t m = 0; m < 2; ++m)
-        {
-          const IonLadder ladder(AASequence::fromString(sequences[2 * i + m]));
-          panel_ions[2 * i + m] = predictedFragments(ladder, charges[2 * i + m], ms2[2 * i + m], fragments.min_mz, fragments.max_mz, PANEL_FRAGMENTS);
-          ok = ok && panel_ions[2 * i + m].size() >= PANEL_MIN_FRAGMENTS;
-        }
-        if (ok)
-        {
-          is_panel[panel[i]] = true;
-          panel_pairs.push_back(static_cast<std::uint32_t>(i));
-        }
+        is_panel[panel_pairs[i]] = true;
+        auto& pair_ions = kept.at(panel_pairs[i]);
+        for (std::size_t m = 0; m < 2; ++m) panel_ions[2 * i + m] = std::move(pair_ions[m]);
       }
     }
     auto meta = metadata;
@@ -590,9 +674,9 @@ namespace OpenMS::OpenDIA::Preparation
       out.proteins = &candidates.protein_sets[f.proteins];
       writer.add(out, rows_);
     };
-    for (const auto i : panel_pairs)
+    for (std::size_t i = 0; i < panel_pairs.size(); ++i)
     {
-      for (std::size_t m = 0; m < 2; ++m) add(2 * panel[i] + m, rows(2 * panel[i] + m, panel_ions[2 * i + m], PANEL_FRAGMENTS));
+      for (std::size_t m = 0; m < 2; ++m) add(2 * panel_pairs[i] + m, rows(2 * panel_pairs[i] + m, panel_ions[2 * i + m], PANEL_FRAGMENTS));
     }
     std::size_t dropped = 0;
     for (std::size_t k = 0; k < candidates.pairs(); ++k)

@@ -209,7 +209,8 @@ protected:
                           "built earlier with the same FASTA, settings, runs, models and OpenMS revision is reused", false);
     registerStringOption_("model_dir", "<dir>", "", "FASTA library: directory with peptdeep_{rt,ms2,ccs}_dynamic.onnx; empty uses the "
                           "installed models", false, true);
-    registerFlag_("survey_only", "Advanced: FASTA library: stop after the survey and write <fasta stem>.survey.tsv (design stage)", true);
+    registerFlag_("survey_only", "Advanced: FASTA library: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
+                  "(the log gives the full path, design stage)", true);
     registerInputFile_("scoring_lib", "<file>", "", "Optional library (PQP or OpenDIA .parquet) with up to 12 scoring fragments per precursor "
                        "(same precursor IDs); default: the search fragments", false);
     setValidFormats_("scoring_lib", {"pqp", "parquet"});
@@ -509,6 +510,13 @@ protected:
       writeLogError_("Give either -lib or -fasta.");
       return ILLEGAL_PARAMETERS;
     }
+    if (fasta.empty() && getFlag_("survey_only"))
+    {
+      writeLogError_("-survey_only needs -fasta. The survey runs only on a FASTA library.");
+      return ILLEGAL_PARAMETERS;
+    }
+    OpenDIA::FastaLibraryOptions fasta_options;
+    OpenDIA::FastaLibraryPaths fasta_paths;
     if (!fasta.empty())
     {
       if (!scoring_path.empty() || getStringOption_("decoys") != "library")
@@ -534,11 +542,16 @@ protected:
       c.variable_mods.assign(variable.begin(), variable.end());
       c.max_variable_mods = getIntOption_("max_variable_mods");
       // Instrument and mobility from the run type: all runs must agree.
+      // Bruker by the name rule of the spectrum reader (FileHandler): a .d directory (also with a trailing separator) or
+      // a .d.zip archive.
       const auto kind = [](const std::string& run)
       {
-        std::string e = std::filesystem::path(run).extension().string();
+        std::string name = run;
+        while (!name.empty() && (name.back() == '/' || name.back() == '\\')) name.pop_back();
+        if (FileHandler::getTypeByFileName(name) == FileTypes::BRUKER_TDF) return std::string("timsTOF");
+        std::string e = std::filesystem::path(name).extension().string();
         std::transform(e.begin(), e.end(), e.begin(), [](unsigned char x) { return static_cast<char>(std::tolower(x)); });
-        return e == ".d" ? std::string("timsTOF") : e == ".wiff" || e == ".wiff2" ? std::string("SciexTOF") : std::string("QE");
+        return e == ".wiff" || e == ".wiff2" ? std::string("SciexTOF") : std::string("QE");
       };
       std::set<std::string> kinds;
       for (const auto& in : inputs) kinds.insert(kind(in));
@@ -574,6 +587,8 @@ protected:
       }
       lib_path = paths.search;
       scoring_path = paths.library;
+      fasta_options = fo;
+      fasta_paths = paths;
     }
     if (getStringOption_("decoys") == "predict")
     {
@@ -623,6 +638,8 @@ protected:
       double q;
     };
     std::vector<std::vector<Hit>> hits(library.precursors.size());
+    // The survey keyed the library to the runs. Stop if a run changed since then (size and mtime only).
+    if (!fasta.empty()) OpenDIA::checkFastaRuns(fasta_options, inputs, fasta_paths);
     std::vector<OpenDIA::RunResult> results;
     for (std::size_t r = 0; r < inputs.size(); ++r)
     {

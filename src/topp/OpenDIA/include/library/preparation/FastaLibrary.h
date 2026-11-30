@@ -138,6 +138,21 @@ namespace OpenMS::OpenDIA::Preparation
   std::vector<std::uint32_t> calibrationPanel(const CandidateSet& candidates, std::size_t count);
 
   /**
+    @brief The calibration panel pairs that pass @p accepts, supplemented after that check.
+
+    @p accepts tests a batch of pairs (true per pair that keeps enough predicted fragments). When fewer than
+    min(@p panel size, 50) pairs of @p panel pass, further pairs of the calibrationPanel tiers (not in @p panel) are
+    tested in tier order, at an even RT stride, until that many pass or none are left.
+
+    @param[in] candidates The candidate set
+    @param[in] panel The panel from calibrationPanel
+    @param[in] accepts Called with each batch of pair indices. Returns one flag per pair.
+    @return The accepted pair indices, in the order of @p panel (sorted by target RT when supplemented)
+  */
+  std::vector<std::uint32_t> acceptPanel(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
+                                         const std::function<std::vector<bool>(const std::vector<std::uint32_t>&)>& accepts);
+
+  /**
     @brief The pairs kept by the prefilter: the @p keep largest @p statistic > 0, ties by @p tie then index, returned
     sorted by index. @p keep = 0 keeps every pair.
   */
