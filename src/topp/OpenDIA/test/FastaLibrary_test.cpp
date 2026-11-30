@@ -221,6 +221,29 @@ namespace
     // Eligible sorted by RT: 8, 6, 4, 2, 0 -> stride picks i * 5 / 3 = 0, 1, 3 -> 8, 6, 2.
     require(panel == std::vector<std::uint32_t>({8, 6, 2}), "panel at an even RT stride");
     require(P::calibrationPanel(set, 100).size() == 5, "panel capped at the eligible pairs");
+    {
+      // 3 preferred pairs (charge 2, length 10) and 4 others (charge 3, or length 25): the others fill a panel below 50 pairs.
+      P::CandidateSet mixed;
+      for (std::uint32_t k = 0; k < 7; ++k)
+      {
+        P::Peptidoform t, d;
+        t.sequence = "AAAAAAAAAK";
+        t.length = k == 6 ? 25 : 10;
+        t.rt = static_cast<float>(k);
+        d = t;
+        d.decoy = true;
+        mixed.peptidoforms.push_back(t);
+        mixed.peptidoforms.push_back(d);
+        const std::int8_t z = (k < 3 || k == 6) ? 2 : 3;
+        mixed.precursors.push_back({2 * k, 500.0, -1.0f, z});
+        mixed.precursors.push_back({2 * k + 1, 500.0, -1.0f, z});
+      }
+      require(P::calibrationPanel(mixed, 2) == std::vector<std::uint32_t>({0, 1}), "a sufficient preferred panel is not supplemented");
+      require(P::calibrationPanel(mixed, 100) == std::vector<std::uint32_t>({0, 1, 2, 3, 4, 5, 6}), "other charges and lengths fill the panel");
+      require(P::calibrationPanel(mixed, 5).size() == 5, "supplement up to the requested size");
+      for (auto& p : mixed.precursors) p.charge = 3;
+      require(P::calibrationPanel(mixed, 100).size() == 7, "a charge range without charge 2 still gives a panel");
+    }
 
     const std::vector<double> s{0.0, 2.0, 1.0, 2.0, 3.0};
     const std::vector<std::uint64_t> tie{0, 7, 0, 5, 0};

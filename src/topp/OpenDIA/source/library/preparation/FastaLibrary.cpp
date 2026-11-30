@@ -381,25 +381,43 @@ namespace OpenMS::OpenDIA::Preparation
 
   std::vector<std::uint32_t> calibrationPanel(const CandidateSet& candidates, std::size_t count)
   {
+    // Tiers of unmodified pairs without missed cleavages:
+    //   1. charge 2, length 7-20 (preferred)
+    //   2. other charges, length 7-20 (the full panel when tier 1 is empty)
+    //   3. other lengths (fill only a panel below PANEL_MIN_PAIRS)
+    constexpr std::size_t PANEL_MIN_PAIRS = 50;  ///< The calibration's minimum panel size.
     std::vector<std::uint32_t> eligible;
-    std::vector<std::uint32_t> fallback;
+    std::vector<std::uint32_t> other_charge;
+    std::vector<std::uint32_t> other_length;
     for (std::uint32_t k = 0; k < candidates.pairs(); ++k)
     {
       const auto& p = candidates.precursors[2 * k];
       const auto& f = candidates.peptidoforms[p.peptidoform];
-      if (f.variable_mods == 0 && f.missed_cleavages == 0 && f.length >= 7 && f.length <= 20)
-      {
-        fallback.push_back(k);
-        if (p.charge == 2) eligible.push_back(k);
-      }
+      if (f.variable_mods != 0 || f.missed_cleavages != 0) continue;
+      const bool length_ok = f.length >= 7 && f.length <= 20;
+      if (length_ok && p.charge == 2) eligible.push_back(k);
+      else if (length_ok) other_charge.push_back(k);
+      else other_length.push_back(k);
     }
-    if (eligible.empty()) eligible = std::move(fallback);
+    if (eligible.empty()) eligible.swap(other_charge);
     const auto rt = [&](std::uint32_t k) { return candidates.peptidoforms[candidates.precursors[2 * k].peptidoform].rt; };
-    std::stable_sort(eligible.begin(), eligible.end(), [&](auto a, auto b) { return rt(a) != rt(b) ? rt(a) < rt(b) : a < b; });
-    const std::size_t take = std::min(count, eligible.size());
+    const auto by_rt = [&](auto a, auto b) { return rt(a) != rt(b) ? rt(a) < rt(b) : a < b; };
+    // An even RT stride over the sorted list @p from: @p take of them, appended to @p to.
+    const auto stride = [&](std::vector<std::uint32_t>& from, std::size_t take, std::vector<std::uint32_t>& to)
+    {
+      std::sort(from.begin(), from.end(), by_rt);
+      take = std::min(take, from.size());
+      for (std::size_t i = 0; i < take; ++i) to.push_back(from[i * from.size() / take]);
+    };
     std::vector<std::uint32_t> panel;
-    panel.reserve(take);
-    for (std::size_t i = 0; i < take; ++i) panel.push_back(eligible[i * eligible.size() / take]);
+    stride(eligible, count, panel);
+    const std::size_t minimum = std::min(count, PANEL_MIN_PAIRS);
+    if (panel.size() < minimum)
+    {
+      stride(other_charge, minimum - panel.size(), panel);
+      if (panel.size() < minimum) stride(other_length, minimum - panel.size(), panel);
+      std::sort(panel.begin(), panel.end(), by_rt);
+    }
     return panel;
   }
 
