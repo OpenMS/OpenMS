@@ -72,7 +72,7 @@ int main(int argc, char** argv)
     const auto pqp = dir / "annotations.pqp";
     fs::remove(pqp);
     sqlite3* raw = nullptr;
-    require(sqlite3_open(pqp.c_str(), &raw) == SQLITE_OK, "create PQP");
+    require(sqlite3_open(pqp.string().c_str(), &raw) == SQLITE_OK, "create PQP");
     const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
     sql(db.get(), "CREATE TABLE PRECURSOR(ID INTEGER, TRAML_ID TEXT);"
                   "CREATE TABLE PRECURSOR_PEPTIDE_MAPPING(PRECURSOR_ID INTEGER, PEPTIDE_ID INTEGER);"
