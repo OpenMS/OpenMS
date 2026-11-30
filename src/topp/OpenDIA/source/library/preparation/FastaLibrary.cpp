@@ -382,12 +382,18 @@ namespace OpenMS::OpenDIA::Preparation
   std::vector<std::uint32_t> calibrationPanel(const CandidateSet& candidates, std::size_t count)
   {
     std::vector<std::uint32_t> eligible;
+    std::vector<std::uint32_t> fallback;
     for (std::uint32_t k = 0; k < candidates.pairs(); ++k)
     {
       const auto& p = candidates.precursors[2 * k];
       const auto& f = candidates.peptidoforms[p.peptidoform];
-      if (p.charge == 2 && f.variable_mods == 0 && f.missed_cleavages == 0 && f.length >= 7 && f.length <= 20) eligible.push_back(k);
+      if (f.variable_mods == 0 && f.missed_cleavages == 0 && f.length >= 7 && f.length <= 20)
+      {
+        fallback.push_back(k);
+        if (p.charge == 2) eligible.push_back(k);
+      }
     }
+    if (eligible.empty()) eligible = std::move(fallback);
     const auto rt = [&](std::uint32_t k) { return candidates.peptidoforms[candidates.precursors[2 * k].peptidoform].rt; };
     std::stable_sort(eligible.begin(), eligible.end(), [&](auto a, auto b) { return rt(a) != rt(b) ? rt(a) < rt(b) : a < b; });
     const std::size_t take = std::min(count, eligible.size());
