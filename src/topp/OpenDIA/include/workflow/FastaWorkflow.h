@@ -38,10 +38,10 @@ namespace OpenMS::OpenDIA
   /**
     @brief Build (or reuse from FastaLibraryOptions::cache_dir) the fixed library of a FASTA for @p runs.
 
-    1. <stem>.candidates.parquet: candidates with PeptDeep RT (and 1/K0) and survey fragments.
-    2. With K > 0, <stem>.survey.tsv: per pair, the largest search co-elution of target and decoy over all runs
+    1. The candidates parquet file contains candidates with PeptDeep RT (and 1/K0) and survey fragments.
+    2. With K > 0, the survey TSV contains per-pair largest search co-elution of target and decoy over all runs
        (RunAnalysis::survey with @p run_options, calibration restricted to the panel pairs).
-    3. <stem>.library.parquet and <stem>.library.search.parquet: predicted MS2 for the selected pairs.
+    3. The final library parquet and final search-library parquet contain predicted MS2 for the selected pairs.
     Each file has a .key next to it (inputs, settings, model and OpenMS versions); a file whose key matches is reused.
   */
   FastaLibraryPaths buildFastaLibrary(const FastaLibraryOptions& options, const std::vector<std::string>& runs,
