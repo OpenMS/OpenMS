@@ -37,8 +37,8 @@ using namespace OpenMS;
   12-fragment grids, shared-signal interference); a cross-fitted, self-trained scorer per run; and q-values by pooled
   paired target-decoy competition. Across runs, precursors get a global q-value from their best run score.
 
-  Output directory: <run>.precursors.tsv (one row per precursor winner), <run>.calibration.json, precursors.tsv
-  (precursors at the run and global q cut, all runs) and optionally <run>.features.tsv (every scored window with its
+  Output directory: run.precursors.tsv (one row per precursor winner), run.calibration.json, precursors.tsv
+  (precursors at the run and global q cut, all runs) and optionally run.features.tsv (every scored window with its
   features).
 */
 class TOPPOpenDIA final : public TOPPBase
