@@ -141,23 +141,79 @@ namespace
 
 /**
   @page TOPP_OpenDIA OpenDIA
-  @brief Complete OpenDIA analysis of DIA runs: calibration, candidate search, features, scoring and q-values.
+  @brief Open-source end-to-end analysis of DIA data: raw spectra to precursors, peptides and proteins.
 
-  For every input run: identification-free calibration of library RT, fragment m/z and 1/K0; candidate search with the
-  calibrated library; one more pass over the spectra for the scoring evidence (6-fragment traces and apex b/y ions,
-  12-fragment grids, shared-signal interference); a cross-fitted, self-trained scorer per run; and q-values by pooled
-  paired target-decoy competition. Across runs, precursors get a global q-value from their best run score.
+  OpenDIA analyzes one or more DIA runs against either an empirical library or a fixed in-silico library built from
+  a FASTA file. The workflow is identification-free: it does not require external identifications for calibration,
+  candidate selection or scoring, and target and decoy records are processed symmetrically.
 
-  Output directory: qpx/ holds the canonical QPX evidence dataset. precursors.tsv (or Parquet) contains every
-  retained precursor winner across runs. Precursor, peptide and protein-group matrices apply the configured
-  run/global q-value cuts. Calibration JSON remains a sidecar. Optional XIPM files contain measured peak maps.
-  Per-run reports include run.precursors.tsv and run.calibration.json. An optional run.features.tsv contains every
-  scored window with its features.
+  <h3>Workflow</h3>
+
+  For each input run, OpenDIA performs the following steps:
+  <ol>
+    <li><b>Read the run and library.</b> Input spectra are read from supported DIA formats, and the library is loaded
+        from PQP or OpenDIA Parquet. With @p -fasta, one fixed target-decoy library is prepared once and reused for
+        every input run.</li>
+    <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a fixed panel of target-decoy pairs to
+        estimate the retention-time mapping, fragment m/z offset and tolerance, ion-mobility mapping when available,
+        and peak-boundary limits. The fitted values are written to a per-run calibration JSON sidecar.</li>
+    <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
+        are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
+        Candidate selection is performed using the calibrated RT, m/z and mobility coordinates.</li>
+    <li><b>Collect scoring evidence.</b> A second spectrum pass extracts fragment traces, apex b/y-ion evidence,
+        fragment-grid evidence, precursor evidence and shared-signal interference features for each candidate window.</li>
+    <li><b>Score and estimate q-values.</b> A cross-fitted scorer is trained from calibration and decoy evidence,
+        followed by sibling and hard-negative rescoring. The final precursor winner is selected within each target-decoy
+        pair, and pooled paired target-decoy competition provides run-level q-values.</li>
+    <li><b>Refine retention time.</b> When enough q-value-qualified IDs are available, a sequence-composition RT
+        correction is fitted from the run's own results. Search, evidence extraction and scoring are then repeated with
+        corrected RTs and a narrower RT window. Use @p -no_rt_refine to skip this optional second pass.</li>
+    <li><b>Infer peptides and proteins.</b> Precursor winners are mapped to modified peptide sequences and supplied
+        proteins. Peptide and protein-group statistics are calculated in run-specific, experiment-wide and global
+        contexts, subject to their configured q-value thresholds.</li>
+  </ol>
+
+  Across runs, a precursor's global q-value is based on its best run score. Target and decoy classes remain separate
+  throughout inference, and the final reports retain the evidence needed to inspect candidate scores, q-values and
+  quantities.
+
+  <h3>Inputs</h3>
+
+  Provide one or more DIA files through @p -in and exactly one library source:
+  <ul>
+    <li>@p -lib: an empirical PQP or OpenDIA Parquet library containing target and decoy assays.</li>
+    <li>@p -fasta: a FASTA file from which OpenDIA digests peptides, creates paired pseudo-reversed decoys and predicts
+        RT, ion mobility and fragment intensities. This mode requires an OpenMS build with ONNX support. The survey
+        prefilter retains a fixed number of target-decoy pairs before the final fragment prediction.</li>
+  </ul>
+  The same library is used for all runs in one invocation. Library and prediction caches can be supplied through
+  @p -library_cache and @p -decoy_cache so that repeated analyses do not repeat expensive preparation.
+
+  <h3>Outputs</h3>
+
+  The output directory contains the canonical QPX evidence dataset under `qpx/`, high-level precursor, peptide and
+  protein-group reports and matrices, per-run calibration JSON files, and `parameters.ini` with the effective settings.
+  Each run also has a `run.precursors.tsv` report and a `run.calibration.json` sidecar. An optional `run.features.tsv`
+  contains every scored window and its features. The QPX Parquet views preserve candidate-level features, scores,
+  q-values, quantities and provenance. The high-level reports apply @p -q, @p -peptide_q and @p -protein_q, while the
+  underlying candidate evidence remains available for downstream inspection. Optional @p -peakmaps_out writes measured
+  XIPM peak maps, and @p -features_out writes a scorer-feature table for every scored window.
+
+  <h3>Logging and command-line documentation</h3>
+
+  At the default @p -debug 0, OpenDIA reports high-level library, calibration, search, scoring, run-summary and overall
+  result statistics. Higher debug levels add stage details and scorer diagnostics. The complete command-line and INI
+  documentation is generated below.
+
+  <B>The command line parameters of this tool are:</B>
+  @verbinclude TOPP_OpenDIA.cli
+  <B>INI file documentation of this tool:</B>
+  @htmlinclude TOPP_OpenDIA.html
 */
 class TOPPOpenDIA final : public TOPPBase
 {
 public:
-  TOPPOpenDIA() : TOPPBase("OpenDIA", "Complete OpenDIA analysis of DIA runs: raw spectra to precursor q-values.", {}, false) {}
+  TOPPOpenDIA() : TOPPBase("OpenDIA", "Open-source end-to-end analysis of DIA data: raw spectra to precursors, peptides and proteins.", {}, false) {}
 
 protected:
   void registerOptionsAndFlags_() override
