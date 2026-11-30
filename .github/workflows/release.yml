@@ -417,6 +417,9 @@ jobs:
     needs:
       - build-and-test
       - build-windows-debug-sdk
+    outputs:
+      # 'true' only if the upload ran: the rsync action skips it without an SSH key
+      uploaded: ${{ steps.upload.outputs.have_key }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -438,6 +441,7 @@ jobs:
           path: ${{ github.workspace }}/downloads
 
       - name: Upload Installer and Mark as Latest
+        id: upload
         uses: ./.github/actions/rsync
         with:
           key: ${{ secrets.ARCHIVE_RRSYNC_SSH }}
@@ -451,6 +455,42 @@ jobs:
           # the last directory of dst by itself. A nightly's dated folder sits
           # below the existing nightly/, so nightlies keep running without it.
           mkpath: ${{ needs.build-and-test.outputs.has_version }}
+
+  # The GUI layer (OpenMS/OpenMS-TOPP-GUI) builds its nightly installers on top of
+  # the OpenMS nightly installers just uploaded. It is started from here instead of
+  # on a schedule because update_nightly.yml runs no release on a day without a new
+  # commit on develop (and a release can fail): a scheduled GUI build then waits for
+  # an archive folder that never appears.
+  trigger-gui-nightly:
+    name: "Start the GUI Nightly Installers"
+    # !cancelled(): the Debug SDK job is an ancestor through deploy-installer and may
+    # have failed (see there), which would skip this job under the implicit success()
+    if: ${{ !cancelled() && needs.deploy-installer.result == 'success' && needs.deploy-installer.outputs.uploaded == 'true' && github.repository == 'OpenMS/OpenMS' && github.ref_name == 'nightly' && needs.build-and-test.outputs.version_type == 'nightly' }}
+    runs-on: ubuntu-latest
+    needs:
+      - build-and-test
+      - deploy-installer
+    steps:
+      - name: Get a Token for OpenMS-TOPP-GUI
+        uses: actions/create-github-app-token@v1
+        id: app-token
+        with:
+          app-id: ${{ vars.OPENMS_GITHUB_APP_ID }}
+          private-key: ${{ secrets.OPENMS_GITHUB_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: OpenMS-TOPP-GUI
+
+      # client_payload.version: the folder nightly/<date> just uploaded, so that the GUI
+      # builds on it also when its run starts after midnight UTC
+      - name: Dispatch openms-core-nightly
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ needs.build-and-test.outputs.version }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY_OWNER}/OpenMS-TOPP-GUI/dispatches" \
+            -f event_type=openms-core-nightly \
+            -f "client_payload[version]=$VERSION"
 
   deploy-docs:
     name: "Deploy Documentation"
