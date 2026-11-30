@@ -392,7 +392,8 @@ namespace OpenMS::OpenDIA
     }
   }
 
-  void ParquetLibraryWriter::add(const Precursor& p, const std::vector<Fragment>& fragments)
+  void ParquetLibraryWriter::add(const ParquetLibraryWriter::Precursor& p,
+                                 const std::vector<ParquetLibraryWriter::Fragment>& fragments)
   {
     if (fragments.empty())
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Precursor without fragments", std::string(p.id));
