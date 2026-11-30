@@ -41,7 +41,9 @@ namespace
 
   // Parse quoted TSV, including embedded line breaks and doubled quotes. Keeping an independent
   // reader here checks data recovery, rather than just matching a writer-specific escaped string.
-  std::vector<std::vector<std::string>> tsv(const fs::path& path)
+  // With keep_quotes, cells keep their raw encoding (quote characters included), so tests can tell
+  // a quoted literal "NA" from the unquoted missing-value token.
+  std::vector<std::vector<std::string>> tsv(const fs::path& path, bool keep_quotes = false)
   {
     std::ifstream stream(path, std::ios::binary);
     require(stream.good(), "read TSV " + path.string());
@@ -54,6 +56,7 @@ namespace
     {
       if (c == '"')
       {
+        if (keep_quotes) cell += '"';
         if (quoted && stream.peek() == '"') { stream.get(c); cell += '"'; }
         else quoted = !quoted;
       }
@@ -194,6 +197,13 @@ namespace
     require(value(3, "protein_group_run_q_value") == "NA" && value(3, "protein_group_global_q_value") == "NA", "ambiguous protein is unknown, not zero q");
     require(value(5, "decoy") == "true" && value(5, "pass_peakgroup") == "false", "decoy retained only in long table");
     require(value(6, "run_q_value") == "NA" && value(6, "genes") == "NA", "missing q and genes stay missing");
+    {
+      // The parsed view above cannot tell a literal "NA" from the missing token. Check the raw encoding.
+      const auto raw = tsv(both / "precursors.tsv", true);
+      const auto genes_column = column(raw.front(), "genes");
+      require(raw.at(3).at(genes_column) == "\"NA\"", "literal NA gene is quoted");
+      require(raw.at(6).at(genes_column) == "NA", "missing gene is the unquoted NA token");
+    }
     require(value(1, "quantity_type") == "raw_ms2_area", "quantity semantics");
 
     auto matrix = tsv(both / "precursor_matrix.tsv");
@@ -346,6 +356,11 @@ namespace
     catch (const std::invalid_argument&) { failed = true; }
     require(failed, "reserved run stem rejected before analysis");
     validateReportRunNames({"/input/a.mzML", "/input/b.mzML"});
+    // Stems that differ only in case map to one file on case-insensitive filesystems.
+    failed = false;
+    try { validateReportRunNames({"/a/Sample.mzML", "/b/sample.mzML"}); }
+    catch (const std::invalid_argument&) { failed = true; }
+    require(failed, "case-insensitive run stem collision rejected");
 
     AnalysisLibrary colliding_library;
     colliding_library.protein_sets = {"P1"};

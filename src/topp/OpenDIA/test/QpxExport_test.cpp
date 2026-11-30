@@ -7,6 +7,7 @@
 #include <OpenMS/FORMAT/QPXIdentity.h>
 #include <arrow/api.h>
 #include <arrow/io/api.h>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -118,7 +119,10 @@ int main(int argc, char** argv)
   try
   {
     require(argc > 1, "test needs an output directory");
-    const fs::path output = argv[1];
+    // Use a fresh workspace per invocation. CTest reuses argv[1], so a .partial. file left by an
+    // interrupted earlier run must not fail the partial-file check at the end of this run.
+    const fs::path output = fs::path(argv[1]) / ("run_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::remove_all(output);
     fs::create_directories(output);
     auto lib = library();
     auto sample = run();
@@ -294,6 +298,26 @@ int main(int argc, char** argv)
     require(read(output / "no_runs/opendia.feature.parquet")->num_rows() == 0, "no-run feature schema");
     require(read(output / "no_runs/opendia.run.parquet")->num_rows() == 0, "no-run metadata schema");
 
+    // An unknown modification on one precursor does not abort the export. The other precursor keeps
+    // its canonical fields. The unparsed one keeps source text, identity and scores, with null calculated_mz.
+    auto unparsed_lib = library();
+    unparsed_lib.precursors[1].sequence = "PEPM(NotARealModification)IDEK";
+    writeQpxDataset((output / "unparsed").string(), unparsed_lib, {sample}, quant, {}, {});
+    auto unparsed = read(output / "unparsed/opendia.feature.parquet");
+    auto reference = read(output / "zero/opendia.feature.parquet");
+    require(unparsed->num_rows() == 3, "unparsed sequence keeps all feature rows");
+    auto unparsed_sequence = column<arrow::StringArray>(unparsed, "sequence");
+    auto unparsed_mz = column<arrow::FloatArray>(unparsed, "calculated_mz");
+    for (std::int64_t i = 0; i < unparsed->num_rows(); ++i)
+    {
+      require(column<arrow::Int64Array>(unparsed, "feature_id")->Value(i) == column<arrow::Int64Array>(reference, "feature_id")->Value(i),
+              "unparsed sequence keeps feature identity");
+      if (i == 2)
+        require(unparsed_sequence->GetString(i) == "PEPM(NotARealModification)IDEK" && unparsed_mz->IsNull(i), "unparsed sequence keeps source text, null m/z");
+      else
+        require(unparsed_sequence->GetString(i) == "PEPMIDEK" && ! unparsed_mz->IsNull(i), "parsed sequence keeps canonical fields");
+    }
+
     // A score excluded from competition cannot receive a canonical intensity.
     auto excluded = sample;
     for (auto& window : excluded.windows)
@@ -357,6 +381,7 @@ int main(int argc, char** argv)
             "failed replacement preserves previous complete output");
     for (const auto& file : fs::recursive_directory_iterator(output))
       require(file.path().filename().string().find(".partial.") == std::string::npos, "failed export leaves no partial file");
+    fs::remove_all(output);
     return 0;
   }
   catch (const std::exception& error)

@@ -247,6 +247,21 @@ namespace
     require(!contains(collision_result, "original"), "decoy colliding with a target survived");
     require(!contains(collision_result, "other_charge"), "decoy sharing a target sequence at another charge survived");
     require(contains(oracle(collision), "other_charge"), "legacy oracle keeps the cross-charge collision");
+
+    // Decoys of different target peptides must not share a sequence: both targets below pseudo-reverse
+    // to AAAAAAAQ at different charges. Charge variants of one target still share their decoy sequence.
+    P::Assays cross_target;
+    cross_target.proteins = targets.proteins;
+    add(cross_target, "first_target", "AAAAAAAD", 2);
+    add(cross_target, "second_target", "AAAAAAAW", 3);
+    add(cross_target, "first_target_z3", "AAAAAAAD", 3);
+    const auto legacy_cross = oracle(cross_target);
+    require(contains(legacy_cross, "first_target") && contains(legacy_cross, "second_target"),
+            "legacy oracle keeps both cross-target decoys");
+    const auto cross_result = P::decoySequences(cross_target);
+    require(contains(cross_result, "first_target") && contains(cross_result, "first_target_z3"),
+            "same-target charge variants keep their shared decoy sequence");
+    require(!contains(cross_result, "second_target"), "decoy of a different target reused a decoy sequence");
   }
 
 #ifdef WITH_ONNX

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -295,18 +296,23 @@ namespace OpenMS::OpenDIA
 
   void validateReportRunNames(const std::vector<std::string>& runs)
   {
+    // Stems are compared after ASCII case folding: on a case-insensitive output filesystem,
+    // "Sample" and "sample" would publish to the same per-run candidate file.
     std::vector<std::string> run_names;
     for (const auto& run : runs)
     {
       const auto name = ArrowIOHelpers::qpxRunFileName(run);
-      if (name.empty() || std::find(run_names.begin(), run_names.end(), name) != run_names.end())
-        throw std::invalid_argument("Report run stems must be nonempty and unique");
+      std::string folded = name;
+      std::transform(folded.begin(), folded.end(), folded.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      if (name.empty() || std::find(run_names.begin(), run_names.end(), folded) != run_names.end())
+        throw std::invalid_argument("Report run stems must be nonempty and unique (compared case-insensitively)");
       for (const char* reserved : {"precursor_id", "sequence", "unmodified_sequence", "charge", "proteins", "genes", "protein_group", "modified_sequence"})
       {
         if (name == reserved)
           throw std::invalid_argument("Report run stem collides with matrix metadata column: " + name + ". Rename the input file.");
       }
-      run_names.push_back(name);
+      run_names.push_back(folded);
     }
   }
 

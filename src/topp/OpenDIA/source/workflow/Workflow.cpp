@@ -728,10 +728,9 @@ namespace OpenMS::OpenDIA
       }
       catch (const std::exception& e)
       {
-        // exportPeakMaps removes its temporary file. Also remove a stale map at the target path from an earlier call.
-        std::error_code ignored;
-        std::filesystem::remove(options_.peakmaps_path, ignored);
-        say(std::string("Warning: peak map export failed (") + e.what() + "). No peak maps for " + path + ".");
+        // exportPeakMaps removes its temporary file and replaces the target only after success. An existing map at the
+        // target path stays as it was.
+        say(std::string("Warning: peak map export failed (") + e.what() + "). No new peak maps for " + path + ".");
         return;
       }
       say("Peak maps: " + options_.peakmaps_path + " seconds=" + std::to_string(seconds(start)));

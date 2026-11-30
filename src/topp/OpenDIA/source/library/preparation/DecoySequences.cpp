@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace OpenMS::OpenDIA::Preparation
@@ -93,6 +94,8 @@ namespace OpenMS::OpenDIA::Preparation
     // Targets reserve their sequence for every charge: the PQP peptide table is keyed by sequence alone,
     // so a decoy with a target sequence would share that target's peptide row and protein links.
     std::unordered_set<std::string> target_sequences, sequences, excluded;
+    // Decoy sequence -> source sequence of the target peptide that first produced it.
+    std::unordered_map<std::string, std::string> decoy_owner;
     std::map<std::string, const Compound*> target_map;
     for (const auto& compound : targets.compounds)
     {
@@ -167,7 +170,12 @@ namespace OpenMS::OpenDIA::Preparation
       }
       // Reserve before annotation, even if a later annotation excludes this compound. A decoy never
       // shares a sequence with any target (any charge), and each decoy sequence-charge occurs once.
-      if (target_sequences.count(compound.sequence) || !sequences.insert(compound.sequence + std::to_string(compound.charge)).second)
+      // A decoy sequence also belongs to one target peptide: charge variants of the same target may
+      // share it (same protein links), but decoys of different targets may not, because the PQP
+      // peptide row would then merge their protein links. The first target to claim it keeps it.
+      const auto owner = decoy_owner.try_emplace(compound.sequence, target.sequence).first;
+      if (target_sequences.count(compound.sequence) || owner->second != target.sequence
+          || !sequences.insert(compound.sequence + std::to_string(compound.charge)).second)
       {
         excluded.insert(compound.id);
         continue;

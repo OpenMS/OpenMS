@@ -6,6 +6,8 @@
 // --------------------------------------------------------------------------
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/ProForma.h>
+#include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
@@ -19,6 +21,7 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <parquet/arrow/writer.h>
 #include <results/QpxExport.h>
 #include <set>
@@ -533,6 +536,7 @@ void writeQpxDataset(const std::string& directory,
   Writer feature(std::filesystem::path(directory) / "opendia.feature.parquet", arrow::schema(fields), "feature", feature_metadata, &generation);
   std::unordered_set<std::int64_t> ids;
   std::set<std::string> run_names;
+  std::set<std::size_t> unparsed_precursors;
   for (std::size_t r = 0; r < runs.size(); ++r)
   {
     const auto& run = runs[r];
@@ -544,13 +548,27 @@ void writeQpxDataset(const std::string& directory,
       const auto& p = library.precursors.at(w.precursor);
       const bool winner = best[w.precursor] == i;
       auto row = candidateRow(p, run, w, winner, ids);
-      const auto sequence = AASequence::fromString(p.sequence);
-      row["sequence"] = text(sequence.toUnmodifiedString());
-      row["peptidoform"] = text(ProForma::toString(ProForma::fromAASequence(sequence), ProForma::WriteMode::CANONICAL));
+      // A sequence with an unknown modification must not abort the export. QPX requires sequence and
+      // peptidoform, so they keep the source text for such a precursor. calculated_mz is nullable here
+      // and stays null because no mass can be derived. Identity, scores and coordinates are unchanged.
+      std::optional<AASequence> sequence;
+      try
+      {
+        sequence = AASequence::fromString(p.sequence);
+        row["sequence"] = text(sequence->toUnmodifiedString());
+        row["peptidoform"] = text(ProForma::toString(ProForma::fromAASequence(*sequence), ProForma::WriteMode::CANONICAL));
+      }
+      catch (const OpenMS::Exception::BaseException&)
+      {
+        sequence.reset();
+        row["sequence"] = text(p.sequence);
+        row["peptidoform"] = text(p.sequence);
+        unparsed_precursors.insert(w.precursor);
+      }
       if (p.charge <= 0 || p.charge > std::numeric_limits<std::int16_t>::max())
         throw std::runtime_error("OpenDIA QPX: precursor charge is outside the positive int16 range");
       row["charge"] = std::make_shared<arrow::Int16Scalar>(static_cast<std::int16_t>(p.charge));
-      if (p.charge > 0) row["calculated_mz"] = single(sequence.getMZ(p.charge));
+      if (sequence && p.charge > 0) row["calculated_mz"] = single(sequence->getMZ(p.charge));
       row["scan"] = list(arrow::list(arrow::int32()), {});
       auto cv_type = QPXFeatureSchema::cvParamsType();
       row["cv_params"] = list(cv_type, {structure(cv_type->field(0)->type(), {text("opendia_precursor_id"), text(std::string(p.id))}),
@@ -605,6 +623,9 @@ void writeQpxDataset(const std::string& directory,
     }
   }
   feature.close();
+  if (! unparsed_precursors.empty())
+    OPENMS_LOG_WARN << "OpenDIA QPX: " << unparsed_precursors.size()
+                    << " precursor sequence(s) could not be parsed. Their sequence and peptidoform keep the source text, and calculated_mz is null.\n";
 
   auto pg_fields = QPXPgSchema::schema()->fields();
   pg_fields.push_back(arrow::field("x_opendia_decoy_class", arrow::utf8()));

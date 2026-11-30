@@ -256,6 +256,34 @@ int main()
   check(std::memcmp(result.global_precursor_q.data(), baseline.global_precursor_q.data(), baseline.global_precursor_q.size() * sizeof(double)) == 0,
         "mapping changes preserve precursor q bytes exactly");
 
+  // An unpaired target has no decoy partner. It does not compete in the global precursor q,
+  // keeps q = 1, and does not change the q of the paired precursors.
+  {
+    AnalysisLibrary with_unpaired;
+    std::vector<RunResult> unpaired_runs(1);
+    for (std::uint32_t i = 0; i < 5; ++i)
+    {
+      pair(with_unpaired, sequence(i), "P", sequence(i + 50), "rev_P");
+      hit(unpaired_runs[0], 2 * i, targets[i]);
+      hit(unpaired_runs[0], 2 * i + 1, decoys[i]);
+    }
+    AnalysisLibrary::Precursor lone;
+    lone.sequence = sequence(99);
+    lone.proteins = static_cast<std::uint32_t>(with_unpaired.protein_sets.size());
+    with_unpaired.protein_sets.push_back("P");
+    lone.charge = 2;
+    lone.pair = static_cast<std::uint32_t>(with_unpaired.pairs++);
+    lone.decoy_partner = UINT32_MAX;
+    lone.unpaired = true;
+    const auto lone_index = static_cast<std::uint32_t>(with_unpaired.precursors.size());
+    with_unpaired.precursors.push_back(lone);
+    hit(unpaired_runs[0], lone_index, 100);
+    const auto unpaired_result = quantify(with_unpaired, unpaired_runs, permissive);
+    near(unpaired_result.global_precursor_q[lone_index], 1, "unpaired target excluded from global competition");
+    check(std::memcmp(unpaired_result.global_precursor_q.data(), baseline.global_precursor_q.data(), baseline.global_precursor_q.size() * sizeof(double)) == 0,
+          "unpaired target does not change paired precursor q");
+  }
+
   // Missing decoy distribution is explicitly unavailable, never a tuned fallback.
   std::vector<RunResult> tiny(1);
   hit(tiny[0], 0, 10, 0);
