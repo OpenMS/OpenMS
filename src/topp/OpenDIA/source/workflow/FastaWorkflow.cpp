@@ -98,7 +98,9 @@ namespace OpenMS::OpenDIA
         std::vector<std::string> files;
         for (fs::recursive_directory_iterator it(root, error), end; it != end && !error; it.increment(error))
         {
-          if (it->is_directory(error) && fs::equivalent(it->path(), cache_dir, error))
+          // A separate error code: a failed comparison must not stop the walk.
+          std::error_code same_error;
+          if (it->is_directory(same_error) && fs::equivalent(it->path(), cache_dir, same_error))
           {
             // A cache directory inside the run: its files change on every build, so they are no run content.
             it.disable_recursion_pending();
@@ -159,9 +161,12 @@ namespace OpenMS::OpenDIA
           throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey row", path);
         try
         {
-          if (std::stoull(field[0]) != expected_pair || field[1].empty())
+          if (std::stoull(field[0]) != expected_pair)
             throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey pair", path);
           const double value = std::stod(field[4]);
+          // A pair absent from the survey library has an empty traml_id and statistic 0. A present pair needs its ID.
+          if (field[1].empty() && value != 0.0)
+            throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "FASTA survey pair without traml_id", path);
           if (!std::isfinite(value)) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey statistic", path);
           statistic.push_back(value);
           tie.push_back(CrossFitScorer::fnv1a(field[1]));
@@ -361,7 +366,8 @@ namespace OpenMS::OpenDIA
       say("FASTA library: reusing " + paths.library);
       return paths;
     }
-    std::vector<bool> keep;
+    // No value: no prefilter, every pair is kept.
+    std::optional<std::vector<bool>> keep;
     if (options.prefilter_pairs > 0)
     {
       {
@@ -384,45 +390,44 @@ namespace OpenMS::OpenDIA
           }
         } targets;
         visitParquetLibrary(paths.candidates, targets);
+        if (targets.sequence.size() > statistic.size())
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA survey has fewer pairs than the survey library",
+                                        paths.survey);
         targets.sequence.resize(statistic.size());
         targets.proteins.resize(statistic.size());
         statistic = Preparation::pooledStatistic(statistic, targets.sequence, targets.proteins);
         say("FASTA prefilter: pooled statistic (charge siblings + 0.5 x protein top-3)");
       }
-      auto selected = Preparation::selectPairs(statistic, tie, options.prefilter_pairs);
+      keep.emplace(statistic.size(), false);
+      for (const auto k : Preparation::selectPairs(statistic, tie, options.prefilter_pairs)) (*keep)[k] = true;
+      // The panel pairs are the leading precursors of the survey library. Keep them too.
       struct PanelPairs final : LibraryVisitor
       {
         const std::size_t limit;
         std::size_t seen = 0;
         std::string last;
-        std::vector<std::uint32_t> pairs;
-        explicit PanelPairs(std::size_t panel_precursors) : limit(panel_precursors) {}
+        std::vector<bool>& keep;
+        PanelPairs(std::size_t panel_precursors, std::vector<bool>& k) : limit(panel_precursors), keep(k) {}
         void fragment(const FragmentView&, const PrecursorView& precursor) override
         {
           if (seen >= limit || precursor.id == last) return;
           last.assign(precursor.id.data(), precursor.id.size());
           ++seen;
-          const auto pair = static_cast<std::uint32_t>(std::stoull(last) / 2);
-          if (pairs.empty() || pairs.back() != pair) pairs.push_back(pair);
+          const auto pair = static_cast<std::size_t>(std::stoull(last) / 2);
+          if (pair < keep.size()) keep[pair] = true;
         }
-        void reset() override { seen = 0; last.clear(); pairs.clear(); }
-      } panel_pairs(Preparation::surveyPanelPrecursors(paths.candidates));
+        void reset() override { seen = 0; last.clear(); }
+      } panel_pairs(Preparation::surveyPanelPrecursors(paths.candidates), *keep);
       visitParquetLibrary(paths.candidates, panel_pairs);
-      selected.reserve(selected.size() + panel_pairs.pairs.size());
-      for (const auto pair : panel_pairs.pairs)
-      {
-        if (pair < statistic.size() && std::find(selected.begin(), selected.end(), pair) == selected.end()) selected.push_back(pair);
-      }
-      keep.assign(statistic.size(), false);
-      for (const auto k : selected) keep[k] = true;
+      const auto kept = static_cast<std::size_t>(std::count(keep->begin(), keep->end(), true));
       std::size_t positive = static_cast<std::size_t>(std::count_if(statistic.begin(), statistic.end(), [](double s) { return s > 0.0; }));
-      say("FASTA prefilter: kept " + std::to_string(selected.size()) + " of " + std::to_string(statistic.size()) + " pairs (" +
+      say("FASTA prefilter: kept " + std::to_string(kept) + " of " + std::to_string(statistic.size()) + " pairs (" +
           std::to_string(positive) + " with a survey candidate)");
     }
     fs::remove(paths.library + ".key");
     fs::remove(paths.search + ".key");
     const auto stats = Preparation::writeFinalLibrary(
-      paths.candidates, [&](std::size_t k) { return keep.empty() || (k < keep.size() && keep[k]); }, p, f, paths.library, paths.search,
+      paths.candidates, [&](std::size_t k) { return !keep || (k < keep->size() && (*keep)[k]); }, p, f, paths.library, paths.search,
       final_meta, log);
     finish(stats, final_key);
     return paths;
