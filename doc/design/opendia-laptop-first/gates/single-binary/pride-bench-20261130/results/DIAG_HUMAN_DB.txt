@@ -1,0 +1,3 @@
+D2hum_human Calibration fit: anchors=116  Scoring: pass=rt_refined target precursors at q <= 0.01: 48573 seconds=45.375738; run total seconds=225.964303 
+D3_human Calibration fit: anchors=407  Scoring: pass=rt_refined target precursors at q <= 0.01: 31680 seconds=42.033336; run total seconds=197.710641 
+D1A_human Calibration fit: anchors=140  Scoring: pass=rt_refined target precursors at q <= 0.01: 32036 seconds=78.956376; run total seconds=1204.393346 

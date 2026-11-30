@@ -1,0 +1,8 @@
+FROM diann:2.2.0
+# .NET 8 SDK (8.0.4xx band) so DIA-NN 2.2 reads Thermo .raw on Linux. DIA-NN asks for ".NET SDK 8.0.407 or later";
+# the Ubuntu runtime package alone gives "cannot read .raw files". Microsoft's dotnet-install script, channel 8.0.
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates libicu70 && rm -rf /var/lib/apt/lists/* \
+ && curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
+ && bash /tmp/dotnet-install.sh --channel 8.0 --install-dir /usr/share/dotnet && ln -sf /usr/share/dotnet/dotnet /usr/bin/dotnet \
+ && rm /tmp/dotnet-install.sh
+ENV DOTNET_ROOT=/usr/share/dotnet

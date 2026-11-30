@@ -1,0 +1,9 @@
+LFQ_Orbitrap_AIF_Condition_A_Sample_Alpha_01 wall=3:29.24 rss_kb=4878868 exit=0 in_bytes=1611123819 mzml_bytes=1950130714 gz_bytes=629126701
+LFQ_Orbitrap_AIF_Condition_B_Sample_Alpha_01 wall=3:24.05 rss_kb=4803284 exit=0 in_bytes=1540932515 mzml_bytes=1905183306 gz_bytes=595148752
+LFQ_Orbitrap_AIF_Ecoli_01 wall=2:24.95 rss_kb=4226896 exit=0 in_bytes=916373843 mzml_bytes=1495948222 gz_bytes=283219093
+LFQ_Orbitrap_AIF_Human_01 wall=3:41.29 rss_kb=4964384 exit=0 in_bytes=1695023656 mzml_bytes=2002552985 gz_bytes=668361307
+MKH2103700_PA1_1 wall=8:22.20 rss_kb=7733920 exit=0 in_bytes=4899868072 mzml_bytes=3603176220 gz_bytes=2178733998
+MKH2103708_PB1_9 wall=8:16.46 rss_kb=7636244 exit=0 in_bytes=4823852015 mzml_bytes=3553044037 gz_bytes=2139264371
+MKH2103716_PC1_17 wall=8:07.40 rss_kb=7592772 exit=0 in_bytes=4744732130 mzml_bytes=3505093070 gz_bytes=2098382642
+20210507_TIMS01_LC01_PaSk_SA_HeLa_400ng_diaPASEF_high_speed_A1_1_7546 wall=5:26.96 rss_kb=152228688 exit=0 in_bytes=15780569002 mzml_bytes=136349163713 gz_bytes=57238245250
+20210510_TIMS03_EVO03_PaSk_SA_HeLa_50ng_5_6min_DIA_high_speed_S1-B2_1_25186 wall=0:05.29 rss_kb=3152132 exit=0 in_bytes=360643463 mzml_bytes=2738635960 gz_bytes=1253117570

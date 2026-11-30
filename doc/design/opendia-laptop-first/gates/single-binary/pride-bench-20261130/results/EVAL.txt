@@ -1,0 +1,71 @@
+D1_dn_native     LFQ_timsTOFPro_diaPASEF_Condition_A_Sample_Alpha_01          prec   81873 pep   71214 prot  10493 pg   9980 | FDP prec lower 0.0067 comb 0.0134 paired 0.0119 | pg comb 0.0147
+D1_dn_native     LFQ_timsTOFPro_diaPASEF_Condition_B_Sample_Alpha_01          prec   85193 pep   73864 prot  10600 pg  10074 | FDP prec lower 0.0064 comb 0.0129 paired 0.0114 | pg comb 0.0167
+D1_dn_native     LFQ_timsTOFPro_diaPASEF_Ecoli_01                             prec   22562 pep   18360 prot   2475 pg   2311 | FDP prec lower 0.0073 comb 0.0146 paired 0.0138 | pg comb 0.0138
+D1_dn_native     time {'user_s': 365300.71, 'sys_s': 596.96, 'wall_s': 23257.0, 'peak_rss_gb': 50.01123046875, 'exit': 0}
+D2_dn_mzml       LFQ_Orbitrap_AIF_Condition_A_Sample_Alpha_01                 prec   73370 pep   62599 prot   8292 pg   7740 | FDP prec lower 0.0042 comb 0.0084 paired 0.0080 | pg comb 0.0087
+D2_dn_mzml       LFQ_Orbitrap_AIF_Condition_B_Sample_Alpha_01                 prec   65506 pep   59026 prot   7997 pg   7480 | FDP prec lower 0.0039 comb 0.0078 paired 0.0075 | pg comb 0.0080
+D2_dn_mzml       LFQ_Orbitrap_AIF_Ecoli_01                                    prec   11781 pep   10464 prot   1737 pg   1663 | FDP prec lower 0.0070 comb 0.0140 paired 0.0138 | pg comb 0.0179
+D2_dn_mzml       LFQ_Orbitrap_AIF_Human_01                                    prec   67315 pep   54987 prot   6075 pg   5699 | FDP prec lower 0.0044 comb 0.0087 paired 0.0085 | pg comb 0.0042
+D2_dn_mzml       time {'user_s': 49864.84, 'sys_s': 177.85, 'wall_s': 3437.2, 'peak_rss_gb': 23.208209991455078, 'exit': 0}
+D2_dn_native     LFQ_Orbitrap_AIF_Condition_A_Sample_Alpha_01                 prec   73313 pep   62556 prot   8302 pg   7739 | FDP prec lower 0.0044 comb 0.0088 paired 0.0084 | pg comb 0.0070
+D2_dn_native     LFQ_Orbitrap_AIF_Condition_B_Sample_Alpha_01                 prec   65287 pep   58852 prot   7990 pg   7445 | FDP prec lower 0.0039 comb 0.0078 paired 0.0075 | pg comb 0.0054
+D2_dn_native     LFQ_Orbitrap_AIF_Ecoli_01                                    prec   11850 pep   10515 prot   1736 pg   1648 | FDP prec lower 0.0063 comb 0.0126 paired 0.0124 | pg comb 0.0085
+D2_dn_native     LFQ_Orbitrap_AIF_Human_01                                    prec   67384 pep   55059 prot   6062 pg   5734 | FDP prec lower 0.0041 comb 0.0082 paired 0.0080 | pg comb 0.0052
+D2_dn_native     time {'user_s': 49521.32, 'sys_s': 108.15, 'wall_s': 3470.65, 'peak_rss_gb': 24.012359619140625, 'exit': 0}
+D3_dn_native     20220909_EXPL8_Evo5_ZY_MixedSpecies_500ng_E45H50Y5_30SPD_DIA prec   53879 pep   47102 prot   6653 pg   6211 | FDP prec lower 0.0036 comb 0.0071 paired 0.0067 | pg comb 0.0029
+D3_dn_native     20220909_EXPL8_Evo5_ZY_MixedSpecies_500ng_E45H50Y5_30SPD_DIA prec   52952 pep   46361 prot   6672 pg   6193 | FDP prec lower 0.0034 comb 0.0067 paired 0.0064 | pg comb 0.0045
+D3_dn_native     20220909_EXPL8_Evo5_ZY_MixedSpecies_500ng_E5H50Y45_30SPD_DIA prec   46125 pep   40483 prot   6825 pg   6303 | FDP prec lower 0.0041 comb 0.0082 paired 0.0080 | pg comb 0.0063
+D3_dn_native     20220909_EXPL8_Evo5_ZY_MixedSpecies_500ng_E5H50Y45_30SPD_DIA prec   46108 pep   40446 prot   6785 pg   6347 | FDP prec lower 0.0038 comb 0.0076 paired 0.0073 | pg comb 0.0035
+D3_dn_native     time {'user_s': 30887.5, 'sys_s': 81.64, 'wall_s': 2226.76, 'peak_rss_gb': 19.375511169433594, 'exit': 0}
+D4_dn_native     2022-09-01_OLEP03_60min_1000ng_HeK293T_01                    prec  170059 pep  144120 prot  10337 pg   9789 | FDP prec lower 0.0039 comb 0.0079 paired 0.0071 | pg comb 0.0051
+D4_dn_native     2022-09-01_OLEP03_60min_100ng_HeK293T_01                     prec  119809 pep  106327 prot   9178 pg   8662 | FDP prec lower 0.0040 comb 0.0080 paired 0.0074 | pg comb 0.0099
+D4_dn_native     2022-09-01_OLEP03_60min_300ng_HeK293T_01                     prec  146955 pep  127063 prot   9806 pg   9299 | FDP prec lower 0.0041 comb 0.0081 paired 0.0074 | pg comb 0.0069
+D4_dn_native     time {'user_s': 46573.09, 'sys_s': 184.55, 'wall_s': 3271.55, 'peak_rss_gb': 34.20193862915039, 'exit': 0}
+D4_od_native     2022-09-01_OLEP03_60min_1000ng_HeK293T_01                    prec  146197 pep  113211 prot   9342 pg   8768 | FDP prec lower 0.0049 comb 0.0099 paired 0.0087 | pg comb 0.0201
+D4_od_native     2022-09-01_OLEP03_60min_100ng_HeK293T_01                     prec  105276 pep   88243 prot   8546 pg   7827 | FDP prec lower 0.0045 comb 0.0090 paired 0.0081 | pg comb 0.0182
+D4_od_native     2022-09-01_OLEP03_60min_300ng_HeK293T_01                     prec  131174 pep  104760 prot   9038 pg   8391 | FDP prec lower 0.0049 comb 0.0099 paired 0.0088 | pg comb 0.0191
+D4_od_native     time {'user_s': 49874.99, 'sys_s': 348.16, 'wall_s': 7382.0, 'peak_rss_gb': 36.64613723754883, 'exit': 0}
+D5_dn_mzml       MKH2103700_PA1_1                                             prec   76428 pep   61244 prot   7344 pg   6799 | FDP prec lower 0.0046 comb 0.0093 paired 0.0089 | pg comb 0.0073
+D5_dn_mzml       MKH2103708_PB1_9                                             prec   77657 pep   62580 prot   7487 pg   6969 | FDP prec lower 0.0045 comb 0.0090 paired 0.0085 | pg comb 0.0108
+D5_dn_mzml       MKH2103716_PC1_17                                            prec   77715 pep   62337 prot   7385 pg   6855 | FDP prec lower 0.0043 comb 0.0085 paired 0.0081 | pg comb 0.0064
+D5_dn_mzml       time {'user_s': 18664.88, 'sys_s': 88.64, 'wall_s': 1366.86, 'peak_rss_gb': 15.27264404296875, 'exit': 0}
+D5_dn_native     MKH2103700_PA1_1                                             prec   77573 pep   62197 prot   7392 pg   6902 | FDP prec lower 0.0047 comb 0.0093 paired 0.0088 | pg comb 0.0092
+D5_dn_native     MKH2103708_PB1_9                                             prec   78188 pep   62992 prot   7544 pg   6999 | FDP prec lower 0.0047 comb 0.0094 paired 0.0088 | pg comb 0.0108
+D5_dn_native     MKH2103716_PC1_17                                            prec   78188 pep   62661 prot   7399 pg   6870 | FDP prec lower 0.0039 comb 0.0079 paired 0.0075 | pg comb 0.0070
+D5_dn_native     time {'user_s': 19672.49, 'sys_s': 94.22, 'wall_s': 1453.81, 'peak_rss_gb': 16.822975158691406, 'exit': 0}
+D5_od_mzml       MKH2103700_PA1_1                                             prec   72606 pep   47009 prot   6391 pg   5735 | FDP prec lower 0.0058 comb 0.0115 paired 0.0102 | pg comb 0.0176
+D5_od_mzml       MKH2103708_PB1_9                                             prec   73552 pep   47973 prot   6512 pg   6002 | FDP prec lower 0.0062 comb 0.0124 paired 0.0109 | pg comb 0.0231
+D5_od_mzml       MKH2103716_PC1_17                                            prec   75823 pep   50262 prot   6519 pg   5917 | FDP prec lower 0.0058 comb 0.0115 paired 0.0102 | pg comb 0.0191
+D5_od_mzml       time {'user_s': 34323.93, 'sys_s': 443.41, 'wall_s': 7141.0, 'peak_rss_gb': 30.00812530517578, 'exit': 0}
+D5_od_mzmlgz     MKH2103700_PA1_1                                             prec   72606 pep   47009 prot   6391 pg   5735 | FDP prec lower 0.0058 comb 0.0115 paired 0.0102 | pg comb 0.0176
+D5_od_mzmlgz     MKH2103708_PB1_9                                             prec   73552 pep   47973 prot   6512 pg   6002 | FDP prec lower 0.0062 comb 0.0124 paired 0.0109 | pg comb 0.0231
+D5_od_mzmlgz     MKH2103716_PC1_17                                            prec   75823 pep   50262 prot   6519 pg   5917 | FDP prec lower 0.0058 comb 0.0115 paired 0.0102 | pg comb 0.0191
+D5_od_mzmlgz     time {'user_s': 42768.74, 'sys_s': 430.28, 'wall_s': 7753.0, 'peak_rss_gb': 27.397354125976562, 'exit': 0}
+D5_od_native     MKH2103700_PA1_1                                             prec   72400 pep   46727 prot   6352 pg   5747 | FDP prec lower 0.0059 comb 0.0117 paired 0.0104 | pg comb 0.0190
+D5_od_native     MKH2103708_PB1_9                                             prec   73537 pep   48054 prot   6531 pg   5980 | FDP prec lower 0.0061 comb 0.0122 paired 0.0109 | pg comb 0.0222
+D5_od_native     MKH2103716_PC1_17                                            prec   75998 pep   50249 prot   6513 pg   5888 | FDP prec lower 0.0063 comb 0.0125 paired 0.0109 | pg comb 0.0202
+D5_od_native     time {'user_s': 35959.1, 'sys_s': 416.01, 'wall_s': 7216.0, 'peak_rss_gb': 27.874561309814453, 'exit': 0}
+D6_dn_native     T20240509_LS_QPT015_4_200_DIA_075_H1E_A_S3-E1_1_4268         prec    5209 pep    4898 prot   1219 pg   1211 | FDP prec lower 0.0040 comb 0.0080 paired 0.0080 | pg comb 0.0049
+D6_dn_native     T20240509_LS_QPT015_4_200_DIA_15_H1E_A_S2-A1_1_4201          prec   26864 pep   23793 prot   3882 pg   3627 | FDP prec lower 0.0046 comb 0.0093 paired 0.0091 | pg comb 0.0142
+D6_dn_native     T20240509_LS_QPT015_4_200_DIA_1_5_H1E_A_S3-A1_1_4210         prec    7945 pep    7369 prot   1645 pg   1484 | FDP prec lower 0.0045 comb 0.0090 paired 0.0090 | pg comb 0.0054
+D6_dn_native     T20240509_LS_QPT015_4_200_DIA_3_H1E_A_S2-E1_1_4147           prec   10489 pep    9807 prot   2045 pg   1895 | FDP prec lower 0.0043 comb 0.0085 paired 0.0084 | pg comb 0.0053
+D6_dn_native     time {'user_s': 63216.8, 'sys_s': 104.72, 'wall_s': 4364.0, 'peak_rss_gb': 24.76253890991211, 'exit': 0}
+D7_dn_native     LFQ_Astral_DIA_Optimized_TE_15min_50ng_Condition_A_REP1      prec  100233 pep   87501 prot   8255 pg   7676 | FDP prec lower 0.0050 comb 0.0100 paired 0.0095 | pg comb 0.0132
+D7_dn_native     LFQ_Astral_DIA_Optimized_TE_15min_50ng_Condition_B_REP1      prec  103498 pep   89494 prot   8620 pg   8035 | FDP prec lower 0.0050 comb 0.0100 paired 0.0095 | pg comb 0.0119
+D7_dn_native     LFQ_Astral_DIA_Optimized_TE_15min_50ng_Condition_C_REP1      prec  113308 pep   97717 prot   9044 pg   8488 | FDP prec lower 0.0044 comb 0.0089 paired 0.0083 | pg comb 0.0073
+D7_dn_native     time {'user_s': 25982.24, 'sys_s': 107.93, 'wall_s': 1904.87, 'peak_rss_gb': 18.445419311523438, 'exit': 0}
+D7_od_native     LFQ_Astral_DIA_Optimized_TE_15min_50ng_Condition_A_REP1      prec  104455 pep   76383 prot   7517 pg   6578 | FDP prec lower 0.0061 comb 0.0122 paired 0.0113 | pg comb 0.0169
+D7_od_native     LFQ_Astral_DIA_Optimized_TE_15min_50ng_Condition_B_REP1      prec  108689 pep   79362 prot   7854 pg   6960 | FDP prec lower 0.0058 comb 0.0116 paired 0.0105 | pg comb 0.0205
+D7_od_native     LFQ_Astral_DIA_Optimized_TE_15min_50ng_Condition_C_REP1      prec  118762 pep   86172 prot   8233 pg   7391 | FDP prec lower 0.0062 comb 0.0124 paired 0.0113 | pg comb 0.0222
+D7_od_native     time {'user_s': 40620.29, 'sys_s': 419.57, 'wall_s': 7162.0, 'peak_rss_gb': 33.0462760925293, 'exit': 0}
+D8a_dn_native    20210507_TIMS01_LC01_PaSk_SA_HeLa_400ng_diaPASEF_high_speed_ prec  106585 pep   88112 prot   8686 pg   8220 | FDP prec lower 0.0076 comb 0.0152 paired 0.0131 | pg comb 0.0205
+D8a_dn_native    time {'user_s': 96899.47, 'sys_s': 227.82, 'wall_s': 6220.0, 'peak_rss_gb': 39.89896774291992, 'exit': 0}
+D8a_od_mzml      20210507_TIMS01_LC01_PaSk_SA_HeLa_400ng_diaPASEF_high_speed_ prec   69482 pep   54066 prot   7037 pg   6624 | FDP prec lower 0.0059 comb 0.0117 paired 0.0109 | pg comb 0.0177
+D8a_od_mzml      time {'user_s': 37544.53, 'sys_s': 315.98, 'wall_s': 4793.0, 'peak_rss_gb': 55.001712799072266, 'exit': 0}
+D8a_od_mzmlgz    20210507_TIMS01_LC01_PaSk_SA_HeLa_400ng_diaPASEF_high_speed_ prec   69482 pep   54066 prot   7037 pg   6624 | FDP prec lower 0.0059 comb 0.0117 paired 0.0109 | pg comb 0.0177
+D8a_od_mzmlgz    time {'user_s': 48139.43, 'sys_s': 290.85, 'wall_s': 6368.0, 'peak_rss_gb': 56.69919967651367, 'exit': 0}
+D8a_od_native    20210507_TIMS01_LC01_PaSk_SA_HeLa_400ng_diaPASEF_high_speed_ prec   69344 pep   53922 prot   7018 pg   6628 | FDP prec lower 0.0059 comb 0.0117 paired 0.0108 | pg comb 0.0153
+D8a_od_native    time {'user_s': 47770.66, 'sys_s': 312.4, 'wall_s': 5753.0, 'peak_rss_gb': 64.66105651855469, 'exit': 0}
+D8_dn_native     20210507_TIMS01_LC01_PaSk_SA_HeLa_400ng_diaPASEF_high_speed_ prec  106585 pep   88112 prot   8686 pg   8217 | FDP prec lower 0.0076 comb 0.0152 paired 0.0131 | pg comb 0.0207
+D8_dn_native     20210510_TIMS03_EVO03_PaSk_SA_HeLa_50ng_5_6min_DIA_high_spee prec    9711 pep    9373 prot   2098 pg   1948 | FDP prec lower 0.0054 comb 0.0109 paired 0.0096 | pg comb 0.0112
+D8_dn_native     time {'user_s': 101793.24, 'sys_s': 232.67, 'wall_s': 6569.0, 'peak_rss_gb': 39.71474075317383, 'exit': 0}
