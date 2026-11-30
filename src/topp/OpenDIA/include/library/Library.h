@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -164,7 +165,7 @@ namespace OpenMS::OpenDIA
   Library readAnyLibrary(const std::string& path, const std::function<void(const std::string&)>& log = {},
                          std::size_t cache_min_transitions = 100000);
 
-  /// The Parquet copy readAnyLibrary uses for the PQP @p pqp: <directory>/<stem>.opendia.parquet.
+  /// The Parquet copy readAnyLibrary uses for the PQP @p pqp: \<directory\>/\<stem\>.opendia.parquet.
   std::string parquetCachePath(const std::string& pqp);
 
   /// One library fragment as streamed by visitParquetLibrary / visitAnyLibrary (the fields of LibraryTransition).
