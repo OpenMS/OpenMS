@@ -76,7 +76,7 @@ namespace OpenMS {
      *
      * The entries of alphabase's modification.tsv with a non-zero loss whose @p modloss_importance reaches peptdeep's
      * default @p modloss_importance_level (1.0): alphabase gives every other fragment a loss of 0, so peptdeep
-     * emits no modloss fragment for it (the model's modloss outputs for e.g. Oxidation@M, importance 0.5, are
+     * emits no modloss fragment for it (the model's modloss outputs for e.g. oxidised methionine, importance 0.5, are
      * discarded). A fragment's loss is that of the most important of these modifications it contains.
      */
     inline constexpr std::array<PeptDeepModLoss, 2> ALPHAPEPTDEEP_MOD_LOSSES = {{
