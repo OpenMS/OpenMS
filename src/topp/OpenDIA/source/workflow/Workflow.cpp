@@ -29,6 +29,8 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <exception>
+#include <limits>
 #include <fstream>
 #include <map>
 #include <mutex>
