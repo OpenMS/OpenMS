@@ -32,6 +32,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <string_view>
 
 using namespace OpenMS;
 
@@ -187,7 +188,7 @@ namespace
         prefilter retains a fixed number of target-decoy pairs before the final fragment prediction.</li>
   </ul>
   The same library is used for all runs in one invocation. Library and prediction caches can be supplied through
-  @p -fasta:library_cache and @p -library:decoy_cache so that repeated analyses do not repeat expensive preparation.
+  @p -fasta_library:library_cache and @p -library:decoy_cache so that repeated analyses do not repeat expensive preparation.
 
   <h3>Outputs</h3>
 
@@ -220,7 +221,7 @@ protected:
   void registerOptionsAndFlags_() override
   {
     registerTOPPSubsection_("library", "Empirical library, scoring-library and decoy options");
-    registerTOPPSubsection_("fasta", "In-silico FASTA library preparation options");
+    registerTOPPSubsection_("fasta_library", "In-silico FASTA library preparation options");
     registerTOPPSubsection_("calibration", "Calibration and retention-time refinement options");
     registerTOPPSubsection_("extraction", "Candidate extraction and spectrum-cache options");
     registerTOPPSubsection_("scoring", "Scoring and rescoring options");
@@ -233,51 +234,51 @@ protected:
     setValidFormats_("lib", {"pqp", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
-                       "survey of every run with the top 6 predicted fragments of every pair that keeps the -fasta:prefilter_pairs best target-decoy "
+                       "survey of every run with the top 6 predicted fragments of every pair that keeps the -fasta_library:prefilter_pairs best target-decoy "
                        "pairs (by the larger co-elution of target and decoy, so both are treated alike, pooled over charge siblings plus "
-                       "0.5 x the protein's top-3 mean), then the -fasta:fragments best PeptDeep fragments for the kept pairs. Cached in -fasta:library_cache. Needs a "
+                       "0.5 x the protein's top-3 mean), then the -fasta_library:fragments best PeptDeep fragments for the kept pairs. Cached in -fasta_library:library_cache. Needs a "
                        "WITH_ONNX build", false);
     setValidFormats_("fasta", {"fasta"});
-    registerStringOption_("fasta:enzyme", "<name>", "Trypsin/P", "Digestion enzyme (OpenMS enzyme name)", false);
-    registerIntOption_("fasta:missed_cleavages", "<n>", 1, "Maximum missed cleavages", false);
-    setMinInt_("fasta:missed_cleavages", 0);
-    registerIntOption_("fasta:min_length", "<n>", 7, "Minimum peptide length", false);
-    setMinInt_("fasta:min_length", 4);
-    registerIntOption_("fasta:max_length", "<n>", 30, "Maximum peptide length", false);
-    setMinInt_("fasta:max_length", 4);
-    registerIntOption_("fasta:min_charge", "<z>", 2, "Minimum precursor charge", false);
-    setMinInt_("fasta:min_charge", 1);
-    registerIntOption_("fasta:max_charge", "<z>", 4, "Maximum precursor charge", false);
-    setMinInt_("fasta:max_charge", 1);
-    registerDoubleOption_("fasta:min_mz", "<m/z>", 400.0, "Minimum precursor m/z", false);
-    registerDoubleOption_("fasta:max_mz", "<m/z>", 1200.0, "Maximum precursor m/z", false);
-    registerStringList_("fasta:fixed_mods", "<mods>", {"Carbamidomethyl (C)"}, "Fixed modifications (UniMod names, residue modifications only)", false);
-    registerStringList_("fasta:variable_mods", "<mods>", {"Oxidation (M)"}, "Variable modifications (UniMod names, residue "
+    registerStringOption_("fasta_library:enzyme", "<name>", "Trypsin/P", "Digestion enzyme (OpenMS enzyme name)", false);
+    registerIntOption_("fasta_library:missed_cleavages", "<n>", 1, "Maximum missed cleavages", false);
+    setMinInt_("fasta_library:missed_cleavages", 0);
+    registerIntOption_("fasta_library:min_length", "<n>", 7, "Minimum peptide length", false);
+    setMinInt_("fasta_library:min_length", 4);
+    registerIntOption_("fasta_library:max_length", "<n>", 30, "Maximum peptide length", false);
+    setMinInt_("fasta_library:max_length", 4);
+    registerIntOption_("fasta_library:min_charge", "<z>", 2, "Minimum precursor charge", false);
+    setMinInt_("fasta_library:min_charge", 1);
+    registerIntOption_("fasta_library:max_charge", "<z>", 4, "Maximum precursor charge", false);
+    setMinInt_("fasta_library:max_charge", 1);
+    registerDoubleOption_("fasta_library:min_mz", "<m/z>", 400.0, "Minimum precursor m/z", false);
+    registerDoubleOption_("fasta_library:max_mz", "<m/z>", 1200.0, "Maximum precursor m/z", false);
+    registerStringList_("fasta_library:fixed_mods", "<mods>", {"Carbamidomethyl (C)"}, "Fixed modifications (UniMod names, residue modifications only)", false);
+    registerStringList_("fasta_library:variable_mods", "<mods>", {"Oxidation (M)"}, "Variable modifications (UniMod names, residue "
                         "modifications only: a terminal modification leaves no pseudo-reversed decoy)", false);
-    registerIntOption_("fasta:max_variable_mods", "<n>", 1, "Maximum variable modifications per peptide", false);
-    setMinInt_("fasta:max_variable_mods", 0);
-    registerIntOption_("fasta:fragments", "<n>", 12, "Predicted fragments per precursor in the library (b/y, ordinal >= 3); "
-                       "the search uses the top 6, scoring the top 12", false);
-    setMinInt_("fasta:fragments", 3);
-    setMaxInt_("fasta:fragments", 99);
-    registerDoubleOption_("fasta:fragment_min_mz", "<m/z>", 200.0, "Minimum fragment m/z", false);
-    registerDoubleOption_("fasta:fragment_max_mz", "<m/z>", 1800.0, "Maximum fragment m/z", false);
-    registerIntOption_("fasta:prefilter_pairs", "<n>", 1600000, "Target-decoy pairs kept by the survey prefilter and predicted "
+    registerIntOption_("fasta_library:max_variable_mods", "<n>", 1, "Maximum variable modifications per peptide", false);
+    setMinInt_("fasta_library:max_variable_mods", 0);
+    registerIntOption_("fasta_library:fragments", "<n>", 12, "Predicted fragments per precursor in the library (b/y, ordinal >= 3); "
+                       "the search uses the top 6, scoring the top 12; at least 5 are required for calibration", false);
+    setMinInt_("fasta_library:fragments", 5);
+    setMaxInt_("fasta_library:fragments", 99);
+    registerDoubleOption_("fasta_library:fragment_min_mz", "<m/z>", 200.0, "Minimum fragment m/z", false);
+    registerDoubleOption_("fasta_library:fragment_max_mz", "<m/z>", 1800.0, "Maximum fragment m/z", false);
+    registerIntOption_("fasta_library:prefilter_pairs", "<n>", 1600000, "Target-decoy pairs kept by the survey prefilter and predicted "
                        "(0 = no prefilter, every candidate pair is predicted; default K = 1.6M fixed validated compromise)", false);
-    setMinInt_("fasta:prefilter_pairs", 0);
-    registerStringOption_("fasta:instrument", "<name>", "auto", "PeptDeep instrument (auto: timsTOF for .d runs, SciexTOF for "
+    setMinInt_("fasta_library:prefilter_pairs", 0);
+    registerStringOption_("fasta_library:instrument", "<name>", "auto", "PeptDeep instrument (auto: timsTOF for .d runs, SciexTOF for "
                           ".wiff, QE otherwise)", false);
-    setValidStrings_("fasta:instrument", {"auto", "QE", "Lumos", "timsTOF", "SciexTOF", "ThermoTOF"});
-    registerDoubleOption_("fasta:nce", "<nce>", 30.0, "PeptDeep normalized collision energy", false);
-    registerStringOption_("fasta:library_im", "<mode>", "auto", "Predict precursor 1/K0 from PeptDeep CCS (auto: for .d runs)", false);
-    setValidStrings_("fasta:library_im", {"auto", "on", "off"});
-    registerStringOption_("fasta:library_cache", "<dir>", "", "Directory of the cached libraries (default: out_dir). A library "
+    setValidStrings_("fasta_library:instrument", {"auto", "QE", "Lumos", "timsTOF", "SciexTOF", "ThermoTOF"});
+    registerDoubleOption_("fasta_library:nce", "<nce>", 30.0, "PeptDeep normalized collision energy", false);
+    registerStringOption_("fasta_library:library_im", "<mode>", "auto", "Predict precursor 1/K0 from PeptDeep CCS (auto: for .d runs)", false);
+    setValidStrings_("fasta_library:library_im", {"auto", "on", "off"});
+    registerStringOption_("fasta_library:library_cache", "<dir>", "", "Directory of the cached libraries (default: out_dir). A library "
                           "built earlier with the same FASTA, settings, runs, models and OpenMS revision is reused", false);
-    registerStringOption_("fasta:model_dir", "<dir>", "", "Directory with peptdeep_{rt,ms2,ccs}_dynamic.onnx; empty uses the "
+    registerStringOption_("fasta_library:model_dir", "<dir>", "", "Directory with peptdeep_{rt,ms2,ccs}_dynamic.onnx; empty uses the "
                           "installed models", false, true);
-    registerFlag_("fasta:survey_only", "Advanced: stop after the survey and write <fasta stem>.survey.tsv", true);
-    registerFlag_("fasta:survey_normalized", "Advanced: survey co-elution on fragments scaled to their own maximum", true);
-    registerFlag_("fasta:survey_features", "Advanced: also write <fasta stem>.survey.features.tsv (best survey candidate per "
+    registerFlag_("fasta_library:survey_only", "Advanced: stop after the survey and write <fasta stem>.survey.tsv", true);
+    registerFlag_("fasta_library:survey_normalized", "Advanced: survey co-elution on fragments scaled to their own maximum", true);
+    registerFlag_("fasta_library:survey_features", "Advanced: also write <fasta stem>.survey.features.tsv (best survey candidate per "
                   "precursor and run)", true);
     registerInputFile_("library:scoring_lib", "<file>", "", "Optional library (PQP or OpenDIA .parquet) with up to 12 scoring fragments per precursor "
                        "(same precursor IDs); default: the search fragments", false);
@@ -592,21 +593,21 @@ protected:
       }
       OpenDIA::FastaLibraryOptions fo;
       fo.fasta = fasta;
-      const std::string cache = getStringOption_("fasta:library_cache");
+      const std::string cache = getStringOption_("fasta_library:library_cache");
       fo.cache_dir = cache.empty() ? out_dir : cache;
       auto& c = fo.candidates;
-      c.enzyme = getStringOption_("fasta:enzyme");
-      c.missed_cleavages = getIntOption_("fasta:missed_cleavages");
-      c.min_length = getIntOption_("fasta:min_length");
-      c.max_length = getIntOption_("fasta:max_length");
-      c.min_charge = getIntOption_("fasta:min_charge");
-      c.max_charge = getIntOption_("fasta:max_charge");
-      c.min_mz = getDoubleOption_("fasta:min_mz");
-      c.max_mz = getDoubleOption_("fasta:max_mz");
-      const StringList fixed = getStringList_("fasta:fixed_mods"), variable = getStringList_("fasta:variable_mods");
+      c.enzyme = getStringOption_("fasta_library:enzyme");
+      c.missed_cleavages = getIntOption_("fasta_library:missed_cleavages");
+      c.min_length = getIntOption_("fasta_library:min_length");
+      c.max_length = getIntOption_("fasta_library:max_length");
+      c.min_charge = getIntOption_("fasta_library:min_charge");
+      c.max_charge = getIntOption_("fasta_library:max_charge");
+      c.min_mz = getDoubleOption_("fasta_library:min_mz");
+      c.max_mz = getDoubleOption_("fasta_library:max_mz");
+      const StringList fixed = getStringList_("fasta_library:fixed_mods"), variable = getStringList_("fasta_library:variable_mods");
       c.fixed_mods.assign(fixed.begin(), fixed.end());
       c.variable_mods.assign(variable.begin(), variable.end());
-      c.max_variable_mods = getIntOption_("fasta:max_variable_mods");
+      c.max_variable_mods = getIntOption_("fasta_library:max_variable_mods");
       // Instrument and mobility from the run type: all runs must agree.
       // Bruker by the name rule of the spectrum reader (FileHandler): a .d directory (also with a trailing separator) or
       // a .d.zip archive.
@@ -622,29 +623,29 @@ protected:
       std::set<std::string> kinds;
       for (const auto& in : inputs) kinds.insert(kind(in));
       auto& p = fo.prediction;
-      p.model_directory = getStringOption_("fasta:model_dir");
-      p.instrument = getStringOption_("fasta:instrument");
+      p.model_directory = getStringOption_("fasta_library:model_dir");
+      p.instrument = getStringOption_("fasta_library:instrument");
       if (p.instrument == "auto")
       {
         if (kinds.size() != 1)
         {
-          writeLogError_("-fasta:instrument auto needs runs of one kind (.d, .wiff or other); set -fasta:instrument.");
+          writeLogError_("-fasta_library:instrument auto needs runs of one kind (.d, .wiff or other); set -fasta_library:instrument.");
           return ILLEGAL_PARAMETERS;
         }
         p.instrument = *kinds.begin();
       }
-      p.nce = static_cast<float>(getDoubleOption_("fasta:nce"));
-      const std::string im = getStringOption_("fasta:library_im");
+      p.nce = static_cast<float>(getDoubleOption_("fasta_library:nce"));
+      const std::string im = getStringOption_("fasta_library:library_im");
       p.predict_im = im == "on" || (im == "auto" && kinds.size() == 1 && *kinds.begin() == "timsTOF");
       p.threads = options.threads;
-      fo.fragments.count = static_cast<std::size_t>(getIntOption_("fasta:fragments"));
-      fo.fragments.min_mz = getDoubleOption_("fasta:fragment_min_mz");
-      fo.fragments.max_mz = getDoubleOption_("fasta:fragment_max_mz");
-      fo.prefilter_pairs = static_cast<std::size_t>(getIntOption_("fasta:prefilter_pairs"));
+      fo.fragments.count = static_cast<std::size_t>(getIntOption_("fasta_library:fragments"));
+      fo.fragments.min_mz = getDoubleOption_("fasta_library:fragment_min_mz");
+      fo.fragments.max_mz = getDoubleOption_("fasta_library:fragment_max_mz");
+      fo.prefilter_pairs = static_cast<std::size_t>(getIntOption_("fasta_library:prefilter_pairs"));
       fo.panel_pairs = options.calibration.panel_targets;
-      fo.survey_only = getFlag_("fasta:survey_only");
-      fo.survey_features = getFlag_("fasta:survey_features");
-      options.survey_normalized_coelution = getFlag_("fasta:survey_normalized");
+      fo.survey_only = getFlag_("fasta_library:survey_only");
+      fo.survey_features = getFlag_("fasta_library:survey_features");
+      options.survey_normalized_coelution = getFlag_("fasta_library:survey_normalized");
       logInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
       const auto paths = OpenDIA::buildFastaLibrary(fo, inputs, options, [this](const std::string& line) { logInfo_(line); });
