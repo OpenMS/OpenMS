@@ -1029,7 +1029,7 @@ namespace OpenMS::OpenDIA
         for (const char* s : InterferenceResolver::claimFeatureNames()) result.feature_names.emplace_back(s);
       for (const char* nm : {"s_n", "s_co", "s_best", "s_best_d"}) result.feature_names.emplace_back(nm);
       result.features.clear();
-      say("Scoring: no candidates passed the population filter; run total seconds=" +
+      say("Scoring: pass=" + std::string(pass) + " no candidates passed the population filter; run total seconds=" +
           std::to_string(seconds(t_run)));
       return;
     }
