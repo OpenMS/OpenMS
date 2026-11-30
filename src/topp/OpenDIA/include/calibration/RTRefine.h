@@ -70,6 +70,7 @@ namespace OpenMS::OpenDIA
     double alpha = 0.0;
     std::size_t training = 0;
     RidgeFit fit;                       ///< The final model (predicts correction for any feature row).
+    std::vector<RidgeFit> fold_fits;    ///< Per fold f, the model at the chosen alpha without the training rows of fold f.
   };
 
   /**

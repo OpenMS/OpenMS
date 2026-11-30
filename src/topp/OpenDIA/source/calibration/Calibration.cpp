@@ -1698,7 +1698,8 @@ namespace OpenMS::OpenDIA
     result.tolerance_s = rt.at("tolerance_half_width_s").get<double>();
     const auto& x = result.map.library_rt;
     const auto& y = result.map.run_rt;
-    bool valid = x.size() >= 2 && x.size() == y.size() && std::isfinite(result.tolerance_s) && result.tolerance_s > 0.0;
+    // One knot is a valid map (an isotonic fit can pool all anchors into one block). RTMap evaluates it.
+    bool valid = !x.empty() && x.size() == y.size() && std::isfinite(result.tolerance_s) && result.tolerance_s > 0.0;
     for (std::size_t i = 0; valid && i < x.size(); ++i)
     {
       valid = std::isfinite(x[i]) && std::isfinite(y[i]) && (i == 0 || x[i] >= x[i - 1]);

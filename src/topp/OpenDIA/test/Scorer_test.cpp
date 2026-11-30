@@ -180,6 +180,10 @@ int main()
     in.unpaired.clear();
     const auto w = CrossFitScorer::pooledPairedTDC(in, score, {0, 1, 2, 3, 4, 5, 6, 7, 8});
     check(!w.ranked.empty() && w.ranked[0] == 8, "without the flag the decoy-less target wins its pair");
+    // A NOT_KEPT row is not eligible: as the only row of its precursor it neither wins nor enters the ranking.
+    score.back() = CrossFitScorer::NOT_KEPT;
+    const auto k = CrossFitScorer::pooledPairedTDC(in, score, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+    check(k.winners.size() == 7 && k.ranked == std::vector<std::uint32_t>({0, 4, 7, 5}), "NOT_KEPT rows do not compete");
   }
 
   // 4. Tail calibration is monotone within a fold and keeps NOT_KEPT rows.

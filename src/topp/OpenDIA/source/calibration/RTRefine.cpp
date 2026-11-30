@@ -233,6 +233,15 @@ namespace OpenMS::OpenDIA
       }
     }
     result.fit = fitRidge(x, d, train, y, result.alpha);
+    // The held-out models at the chosen alpha: fold_fits[f] never saw a training row of fold f.
+    for (std::uint32_t f = 0; f < K; ++f)
+    {
+      std::vector<std::size_t> rows;
+      std::vector<double> ys;
+      for (std::size_t r = 0; r < train.size(); ++r)
+        if (folds[r] != f) { rows.push_back(train[r]); ys.push_back(y[r]); }
+      result.fold_fits.push_back(fitRidge(x, d, rows, ys, result.alpha));
+    }
     const std::size_t n = d == 0 ? 0 : x.size() / d;
     result.correction.resize(n);
     for (std::size_t i = 0; i < n; ++i) result.correction[i] = result.fit.predict(x.data() + i * d);

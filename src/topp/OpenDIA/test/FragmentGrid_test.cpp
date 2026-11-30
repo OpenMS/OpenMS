@@ -177,6 +177,12 @@ int main()
     check(collector.peakOpenGrids() < windows.size(), "grids are released after their window closes");
     const auto iso = collector.isolationIndices();
     check(iso[0] == 0 && iso[3] == 1, "isolation window indices");
+    // Nested windows [440, 460] and [445, 450]: 452 lies in the wider window only, 447 in the narrower one.
+    {
+      const std::vector<std::pair<double, double>> nested{{440.0, 460.0}, {445.0, 450.0}};
+      const auto idx = FragmentGridCollector::isolationIndices(nested, {439.0, 441.0, 447.0, 452.0, 460.0});
+      check(idx == std::vector<std::int32_t>{-1, 0, 1, 0, -1}, "nested isolation windows");
+    }
     // Out-of-order spectra are rejected.
     FragmentGridCollector strict(precursors, windows, half, ppm);
     auto late = run[10], early = run[2];

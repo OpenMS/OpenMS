@@ -369,7 +369,12 @@ namespace OpenMS::OpenDIA
                                                               const std::vector<std::uint32_t>& rows)
   {
     std::uint32_t n_precursors = 0, n_pairs = 0;
+    // Eligibility (as calibrateTail): rows at NOT_KEPT (or NaN) never compete. They keep the default q-value of 1.
+    std::vector<std::uint32_t> eligible;
+    eligible.reserve(rows.size());
     for (std::uint32_t r : rows)
+      if (score[r] > -1e29f) eligible.push_back(r);
+    for (std::uint32_t r : eligible)
     {
       n_precursors = std::max(n_precursors, input.precursor[r] + 1);
       n_pairs = std::max(n_pairs, input.pair[r] + 1);
@@ -377,7 +382,7 @@ namespace OpenMS::OpenDIA
     // Precursor winners: highest score, ties to the lower row.
     constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();
     std::vector<std::uint32_t> best(n_precursors, NONE);
-    for (std::uint32_t r : rows)
+    for (std::uint32_t r : eligible)
     {
       auto& b = best[input.precursor[r]];
       if (b == NONE || score[r] > score[b] || (score[r] == score[b] && r < b)) b = r;

@@ -270,6 +270,34 @@ int main()
       require(near(read.map(library_rt), result.runRT(library_rt)), "JSON round trip of the RT map");
   }
 
+  // A single-knot RT map (all anchors pooled into one isotonic block) reads back. Empty and mismatched knots fail.
+  {
+    const auto file = [](const std::string& knots_x, const std::string& knots_y) {
+      return std::string("{\"version\":1,\"rt\":{\"knots_library_rt\":") + knots_x + ",\"knots_run_rt_s\":" + knots_y +
+             ",\"sigma_s\":1.0,\"anchors_used\":120,\"tolerance_half_width_s\":3.0},"
+             "\"ms2_mz\":{\"offset_ppm\":0.0,\"tolerance_half_width_ppm\":10.0},"
+             "\"im\":{\"available\":false,\"intercept_vssc\":0.0,\"slope\":0.0,\"tolerance_half_width_vssc\":0.0}}";
+    };
+    std::istringstream one(file("[59.5]", "[99.4]"));
+    const OpenDIA::CalibrationRT read = OpenDIA::readCalibrationRT(one, "single knot");
+    require(read.map.library_rt.size() == 1 && std::fabs(read.map(10.0) - 99.4) < 1e-9, "single-knot RT map reads back");
+    const std::vector<std::pair<std::string, std::string>> bad_knots{{"[]", "[]"}, {"[1.0]", "[1.0,2.0]"}};
+    for (const auto& [kx, ky] : bad_knots)
+    {
+      std::istringstream bad(file(kx, ky));
+      bool threw = false;
+      try
+      {
+        OpenDIA::readCalibrationRT(bad, "bad knots");
+      }
+      catch (const std::invalid_argument&)
+      {
+        threw = true;
+      }
+      require(threw, "empty or mismatched RT knots are rejected");
+    }
+  }
+
   // Windowed second pass: collect only inside +-60 s of a supplied stage-1 map, skip stages 1 and 2.
   {
     OpenDIA::CalibrationWindow window;

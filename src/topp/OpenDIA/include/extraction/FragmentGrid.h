@@ -147,8 +147,8 @@ namespace OpenMS::OpenDIA
     static bool isolationKey(double centre, double lower, double upper, std::pair<double, double>& key);
     /**
       @brief isolationIndices() for precursor m/z @p mz given the distinct isolation windows @p windows of a run, sorted.
-      @return Per m/z, the index in @p windows of the window with the largest lower bound <= m/z, if m/z is below its
-              upper bound; else -1.
+      @return Per m/z, the index in @p windows of the window with the largest lower bound <= m/z among the windows whose
+              upper bound is above m/z (nested windows included); else -1.
     */
     static std::vector<std::int32_t> isolationIndices(const std::vector<std::pair<double, double>>& windows, const std::vector<double>& mz);
     std::size_t isolationWindowCount() const { return lanes_.size(); }
@@ -176,6 +176,8 @@ namespace OpenMS::OpenDIA
     /// Hot-loop copies kept contiguous (cache locality; same values): apex RT per window_index_ entry, 1/K0 per precursor.
     std::vector<double> apex_k_, im_;
     std::vector<double> rt_low_, rt_high_;
+    /// Precursors with at least one window, by (m/z, index): lane_() finds its members with a range lookup.
+    std::vector<std::pair<double, std::uint32_t>> by_mz_;
     std::vector<std::uint32_t> by_apex_;  ///< Windows by apex (close order).
     std::size_t close_cursor_ = 0;
     std::vector<std::int32_t> slot_;      ///< Grid slot per window (-1 none).

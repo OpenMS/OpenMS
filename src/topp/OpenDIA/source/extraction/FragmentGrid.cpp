@@ -197,6 +197,12 @@ namespace OpenMS::OpenDIA
     for (std::size_t k = 0; k < window_index_.size(); ++k) apex_k_[k] = windows_[window_index_[k]].rt_apex;
     im_.resize(np);
     for (std::size_t p = 0; p < np; ++p) im_[p] = precursors_[p].im;
+    // m/z index of the precursors with windows (a non-finite m/z never falls inside a lane).
+    for (std::uint32_t p = 0; p < np; ++p)
+    {
+      if (window_offsets_[p + 1] > window_offsets_[p] && std::isfinite(precursors_[p].mz)) by_mz_.emplace_back(precursors_[p].mz, p);
+    }
+    std::sort(by_mz_.begin(), by_mz_.end());
     by_apex_.resize(windows_.size());
     std::iota(by_apex_.begin(), by_apex_.end(), 0u);
     std::sort(by_apex_.begin(), by_apex_.end(), [&](std::uint32_t a, std::uint32_t b)
@@ -221,10 +227,9 @@ namespace OpenMS::OpenDIA
     auto it = lanes_.find(key);
     if (it != lanes_.end()) return it->second;
     Lane lane;
-    for (std::uint32_t p = 0; p < precursors_.size(); ++p)
-    {
-      if (window_offsets_[p + 1] > window_offsets_[p] && precursors_[p].mz >= lo && precursors_[p].mz <= hi) lane.precursors.push_back(p);
-    }
+    // Members: lo <= m/z <= hi. The sort below fixes the order, so the lookup order does not matter.
+    auto first = std::lower_bound(by_mz_.begin(), by_mz_.end(), lo, [](const std::pair<double, std::uint32_t>& e, double v) { return e.first < v; });
+    for (; first != by_mz_.end() && first->first <= hi; ++first) lane.precursors.push_back(first->second);
     std::sort(lane.precursors.begin(), lane.precursors.end(), [&](std::uint32_t x, std::uint32_t y)
     {
       return rt_low_[x] != rt_low_[y] ? rt_low_[x] < rt_low_[y] : x < y;
@@ -440,13 +445,23 @@ namespace OpenMS::OpenDIA
   std::vector<std::int32_t> FragmentGridCollector::isolationIndices(const std::vector<std::pair<double, double>>& iso, const std::vector<double>& mzs)
   {
     std::vector<std::int32_t> out(mzs.size(), -1);
+    // prefix_hi[i]: largest upper bound among iso[0..i]. No window at or before i contains m/z >= prefix_hi[i].
+    std::vector<double> prefix_hi(iso.size());
+    for (std::size_t i = 0; i < iso.size(); ++i) prefix_hi[i] = i == 0 ? iso[i].second : std::max(prefix_hi[i - 1], iso[i].second);
     for (std::size_t p = 0; p < mzs.size(); ++p)
     {
       const double mz = mzs[p];
       auto it = std::upper_bound(iso.begin(), iso.end(), mz, [](double v, const std::pair<double, double>& w) { return v < w.first; });
-      if (it == iso.begin()) continue;
-      --it;
-      if (mz < it->second) out[p] = static_cast<std::int32_t>(it - iso.begin());
+      // Nested windows: the window with the largest lower bound can end below m/z while a wider one contains it.
+      // Walk down to the window with the largest lower bound that contains m/z. prefix_hi stops the walk early.
+      for (std::size_t i = static_cast<std::size_t>(it - iso.begin()); i-- > 0 && prefix_hi[i] > mz;)
+      {
+        if (mz < iso[i].second)
+        {
+          out[p] = static_cast<std::int32_t>(i);
+          break;
+        }
+      }
     }
     return out;
   }

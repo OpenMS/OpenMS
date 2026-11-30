@@ -373,7 +373,9 @@ protected:
       std::vector<std::int64_t> pair_winner(library.pairs, -1);
       for (std::uint32_t p = 0; p < library.precursors.size(); ++p)
       {
-        if (!std::isfinite(best[p])) continue;
+        // Unpaired targets have no decoy partner, so they would win their pair unopposed. They do not compete
+        // (as in the scorer) and keep global q = 1.
+        if (!std::isfinite(best[p]) || library.precursors[p].unpaired) continue;
         auto& w = pair_winner[library.precursors[p].pair];
         if (w < 0 || best[p] > best[w] || (best[p] == best[w] && library.precursors[p].decoy)) w = p;
       }

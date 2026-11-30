@@ -182,7 +182,8 @@ namespace OpenMS::OpenDIA
     /**
       @brief Pooled paired target-decoy competition.
 
-      Precursor winners are the highest-scoring row of each precursor (ties: lower row). Scores of winners are
+      Rows of @p rows at NOT_KEPT (score <= -1e29) or NaN are not eligible. Precursor winners are the highest-scoring
+      eligible row of each precursor (ties: lower row). Scores of winners are
       standardised per fold by the median and 1.4826 MAD of that fold's decoy winners. The better winner of each pair
       competes (ties: the decoy). Winners flagged in Input::unpaired do not compete. Over all folds together
       q = min(1, (D + 1) / T) with a reverse cumulative minimum.

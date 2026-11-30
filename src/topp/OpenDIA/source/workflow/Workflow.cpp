@@ -774,8 +774,22 @@ namespace OpenMS::OpenDIA
       refine.correction[i] = refine.fit.predict(f.data());
     }
     // Training targets get their cross-fitted prediction, so their own first-pass apex does not shift their RT. All
-    // other precursors (decoys included) get the final model, which never saw them either.
+    // other precursors get the final model, which never saw them either (paired decoys of training targets excepted).
     for (std::size_t k = 0; k < train.size(); ++k) refine.correction[train[k]] = refine.out_of_fold[k];
+    // The paired decoy of a training target gets the held-out model of that target's fold. The final model saw the
+    // target's apex, so it would treat the two members of the pair differently.
+    {
+      constexpr std::size_t NONE = std::numeric_limits<std::size_t>::max();
+      std::vector<std::size_t> trained_pair(lib.pairs, NONE);
+      for (std::size_t k = 0; k < train.size(); ++k) trained_pair[lib.precursors[train[k]].pair] = k;
+      for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+      {
+        const auto& p = lib.precursors[i];
+        if (!p.decoy || trained_pair[p.pair] == NONE) continue;
+        const auto f = model.features(p.sequence, p.charge, p.mz);
+        refine.correction[i] = refine.fold_fits.at(folds[trained_pair[p.pair]]).predict(f.data());
+      }
+    }
     const auto p95 = [](std::vector<double> v)
     {
       for (auto& e : v) e = std::abs(e);
@@ -852,6 +866,17 @@ namespace OpenMS::OpenDIA
     std::vector<SearchCandidate>().swap(candidates);
     auto& windows = result.windows;
     const std::size_t n = windows.size();
+    if (n == 0)
+    {
+      // No candidate passed the population filter. The scorer needs folds, so return an empty result with the normal
+      // feature columns (sibling columns included). The result tables are still written.
+      result.feature_names = runFeatureNames();
+      for (const char* nm : {"s_n", "s_co", "s_best", "s_best_d"}) result.feature_names.emplace_back(nm);
+      result.features.clear();
+      say("Scoring: no candidates passed the population filter; run total seconds=" +
+          std::to_string(seconds(t_run)));
+      return;
+    }
 
     // 4. One pass: 6-fragment traces + b/y ions (TraceCollector) and the 12-fragment grid (FragmentGridCollector).
     const auto t_extract = std::chrono::steady_clock::now();
@@ -986,15 +1011,32 @@ namespace OpenMS::OpenDIA
       for (const auto& w : windows) ++windows_of[local_of[w.precursor]];
       std::vector<std::uint32_t> group_of(local_precursors.size(), 0);
       std::size_t acc = 0, g = 0;
-      // Groups hold whole isolation windows (the precursor isolation index is nondecreasing in m/z), so the interference
-      // features, which link windows of one isolation window only, are computed inside the group.
-      std::int32_t last_isolation = -1;
-      for (const std::uint32_t l : by_mz)
+      // Groups hold whole isolation windows, so the interference features, which link windows of one isolation window
+      // only, are computed inside the group. The isolation index is nondecreasing in m/z unless windows nest, so a cut
+      // also needs every isolation window seen so far to end before it (last_at: last m/z rank of each index).
+      std::vector<std::size_t> last_at;
+      for (std::size_t r = 0; r < by_mz.size(); ++r)
       {
+        const std::int32_t iso = resolver_precursors[by_mz[r]].isolation;
+        if (iso < 0) continue;
+        if (last_at.size() <= static_cast<std::size_t>(iso)) last_at.resize(static_cast<std::size_t>(iso) + 1, 0);
+        last_at[static_cast<std::size_t>(iso)] = r;
+      }
+      std::int32_t last_isolation = -1;
+      std::size_t reach = 0;  // largest last_at of the isolation indices before the current rank
+      bool any_isolation = false;
+      for (std::size_t r = 0; r < by_mz.size(); ++r)
+      {
+        const std::uint32_t l = by_mz[r];
         const std::int32_t iso = resolver_precursors[l].isolation;
-        const bool may_cut = iso >= 0 && iso != last_isolation;
+        const bool may_cut = iso >= 0 && iso != last_isolation && (!any_isolation || reach < r);
         if (may_cut && g + 1 < group_count && acc * group_count >= (g + 1) * n) ++g;
-        if (iso >= 0) last_isolation = iso;
+        if (iso >= 0)
+        {
+          last_isolation = iso;
+          reach = std::max(reach, last_at[static_cast<std::size_t>(iso)]);
+          any_isolation = true;
+        }
         group_of[l] = static_cast<std::uint32_t>(g);
         acc += windows_of[l];
       }
@@ -1189,8 +1231,18 @@ namespace OpenMS::OpenDIA
       }
       else
       {
-        std::vector<std::thread> pool;
-        for (std::size_t t = 0; t < parallel; ++t) pool.emplace_back(worker);
+        // std::jthread joins on destruction: if a later worker fails to start, the started ones stop at their next
+        // group and are joined before the state they reference goes away. The startup error then propagates.
+        std::vector<std::jthread> pool;
+        try
+        {
+          for (std::size_t t = 0; t < parallel; ++t) pool.emplace_back(worker);
+        }
+        catch (...)
+        {
+          failed = true;
+          throw;
+        }
         for (auto& t : pool) t.join();
       }
       for (const auto& e : errors)

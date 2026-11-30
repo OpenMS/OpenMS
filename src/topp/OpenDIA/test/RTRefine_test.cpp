@@ -97,6 +97,10 @@ int main()
     require(near(a.alpha, 0.01, 1e-12), "smallest alpha chosen on noise-free data");
     require(a.training == seqs.size() && a.correction.size() == seqs.size() && a.out_of_fold.size() == seqs.size(), "result sizes");
     for (std::size_t i = 0; i < seqs.size(); ++i) require(near(a.out_of_fold[i], ys[i], 0.1), "out-of-fold close");
+    // The held-out model of each fold reproduces the out-of-fold prediction of its rows (used for paired decoys).
+    require(a.fold_fits.size() == 5, "one held-out model per fold");
+    for (std::size_t i = 0; i < seqs.size(); ++i)
+      require(near(a.fold_fits[folds[i]].predict(xs.data() + rows[i] * d), a.out_of_fold[i], 1e-9), "held-out model matches out-of-fold");
 
     // A shuffled, sparse training subset must preserve arithmetic order when packed densely.
     // Include library-only tokens to ensure the vocabulary is still built from every row.
