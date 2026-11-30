@@ -122,4 +122,18 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_17_input.mzML" A
       -lib ${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
       -out_dir ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA_duplicate)
   set_tests_properties(OpenDIA_rejects_duplicate_run_names PROPERTIES WILL_FAIL TRUE)
+  # A run that fails does not stop the job: each run is attempted and reported. With every run failing, the job fails.
+  add_test(NAME OpenDIA_attempts_every_run
+    COMMAND $<TARGET_FILE:OpenDIA>
+      -in ${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_17_input.mzML ${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_1_input.mzML
+      -lib ${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
+      -out_dir ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA_every_run)
+  set_tests_properties(OpenDIA_attempts_every_run PROPERTIES PASS_REGULAR_EXPRESSION
+    "run OpenSwathWorkflow_17_input.mzML failed.*run OpenSwathWorkflow_1_input.mzML failed.*No run could be analyzed")
+  add_test(NAME OpenDIA_fails_when_every_run_fails
+    COMMAND $<TARGET_FILE:OpenDIA>
+      -in ${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_17_input.mzML ${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_1_input.mzML
+      -lib ${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
+      -out_dir ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA_every_run_fails)
+  set_tests_properties(OpenDIA_fails_when_every_run_fails PROPERTIES WILL_FAIL TRUE)
 endif()
