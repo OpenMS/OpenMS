@@ -6,8 +6,10 @@ or external identifications are used.
 ## One command: `OpenDIA`
 
 ```
-OpenDIA -in run1.raw run2.raw ... -lib library.pqp [-scoring_lib library12.pqp] -out_dir results -threads 8
+OpenDIA -in run1.raw run2.raw ... -lib library.pqp [-library:scoring_lib library12.pqp] -out_dir results -threads 8
 ```
+
+The OpenDIA-specific options are grouped into the `library`, `fasta`, `calibration`, `extraction`, `scoring`, and `report` TOPP sections. Shared OpenMS options such as `-debug`, `-threads`, `-log`, and `-no_progress` remain at the top level. Resource-heavy and experimental controls are marked advanced and stay out of the normal parameter view, while remaining available in the generated INI and extended help.
 
 ### Logging
 
@@ -20,13 +22,13 @@ and scorer diagnostics.
 Per run:
 1. **Calibration**, identification-free: library RT to run RT map and tolerance, fragment m/z offset and fitted ppm
    tolerance, 1/K0 line, peak-boundary cap. A windowed second pass runs when the whole-run pass finds too few anchors.
-   The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-im_tolerance_scale`, with
-   +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-im_tolerance_scale 1` restores
+   The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
+   +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
    the calibrated width.
 2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 5 peaks per precursor.
 3. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
 4. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
-   `-trace_tolerance_ppm`) and apex b/y ions, and the 12-fragment grid of every window. A grid is held only while its
+   `-scoring:trace_tolerance_ppm`) and apex b/y ions, and the 12-fragment grid of every window. A grid is held only while its
    window is open.
 5. **49 scorer features**:
    - search 4, boundary 5, b/y ions 2, 12-fragment evidence 6, fragment deficit 3, shared-signal interference 4;
@@ -42,56 +44,56 @@ Per run:
    - Hard-negative GBM rescoring: three cross-fitted histogram gradient boosting rounds on the final features, trained
      on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors. Its scores and q-values are final.
 7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own q ≤ 0.01 IDs, then steps
-   2-6 run again with corrected RTs and a narrower RT window (`-no_rt_refine` skips it, about half the wall time).
+   2-6 run again with corrected RTs and a narrower RT window (`-calibration:no_rt_refine` skips it, about half the wall time).
 
-Decoys come from the library, or with `-decoys predict` (`-decoy_model_dir`, `-decoy_cache`) pseudo-reversed decoys are
+Decoys come from the library, or with `-library:decoys predict` (`-library:decoy_model_dir`, `-library:decoy_cache`) pseudo-reversed decoys are
 predicted like the targets.
 
 **FASTA library** (`-fasta` instead of `-lib`; needs a WITH_ONNX build):
 
 ```
-OpenDIA -in run1.d run2.d ... -fasta human.fasta -prefilter_pairs K -out_dir results -threads 16
+OpenDIA -in run1.d run2.d ... -fasta human.fasta -fasta:prefilter_pairs K -out_dir results -threads 16
 ```
 
 One fixed library is built for all runs, then the analysis runs on it unchanged.
-1. **Candidates.** OpenMS digestion (`-enzyme` Trypsin/P, `-missed_cleavages` 1, `-min_length`/`-max_length` 7-30)
-   and modifications (`-fixed_mods` Carbamidomethyl (C), `-variable_mods` Oxidation (M), `-max_variable_mods` 1) give
+1. **Candidates.** OpenMS digestion (`-fasta:enzyme` Trypsin/P, `-fasta:missed_cleavages` 1, `-fasta:min_length`/`-fasta:max_length` 7-30)
+   and modifications (`-fasta:fixed_mods` Carbamidomethyl (C), `-fasta:variable_mods` Oxidation (M), `-fasta:max_variable_mods` 1) give
    target peptidoforms, each with every protein it occurs in. Each target gets one pseudo-reversed decoy (the
-   `decoySequences` rule, shared code), and each pair is kept at every charge (`-min_charge`/`-max_charge` 2-4) at which
-   the target m/z is in `-min_mz`/`-max_mz` (400-1200). A target with no admissible decoy, or whose decoy equals a
+   `decoySequences` rule, shared code), and each pair is kept at every charge (`-fasta:min_charge`/`-fasta:max_charge` 2-4) at which
+   the target m/z is in `-fasta:min_mz`/`-fasta:max_mz` (400-1200). A target with no admissible decoy, or whose decoy equals a
    target or an earlier decoy, is dropped. The library holds complete pairs only. Only residue modifications with a
    UniMod formula are accepted: a terminal modification leaves no pseudo-reversed decoy.
 2. **Coordinates.** PeptDeep RT for every peptidoform (library RT = 100 x PeptDeep RT; the calibration maps any
-   monotone scale) and, with `-library_im` (auto: for `.d` runs), CCS converted to 1/K0 for every precursor.
+   monotone scale) and, with `-fasta:library_im` (auto: for `.d` runs), CCS converted to 1/K0 for every precursor.
 3. **Survey library** (`<stem>.candidates.parquet`): 6 theoretical fragments per precursor (y1+ ordinal 3 to n-1, the 6
    closest to y7, topped up with b1+ closest to b5). Up to 40,000 calibration panel pairs (charge 2, no variable
    modification or missed cleavage, length 7-20, even stride over RT) get their top 6 predicted fragments instead, and
    only they calibrate.
-4. **Survey** (`-prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
+4. **Survey** (`-fasta:prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
    scoring. Each pair's statistic is the largest search co-elution of its target *or* decoy over all runs, so targets
    and decoys are selected alike. The K pairs with the largest statistic > 0 are kept (ties by FNV-1a of the target
-   TRAML_ID). `<stem>.survey.<key hash>.tsv` holds every pair's target and decoy statistic. `K = 0` predicts every pair.
-5. **Final library**: PeptDeep MS2 (`-instrument` auto: timsTOF for `.d`, SciexTOF for `.wiff`, QE otherwise; `-nce` 30)
+   TRAML_ID). `<stem>.survey.tsv` holds every pair's target and decoy statistic. `K = 0` predicts every pair.
+5. **Final library**: PeptDeep MS2 (`-fasta:instrument` auto: timsTOF for `.d`, SciexTOF for `.wiff`, QE otherwise; `-fasta:nce` 30)
    for both members of each kept pair. b/y ions of ordinal >= 3, fragment charge <= max(1, min(2, z - 1)), m/z in
-   `-fragment_min_mz`/`-fragment_max_mz` (200-1800), top `-fragments` (12) by intensity. A pair is dropped if a member
+   `-fasta:fragment_min_mz`/`-fasta:fragment_max_mz` (200-1800), top `-fasta:fragments` (12) by intensity. A pair is dropped if a member
    has fewer than 3. `<stem>.library.parquet` holds them all (scoring uses the top 12) and
    `<stem>.library.search.parquet` the top 6 (search).
 
 Every file has a `.key` next to it (FASTA SHA-1, settings, model SHA-1s, OpenMS revision; for the survey and final
 library also the search settings, K and each run's path and size). A file whose key matches is reused, so a study pays
-for prediction once (`-library_cache`, default `out_dir`). `-survey_only` stops after the survey and logs the full survey path (the file name holds the key hash).
+for prediction once (`-fasta:library_cache`, default `out_dir`). `-fasta:survey_only` stops after the survey.
 
 Caveat: the survey uses the same runs as the analysis. Selection by max(target, decoy) keeps a null pair's target and
 decoy exchangeable, and this behavior is checked on entrapment data.
 
-**Library format.** `-lib` and `-scoring_lib` take a PQP or an OpenDIA Parquet library (`.parquet`). A PQP of at least
+**Library format.** `-lib` and `-library:scoring_lib` take a PQP or an OpenDIA Parquet library (`.parquet`). A PQP of at least
 100,000 fragments is converted once, without any option: `<stem>.opendia.parquet` is written next to it (temporary name,
 then rename) and later runs read it instead while the PQP keeps its size and modification time. If the directory is
 not writable the PQP is read each run. Both formats give the same in-memory library, so results are byte-identical.
 The Parquet file (schema version 1, zstd) has one row per fragment in library order: precursor index, ID, TRAML_ID,
 decoy, m/z, charge, library RT and 1/K0, sequence, proteins, transition ID, product m/z, intensity, ion type, ordinal,
 charge and intensity rank within the precursor; precursors without fragments are one row without a fragment.
-`-decoys predict` still needs a PQP.
+`-library:decoys predict` still needs a PQP.
 
 **Library memory.** Parquet inputs and valid automatic caches are decoded one row group at a time into a compact
 analysis table. Search fragments retain only m/z, intensity and the numeric transition ID. Precursor IDs and protein
@@ -122,10 +124,10 @@ areas are unchanged by the export layer.
 | `protein_groups.tsv`, `protein_group_matrix.tsv` | Protein-group evidence and target protein-group quantities |
 | `<run>.calibration.json` | Full calibration sidecar |
 | `parameters.ini` | Effective CLI parameters, including libraries, seed, threads and reporting cuts |
-| `<run>.xipm`, with `-peakmaps_out` | Optional measured MS1/MS2 peak maps for visualization |
-| `<run>.features.tsv`, with `-features_out` | Optional scorer-feature dump |
+| `<run>.xipm`, with `-report:peakmaps_out` | Optional measured MS1/MS2 peak maps for visualization |
+| `<run>.features.tsv`, with `-report:features_out` | Optional scorer-feature dump |
 
-`-output_format tsv|parquet|both` chooses the high-level table/matrix formats. The default is TSV. QPX and XIPM
+`-report:output_format tsv|parquet|both` chooses the high-level table/matrix formats. The default is TSV. QPX and XIPM
 remain Parquet regardless of this option. The precursor table includes original precursor ID, modified and
 unmodified sequence, charge, proteins, available genes, RT apex/start/end in seconds, raw MS2 area, discriminant
 score, decoy status, run/global precursor q-values, all-context peptide/protein q-values, p-values and PEPs, and reporting pass flags. Missing
@@ -133,9 +135,9 @@ annotations and unestimable level q-values are `NA` in TSV or null in Parquet, n
 
 ### Configurable reporting filters
 
-`-q 0.01`, `-peptide_q 0.01` and `-protein_q 0.01` are the defaults. Precursor quantities require both run-level
+`-report:q 0.01`, `-report:peptide_q 0.01` and `-report:protein_q 0.01` are the defaults. Precursor quantities require both run-level
 and global precursor cuts. Peptide/protein quantities require their selected-context and global cuts in addition.
-`-inference_context run-specific|experiment-wide` selects the reporting context (default `run-specific`). All three
+`-report:inference_context run-specific|experiment-wide` selects the reporting context (default `run-specific`). All three
 contexts remain exported, and explicit run-specific columns never change meaning with this option. These options
 filter reports and quantities, not the underlying candidate evidence.
 
@@ -168,9 +170,9 @@ library's predicted fragment intensities are never presented as measured fragmen
 
 ### Optional visualization evidence
 
-`-peakmaps_out` writes native OpenMS `.xipm` peak maps from a separate spectrum replay after final scoring, while
-the run-local cache is still available. `-peakmaps_q` selects run-level precursor winners (default 0.01),
-`-peakmaps_rt_padding` adds seconds around each winning RT boundary (default 15), and `-peakmaps_decoys` includes
+`-report:peakmaps_out` writes native OpenMS `.xipm` peak maps from a separate spectrum replay after final scoring, while
+the run-local cache is still available. `-report:peakmaps_q` selects run-level precursor winners (default 0.01),
+`-report:peakmaps_rt_padding` adds seconds around each winning RT boundary (default 15), and `-report:peakmaps_decoys` includes
 passing decoys. Maps contain actual m/z, RT, available mobility and intensity samples for precursor MS1 and search
 fragment MS2 channels. This is optional additional I/O, not another scoring pass. Without the flag there is no
 peak-map extraction overhead. XIPM is separate from QPX for now, with candidate identifiers linking the evidence.
