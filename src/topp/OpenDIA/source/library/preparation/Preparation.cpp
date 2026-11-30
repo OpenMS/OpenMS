@@ -147,7 +147,7 @@ namespace OpenMS::OpenDIA::Preparation
         throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
           "Decoy prediction needs at least 20 targets with annotated b/y transitions to estimate the "
           "collision energy and instrument. Supply a library with at least 20 such targets, or use "
-          "-decoys library if the library already contains decoys.");
+          "-library:decoys library if the library already contains decoys.");
       }
       std::vector<const Compound*> sample;
       for (Size i = 0; i < sample_size; ++i) sample.push_back(annotated[i * annotated.size() / sample_size]);

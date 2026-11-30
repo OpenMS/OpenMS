@@ -15,7 +15,9 @@ The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `c
 
 The default `-debug 0` output is a concise run summary. It reports library construction or loading, run progress,
 calibration anchors and fit quality, calibrated RT/mass/mobility tolerances, candidate search and scoring totals,
-one-percent-FDR precursor/peptide/protein counts, output timing, and the overall analysis time. Use `-debug 1` through
+one-percent-FDR precursor/peptide/protein counts and output timing. The `Overall` line reports `run_seconds`. This
+value is the sum of the per-run analysis times. It does not include library preparation, QPX export or report
+writing. Use `-debug 1` through
 `-debug 9` for stage details without memory diagnostics, or `-debug 10` for the full diagnostic log including memory
 and scorer diagnostics.
 
@@ -43,8 +45,20 @@ Per run:
    - Sibling rescoring: the sibling features are computed from those out-of-fold scores and the network scores again.
    - Hard-negative GBM rescoring: three cross-fitted histogram gradient boosting rounds on the final features, trained
      on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors. Its scores and q-values are final.
-7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own q ≤ 0.01 IDs, then steps
-   2-6 run again with corrected RTs and a narrower RT window (`-calibration:no_rt_refine` skips it, about half the wall time).
+7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed
+   q ≤ 0.01. `-report:q` does not change this cut. Then steps 2-6 run again with corrected RTs and a narrower RT
+   window (`-calibration:no_rt_refine` skips it, about half the wall time). The second pass adds four claim-competition
+   features (`cc_*`).
+
+**Claim competition.** The second pass lets a strong first-pass result claim shared fragment signal from a weaker
+candidate. A precursor can claim only if its first-pass pair winner has q ≤ 0.01. Targets and decoys follow the same
+rule. The fixed cut q = 0.01 only selects the claimants. It does not depend on `-report:q`. A claimant ranks by its
+first-pass score. It can claim from a window only if its rank is higher than the rank of the window's own precursor.
+A precursor that is not a claimant has no rank, so every claimant ranks above it. Precursors of one peptide family share
+`family_seed` (the unmodified target sequence). This includes the decoy of a target, its charge states and its modified
+forms. A precursor cannot claim from a window of its own family. The rule uses no label other than the first-pass
+q-value. It does not use the target or decoy status. Thus targets and decoys compete with the same chance, and the
+paired target-decoy competition stays valid.
 
 Decoys come from the library, or with `-library:decoys predict` (`-library:decoy_model_dir`, `-library:decoy_cache`) pseudo-reversed decoys are
 predicted like the targets.
@@ -64,16 +78,19 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    target or an earlier decoy, is dropped. The library holds complete pairs only. Only residue modifications with a
    UniMod formula are accepted: a terminal modification leaves no pseudo-reversed decoy.
 2. **Coordinates.** PeptDeep RT for every peptidoform (library RT = 100 x PeptDeep RT; the calibration maps any
-   monotone scale) and, with `-fasta_library:library_im` (auto: for `.d` runs), CCS converted to 1/K0 for every precursor.
-3. **Survey library** (`<stem>.candidates.parquet`): 6 theoretical fragments per precursor (y1+ ordinal 3 to n-1, the 6
-   closest to y7, topped up with b1+ closest to b5). Up to 40,000 calibration panel pairs (charge 2, no variable
-   modification or missed cleavage, length 7-20, even stride over RT) get their top 6 predicted fragments instead, and
-   only they calibrate.
+   monotone scale) and, with `-fasta_library:library_im` (auto: for Bruker `.d` and `.d.zip` runs), CCS converted to 1/K0 for every precursor.
+3. **Survey library** (`<stem>.candidates.<key hash>.parquet`): every pair gets its top 6 PeptDeep fragments. Up to
+   40,000 calibration panel pairs (charge 2, no variable modification or
+   missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate.
 4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
-   scoring. Each pair's statistic is the largest search co-elution of its target *or* decoy over all runs, so targets
-   and decoys are selected alike. The K pairs with the largest statistic > 0 are kept (ties by FNV-1a of the target
-   TRAML_ID). `<stem>.survey.tsv` holds every pair's target and decoy statistic. `K = 0` predicts every pair.
-5. **Final library**: PeptDeep MS2 (`-fasta_library:instrument` auto: timsTOF for `.d`, SciexTOF for `.wiff`, QE otherwise; `-fasta_library:nce` 30)
+   scoring. Each pair's raw statistic is the largest search co-elution of its target *or* decoy over all runs. Thus
+   targets and decoys are selected alike. `<stem>.survey.tsv` holds every pair's target and decoy statistic. Then
+   OpenDIA pools the statistic. A pair gets the largest statistic of its charge siblings (same target modified
+   sequence). It also gets 0.5 × the protein evidence. The protein evidence is the largest mean of the top 3 pair
+   statistics over the pair's proteins. The pooling uses only target attributes, so it is symmetric in target and
+   decoy. The K pairs with the largest pooled statistic > 0 are kept (ties by FNV-1a of the target TRAML_ID). The panel
+   pairs are always kept. `K = 0` runs no survey and predicts every pair.
+5. **Final library**: PeptDeep MS2 (`-fasta_library:instrument` auto: timsTOF for Bruker `.d` and `.d.zip`, SciexTOF for `.wiff`, QE otherwise; `-fasta_library:nce` 30)
    for both members of each kept pair. b/y ions of ordinal >= 3, fragment charge <= max(1, min(2, z - 1)), m/z in
    `-fasta_library:fragment_min_mz`/`-fasta_library:fragment_max_mz` (200-1800), top `-fasta_library:fragments` (12) by intensity. A pair is dropped if a member
    has fewer than 3. `<stem>.library.parquet` holds them all (scoring uses the top 12) and
