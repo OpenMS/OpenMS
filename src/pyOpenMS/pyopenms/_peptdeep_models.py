@@ -9,7 +9,8 @@ then on. A model whose checksum does not match is never used.
 Where a model is looked for, in this order:
 
 1. ``$PYOPENMS_PEPTDEEP_MODEL_DIR/<file>`` -- a directory you filled yourself (e.g. offline or on a
-   cluster without internet access; see :func:`download_peptdeep_models`)
+   cluster without internet access; see :func:`download_peptdeep_models`). If the variable is set, only
+   this directory is used: a missing or corrupted model there is an error, never a download.
 2. ``$OPENMS_DATA_PATH/models/<file>`` -- an OpenMS installation that ships the models
 3. the cache, ``$PYOPENMS_CACHE_DIR/models`` if set, otherwise the platform's user cache directory
    (``~/.cache/pyopenms/models`` on Linux, ``~/Library/Caches/pyopenms/models`` on macOS,
@@ -57,11 +58,15 @@ def _manifest() -> Dict[str, str]:
         path = share / "models" / MANIFEST_NAME
         if path.is_file():
             checksums = {}
-            for line in path.read_text(encoding="utf-8").splitlines():
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 if not line.strip() or line.startswith("#"):
                     continue
-                name, sha256 = line.split("\t")
-                checksums[name.strip()] = sha256.strip().lower()
+                # as src/openms/CMakeLists.txt reads it: file<TAB>sha256 (lower-case hex)
+                fields = line.split("\t")
+                if len(fields) != 2 or not fields[0] or len(fields[1]) != 64 or fields[1].strip("0123456789abcdef"):
+                    raise RuntimeError("Malformed line %d in %s: %r (expected file<TAB>sha256, 64 lower-case hex digits)"
+                                       % (number, path, line))
+                checksums[fields[0]] = fields[1]
             return checksums
     raise RuntimeError(
         "The PeptDeep model list (models/%s) is missing from the OpenMS share directory (%s); "
@@ -137,10 +142,21 @@ def peptdeep_model_path(model: str, download: bool = True) -> str:
         raise ValueError("Unknown PeptDeep model '%s'; known: %s" % (model, ", ".join(sorted(MODELS))))
     sha256 = checksums[name]
 
-    candidates = []
+    # a directory set aside for the models is meant to be used: a missing or wrong file there is an error, rather
+    # than a download (on an offline machine, a timeout) that does not mention it
     if os.environ.get("PYOPENMS_PEPTDEEP_MODEL_DIR"):
-        candidates.append(Path(os.environ["PYOPENMS_PEPTDEEP_MODEL_DIR"]) / name)
-    candidates += [share / "models" / name for share in _share_dirs()]
+        own = Path(os.environ["PYOPENMS_PEPTDEEP_MODEL_DIR"]) / name
+        if not own.is_file():
+            raise RuntimeError(
+                "The PeptDeep model %s is not in PYOPENMS_PEPTDEEP_MODEL_DIR (%s); put it there (e.g. with "
+                "pyopenms.download_peptdeep_models(%r)) or unset the variable." % (name, own, str(own.parent)))
+        actual = _sha256(own)
+        if actual != sha256:
+            raise RuntimeError("%s in PYOPENMS_PEPTDEEP_MODEL_DIR has SHA256 %s, expected %s; replace it."
+                               % (own, actual, sha256))
+        return str(own)
+
+    candidates = [share / "models" / name for share in _share_dirs()]
     cached = peptdeep_model_cache_dir() / name
     candidates.append(cached)
 

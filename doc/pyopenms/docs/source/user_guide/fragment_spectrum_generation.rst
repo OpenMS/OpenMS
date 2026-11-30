@@ -216,10 +216,19 @@ of the :py:class:`~.TheoreticalSpectrumGenerator` (b and y ions of charge 1 and 
     y6+     702.3669 1.00
     y7+     831.4094 0.06
 
-Fragments that contain a phosphorylated serine or threonine also get a peak for the loss of
-phosphoric acid, as predicted by the model (e.g. ``y7-H3O4P1+``); for phosphopeptides this is often
-the most intense peak. As in AlphaPeptDeep, no other modification gets such a neutral-loss peak.
-Pass ``modloss=False`` to get only the b and y ions.
+The model also predicts the loss of phosphoric acid from fragments that contain a phosphorylated
+serine or threonine. Like AlphaPeptDeep's own defaults (and OpenMS' ProSE), :py:meth:`~.PeptDeepMS2Inference.predictSpectra`
+leaves these neutral-loss peaks out unless you pass ``modloss=True``; they are then named like
+``y7-H3O4P1+``, and for phosphopeptides they are often the most intense peaks. No other modification
+gets such a peak.
+
+To predict once and build spectra later (e.g. after filtering), decode the arrays of
+:py:meth:`~.PeptDeepMS2Inference.predictMS2` with :py:meth:`~.PeptDeepMS2Inference.toSpectrum`:
+
+.. code-block:: python
+
+    predictions = ms2.predictMS2(peptides, charges=2, nce=30, instrument="Lumos")
+    spec = oms.PeptDeepMS2Inference.toSpectrum(peptides[0], 2, predictions[0])
 
 The model was trained on a few instrument classes, which :py:meth:`PeptDeepInstrument.names` lists
 (``QE``, ``Lumos``, ``timsTOF``, ``SciexTOF``, ``ThermoTOF``). Other instruments are predicted as the

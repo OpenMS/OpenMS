@@ -10,6 +10,7 @@
 #include <OpenMS/ML/PEPTDEEP/PeptDeepUtils.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
+#include <OpenMS/CHEMISTRY/TheoreticalSpectrumGenerator.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
@@ -475,7 +476,7 @@ START_SECTION(PeptDeepMS2Inference)
 
 END_SECTION
 
-START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::string>& peptides, const std::vector<int>& charges, const std::vector<float>& nces, const std::vector<int64_t>& instrument_indices, double min_intensity = 0.01, bool modloss = true))
+START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::string>& peptides, const std::vector<int>& charges, const std::vector<float>& nces, const std::vector<int64_t>& instrument_indices, double min_intensity = 0.01, bool modloss = false))
     PeptDeepMS2Inference ms2_engine(ms2_model);
     const int64_t qe = ML::instrumentIndex("QE");
 
@@ -523,7 +524,7 @@ START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::stri
     // min_intensity 0 keeps every fragment predicted above zero, so more than the default 0.01
     TEST_EQUAL(ms2_engine.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, {qe}, 0.0)[0].size() >= z2.size(), true)
     // modified peptides: the modification moves the fragment m/z
-    const MSSpectrum ox = ms2_engine.predictSpectra({"PEPTM(Oxidation)IDEK"}, {2}, {30.0f}, {qe}, 0.0)[0];
+    const MSSpectrum ox = ms2_engine.predictSpectra({"PEPTM(Oxidation)IDEK"}, {2}, {30.0f}, {qe}, 0.0, true)[0];
     TEST_EQUAL(ox.getName(), "PEPTM(Oxidation)IDEK/2")
 
     auto loss_peaks = [](const MSSpectrum& s) {
@@ -539,7 +540,7 @@ START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::stri
     // modloss: the fragments that contain a phosphorylated S lose H3PO4; in PEPS(Phospho)TIDEK these are b4-b8 and
     // y6-y8, and the base peak is y7 - H3PO4 (Python ONNX Runtime reference)
     const int64_t lumos = ML::instrumentIndex("Lumos");
-    const MSSpectrum phospho = ms2_engine.predictSpectra({"PEPS(Phospho)TIDEK"}, {2}, {30.0f}, {lumos}, 0.0)[0];
+    const MSSpectrum phospho = ms2_engine.predictSpectra({"PEPS(Phospho)TIDEK"}, {2}, {30.0f}, {lumos}, 0.0, true)[0];
     const vector<std::string> losses = loss_peaks(phospho);
     TEST_EQUAL(losses.empty(), false)
     for (const std::string& name : losses)
@@ -561,7 +562,62 @@ START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::stri
     TEST_EQUAL(phospho_plain.size(), phospho.size() - losses.size())
     TEST_REAL_SIMILAR(std::max_element(phospho_plain.begin(), phospho_plain.end(), [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); })->getIntensity(), 1.0)
 
+    // modloss is off by default (as in peptdeep, ProSE and PeptDeepRescoring)
+    const MSSpectrum phospho_default = ms2_engine.predictSpectra({"PEPS(Phospho)TIDEK"}, {2}, {30.0f}, {lumos}, 0.0)[0];
+    TEST_EQUAL(phospho_default.size(), phospho_plain.size())
+    TEST_EQUAL(loss_peaks(phospho_default).empty(), true)
+
     TEST_EXCEPTION(Exception::IllegalArgument, ms2_engine.predictSpectra({"PEPTIDEK"}, {0}, {30.0f}, {qe}))
+END_SECTION
+
+START_SECTION(static MSSpectrum toSpectrum(const AASequence& peptide, int charge, const std::vector<float>& prediction, double min_intensity = 0.01, bool modloss = false))
+    PeptDeepMS2Inference ms2_engine(ms2_model);
+    const int64_t lumos = ML::instrumentIndex("Lumos");
+    const vector<string> peptides = {"PEPTIDEK", "AGHS(Phospho)EWQK", "PEPS(Phospho)TIDEK"};
+    const vector<int> charges = {2, 3, 1};
+    const vector<vector<float>> predictions = ms2_engine.predictMS2(peptides, {2.0f, 3.0f, 1.0f}, {30.0f, 30.0f, 30.0f}, {lumos, lumos, lumos});
+    for (const bool modloss : {false, true})
+    {
+      const vector<MSSpectrum> spectra = ms2_engine.predictSpectra(peptides, charges, {30.0f, 30.0f, 30.0f}, {lumos, lumos, lumos}, 0.01, modloss);
+      for (Size i = 0; i < peptides.size(); ++i)
+      {
+        // predictSpectra() is predictMS2() followed by toSpectrum()
+        const MSSpectrum decoded = PeptDeepMS2Inference::toSpectrum(AASequence::fromString(peptides[i]), charges[i], predictions[i], 0.01, modloss);
+        TEST_EQUAL(decoded == spectra[i], true)
+      }
+    }
+
+    // the m/z and names are TheoreticalSpectrumGenerator's: of every b/y ion of charge 1 and 2 it makes, the predicted ones
+    const MSSpectrum all = PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEK"), 2, predictions[0], 0.0);
+    Param p = TheoreticalSpectrumGenerator().getParameters();
+    p.setValue("add_first_prefix_ion", "true");
+    p.setValue("add_metainfo", "true");
+    TheoreticalSpectrumGenerator generator;
+    generator.setParameters(p);
+    PeakSpectrum theoretical;
+    generator.getSpectrum(theoretical, AASequence::fromString("PEPTIDEK"), 1, 2);
+    std::map<std::string, double> mz_of;
+    for (Size t = 0; t < theoretical.size(); ++t) { mz_of[theoretical.getStringDataArrays()[0][t]] = theoretical[t].getMZ(); }
+    for (Size i = 0; i < all.size(); ++i)
+    {
+      TEST_EQUAL(all[i].getMZ(), mz_of.at(all.getStringDataArrays()[0][i])) // exactly
+    }
+
+    // fragments at exactly min_intensity are left out (as ProSE leaves out those at 0.01)
+    vector<float> synthetic(7 * PeptDeepMS2Inference::ION_CHANNELS, 0.0f);
+    synthetic[PeptDeepMS2Inference::ionIndex(8, 'y', 2, 1)] = 1.0f;
+    synthetic[PeptDeepMS2Inference::ionIndex(8, 'b', 1, 1)] = 0.5f;
+    synthetic[PeptDeepMS2Inference::ionIndex(8, 'b', 2, 1)] = 0.25f;
+    TEST_EQUAL(PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEK"), 2, synthetic, 0.5).size(), 1)
+    TEST_EQUAL(PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEK"), 2, synthetic, 0.25).size(), 2)
+    TEST_EQUAL(PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEK"), 2, synthetic, 0.0).size(), 3)
+    // no predicted intensity: no peaks, but the precursor
+    const MSSpectrum empty = PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEK"), 2, vector<float>(56, 0.0f));
+    TEST_EQUAL(empty.empty(), true)
+    TEST_EQUAL(empty.getPrecursors().size(), 1)
+
+    TEST_EXCEPTION(Exception::InvalidValue, PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEKK"), 2, predictions[0]))
+    TEST_EXCEPTION(Exception::IllegalArgument, PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEK"), 0, predictions[0]))
 END_SECTION
 
 START_SECTION(PeptDeepMS2Inference refuses MS2 output layouts it cannot decode)

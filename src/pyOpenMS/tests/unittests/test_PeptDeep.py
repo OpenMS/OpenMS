@@ -143,13 +143,45 @@ def test_download_all_to_directory(fake_models, tmp_path):
     assert paths == [str(tmp_path / "offline" / "fake_model.onnx")]
 
 
-def test_unknown_model():
+@pytest.fixture
+def manifest():
+    """The installed model list; a build without share data (NO_SHARE) has none."""
+    try:
+        return models._manifest()
+    except RuntimeError as e:
+        pytest.skip(str(e))
+
+
+def test_unknown_model(manifest):
     with pytest.raises(ValueError, match="Unknown PeptDeep model"):
         models.peptdeep_model_path("nonexistent")
 
 
-def test_manifest_lists_the_models():
-    assert set(models.MODELS.values()) <= set(models._manifest())
+def test_manifest_lists_the_models(manifest):
+    assert set(models.MODELS.values()) <= set(manifest)
+
+
+@pytest.mark.parametrize("line", ["fake_model.onnx\t%s\t" % ("0" * 64), "fake_model.onnx %s" % ("0" * 64),
+                                  "fake_model.onnx\t%s" % ("A" * 64), "fake_model.onnx\tabc"])
+def test_malformed_manifest(fake_models, line):
+    (fake_models["share"] / "models" / models.MANIFEST_NAME).write_text(line + "\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Malformed line 1"):
+        models.peptdeep_model_path("fake_model.onnx")
+
+
+def test_model_dir_is_used_exclusively(fake_models, tmp_path, monkeypatch):
+    """A model directory that is set but lacks the model (or has a corrupted one) is an error, not a download."""
+    def no_download(*args):
+        raise AssertionError("downloaded")
+    monkeypatch.setattr(models, "_download", no_download)
+    own = tmp_path / "own"
+    own.mkdir()
+    monkeypatch.setenv("PYOPENMS_PEPTDEEP_MODEL_DIR", str(own))
+    with pytest.raises(RuntimeError, match="not in PYOPENMS_PEPTDEEP_MODEL_DIR"):
+        models.peptdeep_model_path("fake_model.onnx")
+    (own / "fake_model.onnx").write_bytes(b"truncated")
+    with pytest.raises(RuntimeError, match="has SHA256"):
+        models.peptdeep_model_path("fake_model.onnx")
 
 
 # --------------------------------------------------------------------------------------------
@@ -218,7 +250,7 @@ def test_predict_spectra_inputs(ms2):
 @needs_onnx
 def test_predict_spectra_modloss(ms2):
     """Phosphorylated S/T fragments lose H3PO4 (peptdeep's modloss channels); nothing else does."""
-    spec, = ms2.predictSpectra("PEPS(Phospho)TIDEK", 2, instrument="Lumos", min_intensity=0)
+    spec, = ms2.predictSpectra("PEPS(Phospho)TIDEK", 2, instrument="Lumos", min_intensity=0, modloss=True)
     names = list(spec.getStringDataArrays()[0])
     mz, intensity = spec.get_peaks()
     losses = [n for n in names if "-" in n]
@@ -239,7 +271,10 @@ def test_predict_spectra_modloss(ms2):
     assert plain.get_peaks()[1].max() == pytest.approx(1.0)
     # no modloss for oxidised M (as in peptdeep) or unmodified peptides
     for pep in ("PEPTM(Oxidation)IDEK", "PEPTIDEK"):
-        assert not any("-" in n for n in ms2.predictSpectra(pep, 2, min_intensity=0)[0].getStringDataArrays()[0])
+        assert not any("-" in n for n in ms2.predictSpectra(pep, 2, min_intensity=0, modloss=True)[0].getStringDataArrays()[0])
+    # off by default (as in peptdeep, ProSE and its rescoring)
+    default, = ms2.predictSpectra("PEPS(Phospho)TIDEK", 2, instrument="Lumos", min_intensity=0)
+    assert list(default.getStringDataArrays()[0]) == list(plain.getStringDataArrays()[0])
 
 
 @needs_onnx
@@ -253,6 +288,51 @@ def test_incompatible_model_layout_is_refused(fixture):
         model.predictMS2("PEPTIDEK", 2)
     with pytest.raises(RuntimeError, match="MS2 model predicts"):
         model.predictSpectra("PEPTIDEK", 2, modloss=False)
+
+
+@needs_onnx
+def test_to_spectrum(ms2):
+    """toSpectrum() decodes a prediction of predictMS2() as predictSpectra() does."""
+    peps, charges = ["PEPTIDEK", "AGHS(Phospho)EWQK"], [2, 3]
+    preds = ms2.predictMS2(peps, charges, instrument="Lumos")
+    for pep, z, pred in zip(peps, charges, preds):
+        for modloss in (False, True):
+            a = oms.PeptDeepMS2Inference.toSpectrum(pep, z, pred, modloss=modloss)
+            b, = ms2.predictSpectra(pep, z, instrument="Lumos", modloss=modloss)
+            np.testing.assert_array_equal(a.get_peaks()[0], b.get_peaks()[0])
+            np.testing.assert_array_equal(a.get_peaks()[1], b.get_peaks()[1])
+            assert list(a.getStringDataArrays()[0]) == list(b.getStringDataArrays()[0])
+    # flat lists work too; a prediction of another length is refused
+    flat = preds[0].ravel().tolist()
+    assert oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, flat).size() == ms2.predictSpectra("PEPTIDEK", 2)[0].size()
+    with pytest.raises(RuntimeError, match="values per cleavage position"):
+        oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEKK", 2, flat)
+
+
+@needs_onnx
+def test_min_intensity_is_exclusive():
+    """Ions at exactly min_intensity are left out, as ProSE leaves out those at 0.01."""
+    pred = np.zeros((7, 8), dtype=np.float32)
+    pred[5, 2] = 1.0   # y2+ (cleavage position 5 of 7), the base peak
+    pred[0, 0] = 0.5   # b1+
+    pred[1, 0] = 0.25  # b2+
+    names = lambda spec: sorted(spec.getStringDataArrays()[0])
+    assert names(oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, pred, min_intensity=0.5)) == ["y2+"]
+    assert names(oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, pred, min_intensity=0.25)) == ["b1+", "y2+"]
+    assert names(oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, pred, min_intensity=0)) == ["b1+", "b2+", "y2+"]
+
+
+@needs_onnx
+def test_charge_and_scalar_forms(ms2):
+    """Charges as whole-number floats (e.g. a float64 DataFrame column) and 0-d numpy arrays are accepted."""
+    ref = ms2.predictSpectra(["PEPTIDEK", "PEPTIDER"], [2, 3])
+    for charges in (np.array([2.0, 3.0]), [2.0, 3.0], np.array([2, 3], dtype=np.int64)):
+        got = ms2.predictSpectra(["PEPTIDEK", "PEPTIDER"], charges)
+        assert [s.getName() for s in got] == [s.getName() for s in ref]
+    one = ms2.predictSpectra(["PEPTIDEK", "PEPTIDER"], np.array(2), nce=np.asarray(30.0), instrument=np.array(0))
+    assert [s.getName() for s in one] == ["PEPTIDEK/2", "PEPTIDER/2"]
+    with pytest.raises(ValueError, match="whole number"):
+        ms2.predictSpectra("PEPTIDEK", 2.5)
 
 
 @needs_onnx

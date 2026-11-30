@@ -60,24 +60,11 @@ public:
     /**
       @brief Predicts annotated MS2 spectra: the b and y ions of each peptide with their predicted intensities
 
-      Runs predictMS2() and turns each prediction into a centroided MS2 spectrum annotated the way
-      TheoreticalSpectrumGenerator annotates its spectra, so that it can be used in its place (e.g. with
-      SpectrumAlignment): peaks sorted by m/z, a string data array "IonNames" ("b2+", "y6++", ...), an
-      integer data array "Charges", and a precursor with the peptide's m/z and charge. The spectrum's name
-      is the peptide with its charge ("PEPTIDEK/2").
-
-      The b and y ions of charge 1 and 2 are emitted, and with @p modloss also their modification neutral losses
-      (the modloss channels): a fragment containing a modification of ML::ALPHAPEPTDEEP_MOD_LOSSES (Phospho on S
-      or T) gets a peak at its m/z minus that loss (H3PO4), named like TheoreticalSpectrumGenerator's loss peaks
-      ("y7-H3O4P1+"); other fragments have no modloss peak, as in peptdeep. Fragment charges above the precursor
-      charge are left out, as peptdeep masks them. Intensities are relative to the most intense emitted
-      fragment (1.0).
+      Runs predictMS2() and decodes each prediction with toSpectrum() (in parallel).
 
       @param peptides, charges, nces, instrument_indices As in predictMS2() (one each per peptide), except that the
              charges are integers here.
-      @param min_intensity Fragments whose relative intensity is below this are left out (default 0.01; 0 keeps all
-             fragments predicted above zero).
-      @param modloss Emit the modification neutral-loss fragments (default); without, only the b and y ions.
+      @param min_intensity, modloss As in toSpectrum().
       @return One spectrum per peptide, in input order.
       @throws Exception::IllegalArgument as predictMS2(), or if a precursor charge is not positive.
       @throws Exception::InvalidValue as predictMS2().
@@ -88,7 +75,40 @@ public:
         const std::vector<float>& nces,
         const std::vector<int64_t>& instrument_indices,
         double min_intensity = 0.01,
-        bool modloss = true);
+        bool modloss = false);
+
+    /**
+      @brief The annotated MS2 spectrum of a prediction of predictMS2()
+
+      A centroided MS2 spectrum annotated the way TheoreticalSpectrumGenerator annotates its spectra, so that it can be
+      used in its place (e.g. with SpectrumAlignment): peaks sorted by m/z, a string data array "IonNames" ("b2+",
+      "y6++", ...), an integer data array "Charges", and a precursor with the peptide's m/z and charge. The spectrum's
+      name is the peptide with its charge ("PEPTIDEK/2"). The m/z and names are TheoreticalSpectrumGenerator's.
+
+      Its peaks are the b and y ions of charge 1 and, for precursors of charge 2 or more, 2 (peptdeep masks fragment
+      charges above the precursor charge), with their predicted intensity relative to the most intense of them (1.0);
+      those at or below @p min_intensity are left out. With the defaults these are the predicted ions ProSE exports.
+
+      With @p modloss, the modification neutral losses of the model's modloss channels are added: a fragment containing
+      a modification of ML::ALPHAPEPTDEEP_MOD_LOSSES (Phospho on S or T) gets a peak at its m/z minus that loss (H3PO4),
+      named like TheoreticalSpectrumGenerator's loss peaks ("y7-H3O4P1+"), and the intensities are relative to the most
+      intense of all these peaks. peptdeep itself masks the modloss channels by default (mask_modloss), as do ProSE and
+      PeptDeepRescoring, hence the default.
+
+      Use this to decode predictions made once with predictMS2() (e.g. in batches); predictSpectra() is predictMS2()
+      followed by this.
+
+      @param peptide The peptide that was predicted.
+      @param charge Its precursor charge (positive).
+      @param prediction Its prediction by predictMS2(): ION_CHANNELS values per cleavage position.
+      @param min_intensity Leave out the fragments at or below this relative intensity (default 0.01; 0 keeps all
+             fragments predicted above zero).
+      @param modloss Add the modification neutral-loss fragments (default: off, as in peptdeep).
+      @throws Exception::IllegalArgument if @p charge is not positive.
+      @throws Exception::InvalidValue if @p prediction does not have ION_CHANNELS * (length - 1) values.
+    */
+    static MSSpectrum toSpectrum(const AASequence& peptide, int charge, const std::vector<float>& prediction,
+                                 double min_intensity = 0.01, bool modloss = false);
 
     /// The values per cleavage position of a prediction of predictMS2(), in this order (Channel)
     static constexpr size_t ION_CHANNELS = 8;

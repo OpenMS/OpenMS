@@ -20,6 +20,7 @@
 #include <OpenMS/ML/PEPTDEEP/PeptDeepRTInference.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #endif
+#include <cmath>
 #include <iomanip>
 #include <optional>
 #include <string>
@@ -76,9 +77,11 @@ namespace
         return out;
     }
 
+    /// One value rather than one per peptide: a str, a number, or a 0-d numpy array (which has __iter__ but cannot be iterated)
     bool isScalar(nb::handle v)
     {
-        return nb::isinstance<nb::str>(v) || !nb::hasattr(v, "__iter__");
+        if (nb::isinstance<nb::str>(v) || !nb::hasattr(v, "__iter__")) { return true; }
+        return nb::hasattr(v, "ndim") && nb::cast<int>(v.attr("ndim")) == 0;
     }
 
     /// One value for all @p n peptides, or one each
@@ -92,6 +95,18 @@ namespace
         {
             throw nb::value_error((std::string(what) + ": " + std::to_string(out.size()) + " values for " + std::to_string(n) +
                                    " peptides; give one value for all peptides or one per peptide").c_str());
+        }
+        return out;
+    }
+
+    /// Precursor charges, one for all @p n peptides or one each, as integers: whole numbers given as floats are accepted
+    std::vector<int> perPeptideCharge(nb::handle charges, size_t n)
+    {
+        std::vector<int> out;
+        for (const double charge : perPeptide<double>(charges, n, "charges"))
+        {
+            if (charge != std::floor(charge)) { throw nb::value_error(("charges: " + std::to_string(charge) + " is not a whole number").c_str()); }
+            out.push_back(static_cast<int>(charge));
         }
         return out;
     }
@@ -202,22 +217,24 @@ namespace
             .def("predictSpectra", [](PeptDeepMS2Inference& self, nb::handle peptides, nb::handle charges, nb::handle nce,
                                       nb::handle instrument, double min_intensity, bool modloss) {
                 const std::vector<std::string> seqs = peptdeepPeptides(peptides);
-                const std::vector<int> z = perPeptide<int>(charges, seqs.size(), "charges");
+                const std::vector<int> z = perPeptideCharge(charges, seqs.size());
                 const std::vector<float> nces = perPeptide<float>(nce, seqs.size(), "nce");
                 const std::vector<int64_t> instruments = peptdeepInstrumentIndices(instrument, seqs.size());
                 nb::gil_scoped_release release;
                 return self.predictSpectra(seqs, z, nces, instruments, min_intensity, modloss);
-            }, "peptides"_a, "charges"_a, "nce"_a = 30.0, "instrument"_a = "QE", "min_intensity"_a = 0.01, "modloss"_a = true,
+            }, "peptides"_a, "charges"_a, "nce"_a = 30.0, "instrument"_a = "QE", "min_intensity"_a = 0.01, "modloss"_a = false,
             "Predicted MS2 spectra, one per peptide: the b and y ions (charge 1 and 2, at most the precursor charge) "
-            "and, with modloss, their modification neutral losses (H3PO4 from phosphorylated S/T, as in peptdeep; e.g. "
+            "and, with modloss=True, their modification neutral losses (H3PO4 from phosphorylated S/T, e.g. "
             "'y7-H3O4P1+'), with predicted intensity relative to the base peak (1.0), sorted by m/z and annotated like "
             "TheoreticalSpectrumGenerator's (string data array 'IonNames', e.g. 'y6++', integer data array 'Charges', "
-            "precursor m/z and charge).\n\n"
+            "precursor m/z and charge). With the defaults these are the predicted ions ProSE exports. "
+            "predictMS2() followed by toSpectrum().\n\n"
             "peptides: a str or AASequence, or a list of them (OpenMS notation, e.g. 'PEPTM(Oxidation)IDEK').\n"
-            "charges: precursor charge(s). nce: normalised collision energy(ies) (default 30).\n"
+            "charges: precursor charge(s), whole numbers. nce: normalised collision energy(ies) (default 30).\n"
             "instrument: instrument name(s), e.g. 'QE' (default), 'Lumos', 'timsTOF', 'Orbitrap Astral'; see PeptDeepInstrument.\n"
-            "min_intensity: leave out fragments below this relative intensity (0 keeps every predicted fragment).\n"
-            "modloss: include the neutral-loss fragments (default True).")
+            "min_intensity: leave out fragments at or below this relative intensity (0 keeps every predicted fragment).\n"
+            "modloss: add the neutral-loss fragments (default False: peptdeep masks them by default, as do ProSE and its "
+            "rescoring).")
             .def("predictMS2", [](PeptDeepMS2Inference& self, nb::handle peptides, nb::handle charges, nb::handle nce,
                                   nb::handle instrument) {
                 const std::vector<std::string> seqs = peptdeepPeptides(peptides);
@@ -239,6 +256,18 @@ namespace
             "The raw predictions: one float32 array per peptide of shape (length - 1, 8), a row per cleavage position "
             "(N- to C-terminal; row i holds b(i+1) and y(length-1-i)) and a column per channel in CHANNELS. "
             "Normalised so that the most intense value of a peptide is 1. Arguments as in predictSpectra().")
+            .def_static("toSpectrum", [](nb::handle peptide, nb::handle charge, nb::handle prediction, double min_intensity, bool modloss) {
+                const std::vector<std::string> seq = peptdeepPeptides(peptide);
+                if (seq.size() != 1) { throw nb::value_error("toSpectrum() takes one peptide"); }
+                const int z = perPeptideCharge(charge, 1).front();
+                // a predictMS2() array (length - 1, 8), or anything numpy can make float32 of, flattened
+                nb::object flat = nb::module_::import_("numpy").attr("ascontiguousarray")(prediction, "dtype"_a = "float32").attr("ravel")();
+                const auto values = nb::cast<nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::cpu>>(flat);
+                const std::vector<float> pred(values.data(), values.data() + values.shape(0));
+                return PeptDeepMS2Inference::toSpectrum(AASequence::fromString(seq.front()), z, pred, min_intensity, modloss);
+            }, "peptide"_a, "charge"_a, "prediction"_a, "min_intensity"_a = 0.01, "modloss"_a = false,
+            "The annotated spectrum of a prediction of predictMS2() (one of its arrays), as predictSpectra() makes it: "
+            "decode predictions made once (e.g. in batches) without predicting again. Arguments as in predictSpectra().")
             .def_static("ionIndex", [](size_t length, char type, size_t ordinal, int charge) {
                 const size_t index = PeptDeepMS2Inference::ionIndex(length, type, ordinal, charge);
                 if (index == PeptDeepMS2Inference::NO_ION) { throw nb::value_error("the prediction has no such ion"); }
