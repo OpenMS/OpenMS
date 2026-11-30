@@ -1,0 +1,3 @@
+FROM diann:2.2.0
+# .NET 8 runtime so DIA-NN 2.2 can read Thermo .raw files on Linux (RawWrapper.runtimeconfig.json: net8.0).
+RUN apt-get update && apt-get install -y --no-install-recommends dotnet-runtime-8.0 && rm -rf /var/lib/apt/lists/*

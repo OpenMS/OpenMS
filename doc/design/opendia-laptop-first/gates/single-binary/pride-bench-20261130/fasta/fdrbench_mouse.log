@@ -1,0 +1,864 @@
+FDRBench - FDR Control Evaluation Tool for Proteomics
+https://github.com/Noble-Lab/FDRBench
+
+Checking for duplicates and then random shuffling
+2026-11-30 14:50:54 [INFO ] main.java.FDR.DBGear[getEnzymeByIndex:56] - Use enzyme:Trypsin (no P rule)
+Enzyme: Trypsin (no P rule)
+Amino acid B is replaced with N:sp|Q70FJ1|AKAP9_MOUSE
+MEDEERQRKLAAGKAKLARFRQRKAQYDGDLPKKQKKKRTSSSKHDSSLHTDQQSGELCSESSQRVDLAGNPDCSGPERKHGQVFSAEPESELSTTADECSSELNGCNSVMKPRKPTDPLREEEFSLDDSSSEQGAQSSQTCLQMVEKELAEKQHDLEELTQELEEMRASFGTEGLKQLQEFEAALKQRDGLLTQLTANLQQARREKDDTMVEFLELTEQSQKLQLQFQHLQANETLQNSTLSRTATDLLQAKRQLFTQQQQLQDYQKKEEDLQAQLSFLQEKLRAFEMEKDRKLENLNAKELQEKQALLDELNTRVVEEEKKTVELKNKVTTADELLGGLHEQLTQRNQELQSLKLELGNSQQNERKCSEELKELMRTVEELQKRNLKDSWLETSAVRRVEQETQRKLSHLQAELDEMYGKQLVQMKQELLNQHMSQLEELKSQHKREMENTLKSDTNAALSKEQVNLMNAALNELNVRLQETHAQKEELKGELGVVLGEKSALQSQSNDLLEEVRFLREQVQKARQTLAEQENRLSEARKSLSTVEDLKAELVAASESRKELELKHEAELTNYKLKLEMLEKEKNAVLDRMAESQEAELERLRTQPLFSHEEELSKLKEDLEVEHRLNLEKLKDNLGLHYKQQLDGLQNEMNRKMESMQCETDNLLTQQNQLLLENSKLRDLQECLVNSKSEEMNLQLNELQKELELLKQEEKEKGTLEQEVQELQLKTEQLEKQLKEKEDDLQEKCAQLDAENNLLKEEKRVLEDKLKMYSPSEQEERSLAVDPSTSKLADSRWQKEVAMLRKETEDLQQQCLYLNEELEKQRNTFAFAEKNFEVNYQELQREYTCLLKLRDDLEATQTKQALEYESKLRALEEELLSKRGNPXAPKGKSSGLFPSETLELGEVVEKDTTELMEKLEVTKREKLELSEKVSGLSEQLKQTHCTLNSLSAEXRALKQEKEQLLLRCGELELLANPSGTENAAVCPVQMSSYQAGLVMGKVGDSGGSLSKLSKDLAEESKPMLEDKLPFKESGREQLLLPTRAQEPSHATVEPCESEKLQQELHALKAEQDDLRLQMEAQRLCLFVVYSTHADQVRAHMEKEREEALCSLKDELLSAQQKKLDELHKMHQCQLQNVKLQETGDEPLQVLLERLQKAVSEKCFHLSKTLNNVFDECYTPLKCEMNLEEKENSGVYTSQNQSPELQEYRYEVQDFQESMQVLLGKVTEECRKLSGLQTRLGKLHEQQTDGVALEFAEQNAAEEEAGLLSGCSQSALQSTDVSLESKVSSLPASEKNRECERQVQELQSPVAAGQLQLTETEASHRAELECLQQRLEAASEAPVQPSLSLDSVVFKGSGAQKPVYCGSCLREYVDGTAKFSDRFEVRQETNMVNLMEKQYQERLEEELAKVLVSMSLAFAQQTELSRLSEGKENTLQSEQAHTLCSQNKHQLNDLTSQSQVGLQTFEATDKBFKEEFKPLSKELGEYRKAVPLSSHDDLDDLLKSEEHGLALSEELFSKDETFLVRKSMHDEVLVSSMDTSRQLLLNEQLEDMRQELVRQYEEHQQATEMLRQAHMQQMERQREDQEQLQEELKRLNEQLTQKSSLDTEHVVSERERVLLEELEALKQLPLAGRKELCCELRHSSTQTQDGHDDQEVEEQTLKDKTLERSPEDALLDRNLSNERYALKKANNRLLKLLLEVVKTTSAAEETLGRHVLGLLDRSSKGQTASSLLWRSEADASATTCAPEDCARAMDESLPSYPGTALATHDSLWSKVTEEGAELSQRLVRSGFAGPVLDPENEELMLNLSSRLQAAVEKLLEALSETNTQLEHAKVTQTELMRESFRQKQEATESLHCLEELRERLQEESRAREQLAEELNKAESVLDGYSDEKTLFERQLQEKTDLLEHLEQEVLCMNNRLQELESDQRRVEEERQLLCRQREAMRAEAGPVEQQFLQETEKLMKEKLEVQCQAEKVRGDLQKQVKALELDVEEQVSRFLELEQEKNAELTDLRQQSQALEKQLEKMRKFLDEQALDREHERDVFQQELQKLEHQLKAAPRLQPVSEHQAREVEQLTNHLKEKTDRCSELLLSKEQLQRDLQERNEELEKLECRVRELEQALLASAEPFPKVEDQKRSGAVAADPELSLEVQLQAERDATDRKQKELTNLEEQLEQFREELENKNDEVQELLMQLELQRKESTTRLQELQQENRLFKDELEKLGFAMKESDSVSTRDQPMLFGKFAQLLQEKELELDRLNEQFLKLQQQLKLTTDNKVLEEQKEQLQDLETQLERLMSEREHEKKQREEEVEQLTGVVEKLQQEVVSTEQQREGARTLPEDEESFKHQLDKVTAEKLVLEQQVETTNQVMTHMNNVLKELNFKMDQLTQSLCNLNKECASNEELPSLPKESVHMTVHELGSDNLQPEDAPAQDVTKPLEKQTSLTRLQESPEASRTQELESLASSVGAKDVELTQCREQTETLQEQAQSETDRLQKKLTDLQRSLEKFAAALVSQVQMEAAQEYVPFHQEKQPVSSAPGSTDLQNANGLTGASTESLLPTVTLRLAEVESRVAEVHSGTMSEKLVGLVGGNASETEKRVLELQKLLEEAEERPEEGGEQSSRDGEVRESYMTSLQKDLGQVKDPLTEAKEKLSYSLEKEKRTGEQESREAPLPEPPSVEVGGCSGLTERTDKVSSSGNQTLQLLLRDAALQTDLQSESSQEEVRDTLNQLTKKMEHLQELHAAELLDMESRHLLETESLKKEHYVALQLLTKECETLKEMTQCLRCKEGSSLPELADSVAYQSREVYSSDSESDWGQSQGFDTALEGREEGETSADLFPKKLKGLVKAVHSEGMQVLSLSSPLCDDGEDRSLQQLSESWLKERQAYLNTLSSLKDLLSKMQVRRETEVYDRCHLSDWRGELLLACQRVFLKERSVLLATFQTELTSLSTRDVDGLLNSLEQRLQEQGLEYHTAMDCLQKADRRSLLAELEDLRAQLNGGKMTLEREQGTEKSSQELLDCSMQQKQSLEMQLELSSLRDRAAELQEQLSSEKMVVAELKSELAQAKLELGTTLKAQHKRLKELEAFRSEVKEKTDELHFLSDTLAREQKNSLELQWALEKEKARSGHHEEREKEELEDLKFSLEDQKRRNTQLNLLLEQQKQLLNESQQKLESQKMLHDAQLSEEQGRNLGLQALLESEQVRLQEMKSTLDKERELYAQLQSREDGGQPPPALPSEDLLKELQKQLEEKHSRLVELLSETEKYKLDSLQTRQQMEKDRQVHQKTLQTEQEANTQGQKKMQELQSKVEELQRQLQEKRQQVYKLDLEGKRLQGLMQEFQKQELEPEEKPGSRGLVDQNLNEPATWNFTDDRTRNWVLQQKMGEAKDRNFTKLLELNGGELDHNHDLEMLRQTLQHVASKLQHVAQKACSRLQFETAGDDAFLWLQENLDGLLLQLQKLTGQPGDEHSLGPPSSSCGSLTESLMRQNTELTRLLNQLTEEKNTLRSLVLKLEELNRCYWHTGASRDCCSRFSFLDPADLEALLASEKEVWNREKLSLQKALKRAEAKVYKLKAELRNDALLRNLGPDTDHAALQKLYNKYLRASSFRKALLYQKKYLLLLLGGFQECEDVTLGVLARMGGHLALKDSKTLTNHPKAFSRFRSAVRVSLALSRMKFLVRRWQQVTSTSSLNLNRDGFGLSPGLEKTDPFYHSPGGLELYGEPRHTMYRSRFDLDYPRSLLPLQNRYPGTPGDLNSLSMASSQLHQYNPDKSLTDYVTRLEALRRRLGALQSGSTTQFHFGMRR
+Amino acid B is replaced with N:sp|P01643|KV5AA_MOUSE
+DLQMTQTTSSLSASLGDRVTLSCSASQSLGNYLBWYQQKPDGTVKLLLYYTSSLHSGVPSRFSGSGSGTDYSLTLSBLZPZBLATYYCQQYSKLPRTFGGGTKLELKR
+Amino acid Z is replaced with Q:sp|P01643|KV5AA_MOUSE
+DLQMTQTTSSLSASLGDRVTLSCSASQSLGNYLNWYQQKPDGTVKLLLYYTSSLHSGVPSRFSGSGSGTDYSLTLSNLZPZNLATYYCQQYSKLPRTFGGGTKLELKR
+Amino acid B is replaced with N:sp|P01658|KV3A6_MOUSE
+METDTLLLWVLLLWVPGSTGDLVLTQSPASLAVSLGQRATLSCRASKSVNTYGNSFMZWYZZKPGZPPKLLLYRASNLZSGLPARFSGSGSRTBFTLTLBPVZABDVATYFCZZSBZBPWTFGSGTKLELKR
+Amino acid Z is replaced with Q:sp|P01658|KV3A6_MOUSE
+METDTLLLWVLLLWVPGSTGDLVLTQSPASLAVSLGQRATLSCRASKSVNTYGNSFMZWYZZKPGZPPKLLLYRASNLZSGLPARFSGSGSRTNFTLTLNPVZANDVATYFCZZSNZNPWTFGSGTKLELKR
+Amino acid B is replaced with N:sp|P01659|KV3A7_MOUSE
+DLVLTQSPASLAVSLGQRATLSCRASZSVNWYGNSFMZWYZZKPGZPPKLLLYRASNLZSGLPARFSGSGSRTBFTLTLBPVZABDVATYFCZZSBZAPWTFGSGTKLELKR
+Amino acid Z is replaced with Q:sp|P01659|KV3A7_MOUSE
+DLVLTQSPASLAVSLGQRATLSCRASZSVNWYGNSFMZWYZZKPGZPPKLLLYRASNLZSGLPARFSGSGSRTNFTLTLNPVZANDVATYFCZZSNZAPWTFGSGTKLELKR
+Amino acid B is replaced with N:sp|P01786|HVM17_MOUSE
+EVKLVESGGGLVQPGGSLRLSCATSGFTFTDYYMSWVRQPPGKALEWLGFLRNKABGYTTEYSAVKGRFTLSRBBSZGLLYLQMNTLRAQDSATYYCARDLTEFAYWGZGTLVTVSS
+Amino acid Z is replaced with Q:sp|P01786|HVM17_MOUSE
+EVKLVESGGGLVQPGGSLRLSCATSGFTFTDYYMSWVRQPPGKALEWLGFLRNKANGYTTEYSAVKGRFTLSRNNSZGLLYLQMNTLRAQDSATYYCARDLTEFAYWGZGTLVTVSS
+Amino acid B is replaced with N:sp|P01788|HVM19_MOUSE
+EVKLVESGGGLVQPGGSLRLSCATSGFTFSDFYMEWVRQPPGKRLEWLAASRNKANDYTTEYSASVKGRFLVSRDTSQSLLYLQMNALRAEDTALYYCARDYYGBSYWYFDVWGAGTTVTVSS
+Finished protein digestion for 17279 proteins
+A total of 600550 peptides are generated from 17279 proteins
+Fix C terminal amino acid
+Invalid protein ID: sp|P01878|IGHA_MOUSE
+Invalid description: Ig alpha chain C region OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig alpha chain C region OS=Mus musculus OX=10090 PE=1 SV=1 GN=IGHA_MOUSE_i1266_p_target
+Invalid protein ID: sp|P10404|ENV1_MOUSE
+Invalid description: MLV-related proviral Env polyprotein OS=Mus musculus OX=10090 PE=1 SV=3
+Use description: MLV-related proviral Env polyprotein OS=Mus musculus OX=10090 PE=1 SV=3 GN=ENV1_MOUSE_i1510_p_target
+Amino acid B is replaced with N:sp|Q70FJ1|AKAP9_MOUSE
+MEDEERQRKLAAGKAKLARFRQRKAQYDGDLPKKQKKKRTSSSKHDSSLHTDQQSGELCSESSQRVDLAGNPDCSGPERKHGQVFSAEPESELSTTADECSSELNGCNSVMKPRKPTDPLREEEFSLDDSSSEQGAQSSQTCLQMVEKELAEKQHDLEELTQELEEMRASFGTEGLKQLQEFEAALKQRDGLLTQLTANLQQARREKDDTMVEFLELTEQSQKLQLQFQHLQANETLQNSTLSRTATDLLQAKRQLFTQQQQLQDYQKKEEDLQAQLSFLQEKLRAFEMEKDRKLENLNAKELQEKQALLDELNTRVVEEEKKTVELKNKVTTADELLGGLHEQLTQRNQELQSLKLELGNSQQNERKCSEELKELMRTVEELQKRNLKDSWLETSAVRRVEQETQRKLSHLQAELDEMYGKQLVQMKQELLNQHMSQLEELKSQHKREMENTLKSDTNAALSKEQVNLMNAALNELNVRLQETHAQKEELKGELGVVLGEKSALQSQSNDLLEEVRFLREQVQKARQTLAEQENRLSEARKSLSTVEDLKAELVAASESRKELELKHEAELTNYKLKLEMLEKEKNAVLDRMAESQEAELERLRTQPLFSHEEELSKLKEDLEVEHRLNLEKLKDNLGLHYKQQLDGLQNEMNRKMESMQCETDNLLTQQNQLLLENSKLRDLQECLVNSKSEEMNLQLNELQKELELLKQEEKEKGTLEQEVQELQLKTEQLEKQLKEKEDDLQEKCAQLDAENNLLKEEKRVLEDKLKMYSPSEQEERSLAVDPSTSKLADSRWQKEVAMLRKETEDLQQQCLYLNEELEKQRNTFAFAEKNFEVNYQELQREYTCLLKLRDDLEATQTKQALEYESKLRALEEELLSKRGNPXAPKGKSSGLFPSETLELGEVVEKDTTELMEKLEVTKREKLELSEKVSGLSEQLKQTHCTLNSLSAEXRALKQEKEQLLLRCGELELLANPSGTENAAVCPVQMSSYQAGLVMGKVGDSGGSLSKLSKDLAEESKPMLEDKLPFKESGREQLLLPTRAQEPSHATVEPCESEKLQQELHALKAEQDDLRLQMEAQRLCLFVVYSTHADQVRAHMEKEREEALCSLKDELLSAQQKKLDELHKMHQCQLQNVKLQETGDEPLQVLLERLQKAVSEKCFHLSKTLNNVFDECYTPLKCEMNLEEKENSGVYTSQNQSPELQEYRYEVQDFQESMQVLLGKVTEECRKLSGLQTRLGKLHEQQTDGVALEFAEQNAAEEEAGLLSGCSQSALQSTDVSLESKVSSLPASEKNRECERQVQELQSPVAAGQLQLTETEASHRAELECLQQRLEAASEAPVQPSLSLDSVVFKGSGAQKPVYCGSCLREYVDGTAKFSDRFEVRQETNMVNLMEKQYQERLEEELAKVLVSMSLAFAQQTELSRLSEGKENTLQSEQAHTLCSQNKHQLNDLTSQSQVGLQTFEATDKBFKEEFKPLSKELGEYRKAVPLSSHDDLDDLLKSEEHGLALSEELFSKDETFLVRKSMHDEVLVSSMDTSRQLLLNEQLEDMRQELVRQYEEHQQATEMLRQAHMQQMERQREDQEQLQEELKRLNEQLTQKSSLDTEHVVSERERVLLEELEALKQLPLAGRKELCCELRHSSTQTQDGHDDQEVEEQTLKDKTLERSPEDALLDRNLSNERYALKKANNRLLKLLLEVVKTTSAAEETLGRHVLGLLDRSSKGQTASSLLWRSEADASATTCAPEDCARAMDESLPSYPGTALATHDSLWSKVTEEGAELSQRLVRSGFAGPVLDPENEELMLNLSSRLQAAVEKLLEALSETNTQLEHAKVTQTELMRESFRQKQEATESLHCLEELRERLQEESRAREQLAEELNKAESVLDGYSDEKTLFERQLQEKTDLLEHLEQEVLCMNNRLQELESDQRRVEEERQLLCRQREAMRAEAGPVEQQFLQETEKLMKEKLEVQCQAEKVRGDLQKQVKALELDVEEQVSRFLELEQEKNAELTDLRQQSQALEKQLEKMRKFLDEQALDREHERDVFQQELQKLEHQLKAAPRLQPVSEHQAREVEQLTNHLKEKTDRCSELLLSKEQLQRDLQERNEELEKLECRVRELEQALLASAEPFPKVEDQKRSGAVAADPELSLEVQLQAERDATDRKQKELTNLEEQLEQFREELENKNDEVQELLMQLELQRKESTTRLQELQQENRLFKDELEKLGFAMKESDSVSTRDQPMLFGKFAQLLQEKELELDRLNEQFLKLQQQLKLTTDNKVLEEQKEQLQDLETQLERLMSEREHEKKQREEEVEQLTGVVEKLQQEVVSTEQQREGARTLPEDEESFKHQLDKVTAEKLVLEQQVETTNQVMTHMNNVLKELNFKMDQLTQSLCNLNKECASNEELPSLPKESVHMTVHELGSDNLQPEDAPAQDVTKPLEKQTSLTRLQESPEASRTQELESLASSVGAKDVELTQCREQTETLQEQAQSETDRLQKKLTDLQRSLEKFAAALVSQVQMEAAQEYVPFHQEKQPVSSAPGSTDLQNANGLTGASTESLLPTVTLRLAEVESRVAEVHSGTMSEKLVGLVGGNASETEKRVLELQKLLEEAEERPEEGGEQSSRDGEVRESYMTSLQKDLGQVKDPLTEAKEKLSYSLEKEKRTGEQESREAPLPEPPSVEVGGCSGLTERTDKVSSSGNQTLQLLLRDAALQTDLQSESSQEEVRDTLNQLTKKMEHLQELHAAELLDMESRHLLETESLKKEHYVALQLLTKECETLKEMTQCLRCKEGSSLPELADSVAYQSREVYSSDSESDWGQSQGFDTALEGREEGETSADLFPKKLKGLVKAVHSEGMQVLSLSSPLCDDGEDRSLQQLSESWLKERQAYLNTLSSLKDLLSKMQVRRETEVYDRCHLSDWRGELLLACQRVFLKERSVLLATFQTELTSLSTRDVDGLLNSLEQRLQEQGLEYHTAMDCLQKADRRSLLAELEDLRAQLNGGKMTLEREQGTEKSSQELLDCSMQQKQSLEMQLELSSLRDRAAELQEQLSSEKMVVAELKSELAQAKLELGTTLKAQHKRLKELEAFRSEVKEKTDELHFLSDTLAREQKNSLELQWALEKEKARSGHHEEREKEELEDLKFSLEDQKRRNTQLNLLLEQQKQLLNESQQKLESQKMLHDAQLSEEQGRNLGLQALLESEQVRLQEMKSTLDKERELYAQLQSREDGGQPPPALPSEDLLKELQKQLEEKHSRLVELLSETEKYKLDSLQTRQQMEKDRQVHQKTLQTEQEANTQGQKKMQELQSKVEELQRQLQEKRQQVYKLDLEGKRLQGLMQEFQKQELEPEEKPGSRGLVDQNLNEPATWNFTDDRTRNWVLQQKMGEAKDRNFTKLLELNGGELDHNHDLEMLRQTLQHVASKLQHVAQKACSRLQFETAGDDAFLWLQENLDGLLLQLQKLTGQPGDEHSLGPPSSSCGSLTESLMRQNTELTRLLNQLTEEKNTLRSLVLKLEELNRCYWHTGASRDCCSRFSFLDPADLEALLASEKEVWNREKLSLQKALKRAEAKVYKLKAELRNDALLRNLGPDTDHAALQKLYNKYLRASSFRKALLYQKKYLLLLLGGFQECEDVTLGVLARMGGHLALKDSKTLTNHPKAFSRFRSAVRVSLALSRMKFLVRRWQQVTSTSSLNLNRDGFGLSPGLEKTDPFYHSPGGLELYGEPRHTMYRSRFDLDYPRSLLPLQNRYPGTPGDLNSLSMASSQLHQYNPDKSLTDYVTRLEALRRRLGALQSGSTTQFHFGMRR
+Invalid protein ID: sp|Q3U595|CV039_MOUSE
+Invalid description: Synaptic plasticity regulator PANTS OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Synaptic plasticity regulator PANTS OS=Mus musculus OX=10090 PE=1 SV=1 GN=CV039_MOUSE_i11069_p_target
+Invalid protein ID: sp|Q99KU6|CF089_MOUSE
+Invalid description: Bombesin receptor-activated protein C6orf89 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: Bombesin receptor-activated protein C6orf89 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CF089_MOUSE_i12479_p_target
+Invalid protein ID: sp|Q9CX63|IL40_MOUSE
+Invalid description: Protein IL-40 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Protein IL-40 OS=Mus musculus OX=10090 PE=2 SV=1 GN=IL40_MOUSE_i12632_p_target
+Invalid protein ID: sp|C0HMG8|PLUM_MOUSE
+Invalid description: Pluripotency-associated Lin28b uORF-encoded microprotein OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Pluripotency-associated Lin28b uORF-encoded microprotein OS=Mus musculus OX=10090 PE=1 SV=1 GN=PLUM_MOUSE_i13271_p_target
+Invalid protein ID: sp|P01864|GCAB_MOUSE
+Invalid description: Ig gamma-2A chain C region secreted form OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig gamma-2A chain C region secreted form OS=Mus musculus OX=10090 PE=1 SV=1 GN=GCAB_MOUSE_i13399_p_target
+Invalid protein ID: sp|P01882|IGHDM_MOUSE
+Invalid description: Ig delta chain C region membrane-bound form OS=Mus musculus OX=10090 PE=1 SV=3
+Use description: Ig delta chain C region membrane-bound form OS=Mus musculus OX=10090 PE=1 SV=3 GN=IGHDM_MOUSE_i13400_p_target
+Invalid protein ID: sp|P01896|HA1Z_MOUSE
+Invalid description: H-2 class I histocompatibility antigen, alpha chain (Fragment) OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: H-2 class I histocompatibility antigen, alpha chain (Fragment) OS=Mus musculus OX=10090 PE=2 SV=1 GN=HA1Z_MOUSE_i13401_p_target
+Invalid protein ID: sp|P01915|HB22_MOUSE
+Invalid description: H-2 class II histocompatibility antigen, E-D beta chain OS=Mus musculus OX=10090 PE=3 SV=1
+Use description: H-2 class II histocompatibility antigen, E-D beta chain OS=Mus musculus OX=10090 PE=3 SV=1 GN=HB22_MOUSE_i13402_p_target
+Invalid protein ID: sp|P03987|IGHG3_MOUSE
+Invalid description: Ig gamma-3 chain C region OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Ig gamma-3 chain C region OS=Mus musculus OX=10090 PE=1 SV=2 GN=IGHG3_MOUSE_i13405_p_target
+Invalid protein ID: sp|P04224|HA22_MOUSE
+Invalid description: H-2 class II histocompatibility antigen, E-K alpha chain OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: H-2 class II histocompatibility antigen, E-K alpha chain OS=Mus musculus OX=10090 PE=1 SV=1 GN=HA22_MOUSE_i13406_p_target
+Invalid protein ID: sp|P06344|HB2U_MOUSE
+Invalid description: H-2 class II histocompatibility antigen, A-U beta chain OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: H-2 class II histocompatibility antigen, A-U beta chain OS=Mus musculus OX=10090 PE=1 SV=1 GN=HB2U_MOUSE_i13413_p_target
+Invalid protein ID: sp|P20040|HB24_MOUSE
+Invalid description: H-2 class II histocompatibility antigen, E-Q beta chain OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: H-2 class II histocompatibility antigen, E-Q beta chain OS=Mus musculus OX=10090 PE=1 SV=1 GN=HB24_MOUSE_i13456_p_target
+Invalid protein ID: sp|P23150|HA2J_MOUSE
+Invalid description: H-2 class II histocompatibility antigen, I-E alpha chain (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: H-2 class II histocompatibility antigen, I-E alpha chain (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=HA2J_MOUSE_i13460_p_target
+Invalid protein ID: sp|P83891|IMPL_MOUSE
+Invalid description: Implantin (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Implantin (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=IMPL_MOUSE_i13560_p_target
+Invalid protein ID: sp|Q3TQI7|TLS1_MOUSE
+Invalid description: Splicing factor C9orf78 homolog OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Splicing factor C9orf78 homolog OS=Mus musculus OX=10090 PE=1 SV=2 GN=TLS1_MOUSE_i13664_p_target
+Invalid protein ID: sp|Q3UST5|CP089_MOUSE
+Invalid description: UPF0764 protein C16orf89 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: UPF0764 protein C16orf89 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CP089_MOUSE_i13749_p_target
+Invalid protein ID: sp|Q6PIU9|YJ005_MOUSE
+Invalid description: Uncharacterized protein FLJ45252 homolog OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Uncharacterized protein FLJ45252 homolog OS=Mus musculus OX=10090 PE=1 SV=2 GN=YJ005_MOUSE_i14090_p_target
+Invalid protein ID: sp|Q80UB0|TEST2_MOUSE
+Invalid description: Testin-2 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Testin-2 OS=Mus musculus OX=10090 PE=2 SV=1 GN=TEST2_MOUSE_i14216_p_target
+Invalid protein ID: sp|Q8BPC6|IDHG2_MOUSE
+Invalid description: Probable isocitrate dehydrogenase [NAD] gamma 2, mitochondrial OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Probable isocitrate dehydrogenase [NAD] gamma 2, mitochondrial OS=Mus musculus OX=10090 PE=2 SV=1 GN=IDHG2_MOUSE_i14411_p_target
+Invalid protein ID: sp|Q8C0X8|SMKX_MOUSE
+Invalid description: Sperm motility kinase X OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Sperm motility kinase X OS=Mus musculus OX=10090 PE=2 SV=1 GN=SMKX_MOUSE_i14520_p_target
+Invalid protein ID: sp|Q8R2K8|CA054_MOUSE
+Invalid description: Uncharacterized protein C1orf54 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: Uncharacterized protein C1orf54 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CA054_MOUSE_i14756_p_target
+Invalid protein ID: sp|Q8WUR0|CS012_MOUSE
+Invalid description: Protein C19orf12 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Protein C19orf12 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CS012_MOUSE_i14908_p_target
+Invalid protein ID: sp|Q9CQM1|CA210_MOUSE
+Invalid description: Type III endosome membrane protein TEMP OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Type III endosome membrane protein TEMP OS=Mus musculus OX=10090 PE=1 SV=1 GN=CA210_MOUSE_i15150_p_target
+Invalid protein ID: sp|Q9DAE7|CK097_MOUSE
+Invalid description: Uncharacterized protein C11orf97 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C11orf97 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CK097_MOUSE_i15472_p_target
+Invalid protein ID: sp|C0HML8|LEAO_MOUSE
+Invalid description: Protein LEAO OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Protein LEAO OS=Mus musculus OX=10090 PE=1 SV=1 GN=LEAO_MOUSE_i15776_p_target
+Invalid protein ID: sp|E9Q0B3|CC080_MOUSE
+Invalid description: Uncharacterized membrane protein C3orf80 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized membrane protein C3orf80 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CC080_MOUSE_i15791_p_target
+Invalid protein ID: sp|E9QMW4|CP096_MOUSE
+Invalid description: Uncharacterized protein C16orf96 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C16orf96 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CP096_MOUSE_i15800_p_target
+Invalid protein ID: sp|P01628|KV2A3_MOUSE
+Invalid description: Ig kappa chain V-II region MOPC 511 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-II region MOPC 511 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV2A3_MOUSE_i15821_p_target
+Invalid protein ID: sp|P01629|KV2A4_MOUSE
+Invalid description: Ig kappa chain V-II region 2S1.3 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-II region 2S1.3 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV2A4_MOUSE_i15822_p_target
+Invalid protein ID: sp|P01630|KV2A6_MOUSE
+Invalid description: Ig kappa chain V-II region 7S34.1 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-II region 7S34.1 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV2A6_MOUSE_i15823_p_target
+Invalid protein ID: sp|P01631|KV2A7_MOUSE
+Invalid description: Ig kappa chain V-II region 26-10 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-II region 26-10 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV2A7_MOUSE_i15824_p_target
+Invalid protein ID: sp|P01634|KV5A2_MOUSE
+Invalid description: Ig kappa chain V-V region MOPC 21 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region MOPC 21 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5A2_MOUSE_i15826_p_target
+Invalid protein ID: sp|P01636|KV5A4_MOUSE
+Invalid description: Ig kappa chain V-V region MOPC 149 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region MOPC 149 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5A4_MOUSE_i15828_p_target
+Invalid protein ID: sp|P01637|KV5A5_MOUSE
+Invalid description: Ig kappa chain V-V region T1 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig kappa chain V-V region T1 OS=Mus musculus OX=10090 PE=4 SV=1 GN=KV5A5_MOUSE_i15829_p_target
+Invalid protein ID: sp|P01638|KV5A6_MOUSE
+Invalid description: Ig kappa chain V-V region L6 (Fragment) OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig kappa chain V-V region L6 (Fragment) OS=Mus musculus OX=10090 PE=4 SV=1 GN=KV5A6_MOUSE_i15830_p_target
+Amino acid B is replaced with N:sp|P01643|KV5AA_MOUSE
+DLQMTQTTSSLSASLGDRVTLSCSASQSLGNYLBWYQQKPDGTVKLLLYYTSSLHSGVPSRFSGSGSGTDYSLTLSBLZPZBLATYYCQQYSKLPRTFGGGTKLELKR
+Amino acid Z is replaced with Q:sp|P01643|KV5AA_MOUSE
+DLQMTQTTSSLSASLGDRVTLSCSASQSLGNYLNWYQQKPDGTVKLLLYYTSSLHSGVPSRFSGSGSGTDYSLTLSNLZPZNLATYYCQQYSKLPRTFGGGTKLELKR
+Invalid protein ID: sp|P01643|KV5AA_MOUSE
+Invalid description: Ig kappa chain V-V region MOPC 173 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region MOPC 173 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AA_MOUSE_i15833_p_target
+Invalid protein ID: sp|P01644|KV5AB_MOUSE
+Invalid description: Ig kappa chain V-V region HP R16.7 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region HP R16.7 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AB_MOUSE_i15834_p_target
+Invalid protein ID: sp|P01645|KV5AC_MOUSE
+Invalid description: Ig kappa chain V-V region HP 93G7 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region HP 93G7 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AC_MOUSE_i15835_p_target
+Invalid protein ID: sp|P01646|KV5AD_MOUSE
+Invalid description: Ig kappa chain V-V region HP 123E6 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region HP 123E6 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AD_MOUSE_i15836_p_target
+Invalid protein ID: sp|P01647|KV5AE_MOUSE
+Invalid description: Ig kappa chain V-V region HP 124E1 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region HP 124E1 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AE_MOUSE_i15837_p_target
+Invalid protein ID: sp|P01648|KV5AF_MOUSE
+Invalid description: Ig kappa chain V-V region HP 91A3 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region HP 91A3 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AF_MOUSE_i15838_p_target
+Invalid protein ID: sp|P01649|KV5AG_MOUSE
+Invalid description: Ig kappa chain V-V regions OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V regions OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AG_MOUSE_i15839_p_target
+Invalid protein ID: sp|P01651|KV5AI_MOUSE
+Invalid description: Ig kappa chain V-V region EPC 109 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region EPC 109 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AI_MOUSE_i15841_p_target
+Invalid protein ID: sp|P01652|KV5AK_MOUSE
+Invalid description: Ig kappa chain V-V region J606 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region J606 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AK_MOUSE_i15842_p_target
+Invalid protein ID: sp|P01653|KV5AL_MOUSE
+Invalid description: Ig kappa chain V-V region W3082 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-V region W3082 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV5AL_MOUSE_i15843_p_target
+Invalid protein ID: sp|P01654|KV3A1_MOUSE
+Invalid description: Ig kappa chain V-III region PC 2880/PC 1229 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 2880/PC 1229 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3A1_MOUSE_i15844_p_target
+Invalid protein ID: sp|P01655|KV3A2_MOUSE
+Invalid description: Ig kappa chain V-III region PC 7132 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 7132 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3A2_MOUSE_i15845_p_target
+Invalid protein ID: sp|P01656|KV3A3_MOUSE
+Invalid description: Ig kappa chain V-III region MOPC 70 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region MOPC 70 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3A3_MOUSE_i15846_p_target
+Invalid protein ID: sp|P01657|KV3A5_MOUSE
+Invalid description: Ig kappa chain V-III region PC 2413 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 2413 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3A5_MOUSE_i15847_p_target
+Amino acid B is replaced with N:sp|P01658|KV3A6_MOUSE
+METDTLLLWVLLLWVPGSTGDLVLTQSPASLAVSLGQRATLSCRASKSVNTYGNSFMZWYZZKPGZPPKLLLYRASNLZSGLPARFSGSGSRTBFTLTLBPVZABDVATYFCZZSBZBPWTFGSGTKLELKR
+Amino acid Z is replaced with Q:sp|P01658|KV3A6_MOUSE
+METDTLLLWVLLLWVPGSTGDLVLTQSPASLAVSLGQRATLSCRASKSVNTYGNSFMZWYZZKPGZPPKLLLYRASNLZSGLPARFSGSGSRTNFTLTLNPVZANDVATYFCZZSNZNPWTFGSGTKLELKR
+Invalid protein ID: sp|P01658|KV3A6_MOUSE
+Invalid description: Ig kappa chain V-III region MOPC 321 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region MOPC 321 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3A6_MOUSE_i15848_p_target
+Amino acid B is replaced with N:sp|P01659|KV3A7_MOUSE
+DLVLTQSPASLAVSLGQRATLSCRASZSVNWYGNSFMZWYZZKPGZPPKLLLYRASNLZSGLPARFSGSGSRTBFTLTLBPVZABDVATYFCZZSBZAPWTFGSGTKLELKR
+Amino acid Z is replaced with Q:sp|P01659|KV3A7_MOUSE
+DLVLTQSPASLAVSLGQRATLSCRASZSVNWYGNSFMZWYZZKPGZPPKLLLYRASNLZSGLPARFSGSGSRTNFTLTLNPVZANDVATYFCZZSNZAPWTFGSGTKLELKR
+Invalid protein ID: sp|P01659|KV3A7_MOUSE
+Invalid description: Ig kappa chain V-III region TEPC 124 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region TEPC 124 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3A7_MOUSE_i15849_p_target
+Invalid protein ID: sp|P01660|KV3A8_MOUSE
+Invalid description: Ig kappa chain V-III region PC 3741/TEPC 111 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 3741/TEPC 111 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3A8_MOUSE_i15850_p_target
+Invalid protein ID: sp|P01661|KV3A9_MOUSE
+Invalid description: Ig kappa chain V-III region MOPC 63 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region MOPC 63 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3A9_MOUSE_i15851_p_target
+Invalid protein ID: sp|P01662|KV3AA_MOUSE
+Invalid description: Ig kappa chain V-III region ABPC 22/PC 9245 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region ABPC 22/PC 9245 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AA_MOUSE_i15852_p_target
+Invalid protein ID: sp|P01663|KV3AB_MOUSE
+Invalid description: Ig kappa chain V-III region PC 4050 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 4050 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AB_MOUSE_i15853_p_target
+Invalid protein ID: sp|P01664|KV3AC_MOUSE
+Invalid description: Ig kappa chain V-III region CBPC 101 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region CBPC 101 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AC_MOUSE_i15854_p_target
+Invalid protein ID: sp|P01665|KV3AD_MOUSE
+Invalid description: Ig kappa chain V-III region PC 7043 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 7043 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AD_MOUSE_i15855_p_target
+Invalid protein ID: sp|P01666|KV3AE_MOUSE
+Invalid description: Ig kappa chain V-III region PC 7183 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 7183 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AE_MOUSE_i15856_p_target
+Invalid protein ID: sp|P01667|KV3AF_MOUSE
+Invalid description: Ig kappa chain V-III region PC 6308 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 6308 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AF_MOUSE_i15857_p_target
+Invalid protein ID: sp|P01668|KV3AG_MOUSE
+Invalid description: Ig kappa chain V-III region PC 7210 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 7210 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AG_MOUSE_i15858_p_target
+Invalid protein ID: sp|P01669|KV3AH_MOUSE
+Invalid description: Ig kappa chain V-III region PC 7769 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 7769 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AH_MOUSE_i15859_p_target
+Invalid protein ID: sp|P01670|KV3AI_MOUSE
+Invalid description: Ig kappa chain V-III region PC 6684 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 6684 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AI_MOUSE_i15860_p_target
+Invalid protein ID: sp|P01671|KV3AJ_MOUSE
+Invalid description: Ig kappa chain V-III region PC 7175 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 7175 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AJ_MOUSE_i15861_p_target
+Invalid protein ID: sp|P01672|KV3AK_MOUSE
+Invalid description: Ig kappa chain V-III region PC 7940 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 7940 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AK_MOUSE_i15862_p_target
+Invalid protein ID: sp|P01673|KV3AL_MOUSE
+Invalid description: Ig kappa chain V-III region PC 2485/PC 4039 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 2485/PC 4039 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AL_MOUSE_i15863_p_target
+Invalid protein ID: sp|P01674|KV3AM_MOUSE
+Invalid description: Ig kappa chain V-III region PC 2154 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region PC 2154 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3AM_MOUSE_i15864_p_target
+Invalid protein ID: sp|P01675|KV6A1_MOUSE
+Invalid description: Ig kappa chain V-VI region XRPC 44 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-VI region XRPC 44 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV6A1_MOUSE_i15865_p_target
+Invalid protein ID: sp|P01676|KV6A2_MOUSE
+Invalid description: Ig kappa chain V-VI region XRPC 24 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-VI region XRPC 24 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV6A2_MOUSE_i15866_p_target
+Invalid protein ID: sp|P01677|KV6A3_MOUSE
+Invalid description: Ig kappa chain V-VI region TEPC 601/TEPC 191 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-VI region TEPC 601/TEPC 191 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV6A3_MOUSE_i15867_p_target
+Invalid protein ID: sp|P01678|KV6A4_MOUSE
+Invalid description: Ig kappa chain V-VI region SAPC 10 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-VI region SAPC 10 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV6A4_MOUSE_i15868_p_target
+Invalid protein ID: sp|P01679|KV6A5_MOUSE
+Invalid description: Ig kappa chain V-VI region J539 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-VI region J539 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV6A5_MOUSE_i15869_p_target
+Invalid protein ID: sp|P01680|KV4A1_MOUSE
+Invalid description: Ig kappa chain V-IV region S107B OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig kappa chain V-IV region S107B OS=Mus musculus OX=10090 PE=4 SV=1 GN=KV4A1_MOUSE_i15870_p_target
+Invalid protein ID: sp|P01723|LV1A_MOUSE
+Invalid description: Ig lambda-1 chain V region OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Ig lambda-1 chain V region OS=Mus musculus OX=10090 PE=1 SV=2 GN=LV1A_MOUSE_i15871_p_target
+Invalid protein ID: sp|P01724|LV1B_MOUSE
+Invalid description: Ig lambda-1 chain V regions MOPC 104E/RPC20/J558/S104 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig lambda-1 chain V regions MOPC 104E/RPC20/J558/S104 OS=Mus musculus OX=10090 PE=1 SV=1 GN=LV1B_MOUSE_i15872_p_target
+Invalid protein ID: sp|P01726|LV1D_MOUSE
+Invalid description: Ig lambda-1 chain V region H2020 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig lambda-1 chain V region H2020 OS=Mus musculus OX=10090 PE=1 SV=1 GN=LV1D_MOUSE_i15873_p_target
+Invalid protein ID: sp|P01727|LV1E_MOUSE
+Invalid description: Ig lambda-1 chain V region S43 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig lambda-1 chain V region S43 OS=Mus musculus OX=10090 PE=1 SV=1 GN=LV1E_MOUSE_i15874_p_target
+Invalid protein ID: sp|P01728|LV2A_MOUSE
+Invalid description: Immunoglobulin lambda variable 2 OS=Mus musculus OX=10090 PE=3 SV=1
+Use description: Immunoglobulin lambda variable 2 OS=Mus musculus OX=10090 PE=3 SV=1 GN=LV2A_MOUSE_i15875_p_target
+Invalid protein ID: sp|P01729|LV2B_MOUSE
+Invalid description: Ig lambda-2 chain V region MOPC 315 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig lambda-2 chain V region MOPC 315 OS=Mus musculus OX=10090 PE=1 SV=1 GN=LV2B_MOUSE_i15876_p_target
+Invalid protein ID: sp|P01734|TVB1_MOUSE
+Invalid description: T-cell receptor beta chain V region 3H.25 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: T-cell receptor beta chain V region 3H.25 OS=Mus musculus OX=10090 PE=4 SV=1 GN=TVB1_MOUSE_i15877_p_target
+Invalid protein ID: sp|P01735|TVB86_MOUSE
+Invalid description: T-cell receptor beta chain V region 86T1 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: T-cell receptor beta chain V region 86T1 OS=Mus musculus OX=10090 PE=4 SV=1 GN=TVB86_MOUSE_i15878_p_target
+Invalid protein ID: sp|P01736|TVB3_MOUSE
+Invalid description: T-cell receptor beta chain V region PHDS203 (Fragment) OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: T-cell receptor beta chain V region PHDS203 (Fragment) OS=Mus musculus OX=10090 PE=4 SV=1 GN=TVB3_MOUSE_i15879_p_target
+Invalid protein ID: sp|P01738|TVA1_MOUSE
+Invalid description: T-cell receptor alpha chain V region PHDS58 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: T-cell receptor alpha chain V region PHDS58 OS=Mus musculus OX=10090 PE=1 SV=1 GN=TVA1_MOUSE_i15880_p_target
+Invalid protein ID: sp|P01739|TVA2_MOUSE
+Invalid description: T-cell receptor alpha chain V region 2B4 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: T-cell receptor alpha chain V region 2B4 OS=Mus musculus OX=10090 PE=1 SV=1 GN=TVA2_MOUSE_i15881_p_target
+Invalid protein ID: sp|P01741|HVM00_MOUSE
+Invalid description: Ig heavy chain V region OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM00_MOUSE_i15882_p_target
+Invalid protein ID: sp|P01748|HVM04_MOUSE
+Invalid description: Ig heavy chain V region 23 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig heavy chain V region 23 OS=Mus musculus OX=10090 PE=4 SV=1 GN=HVM04_MOUSE_i15883_p_target
+Invalid protein ID: sp|P01750|HVM06_MOUSE
+Invalid description: Ig heavy chain V region 102 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region 102 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM06_MOUSE_i15885_p_target
+Invalid protein ID: sp|P01753|HVM09_MOUSE
+Invalid description: Ig heavy chain V region 186-1 OS=Mus musculus OX=10090 PE=4 SV=2
+Use description: Ig heavy chain V region 186-1 OS=Mus musculus OX=10090 PE=4 SV=2 GN=HVM09_MOUSE_i15886_p_target
+Invalid protein ID: sp|P01756|HVM12_MOUSE
+Invalid description: Ig heavy chain V region MOPC 104E OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region MOPC 104E OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM12_MOUSE_i15888_p_target
+Invalid protein ID: sp|P01757|HVM13_MOUSE
+Invalid description: Ig heavy chain V region J558 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region J558 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM13_MOUSE_i15889_p_target
+Invalid protein ID: sp|P01789|HVM20_MOUSE
+Invalid description: Ig heavy chain V region M603 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region M603 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM20_MOUSE_i15891_p_target
+Invalid protein ID: sp|P01795|HVM26_MOUSE
+Invalid description: Ig heavy chain V region M167 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region M167 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM26_MOUSE_i15892_p_target
+Invalid protein ID: sp|P01796|HVM27_MOUSE
+Invalid description: Ig heavy chain V-III region A4 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V-III region A4 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM27_MOUSE_i15893_p_target
+Invalid protein ID: sp|P01797|HVM28_MOUSE
+Invalid description: Ig heavy chain V-III region U61 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V-III region U61 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM28_MOUSE_i15894_p_target
+Invalid protein ID: sp|P01798|HVM29_MOUSE
+Invalid description: Ig heavy chain V-III region E109 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V-III region E109 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM29_MOUSE_i15895_p_target
+Invalid protein ID: sp|P01799|HVM30_MOUSE
+Invalid description: Ig heavy chain V-III region ABE-47N OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V-III region ABE-47N OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM30_MOUSE_i15896_p_target
+Invalid protein ID: sp|P01800|HVM31_MOUSE
+Invalid description: Ig heavy chain V-III region T957 OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Ig heavy chain V-III region T957 OS=Mus musculus OX=10090 PE=1 SV=2 GN=HVM31_MOUSE_i15897_p_target
+Invalid protein ID: sp|P01801|HVM32_MOUSE
+Invalid description: Ig heavy chain V-III region J606 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V-III region J606 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM32_MOUSE_i15898_p_target
+Invalid protein ID: sp|P01802|HVM33_MOUSE
+Invalid description: Ig heavy chain V-III region W3082 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V-III region W3082 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM33_MOUSE_i15899_p_target
+Invalid protein ID: sp|P01803|HVM34_MOUSE
+Invalid description: Ig heavy chain V region AMPC1 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region AMPC1 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM34_MOUSE_i15900_p_target
+Invalid protein ID: sp|P01806|HVM36_MOUSE
+Invalid description: Ig heavy chain V region 441 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig heavy chain V region 441 OS=Mus musculus OX=10090 PE=4 SV=1 GN=HVM36_MOUSE_i15901_p_target
+Invalid protein ID: sp|P01812|HVM42_MOUSE
+Invalid description: Ig heavy chain V region MOPC 173 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region MOPC 173 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM42_MOUSE_i15902_p_target
+Invalid protein ID: sp|P01819|HVM43_MOUSE
+Invalid description: Ig heavy chain V region MOPC 141 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig heavy chain V region MOPC 141 OS=Mus musculus OX=10090 PE=4 SV=1 GN=HVM43_MOUSE_i15903_p_target
+Invalid protein ID: sp|P01820|HVM44_MOUSE
+Invalid description: Ig heavy chain V region PJ14 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region PJ14 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM44_MOUSE_i15904_p_target
+Invalid protein ID: sp|P01822|HVM46_MOUSE
+Invalid description: Ig heavy chain V region MOPC 315 OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Ig heavy chain V region MOPC 315 OS=Mus musculus OX=10090 PE=1 SV=2 GN=HVM46_MOUSE_i15906_p_target
+Invalid protein ID: sp|P01843|LAC1_MOUSE
+Invalid description: Ig lambda-1 chain C region OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig lambda-1 chain C region OS=Mus musculus OX=10090 PE=1 SV=1 GN=LAC1_MOUSE_i15907_p_target
+Invalid protein ID: sp|P01851|TCB2_MOUSE
+Invalid description: T-cell receptor beta-2 chain C region OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: T-cell receptor beta-2 chain C region OS=Mus musculus OX=10090 PE=1 SV=1 GN=TCB2_MOUSE_i15910_p_target
+Invalid protein ID: sp|P01852|TCB1_MOUSE
+Invalid description: T-cell receptor beta-1 chain C region OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: T-cell receptor beta-1 chain C region OS=Mus musculus OX=10090 PE=1 SV=1 GN=TCB1_MOUSE_i15911_p_target
+Invalid protein ID: sp|P01853|TCC1_MOUSE
+Invalid description: T-cell receptor gamma chain C region C10.5 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: T-cell receptor gamma chain C region C10.5 OS=Mus musculus OX=10090 PE=4 SV=1 GN=TCC1_MOUSE_i15912_p_target
+Invalid protein ID: sp|P01881|IGHD_MOUSE
+Invalid description: Ig delta chain C region secreted form OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Ig delta chain C region secreted form OS=Mus musculus OX=10090 PE=1 SV=2 GN=IGHD_MOUSE_i15913_p_target
+Invalid protein ID: sp|P03976|KV2A5_MOUSE
+Invalid description: Ig kappa chain V-II region 17S29.1 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-II region 17S29.1 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV2A5_MOUSE_i15916_p_target
+Invalid protein ID: sp|P03977|KV3A4_MOUSE
+Invalid description: Ig kappa chain V-III region 50S10.1 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-III region 50S10.1 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV3A4_MOUSE_i15917_p_target
+Invalid protein ID: sp|P03980|HVM48_MOUSE
+Invalid description: Ig heavy chain V region TEPC 1017 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig heavy chain V region TEPC 1017 OS=Mus musculus OX=10090 PE=4 SV=1 GN=HVM48_MOUSE_i15919_p_target
+Invalid protein ID: sp|P03985|TCC2_MOUSE
+Invalid description: T-cell receptor gamma chain C region C7.5 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: T-cell receptor gamma chain C region C7.5 OS=Mus musculus OX=10090 PE=4 SV=1 GN=TCC2_MOUSE_i15920_p_target
+Invalid protein ID: sp|P04212|TVB4_MOUSE
+Invalid description: T-cell receptor beta chain V region LB2 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: T-cell receptor beta chain V region LB2 OS=Mus musculus OX=10090 PE=2 SV=1 GN=TVB4_MOUSE_i15921_p_target
+Invalid protein ID: sp|P04213|TVB5_MOUSE
+Invalid description: T-cell receptor beta chain V region C5 (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: T-cell receptor beta chain V region C5 (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=TVB5_MOUSE_i15922_p_target
+Invalid protein ID: sp|P04214|TVB6_MOUSE
+Invalid description: T-cell receptor beta chain V region E1 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: T-cell receptor beta chain V region E1 OS=Mus musculus OX=10090 PE=1 SV=1 GN=TVB6_MOUSE_i15923_p_target
+Invalid protein ID: sp|P04940|KV6A6_MOUSE
+Invalid description: Ig kappa chain V-VI region NQ2-17.4.1 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Ig kappa chain V-VI region NQ2-17.4.1 OS=Mus musculus OX=10090 PE=2 SV=1 GN=KV6A6_MOUSE_i15924_p_target
+Invalid protein ID: sp|P04941|KV6A7_MOUSE
+Invalid description: Ig kappa chain V-VI region NQ2-48.2.2 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Ig kappa chain V-VI region NQ2-48.2.2 OS=Mus musculus OX=10090 PE=2 SV=1 GN=KV6A7_MOUSE_i15925_p_target
+Invalid protein ID: sp|P04943|KV6A9_MOUSE
+Invalid description: Ig kappa chain V-VI region NQ6-8.3.1 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Ig kappa chain V-VI region NQ6-8.3.1 OS=Mus musculus OX=10090 PE=2 SV=1 GN=KV6A9_MOUSE_i15926_p_target
+Invalid protein ID: sp|P04944|KV6AA_MOUSE
+Invalid description: Ig kappa chain V-VI region NQ5-78.2.6 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Ig kappa chain V-VI region NQ5-78.2.6 OS=Mus musculus OX=10090 PE=2 SV=1 GN=KV6AA_MOUSE_i15927_p_target
+Invalid protein ID: sp|P04945|KV6AB_MOUSE
+Invalid description: Ig kappa chain V-VI region NQ2-6.1 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Ig kappa chain V-VI region NQ2-6.1 OS=Mus musculus OX=10090 PE=2 SV=1 GN=KV6AB_MOUSE_i15928_p_target
+Invalid protein ID: sp|P04946|KV5AM_MOUSE
+Invalid description: Ig kappa chain V-V region NQ5-89.4 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Ig kappa chain V-V region NQ5-89.4 OS=Mus musculus OX=10090 PE=2 SV=1 GN=KV5AM_MOUSE_i15929_p_target
+Invalid protein ID: sp|P06320|TVB7_MOUSE
+Invalid description: T-cell receptor beta chain V region CTL-F3 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: T-cell receptor beta chain V region CTL-F3 OS=Mus musculus OX=10090 PE=4 SV=1 GN=TVB7_MOUSE_i15933_p_target
+Invalid protein ID: sp|P06321|TVB8_MOUSE
+Invalid description: T-cell receptor beta chain V region A20.2.25 OS=Mus musculus OX=10090 PE=3 SV=1
+Use description: T-cell receptor beta chain V region A20.2.25 OS=Mus musculus OX=10090 PE=3 SV=1 GN=TVB8_MOUSE_i15934_p_target
+Invalid protein ID: sp|P06323|TVA3_MOUSE
+Invalid description: T-cell receptor alpha chain V region CTL-F3 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: T-cell receptor alpha chain V region CTL-F3 OS=Mus musculus OX=10090 PE=1 SV=1 GN=TVA3_MOUSE_i15935_p_target
+Invalid protein ID: sp|P06329|HVM50_MOUSE
+Invalid description: Ig heavy chain V region AC38 15.3 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region AC38 15.3 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM50_MOUSE_i15938_p_target
+Invalid protein ID: sp|P06330|HVM51_MOUSE
+Invalid description: Ig heavy chain V region AC38 205.12 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region AC38 205.12 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM51_MOUSE_i15939_p_target
+Invalid protein ID: sp|P06334|TCC3_MOUSE
+Invalid description: T-cell receptor gamma chain C region DFL12 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: T-cell receptor gamma chain C region DFL12 OS=Mus musculus OX=10090 PE=1 SV=1 GN=TCC3_MOUSE_i15940_p_target
+Invalid protein ID: sp|P06335|TCC4_MOUSE
+Invalid description: T-cell receptor gamma chain C region 5/10-13 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: T-cell receptor gamma chain C region 5/10-13 OS=Mus musculus OX=10090 PE=4 SV=1 GN=TCC4_MOUSE_i15941_p_target
+Invalid protein ID: sp|P18524|HVM53_MOUSE
+Invalid description: Ig heavy chain V region RF OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region RF OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM53_MOUSE_i15964_p_target
+Invalid protein ID: sp|P18525|HVM54_MOUSE
+Invalid description: Ig heavy chain V region 5-84 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region 5-84 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM54_MOUSE_i15965_p_target
+Invalid protein ID: sp|P18526|HVM55_MOUSE
+Invalid description: Ig heavy chain V region 345 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region 345 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM55_MOUSE_i15966_p_target
+Invalid protein ID: sp|P18529|HVM58_MOUSE
+Invalid description: Ig heavy chain V region 5-76 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region 5-76 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM58_MOUSE_i15967_p_target
+Invalid protein ID: sp|P18530|HVM59_MOUSE
+Invalid description: Ig heavy chain V region 7-39 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig heavy chain V region 7-39 OS=Mus musculus OX=10090 PE=4 SV=1 GN=HVM59_MOUSE_i15968_p_target
+Invalid protein ID: sp|P18532|HVM61_MOUSE
+Invalid description: Ig heavy chain V region 1B43 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region 1B43 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM61_MOUSE_i15970_p_target
+Invalid protein ID: sp|P84750|KVM5_MOUSE
+Invalid description: Ig kappa chain V region Mem5 (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V region Mem5 (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=KVM5_MOUSE_i15994_p_target
+Invalid protein ID: sp|P84751|HVM63_MOUSE
+Invalid description: Ig heavy chain Mem5 (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain Mem5 (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM63_MOUSE_i15995_p_target
+Invalid protein ID: sp|Q08AU9|CQ058_MOUSE
+Invalid description: UPF0450 protein C17orf58 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: UPF0450 protein C17orf58 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CQ058_MOUSE_i16009_p_target
+Invalid protein ID: sp|Q0VG49|CO061_MOUSE
+Invalid description: Uncharacterized protein C15orf61 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: Uncharacterized protein C15orf61 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CO061_MOUSE_i16027_p_target
+Invalid protein ID: sp|Q149G0|CB068_MOUSE
+Invalid description: UPF0561 protein C2orf68 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: UPF0561 protein C2orf68 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CB068_MOUSE_i16031_p_target
+Invalid protein ID: sp|Q32M26|CK087_MOUSE
+Invalid description: Uncharacterized protein C11orf87 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C11orf87 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CK087_MOUSE_i16050_p_target
+Invalid protein ID: sp|Q3U6N9|CH033_MOUSE
+Invalid description: UPF0488 protein C8orf33 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: UPF0488 protein C8orf33 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CH033_MOUSE_i16086_p_target
+Invalid protein ID: sp|Q3U7U4|CA162_MOUSE
+Invalid description: Transmembrane protein C1orf162 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Transmembrane protein C1orf162 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CA162_MOUSE_i16087_p_target
+Invalid protein ID: sp|Q3UE31|K0930_MOUSE
+Invalid description: Uncharacterized protein KIAA0930 homolog OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Uncharacterized protein KIAA0930 homolog OS=Mus musculus OX=10090 PE=1 SV=2 GN=K0930_MOUSE_i16089_p_target
+Invalid protein ID: sp|Q3UUX7|CD046_MOUSE
+Invalid description: Uncharacterized protein C4orf46 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C4orf46 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CD046_MOUSE_i16121_p_target
+Invalid protein ID: sp|Q66JV7|CH058_MOUSE
+Invalid description: Uncharacterized protein C8orf58 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: Uncharacterized protein C8orf58 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CH058_MOUSE_i16224_p_target
+Invalid protein ID: sp|Q6GQU0|CC070_MOUSE
+Invalid description: UPF0524 protein C3orf70 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: UPF0524 protein C3orf70 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CC070_MOUSE_i16237_p_target
+Invalid protein ID: sp|Q80W69|CL071_MOUSE
+Invalid description: Uncharacterized protein C12orf71 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C12orf71 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CL071_MOUSE_i16334_p_target
+Invalid protein ID: sp|Q80WR5|CA174_MOUSE
+Invalid description: UPF0688 protein C1orf174 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: UPF0688 protein C1orf174 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CA174_MOUSE_i16335_p_target
+Invalid protein ID: sp|Q80X32|CE024_MOUSE
+Invalid description: UPF0461 protein C5orf24 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: UPF0461 protein C5orf24 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CE024_MOUSE_i16336_p_target
+Invalid protein ID: sp|Q8BGC1|CE022_MOUSE
+Invalid description: UPF0489 protein C5orf22 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: UPF0489 protein C5orf22 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CE022_MOUSE_i16370_p_target
+Invalid protein ID: sp|Q8BGK9|CC018_MOUSE
+Invalid description: Uncharacterized protein C3orf18 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C3orf18 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CC018_MOUSE_i16377_p_target
+Invalid protein ID: sp|Q8BGN9|RDD1_MOUSE
+Invalid description: Required for drug-induced death protein 1 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Required for drug-induced death protein 1 OS=Mus musculus OX=10090 PE=2 SV=1 GN=RDD1_MOUSE_i16380_p_target
+Invalid protein ID: sp|Q8BHB7|CP046_MOUSE
+Invalid description: Uncharacterized protein C16orf46 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C16orf46 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CP046_MOUSE_i16398_p_target
+Invalid protein ID: sp|Q8BT88|CP090_MOUSE
+Invalid description: Uncharacterized protein C16orf90 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: Uncharacterized protein C16orf90 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CP090_MOUSE_i16464_p_target
+Invalid protein ID: sp|Q8BZJ8|CH034_MOUSE
+Invalid description: Uncharacterized protein C8orf34 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C8orf34 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CH034_MOUSE_i16503_p_target
+Invalid protein ID: sp|Q8C3W1|CA198_MOUSE
+Invalid description: Uncharacterized protein C1orf198 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C1orf198 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CA198_MOUSE_i16524_p_target
+Invalid protein ID: sp|Q8C4P0|K1958_MOUSE
+Invalid description: Uncharacterized protein KIAA1958 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein KIAA1958 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=K1958_MOUSE_i16529_p_target
+Invalid protein ID: sp|Q8C5C9|TTMP_MOUSE
+Invalid description: TPA-induced transmembrane protein homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: TPA-induced transmembrane protein homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=TTMP_MOUSE_i16534_p_target
+Invalid protein ID: sp|Q8C5K5|CX038_MOUSE
+Invalid description: Uncharacterized protein CXorf38 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein CXorf38 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CX038_MOUSE_i16535_p_target
+Invalid protein ID: sp|Q8C708|CP054_MOUSE
+Invalid description: Transmembrane protein C16orf54 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Transmembrane protein C16orf54 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CP054_MOUSE_i16546_p_target
+Invalid protein ID: sp|Q8CDN1|CC020_MOUSE
+Invalid description: Protein FAM194C OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Protein FAM194C OS=Mus musculus OX=10090 PE=2 SV=1 GN=CC020_MOUSE_i16585_p_target
+Invalid protein ID: sp|Q8CDT9|CJ120_MOUSE
+Invalid description: Uncharacterized protein C10orf120 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C10orf120 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CJ120_MOUSE_i16587_p_target
+Invalid protein ID: sp|Q8CF25|CS067_MOUSE
+Invalid description: UPF0575 protein C19orf67 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: UPF0575 protein C19orf67 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CS067_MOUSE_i16597_p_target
+Invalid protein ID: sp|Q8K039|K1143_MOUSE
+Invalid description: Uncharacterized protein KIAA1143 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein KIAA1143 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=K1143_MOUSE_i16619_p_target
+Invalid protein ID: sp|Q8K2W9|CN093_MOUSE
+Invalid description: Uncharacterized protein C14orf93 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C14orf93 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CN093_MOUSE_i16642_p_target
+Invalid protein ID: sp|Q8R3C1|CB042_MOUSE
+Invalid description: Uncharacterized protein C2orf42 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C2orf42 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CB042_MOUSE_i16683_p_target
+Invalid protein ID: sp|Q8R3Y5|CS047_MOUSE
+Invalid description: Uncharacterized protein C19orf47 homolog OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Uncharacterized protein C19orf47 homolog OS=Mus musculus OX=10090 PE=1 SV=2 GN=CS047_MOUSE_i16690_p_target
+Invalid protein ID: sp|Q91WE4|CR032_MOUSE
+Invalid description: UPF0729 protein C18orf32 homolog OS=Mus musculus OX=10090 PE=3 SV=1
+Use description: UPF0729 protein C18orf32 homolog OS=Mus musculus OX=10090 PE=3 SV=1 GN=CR032_MOUSE_i16735_p_target
+Invalid protein ID: sp|Q91Z58|CF132_MOUSE
+Invalid description: Uncharacterized protein C6orf132 homolog OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Uncharacterized protein C6orf132 homolog OS=Mus musculus OX=10090 PE=1 SV=2 GN=CF132_MOUSE_i16749_p_target
+Invalid protein ID: sp|Q9CPZ3|CA185_MOUSE
+Invalid description: Uncharacterized protein C1orf185 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C1orf185 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CA185_MOUSE_i16792_p_target
+Invalid protein ID: sp|Q9CQ90|CI085_MOUSE
+Invalid description: Uncharacterized protein C9orf85 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C9orf85 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CI085_MOUSE_i16802_p_target
+Invalid protein ID: sp|Q9CR34|CE052_MOUSE
+Invalid description: Uncharacterized protein C5orf52 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C5orf52 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CE052_MOUSE_i16825_p_target
+Invalid protein ID: sp|Q9CR55|CP087_MOUSE
+Invalid description: UPF0547 protein C16orf87 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: UPF0547 protein C16orf87 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CP087_MOUSE_i16827_p_target
+Invalid protein ID: sp|Q9CRC3|CO040_MOUSE
+Invalid description: UPF0235 protein C15orf40 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: UPF0235 protein C15orf40 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CO040_MOUSE_i16831_p_target
+Invalid protein ID: sp|Q9CWU4|CA052_MOUSE
+Invalid description: UPF0690 protein C1orf52 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: UPF0690 protein C1orf52 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CA052_MOUSE_i16840_p_target
+Invalid protein ID: sp|Q9CYI0|NJMU_MOUSE
+Invalid description: Protein Njmu-R1 OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Protein Njmu-R1 OS=Mus musculus OX=10090 PE=1 SV=2 GN=NJMU_MOUSE_i16851_p_target
+Invalid protein ID: sp|Q9CYS6|CB072_MOUSE
+Invalid description: Uncharacterized protein C2orf72 homolog OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Uncharacterized protein C2orf72 homolog OS=Mus musculus OX=10090 PE=1 SV=2 GN=CB072_MOUSE_i16853_p_target
+Invalid protein ID: sp|Q9D4A5|CP086_MOUSE
+Invalid description: Uncharacterized protein C16orf86 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C16orf86 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CP086_MOUSE_i16913_p_target
+Invalid protein ID: sp|Q9D5Q8|CA141_MOUSE
+Invalid description: Uncharacterized protein C1orf141 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C1orf141 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CA141_MOUSE_i16927_p_target
+Invalid protein ID: sp|Q9D8L0|CK052_MOUSE
+Invalid description: Uncharacterized protein C11orf52 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C11orf52 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CK052_MOUSE_i16968_p_target
+Invalid protein ID: sp|Q9D8N1|CK024_MOUSE
+Invalid description: Uncharacterized protein C11orf24 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C11orf24 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CK024_MOUSE_i16970_p_target
+Invalid protein ID: sp|Q9D9C7|CC062_MOUSE
+Invalid description: Uncharacterized protein C3orf62 homolog OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Uncharacterized protein C3orf62 homolog OS=Mus musculus OX=10090 PE=1 SV=2 GN=CC062_MOUSE_i16981_p_target
+Invalid protein ID: sp|Q9D9H8|CB069_MOUSE
+Invalid description: Mitochondrial protein C2orf69 homolog OS=Mus musculus OX=10090 PE=2 SV=3
+Use description: Mitochondrial protein C2orf69 homolog OS=Mus musculus OX=10090 PE=2 SV=3 GN=CB069_MOUSE_i16986_p_target
+Invalid protein ID: sp|Q9DAQ4|CB081_MOUSE
+Invalid description: Uncharacterized protein C2orf81 homolog OS=Mus musculus OX=10090 PE=2 SV=3
+Use description: Uncharacterized protein C2orf81 homolog OS=Mus musculus OX=10090 PE=2 SV=3 GN=CB081_MOUSE_i17009_p_target
+Invalid protein ID: sp|Q9DAY5|CF120_MOUSE
+Invalid description: UPF0669 protein C6orf120 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: UPF0669 protein C6orf120 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CF120_MOUSE_i17010_p_target
+Invalid protein ID: sp|A0A5F8MPE6|CX058_MOUSE
+Invalid description: Uncharacterized protein CXorf58 homolog OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Uncharacterized protein CXorf58 homolog OS=Mus musculus OX=10090 PE=4 SV=1 GN=CX058_MOUSE_i17078_p_target
+Invalid protein ID: sp|B1ARW8|CA122_MOUSE
+Invalid description: Uncharacterized protein C1orf122 homolog OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Uncharacterized protein C1orf122 homolog OS=Mus musculus OX=10090 PE=4 SV=1 GN=CA122_MOUSE_i17083_p_target
+Invalid protein ID: sp|D3Z070|CS081_MOUSE
+Invalid description: Putative uncharacterized protein C19orf81 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: Putative uncharacterized protein C19orf81 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CS081_MOUSE_i17088_p_target
+Invalid protein ID: sp|E0CYV9|CD054_MOUSE
+Invalid description: Uncharacterized protein C4orf54 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C4orf54 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CD054_MOUSE_i17089_p_target
+Invalid protein ID: sp|P01626|KV2A1_MOUSE
+Invalid description: Ig kappa chain V-II region MOPC 167 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig kappa chain V-II region MOPC 167 OS=Mus musculus OX=10090 PE=1 SV=1 GN=KV2A1_MOUSE_i17096_p_target
+Invalid protein ID: sp|P01725|LV1C_MOUSE
+Invalid description: Ig lambda-1 chain V region S178 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig lambda-1 chain V region S178 OS=Mus musculus OX=10090 PE=1 SV=1 GN=LV1C_MOUSE_i17097_p_target
+Invalid protein ID: sp|P01740|TVC1_MOUSE
+Invalid description: T-cell receptor gamma chain V region V108A OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: T-cell receptor gamma chain V region V108A OS=Mus musculus OX=10090 PE=4 SV=1 GN=TVC1_MOUSE_i17098_p_target
+Invalid protein ID: sp|P01745|HVM01_MOUSE
+Invalid description: Ig heavy chain V region MPC 11 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig heavy chain V region MPC 11 OS=Mus musculus OX=10090 PE=4 SV=1 GN=HVM01_MOUSE_i17099_p_target
+Invalid protein ID: sp|P01746|HVM02_MOUSE
+Invalid description: Ig heavy chain V region 93G7 OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Ig heavy chain V region 93G7 OS=Mus musculus OX=10090 PE=2 SV=1 GN=HVM02_MOUSE_i17100_p_target
+Invalid protein ID: sp|P01747|HVM03_MOUSE
+Invalid description: Ig heavy chain V region 36-65 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region 36-65 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM03_MOUSE_i17101_p_target
+Invalid protein ID: sp|P01759|HVM15_MOUSE
+Invalid description: Ig heavy chain V region BCL1 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig heavy chain V region BCL1 OS=Mus musculus OX=10090 PE=4 SV=1 GN=HVM15_MOUSE_i17102_p_target
+Amino acid B is replaced with N:sp|P01786|HVM17_MOUSE
+EVKLVESGGGLVQPGGSLRLSCATSGFTFTDYYMSWVRQPPGKALEWLGFLRNKABGYTTEYSAVKGRFTLSRBBSZGLLYLQMNTLRAQDSATYYCARDLTEFAYWGZGTLVTVSS
+Amino acid Z is replaced with Q:sp|P01786|HVM17_MOUSE
+EVKLVESGGGLVQPGGSLRLSCATSGFTFTDYYMSWVRQPPGKALEWLGFLRNKANGYTTEYSAVKGRFTLSRNNSZGLLYLQMNTLRAQDSATYYCARDLTEFAYWGZGTLVTVSS
+Invalid protein ID: sp|P01786|HVM17_MOUSE
+Invalid description: Ig heavy chain V region MOPC 47A OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region MOPC 47A OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM17_MOUSE_i17103_p_target
+Invalid protein ID: sp|P01787|HVM18_MOUSE
+Invalid description: Ig heavy chain V regions TEPC 15/S107/HPCM1/HPCM2/HPCM3 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V regions TEPC 15/S107/HPCM1/HPCM2/HPCM3 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM18_MOUSE_i17104_p_target
+Amino acid B is replaced with N:sp|P01788|HVM19_MOUSE
+EVKLVESGGGLVQPGGSLRLSCATSGFTFSDFYMEWVRQPPGKRLEWLAASRNKANDYTTEYSASVKGRFLVSRDTSQSLLYLQMNALRAEDTALYYCARDYYGBSYWYFDVWGAGTTVTVSS
+Invalid protein ID: sp|P01788|HVM19_MOUSE
+Invalid description: Ig heavy chain V region H8 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region H8 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM19_MOUSE_i17105_p_target
+Invalid protein ID: sp|P01790|HVM21_MOUSE
+Invalid description: Ig heavy chain V region M511 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region M511 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM21_MOUSE_i17106_p_target
+Invalid protein ID: sp|P01791|HVM22_MOUSE
+Invalid description: Ig heavy chain V region HPCM6 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region HPCM6 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM22_MOUSE_i17107_p_target
+Invalid protein ID: sp|P01792|HVM23_MOUSE
+Invalid description: Ig heavy chain V region HPCG8 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region HPCG8 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM23_MOUSE_i17108_p_target
+Invalid protein ID: sp|P01793|HVM24_MOUSE
+Invalid description: Ig heavy chain V region HPCG13 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region HPCG13 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM24_MOUSE_i17109_p_target
+Invalid protein ID: sp|P01794|HVM25_MOUSE
+Invalid description: Ig heavy chain V region HPCG14 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region HPCG14 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM25_MOUSE_i17110_p_target
+Invalid protein ID: sp|P01804|HVM35_MOUSE
+Invalid description: Ig heavy chain V-III region HPC76 (Fragment) OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig heavy chain V-III region HPC76 (Fragment) OS=Mus musculus OX=10090 PE=4 SV=1 GN=HVM35_MOUSE_i17111_p_target
+Invalid protein ID: sp|P01807|HVM37_MOUSE
+Invalid description: Ig heavy chain V region X44 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region X44 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM37_MOUSE_i17112_p_target
+Invalid protein ID: sp|P01808|HVM38_MOUSE
+Invalid description: Ig heavy chain V region T601 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region T601 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM38_MOUSE_i17113_p_target
+Invalid protein ID: sp|P01809|HVM39_MOUSE
+Invalid description: Ig heavy chain V region X24 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region X24 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM39_MOUSE_i17114_p_target
+Invalid protein ID: sp|P01810|HVM40_MOUSE
+Invalid description: Ig heavy chain V region J539 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region J539 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM40_MOUSE_i17115_p_target
+Invalid protein ID: sp|P01811|HVM41_MOUSE
+Invalid description: Ig heavy chain V region UPC10 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region UPC10 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM41_MOUSE_i17116_p_target
+Invalid protein ID: sp|P01823|HVM47_MOUSE
+Invalid description: Ig heavy chain V region 36-60 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region 36-60 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM47_MOUSE_i17117_p_target
+Invalid protein ID: sp|P04219|HYIG_MOUSE
+Invalid description: Putative uncharacterized Ig-region protein OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Putative uncharacterized Ig-region protein OS=Mus musculus OX=10090 PE=4 SV=1 GN=HYIG_MOUSE_i17118_p_target
+Invalid protein ID: sp|P06324|TVC3_MOUSE
+Invalid description: T-cell receptor gamma chain V region DFL12 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: T-cell receptor gamma chain V region DFL12 OS=Mus musculus OX=10090 PE=4 SV=1 GN=TVC3_MOUSE_i17119_p_target
+Invalid protein ID: sp|P0C913|OCC1_MOUSE
+Invalid description: Overexpressed in colon carcinoma 1 protein homolog OS=Mus musculus OX=10090 PE=3 SV=1
+Use description: Overexpressed in colon carcinoma 1 protein homolog OS=Mus musculus OX=10090 PE=3 SV=1 GN=OCC1_MOUSE_i17122_p_target
+Invalid protein ID: sp|P18527|HVM56_MOUSE
+Invalid description: Ig heavy chain V region 914 OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Ig heavy chain V region 914 OS=Mus musculus OX=10090 PE=1 SV=1 GN=HVM56_MOUSE_i17128_p_target
+Invalid protein ID: sp|P18528|HVM57_MOUSE
+Invalid description: Ig heavy chain V region 6.96 OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Ig heavy chain V region 6.96 OS=Mus musculus OX=10090 PE=4 SV=1 GN=HVM57_MOUSE_i17129_p_target
+Invalid protein ID: sp|P38639|UF01_MOUSE
+Invalid description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=UF01_MOUSE_i17130_p_target
+Invalid protein ID: sp|P38640|UF02_MOUSE
+Invalid description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=UF02_MOUSE_i17131_p_target
+Invalid protein ID: sp|P38641|UF03_MOUSE
+Invalid description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=UF03_MOUSE_i17132_p_target
+Invalid protein ID: sp|P38642|UF04_MOUSE
+Invalid description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=UF04_MOUSE_i17133_p_target
+Invalid protein ID: sp|P38643|UF05_MOUSE
+Invalid description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=UF05_MOUSE_i17134_p_target
+Invalid protein ID: sp|P38644|UF06_MOUSE
+Invalid description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Unknown protein from 2D-PAGE of fibroblasts (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=UF06_MOUSE_i17135_p_target
+Invalid protein ID: sp|P83853|VAM6L_MOUSE
+Invalid description: Vam6-like protein (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Vam6-like protein (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=VAM6L_MOUSE_i17136_p_target
+Invalid protein ID: sp|P83854|GPCR_MOUSE
+Invalid description: Putative G protein-coupled receptor (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Putative G protein-coupled receptor (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=GPCR_MOUSE_i17137_p_target
+Invalid protein ID: sp|P83855|ACLP_MOUSE
+Invalid description: Putative sperm adenylate cyclase (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Putative sperm adenylate cyclase (Fragment) OS=Mus musculus OX=10090 PE=1 SV=1 GN=ACLP_MOUSE_i17138_p_target
+Invalid protein ID: sp|P99031|ULAK_MOUSE
+Invalid description: Unknown protein from spot 2D-0014LD of 2D-PAGE of liver tissue (Fragment) OS=Mus musculus OX=10090 PE=5 SV=1
+Use description: Unknown protein from spot 2D-0014LD of 2D-PAGE of liver tissue (Fragment) OS=Mus musculus OX=10090 PE=5 SV=1 GN=ULAK_MOUSE_i17139_p_target
+Invalid protein ID: sp|P99032|ULAL_MOUSE
+Invalid description: Unknown protein from spot 2D-0014M9 of 2D-PAGE of liver tissue (Fragment) OS=Mus musculus OX=10090 PE=5 SV=1
+Use description: Unknown protein from spot 2D-0014M9 of 2D-PAGE of liver tissue (Fragment) OS=Mus musculus OX=10090 PE=5 SV=1 GN=ULAL_MOUSE_i17140_p_target
+Invalid protein ID: sp|Q24JP4|CE047_MOUSE
+Invalid description: Uncharacterized protein C5orf47 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: Uncharacterized protein C5orf47 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CE047_MOUSE_i17145_p_target
+Invalid protein ID: sp|Q3KNL4|CJ053_MOUSE
+Invalid description: UPF0728 protein C10orf53 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: UPF0728 protein C10orf53 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CJ053_MOUSE_i17146_p_target
+Invalid protein ID: sp|Q3TTJ4|CH048_MOUSE
+Invalid description: Uncharacterized protein C8orf48 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C8orf48 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CH048_MOUSE_i17147_p_target
+Invalid protein ID: sp|Q3TTL0|CC038_MOUSE
+Invalid description: Uncharacterized protein C3orf38 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C3orf38 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CC038_MOUSE_i17148_p_target
+Invalid protein ID: sp|Q3UJC8|CE034_MOUSE
+Invalid description: Uncharacterized protein C5orf34 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C5orf34 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CE034_MOUSE_i17153_p_target
+Invalid protein ID: sp|Q3UPC7|K0825_MOUSE
+Invalid description: Uncharacterized protein KIAA0825 homolog OS=Mus musculus OX=10090 PE=2 SV=3
+Use description: Uncharacterized protein KIAA0825 homolog OS=Mus musculus OX=10090 PE=2 SV=3 GN=K0825_MOUSE_i17159_p_target
+Invalid protein ID: sp|Q5EBG8|CA050_MOUSE
+Invalid description: Uncharacterized protein C1orf50 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C1orf50 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CA050_MOUSE_i17167_p_target
+Invalid protein ID: sp|Q80Y39|CJ062_MOUSE
+Invalid description: Uncharacterized protein C10orf62 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C10orf62 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CJ062_MOUSE_i17177_p_target
+Invalid protein ID: sp|Q80ZQ3|CH074_MOUSE
+Invalid description: Uncharacterized protein C8orf74 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C8orf74 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CH074_MOUSE_i17178_p_target
+Invalid protein ID: sp|Q810N5|CL060_MOUSE
+Invalid description: Uncharacterized protein C12orf60 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C12orf60 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CL060_MOUSE_i17180_p_target
+Invalid protein ID: sp|Q810S2|CB074_MOUSE
+Invalid description: Uncharacterized protein C2orf74 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C2orf74 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CB074_MOUSE_i17181_p_target
+Invalid protein ID: sp|Q8BGJ3|CQ100_MOUSE
+Invalid description: Uncharacterized protein C17orf100 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C17orf100 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CQ100_MOUSE_i17182_p_target
+Invalid protein ID: sp|Q8BP99|CA216_MOUSE
+Invalid description: UPF0500 protein C1orf216 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: UPF0500 protein C1orf216 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CA216_MOUSE_i17184_p_target
+Invalid protein ID: sp|Q8BWG4|K1755_MOUSE
+Invalid description: Uncharacterized protein KIAA1755 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: Uncharacterized protein KIAA1755 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=K1755_MOUSE_i17191_p_target
+Invalid protein ID: sp|Q8C3M9|CB080_MOUSE
+Invalid description: Uncharacterized protein C2orf80 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C2orf80 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CB080_MOUSE_i17198_p_target
+Invalid protein ID: sp|Q8C5S3|CC022_MOUSE
+Invalid description: Uncharacterized protein C3orf22 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C3orf22 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CC022_MOUSE_i17200_p_target
+Invalid protein ID: sp|Q8CCC3|CL056_MOUSE
+Invalid description: Uncharacterized protein C12orf56 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C12orf56 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CL056_MOUSE_i17205_p_target
+Invalid protein ID: sp|Q8K207|CA021_MOUSE
+Invalid description: Uncharacterized protein C1orf21 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C1orf21 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CA021_MOUSE_i17217_p_target
+Invalid protein ID: sp|Q8VC23|CK086_MOUSE
+Invalid description: Uncharacterized protein C11orf86 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C11orf86 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CK086_MOUSE_i17222_p_target
+Invalid protein ID: sp|Q8VCE4|CI040_MOUSE
+Invalid description: Uncharacterized protein C9orf40 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C9orf40 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CI040_MOUSE_i17223_p_target
+Invalid protein ID: sp|Q8VE95|CH082_MOUSE
+Invalid description: UPF0598 protein C8orf82 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: UPF0598 protein C8orf82 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CH082_MOUSE_i17226_p_target
+Invalid protein ID: sp|Q91WD4|CG025_MOUSE
+Invalid description: UPF0415 protein C7orf25 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: UPF0415 protein C7orf25 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CG025_MOUSE_i17228_p_target
+Invalid protein ID: sp|Q922C1|CS044_MOUSE
+Invalid description: Uncharacterized protein C19orf44 homolog OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: Uncharacterized protein C19orf44 homolog OS=Mus musculus OX=10090 PE=1 SV=2 GN=CS044_MOUSE_i17230_p_target
+Invalid protein ID: sp|Q99LU8|CF062_MOUSE
+Invalid description: Uncharacterized protein C6orf62 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C6orf62 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CF062_MOUSE_i17232_p_target
+Invalid protein ID: sp|Q9CRW3|CB076_MOUSE
+Invalid description: UPF0538 protein C2orf76 homolog OS=Mus musculus OX=10090 PE=1 SV=2
+Use description: UPF0538 protein C2orf76 homolog OS=Mus musculus OX=10090 PE=1 SV=2 GN=CB076_MOUSE_i17236_p_target
+Invalid protein ID: sp|Q9CWB7|YD286_MOUSE
+Invalid description: Glutaredoxin-like protein C5orf63 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Glutaredoxin-like protein C5orf63 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=YD286_MOUSE_i17239_p_target
+Invalid protein ID: sp|Q9CX25|CJ143_MOUSE
+Invalid description: Uncharacterized protein C10orf143 homolog OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Uncharacterized protein C10orf143 homolog OS=Mus musculus OX=10090 PE=4 SV=1 GN=CJ143_MOUSE_i17241_p_target
+Invalid protein ID: sp|Q9D1Z2|CK091_MOUSE
+Invalid description: Uncharacterized protein C11orf91 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: Uncharacterized protein C11orf91 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CK091_MOUSE_i17245_p_target
+Invalid protein ID: sp|Q9D2X8|CH076_MOUSE
+Invalid description: Uncharacterized protein C8orf76 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein C8orf76 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CH076_MOUSE_i17247_p_target
+Invalid protein ID: sp|Q9D454|CX049_MOUSE
+Invalid description: Uncharacterized protein CXorf49 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: Uncharacterized protein CXorf49 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CX049_MOUSE_i17248_p_target
+Invalid protein ID: sp|Q9D7E4|CS025_MOUSE
+Invalid description: UPF0449 protein C19orf25 homolog OS=Mus musculus OX=10090 PE=1 SV=1
+Use description: UPF0449 protein C19orf25 homolog OS=Mus musculus OX=10090 PE=1 SV=1 GN=CS025_MOUSE_i17252_p_target
+Invalid protein ID: sp|Q9D9S1|EVG1_MOUSE
+Invalid description: UPF0193 protein EVG1 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: UPF0193 protein EVG1 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=EVG1_MOUSE_i17258_p_target
+Invalid protein ID: sp|Q9DAA3|CD036_MOUSE
+Invalid description: Uncharacterized protein C4orf36 homolog OS=Mus musculus OX=10090 PE=4 SV=1
+Use description: Uncharacterized protein C4orf36 homolog OS=Mus musculus OX=10090 PE=4 SV=1 GN=CD036_MOUSE_i17265_p_target
+Invalid protein ID: sp|Q9DAE8|CA074_MOUSE
+Invalid description: UPF0739 protein C1orf74 homolog OS=Mus musculus OX=10090 PE=2 SV=1
+Use description: UPF0739 protein C1orf74 homolog OS=Mus musculus OX=10090 PE=2 SV=1 GN=CA074_MOUSE_i17269_p_target
+Invalid protein ID: sp|Q9DAF8|CD051_MOUSE
+Invalid description: Uncharacterized protein C4orf51 homolog OS=Mus musculus OX=10090 PE=2 SV=2
+Use description: Uncharacterized protein C4orf51 homolog OS=Mus musculus OX=10090 PE=2 SV=2 GN=CD051_MOUSE_i17270_p_target
+The number of peptides that are checked for duplicates then randomly selected: 21772
+The total number of target peptides used to generate random peptides: 600531
+2026-11-30 14:50:58 [INFO ] main.java.FDR.FDREval[generate_protein_entrapment_database:2584] - Time used for protein digestion:4 s.
+================== parameters ==================
+2026-11-30 14:50:58 [INFO ] main.java.FDR.DBGear[getEnzymeByIndex:56] - Use enzyme:Trypsin (no P rule)
+Enzyme: Trypsin (no P rule)
+Max allowed missed cleavages: 0
+Peptide length range: 7 - 35
+Clip N-terminal M: false
+Fix N/C terminal amino acid: Only fix C terminal amino acid
+Add decoy: false
+Convert I to L: true
+N fold:1
+No shared peptides between target and entrapment proteins when using foreign species: false
+Reverse order of generated random peptides:false
+Max number of tries for generating decoy peptides: 20
+For DIA-NN: true
+Use Uniprot format protein ID: true
+Global random seed: 2000
+================================================

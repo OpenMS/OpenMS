@@ -1,0 +1,5 @@
+human 2274707 {'candidate_pairs': 2275315, 'nonstandard_dropped': 0, 'ambiguous_dropped': 608}
+mouse 1994641 {'candidate_pairs': 1995074, 'nonstandard_dropped': 110, 'ambiguous_dropped': 433}
+hye 3132791 {'candidate_pairs': 3133905, 'nonstandard_dropped': 21, 'ambiguous_dropped': 1114}
+hy 2885566 {'candidate_pairs': 2886546, 'nonstandard_dropped': 0, 'ambiguous_dropped': 980}
+he 2522133 {'candidate_pairs': 2522777, 'nonstandard_dropped': 21, 'ambiguous_dropped': 644}
