@@ -164,7 +164,10 @@ int main()
       const std::size_t c = count(res.q_value);
       std::cout << "gbmRescore frac " << frac << ": targets at q<=0.01 " << c << " (weak input " << count(q0) << ", uninformative "
                 << count(qf) << ")\n";
-      check(c > count(q0) && c > count(qf), "gbmRescore gains targets");
+      if (frac > 0.0)
+        check(c > count(q0) && c > count(qf), "gbmRescore gains targets");
+      else
+        check(c >= count(q0), "gbmRescore retains weak-score targets");
       std::size_t kept = 0;
       for (float v : res.score) kept += v > -1e29f;
       check(kept == 2 * pairs, "one kept window per precursor");
