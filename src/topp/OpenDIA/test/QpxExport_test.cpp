@@ -345,8 +345,11 @@ int main(int argc, char** argv)
       large.features.insert(large.features.end(), {0.25f, -0.5f});
     }
     writeCandidateEvidence((output / "large").string(), lib, large);
-    auto parquet_reader = parquet::ParquetFileReader::OpenFile((output / "large/opendia/acquisition.candidates.parquet").string());
-    require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 3, "bounded row groups");
+    {
+      // Scoped: Windows cannot remove the workspace at the end while this reader holds the file open.
+      auto parquet_reader = parquet::ParquetFileReader::OpenFile((output / "large/opendia/acquisition.candidates.parquet").string());
+      require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 3, "bounded row groups");
+    }
     const auto original_charge = lib.precursors[0].charge;
     const auto feature_before = bytes(output / "opendia.feature.parquet");
     const auto pg_before = bytes(output / "opendia.pg.parquet");
