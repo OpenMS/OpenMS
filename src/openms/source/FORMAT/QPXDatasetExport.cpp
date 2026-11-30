@@ -34,7 +34,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
+#include <limits>
 #include <deque>
 #include <exception>
 #include <future>
@@ -701,6 +703,20 @@ namespace OpenMS
   std::string QPXDatasetExport::formatNumber(double value, const std::string& non_finite)
   {
     if (!std::isfinite(value)) { return non_finite; }
+    if (value == 0.0 || std::fabs(value) >= std::numeric_limits<double>::min())
+    {
+      // Same text as the stream path below: std::to_chars with a precision is printf %.*g, and std::from_chars
+      // rounds correctly like the stream read. No stream construction: QPX formats millions of values.
+      char buffer[64];
+      for (int digits = 15; digits <= 17; ++digits)
+      {
+        const auto end = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general, digits).ptr;
+        double back = 0.0;
+        const auto parsed = std::from_chars(buffer, end, back);
+        if (digits == 17 || (parsed.ec == std::errc() && parsed.ptr == end && back == value)) { return std::string(buffer, end); }
+      }
+    }
+    // Subnormal values: keep the stream path, whose read of an underflowing value can differ.
     std::string text;
     for (int digits = 15; digits <= 17; ++digits)
     {
