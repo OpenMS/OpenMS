@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
+#include <scoring/Scorer.h>
 #include <workflow/FastaWorkflow.h>
 #include <library/preparation/Preparation.h>
 #include <results/Annotations.h>
@@ -15,6 +16,7 @@
 
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/ParamXMLFile.h>
@@ -166,7 +168,8 @@ namespace
     <li><b>Score and estimate q-values.</b> A cross-fitted scorer is trained from calibration and decoy evidence,
         followed by sibling and hard-negative rescoring. The final precursor winner is selected within each target-decoy
         pair, and pooled paired target-decoy competition provides run-level q-values.</li>
-    <li><b>Refine retention time.</b> When enough q-value-qualified IDs are available, a sequence-composition RT
+    <li><b>Refine retention time.</b> When enough target IDs pass a fixed q <= 0.01 (independent of @p -report:q), a
+        sequence-composition RT
         correction is fitted from the run's own results. Search, evidence extraction and scoring are then repeated with
         corrected RTs and a narrower RT window. Use @p -calibration:no_rt_refine to skip this optional second pass.</li>
     <li><b>Infer peptides and proteins.</b> Precursor winners are mapped to modified peptide sequences and supplied
@@ -192,14 +195,15 @@ namespace
 
   <h3>Outputs</h3>
 
-  The output directory contains the canonical QPX evidence dataset under `qpx/`, high-level precursor, peptide and
-  protein-group reports and matrices, per-run calibration JSON files, and `parameters.ini` with the effective settings.
-  Each run also has a `run.precursors.tsv` report and a `run.calibration.json` sidecar. An optional `run.features.tsv`
-  contains every scored window and its features. The QPX Parquet views preserve candidate-level features, scores,
+  The output directory contains the canonical QPX evidence dataset under `qpx/`, the cross-run reports `precursors`,
+  `precursor_matrix`, `peptides`, `peptide_matrix`, `protein_groups` and `protein_group_matrix` (TSV, Parquet or both,
+  see @p -report:output_format), and `parameters.ini` with the effective settings. OpenDIA writes no per-run precursor
+  table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.json` sidecar.
+  The QPX Parquet views preserve candidate-level features, scores,
   q-values, quantities and provenance. The high-level reports apply @p -report:q, @p -report:peptide_q and
   @p -report:protein_q, while the underlying candidate evidence remains available for downstream inspection. Optional
-  @p -report:peakmaps_out writes measured XIPM peak maps, and @p -report:features_out writes a scorer-feature table
-  for every scored window.
+  @p -report:peakmaps_out writes measured peak maps to `<run>.xipm`, and @p -report:features_out writes
+  `<run>.features.tsv` with every scored window and its scorer features.
 
   <h3>Logging and command-line documentation</h3>
 
@@ -266,7 +270,7 @@ protected:
     registerIntOption_("fasta_library:prefilter_pairs", "<n>", 1600000, "Target-decoy pairs kept by the survey prefilter and predicted "
                        "(0 = no prefilter, every candidate pair is predicted; default K = 1.6M fixed validated compromise)", false);
     setMinInt_("fasta_library:prefilter_pairs", 0);
-    registerStringOption_("fasta_library:instrument", "<name>", "auto", "PeptDeep instrument (auto: timsTOF for .d runs, SciexTOF for "
+    registerStringOption_("fasta_library:instrument", "<name>", "auto", "PeptDeep instrument (auto: timsTOF for Bruker .d and .d.zip runs, SciexTOF for "
                           ".wiff, QE otherwise)", false);
     setValidStrings_("fasta_library:instrument", {"auto", "QE", "Lumos", "timsTOF", "SciexTOF", "ThermoTOF"});
     registerDoubleOption_("fasta_library:nce", "<nce>", 30.0, "PeptDeep normalized collision energy", false);
@@ -329,7 +333,7 @@ protected:
     registerIntOption_("scoring:trace_tensor_gb", "<GiB>", 64, "Advanced: hard cap on the 6-fragment trace tensor in GiB (about 6.1 KiB per candidate window with ion mobility); "
                        "raise it for very large libraries, memory permitting", false, true);
     setMinInt_("scoring:trace_tensor_gb", 1);
-    registerFlag_("calibration:no_rt_refine", "Advanced: skip the per-run RT refinement: by default a ridge RT correction on sequence composition is fitted from the run's own -report:q <= 0.01 IDs after a first pass, then search, extraction and scoring run again with corrected RTs and a narrower RT window (about 1.8-1.9x wall time)", true);
+    registerFlag_("calibration:no_rt_refine", "Advanced: skip the per-run RT refinement: by default a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed q <= 0.01 (independent of -report:q) after a first pass, then search, extraction and scoring run again with corrected RTs and a narrower RT window (about 1.8-1.9x wall time)", true);
     registerIntOption_("calibration:rt_refine_min_ids", "<n>", 500, "Advanced: skip the RT refinement with fewer training IDs", false, true);
     setMinInt_("calibration:rt_refine_min_ids", 1);
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
@@ -345,7 +349,7 @@ protected:
     registerStringOption_("library:decoys", "<mode>", "library",
                           "library: use the library's decoys. predict: replace them by pseudo-reversed decoys predicted like the "
                           "targets (own RT, ion mobility and fragment intensities, PeptDeep), written to "
-                          "<out_dir>/<lib>.predicted_decoys.pqp. Needs a WITH_ONNX build; for predicted libraries", false);
+                          "<decoy_cache>/<lib stem>.predicted_decoys.<key hash>.pqp. Needs a WITH_ONNX build; for predicted libraries", false);
     setValidStrings_("library:decoys", {"library", "predict"});
     registerStringOption_("library:decoy_model_dir", "<dir>", "",
                           "decoys predict: directory with peptdeep_{rt,ms2,ccs}_dynamic.onnx; empty uses the installed models", false, true);
@@ -409,22 +413,27 @@ protected:
 
   /// -library:decoys predict: drop the library's decoys and give every target a pseudo-reversed decoy predicted like a target
   /// (library/preparation, settings estimated from the library). Returns the path of the target/decoy PQP it writes to
-  /// @p cache_dir. The library is predicted once per input: \<stem\>.predicted_decoys.pqp.key holds the SHA-1 of the input
-  /// library, the model directory and the OpenMS
-  /// revision, and a library with a matching key is reused. Prediction writes to a temporary name and renames, so a
-  /// concurrent or interrupted call never leaves a partial library under the final name.
+  /// @p cache_dir. The library is predicted once per input: the key holds the absolute input path, the SHA-1 of the input
+  /// library, the model directory and the OpenMS revision. The file name is \<stem\>.predicted_decoys.\<FNV-1a of the key\>.pqp,
+  /// so two libraries with the same file name in different directories do not collide. A library with a matching .key is
+  /// reused. The library and its key are written to unique temporary names (process ID and clock tick) and renamed, so a
+  /// concurrent or interrupted call never leaves a partial library or key under the final name.
   /// TransitionPQPFile remains the format boundary; sequence generation and inference use OpenDIA-owned records.
   std::string predictDecoys_(const std::string& lib, const std::string& cache_dir)
   {
     const std::string stem = stem_(lib);
-    const std::string out = cache_dir + "/" + stem + ".predicted_decoys.pqp";
+    std::error_code path_error;
+    std::filesystem::path absolute = std::filesystem::weakly_canonical(lib, path_error);
+    if (path_error) absolute = std::filesystem::absolute(lib);
+    const std::string key = "lib=" + absolute.generic_string() + "\nlib_sha1=" + FileHandler::computeFileHash(lib) + "\nmodel_dir=" +
+                            getStringOption_("library:decoy_model_dir") + "\nopenms=" + VersionInfo::getVersion() + " " +
+                            VersionInfo::getRevision() + "\n";
+    const std::string out = cache_dir + "/" + stem + ".predicted_decoys." + std::to_string(OpenDIA::CrossFitScorer::fnv1a(key)) + ".pqp";
     const std::string key_file = out + ".key";
-    const std::string key = "lib_sha1=" + FileHandler::computeFileHash(lib) + "\nmodel_dir=" + getStringOption_("library:decoy_model_dir") +
-                            "\nopenms=" + VersionInfo::getVersion() + " " + VersionInfo::getRevision() + "\n";
     {
-      std::ifstream in(key_file);
+      std::ifstream in(key_file, std::ios::binary);
       const std::string cached((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-      if (cached == key && std::filesystem::exists(out))
+      if (cached == key && std::filesystem::is_regular_file(out))
       {
         logInfo_("Decoy prediction: reusing " + out + " (same input library, models and OpenMS revision)");
         return out;
@@ -459,11 +468,12 @@ protected:
     logInfo_("Predicting decoys for " + std::to_string(targets.compounds.size()) + " target precursors (" +
              std::to_string(decoy_ids.size()) + " library decoys dropped)");
 
-    const std::string tag = "." + std::to_string(SysInfo::getProcessId()) + ".tmp.pqp";
-    const std::string targets_pqp = cache_dir + "/" + stem + ".targets" + tag;
-    const std::string partial = cache_dir + "/" + stem + ".predicted_decoys" + tag;
-    std::filesystem::remove(targets_pqp);
-    std::filesystem::remove(partial);
+    // Unique temporary suffix (same scheme as the Parquet library writer): process ID and clock tick.
+    const std::string tag = "." + std::to_string(SysInfo::getProcessId()) + "." +
+                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
+    const std::string targets_pqp = out + ".targets" + tag + ".pqp";
+    const std::string partial = out + tag + ".pqp";
+    const std::string partial_key = key_file + tag;
     std::filesystem::remove(key_file);
     // Remove the temporaries also when prediction throws (e.g. too few annotated targets).
     struct Cleanup
@@ -474,7 +484,7 @@ protected:
         std::error_code ignored;
         for (const auto& p : paths) std::filesystem::remove(p, ignored);
       }
-    } cleanup{{targets_pqp, partial}};
+    } cleanup{{targets_pqp, partial, partial_key}};
     TransitionPQPFile().convertLightTargetedExperimentToPQP(targets_pqp.c_str(), targets);
     targets = OpenSwath::LightTargetedExperiment();
 
@@ -489,7 +499,20 @@ protected:
     auto predicted = toPQP(Preparation::predictDecoys(std::move(assays), options));
     TransitionPQPFile().convertLightTargetedExperimentToPQP(partial.c_str(), predicted);
     std::filesystem::rename(partial, out);
-    std::ofstream(key_file) << key;
+    {
+      std::ofstream key_out(partial_key, std::ios::binary);
+      key_out << key;
+      key_out.close();
+      if (!key_out) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial_key);
+    }
+    std::filesystem::rename(partial_key, key_file);
+    // Check the final names after the renames: a library without its matching key is never reused.
+    std::ifstream check(key_file, std::ios::binary);
+    const std::string written((std::istreambuf_iterator<char>(check)), std::istreambuf_iterator<char>());
+    if (written != key || !std::filesystem::is_regular_file(out))
+    {
+      throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);
+    }
     return out;
   }
 
@@ -577,13 +600,11 @@ protected:
       writeLogError_("Give either -lib or -fasta.");
       return ILLEGAL_PARAMETERS;
     }
-    if (fasta.empty() && getFlag_("survey_only"))
+    if (fasta.empty() && getFlag_("fasta_library:survey_only"))
     {
-      writeLogError_("-survey_only needs -fasta. The survey runs only on a FASTA library.");
+      writeLogError_("-fasta_library:survey_only needs -fasta. The survey runs only on a FASTA library.");
       return ILLEGAL_PARAMETERS;
     }
-    OpenDIA::FastaLibraryOptions fasta_options;
-    OpenDIA::FastaLibraryPaths fasta_paths;
     if (!fasta.empty())
     {
       if (!scoring_path.empty() || getStringOption_("library:decoys") != "library")
@@ -645,6 +666,10 @@ protected:
       fo.panel_pairs = options.calibration.panel_targets;
       fo.survey_only = getFlag_("fasta_library:survey_only");
       fo.survey_features = getFlag_("fasta_library:survey_features");
+      if (fo.survey_features && fo.prefilter_pairs == 0 && !fo.survey_only)
+      {
+        logInfo_("WARNING: -fasta_library:prefilter_pairs 0 runs no survey. -fasta_library:survey_features has no effect.");
+      }
       options.survey_normalized_coelution = getFlag_("fasta_library:survey_normalized");
       logInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
