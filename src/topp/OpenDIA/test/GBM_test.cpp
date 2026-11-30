@@ -45,6 +45,12 @@ namespace
     return (rank_sum - np * (np + 1.0) / 2.0) / (np * nn);
   }
 
+  float nextNoise(std::mt19937_64& rng)
+  {
+    constexpr double scale = 1.0 / 9007199254740992.0; // 2^53
+    return static_cast<float>(2.0 * static_cast<double>(rng() >> 11) * scale - 1.0);
+  }
+
   struct Problem
   {
     std::size_t d = 0;
@@ -62,10 +68,9 @@ namespace
     p.y.resize(n);
     p.w.assign(n, 1.0);
     std::mt19937_64 rng(seed);
-    std::normal_distribution<float> nd(0.0f, 1.0f);
     for (std::size_t i = 0; i < n; ++i)
     {
-      for (std::size_t j = 0; j < d; ++j) p.x[i * d + j] = nd(rng);
+      for (std::size_t j = 0; j < d; ++j) p.x[i * d + j] = nextNoise(rng);
       p.y[i] = (p.x[i * d] * p.x[i * d + 1] > 0.0f) || p.x[i * d + 2] > 1.5f;
     }
     return p;
@@ -121,14 +126,13 @@ int main()
     const std::size_t pairs = 3000, wpp = 4, d = 6;
     in.dimension = d;
     std::mt19937_64 rng(7);
-    std::normal_distribution<float> nd(0.0f, 1.0f);
     std::vector<float> weak;
     for (std::uint32_t pr = 0; pr < pairs; ++pr)
       for (int dec = 0; dec < 2; ++dec)
         for (std::size_t w = 0; w < wpp; ++w)
         {
           const bool signal = !dec && w == 0 && pr % 2 == 0;  // half the targets are present
-          for (std::size_t j = 0; j < d; ++j) in.features.push_back(nd(rng));
+          for (std::size_t j = 0; j < d; ++j) in.features.push_back(nextNoise(rng));
           if (signal)
           {
             in.features[in.features.size() - d] += 3.0f;
@@ -140,7 +144,7 @@ int main()
           in.fold.push_back(static_cast<std::uint8_t>(pr % 3));
           in.pair_hash.push_back(CrossFitScorer::fnv1a("p" + std::to_string(pr)));
           // Weakly informative incoming score: a noisy view of feature 0.
-          weak.push_back(in.features[in.features.size() - d] + 0.7f * nd(rng));
+          weak.push_back(in.features[in.features.size() - d] + 0.7f * nextNoise(rng));
         }
     const auto count = [&](const std::vector<double>& q)
     {
@@ -154,7 +158,7 @@ int main()
     std::vector<double> q0(in.rows(), 1.0);
     for (std::size_t i = 0; i < comp.ranked.size(); ++i) q0[comp.ranked[i]] = comp.q[i];
     std::vector<float> flat(in.rows());
-    for (auto& v : flat) v = nd(rng);
+    for (auto& v : flat) v = nextNoise(rng);
     const auto compf = CrossFitScorer::pooledPairedTDC(in, flat, all);
     std::vector<double> qf(in.rows(), 1.0);
     for (std::size_t i = 0; i < compf.ranked.size(); ++i) qf[compf.ranked[i]] = compf.q[i];
@@ -181,8 +185,7 @@ int main()
     const char* te = std::getenv("OPENDIA_GBM_BENCH_THREADS");
     auto p = makeProblem(n, 49, 3);
     std::mt19937_64 rng(9);
-    std::normal_distribution<float> nd(0.0f, 1.0f);
-    for (auto& v : p.x) v += 0.8f * nd(rng);  // label noise via feature noise, so boosting runs long
+    for (auto& v : p.x) v += 0.8f * nextNoise(rng);  // label noise via feature noise, so boosting runs long
     std::vector<std::uint32_t> tr, va;
     for (std::uint32_t i = 0; i < n; ++i) (i % 10 ? tr : va).push_back(i);
     HistGBM m;
