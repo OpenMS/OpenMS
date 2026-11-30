@@ -305,8 +305,28 @@ def test_to_spectrum(ms2):
     # flat lists work too; a prediction of another length is refused
     flat = preds[0].ravel().tolist()
     assert oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, flat).size() == ms2.predictSpectra("PEPTIDEK", 2)[0].size()
-    with pytest.raises(RuntimeError, match="values per cleavage position"):
+    with pytest.raises(ValueError, match=r"has 56 values, but a prediction for a peptide of 9 residues"):
         oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEKK", 2, flat)
+
+
+@needs_onnx
+def test_to_spectrum_checks_the_shape(ms2):
+    """A matrix of another shape is refused before it is flattened: a transposed (8, 7) prediction has the same 56
+    values as (7, 8), and flattened would put e.g. the value of b3+ at b2+."""
+    pred = ms2.predictMS2("PEPTIDEK", 2)[0]
+    assert pred.shape == (7, 8)
+    with pytest.raises(ValueError, match=r"shape \(8, 7\), but a prediction for a peptide of 8 residues has shape \(7, 8\)"):
+        oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, pred.T)
+    with pytest.raises(ValueError, match="shape"):
+        oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, pred.reshape(14, 4))
+    with pytest.raises(ValueError, match="3 dimensions"):
+        oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, pred.reshape(7, 2, 4))
+    # the same matrix in Fortran order, or float64, is the same prediction
+    ref = oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, pred)
+    for same in (np.asfortranarray(pred), pred.astype(np.float64), pred.ravel()):
+        got = oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, same)
+        np.testing.assert_array_equal(got.get_peaks()[1], ref.get_peaks()[1])
+        assert list(got.getStringDataArrays()[0]) == list(ref.getStringDataArrays()[0])
 
 
 @needs_onnx

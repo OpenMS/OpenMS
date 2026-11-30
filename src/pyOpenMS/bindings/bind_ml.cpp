@@ -260,13 +260,42 @@ namespace
                 const std::vector<std::string> seq = peptdeepPeptides(peptide);
                 if (seq.size() != 1) { throw nb::value_error("toSpectrum() takes one peptide"); }
                 const int z = perPeptideCharge(charge, 1).front();
-                // a predictMS2() array (length - 1, 8), or anything numpy can make float32 of, flattened
-                nb::object flat = nb::module_::import_("numpy").attr("ascontiguousarray")(prediction, "dtype"_a = "float32").attr("ravel")();
+                const AASequence sequence = AASequence::fromString(seq.front());
+                // A predictMS2() array, shape (length - 1, 8), or the same flattened (8 values per cleavage position in a
+                // row). The shape is checked before flattening: a transposed or otherwise reshaped matrix has the same
+                // number of values, and would be decoded onto the wrong ions without an error.
+                nb::module_ np = nb::module_::import_("numpy");
+                nb::object array = np.attr("asarray")(prediction, "dtype"_a = "float32");
+                const size_t rows = sequence.size() > 0 ? sequence.size() - 1 : 0;
+                const size_t channels = PeptDeepMS2Inference::ION_CHANNELS;
+                const std::string expected = "a prediction for a peptide of " + std::to_string(sequence.size()) +
+                    " residues has shape (" + std::to_string(rows) + ", " + std::to_string(channels) + ") -- as predictMS2() "
+                    "returns it -- or is that flattened (" + std::to_string(rows * channels) + " values)";
+                const int ndim = nb::cast<int>(array.attr("ndim"));
+                if (ndim == 2)
+                {
+                    const std::vector<size_t> shape = nb::cast<std::vector<size_t>>(array.attr("shape"));
+                    if (shape[0] != rows || shape[1] != channels)
+                    {
+                        throw nb::value_error(("prediction has shape (" + std::to_string(shape[0]) + ", " + std::to_string(shape[1]) +
+                                               "), but " + expected).c_str());
+                    }
+                }
+                else if (ndim != 1)
+                {
+                    throw nb::value_error(("prediction has " + std::to_string(ndim) + " dimensions, but " + expected).c_str());
+                }
+                nb::object flat = np.attr("ascontiguousarray")(array).attr("ravel")();
                 const auto values = nb::cast<nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::cpu>>(flat);
+                if (values.shape(0) != rows * channels)
+                {
+                    throw nb::value_error(("prediction has " + std::to_string(values.shape(0)) + " values, but " + expected).c_str());
+                }
                 const std::vector<float> pred(values.data(), values.data() + values.shape(0));
-                return PeptDeepMS2Inference::toSpectrum(AASequence::fromString(seq.front()), z, pred, min_intensity, modloss);
+                return PeptDeepMS2Inference::toSpectrum(sequence, z, pred, min_intensity, modloss);
             }, "peptide"_a, "charge"_a, "prediction"_a, "min_intensity"_a = 0.01, "modloss"_a = false,
-            "The annotated spectrum of a prediction of predictMS2() (one of its arrays), as predictSpectra() makes it: "
+            "The annotated spectrum of a prediction of predictMS2() (one of its arrays, shape (length - 1, 8), or that "
+            "flattened; other shapes raise ValueError), as predictSpectra() makes it: "
             "decode predictions made once (e.g. in batches) without predicting again. Arguments as in predictSpectra().")
             .def_static("ionIndex", [](size_t length, char type, size_t ordinal, int charge) {
                 const size_t index = PeptDeepMS2Inference::ionIndex(length, type, ordinal, charge);
