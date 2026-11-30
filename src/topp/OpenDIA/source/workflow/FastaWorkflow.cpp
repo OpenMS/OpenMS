@@ -142,15 +142,39 @@ namespace OpenMS::OpenDIA
       statistic.clear();
       tie.clear();
       std::ifstream in(path);
+      if (!in) throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
+      constexpr const char* header = "pair\ttraml_id\ttarget_coelution\tdecoy_coelution\tstatistic";
       std::string line;
-      std::getline(in, line);
+      if (!std::getline(in, line) || line != header)
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey header", path);
+      std::size_t expected_pair = 0;
       while (std::getline(in, line))
       {
+        if (line.empty()) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Empty FASTA survey row", path);
         std::istringstream row(line);
-        std::string field[5];
-        for (auto& x : field) std::getline(row, x, '\t');
-        statistic.push_back(std::stod(field[4]));
-        tie.push_back(CrossFitScorer::fnv1a(field[1]));
+        std::string field[5], extra;
+        for (auto& x : field)
+          if (!std::getline(row, x, '\t')) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey row", path);
+        if (std::getline(row, extra, '\t'))
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey row", path);
+        try
+        {
+          if (std::stoull(field[0]) != expected_pair || field[1].empty())
+            throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey pair", path);
+          const double value = std::stod(field[4]);
+          if (!std::isfinite(value)) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey statistic", path);
+          statistic.push_back(value);
+          tie.push_back(CrossFitScorer::fnv1a(field[1]));
+          ++expected_pair;
+        }
+        catch (const Exception::BaseException&)
+        {
+          throw;
+        }
+        catch (const std::exception&)
+        {
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid FASTA survey row", path);
+        }
       }
       // getline also stops on a read error: a survey cut short by one must not pass as complete.
       if (in.bad() || !in.eof()) throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
@@ -238,7 +262,9 @@ namespace OpenMS::OpenDIA
       paths.runs_key = runsKey(runs, cache_dir);
       survey_key += paths.runs_key;
       paths.survey = keyedPath(stem, ".survey.", survey_key, ".tsv");
-      if (cached(paths.survey, survey_key))
+      const std::string features_path = keyedPath(stem, ".survey.features.", survey_key, ".tsv");
+      const bool survey_cached = cached(paths.survey, survey_key) && (!options.survey_features || cached(features_path, survey_key));
+      if (survey_cached)
       {
         say("FASTA survey: reusing " + paths.survey);
       }
@@ -259,6 +285,15 @@ namespace OpenMS::OpenDIA
           pairs = std::max(pairs, pair_of[i] + 1);
         }
         std::vector<double> best_target(pairs, 0.0), best_decoy(pairs, 0.0);
+        std::ofstream features;
+        if (options.survey_features)
+        {
+          fs::remove(features_path + ".key");
+          features.open(features_path);
+          if (!features) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+          features.precision(9);
+          features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
+        }
         for (std::size_t r = 0; r < runs.size(); ++r)
         {
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
@@ -268,6 +303,11 @@ namespace OpenMS::OpenDIA
           {
             auto& best = lib.precursors[i].decoy ? best_decoy[pair_of[i]] : best_target[pair_of[i]];
             best = std::max(best, s.coelution[i]);
+            const auto& c = s.best[i];
+            if (features.is_open() && c.precursor != UINT32_MAX)
+              features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << '\t'
+                       << c.coelution << '\t' << c.transition_support << '\t' << c.matched_scans << '\t' << c.apex_rt_error_seconds << '\t'
+                       << c.fwhm_seconds << '\t' << c.apex_intensity << '\t' << c.area << '\t' << c.peaks_in_window << '\n';
           }
         }
         std::vector<std::string> traml(pairs);
@@ -292,9 +332,15 @@ namespace OpenMS::OpenDIA
             throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial);
           }
         }
+        if (options.survey_features)
+        {
+          features.flush();
+          if (!features) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+        }
         fs::remove(paths.survey + ".key");
         fs::rename(partial, paths.survey);
         writeKey(paths.survey, survey_key);
+        if (options.survey_features) writeKey(features_path, survey_key);
       }
       // Read back from the TSV (9 significant digits) also when just written, so a reused survey selects the same pairs.
       readSurvey(paths.survey, statistic, tie);
