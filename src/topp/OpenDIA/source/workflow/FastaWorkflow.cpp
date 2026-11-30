@@ -74,9 +74,9 @@ namespace OpenMS::OpenDIA
       return name + "=" + FileHandler::computeFileHash(Preparation::modelPath(settings, name)) + "\n";
     }
 
-    std::string keyedPath(const std::string& stem, const std::string& suffix, const std::string& key)
+    std::string keyedPath(const std::string& stem, const std::string& suffix, const std::string& key, const std::string& extension = ".parquet")
     {
-      return stem + suffix + std::to_string(CrossFitScorer::fnv1a(key)) + ".parquet";
+      return stem + suffix + std::to_string(CrossFitScorer::fnv1a(key)) + extension;
     }
 
     std::string runKey(const std::string& run)
@@ -136,7 +136,6 @@ namespace OpenMS::OpenDIA
     fs::create_directories(options.cache_dir);
     const std::string stem = (fs::path(options.cache_dir) / fs::path(options.fasta).stem()).string();
     FastaLibraryPaths paths;
-    paths.candidates = stem + ".candidates.parquet";
 
     // 1. Candidates with coordinates and survey fragments.
     std::string key = "opendia_fasta_library=1\nfasta_sha1=" + FileHandler::computeFileHash(options.fasta) + "\nenzyme=" + c.enzyme +
@@ -150,6 +149,7 @@ namespace OpenMS::OpenDIA
                       (p.predict_im ? modelKey(p, "peptdeep_ccs_dynamic.onnx") : std::string()) + "openms=" + VersionInfo::getVersion() +
                       " " + VersionInfo::getRevision() + "\n";
     const std::string candidates_key = key;
+    paths.candidates = keyedPath(stem, ".candidates.", candidates_key);
     const auto final_key_of = [&](const std::string& base)
     {
       return base + "final=2\nprefilter_pairs=" + std::to_string(options.prefilter_pairs) + "\nfragments=" + std::to_string(f.count) +
@@ -184,7 +184,6 @@ namespace OpenMS::OpenDIA
     std::string survey_key;
     if (options.prefilter_pairs > 0 || options.survey_only)
     {
-      paths.survey = stem + ".survey.tsv";
       survey_key = candidates_key + "survey=1\nmax_peaks=" + std::to_string(run_options.max_peaks) + "\nvalley_fraction=" +
                    number(run_options.search_valley_fraction) + "\nim_tolerance_scale=" + number(run_options.im_tolerance_scale) +
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
@@ -194,6 +193,7 @@ namespace OpenMS::OpenDIA
       {
         survey_key += runKey(run);
       }
+      paths.survey = keyedPath(stem, ".survey.", survey_key, ".tsv");
       if (cached(paths.survey, survey_key))
       {
         say("FASTA survey: reusing " + paths.survey);
@@ -268,11 +268,28 @@ namespace OpenMS::OpenDIA
     if (options.prefilter_pairs > 0)
     {
       auto selected = Preparation::selectPairs(statistic, tie, options.prefilter_pairs);
-      const std::size_t panel_pairs = Preparation::surveyPanelPrecursors(paths.candidates) / 2;
-      selected.reserve(std::max(selected.size(), panel_pairs));
-      for (std::size_t k = 0; k < std::min(panel_pairs, statistic.size()); ++k)
+      struct PanelPairs final : LibraryVisitor
       {
-        if (std::find(selected.begin(), selected.end(), static_cast<std::uint32_t>(k)) == selected.end()) selected.push_back(static_cast<std::uint32_t>(k));
+        const std::size_t limit;
+        std::size_t seen = 0;
+        std::string last;
+        std::vector<std::uint32_t> pairs;
+        explicit PanelPairs(std::size_t panel_precursors) : limit(panel_precursors) {}
+        void fragment(const FragmentView&, const PrecursorView& precursor) override
+        {
+          if (seen >= limit || precursor.id == last) return;
+          last.assign(precursor.id.data(), precursor.id.size());
+          ++seen;
+          const auto pair = static_cast<std::uint32_t>(std::stoull(last) / 2);
+          if (pairs.empty() || pairs.back() != pair) pairs.push_back(pair);
+        }
+        void reset() override { seen = 0; last.clear(); pairs.clear(); }
+      } panel_pairs(Preparation::surveyPanelPrecursors(paths.candidates));
+      visitParquetLibrary(paths.candidates, panel_pairs);
+      selected.reserve(selected.size() + panel_pairs.pairs.size());
+      for (const auto pair : panel_pairs.pairs)
+      {
+        if (pair < statistic.size() && std::find(selected.begin(), selected.end(), pair) == selected.end()) selected.push_back(pair);
       }
       keep.assign(statistic.size(), false);
       for (const auto k : selected) keep[k] = true;
