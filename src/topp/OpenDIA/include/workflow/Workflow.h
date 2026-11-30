@@ -146,7 +146,7 @@ namespace OpenMS::OpenDIA
     int threads = 1;
     bool im_array_as_vssc = false;
     std::size_t trace_tensor_gb = 64;  ///< Hard cap on the 6-fragment trace tensor (raw floats), in GiB.
-    /// Per-run ridge RT correction and a second search/extract/score pass (-no_rt_refine turns it off).
+    /// Per-run ridge RT correction and a second search/extract/score pass (-calibration:no_rt_refine turns it off).
     bool rt_refine = true;
     std::size_t rt_refine_min_ids = 500;  ///< Fewer training IDs skip the refinement.
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
