@@ -476,13 +476,17 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: OpenMS-TOPP-GUI
 
+      # client_payload.version: the folder nightly/<date> just uploaded, so that the GUI
+      # builds on it also when its run starts after midnight UTC
       - name: Dispatch openms-core-nightly
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ needs.build-and-test.outputs.version }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY_OWNER}/OpenMS-TOPP-GUI/dispatches" \
-            -f event_type=openms-core-nightly
+            -f event_type=openms-core-nightly \
+            -f "client_payload[version]=$VERSION"
 
   deploy-docs:
     name: "Deploy Documentation"
