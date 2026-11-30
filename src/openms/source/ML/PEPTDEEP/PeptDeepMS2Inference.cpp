@@ -12,6 +12,7 @@
 #include <OpenMS/ML/PEPTDEEP/PeptDeepInput.h>
 #include <OpenMS/ML/PEPTDEEP/PeptDeepUtils.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/METADATA/Precursor.h>
 #include <onnxruntime_cxx_api.h>
@@ -150,7 +151,8 @@ std::vector<MSSpectrum> PeptDeepMS2Inference::predictSpectra(
     const std::vector<int>& charges,
     const std::vector<float>& nces,
     const std::vector<int64_t>& instrument_indices,
-    double min_intensity)
+    double min_intensity,
+    bool modloss)
 {
     for (const int charge : charges)
     {
@@ -177,6 +179,10 @@ std::vector<MSSpectrum> PeptDeepMS2Inference::predictSpectra(
         const size_t length = peptide.size();
         const std::vector<float>& prediction = predictions[i];
 
+        // the modloss of each b and y ion (by ordinal), or none
+        const std::vector<const EmpiricalFormula*> b_losses = modLosses_(peptide, true);
+        const std::vector<const EmpiricalFormula*> y_losses = modLosses_(peptide, false);
+
         struct Fragment { double mz; float intensity; std::string name; int charge; };
         std::vector<Fragment> fragments;
         for (size_t ordinal = 1; ordinal < length; ++ordinal)
@@ -185,14 +191,25 @@ std::vector<MSSpectrum> PeptDeepMS2Inference::predictSpectra(
             {
                 if (ion.charge > charges[i]) { continue; } // peptdeep masks fragments above the precursor charge
                 const size_t index = ionIndex(length, ion.type, ordinal, ion.charge);
-                if (index == NO_ION || index >= prediction.size()) { continue; }
-                const float intensity = prediction[index];
-                if (intensity <= 0.0f) { continue; }
+                if (index == NO_ION || index + MODLOSS_OFFSET >= prediction.size()) { continue; }
 
                 const AASequence fragment = ion.type == 'b' ? peptide.getPrefix(ordinal) : peptide.getSuffix(ordinal);
-                fragments.push_back({fragment.getMZ(ion.charge, ion.residue_type), intensity,
-                                     std::string(1, ion.type) + std::to_string(ordinal) + std::string(ion.charge, '+'),
-                                     ion.charge});
+                const double mz = fragment.getMZ(ion.charge, ion.residue_type);
+                const std::string ordinal_name = std::string(1, ion.type) + std::to_string(ordinal);
+                const std::string charge_name(ion.charge, '+');
+
+                if (prediction[index] > 0.0f)
+                {
+                    fragments.push_back({mz, prediction[index], ordinal_name + charge_name, ion.charge});
+                }
+                // the same ion minus its modification's neutral loss; peptdeep emits none for a fragment without one
+                const EmpiricalFormula* loss = (ion.type == 'b' ? b_losses : y_losses)[ordinal];
+                const float loss_intensity = prediction[index + MODLOSS_OFFSET];
+                if (modloss && loss != nullptr && loss_intensity > 0.0f)
+                {
+                    fragments.push_back({mz - loss->getMonoWeight() / ion.charge, loss_intensity,
+                                         ordinal_name + "-" + loss->toString() + charge_name, ion.charge});
+                }
             }
         }
         // predictMS2() normalises over all channels, including the neutral-loss ones and masked charges: rescale
@@ -231,6 +248,50 @@ std::vector<MSSpectrum> PeptDeepMS2Inference::predictSpectra(
         spectra.push_back(std::move(spectrum));
     }
     return spectra;
+}
+
+std::vector<const EmpiricalFormula*> PeptDeepMS2Inference::modLosses_(const AASequence& peptide, bool n_terminal)
+{
+    // the losses of ML::ALPHAPEPTDEEP_MOD_LOSSES, parsed once
+    static const std::vector<EmpiricalFormula> formulas = []() {
+        std::vector<EmpiricalFormula> parsed;
+        for (const ML::PeptDeepModLoss& entry : ML::ALPHAPEPTDEEP_MOD_LOSSES) { parsed.emplace_back(std::string(entry.loss_formula)); }
+        return parsed;
+    }();
+
+    // the entry of ML::ALPHAPEPTDEEP_MOD_LOSSES each residue carries, if any
+    const size_t length = peptide.size();
+    std::vector<int> entry_of(length, -1);
+    for (size_t r = 0; r < length; ++r)
+    {
+        if (!peptide[r].isModified()) { continue; }
+        const std::string accession = peptide[r].getModification()->getUniModAccession();
+        const char residue = peptide[r].getOneLetterCode()[0];
+        for (size_t e = 0; e < ML::ALPHAPEPTDEEP_MOD_LOSSES.size(); ++e)
+        {
+            if (ML::ALPHAPEPTDEEP_MOD_LOSSES[e].unimod_accession == accession && ML::ALPHAPEPTDEEP_MOD_LOSSES[e].residue == residue)
+            {
+                entry_of[r] = static_cast<int>(e);
+            }
+        }
+    }
+
+    // a fragment's loss is that of its most important such modification (alphabase's
+    // calc_modloss_mass_with_importance): grow the fragment from its terminus, residue by residue
+    std::vector<const EmpiricalFormula*> losses(length + 1, nullptr); // by ordinal; [0] and [length] unused
+    double best_importance = 0.0;
+    const EmpiricalFormula* best = nullptr;
+    for (size_t ordinal = 1; ordinal < length; ++ordinal)
+    {
+        const size_t r = n_terminal ? ordinal - 1 : length - ordinal; // the residue the fragment gains
+        if (entry_of[r] >= 0 && ML::ALPHAPEPTDEEP_MOD_LOSSES[entry_of[r]].importance >= best_importance)
+        {
+            best_importance = ML::ALPHAPEPTDEEP_MOD_LOSSES[entry_of[r]].importance;
+            best = &formulas[entry_of[r]];
+        }
+        losses[ordinal] = best;
+    }
+    return losses;
 }
 
 size_t PeptDeepMS2Inference::ionIndex(size_t length, char type, size_t ordinal, int charge, size_t channels)

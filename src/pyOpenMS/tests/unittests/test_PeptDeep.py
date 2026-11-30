@@ -216,6 +216,33 @@ def test_predict_spectra_inputs(ms2):
 
 
 @needs_onnx
+def test_predict_spectra_modloss(ms2):
+    """Phosphorylated S/T fragments lose H3PO4 (peptdeep's modloss channels); nothing else does."""
+    spec, = ms2.predictSpectra("PEPS(Phospho)TIDEK", 2, instrument="Lumos", min_intensity=0)
+    names = list(spec.getStringDataArrays()[0])
+    mz, intensity = spec.get_peaks()
+    losses = [n for n in names if "-" in n]
+    assert losses and all(n.split("-")[1].rstrip("+") == "H3O4P1" for n in losses)
+    # only fragments that contain S4: b4..b8, y6..y8
+    for n in losses:
+        ordinal = int(n[1:n.index("-")])
+        assert ordinal >= (4 if n[0] == "b" else 6)
+    # the base peak is y7 - H3PO4, at its m/z
+    base = int(np.argmax(intensity))
+    assert names[base] == "y7-H3O4P1+"
+    y7 = oms.AASequence.fromString("PS(Phospho)TIDEK").getMonoWeight(oms.Residue.ResidueType.YIon, 1)
+    assert mz[base] == pytest.approx(y7 - oms.EmpiricalFormula("H3PO4").getMonoWeight(), abs=1e-6)
+    # modloss=False: only b and y ions, base peak 1 again
+    plain, = ms2.predictSpectra("PEPS(Phospho)TIDEK", 2, instrument="Lumos", min_intensity=0, modloss=False)
+    assert not any("-" in n for n in plain.getStringDataArrays()[0])
+    assert plain.size() == spec.size() - len(losses)
+    assert plain.get_peaks()[1].max() == pytest.approx(1.0)
+    # no modloss for oxidised M (as in peptdeep) or unmodified peptides
+    for pep in ("PEPTM(Oxidation)IDEK", "PEPTIDEK"):
+        assert not any("-" in n for n in ms2.predictSpectra(pep, 2, min_intensity=0)[0].getStringDataArrays()[0])
+
+
+@needs_onnx
 def test_predict_spectra_errors(ms2):
     with pytest.raises(ValueError, match="Unknown PeptDeep instrument"):
         ms2.predictSpectra("PEPTIDEK", 2, instrument="Q Exactiv")

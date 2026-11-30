@@ -14,6 +14,8 @@
 #include <OpenMS/config.h>
 #include <OpenMS/ML/ONNX/ONNXPredictorBase.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
+#include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 
 namespace OpenMS {
 
@@ -61,14 +63,18 @@ public:
       integer data array "Charges", and a precursor with the peptide's m/z and charge. The spectrum's name
       is the peptide with its charge ("PEPTIDEK/2").
 
-      Of the eight channels per cleavage position, the four without neutral loss (b and y ions of charge 1
-      and 2) are emitted; fragment charges above the precursor charge are left out, as peptdeep masks them.
-      Intensities are relative to the most intense emitted fragment (1.0).
+      The b and y ions of charge 1 and 2 are emitted, and with @p modloss also their modification neutral losses
+      (the modloss channels): a fragment containing a modification of ML::ALPHAPEPTDEEP_MOD_LOSSES (Phospho on S
+      or T) gets a peak at its m/z minus that loss (H3PO4), named like TheoreticalSpectrumGenerator's loss peaks
+      ("y7-H3O4P1+"); other fragments have no modloss peak, as in peptdeep. Fragment charges above the precursor
+      charge are left out, as peptdeep masks them. Intensities are relative to the most intense emitted
+      fragment (1.0).
 
       @param peptides, charges, nces, instrument_indices As in predictMS2() (one each per peptide), except that the
              charges are integers here.
       @param min_intensity Fragments whose relative intensity is below this are left out (default 0.01; 0 keeps all
              fragments predicted above zero).
+      @param modloss Emit the modification neutral-loss fragments (default); without, only the b and y ions.
       @return One spectrum per peptide, in input order.
       @throws Exception::IllegalArgument as predictMS2(), or if a precursor charge is not positive.
     */
@@ -77,12 +83,15 @@ public:
         const std::vector<int>& charges,
         const std::vector<float>& nces,
         const std::vector<int64_t>& instrument_indices,
-        double min_intensity = 0.01);
+        double min_intensity = 0.01,
+        bool modloss = true);
 
     /// The values per cleavage position of a prediction of predictMS2(), in this order (Channel)
     static constexpr size_t ION_CHANNELS = 8;
     /// The channels of a cleavage position: [b_z1, b_z2, y_z1, y_z2, b_modloss_z1, b_modloss_z2, y_modloss_z1, y_modloss_z2]
-    enum Channel : size_t { B_Z1 = 0, B_Z2 = 1, Y_Z1 = 2, Y_Z2 = 3 };
+    enum Channel : size_t { B_Z1 = 0, B_Z2 = 1, Y_Z1 = 2, Y_Z2 = 3, B_MODLOSS_Z1 = 4, B_MODLOSS_Z2 = 5, Y_MODLOSS_Z1 = 6, Y_MODLOSS_Z2 = 7 };
+    /// The modloss channel of an ion is its channel plus this (e.g. B_Z2 + MODLOSS_OFFSET == B_MODLOSS_Z2)
+    static constexpr size_t MODLOSS_OFFSET = B_MODLOSS_Z1 - B_Z1;
     /// ionIndex() of an ion the prediction does not have
     static constexpr size_t NO_ION = static_cast<size_t>(-1);
 
@@ -101,6 +110,9 @@ public:
     static size_t ionIndex(size_t length, char type, size_t ordinal, int charge, size_t channels = ION_CHANNELS);
 
 private:
+    /// The modloss (ML::ALPHAPEPTDEEP_MOD_LOSSES) of each b (@p n_terminal) or y ion of @p peptide, by ordinal; nullptr for none
+    static std::vector<const EmpiricalFormula*> modLosses_(const AASequence& peptide, bool n_terminal);
+
     ONNXPredictorBase model_;
     size_t batch_size_;
 };

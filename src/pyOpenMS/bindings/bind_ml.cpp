@@ -200,22 +200,24 @@ namespace
                 new (self) PeptDeepMS2Inference(path, threads, batch_size);
             }, "model_path"_a = nb::none(), "threads"_a = 4, "batch_size"_a = 500, PEPTDEEP_INIT_DOC)
             .def("predictSpectra", [](PeptDeepMS2Inference& self, nb::handle peptides, nb::handle charges, nb::handle nce,
-                                      nb::handle instrument, double min_intensity) {
+                                      nb::handle instrument, double min_intensity, bool modloss) {
                 const std::vector<std::string> seqs = peptdeepPeptides(peptides);
                 const std::vector<int> z = perPeptide<int>(charges, seqs.size(), "charges");
                 const std::vector<float> nces = perPeptide<float>(nce, seqs.size(), "nce");
                 const std::vector<int64_t> instruments = peptdeepInstrumentIndices(instrument, seqs.size());
                 nb::gil_scoped_release release;
-                return self.predictSpectra(seqs, z, nces, instruments, min_intensity);
-            }, "peptides"_a, "charges"_a, "nce"_a = 30.0, "instrument"_a = "QE", "min_intensity"_a = 0.01,
+                return self.predictSpectra(seqs, z, nces, instruments, min_intensity, modloss);
+            }, "peptides"_a, "charges"_a, "nce"_a = 30.0, "instrument"_a = "QE", "min_intensity"_a = 0.01, "modloss"_a = true,
             "Predicted MS2 spectra, one per peptide: the b and y ions (charge 1 and 2, at most the precursor charge) "
-            "with predicted intensity relative to the base peak (1.0), sorted by m/z and annotated like "
+            "and, with modloss, their modification neutral losses (H3PO4 from phosphorylated S/T, as in peptdeep; e.g. "
+            "'y7-H3O4P1+'), with predicted intensity relative to the base peak (1.0), sorted by m/z and annotated like "
             "TheoreticalSpectrumGenerator's (string data array 'IonNames', e.g. 'y6++', integer data array 'Charges', "
             "precursor m/z and charge).\n\n"
             "peptides: a str or AASequence, or a list of them (OpenMS notation, e.g. 'PEPTM(Oxidation)IDEK').\n"
             "charges: precursor charge(s). nce: normalised collision energy(ies) (default 30).\n"
             "instrument: instrument name(s), e.g. 'QE' (default), 'Lumos', 'timsTOF', 'Orbitrap Astral'; see PeptDeepInstrument.\n"
-            "min_intensity: leave out fragments below this relative intensity (0 keeps every predicted fragment).")
+            "min_intensity: leave out fragments below this relative intensity (0 keeps every predicted fragment).\n"
+            "modloss: include the neutral-loss fragments (default True).")
             .def("predictMS2", [](PeptDeepMS2Inference& self, nb::handle peptides, nb::handle charges, nb::handle nce,
                                   nb::handle instrument) {
                 const std::vector<std::string> seqs = peptdeepPeptides(peptides);

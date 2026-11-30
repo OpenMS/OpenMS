@@ -62,6 +62,28 @@ namespace OpenMS {
       "QE", "Lumos", "timsTOF", "SciexTOF", "ThermoTOF"
     };
 
+    /// @brief A modification whose neutral loss the PeptDeep MS2 model predicts in its modloss channels
+    struct PeptDeepModLoss
+    {
+      std::string_view unimod_accession; ///< e.g. "UniMod:21" (Phospho)
+      char residue;                      ///< the modified residue (one-letter code)
+      std::string_view loss_formula;     ///< the neutral loss (EmpiricalFormula notation)
+      double importance;                 ///< which loss a fragment with several such modifications gets: the most important one's
+    };
+
+    /**
+     * @brief The modification neutral losses of peptdeep's modloss channels (b_modloss, y_modloss)
+     *
+     * The entries of alphabase's modification.tsv with a non-zero loss whose @p modloss_importance reaches peptdeep's
+     * default @p modloss_importance_level (1.0): alphabase gives every other fragment a loss of 0, so peptdeep
+     * emits no modloss fragment for it (the model's modloss outputs for e.g. Oxidation@M, importance 0.5, are
+     * discarded). A fragment's loss is that of the most important of these modifications it contains.
+     */
+    inline constexpr std::array<PeptDeepModLoss, 2> ALPHAPEPTDEEP_MOD_LOSSES = {{
+      {"UniMod:21", 'S', "H3PO4", 1e8}, // Phospho@S
+      {"UniMod:21", 'T', "H3PO4", 1e7}  // Phospho@T
+    }};
+
     /// @brief An instrument name and the instrument class of ALPHAPEPTDEEP_INSTRUMENTS whose model encoding it uses
     struct PeptDeepInstrumentAlias
     {

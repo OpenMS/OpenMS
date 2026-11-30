@@ -9,6 +9,7 @@
 #include <OpenMS/ML/PEPTDEEP/PeptDeepInput.h>
 #include <OpenMS/ML/PEPTDEEP/PeptDeepUtils.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
@@ -474,7 +475,7 @@ START_SECTION(PeptDeepMS2Inference)
 
 END_SECTION
 
-START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::string>& peptides, const std::vector<int>& charges, const std::vector<float>& nces, const std::vector<int64_t>& instrument_indices, double min_intensity = 0.01))
+START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::string>& peptides, const std::vector<int>& charges, const std::vector<float>& nces, const std::vector<int64_t>& instrument_indices, double min_intensity = 0.01, bool modloss = true))
     PeptDeepMS2Inference ms2_engine(ms2_model);
     const int64_t qe = ML::instrumentIndex("QE");
 
@@ -524,6 +525,41 @@ START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::stri
     // modified peptides: the modification moves the fragment m/z
     const MSSpectrum ox = ms2_engine.predictSpectra({"PEPTM(Oxidation)IDEK"}, {2}, {30.0f}, {qe}, 0.0)[0];
     TEST_EQUAL(ox.getName(), "PEPTM(Oxidation)IDEK/2")
+
+    auto loss_peaks = [](const MSSpectrum& s) {
+      vector<std::string> names;
+      for (const std::string& name : s.getStringDataArrays()[0]) { if (name.find('-') != std::string::npos) { names.push_back(name); } }
+      return names;
+    };
+    // peptdeep has no modloss for Oxidation@M (importance below its modloss_importance_level), although the model
+    // predicts values in those channels, nor for unmodified peptides
+    TEST_EQUAL(loss_peaks(ox).empty(), true)
+    TEST_EQUAL(loss_peaks(z2).empty(), true)
+
+    // modloss: the fragments that contain a phosphorylated S lose H3PO4; in PEPS(Phospho)TIDEK these are b4-b8 and
+    // y6-y8, and the base peak is y7 - H3PO4 (Python ONNX Runtime reference)
+    const int64_t lumos = ML::instrumentIndex("Lumos");
+    const MSSpectrum phospho = ms2_engine.predictSpectra({"PEPS(Phospho)TIDEK"}, {2}, {30.0f}, {lumos}, 0.0)[0];
+    const vector<std::string> losses = loss_peaks(phospho);
+    TEST_EQUAL(losses.empty(), false)
+    for (const std::string& name : losses)
+    {
+      TEST_EQUAL(name.find("-H3O4P1+") != std::string::npos, true)
+      const size_t ordinal = std::stoul(name.substr(1, name.find('-') - 1));
+      TEST_EQUAL(name[0] == 'b' ? ordinal >= 4 : ordinal >= 6, true) // contains S4
+    }
+    const vector<float> phospho_raw = ms2_engine.predictMS2({"PEPS(Phospho)TIDEK"}, {2.0f}, {30.0f}, {lumos})[0];
+    const Size ph_base = std::max_element(phospho.begin(), phospho.end(), [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); }) - phospho.begin();
+    TEST_EQUAL(phospho.getStringDataArrays()[0][ph_base], "y7-H3O4P1+")
+    TEST_REAL_SIMILAR(phospho[ph_base].getIntensity(), 1.0)
+    TEST_REAL_SIMILAR(phospho_raw[PeptDeepMS2Inference::ionIndex(9, 'y', 7, 1) + PeptDeepMS2Inference::MODLOSS_OFFSET], 1.0)
+    TEST_REAL_SIMILAR(phospho[ph_base].getMZ(),
+                      AASequence::fromString("PS(Phospho)TIDEK").getMZ(1, Residue::YIon) - EmpiricalFormula("H3PO4").getMonoWeight())
+    // without modloss: only the b and y ions, rescaled to their own base peak
+    const MSSpectrum phospho_plain = ms2_engine.predictSpectra({"PEPS(Phospho)TIDEK"}, {2}, {30.0f}, {lumos}, 0.0, false)[0];
+    TEST_EQUAL(loss_peaks(phospho_plain).empty(), true)
+    TEST_EQUAL(phospho_plain.size(), phospho.size() - losses.size())
+    TEST_REAL_SIMILAR(std::max_element(phospho_plain.begin(), phospho_plain.end(), [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); })->getIntensity(), 1.0)
 
     TEST_EXCEPTION(Exception::IllegalArgument, ms2_engine.predictSpectra({"PEPTIDEK"}, {0}, {30.0f}, {qe}))
 END_SECTION

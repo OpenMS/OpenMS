@@ -216,6 +216,11 @@ of the :py:class:`~.TheoreticalSpectrumGenerator` (b and y ions of charge 1 and 
     y6+     702.3669 1.00
     y7+     831.4094 0.06
 
+Fragments that contain a phosphorylated serine or threonine also get a peak for the loss of
+phosphoric acid, as predicted by the model (e.g. ``y7-H3O4P1+``); for phosphopeptides this is often
+the most intense peak. As in AlphaPeptDeep, no other modification gets such a neutral-loss peak.
+Pass ``modloss=False`` to get only the b and y ions.
+
 The model was trained on a few instrument classes, which :py:meth:`PeptDeepInstrument.names` lists
 (``QE``, ``Lumos``, ``timsTOF``, ``SciexTOF``, ``ThermoTOF``). Other instruments are predicted as the
 class they are closest to -- an Orbitrap Astral or Eclipse as ``Lumos``, an Exploris or Q Exactive
