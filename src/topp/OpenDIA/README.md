@@ -84,7 +84,7 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate.
 4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
    scoring. Each pair's raw statistic is the largest search co-elution of its target *or* decoy over all runs. Thus
-   targets and decoys are selected alike. `<stem>.survey.tsv` holds every pair's target and decoy statistic. Then
+   targets and decoys are selected alike. `<stem>.survey.<key hash>.tsv` holds every pair's target and decoy statistic. Then
    OpenDIA pools the statistic. A pair gets the largest statistic of its charge siblings (same target modified
    sequence). It also gets 0.5 × the protein evidence. The protein evidence is the largest mean of the top 3 pair
    statistics over the pair's proteins. The pooling uses only target attributes, so it is symmetric in target and
@@ -98,7 +98,7 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
 
 Every file has a `.key` next to it (FASTA SHA-1, settings, model SHA-1s, OpenMS revision; for the survey and final
 library also the search settings, K and each run's path and size). A file whose key matches is reused, so a study pays
-for prediction once (`-fasta_library:library_cache`, default `out_dir`). `-fasta_library:survey_only` stops after the survey.
+for prediction once (`-fasta_library:library_cache`, default `out_dir`). `-fasta_library:survey_only` stops after the survey and logs the full survey path (the file name holds the key hash).
 
 Caveat: the survey uses the same runs as the analysis. Selection by max(target, decoy) keeps a null pair's target and
 decoy exchangeable, and this behavior is checked on entrapment data.

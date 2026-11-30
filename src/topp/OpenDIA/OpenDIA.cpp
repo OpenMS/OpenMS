@@ -280,9 +280,10 @@ protected:
                           "built earlier with the same FASTA, settings, runs, models and OpenMS revision is reused", false);
     registerStringOption_("fasta_library:model_dir", "<dir>", "", "Directory with peptdeep_{rt,ms2,ccs}_dynamic.onnx; empty uses the "
                           "installed models", false, true);
-    registerFlag_("fasta_library:survey_only", "Advanced: stop after the survey and write <fasta stem>.survey.tsv", true);
+    registerFlag_("fasta_library:survey_only", "Advanced: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
+                  "(the log gives the full path)", true);
     registerFlag_("fasta_library:survey_normalized", "Advanced: survey co-elution on fragments scaled to their own maximum", true);
-    registerFlag_("fasta_library:survey_features", "Advanced: also write <fasta stem>.survey.features.tsv (best survey candidate per "
+    registerFlag_("fasta_library:survey_features", "Advanced: also write <fasta stem>.survey.features.<key hash>.tsv (best survey candidate per "
                   "precursor and run)", true);
     registerInputFile_("library:scoring_lib", "<file>", "", "Optional library (PQP or OpenDIA .parquet) with up to 12 scoring fragments per precursor "
                        "(same precursor IDs); default: the search fragments", false);
@@ -474,7 +475,8 @@ protected:
     const std::string targets_pqp = out + ".targets" + tag + ".pqp";
     const std::string partial = out + tag + ".pqp";
     const std::string partial_key = key_file + tag;
-    std::filesystem::remove(key_file);
+    // The key file is not removed here. Its name holds the key hash, so an existing key belongs to these inputs. A
+    // concurrent writer for the same entry then never removes the key of a library that another call has published.
     // Remove the temporaries also when prediction throws (e.g. too few annotated targets).
     struct Cleanup
     {
@@ -506,10 +508,12 @@ protected:
       if (!key_out) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial_key);
     }
     std::filesystem::rename(partial_key, key_file);
-    // Check the final names after the renames: a library without its matching key is never reused.
+    // Check the final names after the renames. The library is published before its key, so a reader that finds the key
+    // also finds a complete library. A concurrent writer for the same entry renames an equal library and key, so only a
+    // missing library or a different key is an error.
     std::ifstream check(key_file, std::ios::binary);
     const std::string written((std::istreambuf_iterator<char>(check)), std::istreambuf_iterator<char>());
-    if (written != key || !std::filesystem::is_regular_file(out))
+    if (!std::filesystem::is_regular_file(out) || (check.is_open() && written != key))
     {
       throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);
     }
@@ -605,6 +609,8 @@ protected:
       writeLogError_("-fasta_library:survey_only needs -fasta. The survey runs only on a FASTA library.");
       return ILLEGAL_PARAMETERS;
     }
+    OpenDIA::FastaLibraryOptions fasta_options;
+    OpenDIA::FastaLibraryPaths fasta_paths;
     if (!fasta.empty())
     {
       if (!scoring_path.empty() || getStringOption_("library:decoys") != "library")
@@ -720,6 +726,9 @@ protected:
     std::filesystem::create_directories(qpx_dir);
     ParamXMLFile().store(out_dir + "/parameters.ini", getParam_());
 
+    // The survey keyed the library to the runs. Stop if a run changed since then (size and mtime only).
+    if (!fasta.empty()) OpenDIA::checkFastaRuns(fasta_options, inputs, fasta_paths);
+
     std::vector<OpenDIA::RunResult> results;
     std::vector<double> run_seconds;
     run_seconds.reserve(inputs.size());
@@ -765,13 +774,24 @@ protected:
     logInfo_("QPX and reports: seconds=" +
              std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - reporting_start).count()));
 
+    // Only a kept window of a paired target competes. Absent and discarded precursors keep q = 1 without a competition,
+    // so they are excluded before the q cut (with -report:q 1 they would otherwise count).
+    const auto competes = [&](const OpenDIA::RunWindow& window)
+    {
+      return window.precursor < library.precursors.size() && window.score > OpenDIA::CrossFitScorer::NOT_KEPT &&
+             !library.precursors[window.precursor].decoy && !library.precursors[window.precursor].unpaired;
+    };
+    std::vector<bool> competed(library.precursors.size(), false);
+    for (const auto& result : results)
+      for (const auto& window : result.windows)
+        if (competes(window)) competed[window.precursor] = true;
     auto countRunPrecursors = [&](const OpenDIA::RunResult& result)
     {
       std::vector<bool> seen(library.precursors.size(), false);
       std::size_t count = 0;
       for (const auto& window : result.windows)
       {
-        if (window.precursor >= library.precursors.size() || library.precursors[window.precursor].decoy || seen[window.precursor] || window.q_value > q_cut) continue;
+        if (!competes(window) || seen[window.precursor] || window.q_value > q_cut) continue;
         seen[window.precursor] = true;
         ++count;
       }
@@ -812,7 +832,7 @@ protected:
     }
     std::size_t global_targets = 0;
     for (std::uint32_t p = 0; p < library.precursors.size(); ++p)
-      if (!library.precursors[p].decoy && p < global_q.size() && global_q[p] <= q_cut) ++global_targets;
+      if (competed[p] && p < global_q.size() && global_q[p] <= q_cut) ++global_targets;
     logInfo_("");
     logInfo_("Overall: precursors=" + std::to_string(global_targets) + " peptides=" +
              std::to_string(countEntities(quantification.peptides, 0, reporting.peptide_fdr, true)) + " proteins=" +
