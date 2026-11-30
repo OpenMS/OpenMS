@@ -5,6 +5,15 @@
 
 namespace OpenMS::OpenDIA
 {
+  /**
+    @brief Check that the run names give nonempty, unique report stems that do not collide with matrix metadata columns.
+
+    @param[in] runs Run names as stored in RunResult::run (input file paths or names).
+    @throws std::invalid_argument for an empty, duplicate or reserved stem (e.g. "genes").
+    Call this before analysis so that an unsupported name fails before any run is scored. writeReports() calls it too.
+  */
+  void validateReportRunNames(const std::vector<std::string>& runs);
+
   /// Full winner table (including decoys and pass flags) plus target-only, level-filtered raw MS2 area matrices.
   /// format is tsv, parquet, or both. Matrix missing values are null/NA, never imputed zeros.
   void writeReports(const std::string& directory, const AnalysisLibrary& library,

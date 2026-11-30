@@ -90,14 +90,16 @@ namespace OpenMS::OpenDIA::Preparation
   Assays decoySequences(const Assays& targets, ProgressLogger::LogType log_type)
   {
     Assays result;
-    std::unordered_set<std::string> sequences, excluded;
+    // Targets reserve their sequence for every charge: the PQP peptide table is keyed by sequence alone,
+    // so a decoy with a target sequence would share that target's peptide row and protein links.
+    std::unordered_set<std::string> target_sequences, sequences, excluded;
     std::map<std::string, const Compound*> target_map;
     for (const auto& compound : targets.compounds)
     {
       target_map[compound.id] = &compound;
       if (compound.isPeptide())
       {
-        sequences.insert(compound.sequence + std::to_string(compound.charge));
+        target_sequences.insert(compound.sequence);
       }
     }
     ProgressLogger logger;
@@ -163,8 +165,9 @@ namespace OpenMS::OpenDIA::Preparation
           if (mod.location == loc) { compound.sequence += "(UniMod:" + std::to_string(mod.unimod_id) + ")"; }
         }
       }
-      // Reserve before annotation, even if a later annotation excludes this compound.
-      if (!sequences.insert(compound.sequence + std::to_string(compound.charge)).second)
+      // Reserve before annotation, even if a later annotation excludes this compound. A decoy never
+      // shares a sequence with any target (any charge), and each decoy sequence-charge occurs once.
+      if (target_sequences.count(compound.sequence) || !sequences.insert(compound.sequence + std::to_string(compound.charge)).second)
       {
         excluded.insert(compound.id);
         continue;

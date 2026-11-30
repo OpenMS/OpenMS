@@ -157,6 +157,68 @@ namespace
       {"opendia_area_semantics", "raw MS2 precursor area; not LFQ"}};
   }
 
+  /**
+    Linked files published together. Each finished file waits as its temporary until commit(). commit()
+    moves existing final files aside, renames all temporaries and, if any rename fails, restores the
+    previous files. The switch is a sequence of renames: it is not atomic for concurrent readers.
+  */
+  class Generation
+  {
+  public:
+    Generation() = default;
+    Generation(const Generation&) = delete;
+    Generation& operator=(const Generation&) = delete;
+    ~Generation()
+    {
+      std::error_code error;
+      for (const auto& [temporary, final_path] : staged_)
+        std::filesystem::remove(temporary, error);
+    }
+    void stage(const std::filesystem::path& temporary, const std::filesystem::path& final_path)
+    { staged_.emplace_back(temporary, final_path); }
+    void commit()
+    {
+      std::vector<std::pair<std::filesystem::path, std::filesystem::path>> backups; // final, previous
+      std::vector<std::filesystem::path> published;
+      try
+      {
+        for (const auto& [temporary, final_path] : staged_)
+        {
+          if (std::filesystem::exists(final_path))
+          {
+            // Only an earlier dataset file is moved aside. Any other entry (for example a directory) is an error.
+            if (!std::filesystem::is_regular_file(final_path))
+              throw std::filesystem::filesystem_error("QPX destination is not a regular file", final_path,
+                                                      std::make_error_code(std::errc::file_exists));
+            auto previous = temporary;
+            previous += ".previous";
+            std::filesystem::rename(final_path, previous);
+            backups.emplace_back(final_path, previous);
+          }
+          std::filesystem::rename(temporary, final_path);
+          published.push_back(final_path);
+        }
+      }
+      catch (...)
+      {
+        // Restore the previous linked dataset: drop new files, then move the old ones back.
+        std::error_code error;
+        for (const auto& final_path : published)
+          std::filesystem::remove(final_path, error);
+        for (auto it = backups.rbegin(); it != backups.rend(); ++it)
+          std::filesystem::rename(it->second, it->first, error);
+        throw;
+      }
+      staged_.clear();
+      std::error_code error;
+      for (const auto& backup : backups)
+        std::filesystem::remove(backup.second, error);
+    }
+
+  private:
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> staged_;
+  };
+
   // Only one row group is resident. We deliberately do not use the older native value validator:
   // current QPX permits null observed m/z and a producer-declared candidate identity composite.
   class Writer
@@ -165,9 +227,11 @@ namespace
     Writer(const std::filesystem::path& path,
            std::shared_ptr<arrow::Schema> schema,
            const std::string& view,
-           const std::map<std::string, std::string>& extra):
+           const std::map<std::string, std::string>& extra,
+           Generation* generation = nullptr):
         path_(path),
-        schema_(std::move(schema))
+        schema_(std::move(schema)),
+        generation_(generation)
     {
       static std::atomic<std::uint64_t> serial {0};
       temporary_ = path_;
@@ -238,7 +302,9 @@ namespace
       if (rows_ || ! written_) flush();
       check(writer_->Close());
       check(output_->Close());
-      std::filesystem::rename(temporary_, path_);
+      if (generation_) generation_->stage(temporary_, path_);
+      else
+        std::filesystem::rename(temporary_, path_);
       closed_ = true;
     }
     void appendTable(const std::shared_ptr<arrow::Table>& table)
@@ -275,6 +341,7 @@ namespace
     std::filesystem::path path_;
     std::filesystem::path temporary_;
     std::shared_ptr<arrow::Schema> schema_;
+    Generation* generation_ {nullptr};
     std::shared_ptr<arrow::io::FileOutputStream> output_;
     std::unique_ptr<parquet::arrow::FileWriter> writer_;
     std::vector<std::unique_ptr<arrow::ArrayBuilder>> builders_;
@@ -402,6 +469,10 @@ void writeCandidateEvidence(const std::string& directory, const AnalysisLibrary&
     fields.push_back(arrow::field(name, arrow::float32(), false));
   }
   auto meta = metadata({}, "opendia_candidates");
+  // Per-run candidates are written before the reporting gates apply and are not filtered by them,
+  // so do not record (default) reporting options here. The canonical dataset records the actual ones.
+  for (const auto* key : {"opendia_peakgroup_fdr", "opendia_peptide_fdr", "opendia_protein_fdr", "opendia_entity_inference_context"})
+    meta.erase(key);
   meta["opendia_calibration_json"] = run.calibration_json.empty() ? "null" : run.calibration_json;
   Writer writer(std::filesystem::path(directory) / "opendia" / (runName(run.run) + ".candidates.parquet"), arrow::schema(fields), "candidates", meta);
   const auto best = winners(library, run);
@@ -458,7 +529,8 @@ void writeQpxDataset(const std::string& directory,
   const auto decoy_prefix = decoyPrefix(quant);
   auto feature_metadata = datasetMetadata("feature");
   feature_metadata["opendia_decoy_accession_prefix"] = decoy_prefix;
-  Writer feature(std::filesystem::path(directory) / "opendia.feature.parquet", arrow::schema(fields), "feature", feature_metadata);
+  Generation generation;
+  Writer feature(std::filesystem::path(directory) / "opendia.feature.parquet", arrow::schema(fields), "feature", feature_metadata, &generation);
   std::unordered_set<std::int64_t> ids;
   std::set<std::string> run_names;
   for (std::size_t r = 0; r < runs.size(); ++r)
@@ -541,7 +613,7 @@ void writeQpxDataset(const std::string& directory,
   pg_fields.push_back(arrow::field("x_opendia_experiment_qvalue", arrow::utf8()));
   auto pg_metadata = datasetMetadata("pg");
   pg_metadata["opendia_decoy_accession_prefix"] = decoy_prefix;
-  Writer pg(std::filesystem::path(directory) / "opendia.pg.parquet", arrow::schema(pg_fields), "pg", pg_metadata);
+  Writer pg(std::filesystem::path(directory) / "opendia.pg.parquet", arrow::schema(pg_fields), "pg", pg_metadata, &generation);
   ids.clear();
   for (const auto& group : quant.protein_groups)
   {
@@ -588,7 +660,7 @@ void writeQpxDataset(const std::string& directory,
                                   arrow::field("p_value", arrow::float64()),
                                   arrow::field("q_value", arrow::float64()),
                                   arrow::field("pep", arrow::float64())}),
-                   "inference", datasetMetadata("opendia_inference"));
+                   "inference", datasetMetadata("opendia_inference"), &generation);
   const auto appendInference = [&](const std::vector<QuantifiedEntity>& entities, const std::string& level) {
     for (const auto& entity : entities)
     {
@@ -648,7 +720,7 @@ void writeQpxDataset(const std::string& directory,
   auto calibration_builder = unwrap(arrow::MakeBuilder(arrow::utf8(), arrow::default_memory_pool()));
   for (const auto& value : calibration)
     check(calibration_builder->AppendScalar(*value));
-  run_table = unwrap(run_table->AddColumn(run_table->num_columns(), arrow::field("opendia_calibration_json", arrow::utf8()),
+  run_table = unwrap(run_table->AddColumn(run_table->num_columns(), arrow::field("x_opendia_calibration_json", arrow::utf8()),
                                           std::make_shared<arrow::ChunkedArray>(unwrap(calibration_builder->Finish()))));
   QPXDatasetExport::ProvenanceStep step;
   step.category = "quantification";
@@ -659,21 +731,23 @@ void writeQpxDataset(const std::string& directory,
     step.parameters.emplace_back(key, value);
   auto run_metadata = datasetMetadata("run");
   run_metadata["opendia_sample_accession_source"] = "producer-generated technical run identifier; biological sample unknown";
-  Writer run_writer(std::filesystem::path(directory) / "opendia.run.parquet", run_table->schema(), "run", run_metadata);
+  Writer run_writer(std::filesystem::path(directory) / "opendia.run.parquet", run_table->schema(), "run", run_metadata, &generation);
   run_writer.appendTable(run_table);
   run_writer.close();
   auto sample_table = QPXDatasetExport::sampleView(sample_rows);
   if (! sample_table) throw std::runtime_error("OpenDIA QPX: cannot create sample view");
   auto sample_metadata = datasetMetadata("sample");
   sample_metadata["opendia_sample_accession_source"] = "producer-generated technical run identifier; biological sample unknown";
-  Writer sample_writer(std::filesystem::path(directory) / "opendia.sample.parquet", sample_table->schema(), "sample", sample_metadata);
+  Writer sample_writer(std::filesystem::path(directory) / "opendia.sample.parquet", sample_table->schema(), "sample", sample_metadata, &generation);
   sample_writer.appendTable(sample_table);
   sample_writer.close();
   auto provenance_table = QPXDatasetExport::provenanceView({step});
   if (! provenance_table) throw std::runtime_error("OpenDIA QPX: cannot create provenance view");
   Writer provenance_writer(std::filesystem::path(directory) / "opendia.provenance.parquet", provenance_table->schema(), "provenance",
-                           datasetMetadata("provenance"));
+                           datasetMetadata("provenance"), &generation);
   provenance_writer.appendTable(provenance_table);
   provenance_writer.close();
+  // Publish the linked views only after every writer closed successfully.
+  generation.commit();
 }
 } // namespace OpenMS::OpenDIA

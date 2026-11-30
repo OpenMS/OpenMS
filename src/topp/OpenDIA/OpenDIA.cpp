@@ -412,6 +412,16 @@ protected:
         return ILLEGAL_PARAMETERS;
       }
     }
+    // Reject run names that collide with report matrix metadata columns before any analysis starts.
+    try
+    {
+      OpenDIA::validateReportRunNames(inputs);
+    }
+    catch (const std::invalid_argument& error)
+    {
+      writeLogError_(error.what());
+      return ILLEGAL_PARAMETERS;
+    }
 
     std::string lib_path = getStringOption_("lib");
     if (getStringOption_("decoys") == "predict")

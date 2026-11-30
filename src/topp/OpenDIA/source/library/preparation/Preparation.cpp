@@ -143,7 +143,8 @@ namespace OpenMS::OpenDIA::Preparation
       {
         throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
           "Decoy prediction needs at least 20 targets with annotated b/y transitions to estimate the "
-          "collision energy and instrument; set them explicitly instead.");
+          "collision energy and instrument. Supply a library with at least 20 such targets, or use "
+          "-decoys library if the library already contains decoys.");
       }
       std::vector<const Compound*> sample;
       for (Size i = 0; i < sample_size; ++i) sample.push_back(annotated[i * annotated.size() / sample_size]);
@@ -353,10 +354,13 @@ namespace OpenMS::OpenDIA::Preparation
     if (targets.compounds.empty() || targets.proteins.empty())
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                       "The input experiment has no compounds or proteins.");
-    if (static_cast<double>(decoys.compounds.size()) / targets.compounds.size() < 0.8 ||
-        static_cast<double>(decoys.proteins.size()) / targets.proteins.size() < 0.8)
+    // Gate on the final decoys: collision exclusion and prediction filtering can both lower the counts.
+    if (static_cast<double>(decoys.compounds.size()) / targets.compounds.size() < 0.8)
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "The number of decoys for compounds/peptides or proteins is below the threshold of 80% of the number of targets.");
+        "The number of decoys for compounds/peptides is below the threshold of 80% of the number of targets.");
+    if (static_cast<double>(decoys.proteins.size()) / targets.proteins.size() < 0.8)
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The number of decoys for proteins is below the threshold of 80% of the number of targets.");
     targets.transitions.insert(targets.transitions.end(), std::make_move_iterator(decoys.transitions.begin()),
                                 std::make_move_iterator(decoys.transitions.end()));
     targets.compounds.insert(targets.compounds.end(), std::make_move_iterator(decoys.compounds.begin()),

@@ -84,8 +84,10 @@ GeneAnnotations readGeneAnnotations(const std::string& path)
         throw std::runtime_error("Cannot read library output annotations: " + std::string(sqlite3_errmsg(db.get())));
       return std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>(statement, sqlite3_finalize);
     };
-    auto tables = prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('GENE','PEPTIDE_GENE_MAPPING')");
-    if (sqlite3_step(tables.get()) != SQLITE_ROW || sqlite3_column_int(tables.get(), 0) != 2) return {};
+    auto tables = prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE IN ('GENE','PEPTIDE_GENE_MAPPING')");
+    if (sqlite3_step(tables.get()) != SQLITE_ROW)
+      throw std::runtime_error("Cannot read library output annotations: " + std::string(sqlite3_errmsg(db.get())));
+    if (sqlite3_column_int(tables.get(), 0) != 2) return {};
     // Keep PQP PRECURSOR_ID, the producer key used by AnalysisLibrary. TRAML_ID is a
     // pairing alias and must not replace the output precursor identifier.
     auto rows = prepare("SELECT CAST(M.PRECURSOR_ID AS TEXT), G.GENE_NAME FROM PRECURSOR_PEPTIDE_MAPPING M "
@@ -95,8 +97,12 @@ GeneAnnotations readGeneAnnotations(const std::string& path)
     while ((status = sqlite3_step(rows.get())) == SQLITE_ROW)
     {
       if (sqlite3_column_type(rows.get(), 0) == SQLITE_NULL || sqlite3_column_type(rows.get(), 1) == SQLITE_NULL) continue;
-      add(values, reinterpret_cast<const char*>(sqlite3_column_text(rows.get(), 0)),
-          reinterpret_cast<const char*>(sqlite3_column_text(rows.get(), 1)));
+      const auto* id = reinterpret_cast<const char*>(sqlite3_column_text(rows.get(), 0));
+      const auto* gene = reinterpret_cast<const char*>(sqlite3_column_text(rows.get(), 1));
+      // A null pointer for a non-NULL value means SQLite could not convert it (e.g. out of memory).
+      if (id == nullptr || gene == nullptr)
+        throw std::runtime_error("Cannot read library output annotations: " + std::string(sqlite3_errmsg(db.get())));
+      add(values, id, gene);
     }
     if (status != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(db.get()));
   }

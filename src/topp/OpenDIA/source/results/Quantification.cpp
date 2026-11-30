@@ -42,6 +42,14 @@ namespace
     else
       entity.runs.back().score = std::max(entity.runs.back().score, score);
   }
+
+  /// Row of an entity for run r. evidence() appends rows in increasing run order, so binary search applies.
+  EntityRun& runRow(QuantifiedEntity& entity, std::size_t run)
+  {
+    auto it = std::lower_bound(entity.runs.begin(), entity.runs.end(), run, [](const EntityRun& x, std::size_t r) { return x.run < r; });
+    if (it == entity.runs.end() || it->run != run) throw std::logic_error("Entity run row missing for an evidence window");
+    return *it;
+  }
 } // namespace
 
 Quantification quantify(const AnalysisLibrary& library, const std::vector<RunResult>& runs, const ReportingOptions& options)
@@ -188,14 +196,14 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
       const auto e = out.precursor_peptide[p], g = out.precursor_protein_group[p];
       if (e == missing) continue;
       auto& peptide = out.peptides[e];
-      auto& pr = *std::find_if(peptide.runs.begin(), peptide.runs.end(), [&](const auto& x) { return x.run == r; });
+      auto& pr = runRow(peptide, r);
       pr.area += w->peak.area;
       if (! std::isfinite(pr.area)) throw std::invalid_argument("Peptide area overflow");
       pr.has_area = true;
       // Protein and peptide reporting cuts are independent. Writers apply each entity's own q cuts.
       if (g == missing) continue;
       auto& group = out.protein_groups[g];
-      auto& gr = *std::find_if(group.runs.begin(), group.runs.end(), [&](const auto& x) { return x.run == r; });
+      auto& gr = runRow(group, r);
       gr.area += w->peak.area;
       if (! std::isfinite(gr.area)) throw std::invalid_argument("Protein area overflow");
       gr.has_area = true;

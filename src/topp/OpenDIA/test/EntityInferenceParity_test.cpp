@@ -5,9 +5,8 @@
 #include <results/Quantification.h>
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
-#include <iomanip>
+#include <array>
+#include <map>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -31,20 +30,35 @@ void require(bool pass, const char* message)
 {
   if (!pass) throw std::runtime_error(message);
 }
+
+// Same value, or both NaN.
+bool same(double a, double b)
+{
+  return (std::isnan(a) && std::isnan(b)) || a == b;
 }
 
-int main(int argc, char** argv)
+/// Entity statistics keyed by class and id, so two quantify() calls can be compared.
+using Keyed = std::map<std::pair<bool, std::string>, const QuantifiedEntity*>;
+Keyed keyed(const std::vector<QuantifiedEntity>& entities)
+{
+  Keyed out;
+  for (const auto& e : entities) out[{e.decoy, e.id}] = &e;
+  return out;
+}
+}
+
+int main()
 {
   try
   {
-    require(argc == 2, "Supply output directory");
-    const std::filesystem::path out(argv[1]);
-    std::filesystem::create_directories(out);
+    // Three runs with heterogeneous score shifts, so run-specific, experiment-wide and global
+    // distributions differ. The checks below separate the three contexts without reference values:
+    //  - run-specific statistics of run r equal a single-run analysis of run r alone;
+    //  - global statistics equal a single-run analysis of all windows merged (max over runs);
+    //  - experiment-wide statistics pool all runs, so they depend on the score only, and differ
+    //    from the run-specific values.
     AnalysisLibrary library;
     std::vector<RunResult> runs(3);
-    std::ofstream precursors(out / "precursors.tsv"), windows(out / "windows.tsv");
-    precursors << "precursor\tsequence\tdecoy\tcharge\tproteins\n";
-    windows << "run\tprecursor\tscore\tarea\n" << std::setprecision(17);
     for (unsigned i = 0; i < 480; ++i)
     {
       for (unsigned d = 0; d < 2; ++d)
@@ -67,7 +81,6 @@ int main(int argc, char** argv)
           library.protein_sets.push_back(protein);
           const auto index = static_cast<std::uint32_t>(library.precursors.size());
           library.precursors.push_back(p);
-          precursors << index << '\t' << p.sequence << '\t' << d << '\t' << charge << '\t' << protein << '\n';
           for (unsigned r = 0; r < runs.size(); ++r)
           {
             if ((i + r * 3) % 31 == 0 || (i == 479 && d == 1)) continue;
@@ -84,45 +97,55 @@ int main(int argc, char** argv)
               w.q_value = 0;
               w.peak.area = 10 + i + charge + candidate * 10000;
               runs[r].windows.push_back(w);
-              windows << r << '\t' << index << '\t' << w.score << '\t' << w.peak.area << '\n';
             }
           }
         }
       }
     }
     const auto result = quantify(library, runs, {1, 1, 1});
-    std::ofstream aggregate(out / "native.tsv");
-    aggregate << "level\tcontext\trun\tentity\tdecoy\tscore\tp\tq\tpep\n" << std::setprecision(17);
+    std::vector<Quantification> single;
+    for (const auto& run : runs) single.push_back(quantify(library, {run}, {1, 1, 1}));
+    RunResult merged;
+    for (const auto& run : runs) merged.windows.insert(merged.windows.end(), run.windows.begin(), run.windows.end());
+    const auto pooled = quantify(library, {merged}, {1, 1, 1});
+    require(result.inference_warnings.empty(), "Fixture contexts must be estimable");
+    std::size_t compared = 0, differs = 0;
     for (unsigned level = 0; level < 2; ++level)
     {
       const auto& entities = level ? result.protein_groups : result.peptides;
-      const auto& mapping = level ? result.precursor_protein_group : result.precursor_peptide;
-      for (std::size_t e = 0; e < entities.size(); ++e)
+      std::vector<Keyed> alone;
+      for (const auto& s : single) alone.push_back(keyed(level ? s.protein_groups : s.peptides));
+      const auto all = keyed(level ? pooled.protein_groups : pooled.peptides);
+      std::map<double, std::array<double, 3>> experiment_by_score;
+      for (const auto& entity : entities)
       {
-        const auto& entity = entities[e];
-        std::string key;
-        if (level)
-        {
-          require(entity.proteins.size() == 1, "No fabricated indistinguishable protein groups");
-          key = entity.proteins.front();
-        }
-        else
-        {
-          auto p = std::find(mapping.begin(), mapping.end(), e);
-          require(p != mapping.end(), "Entity missing precursor mapping");
-          key = library.precursors[static_cast<std::size_t>(p - mapping.begin())].sequence;
-        }
         double global_score = -std::numeric_limits<double>::infinity();
         for (const auto& run : entity.runs)
         {
           global_score = std::max(global_score, run.score);
-          aggregate << (level ? "protein" : "peptide") << "\trun-specific\t" << run.run << '\t' << key << '\t' << entity.decoy << '\t' << run.score << '\t' << run.p_value << '\t' << run.q_value << '\t' << run.pep << '\n';
-          aggregate << (level ? "protein" : "peptide") << "\texperiment-wide\t" << run.run << '\t' << key << '\t' << entity.decoy << '\t' << run.score << '\t' << run.experiment_p_value << '\t' << run.experiment_q_value << '\t' << run.experiment_pep << '\n';
+          const auto* other = alone[run.run].at({entity.decoy, entity.id});
+          require(other->runs.size() == 1 && other->runs[0].score == run.score, "Single-run analysis keeps the entity score");
+          const auto& o = other->runs[0];
+          require(same(run.p_value, o.p_value) && same(run.q_value, o.q_value) && same(run.pep, o.pep),
+                  "Run-specific statistics must use that run only");
+          require(std::isfinite(run.experiment_p_value) && std::isfinite(run.experiment_q_value) && std::isfinite(run.experiment_pep),
+                  "Experiment-wide statistics must be estimated");
+          const std::array<double, 3> stats {run.experiment_p_value, run.experiment_q_value, run.experiment_pep};
+          auto [it, added] = experiment_by_score.emplace(run.score, stats);
+          require(it->second == stats, "Experiment-wide statistics must depend on the pooled score only");
+          if (!same(run.p_value, run.experiment_p_value)) ++differs;
+          ++compared;
         }
-        if (!entity.runs.empty())
-          aggregate << (level ? "protein" : "peptide") << "\tglobal\t-1\t" << key << '\t' << entity.decoy << '\t' << global_score << '\t' << entity.global_p_value << '\t' << entity.global_q_value << '\t' << entity.global_pep << '\n';
+        if (entity.runs.empty()) continue;
+        const auto* other = all.at({entity.decoy, entity.id});
+        require(other->runs.size() == 1 && other->runs[0].score == global_score, "Global score is the maximum over runs");
+        require(same(entity.global_p_value, other->global_p_value) && same(entity.global_q_value, other->global_q_value)
+                  && same(entity.global_pep, other->global_pep),
+                "Global statistics must use the best run per entity");
+        require(same(entity.global_p_value, other->runs[0].p_value), "One-run global and run-specific contexts agree");
       }
     }
+    require(compared > 1000 && differs > 0, "Experiment-wide and run-specific contexts must be told apart");
     // Degenerate input must fail closed with warnings, rather than inventing estimates.
     for (auto& run : runs) for (auto& w : run.windows) w.score = 1;
     const auto degenerate = quantify(library, runs, {1, 1, 1});
@@ -133,7 +156,7 @@ int main(int argc, char** argv)
       for (const auto& run : entity.runs)
         require(std::isnan(run.q_value) && std::isnan(run.p_value) && std::isnan(run.pep), "Unestimable run metrics must be NA");
     }
-    std::cout << "Wrote independent PyProphet parity fixture to " << out << '\n';
+    std::cout << "Entity inference contexts checked\n";
     return 0;
   }
   catch (const std::exception& e)

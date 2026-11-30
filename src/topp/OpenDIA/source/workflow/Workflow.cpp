@@ -718,10 +718,22 @@ namespace OpenMS::OpenDIA
       export_options.im_array_as_vssc = options_.im_array_as_vssc;
       export_options.run_id = options_.peakmaps_run_id;
       const auto start = std::chrono::steady_clock::now();
-      exportPeakMaps(lib, result, export_options, [&](Interfaces::IMSDataConsumer& consumer, const std::vector<int>& levels)
+      // The peak-map export is an optional side output. A failure must not stop the analysis of this or later runs.
+      try
       {
-        readSpectra(path, consumer, levels, cache_.get());
-      });
+        exportPeakMaps(lib, result, export_options, [&](Interfaces::IMSDataConsumer& consumer, const std::vector<int>& levels)
+        {
+          readSpectra(path, consumer, levels, cache_.get());
+        });
+      }
+      catch (const std::exception& e)
+      {
+        // exportPeakMaps removes its temporary file. Also remove a stale map at the target path from an earlier call.
+        std::error_code ignored;
+        std::filesystem::remove(options_.peakmaps_path, ignored);
+        say(std::string("Warning: peak map export failed (") + e.what() + "). No peak maps for " + path + ".");
+        return;
+      }
       say("Peak maps: " + options_.peakmaps_path + " seconds=" + std::to_string(seconds(start)));
     };
     // Steps 2-6.

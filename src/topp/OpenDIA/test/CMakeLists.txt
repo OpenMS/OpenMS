@@ -21,7 +21,19 @@ endforeach()
 add_executable(OpenDIAPreparation_test Preparation_test.cpp)
 target_link_libraries(OpenDIAPreparation_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIAPreparation_test COMMAND OpenDIAPreparation_test ${CMAKE_CURRENT_BINARY_DIR}/preparation_sequences)
-if(WITH_ONNX)
+
+# These tests include sqlite3.h directly. OpenDIA_impl links SQLite PRIVATE, so its include directories do not
+# propagate. Link the SQLite target OpenDIA_impl selected (see ../CMakeLists.txt) to them directly.
+if(OPENMS_USE_VCPKG AND TARGET unofficial::sqlite3::sqlite3)
+  set(_opendia_test_sqlite unofficial::sqlite3::sqlite3)
+else()
+  set(_opendia_test_sqlite SQLite::SQLite3)
+endif()
+target_link_libraries(OpenDIAAnnotations_test PRIVATE ${_opendia_test_sqlite})
+target_link_libraries(OpenDIAPreparation_test PRIVATE ${_opendia_test_sqlite})
+
+# In-tree builds set WITH_ONNX. A standalone build against an installed OpenMS reads OpenMS_WITH_ONNX from its package.
+if(WITH_ONNX OR OpenMS_WITH_ONNX)
   add_test(NAME OpenDIAPreparation_prediction_test COMMAND OpenDIAPreparation_test ${CMAKE_CURRENT_BINARY_DIR}/preparation_prediction --prediction)
 endif()
 

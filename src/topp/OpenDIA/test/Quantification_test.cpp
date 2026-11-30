@@ -110,7 +110,8 @@ int main()
   hit(runs[2], 0, 20, 0);
   auto result = quantify(stable, runs, permissive);
   check(result.peptides.size() == 320 && result.protein_groups.size() == 320, "actual target and decoy entities independent");
-  // Exact statistics are checked against pinned PyProphet in OpenDIAEntityInferenceParity_test.
+  // OpenDIAEntityInferenceParity_test separates the run-specific, experiment-wide and global contexts.
+  // The pinned PyProphet reference below is single-run, so all three contexts coincide there.
   {
     // Fixed reference from pinned PyProphet 4344e2b error_statistics with its defaults and
     // lookup_values_from_error_table: 20 targets and 20 decoys in one run (pi0 = 1/11).

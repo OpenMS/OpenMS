@@ -340,6 +340,12 @@ namespace
     try { writeReports((root / "reserved").string(), library, reserved_runs, quantification, {}, options, "both"); }
     catch (const std::invalid_argument&) { failed = true; }
     require(failed && !fs::exists(root / "reserved"), "run stem cannot collide with matrix metadata");
+    // The same check is available before analysis, on the input names alone.
+    failed = false;
+    try { validateReportRunNames({"/input/a.mzML", "/data/genes.mzML"}); }
+    catch (const std::invalid_argument&) { failed = true; }
+    require(failed, "reserved run stem rejected before analysis");
+    validateReportRunNames({"/input/a.mzML", "/input/b.mzML"});
 
     AnalysisLibrary colliding_library;
     colliding_library.protein_sets = {"P1"};

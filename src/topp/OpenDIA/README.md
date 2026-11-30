@@ -200,7 +200,8 @@ Tests remain flat in `test/`, with filenames such as `Workflow_test.cpp`, `Fragm
 Run `ctest -R 'OpenDIA'` to include the TOPP INI/CTD checks as well as the core tests.
 - **Output tests:** `OpenDIAQuantification_test` checks independent hand-counted level competition, shared peptides,
   missing counterparts and raw-area aggregation. `OpenDIAQpxExport_test` and `OpenDIAReportExport_test` inspect
-  linked IDs, schemas, precision, null/zero handling, decoys, matrices and atomic publication.
+  linked IDs, schemas, precision, null/zero handling, decoys, matrices and publication with rollback. When a later
+  rename fails, OpenDIA restores the previous report set. The publication is not atomic for concurrent readers.
   `OpenDIAPeakMapExport_test` round-trips real sampled points through the native XIPM reader.
   `OpenDIAAnnotations_test` checks optional PQP/Parquet gene metadata.
 - **`OpenDIAPreparation_test`:** sequence and annotation eligibility against the legacy decoy generator.

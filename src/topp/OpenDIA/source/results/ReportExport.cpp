@@ -66,6 +66,8 @@ namespace OpenMS::OpenDIA
 
     // Files become visible only after all writers have closed successfully. Every failure removes
     // its unique partial files, including failures during Arrow initialization or final close.
+    // publish() moves existing reports aside first and restores them if a later rename fails, so a
+    // failed rerun leaves the previous report set. It is a rename sequence, not atomic for concurrent readers.
     struct Publication
     {
       std::vector<std::pair<fs::path, fs::path>> paths;
@@ -88,7 +90,37 @@ namespace OpenMS::OpenDIA
       }
       void publish()
       {
-        for (const auto& path : paths) fs::rename(path.first, path.second);
+        std::vector<std::pair<fs::path, fs::path>> backups; // final, previous
+        std::vector<fs::path> published;
+        try
+        {
+          for (const auto& [partial, destination] : paths)
+          {
+            if (fs::exists(destination))
+            {
+              // Only an earlier report file is moved aside. Any other entry (for example a directory) is an error.
+              if (!fs::is_regular_file(destination))
+                throw fs::filesystem_error("Report destination is not a regular file", destination,
+                                           std::make_error_code(std::errc::file_exists));
+              auto previous = partial;
+              previous += ".previous";
+              fs::rename(destination, previous);
+              backups.emplace_back(destination, previous);
+            }
+            fs::rename(partial, destination);
+            published.push_back(destination);
+          }
+        }
+        catch (...)
+        {
+          std::error_code error;
+          for (const auto& destination : published) fs::remove(destination, error);
+          for (auto it = backups.rbegin(); it != backups.rend(); ++it) fs::rename(it->second, it->first, error);
+          throw;
+        }
+        paths.clear();
+        std::error_code error;
+        for (const auto& backup : backups) fs::remove(backup.second, error);
       }
     };
 
@@ -261,6 +293,23 @@ namespace OpenMS::OpenDIA
     }
   }
 
+  void validateReportRunNames(const std::vector<std::string>& runs)
+  {
+    std::vector<std::string> run_names;
+    for (const auto& run : runs)
+    {
+      const auto name = ArrowIOHelpers::qpxRunFileName(run);
+      if (name.empty() || std::find(run_names.begin(), run_names.end(), name) != run_names.end())
+        throw std::invalid_argument("Report run stems must be nonempty and unique");
+      for (const char* reserved : {"precursor_id", "sequence", "unmodified_sequence", "charge", "proteins", "genes", "protein_group", "modified_sequence"})
+      {
+        if (name == reserved)
+          throw std::invalid_argument("Report run stem collides with matrix metadata column: " + name + ". Rename the input file.");
+      }
+      run_names.push_back(name);
+    }
+  }
+
   void writeReports(const std::string& directory, const AnalysisLibrary& library,
                     const std::vector<RunResult>& runs, const Quantification& quantification,
                     const GeneAnnotations& genes, const ReportingOptions& options, const std::string& format)
@@ -270,18 +319,13 @@ namespace OpenMS::OpenDIA
       if (!std::isfinite(threshold) || threshold < 0 || threshold > 1) throw std::invalid_argument("Report FDR thresholds must be in [0,1]");
     if (options.inference_context != "run-specific" && options.inference_context != "experiment-wide")
       throw std::invalid_argument("Report inference context must be run-specific or experiment-wide");
+    validateReportRunNames([&] {
+      std::vector<std::string> names;
+      for (const auto& run : runs) names.push_back(run.run);
+      return names;
+    }());
     std::vector<std::string> run_names;
-    for (const auto& run : runs)
-    {
-      const auto name = ArrowIOHelpers::qpxRunFileName(run.run);
-      if (name.empty() || std::find(run_names.begin(), run_names.end(), name) != run_names.end())
-        throw std::invalid_argument("Report run stems must be nonempty and unique");
-      for (const char* reserved : {"precursor_id", "sequence", "unmodified_sequence", "charge", "proteins", "genes", "protein_group", "modified_sequence"})
-      {
-        if (name == reserved) throw std::invalid_argument("Report run stem collides with matrix metadata column: " + name);
-      }
-      run_names.push_back(name);
-    }
+    for (const auto& run : runs) run_names.push_back(ArrowIOHelpers::qpxRunFileName(run.run));
 
     // Index only observed retained winners, never the library by run Cartesian product.
     std::map<std::uint32_t, std::map<std::size_t, const RunWindow*>> winners;

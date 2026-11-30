@@ -171,22 +171,31 @@ std::vector<double> MultipleTesting::qValue(const std::vector<double>& p_values,
   return qvals_out;
 }
 
-// Matches numpy.percentile(a, percent) with its default linear interpolation.
-// percent is in [0, 100], as in numpy, not a fraction.
-static double percentile(const std::vector<double>& a, double percent)
+// Empirical quantile at fraction q in [0, 1]. With interpolate = false it selects the
+// nearest rank (the historic OpenMS behavior). With interpolate = true it matches
+// numpy.percentile(a, 100 * q) with its default linear interpolation.
+static double quantile(const std::vector<double>& a, double q, bool interpolate)
 {
   if (a.empty()) return std::numeric_limits<double>::quiet_NaN();
   std::vector<double> cp = a;
   std::sort(cp.begin(), cp.end());
-  const double pos = percent / 100.0 * (static_cast<double>(cp.size()) - 1.0);
+  const double pos = q * (static_cast<double>(cp.size()) - 1.0);
+  if (!interpolate)
+  {
+    std::size_t idx = static_cast<std::size_t>(std::floor(pos + 0.5));
+    if (idx >= cp.size()) idx = cp.size() - 1;
+    return cp[idx];
+  }
   const std::size_t lo = static_cast<std::size_t>(std::floor(pos));
   const std::size_t hi = std::min(lo + 1, cp.size() - 1);
   const double frac = pos - static_cast<double>(lo);
   return cp[lo] + frac * (cp[hi] - cp[lo]);
 }
 
-Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std::vector<double>& lambda_, Pi0Method method, int smooth_df, bool smooth_log_pi0)
+Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std::vector<double>& lambda_, Pi0Method method, int smooth_df, bool smooth_log_pi0,
+                                  double bootstrap_quantile, bool bootstrap_interpolate)
 {
+  if (!(bootstrap_quantile >= 0.0 && bootstrap_quantile <= 1.0)) throw std::invalid_argument("pi0Est: bootstrap_quantile must be in [0,1]");
   // filter finite
   std::vector<double> p;
   for (double v : p_values) if (std::isfinite(v)) p.push_back(v);
@@ -306,9 +315,11 @@ Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std
   }
   else if (method == Pi0Method::Bootstrap)
   {
-    // bootstrap variant as used by pyprophet/qvalue
-    // PyProphet/qvalue: np.percentile(pi0, 0.1), the 0.1th percentile.
-    double minpi0 = percentile(pi0s, 0.1);
+    // Bootstrap variant of R qvalue::pi0est. The default reference is the nearest-rank
+    // 10 % quantile, as in R quantile(pi0, prob = 0.1). PyProphet stats.py uses
+    // np.percentile(pi0, 0.1), the 0.1th percentile. Callers get that with
+    // bootstrap_quantile = 0.001 and bootstrap_interpolate = true.
+    double minpi0 = quantile(pi0s, bootstrap_quantile, bootstrap_interpolate);
     std::vector<double> W;
     W.reserve(ll);
     for (double l : lambda_v)

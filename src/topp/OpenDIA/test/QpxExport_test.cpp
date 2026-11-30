@@ -10,7 +10,9 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <parquet/arrow/reader.h>
 #include <parquet/file_reader.h>
@@ -41,6 +43,13 @@ std::shared_ptr<arrow::Table> read(const fs::path& path)
   require(status.ok(), status.ToString());
   require(table->ValidateFull().ok(), "invalid linked-reader table");
   return take(table->CombineChunks());
+}
+/// Whole file content, to show that a rejected write left the previous file untouched.
+std::string bytes(const fs::path& path)
+{
+  std::ifstream in(path, std::ios::binary);
+  require(in.good(), "cannot read " + path.string());
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 template<typename Array>
 std::shared_ptr<Array> column(const std::shared_ptr<arrow::Table>& table, const std::string& name)
@@ -135,6 +144,8 @@ int main(int argc, char** argv)
     auto footer = candidates->schema()->metadata();
     require(take(footer->Get("identity_composite")) == "run_file_name,opendia_precursor_id,opendia_candidate_row", "identity metadata");
     require(take(footer->Get("opendia_calibration_json")) == sample.calibration_json, "calibration metadata");
+    require(footer->FindKey("opendia_peakgroup_fdr") < 0 && footer->FindKey("opendia_entity_inference_context") < 0,
+            "unfiltered candidates record no reporting options");
 
     Quantification quant;
     quant.global_precursor_q = {0.123, 0.234};
@@ -209,7 +220,7 @@ int main(int argc, char** argv)
     require(column<arrow::DoubleArray>(pg, "global_qvalue")->Value(0) == 0.567 && column<arrow::DoubleArray>(pg, "pg_qvalue")->Value(0) == 0.678,
             "PG global/run q");
     auto run_view = read(output / "opendia.run.parquet");
-    require(column<arrow::StringArray>(run_view, "opendia_calibration_json")->GetString(0) == sample.calibration_json, "run calibration");
+    require(column<arrow::StringArray>(run_view, "x_opendia_calibration_json")->GetString(0) == sample.calibration_json, "run calibration");
     auto sample_view = read(output / "opendia.sample.parquet");
     require(sample_view->num_rows() == 1 && column<arrow::StringArray>(sample_view, "sample_accession")->GetString(0) == "opendia_run:acquisition",
             "technical sample mapping");
@@ -313,6 +324,8 @@ int main(int argc, char** argv)
     auto parquet_reader = parquet::ParquetFileReader::OpenFile((output / "large/opendia/acquisition.candidates.parquet").string());
     require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 3, "bounded row groups");
     const auto original_charge = lib.precursors[0].charge;
+    const auto feature_before = bytes(output / "opendia.feature.parquet");
+    const auto pg_before = bytes(output / "opendia.pg.parquet");
     for (const int unsupported_charge : {0, 32768})
     {
       lib.precursors[0].charge = unsupported_charge;
@@ -320,7 +333,8 @@ int main(int argc, char** argv)
       try { writeQpxDataset(output.string(), lib, {sample}, quant, {}, {}); }
       catch (const std::runtime_error&) { charge_rejected = true; }
       require(charge_rejected, "unsupported charge rejected before canonical int16 narrowing");
-      require(read(output / "opendia.feature.parquet")->num_rows() == 3, "invalid charge preserves previous complete view");
+      require(bytes(output / "opendia.feature.parquet") == feature_before && bytes(output / "opendia.pg.parquet") == pg_before,
+              "invalid charge preserves previous complete view");
     }
     lib.precursors[0].charge = original_charge;
 
@@ -328,6 +342,7 @@ int main(int argc, char** argv)
     duplicate.windows[1].candidate = duplicate.windows[0].candidate;
     const auto duplicate_directory = output / "duplicate";
     writeCandidateEvidence(duplicate_directory.string(), lib, sample);
+    const auto candidates_before = bytes(duplicate_directory / "opendia/acquisition.candidates.parquet");
     bool rejected = false;
     try
     {
@@ -338,7 +353,7 @@ int main(int argc, char** argv)
       rejected = true;
     }
     require(rejected, "duplicate identity rejected rather than dropping row");
-    require(read(duplicate_directory / "opendia/acquisition.candidates.parquet")->num_rows() == 3,
+    require(bytes(duplicate_directory / "opendia/acquisition.candidates.parquet") == candidates_before,
             "failed replacement preserves previous complete output");
     for (const auto& file : fs::recursive_directory_iterator(output))
       require(file.path().filename().string().find(".partial.") == std::string::npos, "failed export leaves no partial file");

@@ -233,9 +233,20 @@ namespace
     add(collision, "existing_target", "EDITPEPR");
     add(collision, "other_charge", "PEPTIDEK", 3);
     const auto collision_result = P::decoySequences(collision);
-    equal(collision_result, oracle(collision), "target collision is charge-specific");
+    // OpenDIA is stricter than the legacy generator here: the PQP peptide table is keyed by sequence alone, so a decoy
+    // never shares a sequence with a target of any charge. Apart from that rule the result matches the legacy oracle.
+    auto expected_collision = oracle(collision);
+    std::erase_if(expected_collision.compounds, [](const auto& c) { return c.id == "DECOY_other_charge"; });
+    // Decoy proteins remain only while a kept decoy references them.
+    std::erase_if(expected_collision.proteins, [&](const auto& protein)
+    {
+      return std::none_of(expected_collision.compounds.begin(), expected_collision.compounds.end(), [&](const auto& c)
+      { return std::find(c.protein_refs.begin(), c.protein_refs.end(), protein.id) != c.protein_refs.end(); });
+    });
+    equal(collision_result, expected_collision, "target collision covers every charge");
     require(!contains(collision_result, "original"), "decoy colliding with a target survived");
-    require(contains(collision_result, "other_charge"), "collision leaked across precursor charges");
+    require(!contains(collision_result, "other_charge"), "decoy sharing a target sequence at another charge survived");
+    require(contains(oracle(collision), "other_charge"), "legacy oracle keeps the cross-charge collision");
   }
 
 #ifdef WITH_ONNX
@@ -262,12 +273,14 @@ namespace
     };
     auto tables = statement("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name");
     std::vector<std::string> rows;
-    while (sqlite3_step(tables.get()) == SQLITE_ROW)
+    int table_status = SQLITE_OK;
+    while ((table_status = sqlite3_step(tables.get())) == SQLITE_ROW)
     {
       const std::string table = reinterpret_cast<const char*>(sqlite3_column_text(tables.get(), 0));
       auto query = statement("SELECT * FROM \"" + table + "\"");
       std::vector<std::string> table_rows;
-      while (sqlite3_step(query.get()) == SQLITE_ROW)
+      int row_status = SQLITE_OK;
+      while ((row_status = sqlite3_step(query.get())) == SQLITE_ROW)
       {
         std::string row = table + ":";
         for (int c = 0; c < sqlite3_column_count(query.get()); ++c)
@@ -288,9 +301,11 @@ namespace
         }
         table_rows.push_back(std::move(row));
       }
+      require(row_status == SQLITE_DONE, "cannot read SQL diagnostic table " + table + ": " + sqlite3_errmsg(db.get()));
       std::sort(table_rows.begin(), table_rows.end());
       rows.insert(rows.end(), table_rows.begin(), table_rows.end());
     }
+    require(table_status == SQLITE_DONE, "cannot list SQL diagnostic tables: " + std::string(sqlite3_errmsg(db.get())));
     return rows;
   }
 
@@ -468,7 +483,7 @@ namespace
                 "coverage fixture does not isolate the intended compound/protein gate");
         require((eligible.proteins.size() * 5 < failure_canonical.proteins.size() * 4) == protein_failure,
                 "coverage fixture does not isolate the intended protein gate");
-        auto coverageFailure = [&](auto&& action, const std::string& implementation)
+        auto coverageFailure = [&](auto&& action, const std::string& implementation, const std::string& expected)
         {
           bool threw = false;
           try
@@ -478,7 +493,7 @@ namespace
           catch (const Exception::IllegalArgument& error)
           {
             const std::string message = error.getMessage();
-            require(message.find("below the threshold of 80") != std::string::npos,
+            require(message.find(expected) != std::string::npos,
                     implementation + " threw a different IllegalArgument: " + message);
             threw = true;
           }
@@ -487,11 +502,14 @@ namespace
         coverageFailure([&]
         {
           preparation.generateDecoys(failure_input, FileTypes::PQP, failure_output, FileTypes::PQP, options);
-        }, "legacy");
+        }, "legacy", "below the threshold of 80");
+        // The owned gates have distinct messages, so this confirms which final gate rejected the input
+        // (prediction can drop compounds after the sequence-stage precheck above).
         coverageFailure([&]
         {
           P::predictDecoys(owned(failure_canonical), prediction_options);
-        }, "owned");
+        }, "owned", protein_failure ? "decoys for proteins is below the threshold of 80"
+                                    : "decoys for compounds/peptides is below the threshold of 80");
       }
     }
   }

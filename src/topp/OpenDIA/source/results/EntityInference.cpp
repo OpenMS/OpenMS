@@ -48,8 +48,8 @@ namespace
     if (i == 0) best = 0;
     else if (i == cutoffs.size()) best = cutoffs.size() - 1;
     else best = score - cutoffs[i - 1] < cutoffs[i] - score ? i - 1 : i;
-    while (best > 0 && cutoffs[best - 1] == cutoffs[best]) --best;
-    return best;
+    // First of equal cutoffs, found in O(log n) even when many targets share the value.
+    return static_cast<std::size_t>(std::lower_bound(cutoffs.begin(), cutoffs.begin() + static_cast<std::ptrdiff_t>(best), cutoffs[best]) - cutoffs.begin());
   }
 
   /// Empty string on success, otherwise why the distribution cannot be estimated.
@@ -70,7 +70,9 @@ namespace
     try
     {
       table.p = MultipleTesting::pEmp(table.cutoffs, decoys);
-      const double pi0 = MultipleTesting::pi0Est(table.p, PI0_LAMBDA, MultipleTesting::Pi0Method::Bootstrap).pi0;
+      // PyProphet stats.py takes np.percentile(pi0, 0.1) as the bootstrap reference: the
+      // 0.1th percentile, linearly interpolated (OpenMS defaults to R's 10 % quantile).
+      const double pi0 = MultipleTesting::pi0Est(table.p, PI0_LAMBDA, MultipleTesting::Pi0Method::Bootstrap, 3, false, 0.001, true).pi0;
       // PyProphet rejects this (e.g. all-tied scores) rather than reporting q and PEP of 0.
       if (!(pi0 > 0)) return "estimated pi0 <= 0";
       table.q = MultipleTesting::qValue(table.p, pi0, false);
