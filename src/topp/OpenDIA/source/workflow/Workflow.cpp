@@ -780,7 +780,7 @@ namespace OpenMS::OpenDIA
       search_io = readSpectra(path, search, {2}, cache_.get());
       const auto t_finish = std::chrono::steady_clock::now();
       search.finish();
-      search_io += " finish_s=" + std::to_string(seconds(t_finish));
+      search_io += " finish_s=" + std::to_string(seconds(t_finish)) + search.timing();
       candidates = search.candidates();
       search_to_library.resize(search.precursorCount());
       for (std::size_t p = 0; p < search.precursorCount(); ++p) search_to_library[p] = lib.find(search.precursorId(p));

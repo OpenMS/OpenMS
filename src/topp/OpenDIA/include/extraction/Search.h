@@ -100,6 +100,9 @@ namespace OpenMS::OpenDIA
 
     /// Found candidates, in order of RT-window end.
     const std::vector<SearchCandidate>& candidates() const { return kept_; }
+    /// Wall seconds of the search steps so far, as " points_s=.. match_s=.. merge_s=.. pick_s=..": copying the peaks,
+    /// sorting each scan by m/z, matching the fragments, storing the matches, picking the peaks.
+    std::string timing() const;
     /// Precursor ids, indexed by SearchCandidate::precursor.
     std::size_t precursorCount() const { return candidates_.size(); }
     const std::string& precursorId(std::size_t p) const { return candidates_[p].id; }
@@ -224,5 +227,6 @@ namespace OpenMS::OpenDIA
     std::uint32_t next_cell_id_ = 0;
     bool finished_ = false;
     std::vector<SearchCandidate> kept_;
+    double points_s_ = 0.0, sort_s_ = 0.0, match_s_ = 0.0, merge_s_ = 0.0, pick_s_ = 0.0;
   };
 }
