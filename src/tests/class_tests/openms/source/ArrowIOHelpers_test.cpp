@@ -914,6 +914,25 @@ START_SECTION((std::shared_ptr<arrow::Table> tableOfColumns(const std::shared_pt
   TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(schema, {rt}, 2))
   TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(schema, {id, id, rt}, 2))
   TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(nullptr, {id}, 2))
+  // a column of another type than its field (double for float32, int32 for int64)
+  Column rt_double = rt;
+  rt_double.type = Column::Type::DOUBLE;
+  TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(schema, {id, rt_double}, 2))
+  Column id_int32 = id;
+  id_int32.type = Column::Type::INT32;
+  TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(schema, {id_int32, rt}, 2))
+  // a nested field may differ in nullability only: list<struct<label: utf8 not null, intensity: float32>>
+  const auto with_list = arrow::schema({arrow::field("intensities", arrow::list(arrow::struct_(
+    {arrow::field("label", arrow::utf8(), false), arrow::field("intensity", arrow::float32(), false)})))});
+  Column intensities;
+  intensities.name = "intensities";
+  intensities.type = Column::Type::STRUCT_LIST;
+  intensities.struct_fields = {{"label", Column::Type::UTF8, false}, {"intensity", Column::Type::FLOAT, true}};
+  intensities.struct_lists = {{{"LFQ", Column::StructValue()}}, {}};
+  TEST_TRUE(ArrowIOHelpers::tableOfColumns(with_list, {intensities}, 2) != nullptr)
+  Column renamed = intensities; // a struct field of another name
+  renamed.struct_fields[1].name = "area";
+  TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(with_list, {renamed}, 2))
 
   // a null struct whose field is non-nullable (as QPX's peptide_counts): written to Parquet
   const auto with_struct = arrow::schema({arrow::field("id", arrow::int64(), false),
@@ -1040,6 +1059,29 @@ START_SECTION([EXTRA] ParquetColumnReader - the columns of a file written with t
   TEST_EXCEPTION(Exception::IndexOverflow, reader.readRowGroup(2, {0}))
   TEST_EXCEPTION(Exception::IndexOverflow, reader.readRowGroup(0, {11}))
   TEST_EXCEPTION(Exception::IllegalArgument, reader.readRowGroup(0, {10}))
+
+  // the same row group in batches of 2 rows: the rows of readRowGroup(1, ...) in two batches
+  std::vector<Size> batch_sizes;
+  std::vector<std::string> batch_texts;
+  std::vector<Int64> batch_i8;
+  reader.readRowGroup(1, {7, 0, 7}, 2, [&](std::vector<ArrowIOHelpers::ParquetColumnValues>& batch)
+  {
+    TEST_EQUAL(batch.size(), 3)
+    batch_sizes.push_back(batch[1].int64_values.size());
+    for (Size r = 0; r < batch[1].int64_values.size(); ++r)
+    {
+      batch_texts.push_back(batch[0].isNull(r) ? "null" : std::string(batch[0].string(r)));
+      batch_i8.push_back(batch[1].int64_values[r]);
+    }
+    TEST_TRUE(batch[2].string_offsets == batch[0].string_offsets)
+  });
+  TEST_TRUE(batch_sizes == (std::vector<Size>{2, 1}))
+  TEST_TRUE(batch_texts == (std::vector<std::string>{"t3", "null", "t5"}))
+  TEST_TRUE(batch_i8 == (std::vector<Int64>{-3, -4, -5}))
+  const auto ignore = [](std::vector<ArrowIOHelpers::ParquetColumnValues>&) {};
+  TEST_EXCEPTION(Exception::IllegalArgument, reader.readRowGroup(0, {0}, 0, ignore))
+  TEST_EXCEPTION(Exception::IndexOverflow, reader.readRowGroup(2, {0}, 2, ignore))
+  TEST_EXCEPTION(Exception::IllegalArgument, reader.readRowGroup(0, {10}, 2, ignore))
 }
 END_SECTION
 
