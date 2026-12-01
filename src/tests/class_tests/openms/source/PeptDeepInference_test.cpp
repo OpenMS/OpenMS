@@ -645,9 +645,16 @@ START_SECTION(PeptDeepMS2Inference refuses MS2 output layouts it cannot decode)
     TEST_EXCEPTION(Exception::InvalidValue, four_channels.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, qe))
     TEST_EXCEPTION(Exception::InvalidValue, four_channels.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, qe, 0.01, false))
 
+    // too few rows depends on the peptide (IllegalArgument, as a too long peptide): a model with a fixed number of
+    // rows predicts the peptides that fit, and refuses the longer ones
     PeptDeepMS2Inference short_rows(OPENMS_GET_TEST_DATA_PATH("peptdeep_ms2_layout_short.onnx"));
-    TEST_EXCEPTION(Exception::InvalidValue, short_rows.predictMS2({"PEPTIDEK"}, {2.0f}, {30.0f}, qe))
-    TEST_EXCEPTION(Exception::InvalidValue, short_rows.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, qe))
+    TEST_EXCEPTION(Exception::IllegalArgument, short_rows.predictMS2({"PEPTIDEK"}, {2.0f}, {30.0f}, qe))
+    TEST_EXCEPTION(Exception::IllegalArgument, short_rows.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, qe))
+    PeptDeepMS2Inference fixed_rows(OPENMS_GET_TEST_DATA_PATH("peptdeep_ms2_layout_7rows.onnx"));
+    const vector<vector<float>> fits = fixed_rows.predictMS2({"PEPTIDEK", "PEPTIDE"}, {2.0f, 2.0f}, {30.0f, 30.0f}, {qe[0], qe[0]});
+    TEST_EQUAL(fits[0].size(), 7 * PeptDeepMS2Inference::ION_CHANNELS)
+    TEST_EQUAL(fits[1].size(), 6 * PeptDeepMS2Inference::ION_CHANNELS)
+    TEST_EXCEPTION(Exception::IllegalArgument, fixed_rows.predictMS2({"PEPTIDEK", "PEPTIDEKK"}, {2.0f, 2.0f}, {30.0f, 30.0f}, {qe[0], qe[0]}))
 
     // the right shape, but float16 values, which a float32 read would misinterpret (RT and CCS read theirs alike)
     PeptDeepMS2Inference float16(OPENMS_GET_TEST_DATA_PATH("peptdeep_ms2_layout_float16.onnx"));

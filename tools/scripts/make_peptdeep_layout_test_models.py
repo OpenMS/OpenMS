@@ -7,6 +7,7 @@ answer with a constant tensor:
   peptdeep_ms2_layout_4channels.onnx    [batch, length - 1, 4]  (b/y channels without the modloss ones)
   peptdeep_ms2_layout_short.onnx        [batch, length - 2, 8]  (one cleavage position short)
   peptdeep_ms2_layout_float16.onnx      [batch, length - 1, 8], float16 (the right shape, another element type)
+  peptdeep_ms2_layout_7rows.onnx        [batch, 7, 8]           (fixed rows: too few for peptides of more than 8 residues)
   peptdeep_scalar_layout_constant.onnx  [1]                     (RT/CCS: one value whatever the batch)
   peptdeep_scalar_layout_2channels.onnx [batch, 2]              (RT/CCS: two values per peptide)
 
@@ -54,6 +55,20 @@ def scalar_model(channels):
     return finish(nodes, "peptdeep_scalar_layout_test", "prediction", shape)
 
 
+def fixed_rows_model(rows, channels=8):
+    """aa_indices [B, L] -> ConstantOfShape([B, rows, channels]) = 0.5"""
+    nodes = [
+        helper.make_node("Shape", ["aa_indices"], ["shape"]),
+        const("zero", [0]), const("one", [1]),
+        helper.make_node("Slice", ["shape", "zero", "one"], ["batch"]),
+        const("rows_channels", [rows, channels]),
+        helper.make_node("Concat", ["batch", "rows_channels"], ["out_shape"], axis=0),
+        helper.make_node("ConstantOfShape", ["out_shape"], ["ms2_intensities"],
+                         value=helper.make_tensor("v", TensorProto.FLOAT, [1], [0.5])),
+    ]
+    return finish(nodes, "peptdeep_ms2_layout_test", "ms2_intensities", ["batch_size", rows, channels])
+
+
 def model(rows_offset, channels, element_type=TensorProto.FLOAT):
     """aa_indices [B, L] -> ConstantOfShape([B, L - 3 + rows_offset, channels]) = 0.5"""
     nodes = [
@@ -76,5 +91,6 @@ if __name__ == "__main__":
     onnx.save(model(0, 4), out / "peptdeep_ms2_layout_4channels.onnx")
     onnx.save(model(-1, 8), out / "peptdeep_ms2_layout_short.onnx")
     onnx.save(model(0, 8, TensorProto.FLOAT16), out / "peptdeep_ms2_layout_float16.onnx")
+    onnx.save(fixed_rows_model(7), out / "peptdeep_ms2_layout_7rows.onnx")
     onnx.save(scalar_model(None), out / "peptdeep_scalar_layout_constant.onnx")
     onnx.save(scalar_model(2), out / "peptdeep_scalar_layout_2channels.onnx")
