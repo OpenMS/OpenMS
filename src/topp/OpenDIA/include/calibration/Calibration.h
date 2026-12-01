@@ -163,6 +163,10 @@ namespace OpenMS::OpenDIA
     double rt_spread_share = 0.0; ///< Share of the target winners in the Gaussian (0 when not fitted).
     std::size_t rt_spread_points = 0; ///< Target winners in the fit (0 when not fitted).
     double rt_tolerance_s = 0.0; ///< Half width, rt_sigma_multiple x rt_spread_s.
+    double run_span_s = 0.0; ///< RT span of the run's MS2 spectra.
+    /// rt_tolerance_s / run_span_s. Above WIDE_RT_TOLERANCE_SHARE the RT window is wide and depth is likely lower.
+    double rt_tolerance_run_share = 0.0;
+    static constexpr double WIDE_RT_TOLERANCE_SHARE = 0.25;
     double ms2_offset_ppm = 0.0, ms2_sigma_ppm = 0.0, ms2_tolerance_ppm = 0.0;
     MassToleranceFit ms2_fit; ///< Model behind ms2_tolerance_ppm.
     std::size_t ms2_points = 0;

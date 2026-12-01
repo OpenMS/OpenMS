@@ -735,6 +735,12 @@ namespace OpenMS::OpenDIA
           std::to_string(calibrated->stage3_half_window_s) + " stage3_anchors=" + std::to_string(calibrated->anchor_targets) +
           " rt_spread_s=" + std::to_string(calibrated->rt_spread_s) + " rt_spread_share=" + std::to_string(calibrated->rt_spread_share) +
           " rt_spread_points=" + std::to_string(calibrated->rt_spread_points) + " rt_map_sigma_s=" + std::to_string(calibrated->rt_map.sigma));
+      if (calibrated->rt_tolerance_run_share > CalibrationResult::WIDE_RT_TOLERANCE_SHARE)
+      {
+        say("WARNING: run " + path + ": the RT tolerance (" + std::to_string(calibrated->rt_tolerance_s) + " s) is " +
+            std::to_string(100.0 * calibrated->rt_tolerance_run_share) + " % of the run span. The RT evidence is weak and " +
+            "fewer precursors are likely to pass. Check that the library matches the sample.");
+      }
     }
     if (options_.im_tolerance_scale != 1.0 && result.calibration.has_im)
       result.calibration.im_tolerance *= options_.im_tolerance_scale;

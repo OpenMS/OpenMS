@@ -1683,6 +1683,8 @@ namespace OpenMS::OpenDIA
       }
     }
     result.rt_tolerance_s = options_.rt_sigma_multiple * result.rt_spread_s;
+    result.run_span_s = last_rt_ - first_rt_;
+    result.rt_tolerance_run_share = result.run_span_s > 0.0 ? result.rt_tolerance_s / result.run_span_s : 0.0;
     result.ms2_points = ppm_values.size();
     if (ppm_values.size() >= 50)
     {
@@ -1831,7 +1833,8 @@ namespace OpenMS::OpenDIA
         << ", \"abs_residual_p95_s\": " << r.rt_p95_s << ", \"abs_residual_p99_s\": " << r.rt_p99_s
         << ", \"spread_s\": " << r.rt_spread_s << ", \"spread_offset_s\": " << r.rt_spread_offset_s
         << ", \"spread_signal_share\": " << r.rt_spread_share << ", \"spread_points\": " << r.rt_spread_points
-        << ", \"tolerance_half_width_s\": " << r.rt_tolerance_s << "},\n"
+        << ", \"tolerance_half_width_s\": " << r.rt_tolerance_s << ", \"run_span_s\": " << r.run_span_s
+        << ", \"tolerance_run_share\": " << r.rt_tolerance_run_share << "},\n"
         << "  \"ms2_mz\": {\"offset_ppm\": " << r.ms2_offset_ppm << ", \"sigma_ppm\": " << r.ms2_sigma_ppm
         << ", \"tolerance_half_width_ppm\": " << r.ms2_tolerance_ppm << ", \"points\": " << r.ms2_points
         << ", \"tolerance_model\": \"signal_background_crossing\", \"signal_weights\": [" << r.ms2_fit.weights[0] << ", "
