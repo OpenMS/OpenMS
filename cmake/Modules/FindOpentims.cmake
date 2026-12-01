@@ -19,7 +19,7 @@
 # Prefer a CMake config package produced by opentims's own install rules.
 # opentims_ROOT / opentims_DIR / CMAKE_PREFIX_PATH are checked automatically
 # by CMake (CMP0074); Opentims_ROOT_DIR is the legacy OpenMS-specific hint.
-find_package(opentims CONFIG QUIET
+find_package(opentims ${Opentims_FIND_VERSION} CONFIG QUIET
   HINTS
     "${Opentims_ROOT_DIR}"
     "${Opentims_ROOT_DIR}/lib/cmake/opentims"
@@ -45,6 +45,11 @@ if(opentims_FOUND)
       set(Opentims_LIBRARIES "")
     endif()
   endif()
+  return()
+endif()
+# A config package was found but rejected (too old): do not pick up its files by the manual search below
+if(opentims_CONSIDERED_CONFIGS)
+  set(Opentims_FOUND FALSE)
   return()
 endif()
 
