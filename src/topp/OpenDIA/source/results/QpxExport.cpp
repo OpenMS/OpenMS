@@ -27,6 +27,7 @@
 #include <results/QpxExport.h>
 #include <set>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_set>
 
 namespace OpenMS::OpenDIA
@@ -428,10 +429,17 @@ namespace
   // Typed column fillers. Each gives the value of row k of the chunk and appends rows [begin, end) with the same
   // value and null semantics as the scalar helpers above (real: null unless finite; single: never null).
   // The builders come from the Arrow library. Check the Arrow type id, not the C++ type: on macOS a dynamic_cast to
-  // an Arrow builder class fails across shared libraries.
-  template<typename B> B& as(arrow::ArrayBuilder& builder, arrow::Type::type id = B::TypeClass::type_id)
+  // an Arrow builder class fails across shared libraries. StringBuilder derives from BinaryBuilder, thus its
+  // TypeClass is BinaryType and not the type of the builder.
+  template<typename B> constexpr arrow::Type::type builderTypeId()
   {
-    if (builder.type()->id() != id) throw std::logic_error("OpenDIA QPX: column builder type mismatch");
+    if constexpr (std::is_same_v<B, arrow::StringBuilder>) return arrow::Type::STRING;
+    else if constexpr (std::is_same_v<B, arrow::StructBuilder>) return arrow::Type::STRUCT;
+    else return B::TypeClass::type_id;
+  }
+  template<typename B> B& as(arrow::ArrayBuilder& builder)
+  {
+    if (builder.type()->id() != builderTypeId<B>()) throw std::logic_error("OpenDIA QPX: column builder type mismatch");
     return static_cast<B&>(builder);
   }
   float narrow(double value)
@@ -505,7 +513,7 @@ namespace
 
   /// The struct builder of a list<struct> builder.
   arrow::StructBuilder& structOf(arrow::ListBuilder& list)
-  { return as<arrow::StructBuilder>(*list.value_builder(), arrow::Type::STRUCT); }
+  { return as<arrow::StructBuilder>(*list.value_builder()); }
   std::string decoyPrefix(const Quantification& quant)
   {
     std::set<std::string> targets, reserved;
