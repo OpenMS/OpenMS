@@ -14,6 +14,7 @@
 #include <OpenMS/FORMAT/MSExperimentArrowExport.h>  // for ParquetWriteConfig
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -187,16 +188,17 @@ namespace ArrowIOHelpers
     schema metadata, for callers outside libOpenMS that cannot use Arrow themselves (TOPP tools), e.g. a QPX view with
     the columns a producer has and nulls for the others
 
-    A field of @p schema with a column of its name is that column (the type and the nullability of the column). A
-    field without a column is null in all rows (the field of @p schema).
+    A field of @p schema with a column of its name is that column (the nullability of the column, which can differ from
+    the field's). A field without a column is null in all rows (the field of @p schema).
 
     @param[in] schema The fields (e.g. QPXFeatureSchema::schema(); must not be null)
     @param[in] columns The columns, each with @p rows entries, each name once
     @param[in] rows The number of rows
     @param[in] threads The columns are built in parallel on this number of threads (OpenMP)
     @return the table, or null on an Arrow error (logged)
-    @throws Exception::IllegalArgument if a column has another number of rows, a name is twice in @p columns, or a
-            non-nullable field of @p schema has no column
+    @throws Exception::IllegalArgument if a column has another number of rows, a name is twice in @p columns, a
+            non-nullable field of @p schema has no column, or a column has another type than its field (apart from the
+            nullability of nested fields)
   */
   OPENMS_DLLAPI std::shared_ptr<arrow::Table> tableOfColumns(
     const std::shared_ptr<arrow::Schema>& schema,
@@ -384,6 +386,19 @@ namespace ArrowIOHelpers
       @throws Exception::FileNotReadable if the row group cannot be read
     */
     std::vector<ParquetColumnValues> readRowGroup(Size group, const std::vector<Size>& columns) const;
+
+    /**
+      @brief The values of the columns @p columns in row group @p group as readRowGroup(group, columns), but in batches of
+      at most @p batch_rows rows in row order: @p batch is called with each
+
+      Only one batch is decoded and copied at a time, so the memory does not grow with the size of the row group.
+
+      @throws Exception::IndexOverflow if @p group or a column is out of range
+      @throws Exception::IllegalArgument if a column has a type this reader does not read, or @p batch_rows is 0
+      @throws Exception::FileNotReadable if the row group cannot be read
+    */
+    void readRowGroup(Size group, const std::vector<Size>& columns, Size batch_rows,
+                      const std::function<void(std::vector<ParquetColumnValues>&)>& batch) const;
 
   private:
     struct Impl;

@@ -1046,6 +1046,20 @@ namespace
     }
     return true;
   }
+
+  /// Whether @p a and @p b are the same type apart from the nullability of nested fields (the names of the fields of a
+  /// struct count, the name of the value field of a list does not)
+  bool sameTypeIgnoringNullability(const arrow::DataType& a, const arrow::DataType& b)
+  {
+    if (a.num_fields() == 0 || b.num_fields() == 0) { return a.Equals(b); }
+    if (a.id() != b.id() || a.num_fields() != b.num_fields()) { return false; }
+    for (int i = 0; i < a.num_fields(); ++i)
+    {
+      if (a.id() == arrow::Type::STRUCT && a.field(i)->name() != b.field(i)->name()) { return false; }
+      if (!sameTypeIgnoringNullability(*a.field(i)->type(), *b.field(i)->type())) { return false; }
+    }
+    return true;
+  }
 } // namespace
 
 std::shared_ptr<arrow::Table> tableOfColumns(
@@ -1096,6 +1110,13 @@ std::shared_ptr<arrow::Table> tableOfColumns(
     const auto it = column_of.find(field->name());
     if (it != column_of.end())
     {
+      // The column may differ from the field only in nullability: a producer that writes a registry view keeps its
+      // types when the registry changes, and this check finds that (the QPX validation of a view does not check types).
+      if (!sameTypeIgnoringNullability(*built_fields[it->second]->type(), *field->type()))
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Column '" + field->name() + "' is " +
+          built_fields[it->second]->type()->ToString() + ", the field of the schema is " + field->type()->ToString());
+      }
       fields.push_back(built_fields[it->second]);
       arrays.push_back(built_arrays[it->second]);
       placed[it->second] = true;
@@ -1735,6 +1756,84 @@ Size ParquetColumnReader::rows() const
   return static_cast<Size>(impl_->reader->parquet_reader()->metadata()->num_rows());
 }
 
+namespace
+{
+  /// The fields of @p columns (checked), each once in the order of its first request, and their Parquet leaf columns
+  std::vector<Size> distinctColumns(const parquet::arrow::FileReader& reader, const std::vector<ParquetColumnReader::Field>& fields,
+                                    const std::string& filename, const std::vector<Size>& columns, std::vector<int>& leaves)
+  {
+    std::vector<Size> distinct;
+    for (const Size c : columns)
+    {
+      if (c >= fields.size())
+      {
+        throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(c), fields.size());
+      }
+      if (!fields[c].type)
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          filename + ": column '" + fields[c].name + "' has a type ParquetColumnReader does not read");
+      }
+      if (std::find(distinct.begin(), distinct.end(), c) == distinct.end()) { distinct.push_back(c); }
+    }
+    for (const Size c : distinct) { leafColumns(reader.manifest().schema_fields[c], leaves); }
+    return distinct;
+  }
+
+  /// The values of the decoded @p data (one entry per field of @p distinct, named @p names), in the order of @p columns.
+  /// Gives an error text (and no values) if the data do not have the requested fields.
+  std::vector<ParquetColumnValues> columnValues(const std::vector<std::shared_ptr<arrow::ChunkedArray>>& data,
+                                                const std::vector<std::string>& names,
+                                                const std::vector<ParquetColumnReader::Field>& fields,
+                                                const std::vector<Size>& columns, const std::vector<Size>& distinct,
+                                                std::string& error)
+  {
+    if (data.size() != distinct.size())
+    {
+      error = std::to_string(data.size()) + " columns of " + std::to_string(distinct.size());
+      return {};
+    }
+    std::vector<ParquetColumnValues> read(distinct.size());
+    for (size_t j = 0; j < distinct.size(); ++j)
+    {
+      ParquetColumnValues& v = read[j];
+      v.name = fields[distinct[j]].name;
+      v.type = *fields[distinct[j]].type;
+      if (names[j] != v.name)
+      {
+        error = "column '" + names[j] + "' for '" + v.name + "'";
+        return {};
+      }
+      Size before = 0;
+      for (const auto& chunk : data[j]->chunks())
+      {
+        appendChunk(*chunk, v, before);
+        before += static_cast<Size>(chunk->length());
+      }
+      if (!v.null_rows.empty()) { v.null_rows.resize(before, false); }
+      if ((v.type == ParquetColumn::Type::UTF8 || v.type == ParquetColumn::Type::BINARY) && v.string_offsets.empty())
+      {
+        v.string_offsets.push_back(0);
+      }
+      if (v.type == ParquetColumn::Type::UTF8_LIST)
+      {
+        if (v.list_offsets.empty()) { v.list_offsets.push_back(0); }
+        if (v.string_offsets.empty()) { v.string_offsets.push_back(0); }
+      }
+    }
+    std::vector<ParquetColumnValues> out;
+    out.reserve(columns.size());
+    for (size_t i = 0; i < columns.size(); ++i)
+    {
+      ParquetColumnValues& v = read[static_cast<size_t>(std::find(distinct.begin(), distinct.end(), columns[i]) - distinct.begin())];
+      // The last request of a column takes its values, an earlier one a copy
+      const bool last = std::find(columns.begin() + static_cast<std::ptrdiff_t>(i) + 1, columns.end(), columns[i]) == columns.end();
+      out.push_back(last ? std::move(v) : v);
+    }
+    return out;
+  }
+} // namespace
+
 std::vector<ParquetColumnValues> ParquetColumnReader::readRowGroup(Size group, const std::vector<Size>& columns) const
 {
   const Impl& r = *impl_;
@@ -1742,68 +1841,57 @@ std::vector<ParquetColumnValues> ParquetColumnReader::readRowGroup(Size group, c
   {
     throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(group), rowGroups());
   }
-  // The fields to read, each once, in the order of their first request
-  std::vector<Size> distinct;
-  for (const Size c : columns)
-  {
-    if (c >= r.fields.size())
-    {
-      throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(c), r.fields.size());
-    }
-    if (!r.fields[c].type)
-    {
-      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        r.filename + ": column '" + r.fields[c].name + "' has a type ParquetColumnReader does not read");
-    }
-    if (std::find(distinct.begin(), distinct.end(), c) == distinct.end()) { distinct.push_back(c); }
-  }
   std::vector<int> leaves;
-  for (const Size c : distinct) { leafColumns(r.reader->manifest().schema_fields[c], leaves); }
+  const std::vector<Size> distinct = distinctColumns(*r.reader, r.fields, r.filename, columns, leaves);
   auto table = r.reader->ReadRowGroup(static_cast<int>(group), leaves);
   if (!table.ok()) { r.notReadable(table.status().ToString()); }
   const std::shared_ptr<arrow::Table>& t = *table;
-  if (t->num_columns() != static_cast<int>(distinct.size()))
-  {
-    r.notReadable("row group " + std::to_string(group) + " has " + std::to_string(t->num_columns()) + " columns of " +
-                  std::to_string(distinct.size()));
-  }
-  std::vector<ParquetColumnValues> read(distinct.size());
-  for (size_t j = 0; j < distinct.size(); ++j)
-  {
-    ParquetColumnValues& v = read[j];
-    v.name = r.fields[distinct[j]].name;
-    v.type = *r.fields[distinct[j]].type;
-    if (t->field(static_cast<int>(j))->name() != v.name)
-    {
-      r.notReadable("row group " + std::to_string(group) + ": column '" + t->field(static_cast<int>(j))->name() + "' for '" + v.name + "'");
-    }
-    Size before = 0;
-    for (const auto& chunk : t->column(static_cast<int>(j))->chunks())
-    {
-      appendChunk(*chunk, v, before);
-      before += static_cast<Size>(chunk->length());
-    }
-    if (!v.null_rows.empty()) { v.null_rows.resize(before, false); }
-    if ((v.type == ParquetColumn::Type::UTF8 || v.type == ParquetColumn::Type::BINARY) && v.string_offsets.empty())
-    {
-      v.string_offsets.push_back(0);
-    }
-    if (v.type == ParquetColumn::Type::UTF8_LIST)
-    {
-      if (v.list_offsets.empty()) { v.list_offsets.push_back(0); }
-      if (v.string_offsets.empty()) { v.string_offsets.push_back(0); }
-    }
-  }
-  std::vector<ParquetColumnValues> out;
-  out.reserve(columns.size());
-  for (size_t i = 0; i < columns.size(); ++i)
-  {
-    ParquetColumnValues& v = read[static_cast<size_t>(std::find(distinct.begin(), distinct.end(), columns[i]) - distinct.begin())];
-    // The last request of a column takes its values, an earlier one a copy
-    const bool last = std::find(columns.begin() + static_cast<std::ptrdiff_t>(i) + 1, columns.end(), columns[i]) == columns.end();
-    out.push_back(last ? std::move(v) : v);
-  }
+  std::vector<std::string> names;
+  for (const auto& field : t->schema()->fields()) { names.push_back(field->name()); }
+  std::string error;
+  auto out = columnValues(t->columns(), names, r.fields, columns, distinct, error);
+  if (!error.empty()) { r.notReadable("row group " + std::to_string(group) + ": " + error); }
   return out;
+}
+
+void ParquetColumnReader::readRowGroup(Size group, const std::vector<Size>& columns, Size batch_rows,
+                                       const std::function<void(std::vector<ParquetColumnValues>&)>& batch) const
+{
+  const Impl& r = *impl_;
+  if (group >= rowGroups())
+  {
+    throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(group), rowGroups());
+  }
+  if (batch_rows == 0)
+  {
+    throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "readRowGroup: batches of 0 rows");
+  }
+  std::vector<int> leaves;
+  const std::vector<Size> distinct = distinctColumns(*r.reader, r.fields, r.filename, columns, leaves);
+  // The record batch reader decodes the pages of the row group as the batches need them: only one batch is in memory.
+  r.reader->set_batch_size(static_cast<int64_t>(batch_rows));
+  auto batches = r.reader->GetRecordBatchReader({static_cast<int>(group)}, leaves);
+  if (!batches.ok()) { r.notReadable(batches.status().ToString()); }
+  for (;;)
+  {
+    std::shared_ptr<arrow::RecordBatch> next;
+    const arrow::Status status = (*batches)->ReadNext(&next);
+    if (!status.ok()) { r.notReadable("row group " + std::to_string(group) + ": " + status.ToString()); }
+    if (!next) { break; }
+    std::vector<std::shared_ptr<arrow::ChunkedArray>> data;
+    std::vector<std::string> names;
+    for (int j = 0; j < next->num_columns(); ++j)
+    {
+      data.push_back(std::make_shared<arrow::ChunkedArray>(next->column(j)));
+      names.push_back(next->schema()->field(j)->name());
+    }
+    std::string error;
+    auto values = columnValues(data, names, r.fields, columns, distinct, error);
+    if (!error.empty()) { r.notReadable("row group " + std::to_string(group) + ": " + error); }
+    next.reset();
+    data.clear();
+    batch(values);
+  }
 }
 
 // ---------------------------------------------------------------------------
