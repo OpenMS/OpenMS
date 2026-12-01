@@ -17,6 +17,9 @@ import pytest
 import pyopenms as oms
 
 CA_LOAD_ERROR = re.compile(r"trust anchors|Problem with the SSL CA cert")
+# errors before any connection is made: the test would pass without loading CA certificates
+NO_CONNECTION = re.compile(r"Cannot initialize S3|Invalid S3 URI|Not an S3 URI|Unsupported protocol|not supported or disabled")
+NO_S3 = "built without S3 support"
 
 
 @pytest.fixture
@@ -52,7 +55,11 @@ def _load_and_get_log(uri, capfd):
     capfd.readouterr()
     with pytest.raises(Exception) as error:  # the server never sends a file
         oms.MzMLFile().load(uri, oms.MSExperiment())
-    return capfd.readouterr().err + str(error.value)
+    log = capfd.readouterr().err + str(error.value)
+    if NO_S3 in log:
+        pytest.skip("OpenMS was built without S3 support")
+    assert not NO_CONNECTION.search(log), log  # the request must reach the server
+    return log
 
 
 def test_https_finds_ca_certificates(closing_server, capfd):

@@ -85,8 +85,9 @@ START_SECTION((static CALocations chooseCALocations(const std::string& builtin_f
   TEST_EQUAL(l.use_builtin, false)
   TEST_STRING_EQUAL(l.file, "/opt/corp/ca.pem")
   TEST_STRING_EQUAL(l.directory, "/opt/corp/certs")
+  // SSL_CERT_DIR alone: a bundle is still chosen (OpenSSL keeps its default bundle; the AWS SDK needs one)
   l = CurlInit::chooseCALocations(alma, "", "", "/opt/corp/certs", candidates, is_file, is_directory);
-  TEST_STRING_EQUAL(l.file, "")
+  TEST_STRING_EQUAL(l.file, debian)
   TEST_STRING_EQUAL(l.directory, "/opt/corp/certs")
   // a missing SSL_CERT_FILE is skipped
   l = CurlInit::chooseCALocations(alma, "", "/missing/ca.pem", "", candidates, is_file, is_directory);
@@ -95,7 +96,7 @@ START_SECTION((static CALocations chooseCALocations(const std::string& builtin_f
   // SSL_CERT_DIR is a list: its existing directories are kept, missing ones dropped
   directories.insert("/etc/ssl/certs");
   l = CurlInit::chooseCALocations(alma, "", "", "/opt/corp/certs:/missing/dir:/etc/ssl/certs", candidates, is_file, is_directory);
-  TEST_STRING_EQUAL(l.file, "")
+  TEST_STRING_EQUAL(l.file, debian)
   TEST_STRING_EQUAL(l.directory, "/opt/corp/certs:/etc/ssl/certs")
   l = CurlInit::chooseCALocations(alma, "", "", "/missing/dir:", candidates, is_file, is_directory);
   TEST_STRING_EQUAL(l.directory, "")

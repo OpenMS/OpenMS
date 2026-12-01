@@ -88,7 +88,9 @@ namespace OpenMS
       }
       begin = end + 1;
     }
-    if (locations.file.empty() && locations.directory.empty())
+    // A bundle also next to SSL_CERT_DIR, as OpenSSL keeps its default bundle then: clients that can only be given a bundle
+    // and a directory, not told to drop the built-in bundle (e.g. the AWS SDK through Arrow), need one to replace it
+    if (locations.file.empty())
     {
       for (const std::string& candidate : candidate_files)
       {
