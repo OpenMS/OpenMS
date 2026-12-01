@@ -47,6 +47,7 @@ namespace OpenMS
          *         LFLQFGAQGSPFLK, iRT 100, are predicted at 0.07 and 0.86). Map them onto a run's retention
          *         times by calibration (e.g. a linear or LOWESS fit against identified peptides).
          * @throws Exception::IllegalArgument if peptides is empty, size constraints fail, or a sequence is chemically invalid.
+         * @throws Exception::InvalidValue if the model's output is not one float32 value per peptide.
          */
         std::vector<float> predictRT(const std::vector<std::string>& peptides);
 

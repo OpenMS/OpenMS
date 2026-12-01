@@ -343,6 +343,21 @@ def test_incompatible_model_layout_is_refused(fixture, message):
 
 
 @needs_onnx
+@pytest.mark.skipif(not (CLASS_TEST_DATA / "peptdeep_scalar_layout_constant.onnx").exists(),
+                    reason="needs the OpenMS source tree")
+@pytest.mark.parametrize("fixture, message", [("peptdeep_scalar_layout_constant.onnx", r"shape \[1\]"),
+                                              ("peptdeep_scalar_layout_2channels.onnx", r"shape \[2, 2\]"),
+                                              ("peptdeep_ms2_layout_float16.onnx", "read float32")])
+def test_rt_ccs_output_layout_is_checked(fixture, message):
+    """RT and CCS models (model_path) must predict one float32 value per peptide."""
+    peps = ["PEPTIDEK", "PEPTIDER"]  # one batch: same length
+    with pytest.raises(RuntimeError, match=message):
+        oms.PeptDeepRTInference(str(CLASS_TEST_DATA / fixture), threads=1).predictRT(peps)
+    with pytest.raises(RuntimeError, match=message):
+        oms.PeptDeepCCSInference(str(CLASS_TEST_DATA / fixture), threads=1).predictCCS(peps, 2)
+
+
+@needs_onnx
 def test_to_spectrum(ms2):
     """toSpectrum() decodes a prediction of predictMS2() as predictSpectra() does."""
     peps, charges = ["PEPTIDEK", "AGHS(Phospho)EWQK"], [2, 3]
