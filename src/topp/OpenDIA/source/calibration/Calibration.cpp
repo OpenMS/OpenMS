@@ -1628,13 +1628,22 @@ namespace OpenMS::OpenDIA
     result.rt_p95_s = quantile_(rt_residuals, 0.95);
     result.rt_p99_s = quantile_(rt_residuals, 0.99);
     // The anchors were chosen partly for a small RT residual (stage-3 evidence), so their spread understates the
-    // error of an arbitrary precursor. The RT spread is instead fitted on every stage-3 target winner inside the map's
-    // support, selection-free: their residuals to the final map are a Gaussian (true peaks) plus background, the
-    // background shape taken from the decoy winners' residuals over the same window (same window edges and chance
-    // structure). EM fits the Gaussian's share, offset and width; the tolerance uses that width. Falls back to the
-    // map's cross-validated sigma when the fit has too few points or no signal.
+    // error of an arbitrary precursor. The RT spread is instead fitted on the stage-3 target winners inside the map's
+    // support, selected on score only (at or above the decoy winners' SPREAD_DECOY_QUANTILE, as at stage 1b): their
+    // residuals to the final map are a Gaussian (true peaks) plus background, the background shape taken from the
+    // decoy winners' residuals over the same window (same window edges and chance structure). EM fits the Gaussian's
+    // share, offset and width; the tolerance uses that width. With every target winner, the absent precursors (most
+    // of the panel on a single-species run of a multi-species FASTA) swamp the peak component and the fit widens
+    // (E. coli only diaPASEF: 464 s, a 1854 s tolerance). Falls back to the map's cross-validated sigma when the fit
+    // has too few points or no signal.
     {
       const double hw = result.stage3_half_window_s;
+      std::vector<double> decoy_scores_informative;
+      for (std::size_t m = 0; m < panel_.size(); ++m)
+      {
+        if (present[m] && rt_informative[m] && is_decoy[m]) decoy_scores_informative.push_back(score[m]);
+      }
+      const double cut = quantile_(std::move(decoy_scores_informative), SPREAD_DECOY_QUANTILE);
       std::vector<double> target_residual, decoy_residual;
       for (std::size_t m = 0; m < panel_.size(); ++m)
       {
@@ -1645,10 +1654,10 @@ namespace OpenMS::OpenDIA
           continue;
         }
         const double r = best[m].rt - result.rt_map(panel_[m].library_rt);
-        if (std::fabs(r) <= hw) target_residual.push_back(r);
+        if (score[m] >= cut && std::fabs(r) <= hw) target_residual.push_back(r);
       }
       result.rt_spread_s = result.rt_map.sigma;
-      if (const auto fit = fitResidualSpread_(target_residual, decoy_residual, hw, 40, 200, 200))
+      if (const auto fit = fitResidualSpread_(target_residual, decoy_residual, hw, 40, 50, 200))
       {
         result.rt_spread_s = fit->width;
         result.rt_spread_offset_s = fit->offset;
