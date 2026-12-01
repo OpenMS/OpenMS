@@ -47,7 +47,10 @@
 #include <arrow/util/base64.h>
 #include <arrow/table.h>
 #include <arrow/util/thread_pool.h>
+#include <parquet/arrow/reader.h>
+#include <parquet/arrow/schema.h>
 #include <parquet/arrow/writer.h>
+#include <parquet/file_reader.h>
 #include <parquet/properties.h>
 
 #ifdef _OPENMP
@@ -199,6 +202,13 @@ std::shared_ptr<const arrow::KeyValueMetadata> qpxFileMetadata(
 
   for (const auto& [k, v] : extra)
   {
+    // A key of the canonical ones replaces its value in place: one entry per key.
+    const auto existing = std::find(keys.begin(), keys.end(), k);
+    if (existing != keys.end())
+    {
+      values[static_cast<size_t>(existing - keys.begin())] = v;
+      continue;
+    }
     keys.push_back(k);
     values.push_back(v);
   }
@@ -655,14 +665,17 @@ namespace
   {
     switch (c.type)
     {
+      case ParquetColumn::Type::INT8:
       case ParquetColumn::Type::INT16:
       case ParquetColumn::Type::INT32:
       case ParquetColumn::Type::BOOL:
       case ParquetColumn::Type::INT64:                return c.int64_values.size();
+      case ParquetColumn::Type::INT64_LIST:           return c.int64_lists.size();
       case ParquetColumn::Type::DOUBLE:
       case ParquetColumn::Type::FLOAT:                return c.double_values.size();
       case ParquetColumn::Type::INT32_LIST:           return c.int32_lists.size();
       case ParquetColumn::Type::STRUCT_LIST:          return c.struct_lists.size();
+      case ParquetColumn::Type::BINARY:
       case ParquetColumn::Type::UTF8:                 return c.utf8_values.size();
       case ParquetColumn::Type::FLOAT_LIST:           return c.float_lists.size();
       case ParquetColumn::Type::UTF8_LIST:            return c.utf8_lists.size();
@@ -795,6 +808,19 @@ namespace
     };
     switch (c.type)
     {
+      case ParquetColumn::Type::INT8:
+      {
+        arrow::Int8Builder b;
+        return build(b, arrow::int8(), [&](size_t row)
+        {
+          const int64_t v = c.int64_values[row];
+          if (v < std::numeric_limits<int8_t>::min() || v > std::numeric_limits<int8_t>::max())
+          {
+            return arrow::Status::Invalid("column '", c.name, "' row ", row, ": ", v, " is outside the range of int8");
+          }
+          return b.Append(static_cast<int8_t>(v));
+        });
+      }
       case ParquetColumn::Type::INT16:
       {
         arrow::Int16Builder b;
@@ -848,6 +874,25 @@ namespace
           ARROW_RETURN_NOT_OK(b.Append());
           return values->AppendValues(c.int32_lists[row]);
         });
+      }
+      case ParquetColumn::Type::INT64_LIST:
+      {
+        auto values = std::make_shared<arrow::Int64Builder>();
+        arrow::ListBuilder b(arrow::default_memory_pool(), values);
+        ARROW_RETURN_NOT_OK(values->Reserve(totalSize(c.int64_lists)));
+        return build(b, arrow::list(arrow::int64()), [&](size_t row)
+        {
+          ARROW_RETURN_NOT_OK(b.Append());
+          return values->AppendValues(c.int64_lists[row]);
+        });
+      }
+      case ParquetColumn::Type::BINARY:
+      {
+        arrow::BinaryBuilder b;
+        int64_t bytes = 0;
+        for (const std::string& v : c.utf8_values) { bytes += static_cast<int64_t>(v.size()); }
+        ARROW_RETURN_NOT_OK(b.ReserveData(bytes));
+        return build(b, arrow::binary(), [&](size_t row) { return b.Append(c.utf8_values[row]); });
       }
       case ParquetColumn::Type::STRUCT_LIST:
       {
@@ -960,31 +1005,132 @@ std::shared_ptr<arrow::Table> withColumns(
   return out;
 }
 
+namespace
+{
+  /// The fields and arrays of @p columns (@p rows rows each), built in parallel on @p threads; false on an Arrow error
+  /// (logged, the first one)
+  bool buildParquetColumns(const std::vector<ParquetColumn>& columns, Size rows, int threads,
+                           std::vector<std::shared_ptr<arrow::Field>>& fields, std::vector<std::shared_ptr<arrow::Array>>& arrays)
+  {
+    for (const ParquetColumn& c : columns)
+    {
+      if (parquetColumnRows(c) != rows || (!c.null_rows.empty() && c.null_rows.size() != rows))
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "Column '" + c.name + "' has " + std::to_string(parquetColumnRows(c)) + " rows, the table " + std::to_string(rows));
+      }
+    }
+    fields.assign(columns.size(), nullptr);
+    arrays.assign(columns.size(), nullptr);
+    std::vector<arrow::Status> status(columns.size());
+    const auto count = static_cast<std::ptrdiff_t>(columns.size());
+#pragma omp parallel for schedule(dynamic, 1) num_threads(std::max(1, threads)) if (threads > 1 && count > 1)
+    for (std::ptrdiff_t i = 0; i < count; ++i)
+    {
+      try
+      {
+        status[i] = buildParquetColumn(columns[i], rows, fields[i], arrays[i]);
+      }
+      catch (const std::exception& e) // (an exception must not leave the parallel region)
+      {
+        status[i] = arrow::Status::UnknownError("column '", columns[i].name, "': ", e.what());
+      }
+    }
+    for (size_t i = 0; i < columns.size(); ++i)
+    {
+      if (!status[i].ok())
+      {
+        OPENMS_LOG_ERROR << "ArrowIOHelpers: building column '" << columns[i].name << "' failed: " << status[i].ToString() << std::endl;
+        return false;
+      }
+    }
+    return true;
+  }
+} // namespace
+
 std::shared_ptr<arrow::Table> tableOfColumns(
   const std::vector<ParquetColumn>& columns,
-  Size rows)
+  Size rows,
+  int threads)
 {
   std::vector<std::shared_ptr<arrow::Field>> fields;
   std::vector<std::shared_ptr<arrow::Array>> arrays;
-  for (const ParquetColumn& c : columns)
+  if (!buildParquetColumns(columns, rows, threads, fields, arrays)) { return nullptr; }
+  return arrow::Table::Make(arrow::schema(fields), arrays, static_cast<int64_t>(rows));
+}
+
+std::shared_ptr<arrow::Table> tableOfColumns(
+  const std::shared_ptr<arrow::Schema>& schema,
+  const std::vector<ParquetColumn>& columns,
+  Size rows,
+  int threads)
+{
+  if (!schema)
   {
-    if (parquetColumnRows(c) != rows || (!c.null_rows.empty() && c.null_rows.size() != rows))
+    throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "tableOfColumns: null schema");
+  }
+  std::map<std::string, size_t> column_of;
+  for (size_t i = 0; i < columns.size(); ++i)
+  {
+    if (!column_of.emplace(columns[i].name, i).second)
     {
-      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Column '" + c.name + "' has " + std::to_string(parquetColumnRows(c)) + " rows, the table " + std::to_string(rows));
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Column '" + columns[i].name + "' is twice in the columns");
     }
-    std::shared_ptr<arrow::Field> field;
-    std::shared_ptr<arrow::Array> array;
-    const arrow::Status status = buildParquetColumn(c, rows, field, array);
+  }
+  for (const auto& field : schema->fields())
+  {
+    if (!field->nullable() && column_of.find(field->name()) == column_of.end())
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The non-nullable field '" + field->name() + "' has no column");
+    }
+  }
+  std::vector<std::shared_ptr<arrow::Field>> built_fields;
+  std::vector<std::shared_ptr<arrow::Array>> built_arrays;
+  if (!buildParquetColumns(columns, rows, threads, built_fields, built_arrays)) { return nullptr; }
+
+  std::vector<std::shared_ptr<arrow::Field>> fields;
+  std::vector<std::shared_ptr<arrow::Array>> arrays;
+  std::vector<bool> placed(columns.size(), false);
+  for (const auto& field : schema->fields())
+  {
+    const auto it = column_of.find(field->name());
+    if (it != column_of.end())
+    {
+      fields.push_back(built_fields[it->second]);
+      arrays.push_back(built_arrays[it->second]);
+      placed[it->second] = true;
+      continue;
+    }
+    // Nulls through a builder: a null struct gets empty (valid) values in its fields, as a non-nullable field of the
+    // struct requires (arrow::MakeArrayOfNull would give it nulls, which the Parquet writer refuses).
+    std::unique_ptr<arrow::ArrayBuilder> builder;
+    std::shared_ptr<arrow::Array> nulls;
+    arrow::Status status = arrow::MakeBuilder(arrow::default_memory_pool(), field->type(), &builder);
+    if (status.ok()) { status = builder->AppendNulls(static_cast<int64_t>(rows)); }
+    if (status.ok()) { status = builder->Finish(&nulls); }
     if (!status.ok())
     {
-      OPENMS_LOG_ERROR << "ArrowIOHelpers: building column '" << c.name << "' failed: " << status.ToString() << std::endl;
+      OPENMS_LOG_ERROR << "ArrowIOHelpers: building the null column '" << field->name() << "' failed: " << status.ToString() << std::endl;
       return nullptr;
     }
     fields.push_back(field);
-    arrays.push_back(array);
+    arrays.push_back(nulls);
+  }
+  for (size_t i = 0; i < columns.size(); ++i)
+  {
+    if (placed[i]) { continue; }
+    fields.push_back(built_fields[i]);
+    arrays.push_back(built_arrays[i]);
   }
   return arrow::Table::Make(arrow::schema(fields), arrays, static_cast<int64_t>(rows));
+}
+
+std::shared_ptr<const arrow::KeyValueMetadata> keyValueMetadata(
+  const std::vector<std::pair<std::string, std::string>>& keys)
+{
+  auto metadata = std::make_shared<arrow::KeyValueMetadata>();
+  for (const auto& [k, v] : keys) { metadata->Append(k, v); }
+  return metadata;
 }
 
 namespace
@@ -1053,6 +1199,12 @@ namespace
       group_rows_ = std::max<int64_t>(1, std::min(config.row_group_size, writer_properties->max_row_group_length()));
       in_group_ = group_rows_; // (full: the first rows open a group)
       return arrow::Status::OK();
+    }
+
+    /// The rows of the next write() start a new row group
+    void endGroup()
+    {
+      in_group_ = group_rows_;
     }
 
     /// The pool of the column tasks has @p threads from now on (at least one)
@@ -1316,7 +1468,7 @@ bool ParquetTableStream::append(const std::shared_ptr<arrow::Table>& table, int 
     if (!s.writer)
     {
       s.schema = s.metadata ? table->schema()->WithMetadata(s.metadata) : table->schema();
-      if (!s.makeValidator()) { return s.fail("Failed to write " + s.filename + ": no QPX view"); }
+      if (!s.config.validated && !s.makeValidator()) { return s.fail("Failed to write " + s.filename + ": no QPX view"); }
       auto file_result = arrow::io::FileOutputStream::Open(s.filename);
       if (!file_result.ok())
       {
@@ -1390,10 +1542,269 @@ void ParquetTableStream::abandon()
   }
 }
 
+void ParquetTableStream::endRowGroup()
+{
+  if (impl_->writer) { impl_->writer->endGroup(); }
+}
+
 Size ParquetTableStream::rows() const { return impl_->rows; }
 bool ParquetTableStream::failed() const { return impl_->failed; }
 bool ParquetTableStream::closed() const { return impl_->closed; }
 const std::string& ParquetTableStream::filename() const { return impl_->filename; }
+
+// ---------------------------------------------------------------------------
+// ParquetColumnReader
+// ---------------------------------------------------------------------------
+
+namespace
+{
+  /// The ParquetColumn type of @p type, if ParquetColumnReader reads it
+  std::optional<ParquetColumn::Type> readableType(const arrow::DataType& type)
+  {
+    switch (type.id())
+    {
+      case arrow::Type::INT8:   return ParquetColumn::Type::INT8;
+      case arrow::Type::INT16:  return ParquetColumn::Type::INT16;
+      case arrow::Type::INT32:  return ParquetColumn::Type::INT32;
+      case arrow::Type::INT64:  return ParquetColumn::Type::INT64;
+      case arrow::Type::BOOL:   return ParquetColumn::Type::BOOL;
+      case arrow::Type::FLOAT:  return ParquetColumn::Type::FLOAT;
+      case arrow::Type::DOUBLE: return ParquetColumn::Type::DOUBLE;
+      case arrow::Type::STRING: return ParquetColumn::Type::UTF8;
+      case arrow::Type::BINARY: return ParquetColumn::Type::BINARY;
+      case arrow::Type::LIST:
+        if (static_cast<const arrow::ListType&>(type).value_type()->id() == arrow::Type::STRING) { return ParquetColumn::Type::UTF8_LIST; }
+        return std::nullopt;
+      default:
+        return std::nullopt;
+    }
+  }
+
+  /// The Parquet leaf columns of @p field (what parquet::arrow::FileReader reads by index)
+  void leafColumns(const parquet::arrow::SchemaField& field, std::vector<int>& out)
+  {
+    if (field.column_index >= 0) { out.push_back(field.column_index); }
+    for (const auto& child : field.children) { leafColumns(child, out); }
+  }
+
+  /// Appends the null flags of @p array (rows @p before of @p v exist already) to @p v
+  void appendNulls(const arrow::Array& array, Size before, ParquetColumnValues& v)
+  {
+    if (array.null_count() == 0)
+    {
+      if (!v.null_rows.empty()) { v.null_rows.resize(before + static_cast<Size>(array.length()), false); }
+      return;
+    }
+    v.null_rows.resize(before, false);
+    for (int64_t i = 0; i < array.length(); ++i) { v.null_rows.push_back(array.IsNull(i)); }
+  }
+
+  template <typename ArrayType, typename Out>
+  void appendNumbers(const arrow::Array& array, std::vector<Out>& out)
+  {
+    const auto& a = static_cast<const ArrayType&>(array);
+    out.reserve(out.size() + static_cast<Size>(a.length()));
+    for (int64_t i = 0; i < a.length(); ++i) { out.push_back(a.IsNull(i) ? Out(0) : static_cast<Out>(a.Value(i))); }
+  }
+
+  /// Appends the strings of @p a (rows: one string each, empty for a null row) to @p v
+  void appendStrings(const arrow::BinaryArray& a, ParquetColumnValues& v)
+  {
+    if (v.string_offsets.empty()) { v.string_offsets.push_back(0); }
+    v.bytes.reserve(v.bytes.size() + static_cast<Size>(a.total_values_length()));
+    v.string_offsets.reserve(v.string_offsets.size() + static_cast<Size>(a.length()));
+    for (int64_t i = 0; i < a.length(); ++i)
+    {
+      if (!a.IsNull(i)) { v.bytes.append(a.GetView(i)); }
+      v.string_offsets.push_back(static_cast<Int64>(v.bytes.size()));
+    }
+  }
+
+  /// Appends the rows of one chunk of a column to @p v
+  void appendChunk(const arrow::Array& array, ParquetColumnValues& v, Size before)
+  {
+    appendNulls(array, before, v);
+    switch (v.type)
+    {
+      case ParquetColumn::Type::INT8:   appendNumbers<arrow::Int8Array>(array, v.int64_values); break;
+      case ParquetColumn::Type::INT16:  appendNumbers<arrow::Int16Array>(array, v.int64_values); break;
+      case ParquetColumn::Type::INT32:  appendNumbers<arrow::Int32Array>(array, v.int64_values); break;
+      case ParquetColumn::Type::INT64:  appendNumbers<arrow::Int64Array>(array, v.int64_values); break;
+      case ParquetColumn::Type::BOOL:   appendNumbers<arrow::BooleanArray>(array, v.int64_values); break;
+      case ParquetColumn::Type::FLOAT:  appendNumbers<arrow::FloatArray>(array, v.double_values); break;
+      case ParquetColumn::Type::DOUBLE: appendNumbers<arrow::DoubleArray>(array, v.double_values); break;
+      case ParquetColumn::Type::UTF8:
+      case ParquetColumn::Type::BINARY: appendStrings(static_cast<const arrow::BinaryArray&>(array), v); break;
+      case ParquetColumn::Type::UTF8_LIST:
+      {
+        const auto& lists = static_cast<const arrow::ListArray&>(array);
+        const auto& values = static_cast<const arrow::StringArray&>(*lists.values());
+        if (v.list_offsets.empty()) { v.list_offsets.push_back(0); }
+        if (v.string_offsets.empty()) { v.string_offsets.push_back(0); }
+        for (int64_t r = 0; r < lists.length(); ++r)
+        {
+          if (!lists.IsNull(r))
+          {
+            for (int64_t k = lists.value_offset(r); k < lists.value_offset(r + 1); ++k)
+            {
+              if (!values.IsNull(k)) { v.bytes.append(values.GetView(k)); }
+              v.string_offsets.push_back(static_cast<Int64>(v.bytes.size()));
+            }
+          }
+          v.list_offsets.push_back(static_cast<Int64>(v.string_offsets.size()) - 1);
+        }
+        break;
+      }
+      default:
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Column '" + v.name + "': a type ParquetColumnReader does not read");
+    }
+  }
+} // namespace
+
+struct ParquetColumnReader::Impl
+{
+  std::string filename;
+  std::unique_ptr<parquet::arrow::FileReader> reader;
+  std::shared_ptr<arrow::Schema> schema;
+  std::vector<Field> fields;
+
+  [[noreturn]] void notReadable(const std::string& message) const
+  {
+    throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename + " (" + message + ")");
+  }
+};
+
+ParquetColumnReader::ParquetColumnReader(const std::string& filename, bool threads) :
+  impl_(std::make_unique<Impl>())
+{
+  impl_->filename = filename;
+  if (!File::exists(filename))
+  {
+    throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
+  }
+  auto file = arrow::io::ReadableFile::Open(filename);
+  if (!file.ok()) { impl_->notReadable(file.status().ToString()); }
+  auto reader = parquet::arrow::OpenFile(*file, arrow::default_memory_pool());
+  if (!reader.ok()) { impl_->notReadable(reader.status().ToString()); }
+  impl_->reader = std::move(*reader);
+  impl_->reader->set_use_threads(threads);
+  const arrow::Status status = impl_->reader->GetSchema(&impl_->schema);
+  if (!status.ok() || !impl_->schema) { impl_->notReadable(status.ToString()); }
+  for (const auto& field : impl_->schema->fields())
+  {
+    impl_->fields.push_back({field->name(), readableType(*field->type()), field->nullable()});
+  }
+}
+
+ParquetColumnReader::~ParquetColumnReader()
+{
+  impl_.reset();
+  // The decoded row groups are freed, but the pool keeps their memory: hand it back to the system.
+  arrow::default_memory_pool()->ReleaseUnused();
+}
+
+std::map<std::string, std::string> ParquetColumnReader::metadata() const
+{
+  std::map<std::string, std::string> out;
+  if (const auto& m = impl_->schema->metadata())
+  {
+    for (int64_t i = 0; i < m->size(); ++i) { out.emplace(m->key(i), m->value(i)); }
+  }
+  return out;
+}
+
+const std::vector<ParquetColumnReader::Field>& ParquetColumnReader::fields() const
+{
+  return impl_->fields;
+}
+
+std::optional<Size> ParquetColumnReader::fieldIndex(const std::string& name) const
+{
+  const int index = impl_->schema->GetFieldIndex(name);
+  if (index < 0) { return std::nullopt; }
+  return static_cast<Size>(index);
+}
+
+Size ParquetColumnReader::rowGroups() const
+{
+  return static_cast<Size>(impl_->reader->num_row_groups());
+}
+
+Size ParquetColumnReader::rows() const
+{
+  return static_cast<Size>(impl_->reader->parquet_reader()->metadata()->num_rows());
+}
+
+std::vector<ParquetColumnValues> ParquetColumnReader::readRowGroup(Size group, const std::vector<Size>& columns) const
+{
+  const Impl& r = *impl_;
+  if (group >= rowGroups())
+  {
+    throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(group), rowGroups());
+  }
+  // The fields to read, each once, in the order of their first request
+  std::vector<Size> distinct;
+  for (const Size c : columns)
+  {
+    if (c >= r.fields.size())
+    {
+      throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(c), r.fields.size());
+    }
+    if (!r.fields[c].type)
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        r.filename + ": column '" + r.fields[c].name + "' has a type ParquetColumnReader does not read");
+    }
+    if (std::find(distinct.begin(), distinct.end(), c) == distinct.end()) { distinct.push_back(c); }
+  }
+  std::vector<int> leaves;
+  for (const Size c : distinct) { leafColumns(r.reader->manifest().schema_fields[c], leaves); }
+  auto table = r.reader->ReadRowGroup(static_cast<int>(group), leaves);
+  if (!table.ok()) { r.notReadable(table.status().ToString()); }
+  const std::shared_ptr<arrow::Table>& t = *table;
+  if (t->num_columns() != static_cast<int>(distinct.size()))
+  {
+    r.notReadable("row group " + std::to_string(group) + " has " + std::to_string(t->num_columns()) + " columns of " +
+                  std::to_string(distinct.size()));
+  }
+  std::vector<ParquetColumnValues> read(distinct.size());
+  for (size_t j = 0; j < distinct.size(); ++j)
+  {
+    ParquetColumnValues& v = read[j];
+    v.name = r.fields[distinct[j]].name;
+    v.type = *r.fields[distinct[j]].type;
+    if (t->field(static_cast<int>(j))->name() != v.name)
+    {
+      r.notReadable("row group " + std::to_string(group) + ": column '" + t->field(static_cast<int>(j))->name() + "' for '" + v.name + "'");
+    }
+    Size before = 0;
+    for (const auto& chunk : t->column(static_cast<int>(j))->chunks())
+    {
+      appendChunk(*chunk, v, before);
+      before += static_cast<Size>(chunk->length());
+    }
+    if (!v.null_rows.empty()) { v.null_rows.resize(before, false); }
+    if ((v.type == ParquetColumn::Type::UTF8 || v.type == ParquetColumn::Type::BINARY) && v.string_offsets.empty())
+    {
+      v.string_offsets.push_back(0);
+    }
+    if (v.type == ParquetColumn::Type::UTF8_LIST)
+    {
+      if (v.list_offsets.empty()) { v.list_offsets.push_back(0); }
+      if (v.string_offsets.empty()) { v.string_offsets.push_back(0); }
+    }
+  }
+  std::vector<ParquetColumnValues> out;
+  out.reserve(columns.size());
+  for (size_t i = 0; i < columns.size(); ++i)
+  {
+    ParquetColumnValues& v = read[static_cast<size_t>(std::find(distinct.begin(), distinct.end(), columns[i]) - distinct.begin())];
+    // The last request of a column takes its values, an earlier one a copy
+    const bool last = std::find(columns.begin() + static_cast<std::ptrdiff_t>(i) + 1, columns.end(), columns[i]) == columns.end();
+    out.push_back(last ? std::move(v) : v);
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // Read helpers

@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <unordered_set>
@@ -28,6 +29,7 @@ namespace arrow
 {
   class Array;
   class KeyValueMetadata;
+  class Schema;
   class Table;
 }
 
@@ -99,9 +101,10 @@ namespace ArrowIOHelpers
       double value = 0.0;
       std::optional<bool> higher_better; ///< none: unknown (null)
     };
-    /// int16, int32, int64, bool, float32, float64, utf8, list<float32>, list<int32>, list<utf8>, the list of QPX
-    /// @c additional_scores structs, or a list of structs of the fields @c struct_fields
-    enum class Type { INT16, INT64, UTF8, FLOAT_LIST, UTF8_LIST, SCORE_LIST, INT32, BOOL, DOUBLE, STRUCT_LIST, FLOAT, INT32_LIST };
+    /// int8, int16, int32, int64, bool, float32, float64, utf8, binary, list<float32>, list<int32>, list<int64>,
+    /// list<utf8>, the list of QPX @c additional_scores structs, or a list of structs of the fields @c struct_fields
+    enum class Type { INT16, INT64, UTF8, FLOAT_LIST, UTF8_LIST, SCORE_LIST, INT32, BOOL, DOUBLE, STRUCT_LIST, FLOAT, INT32_LIST,
+                      INT8, INT64_LIST, BINARY };
     /// A field of the struct of a STRUCT_LIST column: of type UTF8, INT32, BOOL, FLOAT (float32, from a double
     /// value), DOUBLE, or STRUCT_LIST (a list of structs of its own @c fields)
     struct StructField
@@ -135,11 +138,12 @@ namespace ArrowIOHelpers
     Type type = Type::INT64;
     /// false: the field is non-null (a null row is then an error)
     bool nullable = true;
-    std::vector<Int64> int64_values;                              ///< INT16 and INT32 (narrowed, range-checked), INT64, BOOL (0: false)
+    std::vector<Int64> int64_values;                              ///< INT8, INT16 and INT32 (narrowed, range-checked), INT64, BOOL (0: false)
     std::vector<double> double_values;                            ///< DOUBLE, FLOAT (narrowed)
-    std::vector<std::string> utf8_values;                         ///< UTF8
+    std::vector<std::string> utf8_values;                         ///< UTF8, BINARY (the bytes)
     std::vector<std::vector<float>> float_lists;                  ///< FLOAT_LIST
     std::vector<std::vector<Int32>> int32_lists;                  ///< INT32_LIST
+    std::vector<std::vector<Int64>> int64_lists;                  ///< INT64_LIST
     std::vector<std::vector<std::string>> utf8_lists;             ///< UTF8_LIST
     std::vector<std::vector<Score>> score_lists;                  ///< SCORE_LIST
     std::vector<StructField> struct_fields;                       ///< STRUCT_LIST: the fields of its struct
@@ -169,12 +173,43 @@ namespace ArrowIOHelpers
 
     @param[in] columns The columns, each with @p rows entries
     @param[in] rows The number of rows
+    @param[in] threads The columns are built in parallel on this number of threads (OpenMP)
     @return the table, or null on an Arrow error (logged)
     @throws Exception::IllegalArgument if a column has another number of rows
   */
   OPENMS_DLLAPI std::shared_ptr<arrow::Table> tableOfColumns(
     const std::vector<ParquetColumn>& columns,
-    Size rows);
+    Size rows,
+    int threads = 1);
+
+  /**
+    @brief A table with the fields of @p schema (in their order), then the other @p columns (in their order), without
+    schema metadata, for callers outside libOpenMS that cannot use Arrow themselves (TOPP tools), e.g. a QPX view with
+    the columns a producer has and nulls for the others
+
+    A field of @p schema with a column of its name is that column (the type and the nullability of the column). A
+    field without a column is null in all rows (the field of @p schema).
+
+    @param[in] schema The fields (e.g. QPXFeatureSchema::schema(); must not be null)
+    @param[in] columns The columns, each with @p rows entries, each name once
+    @param[in] rows The number of rows
+    @param[in] threads The columns are built in parallel on this number of threads (OpenMP)
+    @return the table, or null on an Arrow error (logged)
+    @throws Exception::IllegalArgument if a column has another number of rows, a name is twice in @p columns, or a
+            non-nullable field of @p schema has no column
+  */
+  OPENMS_DLLAPI std::shared_ptr<arrow::Table> tableOfColumns(
+    const std::shared_ptr<arrow::Schema>& schema,
+    const std::vector<ParquetColumn>& columns,
+    Size rows,
+    int threads = 1);
+
+  /**
+    @brief Schema key-value metadata of @p keys (in their order), e.g. the footer of a ParquetTableStream of a file
+    that is not a QPX view (for a QPX view use qpxFileMetadata())
+  */
+  OPENMS_DLLAPI std::shared_ptr<const arrow::KeyValueMetadata> keyValueMetadata(
+    const std::vector<std::pair<std::string, std::string>>& keys);
 
   /**
     @brief Concatenate a vector of Arrow tables and write the result to a Parquet file
@@ -231,7 +266,8 @@ namespace ArrowIOHelpers
     primary keys of the tables before: a key twice across tables is refused as it is in the concatenated table.
     close() adds @p keys to the footer (keys known only after the last table, e.g. @c scan_format) and ends the
     file. A failed append() or close() removes the file, logged; the stream is then done (failed()). Without an
-    append(), close() writes nothing. The destructor removes an unfinished file. One thread at a time.
+    append(), close() writes nothing (append a table without rows for a file without rows). The destructor removes an
+    unfinished file. One thread at a time. With @c config.validated, no table is validated.
   */
   class OPENMS_DLLAPI ParquetTableStream
   {
@@ -250,6 +286,9 @@ namespace ArrowIOHelpers
     bool append(const std::shared_ptr<arrow::Table>& table, int threads = 0);
     /// Ends the file with @p keys added to its footer. False (logged) if that failed (file removed, stream failed).
     bool close(const std::map<std::string, std::string>& keys = {});
+    /// Ends the current row group: the rows of the next append() start a new one. For a caller that bounds the
+    /// memory of a row group itself (e.g. by the bytes of its binary values) and sets a large @c row_group_size.
+    void endRowGroup();
     /// Ends an unfinished stream as failed and removes its file (nothing after close())
     void abandon();
     /// The rows appended so far
@@ -260,6 +299,91 @@ namespace ArrowIOHelpers
     bool closed() const;
     /// The file
     const std::string& filename() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+  };
+
+  /**
+    @brief The values of one column of a row group, read by ParquetColumnReader without Arrow types
+
+    The reverse of a ParquetColumn, with all strings of the column in one buffer: a reader can take a
+    @c std::string_view of each string without a copy per value.
+  */
+  struct OPENMS_DLLAPI ParquetColumnValues
+  {
+    std::string name;
+    ParquetColumn::Type type = ParquetColumn::Type::INT64;
+    std::vector<Int64> int64_values;   ///< INT8, INT16, INT32, INT64, BOOL (0: false): one per row (0 for a null row)
+    std::vector<double> double_values; ///< FLOAT, DOUBLE: one per row (0 for a null row)
+    std::string bytes;                 ///< UTF8, BINARY, UTF8_LIST: the bytes of all strings, one after the other
+    /// UTF8, BINARY, UTF8_LIST: string i is bytes[string_offsets[i], string_offsets[i + 1]) (one entry more than
+    /// strings). UTF8 and BINARY have one string per row (empty for a null row).
+    std::vector<Int64> string_offsets;
+    /// UTF8_LIST: row r has the strings [list_offsets[r], list_offsets[r + 1]) (one entry more than rows, no string
+    /// for a null row, an empty string for a null element)
+    std::vector<Int64> list_offsets;
+    std::vector<bool> null_rows;       ///< true marks a null row (empty: no null row)
+
+    /// Whether row @p row is null
+    bool isNull(Size row) const { return !null_rows.empty() && null_rows[row]; }
+    /// String @p i (a row of UTF8 or BINARY, an element of UTF8_LIST)
+    std::string_view string(Size i) const
+    {
+      return std::string_view(bytes).substr(static_cast<Size>(string_offsets[i]),
+                                            static_cast<Size>(string_offsets[i + 1] - string_offsets[i]));
+    }
+  };
+
+  /**
+    @brief The columns of a Parquet file, read row group by row group without Arrow types, for callers outside
+    libOpenMS that cannot use Arrow themselves (TOPP tools): the reverse of tableOfColumns() and ParquetTableStream
+
+    Reads columns of type INT8, INT16, INT32, INT64, BOOL, FLOAT, DOUBLE, UTF8, BINARY and UTF8_LIST. A file can
+    have columns of other types: fields() shows them without a type, and readRowGroup() does not read them.
+  */
+  class OPENMS_DLLAPI ParquetColumnReader
+  {
+  public:
+    /// A column of the file
+    struct Field
+    {
+      std::string name;
+      std::optional<ParquetColumn::Type> type; ///< none: a type readRowGroup() does not read
+      bool nullable = true;
+    };
+
+    /// Opens @p filename. With @p threads, Arrow decodes the columns of a row group on its threads (faster, but each
+    /// thread keeps its own memory).
+    /// @throws Exception::FileNotFound if the file does not exist
+    /// @throws Exception::FileNotReadable if it is not a readable Parquet file
+    explicit ParquetColumnReader(const std::string& filename, bool threads = false);
+    /// Closes the file and gives the unused memory of Arrow's pool back to the system
+    ~ParquetColumnReader();
+    ParquetColumnReader(const ParquetColumnReader&) = delete;
+    ParquetColumnReader& operator=(const ParquetColumnReader&) = delete;
+
+    /// The key-value metadata of the file's schema
+    std::map<std::string, std::string> metadata() const;
+    /// The columns of the file, in their order
+    const std::vector<Field>& fields() const;
+    /// The position of the column @p name in fields(), or none
+    std::optional<Size> fieldIndex(const std::string& name) const;
+    /// The number of row groups
+    Size rowGroups() const;
+    /// The number of rows (of all row groups)
+    Size rows() const;
+
+    /**
+      @brief The values of the columns @p columns (positions in fields()) in row group @p group, in the order of
+      @p columns
+
+      @throws Exception::IndexOverflow if @p group or a column is out of range
+      @throws Exception::IllegalArgument if a column has a type this reader does not read
+      @throws Exception::FileNotReadable if the row group cannot be read
+    */
+    std::vector<ParquetColumnValues> readRowGroup(Size group, const std::vector<Size>& columns) const;
 
   private:
     struct Impl;
@@ -288,7 +412,9 @@ namespace ArrowIOHelpers
 
     @param[in] file_type QPX view token: @c "psm_file", @c "feature_file" or @c "pg_file"
     @param[in] config Write configuration; supplies @c compression_format
-    @param[in] extra Additional keys, e.g. <tt>{{"scan_format", "scan"}}</tt>
+    @param[in] extra Additional keys, e.g. <tt>{{"scan_format", "scan"}}</tt>. A key of the ones above replaces its
+               value in place (e.g. the @c identity_composite of a producer that supplies its own ids).
+               The other keys follow the keys above.
     @return The metadata, or @c nullptr if @p config selects a compression QPX does not
             define (LZ4). Callers must treat @c nullptr as a write failure.
   */
