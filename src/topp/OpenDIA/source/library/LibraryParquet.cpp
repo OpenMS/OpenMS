@@ -7,17 +7,13 @@
 // --------------------------------------------------------------------------
 
 // The OpenDIA Parquet library: one row per fragment, in the order OpenDIA uses it. A PQP is converted on first use.
+// Arrow and Parquet are used through libOpenMS (ArrowIOHelpers) only, as in every other TOPP tool.
 
 #include <library/Library.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
-
-#include <arrow/api.h>
-#include <arrow/io/file.h>
-#include <parquet/arrow/reader.h>
-#include <parquet/arrow/writer.h>
-#include <parquet/properties.h>
 
 #include <algorithm>
 #include <cctype>
@@ -26,10 +22,16 @@
 #include <numeric>
 #include <unordered_set>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace OpenMS::OpenDIA
 {
   namespace
   {
+    using ArrowIOHelpers::ParquetColumn;
+
     constexpr const char* FORMAT_KEY = "opendia.library.format";
     constexpr const char* FORMAT_VALUE = "opendia_library";
     constexpr const char* SCHEMA_KEY = "opendia.library.schema_version";
@@ -41,7 +43,10 @@ namespace OpenMS::OpenDIA
     constexpr const char* SOURCE_MTIME_KEY = "opendia.source.mtime";
     constexpr const char* READER_KEY = "opendia.source.reader_version";
     constexpr const char* READER_VALUE = "2";
-    constexpr std::int64_t ROW_GROUP = 1 << 20;
+    /// Rows of a row group of the file.
+    constexpr Size ROW_GROUP = 1 << 20;
+    /// Rows of the columns in memory before they go to the file (a row group continues across them).
+    constexpr Size BATCH = 1 << 16;
 
     // Column order of schema version 1.
     enum Column
@@ -66,32 +71,41 @@ namespace OpenMS::OpenDIA
       COLUMNS
     };
 
-    std::shared_ptr<arrow::Schema> schemaV1()
+    /// The columns of schema version 1 (without values).
+    std::vector<ParquetColumn> schemaV1()
     {
-      return arrow::schema({
-        arrow::field("precursor_index", arrow::int32(), false),
-        arrow::field("precursor_id", arrow::utf8(), false),
-        arrow::field("traml_id", arrow::utf8(), false),
-        arrow::field("decoy", arrow::boolean()),
-        arrow::field("precursor_mz", arrow::float64()),
-        arrow::field("precursor_charge", arrow::int32()),
-        arrow::field("library_rt", arrow::float64()),
-        arrow::field("precursor_im", arrow::float64()),
-        arrow::field("sequence", arrow::utf8()),
-        arrow::field("proteins", arrow::list(arrow::utf8())),
-        arrow::field("transition_id", arrow::utf8()),
-        arrow::field("product_mz", arrow::float64()),
-        arrow::field("library_intensity", arrow::float64()),
-        arrow::field("fragment_type", arrow::utf8()),
-        arrow::field("fragment_ordinal", arrow::int16()),
-        arrow::field("fragment_charge", arrow::int8()),
-        arrow::field("fragment_rank", arrow::int32()),
-      });
+      const auto column = [](const char* name, ParquetColumn::Type type, bool nullable = true)
+      {
+        ParquetColumn c;
+        c.name = name;
+        c.type = type;
+        c.nullable = nullable;
+        return c;
+      };
+      return {
+        column("precursor_index", ParquetColumn::Type::INT32, false),
+        column("precursor_id", ParquetColumn::Type::UTF8, false),
+        column("traml_id", ParquetColumn::Type::UTF8, false),
+        column("decoy", ParquetColumn::Type::BOOL),
+        column("precursor_mz", ParquetColumn::Type::DOUBLE),
+        column("precursor_charge", ParquetColumn::Type::INT32),
+        column("library_rt", ParquetColumn::Type::DOUBLE),
+        column("precursor_im", ParquetColumn::Type::DOUBLE),
+        column("sequence", ParquetColumn::Type::UTF8),
+        column("proteins", ParquetColumn::Type::UTF8_LIST),
+        column("transition_id", ParquetColumn::Type::UTF8),
+        column("product_mz", ParquetColumn::Type::DOUBLE),
+        column("library_intensity", ParquetColumn::Type::DOUBLE),
+        column("fragment_type", ParquetColumn::Type::UTF8),
+        column("fragment_ordinal", ParquetColumn::Type::INT16),
+        column("fragment_charge", ParquetColumn::Type::INT8),
+        column("fragment_rank", ParquetColumn::Type::INT32),
+      };
     }
 
-    [[noreturn]] void notWritable(const std::string& path, const arrow::Status& status)
+    [[noreturn]] void notWritable(const std::string& path)
     {
-      throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": " + status.ToString());
+      throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
     }
 
     [[noreturn]] void notReadable(const std::string& path, const std::string& message)
@@ -99,120 +113,127 @@ namespace OpenMS::OpenDIA
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": " + message);
     }
 
-    void check(const arrow::Status& status, const std::string& path)
+    int threads()
     {
-      if (!status.ok()) notWritable(path, status);
+#ifdef _OPENMP
+      return std::max(1, omp_get_max_threads());
+#else
+      return 1;
+#endif
     }
 
-    /// The builders of one record batch.
-    struct Batch
+    /// The rows of the columns not yet in the file, and the file they go to (a temporary name until it is complete).
+    class Batch
     {
-      arrow::Int32Builder precursor_index;
-      arrow::StringBuilder precursor_id, traml_id, sequence, transition_id, fragment_type;
-      arrow::BooleanBuilder decoy;
-      arrow::DoubleBuilder precursor_mz, library_rt, precursor_im, product_mz, library_intensity;
-      arrow::Int32Builder precursor_charge, fragment_rank;
-      arrow::Int16Builder fragment_ordinal;
-      arrow::Int8Builder fragment_charge;
-      std::shared_ptr<arrow::StringBuilder> protein = std::make_shared<arrow::StringBuilder>();
-      arrow::ListBuilder proteins{arrow::default_memory_pool(), protein};
-      std::int64_t rows = 0;
-
-      void precursor(std::int32_t index, const std::string& id, const std::string& traml, const std::string& path)
+    public:
+      Batch(const std::string& partial, const std::vector<std::pair<std::string, std::string>>& footer) :
+        columns_(schemaV1()),
+        stream_(partial, config(), ArrowIOHelpers::keyValueMetadata(footer))
       {
-        check(precursor_index.Append(index), path);
-        check(precursor_id.Append(id), path);
-        check(traml_id.Append(traml), path);
-        ++rows;
+        // A row without fragment has nulls in the fragment columns.
+        for (int c = DECOY; c < COLUMNS; ++c) columns_[c].null_rows.reserve(BATCH);
       }
 
-      void fragment(const LibraryTransition& t, const LibraryCompound& c, std::int32_t rank, const std::string& path)
+      void precursor(std::int32_t index, std::string_view id, std::string_view traml)
       {
-        check(decoy.Append(t.decoy), path);
-        check(precursor_mz.Append(t.precursor_mz), path);
-        check(precursor_charge.Append(c.charge), path);
-        check(library_rt.Append(c.rt), path);
-        check(precursor_im.Append(t.precursor_im), path);
-        check(sequence.Append(c.sequence), path);
-        check(proteins.Append(), path);
-        for (const auto& p : c.protein_refs) check(protein->Append(p), path);
-        check(transition_id.Append(t.transition_name), path);
-        check(product_mz.Append(t.product_mz), path);
-        check(library_intensity.Append(t.library_intensity), path);
-        check(fragment_type.Append(t.fragment_type), path);
-        check(fragment_ordinal.Append(t.fragment_nr), path);
-        check(fragment_charge.Append(t.fragment_charge), path);
-        check(fragment_rank.Append(rank), path);
+        columns_[PRECURSOR_INDEX].int64_values.push_back(index);
+        columns_[PRECURSOR_ID].utf8_values.emplace_back(id);
+        columns_[TRAML_ID].utf8_values.emplace_back(traml);
+        ++rows_;
       }
 
-      void noFragment(const std::string& path)
+      void fragment(bool decoy, double precursor_mz, int charge, double rt, double im, std::string_view sequence,
+                    const std::vector<std::string>& proteins, std::string_view transition_id, double product_mz,
+                    double intensity, std::string_view type, std::int16_t ordinal, std::int8_t fragment_charge, std::int32_t rank)
       {
-        check(decoy.AppendNull(), path);
-        check(precursor_mz.AppendNull(), path);
-        check(precursor_charge.AppendNull(), path);
-        check(library_rt.AppendNull(), path);
-        check(precursor_im.AppendNull(), path);
-        check(sequence.AppendNull(), path);
-        check(proteins.AppendNull(), path);
-        check(transition_id.AppendNull(), path);
-        check(product_mz.AppendNull(), path);
-        check(library_intensity.AppendNull(), path);
-        check(fragment_type.AppendNull(), path);
-        check(fragment_ordinal.AppendNull(), path);
-        check(fragment_charge.AppendNull(), path);
-        check(fragment_rank.AppendNull(), path);
+        columns_[DECOY].int64_values.push_back(decoy);
+        columns_[PRECURSOR_MZ].double_values.push_back(precursor_mz);
+        columns_[PRECURSOR_CHARGE].int64_values.push_back(charge);
+        columns_[LIBRARY_RT].double_values.push_back(rt);
+        columns_[PRECURSOR_IM].double_values.push_back(im);
+        columns_[SEQUENCE].utf8_values.emplace_back(sequence);
+        columns_[PROTEINS].utf8_lists.push_back(proteins);
+        columns_[TRANSITION_ID].utf8_values.emplace_back(transition_id);
+        columns_[PRODUCT_MZ].double_values.push_back(product_mz);
+        columns_[LIBRARY_INTENSITY].double_values.push_back(intensity);
+        columns_[FRAGMENT_TYPE].utf8_values.emplace_back(type);
+        columns_[FRAGMENT_ORDINAL].int64_values.push_back(ordinal);
+        columns_[FRAGMENT_CHARGE].int64_values.push_back(fragment_charge);
+        columns_[FRAGMENT_RANK].int64_values.push_back(rank);
+        for (int c = DECOY; c < COLUMNS; ++c) columns_[c].null_rows.push_back(false);
+        flush(false);
       }
 
-      std::shared_ptr<arrow::RecordBatch> finish(const std::shared_ptr<arrow::Schema>& schema, const std::string& path)
+      void noFragment()
       {
-        std::vector<std::shared_ptr<arrow::Array>> arrays(COLUMNS);
-        check(precursor_index.Finish(&arrays[PRECURSOR_INDEX]), path);
-        check(precursor_id.Finish(&arrays[PRECURSOR_ID]), path);
-        check(traml_id.Finish(&arrays[TRAML_ID]), path);
-        check(decoy.Finish(&arrays[DECOY]), path);
-        check(precursor_mz.Finish(&arrays[PRECURSOR_MZ]), path);
-        check(precursor_charge.Finish(&arrays[PRECURSOR_CHARGE]), path);
-        check(library_rt.Finish(&arrays[LIBRARY_RT]), path);
-        check(precursor_im.Finish(&arrays[PRECURSOR_IM]), path);
-        check(sequence.Finish(&arrays[SEQUENCE]), path);
-        check(proteins.Finish(&arrays[PROTEINS]), path);
-        check(transition_id.Finish(&arrays[TRANSITION_ID]), path);
-        check(product_mz.Finish(&arrays[PRODUCT_MZ]), path);
-        check(library_intensity.Finish(&arrays[LIBRARY_INTENSITY]), path);
-        check(fragment_type.Finish(&arrays[FRAGMENT_TYPE]), path);
-        check(fragment_ordinal.Finish(&arrays[FRAGMENT_ORDINAL]), path);
-        check(fragment_charge.Finish(&arrays[FRAGMENT_CHARGE]), path);
-        check(fragment_rank.Finish(&arrays[FRAGMENT_RANK]), path);
-        const auto batch = arrow::RecordBatch::Make(schema, rows, std::move(arrays));
-        rows = 0;
-        return batch;
+        for (int c = DECOY; c < COLUMNS; ++c)
+        {
+          ParquetColumn& column = columns_[c];
+          switch (column.type)
+          {
+            case ParquetColumn::Type::DOUBLE:    column.double_values.push_back(0.0); break;
+            case ParquetColumn::Type::UTF8:      column.utf8_values.emplace_back(); break;
+            case ParquetColumn::Type::UTF8_LIST: column.utf8_lists.emplace_back(); break;
+            default:                             column.int64_values.push_back(0); break;
+          }
+          column.null_rows.push_back(true);
+        }
+        flush(false);
       }
+
+      /// Writes the rows of a full batch (all rows with @p force) to the file.
+      void flush(bool force)
+      {
+        if (rows_ == 0 || (!force && rows_ < BATCH)) return;
+        const auto table = ArrowIOHelpers::tableOfColumns(columns_, rows_, threads());
+        if (!table || !stream_.append(table, threads())) notWritable(stream_.filename());
+        for (ParquetColumn& c : columns_)
+        {
+          c.int64_values.clear();
+          c.double_values.clear();
+          c.utf8_values.clear();
+          c.utf8_lists.clear();
+          c.null_rows.clear();
+        }
+        rows_ = 0;
+      }
+
+      /// Writes the rest and ends the file.
+      void close()
+      {
+        flush(true);
+        if (!stream_.close()) notWritable(stream_.filename());
+      }
+
+    private:
+      static ParquetWriteConfig config()
+      {
+        ParquetWriteConfig c;
+        c.compression = ParquetWriteConfig::Compression::ZSTD;
+        c.row_group_size = static_cast<int64_t>(ROW_GROUP);
+        c.threads = threads();
+        return c;
+      }
+
+      std::vector<ParquetColumn> columns_;
+      Size rows_ = 0;
+      ArrowIOHelpers::ParquetTableStream stream_;
     };
 
-    std::unordered_map<std::string, std::string> metadataOf(const arrow::Schema& schema)
+    /// The footer of a library file: format, schema version and @p metadata.
+    std::vector<std::pair<std::string, std::string>> footer(const std::vector<std::pair<std::string, std::string>>& metadata,
+                                                            std::optional<std::size_t> fragments)
     {
-      std::unordered_map<std::string, std::string> out;
-      if (const auto& m = schema.metadata())
-      {
-        for (std::int64_t i = 0; i < m->size(); ++i) out.emplace(m->key(i), m->value(i));
-      }
-      return out;
+      std::vector<std::pair<std::string, std::string>> keys{{FORMAT_KEY, FORMAT_VALUE}, {SCHEMA_KEY, SCHEMA_VALUE}};
+      if (fragments) keys.emplace_back(FRAGMENTS_KEY, std::to_string(*fragments));
+      keys.insert(keys.end(), metadata.begin(), metadata.end());
+      return keys;
     }
 
-    std::unique_ptr<parquet::arrow::FileReader> openReader(const std::string& path)
+    std::string partialPath(const std::string& path)
     {
-      auto file = arrow::io::ReadableFile::Open(path);
-      if (!file.ok()) notReadable(path, file.status().ToString());
-      auto reader = parquet::arrow::OpenFile(*file, arrow::default_memory_pool());
-      if (!reader.ok()) notReadable(path, reader.status().ToString());
-      return std::move(*reader);
-    }
-
-    std::string view(const arrow::StringArray& a, std::int64_t i) { return a.IsNull(i) ? std::string() : std::string(a.GetView(i)); }
-
-    template <typename Array> auto get(const Array& a, std::int64_t i, decltype(a.Value(0)) missing)
-    {
-      return a.IsNull(i) ? missing : a.Value(i);
+      return path + "." + std::to_string(SysInfo::getProcessId()) + "." +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
     }
 
     /// PQP size and modification time (ns), the key of its Parquet copy.
@@ -271,55 +292,29 @@ namespace OpenMS::OpenDIA
       }
     }
 
-    const std::string partial = path + "." + std::to_string(SysInfo::getProcessId()) + "." +
-                                  std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
+    const std::string partial = partialPath(path);
     std::error_code ignored;
     std::filesystem::remove(partial, ignored);
     try
     {
-      std::vector<std::string> keys{FORMAT_KEY, SCHEMA_KEY, FRAGMENTS_KEY};
-      std::vector<std::string> values{FORMAT_VALUE, SCHEMA_VALUE, std::to_string(transitions.size())};
-      for (const auto& [k, v] : metadata)
-      {
-        keys.push_back(k);
-        values.push_back(v);
-      }
-      const auto schema = schemaV1()->WithMetadata(arrow::key_value_metadata(keys, values));
-      auto out = arrow::io::FileOutputStream::Open(partial);
-      if (!out.ok()) notWritable(partial, out.status());
-      const auto properties = parquet::WriterProperties::Builder()
-                                .compression(parquet::Compression::ZSTD)
-                                ->max_row_group_length(ROW_GROUP)
-                                ->build();
-      const auto arrow_properties = parquet::ArrowWriterProperties::Builder().store_schema()->build();
-      auto writer = parquet::arrow::FileWriter::Open(*schema, arrow::default_memory_pool(), *out, properties, arrow_properties);
-      if (!writer.ok()) notWritable(partial, writer.status());
-
-      Batch batch;
-      const auto flush = [&](bool force)
-      {
-        if (batch.rows == 0 || (!force && batch.rows < ROW_GROUP)) return;
-        check((*writer)->WriteRecordBatch(*batch.finish(schema, partial)), partial);
-      };
+      Batch batch(partial, footer(metadata, transitions.size()));
       for (std::size_t i = 0; i < transitions.size(); ++i)
       {
         const auto& t = transitions[i];
+        const auto& c = library.compounds[compound_of[i]];
         const std::int32_t p = precursor_index.at(t.peptide_ref);
-        batch.precursor(p, t.peptide_ref, library.traml_ids[p].second, partial);
-        batch.fragment(t, library.compounds[compound_of[i]], rank[i], partial);
-        flush(false);
+        batch.precursor(p, t.peptide_ref, library.traml_ids[p].second);
+        batch.fragment(t.decoy, t.precursor_mz, c.charge, c.rt, t.precursor_im, c.sequence, c.protein_refs, t.transition_name,
+                       t.product_mz, t.library_intensity, t.fragment_type, t.fragment_nr, t.fragment_charge, rank[i]);
       }
       // Precursors without fragments (and repeated PRECURSOR IDs) keep their TRAML_ID, after all fragments.
       for (std::size_t p = 0; p < library.traml_ids.size(); ++p)
       {
         if (covered[p] && precursor_index.at(library.traml_ids[p].first) == static_cast<std::int32_t>(p)) continue;
-        batch.precursor(static_cast<std::int32_t>(p), library.traml_ids[p].first, library.traml_ids[p].second, partial);
-        batch.noFragment(partial);
-        flush(false);
+        batch.precursor(static_cast<std::int32_t>(p), library.traml_ids[p].first, library.traml_ids[p].second);
+        batch.noFragment();
       }
-      flush(true);
-      check((*writer)->Close(), partial);
-      check((*out)->Close(), partial);
+      batch.close();
       std::filesystem::rename(partial, path);
     }
     catch (...)
@@ -332,61 +327,26 @@ namespace OpenMS::OpenDIA
   struct ParquetLibraryWriter::Impl
   {
     std::string path, partial;
-    std::shared_ptr<arrow::Schema> schema;
-    std::shared_ptr<arrow::io::FileOutputStream> out;
-    std::unique_ptr<parquet::arrow::FileWriter> writer;
-    Batch batch;
+    std::optional<Batch> batch;
     bool closed = false;
-
-    void flush(bool force)
-    {
-      if (batch.rows == 0 || (!force && batch.rows < ROW_GROUP)) return;
-      check(writer->WriteRecordBatch(*batch.finish(schema, partial)), partial);
-    }
   };
 
   ParquetLibraryWriter::ParquetLibraryWriter(const std::string& path, const std::vector<std::pair<std::string, std::string>>& metadata) :
     impl_(std::make_unique<Impl>())
   {
     impl_->path = path;
-    impl_->partial = path + "." + std::to_string(SysInfo::getProcessId()) + "." +
-                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
+    impl_->partial = partialPath(path);
     std::error_code ignored;
     std::filesystem::remove(impl_->partial, ignored);
     // The fragment count is not known up front; it is only a capacity hint for the readers, so it is left out.
-    std::vector<std::string> keys{FORMAT_KEY, SCHEMA_KEY};
-    std::vector<std::string> values{FORMAT_VALUE, SCHEMA_VALUE};
-    for (const auto& [k, v] : metadata)
-    {
-      keys.push_back(k);
-      values.push_back(v);
-    }
-    impl_->schema = schemaV1()->WithMetadata(arrow::key_value_metadata(keys, values));
-    auto out = arrow::io::FileOutputStream::Open(impl_->partial);
-    if (!out.ok())
-    {
-      std::filesystem::remove(impl_->partial, ignored);
-      notWritable(impl_->partial, out.status());
-    }
-    impl_->out = *out;
-    const auto properties = parquet::WriterProperties::Builder().compression(parquet::Compression::ZSTD)->max_row_group_length(ROW_GROUP)->build();
-    const auto arrow_properties = parquet::ArrowWriterProperties::Builder().store_schema()->build();
-    auto writer = parquet::arrow::FileWriter::Open(*impl_->schema, arrow::default_memory_pool(), impl_->out, properties, arrow_properties);
-    if (!writer.ok())
-    {
-      (void)impl_->out->Close();
-      std::filesystem::remove(impl_->partial, ignored);
-      notWritable(impl_->partial, writer.status());
-    }
-    impl_->writer = std::move(*writer);
+    impl_->batch.emplace(impl_->partial, footer(metadata, std::nullopt));
   }
 
   ParquetLibraryWriter::~ParquetLibraryWriter()
   {
     if (impl_ && !impl_->closed)
     {
-      if (impl_->writer) (void)impl_->writer->Close();
-      if (impl_->out) (void)impl_->out->Close();
+      impl_->batch.reset(); // (an unfinished stream removes its file)
       std::error_code ignored;
       std::filesystem::remove(impl_->partial, ignored);
     }
@@ -404,42 +364,21 @@ namespace OpenMS::OpenDIA
     std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return fragments[a].intensity > fragments[b].intensity; });
     std::vector<std::int32_t> rank(fragments.size());
     for (std::size_t r = 0; r < order.size(); ++r) rank[order[r]] = static_cast<std::int32_t>(r + 1);
-    auto& b = impl_->batch;
-    const auto& path = impl_->partial;
     const auto index = static_cast<std::int32_t>(precursors_);
     for (std::size_t i = 0; i < fragments.size(); ++i)
     {
       const auto& f = fragments[i];
-      check(b.precursor_index.Append(index), path);
-      check(b.precursor_id.Append(p.id.data(), static_cast<std::int32_t>(p.id.size())), path);
-      check(b.traml_id.Append(p.traml_id.data(), static_cast<std::int32_t>(p.traml_id.size())), path);
-      ++b.rows;
-      check(b.decoy.Append(p.decoy), path);
-      check(b.precursor_mz.Append(p.mz), path);
-      check(b.precursor_charge.Append(p.charge), path);
-      check(b.library_rt.Append(p.rt), path);
-      check(b.precursor_im.Append(p.im), path);
-      check(b.sequence.Append(p.sequence.data(), static_cast<std::int32_t>(p.sequence.size())), path);
-      check(b.proteins.Append(), path);
-      for (const auto& protein : *p.proteins) check(b.protein->Append(protein), path);
-      check(b.transition_id.Append(f.transition_id), path);
-      check(b.product_mz.Append(f.product_mz), path);
-      check(b.library_intensity.Append(f.intensity), path);
-      check(b.fragment_type.Append(f.type.data(), static_cast<std::int32_t>(f.type.size())), path);
-      check(b.fragment_ordinal.Append(f.ordinal), path);
-      check(b.fragment_charge.Append(f.charge), path);
-      check(b.fragment_rank.Append(rank[i]), path);
+      impl_->batch->precursor(index, p.id, p.traml_id);
+      impl_->batch->fragment(p.decoy, p.mz, p.charge, p.rt, p.im, p.sequence, *p.proteins, f.transition_id, f.product_mz,
+                             f.intensity, f.type, f.ordinal, f.charge, rank[i]);
     }
     ++precursors_;
     fragments_ += fragments.size();
-    impl_->flush(false);
   }
 
   void ParquetLibraryWriter::close()
   {
-    impl_->flush(true);
-    check(impl_->writer->Close(), impl_->partial);
-    check(impl_->out->Close(), impl_->partial);
+    impl_->batch->close();
     std::filesystem::rename(impl_->partial, impl_->path);
     impl_->closed = true;
   }
@@ -450,10 +389,9 @@ namespace OpenMS::OpenDIA
     if (!std::filesystem::is_regular_file(path, error)) return {};
     try
     {
-      const auto reader = openReader(path);
-      std::shared_ptr<arrow::Schema> schema;
-      if (!reader->GetSchema(&schema).ok() || !schema) return {};
-      return metadataOf(*schema);
+      const ArrowIOHelpers::ParquetColumnReader reader(path);
+      const auto metadata = reader.metadata();
+      return {metadata.begin(), metadata.end()};
     }
     catch (const Exception::BaseException&)
     {
@@ -463,14 +401,10 @@ namespace OpenMS::OpenDIA
 
   std::vector<std::pair<std::string, std::string>> visitParquetLibrary(const std::string& path, LibraryVisitor& visitor)
   {
-    const auto reader = openReader(path);
     // Single-threaded decode: on the 600k-precursor Astral libraries threaded decoding saved 1.7 s but left 0.62 GB
     // more peak resident memory (worker-thread malloc arenas).
-    reader->set_use_threads(false);
-    std::shared_ptr<arrow::Schema> schema;
-    const auto status = reader->GetSchema(&schema);
-    if (!status.ok()) notReadable(path, status.ToString());
-    const auto metadata = metadataOf(*schema);
+    const ArrowIOHelpers::ParquetColumnReader reader(path, false);
+    const auto metadata = reader.metadata();
     const auto format = metadata.find(FORMAT_KEY);
     const auto version = metadata.find(SCHEMA_KEY);
     if (format == metadata.end() || format->second != FORMAT_VALUE)
@@ -479,101 +413,99 @@ namespace OpenMS::OpenDIA
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": unsupported OpenDIA library schema version",
                                     version == metadata.end() ? "" : version->second);
     const auto expected = schemaV1();
-    if (schema->num_fields() != expected->num_fields())
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": unexpected number of columns", std::to_string(schema->num_fields()));
-    for (int c = 0; c < expected->num_fields(); ++c)
+    const auto& fields = reader.fields();
+    if (fields.size() != expected.size())
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": unexpected number of columns", std::to_string(fields.size()));
+    for (std::size_t c = 0; c < expected.size(); ++c)
     {
-      if (schema->field(c)->name() != expected->field(c)->name() || !schema->field(c)->type()->Equals(*expected->field(c)->type()))
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": unexpected column", schema->field(c)->ToString());
+      if (fields[c].name != expected[c].name || fields[c].type != expected[c].type)
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": unexpected column", fields[c].name);
     }
 
     if (const auto n = metadata.find(FRAGMENTS_KEY); n != metadata.end()) visitor.expect(std::stoull(n->second));
+    std::vector<Size> all(COLUMNS);
+    std::iota(all.begin(), all.end(), Size{0});
     std::vector<std::pair<std::string, std::string>> traml_ids;
     std::vector<bool> has_traml;
     std::vector<std::string_view> protein_views;
-    for (int g = 0; g < reader->num_row_groups(); ++g)
+    for (Size g = 0; g < reader.rowGroups(); ++g)
     {
-      auto read = reader->ReadRowGroup(g);
-      if (!read.ok()) notReadable(path, read.status().ToString());
-      const std::shared_ptr<arrow::Table> table = std::move(*read);
-      arrow::TableBatchReader batches(*table);
-      std::shared_ptr<arrow::RecordBatch> batch;
-      while (true)
+      std::vector<ArrowIOHelpers::ParquetColumnValues> columns;
+      try
       {
-        const auto next = batches.ReadNext(&batch);
-        if (!next.ok()) notReadable(path, next.ToString());
-        if (!batch) break;
-        const auto column = [&](int c) { return batch->column(c).get(); };
-        const auto& index = static_cast<const arrow::Int32Array&>(*column(PRECURSOR_INDEX));
-        const auto& id = static_cast<const arrow::StringArray&>(*column(PRECURSOR_ID));
-        const auto& traml = static_cast<const arrow::StringArray&>(*column(TRAML_ID));
-        const auto& decoy = static_cast<const arrow::BooleanArray&>(*column(DECOY));
-        const auto& precursor_mz = static_cast<const arrow::DoubleArray&>(*column(PRECURSOR_MZ));
-        const auto& charge = static_cast<const arrow::Int32Array&>(*column(PRECURSOR_CHARGE));
-        const auto& rt = static_cast<const arrow::DoubleArray&>(*column(LIBRARY_RT));
-        const auto& im = static_cast<const arrow::DoubleArray&>(*column(PRECURSOR_IM));
-        const auto& sequence = static_cast<const arrow::StringArray&>(*column(SEQUENCE));
-        const auto& proteins = static_cast<const arrow::ListArray&>(*column(PROTEINS));
-        const auto& protein = static_cast<const arrow::StringArray&>(*proteins.values());
-        const auto& transition = static_cast<const arrow::StringArray&>(*column(TRANSITION_ID));
-        const auto& product_mz = static_cast<const arrow::DoubleArray&>(*column(PRODUCT_MZ));
-        const auto& intensity = static_cast<const arrow::DoubleArray&>(*column(LIBRARY_INTENSITY));
-        const auto& type = static_cast<const arrow::StringArray&>(*column(FRAGMENT_TYPE));
-        const auto& ordinal = static_cast<const arrow::Int16Array&>(*column(FRAGMENT_ORDINAL));
-        const auto& fragment_charge = static_cast<const arrow::Int8Array&>(*column(FRAGMENT_CHARGE));
-        // Every row of a precursor carries the same precursor fields, so its protein list is decoded once per run of rows.
-        std::int32_t proteins_of = -1;
-        for (std::int64_t r = 0; r < batch->num_rows(); ++r)
+        columns = reader.readRowGroup(g, all);
+      }
+      catch (const Exception::BaseException& e)
+      {
+        notReadable(path, e.what());
+      }
+      const auto& index = columns[PRECURSOR_INDEX];
+      const auto& id = columns[PRECURSOR_ID];
+      const auto& traml = columns[TRAML_ID];
+      const auto& decoy = columns[DECOY];
+      const auto& precursor_mz = columns[PRECURSOR_MZ];
+      const auto& charge = columns[PRECURSOR_CHARGE];
+      const auto& rt = columns[LIBRARY_RT];
+      const auto& im = columns[PRECURSOR_IM];
+      const auto& sequence = columns[SEQUENCE];
+      const auto& proteins = columns[PROTEINS];
+      const auto& transition = columns[TRANSITION_ID];
+      const auto& product_mz = columns[PRODUCT_MZ];
+      const auto& intensity = columns[LIBRARY_INTENSITY];
+      const auto& type = columns[FRAGMENT_TYPE];
+      const auto& ordinal = columns[FRAGMENT_ORDINAL];
+      const auto& fragment_charge = columns[FRAGMENT_CHARGE];
+      const auto real = [](const ArrowIOHelpers::ParquetColumnValues& c, Size r, double missing) { return c.isNull(r) ? missing : c.double_values[r]; };
+      const auto integer = [](const ArrowIOHelpers::ParquetColumnValues& c, Size r, std::int64_t missing) { return c.isNull(r) ? missing : c.int64_values[r]; };
+      // Every row of a precursor carries the same precursor fields, so its protein list is decoded once per run of rows.
+      std::int64_t proteins_of = -1;
+      for (Size r = 0; r < index.int64_values.size(); ++r)
+      {
+        const std::int64_t p = index.int64_values[r];
+        if (p < 0) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": negative precursor_index", std::to_string(p));
+        if (static_cast<std::size_t>(p) >= traml_ids.size())
         {
-          const std::int32_t p = index.Value(r);
-          if (p < 0) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": negative precursor_index", std::to_string(p));
-          if (static_cast<std::size_t>(p) >= traml_ids.size())
-          {
-            traml_ids.resize(p + 1);
-            has_traml.resize(p + 1, false);
-          }
-          if (!has_traml[p])
-          {
-            traml_ids[p] = {view(id, r), view(traml, r)};
-            has_traml[p] = true;
-          }
-          if (transition.IsNull(r)) continue;
-          FragmentView f;
-          f.precursor_id = id.IsNull(r) ? std::string_view() : id.GetView(r);
-          f.transition_id = transition.GetView(r);
-          f.fragment_type = type.IsNull(r) ? std::string_view() : type.GetView(r);
-          f.library_intensity = get(intensity, r, 0.0);
-          f.product_mz = get(product_mz, r, 0.0);
-          f.precursor_mz = get(precursor_mz, r, 0.0);
-          f.precursor_im = get(im, r, -1.0);
-          f.fragment_charge = get(fragment_charge, r, std::int8_t{0});
-          f.fragment_nr = get(ordinal, r, std::int16_t{-1});
-          f.decoy = get(decoy, r, false);
-          if (p != proteins_of)
-          {
-            protein_views.clear();
-            if (!proteins.IsNull(r))
-            {
-              for (std::int64_t k = proteins.value_offset(r); k < proteins.value_offset(r + 1); ++k)
-                protein_views.push_back(protein.IsNull(k) ? std::string_view() : protein.GetView(k));
-            }
-            proteins_of = p;
-          }
-          PrecursorView c;
-          c.id = f.precursor_id;
-          c.sequence = sequence.IsNull(r) ? std::string_view() : sequence.GetView(r);
-          c.rt = get(rt, r, 0.0);
-          c.drift_time = f.precursor_im;
-          c.charge = get(charge, r, 0);
-          c.proteins = &protein_views;
-          visitor.fragment(f, c);
+          traml_ids.resize(p + 1);
+          has_traml.resize(p + 1, false);
         }
+        if (!has_traml[p])
+        {
+          traml_ids[p] = {std::string(id.string(r)), std::string(traml.string(r))};
+          has_traml[p] = true;
+        }
+        if (transition.isNull(r)) continue;
+        FragmentView f;
+        f.precursor_id = id.string(r);
+        f.transition_id = transition.string(r);
+        f.fragment_type = type.string(r);
+        f.library_intensity = real(intensity, r, 0.0);
+        f.product_mz = real(product_mz, r, 0.0);
+        f.precursor_mz = real(precursor_mz, r, 0.0);
+        f.precursor_im = real(im, r, -1.0);
+        f.fragment_charge = static_cast<std::int8_t>(integer(fragment_charge, r, 0));
+        f.fragment_nr = static_cast<std::int16_t>(integer(ordinal, r, -1));
+        f.decoy = integer(decoy, r, 0) != 0;
+        if (p != proteins_of)
+        {
+          protein_views.clear();
+          if (!proteins.isNull(r))
+          {
+            for (std::int64_t k = proteins.list_offsets[r]; k < proteins.list_offsets[r + 1]; ++k) protein_views.push_back(proteins.string(k));
+          }
+          proteins_of = p;
+        }
+        PrecursorView c;
+        c.id = f.precursor_id;
+        c.sequence = sequence.string(r);
+        c.rt = real(rt, r, 0.0);
+        c.drift_time = f.precursor_im;
+        c.charge = static_cast<int>(integer(charge, r, 0));
+        c.proteins = &protein_views;
+        visitor.fragment(f, c);
       }
     }
     if (std::find(has_traml.begin(), has_traml.end(), false) != has_traml.end())
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": precursor_index has gaps", "");
-    // Hand the decoded row-group buffers back to the system; the pool otherwise keeps them resident.
-    arrow::default_memory_pool()->ReleaseUnused();
     return traml_ids;
   }
 

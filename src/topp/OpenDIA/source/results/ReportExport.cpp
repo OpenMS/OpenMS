@@ -11,10 +11,6 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 
-#include <arrow/api.h>
-#include <arrow/io/file.h>
-#include <parquet/arrow/writer.h>
-#include <parquet/properties.h>
 
 #include <algorithm>
 #include <atomic>
@@ -42,16 +38,7 @@ namespace OpenMS::OpenDIA
     using Row = std::vector<Cell>;
     const double na = std::numeric_limits<double>::quiet_NaN();
 
-    void check(const arrow::Status& status)
-    {
-      if (!status.ok()) throw std::runtime_error("OpenDIA report: " + status.ToString());
-    }
-
-    template <typename T> T unwrap(arrow::Result<T> result)
-    {
-      check(result.status());
-      return std::move(result).ValueOrDie();
-    }
+    using ArrowIOHelpers::ParquetColumn;
 
     Cell number(double value)
     {
@@ -133,37 +120,36 @@ namespace OpenMS::OpenDIA
     class Table
     {
     public:
-      Table(Publication& publication, const fs::path& base, std::vector<std::shared_ptr<arrow::Field>> fields,
-            bool tsv, bool parquet) : schema_(arrow::schema(std::move(fields)))
+      Table(Publication& publication, const fs::path& base, std::vector<ParquetColumn> fields,
+            bool tsv, bool parquet) : columns_(std::move(fields))
       {
         // A wide matrix still has bounded buffering, not a run-count times 4096 allocation floor.
-        batch_limit_ = std::max<std::size_t>(1, std::min<std::size_t>(4096, 1048576 / schema_->num_fields()));
+        batch_limit_ = std::max<std::size_t>(1, std::min<std::size_t>(4096, 1048576 / columns_.size()));
         if (tsv)
         {
           text_.exceptions(std::ios::badbit | std::ios::failbit);
           text_.open(publication.add(base.string() + ".tsv"), std::ios::binary);
           text_.imbue(std::locale::classic());
           text_ << std::setprecision(std::numeric_limits<double>::max_digits10);
-          for (int i = 0; i < schema_->num_fields(); ++i)
+          for (std::size_t i = 0; i < columns_.size(); ++i)
           {
             if (i) text_ << '\t';
-            text_ << escaped(schema_->field(i)->name());
+            text_ << escaped(columns_[i].name);
           }
           text_ << '\n';
         }
         if (parquet)
         {
-          output_ = unwrap(arrow::io::FileOutputStream::Open(publication.add(base.string() + ".parquet").string()));
-          parquet::WriterProperties::Builder properties;
-          properties.compression(parquet::Compression::ZSTD);
-          writer_ = unwrap(parquet::arrow::FileWriter::Open(*schema_, arrow::default_memory_pool(), output_, properties.build()));
-          for (const auto& field : schema_->fields()) builders_.push_back(unwrap(arrow::MakeBuilder(field->type())));
+          ParquetWriteConfig config;
+          config.compression = ParquetWriteConfig::Compression::ZSTD;
+          config.row_group_size = static_cast<int64_t>(batch_limit_);
+          stream_.emplace(publication.add(base.string() + ".parquet").string(), config, nullptr);
         }
       }
 
       void append(const Row& row)
       {
-        if (row.size() != static_cast<std::size_t>(schema_->num_fields())) throw std::logic_error("Report column count mismatch");
+        if (row.size() != columns_.size()) throw std::logic_error("Report column count mismatch");
         for (std::size_t i = 0; i < row.size(); ++i)
         {
           const auto& cell = row[i];
@@ -183,14 +169,28 @@ namespace OpenMS::OpenDIA
             else if (const auto* n = std::get_if<std::int64_t>(&cell)) text_ << *n;
             else text_ << (std::get<bool>(cell) ? "true" : "false");
           }
-          if (writer_)
+          if (stream_)
           {
-            auto& builder = *builders_[i];
-            if (std::holds_alternative<std::monostate>(cell)) check(builder.AppendNull());
-            else if (const auto* s = std::get_if<std::string>(&cell)) check(static_cast<arrow::StringBuilder&>(builder).Append(*s));
-            else if (const auto* d = std::get_if<double>(&cell)) check(static_cast<arrow::DoubleBuilder&>(builder).Append(*d));
-            else if (const auto* n = std::get_if<std::int64_t>(&cell)) check(static_cast<arrow::Int64Builder&>(builder).Append(*n));
-            else check(static_cast<arrow::BooleanBuilder&>(builder).Append(std::get<bool>(cell)));
+            auto& column = columns_[i];
+            const bool null = std::holds_alternative<std::monostate>(cell);
+            if (null && column.null_rows.empty()) column.null_rows.assign(buffered_ + 1, false);
+            if (!column.null_rows.empty()) column.null_rows.resize(buffered_ + 1, false);
+            if (null) column.null_rows[buffered_] = true;
+            switch (column.type)
+            {
+              case ParquetColumn::Type::UTF8:
+                column.utf8_values.push_back(null ? std::string() : std::get<std::string>(cell));
+                break;
+              case ParquetColumn::Type::DOUBLE:
+                column.double_values.push_back(null ? 0.0 : std::get<double>(cell));
+                break;
+              case ParquetColumn::Type::INT64:
+                column.int64_values.push_back(null ? 0 : std::get<std::int64_t>(cell));
+                break;
+              default: // BOOL
+                column.int64_values.push_back(null ? 0 : std::get<bool>(cell));
+                break;
+            }
           }
         }
         if (text_.is_open()) text_ << '\n';
@@ -199,35 +199,46 @@ namespace OpenMS::OpenDIA
 
       void close()
       {
-        flush();
-        if (writer_) check(writer_->Close());
-        if (output_) check(output_->Close());
+        // A report without rows is still a typed, readable Parquet file.
+        if (stream_ && (buffered_ || stream_->rows() == 0)) flush(true);
+        if (stream_ && !stream_->close()) throw std::runtime_error("OpenDIA report: cannot write " + stream_->filename());
         if (text_.is_open()) text_.close();
       }
 
     private:
-      void flush()
+      void flush(bool empty = false)
       {
-        if (writer_ && buffered_)
+        if (stream_ && (buffered_ || empty))
         {
-          std::vector<std::shared_ptr<arrow::Array>> arrays;
-          for (auto& builder : builders_) arrays.push_back(unwrap(builder->Finish()));
-          check(writer_->WriteTable(*arrow::Table::Make(schema_, arrays), buffered_));
+          const auto table = ArrowIOHelpers::tableOfColumns(columns_, buffered_);
+          if (!table || !stream_->append(table)) throw std::runtime_error("OpenDIA report: cannot write " + stream_->filename());
+          for (auto& column : columns_)
+          {
+            column.utf8_values.clear();
+            column.double_values.clear();
+            column.int64_values.clear();
+            column.null_rows.clear();
+          }
         }
         buffered_ = 0;
       }
-      std::shared_ptr<arrow::Schema> schema_;
+      std::vector<ParquetColumn> columns_;
       std::ofstream text_;
-      std::shared_ptr<arrow::io::FileOutputStream> output_;
-      std::unique_ptr<parquet::arrow::FileWriter> writer_;
-      std::vector<std::unique_ptr<arrow::ArrayBuilder>> builders_;
+      std::optional<ArrowIOHelpers::ParquetTableStream> stream_;
       std::size_t buffered_ = 0, batch_limit_ = 4096;
     };
 
-    auto textField(const std::string& name) { return arrow::field(name, arrow::utf8()); }
-    auto realField(const std::string& name) { return arrow::field(name, arrow::float64()); }
-    auto intField(const std::string& name) { return arrow::field(name, arrow::int64()); }
-    auto boolField(const std::string& name) { return arrow::field(name, arrow::boolean()); }
+    ParquetColumn field(const std::string& name, ParquetColumn::Type type)
+    {
+      ParquetColumn c;
+      c.name = name;
+      c.type = type;
+      return c;
+    }
+    auto textField(const std::string& name) { return field(name, ParquetColumn::Type::UTF8); }
+    auto realField(const std::string& name) { return field(name, ParquetColumn::Type::DOUBLE); }
+    auto intField(const std::string& name) { return field(name, ParquetColumn::Type::INT64); }
+    auto boolField(const std::string& name) { return field(name, ParquetColumn::Type::BOOL); }
 
     bool passes(double run_q, double global_q, double threshold)
     {
@@ -263,13 +274,13 @@ namespace OpenMS::OpenDIA
       }
     }
 
-    void appendStatisticFields(std::vector<std::shared_ptr<arrow::Field>>& fields, const std::string& prefix)
+    void appendStatisticFields(std::vector<ParquetColumn>& fields, const std::string& prefix)
     {
       for (const std::string context : {"run", "experiment", "global"})
       {
         for (const std::string statistic : {"q_value", "p_value", "pep"})
         {
-          fields.push_back(arrow::field(prefix + context + "_" + statistic, arrow::float64()));
+          fields.push_back(realField(prefix + context + "_" + statistic));
         }
       }
     }
@@ -358,12 +369,12 @@ namespace OpenMS::OpenDIA
     fs::create_directories(directory);
     Publication publication;
     const bool tsv = format != "parquet", parquet = format != "tsv";
-    std::vector<std::shared_ptr<arrow::Field>> metadata{
+    std::vector<ParquetColumn> metadata{
       textField("precursor_id"), textField("sequence"), textField("unmodified_sequence"),
       intField("charge"), textField("proteins"), textField("genes")};
     auto long_fields = metadata;
     long_fields.insert(long_fields.begin(), {intField("feature_id"), textField("run")});
-    const std::vector<std::shared_ptr<arrow::Field>> tail{
+    const std::vector<ParquetColumn> tail{
       realField("rt_apex"), realField("rt_start"), realField("rt_end"), realField("area"), textField("quantity_type"),
       realField("discriminant_score"), realField("run_q_value"), realField("global_q_value"), boolField("decoy"),
       textField("inference_context")};
@@ -427,7 +438,7 @@ namespace OpenMS::OpenDIA
     const auto write_entities = [&](const std::vector<QuantifiedEntity>& entities, const std::string& stem,
                                     const std::string& id_column, double threshold)
     {
-      std::vector<std::shared_ptr<arrow::Field>> fields{textField(id_column), textField("proteins")};
+      std::vector<ParquetColumn> fields{textField(id_column), textField("proteins")};
       auto wide_fields = fields;
       for (const auto& name : run_names) wide_fields.push_back(realField(name));
       fields.insert(fields.end(), {textField("run"), realField("discriminant_score")});
