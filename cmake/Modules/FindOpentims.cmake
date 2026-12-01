@@ -47,8 +47,9 @@ if(opentims_FOUND)
   endif()
   return()
 endif()
-# A config package was found but rejected (too old): do not pick up its files by the manual search below
-if(opentims_CONSIDERED_CONFIGS)
+# The manual search below cannot tell the version of what it finds. When a version is requested, an installation
+# without a matching config package is therefore not used (also one whose config package was rejected as too old).
+if(Opentims_FIND_VERSION)
   set(Opentims_FOUND FALSE)
   return()
 endif()
