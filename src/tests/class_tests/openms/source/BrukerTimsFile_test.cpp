@@ -1736,7 +1736,7 @@ START_SECTION([EXTRA] frames that cannot be decoded are reported as ParseError)
   frame_mode.export_mode = BrukerTimsFile::Config::FRAME;
   const std::string d = makeSyntheticTdf(tmp.getPath() + "/corrupt.d", {{1, 0, '+', 0}, {2, 0, '+', 5}, {3, 0, '+', 0}});
 
-  const std::string expected = "Cannot read the Bruker TDF data: Error uncompressing frame";
+  const std::string expected = "Cannot read the Bruker TDF data: Frame 2: error uncompressing frame";
   TEST_EQUAL(hasText(parseErrorOf([&] { f.load(d, exp, frame_mode); }), expected), true)
   TEST_EQUAL(hasText(parseErrorOf([&] { f.load(d, exp); }), expected), true)
   TEST_EQUAL(hasText(parseErrorOf([&] { MSDataStoringConsumer consumer; f.transform(d, &consumer, frame_mode); }), expected), true)

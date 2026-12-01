@@ -570,7 +570,7 @@ if (WITH_OPENTIMS)
     FetchContent_Declare(
       opentims
       GIT_REPOSITORY https://github.com/michalsta/opentims.git
-      GIT_TAG        v1.2.0b4
+      GIT_TAG        v1.2.3
     )
 
     # Build opentims as a C++ static library, not a Python module.
