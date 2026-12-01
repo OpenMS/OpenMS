@@ -51,7 +51,7 @@ namespace OpenMS
             }
             ML::PeptDeepInputBatch batch = ML::PeptDeepInputBuilder::buildPeptideBatch(chunk_peptides, prepared.config);
             auto output_tensors = runs.run(batch);
-            float* floatarr = output_tensors.front().GetTensorMutableData<float>();
+            float* floatarr = ML::Internal::floatOutput(output_tensors.front());
             for (size_t j = 0; j < n; ++j)
             {
                 predictions[indices[j]] = floatarr[j];

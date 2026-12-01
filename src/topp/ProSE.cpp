@@ -1139,6 +1139,14 @@ class ProSE :
         predicted = ms2.predictMS2(peptides, charges, std::vector<float>(peptides.size(), static_cast<float>(nce)),
                                    std::vector<int64_t>(peptides.size(), instrument_index));
       }
+      catch (const Exception::InvalidValue& e)
+      {
+        // The model's output cannot be decoded (its layout or element type): the same for every peptide, so no
+        // peptide is predicted again one by one. Reported once, with the reason.
+        predicted.assign(peptides.size(), {});
+        OPENMS_LOG_WARN << "-qpx_extended: the PeptDeep MS2 model's output cannot be used (" << e.getMessage()
+                        << "); the predicted_* columns of " << in_file << " are null." << endl;
+      }
       catch (const Exception::BaseException&)
       {
         // A peptide the model cannot take fails the whole call: predict one by one, and leave out those that fail.

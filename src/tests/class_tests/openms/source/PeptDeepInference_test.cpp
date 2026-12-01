@@ -498,6 +498,8 @@ START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::stri
     TEST_REAL_SIMILAR(z2.getPrecursors()[0].getMZ(), AASequence::fromString("PEPTIDEK").getMZ(2))
 
     // the base peak is y6+ (Python ONNX Runtime reference) at intensity 1, at the m/z of y6+
+    TEST_EQUAL(z2.empty(), false)
+    ABORT_IF(z2.empty()) // the base peak checks below need a peak
     const Size base = std::max_element(z2.begin(), z2.end(), [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); }) - z2.begin();
     TEST_EQUAL(z2.getStringDataArrays()[0][base], "y6+")
     TEST_REAL_SIMILAR(z2[base].getIntensity(), 1.0)
@@ -550,6 +552,8 @@ START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::stri
       TEST_EQUAL(name[0] == 'b' ? ordinal >= 4 : ordinal >= 6, true) // contains S4
     }
     const vector<float> phospho_raw = ms2_engine.predictMS2({"PEPS(Phospho)TIDEK"}, {2.0f}, {30.0f}, {lumos})[0];
+    TEST_EQUAL(phospho.empty(), false)
+    ABORT_IF(phospho.empty())
     const Size ph_base = std::max_element(phospho.begin(), phospho.end(), [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); }) - phospho.begin();
     TEST_EQUAL(phospho.getStringDataArrays()[0][ph_base], "y7-H3O4P1+")
     TEST_REAL_SIMILAR(phospho[ph_base].getIntensity(), 1.0)
@@ -560,6 +564,8 @@ START_SECTION(std::vector<MSSpectrum> predictSpectra(const std::vector<std::stri
     const MSSpectrum phospho_plain = ms2_engine.predictSpectra({"PEPS(Phospho)TIDEK"}, {2}, {30.0f}, {lumos}, 0.0, false)[0];
     TEST_EQUAL(loss_peaks(phospho_plain).empty(), true)
     TEST_EQUAL(phospho_plain.size(), phospho.size() - losses.size())
+    TEST_EQUAL(phospho_plain.empty(), false)
+    ABORT_IF(phospho_plain.empty())
     TEST_REAL_SIMILAR(std::max_element(phospho_plain.begin(), phospho_plain.end(), [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); })->getIntensity(), 1.0)
 
     // modloss is off by default (as in peptdeep, ProSE and PeptDeepRescoring)
@@ -617,6 +623,15 @@ START_SECTION(static MSSpectrum toSpectrum(const AASequence& peptide, int charge
     TEST_EQUAL(empty.getPrecursors().size(), 1)
 
     TEST_EXCEPTION(Exception::InvalidValue, PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEKK"), 2, predictions[0]))
+    // a one-residue peptide has no cleavage position: no fragment peaks, the precursor only; a batch with one decodes
+    const MSSpectrum single = PeptDeepMS2Inference::toSpectrum(AASequence::fromString("K"), 1, {});
+    TEST_EQUAL(single.empty(), true)
+    TEST_EQUAL(single.getPrecursors().size(), 1)
+    TEST_EXCEPTION(Exception::InvalidValue, PeptDeepMS2Inference::toSpectrum(AASequence::fromString("K"), 1, predictions[0]))
+    const vector<MSSpectrum> with_single = ms2_engine.predictSpectra({"K", "PEPTIDEK"}, {1, 2}, {30.0f, 30.0f}, {lumos, lumos});
+    TEST_EQUAL(with_single.size(), 2)
+    TEST_EQUAL(with_single[0].empty(), true)
+    TEST_EQUAL(with_single[1] == ms2_engine.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, {lumos})[0], true)
     TEST_EXCEPTION(Exception::IllegalArgument, PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEK"), 0, predictions[0]))
 END_SECTION
 
@@ -633,6 +648,13 @@ START_SECTION(PeptDeepMS2Inference refuses MS2 output layouts it cannot decode)
     PeptDeepMS2Inference short_rows(OPENMS_GET_TEST_DATA_PATH("peptdeep_ms2_layout_short.onnx"));
     TEST_EXCEPTION(Exception::InvalidValue, short_rows.predictMS2({"PEPTIDEK"}, {2.0f}, {30.0f}, qe))
     TEST_EXCEPTION(Exception::InvalidValue, short_rows.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, qe))
+
+    // the right shape, but float16 values, which a float32 read would misinterpret (RT and CCS read theirs alike)
+    PeptDeepMS2Inference float16(OPENMS_GET_TEST_DATA_PATH("peptdeep_ms2_layout_float16.onnx"));
+    TEST_EXCEPTION(Exception::InvalidValue, float16.predictMS2({"PEPTIDEK"}, {2.0f}, {30.0f}, qe))
+    TEST_EXCEPTION(Exception::InvalidValue, float16.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, qe))
+    PeptDeepRTInference float16_rt(OPENMS_GET_TEST_DATA_PATH("peptdeep_ms2_layout_float16.onnx"));
+    TEST_EXCEPTION(Exception::InvalidValue, float16_rt.predictRT({"PEPTIDEK"}))
 END_SECTION
 
 START_SECTION(PeptDeepMS2Inference ONNX parity with Python ONNX Runtime predictions)

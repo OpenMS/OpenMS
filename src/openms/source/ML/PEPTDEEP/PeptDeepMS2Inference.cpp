@@ -85,7 +85,7 @@ std::vector<std::vector<float>> PeptDeepMS2Inference::predictMS2(
         auto output_tensors = runs.run(batch);
 
         // Output Processing and MS2 Base Peak Normalization
-        float* floatarr = output_tensors.front().GetTensorMutableData<float>();
+        float* floatarr = ML::Internal::floatOutput(output_tensors.front());
         auto out_shape = output_tensors.front().GetTensorTypeAndShapeInfo().GetShape();
 
         if (out_shape.size() != 3)
@@ -216,7 +216,10 @@ MSSpectrum PeptDeepMS2Inference::toSpectrum(const AASequence& peptide, int charg
             "Precursor charge " + std::to_string(charge) + " is not positive.");
     }
     const Size length = peptide.size();
-    if (length < 2 || prediction.size() != ION_CHANNELS * (length - 1))
+    // a one-residue peptide has no cleavage position: predictMS2() predicts nothing for it, and its spectrum
+    // has no fragment peaks (the precursor only), rather than failing the batch of predictSpectra()
+    const bool no_cleavage = length == 1 && prediction.empty();
+    if (!no_cleavage && (length < 2 || prediction.size() != ION_CHANNELS * (length - 1)))
     {
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
             "A prediction of PeptDeep's MS2 model for a peptide of " + std::to_string(length) + " residues has " +

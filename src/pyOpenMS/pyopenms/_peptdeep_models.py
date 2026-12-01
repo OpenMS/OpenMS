@@ -12,7 +12,8 @@ Where a model is looked for, in this order:
    cluster without internet access; see :func:`download_peptdeep_models`). If the variable is set, only
    this directory is used: a missing or corrupted model there is an error, never a download.
 2. ``$OPENMS_DATA_PATH/models/<file>`` -- an OpenMS installation that ships the models
-3. the cache, ``$PYOPENMS_CACHE_DIR/models`` if set, otherwise the platform's user cache directory
+3. the cache (in a subdirectory per checksum), ``$PYOPENMS_CACHE_DIR/models`` if set, otherwise the
+   platform's user cache directory
    (``~/.cache/pyopenms/models`` on Linux, ``~/Library/Caches/pyopenms/models`` on macOS,
    ``%LOCALAPPDATA%\\pyopenms\\Cache\\models`` on Windows)
 
@@ -34,6 +35,8 @@ __all__ = ["peptdeep_model_path", "download_peptdeep_models", "peptdeep_model_ca
 
 DEFAULT_MODEL_URL = "https://archive.openms.de/openms/models"
 MANIFEST_NAME = "peptdeep_models.tsv"
+#: a download larger than this is aborted before it fills the disk (the models are 3-16 MB)
+MAX_MODEL_BYTES = 1 << 30
 
 #: predictor -> model file
 MODELS = {
@@ -89,6 +92,11 @@ def peptdeep_model_cache_dir() -> Path:
     return base / "models"
 
 
+def _cached_path(name: str, sha256: str) -> Path:
+    """Where the model with this checksum is kept in the cache"""
+    return peptdeep_model_cache_dir() / sha256[:16] / name
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as f:
@@ -107,8 +115,13 @@ def _download(name: str, sha256: str, target: Path) -> None:
     fd, tmp = tempfile.mkstemp(prefix=name + ".", suffix=".part", dir=str(target.parent))
     try:
         digest = hashlib.sha256()
+        received = 0
         with os.fdopen(fd, "wb") as out, urllib.request.urlopen(url, timeout=60) as response:
             for block in iter(lambda: response.read(1 << 20), b""):
+                received += len(block)
+                if received > MAX_MODEL_BYTES:
+                    raise RuntimeError("The PeptDeep model downloaded from %s exceeds %d bytes; it was discarded."
+                                       % (url, MAX_MODEL_BYTES))
                 digest.update(block)
                 out.write(block)
         if digest.hexdigest() != sha256:
@@ -157,13 +170,20 @@ def peptdeep_model_path(model: str, download: bool = True) -> str:
         return str(own)
 
     candidates = [share / "models" / name for share in _share_dirs()]
-    cached = peptdeep_model_cache_dir() / name
+    # keyed by the checksum: pyOpenMS versions with other models of the same name, sharing the cache, neither
+    # replace each other's verified files nor download them in turn
+    cached = _cached_path(name, sha256)
     candidates.append(cached)
 
     mismatched = []
     for path in candidates:
         if path.is_file():
-            if _sha256(path) == sha256:
+            try:
+                actual = _sha256(path)
+            except OSError as e:  # e.g. an unreadable copy in OPENMS_DATA_PATH: try the next place
+                mismatched.append("%s (%s)" % (path, e))
+                continue
+            if actual == sha256:
                 return str(path)
             mismatched.append(str(path))
 

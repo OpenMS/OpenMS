@@ -66,6 +66,26 @@ namespace OpenMS::ML::Internal
   }
 
   /// The inputs of a PeptDeep model, by name
+  /**
+    @brief The float32 values of the model output @p output, after checking that they are float32
+
+    A model given by path may have the expected output shape but another element type (e.g. float16);
+    GetTensorMutableData<float>() does not check that, so its values would be misread.
+    @throws Exception::InvalidValue for another element type
+  */
+  inline float* floatOutput(Ort::Value& output)
+  {
+    const ONNXTensorElementDataType type = output.GetTensorTypeAndShapeInfo().GetElementType();
+    if (type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The model's output has ONNX element type " + std::to_string(static_cast<int>(type)) +
+        ", but the PeptDeep predictors read float32 (type " + std::to_string(static_cast<int>(ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)) + ").",
+        std::to_string(static_cast<int>(type)));
+    }
+    return output.GetTensorMutableData<float>();
+  }
+
   enum class InputKind { AA_INDICES, MOD_X, CHARGES, NCES, INSTRUMENTS };
 
   /**
