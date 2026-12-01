@@ -320,11 +320,26 @@ namespace OpenMS::OpenDIA
           features.precision(9);
           features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
         }
+        std::size_t surveyed = 0;
         for (std::size_t r = 0; r < runs.size(); ++r)
         {
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
           RunAnalysis analysis(lib, run_options, [&](const std::string& line) { say("  " + line); });
-          const auto s = analysis.survey(runs[r]);
+          RunAnalysis::Survey s;
+          try
+          {
+            s = analysis.survey(runs[r]);
+          }
+          catch (const RunDataError& error)
+          {
+            // One run whose data cannot be surveyed (for example too few calibration anchors) does not stop the others.
+            // Every other error stops the job.
+            // The survey statistic then comes from the other runs.
+            say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
+            if (r + 1 == runs.size() && surveyed == 0) throw;
+            continue;
+          }
+          ++surveyed;
           for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           {
             auto& best = lib.precursors[i].decoy ? best_decoy[pair_of[i]] : best_target[pair_of[i]];

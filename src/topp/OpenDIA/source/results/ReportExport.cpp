@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -171,7 +172,14 @@ namespace OpenMS::OpenDIA
             if (i) text_ << '\t';
             if (std::holds_alternative<std::monostate>(cell)) text_ << "NA";
             else if (const auto* s = std::get_if<std::string>(&cell)) text_ << escaped(*s);
-            else if (const auto* d = std::get_if<double>(&cell)) text_ << *d;
+            else if (const auto* d = std::get_if<double>(&cell))
+            {
+              // printf %.17g, the same text as the stream at max_digits10 precision without the stream's per-value cost.
+              char buffer[64];
+              const auto end = std::to_chars(buffer, buffer + sizeof(buffer), *d, std::chars_format::general,
+                                             std::numeric_limits<double>::max_digits10).ptr;
+              text_.write(buffer, end - buffer);
+            }
             else if (const auto* n = std::get_if<std::int64_t>(&cell)) text_ << *n;
             else text_ << (std::get<bool>(cell) ? "true" : "false");
           }

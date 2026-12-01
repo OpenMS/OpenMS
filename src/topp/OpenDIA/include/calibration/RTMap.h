@@ -73,4 +73,14 @@ namespace OpenMS::OpenDIA
     @throws std::runtime_error If outlier rejection leaves fewer than 20 anchors.
   */
   RTMap fitMonotoneRTMap(std::vector<std::pair<double, double>> anchors);
+
+  /**
+    @brief Held-out run RT of each anchor under the isotonic map of fitMonotoneRTMap (first round, no rejection).
+    10 interleaved folds over the anchors sorted by library RT; each anchor is predicted by the map of the other
+    folds. The isotonic fit interpolates its anchors, so their in-sample residuals are near 0 and say nothing about
+    the error of a precursor that is not an anchor.
+    @param[in] anchors (library RT, run RT in seconds) pairs, finite.
+    @return The prediction per anchor, in input order; NaN for all with fewer than 20 anchors.
+  */
+  std::vector<double> heldOutMonotoneRT(const std::vector<std::pair<double, double>>& anchors);
 }

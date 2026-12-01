@@ -67,6 +67,7 @@ add_library(OpenDIA_impl STATIC
   include/extraction/FragmentGrid.h
   include/calibration/RTRefine.h
   include/workflow/Workflow.h
+  include/workflow/RunDataError.h
   include/workflow/FastaWorkflow.h)
 target_include_directories(OpenDIA_impl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(OpenDIA_impl PUBLIC OpenMS::OpenMS_CLI)
