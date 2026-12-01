@@ -69,16 +69,20 @@ namespace
     return out;
   }
 
-  /// Predicted b/y intensities of charge 1 and 2, keyed like observedIons_() (the layout of the prediction:
-  /// PeptDeepMS2Inference::ionIndex(), with @p channels values per cleavage position).
-  IonMap predictedIons_(const std::vector<float>& flat, Size pep_len, Size channels)
+  /// Predicted b/y intensities, keyed like observedIons_() (the layout of the prediction:
+  /// PeptDeepMS2Inference::ionIndex(), with @p channels values per cleavage position): of the fragment charges a
+  /// precursor of charge @p precursor_charge has (PeptDeepMS2Inference::maxFragmentCharge(); peptdeep masks the
+  /// others). Ions predicted at (about) 0 are kept: an observed peak where the model predicts none is evidence
+  /// against the match.
+  IonMap predictedIons_(const std::vector<float>& flat, Size pep_len, Size channels, int precursor_charge)
   {
     IonMap out;
+    const int max_z = PeptDeepMS2Inference::maxFragmentCharge(precursor_charge);
     for (Size ordinal = 1; ordinal < pep_len; ++ordinal)
     {
       for (const char type : {'b', 'y'})
       {
-        for (const int z : {1, 2})
+        for (int z = 1; z <= max_z; ++z)
         {
           const Size i = PeptDeepMS2Inference::ionIndex(pep_len, type, ordinal, z, channels);
           if (i < flat.size()) { out[std::make_tuple(type, z, static_cast<int>(ordinal))] = flat[i]; }
@@ -622,7 +626,7 @@ namespace OpenMS
       {
         const Row& r = rows[sample[k]];
         const std::vector<float>& p = pred[s_pred[k]];
-        cosines.push_back(similarity_(predictedIons_(p, r.len, ionChannels_(p, r.len)),
+        cosines.push_back(similarity_(predictedIons_(p, r.len, ionChannels_(p, r.len), static_cast<int>(s_charge[s_pred[k]])),
                                       s_obs[k], ms2_min_ordinal_, r.len, ms2_strong_fraction_).cosine);
       }
       std::nth_element(cosines.begin(), cosines.begin() + cosines.size() / 2, cosines.end());
@@ -695,7 +699,8 @@ namespace OpenMS
       const Row& r = rows[i];
       const std::vector<float>& pred = ms2_pred[key_pos[r.key]];
       const PeptideHit& hit = peptide_ids[r.pi].getHits()[r.hit];
-      sims[i] = similarity_(predictedIons_(pred, r.len, ionChannels_(pred, r.len)), observedIons_(hit),
+      sims[i] = similarity_(predictedIons_(pred, r.len, ionChannels_(pred, r.len), static_cast<int>(charges[key_pos[r.key]])),
+                            observedIons_(hit),
                             ms2_min_ordinal_, r.len, ms2_strong_fraction_);
     }
 

@@ -134,6 +134,18 @@ public:
     */
     static size_t ionIndex(size_t length, char type, size_t ordinal, int charge, size_t channels = ION_CHANNELS);
 
+    /**
+      @brief The highest fragment charge of a precursor of charge @p precursor_charge that a prediction holds
+
+      The model predicts fragments of charge 1 and 2 for every precursor, but peptdeep masks those of a higher
+      charge than the precursor's: a precursor of charge 1 has only fragments of charge 1. Every decoder of a
+      prediction takes the fragment charges 1 to this (toSpectrum(), PeptDeepRescoring, PeptDeepLibraryPredictor);
+      which of these ions it keeps (e.g. those predicted at 0) is its own choice.
+
+      @return 2 for precursors of charge 2 or more, otherwise 1
+    */
+    static int maxFragmentCharge(int precursor_charge) { return precursor_charge > 1 ? 2 : 1; }
+
 private:
     /// The modloss (ML::ALPHAPEPTDEEP_MOD_LOSSES) of each b (@p n_terminal) or y ion of @p peptide, by ordinal; nullptr for none
     static std::vector<const EmpiricalFormula*> modLosses_(const AASequence& peptide, bool n_terminal);
