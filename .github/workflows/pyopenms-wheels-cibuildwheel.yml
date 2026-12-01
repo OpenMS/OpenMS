@@ -461,6 +461,13 @@ jobs:
           python3 ${{ github.workspace }}/tools/ci/collect_wheel_licenses.py \
             --prefix ${{ github.workspace }}/install --homebrew-formula eigen \
             --license-file boost=${{ github.workspace }}/cmake/third_party_licenses/homebrew/boost/LICENSE_1_0.txt
+          # The onnxruntime keg has only Microsoft's LICENSE, but Homebrew compiles further libraries into
+          # libonnxruntime (pytorch cpuinfo, FlatBuffers, SafeInt, Microsoft GSL, date, ...), whose texts ONNX
+          # Runtime lists in its ThirdPartyNotices.txt: add that of the bundled version. (On Linux and Windows
+          # these libraries are vcpkg ports of their own, with their own license files.)
+          ORT_VERSION=$(basename "$(realpath "$(brew --prefix onnxruntime)")" | sed 's/_.*//')
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ORT_VERSION}/ThirdPartyNotices.txt" \
+            -o ${{ github.workspace }}/install/share/OpenMS/LICENSES/homebrew/onnxruntime/ThirdPartyNotices.txt
           # THIRD-PARTY-NOTICES.txt again, now with the licenses collected above.
           cmake -DSHARE_DIR=${{ github.workspace }}/install/share/OpenMS \
             -P ${{ github.workspace }}/cmake/third_party_notices.cmake

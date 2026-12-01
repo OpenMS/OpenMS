@@ -2,6 +2,8 @@
 # One line per model: file name<TAB>SHA256. The files are downloaded from https://archive.openms.de/openms/models/<file>.
 # Read by src/openms/CMakeLists.txt (download at configure time, WITH_ONNX builds) and by pyOpenMS
 # (pyopenms/_peptdeep_models.py: download on first use into a cache). Update the file and its checksum together.
+# A file on the archive is never replaced: released pyOpenMS wheels download it by this name and check this checksum,
+# so a new model (another export, opset or training) gets a new file name, e.g. peptdeep_ms2_v2.onnx.
 peptdeep_ccs_dynamic.onnx	41816f325cdd838897b7e7dcaf291da5d4d3903a1532fc5dc9db7e0725015801
 peptdeep_ms2_dynamic.onnx	4141ea233d663b6f5b98ad80b8923ee685dae5cfdbe12243e2e30cd9c44ecf00
 peptdeep_rt_dynamic.onnx	3f3b847ea37a9333ac163409f3d4b343d021471548091c61aed6cfa398ce62fd
