@@ -78,7 +78,7 @@ namespace OpenMS::OpenDIA
 
     MS2 spectra are packed into bounded m/z-sorted batches by isolation-window lane. Precursors are grouped into
     blocks of nearby library RT; for each scan only the blocks whose RT window contains it are matched, in parallel,
-    and every open precursor stores the most intense match of each fragment. Once the stream has passed a precursor's
+    and every open precursor stores, for each fragment, the summed intensity of the points in its m/z and 1/K0 window. Once the stream has passed a precursor's
     RT window, its native-scan fragment traces (every scan that isolated it, zeros where nothing matched) are picked
     with pickXicPeaks, the peaks are kept as SearchCandidate and the buffer is released. Candidates are kept in order
     of RT-window end, independent of the thread count.
@@ -139,7 +139,7 @@ namespace OpenMS::OpenDIA
       bool has_precursor_im = false;
     };
 
-    /// One matched fragment intensity (the most intense point of the scan).
+    /// One matched fragment intensity (the sum of the points of the scan in the m/z and 1/K0 window).
     struct Entry
     {
       std::uint32_t cell = 0;

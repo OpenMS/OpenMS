@@ -255,6 +255,13 @@ int main()
       require(row.score == (row.id == "target" ? 10.0 : 50.0), "m/z sorting detached a mobility from its centroid");
     }
 
+    // diaPASEF: one fragment is several points of one frame (mobility scans, TOF bins). The match is the sum of the
+    // points inside the m/z and 1/K0 window. The point outside the 1/K0 window does not count.
+    rows = run({queries[0]}, options,
+               {spectrumWithIM(10.0, 500.0, {Peak1D(99.999, 4.0), Peak1D(100.0, 7.0), Peak1D(100.002, 5.0), Peak1D(100.001, 90.0)},
+                               {0.795f, 0.80f, 0.81f, 0.90f})});
+    require(rows.size() == 1 && rows[0].score == 16.0, "the points of one fragment in the m/z and 1/K0 window were not summed");
+
     // A unitless "Ion Mobility" array parses as milliseconds: ignored by default, 1/K0 only with the opt-in.
     for (const bool opt_in : {false, true})
     {

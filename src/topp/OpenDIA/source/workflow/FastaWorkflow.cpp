@@ -290,7 +290,8 @@ namespace OpenMS::OpenDIA
     std::string survey_key;
     if (options.prefilter_pairs > 0 || options.survey_only)
     {
-      survey_key = candidates_key + "survey=1\nmax_peaks=" + std::to_string(run_options.max_peaks) + "\nvalley_fraction=" +
+      // survey=2: the search sums the points of a fragment in its m/z and 1/K0 window (survey=1 took the most intense).
+      survey_key = candidates_key + "survey=2\nmax_peaks=" + std::to_string(run_options.max_peaks) + "\nvalley_fraction=" +
                    number(run_options.search_valley_fraction) + "\nim_tolerance_scale=" + number(run_options.im_tolerance_scale) +
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
