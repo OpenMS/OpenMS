@@ -286,7 +286,8 @@ namespace OpenMS::OpenDIA
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
                    "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) +
-                   "\nsurvey_normalized=" + (run_options.survey_normalized_coelution ? "1" : "0") + "\n";
+                   "\nsurvey_normalized=" + (run_options.survey_normalized_coelution ? "1" : "0") + "\nsurvey_runs=" +
+                   std::to_string(options.survey_runs) + "\n";
       paths.runs_key = runsKey(runs, cache_dir);
       survey_key += paths.runs_key;
       paths.survey = keyedPath(stem, ".survey.", survey_key, ".tsv");
@@ -323,8 +324,13 @@ namespace OpenMS::OpenDIA
           features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
         }
         std::size_t surveyed = 0;
-        for (std::size_t r = 0; r < runs.size(); ++r)
+        const auto order = surveyOrder(runs);
+        const std::size_t wanted = options.survey_runs == 0 ? runs.size() : std::min(options.survey_runs, runs.size());
+        if (wanted < runs.size())
+          say("FASTA survey: " + std::to_string(wanted) + " of " + std::to_string(runs.size()) + " runs (-fasta_library:survey_runs, 0 = every run)");
+        for (std::size_t o = 0; o < order.size() && surveyed < wanted; ++o)
         {
+          const std::size_t r = order[o];
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
           RunAnalysis analysis(lib, run_options, [&](const std::string& line) { say("  " + line); });
           RunAnalysis::Survey s;
@@ -338,7 +344,7 @@ namespace OpenMS::OpenDIA
             // Every other error stops the job.
             // The survey statistic then comes from the other runs.
             say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
-            if (r + 1 == runs.size() && surveyed == 0) throw;
+            if (o + 1 == order.size() && surveyed == 0) throw;
             continue;
           }
           ++surveyed;
@@ -487,6 +493,16 @@ namespace OpenMS::OpenDIA
       final_meta, log);
     finish(stats, final_key);
     return paths;
+  }
+
+  std::vector<std::size_t> surveyOrder(const std::vector<std::string>& runs)
+  {
+    std::vector<std::pair<std::uint64_t, std::size_t>> keyed;
+    for (std::size_t r = 0; r < runs.size(); ++r) keyed.emplace_back(CrossFitScorer::fnv1a(fs::path(runs[r]).filename().string()), r);
+    std::sort(keyed.begin(), keyed.end());
+    std::vector<std::size_t> order;
+    for (const auto& [hash, r] : keyed) order.push_back(r);
+    return order;
   }
 
   void checkFastaRuns(const FastaLibraryOptions& options, const std::vector<std::string>& runs, const FastaLibraryPaths& paths)

@@ -10,6 +10,7 @@
 #include <library/Library.h>
 #include <library/preparation/DecoySequences.h>
 #include <library/preparation/FastaLibrary.h>
+#include <workflow/FastaWorkflow.h>
 #include <workflow/Workflow.h>
 
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -467,6 +468,23 @@ namespace
     require(P::surveyPanelPrecursors(direct) == P::surveyPanelPrecursors(via_survey), "direct route panel footer");
   }
 #endif
+
+  /// The survey's run order: a permutation that depends only on the file names.
+  void surveyOrderTests()
+  {
+    const std::vector<std::string> runs{"/a/x1.d", "/a/x2.d", "/b/x3.raw", "/b/x4.raw", "/c/x5.mzML"};
+    const auto order = OpenDIA::surveyOrder(runs);
+    std::vector<std::size_t> sorted = order;
+    std::sort(sorted.begin(), sorted.end());
+    require(sorted == std::vector<std::size_t>({0, 1, 2, 3, 4}), "survey order is a permutation");
+    // Other directories and another input order: the same file names in the same survey order.
+    const std::vector<std::string> moved{"/z/x5.mzML", "/z/x4.raw", "/z/x3.raw", "/z/x2.d", "/z/x1.d"};
+    const auto moved_order = OpenDIA::surveyOrder(moved);
+    for (std::size_t i = 0; i < order.size(); ++i)
+      require(std::filesystem::path(runs[order[i]]).filename() == std::filesystem::path(moved[moved_order[i]]).filename(),
+              "survey order depends on the file names only");
+    require(OpenDIA::surveyOrder({}).empty(), "no runs, no order");
+  }
 }
 
 int main(int argc, char** argv)
@@ -483,6 +501,7 @@ int main(int argc, char** argv)
     fragmentRuleTests();
     candidateTests(dir);
     panelAndSelectionTests();
+    surveyOrderTests();
     writerTests(dir);
 #ifdef WITH_ONNX
     predictionTests(dir / "prediction");

@@ -17,6 +17,9 @@
 
 namespace OpenMS::OpenDIA
 {
+  /// Default FastaLibraryOptions::survey_runs (PLAN_SURVEY_SPEED_IM B; 0 = every run).
+  constexpr std::size_t SURVEY_RUNS_DEFAULT = 0;
+
   /// Settings of a FASTA library.
   struct FastaLibraryOptions
   {
@@ -28,9 +31,17 @@ namespace OpenMS::OpenDIA
     std::size_t prefilter_pairs = 0;               ///< K: pairs kept by the survey (0 = no prefilter).
     std::size_t panel_pairs = 40000;               ///< Calibration panel pairs of the survey library.
     bool survey_only = false;                      ///< Stop after the survey statistics (design stage).
+    /// Runs the survey searches, in surveyOrder() (0 = every run). A run that cannot be surveyed is replaced by the next.
+    std::size_t survey_runs = SURVEY_RUNS_DEFAULT;
     /// Also write a survey-features TSV file with the survey stem, containing the best survey candidate's features per precursor and run.
     bool survey_features = false;
   };
+
+  /**
+    @brief The order in which the survey takes @p runs: by FNV-1a of the file name (a fixed pseudo-random order that
+    does not depend on the input order or the directory), ties by input position. Returns input positions.
+  */
+  std::vector<std::size_t> surveyOrder(const std::vector<std::string>& runs);
 
   struct FastaLibraryPaths
   {
