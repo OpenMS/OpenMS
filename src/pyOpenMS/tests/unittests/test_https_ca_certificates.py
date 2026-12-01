@@ -100,11 +100,15 @@ if setup in ("import_pyarrow", "init_pyarrow_s3"):
 if setup == "init_pyarrow_s3":
     pyarrow.fs.S3FileSystem(anonymous=True, region="us-east-1")
 import pyopenms as oms
-try:
-    oms.MzMLFile().load(sys.argv[1], oms.MSExperiment())
-    print("LOADED")
-except Exception as error:
-    print("EXCEPTION:", error)
+if sys.argv[1] != "none":
+    try:
+        oms.MzMLFile().load(sys.argv[1], oms.MSExperiment())
+        print("LOADED", flush=True)
+    except Exception as error:
+        print("EXCEPTION:", error, flush=True)
+print("REACHED EXIT", flush=True)
+if setup == "os_exit":
+    os._exit(0)  # skips exit handlers and static destructors
 """
 
 
@@ -137,19 +141,17 @@ def test_s3_finds_ca_certificates(closing_server):
     assert closing_server.client_hello.wait(timeout=5), "no TLS ClientHello reached the server:\n" + log
 
 
-# TEMPORARY (to be removed before merging): which conditions make the S3 load abort the process (seen in the macOS
-# wheel). Runs each case in a child process and reports exit codes and output.
+# TEMPORARY (to be removed before merging): where the S3 load aborts the process in the macOS wheel ("mutex lock
+# failed: Invalid argument"): during the load, or at exit. Runs each case in a child process and reports exit codes
+# and output.
 def test_s3_abort_diagnostics_TEMP(closing_server):
-    refused = socket.socket()
-    refused.bind(("127.0.0.1", 0))
-    refused_port = refused.getsockname()[1]
-    refused.close()  # nothing listens there: connection refused
+    s3 = _s3_uri(closing_server.port)
     cases = [
-        ("pyopenms only, https, closing server", _s3_uri(closing_server.port), ""),
-        ("pyarrow.fs imported first", _s3_uri(closing_server.port), "import_pyarrow"),
-        ("pyarrow S3 initialized first", _s3_uri(closing_server.port), "init_pyarrow_s3"),
-        ("pyopenms only, https, connection refused", _s3_uri(refused_port), ""),
-        ("pyopenms only, http, closing server", _s3_uri(closing_server.port, "http"), ""),
+        ("s3 load, normal exit", s3, ""),
+        ("s3 load, os._exit (no exit handlers or static destructors)", s3, "os_exit"),
+        ("invalid s3 URI (S3 initialized, nothing opened), normal exit", "s3://", ""),
+        ("https load only, normal exit", f"https://127.0.0.1:{closing_server.port}/run.mzML", ""),
+        ("import pyopenms only, normal exit", "none", ""),
     ]
     report, aborted = [], []
     for name, uri, setup in cases:
