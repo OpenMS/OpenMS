@@ -48,7 +48,8 @@ namespace OpenMS
 
     MS2 output is mapped using the AlphaPeptDeep channel order
     @c [b_z1,b_z2,y_z1,y_z2,b_modloss_z1,b_modloss_z2,y_modloss_z1,y_modloss_z2].
-    Only the four canonical non-loss channels are emitted in this initial implementation.
+    Only the four canonical non-loss channels are emitted in this initial implementation, and of these the
+    charge 2 fragments only for precursors of charge 2 or more (PeptDeepMS2Inference::maxFragmentCharge()).
 
     This class deliberately does not perform digestion, assay filtering, decoy generation, or
     OpenSWATH ID normalization. Those remain responsibilities of the surrounding library workflow.
@@ -81,7 +82,7 @@ namespace OpenMS
 
       @param precursors Precursors with caller-assigned unique IDs.
       @return A LightTargetedExperiment containing one compound per precursor and four b/y
-              fragment channels per cleavage position.
+              fragment channels per cleavage position (two, b and y of charge 1, for a precursor of charge 1).
       @throws Exception::IllegalArgument for empty input, empty/duplicate IDs, non-positive
               precursor charges, peptide sequences shorter than two residues, or empty protein IDs.
       @throws Exception::InvalidValue if an inference output has an unexpected shape.

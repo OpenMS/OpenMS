@@ -258,6 +258,67 @@ START_SECTION([EXTRA] annotate() writes every feature and registers them per run
 }
 END_SECTION
 
+START_SECTION([EXTRA] a singly charged precursor is compared on its charge 1 fragments only)
+{
+  if (!File::exists(ms2_model_path) || !File::exists(rt_model_path))
+  {
+    STATUS("PeptDeep ONNX models not found next to the test; skipping.")
+  }
+  else
+  {
+    // peptdeep masks the fragment charges above the precursor's, so an observed doubly charged fragment of a
+    // singly charged precursor must not enter its similarity; for a doubly charged precursor it does.
+    const std::vector<std::pair<std::string, double>> peaks =
+      {{"b2", 500.0}, {"y3", 900.0}, {"y4", 750.0}, {"b3", 300.0}, {"y5", 620.0}, {"y6", 410.0}};
+    const std::vector<std::string> seqs =
+      {"PEPTIDEK", "TESTPEPTIDER", "ELVISLIVESK", "SAMPLERPEPTIDEK", "LNGGKPVDEK", "VATVSLPRK", "AGGDLSTVEK",
+       "YLDGTSLSPK", "IADPEHLVK", "GFTVSGNLTK"};
+    auto features = [&](int charge, bool with_doubly_charged_peak) {
+      PeptideIdentificationList peps;
+      for (Size i = 0; i < seqs.size(); ++i)
+      {
+        PeptideHit hit = makeHit_(seqs[i], charge, 20.0 - i, peaks);
+        if (with_doubly_charged_peak)
+        {
+          std::vector<PeptideHit::PeakAnnotation> anns = hit.getPeakAnnotations();
+          PeptideHit::PeakAnnotation pa;
+          pa.annotation = "y4++";
+          pa.charge = 2;
+          pa.mz = 300.0;
+          pa.intensity = 5000.0;
+          anns.push_back(pa);
+          hit.setPeakAnnotations(anns);
+        }
+        peps.push_back(makeId_("run_A", 100.0 + 40.0 * i, hit));
+      }
+      std::vector<ProteinIdentification> prot(1);
+      prot[0].setIdentifier("run_A");
+      PeptDeepRescoring r;
+      Param p = r.getParameters();
+      p.setValue("ms2_model", ms2_model_path);
+      p.setValue("rt_model", rt_model_path);
+      p.setValue("nce", 30.0);
+      p.setValue("rt_model_type", "linear");
+      r.setParameters(p);
+      PeakMap exp;
+      r.annotate(exp, prot, peps);
+      std::vector<double> cosines;
+      for (const PeptideIdentification& pi : peps)
+      {
+        cosines.push_back(pi.getHits()[0].getMetaValue(Constants::UserParam::MS2_COSINE));
+      }
+      return cosines;
+    };
+    const std::vector<double> z1 = features(1, false), z1_with = features(1, true);
+    for (Size i = 0; i < seqs.size(); ++i) { TEST_REAL_SIMILAR(z1_with[i], z1[i]) }
+    const std::vector<double> z2 = features(2, false), z2_with = features(2, true);
+    Size changed = 0;
+    for (Size i = 0; i < seqs.size(); ++i) { if (std::fabs(z2_with[i] - z2[i]) > 1e-6) { ++changed; } }
+    TEST_EQUAL(changed > 0, true) // the peak counts for a doubly charged precursor
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] lower-ranked hits and decoys do not enter the calibration)
 {
   if (!File::exists(ms2_model_path) || !File::exists(rt_model_path))

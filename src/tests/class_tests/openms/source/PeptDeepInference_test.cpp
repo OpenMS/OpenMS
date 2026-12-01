@@ -635,6 +635,12 @@ START_SECTION(static MSSpectrum toSpectrum(const AASequence& peptide, int charge
     TEST_EXCEPTION(Exception::IllegalArgument, PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEK"), 0, predictions[0]))
 END_SECTION
 
+START_SECTION(static int maxFragmentCharge(int precursor_charge))
+    TEST_EQUAL(PeptDeepMS2Inference::maxFragmentCharge(1), 1)
+    TEST_EQUAL(PeptDeepMS2Inference::maxFragmentCharge(2), 2)
+    TEST_EQUAL(PeptDeepMS2Inference::maxFragmentCharge(5), 2)
+END_SECTION
+
 START_SECTION(PeptDeepMS2Inference refuses MS2 output layouts it cannot decode)
     // Models (tools/scripts/make_peptdeep_layout_test_models.py) whose output is decoded with PeptDeep's layout
     // would attach their values to the wrong ions (four channels: b2+ would read the b_z1 value of the third
