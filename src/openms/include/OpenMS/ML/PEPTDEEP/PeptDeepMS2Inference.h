@@ -48,6 +48,8 @@ public:
     /// @return A vector of flattened fragment intensity arrays, one for each peptide.
     ///         Each cleavage position contains eight contiguous AlphaPeptDeep channels in this order:
     ///         [b_z1, b_z2, y_z1, y_z2, b_modloss_z1, b_modloss_z2, y_modloss_z1, y_modloss_z2].
+    ///         All channels are returned as the model predicts them: for a precursor of charge 1, the charge 2 channels
+    ///         are not ions of the precursor (peptdeep masks them, as predictSpectra() does); see maxFragmentCharge().
     /// @throws Exception::IllegalArgument if peptides is empty, size constraints fail, a sequence is chemically invalid,
     ///         or the model predicts fewer than (length - 1) cleavage positions for a peptide (too long for the model).
     /// @throws Exception::InvalidValue if the model's output does not have this layout: float32, rank 3, a batch
