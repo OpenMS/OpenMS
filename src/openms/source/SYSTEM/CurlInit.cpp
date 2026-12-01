@@ -8,7 +8,13 @@
 
 #include <OpenMS/SYSTEM/CurlInit.h>
 
+#include <OpenMS/CONCEPT/LogStream.h>
+
 #include <curl/curl.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <system_error>
 
 namespace OpenMS
 {
@@ -26,5 +32,105 @@ namespace OpenMS
   CurlInit::~CurlInit()
   {
     curl_global_cleanup();
+  }
+
+  const std::vector<std::string>& CurlInit::commonCAFiles()
+  {
+    static const std::vector<std::string> files = {
+      "/etc/ssl/certs/ca-certificates.crt",                // Debian, Ubuntu, Arch, Gentoo
+      "/etc/pki/tls/certs/ca-bundle.crt",                  // Fedora, RHEL, AlmaLinux, Rocky
+      "/etc/ssl/ca-bundle.pem",                            // openSUSE, SLES
+      "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // RHEL, CentOS
+      "/etc/ssl/cert.pem"                                  // Alpine, macOS, FreeBSD
+    };
+    return files;
+  }
+
+  CurlInit::CALocations CurlInit::chooseCALocations(const std::string& builtin_file, const std::string& builtin_directory,
+                                                     const std::string& env_file, const std::string& env_directory,
+                                                     const std::vector<std::string>& candidate_files,
+                                                     const std::function<bool(const std::string&)>& is_file,
+                                                     const std::function<bool(const std::string&)>& is_directory)
+  {
+    // libcurl loads the bundle first and fails only if nothing was loaded before: a missing directory next to an
+    // existing bundle is skipped, a missing bundle is not
+    const bool builtin_usable = builtin_file.empty() ? (builtin_directory.empty() || is_directory(builtin_directory))
+                                                     : is_file(builtin_file);
+    CALocations locations;
+    if (builtin_usable)
+    {
+      return locations;
+    }
+    locations.use_builtin = false;
+    if (!env_file.empty() && is_file(env_file))
+    {
+      locations.file = env_file;
+    }
+    if (!env_directory.empty() && is_directory(env_directory))
+    {
+      locations.directory = env_directory;
+    }
+    if (locations.file.empty() && locations.directory.empty())
+    {
+      for (const std::string& candidate : candidate_files)
+      {
+        if (is_file(candidate))
+        {
+          locations.file = candidate;
+          break;
+        }
+      }
+    }
+    return locations; // both empty: OpenSSL's default locations (CURL_CA_FALLBACK)
+  }
+
+  void CurlInit::setUpCACertificates(void* easy_handle)
+  {
+    if (easy_handle == nullptr)
+    {
+      return;
+    }
+#if LIBCURL_VERSION_NUM >= 0x075400 // 7.84.0: CURLINFO_CAINFO and CURLINFO_CAPATH
+    static const CALocations locations = []
+    {
+      ensure();
+      std::string builtin_file, builtin_directory;
+      if (CURL* probe = curl_easy_init())
+      {
+        char* file = nullptr;
+        char* directory = nullptr;
+        if (curl_easy_getinfo(probe, CURLINFO_CAINFO, &file) == CURLE_OK && file != nullptr)
+        {
+          builtin_file = file;
+        }
+        if (curl_easy_getinfo(probe, CURLINFO_CAPATH, &directory) == CURLE_OK && directory != nullptr)
+        {
+          builtin_directory = directory;
+        }
+        curl_easy_cleanup(probe);
+      }
+      const char* env_file = std::getenv("SSL_CERT_FILE");
+      const char* env_directory = std::getenv("SSL_CERT_DIR");
+      const CALocations chosen = chooseCALocations(
+        builtin_file, builtin_directory, env_file != nullptr ? env_file : "", env_directory != nullptr ? env_directory : "",
+        commonCAFiles(),
+        [](const std::string& path) { std::error_code ec; return std::filesystem::is_regular_file(path, ec); },
+        [](const std::string& path) { std::error_code ec; return std::filesystem::is_directory(path, ec); });
+      if (!chosen.use_builtin)
+      {
+        OPENMS_LOG_DEBUG << "libcurl's built-in CA certificates ('" << builtin_file << "', '" << builtin_directory
+                         << "') do not exist here; using CA bundle '" << chosen.file << "' and CA directory '"
+                         << chosen.directory << "' (empty: OpenSSL's default locations)" << std::endl;
+      }
+      return chosen;
+    }();
+    if (locations.use_builtin)
+    {
+      return;
+    }
+    CURL* easy = static_cast<CURL*>(easy_handle);
+    curl_easy_setopt(easy, CURLOPT_CAINFO, locations.file.empty() ? static_cast<const char*>(nullptr) : locations.file.c_str());
+    curl_easy_setopt(easy, CURLOPT_CAPATH, locations.directory.empty() ? static_cast<const char*>(nullptr) : locations.directory.c_str());
+#endif
   }
 }
