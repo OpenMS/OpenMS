@@ -11,8 +11,11 @@ the request reached the TLS stage, i.e. it did not fail earlier for another reas
 with OpenSSL loads the CA certificates after sending it, so it is not a proof of them). On
 systems where libcurl's built-in bundle exists, the tests pass trivially.
 """
+import os
 import re
 import socket
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -87,10 +90,72 @@ def test_https_finds_ca_certificates(closing_server, capfd):
     _load_and_check(f"https://127.0.0.1:{closing_server.port}/run.mzML", closing_server, capfd)
 
 
-def test_s3_finds_ca_certificates(closing_server, capfd, monkeypatch):
+# The S3 load runs in a child process: the AWS SDK can abort the process (e.g. in the macOS wheel), which would end
+# the whole test session without its messages; the child's output shows them
+S3_LOAD = """
+import os, sys
+setup = os.environ.get("S3_TEST_SETUP", "")
+if setup in ("import_pyarrow", "init_pyarrow_s3"):
+    import pyarrow.fs
+if setup == "init_pyarrow_s3":
+    pyarrow.fs.S3FileSystem(anonymous=True, region="us-east-1")
+import pyopenms as oms
+try:
+    oms.MzMLFile().load(sys.argv[1], oms.MSExperiment())
+    print("LOADED")
+except Exception as error:
+    print("EXCEPTION:", error)
+"""
+
+
+def _s3_env(setup=""):
+    env = dict(os.environ)
     # dummy credentials, so that the AWS SDK does not look for any elsewhere
-    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
-    uri = f"s3://bucket/run.mzML?endpoint_override=127.0.0.1:{closing_server.port}&scheme=https&region=us-east-1"
-    _load_and_check(uri, closing_server, capfd)
+    env.update(AWS_EC2_METADATA_DISABLED="true", AWS_ACCESS_KEY_ID="test", AWS_SECRET_ACCESS_KEY="test",
+               S3_TEST_SETUP=setup)
+    return env
+
+
+def _s3_uri(port, scheme="https"):
+    return f"s3://bucket/run.mzML?endpoint_override=127.0.0.1:{port}&scheme={scheme}&region=us-east-1"
+
+
+def _run_s3_load(uri, setup=""):
+    result = subprocess.run([sys.executable, "-c", S3_LOAD, uri], env=_s3_env(setup),
+                            capture_output=True, text=True, timeout=180)
+    return result.returncode, result.stdout + result.stderr
+
+
+def test_s3_finds_ca_certificates(closing_server):
+    returncode, log = _run_s3_load(_s3_uri(closing_server.port))
+    if NO_S3 in log:
+        pytest.skip("OpenMS was built without S3 support")
+    assert returncode == 0, f"the S3 load ended the process (exit code {returncode}):\n{log}"
+    assert "EXCEPTION:" in log, log  # the server never sends a file
+    assert not CA_LOAD_ERROR.search(log), log
+    # the request reached the TLS stage, where libcurl loads the CA certificates (a failure there is the error above)
+    assert closing_server.client_hello.wait(timeout=5), "no TLS ClientHello reached the server:\n" + log
+
+
+# TEMPORARY (to be removed before merging): which conditions make the S3 load abort the process (seen in the macOS
+# wheel). Runs each case in a child process and reports exit codes and output.
+def test_s3_abort_diagnostics_TEMP(closing_server):
+    refused = socket.socket()
+    refused.bind(("127.0.0.1", 0))
+    refused_port = refused.getsockname()[1]
+    refused.close()  # nothing listens there: connection refused
+    cases = [
+        ("pyopenms only, https, closing server", _s3_uri(closing_server.port), ""),
+        ("pyarrow.fs imported first", _s3_uri(closing_server.port), "import_pyarrow"),
+        ("pyarrow S3 initialized first", _s3_uri(closing_server.port), "init_pyarrow_s3"),
+        ("pyopenms only, https, connection refused", _s3_uri(refused_port), ""),
+        ("pyopenms only, http, closing server", _s3_uri(closing_server.port, "http"), ""),
+    ]
+    report, aborted = [], []
+    for name, uri, setup in cases:
+        returncode, log = _run_s3_load(uri, setup)
+        report.append(f"=== {name}: exit code {returncode}\n" + "\n".join(log.strip().splitlines()[-25:]))
+        if returncode != 0:
+            aborted.append(name)
+    print("\n\n".join(report))
+    assert not aborted, "aborted: " + ", ".join(aborted) + "\n\n" + "\n\n".join(report)
