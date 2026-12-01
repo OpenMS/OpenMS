@@ -916,24 +916,11 @@ void writeQpxDataset(const std::string& directory,
     const QuantifiedEntity* group;
     const EntityRun* evidence;
   };
+  // The rows are collected and written in chunks of CHUNK_SIZE, so they are never all in memory.
   std::vector<PgRow> pg_rows;
-  ids.clear();
-  for (const auto& group : quant.protein_groups)
-  {
-    if (group.proteins.empty()) throw std::runtime_error("OpenDIA QPX: resolved protein group has no accession");
-    for (const auto& evidence : group.runs)
-    {
-      if (evidence.run >= runs.size()) throw std::runtime_error("OpenDIA QPX: protein group run index out of range");
-      std::vector<std::string> grouped_runs {runName(runs[evidence.run].run)};
-      auto proteins = groupAccessions(group, decoy_prefix, target_accessions);
-      const auto id = QPXIdentity::pgId(proteins, grouped_runs, std::string("LFQ"));
-      if (! ids.insert(id).second) throw std::runtime_error("OpenDIA QPX: duplicate/colliding pg_id");
-      pg_rows.push_back({id, std::move(proteins), std::move(grouped_runs), &group, &evidence});
-    }
-  }
-  {
+  const std::string lfq = "LFQ";
+  const auto writePgRows = [&] {
     const auto row = [&](std::size_t k) -> const PgRow& { return pg_rows[k]; };
-    const std::string lfq = "LFQ";
     pg.appendColumns(pg_rows.size(), {
       {"pg_id", int64Column([&](std::size_t k) { return row(k).id; })},
       {"pg_accessions", rowsColumn(&ParquetColumn::utf8_lists, [&](ParquetColumn& c, std::size_t i, std::size_t k) {
@@ -955,7 +942,24 @@ void writeQpxDataset(const std::string& directory,
          return row(k).evidence->has_area ? extensionReal(row(k).evidence->area) : std::nullopt; })},
       {"x_opendia_score", textColumn([&](std::size_t k) { return extensionReal(row(k).evidence->score); })},
       {"x_opendia_experiment_qvalue", textColumn([&](std::size_t k) { return extensionReal(row(k).evidence->experiment_q_value); })}});
+    pg_rows.clear();
+  };
+  ids.clear();
+  for (const auto& group : quant.protein_groups)
+  {
+    if (group.proteins.empty()) throw std::runtime_error("OpenDIA QPX: resolved protein group has no accession");
+    for (const auto& evidence : group.runs)
+    {
+      if (evidence.run >= runs.size()) throw std::runtime_error("OpenDIA QPX: protein group run index out of range");
+      std::vector<std::string> grouped_runs {runName(runs[evidence.run].run)};
+      auto proteins = groupAccessions(group, decoy_prefix, target_accessions);
+      const auto id = QPXIdentity::pgId(proteins, grouped_runs, std::string("LFQ"));
+      if (! ids.insert(id).second) throw std::runtime_error("OpenDIA QPX: duplicate/colliding pg_id");
+      pg_rows.push_back({id, std::move(proteins), std::move(grouped_runs), &group, &evidence});
+      if (pg_rows.size() == CHUNK_SIZE) writePgRows();
+    }
   }
+  if (! pg_rows.empty()) writePgRows();
   pg.close();
 
   // Producer companion keeps every context's full-precision statistics without duplicating
@@ -985,21 +989,8 @@ void writeQpxDataset(const std::string& directory,
   const std::array<std::string, 3> contexts {"run-specific", "experiment-wide", "global"};
   std::vector<std::string> run_file_names;
   for (const auto& run : runs) run_file_names.push_back(runName(run.run));
-  const auto collectInference = [&](const std::vector<QuantifiedEntity>& entities, bool protein) {
-    for (const auto& entity : entities)
-    {
-      for (const auto& evidence : entity.runs)
-      {
-        if (evidence.run >= runs.size()) throw std::runtime_error("OpenDIA QPX: entity run index out of range");
-        inference_rows.push_back({&entity, &evidence, Context::RUN, protein});
-        inference_rows.push_back({&entity, &evidence, Context::EXPERIMENT, protein});
-      }
-      if (!entity.runs.empty()) inference_rows.push_back({&entity, nullptr, Context::GLOBAL, protein});
-    }
-  };
-  collectInference(quant.peptides, false);
-  collectInference(quant.protein_groups, true);
-  {
+  // The rows are collected and written in chunks of about CHUNK_SIZE, so they are never all in memory.
+  const auto writeInferenceRows = [&] {
     const auto row = [&](std::size_t k) -> const InferenceRow& { return inference_rows[k]; };
     // run-specific, experiment-wide and global statistics of row k
     const auto statistic = [&](std::size_t k, double EntityRun::*run, double EntityRun::*experiment, double QuantifiedEntity::*global) {
@@ -1021,7 +1012,24 @@ void writeQpxDataset(const std::string& directory,
       {"p_value", realColumn([&](std::size_t k) { return statistic(k, &EntityRun::p_value, &EntityRun::experiment_p_value, &QuantifiedEntity::global_p_value); })},
       {"q_value", realColumn([&](std::size_t k) { return statistic(k, &EntityRun::q_value, &EntityRun::experiment_q_value, &QuantifiedEntity::global_q_value); })},
       {"pep", realColumn([&](std::size_t k) { return statistic(k, &EntityRun::pep, &EntityRun::experiment_pep, &QuantifiedEntity::global_pep); })}});
-  }
+    inference_rows.clear();
+  };
+  const auto collectInference = [&](const std::vector<QuantifiedEntity>& entities, bool protein) {
+    for (const auto& entity : entities)
+    {
+      for (const auto& evidence : entity.runs)
+      {
+        if (evidence.run >= runs.size()) throw std::runtime_error("OpenDIA QPX: entity run index out of range");
+        inference_rows.push_back({&entity, &evidence, Context::RUN, protein});
+        inference_rows.push_back({&entity, &evidence, Context::EXPERIMENT, protein});
+      }
+      if (!entity.runs.empty()) inference_rows.push_back({&entity, nullptr, Context::GLOBAL, protein});
+      if (inference_rows.size() >= CHUNK_SIZE) writeInferenceRows();
+    }
+  };
+  collectInference(quant.peptides, false);
+  collectInference(quant.protein_groups, true);
+  if (! inference_rows.empty()) writeInferenceRows();
   inference.close();
 
   std::vector<QPXDatasetExport::Run> run_rows;

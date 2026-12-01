@@ -88,6 +88,18 @@ if(COMMAND openms_add_executable_compiler_flags)
   openms_add_executable_compiler_flags(OpenDIA)
 endif()
 
+# Design rule (#11030): Arrow, Parquet and SQLite only through OpenMS::OpenMS_CLI. A direct link would load a second
+# copy next to the one of a shared libOpenMS. The source check is the test OpenDIA_api_boundary.
+foreach(_opendia_target IN ITEMS OpenDIA_impl OpenDIA)
+  foreach(_opendia_property IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+    get_target_property(_opendia_links ${_opendia_target} ${_opendia_property})
+    if(_opendia_links AND _opendia_links MATCHES "(^|;)(Arrow::|ArrowDataset::|Parquet::|SQLite::|unofficial::sqlite3|[^;]*(arrow|parquet|sqlite3)[^;]*)")
+      message(FATAL_ERROR "${_opendia_target} links Arrow, Parquet or SQLite directly (${_opendia_property}: ${_opendia_links}). "
+                          "Use them through the OpenMS API (ArrowIOHelpers, SqliteConnector).")
+    endif()
+  endforeach()
+endforeach()
+
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   include(CTest)
   if(BUILD_TESTING)

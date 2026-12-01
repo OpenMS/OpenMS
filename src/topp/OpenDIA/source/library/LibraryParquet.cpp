@@ -45,6 +45,8 @@ namespace OpenMS::OpenDIA
     constexpr const char* READER_VALUE = "2";
     /// Rows of a row group of the file.
     constexpr Size ROW_GROUP = 1 << 20;
+    /// Rows of a row group decoded at a time when a library is read
+    constexpr Size READ_BATCH = 1 << 16;
     /// Rows of the columns in memory before they go to the file (a row group continues across them).
     constexpr Size BATCH = 1 << 16;
 
@@ -181,10 +183,12 @@ namespace OpenMS::OpenDIA
         flush(false);
       }
 
-      /// Writes the rows of a full batch (all rows with @p force) to the file.
+      /// Writes the rows of a full batch (all rows with @p force) to the file. The final flush of a library without rows
+      /// writes the empty table, so the file is a typed library of 0 rows.
       void flush(bool force)
       {
-        if (rows_ == 0 || (!force && rows_ < BATCH)) return;
+        if (!force && rows_ < BATCH) return;
+        if (rows_ == 0 && stream_.rows() != 0) return;
         const auto table = ArrowIOHelpers::tableOfColumns(columns_, rows_, threads());
         if (!table || !stream_.append(table, threads())) notWritable(stream_.filename());
         for (ParquetColumn& c : columns_)
@@ -428,17 +432,8 @@ namespace OpenMS::OpenDIA
     std::vector<std::pair<std::string, std::string>> traml_ids;
     std::vector<bool> has_traml;
     std::vector<std::string_view> protein_views;
-    for (Size g = 0; g < reader.rowGroups(); ++g)
-    {
-      std::vector<ArrowIOHelpers::ParquetColumnValues> columns;
-      try
-      {
-        columns = reader.readRowGroup(g, all);
-      }
-      catch (const Exception::BaseException& e)
-      {
-        notReadable(path, e.what());
-      }
+    // A row group (up to 2^20 rows) is read in batches: only one batch is decoded and copied at a time.
+    const auto visitBatch = [&](std::vector<ArrowIOHelpers::ParquetColumnValues>& columns) {
       const auto& index = columns[PRECURSOR_INDEX];
       const auto& id = columns[PRECURSOR_ID];
       const auto& traml = columns[TRAML_ID];
@@ -502,6 +497,17 @@ namespace OpenMS::OpenDIA
         c.charge = static_cast<int>(integer(charge, r, 0));
         c.proteins = &protein_views;
         visitor.fragment(f, c);
+      }
+    };
+    for (Size g = 0; g < reader.rowGroups(); ++g)
+    {
+      try
+      {
+        reader.readRowGroup(g, all, READ_BATCH, visitBatch);
+      }
+      catch (const Exception::FileNotReadable& e)
+      {
+        notReadable(path, e.what());
       }
     }
     if (std::find(has_traml.begin(), has_traml.end(), false) != has_traml.end())
