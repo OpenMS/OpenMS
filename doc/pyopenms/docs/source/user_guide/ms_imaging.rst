@@ -3,13 +3,14 @@ Mass Spectrometry Imaging
 
 pyOpenMS reads and writes imzML, the standard format for mass spectrometry imaging data. An imzML data set
 consists of two files with the same name: the ``.imzML`` file holds the metadata and the position of every pixel,
-the ``.ibd`` file the peak data. Keep both in the same directory.
+the ``.ibd`` file the peak data. Keep both in the same directory. MALDI imaging runs of Bruker timsTOF
+instruments are read from their ``.d`` directories (see :ref:`below <bruker_maldi_imaging>`).
 
 Loading an imzML file
 *********************
 
 :py:class:`~.ImzMLFile` loads a data set into an :py:class:`~.MSImagingExperiment`, which holds one spectrum per
-pixel and the geometry of the image. :py:class:`~.FileHandler` does not read imzML.
+pixel and the geometry of the image. ``loadExperiment()`` of :py:class:`~.FileHandler` does not read imzML.
 
 The geometry is two-dimensional and covers the first plane (``z = 1``) of a data set. Spectra of other planes are
 loaded too, and ``getMSExperiment()`` returns them, but pixel access, regions and ion images leave them out.
@@ -45,12 +46,29 @@ Pixel coordinates start at 0. The spectrum of the top-left pixel is:
 
     8399
 
+The experiment is a container of its pixels: ``len(img)`` is the number of pixels, ``img[i]`` returns a copy of
+the spectrum of the i-th pixel (in the order of the geometry), and a loop visits the spectra pixel by pixel.
+``img.spectrum_view(x, y)`` returns the spectrum itself instead of a copy, so changes to it change the
+experiment. Spectra that belong to no pixel are reachable through ``img.experiment_view()``, the
+:py:class:`~.MSExperiment` inside.
+
+.. code-block:: python
+    :linenos:
+
+    print(len(img))
+    largest = max(spectrum.size() for spectrum in img)
+
+.. code-block:: output
+
+    9
+
 Ion images
 **********
 
 ``extractIonImage`` sums, for every pixel, the intensities within a tolerance (in ppm) around an m/z value. The
 result is an :py:class:`~.IonImage`, whose ``get_data()`` returns the image as a numpy array of shape (height,
-width), for example to show it with matplotlib's ``imshow``:
+width), for example to show it with matplotlib's ``imshow``. The array is a copy; ``data_view()`` returns an
+array that shares its memory with the image instead.
 
 .. code-block:: python
     :linenos:
@@ -63,15 +81,14 @@ width), for example to show it with matplotlib's ``imshow``:
 
     (3, 3)
 
-A region limits the image to part of the pixels. Regions belong to the geometry, so add them to a copy of it and
-set the copy:
+A region limits the image to part of the pixels. Regions belong to the geometry. ``getGeometry()`` returns a
+copy of it, so add the region through ``geometry_view()``, which returns the geometry of the experiment itself:
 
 .. code-block:: python
     :linenos:
 
     left = oms.MSImagingRegion.rectangle(1, "left", 0, 0, 1, 2)  # id, name, min x, min y, max x, max y
-    geometry.addRegion(left)
-    img.setGeometry(geometry)
+    img.geometry_view().addRegion(left)
     ion_left = img.extractIonImage(450.0, 10.0, 1)
     print(ion_left.get_mask().sum())
 
@@ -102,6 +119,36 @@ Like :py:class:`~.MSImagingExperiment`, it maps only the plane ``z = 1`` to pixe
 an error for other values of ``z``, and ``extractIonImage`` leaves those spectra out. ``getSpectrum(i)`` reads any
 spectrum by its index, and ``getIndex(i)`` returns its coordinates (``x``, ``y`` and ``z``) without reading the
 peaks.
+
+``len(on_disc)``, ``on_disc[i]`` and a loop follow the pixels, as for :py:class:`~.MSImagingExperiment`, and read
+each spectrum from the file. They differ from ``getNrSpectra()`` and ``getSpectrum(i)``, which follow the
+spectra in the order of the file, when a data set has spectra without a pixel of their own (other planes,
+coordinates outside the grid, or two spectra at one coordinate).
+
+.. _bruker_maldi_imaging:
+
+Bruker timsTOF MALDI imaging
+****************************
+
+:py:class:`~.BrukerTimsImagingFile` loads the ``.d`` directory of a timsTOF MALDI imaging run (or a ``.d.zip``
+archive of it) into an :py:class:`~.MSImagingExperiment`, with one spectrum per pixel and the positions of the
+pixels from the file. Like :py:class:`~.BrukerTimsFile` (see :doc:`vendor_formats`), it is missing in a pyOpenMS
+build without ``WITH_OPENTIMS``. The example reads ``my_image.d``; use one of your own runs instead.
+
+.. code-block:: python
+    :linenos:
+
+    if oms.BrukerTimsImagingFile.isImagingDataset("my_image.d"):
+        img = oms.BrukerTimsImagingFile().load("my_image.d")
+        ion = img.extractIonImage(450.0, 10.0)
+
+A :py:class:`~.BrukerTimsImagingFile.Config`, passed to ``load()`` as second argument, changes how the frames are
+read: its ``inner_config`` is a :py:class:`~.BrukerTimsFile.Config`. If that limits the frames, for example to a
+range of frame ids, the pixels of the other frames are left out of the image. Runs with more than one section
+(``z``) and, unless ``strict_imaging_only`` is switched off, runs that are not imaging runs are rejected.
+
+``FileHandler().loadImagingExperiment(path, img)`` reads both formats and picks the reader by the type of the
+file.
 
 Writing imzML
 *************
