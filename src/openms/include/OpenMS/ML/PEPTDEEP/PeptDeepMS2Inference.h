@@ -27,7 +27,8 @@ class OPENMS_DLLAPI PeptDeepMS2Inference {
 public:
     /// @brief Constructor initializes the ONNX session with the specified model graph.
     /// @param model_path Absolute or relative path to the PeptDeep MS2 ONNX model file.
-    /// @param threads The model runs (of at most @p batch_size peptides of one length each) that run at once, each on one thread (default 4).
+    /// @param threads The model runs (of at most @p batch_size peptides of one length each) that run at once, each on one thread (default 4);
+    ///        predictSpectra() decodes as many peptides at once.
     /// @param batch_size Maximum number of peptides to process in a single ONNX run (default 500).
     /// @throws Exception::BaseException if the model file cannot be found or loaded by the runtime.
     explicit PeptDeepMS2Inference(const std::string& model_path, int threads = 4, size_t batch_size = 500);
@@ -60,7 +61,7 @@ public:
     /**
       @brief Predicts annotated MS2 spectra: the b and y ions of each peptide with their predicted intensities
 
-      Runs predictMS2() and decodes each prediction with toSpectrum() (in parallel).
+      Runs predictMS2() and decodes each prediction with toSpectrum() (in parallel, with the constructor's threads).
 
       @param peptides, charges, nces, instrument_indices As in predictMS2() (one each per peptide), except that the
              charges are integers here.
@@ -139,6 +140,7 @@ private:
 
     ONNXPredictorBase model_;
     size_t batch_size_;
+    int threads_; ///< the constructor's threads: model runs at once, and peptides predictSpectra() decodes at once
 };
 
 } // namespace OpenMS

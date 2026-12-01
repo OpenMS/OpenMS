@@ -227,6 +227,7 @@ To predict once and build spectra later (e.g. after filtering), decode the array
 
 .. code-block:: python
 
+    peptides = ["PEPTIDEK", "AGHS(Phospho)EWQK"]
     predictions = ms2.predictMS2(peptides, charges=2, nce=30, instrument="Lumos")
     spec = oms.PeptDeepMS2Inference.toSpectrum(peptides[0], 2, predictions[0])
 

@@ -191,10 +191,13 @@ def _unavailable_predictor(name: str) -> type:
 def download_peptdeep_models(target_dir: Optional[str] = None) -> List[str]:
     """Download all PeptDeep models now (e.g. before going offline), verifying their checksums.
 
-    :param target_dir: where to put them; default: the cache. To use another directory later, set the
-        environment variable ``PYOPENMS_PEPTDEEP_MODEL_DIR`` to it.
+    :param target_dir: where to put them; default: the directory named by ``PYOPENMS_PEPTDEEP_MODEL_DIR``
+        if that is set (it is then the only place models are looked for), otherwise the cache. To use
+        another directory later, set ``PYOPENMS_PEPTDEEP_MODEL_DIR`` to it.
     :return: the paths of the models
     """
+    if target_dir is None and os.environ.get("PYOPENMS_PEPTDEEP_MODEL_DIR"):
+        target_dir = os.environ["PYOPENMS_PEPTDEEP_MODEL_DIR"]
     paths = []
     for name, sha256 in _manifest().items():
         if target_dir is None:

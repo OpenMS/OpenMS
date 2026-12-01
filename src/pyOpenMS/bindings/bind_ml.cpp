@@ -22,6 +22,7 @@
 #endif
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -105,7 +106,12 @@ namespace
         std::vector<int> out;
         for (const double charge : perPeptide<double>(charges, n, "charges"))
         {
-            if (charge != std::floor(charge)) { throw nb::value_error(("charges: " + std::to_string(charge) + " is not a whole number").c_str()); }
+            // a cast of a non-finite or out-of-range double to int would be undefined: check before it
+            if (!std::isfinite(charge) || charge != std::floor(charge) || charge < 1.0 ||
+                charge > static_cast<double>(std::numeric_limits<int>::max()))
+            {
+                throw nb::value_error(("charges: " + std::to_string(charge) + " is not a positive whole number").c_str());
+            }
             out.push_back(static_cast<int>(charge));
         }
         return out;

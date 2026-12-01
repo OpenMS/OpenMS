@@ -138,6 +138,16 @@ def test_model_dir_and_share_take_precedence(fake_models, tmp_path, monkeypatch)
     assert not fake_models["cache"].exists()
 
 
+def test_download_all_fills_the_model_dir(fake_models, tmp_path, monkeypatch):
+    """With PYOPENMS_PEPTDEEP_MODEL_DIR set (and empty), download_peptdeep_models() fills it, ready for offline use."""
+    own = tmp_path / "own"
+    own.mkdir()
+    monkeypatch.setenv("PYOPENMS_PEPTDEEP_MODEL_DIR", str(own))
+    assert oms.download_peptdeep_models() == [str(own / "fake_model.onnx")]
+    assert models.peptdeep_model_path("fake_model.onnx") == str(own / "fake_model.onnx")
+    assert not fake_models["cache"].exists()
+
+
 def test_download_all_to_directory(fake_models, tmp_path):
     paths = oms.download_peptdeep_models(str(tmp_path / "offline"))
     assert paths == [str(tmp_path / "offline" / "fake_model.onnx")]
@@ -351,8 +361,11 @@ def test_charge_and_scalar_forms(ms2):
         assert [s.getName() for s in got] == [s.getName() for s in ref]
     one = ms2.predictSpectra(["PEPTIDEK", "PEPTIDER"], np.array(2), nce=np.asarray(30.0), instrument=np.array(0))
     assert [s.getName() for s in one] == ["PEPTIDEK/2", "PEPTIDER/2"]
-    with pytest.raises(ValueError, match="whole number"):
-        ms2.predictSpectra("PEPTIDEK", 2.5)
+    for bad in (2.5, float("inf"), float("nan"), 1e12, 0, -2):
+        with pytest.raises(ValueError, match="positive whole number"):
+            ms2.predictSpectra("PEPTIDEK", bad)
+    with pytest.raises(ValueError, match="positive whole number"):
+        oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", float("inf"), np.zeros((7, 8), dtype=np.float32))
 
 
 @needs_onnx
