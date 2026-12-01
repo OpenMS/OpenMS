@@ -3,11 +3,12 @@ libcurl must find CA certificates on the system the wheel runs on.
 
 The Linux wheels are built on manylinux (AlmaLinux), whose CA bundle path is compiled
 into libcurl; on Debian/Ubuntu that file does not exist (OpenMS::CurlInit::setUpCACertificates()).
-Network-free: a local TCP server accepts and closes each connection. libcurl loads its
-CA certificates before the TLS handshake, so a missing trust store fails with
-CURLE_SSL_CACERT_BADFILE (77, "error adding trust anchors ..."), and a working one
-fails later, in the handshake. On systems where libcurl's built-in bundle exists, the
-tests pass trivially.
+Network-free: a local TCP server records whether a TLS ClientHello arrives, then closes
+the connection. libcurl loads its CA certificates before it sends the ClientHello, so a
+missing trust store fails with CURLE_SSL_CACERT_BADFILE (77, "error adding trust anchors
+...") and never reaches the server. A working one sends the ClientHello and fails later,
+in the handshake. On systems where libcurl's built-in bundle exists, the tests pass
+trivially.
 """
 import re
 import socket
@@ -17,9 +18,44 @@ import pytest
 import pyopenms as oms
 
 CA_LOAD_ERROR = re.compile(r"trust anchors|Problem with the SSL CA cert")
-# errors before any connection is made: the test would pass without loading CA certificates
-NO_CONNECTION = re.compile(r"Cannot initialize S3|Invalid S3 URI|Not an S3 URI|Unsupported protocol|not supported or disabled")
 NO_S3 = "built without S3 support"
+TLS_HANDSHAKE_RECORD = 0x16  # the content type of the first TLS record, which carries the ClientHello
+
+
+class ClosingTLSServer:
+    """Accepts connections on 127.0.0.1, records whether a TLS ClientHello arrives, and closes them."""
+
+    def __init__(self):
+        self.client_hello = threading.Event()
+        self._stop = threading.Event()
+        self._socket = socket.socket()
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen(16)
+        self._socket.settimeout(0.2)
+        self.port = self._socket.getsockname()[1]
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        while not self._stop.is_set():
+            try:
+                connection, _ = self._socket.accept()
+            except OSError:
+                continue
+            try:
+                connection.settimeout(2.0)
+                first = connection.recv(1)
+                if first and first[0] == TLS_HANDSHAKE_RECORD:
+                    self.client_hello.set()
+            except OSError:
+                pass
+            finally:
+                connection.close()
+
+    def close(self):
+        self._stop.set()
+        self._thread.join()
+        self._socket.close()
 
 
 @pytest.fixture
@@ -29,42 +65,25 @@ def closing_server(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
-    server = socket.socket()
-    server.bind(("127.0.0.1", 0))
-    server.listen(16)
-    server.settimeout(0.2)
-    stop = threading.Event()
-
-    def serve():
-        while not stop.is_set():
-            try:
-                connection, _ = server.accept()
-            except OSError:
-                continue
-            connection.close()
-
-    thread = threading.Thread(target=serve, daemon=True)
-    thread.start()
-    yield server.getsockname()[1]
-    stop.set()
-    thread.join()
+    server = ClosingTLSServer()
+    yield server
     server.close()
 
 
-def _load_and_get_log(uri, capfd):
+def _load_and_check(uri, server, capfd):
     capfd.readouterr()
     with pytest.raises(Exception) as error:  # the server never sends a file
         oms.MzMLFile().load(uri, oms.MSExperiment())
     log = capfd.readouterr().err + str(error.value)
     if NO_S3 in log:
         pytest.skip("OpenMS was built without S3 support")
-    assert not NO_CONNECTION.search(log), log  # the request must reach the server
-    return log
+    assert not CA_LOAD_ERROR.search(log), log
+    # the request reached the TLS handshake, so the CA certificates were loaded
+    assert server.client_hello.wait(timeout=5), "no TLS ClientHello reached the server:\n" + log
 
 
 def test_https_finds_ca_certificates(closing_server, capfd):
-    log = _load_and_get_log(f"https://127.0.0.1:{closing_server}/run.mzML", capfd)
-    assert not CA_LOAD_ERROR.search(log), log
+    _load_and_check(f"https://127.0.0.1:{closing_server.port}/run.mzML", closing_server, capfd)
 
 
 def test_s3_finds_ca_certificates(closing_server, capfd, monkeypatch):
@@ -72,6 +91,5 @@ def test_s3_finds_ca_certificates(closing_server, capfd, monkeypatch):
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
-    uri = f"s3://bucket/run.mzML?endpoint_override=127.0.0.1:{closing_server}&scheme=https&region=us-east-1"
-    log = _load_and_get_log(uri, capfd)
-    assert not CA_LOAD_ERROR.search(log), log
+    uri = f"s3://bucket/run.mzML?endpoint_override=127.0.0.1:{closing_server.port}&scheme=https&region=us-east-1"
+    _load_and_check(uri, closing_server, capfd)
