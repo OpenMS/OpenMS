@@ -4,11 +4,12 @@ libcurl must find CA certificates on the system the wheel runs on.
 The Linux wheels are built on manylinux (AlmaLinux), whose CA bundle path is compiled
 into libcurl; on Debian/Ubuntu that file does not exist (OpenMS::CurlInit::setUpCACertificates()).
 Network-free: a local TCP server records whether a TLS ClientHello arrives, then closes
-the connection. libcurl loads its CA certificates before it sends the ClientHello, so a
-missing trust store fails with CURLE_SSL_CACERT_BADFILE (77, "error adding trust anchors
-...") and never reaches the server. A working one sends the ClientHello and fails later,
-in the handshake. On systems where libcurl's built-in bundle exists, the tests pass
-trivially.
+the connection, so every request fails. A missing trust store fails with
+CURLE_SSL_CACERT_BADFILE (77): "error adding trust anchors ..." (older libcurl: "error
+setting certificate verify locations"), which the tests reject. The ClientHello shows that
+the request reached the TLS stage, i.e. it did not fail earlier for another reason (libcurl
+with OpenSSL loads the CA certificates after sending it, so it is not a proof of them). On
+systems where libcurl's built-in bundle exists, the tests pass trivially.
 """
 import re
 import socket
@@ -17,7 +18,7 @@ import threading
 import pytest
 import pyopenms as oms
 
-CA_LOAD_ERROR = re.compile(r"trust anchors|Problem with the SSL CA cert")
+CA_LOAD_ERROR = re.compile(r"trust anchors|Problem with the SSL CA cert|error setting certificate")
 NO_S3 = "built without S3 support"
 TLS_HANDSHAKE_RECORD = 0x16  # the content type of the first TLS record, which carries the ClientHello
 
@@ -78,7 +79,7 @@ def _load_and_check(uri, server, capfd):
     if NO_S3 in log:
         pytest.skip("OpenMS was built without S3 support")
     assert not CA_LOAD_ERROR.search(log), log
-    # the request reached the TLS handshake, so the CA certificates were loaded
+    # the request reached the TLS stage, where libcurl loads the CA certificates (a failure there is the error above)
     assert server.client_hello.wait(timeout=5), "no TLS ClientHello reached the server:\n" + log
 
 
