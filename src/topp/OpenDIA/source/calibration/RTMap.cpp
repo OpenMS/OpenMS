@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <calibration/RTMap.h>
+#include <workflow/RunDataError.h>
 
 #include <algorithm>
 #include <cmath>
@@ -142,7 +143,7 @@ namespace OpenMS::OpenDIA
       if (kept.size() < 20)
       {
         // Data-dependent failure: a runtime_error, so the callers' windowed retry and per-run handling catch it.
-        throw std::runtime_error("RT calibration rejected too many anchors");
+        throw RunDataError("RT calibration rejected too many anchors");
       }
       anchors = std::move(kept);
     }
@@ -295,7 +296,7 @@ namespace OpenMS::OpenDIA
       if (kept.size() < 20)
       {
         // Data-dependent failure: a runtime_error, so the callers' windowed retry and per-run handling catch it.
-        throw std::runtime_error("RT calibration rejected too many anchors");
+        throw RunDataError("RT calibration rejected too many anchors");
       }
       anchors = std::move(kept);
     }

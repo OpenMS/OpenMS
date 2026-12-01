@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <calibration/Calibration.h>
+#include <workflow/RunDataError.h>
 
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 
@@ -906,7 +907,7 @@ namespace OpenMS::OpenDIA
   {
     if (!saw_spectrum_ || !(last_rt_ > first_rt_))
     {
-      throw std::runtime_error("Calibration saw no MS2 spectra spanning a positive RT range");
+      throw RunDataError("Calibration saw no MS2 spectra spanning a positive RT range");
     }
     if (window_)
     {
@@ -1067,8 +1068,8 @@ namespace OpenMS::OpenDIA
       const auto fit = spread_about(path_rt);
       if (!fit)
       {
-        throw std::runtime_error("Calibration found no RT signal about the pooled target-decoy map (map excess " +
-                                 std::to_string(result.stage1_path_excess) + "); the panel or extraction windows do not match this run");
+        throw RunDataError("Calibration found no RT signal about the pooled target-decoy map (map excess " +
+                           std::to_string(result.stage1_path_excess) + "); the panel or extraction windows do not match this run");
       }
       result.stage1_excess_offset_s = fit->offset;
       result.stage1_excess_sigma_s = std::max(fit->width, bin_s / std::sqrt(12.0));
@@ -1161,11 +1162,11 @@ namespace OpenMS::OpenDIA
     }
     if (stage1.size() < 30)
     {
-      throw std::runtime_error("Calibration found only " + std::to_string(stage1.size()) + " stage-1 anchors at q <= " +
-                               std::to_string(options_.stage1_fdr) + " of " + std::to_string(result.panel_targets) +
-                               " panel targets (pooled map excess " + std::to_string(result.stage1_path_excess) + ", window " +
-                               std::to_string(window) + " s, RT spread " + std::to_string(result.stage1_excess_sigma_s) +
-                               " s); the panel or extraction windows do not match this run");
+      throw RunDataError("Calibration found only " + std::to_string(stage1.size()) + " stage-1 anchors at q <= " +
+                         std::to_string(options_.stage1_fdr) + " of " + std::to_string(result.panel_targets) +
+                         " panel targets (pooled map excess " + std::to_string(result.stage1_path_excess) + ", window " +
+                         std::to_string(window) + " s, RT spread " + std::to_string(result.stage1_excess_sigma_s) +
+                         " s); the panel or extraction windows do not match this run");
     }
     std::sort(stage1.begin(), stage1.end());
     result.stage1_kept = stage1.size();
@@ -1177,8 +1178,8 @@ namespace OpenMS::OpenDIA
       }
       catch (const std::runtime_error& error)
       {
-        throw std::runtime_error("Calibration stage-1 map from " + std::to_string(stage1.size()) + " anchors (window " + std::to_string(window) +
-                                 " s, RT spread " + std::to_string(result.stage1_excess_sigma_s) + " s): " + error.what());
+        throw RunDataError("Calibration stage-1 map from " + std::to_string(stage1.size()) + " anchors (window " + std::to_string(window) +
+                           " s, RT spread " + std::to_string(result.stage1_excess_sigma_s) + " s): " + error.what());
       }
     }();
     {
@@ -1245,7 +1246,7 @@ namespace OpenMS::OpenDIA
     }
     if (hypotheses.size() < 30)
     {
-      throw std::runtime_error("Calibration stage 2 has too few candidate-bearing targets");
+      throw RunDataError("Calibration stage 2 has too few candidate-bearing targets");
     }
     // One panel-wide robust scale for the contrast, floored at 0.05; contrast clipped to [-3, 5].
     const double scale = std::max(0.05, 1.4826 * median_(deviations));
@@ -1579,12 +1580,12 @@ namespace OpenMS::OpenDIA
       {
         top_decoys += ranked[i].second;
       }
-      throw std::runtime_error("Calibration found only " + std::to_string(anchor_points.size()) + " anchors at the anchor FDR (stage1 kept " +
-                               std::to_string(result.stage1_kept) + ", stage1 sigma " + std::to_string(result.stage1_sigma_s) +
-                               " s, EM peak responsibility " + std::to_string(result.em_presence) +
-                               ", stage3 half window " + std::to_string(result.stage3_half_window_s) + " s, " +
-                               (result.windowed ? std::string("windowed pass, ") : std::string()) + "scored " +
-                               std::to_string(ranked.size()) + ", decoys in top 100 " + std::to_string(top_decoys) + ")");
+      throw RunDataError("Calibration found only " + std::to_string(anchor_points.size()) + " anchors at the anchor FDR (stage1 kept " +
+                         std::to_string(result.stage1_kept) + ", stage1 sigma " + std::to_string(result.stage1_sigma_s) +
+                         " s, EM peak responsibility " + std::to_string(result.em_presence) +
+                         ", stage3 half window " + std::to_string(result.stage3_half_window_s) + " s, " +
+                         (result.windowed ? std::string("windowed pass, ") : std::string()) + "scored " +
+                         std::to_string(ranked.size()) + ", decoys in top 100 " + std::to_string(top_decoys) + ")");
     }
 
     // ---- Stage 4: final RT map and tolerances, fragment mass and mobility models on the anchors.

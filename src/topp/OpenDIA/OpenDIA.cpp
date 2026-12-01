@@ -734,46 +734,35 @@ protected:
 
     std::vector<OpenDIA::RunResult> results;
     std::vector<double> run_seconds;
-    std::vector<std::string> analyzed, failed;
+    std::vector<std::string> analyzed;
     run_seconds.reserve(inputs.size());
-    for (std::size_t r = 0; r < inputs.size(); ++r)
+    const auto file_name = [&](std::size_t r) { return std::filesystem::path(inputs[r]).filename().string(); };
+    // A run whose data cannot support the analysis (OpenDIA::RunDataError, for example too few calibration anchors) is
+    // skipped. Every other error stops the job.
+    const auto failures = OpenDIA::analyzeEach(inputs.size(), [&](std::size_t r)
     {
       const std::string name = stem_(inputs[r]);
       // A blank line separates the library steps and each run.
       logInfo_("");
-      logInfo_("Run " + std::to_string(r + 1) + "/" + std::to_string(inputs.size()) + ": " + std::filesystem::path(inputs[r]).filename().string());
+      logInfo_("Run " + std::to_string(r + 1) + "/" + std::to_string(inputs.size()) + ": " + file_name(r));
       options.peakmaps_path = getFlag_("report:peakmaps_out") ? out_dir + "/" + name + ".xipm" : "";
       options.peakmaps_q = getDoubleOption_("report:peakmaps_q");
       options.peakmaps_rt_padding_s = getDoubleOption_("report:peakmaps_rt_padding");
       options.peakmaps_include_decoys = getFlag_("report:peakmaps_decoys");
       options.peakmaps_run_id = r;
       const auto run_start = std::chrono::steady_clock::now();
-      OpenDIA::RunResult result;
-      try
-      {
-        OpenDIA::RunAnalysis analysis(library, options, [&](const std::string& line) { logInfo_(line); });
-        result = analysis.run(inputs[r]);
-      }
-      catch (const std::bad_alloc&)
-      {
-        throw;
-      }
-      catch (const std::exception& error)
-      {
-        // One run that cannot be analyzed (for example too few calibration anchors) does not stop the others.
-        logInfo_("WARNING: run " + std::filesystem::path(inputs[r]).filename().string() + " failed and is not in the reports: " + error.what());
-        failed.push_back(std::filesystem::path(inputs[r]).filename().string());
-        continue;
-      }
+      OpenDIA::RunAnalysis analysis(library, options, [&](const std::string& line) { logInfo_(line); });
+      OpenDIA::RunResult result = analysis.run(inputs[r]);
       analyzed.push_back(inputs[r]);
       run_seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count());
       {
         std::ofstream json(out_dir + "/" + name + ".calibration.json");
         json << result.calibration_json;
       }
-      if (getFlag_("report:features_out") && !writeFeatures_(out_dir + "/" + name + ".features.tsv", library, result))
+      const std::string features_path = out_dir + "/" + name + ".features.tsv";
+      if (getFlag_("report:features_out") && !writeFeatures_(features_path, library, result))
       {
-        return CANNOT_WRITE_OUTPUT_FILE;
+        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
       }
       const auto evidence_start = std::chrono::steady_clock::now();
       OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
@@ -783,6 +772,20 @@ protected:
       // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
       std::vector<float>().swap(result.features);
       results.push_back(std::move(result));
+    });
+    {
+      // failed_runs.tsv: one line per skipped run (header only when every run was analyzed), for workflow managers.
+      std::ofstream failed_tsv(out_dir + "/failed_runs.tsv");
+      failed_tsv << "run\tfile\treason\n";
+      for (const auto& failure : failures)
+      {
+        std::string reason = failure.reason;
+        std::replace_if(reason.begin(), reason.end(), [](char c) { return c == '\t' || c == '\n' || c == '\r'; }, ' ');
+        failed_tsv << failure.run + 1 << '\t' << inputs[failure.run] << '\t' << reason << '\n';
+        writeLogWarn_("WARNING: run " + file_name(failure.run) + " failed and is not in the reports: " + failure.reason);
+      }
+      failed_tsv.close();
+      if (!failed_tsv) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_dir + "/failed_runs.tsv");
     }
 
     if (results.empty())
@@ -871,11 +874,12 @@ protected:
              std::to_string(countEntities(quantification.peptides, 0, reporting.peptide_fdr, true)) + " proteins=" +
              std::to_string(countEntities(quantification.protein_groups, 0, reporting.protein_fdr, true)) + " run_seconds=" +
              std::to_string(run_total_seconds));
-    if (!failed.empty())
+    if (!failures.empty())
     {
       std::string names;
-      for (const auto& name : failed) names += (names.empty() ? "" : ", ") + name;
-      logInfo_("WARNING: " + std::to_string(failed.size()) + " of " + std::to_string(inputs.size()) + " runs failed and are not in the reports: " + names);
+      for (const auto& failure : failures) names += (names.empty() ? "" : ", ") + file_name(failure.run);
+      writeLogWarn_("WARNING: " + std::to_string(failures.size()) + " of " + std::to_string(inputs.size()) +
+                    " runs failed and are not in the reports (failed_runs.tsv): " + names);
     }
     return EXECUTION_OK;
   }

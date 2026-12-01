@@ -330,13 +330,10 @@ namespace OpenMS::OpenDIA
           {
             s = analysis.survey(runs[r]);
           }
-          catch (const std::bad_alloc&)
+          catch (const RunDataError& error)
           {
-            throw;
-          }
-          catch (const std::exception& error)
-          {
-            // One run that cannot be surveyed (for example too few calibration anchors) does not stop the others.
+            // One run whose data cannot be surveyed (for example too few calibration anchors) does not stop the others.
+            // Every other error stops the job.
             // The survey statistic then comes from the other runs.
             say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
             if (r + 1 == runs.size() && surveyed == 0) throw;

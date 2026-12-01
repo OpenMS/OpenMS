@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <scoring/GBM.h>
+#include <workflow/RunDataError.h>
 
 #include <algorithm>
 #include <cmath>
@@ -60,7 +61,7 @@ namespace OpenMS::OpenDIA
   {
     trees.clear();
     const std::size_t nt = train.size();
-    if (nt == 0) throw std::invalid_argument("HistGBM::fit: no training rows.");
+    if (nt == 0) throw RunDataError("HistGBM::fit: no training rows.");
     const int max_bins = std::clamp(o.max_bins, 2, 255);
     const int threads = std::max(1, o.threads);
 
@@ -333,7 +334,7 @@ namespace OpenMS::OpenDIA
       {
         comp = CrossFitScorer::pooledPairedTDC(in, s, all);
       }
-      catch (const std::invalid_argument& e)
+      catch (const RunDataError& e)
       {
         // Degenerate margins (e.g. tied decoy winners on tiny inputs): keep the previous round's scores.
         if (round == 0) throw;
@@ -416,7 +417,7 @@ namespace OpenMS::OpenDIA
       {
         CrossFitScorer::pooledPairedTDC(in, s, all);
       }
-      catch (const std::invalid_argument& e)
+      catch (const RunDataError& e)
       {
         if (log) log("GBM rescore r" + std::to_string(ROUNDS) + ": discarded (" + e.what() + "); keeping round " + std::to_string(ROUNDS - 1) + " scores");
         s = prev;

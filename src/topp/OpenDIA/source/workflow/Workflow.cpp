@@ -366,6 +366,23 @@ namespace OpenMS::OpenDIA
   /// Mobility half width (1/K0) of the trace tensor; also tells the matched filter the tensor's mobility bin width.
   constexpr double TRACE_IM_HALF_WIDTH = 0.03;
 
+  std::vector<RunFailure> analyzeEach(std::size_t runs, const std::function<void(std::size_t)>& analyze)
+  {
+    std::vector<RunFailure> failures;
+    for (std::size_t r = 0; r < runs; ++r)
+    {
+      try
+      {
+        analyze(r);
+      }
+      catch (const RunDataError& error)
+      {
+        failures.push_back({r, error.what()});
+      }
+    }
+    return failures;
+  }
+
   std::vector<std::string> runFeatureNames()
   {
     std::vector<std::string> n;
