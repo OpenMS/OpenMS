@@ -230,7 +230,7 @@ namespace OpenMS::OpenDIA
   void visitLibrary(const Library& library, LibraryVisitor& visitor);
 
   /**
-    @brief Stream an OpenDIA Parquet library into @p visitor (one row group in memory at a time).
+    @brief Stream an OpenDIA Parquet library into @p visitor (one batch of 65536 rows in memory at a time).
     @return Library::traml_ids.
     @throws Exception::FileNotReadable, Exception::InvalidValue As readParquetLibrary.
   */

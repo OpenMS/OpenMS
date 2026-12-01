@@ -148,6 +148,38 @@ int main(int argc, char** argv)
     requireEqual(lib, readAnyLibrary(path), "readAnyLibrary(.parquet)");
   }
 
+  // An empty library is a typed file of 0 rows, from writeParquetLibrary and from a streaming writer without add().
+  {
+    const std::string path = (dir / "empty.parquet").string();
+    writeParquetLibrary(Library{}, path);
+    requireEqual(Library{}, readParquetLibrary(path), "empty library");
+    require(readParquetLibraryMetadata(path).at("opendia.library.schema_version") == "1", "empty library metadata");
+    const std::string streamed = (dir / "empty_streamed.parquet").string();
+    ParquetLibraryWriter writer(streamed);
+    writer.close();
+    requireEqual(Library{}, readParquetLibrary(streamed), "empty streamed library");
+  }
+
+  // A row group is read in batches of 65536 rows: precursors and their protein lists across a batch boundary.
+  {
+    Library lib;
+    for (int p = 0; p < 7000; ++p)
+    {
+      LibraryCompound c;
+      c.id = std::to_string(p);
+      c.rt = p;
+      c.charge = 2 + p % 3;
+      c.sequence = "PEPTIDE" + std::to_string(p);
+      c.protein_refs = {"P" + std::to_string(p), "Q" + std::to_string(p / 7)};
+      lib.compounds.push_back(c);
+      lib.traml_ids.emplace_back(c.id, "pep_" + c.id);
+      for (int k = 0; k < 10; ++k) lib.transitions.push_back(fragment(c.id + "_" + std::to_string(k), c.id, 200.0 + k + p * 1e-3, 1.0 + k));
+    }
+    const std::string path = (dir / "batches.parquet").string();
+    writeParquetLibrary(lib, path);
+    requireEqual(lib, readParquetLibrary(path), "library of more than one read batch");
+  }
+
   // Rejected inputs: a fragment of an unknown precursor, a non-OpenDIA Parquet file, a non-Parquet file.
   {
     Library bad = synthetic();
