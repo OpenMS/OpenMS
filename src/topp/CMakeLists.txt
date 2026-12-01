@@ -77,7 +77,6 @@ foreach(_boost_consumer IN ITEMS
   MSGFPlusAdapter
   MSstatsConverter
   MaRaClusterAdapter
-  MetaProSIP
   PercolatorAdapter
   SageAdapter
   TextExporter
