@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <scoring/Scorer.h>
+#include <workflow/RunDataError.h>
 
 #include <algorithm>
 #include <atomic>
@@ -80,7 +81,7 @@ namespace OpenMS::OpenDIA
       {
         double d = a[j * k + j];
         for (std::size_t p = 0; p < j; ++p) d -= a[j * k + p] * a[j * k + p];
-        if (!(d > 0.0)) throw std::runtime_error("WhitenedNetwork: the decoy covariance is not positive definite.");
+        if (!(d > 0.0)) throw RunDataError("WhitenedNetwork: the decoy covariance is not positive definite.");
         d = std::sqrt(d);
         a[j * k + j] = d;
         for (std::size_t i = j + 1; i < k; ++i)
@@ -202,7 +203,7 @@ namespace OpenMS::OpenDIA
                                                double lambda, double& objective, int threads)
   {
     const std::size_t np = positive.size() / k, nn = negative.size() / k;
-    if (np < 1 || nn < 2) throw std::invalid_argument("WhitenedNetwork::readout: needs >= 1 positive and >= 2 negative rows.");
+    if (np < 1 || nn < 2) throw RunDataError("WhitenedNetwork::readout: needs >= 1 positive and >= 2 negative rows.");
     std::vector<double> mp(k, 0.0), mn(k, 0.0);
     for (std::size_t r = 0; r < np; ++r)
       for (std::size_t i = 0; i < k; ++i) mp[i] += positive[r * k + i];
@@ -407,11 +408,11 @@ namespace OpenMS::OpenDIA
         if (input.decoy[r]) d.push_back(score[r]);
       }
       if (!present[f]) continue;
-      if (d.empty()) throw std::invalid_argument("pooledPairedTDC: a fold has no decoy winners.");
+      if (d.empty()) throw RunDataError("pooledPairedTDC: a fold has no decoy winners.");
       centre[f] = median(d);
       for (auto& v : d) v = std::abs(v - centre[f]);
       spread[f] = 1.4826 * median(d);
-      if (!(spread[f] > 0.0)) throw std::invalid_argument("pooledPairedTDC: a fold has zero decoy spread.");
+      if (!(spread[f] > 0.0)) throw RunDataError("pooledPairedTDC: a fold has zero decoy spread.");
     }
     const auto standard = [&](std::uint32_t r) { return (score[r] - centre[input.fold[r]]) / spread[input.fold[r]]; };
 
@@ -466,7 +467,7 @@ namespace OpenMS::OpenDIA
         if (input.fold[r] == f && input.decoy[r]) d.push_back(score[r]);
       const std::size_t m = d.size();
       if (m == 0) continue;
-      if (m < 10) throw std::invalid_argument("calibrateTail: a fold has fewer than 10 decoy winners.");
+      if (m < 10) throw RunDataError("calibrateTail: a fold has fewer than 10 decoy winners.");
       std::sort(d.begin(), d.end());
       const std::size_t top = std::max<std::size_t>(m / 100, 10);
       const double t = d[m - top];
@@ -525,8 +526,8 @@ namespace OpenMS::OpenDIA
       }
       if (tp.empty() || tn.size() < 2 || vp.empty() || vn.size() < 2)
       {
-        throw std::invalid_argument("CrossFitScorer: too few training or validation rows (" + std::to_string(tp.size()) + "/" +
-                                    std::to_string(tn.size()) + "/" + std::to_string(vp.size()) + "/" + std::to_string(vn.size()) + ").");
+        throw RunDataError("CrossFitScorer: too few training or validation rows (" + std::to_string(tp.size()) + "/" +
+                           std::to_string(tn.size()) + "/" + std::to_string(vp.size()) + "/" + std::to_string(vn.size()) + ").");
       }
       Random rng(seed * 0x9e3779b97f4a7c15ULL + 1);
       Fit f{WhitenedNetwork(d, o.hidden, o.embed, rng.next()), {}, 0, 0.0};

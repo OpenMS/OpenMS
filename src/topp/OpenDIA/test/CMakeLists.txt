@@ -122,4 +122,13 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_17_input.mzML" A
       -lib ${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
       -out_dir ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA_duplicate)
   set_tests_properties(OpenDIA_rejects_duplicate_run_names PROPERTIES WILL_FAIL TRUE)
+  # Only a run whose data cannot support the analysis (RunDataError) is skipped. A library that no run can calibrate
+  # stops the job at the first run: run 2 is not attempted. analyzeEach in OpenDIAWorkflow_test covers the skip.
+  add_test(NAME OpenDIA_library_error_stops_the_job
+    COMMAND $<TARGET_FILE:OpenDIA>
+      -in ${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_17_input.mzML ${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_1_input.mzML
+      -lib ${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
+      -out_dir ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA_library_error)
+  set_tests_properties(OpenDIA_library_error_stops_the_job PROPERTIES
+    PASS_REGULAR_EXPRESSION "at least 50 target-decoy pairs" FAIL_REGULAR_EXPRESSION "Run 2/2")
 endif()

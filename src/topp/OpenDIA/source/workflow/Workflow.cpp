@@ -366,6 +366,23 @@ namespace OpenMS::OpenDIA
   /// Mobility half width (1/K0) of the trace tensor; also tells the matched filter the tensor's mobility bin width.
   constexpr double TRACE_IM_HALF_WIDTH = 0.03;
 
+  std::vector<RunFailure> analyzeEach(std::size_t runs, const std::function<void(std::size_t)>& analyze)
+  {
+    std::vector<RunFailure> failures;
+    for (std::size_t r = 0; r < runs; ++r)
+    {
+      try
+      {
+        analyze(r);
+      }
+      catch (const RunDataError& error)
+      {
+        failures.push_back({r, error.what()});
+      }
+    }
+    return failures;
+  }
+
   std::vector<std::string> runFeatureNames()
   {
     std::vector<std::string> n;
@@ -712,6 +729,18 @@ namespace OpenMS::OpenDIA
       for (const auto& a : calibrated->anchors)
         if (a.used) anchors.emplace_back(a.precursor_id, a.run_rt);
       say("Calibration: passes=" + std::to_string(passes) + " used anchors=" + std::to_string(anchors.size()));
+      say("Calibration: stage1 anchors=" + std::to_string(calibrated->stage1_targets) + " map_excess=" +
+          std::to_string(calibrated->stage1_path_excess) + " stage1_spread_s=" + std::to_string(calibrated->stage1_excess_sigma_s) +
+          " stage3_spread_s=" + std::to_string(calibrated->stage1_sigma_s) + " stage3_half_window_s=" +
+          std::to_string(calibrated->stage3_half_window_s) + " stage3_anchors=" + std::to_string(calibrated->anchor_targets) +
+          " rt_spread_s=" + std::to_string(calibrated->rt_spread_s) + " rt_spread_share=" + std::to_string(calibrated->rt_spread_share) +
+          " rt_spread_points=" + std::to_string(calibrated->rt_spread_points) + " rt_map_sigma_s=" + std::to_string(calibrated->rt_map.sigma));
+      if (calibrated->rt_tolerance_run_share > CalibrationResult::WIDE_RT_TOLERANCE_SHARE)
+      {
+        say("WARNING: run " + path + ": the RT tolerance (" + std::to_string(calibrated->rt_tolerance_s) + " s) is " +
+            std::to_string(100.0 * calibrated->rt_tolerance_run_share) + " % of the run span. The RT evidence is weak and " +
+            "fewer precursors are likely to pass. Check that the library matches the sample.");
+      }
     }
     if (options_.im_tolerance_scale != 1.0 && result.calibration.has_im)
       result.calibration.im_tolerance *= options_.im_tolerance_scale;
