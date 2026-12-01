@@ -34,7 +34,7 @@ namespace OpenMS::OpenDIA
 
   struct FastaLibraryPaths
   {
-    std::string candidates;   ///< Survey library: every pair, top 6 predicted fragments (may be absent with K = 0).
+    std::string candidates;   ///< Survey library: every pair, top surveyFragments() predicted fragments (may be absent with K = 0).
     std::string survey;       ///< Survey statistics TSV (empty without prefilter).
     std::string library;      ///< Final library (N fragments), empty with survey_only.
     std::string search;       ///< Final search library (top 6), empty with survey_only.

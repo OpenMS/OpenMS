@@ -218,7 +218,8 @@ namespace OpenMS::OpenDIA
                       "\nmz=" + number(c.min_mz) + "-" + number(c.max_mz) + "\nfixed=" + join(c.fixed_mods) + "\nvariable=" +
                       join(c.variable_mods) + "\nmax_variable=" + std::to_string(c.max_variable_mods) + "\ninstrument=" + p.instrument +
                       "\nnce=" + number(p.nce) + "\nim=" + (p.predict_im ? "1" : "0") + "\nfragment_mz=" + number(f.min_mz) + "-" +
-                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\npredicted_survey=1\n" +
+                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\npredicted_survey=3\nsurvey_fragments=" +
+                      std::to_string(Preparation::surveyFragments(f)) + "\n" +
                       modelKey(p, "peptdeep_rt_dynamic.onnx") + modelKey(p, "peptdeep_ms2_dynamic.onnx") +
                       (p.predict_im ? modelKey(p, "peptdeep_ccs_dynamic.onnx") : std::string()) + "openms=" + VersionInfo::getVersion() +
                       " " + VersionInfo::getRevision() + "\n";
@@ -249,7 +250,8 @@ namespace OpenMS::OpenDIA
         return paths;
       }
     }
-    if (cached(paths.candidates, key))
+    // The survey library is complete with its side file (written before it).
+    if (cached(paths.candidates, key) && fs::exists(Preparation::surveyExtraPath(paths.candidates)))
     {
       say("FASTA library: reusing " + paths.candidates);
     }

@@ -413,7 +413,22 @@ namespace
     const auto survey_lib = OpenDIA::readParquetLibrary(survey);
     std::map<std::string, std::size_t> per_precursor;
     for (const auto& t : survey_lib.transitions) ++per_precursor[t.peptide_ref];
-    for (const auto& [id, count] : per_precursor) require(count <= 6, "at most 6 survey fragments");
+    // The survey library has the top SEARCH_FRAGMENTS (searched by the survey); the side file has the next ones up to
+    // the final library's count, so the final library predicts nothing again.
+    require(P::surveyFragments(fragments) == fragments.count && fragments.count > P::SEARCH_FRAGMENTS, "survey fragments");
+    for (const auto& [id, count] : per_precursor) require(count <= P::SEARCH_FRAGMENTS, "at most SEARCH_FRAGMENTS survey fragments");
+    std::map<std::uint64_t, std::size_t> extra_of;
+    OpenDIA::visitFragmentStore(P::surveyExtraPath(survey), [&](const OpenDIA::StoredFragment& f)
+    {
+      ++extra_of[f.precursor];
+      require(f.type == 'b' || f.type == 'y', "stored fragment type");
+    });
+    require(!extra_of.empty(), "the side file has fragments");
+    for (const auto& [precursor, n] : extra_of)
+    {
+      require(per_precursor.at(std::to_string(precursor)) == P::SEARCH_FRAGMENTS, "side file only past a full survey precursor");
+      require(n <= fragments.count - P::SEARCH_FRAGMENTS, "side file at most count - SEARCH_FRAGMENTS");
+    }
 
     const auto library = (dir / "final.parquet").string(), search = (dir / "final.search.parquet").string();
     const auto stats = P::writeFinalLibrary(survey, [](std::size_t k) { return k % 2 == 0; }, settings, fragments, library, search, {});
