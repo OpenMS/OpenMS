@@ -38,6 +38,7 @@
 
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <algorithm>
 #include <array>
@@ -3053,15 +3054,31 @@ namespace OpenMS
     // own decompression context, buffer and scan mask (as RawFrameReader does for the other loaders); the spectra
     // are handed to the consumer afterwards, one by one in (frame, window) order: the spectra and their order are
     // those of doing one frame after the other. Not with the converters of the Bruker SDK, which are called by one
-    // thread at a time.
+    // thread at a time. A batch holds the spectra of up to BATCH frames, whatever the number of threads, so the
+    // memory it takes grows with the number of peaks per frame, not with the length of the run.
     const bool sdk = dynamic_cast< ::BrukerTof2MzConverter*>(handle->tof2mz_converter.get()) != nullptr
                   || dynamic_cast< ::BrukerScan2InvIonMobilityConverter*>(handle->scan2inv_ion_mobility_converter.get()) != nullptr;
-    // the caller's parallel for (dia_ms2_parallel_for), else a team of our own
-    const bool caller_for = !sdk && eff.dia_ms2_parallel_for && eff.dia_ms2_parallel_for_slots > 1;
+    constexpr size_t BATCH = 256; // frames; a frame gives one spectrum per window of its group
+    [[maybe_unused]] size_t max_group_frames = 0;
+    for (const auto& [group, group_frames] : group_to_frames)
+    {
+      if (group_to_windows.count(group) > 0) max_group_frames = std::max(max_group_frames, group_frames.size());
+    }
+    // the caller's parallel for (dia_ms2_parallel_for), else a team of our own; from within a parallel region the
+    // own team would be nested (a single thread with the default OpenMP settings, too many threads otherwise), so
+    // the frames are decoded serially there
+    const bool caller_for = !sdk && static_cast<bool>(eff.dia_ms2_parallel_for);
     int n_dec = 1;
-    if (caller_for) n_dec = eff.dia_ms2_parallel_for_slots;
+    if (caller_for)
+    {
+      n_dec = std::max(1, eff.dia_ms2_parallel_for_slots);
+    }
 #ifdef _OPENMP
-    else if (!sdk) n_dec = eff.dia_ms2_decode_threads > 0 ? eff.dia_ms2_decode_threads : std::min(4, std::max(1, omp_get_max_threads()));
+    else if (!sdk && !omp_in_parallel())
+    {
+      n_dec = eff.dia_ms2_decode_threads > 0 ? eff.dia_ms2_decode_threads : std::min(4, std::max(1, omp_get_max_threads()));
+      n_dec = static_cast<int>(std::min({static_cast<size_t>(n_dec), BATCH, std::max<size_t>(1, max_group_frames)}));
+    }
 #endif
     struct DecodeSlot
     {
@@ -3075,15 +3092,9 @@ namespace OpenMS
       std::vector<char> in_window; // per scan of the frame: within the ion mobility limits of the window?
     };
     std::vector<DecodeSlot> slots(static_cast<size_t>(n_dec));
-    if (n_dec > 1)
-    {
-      for (DecodeSlot& s : slots)
-      {
-        s.context.reset(ZSTD_createDCtx());
-        s.buffer.resize(handle->get_decomp_buffer_size());
-      }
-    }
-    constexpr size_t BATCH = 256; // frames; a frame gives one spectrum per window of its group
+    // With one slot, decode() uses the decompression context and buffer of the handle. With more, every slot gets
+    // its own when it decodes its first frame, so slots that a caller's loop never uses take no memory.
+    const bool own_contexts = n_dec > 1 || caller_for;
 
     for (const auto& [group, frame_ids] : group_to_frames)
     {
@@ -3091,7 +3102,7 @@ namespace OpenMS
       if (wit == group_to_windows.end()) continue;
       const auto& dia_windows = wit->second;
       const auto& ids = frame_ids;   // OpenMP cannot capture a structured binding
-      const size_t batch = n_dec > 1 ? BATCH : 1;
+      const size_t batch = (n_dec > 1 || caller_for) ? BATCH : 1;
       std::vector<std::vector<MSSpectrum>> out(batch); // per frame of the batch: the spectrum of each window (empty = none)
 
       // Every frame is decoded once and split into the windows of its group. Each window still gets
@@ -3105,6 +3116,12 @@ namespace OpenMS
           std::vector<MSSpectrum>& specs = out[i - b0];
           specs.clear();
           if (frame.num_peaks == 0) return;
+          if (own_contexts && !s.context)
+          {
+            s.context.reset(ZSTD_createDCtx());
+            if (!s.context) throw std::bad_alloc();
+            s.buffer.resize(handle->get_decomp_buffer_size());
+          }
           s.decoded.decode(*handle, frame, /*order_by_mz=*/true, s.context.get(), s.buffer.empty() ? nullptr : s.buffer.data());
           specs.resize(dia_windows.size());
           for (size_t w = 0; w < dia_windows.size(); ++w)
@@ -3129,7 +3146,42 @@ namespace OpenMS
         };
         if (caller_for)
         {
-          eff.dia_ms2_parallel_for(static_cast<long>(b1 - b0), [&](long k, int slot) { sliceFrame(b0 + static_cast<size_t>(k), slots[static_cast<size_t>(slot)]); });
+          // The caller's loop runs the body on its threads: an exception must not leave the body (in an OpenMP
+          // construct that calls std::terminate), so the first one is kept and rethrown once the loop has returned.
+          // A slot out of range, or an index the loop leaves out, is the caller's error and reported as such.
+          const long n = static_cast<long>(b1 - b0);
+          std::vector<char> done(b1 - b0, 0);
+          std::exception_ptr error = nullptr;
+          std::mutex error_mutex;
+          const std::function<void(long, int)> body = [&](long k, int slot)
+          {
+            try
+            {
+              if (k < 0 || k >= n || slot < 0 || static_cast<size_t>(slot) >= slots.size())
+              {
+                throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                  "dia_ms2_parallel_for called its body with index " + std::to_string(k) + " and slot " + std::to_string(slot)
+                  + ", but the index must be less than " + std::to_string(n) + " and the slot less than "
+                  + std::to_string(slots.size()) + " (dia_ms2_parallel_for_slots)");
+              }
+              sliceFrame(b0 + static_cast<size_t>(k), slots[static_cast<size_t>(slot)]);
+              done[static_cast<size_t>(k)] = 1;
+            }
+            catch (...)
+            {
+              std::lock_guard<std::mutex> lock(error_mutex);
+              if (!error) error = std::current_exception();
+            }
+          };
+          callConsumer([&] { eff.dia_ms2_parallel_for(n, body); });
+          if (error) std::rethrow_exception(error);
+          const auto missing = std::find(done.begin(), done.end(), 0);
+          if (missing != done.end())
+          {
+            throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+              "dia_ms2_parallel_for returned without calling its body for index " + std::to_string(missing - done.begin())
+              + " of " + std::to_string(n));
+          }
         }
         else if (n_dec > 1)
         {
