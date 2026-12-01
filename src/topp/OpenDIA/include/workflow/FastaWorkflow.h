@@ -17,7 +17,7 @@
 
 namespace OpenMS::OpenDIA
 {
-  /// Default FastaLibraryOptions::survey_runs (PLAN_SURVEY_SPEED_IM B; 0 = every run).
+  /// Default FastaLibraryOptions::survey_runs (0 = every run). A subset is opt-in: on small run sets every subset tested lost identifications.
   constexpr std::size_t SURVEY_RUNS_DEFAULT = 0;
 
   /// Settings of a FASTA library.
@@ -42,6 +42,14 @@ namespace OpenMS::OpenDIA
     does not depend on the input order or the directory), ties by input position. Returns input positions.
   */
   std::vector<std::size_t> surveyOrder(const std::vector<std::string>& runs);
+
+  /**
+    @brief Calls @p survey(r) for the runs in surveyOrder() until min(@p survey_runs, runs) calls returned (0 = every run).
+    A call that throws RunDataError is reported to @p failed and the next run replaces it. If no run could be surveyed,
+    the last RunDataError is rethrown. Other exceptions pass through. Returns the number of surveyed runs.
+  */
+  std::size_t surveyRuns(const std::vector<std::string>& runs, std::size_t survey_runs, const std::function<void(std::size_t)>& survey,
+                         const std::function<void(std::size_t, const RunDataError&)>& failed);
 
   struct FastaLibraryPaths
   {

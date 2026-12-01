@@ -323,31 +323,14 @@ namespace OpenMS::OpenDIA
           features.precision(9);
           features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
         }
-        std::size_t surveyed = 0;
-        const auto order = surveyOrder(runs);
         const std::size_t wanted = options.survey_runs == 0 ? runs.size() : std::min(options.survey_runs, runs.size());
         if (wanted < runs.size())
           say("FASTA survey: " + std::to_string(wanted) + " of " + std::to_string(runs.size()) + " runs (-fasta_library:survey_runs, 0 = every run)");
-        for (std::size_t o = 0; o < order.size() && surveyed < wanted; ++o)
+        surveyRuns(runs, options.survey_runs, [&](std::size_t r)
         {
-          const std::size_t r = order[o];
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
           RunAnalysis analysis(lib, run_options, [&](const std::string& line) { say("  " + line); });
-          RunAnalysis::Survey s;
-          try
-          {
-            s = analysis.survey(runs[r]);
-          }
-          catch (const RunDataError& error)
-          {
-            // One run whose data cannot be surveyed (for example too few calibration anchors) does not stop the others.
-            // Every other error stops the job.
-            // The survey statistic then comes from the other runs.
-            say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
-            if (o + 1 == order.size() && surveyed == 0) throw;
-            continue;
-          }
-          ++surveyed;
+          const RunAnalysis::Survey s = analysis.survey(runs[r]);
           for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           {
             auto& best = lib.precursors[i].decoy ? best_decoy[pair_of[i]] : best_target[pair_of[i]];
@@ -358,7 +341,12 @@ namespace OpenMS::OpenDIA
                        << c.coelution << '\t' << c.transition_support << '\t' << c.matched_scans << '\t' << c.apex_rt_error_seconds << '\t'
                        << c.fwhm_seconds << '\t' << c.apex_intensity << '\t' << c.area << '\t' << c.peaks_in_window << '\n';
           }
-        }
+        },
+        [&](std::size_t r, const RunDataError& error)
+        {
+          // The survey statistic then comes from the other runs.
+          say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
+        });
         std::vector<std::string> traml(pairs);
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           if (!lib.precursors[i].decoy) traml[pair_of[i]] = lib.precursors[i].sequence + "/" + std::to_string(lib.precursors[i].charge);
@@ -494,6 +482,31 @@ namespace OpenMS::OpenDIA
     std::vector<std::size_t> order;
     for (const auto& [hash, r] : keyed) order.push_back(r);
     return order;
+  }
+
+  std::size_t surveyRuns(const std::vector<std::string>& runs, std::size_t survey_runs, const std::function<void(std::size_t)>& survey,
+                         const std::function<void(std::size_t, const RunDataError&)>& failed)
+  {
+    const auto order = surveyOrder(runs);
+    const std::size_t wanted = survey_runs == 0 ? runs.size() : std::min(survey_runs, runs.size());
+    std::size_t surveyed = 0;
+    for (std::size_t o = 0; o < order.size() && surveyed < wanted; ++o)
+    {
+      try
+      {
+        survey(order[o]);
+      }
+      catch (const RunDataError& error)
+      {
+        // One run whose data cannot be surveyed (for example too few calibration anchors) does not stop the others.
+        // Every other error stops the job.
+        failed(order[o], error);
+        if (o + 1 == order.size() && surveyed == 0) throw;
+        continue;
+      }
+      ++surveyed;
+    }
+    return surveyed;
   }
 
   void checkFastaRuns(const FastaLibraryOptions& options, const std::vector<std::string>& runs, const FastaLibraryPaths& paths)

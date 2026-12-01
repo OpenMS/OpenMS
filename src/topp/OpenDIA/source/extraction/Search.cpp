@@ -472,37 +472,65 @@ namespace OpenMS::OpenDIA
     if (unit_matches_.size() < units_.size())
     {
       unit_matches_.resize(units_.size());
+      unit_bucket_begin_.resize(units_.size());
     }
     const std::ptrdiff_t unit_count = static_cast<std::ptrdiff_t>(units_.size());
+    // Merge buckets: candidate modulo buckets. Each unit groups its matches by bucket (stable), so the merge thread of a
+    // bucket reads only the matches of its own candidates.
 #ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 1) if(unit_count > 1)
+    const std::uint32_t buckets = static_cast<std::uint32_t>(std::max(1, omp_get_max_threads()));
+#else
+    const std::uint32_t buckets = 1;
 #endif
-    for (std::ptrdiff_t u = 0; u < unit_count; ++u)
-    {
-      const auto [cell_order, chunk] = units_[static_cast<std::size_t>(u)];
-      std::vector<Match>& matches = unit_matches_[static_cast<std::size_t>(u)];
-      matches.clear();
-      const GridCell& cell = batch_cells_[cell_order];
-      matchChunk_(cell, grid_lanes_[cell.lane].chunks[chunk], matches);
-    }
-    lap(match_s_);
-    // Merge in unit order, each thread for its own candidates (candidate modulo the thread count): every candidate
-    // gets its matches in unit order, as in a serial merge. A (cell, fragment) has at most one match, so the order
-    // within a candidate does not change any result anyway.
 #ifdef _OPENMP
 #pragma omp parallel if(unit_count > 1)
 #endif
     {
+      std::vector<Match> scratch;
+      std::vector<std::uint32_t> next;
 #ifdef _OPENMP
-      const std::uint32_t threads = static_cast<std::uint32_t>(omp_get_num_threads()), self = static_cast<std::uint32_t>(omp_get_thread_num());
-#else
-      const std::uint32_t threads = 1, self = 0;
+#pragma omp for schedule(dynamic, 1)
 #endif
+      for (std::ptrdiff_t u = 0; u < unit_count; ++u)
+      {
+        const auto [cell_order, chunk] = units_[static_cast<std::size_t>(u)];
+        std::vector<Match>& matches = unit_matches_[static_cast<std::size_t>(u)];
+        std::vector<std::uint32_t>& begin = unit_bucket_begin_[static_cast<std::size_t>(u)];
+        matches.clear();
+        const GridCell& cell = batch_cells_[cell_order];
+        matchChunk_(cell, grid_lanes_[cell.lane].chunks[chunk], matches);
+        begin.assign(buckets + 1, 0);
+        if (buckets == 1)
+        {
+          begin[1] = static_cast<std::uint32_t>(matches.size());
+          continue;
+        }
+        // Counting sort by bucket, stable: the matches of a candidate keep their order.
+        for (const Match& match : matches) ++begin[match.candidate % buckets + 1];
+        for (std::uint32_t b = 0; b < buckets; ++b) begin[b + 1] += begin[b];
+        scratch.resize(matches.size());
+        next.assign(begin.begin(), begin.end() - 1);
+        for (const Match& match : matches) scratch[next[match.candidate % buckets]++] = match;
+        matches.swap(scratch);
+      }
+    }
+    lap(match_s_);
+    // Merge in unit order, one bucket per iteration: every candidate gets its matches in unit order, as in a serial
+    // merge, and a thread reads only the matches of its bucket. A (cell, fragment) has at most one match, so the order
+    // within a candidate does not change any result anyway.
+    const std::ptrdiff_t bucket_count = static_cast<std::ptrdiff_t>(buckets);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static, 1) if(unit_count > 1 && bucket_count > 1)
+#endif
+    for (std::ptrdiff_t b = 0; b < bucket_count; ++b)
+    {
       for (std::size_t u = 0; u < units_.size(); ++u)
       {
-        for (const Match& match : unit_matches_[u])
+        const std::vector<Match>& matches = unit_matches_[u];
+        const std::vector<std::uint32_t>& begin = unit_bucket_begin_[u];
+        for (std::uint32_t m = begin[static_cast<std::size_t>(b)]; m < begin[static_cast<std::size_t>(b) + 1]; ++m)
         {
-          if (match.candidate % threads == self) entries_[match.candidate].push_back(match.entry);
+          entries_[matches[m].candidate].push_back(matches[m].entry);
         }
       }
     }

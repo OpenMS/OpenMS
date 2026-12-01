@@ -837,9 +837,10 @@ namespace OpenMS::OpenDIA::Preparation
     {
       const std::function<bool(std::size_t)>& keep;
       const std::size_t lead;
+      const std::size_t ions;  ///< Fragments per precursor in the survey library plus the side file (at most).
       std::vector<Record> records;
       std::size_t last = SIZE_MAX, seen = 0;
-      Collector(const std::function<bool(std::size_t)>& k, std::size_t l) : keep(k), lead(l) {}
+      Collector(const std::function<bool(std::size_t)>& k, std::size_t l, std::size_t n) : keep(k), lead(l), ions(n) {}
       void reset() override { records.clear(); last = SIZE_MAX; seen = 0; }
       bool kept = false;
       void fragment(const FragmentView& f, const PrecursorView& c) override
@@ -862,6 +863,7 @@ namespace OpenMS::OpenDIA::Preparation
           rec.rt = c.rt;
           rec.im = c.drift_time;
           rec.charge = c.charge;
+          rec.ions.reserve(ions);  // Exact size for a full precursor: no push_back growth past it.
           records.push_back(std::move(rec));
         }
         if (!kept) return;
@@ -870,7 +872,7 @@ namespace OpenMS::OpenDIA::Preparation
         records.back().ions.push_back({f.product_mz, static_cast<float>(f.library_intensity), f.fragment_nr, f.fragment_charge,
                                        f.fragment_type.front()});
       }
-    } collector(keep, lead);
+    } collector(keep, lead, surveyFragments(fragments));
     // The decoy flag is implied by the ID (odd = decoy).
     visitParquetLibrary(survey, collector);
     // The fragments past the searched ones, from the side file, after those of the survey library (same order as predicted).

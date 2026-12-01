@@ -216,7 +216,8 @@ namespace OpenMS::OpenDIA
     std::vector<std::size_t> candidates_by_mz_;
     std::vector<GridCell> batch_cells_;
     std::vector<std::pair<std::size_t, std::size_t>> units_;  ///< (batch cell, lane chunk) work units of a batch.
-    std::vector<std::vector<Match>> unit_matches_;
+    std::vector<std::vector<Match>> unit_matches_;  ///< Per unit, grouped by merge bucket (candidate modulo buckets).
+    std::vector<std::vector<std::uint32_t>> unit_bucket_begin_;  ///< Per unit, start of every bucket in unit_matches_ (buckets + 1).
     std::vector<GridPoint> grid_points_;
     std::vector<GridLane> grid_lanes_;
     std::map<std::vector<std::pair<double, double>>, std::size_t> lane_indices_;
