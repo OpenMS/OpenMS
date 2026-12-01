@@ -102,12 +102,8 @@ namespace OpenMS
     return locations; // both empty: OpenSSL's default locations (CURL_CA_FALLBACK)
   }
 
-  void CurlInit::setUpCACertificates(void* easy_handle)
+  const CurlInit::CALocations& CurlInit::caLocations()
   {
-    if (easy_handle == nullptr)
-    {
-      return;
-    }
 #if LIBCURL_VERSION_NUM >= 0x075400 // 7.84.0: CURLINFO_CAINFO and CURLINFO_CAPATH
     static const CALocations locations = []
     {
@@ -142,13 +138,30 @@ namespace OpenMS
       }
       return chosen;
     }();
+#else
+    static const CALocations locations; // the built-in locations are kept
+#endif
+    return locations;
+  }
+
+  void CurlInit::setUpCACertificates(void* easy_handle)
+  {
+    if (easy_handle == nullptr)
+    {
+      return;
+    }
+    const CALocations& locations = caLocations();
     if (locations.use_builtin)
     {
       return;
     }
     CURL* easy = static_cast<CURL*>(easy_handle);
-    curl_easy_setopt(easy, CURLOPT_CAINFO, locations.file.empty() ? static_cast<const char*>(nullptr) : locations.file.c_str());
-    curl_easy_setopt(easy, CURLOPT_CAPATH, locations.directory.empty() ? static_cast<const char*>(nullptr) : locations.directory.c_str());
-#endif
+    const char* file = locations.file.empty() ? nullptr : locations.file.c_str();
+    const char* directory = locations.directory.empty() ? nullptr : locations.directory.c_str();
+    curl_easy_setopt(easy, CURLOPT_CAINFO, file);
+    curl_easy_setopt(easy, CURLOPT_CAPATH, directory);
+    // an HTTPS proxy (e.g. from https_proxy) is verified with its own CA options, whose default is the same bundle
+    curl_easy_setopt(easy, CURLOPT_PROXY_CAINFO, file);
+    curl_easy_setopt(easy, CURLOPT_PROXY_CAPATH, directory);
   }
 }

@@ -42,14 +42,24 @@ namespace OpenMS
       is /etc/pki/tls/certs/ca-bundle.crt), then looks for a file that does not exist, and every HTTPS transfer fails with
       CURLE_SSL_CACERT_BADFILE. In that case only, this sets CURLOPT_CAINFO and CURLOPT_CAPATH of @p easy_handle as
       chooseCALocations() decides. Where libcurl's built-in locations exist, or it has none (e.g. Schannel on Windows),
-      the handle is left as it is.
+      the handle is left as it is. The CA options for an HTTPS proxy (CURLOPT_PROXY_CAINFO, CURLOPT_PROXY_CAPATH) are set
+      the same way, as libcurl's default for them is the same built-in bundle.
 
-      The choice is made once per process. Call this for every new handle, before its transfer starts.
+      The choice (caLocations()) is made once per process. Call this for every new handle, before its transfer starts.
 
       @param easy_handle The libcurl easy handle (a CURL*, passed as void* to keep curl.h out of this header); nullptr is
              ignored
     */
     OPENMS_DLLAPI static void setUpCACertificates(void* easy_handle);
+
+    /**
+      @brief The CA certificates setUpCACertificates() gives libcurl handles in this process
+
+      Made once, from libcurl's built-in locations, SSL_CERT_FILE, SSL_CERT_DIR and commonCAFiles() (see
+      chooseCALocations()). Also for libcurl handles that OpenMS does not make itself, e.g. those of the AWS SDK behind
+      S3InputSource. With a libcurl older than 7.84, which cannot report its built-in locations, they are kept.
+    */
+    OPENMS_DLLAPI static const CALocations& caLocations();
 
     /**
       @brief Decides where libcurl takes the CA certificates from (the logic of setUpCACertificates())

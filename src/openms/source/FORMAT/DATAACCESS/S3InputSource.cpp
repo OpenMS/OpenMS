@@ -13,9 +13,11 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/DecompressingInputStream.h>
+#include <OpenMS/SYSTEM/CurlInit.h>
 
 #ifdef OPENMS_WITH_ARROW_S3
 #include <arrow/buffer.h>
+#include <arrow/filesystem/filesystem.h>
 #include <arrow/filesystem/s3fs.h>
 #include <arrow/io/buffered.h>
 #include <arrow/io/interfaces.h>
@@ -54,6 +56,19 @@ namespace OpenMS
       static std::once_flag once;
       static arrow::Status status;
       std::call_once(once, [] {
+        // The AWS SDK makes its own libcurl handles, with libcurl's built-in CA bundle, which may not exist here (e.g.
+        // in the Linux wheels, see CurlInit::setUpCACertificates()): give its clients the same CA certificates. Arrow
+        // reads them when it makes a client, so before the first one. Arrow cannot be told to clear the built-in
+        // locations, so OpenSSL's default locations (no file and no directory found) cannot be passed on.
+        const CurlInit::CALocations& ca = CurlInit::caLocations();
+        if (!ca.use_builtin && (!ca.file.empty() || !ca.directory.empty()))
+        {
+          arrow::fs::FileSystemGlobalOptions global_options;
+          global_options.tls_ca_file_path = ca.file;
+          global_options.tls_ca_dir_path = ca.directory;
+          status = arrow::fs::Initialize(global_options);
+          if (!status.ok()) { return; }
+        }
         status = arrow::fs::EnsureS3Initialized();
         if (!status.ok()) { return; }
         status = arrow::fs::S3FileSystem::Make(arrow::fs::S3Options::Anonymous()).status();
