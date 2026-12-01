@@ -463,11 +463,17 @@ jobs:
             --license-file boost=${{ github.workspace }}/cmake/third_party_licenses/homebrew/boost/LICENSE_1_0.txt
           # The onnxruntime keg has only Microsoft's LICENSE, but Homebrew compiles further libraries into
           # libonnxruntime (pytorch cpuinfo, FlatBuffers, SafeInt, Microsoft GSL, date, ...), whose texts ONNX
-          # Runtime lists in its ThirdPartyNotices.txt: add that of the bundled version. (On Linux and Windows
-          # these libraries are vcpkg ports of their own, with their own license files.)
+          # Runtime lists in its ThirdPartyNotices.txt: add that of the bundled version, taken from ONNX Runtime's
+          # Python wheel of that version (any platform's: the file is the same). (On Linux and Windows these
+          # libraries are vcpkg ports of their own, with their own license files.)
           ORT_VERSION=$(basename "$(realpath "$(brew --prefix onnxruntime)")" | sed 's/_.*//')
-          curl -fsSL --retry 3 "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ORT_VERSION}/ThirdPartyNotices.txt" \
-            -o ${{ github.workspace }}/install/share/OpenMS/LICENSES/homebrew/onnxruntime/ThirdPartyNotices.txt
+          python3 -m venv "$RUNNER_TEMP/ort-notices"
+          "$RUNNER_TEMP/ort-notices/bin/pip" download --quiet --no-deps --only-binary=:all: --implementation cp \
+            --python-version 3.13 --platform manylinux_2_28_x86_64 --dest "$RUNNER_TEMP/ort-notices/wheel" \
+            "onnxruntime==${ORT_VERSION}"
+          ORT_NOTICES=${{ github.workspace }}/install/share/OpenMS/LICENSES/homebrew/onnxruntime/ThirdPartyNotices.txt
+          unzip -p "$RUNNER_TEMP"/ort-notices/wheel/onnxruntime-"${ORT_VERSION}"-*.whl onnxruntime/ThirdPartyNotices.txt > "$ORT_NOTICES"
+          test -s "$ORT_NOTICES"
           # THIRD-PARTY-NOTICES.txt again, now with the licenses collected above.
           cmake -DSHARE_DIR=${{ github.workspace }}/install/share/OpenMS \
             -P ${{ github.workspace }}/cmake/third_party_notices.cmake
