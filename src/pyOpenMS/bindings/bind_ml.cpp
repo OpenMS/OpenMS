@@ -244,7 +244,8 @@ namespace
             .def("predictMS2", [](PeptDeepMS2Inference& self, nb::handle peptides, nb::handle charges, nb::handle nce,
                                   nb::handle instrument) {
                 const std::vector<std::string> seqs = peptdeepPeptides(peptides);
-                const std::vector<float> z = perPeptide<float>(charges, seqs.size(), "charges");
+                const std::vector<int> whole = perPeptideCharge(charges, seqs.size()); // as predictSpectra()
+                const std::vector<float> z(whole.begin(), whole.end());
                 const std::vector<float> nces = perPeptide<float>(nce, seqs.size(), "nce");
                 const std::vector<int64_t> instruments = peptdeepInstrumentIndices(instrument, seqs.size());
                 std::vector<std::vector<float>> predictions;
@@ -340,21 +341,22 @@ namespace
         // -----------------------------------------------------------------------
         nb::class_<PeptDeepCCSInference>(m, "PeptDeepCCSInference",
             "Predicts collisional cross sections (CCS, in Å²) with the PeptDeep (AlphaPeptDeep) CCS model. "
-            "IMTypes.ccsToOneOverK0() converts them to reduced inverse ion mobility (1/K0).")
+            "IMTypes.ccsToOneOverK0(ccs, mz, charge) converts them to reduced inverse ion mobility (1/K0).")
             .def("__init__", [](PeptDeepCCSInference* self, std::optional<std::string> model_path, int threads, size_t batch_size) {
                 const std::string path = model_path ? *model_path : peptdeepDefaultModel("ccs");
                 new (self) PeptDeepCCSInference(path, threads, batch_size);
             }, "model_path"_a = nb::none(), "threads"_a = 4, "batch_size"_a = 500, PEPTDEEP_INIT_DOC)
             .def("predictCCS", [](PeptDeepCCSInference& self, nb::handle peptides, nb::handle charges) {
                 const std::vector<std::string> seqs = peptdeepPeptides(peptides);
-                const std::vector<float> z = perPeptide<float>(charges, seqs.size(), "charges");
+                const std::vector<int> whole = perPeptideCharge(charges, seqs.size()); // as predictSpectra()
+                const std::vector<float> z(whole.begin(), whole.end());
                 std::vector<float> ccs;
                 {
                     nb::gil_scoped_release release;
                     ccs = self.predictCCS(seqs, z);
                 }
                 return floatArray(std::move(ccs));
-            }, "peptides"_a, "charges"_a, "CCS in Å² (float32 array, one per peptide); charges: one for all peptides or one each")
+            }, "peptides"_a, "charges"_a, "CCS in Å² (float32 array, one per peptide); charges: positive whole numbers, one for all peptides or one each")
             ;
 #else
         m.attr("HAS_ONNX") = false;

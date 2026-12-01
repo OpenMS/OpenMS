@@ -76,7 +76,7 @@ namespace OpenMS
           std::to_string(output_count));
       }
 
-      float* output = output_tensors.front().GetTensorMutableData<float>();
+      float* output = ML::Internal::floatOutput(output_tensors.front());
 
       for (size_t j = 0; j < n; ++j)
       {

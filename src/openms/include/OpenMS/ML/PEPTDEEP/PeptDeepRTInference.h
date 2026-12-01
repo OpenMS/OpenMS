@@ -43,7 +43,7 @@ namespace OpenMS
          * @param peptides A vector of peptide strings. Supports OpenMS AASequence modification notation (e.g., "PEPTIDEK", "M(Oxidation)PEP").
          * @return A vector of predicted RT values corresponding to the input peptides. These are peptdeep's
          *         normalised retention times -- the fraction of the gradient at which a peptide elutes, about
-         *         0 to 1 -- not seconds and not iRT (e.g. the iRT peptides LGGNETQVR, iRT -24.9, and
+         *         0 to 1 -- not seconds and not iRT (e.g. the iRT peptides LGGNEQVTR, iRT -24.9, and
          *         LFLQFGAQGSPFLK, iRT 100, are predicted at 0.07 and 0.86). Map them onto a run's retention
          *         times by calibration (e.g. a linear or LOWESS fit against identified peptides).
          * @throws Exception::IllegalArgument if peptides is empty, size constraints fail, or a sequence is chemically invalid.

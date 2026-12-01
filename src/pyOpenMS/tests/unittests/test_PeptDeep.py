@@ -84,14 +84,15 @@ def fake_models(tmp_path, monkeypatch):
     monkeypatch.setenv("PYOPENMS_MODEL_URL", server.as_uri())
     monkeypatch.setenv("PYOPENMS_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.delenv("PYOPENMS_PEPTDEEP_MODEL_DIR", raising=False)
-    return {"payload": payload, "server": server, "cache": tmp_path / "cache" / "models", "share": share}
+    return {"payload": payload, "sha256": sha256, "server": server, "cache": tmp_path / "cache" / "models",
+            "share": share}
 
 
 def test_download_on_first_use(fake_models, monkeypatch):
     path = Path(models.peptdeep_model_path("fake_model.onnx"))
-    assert path == fake_models["cache"] / "fake_model.onnx"
+    assert path == fake_models["cache"] / fake_models["sha256"][:16] / "fake_model.onnx"
     assert path.read_bytes() == fake_models["payload"]
-    assert not list(fake_models["cache"].glob("*.part"))
+    assert not list(fake_models["cache"].rglob("*.part"))
 
     # the second time, the cached file is used without downloading
     def no_download(*args):
@@ -101,17 +102,55 @@ def test_download_on_first_use(fake_models, monkeypatch):
 
 
 def test_corrupted_cache_is_replaced(fake_models):
-    fake_models["cache"].mkdir(parents=True)
-    (fake_models["cache"] / "fake_model.onnx").write_bytes(b"truncated")
+    cached = fake_models["cache"] / fake_models["sha256"][:16] / "fake_model.onnx"
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(b"truncated")
     path = models.peptdeep_model_path("fake_model.onnx")
-    assert Path(path).read_bytes() == fake_models["payload"]
+    assert Path(path) == cached
+    assert cached.read_bytes() == fake_models["payload"]
+
+
+def test_cache_is_keyed_by_checksum(fake_models):
+    """A model of the same name with another checksum (another pyOpenMS version sharing the cache) is kept apart."""
+    other = fake_models["cache"] / ("0" * 16) / "fake_model.onnx"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"another version's model")
+    path = Path(models.peptdeep_model_path("fake_model.onnx"))
+    assert path != other and path.read_bytes() == fake_models["payload"]
+    assert other.read_bytes() == b"another version's model"
+
+
+def test_oversized_download_is_aborted(fake_models, monkeypatch):
+    monkeypatch.setattr(models, "MAX_MODEL_BYTES", 4)
+    with pytest.raises(RuntimeError, match="exceeds 4 bytes"):
+        models.peptdeep_model_path("fake_model.onnx")
+    assert not [p for p in fake_models["cache"].rglob("*") if p.is_file()]
+
+
+def test_unreadable_share_copy_is_skipped(fake_models, monkeypatch):
+    """A copy that cannot be read (e.g. no permission) is passed over for the next place, not an error."""
+    share_copy = fake_models["share"] / "models" / "fake_model.onnx"
+    share_copy.write_bytes(fake_models["payload"])
+    real_sha256 = models._sha256
+
+    def unreadable(path):
+        if Path(path) == share_copy:
+            raise PermissionError("Permission denied")
+        return real_sha256(path)
+    monkeypatch.setattr(models, "_sha256", unreadable)
+    path = Path(models.peptdeep_model_path("fake_model.onnx"))
+    assert path == fake_models["cache"] / fake_models["sha256"][:16] / "fake_model.onnx"
+    # without a download to fall back to, the error names the unreadable copy
+    path.unlink()
+    with pytest.raises(RuntimeError, match="Permission denied"):
+        models.peptdeep_model_path("fake_model.onnx", download=False)
 
 
 def test_download_with_wrong_checksum_is_discarded(fake_models):
     (fake_models["server"] / "fake_model.onnx").write_bytes(b"tampered")
     with pytest.raises(RuntimeError, match="SHA256"):
         models.peptdeep_model_path("fake_model.onnx")
-    assert not fake_models["cache"].exists() or not list(fake_models["cache"].iterdir())
+    assert not [p for p in fake_models["cache"].rglob("*") if p.is_file()]
 
 
 def test_download_failure_explains_what_to_do(fake_models):
@@ -290,13 +329,16 @@ def test_predict_spectra_modloss(ms2):
 @needs_onnx
 @pytest.mark.skipif(not (CLASS_TEST_DATA / "peptdeep_ms2_layout_4channels.onnx").exists(),
                     reason="needs the OpenMS source tree")
-@pytest.mark.parametrize("fixture", ["peptdeep_ms2_layout_4channels.onnx", "peptdeep_ms2_layout_short.onnx"])
-def test_incompatible_model_layout_is_refused(fixture):
-    """A model (model_path) whose output is not PeptDeep's 8-channel layout raises instead of mislabelling ions."""
+@pytest.mark.parametrize("fixture, message", [("peptdeep_ms2_layout_4channels.onnx", "MS2 model predicts"),
+                                              ("peptdeep_ms2_layout_short.onnx", "MS2 model predicts"),
+                                              ("peptdeep_ms2_layout_float16.onnx", "read float32")])
+def test_incompatible_model_layout_is_refused(fixture, message):
+    """A model (model_path) whose output is not PeptDeep's 8-channel float32 layout raises instead of mislabelling
+    ions or reading float16 values as float32."""
     model = oms.PeptDeepMS2Inference(str(CLASS_TEST_DATA / fixture), threads=1)
-    with pytest.raises(RuntimeError, match="MS2 model predicts"):
+    with pytest.raises(RuntimeError, match=message):
         model.predictMS2("PEPTIDEK", 2)
-    with pytest.raises(RuntimeError, match="MS2 model predicts"):
+    with pytest.raises(RuntimeError, match=message):
         model.predictSpectra("PEPTIDEK", 2, modloss=False)
 
 
@@ -317,6 +359,11 @@ def test_to_spectrum(ms2):
     assert oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", 2, flat).size() == ms2.predictSpectra("PEPTIDEK", 2)[0].size()
     with pytest.raises(ValueError, match=r"has 56 values, but a prediction for a peptide of 9 residues"):
         oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEKK", 2, flat)
+    # a one-residue peptide has no cleavage position: the precursor only, also within a batch
+    single, other = ms2.predictSpectra(["K", "PEPTIDEK"], [1, 2], instrument="Lumos")
+    assert single.size() == 0 and len(single.getPrecursors()) == 1
+    assert other.size() == ms2.predictSpectra("PEPTIDEK", 2, instrument="Lumos")[0].size()
+    assert oms.PeptDeepMS2Inference.toSpectrum("K", 1, []).size() == 0
 
 
 @needs_onnx
@@ -366,6 +413,11 @@ def test_charge_and_scalar_forms(ms2):
             ms2.predictSpectra("PEPTIDEK", bad)
     with pytest.raises(ValueError, match="positive whole number"):
         oms.PeptDeepMS2Inference.toSpectrum("PEPTIDEK", float("inf"), np.zeros((7, 8), dtype=np.float32))
+    # predictMS2 takes the charges as predictSpectra does, rather than passing 2.5 to the model
+    np.testing.assert_array_equal(ms2.predictMS2("PEPTIDEK", 2.0)[0], ms2.predictMS2("PEPTIDEK", 2)[0])
+    for bad in (2.5, 0):
+        with pytest.raises(ValueError, match="positive whole number"):
+            ms2.predictMS2("PEPTIDEK", bad)
 
 
 @needs_onnx
@@ -402,6 +454,7 @@ def test_predict_ms2_matches_reference(ms2):
     with open(CLASS_TEST_DATA / "proteomicsml_test_data_ms2_predicted_intensities.csv") as f:
         for r in csv.DictReader(f):
             value = preds[int(r["row_id"])][int(r["fragment_position"]), int(r["ion_index"])]
+            assert np.isfinite(value)
             max_error = max(max_error, abs(value - float(r["intensity_onnx"])))
     assert max_error < 1e-4
 
@@ -410,7 +463,7 @@ def test_predict_ms2_matches_reference(ms2):
 def test_predict_rt():
     rt_model = oms.PeptDeepRTInference(_model("rt"), threads=2)
     # iRT peptides in elution order (iRT -24.9, 0.2, 28.7, 100)
-    peps = ["LGGNETQVR", "GAGSSEPVTGLDAK", "TPVITGAPYEYR", "LFLQFGAQGSPFLK"]
+    peps = ["LGGNEQVTR", "GAGSSEPVTGLDAK", "TPVITGAPYEYR", "LFLQFGAQGSPFLK"]
     rt = rt_model.predictRT(peps)
     assert rt.dtype == np.float32 and rt.shape == (4,)
     assert np.all(np.diff(rt) > 0)
@@ -424,6 +477,13 @@ def test_predict_ccs():
     assert ccs.shape == (2,)
     assert np.all((ccs > 200) & (ccs < 1000))  # Å²
     assert ccs[1] > ccs[0]
+    with pytest.raises(ValueError, match="positive whole number"):
+        ccs_model.predictCCS(["PEPTIDEK"], [2.5])
+    # to 1/K0 and back with the IMTypes conversion the docstring names
+    mz = oms.AASequence.fromString("PEPTIDEK").getMZ(2)
+    k0 = oms.IMTypes.ccsToOneOverK0(float(ccs[0]), mz, 2)
+    assert 0.5 < k0 < 1.6
+    assert oms.IMTypes.oneOverK0ToCCS(k0, mz, 2) == pytest.approx(ccs[0], rel=1e-6)
 
 
 def test_unavailable_predictors_explain_themselves():
