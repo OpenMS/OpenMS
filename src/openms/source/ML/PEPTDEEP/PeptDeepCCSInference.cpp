@@ -65,18 +65,7 @@ namespace OpenMS
       ML::PeptDeepInputBatch batch = ML::PeptDeepInputBuilder::buildPrecursorBatch(chunk_peptides, chunk_charges, prepared.config);
       auto output_tensors = runs.run(batch);
 
-      const size_t output_count = output_tensors.front().GetTensorTypeAndShapeInfo().GetElementCount();
-      if (output_count < batch.batch_size)
-      {
-        throw Exception::InvalidValue(
-          __FILE__,
-          __LINE__,
-          OPENMS_PRETTY_FUNCTION,
-          "ONNX model output shape mismatch.",
-          std::to_string(output_count));
-      }
-
-      float* output = ML::Internal::floatOutput(output_tensors.front());
+      const float* output = ML::Internal::scalarOutputs(output_tensors.front(), n);
 
       for (size_t j = 0; j < n; ++j)
       {

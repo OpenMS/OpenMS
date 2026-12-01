@@ -86,6 +86,30 @@ namespace OpenMS::ML::Internal
     return output.GetTensorMutableData<float>();
   }
 
+  /**
+    @brief The values of a scalar predictor's output (RT, CCS): one float32 per peptide of the batch
+
+    @throws Exception::InvalidValue unless @p output is float32 of shape [n] or [n, 1] -- a model with another output
+    (e.g. a constant, or several values per peptide) would otherwise be read past its end or attach one peptide's values
+    to the next
+  */
+  inline const float* scalarOutputs(Ort::Value& output, size_t n)
+  {
+    const float* values = floatOutput(output);
+    const std::vector<int64_t> shape = output.GetTensorTypeAndShapeInfo().GetShape();
+    const bool per_peptide = (shape.size() == 1 || (shape.size() == 2 && shape[1] == 1)) && shape[0] == static_cast<int64_t>(n);
+    if (!per_peptide)
+    {
+      std::string dims;
+      for (const int64_t d : shape) { dims += (dims.empty() ? "" : ", ") + std::to_string(d); }
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The model's output has shape [" + dims + "] for a batch of " + std::to_string(n) +
+        " peptides; a PeptDeep RT or CCS model predicts one value per peptide (shape [" + std::to_string(n) + "] or [" +
+        std::to_string(n) + ", 1]).", "[" + dims + "]");
+    }
+    return values;
+  }
+
   enum class InputKind { AA_INDICES, MOD_X, CHARGES, NCES, INSTRUMENTS };
 
   /**

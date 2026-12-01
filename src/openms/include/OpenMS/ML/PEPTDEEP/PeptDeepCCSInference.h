@@ -35,6 +35,7 @@ namespace OpenMS
     /// @return A vector of predicted CCS values (in Å²) corresponding to the input peptides; IMTypes::ccsToOneOverK0()
     ///         converts them to reduced inverse ion mobility (1/K0).
     /// @throws Exception::IllegalArgument if peptides is empty, size constraints fail, or a sequence is chemically invalid.
+    /// @throws Exception::InvalidValue if the model's output is not one float32 value per peptide.
     std::vector<float> predictCCS(
       const std::vector<std::string>& peptides,
       const std::vector<float>& charges);

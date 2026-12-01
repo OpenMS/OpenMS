@@ -663,6 +663,23 @@ START_SECTION(PeptDeepMS2Inference refuses MS2 output layouts it cannot decode)
     TEST_EXCEPTION(Exception::InvalidValue, float16_rt.predictRT({"PEPTIDEK"}))
 END_SECTION
 
+START_SECTION(PeptDeepRTInference and PeptDeepCCSInference refuse outputs that are not one value per peptide)
+    // a constant [1] output would be read past its end for the second peptide of a batch; a [batch, 2] output would
+    // give the second peptide the first one's second value
+    const vector<string> same_length = {"PEPTIDEK", "PEPTIDER"};
+    for (const char* fixture : {"peptdeep_scalar_layout_constant.onnx", "peptdeep_scalar_layout_2channels.onnx",
+                                "peptdeep_ms2_layout_short.onnx"})
+    {
+      PeptDeepRTInference rt(OPENMS_GET_TEST_DATA_PATH(string(fixture)), 1);
+      TEST_EXCEPTION(Exception::InvalidValue, rt.predictRT(same_length))
+      PeptDeepCCSInference ccs(OPENMS_GET_TEST_DATA_PATH(string(fixture)), 1);
+      TEST_EXCEPTION(Exception::InvalidValue, ccs.predictCCS(same_length, {2.0f, 2.0f}))
+    }
+    // a [1] output for a batch of one peptide is one value per peptide
+    PeptDeepRTInference constant_rt(OPENMS_GET_TEST_DATA_PATH("peptdeep_scalar_layout_constant.onnx"), 1);
+    TEST_REAL_SIMILAR(constant_rt.predictRT({"PEPTIDEK"})[0], 0.5)
+END_SECTION
+
 START_SECTION(PeptDeepMS2Inference ONNX parity with Python ONNX Runtime predictions)
     STATUS("Verifying MS2 fragment intensities against saved Python ONNX Runtime intensity_onnx values using forced chunking (batch_size=2)...");
 
