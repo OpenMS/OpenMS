@@ -71,9 +71,10 @@ namespace
 
   /// Predicted b/y intensities, keyed like observedIons_() (the layout of the prediction:
   /// PeptDeepMS2Inference::ionIndex(), with @p channels values per cleavage position): of the fragment charges a
-  /// precursor of charge @p precursor_charge has (PeptDeepMS2Inference::maxFragmentCharge(); peptdeep masks the
-  /// others). Ions predicted at (about) 0 are kept: an observed peak where the model predicts none is evidence
-  /// against the match.
+  /// precursor of charge @p precursor_charge has (PeptDeepMS2Inference::maxFragmentCharge(); peptdeep's libraries and
+  /// spectrum matching mask the others, although its rescoring features use all channels: like a masked spectral
+  /// angle, the other charges are left out on both sides). Ions predicted at (about) 0 are kept: an observed peak
+  /// where the model predicts none is evidence against the match.
   IonMap predictedIons_(const std::vector<float>& flat, Size pep_len, Size channels, int precursor_charge)
   {
     IonMap out;

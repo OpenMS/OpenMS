@@ -448,6 +448,15 @@ def test_predict_spectra_errors(ms2):
 
 
 @needs_onnx
+def test_max_fragment_charge():
+    assert [oms.PeptDeepMS2Inference.maxFragmentCharge(z) for z in (1, 2, 3, 6)] == [1, 2, 2, 2]
+    assert oms.PeptDeepMS2Inference.maxFragmentCharge(2.0) == 2
+    for bad in (0, 1.5):
+        with pytest.raises(ValueError, match="positive whole number"):
+            oms.PeptDeepMS2Inference.maxFragmentCharge(bad)
+
+
+@needs_onnx
 def test_predict_ms2_layout(ms2):
     pred, = ms2.predictMS2(["PEPTIDEK"], 2)
     assert pred.dtype == np.float32 and pred.shape == (7, 8)
