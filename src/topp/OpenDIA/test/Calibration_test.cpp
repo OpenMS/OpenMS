@@ -67,6 +67,26 @@ int main()
     const auto map = monotone ? OpenDIA::fitMonotoneRTMap(anchors) : OpenDIA::fitRTMap(anchors, 4);
     require(map.anchors >= 20 && map.anchors < 22, "RT map with 22 anchors drops the outlier");
   }
+  {
+    // Held-out isotonic RT: the in-sample residual of an anchor is 0 (the map interpolates it), the held-out one is not.
+    std::vector<std::pair<double, double>> anchors;
+    std::mt19937 noise_rng(3);
+    std::normal_distribution<double> noise(0.0, 10.0);
+    for (int i = 0; i < 60; ++i) anchors.emplace_back(static_cast<double>(i), 100.0 + 20.0 * i + noise(noise_rng));
+    const auto held = OpenDIA::heldOutMonotoneRT(anchors);
+    const auto map = OpenDIA::fitMonotoneRTMap(anchors);
+    double held_abs = 0.0, in_abs = 0.0;
+    for (std::size_t i = 0; i < anchors.size(); ++i)
+    {
+      require(std::isfinite(held[i]), "held-out prediction is finite");
+      held_abs += std::fabs(anchors[i].second - held[i]);
+      in_abs += std::fabs(anchors[i].second - map(anchors[i].first));
+    }
+    require(held_abs > in_abs, "held-out residuals exceed in-sample residuals");
+    require(held_abs / anchors.size() > 4.0 && held_abs / anchors.size() < 20.0, "held-out residual near the noise level");
+    anchors.resize(19);
+    require(std::isnan(OpenDIA::heldOutMonotoneRT(anchors).front()), "fewer than 20 anchors give NaN");
+  }
   const std::size_t pairs = 300;
   std::mt19937 rng(7);
   std::uniform_real_distribution<double> uniform(0.0, 1.0);

@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numeric>
 #include <stdexcept>
 
 namespace OpenMS::OpenDIA
@@ -209,6 +211,30 @@ namespace OpenMS::OpenDIA
       map.high_slope = std::max(theilSen_({points.end() - static_cast<std::ptrdiff_t>(k), points.end()}), 0.0);
       return map;
     }
+  }
+
+  std::vector<double> heldOutMonotoneRT(const std::vector<std::pair<double, double>>& anchors)
+  {
+    constexpr std::size_t FOLDS = 10;
+    std::vector<std::size_t> order(anchors.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return anchors[a] < anchors[b]; });
+    std::vector<double> predicted(anchors.size(), std::numeric_limits<double>::quiet_NaN());
+    if (anchors.size() < 2 * FOLDS) return predicted;
+    for (std::size_t fold = 0; fold < FOLDS; ++fold)
+    {
+      std::vector<std::pair<double, double>> train;
+      for (std::size_t i = 0; i < order.size(); ++i)
+      {
+        if (i % FOLDS != fold) train.push_back(anchors[order[i]]);
+      }
+      const RTMap fold_map = isotonicKnots_(train);
+      for (std::size_t i = fold; i < order.size(); i += FOLDS)
+      {
+        predicted[order[i]] = fold_map(anchors[order[i]].first);
+      }
+    }
+    return predicted;
   }
 
   RTMap fitMonotoneRTMap(std::vector<std::pair<double, double>> anchors)

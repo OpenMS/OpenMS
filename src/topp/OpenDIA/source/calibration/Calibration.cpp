@@ -90,11 +90,14 @@ namespace OpenMS::OpenDIA
       RT residuals of target winners modelled as a Gaussian (true peaks) plus background, the background shape taken
       from the decoy winners' residuals over the same window (same window edges and chance structure), in @p bins bins
       over +-@p hw (one pseudo-count per bin, so no decoy points give a uniform background). EM fits the Gaussian's
-      share, offset and width. No value with fewer than @p min_targets target or @p min_decoys decoy points, or if
-      the fit has less than 20 peaks' worth of signal or a width outside the window.
+      share, offset and width, the width at least @p min_width (the RT resolution, one spectrum spacing: points at one
+      RT, such as map knots through their own anchors, otherwise give a fit of vanishing width and unbounded
+      likelihood). No value with fewer than @p min_targets target or @p min_decoys decoy points, or if the fit has
+      less than 20 peaks' worth of signal or a width outside the window.
     */
     std::optional<ResidualSpread> fitResidualSpread_(const std::vector<double>& target_residual, const std::vector<double>& decoy_residual,
-                                                     double hw, std::size_t bins, std::size_t min_targets, std::size_t min_decoys)
+                                                     double hw, std::size_t bins, std::size_t min_targets, std::size_t min_decoys,
+                                                     double min_width)
     {
       if (!(hw > 0.0) || bins == 0 || target_residual.size() < min_targets || decoy_residual.size() < min_decoys)
       {
@@ -118,7 +121,7 @@ namespace OpenMS::OpenDIA
       double chosen_ll = -std::numeric_limits<double>::infinity();
       for (const double start : {4.0, 16.0, 64.0, 256.0})
       {
-        ResidualSpread fit{0.3, 0.0, hw / start};
+        ResidualSpread fit{0.3, 0.0, std::max(hw / start, min_width)};
         const auto density = [&](double x)
         {
           const double z = (x - fit.offset) / fit.width;
@@ -141,7 +144,7 @@ namespace OpenMS::OpenDIA
             const double g = density(x);
             sum_rxx += g / (g + (1.0 - fit.share) * background[bin_of(x)]) * (x - next_offset) * (x - next_offset);
           }
-          const double next_width = std::sqrt(sum_rxx / sum_r);
+          const double next_width = std::max(std::sqrt(sum_rxx / sum_r), min_width);
           const double next_share = sum_r / static_cast<double>(target_residual.size());
           const bool done = std::fabs(next_width - fit.width) < 1e-4 && std::fabs(next_offset - fit.offset) < 1e-4;
           fit = {next_share, next_offset, next_width};
@@ -920,6 +923,7 @@ namespace OpenMS::OpenDIA
       result.peak_fwhm_s = window_->peak_fwhm_s;
       result.half_window_spectra = window_->half_window_spectra;
       result.stage3_half_window_s = window_->half_window_s;
+      result.cycle_s = window_->cycle_s;
       const RTMap& map = window_->map;
       finish_(result, [&map](double library_rt) { return map(library_rt); }, window_->half_window_spectra,
               window_->support_low, window_->support_high);
@@ -943,6 +947,7 @@ namespace OpenMS::OpenDIA
       }
     }
     const double cycle_s = std::max(1e-3, median_(spacing));
+    result.cycle_s = cycle_s;
 
     // ---- Stage 1a: the RT map from the pooled excess of target over decoy candidates (no RT information).
     // Each decoy is collected and placed at its target's library RT, so in (library RT, run RT) the decoy candidates
@@ -1056,7 +1061,7 @@ namespace OpenMS::OpenDIA
         if (whole_run_best[m] == nullptr || (!panel_decoy[m] && whole_run_best[m]->score < spread_cut)) continue;
         (panel_decoy[m] ? decoy_residual : target_residual).push_back(whole_run_best[m]->rt - map(target_library_rt(m)));
       }
-      return fitResidualSpread_(target_residual, decoy_residual, 0.5 * run_span, SPREAD_BINS, 50, 0);
+      return fitResidualSpread_(target_residual, decoy_residual, 0.5 * run_span, SPREAD_BINS, 50, 0, cycle_s);
     };
     {
       const auto fit = spread_about(path_rt);
@@ -1644,6 +1649,16 @@ namespace OpenMS::OpenDIA
         if (present[m] && rt_informative[m] && is_decoy[m]) decoy_scores_informative.push_back(score[m]);
       }
       const double cut = quantile_(std::move(decoy_scores_informative), SPREAD_DECOY_QUANTILE);
+      // The isotonic map interpolates its anchors: an anchor's residual to it is near 0 (a spike that EM can fit
+      // with a vanishing width). An anchor's residual is taken to the map of the other folds instead.
+      std::unordered_map<std::size_t, double> held_out;
+      {
+        const auto predicted = heldOutMonotoneRT(anchor_points);
+        for (std::size_t i = 0; i < result.anchors.size(); ++i)
+        {
+          if (std::isfinite(predicted[i])) held_out.emplace(member_of.at(result.anchors[i].precursor_id), predicted[i]);
+        }
+      }
       std::vector<double> target_residual, decoy_residual;
       for (std::size_t m = 0; m < panel_.size(); ++m)
       {
@@ -1653,11 +1668,12 @@ namespace OpenMS::OpenDIA
           decoy_residual.push_back(residual[m]);
           continue;
         }
-        const double r = best[m].rt - result.rt_map(panel_[m].library_rt);
+        const auto held = held_out.find(m);
+        const double r = best[m].rt - (held != held_out.end() ? held->second : result.rt_map(panel_[m].library_rt));
         if (score[m] >= cut && std::fabs(r) <= hw) target_residual.push_back(r);
       }
       result.rt_spread_s = result.rt_map.sigma;
-      if (const auto fit = fitResidualSpread_(target_residual, decoy_residual, hw, 40, 50, 200))
+      if (const auto fit = fitResidualSpread_(target_residual, decoy_residual, hw, 40, 50, 200, result.cycle_s))
       {
         result.rt_spread_s = fit->width;
         result.rt_spread_offset_s = fit->offset;

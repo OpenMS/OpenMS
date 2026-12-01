@@ -137,6 +137,7 @@ namespace OpenMS::OpenDIA
     std::size_t panel_targets = 0, panel_decoys = 0, pairs = 0;
     std::size_t stage1_targets = 0, stage1_decoys = 0, stage1_kept = 0;
     double stage1_sigma_s = 0.0;
+    double cycle_s = 0.0; ///< Median spectrum spacing of the panel traces: the RT resolution of an apex.
     /// Pooled excess map (stage 1): knots, total excess on the path, and the window and RT spread of the anchor search.
     std::vector<double> stage1_path_library, stage1_path_run;
     double stage1_path_excess = 0.0, stage1_window_s = 0.0, stage1_excess_offset_s = 0.0, stage1_excess_sigma_s = 0.0;
