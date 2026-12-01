@@ -60,7 +60,11 @@ namespace OpenMS
         // in the Linux wheels, see CurlInit::setUpCACertificates()): give its clients the same CA certificates. Arrow
         // reads them when it makes a client, so before the first one. Arrow cannot be told to clear the built-in
         // locations, so OpenSSL's default locations (no file and no directory found) cannot be passed on.
-        const CurlInit::CALocations& ca = CurlInit::caLocations();
+        // TEMPORARY (to be removed before merging): OPENMS_TEMP_S3_SKIP_CA skips this block, to test whether it causes
+        // the abort of the S3 initialization in the macOS wheel
+        const bool skip_ca = std::getenv("OPENMS_TEMP_S3_SKIP_CA") != nullptr;
+        static const CurlInit::CALocations builtin;
+        const CurlInit::CALocations& ca = skip_ca ? builtin : CurlInit::caLocations();
         if (!ca.use_builtin && (!ca.file.empty() || !ca.directory.empty()))
         {
           arrow::fs::FileSystemGlobalOptions global_options;

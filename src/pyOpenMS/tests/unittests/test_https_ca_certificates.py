@@ -100,6 +100,11 @@ if setup in ("import_pyarrow", "init_pyarrow_s3"):
 if setup == "init_pyarrow_s3":
     pyarrow.fs.S3FileSystem(anonymous=True, region="us-east-1")
 import pyopenms as oms
+if len(sys.argv) > 2:  # a load before, e.g. https (CurlInit initialized before S3)
+    try:
+        oms.MzMLFile().load(sys.argv[2], oms.MSExperiment())
+    except Exception as error:
+        print("FIRST LOAD EXCEPTION:", error, flush=True)
 if sys.argv[1] != "none":
     try:
         oms.MzMLFile().load(sys.argv[1], oms.MSExperiment())
@@ -124,8 +129,10 @@ def _s3_uri(port, scheme="https"):
     return f"s3://bucket/run.mzML?endpoint_override=127.0.0.1:{port}&scheme={scheme}&region=us-east-1"
 
 
-def _run_s3_load(uri, setup=""):
-    result = subprocess.run([sys.executable, "-c", S3_LOAD, uri], env=_s3_env(setup),
+def _run_s3_load(uri, setup="", first_uri=None, extra_env=None):
+    env = _s3_env(setup)
+    env.update(extra_env or {})
+    result = subprocess.run([sys.executable, "-c", S3_LOAD, uri] + ([first_uri] if first_uri else []), env=env,
                             capture_output=True, text=True, timeout=180)
     return result.returncode, result.stdout + result.stderr
 
@@ -141,21 +148,19 @@ def test_s3_finds_ca_certificates(closing_server):
     assert closing_server.client_hello.wait(timeout=5), "no TLS ClientHello reached the server:\n" + log
 
 
-# TEMPORARY (to be removed before merging): where the S3 load aborts the process in the macOS wheel ("mutex lock
-# failed: Invalid argument"): during the load, or at exit. Runs each case in a child process and reports exit codes
-# and output.
+# TEMPORARY (to be removed before merging): the S3 initialization aborts the process in the macOS wheel ("mutex lock
+# failed: Invalid argument"). Does the CA block this PR added to it (CurlInit::caLocations()) cause that? A/B with
+# OPENMS_TEMP_S3_SKIP_CA, which skips the block. An invalid S3 URI initializes S3 without opening anything.
 def test_s3_abort_diagnostics_TEMP(closing_server):
-    s3 = _s3_uri(closing_server.port)
+    https = f"https://127.0.0.1:{closing_server.port}/run.mzML"
     cases = [
-        ("s3 load, normal exit", s3, ""),
-        ("s3 load, os._exit (no exit handlers or static destructors)", s3, "os_exit"),
-        ("invalid s3 URI (S3 initialized, nothing opened), normal exit", "s3://", ""),
-        ("https load only, normal exit", f"https://127.0.0.1:{closing_server.port}/run.mzML", ""),
-        ("import pyopenms only, normal exit", "none", ""),
+        ("S3 initialization, with the CA block", "s3://", None, {}),
+        ("S3 initialization, CA block skipped", "s3://", None, {"OPENMS_TEMP_S3_SKIP_CA": "1"}),
+        ("S3 initialization after an https load, with the CA block", "s3://", https, {}),
     ]
     report, aborted = [], []
-    for name, uri, setup in cases:
-        returncode, log = _run_s3_load(uri, setup)
+    for name, uri, first_uri, extra_env in cases:
+        returncode, log = _run_s3_load(uri, first_uri=first_uri, extra_env=extra_env)
         report.append(f"=== {name}: exit code {returncode}\n" + "\n".join(log.strip().splitlines()[-25:]))
         if returncode != 0:
             aborted.append(name)
