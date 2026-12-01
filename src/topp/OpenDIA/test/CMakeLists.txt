@@ -5,6 +5,38 @@
 # $Authors: Justin Sing $
 # --------------------------------------------------------------------------
 
+# Output contracts are tested through both native readers and direct Parquet inspection.
+foreach(_output_test IN ITEMS Quantification EntityInferenceParity QpxExport ReportExport PeakMapExport Annotations)
+  add_executable(OpenDIA${_output_test}_test ${_output_test}_test.cpp)
+  target_link_libraries(OpenDIA${_output_test}_test PRIVATE OpenDIA_impl)
+  add_test(NAME OpenDIA${_output_test}_test COMMAND OpenDIA${_output_test}_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA${_output_test}_test_data)
+  # The output tests inspect Parquet directly, so expose the selected Arrow and Parquet targets through OpenDIA_impl.
+  foreach(_output_arrow IN ITEMS ${OPENMS_ARROW_TARGET} ${OPENMS_PARQUET_TARGET} Arrow::arrow_shared Parquet::parquet_shared)
+    if(TARGET ${_output_arrow})
+      target_include_directories(OpenDIA${_output_test}_test SYSTEM PRIVATE $<TARGET_PROPERTY:${_output_arrow},INTERFACE_INCLUDE_DIRECTORIES>)
+    endif()
+  endforeach()
+endforeach()
+
+add_executable(OpenDIAPreparation_test Preparation_test.cpp)
+target_link_libraries(OpenDIAPreparation_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAPreparation_test COMMAND OpenDIAPreparation_test ${CMAKE_CURRENT_BINARY_DIR}/preparation_sequences)
+
+# These tests include sqlite3.h directly. OpenDIA_impl links SQLite PRIVATE, so its include directories do not
+# propagate. Link the SQLite target OpenDIA_impl selected (see ../CMakeLists.txt) to them directly.
+if(OPENMS_USE_VCPKG AND TARGET unofficial::sqlite3::sqlite3)
+  set(_opendia_test_sqlite unofficial::sqlite3::sqlite3)
+else()
+  set(_opendia_test_sqlite SQLite::SQLite3)
+endif()
+target_link_libraries(OpenDIAAnnotations_test PRIVATE ${_opendia_test_sqlite})
+target_link_libraries(OpenDIAPreparation_test PRIVATE ${_opendia_test_sqlite})
+
+# In-tree builds set WITH_ONNX. A standalone build against an installed OpenMS reads OpenMS_WITH_ONNX from its package.
+if(WITH_ONNX OR OpenMS_WITH_ONNX)
+  add_test(NAME OpenDIAPreparation_prediction_test COMMAND OpenDIAPreparation_test ${CMAKE_CURRENT_BINARY_DIR}/preparation_prediction --prediction)
+endif()
+
 add_executable(OpenDIAWorkflow_test Workflow_test.cpp)
 target_link_libraries(OpenDIAWorkflow_test PRIVATE OpenDIA_impl)
 if(EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp")

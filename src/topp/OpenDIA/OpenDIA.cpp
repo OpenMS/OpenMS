@@ -7,18 +7,23 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
+#include <library/preparation/Preparation.h>
+#include <results/Annotations.h>
+#include <results/QpxExport.h>
+#include <results/ReportExport.h>
 
-#include <OpenMS/ANALYSIS/OPENSWATH/OpenSwathLibraryPreparation.h>
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/FORMAT/ParamXMLFile.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -27,6 +32,110 @@
 #include <sstream>
 
 using namespace OpenMS;
+
+namespace
+{
+  namespace Preparation = OpenMS::OpenDIA::Preparation;
+
+  // The PQP reader/writer is the only preparation boundary using external assay records.
+  template <typename To, typename From>
+  void moveCompoundMetadata(To& to, From& from)
+  {
+    to.id = std::move(from.id);
+    to.sequence = std::move(from.sequence);
+    to.charge = from.charge;
+    to.rt = from.rt;
+    to.rt_start = from.rt_start;
+    to.rt_end = from.rt_end;
+    to.drift_time = from.drift_time;
+    to.protein_refs = std::move(from.protein_refs);
+    to.peptide_group_label = std::move(from.peptide_group_label);
+    to.gene_name = std::move(from.gene_name);
+    to.sum_formula = std::move(from.sum_formula);
+    to.compound_name = std::move(from.compound_name);
+    to.label_type = std::move(from.label_type);
+    to.smiles = std::move(from.smiles);
+    to.adducts = std::move(from.adducts);
+    to.modifications.reserve(from.modifications.size());
+    for (const auto& mod : from.modifications) to.modifications.push_back({mod.location, mod.unimod_id});
+  }
+
+  template <typename To, typename From>
+  void moveTransitionMetadata(To& to, From& from)
+  {
+    to.transition_name = std::move(from.transition_name);
+    to.peptide_ref = std::move(from.peptide_ref);
+    to.library_intensity = from.library_intensity;
+    to.product_mz = from.product_mz;
+    to.precursor_mz = from.precursor_mz;
+    to.precursor_im = from.precursor_im;
+    to.fragment_charge = from.fragment_charge;
+    to.fragment_nr = from.fragment_nr;
+    to.peptidoforms = std::move(from.peptidoforms);
+  }
+
+  Preparation::Assays fromPQP(OpenSwath::LightTargetedExperiment&& source)
+  {
+    Preparation::Assays result;
+    result.compounds.reserve(source.compounds.size());
+    result.transitions.reserve(source.transitions.size());
+    result.proteins.reserve(source.proteins.size());
+    for (auto& c : source.compounds)
+    {
+      Preparation::Compound compound;
+      moveCompoundMetadata(compound, c);
+      result.compounds.push_back(std::move(compound));
+    }
+    for (auto& t : source.transitions)
+    {
+      Preparation::Transition transition;
+      moveTransitionMetadata(transition, t);
+      transition.fragment_type = t.getFragmentType();
+      transition.decoy = t.getDecoy();
+      transition.detecting = t.isDetectingTransition();
+      transition.quantifying = t.isQuantifyingTransition();
+      transition.identifying = t.isIdentifyingTransition();
+      result.transitions.push_back(std::move(transition));
+    }
+    for (auto& p : source.proteins)
+      result.proteins.push_back({std::move(p.id), std::move(p.sequence), std::move(p.uniprot_id)});
+    return result;
+  }
+
+  OpenSwath::LightTargetedExperiment toPQP(Preparation::Assays&& source)
+  {
+    OpenSwath::LightTargetedExperiment result;
+    result.compounds.reserve(source.compounds.size());
+    result.transitions.reserve(source.transitions.size());
+    result.proteins.reserve(source.proteins.size());
+    for (auto& c : source.compounds)
+    {
+      OpenSwath::LightCompound compound;
+      moveCompoundMetadata(compound, c);
+      result.compounds.push_back(std::move(compound));
+    }
+    for (auto& t : source.transitions)
+    {
+      OpenSwath::LightTransition transition;
+      moveTransitionMetadata(transition, t);
+      transition.setFragmentType(t.fragment_type);
+      transition.setDecoy(t.decoy);
+      transition.setDetectingTransition(t.detecting);
+      transition.setQuantifyingTransition(t.quantifying);
+      transition.setIdentifyingTransition(t.identifying);
+      result.transitions.push_back(std::move(transition));
+    }
+    for (auto& p : source.proteins)
+    {
+      OpenSwath::LightProtein protein;
+      protein.id = std::move(p.id);
+      protein.sequence = std::move(p.sequence);
+      protein.uniprot_id = std::move(p.uniprot_id);
+      result.proteins.push_back(std::move(protein));
+    }
+    return result;
+  }
+}
 
 /**
   @page TOPP_OpenDIA OpenDIA
@@ -37,9 +146,11 @@ using namespace OpenMS;
   12-fragment grids, shared-signal interference); a cross-fitted, self-trained scorer per run; and q-values by pooled
   paired target-decoy competition. Across runs, precursors get a global q-value from their best run score.
 
-  Output directory: run.precursors.tsv (one row per precursor winner), run.calibration.json, precursors.tsv
-  (precursors at the run and global q cut, all runs) and optionally run.features.tsv (every scored window with its
-  features).
+  Output directory: qpx/ holds the canonical QPX evidence dataset. precursors.tsv (or Parquet) contains every
+  retained precursor winner across runs. Precursor, peptide and protein-group matrices apply the configured
+  run/global q-value cuts. Calibration JSON remains a sidecar. Optional XIPM files contain measured peak maps.
+  Per-run reports include run.precursors.tsv and run.calibration.json. An optional run.features.tsv contains every
+  scored window with its features.
 */
 class TOPPOpenDIA final : public TOPPBase
 {
@@ -57,9 +168,27 @@ protected:
                        "(same precursor IDs); default: the search fragments", false);
     setValidFormats_("scoring_lib", {"pqp", "parquet"});
     registerOutputDir_("out_dir", "<dir>", "", "Output directory");
-    registerDoubleOption_("q", "<q>", 0.01, "q-value cut of the combined precursor table", false);
+    registerDoubleOption_("q", "<q>", 0.01, "Run and global peak-group q-value cut for quantification matrices", false);
     setMinFloat_("q", 0.0);
     setMaxFloat_("q", 1.0);
+    registerDoubleOption_("peptide_q", "<q>", 0.01, "Selected-context and global peptide q-value cut for the peptide matrix", false);
+    setMinFloat_("peptide_q", 0.0);
+    setMaxFloat_("peptide_q", 1.0);
+    registerDoubleOption_("protein_q", "<q>", 0.01, "Selected-context and global protein q-value cut for the protein matrix", false);
+    setMinFloat_("protein_q", 0.0);
+    setMaxFloat_("protein_q", 1.0);
+    registerStringOption_("inference_context", "<context>", "run-specific", "Peptide/protein reporting context, combined with their global q-value cuts; all contexts are exported", false);
+    setValidStrings_("inference_context", {"run-specific", "experiment-wide"});
+    registerStringOption_("output_format", "<format>", "tsv", "High-level tables and matrix format (canonical QPX is always Parquet)", false);
+    setValidStrings_("output_format", {"tsv", "parquet", "both"});
+    registerFlag_("legacy_outputs", "Also write the original byte-compatible precursor TSVs in legacy/");
+    registerFlag_("peakmaps_out", "Also export measured MS1/MS2 peak maps as <run>.xipm (additional spectrum replay)");
+    registerDoubleOption_("peakmaps_q", "<q>", 0.01, "Run q-value cut for optional XIPM peak maps", false);
+    setMinFloat_("peakmaps_q", 0.0);
+    setMaxFloat_("peakmaps_q", 1.0);
+    registerDoubleOption_("peakmaps_rt_padding", "<seconds>", 15.0, "RT padding on each side of the winning peak for optional XIPM export", false);
+    setMinFloat_("peakmaps_rt_padding", 0.0);
+    registerFlag_("peakmaps_decoys", "Include decoys passing peakmaps_q in optional XIPM export");
     registerFlag_("features_out", "Also write <run>.features.tsv with every scored window and its features");
     registerIntOption_("seed", "<n>", 0, "Scorer seed", false);
     setMinInt_("seed", 0);
@@ -113,7 +242,7 @@ protected:
 
   static std::string stem_(const std::string& path)
   {
-    return std::filesystem::path(path).stem().string();
+    return File::stemName(path);
   }
 
   static void number_(std::string& row, double v)
@@ -169,7 +298,7 @@ protected:
   /// library, the model directory and the OpenMS
   /// revision, and a library with a matching key is reused. Prediction writes to a temporary name and renames, so a
   /// concurrent or interrupted call never leaves a partial library under the final name.
-  /// ponytail: the only remaining OpenSWATH dependency of OpenDIA; to be removed or replaced (decision pending).
+  /// TransitionPQPFile remains the format boundary; sequence generation and inference use OpenDIA-owned records.
   std::string predictDecoys_(const std::string& lib, const std::string& cache_dir)
   {
     const std::string stem = stem_(lib);
@@ -234,15 +363,16 @@ protected:
     TransitionPQPFile().convertLightTargetedExperimentToPQP(targets_pqp.c_str(), targets);
     targets = OpenSwath::LightTargetedExperiment();
 
-    OpenSwathLibraryPreparation::DecoyGeneratorParameters parameters;
-    parameters.method = "pseudo-reverse";
-    parameters.predict_decoys = true;
-    parameters.predict_keep_short = true;
-    parameters.predict_model_directory = getStringOption_("decoy_model_dir");
-    parameters.predict_threads = std::max(1, getIntOption_("threads"));
-    OpenSwathLibraryPreparation preparation;
-    preparation.setLogType(log_type_);
-    preparation.generateDecoys(targets_pqp, FileTypes::PQP, partial, FileTypes::PQP, parameters);
+    // Preserve the canonical-ID and numeric round trip of the previous preparation path.
+    TransitionPQPFile().convertPQPToTargetedExperiment(targets_pqp.c_str(), targets);
+    auto assays = fromPQP(std::move(targets));
+    targets = OpenSwath::LightTargetedExperiment();
+    Preparation::PredictionOptions options;
+    options.model_directory = getStringOption_("decoy_model_dir");
+    options.threads = std::max(1, getIntOption_("threads"));
+    options.log_type = log_type_;
+    auto predicted = toPQP(Preparation::predictDecoys(std::move(assays), options));
+    TransitionPQPFile().convertLightTargetedExperimentToPQP(partial.c_str(), predicted);
     std::filesystem::rename(partial, out);
     std::ofstream(key_file) << key;
     return out;
@@ -259,6 +389,19 @@ protected:
       writeLogError_("No input runs.");
       return ILLEGAL_PARAMETERS;
     }
+    for (const auto value : {q_cut, getDoubleOption_("peptide_q"), getDoubleOption_("protein_q"), getDoubleOption_("peakmaps_q")})
+    {
+      if (!std::isfinite(value) || value < 0.0 || value > 1.0)
+      {
+        writeLogError_("Output q-value cuts must be finite and in [0, 1].");
+        return ILLEGAL_PARAMETERS;
+      }
+    }
+    if (!std::isfinite(getDoubleOption_("peakmaps_rt_padding")))
+    {
+      writeLogError_("Peak-map RT padding must be finite.");
+      return ILLEGAL_PARAMETERS;
+    }
     std::filesystem::create_directories(out_dir);
     std::map<std::string, int> stems;
     for (const auto& in : inputs)
@@ -268,6 +411,16 @@ protected:
         writeLogError_("Two input runs share the file name " + stem_(in) + "; outputs would collide.");
         return ILLEGAL_PARAMETERS;
       }
+    }
+    // Reject run names that collide with report matrix metadata columns before any analysis starts.
+    try
+    {
+      OpenDIA::validateReportRunNames(inputs);
+    }
+    catch (const std::invalid_argument& error)
+    {
+      writeLogError_(error.what());
+      return ILLEGAL_PARAMETERS;
     }
 
     std::string lib_path = getStringOption_("lib");
@@ -280,7 +433,7 @@ protected:
       }
       if (OpenDIA::isParquetLibrary(lib_path))
       {
-        writeLogError_("-decoys predict needs a PQP -lib (decoy prediction still runs through the OpenSWATH PQP code).");
+        writeLogError_("-decoys predict needs a PQP -lib (the prediction format boundary uses the PQP reader/writer).");
         return ILLEGAL_PARAMETERS;
       }
       const std::string cache = getStringOption_("decoy_cache");
@@ -293,6 +446,15 @@ protected:
     SysInfo::getProcessMemoryConsumption(library_rss);
     writeLogInfo_("Library: precursors=" + std::to_string(library.precursors.size()) + " pairs=" + std::to_string(library.pairs) +
                   " rss_mb=" + std::to_string(library_rss / 1024));
+
+    const auto genes = OpenDIA::readGeneAnnotations(lib_path);
+    const OpenDIA::ReportingOptions reporting{q_cut, getDoubleOption_("peptide_q"), getDoubleOption_("protein_q"), getStringOption_("inference_context")};
+    const bool legacy_outputs = getFlag_("legacy_outputs");
+    const std::string legacy_dir = out_dir + "/legacy";
+    const std::string qpx_dir = out_dir + "/qpx";
+    std::filesystem::create_directories(qpx_dir);
+    ParamXMLFile().store(out_dir + "/parameters.ini", getParam_());
+    if (legacy_outputs) std::filesystem::create_directories(legacy_dir);
 
     OpenDIA::RunOptions options;
     options.threads = std::max(1, getIntOption_("threads"));
@@ -340,13 +502,18 @@ protected:
     {
       const std::string name = stem_(inputs[r]);
       writeLogInfo_("Run " + std::to_string(r + 1) + "/" + std::to_string(inputs.size()) + ": " + inputs[r]);
+      options.peakmaps_path = getFlag_("peakmaps_out") ? out_dir + "/" + name + ".xipm" : "";
+      options.peakmaps_q = getDoubleOption_("peakmaps_q");
+      options.peakmaps_rt_padding_s = getDoubleOption_("peakmaps_rt_padding");
+      options.peakmaps_include_decoys = getFlag_("peakmaps_decoys");
+      options.peakmaps_run_id = r;
       OpenDIA::RunAnalysis analysis(library, options, [&](const std::string& line) { writeLogInfo_("  " + line); });
       OpenDIA::RunResult result = analysis.run(inputs[r]);
       {
         std::ofstream json(out_dir + "/" + name + ".calibration.json");
         json << result.calibration_json;
       }
-      if (!writeRun_(out_dir + "/" + name + ".precursors.tsv", name, library, result))
+      if (legacy_outputs && !writeRun_(legacy_dir + "/" + name + ".precursors.tsv", name, library, result))
       {
         return CANNOT_WRITE_OUTPUT_FILE;
       }
@@ -359,48 +526,31 @@ protected:
         const auto& w = result.windows[i];
         if (w.score > OpenDIA::CrossFitScorer::NOT_KEPT) hits[w.precursor].push_back({r, i, w.score, w.q_value});
       }
-      // Keep only what the combined table needs.
+      const auto evidence_start = std::chrono::steady_clock::now();
+      OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
+      writeLogInfo_("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
+                    std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
+      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
       std::vector<float>().swap(result.features);
       results.push_back(std::move(result));
     }
 
-    // Global precursor q: best calibrated score over runs, paired target-decoy competition (ties to the decoy).
-    std::vector<double> global_q(library.precursors.size(), 1.0);
-    {
-      std::vector<double> best(library.precursors.size(), -std::numeric_limits<double>::infinity());
-      for (std::size_t p = 0; p < hits.size(); ++p)
-        for (const auto& h : hits[p]) best[p] = std::max(best[p], static_cast<double>(h.score));
-      std::vector<std::int64_t> pair_winner(library.pairs, -1);
-      for (std::uint32_t p = 0; p < library.precursors.size(); ++p)
-      {
-        // Unpaired targets have no decoy partner, so they would win their pair unopposed. They do not compete
-        // (as in the scorer) and keep global q = 1.
-        if (!std::isfinite(best[p]) || library.precursors[p].unpaired) continue;
-        auto& w = pair_winner[library.precursors[p].pair];
-        if (w < 0 || best[p] > best[w] || (best[p] == best[w] && library.precursors[p].decoy)) w = p;
-      }
-      std::vector<std::uint32_t> ranked;
-      for (auto w : pair_winner)
-        if (w >= 0) ranked.push_back(static_cast<std::uint32_t>(w));
-      std::sort(ranked.begin(), ranked.end(), [&](std::uint32_t a, std::uint32_t b)
-      {
-        if (best[a] != best[b]) return best[a] > best[b];
-        if (library.precursors[a].decoy != library.precursors[b].decoy) return library.precursors[a].decoy;
-        return a < b;
-      });
-      std::vector<double> q(ranked.size());
-      double t = 0.0, d = 0.0;
-      for (std::size_t i = 0; i < ranked.size(); ++i)
-      {
-        (library.precursors[ranked[i]].decoy ? d : t) += 1.0;
-        q[i] = std::min(1.0, (d + 1.0) / std::max(t, 1.0));
-      }
-      for (std::size_t i = q.size(); i-- > 1;) q[i - 1] = std::min(q[i - 1], q[i]);
-      for (std::size_t i = 0; i < ranked.size(); ++i) global_q[ranked[i]] = q[i];
-    }
+    const auto reporting_start = std::chrono::steady_clock::now();
+    const auto quantification = OpenDIA::quantify(library, results, reporting);
+    for (const auto& warning : quantification.inference_warnings)
+      writeLogInfo_("WARNING: entity inference unavailable: " + warning);
+    const auto& global_q = quantification.global_precursor_q;
+    OpenDIA::writeQpxDataset(qpx_dir, library, results, quantification, genes, reporting);
+    OpenDIA::writeReports(out_dir, library, results, quantification, genes, reporting, getStringOption_("output_format"));
+    writeLogInfo_("QPX and reports: seconds=" +
+                  std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - reporting_start).count()));
 
-    std::ofstream all(out_dir + "/precursors.tsv");
-    all << "run\tprecursor_id\tsequence\tcharge\tproteins\trt_apex\trt_start\trt_end\tarea\tscore\tq_value\tglobal_q_value\n";
+    std::ofstream all;
+    if (legacy_outputs)
+    {
+      all.open(legacy_dir + "/precursors.tsv");
+      all << "run\tprecursor_id\tsequence\tcharge\tproteins\trt_apex\trt_start\trt_end\tarea\tscore\tq_value\tglobal_q_value\n";
+    }
     std::size_t rows = 0, global_targets = 0;
     for (std::uint32_t p = 0; p < library.precursors.size(); ++p)
     {
@@ -414,12 +564,15 @@ protected:
         const auto& proteins = library.protein_sets[pre.proteins];
         std::string row = stem_(inputs[h.run]) + '\t' + std::string(pre.id) + '\t' + pre.sequence + '\t' + std::to_string(pre.charge) + '\t' + proteins;
         for (double v : {w.peak.rt_apex, w.peak.rt_start, w.peak.rt_end, w.peak.area, static_cast<double>(w.score), w.q_value, global_q[p]}) number_(row, v);
-        all << row << '\n';
+        if (legacy_outputs) all << row << '\n';
         ++rows;
       }
     }
-    all.close();
-    if (!all) return CANNOT_WRITE_OUTPUT_FILE;
+    if (legacy_outputs)
+    {
+      all.close();
+      if (!all) return CANNOT_WRITE_OUTPUT_FILE;
+    }
     writeLogInfo_("Combined: " + std::to_string(global_targets) + " target precursors at global q <= " + std::to_string(q_cut) + ", " +
                   std::to_string(rows) + " run-level rows; seconds=" +
                   std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()));

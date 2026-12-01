@@ -58,11 +58,78 @@ remaining rows individually. The first PQP read still materializes the source li
 
 Across runs, a precursor's global q-value comes from its best run score, by paired target-decoy competition.
 
-**Outputs** (in `-out_dir`):
-- `<run>.precursors.tsv`: one row per precursor, with its window, score and run q-value;
-- `<run>.calibration.json`;
-- `precursors.tsv`: target precursors at run and global q ≤ `-q`, all runs;
-- with `-features_out`, `<run>.features.tsv`: every scored window with its features.
+## Results and evidence
+
+QPX is the canonical low-level evidence dataset. It is a directory of linked Parquet views, not a single `.qpx`
+file. High-level reports are separate convenience views. Scoring, candidate selection, RT boundaries and raw MS2
+areas are unchanged by the export layer.
+
+| Output in `-out_dir` | Contents |
+| --- | --- |
+| `qpx/opendia.feature.parquet` | Every candidate peak, including decoys, with QPX identities, peptide metadata, boundaries, scores and q-values |
+| `qpx/opendia.pg.parquet` | Run-level target and decoy protein-group evidence, quantities and independent protein-group q-values |
+| `qpx/opendia.run.parquet`, `qpx/opendia.sample.parquet`, `qpx/opendia.provenance.parquet` | Run/channel bindings, unannotated injection sample identifiers, calibration and processing/threshold metadata |
+| `qpx/opendia/<run>.candidates.parquet` | All candidate scorer features and full-precision diagnostic values, linked by `feature_id` |
+| `qpx/opendia/inference.parquet` | Full-precision peptide/protein best scores, p-values, q-values and PEPs in all three contexts |
+| `precursors.tsv` | Every retained precursor winner across all runs, including decoys and rows failing reporting cuts |
+| `precursor_matrix.tsv` | Target precursor raw MS2 areas passing both run and global peak-group cuts |
+| `peptides.tsv`, `peptide_matrix.tsv` | Modified-sequence evidence and target peptide quantities, with charge states collapsed |
+| `protein_groups.tsv`, `protein_group_matrix.tsv` | Protein-group evidence and target protein-group quantities |
+| `<run>.calibration.json` | Full calibration sidecar |
+| `parameters.ini` | Effective CLI parameters, including libraries, seed, threads and reporting cuts |
+| `<run>.xipm`, with `-peakmaps_out` | Optional measured MS1/MS2 peak maps for visualization |
+| `<run>.features.tsv`, with `-features_out` | Optional legacy-style scorer-feature dump |
+| `legacy/`, with `-legacy_outputs` | Original per-run and filtered combined precursor TSVs, for exact comparisons |
+
+`-output_format tsv|parquet|both` chooses the high-level table/matrix formats. The default is TSV. QPX and XIPM
+remain Parquet regardless of this option. The precursor table includes original precursor ID, modified and
+unmodified sequence, charge, proteins, available genes, RT apex/start/end in seconds, raw MS2 area, discriminant
+score, decoy status, run/global precursor q-values, all-context peptide/protein q-values, p-values and PEPs, and reporting pass flags. Missing
+annotations and unestimable level q-values are `NA` in TSV or null in Parquet, not invented values.
+
+### Configurable reporting filters
+
+`-q 0.01`, `-peptide_q 0.01` and `-protein_q 0.01` are the defaults. Precursor quantities require both run-level
+and global precursor cuts. Peptide/protein quantities require their selected-context and global cuts in addition.
+`-inference_context run-specific|experiment-wide` selects the reporting context (default `run-specific`). All three
+contexts remain exported, and explicit run-specific columns never change meaning with this option. These options
+filter reports and quantities, not the underlying candidate evidence.
+
+- Peptide quantities additionally require peptide cuts. A peptide is a **canonical modified sequence**, summed across
+  accepted charge states. Different modifications remain separate analytes, consistent with PQP peptide identities.
+- Protein quantities require the peak-group and protein cuts, independently of the peptide reporting cut. Only
+  modified peptides mapping to exactly one supplied protein accession contribute protein scores and areas. The
+  `protein_groups` files contain singleton supplied accessions, not inferred indistinguishable groups.
+- Peptide and protein inference is OpenDIA's own `EntityInference` (`source/results/EntityInference.cpp`), the
+  method of PyProphet and Rosenberger et al. (2017), DOI `10.1038/nmeth.4398`, with PyProphet's default settings.
+  It uses only OpenMS's general `MultipleTesting` statistics, no OpenSWATH code. Best entity scores are selected
+  before report filtering. Target and decoy classes remain separate, actual decoy sequences/accessions are retained,
+  and no matched target/decoy counterpart is required.
+- Run-specific statistics use separate distributions per run. Experiment-wide statistics pool entity/run best scores.
+  Global statistics use the best score per entity over all runs. The defaults are empirical p-values, bootstrap
+  pi0 estimation and probit local-FDR estimation. Unestimable contexts are null with explicit warnings, without a
+  substitute estimator. Successful contexts/runs remain available. Reusing the established method is not an empirical
+  guarantee of true FDR calibration on every OpenDIA dataset.
+- Quantities are **raw integrated MS2 areas summed without normalization, imputation or MaxLFQ**. Missing matrix
+  cells are `NA`/null. A genuinely measured zero stays zero. Matrices contain targets only.
+
+OpenDIA supplies opaque QPX feature IDs generated from run name, original precursor ID and candidate row, avoiding
+rounded-RT collisions. The producer composite is recorded in the footer and checked independently of QPX's default
+identity recipe. Full-precision numeric `opendia_*` columns remain in the linked producer candidate diagnostics.
+Canonical QPX uses standards-compliant nullable string `x_opendia_*` extensions for producer-specific values, with
+round-trip numeric representations where needed, alongside its standard float32 fields. Nonwinning candidates retain
+their features and diagnostics, but no measured intensity or unmasked final
+score is fabricated. Unavailable observed m/z, PEP, scan IDs and fragment measurements remain absent/null. The
+library's predicted fragment intensities are never presented as measured fragment evidence.
+
+### Optional visualization evidence
+
+`-peakmaps_out` writes native OpenMS `.xipm` peak maps from a separate spectrum replay after final scoring, while
+the run-local cache is still available. `-peakmaps_q` selects run-level precursor winners (default 0.01),
+`-peakmaps_rt_padding` adds seconds around each winning RT boundary (default 15), and `-peakmaps_decoys` includes
+passing decoys. Maps contain actual m/z, RT, available mobility and intensity samples for precursor MS1 and search
+fragment MS2 channels. This is optional additional I/O, not another scoring pass. Without the flag there is no
+peak-map extraction overhead. XIPM is separate from QPX for now, with candidate identifiers linking the evidence.
 
 **Raw files** need a .NET 8 runtime (set `DOTNET_ROOT` if it is not in a standard location); mzML works without it.
 
@@ -107,7 +174,9 @@ the same module directories, with no `OpenDIA` prefix on header or implementatio
 | --- | --- |
 | `workflow/` | `Workflow` |
 | `library/` | `Library`, `LibraryParquet` |
-| `io/` | `SpectrumCache` |
+| `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `Preparation` |
+| `io/` | `SpectrumCache`, `PeakMapExport` |
+| `results/` | `Annotations`, `Quantification`, `QpxExport`, `ReportExport` |
 | `calibration/` | `Calibration`, `RTMap`, `RTRefine` |
 | `extraction/` | `Search`, `Traces`, `FragmentGrid`, `PeakPicker`, `MzIndex` |
 | `features/` | `PeakFeatures`, `Interference` |
@@ -117,12 +186,27 @@ Includes are qualified relative to `include/`, for example `#include <extraction
 `#include <library/Library.h>`. Header-only components and implementations without a separate header remain in
 their module directory, so the mirrored layout does not require artificial header/source pairs.
 
+Library preparation owns separate assay records, pseudo-reverse sequence generation and direct PeptDeep inference.
+`Preparation` composes these into the existing predicted-decoy workflow. It has no analysis-state or file-format
+ownership. The CLI alone adapts PQP records through `TransitionPQPFile`. Future FASTA prediction and assay generation
+can compose the same preparation components without coupling them to the compact analysis library. These future
+entry points are not implemented here.
+
 Tests remain flat in `test/`, with filenames such as `Workflow_test.cpp`, `FragmentGrid_cases.inc` and
 `no_openswath.cmake`. Build targets and CTest names retain their `OpenDIA` prefixes, independently of source filenames.
 
 ## Tests
 
 Run `ctest -R 'OpenDIA'` to include the TOPP INI/CTD checks as well as the core tests.
+- **Output tests:** `OpenDIAQuantification_test` checks independent hand-counted level competition, shared peptides,
+  missing counterparts and raw-area aggregation. `OpenDIAQpxExport_test` and `OpenDIAReportExport_test` inspect
+  linked IDs, schemas, precision, null/zero handling, decoys, matrices and publication with rollback. When a later
+  rename fails, OpenDIA restores the previous report set. The publication is not atomic for concurrent readers.
+  `OpenDIAPeakMapExport_test` round-trips real sampled points through the native XIPM reader.
+  `OpenDIAAnnotations_test` checks optional PQP/Parquet gene metadata.
+- **`OpenDIAPreparation_test`:** sequence and annotation eligibility against the legacy decoy generator.
+  With ONNX, **`OpenDIAPreparation_prediction_test`** also compares real-model assay predictions and fresh generated
+  PQP bytes against the legacy preparation path. Legacy dependencies occur only in these test oracles.
 - **`OpenDIAWorkflow_test`:** compact-table grouping, top-twelve scoring, identities, moves and partial-cache fallback
   against an independent materialized library oracle, including shuffled/interleaved fragments.
 - **`OpenDIACalibration_test` and `OpenDIATraces_test`:** indexed and Library-based collector equivalence, including
