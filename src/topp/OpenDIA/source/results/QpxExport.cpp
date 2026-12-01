@@ -427,11 +427,12 @@ namespace
 
   // Typed column fillers. Each gives the value of row k of the chunk and appends rows [begin, end) with the same
   // value and null semantics as the scalar helpers above (real: null unless finite; single: never null).
-  template<typename B> B& as(arrow::ArrayBuilder& builder)
+  // The builders come from the Arrow library. Check the Arrow type id, not the C++ type: on macOS a dynamic_cast to
+  // an Arrow builder class fails across shared libraries.
+  template<typename B> B& as(arrow::ArrayBuilder& builder, arrow::Type::type id = B::TypeClass::type_id)
   {
-    auto* typed = dynamic_cast<B*>(&builder);
-    if (! typed) throw std::logic_error("OpenDIA QPX: column builder type mismatch");
-    return *typed;
+    if (builder.type()->id() != id) throw std::logic_error("OpenDIA QPX: column builder type mismatch");
+    return static_cast<B&>(builder);
   }
   float narrow(double value)
   {
@@ -504,7 +505,7 @@ namespace
 
   /// The struct builder of a list<struct> builder.
   arrow::StructBuilder& structOf(arrow::ListBuilder& list)
-  { return *dynamic_cast<arrow::StructBuilder*>(list.value_builder()); }
+  { return as<arrow::StructBuilder>(*list.value_builder(), arrow::Type::STRUCT); }
   std::string decoyPrefix(const Quantification& quant)
   {
     std::set<std::string> targets, reserved;
