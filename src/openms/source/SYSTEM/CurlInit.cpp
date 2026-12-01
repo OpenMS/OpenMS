@@ -66,9 +66,27 @@ namespace OpenMS
     {
       locations.file = env_file;
     }
-    if (!env_directory.empty() && is_directory(env_directory))
+    // SSL_CERT_DIR may list several directories, as OpenSSL's CA directory lookup (and so CURLOPT_CAPATH) does: keep the
+    // existing ones
+#ifdef _WIN32
+    const char separator = ';';
+#else
+    const char separator = ':';
+#endif
+    std::string::size_type begin = 0;
+    while (begin <= env_directory.size())
     {
-      locations.directory = env_directory;
+      std::string::size_type end = env_directory.find(separator, begin);
+      if (end == std::string::npos)
+      {
+        end = env_directory.size();
+      }
+      const std::string directory = env_directory.substr(begin, end - begin);
+      if (!directory.empty() && is_directory(directory))
+      {
+        locations.directory += (locations.directory.empty() ? "" : std::string(1, separator)) + directory;
+      }
+      begin = end + 1;
     }
     if (locations.file.empty() && locations.directory.empty())
     {

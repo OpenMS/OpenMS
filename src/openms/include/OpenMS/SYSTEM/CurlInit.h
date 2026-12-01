@@ -57,7 +57,8 @@ namespace OpenMS
       libcurl fails a TLS transfer if its CA bundle cannot be loaded, or, without a bundle, its CA directory. So libcurl's
       built-in locations are kept if the built-in bundle exists, or there is no built-in bundle and the built-in directory
       exists or is not set either. Otherwise, in this order:
-      - the CA bundle @p env_file and the CA directory @p env_directory (SSL_CERT_FILE and SSL_CERT_DIR), each if it exists;
+      - the CA bundle @p env_file (SSL_CERT_FILE) if it exists, and the existing directories of the list @p env_directory
+        (SSL_CERT_DIR, separated by ':', on Windows ';');
       - else the first existing file of @p candidate_files;
       - else neither option: libcurl then uses OpenSSL's default locations (where it was built with CURL_CA_FALLBACK, as
         vcpkg's curl[openssl] is), which also read SSL_CERT_FILE and SSL_CERT_DIR.

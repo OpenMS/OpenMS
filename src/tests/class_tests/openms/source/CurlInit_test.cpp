@@ -91,6 +91,16 @@ START_SECTION((static CALocations chooseCALocations(const std::string& builtin_f
   // a missing SSL_CERT_FILE is skipped
   l = CurlInit::chooseCALocations(alma, "", "/missing/ca.pem", "", candidates, is_file, is_directory);
   TEST_STRING_EQUAL(l.file, debian)
+#ifndef OPENMS_WINDOWSPLATFORM
+  // SSL_CERT_DIR is a list: its existing directories are kept, missing ones dropped
+  directories.insert("/etc/ssl/certs");
+  l = CurlInit::chooseCALocations(alma, "", "", "/opt/corp/certs:/missing/dir:/etc/ssl/certs", candidates, is_file, is_directory);
+  TEST_STRING_EQUAL(l.file, "")
+  TEST_STRING_EQUAL(l.directory, "/opt/corp/certs:/etc/ssl/certs")
+  l = CurlInit::chooseCALocations(alma, "", "", "/missing/dir:", candidates, is_file, is_directory);
+  TEST_STRING_EQUAL(l.directory, "")
+  TEST_STRING_EQUAL(l.file, debian)
+#endif
 
   // nothing exists: clear both options, so that libcurl falls back to OpenSSL's default locations
   files.clear();
