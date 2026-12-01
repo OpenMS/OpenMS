@@ -1974,6 +1974,9 @@ START_SECTION([EXTRA] loadDIAStreaming() gives the same MS2 spectra in the same 
   BrukerTimsFile::Config skipping;
   skipping.dia_ms2_parallel_for = [](long n, const std::function<void(long, int)>& body) { for (long i = 1; i < n; ++i) body(i, 0); };
   TEST_EXCEPTION(Exception::InvalidParameter, stream(d, skipping))
+  BrukerTimsFile::Config twice;
+  twice.dia_ms2_parallel_for = [](long n, const std::function<void(long, int)>& body) { for (long i = 0; i < n; ++i) body(i, 0); body(0, 0); };
+  TEST_EXCEPTION(Exception::InvalidParameter, stream(d, twice))
 }
 END_SECTION
 

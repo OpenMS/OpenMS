@@ -134,8 +134,9 @@ namespace OpenMS
       /// return only after every call of body has returned. slot has to be less than dia_ms2_parallel_for_slots
       /// (at least 1) and unique among the calls running at the same time (e.g. the caller's thread number). For
       /// a caller already in a parallel region whose threads should do the work rather than a nested team. body
-      /// does not throw: an error in the data is reported once the loop has returned, as is a slot out of range or
-      /// an index that was left out (Exception::InvalidParameter). An exception of the function itself leaves
+      /// does not throw: an error in the data is reported once the loop has returned (that of the first frame, as
+      /// without threads), as are the errors of the loop (Exception::InvalidParameter): a slot out of range or in
+      /// use by another call, and an index called twice or left out. An exception of the function itself leaves
       /// loadDIAStreaming() as it is. Ignored with the converters of the Bruker SDK, which decode serially.
       std::function<void(long n, const std::function<void(long i, int slot)>& body)> dia_ms2_parallel_for;
       int dia_ms2_parallel_for_slots = 0; ///< number of slots of dia_ms2_parallel_for; 0 counts as 1

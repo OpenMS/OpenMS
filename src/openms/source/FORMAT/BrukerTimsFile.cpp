@@ -36,6 +36,7 @@
 #include <omp.h>
 #endif
 
+#include <atomic>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -3147,46 +3148,67 @@ namespace OpenMS
         if (caller_for)
         {
           // The caller's loop runs the body on its threads: an exception must not leave the body (in an OpenMP
-          // construct that calls std::terminate), so the first one is kept and rethrown once the loop has returned.
-          // A slot out of range, or an index the loop leaves out, is the caller's error and reported as such.
+          // construct that calls std::terminate), so it is kept and rethrown once the loop has returned; of several,
+          // the one of the first frame, as the serial loop would report it. A slot out of range or in use by another
+          // call, an index called twice and an index the loop leaves out are the caller's errors and reported as such.
           const long n = static_cast<long>(b1 - b0);
-          std::vector<char> done(b1 - b0, 0);
+          std::vector<std::atomic<bool>> done(b1 - b0);
+          std::vector<std::atomic<bool>> busy(slots.size());
           std::exception_ptr error = nullptr;
+          long error_index = n;
           std::mutex error_mutex;
+          const auto callerError = [&](const std::string& message)
+          {
+            return Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "dia_ms2_parallel_for: " + message);
+          };
           const std::function<void(long, int)> body = [&](long k, int slot)
           {
             try
             {
               if (k < 0 || k >= n || slot < 0 || static_cast<size_t>(slot) >= slots.size())
               {
-                throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                  "dia_ms2_parallel_for called its body with index " + std::to_string(k) + " and slot " + std::to_string(slot)
+                throw callerError("body called with index " + std::to_string(k) + " and slot " + std::to_string(slot)
                   + ", but the index must be less than " + std::to_string(n) + " and the slot less than "
                   + std::to_string(slots.size()) + " (dia_ms2_parallel_for_slots)");
               }
+              if (done[static_cast<size_t>(k)].exchange(true)) throw callerError("body called twice with index " + std::to_string(k));
+              if (busy[static_cast<size_t>(slot)].exchange(true))
+              {
+                throw callerError("body called with slot " + std::to_string(slot) + " while another call was using it");
+              }
+              struct Release
+              {
+                std::atomic<bool>& flag;
+                ~Release() { flag = false; }
+              } release{busy[static_cast<size_t>(slot)]};
               sliceFrame(b0 + static_cast<size_t>(k), slots[static_cast<size_t>(slot)]);
-              done[static_cast<size_t>(k)] = 1;
             }
             catch (...)
             {
+              const long index = (k >= 0 && k < n) ? k : -1;
               std::lock_guard<std::mutex> lock(error_mutex);
-              if (!error) error = std::current_exception();
+              if (!error || index < error_index)
+              {
+                error = std::current_exception();
+                error_index = index;
+              }
             }
           };
           callConsumer([&] { eff.dia_ms2_parallel_for(n, body); });
           if (error) std::rethrow_exception(error);
-          const auto missing = std::find(done.begin(), done.end(), 0);
+          const auto missing = std::find_if(done.begin(), done.end(), [](const std::atomic<bool>& d) { return !d.load(); });
           if (missing != done.end())
           {
-            throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-              "dia_ms2_parallel_for returned without calling its body for index " + std::to_string(missing - done.begin())
+            throw callerError("returned without calling its body for index " + std::to_string(missing - done.begin())
               + " of " + std::to_string(n));
           }
         }
         else if (n_dec > 1)
         {
-          // every thread has its own slot; exceptions must not leave the parallel region
+          // every thread has its own slot; exceptions must not leave the parallel region. Of several, the one of the
+          // first frame is reported, as the serial loop would.
           std::exception_ptr error = nullptr;
+          SignedSize error_index = static_cast<SignedSize>(b1);
 #pragma omp parallel for schedule(dynamic, 1) num_threads(n_dec)
           for (SignedSize k = static_cast<SignedSize>(b0); k < static_cast<SignedSize>(b1); ++k)
           {
@@ -3202,7 +3224,11 @@ namespace OpenMS
             {
 #pragma omp critical (BrukerTimsFile_DIAStreamingDecode)
               {
-                if (!error) error = std::current_exception();
+                if (!error || k < error_index)
+                {
+                  error = std::current_exception();
+                  error_index = k;
+                }
               }
             }
           }
