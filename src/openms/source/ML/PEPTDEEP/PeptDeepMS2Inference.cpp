@@ -122,13 +122,16 @@ std::vector<std::vector<float>> PeptDeepMS2Inference::predictMS2(
             }
 
             int64_t valid_fragments = static_cast<int64_t>(parsed_size) - 1;
-            // too few rows would leave the last cleavage positions without a prediction (a shorter result)
+            // too few rows would leave the last cleavage positions without a prediction (a shorter result). This
+            // depends on the peptide (a model with a fixed number of rows predicts the shorter ones), so it is an
+            // IllegalArgument, as a peptide too long for the input is, not an InvalidValue (unusable for any peptide):
+            // callers such as ProSE keep the predictions of the other peptides.
             if (actual_rows < valid_fragments)
             {
-              throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+              throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                 "The MS2 model predicts " + std::to_string(actual_rows) + " cleavage positions for a peptide of " +
-                std::to_string(parsed_size) + " residues, which has " + std::to_string(valid_fragments) + ".",
-                std::to_string(actual_rows));
+                std::to_string(parsed_size) + " residues, which has " + std::to_string(valid_fragments) +
+                ": the peptide is too long for this model.");
             }
 
             int64_t start_row = (actual_rows > valid_fragments) ? (actual_rows - valid_fragments) / 2 : 0;

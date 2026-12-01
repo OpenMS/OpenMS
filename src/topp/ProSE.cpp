@@ -1141,8 +1141,9 @@ class ProSE :
       }
       catch (const Exception::InvalidValue& e)
       {
-        // The model's output cannot be decoded (its layout or element type): the same for every peptide, so no
-        // peptide is predicted again one by one. Reported once, with the reason.
+        // The model's output cannot be decoded (its channels, rank or element type): the same for every peptide, so
+        // no peptide is predicted again one by one. Reported once, with the reason. (A peptide the model predicts
+        // too few cleavage positions for is an IllegalArgument, handled below.)
         predicted.assign(peptides.size(), {});
         OPENMS_LOG_WARN << "-qpx_extended: the PeptDeep MS2 model's output cannot be used (" << e.getMessage()
                         << "); the predicted_* columns of " << in_file << " are null." << endl;
