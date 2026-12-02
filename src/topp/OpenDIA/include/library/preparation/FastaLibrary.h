@@ -187,14 +187,26 @@ namespace OpenMS::OpenDIA::Preparation
     std::size_t min_count = 3;     ///< A pair is dropped if a member has fewer.
   };
 
+  /// Fragments per precursor of the search libraries: the survey searches these, and the final search library has them.
+  constexpr std::size_t SEARCH_FRAGMENTS = 6;
+
+  /// Fragments per precursor predicted for the survey library: the final library's FragmentOptions::count, at least
+  /// SEARCH_FRAGMENTS. The survey library has the top SEARCH_FRAGMENTS; the rest are in surveyExtraPath().
+  std::size_t surveyFragments(const FragmentOptions& fragments);
+
+  /// The fragment store (FragmentStoreWriter) next to survey library @p survey: its fragments past SEARCH_FRAGMENTS.
+  std::string surveyExtraPath(const std::string& survey);
+
   /// Library RT (100 x PeptDeep RT) for every peptidoform and, with @p settings.predict_im, 1/K0 for every precursor.
   void predictCoordinates(CandidateSet& candidates, const PredictionSettings& settings,
                           const std::function<void(const std::string&)>& log = {});
 
   /**
-    @brief Write the survey library: every pair with its top 6 predicted fragments. The @p panel pairs
-    (at least 5 fragments per member, for the identification-free calibration) come first; the footer key
-    opendia.fasta.panel_precursors holds the number of leading panel precursors.
+    @brief Write the survey library: every pair with its top SEARCH_FRAGMENTS predicted fragments, most intense first
+    (the fragments the survey searches), and the next ones up to surveyFragments() in surveyExtraPath(@p path). The
+    final library reuses both (no second prediction).
+    The @p panel pairs (at least 5 of the top 6 fragments per member, for the identification-free calibration) come
+    first; the footer key opendia.fasta.panel_precursors holds the number of leading panel precursors.
   */
   void writeSurveyLibrary(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel, const PredictionSettings& settings,
                           const FragmentOptions& fragments, const std::string& path,
@@ -210,9 +222,10 @@ namespace OpenMS::OpenDIA::Preparation
   };
 
   /**
-    @brief Write the final library from a survey library: PeptDeep MS2 for both members of every pair k with
-    @p keep(k) (precursor IDs 2k and 2k + 1), FragmentOptions::count fragments into @p path and the top 6 into @p search_path (same
-    IDs). Pairs with a member below FragmentOptions::min_count fragments are dropped.
+    @brief Write the final library from a survey library: both members of every pair k with @p keep(k) (precursor IDs
+    2k and 2k + 1) with the survey library's predicted fragments, the top FragmentOptions::count into @p path and the
+    top SEARCH_FRAGMENTS into @p search_path (same IDs). The survey library must come from writeSurveyLibrary with the
+    same FragmentOptions. Pairs with a member below FragmentOptions::min_count fragments are dropped.
     The kept panel pairs of the survey come first; the footer key opendia.fasta.panel_precursors holds their precursor
     count, so the final search calibrates on them only (as the survey does).
   */

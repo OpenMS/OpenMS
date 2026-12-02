@@ -10,6 +10,7 @@
 #include <library/Library.h>
 #include <library/preparation/DecoySequences.h>
 #include <library/preparation/FastaLibrary.h>
+#include <workflow/FastaWorkflow.h>
 #include <workflow/Workflow.h>
 
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -413,7 +415,22 @@ namespace
     const auto survey_lib = OpenDIA::readParquetLibrary(survey);
     std::map<std::string, std::size_t> per_precursor;
     for (const auto& t : survey_lib.transitions) ++per_precursor[t.peptide_ref];
-    for (const auto& [id, count] : per_precursor) require(count <= 6, "at most 6 survey fragments");
+    // The survey library has the top SEARCH_FRAGMENTS (searched by the survey); the side file has the next ones up to
+    // the final library's count, so the final library predicts nothing again.
+    require(P::surveyFragments(fragments) == fragments.count && fragments.count > P::SEARCH_FRAGMENTS, "survey fragments");
+    for (const auto& [id, count] : per_precursor) require(count <= P::SEARCH_FRAGMENTS, "at most SEARCH_FRAGMENTS survey fragments");
+    std::map<std::uint64_t, std::size_t> extra_of;
+    OpenDIA::visitFragmentStore(P::surveyExtraPath(survey), [&](const OpenDIA::StoredFragment& f)
+    {
+      ++extra_of[f.precursor];
+      require(f.type == 'b' || f.type == 'y', "stored fragment type");
+    });
+    require(!extra_of.empty(), "the side file has fragments");
+    for (const auto& [precursor, n] : extra_of)
+    {
+      require(per_precursor.at(std::to_string(precursor)) == P::SEARCH_FRAGMENTS, "side file only past a full survey precursor");
+      require(n <= fragments.count - P::SEARCH_FRAGMENTS, "side file at most count - SEARCH_FRAGMENTS");
+    }
 
     const auto library = (dir / "final.parquet").string(), search = (dir / "final.search.parquet").string();
     const auto stats = P::writeFinalLibrary(survey, [](std::size_t k) { return k % 2 == 0; }, settings, fragments, library, search, {});
@@ -452,6 +469,106 @@ namespace
     require(P::surveyPanelPrecursors(direct) == P::surveyPanelPrecursors(via_survey), "direct route panel footer");
   }
 #endif
+
+  /// The survey's run order: a permutation that depends only on the file names.
+  void fragmentStoreTests(const fs::path& dir)
+  {
+    const auto path = (dir / "store.parquet").string();
+    const std::size_t n = (std::size_t(1) << 20) + 3;  // one full row group (flush at ROW_GROUP rows) and a partial one
+    const auto at = [](std::size_t i)
+    {
+      return OpenDIA::StoredFragment{i / 6, 100.0 + 0.001 * double(i), double(i % 97), i % 2 ? 'b' : 'y',
+                                     static_cast<std::int16_t>(3 + i % 20), static_cast<std::int8_t>(1 + i % 2)};
+    };
+    {
+      OpenDIA::FragmentStoreWriter w(path);
+      for (std::size_t i = 0; i < n; ++i) w.add(at(i));
+      require(w.fragments() == n, "fragment store count");
+      w.close();
+    }
+    std::size_t i = 0;
+    OpenDIA::visitFragmentStore(path, [&](const OpenDIA::StoredFragment& f)
+    {
+      const auto e = at(i++);
+      require(f.precursor == e.precursor && f.product_mz == e.product_mz && f.intensity == e.intensity && f.type == e.type &&
+              f.ordinal == e.ordinal && f.charge == e.charge, "fragment store row");
+    });
+    require(i == n, "fragment store rows across row groups");
+    {
+      OpenDIA::FragmentStoreWriter w((dir / "empty_store.parquet").string());
+      w.close();
+    }
+    std::size_t rows = 0;
+    OpenDIA::visitFragmentStore((dir / "empty_store.parquet").string(), [&](const OpenDIA::StoredFragment&) { ++rows; });
+    require(rows == 0, "an empty store keeps its schema");
+    {
+      OpenDIA::FragmentStoreWriter w((dir / "abandoned_store.parquet").string());
+      w.add(at(0));
+    }
+    require(!fs::exists(dir / "abandoned_store.parquet"), "an abandoned store leaves no file");
+  }
+
+  void surveyRunsTests()
+  {
+    const std::vector<std::string> runs{"/a/x1.d", "/a/x2.d", "/b/x3.raw", "/b/x4.raw", "/c/x5.mzML"};
+    const auto order = OpenDIA::surveyOrder(runs);
+    std::vector<std::size_t> called, failed;
+    const auto survey = [&](const std::set<std::size_t>& bad, std::size_t wanted)
+    {
+      called.clear();
+      failed.clear();
+      return OpenDIA::surveyRuns(runs, wanted, [&](std::size_t r)
+      {
+        called.push_back(r);
+        if (bad.count(r)) throw OpenDIA::RunDataError("no anchors");
+      },
+      [&](std::size_t r, const OpenDIA::RunDataError&) { failed.push_back(r); });
+    };
+    require(survey({}, 2) == 2 && called == std::vector<std::size_t>(order.begin(), order.begin() + 2), "takes exactly the wanted runs in survey order");
+    require(survey({}, 0) == 5 && called == order, "0 takes every run");
+    require(survey({}, 9) == 5 && called == order, "more wanted than runs takes every run");
+    // A failed run is replaced by the next one in survey order.
+    require(survey({order[1]}, 2) == 2 && called == std::vector<std::size_t>(order.begin(), order.begin() + 3) &&
+            failed == std::vector<std::size_t>{order[1]}, "a RunDataError run is replaced by the next");
+    // Not enough good runs: every run is tried, the good ones count.
+    require(survey({order[0], order[2], order[3], order[4]}, 2) == 1 && called == order, "too few good runs");
+    bool thrown = false;
+    try
+    {
+      survey({0, 1, 2, 3, 4}, 2);
+    }
+    catch (const OpenDIA::RunDataError&)
+    {
+      thrown = true;
+    }
+    require(thrown && failed == order, "no surveyable run rethrows the last error");
+    thrown = false;
+    try
+    {
+      OpenDIA::surveyRuns(runs, 2, [](std::size_t) { throw std::logic_error("bug"); }, [](std::size_t, const OpenDIA::RunDataError&) {});
+    }
+    catch (const std::logic_error&)
+    {
+      thrown = true;
+    }
+    require(thrown, "other errors stop the survey");
+  }
+
+  void surveyOrderTests()
+  {
+    const std::vector<std::string> runs{"/a/x1.d", "/a/x2.d", "/b/x3.raw", "/b/x4.raw", "/c/x5.mzML"};
+    const auto order = OpenDIA::surveyOrder(runs);
+    std::vector<std::size_t> sorted = order;
+    std::sort(sorted.begin(), sorted.end());
+    require(sorted == std::vector<std::size_t>({0, 1, 2, 3, 4}), "survey order is a permutation");
+    // Other directories and another input order: the same file names in the same survey order.
+    const std::vector<std::string> moved{"/z/x5.mzML", "/z/x4.raw", "/z/x3.raw", "/z/x2.d", "/z/x1.d"};
+    const auto moved_order = OpenDIA::surveyOrder(moved);
+    for (std::size_t i = 0; i < order.size(); ++i)
+      require(std::filesystem::path(runs[order[i]]).filename() == std::filesystem::path(moved[moved_order[i]]).filename(),
+              "survey order depends on the file names only");
+    require(OpenDIA::surveyOrder({}).empty(), "no runs, no order");
+  }
 }
 
 int main(int argc, char** argv)
@@ -468,6 +585,9 @@ int main(int argc, char** argv)
     fragmentRuleTests();
     candidateTests(dir);
     panelAndSelectionTests();
+    surveyOrderTests();
+    surveyRunsTests();
+    fragmentStoreTests(dir);
     writerTests(dir);
 #ifdef WITH_ONNX
     predictionTests(dir / "prediction");

@@ -387,6 +387,136 @@ namespace OpenMS::OpenDIA
     impl_->closed = true;
   }
 
+  namespace
+  {
+    constexpr const char* STORE_FORMAT_VALUE = "opendia_fragment_store";
+
+    std::vector<ParquetColumn> storeColumns()
+    {
+      const auto column = [](const char* name, ParquetColumn::Type type)
+      {
+        ParquetColumn c;
+        c.name = name;
+        c.type = type;
+        c.nullable = false;
+        return c;
+      };
+      return {column("precursor", ParquetColumn::Type::INT64), column("product_mz", ParquetColumn::Type::DOUBLE),
+              column("library_intensity", ParquetColumn::Type::DOUBLE), column("fragment_type", ParquetColumn::Type::INT8),
+              column("fragment_ordinal", ParquetColumn::Type::INT16), column("fragment_charge", ParquetColumn::Type::INT8)};
+    }
+  }
+
+  struct FragmentStoreWriter::Impl
+  {
+    std::string path, partial;
+    std::vector<ParquetColumn> columns = storeColumns();
+    Size rows = 0;
+    std::optional<ArrowIOHelpers::ParquetTableStream> stream;
+    bool closed = false;
+
+    void flush(bool force)
+    {
+      if (rows == 0 || (!force && rows < ROW_GROUP)) return;
+      const auto table = ArrowIOHelpers::tableOfColumns(columns, rows, threads());
+      if (!table || !stream->append(table, threads())) notWritable(stream->filename());
+      for (ParquetColumn& c : columns)
+      {
+        c.int64_values.clear();
+        c.double_values.clear();
+      }
+      rows = 0;
+    }
+  };
+
+  FragmentStoreWriter::FragmentStoreWriter(const std::string& path) : impl_(std::make_unique<Impl>())
+  {
+    impl_->path = path;
+    impl_->partial = partialPath(path);
+    std::error_code ignored;
+    std::filesystem::remove(impl_->partial, ignored);
+    ParquetWriteConfig c;
+    c.compression = ParquetWriteConfig::Compression::ZSTD;
+    c.row_group_size = static_cast<int64_t>(ROW_GROUP);
+    c.threads = threads();
+    impl_->stream.emplace(impl_->partial, c, ArrowIOHelpers::keyValueMetadata({{FORMAT_KEY, STORE_FORMAT_VALUE}, {SCHEMA_KEY, SCHEMA_VALUE}}));
+  }
+
+  FragmentStoreWriter::~FragmentStoreWriter()
+  {
+    if (impl_ && !impl_->closed)
+    {
+      impl_->stream.reset(); // (an unfinished stream removes its file)
+      std::error_code ignored;
+      std::filesystem::remove(impl_->partial, ignored);
+    }
+  }
+
+  void FragmentStoreWriter::add(const StoredFragment& f)
+  {
+    auto& c = impl_->columns;
+    c[0].int64_values.push_back(static_cast<Int64>(f.precursor));
+    c[1].double_values.push_back(f.product_mz);
+    c[2].double_values.push_back(f.intensity);
+    c[3].int64_values.push_back(f.type);
+    c[4].int64_values.push_back(f.ordinal);
+    c[5].int64_values.push_back(f.charge);
+    ++impl_->rows;
+    ++fragments_;
+    impl_->flush(false);
+  }
+
+  void FragmentStoreWriter::close()
+  {
+    // A store without rows still gets its schema: an empty table (the stream writes nothing without an append).
+    if (fragments_ == 0)
+    {
+      const auto table = ArrowIOHelpers::tableOfColumns(impl_->columns, 0, 1);
+      if (!table || !impl_->stream->append(table, 1)) notWritable(impl_->stream->filename());
+    }
+    impl_->flush(true);
+    if (!impl_->stream->close()) notWritable(impl_->stream->filename());
+    std::filesystem::rename(impl_->partial, impl_->path);
+    impl_->closed = true;
+  }
+
+  void visitFragmentStore(const std::string& path, const std::function<void(const StoredFragment&)>& visit)
+  {
+    const ArrowIOHelpers::ParquetColumnReader reader(path, false);
+    const auto metadata = reader.metadata();
+    const auto format = metadata.find(FORMAT_KEY);
+    const auto version = metadata.find(SCHEMA_KEY);
+    if (format == metadata.end() || format->second != STORE_FORMAT_VALUE || version == metadata.end() || version->second != SCHEMA_VALUE)
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": not an OpenDIA fragment store", FORMAT_KEY);
+    const auto expected = storeColumns();
+    const auto& fields = reader.fields();
+    if (fields.size() != expected.size())
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": unexpected number of columns", std::to_string(fields.size()));
+    std::vector<Size> columns;
+    for (std::size_t c = 0; c < expected.size(); ++c)
+    {
+      if (fields[c].name != expected[c].name || fields[c].type != expected[c].type)
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": unexpected column", fields[c].name);
+      columns.push_back(c);
+    }
+    for (Size g = 0; g < reader.rowGroups(); ++g)
+    {
+      const auto v = reader.readRowGroup(g, columns);
+      const std::size_t rows = v[0].int64_values.size();
+      for (std::size_t r = 0; r < rows; ++r)
+      {
+        StoredFragment f;
+        f.precursor = static_cast<std::uint64_t>(v[0].int64_values[r]);
+        f.product_mz = v[1].double_values[r];
+        f.intensity = v[2].double_values[r];
+        f.type = static_cast<char>(v[3].int64_values[r]);
+        f.ordinal = static_cast<std::int16_t>(v[4].int64_values[r]);
+        f.charge = static_cast<std::int8_t>(v[5].int64_values[r]);
+        visit(f);
+      }
+    }
+  }
+
   std::unordered_map<std::string, std::string> readParquetLibraryMetadata(const std::string& path)
   {
     std::error_code error;
