@@ -1696,6 +1696,8 @@ struct ParquetColumnReader::Impl
   std::unique_ptr<parquet::arrow::FileReader> reader;
   std::shared_ptr<arrow::Schema> schema;
   std::vector<Field> fields;
+  /// True while a batched readRowGroup() runs: the batch size is a setting of the shared reader.
+  mutable bool batched_read = false;
 
   [[noreturn]] void notReadable(const std::string& message) const
   {
@@ -1713,10 +1715,20 @@ ParquetColumnReader::ParquetColumnReader(const std::string& filename, bool threa
   }
   auto file = arrow::io::ReadableFile::Open(filename);
   if (!file.ok()) { impl_->notReadable(file.status().ToString()); }
-  auto reader = parquet::arrow::OpenFile(*file, arrow::default_memory_pool());
+  // Bound the input buffers too, not only the decoded batches: no pre-buffering of whole column chunks, and column
+  // streams read through a buffer of fixed size.
+  parquet::ReaderProperties properties(arrow::default_memory_pool());
+  properties.enable_buffered_stream();
+  properties.set_buffer_size(1 << 20);
+  parquet::ArrowReaderProperties arrow_properties;
+  arrow_properties.set_pre_buffer(false);
+  arrow_properties.set_use_threads(threads);
+  parquet::arrow::FileReaderBuilder builder;
+  const arrow::Status opened = builder.Open(*file, properties);
+  if (!opened.ok()) { impl_->notReadable(opened.ToString()); }
+  auto reader = builder.memory_pool(arrow::default_memory_pool())->properties(arrow_properties)->Build();
   if (!reader.ok()) { impl_->notReadable(reader.status().ToString()); }
   impl_->reader = std::move(*reader);
-  impl_->reader->set_use_threads(threads);
   const arrow::Status status = impl_->reader->GetSchema(&impl_->schema);
   if (!status.ok() || !impl_->schema) { impl_->notReadable(status.ToString()); }
   for (const auto& field : impl_->schema->fields())
@@ -1874,10 +1886,22 @@ void ParquetColumnReader::readRowGroup(Size group, const std::vector<Size>& colu
   {
     throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "readRowGroup: batches of 0 rows");
   }
+  if (r.batched_read)
+  {
+    throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                     "readRowGroup: a batched read of this reader is active (the batches share the batch size of the reader)");
+  }
+  r.batched_read = true;
+  struct EndBatchedRead
+  {
+    bool& active;
+    ~EndBatchedRead() { active = false; }
+  } end_batched_read{r.batched_read};
   std::vector<int> leaves;
   const std::vector<Size> distinct = distinctColumns(*r.reader, r.fields, r.filename, columns, leaves);
   // The record batch reader decodes the pages of the row group as the batches need them: only one batch is in memory.
-  r.reader->set_batch_size(static_cast<int64_t>(batch_rows));
+  // A larger request than int64_t holds asks for all rows of the group in one batch.
+  r.reader->set_batch_size(static_cast<int64_t>(std::min<Size>(batch_rows, static_cast<Size>(std::numeric_limits<int64_t>::max()))));
   auto batches = r.reader->GetRecordBatchReader({static_cast<int>(group)}, leaves);
   if (!batches.ok()) { r.notReadable(batches.status().ToString()); }
   for (;;)

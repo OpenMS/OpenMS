@@ -1086,6 +1086,27 @@ START_SECTION([EXTRA] ParquetColumnReader - the columns of a file written with t
   TEST_EXCEPTION(Exception::IllegalArgument, reader.readRowGroup(0, {0}, 0, ignore))
   TEST_EXCEPTION(Exception::IndexOverflow, reader.readRowGroup(2, {0}, 2, ignore))
   TEST_EXCEPTION(Exception::IllegalArgument, reader.readRowGroup(0, {10}, 2, ignore))
+
+  // A batch size larger than int64_t holds reads the group in one batch.
+  Size max_batches = 0;
+  reader.readRowGroup(1, {0}, std::numeric_limits<Size>::max(), [&](std::vector<ArrowIOHelpers::ParquetColumnValues>& batch)
+  {
+    ++max_batches;
+    TEST_EQUAL(batch[0].int64_values.size(), 3)
+  });
+  TEST_EQUAL(max_batches, 1)
+
+  // In a batch: a whole row group read is accepted, a batched read of the same reader is not.
+  bool nested_rejected = false;
+  reader.readRowGroup(1, {0}, 2, [&](std::vector<ArrowIOHelpers::ParquetColumnValues>&)
+  {
+    TEST_EQUAL(reader.readRowGroup(0, {0}).size(), 1)
+    try { reader.readRowGroup(0, {0}, 1, ignore); }
+    catch (const Exception::IllegalArgument&) { nested_rejected = true; }
+  });
+  TEST_TRUE(nested_rejected)
+  // After the batched read, the next one is accepted again.
+  reader.readRowGroup(0, {0}, 1, ignore);
 }
 END_SECTION
 

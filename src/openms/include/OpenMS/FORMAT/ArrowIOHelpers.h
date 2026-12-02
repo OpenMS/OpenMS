@@ -391,10 +391,13 @@ namespace ArrowIOHelpers
       @brief The values of the columns @p columns in row group @p group as readRowGroup(group, columns), but in batches of
       at most @p batch_rows rows in row order: @p batch is called with each
 
-      Only one batch is decoded and copied at a time, so the memory does not grow with the size of the row group.
+      Only one batch is decoded and copied at a time, and the file is read through a buffer of fixed size, so the
+      memory does not grow with the size of the row group. @p batch can call readRowGroup(group, columns) of this
+      reader, but not this batched readRowGroup().
 
       @throws Exception::IndexOverflow if @p group or a column is out of range
-      @throws Exception::IllegalArgument if a column has a type this reader does not read, or @p batch_rows is 0
+      @throws Exception::IllegalArgument if a column has a type this reader does not read, @p batch_rows is 0, or
+              @p batch calls this function of the same reader
       @throws Exception::FileNotReadable if the row group cannot be read
     */
     void readRowGroup(Size group, const std::vector<Size>& columns, Size batch_rows,
