@@ -36,8 +36,10 @@
 #include <omp.h>
 #endif
 
+#include <atomic>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <algorithm>
 #include <array>
@@ -2424,7 +2426,8 @@ namespace OpenMS
   {
   public:
     /// @param frames frame id and MS level of the frames, in the order of the next() calls
-    RawFrameReader(TimsDataHandle& handle, std::vector<std::pair<uint32_t, int>> frames) :
+    /// @param max_threads threads that decode ahead; 0: up to MAX_THREADS
+    RawFrameReader(TimsDataHandle& handle, std::vector<std::pair<uint32_t, int>> frames, int max_threads = 0) :
       handle_(handle),
       frames_(std::move(frames))
     {
@@ -2438,7 +2441,7 @@ namespace OpenMS
       constexpr int MAX_THREADS = 4;
       int n_threads = 1;
 #ifdef _OPENMP
-      if (!sdk) n_threads = std::min(MAX_THREADS, std::max(1, omp_get_max_threads()));
+      if (!sdk) n_threads = max_threads > 0 ? max_threads : std::min(MAX_THREADS, std::max(1, omp_get_max_threads()));
 #endif
       n_threads = static_cast<int>(std::min<size_t>(static_cast<size_t>(n_threads), std::max<size_t>(1, frames_.size())));
       workers_.resize(static_cast<size_t>(n_threads));
@@ -2485,7 +2488,8 @@ namespace OpenMS
       // The next frames, up to one large frame per thread. Small frames (MS2 frames of a few thousand
       // peaks) are not worth a thread of their own; a batch without two large frames is decoded serially.
       constexpr uint32_t LARGE_FRAME = 20000; // peaks
-      const size_t max_frames = 64 * workers_.size();
+      // at most 256 frames (64 per thread of the default 4): a batch of small frames is decoded serially and held whole
+      const size_t max_frames = std::min<size_t>(256, 64 * workers_.size());
       size_t n = 0, n_large = 0;
       while (n_decoded_ + n < frames_.size() && n < max_frames && n_large < workers_.size())
       {
@@ -2894,7 +2898,7 @@ namespace OpenMS
       std::vector<std::pair<uint32_t, int>> frames;
       frames.reserve(indices.size());
       for (const size_t i : indices) frames.emplace_back(ms1_frame_ids_[i], 1);
-      raw_ = std::make_unique<RawFrameReader>(handle_, std::move(frames));
+      raw_ = std::make_unique<RawFrameReader>(handle_, std::move(frames), config_.ms1_decode_threads);
     }
 
     /// readInOrder() for the first @p n frames, in the order of ms1_frame_ids
@@ -3085,45 +3089,207 @@ namespace OpenMS
 
     startProgress(0, total_work, "Streaming DIA-PASEF MS2 frames");
     Size progress_count = 0;
-    DecodedFrame decoded;
-    std::vector<char> in_window; // per scan of the frame: within the ion mobility limits of the window?
+
+    // A batch of frames is decoded and sliced into the spectra of their windows in parallel, each thread with its
+    // own decompression context, buffer and scan mask (as RawFrameReader does for the other loaders); the spectra
+    // are handed to the consumer afterwards, one by one in (frame, window) order: the spectra and their order are
+    // those of doing one frame after the other. Not with the converters of the Bruker SDK, which are called by one
+    // thread at a time. A batch holds the spectra of up to BATCH frames, whatever the number of threads, so the
+    // memory it takes grows with the number of peaks per frame, not with the length of the run.
+    const bool sdk = dynamic_cast< ::BrukerTof2MzConverter*>(handle->tof2mz_converter.get()) != nullptr
+                  || dynamic_cast< ::BrukerScan2InvIonMobilityConverter*>(handle->scan2inv_ion_mobility_converter.get()) != nullptr;
+    constexpr size_t BATCH = 256; // frames; a frame gives one spectrum per window of its group
+    [[maybe_unused]] size_t max_group_frames = 0;
+    for (const auto& [group, group_frames] : group_to_frames)
+    {
+      if (group_to_windows.count(group) > 0) max_group_frames = std::max(max_group_frames, group_frames.size());
+    }
+    // the caller's parallel for (dia_ms2_parallel_for), else a team of our own; from within a parallel region the
+    // own team would be nested (a single thread with the default OpenMP settings, too many threads otherwise), so
+    // the frames are decoded serially there
+    const bool caller_for = !sdk && static_cast<bool>(eff.dia_ms2_parallel_for);
+    int n_dec = 1;
+    if (caller_for)
+    {
+      n_dec = std::max(1, eff.dia_ms2_parallel_for_slots);
+    }
+#ifdef _OPENMP
+    else if (!sdk && !omp_in_parallel())
+    {
+      n_dec = eff.dia_ms2_decode_threads > 0 ? eff.dia_ms2_decode_threads : std::min(4, std::max(1, omp_get_max_threads()));
+      n_dec = static_cast<int>(std::min({static_cast<size_t>(n_dec), BATCH, std::max<size_t>(1, max_group_frames)}));
+    }
+#endif
+    struct DecodeSlot
+    {
+      struct FreeContext
+      {
+        void operator()(ZSTD_DCtx* context) const { ZSTD_freeDCtx(context); }
+      };
+      std::unique_ptr<ZSTD_DCtx, FreeContext> context;
+      std::vector<char> buffer;
+      DecodedFrame decoded;
+      std::vector<char> in_window; // per scan of the frame: within the ion mobility limits of the window?
+    };
+    std::vector<DecodeSlot> slots(static_cast<size_t>(n_dec));
+    // With one slot, decode() uses the decompression context and buffer of the handle. With more, every slot gets
+    // its own when it decodes its first frame, so slots that a caller's loop never uses take no memory.
+    const bool own_contexts = n_dec > 1 || caller_for;
 
     for (const auto& [group, frame_ids] : group_to_frames)
     {
       auto wit = group_to_windows.find(group);
       if (wit == group_to_windows.end()) continue;
       const auto& dia_windows = wit->second;
+      const auto& ids = frame_ids;   // OpenMP cannot capture a structured binding
+      const size_t batch = (n_dec > 1 || caller_for) ? BATCH : 1;
+      std::vector<std::vector<MSSpectrum>> out(batch); // per frame of the batch: the spectrum of each window (empty = none)
 
       // Every frame is decoded once and split into the windows of its group. Each window still gets
       // its spectra in the order of the frames.
-      for (size_t i = 0; i < frame_ids.size(); ++i)
+      for (size_t b0 = 0; b0 < ids.size(); b0 += batch)
       {
-        TimsFrame& frame = handle->get_frame(frame_ids[i]);
-        if (frame.num_peaks > 0) decoded.decode(*handle, frame, /*order_by_mz=*/true);
-
-        for (const DIAWindow* win : dia_windows)
+        const size_t b1 = std::min(b0 + batch, ids.size());
+        auto sliceFrame = [&](size_t i, DecodeSlot& s)
         {
-          setProgress(progress_count++);
-          if (frame.num_peaks == 0) continue;
-
-          MSSpectrum spec;
-          initDIAWindowSpectrum(frame, *win, spec);
-          DataArrays::FloatDataArray im_array;
-          IMDataConverter::setIMUnit(im_array, DriftTimeUnit::VSSC);
-          markScansInWindow(decoded, *win, in_window);
-          addWindowPeaksByMZ(decoded, in_window, spec, im_array);
-
-          if (!spec.empty())
+          TimsFrame& frame = handle->get_frame(ids[i]);
+          std::vector<MSSpectrum>& specs = out[i - b0];
+          specs.clear();
+          if (frame.num_peaks == 0) return;
+          if (own_contexts && !s.context)
           {
-            spec.getFloatDataArrays().push_back(std::move(im_array));
-            spec.setIMPeakType(IMPeakType::IM_PROFILE);
-            // OpenSwath's chromatogram extraction assumes m/z-sorted input (see the matching comment
-            // in the MS1 loop above). The peaks were added in m/z order; this only sorts if the frame
-            // could not be ordered when it was decoded.
-            spec.sortByPosition();
-            polarity.apply(spec);
-            callConsumer([&] { consumer.consumeSpectrum(spec); });
+            s.context.reset(ZSTD_createDCtx());
+            if (!s.context) throw std::bad_alloc();
+            s.buffer.resize(handle->get_decomp_buffer_size());
           }
+          s.decoded.decode(*handle, frame, /*order_by_mz=*/true, s.context.get(), s.buffer.empty() ? nullptr : s.buffer.data());
+          specs.resize(dia_windows.size());
+          for (size_t w = 0; w < dia_windows.size(); ++w)
+          {
+            MSSpectrum& spec = specs[w];
+            initDIAWindowSpectrum(frame, *dia_windows[w], spec);
+            DataArrays::FloatDataArray im_array;
+            IMDataConverter::setIMUnit(im_array, DriftTimeUnit::VSSC);
+            markScansInWindow(s.decoded, *dia_windows[w], s.in_window);
+            addWindowPeaksByMZ(s.decoded, s.in_window, spec, im_array);
+            if (!spec.empty())
+            {
+              spec.getFloatDataArrays().push_back(std::move(im_array));
+              spec.setIMPeakType(IMPeakType::IM_PROFILE);
+              // OpenSwath's chromatogram extraction assumes m/z-sorted input (see the matching comment
+              // in the MS1 loop above). The peaks were added in m/z order; this only sorts if the frame
+              // could not be ordered when it was decoded.
+              spec.sortByPosition();
+              polarity.apply(spec);
+            }
+          }
+        };
+        if (caller_for)
+        {
+          // The caller's loop runs the body on its threads: an exception must not leave the body (in an OpenMP
+          // construct that calls std::terminate), so it is kept and rethrown once the loop has returned; of several,
+          // the one of the first frame, as the serial loop would report it. A slot out of range or in use by another
+          // call, an index called twice and an index the loop leaves out are the caller's errors and reported as such.
+          const long n = static_cast<long>(b1 - b0);
+          std::vector<std::atomic<bool>> done(b1 - b0);
+          std::vector<std::atomic<bool>> busy(slots.size());
+          std::exception_ptr error = nullptr;
+          long error_index = n;
+          std::mutex error_mutex;
+          const auto callerError = [&](const std::string& message)
+          {
+            return Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "dia_ms2_parallel_for: " + message);
+          };
+          const std::function<void(long, int)> body = [&](long k, int slot)
+          {
+            try
+            {
+              if (k < 0 || k >= n || slot < 0 || static_cast<size_t>(slot) >= slots.size())
+              {
+                throw callerError("body called with index " + std::to_string(k) + " and slot " + std::to_string(slot)
+                  + ", but the index must be less than " + std::to_string(n) + " and the slot less than "
+                  + std::to_string(slots.size()) + " (dia_ms2_parallel_for_slots)");
+              }
+              if (done[static_cast<size_t>(k)].exchange(true)) throw callerError("body called twice with index " + std::to_string(k));
+              if (busy[static_cast<size_t>(slot)].exchange(true))
+              {
+                throw callerError("body called with slot " + std::to_string(slot) + " while another call was using it");
+              }
+              struct Release
+              {
+                std::atomic<bool>& flag;
+                ~Release() { flag = false; }
+              } release{busy[static_cast<size_t>(slot)]};
+              sliceFrame(b0 + static_cast<size_t>(k), slots[static_cast<size_t>(slot)]);
+            }
+            catch (...)
+            {
+              const long index = (k >= 0 && k < n) ? k : -1;
+              std::lock_guard<std::mutex> lock(error_mutex);
+              if (!error || index < error_index)
+              {
+                error = std::current_exception();
+                error_index = index;
+              }
+            }
+          };
+          callConsumer([&] { eff.dia_ms2_parallel_for(n, body); });
+          if (error) std::rethrow_exception(error);
+          const auto missing = std::find_if(done.begin(), done.end(), [](const std::atomic<bool>& d) { return !d.load(); });
+          if (missing != done.end())
+          {
+            throw callerError("returned without calling its body for index " + std::to_string(missing - done.begin())
+              + " of " + std::to_string(n));
+          }
+        }
+        else if (n_dec > 1)
+        {
+          // every thread has its own slot; exceptions must not leave the parallel region. Of several, the one of the
+          // first frame is reported, as the serial loop would.
+          std::exception_ptr error = nullptr;
+          SignedSize error_index = static_cast<SignedSize>(b1);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(n_dec)
+          for (SignedSize k = static_cast<SignedSize>(b0); k < static_cast<SignedSize>(b1); ++k)
+          {
+            try
+            {
+              int thread = 0;
+#ifdef _OPENMP
+              thread = omp_get_thread_num();
+#endif
+              sliceFrame(static_cast<size_t>(k), slots[static_cast<size_t>(thread)]);
+            }
+            catch (...)
+            {
+#pragma omp critical (BrukerTimsFile_DIAStreamingDecode)
+              {
+                if (!error || k < error_index)
+                {
+                  error = std::current_exception();
+                  error_index = k;
+                }
+              }
+            }
+          }
+          if (error) std::rethrow_exception(error);
+        }
+        else
+        {
+          sliceFrame(b0, slots[0]);
+        }
+        for (size_t i = b0; i < b1; ++i)
+        {
+          std::vector<MSSpectrum>& specs = out[i - b0];
+          for (size_t w = 0; w < dia_windows.size(); ++w)
+          {
+            setProgress(progress_count++);
+            if (w < specs.size() && !specs[w].empty())
+            {
+              MSSpectrum& spec = specs[w];
+              callConsumer([&] { consumer.consumeSpectrum(spec); });
+            }
+          }
+          std::vector<MSSpectrum>().swap(specs);
         }
       }
     }

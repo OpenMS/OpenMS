@@ -122,6 +122,32 @@ namespace OpenMS
                                            ///< not decoded and, for DDA, the precursor table is not read.
                                            ///< Affects all export modes.
 
+      /// Threads that decode the DIA-PASEF MS2 frames of loadDIAStreaming() ahead, in parallel (each with its
+      /// own decompression context). 0: up to 4, as the other parallel loaders; 1: serial. An explicit value is
+      /// used as it is, beyond 4 and omp_get_max_threads() (at most 256, the frames of a batch). The spectra and
+      /// their order do not depend on it. Called from within a parallel region, the frames are decoded serially;
+      /// dia_ms2_parallel_for lets the threads of the caller do the work instead.
+      int dia_ms2_decode_threads = 0;
+
+      /// Threads that decode ahead, in parallel, the MS1 frames that become spectra as they are (not aggregated
+      /// with neighbours, not centroided) in the spectrum export modes of load() and transform() and in
+      /// loadDIAStreaming(). 0: up to 4; 1: serial; an explicit value is used as it is, beyond 4 and
+      /// omp_get_max_threads(). The spectra and their order do not depend on it. Export mode FRAME decodes its MS1
+      /// and MS2 frames together with up to 4 threads.
+      int ms1_decode_threads = 0;
+
+      /// Instead of a team of its own: loadDIAStreaming() calls it once per batch of up to 256 MS2 frames, and it
+      /// has to call body(i, slot) exactly once for every i in [0, n), in parallel as the caller sees fit, and
+      /// return only after every call of body has returned. slot has to be less than dia_ms2_parallel_for_slots
+      /// (at least 1) and unique among the calls running at the same time (e.g. the caller's thread number). For
+      /// a caller already in a parallel region whose threads should do the work rather than a nested team. body
+      /// does not throw: an error in the data is reported once the loop has returned (that of the first frame, as
+      /// without threads), as are the errors of the loop (Exception::InvalidParameter): a slot out of range or in
+      /// use by another call, and an index called twice or left out. An exception of the function itself leaves
+      /// loadDIAStreaming() as it is. Ignored with the converters of the Bruker SDK, which decode serially.
+      std::function<void(long n, const std::function<void(long i, int slot)>& body)> dia_ms2_parallel_for;
+      int dia_ms2_parallel_for_slots = 0; ///< number of slots of dia_ms2_parallel_for; 0 counts as 1
+
       /// Frame ID range filter (inclusive). Only frames with
       /// frame_id_min <= Id <= frame_id_max are read; all peak data for frames
       /// outside the range is skipped, so memory and I/O scale with the range,
@@ -352,7 +378,10 @@ namespace OpenMS
     DIAStreamingMetadata readDIAMetadata(const std::string& path, ExperimentalSettings& exp_settings,
                                          const Config& config);
 
-    /// Stream DIA spectra to a consumer one-at-a-time without accumulating.
+    /// Stream DIA spectra to a consumer one at a time, without accumulating the run.
+    /// With more than one decoding thread (Config::dia_ms2_decode_threads, Config::dia_ms2_parallel_for), the MS2
+    /// spectra of up to 256 frames of a window group are held at a time, so memory grows with the number of peaks
+    /// per frame (sample load), not with the length of the run.
     /// MS2 spectra are always raw (no aggregation/denoising/centroiding).
     /// MS1 centroiding respects the Config settings.
     void loadDIAStreaming(const std::string& path, FullSwathFileConsumer& consumer);

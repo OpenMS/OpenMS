@@ -611,24 +611,8 @@ namespace OpenMS::OpenDIA
   {
   }
 
-  RunResult RunAnalysis::run(const std::string& path)
+  void RunAnalysis::openCache_(const Log& say)
   {
-    RunResult result;
-    result.run = path;
-    const auto say = [&](const std::string& line)
-    {
-      result.log.push_back(line + memoryNote());
-      if (log_) log_(result.log.back());
-    };
-    auto& lib = library_;
-    const auto t_run = std::chrono::steady_clock::now();
-    // Run-local spectrum cache (RunOptions::spectrum_cache_dir): written during the first read, replayed by the later
-    // passes, removed when the run ends (also on an exception).
-    struct CacheScope
-    {
-      std::unique_ptr<SpectrumCache>& cache;
-      ~CacheScope() { cache.reset(); }
-    } cache_scope{cache_};
     if (!options_.spectrum_cache_dir.empty())
     {
       const std::string dir = options_.spectrum_cache_dir + "/opendia_cache_" + File::getUniqueName(false);
@@ -643,7 +627,12 @@ namespace OpenMS::OpenDIA
         say(std::string("Warning: spectrum cache disabled (") + e.what() + "). Passes read the raw file.");
       }
     }
+  }
 
+  std::vector<std::pair<std::string, double>> RunAnalysis::calibrate_(const std::string& path, RunResult& result, const Log& say,
+                                                                      std::chrono::steady_clock::time_point t_run)
+  {
+    auto& lib = library_;
     // 1. Calibration (uncalibrated library).
     const auto describe = [&lib](std::uint32_t pi, CalibrationPrecursor& out)
     {
@@ -705,6 +694,105 @@ namespace OpenMS::OpenDIA
     say("Calibration: rt_tolerance_s=" + std::to_string(cal.tolerance_s) + " ms2_offset_ppm=" + std::to_string(cal.ms2_offset_ppm) +
         " ms2_tolerance_ppm=" + std::to_string(cal.ms2_tolerance_ppm) + " boundary_half_widths=" + std::to_string(cal.boundary_half_widths) +
         " seconds=" + std::to_string(seconds(t_run)));
+    return anchors;
+  }
+
+  std::pair<std::vector<SearchCandidate>, std::vector<std::uint32_t>> RunAnalysis::search_(const std::string& path, const CalibrationRT& cal,
+                                                                                           const std::vector<double>& rt_correction,
+                                                                                           double rt_tolerance_s, const Log& say,
+                                                                                           bool normalized_coelution)
+  {
+    auto& lib = library_;
+    const auto t_search = std::chrono::steady_clock::now();
+    std::vector<std::uint32_t> search_to_library;
+    std::vector<SearchCandidate> candidates;
+    std::string search_io;
+    {
+      SearchOptions so;
+      so.rt_window_seconds = rt_tolerance_s;
+      so.fragment_tolerance_ppm = cal.ms2_tolerance_ppm;
+      if (cal.has_im) so.ion_mobility_tolerance_vssc = cal.im_tolerance;
+      so.ion_mobility_array_as_vssc = options_.im_array_as_vssc;
+      so.picker.max_peaks = options_.max_peaks;
+      so.picker.valley_fraction = options_.search_valley_fraction;
+      so.picker.boundary_half_widths = cal.boundary_half_widths;
+      so.picker.normalized_coelution = normalized_coelution;
+      so.min_transitions = options_.min_transitions;
+      // Candidates are kept in memory.
+      StreamSearch search(makeQueries(lib, cal, rt_correction), so);
+      search_io = readSpectra(path, search, {2}, cache_.get());
+      const auto t_finish = std::chrono::steady_clock::now();
+      search.finish();
+      search_io += " finish_s=" + std::to_string(seconds(t_finish));
+      candidates = search.candidates();
+      search_to_library.resize(search.precursorCount());
+      for (std::size_t p = 0; p < search.precursorCount(); ++p) search_to_library[p] = lib.find(search.precursorId(p));
+    }
+    say("Search: candidates=" + std::to_string(candidates.size()) + " seconds=" + std::to_string(seconds(t_search)) + search_io);
+    return {std::move(candidates), std::move(search_to_library)};
+  }
+
+  RunAnalysis::Survey RunAnalysis::survey(const std::string& path)
+  {
+    RunResult result;
+    result.run = path;
+    const auto say = [&](const std::string& line)
+    {
+      result.log.push_back(line + memoryNote());
+      if (log_) log_(result.log.back());
+    };
+    const auto t_run = std::chrono::steady_clock::now();
+    struct CacheScope
+    {
+      std::unique_ptr<SpectrumCache>& cache;
+      ~CacheScope() { cache.reset(); }
+    } cache_scope{cache_};
+    openCache_(say);
+    calibrate_(path, result, say, t_run);
+    const auto [candidates, search_to_library] =
+      search_(path, result.calibration, {}, result.calibration.tolerance_s, say, options_.survey_normalized_coelution);
+    Survey survey;
+    survey.coelution.assign(library_.precursors.size(), 0.0);
+    SearchCandidate none;
+    none.precursor = UINT32_MAX;
+    survey.best.assign(library_.precursors.size(), none);
+    for (const auto& c : candidates)
+    {
+      const auto i = search_to_library[c.precursor];
+      auto& best = survey.coelution[i];
+      if (c.coelution > best || survey.best[i].precursor == UINT32_MAX)
+      {
+        survey.best[i] = c;
+        survey.best[i].precursor = i;
+      }
+      best = std::max(best, c.coelution);
+    }
+    survey.calibration_json = std::move(result.calibration_json);
+    survey.log = std::move(result.log);
+    return survey;
+  }
+
+  RunResult RunAnalysis::run(const std::string& path)
+  {
+    RunResult result;
+    result.run = path;
+    const auto say = [&](const std::string& line)
+    {
+      result.log.push_back(line + memoryNote());
+      if (log_) log_(result.log.back());
+    };
+    auto& lib = library_;
+    const auto t_run = std::chrono::steady_clock::now();
+    // Run-local spectrum cache (RunOptions::spectrum_cache_dir): written during the first read, replayed by the later
+    // passes, removed when the run ends (also on an exception).
+    struct CacheScope
+    {
+      std::unique_ptr<SpectrumCache>& cache;
+      ~CacheScope() { cache.reset(); }
+    } cache_scope{cache_};
+    openCache_(say);
+    const auto anchors = calibrate_(path, result, say, t_run);
+    const CalibrationRT& cal = result.calibration;
 
     // Visualization is separate from scoring and runs only once, on the final result, while the cache is alive.
     const auto export_maps = [&]
@@ -770,10 +858,31 @@ namespace OpenMS::OpenDIA
       return result;
     }
     // Release the first pass before the second.
+    // Claim competition (PLAN_CLAIM_COMPETITION): per library precursor, the first pass's pooled paired TDC pair winners at
+    // q <= CLAIM_Q (targets and decoys by the same rule) rank by their first-pass score; every other precursor gets NaN (no
+    // claimant). The second pass adds the four cc_* features; without a second pass they are not added.
+    constexpr double CLAIM_Q = 0.01;
+    std::vector<double> claim_rank;
+    {
+      // Two values per precursor: [2 pi] the rank, [2 pi + 1] the first-pass apex (run seconds) of the claiming peak.
+      claim_rank.assign(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
+      std::size_t claim_t = 0, claim_d = 0;
+      for (std::uint32_t pi = 0; pi < lib.precursors.size(); ++pi)
+      {
+        if (best[pi] == UINT32_MAX) continue;
+        const auto& w = result.windows[best[pi]];
+        if (!(w.q_value <= CLAIM_Q)) continue;
+        claim_rank[2 * pi] = w.score;
+        claim_rank[2 * pi + 1] = w.peak.rt_apex;
+        (lib.precursors[pi].decoy ? claim_d : claim_t) += 1;
+      }
+      say("Claim competition: first-pass claimants target=" + std::to_string(claim_t) + " decoy=" + std::to_string(claim_d) +
+          " at q <= " + std::to_string(CLAIM_Q));
+    }
     std::vector<RunWindow>().swap(result.windows);
     std::vector<float>().swap(result.features);
     result.feature_names.clear();
-    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run);
+    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank);
     export_maps();
     return result;
   }
@@ -852,37 +961,14 @@ namespace OpenMS::OpenDIA
 
   void RunAnalysis::searchAndScore_(const std::string& path, RunResult& result,
                                     const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
-                                    double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run)
+                                    double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
+                                    const std::vector<double>* claim_rank)
   {
     auto& lib = library_;
     const CalibrationRT& cal = result.calibration;
 
     // 2. Search with the calibrated library (RTs shifted by the per-precursor correction when given).
-    const auto t_search = std::chrono::steady_clock::now();
-    std::vector<std::uint32_t> search_to_library;
-    std::vector<SearchCandidate> candidates;
-    std::string search_io;
-    {
-      SearchOptions so;
-      so.rt_window_seconds = rt_tolerance_s;
-      so.fragment_tolerance_ppm = cal.ms2_tolerance_ppm;
-      if (cal.has_im) so.ion_mobility_tolerance_vssc = cal.im_tolerance;
-      so.ion_mobility_array_as_vssc = options_.im_array_as_vssc;
-      so.picker.max_peaks = options_.max_peaks;
-      so.picker.valley_fraction = options_.search_valley_fraction;
-      so.picker.boundary_half_widths = cal.boundary_half_widths;
-      so.min_transitions = options_.min_transitions;
-      // Candidates are kept in memory.
-      StreamSearch search(makeQueries(lib, cal, rt_correction), so);
-      search_io = readSpectra(path, search, {2}, cache_.get());
-      const auto t_finish = std::chrono::steady_clock::now();
-      search.finish();
-      search_io += " finish_s=" + std::to_string(seconds(t_finish));
-      candidates = search.candidates();
-      search_to_library.resize(search.precursorCount());
-      for (std::size_t p = 0; p < search.precursorCount(); ++p) search_to_library[p] = lib.find(search.precursorId(p));
-    }
-    say("Search: candidates=" + std::to_string(candidates.size()) + " seconds=" + std::to_string(seconds(t_search)) + search_io);
+    auto [candidates, search_to_library] = search_(path, cal, rt_correction, rt_tolerance_s, say);
 
     // 3. Population: every candidate of pairs whose best candidate has enough supporting fragments.
     std::vector<std::uint32_t> pair_support(lib.pairs, 0);
@@ -910,6 +996,8 @@ namespace OpenMS::OpenDIA
       // No candidate passed the population filter. The scorer needs folds, so return an empty result with the normal
       // feature columns (sibling columns included). The result tables are still written.
       result.feature_names = runFeatureNames();
+      if (claim_rank != nullptr)
+        for (const char* s : InterferenceResolver::claimFeatureNames()) result.feature_names.emplace_back(s);
       for (const char* nm : {"s_n", "s_co", "s_best", "s_best_d"}) result.feature_names.emplace_back(nm);
       result.features.clear();
       say("Scoring: no candidates passed the population filter; run total seconds=" +
@@ -962,6 +1050,32 @@ namespace OpenMS::OpenDIA
     // the grid profile is used by the interference features, computed inside the group.
     std::vector<FragmentGrid::Values> core_areas(n);
     std::vector<float> interference(n * InterferenceResolver::FEATURES, 0.0f);
+    // Claim competition (second pass only): per window its precursor's first-pass claimant rank (NaN = not a claimant)
+    // and peptide family. A precursor's own rank is also the bar a claimant must beat.
+    const bool claims_on = claim_rank != nullptr;
+    std::vector<float> claim_block(claims_on ? n * InterferenceResolver::FEATURES : 0, 0.0f);
+    std::vector<double> window_rank, window_own;
+    std::vector<std::uint64_t> window_family;
+    if (claims_on)
+    {
+      window_rank.resize(n);
+      window_family.resize(n);
+      window_own.resize(n);
+      std::size_t claim_windows = 0;
+      for (std::size_t i = 0; i < n; ++i)
+      {
+        const auto pi = windows[i].precursor;
+        const double rank = (*claim_rank)[2 * pi], apex = (*claim_rank)[2 * pi + 1];
+        // A precursor's own rank bars weaker claimants on all its windows; only its window at the first-pass apex
+        // (within anchor_apex_s) claims. Non-claimants have own rank -inf, so any claimant outranks them.
+        window_own[i] = std::isfinite(rank) ? rank : -std::numeric_limits<double>::infinity();
+        window_rank[i] = std::isfinite(rank) && std::abs(windows[i].peak.rt_apex - apex) <= options_.anchor_apex_s
+                           ? rank : std::numeric_limits<double>::quiet_NaN();
+        claim_windows += std::isfinite(window_rank[i]);
+        window_family[i] = lib.precursors[pi].family_seed;
+      }
+      say("Claim competition: claimant windows=" + std::to_string(claim_windows) + " of " + std::to_string(n));
+    }
     std::vector<TracePrecursor> trace_precursors(local_precursors.size());
     for (std::size_t l = 0; l < local_precursors.size(); ++l)
     {
@@ -1240,10 +1354,28 @@ namespace OpenMS::OpenDIA
       const auto group_interference = InterferenceResolver::compute(rp, gw, cal.ms2_tolerance_ppm,
                                                                     2.0 * options_.grid_half_width_s / InterferenceResolver::BINS, group_threads,
                                                                     nullptr, cal.has_im ? 2.0 * cal.im_tolerance : 0.0);
-      st.interference_s = seconds(t_i);
       for (std::size_t j = 0; j < members.size(); ++j)
         for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
           interference[members[j] * InterferenceResolver::FEATURES + k] = group_interference[j * InterferenceResolver::FEATURES + k];
+      if (claims_on)
+      {
+        std::vector<double> gr(members.size()), go(members.size());
+        std::vector<std::uint64_t> gf(members.size());
+        for (std::size_t j = 0; j < members.size(); ++j)
+        {
+          gr[j] = window_rank[members[j]];
+          go[j] = window_own[members[j]];
+          gf[j] = window_family[members[j]];
+        }
+        const InterferenceResolver::ClaimFilter cf{&gr, &go, &gf};
+        const auto group_claims = InterferenceResolver::compute(rp, gw, cal.ms2_tolerance_ppm,
+                                                                2.0 * options_.grid_half_width_s / InterferenceResolver::BINS, group_threads,
+                                                                nullptr, cal.has_im ? 2.0 * cal.im_tolerance : 0.0, &cf);
+        for (std::size_t j = 0; j < members.size(); ++j)
+          for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
+            claim_block[members[j] * InterferenceResolver::FEATURES + k] = group_claims[j * InterferenceResolver::FEATURES + k];
+      }
+      st.interference_s = seconds(t_i);
     };
     {
       std::vector<std::exception_ptr> errors(group_count);
@@ -1327,7 +1459,9 @@ namespace OpenMS::OpenDIA
 
     // 5. Features.
     const auto t_features = std::chrono::steady_clock::now();
-    const auto names = runFeatureNames();
+    auto names = runFeatureNames();
+    if (claims_on)
+      for (const char* s : InterferenceResolver::claimFeatureNames()) names.emplace_back(s);
     const std::size_t d = names.size();
     result.feature_names = names;
     // Capacity for the sibling columns added after the first scorer pass, so widening never reallocates (untouched
@@ -1371,6 +1505,8 @@ namespace OpenMS::OpenDIA
         for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k) f[o++] = interference[i * InterferenceResolver::FEATURES + k];
         for (std::size_t k = 0; k < EVIDENCE_FEATURES; ++k) f[o++] = evidence_block[i * EVIDENCE_FEATURES + k];
         for (std::size_t k = 0; k < MATCHED_FILTER_FEATURES; ++k) f[o++] = mf_block[i * MATCHED_FILTER_FEATURES + k];
+        if (claims_on)
+          for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k) f[o++] = claim_block[i * InterferenceResolver::FEATURES + k];
       }
     }
     say("Features: " + std::to_string(d) + " per window, noise=" + std::to_string(noise) + " seconds=" + std::to_string(seconds(t_features)) +
@@ -1381,6 +1517,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::array<float, FragmentGrid::EVIDENCE>>().swap(grid_evidence);
     std::vector<FragmentGrid::Values>().swap(core_areas);
     std::vector<float>().swap(interference);
+    std::vector<float>().swap(claim_block);
     std::vector<FragmentGridCollector::Precursor>().swap(grid_precursors);
     std::vector<InterferenceResolver::Precursor>().swap(resolver_precursors);
     std::vector<float>().swap(boundary);

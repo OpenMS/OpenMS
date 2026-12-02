@@ -1,0 +1,957 @@
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// SPDX-License-Identifier: BSD-3-Clause
+// $Maintainer: Justin Sing $
+// $Authors: Justin Sing $
+#include <library/preparation/FastaLibrary.h>
+
+#include <library/Library.h>
+#include <library/preparation/DecoySequences.h>
+
+#include <OpenMS/CHEMISTRY/ModifiedPeptideGenerator.h>
+#include <OpenMS/CHEMISTRY/ProteaseDigestion.h>
+#include <OpenMS/CHEMISTRY/Residue.h>
+#include <OpenMS/CHEMISTRY/ResidueModification.h>
+#include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/FORMAT/FASTAFile.h>
+#include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/config.h>
+#include <OpenMS/openms_data_path.h>
+
+#ifdef WITH_ONNX
+#include <OpenMS/IONMOBILITY/IMTypes.h>
+#include <OpenMS/ML/PEPTDEEP/PeptDeepCCSInference.h>
+#include <OpenMS/ML/PEPTDEEP/PeptDeepMS2Inference.h>
+#include <OpenMS/ML/PEPTDEEP/PeptDeepRTInference.h>
+#include <OpenMS/ML/PEPTDEEP/PeptDeepUtils.h>
+#endif
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <numeric>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace OpenMS::OpenDIA::Preparation
+{
+  namespace
+  {
+    using Log = std::function<void(const std::string&)>;
+
+    void say(const Log& log, const std::string& line)
+    {
+      if (log) log(line);
+    }
+
+    double since(std::chrono::steady_clock::time_point t)
+    {
+      return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+    }
+
+    [[noreturn]] void invalid(const std::string& message, const std::string& value)
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, message, value);
+    }
+
+    [[noreturn]] void needsOnnx()
+    {
+      throw Exception::Precondition(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                    "A FASTA library needs an OpenMS build configured with WITH_ONNX=ON (PeptDeep).");
+    }
+
+    bool standardResidues(std::string_view s)
+    {
+      return std::all_of(s.begin(), s.end(), [](char c) { return std::string_view("ACDEFGHIKLMNPQRSTVWY").find(c) != std::string_view::npos; });
+    }
+
+    /// "sp|P12345|NAME_HUMAN" -> "P12345"; any other identifier as is.
+    std::string accession(const std::string& identifier)
+    {
+      const auto a = identifier.find('|');
+      if (a == std::string::npos) return identifier;
+      const auto b = identifier.find('|', a + 1);
+      const std::string db = identifier.substr(0, a);
+      if (b == std::string::npos || (db != "sp" && db != "tr")) return identifier;
+      return identifier.substr(a + 1, b - a - 1);
+    }
+
+    ModifiedPeptideGenerator::MapToResidueType modifications(const std::vector<std::string>& names)
+    {
+      StringList list(names.begin(), names.end());
+      const auto map = ModifiedPeptideGenerator::getModifications(list);
+      for (const auto& [mod, residue] : map.val)
+      {
+        if (mod->getTermSpecificity() != ResidueModification::ANYWHERE || residue == nullptr)
+          invalid("Terminal modifications are not supported (their peptides get no pseudo-reversed decoy)", mod->getFullId());
+        if (mod->getUniModRecordId() <= 0 || mod->getDiffFormula().isEmpty())
+          invalid("Modifications need a UniMod ID and a formula (PeptDeep encodes them by composition)", mod->getFullId());
+      }
+      return map;
+    }
+
+    std::vector<Modification> residueModifications(const AASequence& peptide)
+    {
+      std::vector<Modification> mods;
+      for (Size i = 0; i < peptide.size(); ++i)
+      {
+        if (peptide[i].isModified()) mods.push_back({static_cast<int>(i), peptide[i].getModification()->getUniModRecordId()});
+      }
+      return mods;
+    }
+
+    constexpr const char* PANEL_KEY = "opendia.fasta.panel_precursors";
+    constexpr std::size_t PANEL_FRAGMENTS = 6;
+    constexpr std::size_t PANEL_MIN_FRAGMENTS = 5;  ///< CalibrationOptions::strict_min_fragments.
+    constexpr std::size_t SEARCH_FRAGMENTS = 6;
+    constexpr std::size_t PANEL_MIN_PAIRS = 50;  ///< The calibration's minimum panel size.
+
+    /// Tiers of unmodified pairs without missed cleavages:
+    ///   1. charge 2, length 7-20 (preferred)
+    ///   2. other charges, length 7-20 (the full panel when tier 1 is empty: then tier 2 is empty)
+    ///   3. other lengths (fill only a panel below PANEL_MIN_PAIRS)
+    std::array<std::vector<std::uint32_t>, 3> panelTiers(const CandidateSet& candidates)
+    {
+      std::array<std::vector<std::uint32_t>, 3> tiers;
+      for (std::uint32_t k = 0; k < candidates.pairs(); ++k)
+      {
+        const auto& p = candidates.precursors[2 * k];
+        const auto& f = candidates.peptidoforms[p.peptidoform];
+        if (f.variable_mods != 0 || f.missed_cleavages != 0) continue;
+        const bool length_ok = f.length >= 7 && f.length <= 20;
+        tiers[length_ok && p.charge == 2 ? 0 : length_ok ? 1 : 2].push_back(k);
+      }
+      if (tiers[0].empty()) tiers[0].swap(tiers[1]);
+      return tiers;
+    }
+
+    /// Pair order by target RT (ties: pair index).
+    auto byTargetRT(const CandidateSet& candidates)
+    {
+      return [&candidates](std::uint32_t a, std::uint32_t b)
+      {
+        const float ra = candidates.peptidoforms[candidates.precursors[2 * a].peptidoform].rt;
+        const float rb = candidates.peptidoforms[candidates.precursors[2 * b].peptidoform].rt;
+        return ra != rb ? ra < rb : a < b;
+      };
+    }
+
+#ifdef WITH_ONNX
+    /// PeptDeep MS2 for a batch of (sequence, charge), with one setting.
+    std::vector<std::vector<float>> predictMS2(PeptDeepMS2Inference& model, const std::vector<std::string>& sequences,
+                                               const std::vector<int>& charges, const PredictionSettings& settings)
+    {
+      std::vector<std::string> peptides;
+      peptides.reserve(sequences.size());
+      for (const auto& s : sequences) peptides.push_back(AASequence::fromString(s).toString());
+      const std::vector<float> z(charges.begin(), charges.end());
+      const std::vector<float> nce(sequences.size(), settings.nce);
+      const std::vector<std::int64_t> instrument(sequences.size(), ML::instrumentIndex(settings.instrument));
+      auto out = model.predictMS2(peptides, z, nce, instrument);
+      if (out.size() != sequences.size()) invalid("PeptDeep returned an unexpected number of MS2 predictions", std::to_string(out.size()));
+      return out;
+    }
+#endif
+  }
+
+  std::string CandidateSet::tramlId(std::size_t precursor) const
+  {
+    const auto& p = precursors[precursor];
+    const auto& target = precursors[precursor & ~std::size_t{1}];
+    std::string id = peptidoforms[target.peptidoform].sequence + "/" + std::to_string(p.charge);
+    return (precursor & 1) ? "DECOY_" + id : id;
+  }
+
+  int missedCleavages(const std::string& enzyme, const std::string& unmodified)
+  {
+    ProteaseDigestion digestion;
+    digestion.setEnzyme(enzyme);
+    digestion.setMissedCleavages(0);
+    std::vector<std::pair<Size, Size>> out;
+    digestion.digestUnmodified(unmodified, out, 1, 0);
+    return out.empty() ? 0 : static_cast<int>(out.size()) - 1;
+  }
+
+  CandidateSet enumerateCandidates(const std::string& fasta, const CandidateOptions& options, const Log& log)
+  {
+    const auto start = std::chrono::steady_clock::now();
+    if (options.min_length < 2 || options.max_length < options.min_length || options.max_length > 60)
+      invalid("Peptide lengths must satisfy 2 <= min <= max <= 60", std::to_string(options.min_length) + "-" + std::to_string(options.max_length));
+    if (options.min_charge < 1 || options.max_charge < options.min_charge || options.max_charge > 10)
+      invalid("Precursor charges must satisfy 1 <= min <= max <= 10", std::to_string(options.min_charge) + "-" + std::to_string(options.max_charge));
+    {
+      // The longest peptide has b and y ions of ordinal 3 to length - 1, at up to min(2, charge - 1) fragment charges.
+      // A calibration panel member needs PANEL_MIN_FRAGMENTS of them.
+      const std::size_t ordinals = static_cast<std::size_t>(std::max(0, options.max_length - 3));
+      const std::size_t fragment_charges = static_cast<std::size_t>(std::clamp(options.max_charge - 1, 1, 2));
+      if (2 * ordinals * fragment_charges < PANEL_MIN_FRAGMENTS)
+        invalid("The maximum peptide length gives no calibration panel (5 b/y fragments of ordinal >= 3 per precursor). Increase it.",
+                std::to_string(options.max_length));
+    }
+    const auto fixed = modifications(options.fixed_mods);
+    const auto variable = modifications(options.variable_mods);
+
+    CandidateSet set;
+    // Distinct peptides in order of first appearance, with the proteins they occur in.
+    std::vector<std::string> peptides;
+    std::vector<std::vector<std::uint32_t>> peptide_proteins;
+    std::vector<std::string> proteins;
+    {
+      ProteaseDigestion digestion;
+      digestion.setEnzyme(options.enzyme);
+      digestion.setMissedCleavages(static_cast<Size>(options.missed_cleavages));
+      std::unordered_map<std::string, std::uint32_t> index;
+      std::unordered_set<std::string> skipped;
+      FASTAFile file;
+      file.readStart(fasta);
+      FASTAFile::FASTAEntry entry;
+      std::vector<std::string_view> products;
+      while (file.readNext(entry))
+      {
+        const auto protein = static_cast<std::uint32_t>(proteins.size());
+        proteins.push_back(accession(entry.identifier));
+        // Protein lists are joined with ';' (Workflow, Quantification): an accession with ';' would split into several proteins.
+        if (proteins.back().find(';') != std::string::npos)
+          invalid("FASTA protein accessions must not contain ';'", proteins.back());
+        products.clear();
+        digestion.digestUnmodified(entry.sequence, products, static_cast<Size>(options.min_length), static_cast<Size>(options.max_length));
+        for (const auto product : products)
+        {
+          if (!standardResidues(product))
+          {
+            skipped.emplace(product);
+            continue;
+          }
+          auto [it, inserted] = index.try_emplace(std::string(product), static_cast<std::uint32_t>(peptides.size()));
+          if (inserted)
+          {
+            peptides.emplace_back(product);
+            peptide_proteins.emplace_back();
+          }
+          auto& list = peptide_proteins[it->second];
+          if (list.empty() || list.back() != protein) list.push_back(protein);
+        }
+      }
+      set.proteins_read = proteins.size();
+      set.skipped_residues = skipped.size();
+    }
+    say(log, "FASTA: proteins=" + std::to_string(proteins.size()) + " peptides=" + std::to_string(peptides.size()) +
+             " skipped_nonstandard=" + std::to_string(set.skipped_residues) + " seconds=" + std::to_string(since(start)));
+
+    // Target peptidoforms (all of them first, so a decoy colliding with any target is detected).
+    struct Target
+    {
+      std::uint32_t peptide;
+      std::string sequence;
+      std::vector<Modification> mods;
+      std::uint8_t variable;
+    };
+    std::vector<Target> targets;
+    std::unordered_set<std::string> target_sequences;
+    for (std::uint32_t i = 0; i < peptides.size(); ++i)
+    {
+      AASequence base = AASequence::fromString(peptides[i]);
+      ModifiedPeptideGenerator::applyFixedModifications(fixed, base);
+      const auto fixed_count = residueModifications(base).size();
+      std::vector<AASequence> forms;
+      ModifiedPeptideGenerator::applyVariableModifications(variable, base, static_cast<Size>(options.max_variable_mods), forms, true);
+      for (const auto& form : forms)
+      {
+        Target t{i, {}, residueModifications(form), 0};
+        t.variable = static_cast<std::uint8_t>(t.mods.size() - fixed_count);
+        t.sequence = uniModSequence(peptides[i], t.mods);
+        if (target_sequences.insert(t.sequence).second) targets.push_back(std::move(t));
+      }
+    }
+
+    // Protein sets (targets and DECOY_ sets), deduplicated.
+    std::map<std::vector<std::uint32_t>, std::uint32_t> target_set, decoy_set;
+    const auto protein_set = [&](const std::vector<std::uint32_t>& members, bool decoy)
+    {
+      auto& sets = decoy ? decoy_set : target_set;
+      auto [it, inserted] = sets.try_emplace(members, static_cast<std::uint32_t>(set.protein_sets.size()));
+      if (inserted)
+      {
+        std::vector<std::string> names;
+        for (const auto m : members) names.push_back(decoy ? "DECOY_" + proteins[m] : proteins[m]);
+        set.protein_sets.push_back(std::move(names));
+      }
+      return it->second;
+    };
+
+    ProteaseDigestion cleavage;
+    cleavage.setEnzyme(options.enzyme);
+    cleavage.setMissedCleavages(0);
+    std::unordered_set<std::string> decoy_sequences;
+    std::vector<bool> peptide_used(peptides.size(), false);
+    std::vector<std::pair<Size, Size>> sites;
+    for (auto& t : targets)
+    {
+      std::string reversed = peptides[t.peptide];
+      std::vector<Modification> mods = t.mods;
+      if (!pseudoReverse(reversed, mods))
+      {
+        ++set.dropped_no_decoy;
+        continue;
+      }
+      std::string decoy = uniModSequence(reversed, mods);
+      const AASequence target_peptide = AASequence::fromString(t.sequence);
+      const IonLadder ladder(target_peptide);
+      // A target without a precursor in the m/z range contributes no pair: it must not reserve its decoy sequence.
+      bool admissible = false;
+      for (int z = options.min_charge; z <= options.max_charge && !admissible; ++z)
+      {
+        const double mz = ladder.precursor(z);
+        admissible = mz >= options.min_mz && mz <= options.max_mz;
+      }
+      if (!admissible) continue;
+      if (target_sequences.count(decoy) || !decoy_sequences.insert(decoy).second)
+      {
+        ++set.dropped_collision;
+        continue;
+      }
+      sites.clear();
+      cleavage.digestUnmodified(peptides[t.peptide], sites, 1, 0);
+      Peptidoform tp, dp;
+      tp.sequence = std::move(t.sequence);
+      tp.proteins = protein_set(peptide_proteins[t.peptide], false);
+      tp.missed_cleavages = static_cast<std::uint8_t>(sites.empty() ? 0 : sites.size() - 1);
+      tp.variable_mods = t.variable;
+      tp.length = static_cast<std::uint8_t>(peptides[t.peptide].size());
+      dp = tp;
+      dp.sequence = std::move(decoy);
+      dp.proteins = protein_set(peptide_proteins[t.peptide], true);
+      dp.decoy = true;
+      const IonLadder decoy_ladder(AASequence::fromString(dp.sequence));
+      bool added = false;
+      for (int z = options.min_charge; z <= options.max_charge; ++z)
+      {
+        const double mz = ladder.precursor(z);
+        if (mz < options.min_mz || mz > options.max_mz) continue;
+        if (!added)
+        {
+          set.peptidoforms.push_back(tp);
+          set.peptidoforms.push_back(dp);
+          added = true;
+        }
+        const auto tpi = static_cast<std::uint32_t>(set.peptidoforms.size() - 2);
+        set.precursors.push_back({tpi, mz, -1.0f, static_cast<std::int8_t>(z)});
+        set.precursors.push_back({tpi + 1, decoy_ladder.precursor(z), -1.0f, static_cast<std::int8_t>(z)});
+      }
+      if (added) peptide_used[t.peptide] = true;
+    }
+    set.target_peptides = static_cast<std::size_t>(std::count(peptide_used.begin(), peptide_used.end(), true));
+    say(log, "FASTA candidates: target_peptidoforms=" + std::to_string(targets.size()) + " pairs=" + std::to_string(set.pairs()) +
+             " target_peptides=" + std::to_string(set.target_peptides) + " dropped_no_decoy=" + std::to_string(set.dropped_no_decoy) +
+             " dropped_collision=" + std::to_string(set.dropped_collision) + " seconds=" + std::to_string(since(start)));
+    return set;
+  }
+
+  IonLadder::IonLadder(const AASequence& peptide) : cumulative_(peptide.size() + 1, 0.0)
+  {
+    if (peptide.hasNTerminalModification() || peptide.hasCTerminalModification())
+      invalid("Terminal modifications are not supported", peptide.toString());
+    for (Size i = 0; i < peptide.size(); ++i) cumulative_[i + 1] = cumulative_[i] + peptide[i].getMonoWeight(Residue::Internal);
+  }
+
+  double IonLadder::ion(char type, std::size_t ordinal, int charge) const
+  {
+    static const double b_adj = Residue::getInternalToBIon().getMonoWeight();
+    static const double y_adj = Residue::getInternalToYIon().getMonoWeight();
+    const std::size_t n = size();
+    const double mass = type == 'b' ? cumulative_[ordinal] + b_adj : cumulative_[n] - cumulative_[n - ordinal] + y_adj;
+    return (mass + Constants::PROTON_MASS_U * charge) / charge;
+  }
+
+  double IonLadder::precursor(int charge) const
+  {
+    static const double full = Residue::getInternalToFull().getMonoWeight();
+    return (cumulative_.back() + full + Constants::PROTON_MASS_U * charge) / charge;
+  }
+
+  std::vector<FragmentIon> predictedFragments(const IonLadder& ladder, int precursor_charge, const std::vector<float>& ms2,
+                                              double min_mz, double max_mz, std::size_t count)
+  {
+    const std::size_t n = ladder.size();
+    constexpr std::size_t channels = 8;
+    if (n < 2 || ms2.size() != (n - 1) * channels) invalid("Unexpected PeptDeep MS2 output size", std::to_string(ms2.size()));
+    const int max_charge = std::max(1, std::min(2, precursor_charge - 1));
+    std::vector<FragmentIon> ions;
+    for (std::size_t row = 0; row + 1 < n; ++row)
+    {
+      const std::size_t b = row + 1, y = n - 1 - row;
+      const std::pair<char, std::size_t> kinds[4] = {{'b', b}, {'b', b}, {'y', y}, {'y', y}};
+      for (std::size_t c = 0; c < 4; ++c)
+      {
+        const int z = static_cast<int>(c % 2) + 1;
+        const auto [type, ordinal] = kinds[c];
+        const float intensity = ms2[row * channels + c];
+        if (ordinal < 3 || z > max_charge || !(intensity > 0.0f)) continue;
+        const double mz = ladder.ion(type, ordinal, z);
+        if (mz < min_mz || mz > max_mz) continue;
+        ions.push_back({mz, intensity, static_cast<std::int16_t>(ordinal), static_cast<std::int8_t>(z), type});
+      }
+    }
+    std::sort(ions.begin(), ions.end(), [](const FragmentIon& a, const FragmentIon& b)
+    {
+      return a.intensity != b.intensity ? a.intensity > b.intensity : a.mz < b.mz;
+    });
+    if (ions.size() > count) ions.resize(count);
+    return ions;
+  }
+
+  std::vector<std::uint32_t> calibrationPanel(const CandidateSet& candidates, std::size_t count)
+  {
+    auto [eligible, other_charge, other_length] = panelTiers(candidates);
+    const auto by_rt = byTargetRT(candidates);
+    // An even RT stride over the sorted list @p from: @p take of them, appended to @p to.
+    const auto stride = [&](std::vector<std::uint32_t>& from, std::size_t take, std::vector<std::uint32_t>& to)
+    {
+      std::sort(from.begin(), from.end(), by_rt);
+      take = std::min(take, from.size());
+      for (std::size_t i = 0; i < take; ++i) to.push_back(from[i * from.size() / take]);
+    };
+    std::vector<std::uint32_t> panel;
+    stride(eligible, count, panel);
+    const std::size_t minimum = std::min(count, PANEL_MIN_PAIRS);
+    if (panel.size() < minimum)
+    {
+      stride(other_charge, minimum - panel.size(), panel);
+      if (panel.size() < minimum) stride(other_length, minimum - panel.size(), panel);
+      std::sort(panel.begin(), panel.end(), by_rt);
+    }
+    return panel;
+  }
+
+  std::vector<std::uint32_t> acceptPanel(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
+                                         const std::function<std::vector<bool>(const std::vector<std::uint32_t>&)>& accepts)
+  {
+    std::vector<std::uint32_t> accepted;
+    const auto test = [&](const std::vector<std::uint32_t>& batch)
+    {
+      if (batch.empty()) return;
+      const auto ok = accepts(batch);
+      if (ok.size() != batch.size()) invalid("acceptPanel: one flag per pair", std::to_string(ok.size()));
+      for (std::size_t i = 0; i < batch.size(); ++i)
+        if (ok[i]) accepted.push_back(batch[i]);
+    };
+    test(panel);
+    // Supplement after the fragment check: a panel of exactly 50 pairs that loses one would fail the calibration.
+    const std::size_t target = std::min(panel.size(), PANEL_MIN_PAIRS);
+    if (accepted.size() >= target) return accepted;
+    const std::unordered_set<std::uint32_t> used(panel.begin(), panel.end());
+    const auto by_rt = byTargetRT(candidates);
+    auto tiers = panelTiers(candidates);
+    for (auto& tier : tiers)
+    {
+      std::erase_if(tier, [&](std::uint32_t k) { return used.count(k) != 0; });
+      std::sort(tier.begin(), tier.end(), by_rt);
+      while (accepted.size() < target && !tier.empty())
+      {
+        // An even RT stride over the untested pairs of the tier, as in calibrationPanel.
+        const std::size_t take = std::min(target - accepted.size(), tier.size());
+        std::vector<bool> taken(tier.size(), false);
+        std::vector<std::uint32_t> batch;
+        for (std::size_t i = 0; i < take; ++i) taken[i * tier.size() / take] = true;
+        std::vector<std::uint32_t> rest;
+        for (std::size_t i = 0; i < tier.size(); ++i) (taken[i] ? batch : rest).push_back(tier[i]);
+        tier.swap(rest);
+        test(batch);
+      }
+    }
+    std::sort(accepted.begin(), accepted.end(), by_rt);
+    return accepted;
+  }
+
+  std::vector<std::uint32_t> selectPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie, std::size_t keep)
+  {
+    std::vector<std::uint32_t> pairs;
+    if (keep == 0)
+    {
+      pairs.resize(statistic.size());
+      std::iota(pairs.begin(), pairs.end(), 0u);
+      return pairs;
+    }
+    for (std::uint32_t k = 0; k < statistic.size(); ++k)
+      if (statistic[k] > 0.0) pairs.push_back(k);
+    const auto better = [&](std::uint32_t a, std::uint32_t b)
+    {
+      if (statistic[a] != statistic[b]) return statistic[a] > statistic[b];
+      if (tie[a] != tie[b]) return tie[a] < tie[b];
+      return a < b;
+    };
+    if (pairs.size() > keep)
+    {
+      std::nth_element(pairs.begin(), pairs.begin() + static_cast<std::ptrdiff_t>(keep), pairs.end(), better);
+      pairs.resize(keep);
+    }
+    std::sort(pairs.begin(), pairs.end());
+    return pairs;
+  }
+
+  std::vector<double> pooledStatistic(const std::vector<double>& statistic, const std::vector<std::string>& sequence,
+                                      const std::vector<std::vector<std::string>>& proteins, double protein_weight)
+  {
+    const std::size_t n = statistic.size();
+    if (sequence.size() != n || proteins.size() != n) invalid("pooledStatistic: one sequence and protein list per pair", std::to_string(n));
+    std::unordered_map<std::string_view, double> sibling;
+    std::unordered_map<std::string_view, std::vector<double>> per_protein;
+    for (std::size_t k = 0; k < n; ++k)
+    {
+      if (sequence[k].empty()) continue;  // pair absent from the survey library
+      auto& s = sibling[sequence[k]];
+      s = std::max(s, statistic[k]);
+      for (const auto& p : proteins[k]) per_protein[p].push_back(statistic[k]);
+    }
+    std::unordered_map<std::string_view, double> evidence;
+    for (auto& [p, v] : per_protein)
+    {
+      const std::size_t top = std::min<std::size_t>(3, v.size());
+      std::partial_sort(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(top), v.end(), std::greater<>());
+      double sum = 0.0;
+      for (std::size_t i = 0; i < top; ++i) sum += v[i];
+      evidence[p] = top ? sum / static_cast<double>(top) : 0.0;
+    }
+    std::vector<double> out(n, 0.0);
+    for (std::size_t k = 0; k < n; ++k)
+    {
+      if (sequence[k].empty()) continue;
+      double e = 0.0;
+      for (const auto& p : proteins[k]) e = std::max(e, evidence[p]);
+      out[k] = sibling[sequence[k]] + protein_weight * e;
+    }
+    return out;
+  }
+
+  std::string modelPath(const PredictionSettings& settings, const std::string& name)
+  {
+    if (!settings.model_directory.empty()) return settings.model_directory + "/" + name;
+    return File::find("models/" + name, {std::string(OPENMS_BINARY_PATH) + "/share/OpenMS"});
+  }
+
+  void predictCoordinates(CandidateSet& candidates, const PredictionSettings& settings, const Log& log)
+  {
+#ifndef WITH_ONNX
+    (void)candidates;
+    (void)settings;
+    (void)log;
+    needsOnnx();
+#else
+    constexpr std::size_t CHUNK = 200000;
+    auto start = std::chrono::steady_clock::now();
+    {
+      PeptDeepRTInference model(modelPath(settings, "peptdeep_rt_dynamic.onnx"), settings.threads);
+      std::vector<std::string> batch;
+      for (std::size_t begin = 0; begin < candidates.peptidoforms.size(); begin += CHUNK)
+      {
+        const std::size_t end = std::min(candidates.peptidoforms.size(), begin + CHUNK);
+        batch.clear();
+        for (std::size_t i = begin; i < end; ++i) batch.push_back(AASequence::fromString(candidates.peptidoforms[i].sequence).toString());
+        const auto rt = model.predictRT(batch);
+        if (rt.size() != batch.size()) invalid("PeptDeep returned an unexpected number of RT predictions", std::to_string(rt.size()));
+        for (std::size_t i = begin; i < end; ++i) candidates.peptidoforms[i].rt = 100.0f * rt[i - begin];
+      }
+    }
+    say(log, "FASTA RT: peptidoforms=" + std::to_string(candidates.peptidoforms.size()) + " seconds=" + std::to_string(since(start)));
+    if (!settings.predict_im) return;
+    start = std::chrono::steady_clock::now();
+    PeptDeepCCSInference model(modelPath(settings, "peptdeep_ccs_dynamic.onnx"), settings.threads);
+    std::vector<std::string> batch;
+    std::vector<float> charges;
+    for (std::size_t begin = 0; begin < candidates.precursors.size(); begin += CHUNK)
+    {
+      const std::size_t end = std::min(candidates.precursors.size(), begin + CHUNK);
+      batch.clear();
+      charges.clear();
+      for (std::size_t i = begin; i < end; ++i)
+      {
+        const auto& p = candidates.precursors[i];
+        batch.push_back(AASequence::fromString(candidates.peptidoforms[p.peptidoform].sequence).toString());
+        charges.push_back(static_cast<float>(p.charge));
+      }
+      const auto ccs = model.predictCCS(batch, charges);
+      if (ccs.size() != batch.size()) invalid("PeptDeep returned an unexpected number of CCS predictions", std::to_string(ccs.size()));
+      for (std::size_t i = begin; i < end; ++i)
+      {
+        auto& p = candidates.precursors[i];
+        p.im = static_cast<float>(IMTypes::ccsToOneOverK0(ccs[i - begin], p.mz, p.charge));
+      }
+    }
+    say(log, "FASTA 1/K0: precursors=" + std::to_string(candidates.precursors.size()) + " seconds=" + std::to_string(since(start)));
+#endif
+  }
+
+  namespace
+  {
+    ParquetLibraryWriter::Fragment row(std::size_t precursor, std::size_t slot, const FragmentIon& ion)
+    {
+      ParquetLibraryWriter::Fragment f;
+      f.transition_id = std::to_string(precursor * 100 + slot);
+      f.product_mz = ion.mz;
+      f.intensity = ion.intensity;
+      f.type = ion.type == 'b' ? "b" : "y";
+      f.ordinal = ion.ordinal;
+      f.charge = ion.charge;
+      return f;
+    }
+
+    std::vector<ParquetLibraryWriter::Fragment> rows(std::size_t precursor, const std::vector<FragmentIon>& ions, std::size_t count)
+    {
+      std::vector<ParquetLibraryWriter::Fragment> out;
+      for (std::size_t s = 0; s < std::min(count, ions.size()); ++s) out.push_back(row(precursor, s, ions[s]));
+      return out;
+    }
+
+#ifdef WITH_ONNX
+    /// The calibration panel pairs (acceptPanel) that keep >= PANEL_MIN_FRAGMENTS of their top PANEL_FRAGMENTS predicted
+    /// fragments in both members, as pair indices; @p ions gets the fragments of accepted pair i at 2 i and 2 i + 1.
+    std::vector<std::uint32_t> acceptedPanel(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
+                                             const PredictionSettings& settings, const FragmentOptions& fragments,
+                                             std::vector<std::vector<FragmentIon>>& ions)
+    {
+      PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
+      std::unordered_map<std::uint32_t, std::array<std::vector<FragmentIon>, 2>> kept;
+      const auto accepts = [&](const std::vector<std::uint32_t>& batch)
+      {
+        std::vector<std::string> sequences;
+        std::vector<int> charges;
+        for (const auto k : batch)
+        {
+          for (std::size_t m = 0; m < 2; ++m)
+          {
+            const auto& p = candidates.precursors[2 * k + m];
+            sequences.push_back(candidates.peptidoforms[p.peptidoform].sequence);
+            charges.push_back(p.charge);
+          }
+        }
+        const auto ms2 = predictMS2(model, sequences, charges, settings);
+        std::vector<bool> ok(batch.size(), true);
+        for (std::size_t i = 0; i < batch.size(); ++i)
+        {
+          std::array<std::vector<FragmentIon>, 2> pair_ions;
+          for (std::size_t m = 0; m < 2; ++m)
+          {
+            const IonLadder ladder(AASequence::fromString(sequences[2 * i + m]));
+            pair_ions[m] = predictedFragments(ladder, charges[2 * i + m], ms2[2 * i + m], fragments.min_mz, fragments.max_mz, PANEL_FRAGMENTS);
+            ok[i] = ok[i] && pair_ions[m].size() >= PANEL_MIN_FRAGMENTS;
+          }
+          if (ok[i]) kept[batch[i]] = std::move(pair_ions);
+        }
+        return ok;
+      };
+      const auto accepted = acceptPanel(candidates, panel, accepts);
+      ions.assign(2 * accepted.size(), {});
+      for (std::size_t i = 0; i < accepted.size(); ++i)
+      {
+        auto& pair_ions = kept.at(accepted[i]);
+        for (std::size_t m = 0; m < 2; ++m) ions[2 * i + m] = std::move(pair_ions[m]);
+      }
+      return accepted;
+    }
+
+    /// One precursor of the final library before its MS2 prediction.
+    struct FinalRecord
+    {
+      std::size_t id = 0;
+      std::string sequence;
+      std::vector<std::string> proteins;
+      double mz = 0.0, rt = 0.0, im = -1.0;
+      int charge = 0;
+      bool panel = false;
+    };
+  }
+
+  /// Shared tail of both writeFinalLibrary overloads: MS2 for every complete pair of @p records (panel pairs first).
+  static FinalLibraryStats writeFinal(std::vector<FinalRecord>& records, const PredictionSettings& settings, const FragmentOptions& fragments,
+                                      const std::string& path, const std::string& search_path,
+                                      const std::vector<std::pair<std::string, std::string>>& metadata, const Log& log,
+                                      std::chrono::steady_clock::time_point start);
+#else
+  }
+#endif
+
+  void writeSurveyLibrary(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel, const PredictionSettings& settings,
+                          const FragmentOptions& fragments, const std::string& path,
+                          const std::vector<std::pair<std::string, std::string>>& metadata, const Log& log)
+  {
+#ifndef WITH_ONNX
+    (void)candidates; (void)panel; (void)settings; (void)fragments; (void)path; (void)metadata; (void)log;
+    needsOnnx();
+#else
+    const auto start = std::chrono::steady_clock::now();
+    // Panel pairs with predicted fragments; a pair with a member below the calibration's 5 fragments is not a panel pair.
+    std::vector<std::vector<FragmentIon>> panel_ions;
+    const auto panel_pairs = acceptedPanel(candidates, panel, settings, fragments, panel_ions);
+    std::vector<bool> is_panel(candidates.pairs(), false);
+    for (const auto k : panel_pairs) is_panel[k] = true;
+    auto meta = metadata;
+    meta.emplace_back(PANEL_KEY, std::to_string(2 * panel_pairs.size()));
+    ParquetLibraryWriter writer(path, meta);
+    const auto add = [&](std::size_t precursor, const std::vector<ParquetLibraryWriter::Fragment>& rows_)
+    {
+      const auto& p = candidates.precursors[precursor];
+      const auto& f = candidates.peptidoforms[p.peptidoform];
+      const std::string id = std::to_string(precursor), traml = candidates.tramlId(precursor);
+      ParquetLibraryWriter::Precursor out;
+      out.id = id;
+      out.traml_id = traml;
+      out.sequence = f.sequence;
+      out.mz = p.mz;
+      out.rt = f.rt;
+      out.im = p.im;
+      out.charge = p.charge;
+      out.decoy = f.decoy;
+      out.proteins = &candidates.protein_sets[f.proteins];
+      writer.add(out, rows_);
+    };
+    for (std::size_t i = 0; i < panel_pairs.size(); ++i)
+    {
+      for (std::size_t m = 0; m < 2; ++m) add(2 * panel_pairs[i] + m, rows(2 * panel_pairs[i] + m, panel_ions[2 * i + m], PANEL_FRAGMENTS));
+    }
+    std::size_t dropped = 0;
+    {
+      // PLAN_SURVEY V1: the top 6 predicted fragments for every pair (same model and rule as the final library,
+      // 6 instead of N), in batches; a pair whose member has none is dropped.
+      PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
+      constexpr std::size_t CHUNK = 50000;  // pairs
+      std::vector<std::size_t> todo;
+      for (std::size_t k = 0; k < candidates.pairs(); ++k)
+        if (!is_panel[k]) todo.push_back(k);
+      for (std::size_t begin = 0; begin < todo.size(); begin += CHUNK)
+      {
+        const std::size_t end = std::min(todo.size(), begin + CHUNK);
+        std::vector<std::string> sequences;
+        std::vector<int> charges;
+        for (std::size_t i = begin; i < end; ++i)
+          for (std::size_t m = 0; m < 2; ++m)
+          {
+            const auto& p = candidates.precursors[2 * todo[i] + m];
+            sequences.push_back(candidates.peptidoforms[p.peptidoform].sequence);
+            charges.push_back(p.charge);
+          }
+        const auto ms2 = predictMS2(model, sequences, charges, settings);
+        for (std::size_t i = begin; i < end; ++i)
+        {
+          const std::size_t k = todo[i];
+          std::vector<FragmentIon> ions[2];
+          for (std::size_t m = 0; m < 2; ++m)
+          {
+            const std::size_t j = 2 * (i - begin) + m;
+            ions[m] = predictedFragments(IonLadder(AASequence::fromString(sequences[j])), charges[j], ms2[j], fragments.min_mz,
+                                         fragments.max_mz, SEARCH_FRAGMENTS);
+          }
+          if (ions[0].empty() || ions[1].empty())
+          {
+            ++dropped;
+            continue;
+          }
+          for (std::size_t m = 0; m < 2; ++m) add(2 * k + m, rows(2 * k + m, ions[m], SEARCH_FRAGMENTS));
+        }
+        say(log, "FASTA survey library: predicted " + std::to_string(end) + "/" + std::to_string(todo.size()) + " pairs, seconds=" +
+                 std::to_string(since(start)));
+      }
+    }
+    writer.close();
+    say(log, "FASTA survey library: " + path + " precursors=" + std::to_string(writer.precursors()) + " panel_pairs=" +
+             std::to_string(panel_pairs.size()) + " dropped_without_fragments=" + std::to_string(dropped) + " seconds=" + std::to_string(since(start)));
+#endif
+  }
+
+  std::size_t surveyPanelPrecursors(const std::string& path)
+  {
+    const auto meta = readParquetLibraryMetadata(path);
+    const auto it = meta.find(PANEL_KEY);
+    return it == meta.end() ? 0 : static_cast<std::size_t>(std::stoull(it->second));
+  }
+
+  FinalLibraryStats writeFinalLibrary(const std::string& survey, const std::function<bool(std::size_t)>& keep,
+                                      const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
+                                      const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
+                                      const Log& log)
+  {
+#ifndef WITH_ONNX
+    (void)survey; (void)keep; (void)settings; (void)fragments; (void)path; (void)search_path; (void)metadata; (void)log;
+    needsOnnx();
+#else
+    if (fragments.count < 1 || fragments.count > 99) invalid("Library fragments per precursor must be in 1-99", std::to_string(fragments.count));
+    const auto start = std::chrono::steady_clock::now();
+    using Record = FinalRecord;
+    // The kept precursors of the survey library (both members of a kept pair), one record each.
+    // The panel pairs (the leading survey precursors) that are kept come first in the final library: they are its
+    // calibration pairs, as in the survey. The kept set itself is unchanged (keep alone decides).
+    const std::size_t lead = surveyPanelPrecursors(survey);
+    struct Collector final : LibraryVisitor
+    {
+      const std::function<bool(std::size_t)>& keep;
+      const std::size_t lead;
+      std::vector<Record> records;
+      std::size_t last = SIZE_MAX, seen = 0;
+      Collector(const std::function<bool(std::size_t)>& k, std::size_t l) : keep(k), lead(l) {}
+      void reset() override { records.clear(); last = SIZE_MAX; seen = 0; }
+      void fragment(const FragmentView&, const PrecursorView& c) override
+      {
+        std::size_t id = 0;
+        const auto r = std::from_chars(c.id.data(), c.id.data() + c.id.size(), id);
+        if (r.ec != std::errc() || r.ptr != c.id.data() + c.id.size()) invalid("FASTA survey library precursor IDs must be decimal", std::string(c.id));
+        if (id == last) return;
+        last = id;
+        const bool panel = seen++ < lead;
+        if (!keep(id / 2)) return;
+        Record rec;
+        rec.panel = panel;
+        rec.id = id;
+        rec.sequence = c.sequence;
+        for (const auto p : *c.proteins) rec.proteins.emplace_back(p);
+        rec.rt = c.rt;
+        rec.im = c.drift_time;
+        rec.charge = c.charge;
+        records.push_back(std::move(rec));
+      }
+    } collector(keep, lead);
+    // Precursor m/z is recomputed from the sequence and the decoy flag is implied by the ID (odd = decoy).
+    visitParquetLibrary(survey, collector);
+    return writeFinal(collector.records, settings, fragments, path, search_path, metadata, log, start);
+#endif
+  }
+
+  FinalLibraryStats writeFinalLibrary(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
+                                      const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
+                                      const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
+                                      const Log& log)
+  {
+#ifndef WITH_ONNX
+    (void)candidates; (void)panel; (void)settings; (void)fragments; (void)path; (void)search_path; (void)metadata; (void)log;
+    needsOnnx();
+#else
+    if (fragments.count < 1 || fragments.count > 99) invalid("Library fragments per precursor must be in 1-99", std::to_string(fragments.count));
+    const auto start = std::chrono::steady_clock::now();
+    // Every pair, without a survey library (K = 0): the records the survey library would carry, with the same panel rule.
+    std::vector<std::vector<FragmentIon>> panel_ions;
+    std::vector<bool> is_panel(candidates.pairs(), false);
+    for (const auto k : acceptedPanel(candidates, panel, settings, fragments, panel_ions)) is_panel[k] = true;
+    std::vector<FinalRecord> records;
+    records.reserve(candidates.precursors.size());
+    for (std::size_t id = 0; id < candidates.precursors.size(); ++id)
+    {
+      const auto& p = candidates.precursors[id];
+      const auto& f = candidates.peptidoforms[p.peptidoform];
+      FinalRecord rec;
+      rec.id = id;
+      rec.panel = is_panel[id / 2];
+      rec.sequence = f.sequence;
+      rec.proteins = candidates.protein_sets[f.proteins];
+      rec.rt = f.rt;
+      rec.im = p.im;
+      rec.charge = p.charge;
+      records.push_back(std::move(rec));
+    }
+    say(log, "FASTA final library: every candidate pair, no survey library (prefilter_pairs = 0)");
+    return writeFinal(records, settings, fragments, path, search_path, metadata, log, start);
+#endif
+  }
+
+#ifdef WITH_ONNX
+  static FinalLibraryStats writeFinal(std::vector<FinalRecord>& records, const PredictionSettings& settings, const FragmentOptions& fragments,
+                                      const std::string& path, const std::string& search_path,
+                                      const std::vector<std::pair<std::string, std::string>>& metadata, const Log& log,
+                                      std::chrono::steady_clock::time_point start)
+  {
+    using Record = FinalRecord;
+    // Panel pairs first (as in the survey library), then by ID.
+    std::sort(records.begin(), records.end(), [](const Record& a, const Record& b) { return a.panel != b.panel ? a.panel : a.id < b.id; });
+    // Complete pairs only.
+    std::vector<Record> pairs;
+    pairs.reserve(records.size());
+    for (std::size_t i = 0; i + 1 < records.size();)
+    {
+      if (records[i].id % 2 == 0 && records[i + 1].id == records[i].id + 1)
+      {
+        pairs.push_back(std::move(records[i]));
+        pairs.push_back(std::move(records[i + 1]));
+        i += 2;
+      }
+      else ++i;
+    }
+    std::vector<Record>().swap(records);
+    FinalLibraryStats stats;
+    stats.pairs_in = pairs.size() / 2;
+    // Panel pairs come first. Each has >= 5 of its top 6 predicted fragments under the same model and m/z range
+    // (writeSurveyLibrary), so it always keeps >= 3 here; the loop checks that.
+    std::size_t panel_in = 0;
+    while (2 * panel_in < pairs.size() && pairs[2 * panel_in].panel) ++panel_in;
+    stats.panel_pairs = panel_in;
+    say(log, "FASTA final library: predicting MS2 for " + std::to_string(stats.pairs_in) + " pairs (" + std::to_string(panel_in) +
+             " calibration panel pairs first)");
+    auto meta = metadata;
+    meta.emplace_back(PANEL_KEY, std::to_string(2 * panel_in));
+    ParquetLibraryWriter scoring(path, meta), search(search_path, meta);
+    PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
+    constexpr std::size_t CHUNK = 50000;  // precursors (even: pairs stay together)
+    std::vector<std::string> sequences;
+    std::vector<int> charges;
+    for (std::size_t begin = 0; begin < pairs.size(); begin += CHUNK)
+    {
+      const std::size_t end = std::min(pairs.size(), begin + CHUNK);
+      sequences.clear();
+      charges.clear();
+      for (std::size_t i = begin; i < end; ++i)
+      {
+        sequences.push_back(pairs[i].sequence);
+        charges.push_back(pairs[i].charge);
+      }
+      const auto ms2 = predictMS2(model, sequences, charges, settings);
+      for (std::size_t i = begin; i < end; i += 2)
+      {
+        std::vector<FragmentIon> ions[2];
+        for (std::size_t m = 0; m < 2; ++m)
+        {
+          const IonLadder ladder(AASequence::fromString(pairs[i + m].sequence));
+          pairs[i + m].mz = ladder.precursor(pairs[i + m].charge);
+          ions[m] = predictedFragments(ladder, pairs[i + m].charge, ms2[i + m - begin], fragments.min_mz, fragments.max_mz, fragments.count);
+        }
+        // At least one fragment per member also with min_count 0: the survey route has no pair without fragments either.
+        const std::size_t min_count = std::max<std::size_t>(1, fragments.min_count);
+        if (ions[0].size() < min_count || ions[1].size() < min_count)
+        {
+          if (pairs[i].panel)
+            invalid("FASTA calibration panel pair lost fragments in the final library (min_count above 5?)", pairs[i].sequence);
+          continue;
+        }
+        for (std::size_t m = 0; m < 2; ++m)
+        {
+          const auto& r = pairs[i + m];
+          const std::string id = std::to_string(r.id);
+          // TRAML_ID from the target's sequence, as in the survey library.
+          const std::string target_traml = pairs[i].sequence + "/" + std::to_string(pairs[i].charge);
+          const std::string traml = m == 0 ? target_traml : "DECOY_" + target_traml;
+          ParquetLibraryWriter::Precursor out;
+          out.id = id;
+          out.traml_id = traml;
+          out.sequence = r.sequence;
+          out.mz = r.mz;
+          out.rt = r.rt;
+          out.im = r.im;
+          out.charge = r.charge;
+          out.decoy = m == 1;
+          out.proteins = &r.proteins;
+          scoring.add(out, rows(r.id, ions[m], fragments.count));
+          search.add(out, rows(r.id, ions[m], SEARCH_FRAGMENTS));
+        }
+        ++stats.pairs_out;
+      }
+      say(log, "FASTA final library: " + std::to_string(end / 2) + "/" + std::to_string(stats.pairs_in) + " pairs predicted, seconds=" +
+               std::to_string(since(start)));
+    }
+    stats.fragments = scoring.fragments();
+    scoring.close();
+    search.close();
+    say(log, "FASTA final library: " + path + " pairs=" + std::to_string(stats.pairs_out) + " (dropped below " +
+             std::to_string(fragments.min_count) + " fragments: " + std::to_string(stats.pairs_in - stats.pairs_out) + ") fragments=" +
+             std::to_string(stats.fragments) + " seconds=" + std::to_string(since(start)));
+    return stats;
+  }
+#endif
+}

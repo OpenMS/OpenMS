@@ -112,13 +112,18 @@ def test_centroid_algo_enum_values():
 
 
 def _header_defaults():
-    """Every field of BrukerTimsFile::Config with its default, in the order of BrukerTimsFile.h."""
+    """Every field of BrukerTimsFile::Config with its default, in the order of BrukerTimsFile.h.
+
+    Not dia_ms2_parallel_for and dia_ms2_parallel_for_slots: the caller's loop is C++ only (it would call into
+    Python from the decoding threads)."""
     Config = pyopenms.BrukerTimsFile.Config
     return {
         "calibration_tolerance": 0.0,
         "calibrate": False,
         "load_ms1": True,
         "load_ms2": True,
+        "dia_ms2_decode_threads": 0,
+        "ms1_decode_threads": 0,
         "frame_id_min": 0,
         "frame_id_max": 2**32 - 1,  # std::numeric_limits<uint32_t>::max()
         "rt_min_sec": 0.0,
