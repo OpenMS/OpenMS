@@ -52,6 +52,48 @@ else()
   endforeach()
 endif()
 
+## The TOPP tool macros belong to the CLI layer: named by OPENMS_TOOL_MACROS_FILE whenever
+## the layer is there, included only for a project that requests the component CLI, and
+## gone with the layer (no stale copy of an earlier configuration of the build tree).
+set(_tool_macros_file "${OpenMS_DIR}/OpenMSToolMacros.cmake")
+set(_tool_macros_commands openms_reset_topp_tools openms_topp_tool openms_write_tool_registry
+                          openms_install_tool_registry)
+if(EXPECT_CLI)
+  if(NOT OPENMS_TOOL_MACROS_FILE STREQUAL _tool_macros_file OR NOT EXISTS "${_tool_macros_file}")
+    message(FATAL_ERROR "the build tree has the CLI layer but its package sets OPENMS_TOOL_MACROS_FILE="
+                        "'${OPENMS_TOOL_MACROS_FILE}' (expected the existing ${_tool_macros_file})")
+  endif()
+  foreach(_command IN LISTS _tool_macros_commands)
+    if(NO_COMPONENTS AND COMMAND ${_command})
+      message(FATAL_ERROR "the component CLI was not requested but the package defined ${_command}()")
+    elseif(NOT NO_COMPONENTS AND NOT COMMAND ${_command})
+      message(FATAL_ERROR "the component CLI was requested but the package did not define ${_command}() "
+                          "(${OPENMS_TOOL_MACROS_FILE})")
+    endif()
+  endforeach()
+  if(NOT NO_COMPONENTS)
+    ## and they work: one tool declared, its registry written
+    openms_reset_topp_tools()
+    openms_topp_tool(ProbeTool "Utilities")
+    set(_registry "${PROJECT_BINARY_DIR}/share/OpenMS/TOOLS/Probe.tsv")
+    openms_write_tool_registry("${_registry}")
+    file(STRINGS "${_registry}" _entries REGEX "^[^#]")
+    if(NOT _entries STREQUAL "ProbeTool\tUtilities")
+      message(FATAL_ERROR "the TOPP tool macros of the package wrote '${_entries}' to ${_registry}")
+    endif()
+  endif()
+else()
+  if(NOT OPENMS_TOOL_MACROS_FILE STREQUAL "" OR EXISTS "${_tool_macros_file}")
+    message(FATAL_ERROR "the build tree was configured with WITH_CLI=OFF but its package still provides the TOPP "
+                        "tool macros (OPENMS_TOOL_MACROS_FILE='${OPENMS_TOOL_MACROS_FILE}', ${_tool_macros_file})")
+  endif()
+  foreach(_command IN LISTS _tool_macros_commands)
+    if(COMMAND ${_command})
+      message(FATAL_ERROR "the build tree was configured with WITH_CLI=OFF but its package defined ${_command}()")
+    endif()
+  endforeach()
+endif()
+
 if(EXPECT_GUI AND NO_COMPONENTS)
   if(NOT OpenMS_WITH_GUI OR NOT TARGET OpenMS::OpenMS_GUI OR NOT TARGET OpenMS_GUI)
     message(FATAL_ERROR "the build tree has the OpenMSGUI package but its targets were not provided without the component GUI")
@@ -78,4 +120,5 @@ else()
     endif()
   endforeach()
 endif()
-message(STATUS "package layers as expected (CLI: ${OpenMS_CLI_FOUND}, GUI: ${OpenMS_GUI_FOUND}, GUI layer: ${OpenMS_WITH_GUI})")
+message(STATUS "package layers as expected (CLI: ${OpenMS_CLI_FOUND}, GUI: ${OpenMS_GUI_FOUND}, GUI layer: ${OpenMS_WITH_GUI}, "
+               "TOPP tool macros: '${OPENMS_TOOL_MACROS_FILE}')")

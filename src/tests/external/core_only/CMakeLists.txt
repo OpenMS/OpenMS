@@ -47,6 +47,11 @@ foreach(_var IN ITEMS OpenMS_CLI_FOUND OpenMS_GUI_FOUND OpenMS_WITH_GUI)
     message(FATAL_ERROR "the core-only installation reports ${_var}=${${_var}}")
   endif()
 endforeach()
+## ... nor the TOPP tool macros of the CLI layer, although the component CLI was requested
+if(OPENMS_TOOL_MACROS_FILE OR COMMAND openms_topp_tool)
+  message(FATAL_ERROR "the core-only installation provided the TOPP tool macros of the CLI layer "
+                      "(OPENMS_TOOL_MACROS_FILE: '${OPENMS_TOOL_MACROS_FILE}')")
+endif()
 
 #------------------------------------------------------------------------------
 ## A program of the core layer builds and runs against it: the sources of the

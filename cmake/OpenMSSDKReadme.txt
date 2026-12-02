@@ -24,6 +24,9 @@ Using it from CMake (3.24 or newer)
   find_package(OpenMS CONFIG REQUIRED)              # OpenMS::OpenMS, OpenMS::OpenSwathAlgo
   find_package(OpenMS CONFIG REQUIRED COMPONENTS CLI)
                                                     # + OpenMS::OpenMS_CLI (TOPPBase-style tools)
+                                                    #   and the TOPP tool macros (openms_topp_tool(),
+                                                    #   openms_write_tool_registry(), ...) that
+                                                    #   register such tools with ToolHandler
 
   A version request has to name major and minor version (find_package(OpenMS @OPENMS_VERSION_MAJOR_MINOR@ ...)):
   the package is compatible within one minor version only.

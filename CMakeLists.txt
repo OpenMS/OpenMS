@@ -631,7 +631,11 @@ set(OPENMS_WIN32_DLL_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 # The TOPP tool registry is generated (cmake/topp_tool_macros.cmake) rather than checked in,
 # so it lives in the build tree, not in the source share/ directory. It is installed into
 # the share component like the rest of share/OpenMS; a build tree that was never installed
-# is what OPENMS_BUILD_TOOL_REGISTRY_PATH in config.h points ToolHandler at.
+# is what OPENMS_BUILD_TOOL_REGISTRY_PATH in openms_data_path.h points ToolHandler at. The
+# same macros are installed with the CMake package for projects built against it
+# (OpenMSToolMacros.cmake, cmake/export_macros.cmake). A build against an installed library
+# (OPENMS_USE_INSTALLED_LIBRARY) gets them from there again when it finds that library (of
+# exactly this version) with COMPONENTS CLI, which redefines the same functions.
 include(${PROJECT_SOURCE_DIR}/cmake/topp_tool_macros.cmake)
 set(OPENMS_TOOL_REGISTRY_BUILD_DIR "${OPENMS_HOST_BINARY_DIRECTORY}/share/OpenMS/TOOLS")
 set(OPENMS_TOOL_REGISTRY_BUILD_FILE "${OPENMS_TOOL_REGISTRY_BUILD_DIR}/OpenMS.tsv")

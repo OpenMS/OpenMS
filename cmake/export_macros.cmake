@@ -18,6 +18,9 @@ include(CMakePackageConfigHelpers)
 # that are present.
 set(_OPENMS_EXPORT_FILE "${OPENMS_EXPORT_SET}.cmake")
 set(_OPENMS_CLI_EXPORT_FILE "${OPENMS_CLI_EXPORT_SET}.cmake")
+# The TOPP tool macros (cmake/topp_tool_macros.cmake) under the name the package gives
+# them: part of the CLI layer, so OpenMSConfig.cmake finds them next to its target file.
+set(_OPENMS_TOOL_MACROS_FILE "OpenMSToolMacros.cmake")
 
 # clear the lists before we refill them (one list of targets per export set)
 foreach(_export_set IN LISTS OPENMS_EXPORT_SETS)
@@ -79,6 +82,22 @@ macro(openms_export_targets )
       file(REMOVE "${OPENMS_HOST_BINARY_DIRECTORY}/${_export_set}.cmake")
     endif()
   endforeach()
+
+  # The TOPP tool macros, with which projects built against this package declare and
+  # register their TOPP tools (cmake/topp_tool_macros.cmake): a part of the CLI layer, so
+  # next to its target file in the build tree and installed with it (component cmake_cli).
+  # Without the CLI layer the copy of an earlier configuration is removed, like its target
+  # file.
+  if(_OPENMS_EXPORT_TARGETS_${OPENMS_CLI_EXPORT_SET})
+    configure_file("${OPENMS_HOST_DIRECTORY}/cmake/topp_tool_macros.cmake"
+                   "${OPENMS_HOST_BINARY_DIRECTORY}/${_OPENMS_TOOL_MACROS_FILE}" COPYONLY)
+    install(FILES "${OPENMS_HOST_DIRECTORY}/cmake/topp_tool_macros.cmake"
+            DESTINATION ${INSTALL_CMAKE_DIR}
+            RENAME ${_OPENMS_TOOL_MACROS_FILE}
+            COMPONENT ${${OPENMS_CLI_EXPORT_SET}_CMAKE_COMPONENT})
+  else()
+    file(REMOVE "${OPENMS_HOST_BINARY_DIRECTORY}/${_OPENMS_TOOL_MACROS_FILE}")
+  endif()
 
   # install the generated config file
   install_file(${PROJECT_BINARY_DIR}/OpenMSConfig.cmake

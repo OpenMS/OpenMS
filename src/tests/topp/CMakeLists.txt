@@ -74,13 +74,21 @@ endif()
 # It is generated from the same declarations that produce the executables
 # (cmake/topp_tool_macros.cmake), so the registry and the build cannot list different tools
 # and there is nothing to cross-check. What can still go wrong is the generator itself
-# writing a file the XML parser rejects, which would cost every tool its registration and
+# writing a file ToolHandler cannot read, which would cost every tool its registration and
 # shows up only at run time, so the generated file is checked here.
 #------------------------------------------------------------------------------
 add_test("TOPP_tool_registry_is_readable" ${CMAKE_COMMAND}
          -DREGISTRY_FILE=${OPENMS_TOOL_REGISTRY_BUILD_FILE}
          "-DTOOLS=${TOPP_TOOLS}"
          -P "${DATA_DIR_TOPP}/check_tool_registry.cmake")
+## The macros themselves, with the cases this build does not exercise (TOOLS subsets, the
+## refusals): projects built against the installed CMake package use them too
+## (OpenMSToolMacros.cmake), so their behaviour is part of its contract.
+add_test(NAME TOPP_tool_macros
+         COMMAND ${CMAKE_COMMAND}
+         -DMACROS=${OPENMS_HOST_DIRECTORY}/cmake/topp_tool_macros.cmake
+         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tool_macros_test
+         -P "${DATA_DIR_TOPP}/check_tool_macros.cmake")
 
 #------------------------------------------------------------------------------
 # WRITE_INI test for each TOPP tool, checking -write_ini functionality

@@ -157,6 +157,44 @@ target_link_libraries(TestExternalCodeCLI OpenMS::OpenMS_CLI)
 add_test(TestExternalCodeCLI TestExternalCodeCLI -greeting "hello from OpenMS_CLI")
 set_tests_properties(TestExternalCodeCLI PROPERTIES PASS_REGULAR_EXPRESSION "hello from OpenMS_CLI")
 
+## A registered TOPP tool of an external project. Requesting the component CLI also
+## provides the TOPP tool macros of the package (OpenMSToolMacros.cmake): the tool is
+## declared with openms_topp_tool(), and the registry ToolHandler lists it from is written
+## by openms_write_tool_registry() and installed by openms_install_tool_registry() into
+## share/OpenMS/TOOLS, where an installed tool finds it next to the registries of OpenMS.
+## Here the tool runs from the build tree, so the test points ToolHandler at the registry
+## of this build with OPENMS_TOOL_REGISTRY_PATH; it starts only when that registry lists it
+## (TOPPBase refuses an unregistered tool) and checks the category it is listed in.
+foreach(_command IN ITEMS openms_reset_topp_tools openms_topp_tool openms_write_tool_registry
+                          openms_install_tool_registry)
+  if(NOT COMMAND ${_command})
+    message(FATAL_ERROR "find_package(OpenMS COMPONENTS CLI) did not provide the TOPP tool macro ${_command}() "
+                        "(OPENMS_TOOL_MACROS_FILE: '${OPENMS_TOOL_MACROS_FILE}')")
+  endif()
+endforeach()
+set(_tool_registry_dir "${PROJECT_BINARY_DIR}/share/OpenMS/TOOLS")
+set(_tool_registry "${_tool_registry_dir}/OpenMS-ExternalCodeTest.tsv")
+openms_reset_topp_tools()
+openms_topp_tool(TestExternalCodeTool "Utilities")
+openms_write_tool_registry("${_tool_registry}")
+openms_install_tool_registry("${_tool_registry}" COMPONENT tool_registry)
+add_executable(TestExternalCodeTool TestExternalCodeTool.cpp)
+target_link_libraries(TestExternalCodeTool OpenMS::OpenMS_CLI)
+add_test(TestExternalCodeTool TestExternalCodeTool -category Utilities)
+set_tests_properties(TestExternalCodeTool PROPERTIES
+  ENVIRONMENT "OPENMS_TOOL_REGISTRY_PATH=${_tool_registry_dir}"
+  PASS_REGULAR_EXPRESSION "TestExternalCodeTool is registered in the category Utilities")
+## the installed registry: where openms_install_tool_registry() puts it, as written
+add_test(NAME TestExternalCodeToolRegistryInstall
+  COMMAND ${CMAKE_COMMAND} --install "${PROJECT_BINARY_DIR}"
+          --prefix "${PROJECT_BINARY_DIR}/tool-registry-prefix" --component tool_registry)
+add_test(NAME TestExternalCodeToolRegistryInstalled
+  COMMAND ${CMAKE_COMMAND} -E compare_files
+          "${PROJECT_BINARY_DIR}/tool-registry-prefix/share/OpenMS/TOOLS/OpenMS-ExternalCodeTest.tsv"
+          "${_tool_registry}")
+set_tests_properties(TestExternalCodeToolRegistryInstall PROPERTIES FIXTURES_SETUP tool_registry_installed)
+set_tests_properties(TestExternalCodeToolRegistryInstalled PROPERTIES FIXTURES_REQUIRED tool_registry_installed)
+
 ## OSWPQ storage must build against installed public headers, with no Arrow
 ## target or source-tree include directory.
 add_executable(TestExternalCodeOSWParquet TestExternalCodeOSWParquet.cpp)
@@ -187,7 +225,8 @@ endif()
 ## dependencies OpenMS was built against) through PATH. OpenMSConfig.cmake
 ## tells us where the OpenMS libraries were installed.
 if(WIN32)
-  foreach(_test IN ITEMS TestExternalCode TestExternalCodeCLI TestExternalCodePeptDeep TestExternalCodeOSWParquet)
+  foreach(_test IN ITEMS TestExternalCode TestExternalCodeCLI TestExternalCodeTool TestExternalCodePeptDeep
+                         TestExternalCodeOSWParquet)
     if(TEST ${_test})
       set_property(TEST ${_test} APPEND PROPERTY
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${OPENMS_LIB_DIR}")
