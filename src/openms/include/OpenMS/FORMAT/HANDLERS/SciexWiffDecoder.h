@@ -1,5 +1,7 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: BSD-3-Clause AND Apache-2.0
+// Contains code ported from andes (https://github.com/bigbio/andes, Copyright 2026 The andes authors),
+// licensed under the Apache License 2.0; see cmake/third_party_licenses/andes. Modified for OpenMS.
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Timo Sachsenberg $
@@ -84,9 +86,19 @@ namespace OpenMS
       - Scan layout (checkScanLayout()): a .wiff.scan file with data after its last indexed block (or, if every
         Idx record is empty, after its header), a scan index whose blocks overlap, or a last block cut short by
         more than its 4-byte end marker is refused (andes reads any cut-short last block up to the end of the file).
+      - Scan blocks smaller than MIN_SCAN_BLOCK_BYTES (base tick plus end marker) are refused by checkScanLayout()
+        (andes decodes them as empty spectra).
       - Acquisition type (loadMetadata()): a run without SWATH isolation windows (e.g. a TOF MS1-only run, which
-        andes reads as MS1 spectra) or whose first experiment is an MS2 experiment is refused, so the reader only
-        returns the SWATH layout it documents (an MS1 experiment followed by the MS2 experiments of the windows).
+        andes reads as MS1 spectra), whose first experiment is an MS2 experiment, with an MS1 experiment after the
+        first, or whose number of MS2 experiments differs from the number of windows is refused, so the reader only
+        returns the SWATH layout it documents (an MS1 experiment followed by one MS2 experiment per window).
+      - Non-TripleTOF runs (loadMetadata()): an ExperimentHeader with a scan type at 0xB0 other than 1 (MS1) or 2
+        (SWATH MS2), or too short to hold one, is refused (andes assigns the MS level by position); only a missing
+        ExperimentHeader falls back by position. A TOFCalibrationData default calibration that is not
+        isPlausibleTofCalibration() (the 1.7e+307 placeholder of the 4000 QTRAP) is refused like a missing one
+        (andes accepts any finite a > 0 and reads such a QTRAP MRM run as empty MS1 spectra), and a per-scan record
+        that is not plausible falls back to the default calibration (andes uses any finite record with a > 0; all
+        records of PXD030304 007L9 are plausible, so its output is unchanged).
       - Incomplete scan blocks: a block that ends inside the value of a wide intensity or gap token
         (decodeScanBlock() returns ScanBlockEnd::TRUNCATED_TOKEN) raises Exception::ParseError in SciexWiffFile,
         where andes emits the samples decoded before it as the spectrum. A block that ends in up to three 0xFF
@@ -131,12 +143,23 @@ namespace OpenMS
       static constexpr double MAX_VALLEY_RATIO = 0.55;
       /// Largest span (in time steps) of the samples centroided on one smoothing grid
       static constexpr std::size_t MAX_CLUSTER_STEPS = 16384;
+      /// Smallest size in bytes of a non-empty scan block: its 4-byte base tick plus its 4-byte end marker
+      static constexpr std::uint64_t MIN_SCAN_BLOCK_BYTES = 8;
       /// Largest number of .wiff.scan bytes after the last indexed block that checkScanLayout() tolerates: fewer than
-      /// the 8 bytes of the smallest scan block (4-byte base tick plus 4-byte end marker), so they cannot hold a scan
-      static constexpr std::uint64_t MAX_UNINDEXED_TRAILING_BYTES = 7;
+      /// the MIN_SCAN_BLOCK_BYTES of the smallest scan block, so they cannot hold a scan
+      static constexpr std::uint64_t MAX_UNINDEXED_TRAILING_BYTES = MIN_SCAN_BLOCK_BYTES - 1;
       /// Largest number of bytes by which checkScanLayout() lets the last indexed block run past the end of the
       /// .wiff.scan file: the 4-byte end marker (or padding) that real files cut short
       static constexpr std::uint64_t MAX_LAST_BLOCK_SHORTFALL_BYTES = 4;
+      /// Largest |b| (ns) of a plausible TOF calibration (isPlausibleTofCalibration()); real runs have about -15 ns
+      static constexpr double MAX_TOF_OFFSET_NS = 1000.0;
+      /// Flight time (ns) at which isPlausibleTofCalibration() evaluates a calibration: 100 us, beyond the flight times of
+      /// TripleTOF and QSTAR spectra (m/z 2000 at about 64 us on the TripleTOF 6600)
+      static constexpr double REFERENCE_FLIGHT_TIME_NS = 100000.0;
+      /// Exclusive lower bound of the m/z a plausible calibration gives at REFERENCE_FLIGHT_TIME_NS
+      static constexpr double MIN_PLAUSIBLE_MZ = 1.0;
+      /// Exclusive upper bound of the m/z a plausible calibration gives at REFERENCE_FLIGHT_TIME_NS
+      static constexpr double MAX_PLAUSIBLE_MZ = 100000.0;
 
       /// How decodeScanBlock() stopped
       enum class ScanBlockEnd
@@ -211,7 +234,8 @@ namespace OpenMS
         bool has_tof_data = false;                         ///< TOFCalibrationData present and valid
         bool tdc_bin_defaulted = false;                    ///< no TDCInfo stream: dt_bin is DEFAULT_TDC_BIN_NS
 
-        /// Calibration of 0-based scan @p scan_idx: its own record if valid, the default otherwise
+        /// Calibration of 0-based scan @p scan_idx: its own record if isPlausibleTofCalibration() (andes: if a is finite
+        /// and positive and b finite), the default otherwise
         TofCalibration calForScan(std::size_t scan_idx) const;
         /// 1-based cycle and experiment and the experiment metadata of 0-based scan @p scan_idx
         ScanExperiment scanExperiment(std::size_t scan_idx) const;
@@ -255,7 +279,9 @@ namespace OpenMS
         last must end within it. The last block may run past the end of the file by at most
         MAX_LAST_BLOCK_SHORTFALL_BYTES bytes (real files cut its trailing end marker short; the block reader clamps
         that read). andes accepts any shortfall of the last block; a larger one would drop profile data silently.
-        Records of size 0 hold no block and are not checked.
+        Records of size 0 hold no block and are not checked; unlike andes, a non-empty record smaller than
+        MIN_SCAN_BLOCK_BYTES (no room for the base tick and the end marker) is refused, so a last block cut short by its
+        end marker still holds its base tick.
 
         Unlike andes, the file must also end within MAX_UNINDEXED_TRAILING_BYTES bytes after the end of the last
         non-empty block (after the end of the @p scan_file_header_bytes header if every record is empty): more data
@@ -279,6 +305,17 @@ namespace OpenMS
       static std::optional<std::pair<TofCalibration, std::vector<std::pair<double, double>>>> parseTofCalibration(std::span<const std::uint8_t> data, double dt_bin);
 
       /**
+        @brief Whether (@p a, @p b) is plausible as a TOF calibration <tt>m/z = (a * (t - b))^2</tt> (t in ns).
+
+        Requires finite values, a > 0, |b| <= MAX_TOF_OFFSET_NS and an m/z within (MIN_PLAUSIBLE_MZ, MAX_PLAUSIBLE_MZ)
+        at the flight time REFERENCE_FLIGHT_TIME_NS. Real calibrations give about m/z 4900 there (TripleTOF 6600:
+        a = 7.0e-4, b = -14.8; QSTAR Elite: a = 3.6e-4, b = -3.2 give m/z 1300); the placeholder a = b = 1.7e+307 that
+        quadrupole instruments (e.g. the 4000 QTRAP) write into TOFCalibrationData does not pass. Not in andes, which
+        only requires finite values and a > 0.
+      */
+      static bool isPlausibleTofCalibration(double a, double b);
+
+      /**
         @brief Parses the SWATH isolation windows (start, end) of the SWATHMethod stream.
 
         Called only for a SWATHMethod stream that exists (an absent stream gives no windows in loadMetadata()).
@@ -293,6 +330,11 @@ namespace OpenMS
 
       /// MS level (1 or 2) at byte 0xB0 of an ExperimentHeader stream; std::nullopt for other values or a short stream
       static std::optional<int> parseExperimentMsLevel(std::span<const std::uint8_t> header);
+
+      /// Scan type (u32 at byte 0xB0) of an ExperimentHeader stream; std::nullopt for a stream shorter than 0xB4 bytes.
+      /// TripleTOF SWATH runs have 1 (MS1) and 2 (SWATH MS2); other instruments write e.g. 5 (QSTAR product ion,
+      /// 4000 QTRAP SIM), 6 (4000 QTRAP MRM) or 33 (QTRAP 6500).
+      static std::optional<std::uint32_t> parseExperimentScanType(std::span<const std::uint8_t> header);
 
       /**
         @brief Scan window (lo, hi): the f64 pair at bytes 0x42 and 0x4A of an ExperimentHeaderEx stream.
@@ -337,7 +379,11 @@ namespace OpenMS
                    is missing or invalid, TDCInfo or SWATHMethod is invalid, an MS2 experiment has no SWATH window
                    (non-SWATH / DDA acquisitions are not supported), the method has no SWATH isolation window at all
                    (e.g. an MS1-only run; not checked by andes) or its first experiment is an MS2 experiment (not
-                   checked by andes).
+                   checked by andes). Also not checked by andes: the default calibration of TOFCalibrationData is not
+                   isPlausibleTofCalibration() (e.g. the placeholder of a QTRAP), an existing ExperimentHeader has a scan
+                   type other than 1 or 2 (parseExperimentScanType(); e.g. QTRAP MRM or SIM, QSTAR product ion scans),
+                   an experiment after the first is an MS1 experiment, or the number of MS2 experiments differs from
+                   the number of SWATH windows.
                    Unlike andes, a corrupt optional stream (one that exists but whose container chain cannot be
                    read) raises this exception instead of being treated as absent (see the class documentation).
       */

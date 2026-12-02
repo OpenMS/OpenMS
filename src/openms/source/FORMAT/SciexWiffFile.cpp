@@ -1,5 +1,7 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: BSD-3-Clause AND Apache-2.0
+// Contains code ported from andes (https://github.com/bigbio/andes, Copyright 2026 The andes authors),
+// licensed under the Apache License 2.0; see cmake/third_party_licenses/andes. Modified for OpenMS.
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Timo Sachsenberg $

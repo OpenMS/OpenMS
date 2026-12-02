@@ -1,5 +1,7 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: BSD-3-Clause AND Apache-2.0
+// Contains code ported from andes (https://github.com/bigbio/andes, Copyright 2026 The andes authors),
+// licensed under the Apache License 2.0; see cmake/third_party_licenses/andes. Modified for OpenMS.
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Timo Sachsenberg $
@@ -40,6 +42,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -316,6 +319,27 @@ START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: the last block may run 
 }
 END_SECTION
 
+START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a non-empty block without room for its base tick and end marker fails)
+{
+  // CodeRabbit: a 5-byte last block of which one byte is in the file lies within the 4-byte shortfall allowed for the
+  // end marker, but lacks the 4-byte base tick and would be read as an empty spectrum
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 5)};
+  std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 149); });
+  TEST_TRUE(contains(e, "scan 2 has a 5-byte block, shorter than the 8 bytes of its base tick and end marker"))
+  // ... also if the whole block is in the file, and for a block that is not the last one
+  e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 153); });
+  TEST_TRUE(contains(e, "scan 2 has a 5-byte block"))
+  const std::vector<SciexWiffDecoder::IdxRecord> inner = {idxRecord(0, 7), idxRecord(7, 100)};
+  TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(inner, 48, 155); }), "scan 1 has a 7-byte block"))
+  // the smallest block (base tick and end marker; as in the QTRAP 6500 file of ProteoWizard), also with its end marker
+  // cut off, and empty records are accepted
+  const std::vector<SciexWiffDecoder::IdxRecord> smallest = {idxRecord(0, 100), idxRecord(100, 0), idxRecord(100, SciexWiffDecoder::MIN_SCAN_BLOCK_BYTES)};
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(smallest, 48, 156); }), "<no ParseError>")
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(smallest, 48, 152); }), "<no ParseError>")
+  TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(smallest, 48, 151); }), "by more than its 4-byte end marker"))
+}
+END_SECTION
+
 START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a scan record before its predecessor fails naming the scan)
 {
   const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 50), idxRecord(40, 10)};
@@ -572,6 +596,150 @@ START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: a run without SWATH window
 }
 END_SECTION
 
+START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: only an MS1 experiment followed by one MS2 experiment per window is accepted)
+{
+  TempDir tmp;
+  // [MS1, MS1] with one window (CodeRabbit): the window would have no MS2 experiment
+  Streams ms1_ms1 = streamsWithOneSwathWindow();
+  for (auto& [path, bytes] : ms1_ms1)
+  {
+    if (path.ends_with("Experiment1/ExperimentHeader")) putU32(bytes, 0xB0, 1);
+  }
+  std::string e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/ms1_ms1.wiff", ms1_ms1); });
+  TEST_TRUE(contains(e, "experiment 2 is a further MS1 experiment") && contains(e, "SWATH (DIA) acquisitions"))
+  // [MS1, MS2] with one window: accepted
+  TEST_EQUAL(loadMetadataOf(tmp.getPath() + "/ms1_ms2.wiff", streamsWithOneSwathWindow()).experiments.size(), 2)
+
+  // two windows: the PeriodStream declares 2 experiments, so the cycle has 3 (one per window plus MS1)
+  Bytes sw2(40 + 2 * 20, 0);
+  putU16(sw2, 38, 2);
+  putF64(sw2, 40, 399.5);
+  putF64(sw2, 48, 406.5);
+  putF64(sw2, 60, 405.5);
+  putF64(sw2, 68, 412.5);
+  Streams two_windows;
+  for (const auto& s : streamsWithOneSwathWindow())
+  {
+    if (!s.first.ends_with("SWATHMethod")) two_windows.push_back(s);
+  }
+  two_windows.emplace_back("/MethodSubtree/Method1/DeviceMethod0/SWATHMethod", sw2);
+  // without an ExperimentHeader, the third experiment is an MS2 experiment by position (as andes) and gets window 2
+  const auto meta = loadMetadataOf(tmp.getPath() + "/two_windows.wiff", two_windows);
+  TEST_EQUAL(meta.experiments.size(), 3)
+  ABORT_IF(meta.experiments.size() != 3)
+  TEST_EQUAL(meta.experiments[2].ms_level, 2)
+  TEST_EQUAL(meta.experiments[2].isolation_target_mz.value_or(0.0), 409.0)
+  // an ExperimentHeader declaring the third experiment MS1 leaves window 2 without an MS2 experiment
+  Bytes eh_ms1(180, 0);
+  putU32(eh_ms1, 0xB0, 1);
+  Streams window_without_ms2 = two_windows;
+  window_without_ms2.emplace_back("/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment2/ExperimentHeader", eh_ms1);
+  e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/window_without_ms2.wiff", window_without_ms2); });
+  TEST_TRUE(contains(e, "experiment 3 is a further MS1 experiment"))
+  // more MS2 experiments than windows: the andes error
+  Bytes ps3(78, 0);
+  putU32(ps3, 0x4A, 3);
+  Streams more_ms2;
+  for (auto s : streamsWithOneSwathWindow())
+  {
+    if (s.first.ends_with("PeriodStream")) s.second = ps3;
+    more_ms2.push_back(s);
+  }
+  e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/more_ms2.wiff", more_ms2); });
+  TEST_TRUE(contains(e, "experiment 3 is an MS2 experiment without a SWATH isolation window (1 windows in the method)"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: experiments with another scan type than MS1 (1) or SWATH MS2 (2) are refused)
+{
+  TempDir tmp;
+  auto withScanType = [](const std::string& experiment, std::uint32_t scan_type)
+  {
+    Streams streams = streamsWithOneSwathWindow();
+    for (auto& [path, bytes] : streams)
+    {
+      if (path.ends_with(experiment + "/ExperimentHeader")) putU32(bytes, 0xB0, scan_type);
+    }
+    return streams;
+  };
+  // 4000 QTRAP MRM (6), QSTAR product ion / 4000 QTRAP SIM (5), QTRAP 6500 (33)
+  std::string e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/type6.wiff", withScanType("Experiment0", 6)); });
+  TEST_TRUE(contains(e, "experiment 1 has scan type 6; the native .wiff reader supports TripleTOF SWATH runs (MS1 type 1, SWATH MS2 type 2) only"))
+  TEST_TRUE(contains(e, "msconvert") && contains(e, "Period0/Experiment0/ExperimentHeader"))
+  e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/type5.wiff", withScanType("Experiment1", 5)); });
+  TEST_TRUE(contains(e, "experiment 2 has scan type 5"))
+  TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/type0.wiff", withScanType("Experiment1", 0)); }), "experiment 2 has scan type 0"))
+  TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/type33.wiff", withScanType("Experiment0", 33)); }), "experiment 1 has scan type 33"))
+  // an ExperimentHeader too short to hold the scan type
+  Streams short_header = streamsWithOneSwathWindow();
+  for (auto& [path, bytes] : short_header)
+  {
+    if (path.ends_with("Experiment1/ExperimentHeader")) bytes.resize(0xB3);
+  }
+  e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/short_header.wiff", short_header); });
+  TEST_TRUE(contains(e, "experiment 2 has a 179-byte ExperimentHeader, too short to hold its scan type"))
+  // a missing ExperimentHeader still falls back by position (MS2 after the first experiment)
+  Streams no_header;
+  for (const auto& s : streamsWithOneSwathWindow())
+  {
+    if (!s.first.ends_with("Experiment1/ExperimentHeader")) no_header.push_back(s);
+  }
+  const auto meta = loadMetadataOf(tmp.getPath() + "/no_header.wiff", no_header);
+  TEST_EQUAL(meta.experiments.size(), 2)
+  TEST_EQUAL(meta.experiments.size() == 2 ? meta.experiments[1].ms_level : 0, 2)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: non-TOF and non-SWATH acquisitions are refused)
+{
+  // the test sketch of the maintainer review: a 4000 QTRAP MRM run as the reader sees it (ProteoWizard's
+  // Enolase_repeats_AQv1.4.2.wiff with a single sample): one experiment, no SWATHMethod, scan type 6 at
+  // ExperimentHeader 0xB0, TOFCalibrationData with the placeholders a = b = 1.7e+307. Each property on its own must
+  // be enough to refuse the run.
+  TempDir tmp;
+  auto mrmRun = [](bool placeholder_cal, std::uint32_t scan_type)
+  {
+    Streams streams;
+    for (auto s : streamsWithoutSwathMethod())
+    {
+      if (s.first.ends_with("Experiment1/ExperimentHeader")) continue; // one experiment
+      if (s.first.ends_with("PeriodStream")) putU32(s.second, 0x4A, 1);
+      if (s.first.ends_with("Experiment0/ExperimentHeader")) putU32(s.second, 0xB0, scan_type);
+      if (placeholder_cal && s.first.ends_with("TOFCalibrationData"))
+      {
+        putF64(s.second, 32, 1.7e307);
+        putF64(s.second, 40, 1.7e307);
+      }
+      streams.push_back(s);
+    }
+    return streams;
+  };
+  TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/no_windows.wiff", mrmRun(false, 1)); }),
+                     "the method has no SWATH isolation windows"))
+  TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/type6_only.wiff", mrmRun(false, 6)); }), "experiment 1 has scan type 6"))
+  std::string e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/mrm.wiff", mrmRun(true, 6)); });
+  TEST_TRUE(contains(e, "missing or empty TripleTOF TOFCalibrationData stream: its default calibration (a = 1.7e+307, b = 1.7e+307) is implausible"))
+  TEST_TRUE(contains(e, "TripleTOF SWATH runs only") && contains(e, "msconvert"))
+
+  // with a valid SWATH method: an unknown scan type, and a placeholder calibration
+  Streams type6, placeholder;
+  for (auto s : streamsWithOneSwathWindow())
+  {
+    auto t = s;
+    if (t.first.ends_with("Experiment0/ExperimentHeader")) putU32(t.second, 0xB0, 6);
+    type6.push_back(t);
+    if (s.first.ends_with("TOFCalibrationData"))
+    {
+      putF64(s.second, 32, 1.7e307);
+      putF64(s.second, 40, 1.7e307);
+    }
+    placeholder.push_back(s);
+  }
+  TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/type6.wiff", type6); }), "experiment 1 has scan type 6"))
+  TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/placeholder.wiff", placeholder); }), "is implausible for a TOF instrument"))
+}
+END_SECTION
+
 START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: metadata of a SWATH run)
 {
   TempDir tmp;
@@ -604,7 +772,8 @@ START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: metadata of a SWATH run)
     if (!s.first.ends_with("TOFCalibrationData")) no_tof.push_back(s);
   }
   TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/no_idx.wiff", no_idx); }), "missing /SampleSubtree/Sample1/Idx stream"))
-  TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/no_tof.wiff", no_tof); }), "missing or empty TripleTOF TOFCalibrationData stream"))
+  const std::string e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/no_tof.wiff", no_tof); });
+  TEST_TRUE(contains(e, "missing or empty TripleTOF TOFCalibrationData stream") && contains(e, "msconvert"))
 }
 END_SECTION
 
@@ -619,6 +788,36 @@ START_SECTION([EXTRA] SciexWiffDecoder::Metadata::calForScan)
   TEST_EQUAL(meta.calForScan(1).a, testCal().a)  // invalid record: default
   TEST_EQUAL(meta.calForScan(2).a, testCal().a)
   TEST_EQUAL(meta.calForScan(3).a, testCal().a)  // no record: default
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::isPlausibleTofCalibration)
+{
+  // real calibrations: TripleTOF 6600 (PXD030304 007L9 default and the extreme per-scan b), QSTAR Elite, the andes tests
+  TEST_TRUE(SciexWiffDecoder::isPlausibleTofCalibration(7.0116890501275349e-4, -14.789611600103022))
+  TEST_TRUE(SciexWiffDecoder::isPlausibleTofCalibration(7.0117053743237820e-4, -14.693173684341154))
+  TEST_TRUE(SciexWiffDecoder::isPlausibleTofCalibration(3.605687166482515e-4, -3.237450538421399))
+  TEST_TRUE(SciexWiffDecoder::isPlausibleTofCalibration(testCal().a, testCal().b))
+  // the placeholder of the 4000 QTRAP, and values the andes check accepts but no TOF instrument has
+  TEST_FALSE(SciexWiffDecoder::isPlausibleTofCalibration(1.7e307, 1.7e307))
+  TEST_FALSE(SciexWiffDecoder::isPlausibleTofCalibration(7.0e-4, 1.7e307))
+  TEST_FALSE(SciexWiffDecoder::isPlausibleTofCalibration(7.0e-4, -2000.0))  // |b| above MAX_TOF_OFFSET_NS
+  TEST_FALSE(SciexWiffDecoder::isPlausibleTofCalibration(1.0, -15.0))       // m/z 1e10 at 100 us
+  TEST_FALSE(SciexWiffDecoder::isPlausibleTofCalibration(1e-6, -15.0))      // m/z 0.01 at 100 us
+  TEST_FALSE(SciexWiffDecoder::isPlausibleTofCalibration(0.0, -15.0))
+  TEST_FALSE(SciexWiffDecoder::isPlausibleTofCalibration(-7.0e-4, -15.0))
+  TEST_FALSE(SciexWiffDecoder::isPlausibleTofCalibration(std::nan(""), -15.0))
+  TEST_FALSE(SciexWiffDecoder::isPlausibleTofCalibration(7.0e-4, std::numeric_limits<double>::infinity()))
+
+  // a per-scan record that is not plausible falls back to the default calibration (andes would use it)
+  SciexWiffDecoder::Metadata meta;
+  meta.default_cal = testCal();
+  meta.scan_cals = {{1.7e307, 1.7e307}, {7.0e-4, -2000.0}, {7.0e-4, -14.0}};
+  TEST_EQUAL(meta.calForScan(0).a, testCal().a)
+  TEST_EQUAL(meta.calForScan(0).b, testCal().b)
+  TEST_EQUAL(meta.calForScan(1).b, testCal().b)
+  TEST_EQUAL(meta.calForScan(2).a, 7.0e-4)
+  TEST_EQUAL(meta.calForScan(2).b, -14.0)
 }
 END_SECTION
 
@@ -654,6 +853,13 @@ START_SECTION([EXTRA] SciexWiffDecoder::parseExperimentScanWindow and parseExper
   TEST_FALSE(SciexWiffDecoder::parseExperimentMsLevel(eh).has_value())
   putU32(eh, 0xB0, 2);
   TEST_EQUAL(SciexWiffDecoder::parseExperimentMsLevel(eh).value_or(0), 2)
+  // the scan type is any value at 0xB0 (the MS level only 1 or 2)
+  TEST_EQUAL(SciexWiffDecoder::parseExperimentScanType(eh).value_or(0), 2)
+  putU32(eh, 0xB0, 33);
+  TEST_EQUAL(SciexWiffDecoder::parseExperimentScanType(eh).value_or(0), 33)
+  TEST_FALSE(SciexWiffDecoder::parseExperimentMsLevel(eh).has_value())
+  TEST_EQUAL(SciexWiffDecoder::parseExperimentScanType(Bytes(eh.begin(), eh.begin() + 0xB4)).value_or(0), 33)
+  TEST_FALSE(SciexWiffDecoder::parseExperimentScanType(Bytes(eh.begin(), eh.begin() + 0xB3)).has_value())
 }
 END_SECTION
 

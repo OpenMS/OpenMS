@@ -1,5 +1,7 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: BSD-3-Clause AND Apache-2.0
+// Contains code ported from andes (https://github.com/bigbio/andes, Copyright 2026 The andes authors),
+// licensed under the Apache License 2.0; see cmake/third_party_licenses/andes. Modified for OpenMS.
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Timo Sachsenberg $
@@ -32,10 +34,13 @@ namespace OpenMS
     must be present. No vendor library is needed: the format is decoded natively (see Internal::SciexWiffDecoder
     for the byte-level details).
 
-    Supported are TripleTOF SWATH acquisitions: an MS1 experiment followed by MS2 experiments whose isolation
-    windows are given by the SWATH method. Other acquisitions (for example data-dependent ones, where MS2
-    experiments have no SWATH window) are refused with Exception::ParseError; convert those with the vendor
-    tools (e.g. msconvert) to mzML. .wiff2 files are not supported.
+    Supported are TripleTOF SWATH acquisitions: an MS1 experiment followed by one MS2 experiment per isolation
+    window of the SWATH method. Other acquisitions are refused with Exception::ParseError: data-dependent ones
+    (MS2 experiments without a SWATH window), runs without SWATH windows, experiments whose scan type is not
+    MS1 or SWATH MS2 (e.g. QTRAP MRM or SIM, QSTAR product ion scans), and runs without a plausible TOF
+    calibration (QTRAP and triple-quadrupole instruments, which have no TOFCalibrationData stream or only a
+    placeholder in it). Convert those with the vendor tools (e.g. msconvert) to mzML. .wiff2 files are not
+    supported.
 
     Only single-sample, single-period files are supported. A .wiff file holding several samples (storages
     <tt>/SampleSubtree/Sample2</tt>, ...), acquisition methods or periods (<tt>Period1</tt>, ...), or a .wiff.scan
@@ -81,10 +86,17 @@ namespace OpenMS
     - Multi-sample, multi-acquisition-method and multi-period files are refused (see above) instead of being read
       as if they held only the first sample.
     - A .wiff.scan file with unindexed data after the last block of the scan index (or after its header if every
-      scan index record is empty) is refused, and so is a last block cut short by more than its 4-byte end marker.
+      scan index record is empty) is refused, and so is a last block cut short by more than its 4-byte end marker
+      and a scan index record of fewer than 8 bytes (no room for the base tick and the end marker of a block).
     - Scan index records whose .wiff.scan blocks overlap are refused with Exception::ParseError.
-    - Runs without SWATH isolation windows (e.g. MS1-only runs, which andes reads) and runs whose first experiment
-      is an MS2 experiment are refused.
+    - Runs without SWATH isolation windows (e.g. MS1-only runs, which andes reads), runs whose first experiment
+      is an MS2 experiment or that have an MS1 experiment after the first, and runs whose number of MS2
+      experiments differs from the number of SWATH windows are refused.
+    - An experiment whose ExperimentHeader has a scan type other than 1 (MS1) or 2 (SWATH MS2) is refused; andes
+      assigns such experiments an MS level by position. A default TOF calibration that is not plausible (e.g. the
+      placeholder a = b = 1.7e+307 of the 4000 QTRAP, which andes accepts and reads as empty MS1 spectra) is
+      refused like a missing one, and an implausible per-scan calibration record falls back to the default
+      calibration (andes uses it).
     - A scan block that ends inside a token raises Exception::ParseError (andes emits the partial spectrum).
     - A SWATHMethod stream shorter than its 40-byte header raises Exception::ParseError (andes: no windows).
     - The scan window is read from the f64 pair at bytes 0x42/0x4A of ExperimentHeaderEx; andes reads 0x3A/0x42,

@@ -1,5 +1,7 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: BSD-3-Clause AND Apache-2.0
+// Contains code ported from andes (https://github.com/bigbio/andes, Copyright 2026 The andes authors),
+// licensed under the Apache License 2.0; see cmake/third_party_licenses/andes. Modified for OpenMS.
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Timo Sachsenberg $
@@ -76,6 +78,15 @@ namespace OpenMS
       [[noreturn]] void fail(const std::string& stream, const std::string& message)
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, stream, message);
+      }
+
+      /// Shortest round-trip representation of @p value (scientific notation where shorter), for messages
+      std::string formatShortest(double value)
+      {
+        char buf[64];
+        const auto res = std::to_chars(buf, buf + sizeof(buf), value);
+        if (res.ec != std::errc()) return std::to_string(value);
+        return std::string(buf, res.ptr);
       }
 
       /// ASCII lower case of @p s (CFB names compare case-insensitively)
@@ -352,9 +363,19 @@ namespace OpenMS
       if (scan_idx < scan_cals.size())
       {
         const auto [a, b] = scan_cals[scan_idx];
-        if (std::isfinite(a) && a > 0.0 && std::isfinite(b)) return TofCalibration{a, b, default_cal.dt_bin};
+        // andes uses every record with a finite a > 0 and a finite b; this port also falls back to the default for a
+        // record that is implausible as a TOF calibration (all 165069 records of PXD030304 007L9 are plausible)
+        if (isPlausibleTofCalibration(a, b)) return TofCalibration{a, b, default_cal.dt_bin};
       }
       return default_cal;
+    }
+
+    bool SciexWiffDecoder::isPlausibleTofCalibration(double a, double b)
+    {
+      if (!(std::isfinite(a) && a > 0.0 && std::isfinite(b) && std::abs(b) <= MAX_TOF_OFFSET_NS)) return false;
+      const double root = a * (REFERENCE_FLIGHT_TIME_NS - b);
+      const double mz = root * root;
+      return std::isfinite(mz) && mz > MIN_PLAUSIBLE_MZ && mz < MAX_PLAUSIBLE_MZ;
     }
 
     SciexWiffDecoder::ScanExperiment SciexWiffDecoder::Metadata::scanExperiment(std::size_t scan_idx) const
@@ -432,6 +453,15 @@ namespace OpenMS
       {
         const IdxRecord& rec = idx[k];
         if (rec.scan_size == 0) continue;
+        // Not in andes: a non-empty block holds at least its 4-byte base tick and its 4-byte end marker. A shorter one
+        // (e.g. a 5-byte last block of which only one byte is in the file) would decode as an empty spectrum. The
+        // smallest blocks in real files have 8 bytes (QTRAP 6500) and 12 bytes (TripleTOF 6600, PXD030304 007L9).
+        if (rec.scan_size < SciexWiffDecoder::MIN_SCAN_BLOCK_BYTES)
+        {
+          fail(IDX_PATH, "scan " + std::to_string(k + 1) + " has a " + std::to_string(rec.scan_size) + "-byte block, shorter than the " +
+                         std::to_string(SciexWiffDecoder::MIN_SCAN_BLOCK_BYTES) +
+                         " bytes of its base tick and end marker; the scan index does not match the file");
+        }
         if (rec.scan_offset < prev_offset)
         {
           fail(IDX_PATH, "scan " + std::to_string(k + 1) + " starts at block offset " + std::to_string(rec.scan_offset) +
@@ -564,6 +594,12 @@ namespace OpenMS
       return std::nullopt;
     }
 
+    std::optional<std::uint32_t> SciexWiffDecoder::parseExperimentScanType(std::span<const std::uint8_t> header)
+    {
+      if (header.size() < 0xB4) return std::nullopt;
+      return readU32(header.data() + 0xB0);
+    }
+
     std::optional<std::pair<double, double>> SciexWiffDecoder::parseExperimentScanWindow(std::span<const std::uint8_t> header_ex)
     {
       // Not as andes, which reads 0x3A / 0x42: on the TripleTOF 6600 run 190115_9131_004HL_007L9_M06_S_1 (PXD030304)
@@ -678,7 +714,23 @@ namespace OpenMS
 
       std::optional<std::pair<TofCalibration, std::vector<std::pair<double, double>>>> tof;
       if (const auto tof_bytes = cfb.tryReadStream(TOF_PATH)) tof = parseTofCalibration(*tof_bytes, dt_bin);
-      if (!tof) fail(TOF_PATH, "missing or empty TripleTOF TOFCalibrationData stream");
+      if (!tof)
+      {
+        fail(TOF_PATH, "missing or empty TripleTOF TOFCalibrationData stream; the native .wiff reader supports TripleTOF SWATH "
+                       "runs only (QTRAP and triple-quadrupole runs have no TOF calibration), convert other .wiff files to mzML "
+                       "with msconvert");
+      }
+      // Not in andes: quadrupole instruments (e.g. the 4000 QTRAP) write a TOFCalibrationData stream holding the
+      // placeholders a = b = 1.7e+307, which pass the andes check (finite, a > 0) and would label their (non-TOF)
+      // scans as empty TOF spectra
+      if (!isPlausibleTofCalibration(tof->first.a, tof->first.b))
+      {
+        fail(TOF_PATH, "missing or empty TripleTOF TOFCalibrationData stream: its default calibration (a = " +
+                       formatShortest(tof->first.a) + ", b = " + formatShortest(tof->first.b) +
+                       ") is implausible for a TOF instrument, as the placeholder written by quadrupole instruments such as "
+                       "the QTRAP. The native .wiff reader supports TripleTOF SWATH runs only, convert other .wiff files to "
+                       "mzML with msconvert");
+      }
       meta.default_cal = tof->first;
       meta.scan_cals = std::move(tof->second);
       meta.has_tof_data = true;
@@ -698,9 +750,28 @@ namespace OpenMS
         const auto mass_range = cfb.tryReadStream(base + "/MassRangeEx/MassRangeEx");
 
         ExperimentMeta em;
-        std::optional<int> level;
-        if (header) level = parseExperimentMsLevel(*header);
-        em.ms_level = level.value_or(e == 0 ? 1 : 2);
+        // andes: the MS level is the scan type at 0xB0 if it is 1 (MS1) or 2 (SWATH MS2), else by position (MS1 for the
+        // first experiment, MS2 for the others). Not in andes: only a missing ExperimentHeader falls back by position.
+        // An ExperimentHeader with another scan type (or too short to hold one) is not a TripleTOF SWATH experiment,
+        // e.g. type 5 (QSTAR product ion and 4000 QTRAP SIM), 6 (4000 QTRAP MRM) or 33 (QTRAP 6500), and is refused.
+        if (header)
+        {
+          const std::optional<std::uint32_t> scan_type = parseExperimentScanType(*header);
+          if (!scan_type || (*scan_type != 1 && *scan_type != 2))
+          {
+            fail(base + "/ExperimentHeader",
+                 "experiment " + std::to_string(e + 1) +
+                 (scan_type ? " has scan type " + std::to_string(*scan_type)
+                            : " has a " + std::to_string(header->size()) + "-byte ExperimentHeader, too short to hold its scan type") +
+                 "; the native .wiff reader supports TripleTOF SWATH runs (MS1 type 1, SWATH MS2 type 2) only, convert other .wiff "
+                 "files to mzML with msconvert");
+          }
+          em.ms_level = static_cast<int>(*scan_type);
+        }
+        else
+        {
+          em.ms_level = e == 0 ? 1 : 2;
+        }
         if (header_ex) em.scan_window = parseExperimentScanWindow(*header_ex);
         if (mass_range) em.collision_energy = parseMassRangeCollisionEnergy(*mass_range);
 
@@ -725,6 +796,14 @@ namespace OpenMS
           em.isolation_lower_offset = half;
           em.isolation_upper_offset = half;
         }
+        else if (e > 0)
+        {
+          // Not in andes, which reads an MS1 experiment anywhere in the cycle: the SWATH layout has one MS1 experiment,
+          // the first. A further MS1 experiment would also leave a SWATH window without its MS2 experiment.
+          fail(base + "/ExperimentHeader", "experiment " + std::to_string(e + 1) + " is a further MS1 experiment; the native .wiff "
+                                           "reader supports SWATH (DIA) acquisitions of an MS1 experiment followed by MS2 experiments "
+                                           "only, convert other .wiff files to mzML");
+        }
         meta.experiments.push_back(em);
       }
       // Not in andes, which reads such a run (e.g. TOF MS1 only) as MS1 spectra. Checked after the experiments, so a
@@ -733,6 +812,14 @@ namespace OpenMS
       {
         fail(SWATH_PATH, "the method has no SWATH isolation windows (missing or empty SWATHMethod stream); the native .wiff "
                          "reader supports SWATH (DIA) acquisitions only, convert other .wiff files to mzML");
+      }
+      // Not in andes: every window belongs to one MS2 experiment. Implied by the checks above (n_exp is at least the
+      // number of windows plus one, every experiment after the first is MS2, and an MS2 experiment beyond the windows
+      // fails); kept so that a change of the experiment count cannot leave windows unassigned silently.
+      if (ms2_ordinal != swath_windows.size())
+      {
+        fail(SWATH_PATH, "the SWATH method has " + std::to_string(swath_windows.size()) + " isolation windows but the cycle has " +
+                         std::to_string(ms2_ordinal) + " MS2 experiments; the isolation windows of this run cannot be assigned");
       }
       return meta;
     }
