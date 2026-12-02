@@ -1986,7 +1986,7 @@ START_SECTION([EXTRA] loadDIAStreaming() gives the same MS2 spectra in the same 
   }
 
   // a frame that cannot be decoded is a ParseError, with a team of its own and with the caller's loop
-  const std::string expected_error = "Cannot read the Bruker TDF data: Error uncompressing frame";
+  const std::string expected_error = "Cannot read the Bruker TDF data: Frame 300: error uncompressing frame";
   for (const int threads : {1, 4})
   {
     BrukerTimsFile::Config config;
