@@ -661,7 +661,7 @@ namespace OpenMS
       }
 
       // Converts a value according to its shape (see MzQC::ValueType)
-      void value(const OrderedJSON& v, const std::string& path, MzQC::CVParameter& p) const
+      void value(const OrderedJSON& v, const std::string& /* path */, MzQC::CVParameter& p) const
       {
         if (v.is_array())
         {
