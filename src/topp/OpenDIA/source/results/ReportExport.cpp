@@ -1,6 +1,10 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
+// $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 
 #include <results/ReportExport.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -15,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -167,7 +172,14 @@ namespace OpenMS::OpenDIA
             if (i) text_ << '\t';
             if (std::holds_alternative<std::monostate>(cell)) text_ << "NA";
             else if (const auto* s = std::get_if<std::string>(&cell)) text_ << escaped(*s);
-            else if (const auto* d = std::get_if<double>(&cell)) text_ << *d;
+            else if (const auto* d = std::get_if<double>(&cell))
+            {
+              // printf %.17g, the same text as the stream at max_digits10 precision without the stream's per-value cost.
+              char buffer[64];
+              const auto end = std::to_chars(buffer, buffer + sizeof(buffer), *d, std::chars_format::general,
+                                             std::numeric_limits<double>::max_digits10).ptr;
+              text_.write(buffer, end - buffer);
+            }
             else if (const auto* n = std::get_if<std::int64_t>(&cell)) text_ << *n;
             else text_ << (std::get<bool>(cell) ? "true" : "false");
           }
@@ -292,6 +304,11 @@ namespace OpenMS::OpenDIA
               precursor.proteins < library.protein_sets.size() ? Cell(library.protein_sets[precursor.proteins]) : Cell{},
               gene != genes.end() && !gene->second.empty() ? Cell(gene->second) : Cell{}};
     }
+  }
+
+  bool entityRunPasses(const QuantifiedEntity& entity, const EntityRun& run, double threshold, const ReportingOptions& options)
+  {
+    return !entity.decoy && passes(selectedQ(run, options), entity.global_q_value, threshold);
   }
 
   void validateReportRunNames(const std::vector<std::string>& runs)
@@ -433,7 +450,7 @@ namespace OpenMS::OpenDIA
         for (const auto& r : e.runs)
         {
           if (r.run >= runs.size()) throw std::out_of_range("Report entity run index");
-          const bool pass = !e.decoy && passes(selectedQ(r, options), e.global_q_value, threshold);
+          const bool pass = entityRunPasses(e, r, threshold, options);
           const Cell area = r.has_area ? number(r.area) : Cell{};
           Row row{e.id, proteins, run_names[r.run], number(r.score)};
           appendStatistics(row, &e, &r);

@@ -113,6 +113,30 @@ namespace OpenMS::OpenDIA
       return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
     }
 
+    double calibrationR2(const CalibrationResult& calibration)
+    {
+      double mean = 0.0;
+      std::size_t count = 0;
+      for (const auto& anchor : calibration.anchors)
+      {
+        if (!anchor.used || !std::isfinite(anchor.run_rt)) continue;
+        mean += anchor.run_rt;
+        ++count;
+      }
+      if (count < 2) return std::numeric_limits<double>::quiet_NaN();
+      mean /= static_cast<double>(count);
+      double total = 0.0;
+      double residual = 0.0;
+      for (const auto& anchor : calibration.anchors)
+      {
+        if (!anchor.used || !std::isfinite(anchor.run_rt)) continue;
+        const double predicted = calibration.runRT(anchor.library_rt);
+        total += (anchor.run_rt - mean) * (anchor.run_rt - mean);
+        residual += (anchor.run_rt - predicted) * (anchor.run_rt - predicted);
+      }
+      return total > 0.0 ? 1.0 - residual / total : 1.0;
+    }
+
     /// Query list for StreamSearch from the library calibrated by @p cal (RTs shifted by @p rt_correction when given), in
     /// the order of the former calibrated-library sort (precursor m/z, product m/z, RT, transition ID, precursor ID).
     std::vector<TransitionQuery> makeQueries(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction)
@@ -341,6 +365,23 @@ namespace OpenMS::OpenDIA
 
   /// Mobility half width (1/K0) of the trace tensor; also tells the matched filter the tensor's mobility bin width.
   constexpr double TRACE_IM_HALF_WIDTH = 0.03;
+
+  std::vector<RunFailure> analyzeEach(std::size_t runs, const std::function<void(std::size_t)>& analyze)
+  {
+    std::vector<RunFailure> failures;
+    for (std::size_t r = 0; r < runs; ++r)
+    {
+      try
+      {
+        analyze(r);
+      }
+      catch (const RunDataError& error)
+      {
+        failures.push_back({r, error.what()});
+      }
+    }
+    return failures;
+  }
 
   std::vector<std::string> runFeatureNames()
   {
@@ -647,6 +688,7 @@ namespace OpenMS::OpenDIA
       return out.fragments != 0;
     };
     std::vector<std::pair<std::string, double>> anchors;  // used anchors: precursor id, run RT
+    double rt_r2 = std::numeric_limits<double>::quiet_NaN();
     {
       CalibrationOptions copt = options_.calibration;
       std::optional<CalibrationResult> calibrated;
@@ -681,18 +723,35 @@ namespace OpenMS::OpenDIA
       std::ostringstream json;
       writeCalibrationJSON(*calibrated, copt, json);
       result.calibration_json = json.str();
+      rt_r2 = calibrationR2(*calibrated);
       std::istringstream in(result.calibration_json);
       result.calibration = readCalibrationRT(in, path);
       for (const auto& a : calibrated->anchors)
         if (a.used) anchors.emplace_back(a.precursor_id, a.run_rt);
       say("Calibration: passes=" + std::to_string(passes) + " used anchors=" + std::to_string(anchors.size()));
+      // A windowed pass reports the first pass's stage-1 values; n/a if its window did not carry them.
+      const auto stage1 = [&](const auto& value) { return calibrated->stage1_diagnostics ? std::to_string(value) : std::string("n/a"); };
+      say("Calibration: stage1 anchors=" + stage1(calibrated->stage1_targets) + " map_excess=" +
+          stage1(calibrated->stage1_path_excess) + " stage1_spread_s=" + stage1(calibrated->stage1_excess_sigma_s) +
+          " stage3_spread_s=" + std::to_string(calibrated->stage1_sigma_s) + " stage3_half_window_s=" +
+          std::to_string(calibrated->stage3_half_window_s) + " stage3_anchors=" + std::to_string(calibrated->anchor_targets) +
+          " rt_spread_s=" + std::to_string(calibrated->rt_spread_s) + " rt_spread_share=" + std::to_string(calibrated->rt_spread_share) +
+          " rt_spread_points=" + std::to_string(calibrated->rt_spread_points) + " rt_map_sigma_s=" + std::to_string(calibrated->rt_map.sigma));
+      if (calibrated->rt_tolerance_run_share > CalibrationResult::WIDE_RT_TOLERANCE_SHARE)
+      {
+        say("WARNING: run " + path + ": the RT tolerance (" + std::to_string(calibrated->rt_tolerance_s) + " s) is " +
+            std::to_string(100.0 * calibrated->rt_tolerance_run_share) + " % of the run span. The RT evidence is weak and " +
+            "fewer precursors are likely to pass. Check that the library matches the sample.");
+      }
     }
     if (options_.im_tolerance_scale != 1.0 && result.calibration.has_im)
       result.calibration.im_tolerance *= options_.im_tolerance_scale;
     const CalibrationRT& cal = result.calibration;
     if (!cal.has_ms2) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Calibration has no fragment mass model", path);
-    say("Calibration: rt_tolerance_s=" + std::to_string(cal.tolerance_s) + " ms2_offset_ppm=" + std::to_string(cal.ms2_offset_ppm) +
-        " ms2_tolerance_ppm=" + std::to_string(cal.ms2_tolerance_ppm) + " boundary_half_widths=" + std::to_string(cal.boundary_half_widths) +
+    say("Calibration fit: anchors=" + std::to_string(anchors.size()) + " rt_r2=" + std::to_string(rt_r2) +
+        " rt_tolerance_s=" + std::to_string(cal.tolerance_s) + " ms2_offset_ppm=" + std::to_string(cal.ms2_offset_ppm) +
+        " ms2_tolerance_ppm=" + std::to_string(cal.ms2_tolerance_ppm) + " im_tolerance=" +
+        (cal.has_im ? std::to_string(cal.im_tolerance) : "NA") + " boundary_half_widths=" + std::to_string(cal.boundary_half_widths) +
         " seconds=" + std::to_string(seconds(t_run)));
     return anchors;
   }
@@ -700,7 +759,7 @@ namespace OpenMS::OpenDIA
   std::pair<std::vector<SearchCandidate>, std::vector<std::uint32_t>> RunAnalysis::search_(const std::string& path, const CalibrationRT& cal,
                                                                                            const std::vector<double>& rt_correction,
                                                                                            double rt_tolerance_s, const Log& say,
-                                                                                           bool normalized_coelution)
+                                                                                           bool normalized_coelution, std::string_view pass)
   {
     auto& lib = library_;
     const auto t_search = std::chrono::steady_clock::now();
@@ -728,7 +787,8 @@ namespace OpenMS::OpenDIA
       search_to_library.resize(search.precursorCount());
       for (std::size_t p = 0; p < search.precursorCount(); ++p) search_to_library[p] = lib.find(search.precursorId(p));
     }
-    say("Search: candidates=" + std::to_string(candidates.size()) + " seconds=" + std::to_string(seconds(t_search)) + search_io);
+    say("Search: pass=" + std::string(pass) + " candidates=" + std::to_string(candidates.size()) + " seconds=" +
+        std::to_string(seconds(t_search)) + search_io);
     return {std::move(candidates), std::move(search_to_library)};
   }
 
@@ -750,7 +810,7 @@ namespace OpenMS::OpenDIA
     openCache_(say);
     calibrate_(path, result, say, t_run);
     const auto [candidates, search_to_library] =
-      search_(path, result.calibration, {}, result.calibration.tolerance_s, say, options_.survey_normalized_coelution);
+      search_(path, result.calibration, {}, result.calibration.tolerance_s, say, options_.survey_normalized_coelution, "survey");
     Survey survey;
     survey.coelution.assign(library_.precursors.size(), 0.0);
     SearchCandidate none;
@@ -824,7 +884,7 @@ namespace OpenMS::OpenDIA
       say("Peak maps: " + options_.peakmaps_path + " seconds=" + std::to_string(seconds(start)));
     };
     // Steps 2-6.
-    searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run);
+    searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run, nullptr, "initial");
     if (!options_.rt_refine)
     {
       export_maps();
@@ -858,7 +918,7 @@ namespace OpenMS::OpenDIA
       return result;
     }
     // Release the first pass before the second.
-    // Claim competition (PLAN_CLAIM_COMPETITION): per library precursor, the first pass's pooled paired TDC pair winners at
+    // Claim competition: per library precursor, the first pass's pooled paired TDC pair winners at
     // q <= CLAIM_Q (targets and decoys by the same rule) rank by their first-pass score; every other precursor gets NaN (no
     // claimant). The second pass adds the four cc_* features; without a second pass they are not added.
     constexpr double CLAIM_Q = 0.01;
@@ -882,7 +942,7 @@ namespace OpenMS::OpenDIA
     std::vector<RunWindow>().swap(result.windows);
     std::vector<float>().swap(result.features);
     result.feature_names.clear();
-    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank);
+    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
     export_maps();
     return result;
   }
@@ -962,13 +1022,13 @@ namespace OpenMS::OpenDIA
   void RunAnalysis::searchAndScore_(const std::string& path, RunResult& result,
                                     const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                                     double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
-                                    const std::vector<double>* claim_rank)
+                                    const std::vector<double>* claim_rank, std::string_view pass)
   {
     auto& lib = library_;
     const CalibrationRT& cal = result.calibration;
 
     // 2. Search with the calibrated library (RTs shifted by the per-precursor correction when given).
-    auto [candidates, search_to_library] = search_(path, cal, rt_correction, rt_tolerance_s, say);
+    auto [candidates, search_to_library] = search_(path, cal, rt_correction, rt_tolerance_s, say, false, pass);
 
     // 3. Population: every candidate of pairs whose best candidate has enough supporting fragments.
     std::vector<std::uint32_t> pair_support(lib.pairs, 0);
@@ -1000,7 +1060,7 @@ namespace OpenMS::OpenDIA
         for (const char* s : InterferenceResolver::claimFeatureNames()) result.feature_names.emplace_back(s);
       for (const char* nm : {"s_n", "s_co", "s_best", "s_best_d"}) result.feature_names.emplace_back(nm);
       result.features.clear();
-      say("Scoring: no candidates passed the population filter; run total seconds=" +
+      say("Scoring: pass=" + std::string(pass) + " no candidates passed the population filter; run total seconds=" +
           std::to_string(seconds(t_run)));
       return;
     }
@@ -1610,7 +1670,7 @@ namespace OpenMS::OpenDIA
     so.threads = options_.threads;
     auto scored = CrossFitScorer::run(input, so, [&](const std::string& l) { say("Scorer " + l); });
     {
-      // Charge-state sibling rescoring (PLAN_SIB): siblings share the family fold, so first-pass scores are out-of-fold for each other.
+      // Charge-state sibling rescoring: siblings share the family fold, so first-pass scores are out-of-fold for each other.
       std::vector<std::uint32_t> group(n), prec(n);
       std::vector<double> rt(n);
       for (std::size_t i = 0; i < n; ++i)
@@ -1640,7 +1700,7 @@ namespace OpenMS::OpenDIA
       say("Sibling features: windows with a co-eluting sibling target=" + std::to_string(co_t) + " decoy=" + std::to_string(co_d) + "; rescored");
     }
     {
-      // Hard-negative GBM rescoring (PLAN_GBT) on the hardest 2 % of decoy precursors.
+      // Hard-negative GBM rescoring on the hardest 2 % of decoy precursors.
       for (std::size_t i = 0; i < n; ++i)
       {
         windows[i].network_score = scored.score[i];
@@ -1658,7 +1718,8 @@ namespace OpenMS::OpenDIA
     }
     std::size_t at1 = 0;
     for (std::size_t i = 0; i < n; ++i) at1 += !lib.precursors[windows[i].precursor].decoy && windows[i].q_value <= 0.01;
-    say("Scoring: target precursors at q <= 0.01: " + std::to_string(at1) + " seconds=" + std::to_string(seconds(t_score)) +
+    say("Scoring: pass=" + std::string(pass) + " target precursors at q <= 0.01: " + std::to_string(at1) + " seconds=" +
+        std::to_string(seconds(t_score)) +
         "; run total seconds=" + std::to_string(seconds(t_run)));
   }
 }

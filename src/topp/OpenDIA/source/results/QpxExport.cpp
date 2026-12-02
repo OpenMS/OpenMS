@@ -1,5 +1,6 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
 // --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
@@ -26,6 +27,7 @@
 #include <results/QpxExport.h>
 #include <set>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_set>
 
 namespace OpenMS::OpenDIA
@@ -70,14 +72,12 @@ namespace
     if (value->type->id() == arrow::Type::FLOAT) return text(QPXDatasetExport::formatNumber(static_cast<const arrow::FloatScalar&>(*value).value));
     return text(value->ToString());
   }
-  Row canonicalRow(const Row& source, bool feature)
+  Row canonicalRow(const Row& source)
   {
     Row row;
     for (const auto& [name, value] : source)
     {
       if (name.starts_with("opendia_")) row.emplace("x_" + name, canonicalExtension(value));
-      else if (feature && (name == "peptide_global_qvalue" || name == "pg_qvalue"))
-        row.emplace("x_opendia_" + name, canonicalExtension(value));
       else
         row.emplace(name, value);
     }
@@ -99,25 +99,6 @@ namespace
       items.push_back(text(value));
     return list(arrow::list(arrow::utf8()), items);
   }
-  Scalar structure(const std::shared_ptr<arrow::DataType>& type, const std::vector<Scalar>& values)
-  { return std::make_shared<arrow::StructScalar>(values, type); }
-  Scalar scores(const RunWindow& window, bool winner)
-  {
-    auto type = QPXFeatureSchema::additionalScoresType();
-    auto item = type->field(0)->type();
-    std::vector<Scalar> values;
-    const auto add = [&](const std::string& name, double value, bool higher) {
-      if (std::isfinite(value)) values.push_back(structure(item, {text(name), real(value), boolean(higher)}));
-    };
-    if (window.score > CrossFitScorer::NOT_KEPT) add("opendia_score", window.score, true);
-    if (window.score > CrossFitScorer::NOT_KEPT) add("opendia_qvalue", window.q_value, false);
-    if (window.network_score > CrossFitScorer::NOT_KEPT) add("opendia_network_score", window.network_score, true);
-    if (window.network_score > CrossFitScorer::NOT_KEPT) add("opendia_network_qvalue", window.network_q_value, false);
-    add("opendia_winner", winner ? 1.0 : 0.0, true);
-    add("opendia_score_kept", std::isfinite(window.score) && window.score > CrossFitScorer::NOT_KEPT ? 1.0 : 0.0, true);
-    return list(type, values);
-  }
-
   std::string runName(const std::string& run)
   { return ArrowIOHelpers::qpxRunFileName(run); }
   std::vector<std::size_t> winners(const AnalysisLibrary& library, const RunResult& run)
@@ -299,6 +280,51 @@ namespace
       }
       if (++rows_ == BATCH_SIZE) flush();
     }
+    /// Filler of one column for rows [begin, end) of the current chunk.
+    using Fill = std::function<void(arrow::ArrayBuilder&, std::size_t begin, std::size_t end)>;
+
+    /**
+      Append @p rows rows column by column: column i is filled by fills.at(name of field i), or null when it has no
+      filler. Row groups have BATCH_SIZE rows as with append(). The columns of a row group are filled in parallel.
+    */
+    void appendColumns(std::size_t rows, const std::map<std::string, Fill>& fills)
+    {
+      std::vector<const Fill*> by_column(schema_->num_fields(), nullptr);
+      std::size_t found = 0;
+      for (int i = 0; i < schema_->num_fields(); ++i)
+      {
+        const auto it = fills.find(schema_->field(i)->name());
+        if (it != fills.end()) by_column[i] = &it->second, ++found;
+      }
+      if (found != fills.size()) throw std::logic_error("OpenDIA QPX: a column filler names no schema field");
+      const auto columns = static_cast<int>(by_column.size());
+      for (std::size_t begin = 0; begin < rows;)
+      {
+        const std::size_t end = std::min(rows, begin + (BATCH_SIZE - rows_));
+        std::exception_ptr error;
+#pragma omp parallel for schedule(dynamic, 1)
+        for (int i = 0; i < columns; ++i)
+        {
+          try
+          {
+            if (by_column[i]) (*by_column[i])(*builders_[i], begin, end);
+            else
+              check(builders_[i]->AppendNulls(static_cast<std::int64_t>(end - begin)));
+            if (builders_[i]->length() != static_cast<std::int64_t>(rows_ + end - begin))
+              throw std::logic_error("OpenDIA QPX: column filler appended a wrong number of values");
+          }
+          catch (...)
+          {
+#pragma omp critical(OpenDIA_QpxWriter_error)
+            if (!error) error = std::current_exception();
+          }
+        }
+        if (error) std::rethrow_exception(error);
+        rows_ += end - begin;
+        begin = end;
+        if (rows_ == BATCH_SIZE) flush();
+      }
+    }
     void close()
     {
       // An empty dataset must still contain a typed, readable Parquet file.
@@ -371,29 +397,123 @@ namespace
             arrow::field("opendia_network_qvalue", arrow::float64(), false),
             arrow::field("opendia_winner", arrow::boolean(), false)};
   }
-  Row candidateRow(const AnalysisLibrary::Precursor& p, const RunResult& run, const RunWindow& w, bool winner, std::unordered_set<std::int64_t>& ids)
+  /// Windows are written in chunks of this many: feature IDs are derived in parallel per chunk.
+  constexpr std::size_t CHUNK_SIZE = 8 * BATCH_SIZE;
+
+  /// Feature IDs of windows [begin, end) of @p run (derived in parallel), each checked for uniqueness in window order.
+  std::vector<std::int64_t> featureIds(const AnalysisLibrary& library, const RunResult& run, std::size_t begin, std::size_t end,
+                                       std::unordered_set<std::int64_t>& ids)
   {
-    const auto id = outputFeatureId(run.run, std::string(p.id), w.candidate);
-    if (! ids.insert(id).second) throw std::runtime_error("OpenDIA QPX: duplicate/colliding candidate feature_id " + std::to_string(id));
-    return {{"feature_id", integer(id)},
-            {"run_file_name", text(runName(run.run))},
-            {"opendia_precursor_id", text(std::string(p.id))},
-            {"opendia_candidate_row", integer(w.candidate)},
-            {"opendia_rt_apex", real(w.peak.rt_apex)},
-            {"opendia_rt_start", real(w.peak.rt_start)},
-            {"opendia_rt_end", real(w.peak.rt_end)},
-            {"opendia_area", real(w.peak.area)},
-            {"opendia_mz", real(p.mz)},
-            {"opendia_library_rt", p.has_library_rt ? real(p.library_rt) : arrow::MakeNullScalar(arrow::float64())},
-            {"opendia_score_kept", boolean(std::isfinite(w.score) && w.score > CrossFitScorer::NOT_KEPT)},
-            {"opendia_network_score_kept", boolean(std::isfinite(w.network_score) && w.network_score > CrossFitScorer::NOT_KEPT)},
-            {"opendia_score", single(w.score)},
-            {"opendia_qvalue", real(w.q_value)},
-            {"opendia_network_score", single(w.network_score)},
-            {"opendia_network_qvalue", real(w.network_q_value)},
-            {"opendia_winner", boolean(winner)},
-            {"is_decoy", boolean(p.decoy)}};
+    std::vector<std::int64_t> out(end - begin);
+    std::exception_ptr error;
+#pragma omp parallel for schedule(static)
+    for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(out.size()); ++i)
+    {
+      try
+      {
+        const auto& w = run.windows[begin + i];
+        out[i] = outputFeatureId(run.run, std::string(library.precursors.at(w.precursor).id), w.candidate);
+      }
+      catch (...)
+      {
+#pragma omp critical(OpenDIA_QpxIds_error)
+        if (!error) error = std::current_exception();
+      }
+    }
+    if (error) std::rethrow_exception(error);
+    for (const auto id : out)
+      if (! ids.insert(id).second) throw std::runtime_error("OpenDIA QPX: duplicate/colliding candidate feature_id " + std::to_string(id));
+    return out;
   }
+
+  // Typed column fillers. Each gives the value of row k of the chunk and appends rows [begin, end) with the same
+  // value and null semantics as the scalar helpers above (real: null unless finite; single: never null).
+  // The builders come from the Arrow library. Check the Arrow type id, not the C++ type: on macOS a dynamic_cast to
+  // an Arrow builder class fails across shared libraries. StringBuilder derives from BinaryBuilder, thus its
+  // TypeClass is BinaryType and not the type of the builder.
+  template<typename B> constexpr arrow::Type::type builderTypeId()
+  {
+    if constexpr (std::is_same_v<B, arrow::StringBuilder>) return arrow::Type::STRING;
+    else if constexpr (std::is_same_v<B, arrow::StructBuilder>) return arrow::Type::STRUCT;
+    else return B::TypeClass::type_id;
+  }
+  template<typename B> B& as(arrow::ArrayBuilder& builder)
+  {
+    if (builder.type()->id() != builderTypeId<B>()) throw std::logic_error("OpenDIA QPX: column builder type mismatch");
+    return static_cast<B&>(builder);
+  }
+  float narrow(double value)
+  {
+    const float narrowed = static_cast<float>(value);
+    if (std::isfinite(value) && !std::isfinite(narrowed))
+      throw std::runtime_error("OpenDIA QPX: finite numeric value exceeds the float32 range");
+    return narrowed;
+  }
+  /// Canonical x_opendia_* text of a number (null unless finite), as canonicalExtension() of real().
+  std::optional<std::string> extensionReal(double value)
+  {
+    if (! std::isfinite(value)) return std::nullopt;
+    return QPXDatasetExport::formatNumber(value);
+  }
+  using Fill = std::function<void(arrow::ArrayBuilder&, std::size_t, std::size_t)>;
+  template<typename F> Fill realColumn(F value)
+  {
+    return [value](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+      auto& b = as<arrow::DoubleBuilder>(builder);
+      for (std::size_t k = begin; k < end; ++k)
+      {
+        const double v = value(k);
+        check(std::isfinite(v) ? b.Append(v) : b.AppendNull());
+      }
+    };
+  }
+  /// value(k) is std::optional<double>: nullopt is null, a value is narrowed like single().
+  template<typename F> Fill singleColumn(F value)
+  {
+    return [value](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+      auto& b = as<arrow::FloatBuilder>(builder);
+      for (std::size_t k = begin; k < end; ++k)
+      {
+        const std::optional<double> v = value(k);
+        check(v ? b.Append(narrow(*v)) : b.AppendNull());
+      }
+    };
+  }
+  template<typename F> Fill boolColumn(F value)
+  {
+    return [value](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+      auto& b = as<arrow::BooleanBuilder>(builder);
+      for (std::size_t k = begin; k < end; ++k) check(b.Append(static_cast<bool>(value(k))));
+    };
+  }
+  template<typename F> Fill int64Column(F value)
+  {
+    return [value](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+      auto& b = as<arrow::Int64Builder>(builder);
+      for (std::size_t k = begin; k < end; ++k) check(b.Append(static_cast<std::int64_t>(value(k))));
+    };
+  }
+  /// value(k) is a pointer to the text or nullptr for null (std::string or std::optional<std::string> also work).
+  template<typename F> Fill textColumn(F value)
+  {
+    return [value](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+      auto& b = as<arrow::StringBuilder>(builder);
+      for (std::size_t k = begin; k < end; ++k)
+      {
+        const auto v = value(k);
+        if constexpr (std::is_pointer_v<decltype(v)>) check(v ? b.Append(*v) : b.AppendNull());
+        else if constexpr (std::is_same_v<std::decay_t<decltype(v)>, std::optional<std::string>>) check(v ? b.Append(*v) : b.AppendNull());
+        else
+          check(b.Append(v));
+      }
+    };
+  }
+  std::string extensionBool(bool value) { return value ? "true" : "false"; }
+  std::string extensionSingle(float value) { return QPXDatasetExport::formatNumber(static_cast<double>(value)); }
+
+  /// The struct builder of a list<struct> builder.
+  arrow::StructBuilder& structOf(arrow::ListBuilder& list)
+  { return as<arrow::StructBuilder>(*list.value_builder()); }
   std::string decoyPrefix(const Quantification& quant)
   {
     std::set<std::string> targets, reserved;
@@ -479,14 +599,40 @@ void writeCandidateEvidence(const std::string& directory, const AnalysisLibrary&
   meta["opendia_calibration_json"] = run.calibration_json.empty() ? "null" : run.calibration_json;
   Writer writer(std::filesystem::path(directory) / "opendia" / (runName(run.run) + ".candidates.parquet"), arrow::schema(fields), "candidates", meta);
   const auto best = winners(library, run);
+  const std::string run_file_name = runName(run.run);
   std::unordered_set<std::int64_t> ids;
-  for (std::size_t i = 0; i < run.windows.size(); ++i)
+  for (std::size_t chunk = 0; chunk < run.windows.size(); chunk += CHUNK_SIZE)
   {
-    const auto& w = run.windows[i];
-    auto row = candidateRow(library.precursors.at(w.precursor), run, w, best[w.precursor] == i, ids);
-    for (std::size_t j = 0; j < run.feature_names.size(); ++j)
-      row.emplace(run.feature_names[j], single(run.features[i * run.feature_names.size() + j]));
-    writer.append(row);
+    const std::size_t chunk_end = std::min(run.windows.size(), chunk + CHUNK_SIZE);
+    const auto chunk_ids = featureIds(library, run, chunk, chunk_end, ids);
+    const auto window = [&](std::size_t k) -> const RunWindow& { return run.windows[chunk + k]; };
+    const auto precursor = [&](std::size_t k) -> const AnalysisLibrary::Precursor& { return library.precursors[window(k).precursor]; };
+    std::map<std::string, Fill> fills{
+      {"feature_id", int64Column([&](std::size_t k) { return chunk_ids[k]; })},
+      {"run_file_name", textColumn([&](std::size_t) { return &run_file_name; })},
+      {"is_decoy", boolColumn([&](std::size_t k) { return precursor(k).decoy; })},
+      {"opendia_precursor_id", textColumn([&](std::size_t k) { return std::optional<std::string>(std::string(precursor(k).id)); })},
+      {"opendia_candidate_row", int64Column([&](std::size_t k) { return window(k).candidate; })},
+      {"opendia_rt_apex", realColumn([&](std::size_t k) { return window(k).peak.rt_apex; })},
+      {"opendia_rt_start", realColumn([&](std::size_t k) { return window(k).peak.rt_start; })},
+      {"opendia_rt_end", realColumn([&](std::size_t k) { return window(k).peak.rt_end; })},
+      {"opendia_area", realColumn([&](std::size_t k) { return window(k).peak.area; })},
+      {"opendia_mz", realColumn([&](std::size_t k) { return precursor(k).mz; })},
+      {"opendia_library_rt", realColumn([&](std::size_t k) {
+         return precursor(k).has_library_rt ? precursor(k).library_rt : std::numeric_limits<double>::quiet_NaN(); })},
+      {"opendia_score_kept", boolColumn([&](std::size_t k) { return std::isfinite(window(k).score) && window(k).score > CrossFitScorer::NOT_KEPT; })},
+      {"opendia_network_score_kept", boolColumn([&](std::size_t k) {
+         return std::isfinite(window(k).network_score) && window(k).network_score > CrossFitScorer::NOT_KEPT; })},
+      {"opendia_score", singleColumn([&](std::size_t k) { return std::optional<double>(window(k).score); })},
+      {"opendia_qvalue", realColumn([&](std::size_t k) { return window(k).q_value; })},
+      {"opendia_network_score", singleColumn([&](std::size_t k) { return std::optional<double>(window(k).network_score); })},
+      {"opendia_network_qvalue", realColumn([&](std::size_t k) { return window(k).network_q_value; })},
+      {"opendia_winner", boolColumn([&](std::size_t k) { return best[window(k).precursor] == chunk + k; })}};
+    const std::size_t feature_count = run.feature_names.size();
+    for (std::size_t j = 0; j < feature_count; ++j)
+      fills.emplace(run.feature_names[j], singleColumn([&, j](std::size_t k) {
+                      return std::optional<double>(run.features[(chunk + k) * feature_count + j]); }));
+    writer.appendColumns(chunk_end - chunk, fills);
   }
   writer.close();
 }
@@ -534,97 +680,308 @@ void writeQpxDataset(const std::string& directory,
   feature_metadata["opendia_decoy_accession_prefix"] = decoy_prefix;
   Generation generation;
   Writer feature(std::filesystem::path(directory) / "opendia.feature.parquet", arrow::schema(fields), "feature", feature_metadata, &generation);
+  // Per precursor and per protein group values, derived once (in parallel) instead of once per window.
+  struct PrecursorValues
+  {
+    std::string sequence, peptidoform;
+    std::optional<double> calculated_mz;
+    std::optional<std::vector<std::string>> gene_names;
+    bool parsed = false;
+  };
+  // Parsed values only for precursors with a window: a compact slot per used precursor, not a record per library entry.
+  constexpr std::uint32_t NO_SLOT = std::numeric_limits<std::uint32_t>::max();
+  std::vector<std::uint32_t> slot(library.precursors.size(), NO_SLOT);
+  std::vector<std::uint32_t> used_precursors;
+  for (const auto& run : runs)
+    for (const auto& w : run.windows)
+    {
+      if (w.precursor >= library.precursors.size()) throw std::out_of_range("OpenDIA QPX: precursor index out of range");
+      if (slot[w.precursor] != NO_SLOT) continue;
+      slot[w.precursor] = static_cast<std::uint32_t>(used_precursors.size());
+      used_precursors.push_back(w.precursor);
+    }
+  std::vector<PrecursorValues> precursor_values(used_precursors.size());
+  {
+    std::exception_ptr error;
+#pragma omp parallel for schedule(dynamic, 1024)
+    for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(used_precursors.size()); ++i)
+    {
+      try
+      {
+        const auto& p = library.precursors[used_precursors[i]];
+        auto& v = precursor_values[i];
+        // A sequence with an unknown modification must not abort the export. QPX requires sequence and
+        // peptidoform, so they keep the source text for such a precursor. calculated_mz is nullable here
+        // and stays null because no mass can be derived. Identity, scores and coordinates are unchanged.
+        std::optional<AASequence> sequence;
+        try
+        {
+          sequence = AASequence::fromString(p.sequence);
+          v.sequence = sequence->toUnmodifiedString();
+          v.peptidoform = ProForma::toString(ProForma::fromAASequence(*sequence), ProForma::WriteMode::CANONICAL);
+          v.parsed = true;
+        }
+        catch (const OpenMS::Exception::BaseException&)
+        {
+          sequence.reset();
+          v.sequence = p.sequence;
+          v.peptidoform = p.sequence;
+        }
+        if (p.charge <= 0 || p.charge > std::numeric_limits<std::int16_t>::max())
+          throw std::runtime_error("OpenDIA QPX: precursor charge is outside the positive int16 range");
+        if (sequence) v.calculated_mz = sequence->getMZ(p.charge);
+        const auto gene = genes.find(std::string(p.id));
+        if (gene != genes.end() && ! gene->second.empty()) v.gene_names = geneNames(gene->second);
+      }
+      catch (...)
+      {
+#pragma omp critical(OpenDIA_QpxPrecursor_error)
+        if (! error) error = std::current_exception();
+      }
+    }
+    if (error) std::rethrow_exception(error);
+  }
+  std::vector<std::vector<std::string>> group_accessions(quant.protein_groups.size());
+#pragma omp parallel for schedule(dynamic, 256)
+  for (std::ptrdiff_t g = 0; g < static_cast<std::ptrdiff_t>(quant.protein_groups.size()); ++g)
+    group_accessions[g] = groupAccessions(quant.protein_groups[g], decoy_prefix, target_accessions);
+  const auto kept = [](float score) { return std::isfinite(score) && score > CrossFitScorer::NOT_KEPT; };
+  // Protein groups with evidence per run (sparse, from the groups' run evidence), so a run visits only its own groups.
+  std::vector<std::vector<std::uint32_t>> run_groups(runs.size());
+  for (std::size_t g = 0; g < quant.protein_groups.size(); ++g)
+    for (const auto& evidence : quant.protein_groups[g].runs)
+    {
+      if (evidence.run >= runs.size()) throw std::out_of_range("OpenDIA QPX: protein group run index out of range");
+      auto& groups = run_groups[evidence.run];
+      if (groups.empty() || groups.back() != g) groups.push_back(static_cast<std::uint32_t>(g)); // once per group and run
+    }
+  // pg_id of a group in the current run; pg_id_run[g] names the run it was computed for (no evidence there otherwise).
+  std::vector<std::int64_t> pg_ids(quant.protein_groups.size(), 0);
+  std::vector<std::size_t> pg_id_run(quant.protein_groups.size(), std::numeric_limits<std::size_t>::max());
   std::unordered_set<std::int64_t> ids;
   std::set<std::string> run_names;
-  std::set<std::size_t> unparsed_precursors;
   for (std::size_t r = 0; r < runs.size(); ++r)
   {
     const auto& run = runs[r];
     if (! run_names.insert(runName(run.run)).second) throw std::runtime_error("OpenDIA QPX: duplicate run_file_name " + runName(run.run));
     const auto best = winners(library, run);
-    for (std::size_t i = 0; i < run.windows.size(); ++i)
+    const std::string run_file_name = runName(run.run);
     {
-      const auto& w = run.windows[i];
-      const auto& p = library.precursors.at(w.precursor);
-      const bool winner = best[w.precursor] == i;
-      auto row = candidateRow(p, run, w, winner, ids);
-      // A sequence with an unknown modification must not abort the export. QPX requires sequence and
-      // peptidoform, so they keep the source text for such a precursor. calculated_mz is nullable here
-      // and stays null because no mass can be derived. Identity, scores and coordinates are unchanged.
-      std::optional<AASequence> sequence;
-      try
+      const auto& groups = run_groups[r];
+#pragma omp parallel for schedule(dynamic, 256)
+      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(groups.size()); ++i)
       {
-        sequence = AASequence::fromString(p.sequence);
-        row["sequence"] = text(sequence->toUnmodifiedString());
-        row["peptidoform"] = text(ProForma::toString(ProForma::fromAASequence(*sequence), ProForma::WriteMode::CANONICAL));
+        const std::uint32_t g = groups[i];
+        pg_ids[g] = QPXIdentity::pgId(group_accessions[g], {run_file_name}, std::string("LFQ"));
+        pg_id_run[g] = r;
       }
-      catch (const OpenMS::Exception::BaseException&)
-      {
-        sequence.reset();
-        row["sequence"] = text(p.sequence);
-        row["peptidoform"] = text(p.sequence);
-        unparsed_precursors.insert(w.precursor);
-      }
-      if (p.charge <= 0 || p.charge > std::numeric_limits<std::int16_t>::max())
-        throw std::runtime_error("OpenDIA QPX: precursor charge is outside the positive int16 range");
-      row["charge"] = std::make_shared<arrow::Int16Scalar>(static_cast<std::int16_t>(p.charge));
-      if (sequence && p.charge > 0) row["calculated_mz"] = single(sequence->getMZ(p.charge));
-      row["scan"] = list(arrow::list(arrow::int32()), {});
-      auto cv_type = QPXFeatureSchema::cvParamsType();
-      row["cv_params"] = list(cv_type, {structure(cv_type->field(0)->type(), {text("opendia_precursor_id"), text(std::string(p.id))}),
-                                        structure(cv_type->field(0)->type(), {text("opendia_candidate_row"), text(std::to_string(w.candidate))})});
-      row["rt"] = single(w.peak.rt_apex);
-      row["rt_start"] = single(w.peak.rt_start);
-      row["rt_stop"] = single(w.peak.rt_end);
-      // The source library coordinate may be iRT. No calibrated predicted RT is available here.
-      row["additional_scores"] = scores(w, winner);
-      // Keep the known LFQ channel even without a quantity. Current QPX permits null nested intensity.
-      auto intensity_type = featureIntensitiesType();
-      row["intensities"]
-        = list(intensity_type,
-               {structure(intensity_type->field(0)->type(), {text("LFQ"), winner ? single(w.peak.area) : arrow::MakeNullScalar(arrow::float32())})});
-      if (std::isfinite(w.score) && w.score > CrossFitScorer::NOT_KEPT) row["precursor_qvalue"] = real(w.q_value);
-      if (w.precursor < quant.global_precursor_q.size()) row["global_qvalue"] = real(quant.global_precursor_q[w.precursor]);
-      if (w.precursor < quant.precursor_peptide.size() && quant.precursor_peptide[w.precursor] < quant.peptides.size())
-      {
-        const auto& peptide = quant.peptides[quant.precursor_peptide[w.precursor]];
-        row["peptide_global_qvalue"] = real(peptide.global_q_value);
-        if (const auto* evidence = entityRun(peptide, r))
-        {
-          row["peptide_qvalue"] = real(evidence->q_value);
-          row["opendia_peptide_experiment_qvalue"] = real(evidence->experiment_q_value);
-        }
-      }
-      if (w.precursor < quant.precursor_protein_group.size() && quant.precursor_protein_group[w.precursor] < quant.protein_groups.size())
-      {
-        const auto& group = quant.protein_groups[quant.precursor_protein_group[w.precursor]];
-        std::vector<Scalar> accessions;
-        auto type = QPXFeatureSchema::pgAccessionsType();
-        auto item = type->field(0)->type();
-        const auto proteins = groupAccessions(group, decoy_prefix, target_accessions);
-        for (const auto& protein : proteins)
-          accessions.push_back(structure(item, {text(protein), arrow::MakeNullScalar(arrow::int32()), arrow::MakeNullScalar(arrow::int32()),
-                                                arrow::MakeNullScalar(arrow::utf8()), arrow::MakeNullScalar(arrow::utf8())}));
-        row["pg_accessions"] = list(type, accessions);
-        if (! proteins.empty()) row["anchor_protein"] = text(proteins.front());
-        row["pg_global_qvalue"] = real(group.global_q_value);
-        if (const auto* evidence = entityRun(group, r))
-        {
-          row["pg_qvalue"] = real(evidence->q_value);
-          row["opendia_pg_experiment_qvalue"] = real(evidence->experiment_q_value);
-          const auto pg_id = QPXIdentity::pgId(proteins, {runName(run.run)}, std::string("LFQ"));
-          row["pg_ids"] = list(arrow::list(arrow::int64()), {integer(pg_id)});
-        }
-        row["unique"] = boolean(group.proteins.size() == 1);
-      }
-      const auto gene = genes.find(std::string(p.id));
-      if (gene != genes.end() && ! gene->second.empty()) row["gg_names"] = strings(geneNames(gene->second));
-      feature.append(canonicalRow(row, true));
+    }
+    for (std::size_t chunk = 0; chunk < run.windows.size(); chunk += CHUNK_SIZE)
+    {
+      const std::size_t chunk_end = std::min(run.windows.size(), chunk + CHUNK_SIZE);
+      const auto chunk_ids = featureIds(library, run, chunk, chunk_end, ids);
+      const auto window = [&](std::size_t k) -> const RunWindow& { return run.windows[chunk + k]; };
+      const auto precursor = [&](std::size_t k) -> const AnalysisLibrary::Precursor& { return library.precursors[window(k).precursor]; };
+      const auto values = [&](std::size_t k) -> const PrecursorValues& { return precursor_values[slot[window(k).precursor]]; };
+      const auto winner = [&](std::size_t k) { return best[window(k).precursor] == chunk + k; };
+      const auto peptide = [&](std::size_t k) -> const QuantifiedEntity* {
+        const auto p = window(k).precursor;
+        return p < quant.precursor_peptide.size() && quant.precursor_peptide[p] < quant.peptides.size() ? &quant.peptides[quant.precursor_peptide[p]] : nullptr;
+      };
+      const auto group_index = [&](std::size_t k) -> std::size_t {
+        const auto p = window(k).precursor;
+        return p < quant.precursor_protein_group.size() && quant.precursor_protein_group[p] < quant.protein_groups.size()
+                 ? quant.precursor_protein_group[p] : std::numeric_limits<std::size_t>::max();
+      };
+      const auto group = [&](std::size_t k) -> const QuantifiedEntity* {
+        const auto g = group_index(k);
+        return g == std::numeric_limits<std::size_t>::max() ? nullptr : &quant.protein_groups[g];
+      };
+      const auto nan = std::numeric_limits<double>::quiet_NaN();
+      // x_opendia_* text of an extension value; real() values are null unless finite.
+      const auto xreal = [&](auto value) { return textColumn([value](std::size_t k) { return extensionReal(value(k)); }); };
+      std::map<std::string, Fill> fills{
+        {"feature_id", int64Column([&](std::size_t k) { return chunk_ids[k]; })},
+        {"sequence", textColumn([&](std::size_t k) { return &values(k).sequence; })},
+        {"peptidoform", textColumn([&](std::size_t k) { return &values(k).peptidoform; })},
+        {"charge", [&](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+           auto& b = as<arrow::Int16Builder>(builder);
+           for (std::size_t k = begin; k < end; ++k) check(b.Append(static_cast<std::int16_t>(precursor(k).charge)));
+         }},
+        {"is_decoy", boolColumn([&](std::size_t k) { return precursor(k).decoy; })},
+        {"calculated_mz", singleColumn([&](std::size_t k) { return values(k).calculated_mz; })},
+        {"additional_scores", [&](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+           auto& list = as<arrow::ListBuilder>(builder);
+           auto& item = structOf(list);
+           auto& name = as<arrow::StringBuilder>(*item.field_builder(0));
+           auto& value = as<arrow::DoubleBuilder>(*item.field_builder(1));
+           auto& higher = as<arrow::BooleanBuilder>(*item.field_builder(2));
+           const auto add = [&](const char* score, double v, bool higher_better) {
+             if (! std::isfinite(v)) return;
+             check(item.Append());
+             check(name.Append(score));
+             check(value.Append(v));
+             check(higher.Append(higher_better));
+           };
+           for (std::size_t k = begin; k < end; ++k)
+           {
+             const auto& w = window(k);
+             check(list.Append());
+             if (w.score > CrossFitScorer::NOT_KEPT) add("opendia_score", w.score, true);
+             if (w.score > CrossFitScorer::NOT_KEPT) add("opendia_qvalue", w.q_value, false);
+             if (w.network_score > CrossFitScorer::NOT_KEPT) add("opendia_network_score", w.network_score, true);
+             if (w.network_score > CrossFitScorer::NOT_KEPT) add("opendia_network_qvalue", w.network_q_value, false);
+             add("opendia_winner", winner(k) ? 1.0 : 0.0, true);
+             add("opendia_score_kept", kept(w.score) ? 1.0 : 0.0, true);
+           }
+         }},
+        {"run_file_name", textColumn([&](std::size_t) { return &run_file_name; })},
+        {"cv_params", [&](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+           auto& list = as<arrow::ListBuilder>(builder);
+           auto& item = structOf(list);
+           auto& name = as<arrow::StringBuilder>(*item.field_builder(0));
+           auto& value = as<arrow::StringBuilder>(*item.field_builder(1));
+           for (std::size_t k = begin; k < end; ++k)
+           {
+             check(list.Append());
+             check(item.Append());
+             check(name.Append("opendia_precursor_id"));
+             check(value.Append(precursor(k).id.data(), static_cast<std::int32_t>(precursor(k).id.size())));
+             check(item.Append());
+             check(name.Append("opendia_candidate_row"));
+             check(value.Append(std::to_string(window(k).candidate)));
+           }
+         }},
+        {"scan", [&](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+           auto& list = as<arrow::ListBuilder>(builder);
+           for (std::size_t k = begin; k < end; ++k) check(list.Append());
+         }},
+        {"rt", singleColumn([&](std::size_t k) { return std::optional<double>(window(k).peak.rt_apex); })},
+        {"rt_start", singleColumn([&](std::size_t k) { return std::optional<double>(window(k).peak.rt_start); })},
+        {"rt_stop", singleColumn([&](std::size_t k) { return std::optional<double>(window(k).peak.rt_end); })},
+        // Keep the known LFQ channel even without a quantity. Current QPX permits null nested intensity.
+        {"intensities", [&](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+           auto& list = as<arrow::ListBuilder>(builder);
+           auto& item = structOf(list);
+           auto& label = as<arrow::StringBuilder>(*item.field_builder(0));
+           auto& intensity = as<arrow::FloatBuilder>(*item.field_builder(1));
+           for (std::size_t k = begin; k < end; ++k)
+           {
+             check(list.Append());
+             check(item.Append());
+             check(label.Append("LFQ"));
+             check(winner(k) ? intensity.Append(narrow(window(k).peak.area)) : intensity.AppendNull());
+           }
+         }},
+        {"pg_accessions", [&](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+           auto& list = as<arrow::ListBuilder>(builder);
+           auto& item = structOf(list);
+           auto& accession = as<arrow::StringBuilder>(*item.field_builder(0));
+           for (std::size_t k = begin; k < end; ++k)
+           {
+             const auto g = group_index(k);
+             if (g == std::numeric_limits<std::size_t>::max())
+             {
+               check(list.AppendNull());
+               continue;
+             }
+             check(list.Append());
+             for (const auto& protein : group_accessions[g])
+             {
+               check(item.Append());
+               check(accession.Append(protein));
+               for (int f = 1; f < 5; ++f) check(item.field_builder(f)->AppendNull());
+             }
+           }
+         }},
+        {"anchor_protein", textColumn([&](std::size_t k) -> const std::string* {
+           const auto g = group_index(k);
+           return g == std::numeric_limits<std::size_t>::max() || group_accessions[g].empty() ? nullptr : &group_accessions[g].front();
+         })},
+        {"unique", [&](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+           auto& b = as<arrow::BooleanBuilder>(builder);
+           for (std::size_t k = begin; k < end; ++k)
+           {
+             const auto* g = group(k);
+             check(g ? b.Append(g->proteins.size() == 1) : b.AppendNull());
+           }
+         }},
+        {"pg_global_qvalue", realColumn([&](std::size_t k) { return group(k) ? group(k)->global_q_value : nan; })},
+        {"gg_names", [&](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+           auto& list = as<arrow::ListBuilder>(builder);
+           auto& name = as<arrow::StringBuilder>(*list.value_builder());
+           for (std::size_t k = begin; k < end; ++k)
+           {
+             const auto& names = values(k).gene_names;
+             if (! names)
+             {
+               check(list.AppendNull());
+               continue;
+             }
+             check(list.Append());
+             for (const auto& n : *names) check(name.Append(n));
+           }
+         }},
+        {"x_opendia_precursor_id", textColumn([&](std::size_t k) { return std::optional<std::string>(std::string(precursor(k).id)); })},
+        {"x_opendia_candidate_row", textColumn([&](std::size_t k) { return std::optional<std::string>(std::to_string(window(k).candidate)); })},
+        {"x_opendia_rt_apex", xreal([&](std::size_t k) { return window(k).peak.rt_apex; })},
+        {"x_opendia_rt_start", xreal([&](std::size_t k) { return window(k).peak.rt_start; })},
+        {"x_opendia_rt_end", xreal([&](std::size_t k) { return window(k).peak.rt_end; })},
+        {"x_opendia_area", xreal([&](std::size_t k) { return window(k).peak.area; })},
+        {"x_opendia_mz", xreal([&](std::size_t k) { return precursor(k).mz; })},
+        {"x_opendia_library_rt", xreal([&](std::size_t k) { return precursor(k).has_library_rt ? precursor(k).library_rt : nan; })},
+        {"x_opendia_score_kept", textColumn([&](std::size_t k) { return std::optional<std::string>(extensionBool(kept(window(k).score))); })},
+        {"x_opendia_network_score_kept", textColumn([&](std::size_t k) {
+           return std::optional<std::string>(extensionBool(kept(window(k).network_score))); })},
+        {"x_opendia_score", textColumn([&](std::size_t k) { return std::optional<std::string>(extensionSingle(window(k).score)); })},
+        {"x_opendia_qvalue", xreal([&](std::size_t k) { return window(k).q_value; })},
+        {"x_opendia_network_score", textColumn([&](std::size_t k) { return std::optional<std::string>(extensionSingle(window(k).network_score)); })},
+        {"x_opendia_network_qvalue", xreal([&](std::size_t k) { return window(k).network_q_value; })},
+        {"x_opendia_winner", textColumn([&](std::size_t k) { return std::optional<std::string>(extensionBool(winner(k))); })},
+        {"global_qvalue", realColumn([&](std::size_t k) {
+           return window(k).precursor < quant.global_precursor_q.size() ? quant.global_precursor_q[window(k).precursor] : nan; })},
+        {"precursor_qvalue", realColumn([&](std::size_t k) { return kept(window(k).score) ? window(k).q_value : nan; })},
+        {"peptide_qvalue", realColumn([&](std::size_t k) {
+           const auto* e = peptide(k) ? entityRun(*peptide(k), r) : nullptr;
+           return e ? e->q_value : nan;
+         })},
+        {"x_opendia_peptide_global_qvalue", xreal([&](std::size_t k) { return peptide(k) ? peptide(k)->global_q_value : nan; })},
+        {"x_opendia_pg_qvalue", xreal([&](std::size_t k) {
+           const auto* e = group(k) ? entityRun(*group(k), r) : nullptr;
+           return e ? e->q_value : nan;
+         })},
+        {"x_opendia_peptide_experiment_qvalue", xreal([&](std::size_t k) {
+           const auto* e = peptide(k) ? entityRun(*peptide(k), r) : nullptr;
+           return e ? e->experiment_q_value : nan;
+         })},
+        {"x_opendia_pg_experiment_qvalue", xreal([&](std::size_t k) {
+           const auto* e = group(k) ? entityRun(*group(k), r) : nullptr;
+           return e ? e->experiment_q_value : nan;
+         })},
+        {"pg_ids", [&](arrow::ArrayBuilder& builder, std::size_t begin, std::size_t end) {
+           auto& list = as<arrow::ListBuilder>(builder);
+           auto& id = as<arrow::Int64Builder>(*list.value_builder());
+           for (std::size_t k = begin; k < end; ++k)
+           {
+             const auto g = group_index(k);
+             if (g == std::numeric_limits<std::size_t>::max() || pg_id_run[g] != r)
+             {
+               check(list.AppendNull());
+               continue;
+             }
+             check(list.Append());
+             check(id.Append(pg_ids[g]));
+           }
+         }}};
+      feature.appendColumns(chunk_end - chunk, fills);
     }
   }
+  std::size_t unparsed_precursors = 0;
+  for (const auto& v : precursor_values) unparsed_precursors += ! v.parsed;
+  std::vector<PrecursorValues>().swap(precursor_values);
   feature.close();
-  if (! unparsed_precursors.empty())
-    OPENMS_LOG_WARN << "OpenDIA QPX: " << unparsed_precursors.size()
+  if (unparsed_precursors != 0)
+    OPENMS_LOG_WARN << "OpenDIA QPX: " << unparsed_precursors
                     << " precursor sequence(s) could not be parsed. Their sequence and peptidoform keep the source text, and calculated_mz is null.\n";
 
   auto pg_fields = QPXPgSchema::schema()->fields();
@@ -664,7 +1021,7 @@ void writeQpxDataset(const std::string& directory,
         row["intensity"] = single(evidence.area);
         row["opendia_area"] = real(evidence.area);
       }
-      pg.append(canonicalRow(row, false));
+      pg.append(canonicalRow(row));
     }
   }
   pg.close();

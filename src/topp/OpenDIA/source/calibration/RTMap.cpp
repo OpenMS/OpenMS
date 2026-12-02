@@ -7,9 +7,12 @@
 // --------------------------------------------------------------------------
 
 #include <calibration/RTMap.h>
+#include <workflow/RunDataError.h>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numeric>
 #include <stdexcept>
 
 namespace OpenMS::OpenDIA
@@ -140,7 +143,7 @@ namespace OpenMS::OpenDIA
       if (kept.size() < 20)
       {
         // Data-dependent failure: a runtime_error, so the callers' windowed retry and per-run handling catch it.
-        throw std::runtime_error("RT calibration rejected too many anchors");
+        throw RunDataError("RT calibration rejected too many anchors");
       }
       anchors = std::move(kept);
     }
@@ -211,6 +214,30 @@ namespace OpenMS::OpenDIA
     }
   }
 
+  std::vector<double> heldOutMonotoneRT(const std::vector<std::pair<double, double>>& anchors)
+  {
+    constexpr std::size_t FOLDS = 10;
+    std::vector<std::size_t> order(anchors.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return anchors[a] < anchors[b]; });
+    std::vector<double> predicted(anchors.size(), std::numeric_limits<double>::quiet_NaN());
+    if (anchors.size() < 2 * FOLDS) return predicted;
+    for (std::size_t fold = 0; fold < FOLDS; ++fold)
+    {
+      std::vector<std::pair<double, double>> train;
+      for (std::size_t i = 0; i < order.size(); ++i)
+      {
+        if (i % FOLDS != fold) train.push_back(anchors[order[i]]);
+      }
+      const RTMap fold_map = isotonicKnots_(train);
+      for (std::size_t i = fold; i < order.size(); i += FOLDS)
+      {
+        predicted[order[i]] = fold_map(anchors[order[i]].first);
+      }
+    }
+    return predicted;
+  }
+
   RTMap fitMonotoneRTMap(std::vector<std::pair<double, double>> anchors)
   {
     if (anchors.size() < 20)
@@ -269,7 +296,7 @@ namespace OpenMS::OpenDIA
       if (kept.size() < 20)
       {
         // Data-dependent failure: a runtime_error, so the callers' windowed retry and per-run handling catch it.
-        throw std::runtime_error("RT calibration rejected too many anchors");
+        throw RunDataError("RT calibration rejected too many anchors");
       }
       anchors = std::move(kept);
     }

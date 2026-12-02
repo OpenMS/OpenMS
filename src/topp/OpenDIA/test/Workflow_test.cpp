@@ -1,5 +1,6 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
 // --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
@@ -198,6 +199,40 @@ void checkIdentity(const AnalysisLibrary& library)
 int main(int argc, char** argv)
 {
   if (argc < 2) return 2;
+  {
+    // analyzeEach: a RunDataError skips its run and the loop goes on. Any other error stops the loop.
+    std::vector<std::size_t> done;
+    const auto failures = analyzeEach(3, [&](std::size_t r)
+    {
+      if (r == 1) throw RunDataError("too few anchors");
+      done.push_back(r);
+    });
+    require(done == std::vector<std::size_t>{0, 2}, "analyzeEach analyzes the runs after a failed run");
+    require(failures.size() == 1 && failures[0].run == 1 && failures[0].reason == "too few anchors",
+            "analyzeEach returns the failed run and its reason");
+    for (const bool program_error : {false, true})
+    {
+      done.clear();
+      bool stopped = false;
+      try
+      {
+        analyzeEach(3, [&](std::size_t r)
+        {
+          if (r == 1)
+          {
+            if (program_error) throw std::out_of_range("bug");
+            throw std::runtime_error("unreadable input");
+          }
+          done.push_back(r);
+        });
+      }
+      catch (const std::exception&)
+      {
+        stopped = true;
+      }
+      require(stopped && done == std::vector<std::size_t>{0}, "analyzeEach stops on an error that is not a RunDataError");
+    }
+  }
   const fs::path dir = fs::path(argv[1]) / "OpenDIAWorkflow_test";
   fs::remove_all(dir);
   fs::create_directories(dir);

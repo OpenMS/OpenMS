@@ -1,7 +1,10 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 #include <library/preparation/FastaLibrary.h>
 
 #include <library/Library.h>
@@ -31,6 +34,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <map>
 #include <numeric>
 #include <unordered_map>
@@ -50,6 +54,27 @@ namespace OpenMS::OpenDIA::Preparation
     double since(std::chrono::steady_clock::time_point t)
     {
       return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+    }
+
+    /// body(i) for i in [0, n) on @p threads OpenMP threads; the first exception is rethrown after the loop.
+    template <typename Body>
+    void parallelFor(std::size_t n, int threads, const Body& body)
+    {
+      std::exception_ptr failure;
+#pragma omp parallel for schedule(dynamic, 256) num_threads(std::max(1, threads)) if (n > 1024 && threads > 1)
+      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i)
+      {
+        try
+        {
+          body(static_cast<std::size_t>(i));
+        }
+        catch (...)
+        {
+#pragma omp critical(OpenDIA_FastaLibrary_parallelFor)
+          if (!failure) failure = std::current_exception();
+        }
+      }
+      if (failure) std::rethrow_exception(failure);
     }
 
     [[noreturn]] void invalid(const std::string& message, const std::string& value)
@@ -144,9 +169,8 @@ namespace OpenMS::OpenDIA::Preparation
     std::vector<std::vector<float>> predictMS2(PeptDeepMS2Inference& model, const std::vector<std::string>& sequences,
                                                const std::vector<int>& charges, const PredictionSettings& settings)
     {
-      std::vector<std::string> peptides;
-      peptides.reserve(sequences.size());
-      for (const auto& s : sequences) peptides.push_back(AASequence::fromString(s).toString());
+      std::vector<std::string> peptides(sequences.size());
+      parallelFor(sequences.size(), settings.threads, [&](std::size_t i) { peptides[i] = AASequence::fromString(sequences[i]).toString(); });
       const std::vector<float> z(charges.begin(), charges.end());
       const std::vector<float> nce(sequences.size(), settings.nce);
       const std::vector<std::int64_t> instrument(sequences.size(), ML::instrumentIndex(settings.instrument));
@@ -713,7 +737,7 @@ namespace OpenMS::OpenDIA::Preparation
     }
     std::size_t dropped = 0;
     {
-      // PLAN_SURVEY V1: the top 6 predicted fragments for every pair (same model and rule as the final library,
+      // The top 6 predicted fragments for every pair (same model and rule as the final library,
       // 6 instead of N), in batches; a pair whose member has none is dropped.
       PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
       constexpr std::size_t CHUNK = 50000;  // pairs
@@ -733,16 +757,17 @@ namespace OpenMS::OpenDIA::Preparation
             charges.push_back(p.charge);
           }
         const auto ms2 = predictMS2(model, sequences, charges, settings);
+        // Fragments of the chunk in parallel, rows in pair order.
+        std::vector<std::vector<FragmentIon>> chunk_ions(sequences.size());
+        parallelFor(sequences.size(), settings.threads, [&](std::size_t j)
+        {
+          chunk_ions[j] = predictedFragments(IonLadder(AASequence::fromString(sequences[j])), charges[j], ms2[j], fragments.min_mz,
+                                             fragments.max_mz, SEARCH_FRAGMENTS);
+        });
         for (std::size_t i = begin; i < end; ++i)
         {
           const std::size_t k = todo[i];
-          std::vector<FragmentIon> ions[2];
-          for (std::size_t m = 0; m < 2; ++m)
-          {
-            const std::size_t j = 2 * (i - begin) + m;
-            ions[m] = predictedFragments(IonLadder(AASequence::fromString(sequences[j])), charges[j], ms2[j], fragments.min_mz,
-                                         fragments.max_mz, SEARCH_FRAGMENTS);
-          }
+          const auto* ions = &chunk_ions[2 * (i - begin)];
           if (ions[0].empty() || ions[1].empty())
           {
             ++dropped;
@@ -903,15 +928,18 @@ namespace OpenMS::OpenDIA::Preparation
         charges.push_back(pairs[i].charge);
       }
       const auto ms2 = predictMS2(model, sequences, charges, settings);
+      // Precursor m/z and fragments of the chunk in parallel, rows in pair order.
+      std::vector<std::vector<FragmentIon>> chunk_ions(end - begin);
+      parallelFor(end - begin, settings.threads, [&](std::size_t j)
+      {
+        auto& record = pairs[begin + j];
+        const IonLadder ladder(AASequence::fromString(record.sequence));
+        record.mz = ladder.precursor(record.charge);
+        chunk_ions[j] = predictedFragments(ladder, record.charge, ms2[j], fragments.min_mz, fragments.max_mz, fragments.count);
+      });
       for (std::size_t i = begin; i < end; i += 2)
       {
-        std::vector<FragmentIon> ions[2];
-        for (std::size_t m = 0; m < 2; ++m)
-        {
-          const IonLadder ladder(AASequence::fromString(pairs[i + m].sequence));
-          pairs[i + m].mz = ladder.precursor(pairs[i + m].charge);
-          ions[m] = predictedFragments(ladder, pairs[i + m].charge, ms2[i + m - begin], fragments.min_mz, fragments.max_mz, fragments.count);
-        }
+        const auto* ions = &chunk_ions[i - begin];
         // At least one fragment per member also with min_count 0: the survey route has no pair without fragments either.
         const std::size_t min_count = std::max<std::size_t>(1, fragments.min_count);
         if (ions[0].size() < min_count || ions[1].size() < min_count)

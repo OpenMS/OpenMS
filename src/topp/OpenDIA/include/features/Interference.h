@@ -45,7 +45,7 @@ namespace OpenMS::OpenDIA
       i_dlibcos       i_libcos_resid minus the same cosine on the observed areas
       i_nclaim        log(1 + claimant precursors with a nonzero contribution)
 
-    Reproduces gap-20261114/scripts/features_I.py (PLAN_GAP arm I, validated on the Astral entrapment runs).
+    Reproduces gap-20261114/scripts/features_I.py (historical arm I, validated on the Astral entrapment runs).
   */
   class InterferenceResolver
   {
@@ -76,7 +76,7 @@ namespace OpenMS::OpenDIA
     };
 
     /**
-      @brief Optional claimant filter (claim competition, PLAN_CLAIM_COMPETITION). Indexed like the windows.
+      @brief Optional claimant filter for claim competition. Indexed like the windows.
 
       With a filter only windows with a finite rank are claimants, and b claims from a only when rank[b] > own[a] and
       family[b] != family[a] (a charge sibling, modified form or the pair partner of a never claims). The same rule

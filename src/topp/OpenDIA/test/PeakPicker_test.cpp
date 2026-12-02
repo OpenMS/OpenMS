@@ -174,7 +174,7 @@ int main()
       require(none.empty() && found == 0, "pickXicPeaks: an empty trace has no peak");
     }
 
-    // normalized_coelution (PLAN_SURVEY V2): one fragment carries a strong interferer that rises across the peak.
+    // normalized_coelution: one fragment carries a strong interferer that rises across the peak.
     // Raw co-elution lets that trace dominate the consensus the weak co-eluting fragments are correlated with; scaled
     // to their own maxima, the weak fragments correlate with each other and the peak scores higher.
     {
