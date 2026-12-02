@@ -78,7 +78,9 @@ namespace OpenMS
     This is a C++ port of the native SCIEX reader of andes (https://github.com/bigbio/andes, PR 627,
     crates/input/src/sciex, Apache-2.0), which follows the container, index and scan-block framing documented by
     Sigilweaver's OpenSXRaw project (Apache-2.0). Deliberate deviations from andes (on well-formed single-sample
-    SWATH runs, only the last two change the output, and the peaks are always the same):
+    SWATH runs, only the last two change the output; the peaks are the same as long as both readers use the same
+    calibration, i.e. unless a per-scan calibration record is implausible and OpenMS falls back to the default
+    calibration; on PXD030304 run 007L9 all 165,069 records are plausible and the peaks are bit-identical):
     - An optional .wiff stream (TDCInfo, SWATHMethod, PeriodStream, ExperimentHeader, ExperimentHeaderEx,
       MassRangeEx) that exists but cannot be read because the container is corrupt raises Exception::ParseError,
       where andes treats it as absent and falls back to defaults (e.g. the default TDC bin width, which could

@@ -725,7 +725,7 @@ namespace OpenMS
       // scans as empty TOF spectra
       if (!isPlausibleTofCalibration(tof->first.a, tof->first.b))
       {
-        fail(TOF_PATH, "missing or empty TripleTOF TOFCalibrationData stream: its default calibration (a = " +
+        fail(TOF_PATH, "TripleTOF TOFCalibrationData stream: its default calibration (a = " +
                        formatShortest(tof->first.a) + ", b = " + formatShortest(tof->first.b) +
                        ") is implausible for a TOF instrument, as the placeholder written by quadrupole instruments such as "
                        "the QTRAP. The native .wiff reader supports TripleTOF SWATH runs only, convert other .wiff files to "

@@ -718,7 +718,7 @@ START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: non-TOF and non-SWATH acqu
                      "the method has no SWATH isolation windows"))
   TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/type6_only.wiff", mrmRun(false, 6)); }), "experiment 1 has scan type 6"))
   std::string e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/mrm.wiff", mrmRun(true, 6)); });
-  TEST_TRUE(contains(e, "missing or empty TripleTOF TOFCalibrationData stream: its default calibration (a = 1.7e+307, b = 1.7e+307) is implausible"))
+  TEST_TRUE(contains(e, "TripleTOF TOFCalibrationData stream: its default calibration (a = 1.7e+307, b = 1.7e+307) is implausible"))
   TEST_TRUE(contains(e, "TripleTOF SWATH runs only") && contains(e, "msconvert"))
 
   // with a valid SWATH method: an unknown scan type, and a placeholder calibration
