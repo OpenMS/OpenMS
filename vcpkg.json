@@ -27,6 +27,7 @@
     "boost-interprocess",
     "boost-iostreams",
     "boost-iterator",
+    "boost-json",
     "boost-lexical-cast",
     "boost-math",
     "boost-multi-index",
@@ -39,35 +40,22 @@
     "boost-smart-ptr",
     "boost-sort",
     "boost-spirit",
+    "boost-type-index",
     "boost-type-traits",
     "boost-unordered",
     "boost-variant",
     "bzip2",
-    "coin-or-cbc",
-    "coin-or-cgl",
-    "coin-or-clp",
-    "coin-or-osi",
-    "coinutils",
     "curl",
     "eigen3",
+    "highs",
     "libsvm",
-    "libxml2",
+    { "name": "libxml2", "version>=": "2.13.5" },
     "libzip",
-    "xerces-c",
     "zlib",
     "zstd"
   ],
   "overrides": [{ "name": "openssl", "version": "3.6.5" }],
   "features": {
-    "hdf5": {
-      "description": "HDF5 C and C++ libraries for builds configured with -DWITH_HDF5=ON.",
-      "dependencies": [
-        {
-          "name": "hdf5",
-          "features": ["cpp"]
-        }
-      ]
-    },
     "eol-bspline": {
       "description": "Use external eol-bspline library instead of vendored version via -DUSE_EXTERNAL_EOLBSPLINE=ON.",
       "dependencies": [
@@ -146,18 +134,8 @@
         }
       ]
     },
-    "lp-glpk": {
-      "description": "Select glpk as linear programming solver backend via -DLP_SOLVER=GLPK.",
-      "dependencies": [
-        {
-          "name": "glpk",
-          "default-features": false
-        }
-      ]
-    },
     "lp-highs": {
-      "description": "Select highs as linear programming solver backend via -DLP_SOLVER=HIGHS.",
-      "dependencies": ["highs"]
+      "description": "Deprecated no-op: HiGHS is the only linear programming solver backend and a regular dependency."
     }
   }
 }

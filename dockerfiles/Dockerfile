@@ -31,10 +31,11 @@ RUN apt-get update \
     make \
     git \
     ca-certificates \
+    # curl: tools/ci/fetch_thermo_assets.sh downloads the pre-built managed Thermo bridge with it
+    curl \
     build-essential \
     # OpenMS build dependencies
     libsvm-dev \
-    libglpk-dev \
     libzip-dev \
     zlib1g-dev \
     libzstd-dev \
@@ -42,20 +43,12 @@ RUN apt-get update \
     zlib1g \
     # ICU is needed by the .NET SDK/runtime for the openms-thermo-bridge build
     libicu74 \
-    libxerces-c-dev \
     libbz2-dev \
     libcurl4-openssl-dev \
     libomp-dev \
-    libhdf5-dev\
-    coinor-libcoinmp-dev \
     libeigen3-dev \
     # Boost headers only: OpenMS links no compiled Boost library
     libboost-dev \
-    qt6-base-dev \
-    libglx-dev \
-    libgl1-mesa-dev \
-    libqt6opengl6-dev \
-    libqt6svg6-dev \
   && rm -rf /var/lib/apt/lists/* \
   && update-ca-certificates \
   && apt-get update && apt-get install -y --no-install-recommends wget \
@@ -65,8 +58,10 @@ RUN apt-get update \
   # to the keyring the .deb pins via Signed-By (see issue #9729). wget already
   # fails the RUN on a bad download, so no extra guard is needed here.
   && wget -qO- https://downloads.apache.org/arrow/KEYS >> /usr/share/keyrings/apache-arrow-apt-source.asc \
-  # Pin Arrow/Parquet to v23 so build-time dev libs match the runtime SONAME (libarrow2300/libparquet2300)
-  && printf 'Package: libarrow* libparquet*\nPin: version 23.*\nPin-Priority: 999\n' > /etc/apt/preferences.d/arrow \
+  # Pin Arrow/Parquet to v24 so build-time dev libs match the runtime SONAME (libarrow2400/libparquet2400).
+  # Keep it at the Arrow version that the vcpkg baseline (vcpkg-configuration.json) gives PR CI: code that
+  # builds there then builds here (#10731 fixed a newer Arrow API that only this image could not build).
+  && printf 'Package: libarrow* libparquet*\nPin: version 24.*\nPin-Priority: 999\n' > /etc/apt/preferences.d/arrow \
   && apt-get update && apt-get install -y --no-install-recommends --no-install-suggests libparquet-dev \
   && rm apache-arrow-apt-source-latest-noble.deb
 
@@ -88,6 +83,29 @@ RUN <<-EOF
     rm -rf /tmp/*
 EOF
 
+# Ubuntu 24.04's libxml2 is older than the 2.13 context-local API OpenMS needs.
+# Build the same pinned version for both image architectures and runtime stages.
+ARG LIBXML2_VERSION=2.15.4
+ARG LIBXML2_SHA256=98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821
+RUN <<-EOF
+    set -eux
+    wget "https://download.gnome.org/sources/libxml2/2.15/libxml2-${LIBXML2_VERSION}.tar.xz" -O libxml2.tar.xz
+    echo "${LIBXML2_SHA256}  libxml2.tar.xz" | sha256sum -c -
+    mkdir libxml2-src
+    tar xf libxml2.tar.xz --strip-components=1 -C libxml2-src
+    cmake -S libxml2-src -B libxml2-build -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/opt/libxml2 -DBUILD_SHARED_LIBS=ON \
+      -DLIBXML2_WITH_PYTHON=OFF -DLIBXML2_WITH_PROGRAMS=OFF -DLIBXML2_WITH_TESTS=OFF \
+      -DLIBXML2_WITH_LEGACY=OFF -DLIBXML2_WITH_ZLIB=ON \
+      -DLIBXML2_WITH_SAX1=ON -DLIBXML2_WITH_PUSH=ON -DLIBXML2_WITH_SCHEMAS=ON \
+      -DLIBXML2_WITH_THREADS=ON -DLIBXML2_WITH_ICONV=ON
+    cmake --build libxml2-build --parallel 8
+    cmake --install libxml2-build
+    mkdir -p /opt/libxml2/share/licenses/libxml2
+    cp libxml2-src/Copyright /opt/libxml2/share/licenses/libxml2/
+    rm -rf libxml2-src libxml2-build libxml2.tar.xz
+EOF
+
 # installing ONNX Runtime (headers + shared library) for WITH_ONNX=ON
 ARG ONNXRUNTIME_VERSION
 ARG ONNXRUNTIME_SHA256_AMD64
@@ -101,8 +119,21 @@ RUN <<-EOF
         *) echo "Unsupported architecture: ${TARGETARCH}" && exit 1 ;;
     esac
     ORT_NAME="onnxruntime-linux-${ORT_ARCH}-${ONNXRUNTIME_VERSION}"
-    wget "https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/${ORT_NAME}.tgz" -O ort.tgz
-    echo "${ORT_SHA256}  ort.tgz" | sha256sum -c -
+    # Microsoft's release first; PhotoPrism mirrors the byte-identical release
+    # archives while github.com/microsoft/onnxruntime is unavailable (#10946, same
+    # mirror as the vcpkg overlay port). Each download must match the pinned SHA256.
+    ORT_OK=""
+    for ORT_URL in \
+        "https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/${ORT_NAME}.tgz" \
+        "https://dl.photoprism.app/onnx/runtime/v${ONNXRUNTIME_VERSION}/${ORT_NAME}.tgz"
+    do
+        rm -f ort.tgz
+        if wget "${ORT_URL}" -O ort.tgz && echo "${ORT_SHA256}  ort.tgz" | sha256sum -c -; then
+            ORT_OK=1
+            break
+        fi
+    done
+    test -n "${ORT_OK}"
     mkdir -p "${ONNXRUNTIME_DIR}"
     tar xzf ort.tgz --strip-components=1 -C "${ONNXRUNTIME_DIR}"
     test -f "${ONNXRUNTIME_DIR}/include/onnxruntime_cxx_api.h"
@@ -112,8 +143,10 @@ EOF
 
 # Install the .NET 8 SDK for the openms-thermo-bridge build (WITH_THERMO_RAW).
 # The bridge's FindDotNetHost.cmake requires the nethost headers/library from
-# the official .NET SDK host pack under /usr/share/dotnet/packs/..., and runs
-# `dotnet publish` to build the managed Thermo wrapper. We use Microsoft's
+# the official .NET SDK host pack under /usr/share/dotnet/packs/... The managed
+# Thermo wrapper normally comes pre-built from the bridge's release (see the
+# configure step of the build stage); the bridge builds it with `dotnet publish`
+# only when the pinned bridge revision has no release zip. We use Microsoft's
 # dotnet-install.sh because Ubuntu's own dotnet-sdk-8.0 installs to /usr/lib/dotnet
 # and does not provide the host pack in the expected layout.
 # WITH_THERMO_RAW is ON on every Linux target we build (amd64 and aarch64), so
@@ -187,20 +220,33 @@ EOF
 ENV PATH="${THIRDPARTY_DIR}/LuciPHOr2:${THIRDPARTY_DIR}/MSGFPlus:${THIRDPARTY_DIR}/ThermoRawFileParser:${THIRDPARTY_DIR}/Comet:${THIRDPARTY_DIR}/Fido:${THIRDPARTY_DIR}/MaRaCluster:${THIRDPARTY_DIR}/Percolator:${THIRDPARTY_DIR}/SpectraST:${THIRDPARTY_DIR}/Sage:${PATH}"
 RUN <<-EOF
     set -eux
-    # Map Docker's TARGETARCH to Debian multiarch tuple
+    # Thermo RAW support: take the managed half of openms-thermo-bridge
+    # (ThermoWrapperManaged.dll and the Thermo CommonCore assemblies) from the zip of
+    # the bridge's release (retried, SHA-256 pinned in the script) and hand it to the
+    # bridge. Otherwise the bridge runs `dotnet publish` during `make`, which downloads
+    # five Thermo .nupkg files from raw.githubusercontent.com in a single attempt and
+    # restores their dependencies from nuget.org (#9717). The script leaves the
+    # directory empty when the pinned bridge revision has no release zip; the bridge
+    # then publishes the assemblies itself, as before.
     case "${TARGETARCH}" in
-        amd64) DEB_ARCH="x86_64-linux-gnu" ;;
-        arm64) DEB_ARCH="aarch64-linux-gnu" ;;
+        amd64) THERMO_PLATFORM="linux-x64" ;;
+        arm64) THERMO_PLATFORM="linux-arm64" ;;
         *) echo "Unsupported architecture: ${TARGETARCH}" && exit 1 ;;
     esac
-    
+    bash ${SOURCE_DIR}/tools/ci/fetch_thermo_assets.sh --managed-only "${THERMO_PLATFORM}" ${BUILD_DIR}
+    THERMO_MANAGED_OPT=""
+    if [ -f ${BUILD_DIR}/thermo-managed/ThermoWrapperManaged.dll ]; then
+        THERMO_MANAGED_OPT="-DOPENMS_THERMO_BRIDGE_PREBUILT_MANAGED_DIR=${BUILD_DIR}/thermo-managed"
+    fi
     # dependencies from the apt packages above, not from vcpkg
     cmake \
         -DOPENMS_USE_VCPKG=OFF \
-        -DQt6_DIR="/usr/lib/${DEB_ARCH}/cmake/Qt6" \
         -DCMAKE_BUILD_TYPE='Release' \
-        -DCMAKE_PREFIX_PATH="/usr/;/usr/local;${ONNXRUNTIME_DIR}" \
+        -DCMAKE_PREFIX_PATH="/opt/libxml2;/usr/;/usr/local;${ONNXRUNTIME_DIR}" \
+        -DLIBXML2_INCLUDE_DIR=/opt/libxml2/include/libxml2 \
+        -DLIBXML2_LIBRARY=/opt/libxml2/lib/libxml2.so \
         -DWITH_ONNX=ON \
+        ${THERMO_MANAGED_OPT} \
         -DCMAKE_INSTALL_PREFIX=${INSTALL_DIR} \
         -S ${SOURCE_DIR} \
         -B ${BUILD_DIR}
@@ -247,8 +293,6 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends --no-install-suggests \
     ca-certificates \
     wget \
-    qt6-base-dev \
-    libqt6opengl6 \
     libsvm3 \
     libzip4 \
     zlib1g \
@@ -256,9 +300,6 @@ RUN apt-get update \
     libbz2-1.0 \
     libcurl4 \
     libgomp1 \
-    libqt6svg6 \
-    libxerces-c3.2 \
-    coinor-libcoinmp1v5 \
     # ICU is required by the .NET runtime that hosts the openms-thermo-bridge
     libicu74 \
   && wget https://packages.apache.org/artifactory/arrow/ubuntu/apache-arrow-apt-source-latest-noble.deb \
@@ -267,12 +308,12 @@ RUN apt-get update \
   # to the keyring the .deb pins via Signed-By (see issue #9729). wget already
   # fails the RUN on a bad download, so no extra guard is needed here.
   && wget -qO- https://downloads.apache.org/arrow/KEYS >> /usr/share/keyrings/apache-arrow-apt-source.asc \
-  # Pin Arrow/Parquet to v23 so these runtime libs match the build-time dev libs
+  # Pin Arrow/Parquet to v24 so these runtime libs match the build-time dev libs
   # installed by the same pin in the base stage (see #9890)
-  && printf 'Package: libarrow* libparquet*\nPin: version 23.*\nPin-Priority: 999\n' > /etc/apt/preferences.d/arrow \
+  && printf 'Package: libarrow* libparquet*\nPin: version 24.*\nPin-Priority: 999\n' > /etc/apt/preferences.d/arrow \
   && apt-get update && apt-get install -y --no-install-recommends --no-install-suggests \
-    libarrow2300 \
-    libparquet2300 \
+    libarrow2400 \
+    libparquet2400 \
   && rm apache-arrow-apt-source-latest-noble.deb \
   # Install the .NET 8 runtime so the openms-thermo-bridge native library can host
   # the managed Thermo RawFileReader at runtime (managed assemblies are shipped
@@ -292,6 +333,10 @@ RUN apt-get update \
 # Propagates to the tools, tools-thirdparty and test stages (all derived from library).
 ENV DOTNET_ROOT=/usr/share/dotnet
 ENV PATH="${DOTNET_ROOT}:${PATH}"
+
+# Carry the exact build-time XML library and its license into the runtime image.
+COPY --from=base /opt/libxml2 /opt/libxml2
+RUN printf '%s\n' /opt/libxml2/lib > /etc/ld.so.conf.d/openms-libxml2.conf && ldconfig
 
 COPY --from=build ${INSTALL_DIR}/lib ${INSTALL_DIR}/lib
 COPY --from=build ${INSTALL_DIR}/include ${INSTALL_DIR}/include
@@ -357,10 +402,6 @@ ARG TARGETARCH
 
 RUN apt-get update \ 
     && apt-get install -y --no-install-recommends --no-install-suggests \
-    # we need Xvfb to run a small subset of GUI tests (eg. TOPPView_test)
-    xvfb \
-    # needed for TSGDialog_test and TOPPView_test
-    libqt6test6 \
     wget \
   && rm -rf /var/lib/apt/lists/*
 
@@ -389,4 +430,4 @@ ARG ONNXRUNTIME_DIR
 COPY --from=build ${ONNXRUNTIME_DIR} ${ONNXRUNTIME_DIR}
 
 WORKDIR ${BUILD_DIR}
-RUN xvfb-run -a ctest --output-on-failure -j${NUM_BUILD_CORES}
+RUN ctest --output-on-failure -j${NUM_BUILD_CORES}

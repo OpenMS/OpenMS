@@ -8,6 +8,7 @@
 
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/IDBoostGraph.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/METADATA/PeptideHit.h>
@@ -171,6 +172,13 @@ namespace OpenMS
         isr.requested_score_higher_better
     );
 
+    // A group score cutoff without a type applies to the score type of the groups it was recorded for. Without
+    // regrouping, the groups (and the cutoff) are kept while the run's score type may change below: record that type.
+    if (prot_run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD) &&
+        !prot_run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE))
+    {
+      prot_run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE, prot_run.getScoreType());
+    }
     if (pep_scores)
     {
       prot_run.setScoreType("Posterior Probability");
@@ -192,23 +200,31 @@ namespace OpenMS
 
     if (group)
     {
+      // the groups get new scores: a cutoff on the old ones does not apply (without grouping, they keep their scores)
+      IDFilter::removeGroupScoreThreshold(prot_run);
       //TODO you could actually also do the aggregation/inference as well as the resolution on the Graph structure.
       // Groups would be clustered already. Saving some time.
       // But it is quite fast right now already.
       IDBoostGraph ibg{prot_run, cmap, 1, false, include_unassigned, false};
 
       ibg.computeConnectedComponents();
+      // No PSM maps to one of the run's proteins (e.g. none passed an FDR filter): the graph is empty, there is
+      // nothing to group or resolve, and IDBoostGraph refuses to work on an empty graph.
+      const bool empty_graph = ibg.getNrConnectedComponents() == 0;
       if (resolve)
       {
-        ibg.clusterIndistProteinsAndPeptides(); //TODO check in resolve or do it there if not done yet!
-        //Note: the above does not add singleton groups to graph
-        ibg.resolveGraphPeptideCentric(true);
-        ibg.annotateIndistProteins(true); // this does not really add singletons since they are not in the graph
+        if (!empty_graph)
+        {
+          ibg.clusterIndistProteinsAndPeptides(); //TODO check in resolve or do it there if not done yet!
+          //Note: the above does not add singleton groups to graph
+          ibg.resolveGraphPeptideCentric(true);
+          ibg.annotateIndistProteins(true); // this does not really add singletons since they are not in the graph
+        }
         IDFilter::removeUnreferencedProteins(cmap, include_unassigned);
         IDFilter::updateProteinGroups(prot_run.getIndistinguishableProteins(), prot_run.getHits());
         prot_run.fillIndistinguishableGroupsWithSingletons();
       }
-      else
+      else if (!empty_graph)
       {
         ibg.calculateAndAnnotateIndistProteins(true);
       }
@@ -223,11 +239,20 @@ namespace OpenMS
         IDBoostGraph ibg{prot_run, cmap, 1, false, include_unassigned, false};
 
         ibg.computeConnectedComponents();
-        ibg.clusterIndistProteinsAndPeptides(); //TODO check in resolve or do it there if not done yet!
-        //Note: the above does not add singleton groups to graph
-        ibg.resolveGraphPeptideCentric(true);
+        if (ibg.getNrConnectedComponents() > 0) // an empty graph has nothing to resolve (see above)
+        {
+          ibg.clusterIndistProteinsAndPeptides(); //TODO check in resolve or do it there if not done yet!
+          //Note: the above does not add singleton groups to graph
+          ibg.resolveGraphPeptideCentric(true);
+        }
         IDFilter::removeUnreferencedProteins(cmap, include_unassigned);
         IDFilter::updateProteinGroups(prot_run.getIndistinguishableProteins(), prot_run.getHits());
+      }
+      // Without groups, the only group scores (e.g. the one-protein groups that the mzIdentML writer reports) are the
+      // protein scores computed above: a cutoff on the old scores does not apply to them.
+      if (prot_run.getIndistinguishableProteins().empty())
+      {
+        IDFilter::removeGroupScoreThreshold(prot_run);
       }
     }
 
@@ -257,6 +282,7 @@ namespace OpenMS
       proteins.getIndistinguishableProteins() = std::move(previous);
       throw;
     }
+    IDFilter::removeGroupScoreThreshold(proteins); // a cutoff on the old group scores does not apply to the new groups
   }
 
   void BasicProteinInferenceAlgorithm::run(PeptideIdentificationList &pep_ids,
@@ -556,6 +582,7 @@ namespace OpenMS
     // TODO actually clearing the scores should be enough, since this algorithm does not change the grouping
     prot_run.getProteinGroups().clear();
     prot_run.getIndistinguishableProteins().clear();
+    IDFilter::removeGroupScoreThreshold(prot_run); // a cutoff on the old group scores does not apply to the new groups
 
     bool group(param_.getValue("annotate_indistinguishable_groups").toBool());
     bool resolve(param_.getValue("greedy_group_resolution").toBool());
@@ -627,17 +654,23 @@ namespace OpenMS
       IDBoostGraph ibg{prot_run, pep_ids, 1, false, false};
 
       ibg.computeConnectedComponents();
+      // No PSM of the run maps to one of its proteins (e.g. none passed an FDR filter): the graph is empty, there is
+      // nothing to group or resolve, and IDBoostGraph refuses to work on an empty graph.
+      const bool empty_graph = ibg.getNrConnectedComponents() == 0;
       if (resolve)
       {
-        ibg.clusterIndistProteinsAndPeptides(); //TODO check in resolve or do it there if not done yet!
-        //Note: the above does not add singleton groups to graph
-        ibg.resolveGraphPeptideCentric(true);
-        ibg.annotateIndistProteins(true); // this does not really add singletons since they are not in the graph
+        if (!empty_graph)
+        {
+          ibg.clusterIndistProteinsAndPeptides(); //TODO check in resolve or do it there if not done yet!
+          //Note: the above does not add singleton groups to graph
+          ibg.resolveGraphPeptideCentric(true);
+          ibg.annotateIndistProteins(true); // this does not really add singletons since they are not in the graph
+        }
         IDFilter::removeUnreferencedProteins(prot_run, pep_ids);
         IDFilter::updateProteinGroups(prot_run.getIndistinguishableProteins(), prot_run.getHits());
         prot_run.fillIndistinguishableGroupsWithSingletons();
       }
-      else
+      else if (!empty_graph)
       {
         ibg.calculateAndAnnotateIndistProteins(true);
       }
@@ -652,9 +685,12 @@ namespace OpenMS
         IDBoostGraph ibg{prot_run, pep_ids, 1, false, false};
 
         ibg.computeConnectedComponents();
-        ibg.clusterIndistProteinsAndPeptides(); //TODO check in resolve or do it there if not done yet!
-        //Note: the above does not add singleton groups to graph
-        ibg.resolveGraphPeptideCentric(true);
+        if (ibg.getNrConnectedComponents() > 0) // an empty graph has nothing to resolve (see above)
+        {
+          ibg.clusterIndistProteinsAndPeptides(); //TODO check in resolve or do it there if not done yet!
+          //Note: the above does not add singleton groups to graph
+          ibg.resolveGraphPeptideCentric(true);
+        }
         prot_run.getIndistinguishableProteins().clear();
         IDFilter::removeUnreferencedProteins(prot_run, pep_ids);
       }

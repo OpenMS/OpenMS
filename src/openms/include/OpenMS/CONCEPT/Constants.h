@@ -383,6 +383,18 @@ namespace OpenMS
       */
       inline const std::string   TARGET_DECOY = "target_decoy";
 
+      /** User parameter name for the score cutoff that protein groups of a ProteinIdentification had to reach (set by
+          IDFilter's 'score:proteingroup'). Exported as the protein detection threshold in mzIdentML.
+              double
+      */
+      inline const std::string   PROTEIN_GROUP_SCORE_THRESHOLD = "protein_group_score_threshold";
+
+      /** User parameter name for the score type of PROTEIN_GROUP_SCORE_THRESHOLD (the protein score type of the
+          ProteinIdentification when the cutoff was applied).
+              String
+      */
+      inline const std::string   PROTEIN_GROUP_SCORE_THRESHOLD_TYPE = "protein_group_score_threshold_type";
+
       /** User parameter name for a delta score: a score ratio between a rank x hit and the rank x+1 hit
               String
       */
@@ -393,9 +405,9 @@ namespace OpenMS
       */
       inline const std::string   ISOTOPE_ERROR = "isotope_error";
 
-      // User parameter name for the standard score of the best candidate's score within
-      // the pool of all candidates scored for the same spectrum. 0 when fewer than two
-      // candidates were scored or when all of them tied.
+      // User parameter name for the standard score of a hit's score within the pool of all
+      // candidates scored for the same spectrum (ProSE: each reported hit gets the z-score of
+      // its own score). 0 when fewer than two candidates were scored or when all of them tied.
       inline const std::string HYPERSCORE_ZSCORE = "hyperscore_zscore";
 
       // User parameter name for ln(1 + number of candidates scored for a spectrum).
@@ -454,6 +466,19 @@ namespace OpenMS
               String
       */
       inline const std::string   PEPTIDE_Q_VALUE = "peptide q-value";
+
+      /** User parameter name for the map indices of the runs a ConsensusFeature's identification was
+          transferred to by match-between-runs (written by PipEchoAlgorithm). ConsensusMap::appendColumns()
+          shifts them together with the map indices of the features.
+              IntList
+      */
+      inline const std::string   MBR_TRANSFER_MAP_INDICES = "mbr_transfer_map_indices";
+
+      /** User parameter name for the q-values of the match-between-runs transfers of a ConsensusFeature,
+          in the order of MBR_TRANSFER_MAP_INDICES (written by PipEchoAlgorithm)
+              DoubleList
+      */
+      inline const std::string   MBR_TRANSFER_QVALUES = "mbr_transfer_qvalues";
 
       // Cross-Linking Mass Spectrometry user parameters
       /** Name of OpenPepXL main score (PSI CV term)

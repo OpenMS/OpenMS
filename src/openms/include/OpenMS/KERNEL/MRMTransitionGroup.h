@@ -184,6 +184,18 @@ public:
       chromatograms_.push_back(chromatogram);
     }
 
+    /// Add a chromatogram (see above) by moving it into the transition group
+    inline void addChromatogram(ChromatogramType&& chromatogram, const std::string& key)
+    {
+      // store the index where to find the chromatogram, using the key for lookup
+      auto result = chromatogram_map_.emplace(key, int(chromatograms_.size()));
+      if (!result.second) // ouch: key was already used
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Internal error: Chromatogram with nativeID was already present!", key);
+      }
+      chromatograms_.push_back(std::move(chromatogram));
+    }
+
     inline bool hasChromatogram(const std::string& key) const
     {
       return chromatogram_map_.contains(key);
@@ -286,13 +298,10 @@ public:
     /// @name Helper functions
     //@{
 
-    /// Check whether internal state is consistent, e.g. same number of chromatograms and transitions are present (no runtime overhead in release mode)
+    /// Returns false if transitions and chromatograms do not match one-to-one.
     inline bool isInternallyConsistent() const
     {
-      OPENMS_PRECONDITION(transitions_.size() == chromatograms_.size(), "Same number of transitions as chromatograms are required")
-      OPENMS_PRECONDITION(transition_map_.size() == chromatogram_map_.size(), "Same number of transitions as chromatograms mappings are required")
-      OPENMS_PRECONDITION(isMappingConsistent_(), "Mapping needs to be consistent")
-      return true;
+      return transitions_.size() == chromatograms_.size() && isMappingConsistent_();
     }
 
     /// Ensure that chromatogram native ids match their keys in the map

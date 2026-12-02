@@ -39,6 +39,7 @@ NB_MODULE(_pyopenms_experiment, m)
 {
     // index-based value iterators (see index_value_iterator.h)
     pyopenms_iter::bind_index_value_iterator<OpenMS::MSExperiment>(m, "_MSExperimentIter");
+    pyopenms_iter::bind_index_value_iterator<OpenMS::MSImagingExperiment>(m, "_MSImagingExperimentIter");
   m.doc() = "pyOpenMS experiment bindings";
 
   // -----------------------------------------------------------------------
@@ -47,6 +48,7 @@ NB_MODULE(_pyopenms_experiment, m)
   auto msexperiment_class = nb::class_<OpenMS::MSExperiment, OpenMS::ExperimentalSettings>(m, "MSExperiment",
         R"doc(
 In-Memory representation of a mass spectrometry experiment.
+
 Contains the data and metadata of an experiment performed with an MS (or
 HPLC and MS). This representation of an MS experiment is organized as list
 of spectra and chromatograms and provides an in-memory representation of
@@ -56,16 +58,20 @@ ExperimentalSettings (by inheritance) while the raw data (as well as
 spectra and chromatogram level meta data) is stored in objects of type
 MSSpectrum and MSChromatogram, which are accessible through the getSpectrum
 and getChromatogram functions.
+
 Spectra can be accessed by direct iteration or by getSpectrum(),
 while chromatograms are accessed through getChromatogram().
 See help(ExperimentalSettings) for information about meta-data.
+
 Usage:
+
 .. code-block:: python
-exp = MSExperiment()
-MzMLFile().load(path_to_file, exp)
-for spectrum in exp:
-print(spectrum.size()) # prints number of peaks
-mz, intensities = spectrum.get_peaks()
+
+  exp = MSExperiment()
+  MzMLFile().load(path_to_file, exp)
+  for spectrum in exp:
+    print(spectrum.size()) # prints number of peaks
+    mz, intensities = spectrum.get_peaks()
 )doc")
         .def(nb::init<>())
         .def(nb::init<const OpenMS::MSExperiment &>())
@@ -77,8 +83,6 @@ mz, intensities = spectrum.get_peaks()
         .def("resize", [](OpenMS::MSExperiment& self, size_t n) { return self.resize(n); }, "n"_a, "Resizes the spectrum container to the specified number of spectra")
         .def("empty", [](const OpenMS::MSExperiment& self) { return self.empty(); }, "Returns True if the experiment contains no spectra")
         .def("reserve", [](OpenMS::MSExperiment& self, size_t n) { return self.reserve(n); }, "n"_a, "Reserves space for the specified number of spectra")
-        .def("begin", [](const OpenMS::MSExperiment& self) { return self.begin(); })
-        .def("end", [](const OpenMS::MSExperiment& self) { return self.end(); })
         .def("reserveSpaceSpectra", [](OpenMS::MSExperiment& self, size_t s) { return self.reserveSpaceSpectra(s); }, "s"_a, "Reserves space for the specified number of spectra")
         .def("reserveSpaceChromatograms", [](OpenMS::MSExperiment& self, size_t s) { return self.reserveSpaceChromatograms(s); }, "s"_a, "Reserves space for the specified number of chromatograms")
         .def("aggregateFromMatrix", [](const OpenMS::MSExperiment& self, const OpenMS::Matrix<double>& ranges, unsigned int ms_level, const std::string& mz_agg) { return self.aggregateFromMatrix(ranges, ms_level, mz_agg); }, "ranges"_a, "ms_level"_a, "mz_agg"_a, "Aggregates intensity values for multiple m/z and RT ranges specified in a matrix")
@@ -97,7 +101,7 @@ mz, intensities = spectrum.get_peaks()
         .def("sortSpectra", [](OpenMS::MSExperiment& self, bool sort_mz) { nb::gil_scoped_release release; return self.sortSpectra(sort_mz); }, "sort_mz"_a = true, "Sorts spectra by RT. If sort_mz=True also sort each peak in a spectrum by m/z")
         .def("sortChromatograms", [](OpenMS::MSExperiment& self, bool sort_rt) { nb::gil_scoped_release release; return self.sortChromatograms(sort_rt); }, "sort_rt"_a = true, "Sorts chromatograms by m/z. If sort_rt=True also sort each chromatogram RT")
         .def("isSorted", [](const OpenMS::MSExperiment& self, bool check_mz) { return self.isSorted(check_mz); }, "check_mz"_a = true, "Checks if all spectra are sorted with respect to ascending RT")
-        .def("reset", [](OpenMS::MSExperiment& self) { return self.reset(); }, "Clears all data and meta data")
+        .def("reset", [](OpenMS::MSExperiment& self) { return self.reset(); }, "Clears all internal data (spectra, chromatograms, ranges and meta data)")
         .def("clearMetaDataArrays", [](OpenMS::MSExperiment& self) { return self.clearMetaDataArrays(); }, "Clears the meta data arrays of all contained spectra")
         .def("getExperimentalSettings", [](OpenMS::MSExperiment& self) -> OpenMS::ExperimentalSettings { return self.getExperimentalSettings(); }, "Returns the meta information of this experiment")
         .def("getPrimaryMSRunPath", [](const OpenMS::MSExperiment& self) { std::vector<std::string> toFill; self.getPrimaryMSRunPath(toFill); return toFill; }, "References to the first MS file(s) after conversions. Used to trace results back to original data.")
@@ -441,8 +445,9 @@ mz, intensities = spectrum.get_peaks()
   nb::class_<OpenMS::IonImage>(m, "IonImage", R"doc(
 Dense W x H grid of ion intensities with a per-pixel mask.
 
-Storage is row-major: index = y * W + x. Use get_data() for a zero-copy
-2D numpy view of the intensity grid (shape (H, W), dtype float64).
+Storage is row-major: index = y * W + x. Use data_view() for a zero-copy
+2D numpy view of the intensity grid (shape (H, W), dtype float64), or
+get_data() for an owned copy.
 Pixels are masked-out by default; setIntensity marks them present.
 )doc")
     .def(nb::init<>())
@@ -461,7 +466,7 @@ Pixels are masked-out by default; setIntensity marks them present.
     .def("getMzRange", &OpenMS::IonImage::getMzRange, "m/z window the image was extracted from.")
 
     .def(
-      "get_data",
+      "data_view",
       [](nb::object self_obj) -> nb::object {
         auto& self = nb::cast<OpenMS::IonImage&>(self_obj);
         auto np = nb::module_::import_("numpy");
@@ -480,7 +485,23 @@ Pixels are masked-out by default; setIntensity marks them present.
       R"doc(Zero-copy 2D numpy view (shape (H, W), dtype float64) of the intensity grid.
 
 Writes through the view modify the underlying buffer but do NOT flip the
-mask. Use setIntensity(x, y, val) when correctness of the mask matters.)doc")
+mask. Use setIntensity(x, y, val) when correctness of the mask matters.
+For an owned copy use get_data().)doc")
+
+    .def(
+      "get_data",
+      [](const OpenMS::IonImage& self) -> nb::ndarray<nb::numpy, double, nb::ndim<2>> {
+        const size_t h = self.getHeight();
+        const size_t w = self.getWidth();
+        const size_t n = h * w;
+        std::unique_ptr<double[]> buf_uptr(new double[n ? n : 1]);
+        std::copy(self.getData().begin(), self.getData().end(), buf_uptr.get());
+        double* buf = buf_uptr.release();  // owned by the capsule from here on
+        nb::capsule owner(buf, [](void* p) noexcept { delete[] static_cast<double*>(p); });
+        size_t shape[2] = {h, w};
+        return nb::ndarray<nb::numpy, double, nb::ndim<2>>(buf, 2, shape, owner);
+      },
+      "Returns a 2D float64 numpy array (H, W) copy of the intensity grid. For a zero-copy view use data_view().")
 
     .def(
       "get_mask",
@@ -610,7 +631,7 @@ structured numpy view of all pixels at once.
         .def("getWidth", &OpenMS::MSImagingGeometry::getWidth)
         .def("getHeight", &OpenMS::MSImagingGeometry::getHeight)
         .def("setPixelSize", &OpenMS::MSImagingGeometry::setPixelSize,
-             "x"_a, "y"_a, "unit"_a = std::string("micrometer"))
+             "x"_a, "y"_a, "unit"_a)
         .def("getPixelSizeX", &OpenMS::MSImagingGeometry::getPixelSizeX)
         .def("getPixelSizeY", &OpenMS::MSImagingGeometry::getPixelSizeY)
         .def("getPixelSizeUnit", &OpenMS::MSImagingGeometry::getPixelSizeUnit)
@@ -668,6 +689,15 @@ In-memory model for a 2D imaging mass spectrometry dataset.
 Owns an MSExperiment (spectra) and an MSImagingGeometry (pixel grid +
 pixel -> spectrum index mapping). Provides pixel-based spectrum access
 and a simple sum-based ion image extraction.
+
+A container of pixels: len(), mie[i], iteration and spectrum_view(i) index
+the geometry's pixels, not the spectra. A pixel index differs from a spectrum
+index whenever the geometry skips or reorders spectra; for spectrum index k
+(e.g. from getRegionSpectrumIndices()) use experiment_view()[k].
+
+An experiment without a geometry, e.g. straight after MSImagingExperiment(exp),
+has no pixels: len() is 0, it is falsy and iterates nothing although it may
+hold spectra; check getNumberOfSpectra() for those.
 )doc")
     .def(nb::init<>())
     .def(nb::init<OpenMS::MSExperiment>(), "exp"_a, "Wrap an MSExperiment with an empty geometry.")
@@ -683,9 +713,47 @@ and a simple sum-based ion image extraction.
       "getGeometry", [](const OpenMS::MSImagingExperiment& self) -> OpenMS::MSImagingGeometry { return self.getGeometry(); },
       "Returns a copy of the imaging geometry")
     .def("setGeometry", &OpenMS::MSImagingExperiment::setGeometry, "geom"_a)
+    .def(
+      "experiment_view", [](OpenMS::MSImagingExperiment& self) -> OpenMS::MSExperiment& { return self.getMSExperiment(); },
+      nb::rv_policy::reference_internal,
+      "Returns a live view of the owned MSExperiment. Edits through it are visible immediately, and the parent object is kept alive "
+      "automatically. setMSExperiment() replaces its contents, which invalidates spectrum views taken through it. For an owned copy use getMSExperiment().")
+    .def(
+      "geometry_view", [](OpenMS::MSImagingExperiment& self) -> OpenMS::MSImagingGeometry& { return self.getGeometry(); },
+      nb::rv_policy::reference_internal,
+      "Returns a live view of the owned imaging geometry, e.g. mie.geometry_view().addRegion(region). Edits through it are visible "
+      "immediately, and the parent object is kept alive automatically. For an owned copy use getGeometry().")
     .def("getNumberOfPixels", &OpenMS::MSImagingExperiment::getNumberOfPixels)
     .def("getNumberOfSpectra", &OpenMS::MSImagingExperiment::getNumberOfSpectra)
     .def("hasPixel", &OpenMS::MSImagingExperiment::hasPixel, "x"_a, "y"_a)
+    .def("__iter__", [](nb::object self) -> pyopenms_iter::IndexValueIterator<OpenMS::MSImagingExperiment> {
+        return pyopenms_iter::make_index_value_iterator<OpenMS::MSImagingExperiment>(self);
+      })
+    .def("__len__", [](const OpenMS::MSImagingExperiment& self) -> size_t { return self.size(); },
+      "Number of pixels in the geometry; 0 (and falsy) without a geometry even if spectra are loaded. getNumberOfSpectra() counts the spectra")
+    .def("__getitem__", [](const OpenMS::MSImagingExperiment& self, Py_ssize_t i) -> OpenMS::MSSpectrum {
+        const Py_ssize_t n = static_cast<Py_ssize_t>(self.size());
+        if (i < 0) i += n;
+        if (i < 0 || i >= n) throw nb::index_error();
+        return self[static_cast<size_t>(i)];  // by value: element access yields an owned copy
+      }, "i"_a, "Returns a copy of the spectrum of the i-th pixel (geometry pixel order; negative i counts from the end)")
+    .def("__setitem__", [](OpenMS::MSImagingExperiment& self, Py_ssize_t i, const OpenMS::MSSpectrum& val) -> void {
+        const Py_ssize_t n = static_cast<Py_ssize_t>(self.size());
+        if (i < 0) i += n;
+        if (i < 0 || i >= n) throw nb::index_error();
+        self[static_cast<size_t>(i)] = val;
+      }, "i"_a, "val"_a, "Sets the spectrum of the i-th pixel (geometry pixel order; negative i counts from the end)")
+    .def("spectrum_view", [](OpenMS::MSImagingExperiment& self, Py_ssize_t i) -> OpenMS::MSSpectrum& {
+        const Py_ssize_t n = static_cast<Py_ssize_t>(self.size());
+        if (i < 0) i += n;
+        if (i < 0 || i >= n) throw nb::index_error();
+        return self[static_cast<size_t>(i)];
+      }, nb::rv_policy::reference_internal, "i"_a,
+      "Returns a live view of the spectrum of the i-th pixel (geometry pixel order; negative i counts from the end). The view aliases this object's storage: edits through it are visible immediately, and it stays valid only until the spectrum list is resized or reordered (setMSExperiment and add/set/sort operations through experiment_view() invalidate it). The parent object is kept alive automatically. For an owned, hazard-free copy use mie[i].")
+    .def("spectrum_view", [](OpenMS::MSImagingExperiment& self, OpenMS::UInt x, OpenMS::UInt y) -> OpenMS::MSSpectrum& {
+        return self.getSpectrum(x, y);  // throws for a pixel not in the geometry
+      }, nb::rv_policy::reference_internal, "x"_a, "y"_a,
+      "Returns a live view of the spectrum at pixel (x, y), with the same contract as spectrum_view(i). For an owned copy use getSpectrum(x, y).")
     .def(
       "getSpectrum",
       [](const OpenMS::MSImagingExperiment& self, OpenMS::UInt x, OpenMS::UInt y) -> OpenMS::MSSpectrum {

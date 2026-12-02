@@ -12,6 +12,7 @@
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/FORMAT/SwathFile.h>
 #include <OpenMS/FORMAT/ThermoRawFile.h>
+#include <OpenMS/FORMAT/ZipArchiveFile.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/KERNEL/MSChromatogram.h>
 #include <OpenMS/METADATA/IonSource.h>
@@ -19,8 +20,10 @@
 #include <OpenMS/METADATA/Precursor.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/SystemSettings.h>
+#include <OpenMS/SYSTEM/TempFiles.h>
 
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <set>
@@ -71,6 +74,20 @@ namespace
       exp.addChromatogram(c);
     }
   };
+
+  /// The message of the Exception::ParseError that @p f throws (empty if it throws none)
+  std::string parseErrorOf(const std::function<void()>& f)
+  {
+    try
+    {
+      f();
+    }
+    catch (const Exception::ParseError& e)
+    {
+      return e.what();
+    }
+    return std::string();
+  }
 }
 
 START_TEST(ThermoRawFile, "$Id$")
@@ -81,6 +98,52 @@ START_SECTION(void load(const std::string& path, MSExperiment& exp))
   MSExperiment exp;
 
   TEST_EXCEPTION(Exception::FileNotFound, file.load("/definitely/not/present.raw", exp))
+  TEST_EXCEPTION(Exception::FileNotFound, file.load("/definitely/not/present.raw.zip", exp))
+}
+END_SECTION
+
+START_SECTION([EXTRA] compressed RAW files that cannot be read)
+{
+  // gzip- and bzip2-compressed RAW files, and ZIP archives without exactly one .raw file, are reported as such
+  // (not as the vendor library's failure to open the file), by load(), transform() and FileHandler alike
+  TempDir tmp;
+  const std::string dummy = tmp.getPath() + "/dummy.raw";
+  {
+    std::ofstream ofs(dummy.c_str(), std::ios::binary);
+    ofs << "not a RAW file";
+  }
+  const std::string gzipped = dummy + ".gz", bzipped = dummy + ".bz2";
+  File::copy(dummy, gzipped);
+  File::copy(dummy, bzipped);
+  const std::string none = tmp.getPath() + "/none.raw.zip";
+  ZipArchiveFile::addOrReplaceFromFile(none, "dummy.txt", dummy);
+  ZipArchiveFile::addOrReplaceFromFile(none, "__MACOSX/._dummy.raw", dummy);
+  const std::string two = tmp.getPath() + "/two.raw.zip";
+  ZipArchiveFile::addOrReplaceFromFile(two, "a.raw", dummy);
+  ZipArchiveFile::addOrReplaceFromFile(two, "b.RAW", dummy);
+
+  const std::vector<std::pair<std::string, std::string>> cases = {
+    {gzipped, "A gzip-compressed Thermo RAW file cannot be read: decompress it first"},
+    {bzipped, "A bzip2-compressed Thermo RAW file cannot be read: decompress it first"},
+    {none, "ZIP archive holds no file with the extension '.raw'"},
+    {two, "ZIP archive holds 2 files with the extension '.raw' (a.raw, b.RAW)"}};
+  for (const auto& c : cases)
+  {
+    // named references, not a structured binding: clang cannot capture one in a lambda when OpenMP is enabled
+    const std::string& path = c.first;
+    const std::string& expected = c.second;
+    TEST_EQUAL(FileHandler::getType(path), FileTypes::RAW)
+    MSExperiment exp;
+    std::string message = parseErrorOf([&] { ThermoRawFile().load(path, exp); });
+    TEST_EQUAL(message.find(expected) != std::string::npos, true)
+    // reported once, not wrapped as a failure of the vendor library
+    TEST_EQUAL(message.find("Thermo RAW reader") == std::string::npos, true)
+    RecordingConsumer collected;
+    message = parseErrorOf([&] { ThermoRawFile().transform(path, &collected); });
+    TEST_EQUAL(message.find(expected) != std::string::npos, true)
+    message = parseErrorOf([&] { FileHandler().loadExperiment(path, exp); });
+    TEST_EQUAL(message.find(expected) != std::string::npos, true)
+  }
 }
 END_SECTION
 
@@ -269,7 +332,9 @@ START_SECTION(FileHandler::loadExperiment applies the vendor peak picking)
   MSExperiment acquired, centroided;
   ThermoRawFile().load(THERMO_RAW_TEST_DATA, acquired);
   FileHandler().loadExperiment(THERMO_RAW_TEST_DATA, centroided, {FileTypes::RAW});
+  // Only SRM scans become chromatograms; this file has none
   TEST_EQUAL(centroided.size(), acquired.size())
+  TEST_EQUAL(centroided.getNrChromatograms(), acquired.getNrChromatograms())
 
   Size same_id = 0, centroid_type = 0, ms1_profile = 0, profile_peaks = 0, picked_peaks = 0;
   for (Size i = 0; i < acquired.size() && i < centroided.size(); ++i)
@@ -426,8 +491,9 @@ START_SECTION([EXTRA] ThermoRawFile::Options scan selection - metadata_only - sk
   TEST_EQUAL(rt_range.getChromatograms()[0].size(), full.getChromatograms()[0].size())
 
   // MS1 spectra and spectra without precursor are kept, as by PeakFileOptions::setPrecursorMZRange
-  for (const auto& [lo, hi] : {std::pair{400.0, 500.0}, std::pair{500.0, 600.0}, std::pair{659.0, 660.0}})
+  for (const auto& range : {std::pair{400.0, 500.0}, std::pair{500.0, 600.0}, std::pair{659.0, 660.0}})
   {
+    const double lo = range.first, hi = range.second; // captured below: clang with OpenMP cannot capture a structured binding
     ThermoRawFile::Options precursor = base;
     precursor.precursor_mz_min = lo;
     precursor.precursor_mz_max = hi;
@@ -574,6 +640,51 @@ START_SECTION(void transform(const std::string& path, Interfaces::IMSDataConsume
   ThermoRawFile::Options ms1 = base;
   ms1.ms_levels = {1};
   testTransform(ms1);
+#ifdef _OPENMP
+  // MS-level-only selection: the read-ahead workers also read the peaks of the selected levels. load() keeps the
+  // consumer-thread read for any header filter, so each transform() below is compared with that path.
+  {
+    struct ThreadGuard // restores the OpenMP thread count also when a check throws
+    {
+      int threads = omp_get_max_threads();
+      ~ThreadGuard() { omp_set_num_threads(threads); }
+    } guard;
+    for (const ThermoRawFile::Options& levels : {ms2, ms1})
+    {
+      omp_set_num_threads(1);
+      testTransform(levels);
+      ThermoRawFile::Options profile = levels;
+      profile.centroid = false;
+      testTransform(profile);
+      omp_set_num_threads(4);
+      testTransform(levels);
+      testTransform(profile);
+      // level selection combined with a scan range (peaks_from = first_scan > first scan of the file,
+      // read-ahead ends before the last scan) and with the charge and noise arrays
+      ThermoRawFile::Options range = levels;
+      range.first_scan = 51;
+      range.last_scan = 451;
+      testTransform(range);
+      ThermoRawFile::Options arrays = levels;
+      arrays.charge_data = true;
+      arrays.noise_data = true;
+      testTransform(arrays);
+      // with an RT range the header-only read-ahead is kept
+      ThermoRawFile::Options rt_range = levels;
+      const MSExperiment all = load(base);
+      rt_range.rt_min = all[100].getRT();
+      rt_range.rt_max = all[200].getRT();
+      testTransform(rt_range);
+    }
+    // several levels at once, and a level that does not occur
+    ThermoRawFile::Options both = ms1;
+    both.ms_levels = {1, 2};
+    testTransform(both);
+    ThermoRawFile::Options absent = ms1;
+    absent.ms_levels = {3};
+    testTransform(absent);
+  }
+#endif
   const MSExperiment full = load(base);
   ThermoRawFile::Options rt = base;
   rt.rt_min = full[100].getRT();
@@ -625,6 +736,55 @@ START_SECTION(void FileHandler::transformExperiment(const std::string& filename,
   TEST_TRUE(rewritten.exp == loaded_rewritten)
 
   TEST_EXCEPTION(Exception::ParseError, FileHandler().transformExperiment(THERMO_RAW_TEST_DATA, &collected, {FileTypes::MZML}))
+}
+END_SECTION
+
+START_SECTION([EXTRA] a ZIP archive that holds the RAW file is read like the RAW file)
+{
+  // Compressed (addOrReplaceFromFile) at the archive root, and stored (zipDirectory) below a directory next to the
+  // AppleDouble file that macOS adds, with the upper-case names that Windows acquisition PCs often write
+  TempDir tmp;
+  const std::string deflated = tmp.getPath() + "/deflated.raw.zip";
+  ZipArchiveFile::addOrReplaceFromFile(deflated, "Angiotensin_AllScans.raw", THERMO_RAW_TEST_DATA);
+  const std::string tree = tmp.getPath() + "/tree";
+  File::makeDir(tree + "/run");
+  File::makeDir(tree + "/__MACOSX/run");
+  File::copy(THERMO_RAW_TEST_DATA, tree + "/run/ANGIOTENSIN.RAW");
+  {
+    std::ofstream ofs((tree + "/__MACOSX/run/._ANGIOTENSIN.RAW").c_str(), std::ios::binary);
+    ofs << "AppleDouble";
+  }
+  const std::string stored = tmp.getPath() + "/STORED.RAW.ZIP";
+  ZipArchiveFile::zipDirectory(tree, stored);
+
+  ThermoRawFile file; // with the checksum
+  MSExperiment expected;
+  file.load(THERMO_RAW_TEST_DATA, expected);
+  MSExperiment handled_raw;
+  FileHandler().loadExperiment(THERMO_RAW_TEST_DATA, handled_raw);
+  for (const std::string& archive : {deflated, stored})
+  {
+    MSExperiment exp;
+    file.load(archive, exp);
+    TEST_EQUAL(exp.size(), expected.size())
+    TEST_TRUE(exp.getSpectra() == expected.getSpectra())
+    TEST_TRUE(exp.getChromatograms() == expected.getChromatograms())
+    // The source file is the archive, as for a Bruker .d.zip; its checksum is the one of the RAW file
+    TEST_EQUAL(exp.getSourceFiles().size(), 1)
+    TEST_STRING_EQUAL(exp.getSourceFiles()[0].getNameOfFile(), File::basename(archive))
+    TEST_STRING_EQUAL(exp.getSourceFiles()[0].getChecksum(), expected.getSourceFiles()[0].getChecksum())
+
+    RecordingConsumer collected;
+    file.transform(archive, &collected);
+    TEST_TRUE(collected.order_ok)
+    TEST_TRUE(collected.exp == exp)
+
+    TEST_EQUAL(FileHandler::getType(archive), FileTypes::RAW)
+    MSExperiment handled;
+    FileHandler().loadExperiment(archive, handled);
+    TEST_EQUAL(handled.size(), handled_raw.size())
+    TEST_TRUE(handled.getSpectra() == handled_raw.getSpectra())
+  }
 }
 END_SECTION
 #endif
@@ -778,6 +938,128 @@ START_SECTION(real Thermo FAIMS-DIA RAW -> FAIMS-aware SWATH maps)
   cout << "FAIMS SWATH groups=" << groups.size()
        << ", groups with MS1=" << groups_with_ms1
        << ", total DIA windows=" << total_swath_windows << '\n';
+}
+END_SECTION
+
+START_SECTION([EXTRA] SwathFile::loadThermoRaw with readoptions onDisc equals normal)
+{
+  // The onDisc maps read the spectra from the file; they must expose what the in-memory maps hold.
+  std::shared_ptr<ExperimentalSettings> meta_normal, meta_on_disc;
+  const std::string tmp = SystemSettings::getTempDirectory() + "/";
+  std::vector<OpenSwath::SwathMap> normal = SwathFile().loadThermoRaw(THERMO_FAIMS_DIA_TEST_DATA, tmp, meta_normal, "normal");
+  std::vector<OpenSwath::SwathMap> on_disc = SwathFile().loadThermoRaw(THERMO_FAIMS_DIA_TEST_DATA, tmp, meta_on_disc, "onDisc");
+  TEST_EQUAL(on_disc.size(), normal.size())
+  TEST_TRUE(*meta_on_disc == *meta_normal)
+  Size mismatches = 0, compared = 0;
+  for (Size m = 0; m < std::min(normal.size(), on_disc.size()); ++m)
+  {
+    const OpenSwath::SwathMap& a = normal[m];
+    const OpenSwath::SwathMap& b = on_disc[m];
+    TEST_EQUAL(b.ms1, a.ms1)
+    TEST_EQUAL(b.lower, a.lower)
+    TEST_EQUAL(b.upper, a.upper)
+    TEST_EQUAL(b.center, a.center)
+    TEST_EQUAL(b.imLower, a.imLower)
+    TEST_EQUAL(b.imUpper, a.imUpper)
+    TEST_EQUAL(b.sptr->getNrSpectra(), a.sptr->getNrSpectra())
+    if (b.sptr->getNrSpectra() != a.sptr->getNrSpectra()) { continue; }
+    const int n = static_cast<int>(a.sptr->getNrSpectra());
+    for (int i : {0, n / 2, n - 1})
+    {
+      if (i < 0) { continue; }
+      ++compared;
+      const OpenSwath::SpectrumMeta ma = a.sptr->getSpectrumMetaById(i), mb = b.sptr->getSpectrumMetaById(i);
+      const OpenSwath::SpectrumPtr sa = a.sptr->getSpectrumById(i), sb = b.sptr->getSpectrumById(i);
+      if (ma.RT != mb.RT || ma.ms_level != mb.ms_level ||
+          sa->getMZArray()->data != sb->getMZArray()->data ||
+          sa->getIntensityArray()->data != sb->getIntensityArray()->data)
+      {
+        ++mismatches;
+      }
+    }
+    const double rt = a.sptr->getSpectrumMetaById(n / 2).RT;
+    TEST_TRUE(b.sptr->getSpectraByRT(rt, 10.0) == a.sptr->getSpectraByRT(rt, 10.0))
+  }
+  TEST_EQUAL(compared > 0, true)
+  TEST_EQUAL(mismatches, 0)
+}
+END_SECTION
+#endif
+
+#ifdef THERMO_ASCEND_TEST_DATA
+START_SECTION([EXTRA] scan trailers that leave out fields of the trailer layout (Orbitrap Ascend))
+{
+  // RawFileReader lists only the trailer fields that apply to a scan. In this run (instrument software 4.2)
+  // the MS1 scans list 28 and the MS2 scans 37 of the 42 fields of the trailer layout, e.g. no 'Charge State:'
+  // and 'Monoisotopic M/Z:' in MS1 scans. Paired by position with the layout labels, every value after the
+  // first missing field had the label of another field: no precursor charge, the isolation target as selected
+  // ion, an isolation width of 0, the elapsed scan time as ion injection time, no mass resolving power (#10897).
+  ThermoRawFile::Options options;
+  options.metadata_only = true;
+  options.skip_chromatograms = true;
+  options.checksum = false;
+  ThermoRawFile file;
+  file.setOptions(options);
+  MSExperiment exp;
+  file.load(THERMO_ASCEND_TEST_DATA, exp);
+
+  auto count = [](const std::string& text, const std::string& part) {
+    Size n = 0;
+    for (std::size_t pos = text.find(part); pos != std::string::npos; pos = text.find(part, pos + part.size())) { ++n; }
+    return n;
+  };
+  Size ms1_count = 0, ms2_count = 0, selected_is_not_target = 0, isolation_width_06 = 0, ms1_with_charge_label = 0;
+  std::map<int, Size> charges;                                   // precursor charge -> MS2 spectra
+  std::map<std::pair<UInt, std::string>, Size> resolving_powers; // (MS level, value) -> spectra
+  std::map<std::pair<UInt, std::string>, Size> injection_times;  // (MS level, ms) -> spectra
+  std::map<std::pair<UInt, Size>, Size> trailer_entries;         // (MS level, entries of the scan trailer) -> spectra
+  for (const MSSpectrum& spectrum : exp.getSpectra())
+  {
+    const UInt level = spectrum.getMSLevel();
+    ++(level == 1 ? ms1_count : ms2_count);
+    ++resolving_powers[{level, spectrum.getMetaValue("mass resolving power", "none").toString()}];
+    if (spectrum.getAcquisitionInfo().empty()) { continue; }
+    const Acquisition& acquisition = spectrum.getAcquisitionInfo()[0];
+    ++injection_times[{level, acquisition.getMetaValue("ion injection time", "none").toString()}];
+    const std::string trailer = acquisition.getMetaValue("Thermo trailer extra", "").toString();
+    ++trailer_entries[{level, count(trailer, "\"label\":")}];
+    if (level == 1 && count(trailer, "\"label\":\"Charge State:\"") != 0) { ++ms1_with_charge_label; }
+    if (level != 2 || spectrum.getPrecursors().empty()) { continue; }
+    const Precursor& precursor = spectrum.getPrecursors()[0];
+    ++charges[precursor.getCharge()];
+    if (precursor.getMZ() != static_cast<double>(precursor.getMetaValue("isolation window target m/z", 0.0))) { ++selected_is_not_target; }
+    if (std::abs(precursor.getIsolationWindowLowerOffset() - 0.3) < 1e-9 && std::abs(precursor.getIsolationWindowUpperOffset() - 0.3) < 1e-9)
+    {
+      ++isolation_width_06;
+    }
+  }
+
+  // Pin the trailer values of this public fixture.
+  TEST_EQUAL(exp.size(), 25569)
+  TEST_EQUAL(ms1_count, 15984)
+  TEST_EQUAL(ms2_count, 9585)
+  // every MS2 spectrum has the precursor charge of 'Charge State:'
+  TEST_EQUAL(charges.size(), 4)
+  TEST_EQUAL(charges[2], 2756)
+  TEST_EQUAL(charges[3], 4064)
+  TEST_EQUAL(charges[4], 1962)
+  TEST_EQUAL(charges[5], 803)
+  // 'Monoisotopic M/Z:' as the selected ion, 'MS2 Isolation Width:' of 0.6
+  TEST_EQUAL(selected_is_not_target, 4308)
+  TEST_EQUAL(isolation_width_06, ms2_count)
+  // 'Orbitrap Resolution:'
+  TEST_EQUAL(resolving_powers.size(), 2)
+  TEST_EQUAL((resolving_powers[{1, "60000"}]), 15984)
+  TEST_EQUAL((resolving_powers[{2, "45000"}]), 9585)
+  // 'Ion Injection Time (ms):' mostly is the maximum injection time of the method (50 ms for MS1, 120 ms for MS2)
+  TEST_EQUAL((injection_times[{1, "50.0"}]), 13137)
+  TEST_EQUAL((injection_times[{2, "120.0"}]), 9536)
+  TEST_EQUAL((injection_times.count({1, "none"})) + (injection_times.count({2, "none"})), 0)
+  // the preserved trailer holds the vendor's own label/value pairs of the scan
+  TEST_EQUAL(trailer_entries.size(), 2)
+  TEST_EQUAL((trailer_entries[{1, 28}]), 15984)
+  TEST_EQUAL((trailer_entries[{2, 37}]), 9585)
+  TEST_EQUAL(ms1_with_charge_label, 0)
 }
 END_SECTION
 #endif

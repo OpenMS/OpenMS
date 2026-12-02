@@ -226,6 +226,37 @@ START_SECTION([EXTRA] decodeNP_LINEAR)
 }
 END_SECTION
 
+START_SECTION([EXTRA] encodeNPRaw LINEAR with a target accuracy on 1- and 2-point arrays)
+{
+  // The settings of the lossy writers (FileConverter -lossy_compression -lossy_mass_accuracy, lossy sqMass,
+  // OpenSwathWorkflow's chromatogram output): fixed point from a target accuracy, no accuracy check.
+  // The fixed point must not be 0, which turned every value into NaN on decoding.
+  MSNumpressCoder::NumpressConfig config;
+  config.np_compression = MSNumpressCoder::LINEAR;
+  config.estimate_fixed_point = true;
+  config.linear_fp_mass_acc = 0.05;
+  config.numpressErrorTolerance = -1.0;
+  TOLERANCE_ABSOLUTE(0.05)
+
+  std::string raw1;
+  std::vector<double> out1;
+  MSNumpressCoder().encodeNPRaw({1234.5678}, raw1, config);
+  MSNumpressCoder().decodeNPRaw(raw1, out1, config);
+  TEST_EQUAL(out1.size(), 1)
+  ABORT_IF(out1.size() != 1)
+  TEST_REAL_SIMILAR(out1[0], 1234.5678)
+
+  std::string raw2;
+  std::vector<double> out2;
+  MSNumpressCoder().encodeNPRaw({1234.5678, 1234.6789}, raw2, config);
+  MSNumpressCoder().decodeNPRaw(raw2, out2, config);
+  TEST_EQUAL(out2.size(), 2)
+  ABORT_IF(out2.size() != 2)
+  TEST_REAL_SIMILAR(out2[0], 1234.5678)
+  TEST_REAL_SIMILAR(out2[1], 1234.6789)
+}
+END_SECTION
+
 START_SECTION([EXTRA] encodeNP_PIC)
 {
   std::vector< double > in = setup_test_vec1();
@@ -304,6 +335,24 @@ START_SECTION([EXTRA] decodeNP_SLOF)
   TEST_REAL_SIMILAR(out[3], 400.00010)
 
   //MSNumpressCoder().encodeNP(in, out, zlib_compression, config);
+}
+END_SECTION
+
+START_SECTION([EXTRA] decodeNP_SLOF of an odd number of bytes)
+{
+  // 8 bytes of fixed point and 2 per value: a trailing odd byte is not decoded (and not read past)
+  MSNumpressCoder::NumpressConfig config;
+  config.np_compression = MSNumpressCoder::SLOF;
+  config.estimate_fixed_point = true;
+  std::string raw;
+  MSNumpressCoder().encodeNPRaw({100.0, 200.0, 300.0}, raw, config);
+  TEST_EQUAL(raw.size(), 14)
+  std::vector<double> out;
+  MSNumpressCoder().decodeNPRaw(raw.substr(0, 13), out, config);
+  TEST_EQUAL(out.size(), 2)
+  TOLERANCE_RELATIVE(1 + 1e-4)
+  TEST_REAL_SIMILAR(out[0], 100.0)
+  TEST_REAL_SIMILAR(out[1], 200.0)
 }
 END_SECTION
 

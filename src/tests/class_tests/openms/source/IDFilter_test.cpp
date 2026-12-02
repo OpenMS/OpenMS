@@ -19,6 +19,7 @@
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/ProteaseDigestion.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/PeptideEvidence.h>
@@ -551,6 +552,26 @@ START_SECTION((template <class IdentificationType> static void filterHitsByScore
 }
 END_SECTION
 
+START_SECTION((template <class IdentificationType> static void filterHitsByScore(vector<IdentificationType>& ids, double threshold_score, IDScoreSwitcherAlgorithm::ScoreType score_type)))
+{
+  // The documented contract removes hits when the requested score type is absent.
+
+  // Case A: the ID's main score type ("Mascot") IS the requested RAW score type, so this behaves
+  // exactly like the 2-arg overload (threshold 33 keeps 5 hits).
+  PeptideIdentificationList peptides = global_peptides; // score type "Mascot" (registered as RAW)
+  TEST_NOT_EQUAL(peptides[0].getHits().size(), 0);
+  IDFilter::filterHitsByScore(peptides.getData(), 33.0, IDScoreSwitcherAlgorithm::ScoreType::RAW);
+  TEST_EQUAL(peptides[0].getHits().size(), 5);
+
+  // Case B (the regression this fixes): the requested score type (PEP) is present neither as the
+  // main score ("Mascot") nor as any secondary score, so ALL hits of that ID must be removed.
+  PeptideIdentificationList missing = global_peptides;
+  TEST_NOT_EQUAL(missing[0].getHits().size(), 0);
+  IDFilter::filterHitsByScore(missing.getData(), 0.0, IDScoreSwitcherAlgorithm::ScoreType::PEP);
+  TEST_EQUAL(missing[0].getHits().size(), 0); // documented contract: hits removed, NOT kept
+}
+END_SECTION
+
 START_SECTION((template <class IdentificationType> static void keepNBestHits(vector<IdentificationType>& ids, Size n)))
 {
   PeptideIdentificationList peptides = global_peptides;
@@ -866,6 +887,25 @@ START_SECTION((static void removePeptidesWithMatchingModifications(PeptideIdenti
   {
     TEST_EQUAL(it->getSequence().isModified(), false);
   }
+}
+END_SECTION
+
+START_SECTION((static bool hasMatchingModification(const AASequence& seq, const std::set<std::string>& modifications)))
+{
+  const AASequence unmodified = AASequence::fromString("PEPTIDEMK");
+  const AASequence oxidized = AASequence::fromString("PEPTIDEM(Oxidation)K");
+  const AASequence acetylated = AASequence::fromString(".(Acetyl)PEPTIDEMK");
+
+  TEST_FALSE(IDFilter::hasMatchingModification(unmodified, {"Oxidation (M)"}))
+  TEST_TRUE(IDFilter::hasMatchingModification(oxidized, {"Oxidation (M)"}))
+  TEST_TRUE(IDFilter::hasMatchingModification(oxidized, {"Acetyl (N-term)", "Oxidation (M)"}))
+  // the same modification with another specificity is a different modification
+  TEST_FALSE(IDFilter::hasMatchingModification(oxidized, {"Oxidation (W)"}))
+  // terminal modifications
+  TEST_TRUE(IDFilter::hasMatchingModification(acetylated, {"Acetyl (N-term)"}))
+  TEST_FALSE(IDFilter::hasMatchingModification(acetylated, {"Acetyl (K)"}))
+  // an empty set matches nothing, also for a modified sequence
+  TEST_FALSE(IDFilter::hasMatchingModification(oxidized, {}))
 }
 END_SECTION
 
@@ -1222,6 +1262,59 @@ END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+
+START_SECTION((static void recordGroupScoreThreshold(ProteinIdentification& protein_id, double threshold_score)))
+{
+  ProteinIdentification run;
+  run.setScoreType("q-value");
+  run.setHigherScoreBetter(false);
+  IDFilter::recordGroupScoreThreshold(run, 0.05);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.05)
+  TEST_EQUAL(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE).toString(), "q-value")
+  // of repeated cutoffs on the same score type (also under another name), the stricter one is kept
+  IDFilter::recordGroupScoreThreshold(run, 0.1);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.05)
+  run.setScoreType("qvalue");
+  IDFilter::recordGroupScoreThreshold(run, 0.1); // the same score type under another name: the stricter 0.05 stays
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.05)
+  IDFilter::recordGroupScoreThreshold(run, 0.01);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.01)
+  TEST_EQUAL(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE).toString(), "qvalue")
+  // higher-is-better scores
+  run.setScoreType("Posterior Probability");
+  run.setHigherScoreBetter(true);
+  IDFilter::recordGroupScoreThreshold(run, 0.9); // another score type: replaces the cutoff
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.9)
+  IDFilter::recordGroupScoreThreshold(run, 0.8);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.9)
+  // a previous cutoff stored as string is compared by its value; a non-numeric one is replaced
+  run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD, "0.95");
+  IDFilter::recordGroupScoreThreshold(run, 0.8);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.95)
+  run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD, "unknown");
+  IDFilter::recordGroupScoreThreshold(run, 0.8);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.8)
+  // after recalculated group scores (keep_stricter = false), an earlier cutoff no longer applies
+  IDFilter::recordGroupScoreThreshold(run, 0.7, false);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.7)
+}
+END_SECTION
+
+START_SECTION((static void removeGroupScoreThreshold(ProteinIdentification& protein_id)))
+{
+  ProteinIdentification run;
+  run.setScoreType("q-value");
+  run.setHigherScoreBetter(false);
+  IDFilter::recordGroupScoreThreshold(run, 0.05);
+  run.setMetaValue("other", 1);
+  IDFilter::removeGroupScoreThreshold(run);
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE), false)
+  TEST_EQUAL(run.getMetaValue("other"), 1)
+  IDFilter::removeGroupScoreThreshold(run); // nothing to remove
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
+}
+END_SECTION
 
 END_TEST
 

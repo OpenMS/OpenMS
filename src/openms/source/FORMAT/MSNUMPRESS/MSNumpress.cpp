@@ -241,7 +241,15 @@ double optimalLinearFixedPointMass(
 ) {
 	if (dataSize < 3)
 	{
-		return 0; // we just encode the first two points as floats
+		// Too few points to assess the extrapolation error the mass-accuracy
+		// estimate is based on. Returning 0 here used to be treated by the
+		// caller as a perfectly valid fixed point (only a negative return
+		// signals "could not estimate"), so every encoded value was
+		// multiplied by 0 and the decoded result divided by 0 again,
+		// silently turning the array into NaN. Reuse the overflow-safe
+		// fixed point the sibling function already computes correctly for
+		// 0/1/2-point arrays instead.
+		return optimalLinearFixedPoint(data, dataSize);
 	}
     // We calculate the maximal fixedPoint we need to achieve a specific mass
     // accuracy. Note that the maximal error we will make by encoding as int is
@@ -509,6 +517,15 @@ void decodeLinear(
 		std::vector<double> &result
 ) {
 	size_t dataSize = data.size();
+	if (dataSize == 0) // (OpenMS: as the decoder above; before the resize, which dataSize - 8 would wrap around)
+	{
+		result.clear();
+		return;
+	}
+	if (dataSize < 8)
+	{
+		throw "[MSNumpress::decodeLinear] Corrupt input data: not enough bytes to read fixed point! ";
+	}
 	result.resize((dataSize - 8) * 2);
 	size_t decodedLength = decodeLinear(&data[0], dataSize, &result[0]);
 	result.resize(decodedLength);
@@ -824,7 +841,7 @@ size_t decodeSlof(
 	ri = 0;
 	fixedPoint = decodeFixedPoint(data);
 
-	for (i=8; i<dataSize; i+=2) {
+	for (i=8; i+1<dataSize; i+=2) { // (OpenMS: a trailing odd byte is not read past)
 		x = static_cast<unsigned short>(data[i] | (data[i+1] << 8));
 		result[ri++] = exp(x / fixedPoint) - 1;
 	}
@@ -851,6 +868,10 @@ void decodeSlof(
 		std::vector<double> &result
 ) {
 	size_t dataSize = data.size();
+	if (dataSize < 8) // (OpenMS: before the resize, which dataSize - 8 would wrap around)
+	{
+		throw "[MSNumpress::decodeSlof] Corrupt input data: not enough bytes to read fixed point! ";
+	}
 	result.resize((dataSize - 8) / 2);
 	size_t decodedLength = decodeSlof(&data[0], dataSize, &result[0]);
 	result.resize(decodedLength);

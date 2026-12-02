@@ -37,6 +37,7 @@
 #include <fstream>
 #include <algorithm>
 #include <random>
+#include <map>
 #include <optional>
 
 #ifdef _OPENMP
@@ -72,6 +73,9 @@ namespace OpenMS
 
     defaults_.setValue("debug", 0, "Debug level for feature detection.", {"advanced"});
     defaults_.setMinInt("debug", 0);
+
+    defaults_.setValue("keep_chromatograms", "false", "Keep the extracted chromatograms of all batches, so that getChromatograms() returns them after the run (needs more memory).", {"advanced"});
+    defaults_.setValidStrings("keep_chromatograms", {"true", "false"});
 
     defaults_.setValue("extract:batch_size", 5000, "Nr of peptides used in each batch of chromatogram extraction."
                          " Smaller values decrease memory usage but increase runtime.");
@@ -178,7 +182,7 @@ namespace OpenMS
     return ms_data_;
   }
 
-  void FeatureFinderIdentificationAlgorithm::setMSData(const PeakMap& ms_data)
+  void FeatureFinderIdentificationAlgorithm::setFromMS1Data(const PeakMap& ms_data)
   {
     ms_data_ = ms_data; 
     
@@ -191,7 +195,7 @@ namespace OpenMS
       specs.end());    
   }
 
-  void FeatureFinderIdentificationAlgorithm::setMSData(PeakMap&& ms_data)
+  void FeatureFinderIdentificationAlgorithm::setFromMS1Data(PeakMap&& ms_data)
   {
     ms_data_ = std::move(ms_data); 
     
@@ -529,6 +533,9 @@ namespace OpenMS
     const std::string& spectra_file
     )
   {
+    chrom_data_.clear(true);
+    output_library_.clear(true);
+
     // Without spectra there is nothing to extract chromatograms from, and the
     // extraction below indexes the experiment unconditionally. Fail with a usable
     // message instead of reading out of bounds.
@@ -539,7 +546,7 @@ namespace OpenMS
         __LINE__,
         OPENMS_PRETTY_FUNCTION,
         "No spectra in the MS data passed to FeatureFinderIdentification. Set the MS data via "
-        "setMSData() before calling run(); note that an experiment consumed by another algorithm "
+        "setFromMS1Data() before calling run(); note that an experiment consumed by another algorithm "
         "may have been left empty.");
     }
 
@@ -562,6 +569,7 @@ namespace OpenMS
     features.clear(true);
     chrom_data_.clear(true);
     output_library_.clear(true);
+    FeatureMap candidates; // of all groups, for candidates_out
     bool first_group = true;
 
     for (auto& [group_cv, faims_group] : faims_groups)
@@ -583,16 +591,46 @@ namespace OpenMS
       FeatureFinderIdentificationAlgorithm ffid_group;
       ffid_group.getProgressLogger().setLogType(prog_log_.getLogType());
       ffid_group.setParameters(this->getParameters());
-      ffid_group.setMSData(std::move(faims_group));
+      ffid_group.setFromMS1Data(std::move(faims_group));
 
-      // Run feature detection
-      FeatureMap features_cv;
-      ffid_group.runSingleGroup_(peptides_cv, proteins, features_cv, seeds, spectra_file);
+      // Seeds found at this CV (DDAWorkflowCommons::calculateSeeds and Biosaur2 label them with FAIMS_CV); seeds
+      // without a CV are tried at every CV, like identifications without one
+      const FeatureMap seeds_cv = FAIMSHelper::filterFeaturesByFAIMSCV(seeds, group_cv);
+
+      // Run feature detection (the candidates of all groups are written together below)
+      FeatureMap features_cv, candidates_cv;
+      if (!candidates_out_.empty()) ffid_group.candidates_sink_ = &candidates_cv;
+      ffid_group.runSingleGroup_(peptides_cv, proteins, features_cv, seeds_cv, spectra_file);
+      const std::string cv_suffix = "_CV" + StringUtils::toStr(group_cv);
+      auto add_cv_suffix = [&cv_suffix](Feature& feat)
+      {
+        for (Feature& sub : feat.getSubordinates())
+        {
+          if (sub.metaValueExists("native_id")) sub.setMetaValue("native_id", StringUtils::toStr(sub.getMetaValue("native_id")) + cv_suffix);
+        }
+      };
+
+      if (!candidates_out_.empty())
+      {
+        for (auto& feat : candidates_cv)
+        {
+          feat.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+          add_cv_suffix(feat);
+          candidates.push_back(std::move(feat));
+        }
+        for (auto& pep_id : candidates_cv.getUnassignedPeptideIdentifications())
+        {
+          pep_id.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+          candidates.getUnassignedPeptideIdentifications().push_back(std::move(pep_id));
+        }
+        if (first_group) candidates.setProteinIdentifications(candidates_cv.getProteinIdentifications());
+      }
 
       // Annotate features with FAIMS CV and add to results
       for (auto& feat : features_cv)
       {
         feat.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+        add_cv_suffix(feat);
         features.push_back(feat);
       }
 
@@ -610,14 +648,21 @@ namespace OpenMS
       }
 
       // Combine chromatograms
-      for (const auto& chrom : ffid_group.getChromatograms().getChromatograms())
+      for (auto& chrom : ffid_group.getChromatograms().getChromatograms())
       {
-        MSChromatogram chrom_copy = chrom;
-        chrom_copy.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
-        chrom_data_.addChromatogram(std::move(chrom_copy));
+        chrom.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+        chrom.setNativeID(chrom.getNativeID() + cv_suffix);
+        chrom_data_.addChromatogram(std::move(chrom));
       }
 
       first_group = false;
+    }
+
+    if (!candidates_out_.empty())
+    {
+      candidates.ensureUniqueId();
+      candidates.setPrimaryMSRunPath({spectra_file});
+      storeCandidates_(candidates);
     }
 
     // Warn about library output for FAIMS data
@@ -790,6 +835,7 @@ namespace OpenMS
 
       ChromatogramExtractor extractor;
       // extractor.setLogType(ProgressLogger::NONE);
+      PeakMap chrom_batch;
       {
         vector<OpenSwath::ChromatogramPtr> chrom_temp;
         vector<ChromatogramExtractor::ExtractionCoordinates> coords;
@@ -815,10 +861,10 @@ namespace OpenMS
         }
 
         extractor.return_chromatogram(chrom_temp, coords, light_library, (*shared)[0],
-                                      chrom_data_.getChromatograms(), false);
+                                      chrom_batch.getChromatograms(), false);
       }
 
-      OPENMS_LOG_DEBUG << "Extracted " << chrom_data_.getNrChromatograms()
+      OPENMS_LOG_DEBUG << "Extracted " << chrom_batch.getNrChromatograms()
                        << " chromatogram(s)." << endl;
 
       OPENMS_LOG_DEBUG << "Detecting chromatographic peaks..." << endl;
@@ -828,9 +874,14 @@ namespace OpenMS
       {
         log_guard.emplace(getThreadLocalLogInfo(), cout);
       }
-      feat_finder_.pickExperiment(chrom_data_, features, library_,
+      feat_finder_.pickExperiment(chrom_batch, features, library_,
                                   TransformationDescription(), ms_data_);
-      chrom_data_.clear(true);
+      if (keep_chromatograms_)
+      {
+        auto& kept = chrom_data_.getChromatograms();
+        auto& batch = chrom_batch.getChromatograms();
+        kept.insert(kept.end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
+      }
       // Accumulate library entries for output before clearing
       for (const auto& pep : library_.getPeptides())
       {
@@ -845,7 +896,7 @@ namespace OpenMS
         output_library_.addTransition(trans);
       }
       library_.clear(true);
-      // since chrom_data_ here is just a container for the chromatograms and identifications will be empty,
+      // since chrom_batch is just a container for the chromatograms and identifications will be empty,
       // pickExperiment above will only add empty ProteinIdentification runs with colliding identifiers.
       // Usually we could sanitize the identifiers or merge the runs, but since they are empty and we add the
       // "real" proteins later -> just clear them
@@ -888,18 +939,19 @@ namespace OpenMS
     features.ensureUniqueId();
   }
 
-  void FeatureFinderIdentificationAlgorithm::postProcess_(FeatureMap & features)
+  void FeatureFinderIdentificationAlgorithm::postProcess_(FeatureMap & features, bool store_candidates)
   {
     // make sure proper unique ids get assigned to all features
     features.ensureUniqueId();
 
     // store feature candidates before filtering
-    if (!candidates_out_.empty())
+    if (candidates_sink_ != nullptr)
     {
-      FileTypes::Type candidates_out_type = FileHandler::getType(candidates_out_);
-      if (candidates_out_type != FileTypes::FEATUREPARQUET)
-        candidates_out_type = FileTypes::FEATUREXML;
-      FileHandler().storeFeatures(candidates_out_, features, {candidates_out_type});
+      *candidates_sink_ = features; // FAIMS CV group: run() writes the candidates of all groups
+    }
+    else if (store_candidates && !candidates_out_.empty())
+    {
+      storeCandidates_(features);
     }
 
     filterFeatures_(features);
@@ -934,6 +986,14 @@ namespace OpenMS
 
   }
 
+  void FeatureFinderIdentificationAlgorithm::storeCandidates_(const FeatureMap& candidates) const
+  {
+    FileTypes::Type candidates_out_type = FileHandler::getType(candidates_out_);
+    if (candidates_out_type != FileTypes::FEATUREPARQUET)
+      candidates_out_type = FileTypes::FEATUREXML;
+    FileHandler().storeFeatures(candidates_out_, candidates, {candidates_out_type});
+  }
+
   void FeatureFinderIdentificationAlgorithm::runOnCandidates(FeatureMap & features)
   {
     // extract ID information for statistics:
@@ -958,12 +1018,44 @@ namespace OpenMS
          peptide_compare_);
     sort(features.begin(), features.end(), feature_compare_);
 
-    postProcess_(features);
+    const bool faims = std::any_of(features.begin(), features.end(),
+      [](const Feature& feat) { return feat.metaValueExists(Constants::UserParam::FAIMS_CV); });
+    if (!faims)
+    {
+      postProcess_(features);
+    }
+    else
+    {
+      // candidates of FAIMS data (annotated with their CV by run()): post-process the features of each CV separately,
+      // as run() does - ElutionModelFitter takes its outlier limits and the imputation of failed fits from all
+      // features it gets
+      features.ensureUniqueId();
+      if (!candidates_out_.empty()) storeCandidates_(features); // all CVs at once
+      std::map<std::optional<double>, FeatureMap> cv_groups;
+      for (Feature& feat : features)
+      {
+        std::optional<double> cv;
+        if (feat.metaValueExists(Constants::UserParam::FAIMS_CV)) cv = double(feat.getMetaValue(Constants::UserParam::FAIMS_CV));
+        cv_groups[cv].push_back(std::move(feat));
+      }
+      features.clear(false);
+      for (auto& [cv, group] : cv_groups)
+      {
+        postProcess_(group, false);
+        for (Feature& feat : group) features.push_back(std::move(feat));
+      }
+    }
 
     statistics_(features);
 
     // remove all hits with pseudo ids (seeds and offset peptides), which the candidates keep
     removeSeedPseudoIDs_(features);
+
+    // candidates of FAIMS data (annotated with their CV by run()): merge across CVs as run() does
+    if (param_.getValue("faims:merge_features").toBool())
+    {
+      FeatureOverlapFilter::mergeFAIMSFeatures(features, 5.0, 0.05);
+    }
   }
 
   void FeatureFinderIdentificationAlgorithm::statistics_(FeatureMap const & features) const
@@ -1204,8 +1296,10 @@ namespace OpenMS
             double rt = rt_pep.second->getRT();
             std::string uid = StringUtils::toStr(rt_pep.second->getMetaValue("SeedFeatureID"));
 
-            // UID should be enough, but let's add the seed count to be sure.
-            std::string peptide_id = peptide.sequence + "[" + uid + "][" + StringUtils::toStr(seedcount) + "]/" + StringUtils::toStr(charge);
+            // The seed count makes it unique. It comes first because the features are sorted by this reference,
+            // and the UID is drawn at random (from a time-dependent seed, unless in test mode): a reference that
+            // started with it would put the seed features in a different order in every process.
+            std::string peptide_id = peptide.sequence + "[" + StringUtils::toStr(seedcount) + "][" + uid + "]/" + StringUtils::toStr(charge);
             peptide.setChargeState(charge);
             peptide.id = peptide_id;
             peptide.protein_refs = {"not_available"};
@@ -1733,6 +1827,7 @@ namespace OpenMS
     // debug
     debug_level_ = param_.getValue("debug");
     candidates_out_ = param_.getValue("candidates_out").toString();
+    keep_chromatograms_ = param_.getValue("keep_chromatograms").toBool();
 
     // quantification of decoys
     quantify_decoys_ = param_.getValue("quantify_decoys").toBool();

@@ -65,11 +65,14 @@ Raw data access is proved by `get_peaks` and `set_peaks`, which yields numpy arr
 Indexing and iteration yield copies of the peaks; write changes back with chrom[i] = peak
 Extra data arrays can be accessed through getFloatDataArrays / getIntegerDataArrays / getStringDataArrays
 See help(ChromatogramSettings) for information about meta-information
+
 Usage:
+
 .. code-block:: python
-precursor = chromatogram.getPrecursor()
-product = chromatogram.getProduct()
-rt, intensities = chromatogram.get_peaks()
+
+  precursor = chromatogram.getPrecursor()
+  product = chromatogram.getProduct()
+  rt, intensities = chromatogram.get_peaks()
 )doc")
         .def(nb::init<>())
         .def(nb::init<const OpenMS::MSChromatogram &>())
@@ -87,6 +90,8 @@ rt, intensities = chromatogram.get_peaks()
         .def("getMaxIntensity", [](const OpenMS::MSChromatogram& self) { return self.getMaxIntensity(); }, "Get the maximum intensity value")
         .def("getName", [](const OpenMS::MSChromatogram& self) { return self.getName(); }, "Returns the name")
         .def("setName", [](OpenMS::MSChromatogram& self, const std::string& name) { return self.setName(name); }, "name"_a, "Sets the name")
+        .def("copyMetaDataFrom", [](OpenMS::MSChromatogram& self, const OpenMS::MSChromatogram& source) { self.copyMetaDataFrom(source); }, "source"_a,
+            "Copies the meta data of source (ChromatogramSettings, name) into this chromatogram. Peaks, data arrays and ranges are not changed")
         .def("getMZ", [](const OpenMS::MSChromatogram& self) { return self.getMZ(); }, "Returns the mz of the product entry, makes sense especially for MRM scans")
         .def("sortByIntensity", [](OpenMS::MSChromatogram& self, bool reverse) { return self.sortByIntensity(reverse); }, "reverse"_a = false,
             R"doc(
@@ -113,12 +118,12 @@ Clears all data and meta data.
 Always deletes all peaks, associated data arrays (float, integer, string), and ranges.
 If clear_meta_data is True, also deletes the descriptive meta data (ChromatogramSettings, name).
 )doc")
-        .def("getNativeID", [](const OpenMS::MSChromatogram& self) { return self.getNativeID(); }, "Returns the native identifier for the spectrum, used by the acquisition software.")
-        .def("setNativeID", [](OpenMS::MSChromatogram& self, const std::string& native_id) { return self.setNativeID(native_id); }, "native_id"_a, "Sets the native identifier for the spectrum, used by the acquisition software.")
+        .def("getNativeID", [](const OpenMS::MSChromatogram& self) { return self.getNativeID(); }, "Returns the native identifier for the chromatogram, used by the acquisition software.")
+        .def("setNativeID", [](OpenMS::MSChromatogram& self, const std::string& native_id) { return self.setNativeID(native_id); }, "native_id"_a, "Sets the native identifier for the chromatogram, used by the acquisition software.")
         .def("getComment", [](const OpenMS::MSChromatogram& self) { return self.getComment(); }, "Returns the free-text comment")
         .def("setComment", [](OpenMS::MSChromatogram& self, const std::string& comment) { return self.setComment(comment); }, "comment"_a, "Sets the free-text comment")
-        .def("getInstrumentSettings", [](const OpenMS::MSChromatogram& self) -> OpenMS::InstrumentSettings { return self.getInstrumentSettings(); }, "Returns the instrument settings of the current spectrum")
-        .def("setInstrumentSettings", [](OpenMS::MSChromatogram& self, const OpenMS::InstrumentSettings& instrument_settings) { return self.setInstrumentSettings(instrument_settings); }, "instrument_settings"_a, "Sets the instrument settings of the current spectrum")
+        .def("getInstrumentSettings", [](const OpenMS::MSChromatogram& self) -> OpenMS::InstrumentSettings { return self.getInstrumentSettings(); }, "Returns the instrument settings of the current chromatogram")
+        .def("setInstrumentSettings", [](OpenMS::MSChromatogram& self, const OpenMS::InstrumentSettings& instrument_settings) { return self.setInstrumentSettings(instrument_settings); }, "instrument_settings"_a, "Sets the instrument settings of the current chromatogram")
         .def("getAcquisitionInfo", [](const OpenMS::MSChromatogram& self) -> OpenMS::AcquisitionInfo { return self.getAcquisitionInfo(); }, "Returns the acquisition info")
         .def("setAcquisitionInfo", [](OpenMS::MSChromatogram& self, const OpenMS::AcquisitionInfo& acquisition_info) { return self.setAcquisitionInfo(acquisition_info); }, "acquisition_info"_a, "Sets the acquisition info")
         .def("getSourceFile", [](const OpenMS::MSChromatogram& self) -> OpenMS::SourceFile { return self.getSourceFile(); }, "Returns the source file")
