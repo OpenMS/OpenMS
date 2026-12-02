@@ -306,6 +306,11 @@ namespace OpenMS::OpenDIA
     }
   }
 
+  bool entityRunPasses(const QuantifiedEntity& entity, const EntityRun& run, double threshold, const ReportingOptions& options)
+  {
+    return !entity.decoy && passes(selectedQ(run, options), entity.global_q_value, threshold);
+  }
+
   void validateReportRunNames(const std::vector<std::string>& runs)
   {
     // Stems are compared after ASCII case folding: on a case-insensitive output filesystem,
@@ -445,7 +450,7 @@ namespace OpenMS::OpenDIA
         for (const auto& r : e.runs)
         {
           if (r.run >= runs.size()) throw std::out_of_range("Report entity run index");
-          const bool pass = !e.decoy && passes(selectedQ(r, options), e.global_q_value, threshold);
+          const bool pass = entityRunPasses(e, r, threshold, options);
           const Cell area = r.has_area ? number(r.area) : Cell{};
           Row row{e.id, proteins, run_names[r.run], number(r.score)};
           appendStatistics(row, &e, &r);

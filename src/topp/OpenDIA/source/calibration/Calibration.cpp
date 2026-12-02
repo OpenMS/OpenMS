@@ -925,6 +925,18 @@ namespace OpenMS::OpenDIA
       result.half_window_spectra = window_->half_window_spectra;
       result.stage3_half_window_s = window_->half_window_s;
       result.cycle_s = window_->cycle_s;
+      result.stage1_diagnostics = window_->has_stage1_diagnostics;
+      if (window_->has_stage1_diagnostics)
+      {
+        result.stage1_targets = window_->stage1_targets;
+        result.stage1_decoys = window_->stage1_decoys;
+        result.stage1_path_library = window_->stage1_path_library;
+        result.stage1_path_run = window_->stage1_path_run;
+        result.stage1_path_excess = window_->stage1_path_excess;
+        result.stage1_window_s = window_->stage1_window_s;
+        result.stage1_excess_offset_s = window_->stage1_excess_offset_s;
+        result.stage1_excess_sigma_s = window_->stage1_excess_sigma_s;
+      }
       const RTMap& map = window_->map;
       finish_(result, [&map](double library_rt) { return map(library_rt); }, window_->half_window_spectra,
               window_->support_low, window_->support_high);
@@ -1426,6 +1438,15 @@ namespace OpenMS::OpenDIA
         window.cycle_s = cycle_s;
         window.run_first_rt = first_rt_;
         window.run_last_rt = last_rt_;
+        window.has_stage1_diagnostics = true;
+        window.stage1_targets = result.stage1_targets;
+        window.stage1_decoys = result.stage1_decoys;
+        window.stage1_path_library = result.stage1_path_library;
+        window.stage1_path_run = result.stage1_path_run;
+        window.stage1_path_excess = result.stage1_path_excess;
+        window.stage1_window_s = result.stage1_window_s;
+        window.stage1_excess_offset_s = result.stage1_excess_offset_s;
+        window.stage1_excess_sigma_s = result.stage1_excess_sigma_s;
         *retry_window = window;
       }
       throw;
@@ -1788,14 +1809,32 @@ namespace OpenMS::OpenDIA
         << ", \"anchor_fdr\": " << o.anchor_fdr << ", \"rt_sigma_multiple\": " << o.rt_sigma_multiple
         << ", \"ms2_sigma_multiple\": " << o.ms2_sigma_multiple << ", \"im_sigma_multiple\": " << o.im_sigma_multiple << "},\n"
         << "  \"panel\": {\"targets\": " << r.panel_targets << ", \"decoys\": " << r.panel_decoys << "},\n"
-        << "  \"stage1\": {\"targets\": " << r.stage1_targets << ", \"decoys_above_cut\": " << r.stage1_decoys
-        << ", \"mode_kept\": " << r.stage1_kept << ", \"sigma_s\": " << r.stage1_sigma_s
+        << "  \"stage1\": {\"targets\": ";
+    // A windowed pass without the first pass's stage-1 diagnostics: unavailable (null), not measured zeros.
+    const auto diagnostic = [&](const auto& value)
+    {
+      if (r.stage1_diagnostics) out << value;
+      else out << "null";
+    };
+    diagnostic(r.stage1_targets);
+    out << ", \"decoys_above_cut\": ";
+    diagnostic(r.stage1_decoys);
+    out << ", \"mode_kept\": " << r.stage1_kept << ", \"sigma_s\": " << r.stage1_sigma_s
         << ", \"peak_fwhm_s\": " << r.peak_fwhm_s << ", \"half_window_spectra\": " << r.half_window_spectra
-        << ", \"map\": \"pooled_target_minus_decoy_excess\", \"map_excess\": " << r.stage1_path_excess << ", \"window_s\": " << r.stage1_window_s
-        << ", \"excess_offset_s\": " << r.stage1_excess_offset_s << ", \"excess_sigma_s\": " << r.stage1_excess_sigma_s << ", \"map_knots_library_rt\": ";
-    list(r.stage1_path_library);
+        << ", \"map\": \"pooled_target_minus_decoy_excess\", \"map_excess\": ";
+    diagnostic(r.stage1_path_excess);
+    out << ", \"window_s\": ";
+    diagnostic(r.stage1_window_s);
+    out << ", \"excess_offset_s\": ";
+    diagnostic(r.stage1_excess_offset_s);
+    out << ", \"excess_sigma_s\": ";
+    diagnostic(r.stage1_excess_sigma_s);
+    out << ", \"map_knots_library_rt\": ";
+    if (r.stage1_diagnostics) list(r.stage1_path_library);
+    else out << "null";
     out << ", \"map_knots_run_rt_s\": ";
-    list(r.stage1_path_run);
+    if (r.stage1_diagnostics) list(r.stage1_path_run);
+    else out << "null";
     out << "},\n"
         << "  \"stage2\": {\"iterations\": " << r.em_iterations << ", \"converged\": " << (r.em_converged ? "true" : "false")
         << ", \"sigma_s\": " << r.em_sigma_s << ", \"mean_peak_responsibility\": " << r.em_presence << ", \"knots_library_rt\": ";

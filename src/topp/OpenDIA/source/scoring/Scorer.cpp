@@ -755,11 +755,23 @@ namespace OpenMS::OpenDIA
       }
       for (auto& t : workers) t.join();
     }
-    for (std::uint8_t k = 0; k < n_folds; ++k)
+    // A data error skips the run, every other error stops the analysis: a fatal error in any fold is rethrown before
+    // a data error of a lower fold, so a RunDataError cannot hide it.
+    std::exception_ptr data_error;
+    for (const auto& error : fold_errors)
     {
-      if (fold_errors[k]) std::rethrow_exception(fold_errors[k]);
-      say(fold_lines[k]);
+      if (!error) continue;
+      try
+      {
+        std::rethrow_exception(error);
+      }
+      catch (const RunDataError&)
+      {
+        if (!data_error) data_error = error;
+      }
     }
+    if (data_error) std::rethrow_exception(data_error);
+    for (std::uint8_t k = 0; k < n_folds; ++k) say(fold_lines[k]);
 
     // W rule: per precursor the window with the largest linear part (ties: lower row) keeps its full score.
     std::uint32_t n_precursors = 0;

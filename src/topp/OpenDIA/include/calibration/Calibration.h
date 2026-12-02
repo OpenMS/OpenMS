@@ -50,6 +50,12 @@ namespace OpenMS::OpenDIA
     /// Measured in the first pass (memory sizing only): median spectrum spacing per precursor and the MS2 RT range.
     double cycle_s = 0.0;
     double run_first_rt = 0.0, run_last_rt = 0.0;
+    /// Stage-1 diagnostics of the first pass, reported again by the windowed pass (which skips stage 1). Without them
+    /// (has_stage1_diagnostics false) the windowed result marks them unavailable instead of reporting zeros.
+    bool has_stage1_diagnostics = false;
+    std::size_t stage1_targets = 0, stage1_decoys = 0;
+    std::vector<double> stage1_path_library, stage1_path_run;
+    double stage1_path_excess = 0.0, stage1_window_s = 0.0, stage1_excess_offset_s = 0.0, stage1_excess_sigma_s = 0.0;
   };
 
   /** @brief Fixed settings of the identification-free run calibration. */
@@ -78,8 +84,10 @@ namespace OpenMS::OpenDIA
     double min_window_s = 30.0;
     /// Paired target-decoy q-value cut for the anchors. As at stage 1, 5 %: the fits on the anchors (monotone RT map with
     /// cross-validated rejection, mass and 1/K0 models with a background term) tolerate that share of chance anchors.
-    /// At 1 % the (decoys + 1) / targets estimate needs 100 targets above the first winning decoy before any anchor
-    /// counts, a floor the panel does not reach on low-load or short-gradient runs that have hundreds of anchors at 2-5 %.
+    /// At 1 % the (decoys + 1) / targets estimate needs at least 100 x (d + 1) target winners at a cutoff with d winning
+    /// decoys (targets ranked below a decoy count too: the q-value is the minimum over deeper cutoffs), so at least 100
+    /// before any anchor counts, a floor the panel does not reach on low-load or short-gradient runs that have hundreds
+    /// of anchors at 2-5 %.
     double anchor_fdr = 0.05;
     // Tolerance multiples of the robust error widths.
     double rt_sigma_multiple = 4.0;
@@ -141,6 +149,9 @@ namespace OpenMS::OpenDIA
     /// Pooled excess map (stage 1): knots, total excess on the path, and the window and RT spread of the anchor search.
     std::vector<double> stage1_path_library, stage1_path_run;
     double stage1_path_excess = 0.0, stage1_window_s = 0.0, stage1_excess_offset_s = 0.0, stage1_excess_sigma_s = 0.0;
+    /// False only for a windowed pass whose window did not carry the first pass's stage-1 diagnostics: the stage-1
+    /// counts, pooled map and spread above are then unavailable (null in the calibration JSON), not measured zeros.
+    bool stage1_diagnostics = true;
     std::size_t em_iterations = 0;
     bool em_converged = false;
     double em_sigma_s = 0.0; ///< Fixed model width in seconds (em_sigma_fraction x run duration).
@@ -155,9 +166,13 @@ namespace OpenMS::OpenDIA
     // Final models.
     RTMap rt_map;
     double rt_p50_s = 0.0, rt_p95_s = 0.0, rt_p99_s = 0.0;
-    /// RT error of an arbitrary precursor: the Gaussian width of a signal-plus-background fit to all stage-3 target
-    /// winners' residuals to rt_map (background shape from the decoy winners). Not selected for small residuals, unlike
-    /// the anchors behind rt_map.sigma. Equals rt_map.sigma when the fit is not possible.
+    /// RT error of an arbitrary precursor: the Gaussian width of a signal-plus-background fit to the residuals of the
+    /// stage-3 target winners inside the map's support whose score reaches the decoy winners' SPREAD_DECOY_QUANTILE and
+    /// whose residual is within the stage-3 half window. A target's residual is taken to rt_map, an anchor's to the
+    /// held-out map of the other folds where available (the isotonic map interpolates its own anchors). The background
+    /// shape comes from the decoy winners inside the support (their residuals to the stage-3 search centre).
+    /// Selected on score, not for small residuals, unlike the anchors behind rt_map.sigma. Equals rt_map.sigma when the
+    /// fit is not possible.
     double rt_spread_s = 0.0;
     double rt_spread_offset_s = 0.0; ///< Offset of that Gaussian from rt_map (0 when not fitted).
     double rt_spread_share = 0.0; ///< Share of the target winners in the Gaussian (0 when not fitted).

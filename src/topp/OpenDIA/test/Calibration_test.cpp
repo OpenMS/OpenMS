@@ -541,8 +541,28 @@ int main()
     {
       early_unsupported += anchor.used && anchor.library_rt < 20.0;
     }
+    // A window without the first pass's stage-1 diagnostics reports them as unavailable (null), not as zeros.
+    {
+      require(!unsupported.stage1_diagnostics, "windowed pass without stage-1 diagnostics marked available");
+      std::ostringstream json;
+      OpenDIA::writeCalibrationJSON(unsupported, options, json);
+      require(json.str().find("\"stage1\": {\"targets\": null") != std::string::npos &&
+              json.str().find("\"map_excess\": null") != std::string::npos, "unavailable stage-1 diagnostics not null in JSON");
+      std::istringstream in(json.str());
+      OpenDIA::readCalibrationRT(in, "windowed");
+    }
     window.support_low = 40.0;
+    // The first pass's stage-1 diagnostics are carried into the windowed result (they do not change the search).
+    window.has_stage1_diagnostics = true;
+    window.stage1_targets = 123;
+    window.stage1_path_excess = 4.5;
+    window.stage1_excess_sigma_s = 6.5;
+    window.stage1_path_library = {0.0, 100.0};
+    window.stage1_path_run = {run_start, run_end};
     const auto supported = run_windowed(window);
+    require(supported.stage1_diagnostics && supported.stage1_targets == 123 && supported.stage1_path_excess == 4.5 &&
+            supported.stage1_excess_sigma_s == 6.5 && supported.stage1_path_run.size() == 2,
+            "windowed pass did not keep the first pass's stage-1 diagnostics");
     std::size_t early_supported = 0;
     for (const auto& anchor : supported.anchors)
     {

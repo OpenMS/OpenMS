@@ -833,7 +833,8 @@ protected:
       }
       return count;
     };
-    const auto countEntities = [](const std::vector<OpenDIA::QuantifiedEntity>& entities, std::size_t run, double cut, bool global)
+    // Per run: the reports' pass flag (selected inference context and global q-value). Overall: the global q-value.
+    const auto countEntities = [&](const std::vector<OpenDIA::QuantifiedEntity>& entities, std::size_t run, double cut, bool global)
     {
       std::size_t count = 0;
       for (const auto& entity : entities)
@@ -844,7 +845,7 @@ protected:
         {
           for (const auto& entity_run : entity.runs)
           {
-            if (entity_run.run == run && entity_run.q_value <= cut)
+            if (entity_run.run == run && OpenDIA::entityRunPasses(entity, entity_run, cut, reporting))
             {
               pass = true;
               break;

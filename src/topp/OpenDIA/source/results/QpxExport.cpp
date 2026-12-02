@@ -688,23 +688,27 @@ void writeQpxDataset(const std::string& directory,
     std::optional<std::vector<std::string>> gene_names;
     bool parsed = false;
   };
-  std::vector<std::uint8_t> used(library.precursors.size(), 0);
+  // Parsed values only for precursors with a window: a compact slot per used precursor, not a record per library entry.
+  constexpr std::uint32_t NO_SLOT = std::numeric_limits<std::uint32_t>::max();
+  std::vector<std::uint32_t> slot(library.precursors.size(), NO_SLOT);
+  std::vector<std::uint32_t> used_precursors;
   for (const auto& run : runs)
     for (const auto& w : run.windows)
     {
       if (w.precursor >= library.precursors.size()) throw std::out_of_range("OpenDIA QPX: precursor index out of range");
-      used[w.precursor] = 1;
+      if (slot[w.precursor] != NO_SLOT) continue;
+      slot[w.precursor] = static_cast<std::uint32_t>(used_precursors.size());
+      used_precursors.push_back(w.precursor);
     }
-  std::vector<PrecursorValues> precursor_values(library.precursors.size());
+  std::vector<PrecursorValues> precursor_values(used_precursors.size());
   {
     std::exception_ptr error;
 #pragma omp parallel for schedule(dynamic, 1024)
-    for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(library.precursors.size()); ++i)
+    for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(used_precursors.size()); ++i)
     {
-      if (! used[i]) continue;
       try
       {
-        const auto& p = library.precursors[i];
+        const auto& p = library.precursors[used_precursors[i]];
         auto& v = precursor_values[i];
         // A sequence with an unknown modification must not abort the export. QPX requires sequence and
         // peptidoform, so they keep the source text for such a precursor. calculated_mz is nullable here
@@ -742,6 +746,18 @@ void writeQpxDataset(const std::string& directory,
   for (std::ptrdiff_t g = 0; g < static_cast<std::ptrdiff_t>(quant.protein_groups.size()); ++g)
     group_accessions[g] = groupAccessions(quant.protein_groups[g], decoy_prefix, target_accessions);
   const auto kept = [](float score) { return std::isfinite(score) && score > CrossFitScorer::NOT_KEPT; };
+  // Protein groups with evidence per run (sparse, from the groups' run evidence), so a run visits only its own groups.
+  std::vector<std::vector<std::uint32_t>> run_groups(runs.size());
+  for (std::size_t g = 0; g < quant.protein_groups.size(); ++g)
+    for (const auto& evidence : quant.protein_groups[g].runs)
+    {
+      if (evidence.run >= runs.size()) throw std::out_of_range("OpenDIA QPX: protein group run index out of range");
+      auto& groups = run_groups[evidence.run];
+      if (groups.empty() || groups.back() != g) groups.push_back(static_cast<std::uint32_t>(g)); // once per group and run
+    }
+  // pg_id of a group in the current run; pg_id_run[g] names the run it was computed for (no evidence there otherwise).
+  std::vector<std::int64_t> pg_ids(quant.protein_groups.size(), 0);
+  std::vector<std::size_t> pg_id_run(quant.protein_groups.size(), std::numeric_limits<std::size_t>::max());
   std::unordered_set<std::int64_t> ids;
   std::set<std::string> run_names;
   for (std::size_t r = 0; r < runs.size(); ++r)
@@ -750,18 +766,23 @@ void writeQpxDataset(const std::string& directory,
     if (! run_names.insert(runName(run.run)).second) throw std::runtime_error("OpenDIA QPX: duplicate run_file_name " + runName(run.run));
     const auto best = winners(library, run);
     const std::string run_file_name = runName(run.run);
-    // pg_id of each protein group with evidence in this run.
-    std::vector<std::int64_t> pg_ids(quant.protein_groups.size(), 0);
+    {
+      const auto& groups = run_groups[r];
 #pragma omp parallel for schedule(dynamic, 256)
-    for (std::ptrdiff_t g = 0; g < static_cast<std::ptrdiff_t>(quant.protein_groups.size()); ++g)
-      if (entityRun(quant.protein_groups[g], r)) pg_ids[g] = QPXIdentity::pgId(group_accessions[g], {run_file_name}, std::string("LFQ"));
+      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(groups.size()); ++i)
+      {
+        const std::uint32_t g = groups[i];
+        pg_ids[g] = QPXIdentity::pgId(group_accessions[g], {run_file_name}, std::string("LFQ"));
+        pg_id_run[g] = r;
+      }
+    }
     for (std::size_t chunk = 0; chunk < run.windows.size(); chunk += CHUNK_SIZE)
     {
       const std::size_t chunk_end = std::min(run.windows.size(), chunk + CHUNK_SIZE);
       const auto chunk_ids = featureIds(library, run, chunk, chunk_end, ids);
       const auto window = [&](std::size_t k) -> const RunWindow& { return run.windows[chunk + k]; };
       const auto precursor = [&](std::size_t k) -> const AnalysisLibrary::Precursor& { return library.precursors[window(k).precursor]; };
-      const auto values = [&](std::size_t k) -> const PrecursorValues& { return precursor_values[window(k).precursor]; };
+      const auto values = [&](std::size_t k) -> const PrecursorValues& { return precursor_values[slot[window(k).precursor]]; };
       const auto winner = [&](std::size_t k) { return best[window(k).precursor] == chunk + k; };
       const auto peptide = [&](std::size_t k) -> const QuantifiedEntity* {
         const auto p = window(k).precursor;
@@ -943,7 +964,7 @@ void writeQpxDataset(const std::string& directory,
            for (std::size_t k = begin; k < end; ++k)
            {
              const auto g = group_index(k);
-             if (g == std::numeric_limits<std::size_t>::max() || ! entityRun(quant.protein_groups[g], r))
+             if (g == std::numeric_limits<std::size_t>::max() || pg_id_run[g] != r)
              {
                check(list.AppendNull());
                continue;
@@ -956,7 +977,7 @@ void writeQpxDataset(const std::string& directory,
     }
   }
   std::size_t unparsed_precursors = 0;
-  for (std::size_t i = 0; i < used.size(); ++i) unparsed_precursors += used[i] && ! precursor_values[i].parsed;
+  for (const auto& v : precursor_values) unparsed_precursors += ! v.parsed;
   std::vector<PrecursorValues>().swap(precursor_values);
   feature.close();
   if (unparsed_precursors != 0)

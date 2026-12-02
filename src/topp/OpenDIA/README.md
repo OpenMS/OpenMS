@@ -15,7 +15,8 @@ The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `c
 
 The default `-debug 0` output is a concise run summary. It reports library construction or loading, run progress,
 calibration anchors and fit quality, calibrated RT/mass/mobility tolerances, candidate search and scoring totals,
-one-percent-FDR precursor/peptide/protein counts and output timing. The `Overall` line reports `run_seconds`. This
+precursor/peptide/protein counts at the reporting q-value cuts (`-report:q`, `-report:peptide_q`,
+`-report:protein_q`; 1 % by default) and output timing. The `Overall` line reports `run_seconds`. This
 value is the sum of the per-run analysis times. It does not include library preparation, QPX export or report
 writing. Use `-debug 1` through
 `-debug 9` for stage details without memory diagnostics, or `-debug 10` for the full diagnostic log including memory

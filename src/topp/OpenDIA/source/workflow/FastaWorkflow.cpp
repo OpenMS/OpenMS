@@ -290,9 +290,19 @@ namespace OpenMS::OpenDIA
       paths.survey = keyedPath(stem, ".survey.", survey_key, ".tsv");
       const std::string features_path = keyedPath(stem, ".survey.features.", survey_key, ".tsv");
       const bool survey_cached = cached(paths.survey, survey_key) && (!options.survey_features || cached(features_path, survey_key));
+      // Runs that added no survey evidence (RunDataError), kept beside the survey so a reused survey reports them too.
+      const std::string skipped_path = paths.survey + ".skipped";
       if (survey_cached)
       {
         say("FASTA survey: reusing " + paths.survey);
+        std::ifstream skipped(skipped_path);
+        for (std::string line; std::getline(skipped, line);)
+        {
+          const auto tab = line.find('\t');
+          if (tab == std::string::npos) continue;
+          say("WARNING: FASTA survey: run " + fs::path(line.substr(0, tab)).filename().string() +
+              " failed and adds no survey evidence (cached survey): " + line.substr(tab + 1));
+        }
       }
       else
       {
@@ -321,6 +331,7 @@ namespace OpenMS::OpenDIA
           features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
         }
         std::size_t surveyed = 0;
+        std::vector<std::pair<std::string, std::string>> skipped_runs;
         for (std::size_t r = 0; r < runs.size(); ++r)
         {
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
@@ -337,6 +348,7 @@ namespace OpenMS::OpenDIA
             // The survey statistic then comes from the other runs.
             say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
             if (r + 1 == runs.size() && surveyed == 0) throw;
+            skipped_runs.emplace_back(runs[r], error.what());
             continue;
           }
           ++surveyed;
@@ -385,6 +397,20 @@ namespace OpenMS::OpenDIA
         }
         fs::remove(paths.survey + ".key");
         fs::rename(partial, paths.survey);
+        fs::remove(skipped_path);
+        if (!skipped_runs.empty())
+        {
+          // One line per run: path, tab, reason (tabs and line breaks in either become spaces).
+          const auto field = [](std::string text)
+          {
+            std::replace_if(text.begin(), text.end(), [](char c) { return c == '\t' || c == '\n' || c == '\r'; }, ' ');
+            return text;
+          };
+          std::ofstream skipped(skipped_path);
+          for (const auto& [run, reason] : skipped_runs) skipped << field(run) << '\t' << field(reason) << '\n';
+          skipped.close();
+          if (!skipped) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, skipped_path);
+        }
         writeKey(paths.survey, survey_key);
         if (options.survey_features) writeKey(features_path, survey_key);
       }
