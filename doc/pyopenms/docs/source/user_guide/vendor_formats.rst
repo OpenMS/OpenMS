@@ -1,19 +1,20 @@
 Vendor Formats
 ==============
 
-pyOpenMS reads two vendor formats directly, without a conversion to :term:`mzML`: Thermo Fisher
-``.raw`` files and Bruker timsTOF ``.d`` directories. The pyOpenMS wheels include both readers.
-A pyOpenMS built from source has them only if OpenMS was built with ``WITH_THERMO_RAW`` and
-``WITH_OPENTIMS`` (the default), so code that may run on such a build should check for them:
+pyOpenMS reads three vendor formats directly, without a conversion to :term:`mzML`: Thermo Fisher
+``.raw`` files, Bruker timsTOF ``.d`` directories and SCIEX TripleTOF SWATH ``.wiff`` files. The
+pyOpenMS wheels include all three readers. A pyOpenMS built from source has them only if OpenMS was
+built with ``WITH_THERMO_RAW``, ``WITH_OPENTIMS`` and ``WITH_SCIEX_WIFF`` (the default), so code that
+may run on such a build should check for them:
 
 .. code-block:: python
     :linenos:
 
     import pyopenms as oms
 
-    print(hasattr(oms, "ThermoRawFile"), hasattr(oms, "BrukerTimsFile"))
+    print(hasattr(oms, "ThermoRawFile"), hasattr(oms, "BrukerTimsFile"), hasattr(oms, "SciexWiffFile"))
 
-The examples below read ``my_run.raw`` and ``my_run.d``; use one of your own files instead.
+The examples below read ``my_run.raw``, ``my_run.d`` and ``my_run.wiff``; use one of your own files instead.
 
 Thermo Fisher .raw
 ******************
@@ -119,3 +120,35 @@ Bruker's SDK is not needed: m/z and ion mobility are computed from the calibrati
 file. If Bruker's SDK library (``timsdata.dll`` or ``libtimsdata.so``) is installed, set
 ``config.bruker_sdk_path``, or the environment variable ``OPENMS_BRUKER_SDK_PATH``, to its path
 to convert ion mobility with Bruker's own code.
+
+SCIEX .wiff (TripleTOF SWATH)
+*****************************
+
+:py:class:`~.SciexWiffFile` reads the ``.wiff`` files of SCIEX TripleTOF instruments that were
+acquired in SWATH (DIA) mode. The spectra themselves are stored in a second file, the ``.wiff.scan``,
+which must lie next to the ``.wiff`` file under the same name (``my_run.wiff`` and
+``my_run.wiff.scan``). No SCIEX software or runtime is needed:
+
+.. code-block:: python
+    :linenos:
+
+    reader = oms.SciexWiffFile()
+    print(reader.scanFilePath("my_run.wiff"))  # my_run.wiff.scan
+    exp = oms.MSExperiment()
+    reader.load("my_run.wiff", exp)
+
+The experiment holds the :term:`MS1` and SWATH :term:`MS2` spectra in the order in which they were
+acquired. The precursor of each :term:`MS2` spectrum is the centre of its SWATH window, with the
+isolation window offsets set to half its width, so OpenSWATH can use the data as it is. The native IDs
+have the form ``sample=1 period=1 cycle=<c> experiment=<e>``, as with msconvert.
+
+The time-of-flight profile data are always centroided. The centroider is the one of the `andes
+<https://github.com/bigbio/andes>`_ project, from which the reader is ported; the intensity of a peak
+is the area of its profile peak, so it differs from the intensities that SCIEX software (and msconvert
+with vendor peak picking) report. ``transform`` streams the spectra to a consumer instead of loading
+them all, and :py:class:`~.FileHandler` reads ``.wiff`` files like any other format.
+``SciexWiffFile.isWiff(path)`` tells, without reading more than the first bytes, whether a path is
+a ``.wiff`` file the reader can open.
+
+Not supported are data-dependent (IDA) runs, triple quadrupole and QTRAP data, ZenoTOF ``.wiff2``
+files and compressed ``.wiff`` files; convert them with msconvert.

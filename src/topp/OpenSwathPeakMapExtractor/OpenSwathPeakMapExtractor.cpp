@@ -45,7 +45,9 @@ containing one row per extracted precursor or transition with compressed
 parallel arrays for m/z, RT, ion mobility, and intensity.
 
 The tool supports:
- - single-file and multi-run mzML / sqMass / Bruker TDF style OpenSWATH input
+ - single-file and multi-run mzML / sqMass / Bruker TDF style OpenSWATH input, and Thermo .raw
+   (requires WITH_THERMO_RAW) and SCIEX TripleTOF SWATH .wiff files (requires WITH_SCIEX_WIFF; the
+   .wiff.scan must lie next to the .wiff, see FileConverter)
  - transition libraries in TraML / TSV / PQP / OSWPQ
  - optional RT normalization and auto-iRT calibration
  - user-provided or auto-estimated extraction windows
@@ -77,6 +79,9 @@ protected:
 #endif
 #ifdef WITH_THERMO_RAW
     in_formats.push_back("raw");
+#endif
+#ifdef WITH_SCIEX_WIFF
+    in_formats.push_back("wiff");
 #endif
     setValidFormats_("in", in_formats);
 

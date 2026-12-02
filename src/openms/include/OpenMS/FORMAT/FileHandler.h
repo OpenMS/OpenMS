@@ -218,6 +218,9 @@ public:
       Bruker .d directories and .d.zip archives (OpenMS built with WITH_OPENTIMS): the MS levels and the RT and ion mobility ranges are passed to the reader,
       which selects the spectra by their RT (a DDA MS2 spectrum is built from all of its frames) and skips the DDA precursors isolated outside the ion
       mobility range, so the frames they exclude are not decoded; all options are then applied to the loaded spectra.
+      SCIEX .wiff files (TripleTOF SWATH; OpenMS built with WITH_SCIEX_WIFF; the .wiff.scan must lie next to the .wiff) are read
+      by SciexWiffFile, always centroided by OpenMS (see SciexWiffFile); the reader takes no options, so all PeakFileOptions
+      are applied to the loaded spectra.
       The ion mobility range (PeakFileOptions::setIMRange()) is applied to the data of every format here; the format readers themselves ignore it.
 
       @exception Exception::FileNotFound is thrown if the file could not be opened
@@ -233,7 +236,10 @@ public:
       The consumer receives IMSDataConsumer::setExpectedSize() and IMSDataConsumer::setExperimentalSettings()
       first, then the spectra and chromatograms. Supported are mzML (MzMLFile::transform), mzXML
       (MzXMLFile::transform), Thermo .raw (ThermoRawFile::transform, OpenMS built with WITH_THERMO_RAW) and
-      Bruker timsTOF .d directories and .d.zip archives (BrukerTimsFile::transform, OpenMS built with WITH_OPENTIMS).
+      Bruker timsTOF .d directories and .d.zip archives (BrukerTimsFile::transform, OpenMS built with WITH_OPENTIMS)
+      and SCIEX .wiff files (SciexWiffFile::transform, OpenMS built with WITH_SCIEX_WIFF; all options are applied to
+      each spectrum on its way to the consumer, and the number of spectra passed to IMSDataConsumer::setExpectedSize()
+      ignores the selection).
       The PeakFileOptions are applied as by loadExperiment(); .raw files are read centroided and with the
       scan-level options passed to the reader, as by loadExperiment(). For .d data the reader skips the frames
       the options exclude, as for loadExperiment(), and every spectrum is then filtered on its way to the
@@ -519,7 +525,8 @@ private:
       MS levels, retention times and DDA precursors the options exclude, so that this data
       is not decoded; the filters here make the result exact (the reader's ranges are
       inclusive). Thermo .raw: the scan-level filters are passed to ThermoRawFile, only the
-      per-peak filters are applied here. Filters MS level, RT range, precursor m/z range,
+      per-peak filters are applied here. SCIEX .wiff: the reader takes no options, all filters
+      are applied here. Filters MS level, RT range, precursor m/z range,
       ion mobility range, per-peak m/z and intensity ranges, and strips peak data when
       metadata-only is requested or fill-data is off. transformExperiment() applies the same
       filters to each spectrum. Calls updateRanges() at the end.

@@ -75,6 +75,10 @@
 #include <OpenMS/FORMAT/ThermoRawFile.h>
 #endif
 
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/FORMAT/SciexWiffFile.h>
+#endif
+
 #include <cstdint>
 #include <functional>
 #include <cstring>
@@ -398,6 +402,17 @@ namespace OpenMS
       return FileTypes::UNKNOWN; // .d format requires WITH_OPENTIMS
     }
 #endif
+
+    if (type == FileTypes::WIFF)
+    {
+#ifdef WITH_SCIEX_WIFF
+      // A SCIEX .wiff is a Compound File Binary (OLE2) container: anything else named .wiff is unknown. The companion
+      // .wiff.scan is looked for by the reader, which reports it if it is missing.
+      return SciexWiffFile::isWiff(normalized) ? FileTypes::WIFF : FileTypes::UNKNOWN;
+#else
+      return FileTypes::UNKNOWN; // .wiff requires WITH_SCIEX_WIFF
+#endif
+    }
 
     if (type == FileTypes::MZPEAK)
     {
@@ -1167,6 +1182,19 @@ namespace OpenMS
       break;
 #endif
 
+#ifdef WITH_SCIEX_WIFF
+      case FileTypes::WIFF:
+      {
+        // SciexWiffFile reads the .wiff and its .wiff.scan companion (always centroided) and takes no options, so all
+        // PeakFileOptions (MS levels, RT, precursor m/z, m/z, intensity, metadata only) are applied after loading.
+        SciexWiffFile f;
+        f.setLogType(log);
+        f.load(filename, exp);
+        applyPostLoadOptions_(exp);
+      }
+      break;
+#endif
+
       default:
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, "type is not supported for loading experiments");
@@ -1174,7 +1202,8 @@ namespace OpenMS
     }
     // The ion mobility range, which the readers of the other formats ignore (applyPostLoadOptions_() applies it with the rest;
     // for mzML it is applied above, before the SRM spectra are converted to chromatograms)
-    if (options_.hasIMRange() && type != FileTypes::BRUKER_TDF && type != FileTypes::RAW && type != FileTypes::MZPEAK)
+    if (options_.hasIMRange() && type != FileTypes::BRUKER_TDF && type != FileTypes::RAW && type != FileTypes::MZPEAK
+        && type != FileTypes::WIFF)
     {
       if (type != FileTypes::MZML) { filterSpectra(exp, [this](MSSpectrum& s) { return applyIMRange(options_, s); }); }
       exp.updateRanges();
@@ -1253,6 +1282,19 @@ namespace OpenMS
         BrukerTimsFile f;
         f.setLogType(log);
         f.transform(filename, &forward, brukerConfig(options_, filename));
+      }
+      break;
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+      case FileTypes::WIFF:
+      {
+        // The reader takes no options: all of them are applied to each spectrum, as loadExperiment() applies them to
+        // the loaded experiment.
+        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); });
+        SciexWiffFile f;
+        f.setLogType(log);
+        f.transform(filename, &forward);
       }
       break;
 #endif

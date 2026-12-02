@@ -185,6 +185,32 @@ public:
 
 #endif
 
+#ifdef WITH_SCIEX_WIFF
+    /**
+      @brief Loads a SWATH run from a SCIEX .wiff file (TripleTOF; the .wiff.scan must lie next to it)
+
+      Like loadThermoRaw(): a first pass streams the spectra without their peaks to determine the SWATH
+      windows, then SciexWiffFile::transform() (through FileHandler::transformExperiment()) streams the
+      centroided spectra into the SWATH consumer (and @p plugin_consumer). The run is therefore never held
+      in memory as a whole (except with readoptions "normal", which keeps the SWATH maps in memory), but
+      its spectra are decoded twice.
+
+      @param[in] file Path to a SCIEX .wiff file
+      @param[in] tmp Temporary directory (for readoptions "cache" and "split")
+      @param[out] exp_meta Run metadata and the spectra without peaks
+      @param[in] readoptions "normal" (in-memory), "cache" (disk-cached) or "split" (mzML per window)
+      @param[in] plugin_consumer Optional consumer that also receives every spectrum
+      @return Swath maps for MS2 and MS1 (empty for "split")
+
+      @throws Exception::IllegalArgument for readoptions "onDisc", which .wiff input does not support
+    */
+    std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string& file,
+                                                   const std::string& tmp,
+                                                   std::shared_ptr<ExperimentalSettings>& exp_meta,
+                                                   const std::string& readoptions = "normal",
+                                                   Interfaces::IMSDataConsumer* plugin_consumer = nullptr);
+#endif
+
     /**
       @brief SWATH maps that read the spectra on access from a random-access experiment ("onDisc")
 

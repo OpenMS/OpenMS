@@ -8,6 +8,7 @@
 
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/TestFileValidation.h>
+#include <OpenMS/CompoundFileTestWriter.h>
 #include <OpenMS/test_config.h>
 
 ///////////////////////////
@@ -102,6 +103,10 @@ TEST_EQUAL(tmp.getTypeByFileName("sample.d"), FileTypes::BRUKER_TDF)
 TEST_EQUAL(tmp.getTypeByFileName("sample.d.zip"), FileTypes::BRUKER_TDF)
 TEST_EQUAL(tmp.getTypeByFileName("/data/run 1.d.zip"), FileTypes::BRUKER_TDF)
 TEST_EQUAL(tmp.getTypeByFileName("plain_archive.zip"), FileTypes::UNKNOWN) // a plain .zip is not a Bruker .d
+// SCIEX .wiff: by name only; its .wiff.scan companion is no type of its own
+TEST_EQUAL(tmp.getTypeByFileName("run.wiff"), FileTypes::WIFF)
+TEST_EQUAL(tmp.getTypeByFileName("/data/RUN 1.WIFF"), FileTypes::WIFF)
+TEST_EQUAL(tmp.getTypeByFileName("run.wiff.scan"), FileTypes::UNKNOWN)
 END_SECTION
 
 START_SECTION((static bool hasValidExtension(const std::string& filename, const FileTypes::Type type)))
@@ -174,6 +179,29 @@ START_SECTION((static FileTypes::Type getType(const std::string &filename)))
     { std::ofstream os(dzip.c_str(), std::ios::binary); os << std::string("PK\005\006", 4) << std::string(18, '\0'); }
     TEST_EQUAL(tmp.getType(dzip), FileTypes::UNKNOWN)
     File::remove(dzip);
+  }
+
+  // .wiff: a SCIEX WIFF file is a Compound File Binary (OLE2) container, which getType() checks for (WITH_SCIEX_WIFF)
+  {
+    std::string wiff_base;
+    NEW_TMP_FILE(wiff_base)
+    const std::string wiff = wiff_base + ".wiff";
+    { std::ofstream os(wiff.c_str(), std::ios::binary); os << "not a compound file"; }
+    TEST_EQUAL(tmp.getType(wiff), FileTypes::UNKNOWN)
+    File::remove(wiff);
+
+    Test::CompoundFileTestWriter writer;
+    writer.addStream("/SampleSubtree/Sample1/Idx", std::vector<std::uint8_t>(16, 0));
+    writer.write(wiff);
+#ifdef WITH_SCIEX_WIFF
+    TEST_EQUAL(tmp.getType(wiff), FileTypes::WIFF)
+#else
+    TEST_EQUAL(tmp.getType(wiff), FileTypes::UNKNOWN) // .wiff requires WITH_SCIEX_WIFF
+#endif
+    // a .wiff is no allowed type for a reader of mzML only
+    PeakMap wiff_exp;
+    TEST_EXCEPTION(Exception::ParseError, FileHandler().loadExperiment(wiff, wiff_exp, {FileTypes::MZML}))
+    File::remove(wiff);
   }
 
   TEST_EXCEPTION(Exception::FileNotFound, tmp.getType("/bli/bla/bluff"))

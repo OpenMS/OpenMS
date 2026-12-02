@@ -23,6 +23,7 @@ BedRModFile.h
 Bzip2Ifstream.h
 CachedMzML.h
 ChromeleonFile.h
+CompoundFileReader.h
 CVMappingFile.h
 ConsensusXMLFile.h
 ControlledVocabulary.h
@@ -144,6 +145,10 @@ endif()
 
 if (WITH_THERMO_RAW)
   list(APPEND sources_list_h OnDiscThermoRawExperiment.h ThermoRawFile.h)
+endif()
+
+if (WITH_SCIEX_WIFF)
+  list(APPEND sources_list_h SciexWiffFile.h)
 endif()
 
 ### add path to the filenames

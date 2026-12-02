@@ -482,6 +482,11 @@ function(openms_install_vendored_licenses)
   if(OPENMS_ENABLE_MZPEAK)
     _openms_install_vendored_license(mzpeak "${_openms}/thirdparty/mzpeak/LICENSE")
   endif()
+  ## The SCIEX .wiff reader is a port of the one of andes (Apache License 2.0), whose notice has to
+  ## accompany it; README.txt also acknowledges OpenSXRaw, on whose format documentation it builds.
+  if(WITH_SCIEX_WIFF)
+    _openms_install_vendored_license(andes "${_texts}/andes/README.txt" "${_texts}/andes/LICENSE.txt")
+  endif()
   ## HiGHS fetched by FetchContent is linked statically, so no other step installs its
   ## license: openms_install_vcpkg_licenses() covers vcpkg ports, and the wheel's license
   ## collection covers shared libraries. A HiGHS from vcpkg or the system is found by

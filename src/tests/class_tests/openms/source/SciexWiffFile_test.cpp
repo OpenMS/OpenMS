@@ -1,0 +1,1114 @@
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
+// $Maintainer: Timo Sachsenberg $
+// $Authors: Timo Sachsenberg $
+// --------------------------------------------------------------------------
+
+#include <OpenMS/config.h>
+
+#ifdef WITH_SCIEX_WIFF
+
+#include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/test_config.h>
+
+///////////////////////////
+#include <OpenMS/FORMAT/SciexWiffFile.h>
+#include <OpenMS/FORMAT/HANDLERS/SciexWiffDecoder.h>
+///////////////////////////
+
+#include <OpenMS/CompoundFileTestWriter.h>
+#include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/FORMAT/CompoundFileReader.h>
+#include <OpenMS/FORMAT/DATAACCESS/MSDataStoringConsumer.h>
+#include <OpenMS/FORMAT/MzMLFile.h>
+#include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/METADATA/DataProcessing.h>
+#include <OpenMS/METADATA/Precursor.h>
+#include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/TempFiles.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace OpenMS;
+using namespace OpenMS::Internal;
+
+// Ports the tests of the andes native SCIEX reader (https://github.com/bigbio/andes, PR 627, Apache-2.0):
+// the unit tests of crates/input/src/sciex/{wiff,scan,reader}.rs and crates/input/tests/sciex_wiff.rs, with the
+// same fixtures and expected values, plus checks of the OpenMS metadata.
+
+namespace
+{
+  using Bytes = std::vector<std::uint8_t>;
+  using Streams = std::vector<std::pair<std::string, Bytes>>;
+
+  void putU16(Bytes& b, std::size_t at, std::uint16_t v)
+  {
+    for (int k = 0; k < 2; ++k) b.at(at + k) = static_cast<std::uint8_t>(v >> (8 * k));
+  }
+
+  void putU32(Bytes& b, std::size_t at, std::uint32_t v)
+  {
+    for (int k = 0; k < 4; ++k) b.at(at + k) = static_cast<std::uint8_t>(v >> (8 * k));
+  }
+
+  void putF64(Bytes& b, std::size_t at, double d)
+  {
+    std::uint64_t v;
+    std::memcpy(&v, &d, sizeof(v));
+    for (int k = 0; k < 8; ++k) b.at(at + k) = static_cast<std::uint8_t>(v >> (8 * k));
+  }
+
+  void putF32(Bytes& b, std::size_t at, float f)
+  {
+    std::uint32_t v;
+    std::memcpy(&v, &f, sizeof(v));
+    putU32(b, at, v);
+  }
+
+  void append(Bytes& b, std::initializer_list<std::uint8_t> bytes)
+  {
+    b.insert(b.end(), bytes.begin(), bytes.end());
+  }
+
+  void appendU32(Bytes& b, std::uint32_t v)
+  {
+    b.resize(b.size() + 4);
+    putU32(b, b.size() - 4, v);
+  }
+
+  void appendF32(Bytes& b, float f)
+  {
+    b.resize(b.size() + 4);
+    putF32(b, b.size() - 4, f);
+  }
+
+  /// The quadratic calibration of the andes tests
+  SciexWiffDecoder::TofCalibration testCal()
+  {
+    return SciexWiffDecoder::TofCalibration{0.0007018860047, -14.661869181, 0.025};
+  }
+
+  SciexWiffDecoder::IdxRecord idxRecord(std::uint64_t scan_offset, std::uint64_t scan_size)
+  {
+    SciexWiffDecoder::IdxRecord r;
+    r.scan_offset = scan_offset;
+    r.scan_size = scan_size;
+    return r;
+  }
+
+  /// The what() text of the Exception::ParseError thrown by @p f, or "<no ParseError>"
+  std::string parseErrorOf(const std::function<void()>& f)
+  {
+    try
+    {
+      f();
+    }
+    catch (const Exception::ParseError& e)
+    {
+      return e.what();
+    }
+    catch (...)
+    {
+      return "<other exception>";
+    }
+    return "<no ParseError>";
+  }
+
+  bool contains(const std::string& s, const std::string& part)
+  {
+    return s.find(part) != std::string::npos;
+  }
+
+  /// Writes a compound file holding @p streams to @p path
+  void writeCompoundFile(const std::string& path, const Streams& streams, unsigned version = 3)
+  {
+    Test::CompoundFileTestWriter w(version);
+    for (const auto& [p, data] : streams) w.addStream(p, data);
+    w.write(path);
+  }
+
+  /// andes wiff.rs streams_without_swath_method: a two-experiment run (MS1, then MS2) with no SWATHMethod, as in
+  /// a data-dependent acquisition
+  Streams streamsWithoutSwathMethod()
+  {
+    Bytes idx(SciexWiffDecoder::IDX_HEADER_BYTES + SciexWiffDecoder::IDX_RECORD_BYTES, 0);
+    putU32(idx, SciexWiffDecoder::IDX_HEADER_BYTES + 4, 8);
+    Bytes tdc(72, 0);
+    putF64(tdc, 32, SciexWiffDecoder::DEFAULT_TDC_BIN_NS);
+    Bytes tof(SciexWiffDecoder::TOF_HEADER_BYTES, 0);
+    putF64(tof, 32, 0.0007018860047);
+    putF64(tof, 40, -14.661869181);
+    Bytes ps(78, 0);
+    putU32(ps, 0x4A, 2);
+    Bytes eh0(180, 0);
+    putU32(eh0, 0xB0, 1);
+    Bytes eh1(180, 0);
+    putU32(eh1, 0xB0, 2);
+    return {
+      {"/SampleSubtree/Sample1/Idx", idx},
+      {"/SampleSubtree/Sample1/TDCInfo", tdc},
+      {"/SampleSubtree/Sample1/TOFCalibrationData", tof},
+      {"/MethodSubtree/Method1/DeviceMethod0/Period0/PeriodStream", ps},
+      {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment0/ExperimentHeader", eh0},
+      {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment1/ExperimentHeader", eh1},
+    };
+  }
+
+  /// andes wiff.rs streams_with_one_swath_window: plus a SWATHMethod with one window, so the MS2 experiment has an isolation window
+  Streams streamsWithOneSwathWindow()
+  {
+    Bytes sw(40 + 20, 0);
+    putU16(sw, 38, 1);
+    putF64(sw, 40, 399.5);
+    putF64(sw, 48, 406.5);
+    Streams streams = streamsWithoutSwathMethod();
+    streams.emplace_back("/MethodSubtree/Method1/DeviceMethod0/SWATHMethod", sw);
+    return streams;
+  }
+
+  /// Opens the compound file of @p streams (written to @p path) and reads its metadata
+  SciexWiffDecoder::Metadata loadMetadataOf(const std::string& path, const Streams& streams)
+  {
+    writeCompoundFile(path, streams);
+    CompoundFileReader cfb(path);
+    return SciexWiffDecoder::loadMetadata(cfb);
+  }
+
+  /// andes tests/sciex_wiff.rs write_synthetic_wiff_pair: one cycle of a SWATH run, an MS1 scan (one peak) and an MS2
+  /// scan (one peak) with a 399.5-406.5 isolation window and collision energy 22.05 eV. Returns the .wiff path.
+  std::string writeSyntheticWiffPair(const std::string& dir, unsigned cfb_version = 3, bool with_scan_file = true)
+  {
+    const std::string wiff_path = dir + "/synthetic.wiff";
+    const std::string scan_path = dir + "/synthetic.wiff.scan";
+
+    const double a = 0.0007018860047;
+    const double b = -14.661869181;
+    const double dt_bin = 0.025;
+
+    Bytes blk0;
+    appendU32(blk0, 1201760);
+    append(blk0, {0x7d, 0xe8, 0x03});
+    append(blk0, {0x7d, 0xb8, 0x0b});
+    append(blk0, {0x7d, 0xcc, 0x10});
+    append(blk0, {0x7d, 0xb8, 0x0b});
+    append(blk0, {0x7d, 0xe8, 0x03});
+    append(blk0, {0xff, 0xff, 0xff, 0xff});
+    while (blk0.size() % 4 != 0) blk0.push_back(0xff);
+
+    Bytes blk1;
+    appendU32(blk1, 774716);
+    append(blk1, {0x7d, 0x20, 0x03});
+    append(blk1, {0x7d, 0x84, 0x03});
+    append(blk1, {0x7d, 0x20, 0x03});
+    append(blk1, {0xff, 0xff, 0xff, 0xff});
+    while (blk1.size() % 4 != 0) blk1.push_back(0xff);
+
+    if (with_scan_file)
+    {
+      Bytes scan_bytes(SciexWiffDecoder::SCAN_FILE_HEADER_BYTES, 0);
+      scan_bytes.insert(scan_bytes.end(), blk0.begin(), blk0.end());
+      scan_bytes.insert(scan_bytes.end(), blk1.begin(), blk1.end());
+      std::ofstream os(scan_path, std::ios::binary | std::ios::trunc);
+      os.write(reinterpret_cast<const char*>(scan_bytes.data()), static_cast<std::streamsize>(scan_bytes.size()));
+    }
+
+    Bytes idx(32 + 2 * 54, 0);
+    putU32(idx, 4, 4);
+    const struct { std::uint32_t off, sz; double rt_ms, tic; } recs[2] = {
+      {0, static_cast<std::uint32_t>(blk0.size()), 174.0, 12300.0},
+      {static_cast<std::uint32_t>(blk0.size()), static_cast<std::uint32_t>(blk1.size()), 231.0, 2500.0}};
+    for (std::size_t k = 0; k < 2; ++k)
+    {
+      const std::size_t r = 32 + k * 54;
+      putU32(idx, r, recs[k].off);
+      putU32(idx, r + 4, recs[k].sz);
+      putF64(idx, r + 8, recs[k].rt_ms);
+      putF64(idx, r + 18, recs[k].tic);
+    }
+
+    Bytes tdc(72, 0);
+    putF64(tdc, 32, dt_bin);
+
+    Bytes tof(56 + 2 * 20, 0);
+    putF64(tof, 32, a);
+    putF64(tof, 40, b);
+    putU32(tof, 52, 2);
+    for (std::size_t k = 0; k < 2; ++k)
+    {
+      putF64(tof, 56 + k * 20, a);
+      putF64(tof, 56 + k * 20 + 8, b);
+    }
+
+    Bytes ps(78, 0);
+    putU32(ps, 0x4A, 2);
+
+    Bytes sw(40 + 20, 0);
+    putU16(sw, 36, 1);
+    putU16(sw, 38, 1);
+    putF64(sw, 40, 399.5);
+    putF64(sw, 48, 406.5);
+    putF32(sw, 56, 5.0f);
+
+    Bytes eh0(180, 0);
+    putU32(eh0, 0xB0, 1);
+    Bytes eh1(180, 0);
+    putU32(eh1, 0xB0, 2);
+
+    Bytes mr1;
+    append(mr1, {0x04, 0x00, 'C', 0, 'E', 0});
+    appendF32(mr1, 22.05f);
+
+    writeCompoundFile(wiff_path,
+                      {
+                        {"/SampleSubtree/Sample1/Idx", idx},
+                        {"/SampleSubtree/Sample1/TDCInfo", tdc},
+                        {"/SampleSubtree/Sample1/TOFCalibrationData", tof},
+                        {"/MethodSubtree/Method1/DeviceMethod0/SWATHMethod", sw},
+                        {"/MethodSubtree/Method1/DeviceMethod0/Period0/PeriodStream", ps},
+                        {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment0/ExperimentHeader", eh0},
+                        {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment1/ExperimentHeader", eh1},
+                        {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment1/MassRangeEx/MassRangeEx", mr1},
+                      },
+                      cfb_version);
+    return wiff_path;
+  }
+
+  /// Checks the run of writeSyntheticWiffPair() (spectra and settings)
+  void checkSyntheticRun(const MSExperiment& exp)
+  {
+    TEST_EQUAL(exp.size(), 2)
+    if (exp.size() != 2) return;
+    const MSSpectrum& ms1 = exp[0];
+    const MSSpectrum& ms2 = exp[1];
+
+    // MS1 scan: one peak, the symmetric 5-sample profile centred on tick 1201768
+    TEST_EQUAL(ms1.getMSLevel(), 1)
+    TEST_EQUAL(ms1.getNativeID(), "sample=1 period=1 cycle=1 experiment=1")
+    TEST_REAL_SIMILAR(ms1.getRT(), 0.174)
+    TEST_EQUAL(ms1.getType(), SpectrumSettings::SpectrumType::CENTROID)
+    TEST_EQUAL(ms1.getPrecursors().size(), 0)
+    TEST_EQUAL(ms1.size(), 1)
+    if (ms1.size() == 1)
+    {
+      TOLERANCE_ABSOLUTE(0.01)
+      TEST_REAL_SIMILAR(ms1[0].getMZ(), 445.123)
+      TOLERANCE_ABSOLUTE(1e-6)
+      TEST_REAL_SIMILAR(ms1[0].getMZ(), 445.121151)
+      TOLERANCE_ABSOLUTE(1e-4)
+      TEST_REAL_SIMILAR(ms1[0].getIntensity(), 33.46680)
+    }
+
+    // MS2 scan
+    TEST_EQUAL(ms2.getMSLevel(), 2)
+    TEST_EQUAL(ms2.getNativeID(), "sample=1 period=1 cycle=1 experiment=2")
+    TOLERANCE_ABSOLUTE(1e-6)
+    TEST_REAL_SIMILAR(ms2.getRT(), 0.231)
+    TEST_EQUAL(ms2.getType(), SpectrumSettings::SpectrumType::CENTROID)
+    TEST_EQUAL(ms2.size(), 1)
+    if (ms2.size() == 1)
+    {
+      TEST_REAL_SIMILAR(ms2[0].getMZ(), 185.080219)
+      TEST_REAL_SIMILAR(ms2[0].getIntensity(), 3.246575)
+    }
+    TEST_EQUAL(ms2.getPrecursors().size(), 1)
+    if (ms2.getPrecursors().size() == 1)
+    {
+      const Precursor& p = ms2.getPrecursors()[0];
+      TEST_EQUAL(p.getMZ(), 403.0)
+      TEST_EQUAL(p.getIsolationWindowLowerOffset(), 3.5)
+      TEST_EQUAL(p.getIsolationWindowUpperOffset(), 3.5)
+      TEST_REAL_SIMILAR(p.getIsolationWindowLowerOffset() + p.getIsolationWindowUpperOffset(), 7.0)
+      TEST_EQUAL(p.getActivationMethods().size(), 1)
+      TEST_EQUAL(p.getActivationMethods().count(Precursor::ActivationMethod::CID), 1)
+      TEST_TRUE(p.metaValueExists("collision energy"))
+      TOLERANCE_ABSOLUTE(1e-3)
+      TEST_REAL_SIMILAR(double(p.getMetaValue("collision energy")), 22.05)
+    }
+    // no ExperimentHeaderEx in the fixture: no scan windows
+    TEST_EQUAL(ms1.getInstrumentSettings().getScanWindows().size(), 0)
+    TEST_EQUAL(ms2.getInstrumentSettings().getScanWindows().size(), 0)
+
+    // run-level settings
+    TEST_EQUAL(exp.getSourceFiles().size(), 1)
+    if (exp.getSourceFiles().size() == 1)
+    {
+      const SourceFile& sf = exp.getSourceFiles()[0];
+      TEST_EQUAL(sf.getNameOfFile(), "synthetic.wiff")
+      TEST_EQUAL(sf.getFileType(), "ABI WIFF format")
+      TEST_EQUAL(sf.getNativeIDType(), "WIFF nativeID format")
+      TEST_EQUAL(sf.getNativeIDTypeAccession(), "MS:1000770")
+    }
+    TEST_EQUAL(exp.getInstrument().getMassAnalyzers().size(), 1)
+    if (!exp.getInstrument().getMassAnalyzers().empty())
+    {
+      TEST_EQUAL(exp.getInstrument().getMassAnalyzers()[0].getType(), MassAnalyzer::AnalyzerType::TOF)
+    }
+    for (const MSSpectrum& s : exp)
+    {
+      TEST_EQUAL(s.getDataProcessing().size(), 1)
+      if (s.getDataProcessing().size() == 1)
+      {
+        const DataProcessing& dp = *s.getDataProcessing()[0];
+        TEST_EQUAL(dp.getSoftware().getName(), "OpenMS SCIEX WIFF reader")
+        TEST_EQUAL(dp.getProcessingActions().count(DataProcessing::ProcessingAction::FORMAT_CONVERSION), 1)
+        TEST_EQUAL(dp.getProcessingActions().count(DataProcessing::ProcessingAction::PEAK_PICKING), 1)
+      }
+    }
+    // one DataProcessing object shared by all spectra
+    TEST_TRUE(exp[0].getDataProcessing()[0] == exp[1].getDataProcessing()[0])
+  }
+}
+
+START_TEST(SciexWiffFile, "$Id$")
+
+/////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////
+
+SciexWiffFile* ptr = nullptr;
+SciexWiffFile* null_ptr = nullptr;
+START_SECTION(SciexWiffFile())
+{
+  ptr = new SciexWiffFile();
+  TEST_NOT_EQUAL(ptr, null_ptr)
+}
+END_SECTION
+
+START_SECTION(~SciexWiffFile())
+{
+  delete ptr;
+}
+END_SECTION
+
+// ------------------------------------------------------------------------------------------------
+// andes wiff.rs unit tests
+// ------------------------------------------------------------------------------------------------
+
+START_SECTION([EXTRA] SciexWiffDecoder::parseIdx: idx record parses offset size rt_ms and tic)
+{
+  Bytes buf(SciexWiffDecoder::IDX_HEADER_BYTES + SciexWiffDecoder::IDX_RECORD_BYTES, 0);
+  const std::size_t r = SciexWiffDecoder::IDX_HEADER_BYTES;
+  putU32(buf, r, 100);
+  putU32(buf, r + 4, 532);
+  putF64(buf, r + 8, 231.0);
+  putF64(buf, r + 18, 16611.0);
+  const auto parsed = SciexWiffDecoder::parseIdx(buf);
+  TEST_EQUAL(parsed.size(), 1)
+  TEST_EQUAL(parsed[0].scan_offset, 100)
+  TEST_EQUAL(parsed[0].scan_size, 532)
+  TOLERANCE_ABSOLUTE(1e-12)
+  TEST_REAL_SIMILAR(parsed[0].rt_ms, 231.0)
+  TEST_REAL_SIMILAR(parsed[0].tic, 16611.0)
+
+  // a trailing partial record is ignored; a stream shorter than its header is an error
+  buf.resize(buf.size() + 53, 0);
+  TEST_EQUAL(SciexWiffDecoder::parseIdx(buf).size(), 1)
+  TEST_TRUE(contains(parseErrorOf([] { SciexWiffDecoder::parseIdx(Bytes(31, 0)); }), "Idx stream shorter than 32-byte header"))
+  TEST_EQUAL(SciexWiffDecoder::parseIdx(Bytes(32, 0)).size(), 0)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a scan record past the end of the scan file fails naming the scan)
+{
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 60), idxRecord(160, 0), idxRecord(160, 30)};
+  const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 200); });
+  TEST_TRUE(contains(e, "scan 2 ends at byte 208") && contains(e, "200-byte"))
+  SciexWiffDecoder::checkScanLayout(idx, 48, 238); // ok
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 238); }), "<no ParseError>")
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: the last block may run past the end of the scan file but must start inside it)
+{
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 60)};
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 204); }), "<no ParseError>")
+  const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 148); });
+  TEST_TRUE(contains(e, "scan 2 starts at byte 148"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a scan record before its predecessor fails naming the scan)
+{
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 50), idxRecord(40, 10)};
+  const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 1000); });
+  TEST_TRUE(contains(e, "scan 3 starts at block offset 40"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::TofCalibration: quadratic calibration matches observed values)
+{
+  const auto cal = testCal();
+  const double mz = cal.mz(1201772.0);
+  TEST_TRUE(std::fabs(mz - 445.1238) < 0.002)
+  TOLERANCE_ABSOLUTE(1e-6)
+  TEST_REAL_SIMILAR(mz, 445.124112)
+  // a non-positive root gives 0, as does the m/z width of a non-positive m/z
+  TEST_EQUAL(cal.mz(-1.0e9), 0.0)
+  TEST_EQUAL(cal.dmPerStep(0.0), 0.0)
+  TEST_EQUAL(cal.dmPerStep(std::nan("")), 0.0)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::parseMassRangeCollisionEnergy: mass range extracts CE not CES)
+{
+  Bytes mr;
+  append(mr, {0x06, 0x00, 'C', 0, 'E', 0, 'S', 0});
+  appendF32(mr, 5.0f);
+  append(mr, {0x04, 0x00, 'C', 0, 'E', 0});
+  appendF32(mr, 32.5f);
+  const auto ce = SciexWiffDecoder::parseMassRangeCollisionEnergy(mr);
+  TEST_TRUE(ce.has_value())
+  TEST_EQUAL(ce.value_or(-1.0), 32.5)
+  TEST_FALSE(SciexWiffDecoder::parseMassRangeCollisionEnergy(Bytes{0x04, 0x00, 'C', 0, 'E', 0, 0x00}).has_value())
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::parseSwathWindows: swath windows parse all entries)
+{
+  Bytes sw(40 + 2 * 20, 0);
+  putU16(sw, 38, 2);
+  putF64(sw, 40, 399.5);
+  putF64(sw, 48, 406.5);
+  putF32(sw, 56, 5.0f);
+  putF64(sw, 60, 405.5);
+  putF64(sw, 68, 412.5);
+  putF32(sw, 76, 5.0f);
+  const auto wins = SciexWiffDecoder::parseSwathWindows(sw);
+  TEST_EQUAL(wins.size(), 2)
+  TEST_TRUE(wins == (std::vector<std::pair<double, double>>{{399.5, 406.5}, {405.5, 412.5}}))
+  // shorter than the header: no windows
+  TEST_EQUAL(SciexWiffDecoder::parseSwathWindows(Bytes(39, 0)).size(), 0)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::parseSwathWindows: a zero-width swath window fails the read naming the record)
+{
+  Bytes sw(40 + 3 * 20, 0);
+  putU16(sw, 38, 3);
+  const std::pair<double, double> windows[3] = {{399.5, 406.5}, {406.0, 406.0}, {405.5, 412.5}};
+  for (std::size_t k = 0; k < 3; ++k)
+  {
+    putF64(sw, 40 + 20 * k, windows[k].first);
+    putF64(sw, 40 + 20 * k + 8, windows[k].second);
+  }
+  const std::string e = parseErrorOf([&] { SciexWiffDecoder::parseSwathWindows(sw); });
+  TEST_TRUE(contains(e, "SWATH window 2 of 3") && contains(e, "406 to 406"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::parseSwathWindows: a swath method with fewer records than declared fails the read)
+{
+  Bytes sw(40 + 20, 0);
+  putU16(sw, 38, 2);
+  putF64(sw, 40, 399.5);
+  putF64(sw, 48, 406.5);
+  const std::string e = parseErrorOf([&] { SciexWiffDecoder::parseSwathWindows(sw); });
+  TEST_TRUE(contains(e, "declares 2") && contains(e, "holds 1"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::parseTdcBinNs / loadMetadata: an implausible TDC bin width fails the read)
+{
+  Bytes tdc(72, 0);
+  putF64(tdc, 32, 50.0);
+  std::string e = parseErrorOf([&] { SciexWiffDecoder::parseTdcBinNs(tdc); });
+  TEST_TRUE(contains(e, "implausible TDC bin width of 50 ns"))
+  TEST_TRUE(contains(e, "below 10 ns"))
+  const Bytes short_tdc(tdc.begin(), tdc.begin() + 16);
+  TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::parseTdcBinNs(short_tdc); }), "TDCInfo stream is 16 bytes"))
+  putF64(tdc, 32, 0.025);
+  TEST_EQUAL(SciexWiffDecoder::parseTdcBinNs(tdc), 0.025)
+
+  TempDir tmp;
+  Streams streams = streamsWithOneSwathWindow();
+  for (auto& [path, bytes] : streams)
+  {
+    if (path.ends_with("TDCInfo")) putF64(bytes, 32, -1.0);
+  }
+  e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/tdc.wiff", streams); });
+  TEST_TRUE(contains(e, "implausible TDC bin width of -1 ns"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: a missing TDCInfo stream uses the default bin and is flagged)
+{
+  TempDir tmp;
+  Streams streams;
+  for (const auto& s : streamsWithOneSwathWindow())
+  {
+    if (!s.first.ends_with("TDCInfo")) streams.push_back(s);
+  }
+  const auto meta = loadMetadataOf(tmp.getPath() + "/no_tdc.wiff", streams);
+  TEST_TRUE(meta.tdc_bin_defaulted)
+  TEST_EQUAL(meta.default_cal.dt_bin, SciexWiffDecoder::DEFAULT_TDC_BIN_NS)
+  TEST_FALSE(loadMetadataOf(tmp.getPath() + "/tdc.wiff", streamsWithOneSwathWindow()).tdc_bin_defaulted)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: an MS2 experiment without an isolation window fails the read)
+{
+  TempDir tmp;
+  const std::string e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/dda.wiff", streamsWithoutSwathMethod()); });
+  TEST_TRUE(contains(e, "experiment 2") && contains(e, "SWATH (DIA) acquisitions only"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: metadata of a SWATH run)
+{
+  TempDir tmp;
+  const auto meta = loadMetadataOf(tmp.getPath() + "/swath.wiff", streamsWithOneSwathWindow());
+  TEST_EQUAL(meta.idx.size(), 1)
+  TEST_TRUE(meta.has_tof_data)
+  TEST_EQUAL(meta.default_cal.a, 0.0007018860047)
+  TEST_EQUAL(meta.default_cal.b, -14.661869181)
+  TEST_EQUAL(meta.default_cal.dt_bin, 0.025)
+  TEST_EQUAL(meta.scan_cals.size(), 0)
+  TEST_EQUAL(meta.experiments.size(), 2)
+  TEST_EQUAL(meta.experiments[0].ms_level, 1)
+  TEST_FALSE(meta.experiments[0].isolation_target_mz.has_value())
+  TEST_EQUAL(meta.experiments[1].ms_level, 2)
+  TEST_EQUAL(meta.experiments[1].isolation_target_mz.value_or(0.0), 403.0)
+  TEST_EQUAL(meta.experiments[1].isolation_lower_offset.value_or(0.0), 3.5)
+  TEST_EQUAL(meta.experiments[1].isolation_upper_offset.value_or(0.0), 3.5)
+  TEST_FALSE(meta.experiments[1].collision_energy.has_value())
+  // cycle and experiment of a scan
+  const auto se = meta.scanExperiment(5);
+  TEST_EQUAL(se.cycle, 3)
+  TEST_EQUAL(se.experiment, 2)
+  TEST_EQUAL(se.meta.ms_level, 2)
+  // missing Idx / TOFCalibrationData
+  Streams no_idx, no_tof;
+  for (const auto& s : streamsWithOneSwathWindow())
+  {
+    if (!s.first.ends_with("/Idx")) no_idx.push_back(s);
+    if (!s.first.ends_with("TOFCalibrationData")) no_tof.push_back(s);
+  }
+  TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/no_idx.wiff", no_idx); }), "missing /SampleSubtree/Sample1/Idx stream"))
+  TEST_TRUE(contains(parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/no_tof.wiff", no_tof); }), "missing or empty TripleTOF TOFCalibrationData stream"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::Metadata::calForScan)
+{
+  SciexWiffDecoder::Metadata meta;
+  meta.default_cal = testCal();
+  meta.scan_cals = {{0.0007, -14.0}, {-1.0, 0.0}, {std::nan(""), 0.0}};
+  TEST_EQUAL(meta.calForScan(0).a, 0.0007)
+  TEST_EQUAL(meta.calForScan(0).b, -14.0)
+  TEST_EQUAL(meta.calForScan(0).dt_bin, 0.025)
+  TEST_EQUAL(meta.calForScan(1).a, testCal().a)  // invalid record: default
+  TEST_EQUAL(meta.calForScan(2).a, testCal().a)
+  TEST_EQUAL(meta.calForScan(3).a, testCal().a)  // no record: default
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::parseExperimentScanWindow and parseExperimentMsLevel)
+{
+  Bytes hx(0x4A, 0);
+  putF64(hx, 0x3A, 100.0);
+  putF64(hx, 0x42, 1500.0);
+  const auto w = SciexWiffDecoder::parseExperimentScanWindow(hx);
+  TEST_TRUE(w.has_value())
+  TEST_EQUAL(w->first, 100.0)
+  TEST_EQUAL(w->second, 1500.0)
+  putF64(hx, 0x42, 20000.0);
+  TEST_FALSE(SciexWiffDecoder::parseExperimentScanWindow(hx).has_value())
+  TEST_FALSE(SciexWiffDecoder::parseExperimentScanWindow(Bytes(0x49, 0)).has_value())
+
+  Bytes eh(180, 0);
+  putU32(eh, 0xB0, 3);
+  TEST_FALSE(SciexWiffDecoder::parseExperimentMsLevel(eh).has_value())
+  putU32(eh, 0xB0, 2);
+  TEST_EQUAL(SciexWiffDecoder::parseExperimentMsLevel(eh).value_or(0), 2)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::formatDouble formats like the Display of Rust)
+{
+  TEST_EQUAL(SciexWiffDecoder::formatDouble(50.0), "50")
+  TEST_EQUAL(SciexWiffDecoder::formatDouble(-1.0), "-1")
+  TEST_EQUAL(SciexWiffDecoder::formatDouble(0.025), "0.025")
+  TEST_EQUAL(SciexWiffDecoder::formatDouble(406.0), "406")
+  TEST_EQUAL(SciexWiffDecoder::formatDouble(399.5), "399.5")
+  TEST_EQUAL(SciexWiffDecoder::formatDouble(1e-7), "0.0000001")
+  TEST_EQUAL(SciexWiffDecoder::formatDouble(std::nan("")), "NaN")
+  TEST_EQUAL(SciexWiffDecoder::formatDouble(-HUGE_VAL), "-inf")
+}
+END_SECTION
+
+// ------------------------------------------------------------------------------------------------
+// andes scan.rs unit tests
+// ------------------------------------------------------------------------------------------------
+
+START_SECTION([EXTRA] SciexWiffDecoder::decodeScanBlock: decodes symmetric intensity and gap opcodes)
+{
+  Bytes blk;
+  appendU32(blk, 1073272);
+  append(blk, {0x00});
+  append(blk, {0x7d, 0x3a, 0x06});
+  append(blk, {0xfd, 0x0d, 0x09});
+  append(blk, {0x7d, 0x8e, 0x0f});
+  append(blk, {0x82});
+  append(blk, {0x7c, 0xc8});
+  append(blk, {0xff, 0xff, 0xff, 0xff});
+  const auto pts = SciexWiffDecoder::decodeScanBlock(blk);
+  TEST_EQUAL(pts.size(), 3)
+  TEST_TRUE(pts[0] == (SciexWiffDecoder::RawTofPoint{1073272 + 4, 0x063a}))
+  TEST_TRUE(pts[1] == (SciexWiffDecoder::RawTofPoint{1073272 + 4 * (1 + 2317 + 1), 3982}))
+  TEST_TRUE(pts[2] == (SciexWiffDecoder::RawTofPoint{1073272 + 4 * (1 + 1 + 2317 + 1 + 2), 200}))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::decodeScanBlock: a four-byte intensity token does not shift later bins)
+{
+  Bytes blk;
+  appendU32(blk, 1000000);
+  append(blk, {0x7e, 0xa0, 0x86, 0x01, 0x00});
+  append(blk, {0x7d, 0x10, 0x27});
+  append(blk, {0x85});
+  append(blk, {0xfe, 0x03, 0x00, 0x00, 0x00});
+  append(blk, {0x05});
+  append(blk, {0xff, 0xff, 0xff, 0xff});
+  const auto pts = SciexWiffDecoder::decodeScanBlock(blk);
+  const std::vector<SciexWiffDecoder::RawTofPoint> expected = {
+    {1000000, 100000}, {1000000 + 4, 10000}, {1000000 + 4 * (2 + 5 + 3), 5}};
+  TEST_EQUAL(pts.size(), 3)
+  TEST_TRUE(pts == expected)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::decodeScanBlock: a truncated wide token stops decoding)
+{
+  Bytes blk;
+  appendU32(blk, 1000000);
+  append(blk, {0x07, 0x7e, 0x01, 0x02});
+  const auto pts = SciexWiffDecoder::decodeScanBlock(blk);
+  TEST_EQUAL(pts.size(), 1)
+  TEST_TRUE(pts == (std::vector<SciexWiffDecoder::RawTofPoint>{{1000000, 7}}))
+  // a block shorter than its base tick gives nothing
+  TEST_EQUAL(SciexWiffDecoder::decodeScanBlock(Bytes{0x01, 0x02, 0x03}).size(), 0)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::decodeScanBlock: a block whose ticks reach the uint32 limit stops decoding and centroids)
+{
+  Bytes blk;
+  appendU32(blk, 0xFFFFFFF0u);
+  append(blk, {0x10, 0x20, 0x30, 0x20, 0x10, 0x05});
+  append(blk, {0xff, 0xff, 0xff, 0xff});
+  const auto pts = SciexWiffDecoder::decodeScanBlock(blk);
+  std::vector<std::uint32_t> ticks;
+  for (const auto& p : pts) ticks.push_back(p.tick);
+  TEST_TRUE(ticks == (std::vector<std::uint32_t>{0xFFFFFFF0u, 0xFFFFFFF4u, 0xFFFFFFF8u, 0xFFFFFFFCu}))
+  TEST_TRUE(std::is_sorted(ticks.begin(), ticks.end()) && std::adjacent_find(ticks.begin(), ticks.end()) == ticks.end())
+  const auto centroids = SciexWiffDecoder::centroidTofPoints(pts, testCal());
+  bool all_ok = true;
+  for (const auto& [mz, inten] : centroids) all_ok = all_ok && std::isfinite(mz) && inten > 0.0f;
+  TEST_TRUE(all_ok)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::decodeScanBlock: a wide gap beyond the tick range stops decoding)
+{
+  Bytes blk;
+  appendU32(blk, 1000000);
+  append(blk, {0x07, 0x08});
+  append(blk, {0xff, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00});
+  append(blk, {0x09});
+  append(blk, {0xff, 0xff, 0xff, 0xff});
+  const auto pts = SciexWiffDecoder::decodeScanBlock(blk);
+  TEST_EQUAL(pts.size(), 2)
+  TEST_EQUAL(pts[1].tick, 1000004)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::centroidTofPoints: a falling tick starts a new cluster)
+{
+  std::vector<SciexWiffDecoder::RawTofPoint> pts;
+  for (std::uint32_t tick : {1201764u, 1201768u, 1201772u, 1201760u, 1201764u}) pts.push_back({tick, 1000});
+  TEST_EQUAL(SciexWiffDecoder::centroidTofPoints(pts, testCal()).size(), 2)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::centroidTofPoints: a cluster longer than the grid limit is split and every peak centroided)
+{
+  const auto cal = testCal();
+  const std::uint32_t n_steps = 20000;
+  const std::uint32_t peak_every_steps = 50;
+  const std::uint32_t shape[7] = {10, 100, 400, 1000, 400, 100, 10};
+  const std::uint32_t x0 = 1000000;
+  std::vector<SciexWiffDecoder::RawTofPoint> pts;
+  for (std::uint32_t s = 0; s < n_steps; ++s)
+  {
+    const long long k = static_cast<long long>(s % peak_every_steps) - static_cast<long long>(peak_every_steps / 2) + 3;
+    const std::uint32_t count = (k >= 0 && k < 7) ? shape[k] : 1;
+    pts.push_back({x0 + SciexWiffDecoder::TICKS_PER_STEP * s, count});
+  }
+  TEST_TRUE(SciexWiffDecoder::spanSteps(pts.front().tick, pts.back().tick) > SciexWiffDecoder::MAX_CLUSTER_STEPS)
+  const auto centroids = SciexWiffDecoder::centroidTofPoints(pts, cal);
+  TEST_EQUAL(centroids.size(), n_steps / peak_every_steps)
+  std::size_t n_off = 0;
+  for (std::size_t k = 0; k < centroids.size() && k < n_steps / peak_every_steps; ++k)
+  {
+    const std::uint32_t step = static_cast<std::uint32_t>(k) * peak_every_steps + peak_every_steps / 2;
+    const double want = cal.mz(static_cast<double>(x0 + SciexWiffDecoder::TICKS_PER_STEP * step));
+    if (std::fabs(centroids[k].first - want) >= 1e-6) ++n_off;
+  }
+  TEST_EQUAL(n_off, 0)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::centroidTofPoints: single noise points are filtered and peaks centroided)
+{
+  const std::vector<SciexWiffDecoder::RawTofPoint> pts = {
+    {1070000, 15}, {1201764, 1000}, {1201768, 3000}, {1201772, 4300}, {1201776, 3000}, {1201780, 1000}};
+  const auto centroids = SciexWiffDecoder::centroidTofPoints(pts, testCal());
+  TEST_EQUAL(centroids.size(), 1)
+  TEST_TRUE(std::fabs(centroids[0].first - 445.1238) < 0.01)
+  TEST_TRUE(centroids[0].second > 10.0f)
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::centroidTofPoints: empty input and two-point clusters (direct TOF calibration and centroid sanity))
+{
+  const SciexWiffDecoder::TofCalibration cal{0.000701886, -14.661869, 0.025};
+  TEST_EQUAL(SciexWiffDecoder::centroidTofPoints({}, cal).size(), 0)
+  TEST_EQUAL(SciexWiffDecoder::centroidTofPoints({{1201768, 100}}, cal).size(), 0)
+  // two samples: intensity-weighted tick, trapezoid area times the m/z width of a step
+  const auto two = SciexWiffDecoder::centroidTofPoints({{1201768, 100}, {1201772, 300}}, cal);
+  TEST_EQUAL(two.size(), 1)
+  if (two.size() == 1)
+  {
+    const double mz = cal.mz((1201768.0 * 100 + 1201772.0 * 300) / 400.0);
+    TOLERANCE_ABSOLUTE(1e-9)
+    TEST_REAL_SIMILAR(two[0].first, mz)
+    TOLERANCE_ABSOLUTE(1e-4)
+    TEST_REAL_SIMILAR(two[0].second, 0.5 * 400.0 * 1.0 * cal.dmPerStep(mz))
+  }
+}
+END_SECTION
+
+// ------------------------------------------------------------------------------------------------
+// andes reader.rs unit test and tests/sciex_wiff.rs integration tests, plus the OpenMS API
+// ------------------------------------------------------------------------------------------------
+
+START_SECTION(static std::string scanFilePath(const std::string& wiff_path))
+{
+  TEST_EQUAL(SciexWiffFile::scanFilePath("/data/hela.m04.wiff"), "/data/hela.m04.wiff.scan")
+}
+END_SECTION
+
+START_SECTION((void load(const std::string& wiff_path, MSExperiment& exp)))
+{
+  // andes reads_synthetic_swath_wiff_pair_and_links_ms1: CFB v3 and v4 containers
+  for (unsigned version : {3u, 4u})
+  {
+    TempDir tmp;
+    const std::string wiff = writeSyntheticWiffPair(tmp.getPath(), version);
+    SciexWiffFile f;
+    MSExperiment exp;
+    exp.addSpectrum(MSSpectrum()); // replaced
+    f.load(wiff, exp);
+    checkSyntheticRun(exp);
+    TEST_EQUAL(exp.getSourceFiles().empty() ? std::string() : exp.getSourceFiles()[0].getPathToFile(), File::path(wiff))
+  }
+
+  // missing files
+  TempDir tmp;
+  SciexWiffFile f;
+  MSExperiment exp;
+  TEST_EXCEPTION(Exception::FileNotFound, f.load(tmp.getPath() + "/missing.wiff", exp))
+  const std::string no_scan_dir = tmp.getPath() + "/no_scan";
+  File::makeDir(no_scan_dir);
+  const std::string wiff_without_scan = writeSyntheticWiffPair(no_scan_dir, 3, false);
+  TEST_EXCEPTION(Exception::FileNotFound, f.load(wiff_without_scan, exp))
+
+  // not a compound file
+  const std::string not_cfb = tmp.getPath() + "/not_cfb.wiff";
+  {
+    std::ofstream os(not_cfb, std::ios::binary);
+    os << "this is not a compound file, just some text that is long enough to hold a header ...";
+  }
+  TEST_EXCEPTION(Exception::ParseError, f.load(not_cfb, exp))
+}
+END_SECTION
+
+START_SECTION([EXTRA] load(): unsupported and malformed runs)
+{
+  TempDir tmp;
+  SciexWiffFile f;
+  MSExperiment exp;
+
+  // a data-dependent run (MS2 experiment without SWATH window) is refused with the andes message
+  const std::string dda = tmp.getPath() + "/dda.wiff";
+  writeCompoundFile(dda, streamsWithoutSwathMethod());
+  {
+    std::ofstream os(SciexWiffFile::scanFilePath(dda), std::ios::binary);
+    os << std::string(100, '\0');
+  }
+  std::string e = parseErrorOf([&] { f.load(dda, exp); });
+  TEST_TRUE(contains(e, "experiment 2 is an MS2 experiment without a SWATH isolation window"))
+  TEST_TRUE(contains(e, "SWATH (DIA) acquisitions only"))
+  TEST_TRUE(contains(e, dda))
+
+  // Idx records that do not match the .wiff.scan file
+  const std::string short_dir = tmp.getPath() + "/short";
+  File::makeDir(short_dir);
+  const std::string wiff = writeSyntheticWiffPair(short_dir);
+  {
+    std::ofstream os(SciexWiffFile::scanFilePath(wiff), std::ios::binary | std::ios::trunc);
+    os << std::string(60, '\0'); // header plus a part of the first block
+  }
+  e = parseErrorOf([&] { f.load(wiff, exp); });
+  TEST_TRUE(contains(e, "scan 1 ends at byte") && contains(e, "60-byte .wiff.scan file"))
+
+  // the last block may be cut short: it is read up to the end of the file
+  {
+    std::ifstream is(SciexWiffFile::scanFilePath(writeSyntheticWiffPair(tmp.getPath())), std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
+    is.close();
+    bytes.resize(bytes.size() - 4); // drop the end marker of the last (MS2) block
+    std::ofstream os(SciexWiffFile::scanFilePath(tmp.getPath() + "/synthetic.wiff"), std::ios::binary | std::ios::trunc);
+    os << bytes;
+  }
+  f.load(tmp.getPath() + "/synthetic.wiff", exp);
+  TEST_EQUAL(exp.size(), 2)
+  TEST_EQUAL(exp.size() == 2 ? exp[1].size() : 0, 1)
+}
+END_SECTION
+
+START_SECTION([EXTRA] load(): a run without TDCInfo uses the default TDC bin)
+{
+  TempDir tmp;
+  const std::string wiff = writeSyntheticWiffPair(tmp.getPath());
+  // rewrite the .wiff without its TDCInfo stream (the fixture's bin equals the default, so the spectra do not change)
+  CompoundFileReader cfb(wiff);
+  Streams streams;
+  for (const std::string& s : cfb.listStreams())
+  {
+    if (!s.ends_with("TDCInfo")) streams.emplace_back(s, cfb.readStream(s));
+  }
+  const std::string no_tdc_dir = tmp.getPath() + "/no_tdc";
+  File::makeDir(no_tdc_dir);
+  const std::string no_tdc = no_tdc_dir + "/synthetic.wiff";
+  writeCompoundFile(no_tdc, streams);
+  File::copy(SciexWiffFile::scanFilePath(wiff), SciexWiffFile::scanFilePath(no_tdc));
+  SciexWiffFile f;
+  MSExperiment exp;
+  f.load(no_tdc, exp); // logs a warning
+  checkSyntheticRun(exp);
+}
+END_SECTION
+
+START_SECTION((void transform(const std::string& wiff_path, Interfaces::IMSDataConsumer* consumer)))
+{
+  TempDir tmp;
+  const std::string wiff = writeSyntheticWiffPair(tmp.getPath());
+  SciexWiffFile f;
+  MSDataStoringConsumer consumer;
+  f.transform(wiff, &consumer);
+  MSExperiment exp = consumer.getData();
+  checkSyntheticRun(exp);
+  TEST_EXCEPTION(Exception::NullPointer, f.transform(wiff, nullptr))
+}
+END_SECTION
+
+START_SECTION(static bool isWiff(const std::string& path) noexcept)
+{
+  TempDir tmp;
+  const std::string wiff = writeSyntheticWiffPair(tmp.getPath());
+  TEST_TRUE(SciexWiffFile::isWiff(wiff))
+  // extension is case-insensitive
+  const std::string upper = tmp.getPath() + "/UPPER.WIFF";
+  File::copy(wiff, upper);
+  TEST_TRUE(SciexWiffFile::isWiff(upper))
+  // wrong extension, missing file, no CFB signature, the .wiff.scan file itself
+  const std::string other_ext = tmp.getPath() + "/synthetic.cfb";
+  File::copy(wiff, other_ext);
+  TEST_FALSE(SciexWiffFile::isWiff(other_ext))
+  TEST_FALSE(SciexWiffFile::isWiff(tmp.getPath() + "/missing.wiff"))
+  TEST_FALSE(SciexWiffFile::isWiff(SciexWiffFile::scanFilePath(wiff)))
+  const std::string text = tmp.getPath() + "/text.wiff";
+  {
+    std::ofstream os(text);
+    os << "not a compound file";
+  }
+  TEST_FALSE(SciexWiffFile::isWiff(text))
+  TEST_FALSE(SciexWiffFile::isWiff(""))
+  TEST_FALSE(SciexWiffFile::isWiff(".wiff"))
+}
+END_SECTION
+
+// ------------------------------------------------------------------------------------------------
+// andes sciex_matches_reference_mzml_when_env_provided: a real run against its SCIEX-converted mzML
+// (e.g. PXD030304 run 190115_9131_004HL_007L9). Configure with SCIEX_WIFF_TEST_DATA=<run>.wiff and
+// SCIEX_WIFF_MZML_TEST_DATA=<run>.mzML (centroided, as written by the SCIEX converter / msconvert).
+// ------------------------------------------------------------------------------------------------
+
+#if defined(SCIEX_WIFF_TEST_DATA) && defined(SCIEX_WIFF_MZML_TEST_DATA)
+START_SECTION([EXTRA] load(): matches the reference mzML)
+{
+  // Lowest Pearson correlation of log intensities between matched native and converted-mzML peaks. The native reader
+  // reports each peak's trapezoid profile area and the SCIEX converter writes its own centroid intensity, so the two
+  // are not expected to agree exactly: on PXD030304 run 190115_9131_004HL_007L9 the whole-run value is 0.911 with
+  // 99.5 % of peaks matched and a median error of 0.09 ppm.
+  const double MIN_LOG_INTENSITY_R = 0.90;
+
+  MSExperiment native, reference;
+  SciexWiffFile().load(SCIEX_WIFF_TEST_DATA, native);
+  MzMLFile().load(SCIEX_WIFF_MZML_TEST_DATA, reference);
+  TEST_FALSE(native.empty())
+
+  auto cycleOf = [](const std::string& id) -> int
+  {
+    const std::size_t pos = id.find("cycle=");
+    return pos == std::string::npos ? -1 : std::atoi(id.c_str() + pos + 6);
+  };
+  std::map<std::string, const MSSpectrum*> native_by_id;
+  int last_cycle = -1;
+  std::size_t native_ms1 = 0, reference_ms1 = 0;
+  for (const MSSpectrum& s : native)
+  {
+    native_by_id[s.getNativeID()] = &s;
+    last_cycle = std::max(last_cycle, cycleOf(s.getNativeID()));
+    native_ms1 += s.getMSLevel() == 1;
+  }
+  std::set<std::string> reference_ids;
+  std::size_t missing = 0;
+  for (const MSSpectrum& s : reference)
+  {
+    reference_ids.insert(s.getNativeID());
+    missing += native_by_id.count(s.getNativeID()) == 0;
+    reference_ms1 += s.getMSLevel() == 1;
+  }
+  // every reference spectrum is read natively; the native-only ones are in the final, incomplete cycle
+  TEST_EQUAL(missing, 0)
+  std::size_t extra_outside_last_cycle = 0, extra = 0;
+  for (const MSSpectrum& s : native)
+  {
+    if (reference_ids.count(s.getNativeID()) == 0)
+    {
+      ++extra;
+      extra_outside_last_cycle += cycleOf(s.getNativeID()) != last_cycle;
+    }
+  }
+  TEST_EQUAL(extra_outside_last_cycle, 0)
+  TEST_TRUE(native_ms1 > 0)
+  TEST_TRUE(native_ms1 >= reference_ms1 && native_ms1 - reference_ms1 <= 1)
+  std::cerr << "spectra native " << native.size() << " reference " << reference.size() << "; " << extra
+            << " native only, all in the final cycle " << last_cycle << std::endl;
+
+  struct Agreement
+  {
+    std::size_t total = 0, matched = 0, within_1ppm = 0, within_5ppm = 0, within_20ppm = 0;
+  };
+  Agreement by_level[2];
+  std::vector<std::pair<double, double>> log_pairs;
+  std::vector<double> ppms;
+  std::size_t rt_mismatch = 0, precursor_mismatch = 0;
+  for (const MSSpectrum& m : reference)
+  {
+    const auto it = native_by_id.find(m.getNativeID());
+    if (it == native_by_id.end()) continue;
+    const MSSpectrum& w = *it->second;
+    rt_mismatch += std::fabs(w.getRT() - m.getRT()) >= 1e-6;
+    if (m.getMSLevel() >= 2)
+    {
+      const double ref_mz = m.getPrecursors().empty() ? 0.0 : m.getPrecursors()[0].getMZ();
+      const double nat_mz = w.getPrecursors().empty() ? 0.0 : w.getPrecursors()[0].getMZ();
+      precursor_mismatch += std::fabs(nat_mz - ref_mz) >= 1e-6;
+    }
+    Agreement& a = by_level[m.getMSLevel() == 1 ? 0 : 1];
+    for (const Peak1D& p : m)
+    {
+      ++a.total;
+      if (w.empty()) continue;
+      const Peak1D& q = w[w.findNearest(p.getMZ())];
+      const double ppm = std::fabs(q.getMZ() - p.getMZ()) / p.getMZ() * 1e6;
+      if (ppm > 40.0) continue;
+      ++a.matched;
+      a.within_1ppm += ppm <= 1.0;
+      a.within_5ppm += ppm <= 5.0;
+      a.within_20ppm += ppm <= 20.0;
+      ppms.push_back(ppm);
+      if (p.getIntensity() > 0.0f && q.getIntensity() > 0.0f)
+      {
+        log_pairs.emplace_back(std::log(double(p.getIntensity())), std::log(double(q.getIntensity())));
+      }
+    }
+  }
+  TEST_EQUAL(rt_mismatch, 0)
+  TEST_EQUAL(precursor_mismatch, 0)
+  const char* names[2] = {"MS1", "MS2"};
+  std::size_t matched = 0, total = 0;
+  for (int l = 0; l < 2; ++l)
+  {
+    const Agreement& a = by_level[l];
+    const double denom = std::max<std::size_t>(a.total, 1) / 100.0;
+    std::cerr << names[l] << ": reference peaks " << a.total << ", nearest native peak within 40 ppm " << a.matched / denom
+              << "%, <=1 ppm " << a.within_1ppm / denom << "%, <=5 ppm " << a.within_5ppm / denom << "%, <=20 ppm "
+              << a.within_20ppm / denom << "%" << std::endl;
+    matched += a.matched;
+    total += a.total;
+  }
+  TEST_TRUE(!ppms.empty() && !log_pairs.empty())
+  if (!ppms.empty() && !log_pairs.empty())
+  {
+    std::sort(ppms.begin(), ppms.end());
+    const double median_ppm = ppms[ppms.size() / 2];
+    const double n = static_cast<double>(log_pairs.size());
+    double mean_x = 0.0, mean_y = 0.0;
+    for (const auto& [x, y] : log_pairs)
+    {
+      mean_x += x;
+      mean_y += y;
+    }
+    mean_x /= n;
+    mean_y /= n;
+    double cov = 0.0, vx = 0.0, vy = 0.0;
+    for (const auto& [x, y] : log_pairs)
+    {
+      cov += (x - mean_x) * (y - mean_y);
+      vx += (x - mean_x) * (x - mean_x);
+      vy += (y - mean_y) * (y - mean_y);
+    }
+    const double pearson_log = cov / std::sqrt(vx * vy);
+    std::cerr << "whole-run equivalence: matched=" << matched << "/" << total << " median |ppm|=" << median_ppm
+              << " log-int r=" << pearson_log << std::endl;
+    TEST_TRUE(double(matched) / double(total) >= 0.99)
+    TEST_TRUE(median_ppm < 1.0)
+    TEST_TRUE(pearson_log >= MIN_LOG_INTENSITY_R)
+  }
+}
+END_SECTION
+#endif // SCIEX_WIFF_TEST_DATA && SCIEX_WIFF_MZML_TEST_DATA
+
+/////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////
+END_TEST
+
+#else // WITH_SCIEX_WIFF
+
+// Minimal test when the SCIEX .wiff reader is not built
+#include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/test_config.h>
+
+START_TEST(SciexWiffFile, "$Id$")
+// No tests when WITH_SCIEX_WIFF is off
+END_TEST
+
+#endif // WITH_SCIEX_WIFF

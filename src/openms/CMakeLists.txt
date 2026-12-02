@@ -523,6 +523,11 @@ if (WITH_THERMO_RAW)
     endif()
 endif()
 
+if (WITH_SCIEX_WIFF)
+    # native SCIEX .wiff/.wiff.scan reader (no third-party dependency)
+    target_compile_definitions(OpenMS PUBLIC WITH_SCIEX_WIFF=1)
+endif()
+
 if(WITH_WNETALIGN)
   target_include_directories(OpenMS SYSTEM PRIVATE ${WNETALIGN_INCLUDE_DIRS})
   target_compile_definitions(OpenMS PRIVATE LEMON_ONLY_TEMPLATES OPENMS_HAS_WNETALIGN)

@@ -78,6 +78,9 @@ protected:
 #ifdef WITH_OPENTIMS
     in_formats.push_back("d");
 #endif
+#ifdef WITH_SCIEX_WIFF
+    in_formats.push_back("wiff"); // SCIEX TripleTOF SWATH, read as by OpenSwathWorkflow
+#endif
     setValidFormats_("in", in_formats);
 
     registerInputFile_("tr", "<file>", "", "Input transition file ('TraML', 'tsv', 'pqp', or 'oswpq').");

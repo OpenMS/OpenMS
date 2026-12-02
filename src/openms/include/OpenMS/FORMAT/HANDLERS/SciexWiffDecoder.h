@@ -1,0 +1,250 @@
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
+// $Maintainer: Timo Sachsenberg $
+// $Authors: Timo Sachsenberg $
+// --------------------------------------------------------------------------
+
+#pragma once
+
+#include <OpenMS/config.h>
+
+#ifdef WITH_SCIEX_WIFF
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace OpenMS
+{
+  namespace Internal
+  {
+    class CompoundFileReader;
+
+    /**
+      @brief Decoding of SCIEX TripleTOF .wiff metadata streams and .wiff.scan spectrum blocks (internal).
+
+      Building blocks of SciexWiffFile, exposed for unit testing only; not part of the public API.
+
+      A SCIEX TripleTOF run consists of two files:
+      - the .wiff file, a Compound File Binary (CFB / OLE2) container read with CompoundFileReader. It holds
+        the scan index (<tt>/SampleSubtree/Sample1/Idx</tt>), the TOF calibration
+        (<tt>TOFCalibrationData</tt>), the TDC bin width (<tt>TDCInfo</tt>) and the acquisition method
+        (<tt>/MethodSubtree/Method1/DeviceMethod0/...</tt>: <tt>PeriodStream</tt>, <tt>SWATHMethod</tt> and
+        per experiment <tt>ExperimentHeader</tt>, <tt>ExperimentHeaderEx</tt>, <tt>MassRangeEx/MassRangeEx</tt>);
+      - the paired .wiff.scan file: a 48-byte header followed by one block per scan, located by the
+        Idx records (offsets count from the end of the header).
+
+      Every non-empty block starts with a little-endian @c uint32 base tick @c init, followed by an opcode
+      byte stream that ends at <tt>ff ff ff ff</tt>:
+      - <tt>0x00..0x7f</tt>: intensity token (<tt><= 0x7b</tt>: literal value; <tt>0x7c</tt>, <tt>0x7d</tt>,
+        <tt>0x7e</tt>, <tt>0x7f</tt> precede a 1-, 2-, 4- or 8-byte little-endian value). It gives the sample
+        <tt>(init + 4 * t, value)</tt> if the value is non-zero and advances the time step @c t by one.
+      - <tt>0x80..0xff</tt>: time-bin gap token (<tt><= 0xfb</tt>: <tt>b & 0x7f</tt>; <tt>0xfc..0xff</tt>
+        precede a value of the same widths) adding to @c t.
+
+      Decoding stops at the end marker, at a truncated wide value, and where a tick would pass the @c uint32
+      range. Ticks convert to m/z with the quadratic calibration <tt>m/z = (a * (tick * dt_bin - b))^2</tt>.
+
+      The decoded profile is centroided by centroidTofPoints(): samples less than 5 steps apart form a cluster,
+      a [0.25, 0.5, 0.25]-smoothed grid is split into peaks at local maxima (merging two peaks whose valley is above
+      55 % of the smaller apex, or that have fewer than 2 samples), the peak m/z is the intensity-weighted mean
+      tick of the samples whose smoothed value is at least 30 % of the apex, and the peak intensity is the
+      trapezoid area of the raw samples (in steps) times the m/z width of one step. These intensities are profile
+      areas and differ from the centroid intensities written by the SCIEX converters (Pearson r of the log
+      intensities about 0.91 on PXD030304).
+
+      This is a C++ port of the native SCIEX reader of andes (https://github.com/bigbio/andes, PR 627,
+      crates/input/src/sciex/{wiff,scan}.rs, Apache-2.0), with the same algorithm, constants and error messages.
+      andes in turn follows the container, index and self-synchronizing scan-block framing documented by
+      Sigilweaver's OpenSXRaw project (Apache-2.0), extended with binary observations on TripleTOF SWATH data.
+
+      Errors are reported as Exception::ParseError, whose message contains the andes error text.
+
+      @ingroup FileIO
+    */
+    class OPENMS_DLLAPI SciexWiffDecoder
+    {
+    public:
+      /// Size in bytes of the .wiff.scan file header; block offsets in Idx count from its end
+      static constexpr std::uint64_t SCAN_FILE_HEADER_BYTES = 48;
+      /// Size in bytes of the header preceding the records of the Idx stream
+      static constexpr std::size_t IDX_HEADER_BYTES = 32;
+      /// Size in bytes of one Idx record (block offset, block size, RT, TIC)
+      static constexpr std::size_t IDX_RECORD_BYTES = 54;
+      /// Size in bytes of the TOFCalibrationData header (default a, b at bytes 32..48)
+      static constexpr std::size_t TOF_HEADER_BYTES = 56;
+      /// Size in bytes of one per-scan record of TOFCalibrationData (a, b as double, 4 bytes not read)
+      static constexpr std::size_t TOF_RECORD_BYTES = 20;
+      /// TDC bin width (ns) used when the TDCInfo stream is missing: 25 ps, the TripleTOF 6600 bin
+      static constexpr double DEFAULT_TDC_BIN_NS = 0.025;
+      /// Exclusive upper bound (ns) of a plausible TDC bin width
+      static constexpr double MAX_TDC_BIN_NS = 10.0;
+      /// Raw TOF ticks per decoder time step
+      static constexpr std::uint32_t TICKS_PER_STEP = 4;
+      /// Largest tick distance between consecutive samples of one cluster (5 steps)
+      static constexpr std::uint32_t CLUSTER_GAP_TICKS = 20;
+      /// Fewest samples a cluster or a split peak needs to give a centroid
+      static constexpr std::size_t MIN_CLUSTER_POINTS = 2;
+      /// Fraction of the smoothed apex above which samples enter the centroid m/z
+      static constexpr double APEX_CENTROID_FRACTION = 0.3;
+      /// Largest valley (fraction of the smaller apex) at which two apexes are split into separate peaks
+      static constexpr double MAX_VALLEY_RATIO = 0.55;
+      /// Largest span (in time steps) of the samples centroided on one smoothing grid
+      static constexpr std::size_t MAX_CLUSTER_STEPS = 16384;
+
+      /// Quadratic TOF calibration: m/z = (a * (x * dt_bin - b))^2
+      struct OPENMS_DLLAPI TofCalibration
+      {
+        double a = 0.0;      ///< calibration slope
+        double b = 0.0;      ///< calibration offset (ns)
+        double dt_bin = 0.0; ///< TDC bin width (ns)
+
+        /// m/z of raw tick position @p x (0 if the root is not finite and positive)
+        double mz(double x) const;
+        /// Approximate m/z width of one time step (4 ticks) at @p mz (0 for a non-positive or non-finite m/z)
+        double dmPerStep(double mz) const;
+      };
+
+      /// One record of the Idx stream
+      struct IdxRecord
+      {
+        std::uint64_t scan_offset = 0; ///< block offset in .wiff.scan, relative to the end of its 48-byte header
+        std::uint64_t scan_size = 0;   ///< block size in bytes
+        double rt_ms = 0.0;            ///< retention time in milliseconds
+        double tic = 0.0;              ///< total ion current
+      };
+
+      /// Acquisition metadata of one experiment of the method (one scan per experiment and cycle)
+      struct ExperimentMeta
+      {
+        int ms_level = 1;                                      ///< 1 or 2
+        std::optional<double> isolation_target_mz;             ///< MS2: centre of the SWATH window
+        std::optional<double> isolation_lower_offset;          ///< MS2: half the window width
+        std::optional<double> isolation_upper_offset;          ///< MS2: half the window width
+        std::optional<std::pair<double, double>> scan_window;  ///< scan range from ExperimentHeaderEx
+        std::optional<double> collision_energy;                ///< collision energy (eV) from MassRangeEx
+      };
+
+      /// The experiment of a scan (see Metadata::scanExperiment())
+      struct ScanExperiment
+      {
+        std::size_t cycle = 1;      ///< 1-based cycle
+        std::size_t experiment = 1; ///< 1-based experiment
+        ExperimentMeta meta;        ///< experiment metadata
+      };
+
+      /// Everything read from the .wiff file that is needed to decode the .wiff.scan file
+      struct OPENMS_DLLAPI Metadata
+      {
+        std::vector<IdxRecord> idx;                        ///< scan index, one record per scan
+        TofCalibration default_cal;                        ///< default calibration (TOFCalibrationData header)
+        std::vector<std::pair<double, double>> scan_cals;  ///< per-scan (a, b)
+        std::vector<ExperimentMeta> experiments;           ///< one per experiment of the method (at least one)
+        bool has_tof_data = false;                         ///< TOFCalibrationData present and valid
+        bool tdc_bin_defaulted = false;                    ///< no TDCInfo stream: dt_bin is DEFAULT_TDC_BIN_NS
+
+        /// Calibration of 0-based scan @p scan_idx: its own record if valid, the default otherwise
+        TofCalibration calForScan(std::size_t scan_idx) const;
+        /// 1-based cycle and experiment and the experiment metadata of 0-based scan @p scan_idx
+        ScanExperiment scanExperiment(std::size_t scan_idx) const;
+      };
+
+      /// One decoded non-zero TOF bin sample
+      struct RawTofPoint
+      {
+        std::uint32_t tick = 0;  ///< raw tick position
+        std::uint32_t count = 0; ///< raw count
+
+        bool operator==(const RawTofPoint& rhs) const = default;
+      };
+
+      /// A centroid: m/z and (trapezoid area) intensity
+      using Centroid = std::pair<double, float>;
+
+      /// @name .wiff stream parsers
+      //@{
+      /**
+        @brief Parses the Idx stream into scan records (trailing partial records are ignored).
+        @exception Exception::ParseError if the stream is shorter than its 32-byte header
+      */
+      static std::vector<IdxRecord> parseIdx(std::span<const std::uint8_t> data);
+
+      /**
+        @brief Checks that the Idx records describe a plausible .wiff.scan layout of @p scan_file_len bytes.
+
+        Blocks of non-empty records must start at non-decreasing offsets inside the file, and every block but the
+        last must end within it. The last block may run past the end of the file (real files cut its trailing end
+        marker short; the block reader clamps that read). Records of size 0 hold no block and are not checked.
+
+        @exception Exception::ParseError naming the 1-based scan otherwise
+      */
+      static void checkScanLayout(const std::vector<IdxRecord>& idx, std::uint64_t scan_file_header_bytes, std::uint64_t scan_file_len);
+
+      /**
+        @brief Parses the TDC bin width (ns) at byte 0x20 of the TDCInfo stream.
+        @exception Exception::ParseError if the stream is too short or the value is not in (0, MAX_TDC_BIN_NS)
+      */
+      static double parseTdcBinNs(std::span<const std::uint8_t> data);
+
+      /**
+        @brief Parses TOFCalibrationData into the default calibration (with @p dt_bin) and the per-scan (a, b).
+        @return std::nullopt if the stream is shorter than 48 bytes or the default a, b are invalid
+      */
+      static std::optional<std::pair<TofCalibration, std::vector<std::pair<double, double>>>> parseTofCalibration(std::span<const std::uint8_t> data, double dt_bin);
+
+      /**
+        @brief Parses the SWATH isolation windows (start, end) of the SWATHMethod stream.
+
+        A stream shorter than its 40-byte header gives no windows.
+
+        @exception Exception::ParseError for a window with a non-finite or empty range, or fewer records than declared
+      */
+      static std::vector<std::pair<double, double>> parseSwathWindows(std::span<const std::uint8_t> data);
+
+      /// MS level (1 or 2) at byte 0xB0 of an ExperimentHeader stream; std::nullopt for other values or a short stream
+      static std::optional<int> parseExperimentMsLevel(std::span<const std::uint8_t> header);
+
+      /// Scan window (lo, hi) at bytes 0x3A..0x4A of an ExperimentHeaderEx stream, if finite, hi > lo and hi <= 10000
+      static std::optional<std::pair<double, double>> parseExperimentScanWindow(std::span<const std::uint8_t> header_ex);
+
+      /// Collision energy: the float after the first length-prefixed UTF-16 key "CE" of a MassRangeEx stream, if in (0, 500)
+      static std::optional<double> parseMassRangeCollisionEnergy(std::span<const std::uint8_t> mass_range);
+
+      /// Number of experiments per cycle: PeriodStream value at 0x4A if in 1..4096, else the number of consecutive ExperimentN/ExperimentHeader streams
+      static std::size_t countPeriodExperiments(const CompoundFileReader& cfb);
+
+      /**
+        @brief Reads all .wiff streams needed to decode the .wiff.scan file.
+
+        @exception Exception::ParseError if Idx or TOFCalibrationData is missing or invalid, TDCInfo or SWATHMethod
+                   is invalid, or an MS2 experiment has no SWATH window (non-SWATH / DDA acquisitions are not supported).
+                   Unlike andes, a corrupt optional stream (CFB-level corruption) is not treated as absent.
+      */
+      static Metadata loadMetadata(const CompoundFileReader& cfb);
+      //@}
+
+      /// @name .wiff.scan decoding and centroiding
+      //@{
+      /// Decodes one .wiff.scan block (starting with its base tick) into non-zero samples with strictly increasing ticks
+      static std::vector<RawTofPoint> decodeScanBlock(std::span<const std::uint8_t> block);
+
+      /// Converts the decoded samples of one block into calibrated centroids (m/z ascending)
+      static std::vector<Centroid> centroidTofPoints(const std::vector<RawTofPoint>& points, const TofCalibration& cal);
+
+      /// Number of grid steps from tick @p x0 through tick @p x1 (both included)
+      static std::size_t spanSteps(std::uint32_t x0, std::uint32_t x1);
+      //@}
+
+      /// Formats @p value like Rust's f64 Display (shortest round-trip, fixed notation, no trailing ".0"), for messages
+      static std::string formatDouble(double value);
+    };
+  } // namespace Internal
+} // namespace OpenMS
+
+#endif // WITH_SCIEX_WIFF

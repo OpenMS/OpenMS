@@ -97,7 +97,8 @@ http://openswath.org/ for additional documentation.
 It executes the following steps in order, which is implemented in @ref OpenMS::OpenSwathWorkflow "OpenSwathWorkflow":
 
 <ul>
-  <li>Reading of input SRM/MRM/PRM/DIA(PASEF) mzML files or Bruker .d (TDF) directories (requires WITH_OPENTIMS)</li>
+  <li>Reading of input SRM/MRM/PRM/DIA(PASEF) mzML files, Bruker .d (TDF) directories (requires WITH_OPENTIMS),
+      Thermo .raw files (requires WITH_THERMO_RAW) or SCIEX TripleTOF SWATH .wiff files (requires WITH_SCIEX_WIFF)</li>
   <li>Computing the retention time transformation, mass-to-charge and ion mobility correction using calibrant peptides</li>
   <li>Reading of the transition list</li>
   <li>Extracting the specified transitions</li>
@@ -145,6 +146,13 @@ vendor library. With `-readOptions onDisc` (indexed mzML or Thermo .raw), the
 file is indexed once and the spectra are read from it when they are needed (see
 SwathFile::loadOnDisc(), OnDiscMSExperiment and OnDiscThermoRawExperiment), so
 the run is neither loaded into memory nor cached to disk.
+
+<h4>SCIEX .wiff (TripleTOF SWATH, requires WITH_SCIEX_WIFF)</h4>
+SCIEX TripleTOF SWATH .wiff files can be passed directly; the spectra are read
+from the companion .wiff.scan file, which must lie next to the .wiff file, and
+are centroided by OpenMS (see FileConverter for details). The SWATH windows are
+taken from the acquisition method. `-readOptions onDisc` is not supported for
+.wiff input; DDA runs, QTRAP data and ZenoTOF .wiff2 files cannot be read.
 
 <h4>PRM</h4>
 PRM (parallel reaction monitoring) is a targeted MS2 acquisition mode. PRM
@@ -262,6 +270,9 @@ protected:
 #endif
 #ifdef WITH_THERMO_RAW
     in_formats.push_back("raw");
+#endif
+#ifdef WITH_SCIEX_WIFF
+    in_formats.push_back("wiff");
 #endif
     setValidFormats_("in", in_formats);
 
