@@ -59,6 +59,7 @@ MzDataFile.cpp
 MzIdentMLFile.cpp
 MzMLFile.cpp
 MzPeakFile.cpp
+MzQC.cpp
 MzQCFile.cpp
 MzTab.cpp
 MzTabBase.cpp

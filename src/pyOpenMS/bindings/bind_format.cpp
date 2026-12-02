@@ -52,6 +52,7 @@
 #include <OpenMS/FORMAT/MSNumpressCoder.h>
 #include <OpenMS/FORMAT/MSstatsFile.h>
 #include <OpenMS/FORMAT/MsInspectFile.h>
+#include <OpenMS/FORMAT/MzQC.h>
 #include <OpenMS/FORMAT/MzQCFile.h>
 #include <OpenMS/FORMAT/MzTab.h>
 #include <OpenMS/FORMAT/MzTabFile.h>
@@ -1678,6 +1679,118 @@ result as Chromatogram
         ;
 
     // -----------------------------------------------------------------------
+    // MzQC
+    // -----------------------------------------------------------------------
+    auto mzqc_class = nb::class_<OpenMS::MzQC>(m, "MzQC",
+        R"doc(
+Data model of an mzQC file (HUPO-PSI mzQC 1.0.0), read by MzQCFile.load() and written by MzQCFile.store()
+
+The attributes mirror the JSON members (in snake_case). Lists (run_qualities, quality_metrics, ...) are copies:
+to change one, modify the list and assign it back. A metric's value is in ``value`` (single value or n-tuple),
+``table`` (list of (column key, values) pairs), ``matrix`` (list of rows) or ``json`` (any other value, as JSON
+text), depending on ``value_type``.
+)doc");
+
+    nb::enum_<OpenMS::MzQC::ValueType>(mzqc_class, "ValueType")
+        .value("NONE", OpenMS::MzQC::ValueType::NONE)
+        .value("SINGLE_VALUE", OpenMS::MzQC::ValueType::SINGLE_VALUE)
+        .value("N_TUPLE", OpenMS::MzQC::ValueType::N_TUPLE)
+        .value("TABLE", OpenMS::MzQC::ValueType::TABLE)
+        .value("MATRIX", OpenMS::MzQC::ValueType::MATRIX)
+        .value("OTHER", OpenMS::MzQC::ValueType::OTHER)
+        ;
+
+    nb::class_<OpenMS::MzQC::CVParameter>(mzqc_class, "CVParameter", "A controlled vocabulary term with an optional value (mzQC cvParameter)")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::CVParameter&>())
+        .def_rw("accession", &OpenMS::MzQC::CVParameter::accession)
+        .def_rw("name", &OpenMS::MzQC::CVParameter::name)
+        .def_rw("description", &OpenMS::MzQC::CVParameter::description)
+        .def_rw("value_type", &OpenMS::MzQC::CVParameter::value_type)
+        .def_rw("value", &OpenMS::MzQC::CVParameter::value)
+        .def_rw("table", &OpenMS::MzQC::CVParameter::table)
+        .def_rw("matrix", &OpenMS::MzQC::CVParameter::matrix)
+        .def_rw("json", &OpenMS::MzQC::CVParameter::json)
+        .def("setValue", [](OpenMS::MzQC::CVParameter& self, const OpenMS::DataValue& v) { self.setValue(v); }, "v"_a,
+            "Sets a single value or an n-tuple (None: no value) and clears table, matrix and json")
+        .def("getColumn", [](const OpenMS::MzQC::CVParameter& self, const std::string& key) { return self.getColumn(key); }, "key"_a,
+            "Returns the column of a table value (raises if there is no such column)")
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::QualityMetric, OpenMS::MzQC::CVParameter>(mzqc_class, "QualityMetric", "A quality metric: a CV parameter with optional units")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::QualityMetric&>())
+        .def_rw("units", &OpenMS::MzQC::QualityMetric::units)
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::AnalysisSoftware, OpenMS::MzQC::CVParameter>(mzqc_class, "AnalysisSoftware", "Software that generated the metrics")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::AnalysisSoftware&>())
+        .def_rw("version", &OpenMS::MzQC::AnalysisSoftware::version)
+        .def_rw("uri", &OpenMS::MzQC::AnalysisSoftware::uri)
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::InputFile>(mzqc_class, "InputFile", "A file the metrics were computed from")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::InputFile&>())
+        .def_rw("name", &OpenMS::MzQC::InputFile::name)
+        .def_rw("location", &OpenMS::MzQC::InputFile::location)
+        .def_rw("file_format", &OpenMS::MzQC::InputFile::file_format)
+        .def_rw("file_properties", &OpenMS::MzQC::InputFile::file_properties)
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::Metadata>(mzqc_class, "Metadata", "Metadata of a run or set quality")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::Metadata&>())
+        .def_rw("label", &OpenMS::MzQC::Metadata::label)
+        .def_rw("input_files", &OpenMS::MzQC::Metadata::input_files)
+        .def_rw("analysis_software", &OpenMS::MzQC::Metadata::analysis_software)
+        .def_rw("cv_parameters", &OpenMS::MzQC::Metadata::cv_parameters)
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::Quality>(mzqc_class, "Quality", "The metrics of one run (runQuality) or of a set of runs (setQuality)")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::Quality&>())
+        .def_rw("metadata", &OpenMS::MzQC::Quality::metadata)
+        .def_rw("quality_metrics", &OpenMS::MzQC::Quality::quality_metrics)
+        .def("hasMetric", [](const OpenMS::MzQC::Quality& self, const std::string& accession) { return self.hasMetric(accession); }, "accession"_a,
+            "Is there a metric with this accession?")
+        .def("getMetric", [](const OpenMS::MzQC::Quality& self, const std::string& accession) { return OpenMS::MzQC::QualityMetric(self.getMetric(accession)); },
+            "accession"_a, "Returns (a copy of) the first metric with this accession (raises if there is none)")
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::ControlledVocabulary>(mzqc_class, "ControlledVocabulary", "A controlled vocabulary the terms of the file come from")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::ControlledVocabulary&>())
+        .def_rw("name", &OpenMS::MzQC::ControlledVocabulary::name)
+        .def_rw("uri", &OpenMS::MzQC::ControlledVocabulary::uri)
+        .def_rw("version", &OpenMS::MzQC::ControlledVocabulary::version)
+        .def(nb::self == nb::self)
+        ;
+
+    mzqc_class
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC&>())
+        .def("__copy__", [](const OpenMS::MzQC& self) { return OpenMS::MzQC(self); })
+        .def("__deepcopy__", [](const OpenMS::MzQC& self, nb::dict) { return OpenMS::MzQC(self); }, "memo"_a)
+        .def_rw("version", &OpenMS::MzQC::version)
+        .def_rw("creation_date", &OpenMS::MzQC::creation_date)
+        .def_rw("contact_name", &OpenMS::MzQC::contact_name)
+        .def_rw("contact_address", &OpenMS::MzQC::contact_address)
+        .def_rw("description", &OpenMS::MzQC::description)
+        .def_rw("run_qualities", &OpenMS::MzQC::run_qualities)
+        .def_rw("set_qualities", &OpenMS::MzQC::set_qualities)
+        .def_rw("controlled_vocabularies", &OpenMS::MzQC::controlled_vocabularies)
+        .def(nb::self == nb::self)
+        ;
+
+    // -----------------------------------------------------------------------
     // MzQCFile
     // -----------------------------------------------------------------------
     nb::class_<OpenMS::MzQCFile>(m, "MzQCFile", 
@@ -1687,6 +1800,21 @@ File adapter for mzQC files used to load and store mzQC files
 This class collects the data for the mzQC File
 )doc")
         .def(nb::init<>())
+        .def("load", [](const OpenMS::MzQCFile& self, const std::string& filename, OpenMS::MzQC& mzqc) { self.load(filename, mzqc); }, "filename"_a, "mzqc"_a,
+            R"doc(
+Loads an mzQC 1.0 file, checked against the mzQC 1.0.0 schema
+
+:param filename: The mzQC file
+:param mzqc: The content of the file (replaced)
+:raises: RuntimeError (Exception::ParseError) if the file is not valid mzQC; the message gives the location as a JSON pointer
+)doc")
+        .def("store", [](const OpenMS::MzQCFile& self, const std::string& filename, const OpenMS::MzQC& mzqc) { self.store(filename, mzqc); }, "filename"_a, "mzqc"_a,
+            R"doc(
+Stores an MzQC object as mzQC file (checked by the same rules as load(); nothing is written if it is invalid)
+
+:param filename: The mzQC file to write
+:param mzqc: The data to write
+)doc")
         .def("store", [](const OpenMS::MzQCFile& self, const std::string& input_file, const std::string& output_file, const OpenMS::MSExperiment& exp, const std::string& contact_name, const std::string& contact_address, const std::string& description, const std::string& label, const OpenMS::FeatureMap& feature_map, std::vector<OpenMS::ProteinIdentification>& prot_ids, OpenMS::PeptideIdentificationList& pep_ids) { self.store(input_file, output_file, exp, contact_name, contact_address, description, label, feature_map, prot_ids, pep_ids); }, "input_file"_a, "output_file"_a, "exp"_a, "contact_name"_a, "contact_address"_a, "description"_a, "label"_a, "feature_map"_a, "prot_ids"_a, "pep_ids"_a, 
             R"doc(
 Stores QC data in mzQC file with JSON format

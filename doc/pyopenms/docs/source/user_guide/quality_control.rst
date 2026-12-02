@@ -62,3 +62,37 @@ proteomics and metabolomics quality metrics.
         prot_ids,
         pep_ids,
     )  # optional, can be empty
+
+Reading mzQC files
+------------------
+
+:py:meth:`~.MzQCFile.load()` reads any mzQC 1.0 file (written by OpenMS or by other tools) into an
+:py:class:`~.MzQC` object and checks it against the mzQC 1.0.0 schema. Its attributes mirror the JSON
+members: ``run_qualities`` and ``set_qualities`` hold the metrics of single runs and of sets of runs, each with
+its ``metadata`` (``label``, ``input_files``, ``analysis_software``) and its ``quality_metrics``. A metric is a
+controlled vocabulary term (``accession``, ``name``) with ``units`` and a value whose shape ``value_type`` gives:
+a single value or an n-tuple in ``value``, a table in ``table`` (pairs of column key and values, read one column
+with ``getColumn()``), a matrix in ``matrix``.
+
+.. code-block:: python
+    :linenos:
+
+    # read the file written above
+    qc = oms.MzQC()
+    oms.MzQCFile().load(output_file, qc)
+
+    for run in qc.run_qualities:
+        print("run", run.metadata.label, "from", [f.name for f in run.metadata.input_files])
+        for metric in run.quality_metrics:
+            if metric.value_type == oms.MzQC.ValueType.TABLE:
+                print(" ", metric.accession, metric.name, "table with columns", [c[0] for c in metric.table])
+            else:
+                print(" ", metric.accession, metric.name, metric.value)
+
+    # look up a metric by accession (OpenMS' QCCalculator writes the legacy QC: accessions)
+    if qc.run_qualities[0].hasMetric("QC:4000059"):
+        print("MS1 spectra:", qc.run_qualities[0].getMetric("QC:4000059").value)
+
+Lists such as ``run_qualities`` or ``quality_metrics`` are returned as copies: to change one, modify the list and
+assign it back. :py:meth:`~.MzQCFile.store()` with a file name and an :py:class:`~.MzQC` object writes the data
+back as mzQC, for example after merging the runs of several files into one object.
