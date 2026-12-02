@@ -147,8 +147,10 @@ The time-of-flight profile data are always centroided. The centroider is the one
 is the area of its profile peak, so it differs from the intensities that SCIEX software (and msconvert
 with vendor peak picking) report. ``transform`` streams the spectra to a consumer instead of loading
 them all, and :py:class:`~.FileHandler` reads ``.wiff`` files like any other format.
-``SciexWiffFile.isWiff(path)`` tells, without reading more than the first bytes, whether a path is
-a ``.wiff`` file the reader can open.
+``SciexWiffFile.isWiff(path)`` is a cheap check, reading no more than the first bytes, whether a path
+has the ``.wiff`` extension and is a Compound File Binary (OLE2) container. It does not guarantee that
+``load`` succeeds: that still fails, for example, for a data-dependent run, a missing ``.wiff.scan`` file
+or a truncated container.
 
 Not supported are data-dependent (IDA) runs, triple quadrupole and QTRAP data, ZenoTOF ``.wiff2``
 files and compressed ``.wiff`` files; convert them with msconvert.

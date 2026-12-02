@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include "Sha1Helpers.h"
 #include <OpenMS/FORMAT/FileNameUtils.h>
+#include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/DATAACCESS/S3InputSource.h>
 #include <OpenMS/ANALYSIS/MAPMATCHING/TransformationDescription.h>
@@ -405,6 +406,12 @@ namespace OpenMS
 
     if (type == FileTypes::WIFF)
     {
+      // The content of a .wiff is looked into below, so a missing file is reported as such (as getTypeByContent()
+      // does for other files), not taken for an unknown type
+      if (!File::exists(normalized))
+      {
+        throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, normalized);
+      }
 #ifdef WITH_SCIEX_WIFF
       // A SCIEX .wiff is a Compound File Binary (OLE2) container: anything else named .wiff is unknown. The companion
       // .wiff.scan is looked for by the reader, which reports it if it is missing.

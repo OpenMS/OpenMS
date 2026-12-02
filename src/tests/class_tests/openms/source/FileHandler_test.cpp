@@ -202,6 +202,8 @@ START_SECTION((static FileTypes::Type getType(const std::string &filename)))
     PeakMap wiff_exp;
     TEST_EXCEPTION(Exception::ParseError, FileHandler().loadExperiment(wiff, wiff_exp, {FileTypes::MZML}))
     File::remove(wiff);
+    // a .wiff that is not there is reported as missing, not as of unknown type
+    TEST_EXCEPTION(Exception::FileNotFound, tmp.getType(wiff))
   }
 
   TEST_EXCEPTION(Exception::FileNotFound, tmp.getType("/bli/bla/bluff"))

@@ -19,6 +19,7 @@
 ///////////////////////////
 
 #include <OpenMS/CompoundFileTestWriter.h>
+#include <OpenMS/SciexWiffTestFixture.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/FORMAT/CompoundFileReader.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataStoringConsumer.h>
@@ -26,6 +27,7 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/DataProcessing.h>
 #include <OpenMS/METADATA/Precursor.h>
+#include <OpenMS/METADATA/SpectrumNativeIDParser.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
@@ -53,49 +55,7 @@ using namespace OpenMS::Internal;
 
 namespace
 {
-  using Bytes = std::vector<std::uint8_t>;
-  using Streams = std::vector<std::pair<std::string, Bytes>>;
-
-  void putU16(Bytes& b, std::size_t at, std::uint16_t v)
-  {
-    for (int k = 0; k < 2; ++k) b.at(at + k) = static_cast<std::uint8_t>(v >> (8 * k));
-  }
-
-  void putU32(Bytes& b, std::size_t at, std::uint32_t v)
-  {
-    for (int k = 0; k < 4; ++k) b.at(at + k) = static_cast<std::uint8_t>(v >> (8 * k));
-  }
-
-  void putF64(Bytes& b, std::size_t at, double d)
-  {
-    std::uint64_t v;
-    std::memcpy(&v, &d, sizeof(v));
-    for (int k = 0; k < 8; ++k) b.at(at + k) = static_cast<std::uint8_t>(v >> (8 * k));
-  }
-
-  void putF32(Bytes& b, std::size_t at, float f)
-  {
-    std::uint32_t v;
-    std::memcpy(&v, &f, sizeof(v));
-    putU32(b, at, v);
-  }
-
-  void append(Bytes& b, std::initializer_list<std::uint8_t> bytes)
-  {
-    b.insert(b.end(), bytes.begin(), bytes.end());
-  }
-
-  void appendU32(Bytes& b, std::uint32_t v)
-  {
-    b.resize(b.size() + 4);
-    putU32(b, b.size() - 4, v);
-  }
-
-  void appendF32(Bytes& b, float f)
-  {
-    b.resize(b.size() + 4);
-    putF32(b, b.size() - 4, f);
-  }
+  using namespace OpenMS::Test::SciexWiffFixture;
 
   /// The quadratic calibration of the andes tests
   SciexWiffDecoder::TofCalibration testCal()
@@ -132,14 +92,6 @@ namespace
   bool contains(const std::string& s, const std::string& part)
   {
     return s.find(part) != std::string::npos;
-  }
-
-  /// Writes a compound file holding @p streams to @p path
-  void writeCompoundFile(const std::string& path, const Streams& streams, unsigned version = 3)
-  {
-    Test::CompoundFileTestWriter w(version);
-    for (const auto& [p, data] : streams) w.addStream(p, data);
-    w.write(path);
   }
 
   /// andes wiff.rs streams_without_swath_method: a two-experiment run (MS1, then MS2) with no SWATHMethod, as in
@@ -189,105 +141,6 @@ namespace
     return SciexWiffDecoder::loadMetadata(cfb);
   }
 
-  /// andes tests/sciex_wiff.rs write_synthetic_wiff_pair: one cycle of a SWATH run, an MS1 scan (one peak) and an MS2
-  /// scan (one peak) with a 399.5-406.5 isolation window and collision energy 22.05 eV. Returns the .wiff path.
-  std::string writeSyntheticWiffPair(const std::string& dir, unsigned cfb_version = 3, bool with_scan_file = true)
-  {
-    const std::string wiff_path = dir + "/synthetic.wiff";
-    const std::string scan_path = dir + "/synthetic.wiff.scan";
-
-    const double a = 0.0007018860047;
-    const double b = -14.661869181;
-    const double dt_bin = 0.025;
-
-    Bytes blk0;
-    appendU32(blk0, 1201760);
-    append(blk0, {0x7d, 0xe8, 0x03});
-    append(blk0, {0x7d, 0xb8, 0x0b});
-    append(blk0, {0x7d, 0xcc, 0x10});
-    append(blk0, {0x7d, 0xb8, 0x0b});
-    append(blk0, {0x7d, 0xe8, 0x03});
-    append(blk0, {0xff, 0xff, 0xff, 0xff});
-    while (blk0.size() % 4 != 0) blk0.push_back(0xff);
-
-    Bytes blk1;
-    appendU32(blk1, 774716);
-    append(blk1, {0x7d, 0x20, 0x03});
-    append(blk1, {0x7d, 0x84, 0x03});
-    append(blk1, {0x7d, 0x20, 0x03});
-    append(blk1, {0xff, 0xff, 0xff, 0xff});
-    while (blk1.size() % 4 != 0) blk1.push_back(0xff);
-
-    if (with_scan_file)
-    {
-      Bytes scan_bytes(SciexWiffDecoder::SCAN_FILE_HEADER_BYTES, 0);
-      scan_bytes.insert(scan_bytes.end(), blk0.begin(), blk0.end());
-      scan_bytes.insert(scan_bytes.end(), blk1.begin(), blk1.end());
-      std::ofstream os(scan_path, std::ios::binary | std::ios::trunc);
-      os.write(reinterpret_cast<const char*>(scan_bytes.data()), static_cast<std::streamsize>(scan_bytes.size()));
-    }
-
-    Bytes idx(32 + 2 * 54, 0);
-    putU32(idx, 4, 4);
-    const struct { std::uint32_t off, sz; double rt_ms, tic; } recs[2] = {
-      {0, static_cast<std::uint32_t>(blk0.size()), 174.0, 12300.0},
-      {static_cast<std::uint32_t>(blk0.size()), static_cast<std::uint32_t>(blk1.size()), 231.0, 2500.0}};
-    for (std::size_t k = 0; k < 2; ++k)
-    {
-      const std::size_t r = 32 + k * 54;
-      putU32(idx, r, recs[k].off);
-      putU32(idx, r + 4, recs[k].sz);
-      putF64(idx, r + 8, recs[k].rt_ms);
-      putF64(idx, r + 18, recs[k].tic);
-    }
-
-    Bytes tdc(72, 0);
-    putF64(tdc, 32, dt_bin);
-
-    Bytes tof(56 + 2 * 20, 0);
-    putF64(tof, 32, a);
-    putF64(tof, 40, b);
-    putU32(tof, 52, 2);
-    for (std::size_t k = 0; k < 2; ++k)
-    {
-      putF64(tof, 56 + k * 20, a);
-      putF64(tof, 56 + k * 20 + 8, b);
-    }
-
-    Bytes ps(78, 0);
-    putU32(ps, 0x4A, 2);
-
-    Bytes sw(40 + 20, 0);
-    putU16(sw, 36, 1);
-    putU16(sw, 38, 1);
-    putF64(sw, 40, 399.5);
-    putF64(sw, 48, 406.5);
-    putF32(sw, 56, 5.0f);
-
-    Bytes eh0(180, 0);
-    putU32(eh0, 0xB0, 1);
-    Bytes eh1(180, 0);
-    putU32(eh1, 0xB0, 2);
-
-    Bytes mr1;
-    append(mr1, {0x04, 0x00, 'C', 0, 'E', 0});
-    appendF32(mr1, 22.05f);
-
-    writeCompoundFile(wiff_path,
-                      {
-                        {"/SampleSubtree/Sample1/Idx", idx},
-                        {"/SampleSubtree/Sample1/TDCInfo", tdc},
-                        {"/SampleSubtree/Sample1/TOFCalibrationData", tof},
-                        {"/MethodSubtree/Method1/DeviceMethod0/SWATHMethod", sw},
-                        {"/MethodSubtree/Method1/DeviceMethod0/Period0/PeriodStream", ps},
-                        {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment0/ExperimentHeader", eh0},
-                        {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment1/ExperimentHeader", eh1},
-                        {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment1/MassRangeEx/MassRangeEx", mr1},
-                      },
-                      cfb_version);
-    return wiff_path;
-  }
-
   /// Checks the run of writeSyntheticWiffPair() (spectra and settings)
   void checkSyntheticRun(const MSExperiment& exp)
   {
@@ -299,6 +152,7 @@ namespace
     // MS1 scan: one peak, the symmetric 5-sample profile centred on tick 1201768
     TEST_EQUAL(ms1.getMSLevel(), 1)
     TEST_EQUAL(ms1.getNativeID(), "sample=1 period=1 cycle=1 experiment=1")
+    TOLERANCE_ABSOLUTE(1e-6)
     TEST_REAL_SIMILAR(ms1.getRT(), 0.174)
     TEST_EQUAL(ms1.getType(), SpectrumSettings::SpectrumType::CENTROID)
     TEST_EQUAL(ms1.getPrecursors().size(), 0)
@@ -378,6 +232,11 @@ START_TEST(SciexWiffFile, "$Id$")
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+
+// TEST_REAL_SIMILAR passes if the absolute difference is within TOLERANCE_ABSOLUTE *or* the ratio is within
+// TOLERANCE_RELATIVE (default 1 + 1e-5, i.e. 10 ppm). The expected values here are those of andes to 1e-6 or better,
+// so the relative tolerance is made negligible: every comparison in this test is governed by its TOLERANCE_ABSOLUTE.
+TOLERANCE_RELATIVE(1.0 + 1e-9)
 
 SciexWiffFile* ptr = nullptr;
 SciexWiffFile* null_ptr = nullptr;
@@ -952,6 +811,59 @@ START_SECTION(static bool isWiff(const std::string& path) noexcept)
   TEST_FALSE(SciexWiffFile::isWiff(".wiff"))
 }
 END_SECTION
+
+// ------------------------------------------------------------------------------------------------
+// A real run, on its own (configure with SCIEX_WIFF_TEST_DATA=<run>.wiff, its .wiff.scan next to it): sanity
+// checks of the spectra, as the pyOpenMS tests do. Comparing it to a conversion needs SCIEX_WIFF_MZML_TEST_DATA too.
+// ------------------------------------------------------------------------------------------------
+
+#ifdef SCIEX_WIFF_TEST_DATA
+START_SECTION([EXTRA] load(): a real SWATH run)
+{
+  TEST_TRUE(SciexWiffFile::isWiff(SCIEX_WIFF_TEST_DATA))
+  MSExperiment exp;
+  SciexWiffFile().load(SCIEX_WIFF_TEST_DATA, exp);
+  TEST_FALSE(exp.empty())
+  TEST_EQUAL(exp.getSourceFiles().size(), 1)
+  TEST_EQUAL(exp.getSourceFiles().empty() ? std::string() : exp.getSourceFiles()[0].getNativeIDTypeAccession(), "MS:1000770")
+
+  std::size_t ms1 = 0, ms2 = 0, other_level = 0, not_centroid = 0, ms2_without_precursor = 0, bad_id = 0;
+  std::size_t rt_decreasing = 0, id_not_increasing = 0;
+  double last_rt = -1.0;
+  Int last_scan = -1;
+  for (const MSSpectrum& s : exp)
+  {
+    if (s.getMSLevel() == 1) ++ms1;
+    else if (s.getMSLevel() == 2) ++ms2;
+    else ++other_level;
+    not_centroid += s.getType() != SpectrumSettings::SpectrumType::CENTROID;
+    if (s.getMSLevel() == 2)
+    {
+      ms2_without_precursor += s.getPrecursors().empty() || s.getPrecursors()[0].getIsolationWindowLowerOffset()
+                                 + s.getPrecursors()[0].getIsolationWindowUpperOffset() <= 0.0;
+    }
+    // "sample=1 period=1 cycle=<c> experiment=<e>", which the WIFF native ID parser turns into c * 1000 + e
+    const Int scan = s.getNativeID().starts_with("sample=1 period=1 cycle=")
+                       ? SpectrumNativeIDParser::extractScanNumber(s.getNativeID(), "MS:1000770")
+                       : -1;
+    bad_id += scan <= 0;
+    id_not_increasing += scan <= last_scan;
+    last_scan = scan;
+    rt_decreasing += s.getRT() < last_rt;
+    last_rt = s.getRT();
+  }
+  TEST_TRUE(ms1 > 0)
+  TEST_TRUE(ms2 > 0) // SWATH MS2
+  TEST_EQUAL(other_level, 0)
+  TEST_EQUAL(not_centroid, 0)
+  TEST_EQUAL(ms2_without_precursor, 0)
+  TEST_EQUAL(bad_id, 0)
+  TEST_EQUAL(id_not_increasing, 0)
+  TEST_EQUAL(rt_decreasing, 0)
+  std::cerr << "real run: " << exp.size() << " spectra, " << ms1 << " MS1, " << ms2 << " MS2" << std::endl;
+}
+END_SECTION
+#endif // SCIEX_WIFF_TEST_DATA
 
 // ------------------------------------------------------------------------------------------------
 // andes sciex_matches_reference_mzml_when_env_provided: a real run against its SCIEX-converted mzML

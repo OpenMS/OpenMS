@@ -44,8 +44,10 @@ namespace OpenMS
       - All structures are validated: version / sector size combination, byte order mark, mini sector size,
         mini stream cutoff (only 4096 is accepted), sector chains (no FREESECT/FATSECT/DIFSECT inside a chain,
         no cycles, no early end), directory links (in range, no cycles or shared nodes), and every read is
-        bounds-checked against the file size. Malformed files raise Exception::ParseError; a forged size field
-        never leads to a read outside the file or a huge allocation.
+        bounds-checked against the file size. Every sector of a chain must start inside the file (and every mini
+        sector inside the mini stream), so a chain can never be longer than the file. Malformed files raise
+        Exception::ParseError; a forged size field or sector chain never leads to a read outside the file or
+        to an allocation much larger than the file.
       - In version 3 files, the upper 32 bits of a stream size are ignored (older writers leave garbage there).
       - A final sector that is truncated in the file is accepted for stream data as long as the bytes that are
         actually needed are present. Sectors holding FAT, DIFAT, MiniFAT or directory data must be complete.

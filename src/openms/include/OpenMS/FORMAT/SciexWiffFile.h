@@ -58,8 +58,11 @@ namespace OpenMS
 
     This is a C++ port of the native SCIEX reader of andes (https://github.com/bigbio/andes, PR 627,
     crates/input/src/sciex, Apache-2.0), which follows the container, index and scan-block framing documented by
-    Sigilweaver's OpenSXRaw project (Apache-2.0). Deviation from andes: a .wiff stream that exists but cannot be
-    read because the container is corrupt raises Exception::ParseError instead of being treated as absent.
+    Sigilweaver's OpenSXRaw project (Apache-2.0). Deliberate deviation from andes: an optional .wiff stream
+    (TDCInfo, SWATHMethod, PeriodStream, ExperimentHeader, ExperimentHeaderEx, MassRangeEx) that exists but cannot
+    be read because the container is corrupt raises Exception::ParseError, where andes treats it as absent and
+    falls back to defaults (e.g. the default TDC bin width, which could mis-calibrate every m/z). Only a stream
+    that does not exist is treated as absent.
 
     @ingroup FileIO
   */
@@ -97,7 +100,14 @@ namespace OpenMS
     */
     void transform(const std::string& wiff_path, Interfaces::IMSDataConsumer* consumer);
 
-    /// Cheap check: @p path has the extension ".wiff" (case-insensitive) and starts with the CFB signature. Never throws.
+    /**
+      @brief Cheap check whether @p path looks like a SCIEX .wiff file: it has the extension ".wiff"
+      (case-insensitive) and starts with the 8-byte Compound File Binary signature. Never throws.
+
+      Only these two things are checked, so true does not mean that load() succeeds: it may still fail for a
+      missing .wiff.scan file, a non-SWATH (e.g. data-dependent) acquisition, a .wiff of another instrument or a
+      truncated or corrupt container.
+    */
     static bool isWiff(const std::string& path) noexcept;
 
     /// Path of the .wiff.scan file paired with @p wiff_path (@p wiff_path + ".scan")

@@ -387,7 +387,8 @@ endif()
 
 # Optional real SCIEX TripleTOF SWATH run (SCIEX_WIFF_TEST_DATA, .wiff with its .wiff.scan
 # next to it) and an mzML conversion of it (SCIEX_WIFF_MZML_TEST_DATA); both are declared
-# in the top-level CMakeLists.txt. The sections that use them are skipped when unset.
+# in the top-level CMakeLists.txt. The .wiff alone enables a load-and-sanity-check section;
+# the comparison against the mzML needs both. Sections whose data is unset are skipped.
 if (TARGET SciexWiffFile_test AND WITH_SCIEX_WIFF AND SCIEX_WIFF_TEST_DATA)
   # Normalize native (Windows) paths before embedding them as C++ string literals.
   file(TO_CMAKE_PATH "${SCIEX_WIFF_TEST_DATA}" _sciex_wiff_test_data)

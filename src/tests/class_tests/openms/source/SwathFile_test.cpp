@@ -24,6 +24,12 @@
 #include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/KERNEL/OnDiscMSExperiment.h>
 
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/SciexWiffTestFixture.h>
+#include <OpenMS/SYSTEM/TempFiles.h>
+#endif
+
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -600,6 +606,66 @@ START_SECTION((std::vector<OpenSwath::SwathMap> loadOnDisc(const std::string& fi
   TEST_EXCEPTION(Exception::InvalidValue, SwathFile().loadOnDiscByFAIMSCV(tmp + "SwathFile_test_unsupported.sqMass", meta))
 }
 END_SECTION
+
+#ifdef WITH_SCIEX_WIFF
+START_SECTION((std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string& file, const std::string& tmp, std::shared_ptr<ExperimentalSettings>& exp_meta, const std::string& readoptions = "normal", Interfaces::IMSDataConsumer* plugin_consumer = nullptr)))
+{
+  // The synthetic one-cycle SWATH run of SciexWiffFile_test: an MS1 scan (one peak at m/z 445.121151) and an MS2 scan
+  // (one peak at m/z 185.080219) with the SWATH window 399.5-406.5
+  TempDir dir;
+  const std::string wiff = Test::SciexWiffFixture::writeSyntheticWiffPair(dir.getPath());
+  const std::string tmp = SystemSettings::getTempDirectory() + "/";
+
+  for (const std::string readoptions : {"normal", "cache"})
+  {
+    std::shared_ptr<ExperimentalSettings> meta;
+    MSDataTransformingConsumer observer;
+    Size nr_seen = 0;
+    observer.setSpectraProcessingFunc([&nr_seen](MSSpectrum&) { ++nr_seen; });
+    std::vector<OpenSwath::SwathMap> maps = SwathFile().loadSciexWiff(wiff, tmp, meta, readoptions, &observer);
+    TEST_EQUAL(nr_seen, 2)
+    TEST_EQUAL(maps.size(), 2)
+    ABORT_IF(maps.size() != 2)
+    std::sort(maps.begin(), maps.end(), sortSwathMaps);
+
+    TEST_EQUAL(maps[0].ms1, true)
+    TEST_EQUAL(maps[0].sptr->getNrSpectra(), 1)
+    TEST_EQUAL(maps[0].sptr->getSpectrumById(0)->getMZArray()->data.size(), 1)
+    TOLERANCE_ABSOLUTE(1e-5)
+    TEST_REAL_SIMILAR(maps[0].sptr->getSpectrumById(0)->getMZArray()->data[0], 445.121151)
+
+    TEST_EQUAL(maps[1].ms1, false)
+    TEST_REAL_SIMILAR(maps[1].lower, 399.5)
+    TEST_REAL_SIMILAR(maps[1].upper, 406.5)
+    TEST_REAL_SIMILAR(maps[1].center, 403.0)
+    TEST_EQUAL(maps[1].sptr->getNrSpectra(), 1)
+    TEST_EQUAL(maps[1].sptr->getSpectrumById(0)->getMZArray()->data.size(), 1)
+    TEST_REAL_SIMILAR(maps[1].sptr->getSpectrumById(0)->getMZArray()->data[0], 185.080219)
+
+    // the run metadata: the spectra without their peaks, and the settings of the run
+    TEST_NOT_EQUAL(meta.get(), nullptr)
+    ABORT_IF(meta == nullptr)
+    TEST_EQUAL(meta->getSourceFiles().size(), 1)
+    TEST_EQUAL(meta->getSourceFiles().empty() ? std::string() : meta->getSourceFiles()[0].getNativeIDTypeAccession(), "MS:1000770")
+    const auto meta_exp = std::dynamic_pointer_cast<PeakMap>(meta);
+    TEST_NOT_EQUAL(meta_exp.get(), nullptr)
+    ABORT_IF(meta_exp == nullptr)
+    TEST_EQUAL(meta_exp->size(), 2)
+    ABORT_IF(meta_exp->size() != 2)
+    TEST_EQUAL((*meta_exp)[0].getMSLevel(), 1)
+    TEST_EQUAL((*meta_exp)[1].getMSLevel(), 2)
+    TEST_EQUAL((*meta_exp)[0].size() + (*meta_exp)[1].size(), 0)
+    TEST_EQUAL((*meta_exp)[1].getNativeID(), "sample=1 period=1 cycle=1 experiment=2")
+  }
+
+  // the spectra are streamed from the .wiff.scan file: there is no random access to read them on demand
+  std::shared_ptr<ExperimentalSettings> meta;
+  TEST_EXCEPTION(Exception::IllegalArgument, SwathFile().loadSciexWiff(wiff, tmp, meta, "onDisc"))
+  // a .wiff that does not exist
+  TEST_EXCEPTION(Exception::FileNotFound, SwathFile().loadSciexWiff(dir.getPath() + "/missing.wiff", tmp, meta))
+}
+END_SECTION
+#endif
 
 START_SECTION((std::vector< OpenSwath::SwathMap > loadMzXML(std::string file, std::string tmp, std::shared_ptr<ExperimentalSettings>& exp_meta, std::string readoptions="normal") ) )
 {

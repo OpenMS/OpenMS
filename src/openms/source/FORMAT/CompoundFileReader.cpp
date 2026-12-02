@@ -15,6 +15,7 @@
 #include <array>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
@@ -160,6 +161,7 @@ namespace OpenMS
       std::uint16_t major_version_ = 3;
       std::uint32_t sector_shift_ = 9;
       std::uint32_t sector_size_ = 512;
+      std::uint64_t sectors_in_file_ = 0;                     ///< number of sectors that start before the end of the file (the last may be truncated)
       std::vector<std::uint32_t> fat_;
       std::vector<std::uint32_t> minifat_;
       std::vector<DirEntry> dir_;
@@ -173,10 +175,11 @@ namespace OpenMS
       [[noreturn]] void fail_(const std::string& msg) const;
       void readAt_(std::uint64_t offset, std::uint8_t* dst, std::size_t n);
       std::uint64_t sectorOffset_(std::uint32_t sector) const;
+      std::size_t toSize_(std::uint64_t n, std::uint64_t factor, const char* what) const;
       void loadFat_(const std::uint8_t* header, std::uint32_t num_fat, std::uint32_t first_difat, std::uint32_t num_difat);
-      std::vector<std::uint32_t> collectChain_(std::uint32_t start, std::uint64_t n_needed, bool whole_chain) const;
+      std::vector<std::uint32_t> collectChain_(std::uint32_t start, std::uint64_t n_needed, bool whole_chain, std::uint64_t max_sectors = std::numeric_limits<std::uint64_t>::max()) const;
       std::vector<std::uint8_t> readChain_(std::uint32_t start, std::uint64_t size);
-      std::vector<std::uint8_t> readWholeChain_(std::uint32_t start);
+      std::vector<std::uint8_t> readWholeChain_(std::uint32_t start, std::uint64_t max_sectors = std::numeric_limits<std::uint64_t>::max());
       std::vector<std::uint8_t> readMiniChain_(std::uint32_t start, std::uint64_t size);
       void loadDirectory_(std::uint32_t first_dir_sector);
       void loadMiniFat_(std::uint32_t first_minifat, std::uint32_t num_minifat);
@@ -208,6 +211,14 @@ namespace OpenMS
     {
       // the header occupies "sector -1"
       return (std::uint64_t(sector) + 1) << sector_shift_;
+    }
+
+    std::size_t CompoundFileReader::Impl::toSize_(std::uint64_t n, std::uint64_t factor, const char* what) const
+    {
+      // n * factor as size_t, failing (instead of wrapping) on overflow -- relevant for 32-bit builds
+      constexpr std::uint64_t size_max = std::numeric_limits<std::size_t>::max();
+      if (factor != 0 && n > size_max / factor) fail_(std::string(what) + " is too large for this platform");
+      return static_cast<std::size_t>(n * factor);
     }
 
     CompoundFileReader::Impl::Impl(const std::string& path) :
@@ -242,6 +253,8 @@ namespace OpenMS
         fail_("unsupported major version " + std::to_string(major_version_) + " with sector shift " + std::to_string(sector_shift_));
       }
       sector_size_ = 1u << sector_shift_;
+      // sector s starts at (s + 1) * sector_size; count the sectors starting before EOF (file_size_ >= 512 > 0)
+      sectors_in_file_ = ((file_size_ + sector_size_ - 1) >> sector_shift_) - 1;
       if (le16(&h[0x20]) != 6) fail_("mini sector size must be 64 bytes");
       if (major_version_ == 3 && le32(&h[0x28]) != 0) fail_("version 3 file with non-zero number of directory sectors");
       if (le32(&h[0x38]) != MINI_STREAM_CUTOFF)
@@ -301,7 +314,7 @@ namespace OpenMS
       if (fat_sectors.size() < num_fat) fail_("DIFAT lists fewer FAT sectors than declared in the header");
 
       const std::uint32_t entries_per_sector = sector_size_ / 4;
-      fat_.resize(std::size_t(num_fat) * entries_per_sector);
+      fat_.resize(toSize_(num_fat, entries_per_sector, "FAT"));
       for (std::size_t i = 0; i < fat_sectors.size(); ++i)
       {
         readAt_(sectorOffset_(fat_sectors[i]), buf.data(), sector_size_);
@@ -312,15 +325,19 @@ namespace OpenMS
       }
     }
 
-    std::vector<std::uint32_t> CompoundFileReader::Impl::collectChain_(std::uint32_t start, std::uint64_t n_needed, bool whole_chain) const
+    std::vector<std::uint32_t> CompoundFileReader::Impl::collectChain_(std::uint32_t start, std::uint64_t n_needed, bool whole_chain, std::uint64_t max_sectors) const
     {
-      // Walk a FAT chain (in memory). With whole_chain, follow it to ENDOFCHAIN; otherwise collect exactly
-      // n_needed sectors (a longer chain is fine, a shorter one is an error).
+      // Walk a FAT chain (in memory). With whole_chain, follow it to ENDOFCHAIN (but take at most max_sectors
+      // sectors); otherwise collect exactly n_needed sectors (a longer chain is fine, a shorter one is an error).
+      // Every sector must start inside the file and may occur only once, so a chain never has more than
+      // sectors_in_file_ entries and callers never allocate much more than the file size.
+      if (!whole_chain && n_needed > sectors_in_file_) fail_("sector chain is longer than the file");
       std::vector<std::uint32_t> chain;
       if (!whole_chain) chain.reserve(static_cast<std::size_t>(n_needed));
-      std::vector<bool> visited(fat_.size(), false);
+      const std::uint64_t n_ids = std::min<std::uint64_t>(fat_.size(), sectors_in_file_);
+      std::vector<bool> visited(static_cast<std::size_t>(n_ids), false);
       std::uint32_t sector = start;
-      while (whole_chain || chain.size() < n_needed)
+      while (whole_chain ? chain.size() < max_sectors : chain.size() < n_needed)
       {
         if (sector == ENDOFCHAIN)
         {
@@ -329,6 +346,7 @@ namespace OpenMS
         }
         if (sector > MAXREGSECT) fail_("invalid sector id " + std::to_string(sector) + " in sector chain");
         if (sector >= fat_.size()) fail_("sector id " + std::to_string(sector) + " is not covered by the FAT");
+        if (sector >= sectors_in_file_) fail_("sector id " + std::to_string(sector) + " lies beyond the end of the file");
         if (visited[sector]) fail_("cycle in sector chain");
         visited[sector] = true;
         chain.push_back(sector);
@@ -340,9 +358,10 @@ namespace OpenMS
     std::vector<std::uint8_t> CompoundFileReader::Impl::readChain_(std::uint32_t start, std::uint64_t size)
     {
       if (size > file_size_) fail_("stream size " + std::to_string(size) + " exceeds the file size");
+      const std::size_t n_bytes = toSize_(size, 1, "stream");
       const std::uint64_t n_sectors = (size + sector_size_ - 1) >> sector_shift_;
       const std::vector<std::uint32_t> chain = collectChain_(start, n_sectors, false);
-      std::vector<std::uint8_t> out(static_cast<std::size_t>(size));
+      std::vector<std::uint8_t> out(n_bytes);
       std::uint64_t done = 0;
       std::size_t i = 0;
       while (i < chain.size())
@@ -358,10 +377,10 @@ namespace OpenMS
       return out;
     }
 
-    std::vector<std::uint8_t> CompoundFileReader::Impl::readWholeChain_(std::uint32_t start)
+    std::vector<std::uint8_t> CompoundFileReader::Impl::readWholeChain_(std::uint32_t start, std::uint64_t max_sectors)
     {
-      const std::vector<std::uint32_t> chain = collectChain_(start, 0, true);
-      std::vector<std::uint8_t> out(chain.size() * sector_size_);
+      const std::vector<std::uint32_t> chain = collectChain_(start, 0, true, max_sectors);
+      std::vector<std::uint8_t> out(toSize_(chain.size(), sector_size_, "sector chain"));
       for (std::size_t i = 0; i < chain.size(); ++i)
       {
         readAt_(sectorOffset_(chain[i]), out.data() + i * sector_size_, sector_size_);
@@ -379,7 +398,9 @@ namespace OpenMS
       }
       if (size > mini_stream_.size()) fail_("stream size " + std::to_string(size) + " exceeds the size of the mini stream");
       std::vector<std::uint8_t> out(static_cast<std::size_t>(size));
-      std::vector<bool> visited(minifat_.size(), false);
+      // mini sectors that start inside the mini stream; the chain can visit each of them at most once
+      const std::size_t mini_sectors_in_stream = (mini_stream_.size() + MINI_SECTOR_SIZE - 1) / MINI_SECTOR_SIZE;
+      std::vector<bool> visited(std::min(minifat_.size(), mini_sectors_in_stream), false);
       std::uint64_t done = 0;
       std::uint32_t sector = start;
       while (done < size)
@@ -387,6 +408,7 @@ namespace OpenMS
         if (sector == ENDOFCHAIN) fail_("mini sector chain ends before the end of the stream");
         if (sector > MAXREGSECT) fail_("invalid mini sector id " + std::to_string(sector) + " in mini sector chain");
         if (sector >= minifat_.size()) fail_("mini sector id " + std::to_string(sector) + " is not covered by the MiniFAT");
+        if (sector >= mini_sectors_in_stream) fail_("mini sector lies outside the mini stream");
         if (visited[sector]) fail_("cycle in mini sector chain");
         visited[sector] = true;
         const std::uint64_t offset = std::uint64_t(sector) * MINI_SECTOR_SIZE;
@@ -432,7 +454,7 @@ namespace OpenMS
     void CompoundFileReader::Impl::loadMiniFat_(std::uint32_t first_minifat, std::uint32_t num_minifat)
     {
       if (num_minifat == 0 || first_minifat == ENDOFCHAIN) return;
-      const std::vector<std::uint8_t> bytes = readWholeChain_(first_minifat);
+      const std::vector<std::uint8_t> bytes = readWholeChain_(first_minifat, num_minifat); // extra sectors would be ignored anyway
       const std::size_t n = std::min<std::uint64_t>(bytes.size() / 4, std::uint64_t(num_minifat) * (sector_size_ / 4));
       minifat_.resize(n);
       for (std::size_t i = 0; i < n; ++i) minifat_[i] = le32(&bytes[4 * i]);

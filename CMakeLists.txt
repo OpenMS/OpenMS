@@ -308,9 +308,10 @@ if (FAIMS_DDA_TEST_DATA AND NOT EXISTS "${FAIMS_DDA_TEST_DATA}")
     "FAIMS_DDA_TEST_DATA does not exist: ${FAIMS_DDA_TEST_DATA}")
 endif()
 
-# Optional SCIEX TripleTOF SWATH fixtures for SciexWiffFile_test and the pyOpenMS tests:
-# SCIEX_WIFF_TEST_DATA is a local .wiff file (its .wiff.scan must lie next to it) and
-# SCIEX_WIFF_MZML_TEST_DATA an mzML conversion of the same run to compare against.
+# Optional SCIEX TripleTOF SWATH fixtures: SCIEX_WIFF_TEST_DATA is a local .wiff file (its
+# .wiff.scan must lie next to it), which SciexWiffFile_test and the pyOpenMS tests load and
+# sanity-check; SCIEX_WIFF_MZML_TEST_DATA is an mzML conversion of the same run, which
+# SciexWiffFile_test additionally compares the native reader against (it needs both).
 # There is no download; both are only used when set.
 set(SCIEX_WIFF_TEST_DATA "${SCIEX_WIFF_TEST_DATA}" CACHE FILEPATH
     "Path to a SCIEX TripleTOF SWATH .wiff file (with .wiff.scan next to it) for integration testing")

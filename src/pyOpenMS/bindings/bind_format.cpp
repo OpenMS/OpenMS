@@ -287,7 +287,9 @@ The consumer is a Python object with the methods ``setExpectedSize(nr_spectra, n
 (as for ``MzMLFile.transform``). The spectra are the ones load() returns, in the same order.
 )doc")
         .def_static("isWiff", [](const std::string& path) { return OpenMS::SciexWiffFile::isWiff(path); }, "path"_a,
-             "True if the path has the extension .wiff and is a Compound File Binary (OLE2) file (only the first bytes are read; never raises)")
+             "Cheap check: True if the path has the extension .wiff and is a Compound File Binary (OLE2) file (only the first bytes "
+             "are read; never raises). True does not mean that load() succeeds: it still fails e.g. for a data-dependent run, a "
+             "missing .wiff.scan file or a truncated container")
         .def_static("scanFilePath", [](const std::string& wiff_path) { return OpenMS::SciexWiffFile::scanFilePath(wiff_path); }, "wiff_path"_a,
              "The path of the companion .wiff.scan file of a .wiff file (wiff_path + '.scan')");
     def_ProgressLogger<OpenMS::SciexWiffFile>(sciexwifffile_class);

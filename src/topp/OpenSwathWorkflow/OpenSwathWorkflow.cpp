@@ -151,7 +151,14 @@ the run is neither loaded into memory nor cached to disk.
 SCIEX TripleTOF SWATH .wiff files can be passed directly; the spectra are read
 from the companion .wiff.scan file, which must lie next to the .wiff file, and
 are centroided by OpenMS (see FileConverter for details). The SWATH windows are
-taken from the acquisition method. `-readOptions onDisc` is not supported for
+taken from the acquisition method, as they are. SCIEX SWATH methods usually let
+neighbouring windows overlap (typically by about 1 Th), which the window check
+of OpenSwathWorkflow refuses ("Extraction windows overlap"); supply
+non-overlapping extraction windows with `-swath_windows_file`, or set
+`-min_upper_edge_dist` to at least the overlap (e.g. 1), so that precursors that
+close to the upper edge of a window are only extracted from the next one, or
+override the check with `-force` (transitions in the overlap are then extracted
+twice). `-readOptions onDisc` is not supported for
 .wiff input; DDA runs, QTRAP data and ZenoTOF .wiff2 files cannot be read.
 
 <h4>PRM</h4>

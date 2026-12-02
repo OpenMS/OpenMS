@@ -66,6 +66,14 @@ namespace OpenMS
 
       Errors are reported as Exception::ParseError, whose message contains the andes error text.
 
+      Deliberate divergence from andes: andes reads every optional .wiff stream (TDCInfo, SWATHMethod, PeriodStream,
+      ExperimentHeader, ExperimentHeaderEx, MassRangeEx) with a read that yields "absent" on any error, so a stream
+      that exists but cannot be read (a broken sector or mini-sector chain of the container) silently falls back to
+      the default (default TDC bin width, MS level by position, no scan window or collision energy). This port
+      treats only a stream that does not exist as absent (CompoundFileReader::tryReadStream()); a stream that
+      exists but cannot be read raises Exception::ParseError, because a silent fallback, e.g. to the default TDC bin
+      width, could mis-calibrate every m/z of the run.
+
       @ingroup FileIO
     */
     class OPENMS_DLLAPI SciexWiffDecoder
@@ -224,7 +232,8 @@ namespace OpenMS
 
         @exception Exception::ParseError if Idx or TOFCalibrationData is missing or invalid, TDCInfo or SWATHMethod
                    is invalid, or an MS2 experiment has no SWATH window (non-SWATH / DDA acquisitions are not supported).
-                   Unlike andes, a corrupt optional stream (CFB-level corruption) is not treated as absent.
+                   Unlike andes, a corrupt optional stream (one that exists but whose container chain cannot be
+                   read) raises this exception instead of being treated as absent (see the class documentation).
       */
       static Metadata loadMetadata(const CompoundFileReader& cfb);
       //@}

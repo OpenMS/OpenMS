@@ -66,6 +66,76 @@ namespace
     for (int i = 0; i < 4; ++i) d[off + i] = static_cast<std::uint8_t>(v >> (8 * i));
   }
 
+  /// message of the Exception::ParseError thrown when opening @p path ("" if none is thrown, "<other>" for other exceptions)
+  std::string parseErrorOnOpen(const std::string& path)
+  {
+    try
+    {
+      CompoundFileReader r(path);
+    }
+    catch (const Exception::ParseError& e)
+    {
+      return e.what();
+    }
+    catch (...)
+    {
+      return "<other>";
+    }
+    return "";
+  }
+
+  /**
+    Hand-made v4 file (4096-byte sectors) whose FAT describes chains far longer than the file:
+    sector 0 holds a directory with just the root entry (FAT: ENDOFCHAIN), sectors 1..109 are the 109 FAT
+    sectors (listed in the header DIFAT). Their 109 * 1024 entries form the chain 1 -> 2 -> 3 -> ... -> 111615,
+    while the file only holds sectors 0..109. A reader that follows that chain without checking it against the
+    file size would allocate about 450 MB (sectors * 4096 bytes) before noticing.
+  */
+  std::vector<std::uint8_t> makeLongChainFile(std::uint32_t first_dir, std::uint32_t first_minifat, std::uint32_t num_minifat)
+  {
+    const std::size_t S = 4096;
+    const std::uint32_t n_fat = 109;
+    std::vector<std::uint8_t> f((1 + 1 + n_fat) * S, 0);
+    const std::uint8_t sig[8] = {0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1};
+    std::copy(sig, sig + 8, f.begin());
+    f[0x18] = 0x3E;
+    f[0x1A] = 4;                         // major version 4
+    f[0x1C] = 0xFE; f[0x1D] = 0xFF;      // byte order mark
+    f[0x1E] = 12;                        // sector shift
+    f[0x20] = 6;                         // mini sector shift
+    put32(f, 0x28, 1);                   // number of directory sectors
+    put32(f, 0x2C, n_fat);
+    put32(f, 0x30, first_dir);
+    put32(f, 0x38, 4096);                // mini stream cutoff
+    put32(f, 0x3C, first_minifat);
+    put32(f, 0x40, num_minifat);
+    put32(f, 0x44, 0xFFFFFFFEu);         // no DIFAT sectors
+    put32(f, 0x48, 0);
+    for (std::uint32_t i = 0; i < 109; ++i) put32(f, 0x4C + 4 * i, i + 1);
+    // FAT
+    const std::size_t n_entries = n_fat * (S / 4);
+    for (std::size_t k = 0; k < n_entries; ++k)
+    {
+      const std::uint32_t v = (k == 0 || k + 1 == n_entries) ? 0xFFFFFFFEu : static_cast<std::uint32_t>(k + 1);
+      put32(f, (2 + k / (S / 4)) * S + 4 * (k % (S / 4)), v);
+    }
+    // directory in sector 0: root entry, the rest unused
+    const std::size_t dir = S;
+    const std::string root = "Root Entry";
+    for (std::size_t i = 0; i < root.size(); ++i) f[dir + 2 * i] = static_cast<std::uint8_t>(root[i]);
+    f[dir + 0x40] = static_cast<std::uint8_t>(2 * (root.size() + 1));
+    f[dir + 0x42] = 5; // root storage
+    f[dir + 0x43] = 1; // black
+    for (std::size_t e = 0; e < S / 128; ++e)
+    {
+      put32(f, dir + 128 * e + 0x44, 0xFFFFFFFFu);
+      put32(f, dir + 128 * e + 0x48, 0xFFFFFFFFu);
+      put32(f, dir + 128 * e + 0x4C, 0xFFFFFFFFu);
+    }
+    put32(f, dir + 0x74, 0xFFFFFFFEu); // no mini stream
+    return f;
+  }
+
   /// streams of all interesting sizes (empty, mini, mini/regular boundary, several FAT sectors), nested storages
   std::map<std::string, std::vector<std::uint8_t>> makeStreams(std::uint32_t seed)
   {
@@ -384,6 +454,53 @@ START_SECTION([EXTRA] malformed files)
     catch (...) { only_parse_errors = false; }
   }
   TEST_EQUAL(only_parse_errors, true)
+}
+END_SECTION
+
+START_SECTION([EXTRA] sector chains longer than the file)
+{
+  // all chains are bounded by the number of sectors in the file: a forged FAT chain that runs far beyond
+  // the end of the file is rejected while it is walked, before anything is allocated for it
+  std::string chain_file;
+  NEW_TMP_FILE(chain_file)
+
+  // sanity check: the hand-made file is valid with a one-sector directory and no MiniFAT
+  dump(chain_file, makeLongChainFile(0, 0xFFFFFFFEu, 0));
+  TEST_EQUAL(parseErrorOnOpen(chain_file), "")
+  {
+    CompoundFileReader r(chain_file);
+    TEST_EQUAL(r.listStreams().size(), 0)
+  }
+
+  // the MiniFAT walk stops after the declared number of MiniFAT sectors (2 here), so the long chain behind it is never followed
+  dump(chain_file, makeLongChainFile(0, 1, 2));
+  TEST_EQUAL(parseErrorOnOpen(chain_file), "")
+
+  // directory chain 1 -> 2 -> ... -> 111615 (file holds sectors 0..109)
+  dump(chain_file, makeLongChainFile(1, 0xFFFFFFFEu, 0));
+  std::string msg = parseErrorOnOpen(chain_file);
+  TEST_EQUAL(msg.find("sector id 110 lies beyond the end of the file") != std::string::npos, true)
+
+  // same for the MiniFAT chain (with a forged MiniFAT sector count)
+  dump(chain_file, makeLongChainFile(0, 1, 0x7FFFFFFFu));
+  msg = parseErrorOnOpen(chain_file);
+  TEST_EQUAL(msg.find("sector id 110 lies beyond the end of the file") != std::string::npos, true)
+
+  // v3 file from the writer: the regular stream "/b" (16 sectors, the last ones in the file) is made to
+  // continue beyond the end of the file
+  std::string base_file;
+  NEW_TMP_FILE(base_file)
+  writeFile(3, {{"/a", makeData(10, 9)}, {"/b", makeData(8000, 10)}}, base_file);
+  auto bytes = slurp(base_file);
+  const std::uint32_t n_sectors = static_cast<std::uint32_t>(bytes.size() / 512 - 1);
+  const std::uint32_t first_b = n_sectors - 16;
+  put32(bytes, 512 + 4 * std::size_t(first_b + 3), n_sectors + 5); // 4th sector of "/b" -> beyond EOF (still covered by the FAT)
+  dump(chain_file, bytes);
+  {
+    CompoundFileReader r(chain_file);
+    TEST_EXCEPTION(Exception::ParseError, r.readStream("/b"))
+    TEST_EQUAL(r.readStream("/a") == makeData(10, 9), true)
+  }
 }
 END_SECTION
 
