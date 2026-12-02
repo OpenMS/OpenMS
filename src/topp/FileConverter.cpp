@@ -107,8 +107,10 @@ built-in reader when OpenMS is built with WITH_SCIEX_WIFF (the default). The spe
 .wiff.scan file, which must lie next to the .wiff file under the same name (run.wiff + run.wiff.scan). The TOF
 profile data are always centroided, with the centroider of the andes project; the intensity of a centroid is the
 (trapezoid) area of its profile peak, so it differs from the intensities SCIEX software (e.g. via msconvert)
-reports. DDA (IDA) runs, triple quadrupole/QTRAP data, ZenoTOF/.wiff2 files and compressed .wiff files are not
-supported; convert those with msconvert.
+reports. Only single-sample, single-period .wiff files are read: a file with several samples or periods is
+refused with an error (not converted with only its first sample); convert it with msconvert, which writes each
+sample to its own mzML file. DDA (IDA) runs, triple quadrupole/QTRAP data, ZenoTOF/.wiff2 files and compressed .wiff files are
+not supported; convert those with msconvert.
 
 For MaxQuant-flavoured mzXML the use of the advanced option '-force_MaxQuant_compatibility' is recommended.
 

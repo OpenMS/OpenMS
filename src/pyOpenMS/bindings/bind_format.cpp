@@ -291,7 +291,13 @@ The consumer is a Python object with the methods ``setExpectedSize(nr_spectra, n
              "are read; never raises). True does not mean that load() succeeds: it still fails e.g. for a data-dependent run, a "
              "missing .wiff.scan file or a truncated container")
         .def_static("scanFilePath", [](const std::string& wiff_path) { return OpenMS::SciexWiffFile::scanFilePath(wiff_path); }, "wiff_path"_a,
-             "The path of the companion .wiff.scan file of a .wiff file (wiff_path + '.scan')");
+             "The path of the companion .wiff.scan file of a .wiff file (wiff_path + '.scan')")
+        .def("setMetadataOnly", &OpenMS::SciexWiffFile::setMetadataOnly, "metadata_only"_a,
+             "If True, load() and transform() return every spectrum with all metadata (RT, MS level, native ID, precursor and "
+             "isolation window, collision energy, total ion current) but without peaks: the .wiff.scan blocks are not decoded "
+             "(the .wiff.scan file must still exist). Default False")
+        .def("getMetadataOnly", &OpenMS::SciexWiffFile::getMetadataOnly,
+             "True if only metadata (no peaks) is read (see setMetadataOnly)");
     def_ProgressLogger<OpenMS::SciexWiffFile>(sciexwifffile_class);
 #endif
 

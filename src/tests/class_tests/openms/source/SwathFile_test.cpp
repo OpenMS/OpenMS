@@ -656,6 +656,12 @@ START_SECTION((std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string&
     TEST_EQUAL((*meta_exp)[1].getMSLevel(), 2)
     TEST_EQUAL((*meta_exp)[0].size() + (*meta_exp)[1].size(), 0)
     TEST_EQUAL((*meta_exp)[1].getNativeID(), "sample=1 period=1 cycle=1 experiment=2")
+    // the first pass reads metadata only (no peaks decoded): the SWATH window of the MS2 spectrum is still there
+    TEST_EQUAL((*meta_exp)[1].getPrecursors().size(), 1)
+    ABORT_IF((*meta_exp)[1].getPrecursors().size() != 1)
+    TEST_REAL_SIMILAR((*meta_exp)[1].getPrecursors()[0].getMZ(), 403.0)
+    TEST_REAL_SIMILAR((*meta_exp)[1].getPrecursors()[0].getIsolationWindowLowerOffset(), 3.5)
+    TEST_REAL_SIMILAR((*meta_exp)[1].getPrecursors()[0].getIsolationWindowUpperOffset(), 3.5)
   }
 
   // the spectra are streamed from the .wiff.scan file: there is no random access to read them on demand

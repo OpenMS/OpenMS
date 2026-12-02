@@ -71,6 +71,26 @@
 
 using namespace OpenMS;
 
+namespace
+{
+  // Hint printed when the SWATH input files could not be loaded
+  std::string loadFailureHint()
+  {
+    return "  Please check that the input files exist, are valid mzML/mzXML/sqMass"
+#ifdef WITH_OPENTIMS
+           "/d (Bruker)"
+#endif
+#ifdef WITH_THERMO_RAW
+           "/raw (Thermo)"
+#endif
+#ifdef WITH_SCIEX_WIFF
+           "/wiff (SCIEX)"
+#endif
+           " files, that read options are correct, and that the SWATH windows neither overlap nor leave gaps "
+           "(see -min_upper_edge_dist, -swath_windows_file and -force).";
+  }
+}
+
 // OpenMS base classes
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/APPLICATIONS/OpenSwathBase.h>
@@ -153,12 +173,16 @@ from the companion .wiff.scan file, which must lie next to the .wiff file, and
 are centroided by OpenMS (see FileConverter for details). The SWATH windows are
 taken from the acquisition method, as they are. SCIEX SWATH methods usually let
 neighbouring windows overlap (typically by about 1 Th), which the window check
-of OpenSwathWorkflow refuses ("Extraction windows overlap"); supply
-non-overlapping extraction windows with `-swath_windows_file`, or set
-`-min_upper_edge_dist` to at least the overlap (e.g. 1), so that precursors that
-close to the upper edge of a window are only extracted from the next one, or
-override the check with `-force` (transitions in the overlap are then extracted
-twice). `-readOptions onDisc` is not supported for
+of OpenSwathWorkflow refuses ("Extraction windows overlap"). The check ends the
+extraction range of each window `-min_upper_edge_dist` below its upper edge and
+passes only if that end meets the lower edge of the next window within 0.01 Th
+(a larger distance is refused as a gap, a smaller one as an overlap). So when
+all neighbouring windows overlap by the same amount, set `-min_upper_edge_dist`
+to that overlap (e.g. `-min_upper_edge_dist 1` for 1 Th; precursors that close to
+the upper edge of a window are then extracted from the next window only); when
+the overlaps differ, supply non-overlapping extraction windows with
+`-swath_windows_file`. `-force` overrides the check (transitions in an overlap
+are then extracted twice). `-readOptions onDisc` is not supported for
 .wiff input; DDA runs, QTRAP data and ZenoTOF .wiff2 files cannot be read.
 
 <h4>PRM</h4>
@@ -1418,7 +1442,7 @@ protected:
                            << ": " << ListUtils::concatenate(single_file_list, ", ") << std::endl
                            << "  (split_file=" << (split_file ? "true" : "false") << ", tmp_dir='" << tmp_dir << "', readoptions='" << readoptions << "')"
                            << std::endl
-                           << "  Please check that the input files exist, are valid mzML/sqMass files, and that read options are correct." << std::endl;
+                           << loadFailureHint() << std::endl;
           return PARSE_ERROR;
         }
         qc.storeJSON(out_qc);
@@ -1433,7 +1457,7 @@ protected:
                            << ": " << ListUtils::concatenate(single_file_list, ", ") << std::endl
                            << "  (split_file=" << (split_file ? "true" : "false") << ", tmp_dir='" << tmp_dir << "', readoptions='" << readoptions << "')"
                            << std::endl
-                           << "  Please check that the input files exist, are valid mzML/sqMass files, and that read options are correct." << std::endl;
+                           << loadFailureHint() << std::endl;
           return PARSE_ERROR;
         }
       }

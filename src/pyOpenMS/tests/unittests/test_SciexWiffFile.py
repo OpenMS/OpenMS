@@ -63,6 +63,15 @@ def test_load_missing_file_raises():
         f.load("/this/path/does/not/exist.wiff", exp)
 
 
+def test_metadata_only_flag():
+    f = pyopenms.SciexWiffFile()
+    assert f.getMetadataOnly() is False
+    f.setMetadataOnly(True)
+    assert f.getMetadataOnly() is True
+    f.setMetadataOnly(False)
+    assert f.getMetadataOnly() is False
+
+
 @needs_wiff_data
 def test_load_real_data():
     path = os.environ["SCIEX_WIFF_TEST_DATA"]
@@ -115,3 +124,21 @@ def test_transform_real_data():
     assert counter.settings
     assert counter.spectra > 0
     assert counter.expected == counter.spectra
+
+
+@needs_wiff_data
+def test_load_real_data_metadata_only():
+    path = os.environ["SCIEX_WIFF_TEST_DATA"]
+    f = pyopenms.SciexWiffFile()
+    f.setMetadataOnly(True)
+    exp = pyopenms.MSExperiment()
+    f.load(path, exp)
+    assert exp.getNrSpectra() > 0
+    has_precursor = False
+    for spectrum in exp:
+        assert spectrum.size() == 0
+        assert spectrum.metaValueExists("total ion current")
+        if spectrum.getMSLevel() == 2:
+            assert len(spectrum.getPrecursors()) == 1
+            has_precursor = True
+    assert has_precursor

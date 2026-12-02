@@ -25,6 +25,7 @@
 #include <OpenMS/METADATA/SourceFile.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <cmath>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -128,29 +129,40 @@ namespace OpenMS
       processing->getProcessingActions().insert(DataProcessing::ProcessingAction::PEAK_PICKING);
     }
 
-    /// andes read_and_centroid_block: reads the block of 0-based scan @p scan_idx and centroids it
-    std::vector<SciexWiffDecoder::Centroid> readAndCentroidBlock(OpenedRun& run, std::size_t scan_idx, std::vector<std::uint8_t>& scratch)
+    /// Working buffers of readAndCentroidBlock(), reused for every scan of a run to avoid allocations per scan
+    struct ScanBuffers
     {
+      std::vector<std::uint8_t> block;                    ///< raw bytes of the block
+      std::vector<SciexWiffDecoder::RawTofPoint> points;  ///< decoded profile samples
+      std::vector<SciexWiffDecoder::Centroid> centroids;  ///< centroids of the block
+      SciexWiffDecoder::CentroidScratch centroid_scratch; ///< working buffers of the centroider
+    };
+
+    /// andes read_and_centroid_block: reads the block of 0-based scan @p scan_idx and centroids it into @p buf.centroids
+    void readAndCentroidBlock(OpenedRun& run, std::size_t scan_idx, ScanBuffers& buf)
+    {
+      buf.centroids.clear();
       const SciexWiffDecoder::IdxRecord& rec = run.meta.idx[scan_idx];
       const std::uint64_t start = SciexWiffDecoder::SCAN_FILE_HEADER_BYTES + rec.scan_offset; // offset is a uint32: no overflow
-      if (rec.scan_size == 0 || start >= run.scan_file_len) return {};
+      if (rec.scan_size == 0 || start >= run.scan_file_len) return;
       const std::uint64_t len = std::min(rec.scan_size, run.scan_file_len - start);
-      scratch.resize(static_cast<std::size_t>(len));
+      buf.block.resize(static_cast<std::size_t>(len));
       run.scan.clear();
       run.scan.seekg(static_cast<std::streamoff>(start));
-      run.scan.read(reinterpret_cast<char*>(scratch.data()), static_cast<std::streamsize>(len));
+      run.scan.read(reinterpret_cast<char*>(buf.block.data()), static_cast<std::streamsize>(len));
       if (!run.scan || run.scan.gcount() != static_cast<std::streamsize>(len))
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, run.scan_path,
                                     "read .wiff.scan block " + std::to_string(scan_idx + 1) + ": could not read " + std::to_string(len) +
                                     " bytes at offset " + std::to_string(start));
       }
-      const auto points = SciexWiffDecoder::decodeScanBlock(scratch);
-      return SciexWiffDecoder::centroidTofPoints(points, run.meta.calForScan(scan_idx));
+      SciexWiffDecoder::decodeScanBlock(buf.block, buf.points);
+      SciexWiffDecoder::centroidTofPoints(buf.points, run.meta.calForScan(scan_idx), buf.centroids, buf.centroid_scratch);
     }
 
-    /// andes build_spectrum: the spectrum of 0-based scan @p scan_idx
-    MSSpectrum buildSpectrum(OpenedRun& run, std::size_t scan_idx, const DataProcessingPtr& processing, std::vector<std::uint8_t>& scratch)
+    /// andes build_spectrum: the spectrum of 0-based scan @p scan_idx (without peaks if @p metadata_only)
+    MSSpectrum buildSpectrum(OpenedRun& run, std::size_t scan_idx, const DataProcessingPtr& processing, bool metadata_only,
+                             ScanBuffers& buf)
     {
       const SciexWiffDecoder::IdxRecord& rec = run.meta.idx[scan_idx];
       const SciexWiffDecoder::ScanExperiment se = run.meta.scanExperiment(scan_idx);
@@ -160,6 +172,8 @@ namespace OpenMS
       spec.setNativeID("sample=1 period=1 cycle=" + std::to_string(se.cycle) + " experiment=" + std::to_string(se.experiment));
       spec.setRT(rec.rt_ms / 1000.0);
       spec.setMSLevel(static_cast<UInt>(exp.ms_level));
+      // TIC of the scan as recorded by the acquisition software in the Idx stream (MS:1000285)
+      if (std::isfinite(rec.tic)) spec.setMetaValue("total ion current", rec.tic);
       spec.setType(SpectrumSettings::SpectrumType::CENTROID);
       spec.getDataProcessing().push_back(processing);
       spec.getInstrumentSettings().setScanMode(exp.ms_level == 1 ? InstrumentSettings::ScanMode::MS1SPECTRUM
@@ -182,9 +196,10 @@ namespace OpenMS
         spec.getPrecursors().push_back(precursor);
       }
 
-      const auto peaks = readAndCentroidBlock(run, scan_idx, scratch);
-      spec.reserve(peaks.size());
-      for (const auto& [mz, intensity] : peaks)
+      if (metadata_only) return spec;
+      readAndCentroidBlock(run, scan_idx, buf);
+      spec.reserve(buf.centroids.size());
+      for (const auto& [mz, intensity] : buf.centroids)
       {
         spec.emplace_back(mz, intensity);
       }
@@ -192,7 +207,7 @@ namespace OpenMS
     }
 
     /// Opens @p wiff_path and hands the settings and then every spectrum to the callbacks
-    void readRun(const std::string& wiff_path, const ProgressLogger& logger,
+    void readRun(const std::string& wiff_path, bool metadata_only, const ProgressLogger& logger,
                  const std::function<void(std::size_t, const ExperimentalSettings&)>& on_settings,
                  const std::function<void(MSSpectrum&)>& on_spectrum)
     {
@@ -204,11 +219,11 @@ namespace OpenMS
       const std::size_t n = run.meta.idx.size();
       on_settings(n, settings);
 
-      std::vector<std::uint8_t> scratch;
+      ScanBuffers buf;
       logger.startProgress(0, static_cast<SignedSize>(n), "reading SCIEX .wiff");
       for (std::size_t scan_idx = 0; scan_idx < n; ++scan_idx)
       {
-        MSSpectrum spec = buildSpectrum(run, scan_idx, processing, scratch);
+        MSSpectrum spec = buildSpectrum(run, scan_idx, processing, metadata_only, buf);
         on_spectrum(spec);
         logger.setProgress(static_cast<SignedSize>(scan_idx + 1));
       }
@@ -223,7 +238,7 @@ namespace OpenMS
   void SciexWiffFile::load(const std::string& wiff_path, MSExperiment& exp)
   {
     MSExperiment result;
-    readRun(wiff_path, *this,
+    readRun(wiff_path, metadata_only_, *this,
             [&result](std::size_t n, const ExperimentalSettings& settings)
             {
               result.getExperimentalSettings() = settings;
@@ -240,7 +255,7 @@ namespace OpenMS
     {
       throw Exception::NullPointer(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
     }
-    readRun(wiff_path, *this,
+    readRun(wiff_path, metadata_only_, *this,
             [consumer](std::size_t n, const ExperimentalSettings& settings)
             {
               consumer->setExpectedSize(n, 0);
@@ -272,6 +287,16 @@ namespace OpenMS
   std::string SciexWiffFile::scanFilePath(const std::string& wiff_path)
   {
     return wiff_path + ".scan";
+  }
+
+  void SciexWiffFile::setMetadataOnly(bool metadata_only)
+  {
+    metadata_only_ = metadata_only;
+  }
+
+  bool SciexWiffFile::getMetadataOnly() const
+  {
+    return metadata_only_;
   }
 
 } // namespace OpenMS

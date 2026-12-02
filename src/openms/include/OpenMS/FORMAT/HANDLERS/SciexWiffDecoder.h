@@ -12,11 +12,13 @@
 
 #ifdef WITH_SCIEX_WIFF
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -74,6 +76,11 @@ namespace OpenMS
       exists but cannot be read raises Exception::ParseError, because a silent fallback, e.g. to the default TDC bin
       width, could mis-calibrate every m/z of the run.
 
+      Second divergence from andes: the reader decodes only the first sample (<tt>Sample1</tt>, <tt>Method1</tt>,
+      <tt>Period0</tt>). A .wiff file holding further samples, methods or periods (checkSingleAcquisition()) or a
+      .wiff.scan file with data after its last indexed block (checkScanLayout()) is refused with
+      Exception::ParseError instead of being converted silently incomplete.
+
       @ingroup FileIO
     */
     class OPENMS_DLLAPI SciexWiffDecoder
@@ -105,6 +112,9 @@ namespace OpenMS
       static constexpr double MAX_VALLEY_RATIO = 0.55;
       /// Largest span (in time steps) of the samples centroided on one smoothing grid
       static constexpr std::size_t MAX_CLUSTER_STEPS = 16384;
+      /// Largest number of .wiff.scan bytes after the last indexed block that checkScanLayout() tolerates: fewer than
+      /// the 8 bytes of the smallest scan block (4-byte base tick plus 4-byte end marker), so they cannot hold a scan
+      static constexpr std::uint64_t MAX_UNINDEXED_TRAILING_BYTES = 7;
 
       /// Quadratic TOF calibration: m/z = (a * (x * dt_bin - b))^2
       struct OPENMS_DLLAPI TofCalibration
@@ -113,10 +123,23 @@ namespace OpenMS
         double b = 0.0;      ///< calibration offset (ns)
         double dt_bin = 0.0; ///< TDC bin width (ns)
 
+        // defined inline (as spanSteps()): called for every centroid, an out-of-line call into the shared library
+        // cannot be inlined and measurably slows down centroidTofPoints()
+
         /// m/z of raw tick position @p x (0 if the root is not finite and positive)
-        double mz(double x) const;
+        double mz(double x) const
+        {
+          const double root = a * (x * dt_bin - b);
+          if (std::isfinite(root) && root > 0.0) return root * root;
+          return 0.0;
+        }
+
         /// Approximate m/z width of one time step (4 ticks) at @p mz (0 for a non-positive or non-finite m/z)
-        double dmPerStep(double mz) const;
+        double dmPerStep(double mz) const
+        {
+          if (mz > 0.0 && std::isfinite(mz)) return 2.0 * a * std::sqrt(mz) * 4.0 * dt_bin;
+          return 0.0;
+        }
       };
 
       /// One record of the Idx stream
@@ -175,6 +198,15 @@ namespace OpenMS
       /// A centroid: m/z and (trapezoid area) intensity
       using Centroid = std::pair<double, float>;
 
+      /// Working buffers of centroidTofPoints(); reusing one object across scans avoids allocations per cluster and scan
+      struct CentroidScratch
+      {
+        std::vector<double> ys;                                             ///< raw counts on the step grid
+        std::vector<double> smoothed;                                       ///< smoothed grid
+        std::vector<std::tuple<std::size_t, std::size_t, std::size_t>> spans; ///< peak spans (left, apex, right)
+        std::vector<std::pair<std::uint32_t, double>> span_pts;             ///< (tick, count) of the samples of one peak
+      };
+
       /// @name .wiff stream parsers
       //@{
       /**
@@ -190,7 +222,11 @@ namespace OpenMS
         last must end within it. The last block may run past the end of the file (real files cut its trailing end
         marker short; the block reader clamps that read). Records of size 0 hold no block and are not checked.
 
-        @exception Exception::ParseError naming the 1-based scan otherwise
+        Unlike andes, the file must also end within MAX_UNINDEXED_TRAILING_BYTES bytes after the end of the last
+        non-empty block: more data after it is not referenced by the scan index (e.g. the blocks of further samples
+        of a concatenated run) and would be dropped silently.
+
+        @exception Exception::ParseError naming the 1-based scan, or the number of unindexed trailing bytes, otherwise
       */
       static void checkScanLayout(const std::vector<IdxRecord>& idx, std::uint64_t scan_file_header_bytes, std::uint64_t scan_file_len);
 
@@ -209,16 +245,30 @@ namespace OpenMS
       /**
         @brief Parses the SWATH isolation windows (start, end) of the SWATHMethod stream.
 
-        A stream shorter than its 40-byte header gives no windows.
+        Called only for a SWATHMethod stream that exists (an absent stream gives no windows in loadMetadata()).
+        Deliberate deviation from andes, which gives no windows for a stream shorter than its 40-byte header: such a
+        stream is corrupt and raises Exception::ParseError, consistent with the handling of corrupt optional streams
+        (see the class documentation).
 
-        @exception Exception::ParseError for a window with a non-finite or empty range, or fewer records than declared
+        @exception Exception::ParseError if the stream is shorter than 40 bytes, for a window with a non-finite or
+                   empty range, or fewer records than declared
       */
       static std::vector<std::pair<double, double>> parseSwathWindows(std::span<const std::uint8_t> data);
 
       /// MS level (1 or 2) at byte 0xB0 of an ExperimentHeader stream; std::nullopt for other values or a short stream
       static std::optional<int> parseExperimentMsLevel(std::span<const std::uint8_t> header);
 
-      /// Scan window (lo, hi) at bytes 0x3A..0x4A of an ExperimentHeaderEx stream, if finite, hi > lo and hi <= 10000
+      /**
+        @brief Scan window (lo, hi): the f64 pair at bytes 0x42 and 0x4A of an ExperimentHeaderEx stream.
+
+        Returns std::nullopt for a stream shorter than 0x52 bytes or unless both values are finite, lo >= 1, hi > lo
+        and hi <= 10000.
+
+        Deliberate deviation from andes, which reads the pair at 0x3A / 0x42 and so reports a denormal lower limit
+        (about 3.2e-313) and the true lower limit as the upper one. The offsets here were identified on the TripleTOF
+        6600 run 190115_9131_004HL_007L9_M06_S_1 of PXD030304: 350 / 1250 for its MS1 experiment and 100 / 2000 for
+        all 100 MS2 experiments, matching the m/z range of the acquired spectra.
+      */
       static std::optional<std::pair<double, double>> parseExperimentScanWindow(std::span<const std::uint8_t> header_ex);
 
       /// Collision energy: the float after the first length-prefixed UTF-16 key "CE" of a MassRangeEx stream, if in (0, 500)
@@ -228,10 +278,28 @@ namespace OpenMS
       static std::size_t countPeriodExperiments(const CompoundFileReader& cfb);
 
       /**
+        @brief Checks that the .wiff container holds a single acquisition that loadMetadata() reads completely.
+
+        @p stream_paths are the stream paths of the container (CompoundFileReader::listStreams()). Path components
+        are compared case-insensitively. A storage <tt>/SampleSubtree/Sample</tt><i>N</i> (@e N decimal digits; e.g.
+        @c SampleTable, @c SampleIdxTable or @c DabsInfo are not samples) other than @c Sample1, a storage
+        <tt>/MethodSubtree/Method</tt><i>N</i> other than @c Method1, or a storage
+        <tt>/MethodSubtree/Method1/DeviceMethod0/Period</tt><i>N</i> other than @c Period0 makes the file a
+        multi-sample, multi-method or multi-period acquisition, of which this reader would silently convert only
+        the first sample / period. Further device methods (<tt>DeviceMethod1</tt>, ... of the LC and ADC devices)
+        are normal and accepted.
+
+        @exception Exception::ParseError listing the samples, methods or periods found, with how to convert such a file
+      */
+      static void checkSingleAcquisition(const std::vector<std::string>& stream_paths);
+
+      /**
         @brief Reads all .wiff streams needed to decode the .wiff.scan file.
 
-        @exception Exception::ParseError if Idx or TOFCalibrationData is missing or invalid, TDCInfo or SWATHMethod
-                   is invalid, or an MS2 experiment has no SWATH window (non-SWATH / DDA acquisitions are not supported).
+        @exception Exception::ParseError if the file holds more than one sample, method or period
+                   (checkSingleAcquisition(); such files are refused rather than truncated), Idx or TOFCalibrationData
+                   is missing or invalid, TDCInfo or SWATHMethod is invalid, or an MS2 experiment has no SWATH window
+                   (non-SWATH / DDA acquisitions are not supported).
                    Unlike andes, a corrupt optional stream (one that exists but whose container chain cannot be
                    read) raises this exception instead of being treated as absent (see the class documentation).
       */
@@ -243,11 +311,23 @@ namespace OpenMS
       /// Decodes one .wiff.scan block (starting with its base tick) into non-zero samples with strictly increasing ticks
       static std::vector<RawTofPoint> decodeScanBlock(std::span<const std::uint8_t> block);
 
+      /// As decodeScanBlock(std::span<const std::uint8_t>), but into @p points (cleared first), whose capacity is reused
+      /// when the same vector is passed for every block of a run
+      static void decodeScanBlock(std::span<const std::uint8_t> block, std::vector<RawTofPoint>& points);
+
       /// Converts the decoded samples of one block into calibrated centroids (m/z ascending)
       static std::vector<Centroid> centroidTofPoints(const std::vector<RawTofPoint>& points, const TofCalibration& cal);
 
-      /// Number of grid steps from tick @p x0 through tick @p x1 (both included)
-      static std::size_t spanSteps(std::uint32_t x0, std::uint32_t x1);
+      /// As centroidTofPoints(const std::vector<RawTofPoint>&, const TofCalibration&), but into @p out (cleared first),
+      /// using the working buffers of @p scratch; pass the same @p out and @p scratch for every scan to avoid allocations
+      static void centroidTofPoints(const std::vector<RawTofPoint>& points, const TofCalibration& cal, std::vector<Centroid>& out,
+                                    CentroidScratch& scratch);
+
+      /// Number of grid steps from tick @p x0 through tick @p x1 (both included); inline, as it is called per sample
+      static std::size_t spanSteps(std::uint32_t x0, std::uint32_t x1)
+      {
+        return static_cast<std::size_t>((x1 >= x0 ? x1 - x0 : 0) / TICKS_PER_STEP) + 1;
+      }
       //@}
 
       /// Formats @p value like Rust's f64 Display (shortest round-trip, fixed notation, no trailing ".0"), for messages

@@ -1192,10 +1192,12 @@ namespace OpenMS
 #ifdef WITH_SCIEX_WIFF
       case FileTypes::WIFF:
       {
-        // SciexWiffFile reads the .wiff and its .wiff.scan companion (always centroided) and takes no options, so all
-        // PeakFileOptions (MS levels, RT, precursor m/z, m/z, intensity, metadata only) are applied after loading.
+        // SciexWiffFile reads the .wiff and its .wiff.scan companion (always centroided). Metadata-only (or fill-data
+        // off) is passed to the reader, which then decodes no peaks; all other PeakFileOptions (MS levels, RT,
+        // precursor m/z, m/z, intensity) are applied after loading.
         SciexWiffFile f;
         f.setLogType(log);
+        f.setMetadataOnly(options_.getMetadataOnly() || !options_.getFillData());
         f.load(filename, exp);
         applyPostLoadOptions_(exp);
       }
@@ -1296,11 +1298,12 @@ namespace OpenMS
 #ifdef WITH_SCIEX_WIFF
       case FileTypes::WIFF:
       {
-        // The reader takes no options: all of them are applied to each spectrum, as loadExperiment() applies them to
-        // the loaded experiment.
+        // Metadata-only (or fill-data off) is passed to the reader, which then decodes no peaks; all options are
+        // applied to each spectrum, as loadExperiment() applies them to the loaded experiment.
         ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); });
         SciexWiffFile f;
         f.setLogType(log);
+        f.setMetadataOnly(options_.getMetadataOnly() || !options_.getFillData());
         f.transform(filename, &forward);
       }
       break;

@@ -86,10 +86,23 @@ namespace OpenMS
         w.write(path);
       }
 
+      /// Variants of the synthetic run written by writeSyntheticWiffPair()
+      struct WiffPairOptions
+      {
+        unsigned cfb_version = 3;        ///< CFB major version of the .wiff container
+        bool with_scan_file = true;      ///< write the .wiff.scan file
+        bool add_sample2 = false;        ///< append a second sample (Sample2 with its own Idx and Method2) whose blocks follow Sample1's
+        bool add_period1 = false;        ///< add a second period (Period1) to Method1/DeviceMethod0
+        Streams extra_streams;           ///< further streams of the container (e.g. other device methods or sample tables)
+        std::size_t trailing_scan_bytes = 0; ///< bytes (0xff) appended to the .wiff.scan file after the last indexed block
+      };
+
       /// andes tests/sciex_wiff.rs write_synthetic_wiff_pair: one cycle of a SWATH run, an MS1 scan (one peak) and an MS2
       /// scan (one peak) with a 399.5-406.5 isolation window and collision energy 22.05 eV. Returns the .wiff path.
-      inline std::string writeSyntheticWiffPair(const std::string& dir, unsigned cfb_version = 3, bool with_scan_file = true)
+      inline std::string writeSyntheticWiffPair(const std::string& dir, const WiffPairOptions& opt)
       {
+        const unsigned cfb_version = opt.cfb_version;
+        const bool with_scan_file = opt.with_scan_file;
         const std::string wiff_path = dir + "/synthetic.wiff";
         const std::string scan_path = dir + "/synthetic.wiff.scan";
 
@@ -120,23 +133,35 @@ namespace OpenMS
           Bytes scan_bytes(SciexWiffDecoder::SCAN_FILE_HEADER_BYTES, 0);
           scan_bytes.insert(scan_bytes.end(), blk0.begin(), blk0.end());
           scan_bytes.insert(scan_bytes.end(), blk1.begin(), blk1.end());
+          if (opt.add_sample2) // the second sample's blocks follow the first sample's
+          {
+            scan_bytes.insert(scan_bytes.end(), blk0.begin(), blk0.end());
+            scan_bytes.insert(scan_bytes.end(), blk1.begin(), blk1.end());
+          }
+          scan_bytes.insert(scan_bytes.end(), opt.trailing_scan_bytes, 0xff);
           std::ofstream os(scan_path, std::ios::binary | std::ios::trunc);
           os.write(reinterpret_cast<const char*>(scan_bytes.data()), static_cast<std::streamsize>(scan_bytes.size()));
         }
 
-        Bytes idx(32 + 2 * 54, 0);
-        putU32(idx, 4, 4);
-        const struct { std::uint32_t off, sz; double rt_ms, tic; } recs[2] = {
-          {0, static_cast<std::uint32_t>(blk0.size()), 174.0, 12300.0},
-          {static_cast<std::uint32_t>(blk0.size()), static_cast<std::uint32_t>(blk1.size()), 231.0, 2500.0}};
-        for (std::size_t k = 0; k < 2; ++k)
+        // Idx of a sample whose two blocks start at block offset @p base
+        auto makeIdx = [&blk0, &blk1](std::uint32_t base)
         {
-          const std::size_t r = 32 + k * 54;
-          putU32(idx, r, recs[k].off);
-          putU32(idx, r + 4, recs[k].sz);
-          putF64(idx, r + 8, recs[k].rt_ms);
-          putF64(idx, r + 18, recs[k].tic);
-        }
+          Bytes idx(32 + 2 * 54, 0);
+          putU32(idx, 4, 4);
+          const struct { std::uint32_t off, sz; double rt_ms, tic; } recs[2] = {
+            {base, static_cast<std::uint32_t>(blk0.size()), 174.0, 12300.0},
+            {base + static_cast<std::uint32_t>(blk0.size()), static_cast<std::uint32_t>(blk1.size()), 231.0, 2500.0}};
+          for (std::size_t k = 0; k < 2; ++k)
+          {
+            const std::size_t r = 32 + k * 54;
+            putU32(idx, r, recs[k].off);
+            putU32(idx, r + 4, recs[k].sz);
+            putF64(idx, r + 8, recs[k].rt_ms);
+            putF64(idx, r + 18, recs[k].tic);
+          }
+          return idx;
+        };
+        const Bytes idx = makeIdx(0);
 
         Bytes tdc(72, 0);
         putF64(tdc, 32, dt_bin);
@@ -170,19 +195,44 @@ namespace OpenMS
         append(mr1, {0x04, 0x00, 'C', 0, 'E', 0});
         appendF32(mr1, 22.05f);
 
-        writeCompoundFile(wiff_path,
-                          {
-                            {"/SampleSubtree/Sample1/Idx", idx},
-                            {"/SampleSubtree/Sample1/TDCInfo", tdc},
-                            {"/SampleSubtree/Sample1/TOFCalibrationData", tof},
-                            {"/MethodSubtree/Method1/DeviceMethod0/SWATHMethod", sw},
-                            {"/MethodSubtree/Method1/DeviceMethod0/Period0/PeriodStream", ps},
-                            {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment0/ExperimentHeader", eh0},
-                            {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment1/ExperimentHeader", eh1},
-                            {"/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment1/MassRangeEx/MassRangeEx", mr1},
-                          },
-                          cfb_version);
+        // the streams of one sample and of its method
+        auto sampleStreams = [&](const std::string& sample, const std::string& method, const Bytes& sample_idx)
+        {
+          return Streams{
+            {"/SampleSubtree/" + sample + "/Idx", sample_idx},
+            {"/SampleSubtree/" + sample + "/TDCInfo", tdc},
+            {"/SampleSubtree/" + sample + "/TOFCalibrationData", tof},
+            {"/MethodSubtree/" + method + "/DeviceMethod0/SWATHMethod", sw},
+            {"/MethodSubtree/" + method + "/DeviceMethod0/Period0/PeriodStream", ps},
+            {"/MethodSubtree/" + method + "/DeviceMethod0/Period0/Experiment0/ExperimentHeader", eh0},
+            {"/MethodSubtree/" + method + "/DeviceMethod0/Period0/Experiment1/ExperimentHeader", eh1},
+            {"/MethodSubtree/" + method + "/DeviceMethod0/Period0/Experiment1/MassRangeEx/MassRangeEx", mr1},
+          };
+        };
+        Streams streams = sampleStreams("Sample1", "Method1", idx);
+        if (opt.add_sample2)
+        {
+          const Streams s2 = sampleStreams("Sample2", "Method2", makeIdx(static_cast<std::uint32_t>(blk0.size() + blk1.size())));
+          streams.insert(streams.end(), s2.begin(), s2.end());
+        }
+        if (opt.add_period1)
+        {
+          streams.emplace_back("/MethodSubtree/Method1/DeviceMethod0/Period1/PeriodStream", ps);
+          streams.emplace_back("/MethodSubtree/Method1/DeviceMethod0/Period1/Experiment0/ExperimentHeader", eh0);
+          streams.emplace_back("/MethodSubtree/Method1/DeviceMethod0/Period1/Experiment1/ExperimentHeader", eh1);
+        }
+        streams.insert(streams.end(), opt.extra_streams.begin(), opt.extra_streams.end());
+        writeCompoundFile(wiff_path, streams, cfb_version);
         return wiff_path;
+      }
+
+      /// writeSyntheticWiffPair() of the default single-sample run
+      inline std::string writeSyntheticWiffPair(const std::string& dir, unsigned cfb_version = 3, bool with_scan_file = true)
+      {
+        WiffPairOptions opt;
+        opt.cfb_version = cfb_version;
+        opt.with_scan_file = with_scan_file;
+        return writeSyntheticWiffPair(dir, opt);
       }
     } // namespace SciexWiffFixture
   } // namespace Test

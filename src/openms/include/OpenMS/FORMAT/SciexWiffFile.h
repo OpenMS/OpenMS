@@ -37,6 +37,12 @@ namespace OpenMS
     experiments have no SWATH window) are refused with Exception::ParseError; convert those with the vendor
     tools (e.g. msconvert) to mzML. .wiff2 files are not supported.
 
+    Only single-sample, single-period files are supported. A .wiff file holding several samples (storages
+    <tt>/SampleSubtree/Sample2</tt>, ...), acquisition methods or periods (<tt>Period1</tt>, ...), or a .wiff.scan
+    file with data after the last block of the scan index, is refused with Exception::ParseError rather than
+    silently converted with only its first sample; convert such files with msconvert, which writes each sample to
+    its own mzML file. Further device methods (LC pumps, ADC channels) are normal and accepted.
+
     Output:
     - All spectra (MS1 and MS2) in acquisition order, retention time in seconds, native IDs
       "sample=1 period=1 cycle=<c> experiment=<e>" (1-based; WIFF nativeID format, MS:1000770).
@@ -45,6 +51,8 @@ namespace OpenMS
       m/z width), not the centroid intensities written by the SCIEX software or by msconvert; they correlate
       with those (Pearson r of the log intensities about 0.91 on PXD030304) but are on a different scale.
       m/z values agree to well below 1 ppm.
+    - Every spectrum has the meta value "total ion current" (MS:1000285) recorded for its scan in the scan index of
+      the .wiff file (the value of the SCIEX software, not the sum of the centroid intensities).
     - MS2 spectra have one precursor with the centre of the SWATH window as m/z, half the window width as
       lower and upper isolation window offsets, activation method CID and, if the method records it, the meta
       value "collision energy" (eV).
@@ -62,7 +70,8 @@ namespace OpenMS
     (TDCInfo, SWATHMethod, PeriodStream, ExperimentHeader, ExperimentHeaderEx, MassRangeEx) that exists but cannot
     be read because the container is corrupt raises Exception::ParseError, where andes treats it as absent and
     falls back to defaults (e.g. the default TDC bin width, which could mis-calibrate every m/z). Only a stream
-    that does not exist is treated as absent.
+    that does not exist is treated as absent. Also unlike andes, multi-sample and multi-period files and a .wiff.scan
+    file with unindexed trailing data are refused (see above) instead of being read up to the end of the first sample.
 
     @ingroup FileIO
   */
@@ -112,6 +121,20 @@ namespace OpenMS
 
     /// Path of the .wiff.scan file paired with @p wiff_path (@p wiff_path + ".scan")
     static std::string scanFilePath(const std::string& wiff_path);
+
+    /**
+      @brief When true, load()/transform() emit every spectrum with all metadata (RT, MS level, native ID,
+      precursor/isolation window, collision energy, total ion current, scan window) but without peaks: the
+      .wiff.scan blocks are not decoded or centroided. The .wiff.scan file must still exist and its layout is still
+      checked. Default false.
+    */
+    void setMetadataOnly(bool metadata_only);
+
+    /// Whether only metadata (no peaks) is read (see setMetadataOnly())
+    bool getMetadataOnly() const;
+
+  private:
+    bool metadata_only_ = false; ///< see setMetadataOnly()
   };
 } // namespace OpenMS
 

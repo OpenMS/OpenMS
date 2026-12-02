@@ -16,9 +16,11 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <tuple>
+#include <utility>
 
 // Port of andes crates/input/src/sciex/{wiff,scan}.rs (https://github.com/bigbio/andes, PR 627, Apache-2.0).
 // Function by function the same logic, constants and error texts; comments name the andes function.
@@ -75,6 +77,37 @@ namespace OpenMS
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, stream, message);
       }
 
+      /// ASCII lower case of @p s (CFB names compare case-insensitively)
+      std::string toLowerAscii(std::string s)
+      {
+        for (char& c : s)
+        {
+          if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return s;
+      }
+
+      /// true if @p name is @p prefix (case-insensitive) followed by one or more decimal digits and nothing else
+      bool isNumberedStorage(const std::string& name, const std::string& prefix)
+      {
+        if (name.size() <= prefix.size() || toLowerAscii(name.substr(0, prefix.size())) != prefix) return false;
+        return std::all_of(name.begin() + static_cast<std::ptrdiff_t>(prefix.size()), name.end(), [](char c) { return c >= '0' && c <= '9'; });
+      }
+
+      /// Comma-separated list of the numbered storage names @p names (same prefix, any case) in numeric order of their suffixes
+      std::string listNames(std::vector<std::string> names)
+      {
+        std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b)
+                  { return std::make_tuple(a.size(), toLowerAscii(a), a) < std::make_tuple(b.size(), toLowerAscii(b), b); });
+        std::string out;
+        for (const std::string& n : names)
+        {
+          if (!out.empty()) out += ", ";
+          out += n;
+        }
+        return out;
+      }
+
       /// andes scan.rs tick_at: tick of time step @p cur_t after @p init_tick, or std::nullopt beyond the uint32 range
       std::optional<std::uint32_t> tickAt(std::uint64_t init_tick, std::uint64_t cur_t)
       {
@@ -129,9 +162,9 @@ namespace OpenMS
         return static_cast<float>(v);
       }
 
-      /// andes scan.rs centroid_cluster
+      /// andes scan.rs centroid_cluster; the grid and peak buffers live in @p scratch (contents are overwritten)
       void centroidCluster(std::span<const SciexWiffDecoder::RawTofPoint> cluster, const SciexWiffDecoder::TofCalibration& cal,
-                           std::vector<SciexWiffDecoder::Centroid>& out)
+                           std::vector<SciexWiffDecoder::Centroid>& out, SciexWiffDecoder::CentroidScratch& scratch)
       {
         const double step_f = static_cast<double>(SciexWiffDecoder::TICKS_PER_STEP);
         if (cluster.size() == 2)
@@ -156,21 +189,24 @@ namespace OpenMS
         const std::size_t inner_len = SciexWiffDecoder::spanSteps(x0, x1);
         if (inner_len > SciexWiffDecoder::MAX_CLUSTER_STEPS) return;
         const std::size_t grid_len = inner_len + 2;
-        std::vector<double> ys(grid_len, 0.0);
+        std::vector<double>& ys = scratch.ys;
+        ys.assign(grid_len, 0.0);
         for (const auto& p : cluster)
         {
           const std::size_t idx = gridIndex(p.tick, x0);
           if (idx < grid_len) ys[idx] += static_cast<double>(p.count);
         }
 
-        std::vector<double> smoothed = ys;
+        std::vector<double>& smoothed = scratch.smoothed;
+        smoothed.assign(ys.begin(), ys.end());
         for (std::size_t j = 1; j + 1 < grid_len; ++j)
         {
           smoothed[j] = 0.25 * ys[j - 1] + 0.5 * ys[j] + 0.25 * ys[j + 1];
         }
 
         // peak spans (left, apex, right) on the grid
-        std::vector<std::tuple<std::size_t, std::size_t, std::size_t>> spans;
+        auto& spans = scratch.spans;
+        spans.clear();
         std::size_t i = 1;
         while (i + 1 < grid_len)
         {
@@ -214,7 +250,8 @@ namespace OpenMS
           const double thresh = SciexWiffDecoder::APEX_CENTROID_FRACTION * smoothed[apex];
           double num = 0.0;
           double den = 0.0;
-          std::vector<std::pair<std::uint32_t, double>> span_pts;
+          auto& span_pts = scratch.span_pts;
+          span_pts.clear();
           for (const auto& p : cluster)
           {
             const std::size_t g = gridIndex(p.tick, x0);
@@ -262,12 +299,19 @@ namespace OpenMS
         }
       }
 
-      /// andes scan.rs grid_pieces: splits a cluster into consecutive pieces spanning at most MAX_CLUSTER_STEPS.
-      /// Each piece of a too long cluster ends at the lowest-count sample (the latest on ties) in the second half
-      /// of the longest prefix that fits.
-      std::vector<std::span<const SciexWiffDecoder::RawTofPoint>> gridPieces(std::span<const SciexWiffDecoder::RawTofPoint> cluster)
+      /// andes scan.rs grid_pieces: calls @p f for each of the consecutive pieces of @p cluster spanning at most
+      /// MAX_CLUSTER_STEPS. Each piece of a too long cluster ends at the lowest-count sample (the latest on ties) in the
+      /// second half of the longest prefix that fits. Ticks of a cluster do not decrease, so a cluster whose first and
+      /// last ticks fit is a single piece (the common case, without a scan of the samples).
+      template <typename F>
+      void forEachGridPiece(std::span<const SciexWiffDecoder::RawTofPoint> cluster, F&& f)
       {
-        std::vector<std::span<const SciexWiffDecoder::RawTofPoint>> pieces;
+        if (cluster.empty()) return;
+        if (SciexWiffDecoder::spanSteps(cluster.front().tick, cluster.back().tick) <= SciexWiffDecoder::MAX_CLUSTER_STEPS)
+        {
+          f(cluster);
+          return;
+        }
         std::span<const SciexWiffDecoder::RawTofPoint> rest = cluster;
         while (!rest.empty())
         {
@@ -294,29 +338,15 @@ namespace OpenMS
             }
             cut = best + 1;
           }
-          pieces.push_back(rest.first(cut));
+          f(rest.first(cut));
           rest = rest.subspan(cut);
         }
-        return pieces;
       }
     } // namespace
 
     // ---------------------------------------------------------------------------------------------
     // TofCalibration / Metadata (andes wiff.rs TofCalParams, WiffMetadata)
     // ---------------------------------------------------------------------------------------------
-
-    double SciexWiffDecoder::TofCalibration::mz(double x) const
-    {
-      const double root = a * (x * dt_bin - b);
-      if (std::isfinite(root) && root > 0.0) return root * root;
-      return 0.0;
-    }
-
-    double SciexWiffDecoder::TofCalibration::dmPerStep(double mz) const
-    {
-      if (mz > 0.0 && std::isfinite(mz)) return 2.0 * a * std::sqrt(mz) * 4.0 * dt_bin;
-      return 0.0;
-    }
 
     SciexWiffDecoder::TofCalibration SciexWiffDecoder::Metadata::calForScan(std::size_t scan_idx) const
     {
@@ -421,6 +451,23 @@ namespace OpenMS
         }
         prev_offset = rec.scan_offset;
       }
+
+      // Not in andes: data after the last indexed block are not referenced by this scan index, e.g. the blocks of the
+      // further samples of a concatenated run, which would be dropped silently. The real TripleTOF 6600 run of
+      // PXD030304 (190115_9131_004HL_007L9_M06_S_1: 165069 records, contiguous blocks from offset 0) ends 4 bytes
+      // *before* the end of its last block (the cut-short end marker), i.e. real files carry no unindexed tail. A few
+      // bytes of padding (fewer than the 8 bytes of the smallest scan block) are tolerated.
+      if (last)
+      {
+        const std::uint64_t last_end = saturatingAdd(saturatingAdd(scan_file_header_bytes, idx[*last].scan_offset), idx[*last].scan_size);
+        if (scan_file_len > last_end && scan_file_len - last_end > SciexWiffDecoder::MAX_UNINDEXED_TRAILING_BYTES)
+        {
+          fail(IDX_PATH, "the " + len_str + "-byte .wiff.scan file holds " + std::to_string(scan_file_len - last_end) +
+                         " bytes after the end of its last indexed scan (scan " + std::to_string(*last + 1) + ", ending at byte " +
+                         std::to_string(last_end) + ") that the Sample1 scan index does not reference; the file may hold further "
+                         "samples or runs, which this reader would silently drop. Convert it to mzML with msconvert first");
+        }
+      }
     }
 
     double SciexWiffDecoder::parseTdcBinNs(std::span<const std::uint8_t> data)
@@ -461,7 +508,12 @@ namespace OpenMS
     std::vector<std::pair<double, double>> SciexWiffDecoder::parseSwathWindows(std::span<const std::uint8_t> data)
     {
       std::vector<std::pair<double, double>> out;
-      if (data.size() < 40) return out;
+      // Not in andes (which gives no windows): a SWATHMethod stream that exists but is too short for its header is
+      // corrupt and fails like any other corrupt optional stream (see the class documentation)
+      if (data.size() < 40)
+      {
+        fail(SWATH_PATH, "SWATHMethod stream is " + std::to_string(data.size()) + " bytes, too short to hold the isolation window table");
+      }
       const std::size_t n_windows = readU16(data.data() + 38);
       const std::size_t n_records = std::min(n_windows, (data.size() - 40) / 20);
       out.reserve(n_records);
@@ -496,10 +548,14 @@ namespace OpenMS
 
     std::optional<std::pair<double, double>> SciexWiffDecoder::parseExperimentScanWindow(std::span<const std::uint8_t> header_ex)
     {
-      if (header_ex.size() < 0x4A) return std::nullopt;
-      const double lo = readF64(header_ex.data() + 0x3A);
-      const double hi = readF64(header_ex.data() + 0x42);
-      if (std::isfinite(lo) && std::isfinite(hi) && hi > lo && hi <= 10000.0) return std::make_pair(lo, hi);
+      // Not as andes, which reads 0x3A / 0x42: on the TripleTOF 6600 run 190115_9131_004HL_007L9_M06_S_1 (PXD030304)
+      // 0x3A holds the bytes 00 00 0f 00 00 00 00 00 (a denormal of about 3.2e-313 as f64) and 0x42 the lower limit.
+      // The range is the f64 pair at 0x42 / 0x4A there: 350 / 1250 for the MS1 experiment and 100 / 2000 for all 100
+      // MS2 experiments, matching the m/z range of the acquired data (MS1 350.00 to 1249.99, MS2 100.02 to 2000.00).
+      if (header_ex.size() < 0x52) return std::nullopt;
+      const double lo = readF64(header_ex.data() + 0x42);
+      const double hi = readF64(header_ex.data() + 0x4A);
+      if (std::isfinite(lo) && std::isfinite(hi) && lo >= 1.0 && hi > lo && hi <= 10000.0) return std::make_pair(lo, hi);
       return std::nullopt;
     }
 
@@ -527,8 +583,71 @@ namespace OpenMS
       return n;
     }
 
+    void SciexWiffDecoder::checkSingleAcquisition(const std::vector<std::string>& stream_paths)
+    {
+      // storage names (original case) of the samples, methods and periods of Method1/DeviceMethod0
+      std::vector<std::string> samples, methods, periods;
+      auto addUnique = [](std::vector<std::string>& v, const std::string& name)
+      {
+        const std::string key = toLowerAscii(name);
+        if (std::none_of(v.begin(), v.end(), [&key](const std::string& n) { return toLowerAscii(n) == key; })) v.push_back(name);
+      };
+      for (const std::string& path : stream_paths)
+      {
+        std::vector<std::string> parts;
+        std::size_t pos = 0;
+        while (pos <= path.size())
+        {
+          const std::size_t next = std::min(path.find('/', pos), path.size());
+          if (next > pos) parts.push_back(path.substr(pos, next - pos));
+          pos = next + 1;
+        }
+        // only storages count: a stream needs at least one more path component below the numbered name
+        if (parts.size() < 3) continue;
+        const std::string top = toLowerAscii(parts[0]);
+        if (top == "samplesubtree" && isNumberedStorage(parts[1], "sample"))
+        {
+          addUnique(samples, parts[1]);
+        }
+        else if (top == "methodsubtree" && isNumberedStorage(parts[1], "method"))
+        {
+          addUnique(methods, parts[1]);
+          if (parts.size() >= 5 && toLowerAscii(parts[1]) == "method1" && toLowerAscii(parts[2]) == "devicemethod0" &&
+              isNumberedStorage(parts[3], "period"))
+          {
+            addUnique(periods, parts[3]);
+          }
+        }
+      }
+      auto onlyIs = [](const std::vector<std::string>& v, const std::string& name)
+      {
+        return std::all_of(v.begin(), v.end(), [&name](const std::string& n) { return toLowerAscii(n) == name; });
+      };
+      const std::string split_hint = "Convert it to mzML with msconvert first, which writes each sample to its own mzML file";
+      if (!onlyIs(samples, "sample1"))
+      {
+        fail("/SampleSubtree", "the .wiff file holds " + std::to_string(samples.size()) + " samples (" + listNames(samples) +
+                               "); this reader supports single-sample SCIEX .wiff files only (it reads Sample1) and would silently "
+                               "drop the other samples. " + split_hint);
+      }
+      if (!onlyIs(methods, "method1"))
+      {
+        fail("/MethodSubtree", "the .wiff file holds " + std::to_string(methods.size()) + " acquisition methods (" + listNames(methods) +
+                               "); this reader supports single-sample SCIEX .wiff files with one method only (it reads Method1). " +
+                               split_hint);
+      }
+      if (!onlyIs(periods, "period0"))
+      {
+        fail("/MethodSubtree/Method1/DeviceMethod0", "the acquisition method holds " + std::to_string(periods.size()) + " periods (" +
+                                                     listNames(periods) + "); multi-period acquisitions are not supported: this reader "
+                                                     "reads Period0 only and would mislabel or drop the scans of the other periods. "
+                                                     "Convert the file to mzML with msconvert first");
+      }
+    }
+
     SciexWiffDecoder::Metadata SciexWiffDecoder::loadMetadata(const CompoundFileReader& cfb)
     {
+      checkSingleAcquisition(cfb.listStreams());
       Metadata meta;
       const auto idx_bytes = cfb.tryReadStream(IDX_PATH);
       if (!idx_bytes) fail(IDX_PATH, "missing /SampleSubtree/Sample1/Idx stream");
@@ -594,7 +713,16 @@ namespace OpenMS
     std::vector<SciexWiffDecoder::RawTofPoint> SciexWiffDecoder::decodeScanBlock(std::span<const std::uint8_t> block)
     {
       std::vector<RawTofPoint> points;
-      if (block.size() < 4) return points;
+      decodeScanBlock(block, points);
+      return points;
+    }
+
+    void SciexWiffDecoder::decodeScanBlock(std::span<const std::uint8_t> block, std::vector<RawTofPoint>& points)
+    {
+      points.clear();
+      if (block.size() < 4) return;
+      // every sample takes at least one byte of the block: no reallocation while decoding
+      points.reserve(block.size() - 4);
       const std::uint64_t init_tick = readU32(block.data());
       std::uint64_t cur_t = 0;
       std::size_t i = 4;
@@ -647,18 +775,23 @@ namespace OpenMS
           i += step;
         }
       }
-      return points;
-    }
-
-    std::size_t SciexWiffDecoder::spanSteps(std::uint32_t x0, std::uint32_t x1)
-    {
-      return static_cast<std::size_t>((x1 >= x0 ? x1 - x0 : 0) / TICKS_PER_STEP) + 1;
     }
 
     std::vector<SciexWiffDecoder::Centroid> SciexWiffDecoder::centroidTofPoints(const std::vector<RawTofPoint>& points, const TofCalibration& cal)
     {
       std::vector<Centroid> out;
-      if (points.size() < MIN_CLUSTER_POINTS) return out;
+      CentroidScratch scratch;
+      centroidTofPoints(points, cal, out, scratch);
+      return out;
+    }
+
+    void SciexWiffDecoder::centroidTofPoints(const std::vector<RawTofPoint>& points, const TofCalibration& cal, std::vector<Centroid>& out,
+                                             CentroidScratch& scratch)
+    {
+      out.clear();
+      if (points.size() < MIN_CLUSTER_POINTS) return;
+      // about one centroid per six samples on TripleTOF data
+      out.reserve(points.size() / 4);
       const std::span<const RawTofPoint> all(points);
       std::size_t start = 0;
       while (start < points.size())
@@ -666,10 +799,10 @@ namespace OpenMS
         std::size_t end = start + 1;
         // a falling tick or a gap of more than CLUSTER_GAP_TICKS ends the cluster
         while (end < points.size() && points[end].tick >= points[end - 1].tick && points[end].tick - points[end - 1].tick <= CLUSTER_GAP_TICKS) ++end;
-        for (const auto& piece : gridPieces(all.subspan(start, end - start)))
+        forEachGridPiece(all.subspan(start, end - start), [&](std::span<const RawTofPoint> piece)
         {
-          if (piece.size() >= MIN_CLUSTER_POINTS) centroidCluster(piece, cal, out);
-        }
+          if (piece.size() >= MIN_CLUSTER_POINTS) centroidCluster(piece, cal, out, scratch);
+        });
         start = end;
       }
       out.erase(std::remove_if(out.begin(), out.end(),
@@ -679,7 +812,6 @@ namespace OpenMS
       {
         std::stable_sort(out.begin(), out.end(), [](const Centroid& x, const Centroid& y) { return x.first < y.first; });
       }
-      return out;
     }
 
   } // namespace Internal

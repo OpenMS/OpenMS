@@ -38,6 +38,9 @@
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Constants.h>
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/SciexWiffTestFixture.h>
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -546,6 +549,48 @@ START_SECTION(([Bruker .d] getType() looks at the files of a .d directory))
   TEST_EXCEPTION(Exception::ParseError, FileHandler().loadExperiment(make_d("tsf", "analysis.tsf"), exp))
   TEST_EXCEPTION(Exception::ParseError, FileHandler().transformExperiment(make_d("tsf", "analysis.tsf"), &streamed))
   TEST_EXCEPTION(Exception::InvalidValue, FileHandler().loadImagingExperiment(make_d("tsf", "analysis.tsf"), img))
+}
+END_SECTION
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+START_SECTION(([SCIEX .wiff] metadata-only and fill-data off load and stream the spectra without peaks))
+{
+  // The synthetic one-cycle SWATH run (an MS1 and an MS2 spectrum with one peak each, see SciexWiffTestFixture.h)
+  TempDir dir;
+  const std::string wiff = Test::SciexWiffFixture::writeSyntheticWiffPair(dir.getPath());
+  PeakMap ref;
+  FileHandler().loadExperiment(wiff, ref, {FileTypes::WIFF});
+  TEST_EQUAL(ref.size(), 2)
+  ABORT_IF(ref.size() != 2)
+  TEST_EQUAL(ref[0].size(), 1)
+  TEST_EQUAL(ref[1].size(), 1)
+
+  for (const bool metadata_only : {true, false})
+  {
+    FileHandler fh;
+    if (metadata_only) { fh.getOptions().setMetadataOnly(true); }
+    else { fh.getOptions().setFillData(false); }
+    PeakMap loaded;
+    fh.loadExperiment(wiff, loaded, {FileTypes::WIFF});
+    MSDataStoringConsumer store;
+    fh.transformExperiment(wiff, &store, {FileTypes::WIFF});
+    const PeakMap streamed = store.getData();
+    for (const PeakMap* e : {static_cast<const PeakMap*>(&loaded), &streamed})
+    {
+      TEST_EQUAL(e->size(), ref.size())
+      if (e->size() != ref.size()) { continue; }
+      for (Size i = 0; i < ref.size(); ++i)
+      {
+        const MSSpectrum& s = (*e)[i];
+        TEST_EQUAL(s.size(), 0)
+        TEST_EQUAL(s.getRT(), ref[i].getRT())
+        TEST_EQUAL(s.getMSLevel(), ref[i].getMSLevel())
+        TEST_EQUAL(s.getNativeID(), ref[i].getNativeID())
+        TEST_TRUE(s.getPrecursors() == ref[i].getPrecursors())
+      }
+    }
+  }
 }
 END_SECTION
 #endif

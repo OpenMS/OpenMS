@@ -324,8 +324,9 @@ namespace OpenMS
     }
     std::string tmp_fname = StringUtils::hasSuffix(tmp, '/') ? File::getUniqueName() : "";
 
-    // First pass: the spectra without peaks, for the SWATH windows and as run metadata. They are streamed (the peaks
-    // are dropped spectrum by spectrum), as loadExperiment() would hold the whole run in memory before dropping them.
+    // First pass: the spectra without peaks, for the SWATH windows (MS level, precursor and isolation window of each
+    // spectrum), the number of MS1 spectra and as run metadata. With metadata-only, FileHandler has SciexWiffFile skip
+    // the .wiff.scan blocks (no peaks are decoded or centroided), so the peaks are only decoded once, in the second pass.
     startProgress(0, 1, "Loading metadata of " + file);
     auto exp_stripped = std::make_shared<PeakMap>();
     {

@@ -139,8 +139,16 @@ which must lie next to the ``.wiff`` file under the same name (``my_run.wiff`` a
 
 The experiment holds the :term:`MS1` and SWATH :term:`MS2` spectra in the order in which they were
 acquired. The precursor of each :term:`MS2` spectrum is the centre of its SWATH window, with the
-isolation window offsets set to half its width, so OpenSWATH can use the data as it is. The native IDs
+isolation window offsets set to half its width, as it was acquired. The native IDs
 have the form ``sample=1 period=1 cycle=<c> experiment=<e>``, as with msconvert.
+
+OpenSWATH reads these windows as they are, but SCIEX SWATH methods usually let neighbouring windows
+overlap (typically by about 1 Th), which ``OpenSwathWorkflow`` refuses by default ("Extraction windows
+overlap"). When all neighbouring windows overlap by the same amount, pass that overlap as
+``-min_upper_edge_dist`` (e.g. ``-min_upper_edge_dist 1`` for an overlap of 1 Th; ``-force`` is then
+not needed): the extraction of each window then ends that far below its upper edge, where the next
+window begins. When the overlaps differ, give non-overlapping extraction windows with
+``-swath_windows_file`` instead.
 
 The time-of-flight profile data are always centroided. The centroider is the one of the `andes
 <https://github.com/bigbio/andes>`_ project, from which the reader is ported; the intensity of a peak
@@ -151,6 +159,11 @@ them all, and :py:class:`~.FileHandler` reads ``.wiff`` files like any other for
 has the ``.wiff`` extension and is a Compound File Binary (OLE2) container. It does not guarantee that
 ``load`` succeeds: that still fails, for example, for a data-dependent run, a missing ``.wiff.scan`` file
 or a truncated container.
+
+Only single-sample, single-period ``.wiff`` files are read. A ``.wiff`` file that holds several
+samples (or several acquisition periods), or whose ``.wiff.scan`` holds data beyond its scan index,
+is refused with an error instead of being converted silently with only its first sample: convert
+it with msconvert, which writes each sample to its own mzML file.
 
 Not supported are data-dependent (IDA) runs, triple quadrupole and QTRAP data, ZenoTOF ``.wiff2``
 files and compressed ``.wiff`` files; convert them with msconvert.
