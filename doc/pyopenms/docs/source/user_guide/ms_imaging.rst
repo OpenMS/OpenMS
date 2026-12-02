@@ -45,12 +45,44 @@ Pixel coordinates start at 0. The spectrum of the top-left pixel is:
 
     8399
 
+An :py:class:`~.MSImagingExperiment` is also a container of its pixels: ``len(img)`` is the number of pixels,
+``img[i]`` the spectrum of the i-th pixel (negative indices count from the end), and a ``for`` loop visits the
+spectra of all pixels.
+
+.. code-block:: python
+    :linenos:
+
+    print(len(img))
+    total_ion_current = [sum(spectrum.get_peaks()[1]) for spectrum in img]
+
+.. code-block:: output
+
+    9
+
+These indices follow the pixels of the geometry, not the spectra of the file. The two differ whenever the geometry
+skips or reorders spectra, for example those of other planes. ``getNumberOfSpectra()`` counts the spectra, and an
+experiment without a geometry has no pixels (``len(img)`` is 0) even if it holds spectra.
+
+``img[i]``, iteration and ``getSpectrum(x, y)`` return copies. As on :py:class:`~.MSExperiment`, methods ending in
+``_view`` return live views into the experiment instead, which avoids copying the peak data and lets edits land in
+the experiment directly:
+
+- ``spectrum_view(i)`` and ``spectrum_view(x, y)`` return the spectrum of a pixel, ``spectrum_views()`` a list of
+  all of them, and ``iter_spectrum_views()`` iterates over them.
+- ``experiment_view()`` returns the :py:class:`~.MSExperiment` with all spectra, including those without a pixel.
+  Its indices are spectrum indices, as ``getRegionSpectrumIndices()`` returns them.
+- ``geometry_view()`` returns the geometry.
+
+A spectrum view is valid only until the spectra of the experiment are replaced, added, removed or sorted.
+
 Ion images
 **********
 
 ``extractIonImage`` sums, for every pixel, the intensities within a tolerance (in ppm) around an m/z value. The
 result is an :py:class:`~.IonImage`, whose ``get_data()`` returns the image as a numpy array of shape (height,
-width), for example to show it with matplotlib's ``imshow``:
+width), for example to show it with matplotlib's ``imshow``. ``get_data()`` returns a copy; ``data_view()`` returns
+a view of the intensities of the image without copying them. Writing to that array changes the image but not its
+mask; use ``setIntensity(x, y, value)`` where the mask matters.
 
 .. code-block:: python
     :linenos:
@@ -63,15 +95,14 @@ width), for example to show it with matplotlib's ``imshow``:
 
     (3, 3)
 
-A region limits the image to part of the pixels. Regions belong to the geometry, so add them to a copy of it and
-set the copy:
+A region limits the image to part of the pixels. Regions belong to the geometry, so add them through
+``geometry_view()``. ``getGeometry()`` returns a copy, which would have to be set again with ``setGeometry()``.
 
 .. code-block:: python
     :linenos:
 
     left = oms.MSImagingRegion.rectangle(1, "left", 0, 0, 1, 2)  # id, name, min x, min y, max x, max y
-    geometry.addRegion(left)
-    img.setGeometry(geometry)
+    img.geometry_view().addRegion(left)
     ion_left = img.extractIonImage(450.0, 10.0, 1)
     print(ion_left.get_mask().sum())
 
@@ -102,6 +133,42 @@ Like :py:class:`~.MSImagingExperiment`, it maps only the plane ``z = 1`` to pixe
 an error for other values of ``z``, and ``extractIonImage`` leaves those spectra out. ``getSpectrum(i)`` reads any
 spectrum by its index, and ``getIndex(i)`` returns its coordinates (``x``, ``y`` and ``z``) without reading the
 peaks.
+
+In Python, ``len(on_disc)``, ``on_disc[i]`` and iteration follow the pixels, as on
+:py:class:`~.MSImagingExperiment`, and read each spectrum from the disc. ``getNrSpectra()`` and ``getSpectrum(i)``
+follow the spectra in the order of the file, so ``on_disc[i]`` and ``on_disc.getSpectrum(i)`` can be different
+spectra. ``geometry_view()`` returns a live view of the geometry, for example to add a region.
+
+Bruker timsTOF MALDI imaging
+****************************
+
+:py:class:`~.BrukerTimsImagingFile` loads the ``.d`` directory (or ``.d.zip`` archive) of a timsTOF MALDI imaging
+run into an :py:class:`~.MSImagingExperiment` and builds the geometry from the pixel positions stored in the
+run. It is part of pyOpenMS only if OpenMS was built with opentims (see :doc:`vendor_formats`).
+
+.. code-block:: python
+    :linenos:
+
+    if hasattr(oms, "BrukerTimsImagingFile") and oms.BrukerTimsImagingFile.isImagingDataset("my_image.d"):
+        img = oms.BrukerTimsImagingFile().load("my_image.d")
+        ion = img.extractIonImage(450.0, 10.0)
+
+``isImagingDataset`` tells whether a ``.d`` directory is an imaging run; ``load`` raises an error for other runs
+and for data sets with more than one z section. A :py:class:`~.BrukerTimsImagingFile.Config` holds, as
+``inner_config``, the :py:class:`~.BrukerTimsFile.Config` that controls how the frames are read (m/z
+recalibration, centroiding and so on):
+
+.. code-block:: python
+    :linenos:
+
+    inner = oms.BrukerTimsFile.Config()
+    inner.bruker_sdk_path = "/path/to/libtimsdata.so"
+    config = oms.BrukerTimsImagingFile.Config()
+    config.inner_config = inner
+    img = oms.BrukerTimsImagingFile().load("my_image.d", config)
+
+``load`` always reads the raw frames of both MS levels, whatever ``export_mode``, ``load_ms1`` and ``load_ms2``
+say. If ``inner_config`` restricts the frames, the pixels of the frames left out are missing from the image.
 
 Writing imzML
 *************

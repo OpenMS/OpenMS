@@ -119,3 +119,10 @@ Bruker's SDK is not needed: m/z and ion mobility are computed from the calibrati
 file. If Bruker's SDK library (``timsdata.dll`` or ``libtimsdata.so``) is installed, set
 ``config.bruker_sdk_path``, or the environment variable ``OPENMS_BRUKER_SDK_PATH``, to its path
 to convert ion mobility with Bruker's own code.
+
+MS1 frames that are read as they are (neither aggregated nor centroided) are decoded in parallel.
+``config.ms1_decode_threads`` sets the number of threads: 0 (the default) uses up to 4, 1 decodes on
+one thread. The spectra and their order do not depend on it.
+
+MALDI imaging runs of a timsTOF are read by :py:class:`~.BrukerTimsImagingFile`, see
+:doc:`ms_imaging`.
