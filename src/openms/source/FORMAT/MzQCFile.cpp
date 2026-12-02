@@ -79,7 +79,10 @@ namespace OpenMS
         bool replaced = false;
         for (const auto& token : NON_FINITE_TOKENS)
         {
-          if (text.compare(i, token.size(), token) == 0)
+          // a token followed by ':' would be a member name, which must be a string: left as it is, the parser rejects it
+          Size next = i + token.size();
+          while (next < text.size() && (text[next] == ' ' || text[next] == '\t' || text[next] == '\n' || text[next] == '\r')) ++next;
+          if (text.compare(i, token.size(), token) == 0 && (next == text.size() || text[next] != ':'))
           {
             out += "\"" + NON_FINITE_MARK_JSON + token + "\"";
             i += token.size() - 1;
@@ -353,7 +356,11 @@ namespace OpenMS
           else valid = false;
         }
         if (!valid || !digit_seen || parts != 2) fail(path, "'" + version + "' is not a version of the form MAJOR.MINOR.PATCH");
-        if (version.substr(0, version.find('.')) != "1") fail(path, "mzQC version " + version + " is not supported (only 1.x.x)");
+        const std::string major = version.substr(0, version.find('.'));
+        if (major.find_first_not_of('0') == std::string::npos || major.substr(major.find_first_not_of('0')) != "1")
+        {
+          fail(path, "mzQC version " + version + " is not supported (only 1.x.x)");
+        }
       }
 
       // accession: schema pattern ^[A-Z]+:[A-Z0-9]+$ (e.g. MS:4000059, legacy QC:4000059, UO:0000189)
@@ -743,7 +750,7 @@ namespace OpenMS
       throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
     std::ifstream is(filename, std::ios::binary);
-    if (!File::readable(filename) || !is)
+    if (File::isDirectory(filename) || !File::readable(filename) || !is)
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
@@ -778,6 +785,7 @@ namespace OpenMS
     os.close();
     if (os.fail())
     {
+      File::remove(filename); // no partial file
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
   }

@@ -278,6 +278,7 @@ START_SECTION(void load(const std::string& filename, MzQC& mzqc) const)
   file = OPENMS_GET_TEST_DATA_PATH("MzQCFile_invalid_json.mzQC");
   TEST_EXCEPTION(Exception::ParseError, MzQCFile().load(file, mzqc))
   TEST_EXCEPTION(Exception::FileNotFound, MzQCFile().load("this_file_does_not_exist.mzQC", mzqc))
+  TEST_EXCEPTION(Exception::FileNotReadable, MzQCFile().load(File::path(file), mzqc)) // a directory
   // the previous content is kept when loading fails
   TEST_EQUAL(mzqc.run_qualities[0].metadata.label, "run_1")
 }
@@ -327,6 +328,7 @@ START_SECTION([EXTRA] load: checks against the mzQC 1.0.0 schema)
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("1.0.0")", R"("1.0")")), parseMessage("/mzQC/version: '1.0' is not a version of the form MAJOR.MINOR.PATCH", tmp))
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("1.0.0")", R"("2.0.0")")), parseMessage("/mzQC/version: mzQC version 2.0.0 is not supported (only 1.x.x)", tmp))
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("1.0.0")", R"("1.1.0")")), "")
+  TEST_EQUAL(loadError(tmp, replaced(valid, R"("1.0.0")", R"("01.0.0")")), "") // the pattern allows leading zeros
   TEST_EQUAL(loadError(tmp, replaced(valid, "MS:4000059", "MS4000059")),
              parseMessage(metric + "/accession: 'MS4000059' is not an accession of the form PREFIX:ID (e.g. MS:4000059)", tmp))
   TEST_EQUAL(loadError(tmp, replaced(valid, "MS:4000059", "ms:4000059")),
@@ -356,8 +358,28 @@ START_SECTION([EXTRA] load: checks against the mzQC 1.0.0 schema)
   MzQCFile().load(tmp, strings);
   TEST_EQUAL(strings.run_qualities[0].quality_metrics[0].value.valueType(), DataValue::STRING_LIST)
 
-  // invalid JSON
+  // other values
+  {
+    // duplicate member names: the JSON parser keeps the last value, so there is one column
+    std::ofstream os(tmp, std::ios::binary);
+    os << replaced(valid, R"("value": 1)", R"("value": {"a": [1], "a": [2]})");
+  }
+  MzQC duplicate;
+  MzQCFile().load(tmp, duplicate);
+  TEST_EQUAL(duplicate.run_qualities[0].quality_metrics[0].table.size(), 1)
+  TEST_EQUAL(duplicate.run_qualities[0].quality_metrics[0].getColumn("a").toIntList()[0], 2)
+  {
+    std::ofstream os(tmp, std::ios::binary);
+    os << replaced(valid, R"("value": 1)", R"("value": 3000000000)");
+  }
+  MzQC big;
+  MzQCFile().load(tmp, big);
+  TEST_EQUAL(big.run_qualities[0].quality_metrics[0].value.valueType(), DataValue::INT_VALUE) // a single integer is 64 bit
+  TEST_EQUAL(static_cast<long long>(big.run_qualities[0].quality_metrics[0].value), 3000000000LL)
+
+  // invalid JSON, including a bare token as member name
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": 1,)")).substr(0, 14), "Invalid JSON: ")
+  TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": 1, NaN : 2)")).substr(0, 14), "Invalid JSON: ")
   TEST_EQUAL(loadError(tmp, "").substr(0, 14), "Invalid JSON: ")
 }
 END_SECTION

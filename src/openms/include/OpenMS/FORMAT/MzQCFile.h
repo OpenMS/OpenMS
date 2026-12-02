@@ -39,8 +39,9 @@ namespace OpenMS
       least one element, no unknown members where the schema forbids them, the version and accession patterns) and
       against the shape rules of the specification's value types (table columns and matrix rows of equal length).
       Accessions are not looked up in a vocabulary, so PSI-MS (MS:) and legacy (QC:) terms are both read. Rules that need
-      the vocabularies (e.g. that a value matches its term's type) and the uniqueness rules are not checked; the format
-      of URIs and of the creation date is not checked either (JSON Schema draft-07 treats formats as annotations).
+      the vocabularies (e.g. that a value matches its term's type), the uniqueness rules and the rule that a table has one
+      unit per column are not checked; the format of URIs and of the creation date is not checked either (JSON Schema
+      draft-07 treats formats as annotations).
 
       Each JSON value is converted as described for MzQC::ValueType; the bare tokens NaN, Infinity and -Infinity, which
       the specification recommends for non-finite numbers, are read as such. Of a CV parameter, only accession, name,
@@ -48,7 +49,7 @@ namespace OpenMS
       the schema allows, are not. Numbers beyond the range of a double (e.g. 1e400) are rejected by the JSON parser.
 
       @param[in] filename The mzQC file
-      @param[out] mzqc The content of the file (previous content is replaced)
+      @param[out] mzqc The content of the file (replaces the previous content; unchanged if an exception is thrown)
 
       @throws Exception::FileNotFound if the file does not exist
       @throws Exception::FileNotReadable if the file cannot be read
