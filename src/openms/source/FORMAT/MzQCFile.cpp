@@ -31,6 +31,8 @@
 #include <map>
 #include <sstream>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 
 using namespace std;
 
@@ -175,6 +177,140 @@ namespace OpenMS
       std::string mark_;      // the marker as parsed
       std::string mark_json_; // the marker as JSON text (as nlohmann::json writes it)
     };
+
+    /*
+      Builds an ordered_json document in time linear in the number of members of an object. (The parser of
+      ordered_json searches all members of an object on every insertion, which takes minutes for objects with 10^5
+      members, as QC reports have.) A member name given twice keeps the position of the first and the last value, as
+      with that parser.
+    */
+    class OrderedJSONBuilder : public nlohmann::json_sax<OrderedJSON>
+    {
+    public:
+      explicit OrderedJSONBuilder(OrderedJSON& root) :
+          root_(root)
+      {
+      }
+
+      bool null() override
+      {
+        return add(OrderedJSON(nullptr));
+      }
+      bool boolean(bool v) override
+      {
+        return add(OrderedJSON(v));
+      }
+      bool number_integer(number_integer_t v) override
+      {
+        return add(OrderedJSON(v));
+      }
+      bool number_unsigned(number_unsigned_t v) override
+      {
+        return add(OrderedJSON(v));
+      }
+      bool number_float(number_float_t v, const string_t& /* text */) override
+      {
+        return add(OrderedJSON(v));
+      }
+      bool string(string_t& v) override
+      {
+        return add(OrderedJSON(std::move(v)));
+      }
+      bool binary(binary_t& /* v */) override
+      {
+        return false; // does not occur in JSON text
+      }
+      bool start_object(std::size_t /* elements */) override
+      {
+        stack_.push_back(insert(OrderedJSON::object()));
+        names_.emplace_back();
+        return true;
+      }
+      bool key(string_t& name) override
+      {
+        name_ = std::move(name);
+        return true;
+      }
+      bool end_object() override
+      {
+        stack_.pop_back();
+        names_.pop_back();
+        return true;
+      }
+      bool start_array(std::size_t /* elements */) override
+      {
+        stack_.push_back(insert(OrderedJSON::array()));
+        names_.emplace_back();
+        return true;
+      }
+      bool end_array() override
+      {
+        stack_.pop_back();
+        names_.pop_back();
+        return true;
+      }
+      bool parse_error(std::size_t /* position */, const std::string& /* last_token */, const nlohmann::detail::exception& e) override
+      {
+        error_ = e.what();
+        return false;
+      }
+
+      const std::string& error() const
+      {
+        return error_;
+      }
+
+    private:
+      bool add(OrderedJSON&& v)
+      {
+        insert(std::move(v));
+        return true;
+      }
+
+      // Adds @p v to the innermost open array or object (or makes it the root); returns where it is stored
+      OrderedJSON* insert(OrderedJSON&& v)
+      {
+        if (stack_.empty())
+        {
+          root_ = std::move(v);
+          return &root_;
+        }
+        OrderedJSON& parent = *stack_.back();
+        if (parent.is_array())
+        {
+          auto& elements = parent.get_ref<OrderedJSON::array_t&>();
+          elements.push_back(std::move(v));
+          return &elements.back();
+        }
+        auto& members = parent.get_ref<OrderedJSON::object_t&>();
+        auto& index = names_.back();
+        const auto known = index.find(name_);
+        if (known != index.end())
+        {
+          auto member = members.begin() + known->second;
+          member->second = std::move(v);
+          return &member->second;
+        }
+        index.emplace(name_, members.size());
+        members.emplace_back(name_, std::move(v));
+        return &members.back().second;
+      }
+
+      OrderedJSON& root_;
+      std::vector<OrderedJSON*> stack_;                       // open arrays and objects, innermost last
+      std::vector<std::unordered_map<std::string, Size>> names_; // member names of the open objects (empty for arrays)
+      std::string name_;                                      // name of the next member
+      std::string error_;
+    };
+
+    // Parses JSON text into @p root; on a syntax error, returns false and sets @p error to the parser's diagnostic
+    bool parseJSON(const std::string& text, OrderedJSON& root, std::string& error)
+    {
+      OrderedJSONBuilder builder(root);
+      if (OrderedJSON::sax_parse(text, &builder)) return true;
+      error = builder.error();
+      return false;
+    }
 
     // nonces tried before giving up (a document would need strings equal to all the markers tried)
     const Size MAX_NONCE = 100;
@@ -484,7 +620,7 @@ namespace OpenMS
         MzQC::AnalysisSoftware software;
         static_cast<MzQC::CVParameter&>(software) = cvParameter(j, path);
         software.version = string(j, path, "version", true);
-        software.uri = string(j, path, "uri", true);
+        software.uri = string(j, path, "uri", false); // optional (specification 1.0.0, section 6.13; HUPO-PSI/mzQC#316)
         return software;
       }
 
@@ -541,13 +677,11 @@ namespace OpenMS
           }
           if (rows) // an array of arrays: a matrix (rows of equal length, values of one type)
           {
-            // the length rule holds for every matrix, whatever its values (values of mixed types are kept as JSON text)
+            // whether a value is a matrix is defined by its CV term, not by its shape: rows of different length or of
+            // mixed types (valid mzQC for other terms) are kept as JSON text
             for (Size i = 1; i < v.size(); ++i)
             {
-              if (v[i].size() != v[0].size())
-              {
-                fail(path + "/" + std::to_string(i), "matrix rows differ in length (" + std::to_string(v[i].size()) + " values, row 0 has " + std::to_string(v[0].size()) + ")");
-              }
+              if (v[i].size() != v[0].size()) return other(v, p);
             }
             if (all.type() == DataValue::EMPTY_VALUE) return other(v, p);
             for (const auto& row : v) p.matrix.push_back(listValue(row, all.type(), codec_));
@@ -566,15 +700,12 @@ namespace OpenMS
           bool columns = !v.empty();
           for (const auto& column : v.items()) columns = columns && column.value().is_array();
           if (!columns) return other(v, p);
-          // the length rule holds for every table, whatever its values (columns of mixed types are kept as JSON text)
+          // whether a value is a table is defined by its CV term, not by its shape: columns of different length or of
+          // mixed types (valid mzQC for other terms) are kept as JSON text
           const Size rows = v.begin().value().size();
           for (const auto& column : v.items())
           {
-            if (column.value().size() != rows)
-            {
-              fail(path + "/" + pointerToken(column.key()), "table columns differ in length (" + std::to_string(column.value().size()) + " values, '"
-                                                            + v.begin().key() + "' has " + std::to_string(rows) + ")");
-            }
+            if (column.value().size() != rows) return other(v, p);
           }
           std::vector<std::pair<std::string, DataValue>> table;
           for (const auto& column : v.items())
@@ -686,7 +817,7 @@ namespace OpenMS
             const MzQC::AnalysisSoftware& software = md.analysis_software[a];
             OrderedJSON j = cvParameter(software, qpath + "/metadata/analysisSoftware/" + std::to_string(a));
             j["version"] = software.version;
-            j["uri"] = software.uri;
+            if (!software.uri.empty()) j["uri"] = software.uri;
             metadata["analysisSoftware"].push_back(j);
           }
           if (!md.cv_parameters.empty()) metadata["cvParameters"] = cvParameters(md.cv_parameters, qpath + "/metadata/cvParameters");
@@ -754,10 +885,20 @@ namespace OpenMS
           {
             if (p.table.empty()) fail(path, p.accession + ": a table needs at least one column");
             OrderedJSON out = OrderedJSON::object();
+            auto& members = out.get_ref<OrderedJSON::object_t&>();
+            std::unordered_set<std::string> names;
             for (const auto& column : p.table)
             {
-              if (out.contains(column.first)) fail(path, p.accession + ": duplicate table column '" + column.first + "'");
-              out[column.first] = list(column.second, path + "/" + pointerToken(column.first));
+              const std::string cpath = path + "/" + pointerToken(column.first);
+              if (!names.insert(column.first).second) fail(path, p.accession + ": duplicate table column '" + column.first + "'");
+              members.emplace_back(column.first, list(column.second, cpath));
+              // columns of different length would be read back as JSON text (ValueType::OTHER)
+              const Size rows = members.front().second.size();
+              if (members.back().second.size() != rows)
+              {
+                fail(cpath, p.accession + ": table columns differ in length (" + std::to_string(members.back().second.size()) + " values, '"
+                              + p.table.front().first + "' has " + std::to_string(rows) + ")");
+              }
             }
             return out;
           }
@@ -775,21 +916,24 @@ namespace OpenMS
                                                        + DataValue::NamesOfDataType[p.matrix[i].valueType()] + ")");
               }
               out.push_back(list(p.matrix[i], path + "/" + std::to_string(i)));
+              // rows of different length would be read back as JSON text (ValueType::OTHER)
+              if (out.back().size() != out.front().size())
+              {
+                fail(path + "/" + std::to_string(i), p.accession + ": matrix rows differ in length (" + std::to_string(out.back().size())
+                                                       + " values, row 0 has " + std::to_string(out.front().size()) + ")");
+              }
             }
             return out;
           }
           case MzQC::ValueType::OTHER:
-            try
-            {
-              Size count = 0;
-              OrderedJSON v = OrderedJSON::parse(codec_.quote(p.json, count));
-              non_finite_ += count;
-              return v;
-            }
-            catch (const OrderedJSON::exception& e)
-            {
-              fail(path, p.accession + ": 'json' is not valid JSON (" + e.what() + ")");
-            }
+          {
+            Size count = 0;
+            OrderedJSON v;
+            std::string error;
+            if (!parseJSON(codec_.quote(p.json, count), v, error)) fail(path, p.accession + ": 'json' is not valid JSON (" + error + ")");
+            non_finite_ += count;
+            return v;
+          }
           default:
             return OrderedJSON();
         }
@@ -847,13 +991,10 @@ namespace OpenMS
       const NonFiniteCodec codec(nonce);
       Size quoted = 0;
       OrderedJSON root;
-      try
+      std::string error;
+      if (!parseJSON(codec.quote(text.str(), quoted), root, error))
       {
-        root = OrderedJSON::parse(codec.quote(text.str(), quoted));
-      }
-      catch (const OrderedJSON::exception& e)
-      {
-        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("Invalid JSON: ") + e.what());
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, "Invalid JSON: " + error);
       }
       // a string of the file that equals a marked token: try the next marker
       if (codec.countMarked(root) != quoted) continue;

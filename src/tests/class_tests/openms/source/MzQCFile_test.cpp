@@ -274,9 +274,13 @@ START_SECTION(void load(const std::string& filename, MzQC& mzqc) const)
   file = OPENMS_GET_TEST_DATA_PATH("MzQCFile_wrong_type.mzQC");
   TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, MzQCFile().load(file, mzqc),
                               parseMessage("/mzQC/runQualities/0/qualityMetrics: expected an array, found object", file))
-  file = OPENMS_GET_TEST_DATA_PATH("MzQCFile_ragged_table.mzQC");
-  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, MzQCFile().load(file, mzqc),
-                              parseMessage("/mzQC/runQualities/0/qualityMetrics/0/value/UO:0000191: table columns differ in length (2 values, 'MS:1000041' has 3)", file))
+  {
+    // columns of different length: valid mzQC unless the term is a table (not looked up), kept as JSON text
+    MzQC ragged;
+    MzQCFile().load(OPENMS_GET_TEST_DATA_PATH("MzQCFile_ragged_table.mzQC"), ragged);
+    TEST_TRUE(ragged.run_qualities[0].quality_metrics[0].value_type == MzQC::ValueType::OTHER)
+    TEST_EQUAL(ragged.run_qualities[0].quality_metrics[0].json, R"({"MS:1000041":[1,2,3],"UO:0000191":[0.5,0.5]})")
+  }
   file = OPENMS_GET_TEST_DATA_PATH("MzQCFile_invalid_json.mzQC");
   TEST_EXCEPTION(Exception::ParseError, MzQCFile().load(file, mzqc))
   TEST_EXCEPTION(Exception::FileNotFound, MzQCFile().load("this_file_does_not_exist.mzQC", mzqc))
@@ -304,8 +308,8 @@ START_SECTION([EXTRA] load: checks against the mzQC 1.0.0 schema)
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("name": "number of MS1 spectra", )", "")), parseMessage(metric + ": missing required member 'name'", tmp))
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("version": "1", )", "")),
              parseMessage("/mzQC/runQualities/0/metadata/analysisSoftware/0: missing required member 'version'", tmp))
-  TEST_EQUAL(loadError(tmp, replaced(valid, R"(, "uri": "https://www.openms.de")", "")),
-             parseMessage("/mzQC/runQualities/0/metadata/analysisSoftware/0: missing required member 'uri'", tmp))
+  // uri of analysisSoftware is optional (mzQC 1.0.0 specification, section 6.13; HUPO-PSI/mzQC#316)
+  TEST_EQUAL(loadError(tmp, replaced(valid, R"(, "uri": "https://www.openms.de")", "")), "")
   TEST_EQUAL(loadError(tmp, replaced(valid, R"(, "fileFormat": {"accession": "MS:1000584", "name": "mzML format"})", "")),
              parseMessage("/mzQC/runQualities/0/metadata/inputFiles/0: missing required member 'fileFormat'", tmp))
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("location": "file:///r.mzML")", R"("location": ["file:///r.mzML"])")),
@@ -337,17 +341,20 @@ START_SECTION([EXTRA] load: checks against the mzQC 1.0.0 schema)
              parseMessage(metric + "/accession: 'ms:4000059' is not an accession of the form PREFIX:ID (e.g. MS:4000059)", tmp))
   TEST_EQUAL(loadError(tmp, replaced(valid, "MS:4000059", "QC:4000059")), "") // legacy accession
 
-  // shapes of values
-  TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": [[1, 2], [3]])")), parseMessage(metric + "/value/1: matrix rows differ in length (1 values, row 0 has 2)", tmp))
-  TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": {"a": [1, 2], "b": [1]})")),
-             parseMessage(metric + "/value/b: table columns differ in length (1 values, 'a' has 2)", tmp))
+  // shapes of values: a value is a table or matrix only if its term is one; an object of arrays or an array of
+  // arrays of different lengths is valid mzQC and is kept as JSON text (pmultiqc writes such values, e.g. per-run
+  // mass error boxes)
+  for (const std::string ragged : {R"({"run_A": [2.5, 1.6, 2.1], "run_B": [2.8, 2.0]})", R"([[1, 2], [3]])", R"([[1], ["a", "b"]])", R"({"a/b": [1], "c": [2, "x"]})"})
+  {
+    TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1})", R"("value": )" + ragged + "}")), "")
+    MzQC mzqc;
+    MzQCFile().load(tmp, mzqc);
+    TEST_TRUE(mzqc.run_qualities[0].quality_metrics[0].value_type == MzQC::ValueType::OTHER)
+  }
 
-  // the length rules hold whatever the values (mixed types are otherwise kept as JSON text)
-  TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": [[1], ["a", "b"]])")), parseMessage(metric + "/value/1: matrix rows differ in length (2 values, row 0 has 1)", tmp))
-  TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": {"a/b": [1], "c": [2, "x"]})")),
-             parseMessage(metric + "/value/c: table columns differ in length (2 values, 'a/b' has 1)", tmp))
-  TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": {"c": [1, 2], "a/b~": [1]})")),
-             parseMessage(metric + "/value/a~1b~0: table columns differ in length (1 values, 'c' has 2)", tmp)) // JSON pointer escapes
+  // JSON pointer escapes in member names
+  TEST_EQUAL(loadError(tmp, replaced(valid, R"("name": "r.mzML", )", R"("name": "r.mzML", "a/b~": 1, )")),
+             parseMessage("/mzQC/runQualities/0/metadata/inputFiles/0/a~1b~0: unknown member (the mzQC 1.0.0 schema does not allow it here)", tmp))
 
   // bare non-finite tokens are numbers, not strings; a string like the internal marker stays a string
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("label": "r")", R"("label": NaN)")),
@@ -509,8 +516,15 @@ START_SECTION(void store(const std::string& filename, const MzQC& mzqc) const)
   TEST_EQUAL(storeError(invalid_file, invalid),
              "Invalid mzQC data for '" + invalid_file + "': /mzQC/runQualities/0/qualityMetrics: empty array (at least one element is required)")
   invalid = mzqc;
-  invalid.run_qualities[0].metadata.analysis_software[0].uri.clear(); // an empty string is valid
+  invalid.run_qualities[0].metadata.analysis_software[0].uri.clear(); // optional: not written
   TEST_EQUAL(storeError(tmp, invalid), "")
+  {
+    std::ifstream is(tmp);
+    std::stringstream text;
+    text << is.rdbuf();
+    TEST_EQUAL(text.str().find(R"("uri": "")"), std::string::npos)
+    TEST_EQUAL(text.str().find("https://www.openms.de"), std::string::npos)
+  }
   invalid = mzqc;
   invalid.run_qualities[0].quality_metrics[0].accession = "4000059";
   TEST_EQUAL(storeError(invalid_file, invalid), "Invalid mzQC data for '" + invalid_file
@@ -589,6 +603,17 @@ START_SECTION([EXTRA] store: a matrix needs rows of one list type)
   TEST_NOT_EQUAL(storeError(tmp, mzqc), "")
   matrix.matrix = {DataValue(IntList{1}), DataValue(IntList{2})};
   TEST_EQUAL(storeError(tmp, mzqc), "")
+
+  // store() rejects a TABLE or MATRIX of different lengths: it would read back as OTHER
+  matrix.matrix = {DataValue(IntList{1, 2}), DataValue(IntList{3})};
+  TEST_EQUAL(storeError(tmp, mzqc),
+             "Invalid mzQC data for '" + tmp + "': /mzQC/runQualities/0/qualityMetrics/9/value/1: MS:4000007: matrix rows differ in length (1 values, row 0 has 2)")
+  matrix.matrix = {DataValue(IntList{1}), DataValue(IntList{2})};
+  MzQC::QualityMetric& table = mzqc.run_qualities[0].quality_metrics[7];
+  TEST_EQUAL(table.accession, "MS:4000063")
+  table.table = {{"MS:1000894", DataValue(DoubleList{1.0, 2.0})}, {"MS:1000285", DataValue(DoubleList{3.0})}};
+  TEST_EQUAL(storeError(tmp, mzqc), "Invalid mzQC data for '" + tmp
+                                      + "': /mzQC/runQualities/0/qualityMetrics/7/value/MS:1000285: MS:4000063: table columns differ in length (1 values, 'MS:1000894' has 2)")
 }
 END_SECTION
 
@@ -657,6 +682,34 @@ START_SECTION([EXTRA] load and store take linear time)
   MzQCFile().load(tmp, reloaded);
   TEST_EQUAL(reloaded.run_qualities[0].quality_metrics[0].value.toDoubleList().size(), 200000)
   TEST_TRUE(reloaded == mzqc)
+
+  // objects with many members (QC reports have per-peptide or per-spectrum objects with 10^5 members): a value
+  // object of 200,000 members (kept as JSON text) and a table of 200,000 columns
+  for (const bool table : {false, true})
+  {
+    std::string value = "{";
+    for (Size i = 0; i < 200000; ++i) value += (i ? ", \"k" : "\"k") + std::to_string(i) + (table ? "\": [1]" : "\": 1");
+    value += "}";
+    {
+      std::ofstream os(tmp, std::ios::binary);
+      os << replaced(minimalMzQC(), R"("value": 1)", R"("value": )" + value);
+    }
+    start = std::chrono::steady_clock::now();
+    MzQCFile().load(tmp, mzqc);
+    TEST_EQUAL(std::chrono::steady_clock::now() - start < std::chrono::seconds(10), true)
+    const MzQC::QualityMetric& big = mzqc.run_qualities[0].quality_metrics[0];
+    TEST_TRUE(big.value_type == (table ? MzQC::ValueType::TABLE : MzQC::ValueType::OTHER))
+    if (table)
+    {
+      TEST_EQUAL(big.table.size(), 200000)
+      TEST_EQUAL(big.table[199999].first, "k199999") // member order kept
+    }
+    start = std::chrono::steady_clock::now();
+    MzQCFile().store(tmp, mzqc);
+    TEST_EQUAL(std::chrono::steady_clock::now() - start < std::chrono::seconds(10), true)
+    MzQCFile().load(tmp, reloaded);
+    TEST_TRUE(reloaded == mzqc)
+  }
 }
 END_SECTION
 

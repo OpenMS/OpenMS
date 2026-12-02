@@ -36,8 +36,10 @@ namespace OpenMS
       @brief Loads an mzQC file
 
       The file is checked against the rules of the mzQC 1.0.0 JSON schema (required members, member types, arrays with at
-      least one element, no unknown members where the schema forbids them, the version and accession patterns) and
-      against the shape rules of the specification's value types (table columns and matrix rows of equal length).
+      least one element, no unknown members where the schema forbids them, the version and accession patterns; uri of
+      analysisSoftware is optional, as in the specification and HUPO-PSI/mzQC#316). Whether a value is a table or a
+      matrix is defined by its CV term, which is not looked up: an object of arrays or an array of arrays is read as
+      table or matrix when its columns or rows have equal length and one type each, and kept as JSON text otherwise.
       Accessions are not looked up in a vocabulary, so PSI-MS (MS:) and legacy (QC:) terms are both read. Rules that need
       the vocabularies (e.g. that a value matches its term's type), the uniqueness rules and the rule that a table has one
       unit per column are not checked; the format of URIs and of the creation date is not checked either (JSON Schema
@@ -73,7 +75,7 @@ namespace OpenMS
 
       @throws Exception::InvalidParameter if @p mzqc violates the mzQC rules (e.g. no run or set quality, a quality
               without metrics, an accession that is not of the form PREFIX:ID, a value that does not match its value type,
-              matrix rows of different list types) or holds a string that is not valid UTF-8; nothing is written in this case
+              table columns or matrix rows of different length, matrix rows of different list types) or holds a string that is not valid UTF-8; nothing is written in this case
       @throws Exception::UnableToCreateFile if the file cannot be written
     */
     void store(const std::string& filename, const MzQC& mzqc) const;

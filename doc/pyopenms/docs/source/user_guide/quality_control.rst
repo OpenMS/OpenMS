@@ -66,9 +66,9 @@ proteomics and metabolomics quality metrics.
 Reading mzQC files
 ------------------
 
-:py:meth:`~.MzQCFile.load()` reads any mzQC 1.0 file (written by OpenMS or by other tools) into an
+:py:meth:`~.MzQCFile.load()` reads an mzQC 1.0 file (written by OpenMS or by other tools) into an
 :py:class:`~.MzQC` object and checks it against the rules of the mzQC 1.0.0 JSON schema (not against the
-controlled vocabularies). Its attributes mirror the JSON
+controlled vocabularies, so values that are not plain tables or matrices are kept as JSON text). Its attributes mirror the JSON
 members: ``run_qualities`` and ``set_qualities`` hold the metrics of single runs and of sets of runs, each with
 its ``metadata`` (``label``, ``input_files``, ``analysis_software``) and its ``quality_metrics``. A metric is a
 controlled vocabulary term (``accession``, ``name``) with ``units`` and a value whose shape ``value_type`` gives:

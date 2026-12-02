@@ -65,8 +65,9 @@ def test_load_fastag_and_values():
 def test_load_invalid():
     with pytest.raises(RuntimeError, match="missing required member 'label'"):
         _load("MzQCFile_missing_label.mzQC")
-    with pytest.raises(RuntimeError, match="table columns differ in length"):
-        _load("MzQCFile_ragged_table.mzQC")
+    # columns of different length: valid mzQC, kept as JSON text
+    ragged = _load("MzQCFile_ragged_table.mzQC").run_qualities[0].quality_metrics[0]
+    assert ragged.value_type == poms.MzQC.ValueType.OTHER
 
 
 def test_store_round_trip(tmp_path):

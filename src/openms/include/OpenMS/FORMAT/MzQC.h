@@ -52,8 +52,8 @@ namespace OpenMS
       NONE,         ///< no value
       SINGLE_VALUE, ///< a string or a number, in @p value (STRING_VALUE, INT_VALUE or DOUBLE_VALUE)
       N_TUPLE,      ///< an array of strings or of numbers, in @p value (STRING_LIST, INT_LIST or DOUBLE_LIST)
-      TABLE,        ///< an object of columns of equal length, in @p table (one list per column, in file order)
-      MATRIX,       ///< an array of rows of equal length and one value type, in @p matrix (one list per row)
+      TABLE,        ///< an object of columns of equal length, in @p table (one list per column, in file order); other objects are OTHER
+      MATRIX,       ///< an array of rows of equal length and one value type, in @p matrix (one list per row); other arrays of arrays are OTHER
       OTHER         ///< any other JSON value, as JSON text in @p json: a boolean (DataValue has no boolean type), null, nested objects, arrays of mixed types
     };
 
@@ -109,11 +109,11 @@ namespace OpenMS
       bool operator==(const QualityMetric& rhs) const = default;
     };
 
-    /// Software that generated the metrics: a CV parameter with version and URI (both required by mzQC)
+    /// Software that generated the metrics: a CV parameter with version (required by mzQC) and URI (optional)
     struct OPENMS_DLLAPI AnalysisSoftware : CVParameter
     {
       std::string version; ///< version of the software
-      std::string uri;     ///< URI of the software or its documentation
+      std::string uri;     ///< URI of the software or its documentation (optional, may be empty)
 
       bool operator==(const AnalysisSoftware& rhs) const = default;
     };

@@ -21,7 +21,10 @@ MzQCFile_values.mzQC
   values kept as JSON text), the bare tokens NaN, Infinity and -Infinity, a
   legacy QC: accession, a run and a set quality. The values are made up.
 
-MzQCFile_missing_label.mzQC, MzQCFile_wrong_type.mzQC, MzQCFile_ragged_table.mzQC,
-MzQCFile_invalid_json.mzQC
+MzQCFile_missing_label.mzQC, MzQCFile_wrong_type.mzQC, MzQCFile_invalid_json.mzQC
   Malformed files that load() must reject (a required member missing, a member
-  of the wrong type, table columns of different length, invalid JSON).
+  of the wrong type, invalid JSON).
+
+MzQCFile_ragged_table.mzQC
+  A metric value that is an object of arrays of different length: valid mzQC
+  (only a table term requires equal lengths), read as JSON text.
