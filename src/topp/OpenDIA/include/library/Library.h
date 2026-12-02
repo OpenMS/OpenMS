@@ -105,7 +105,8 @@ namespace OpenMS::OpenDIA
     @brief Writes an OpenDIA Parquet library one precursor at a time, so a library much larger than memory can be written.
 
     Precursors get consecutive precursor_index values in call order. The file appears under its name only after close();
-    until then it is written to a temporary name, which the destructor removes if close() was not reached.
+    until then it is written to a temporary name, which the destructor removes if close() was not reached. add() after
+    close() throws Exception::Precondition.
   */
   class ParquetLibraryWriter
   {
@@ -156,7 +157,8 @@ namespace OpenMS::OpenDIA
     FASTA survey library's fragments past the ones the survey searches, which the final library reuses.
 
     Rows are kept in add() order. The file appears under its name only after close(); the destructor removes an
-    unfinished file.
+    unfinished file. add() after close() throws Exception::Precondition. If close() fails to rename the complete file,
+    a second close() renames it again.
   */
   class FragmentStoreWriter
   {
@@ -176,7 +178,7 @@ namespace OpenMS::OpenDIA
   };
 
   /// Every fragment of a FragmentStoreWriter file, in file order.
-  /// @throws Exception::FileNotReadable or Exception::InvalidValue if it is not such a file
+  /// @throws Exception::FileNotReadable or Exception::InvalidValue if it is not such a file (e.g. a nullable column)
   void visitFragmentStore(const std::string& path, const std::function<void(const StoredFragment&)>& visit);
 
   /**

@@ -160,6 +160,50 @@ int main(int argc, char** argv)
     requireEqual(Library{}, readParquetLibrary(streamed), "empty streamed library");
   }
 
+  // A missing library is FileNotReadable. A writer rejects add() after close().
+  {
+    bool not_readable = false;
+    try
+    {
+      readParquetLibrary((dir / "missing.parquet").string());
+    }
+    catch (const Exception::FileNotReadable&)
+    {
+      not_readable = true;
+    }
+    require(not_readable, "missing library not FileNotReadable");
+    ParquetLibraryWriter writer((dir / "closed.parquet").string());
+    writer.close();
+    const auto precursor = ParquetLibraryWriter::Precursor{};
+    rejects([&] { writer.add(precursor, {ParquetLibraryWriter::Fragment{}}); }, "library add() after close()");
+    FragmentStoreWriter store((dir / "closed_store.parquet").string());
+    store.close();
+    rejects([&] { store.add(StoredFragment{}); }, "store add() after close()");
+    require(store.fragments() == 0, "store counted a fragment after close()");
+  }
+
+  // An empty fragment store whose rename failed (the destination is a directory) is published by a second close().
+  {
+    const fs::path path = dir / "retry_store.parquet";
+    fs::create_directories(path / "blocker");
+    FragmentStoreWriter store(path.string());
+    bool rename_failed = false;
+    try
+    {
+      store.close();
+    }
+    catch (const fs::filesystem_error&)
+    {
+      rename_failed = true;
+    }
+    require(rename_failed, "close() onto a directory was accepted");
+    fs::remove_all(path);
+    store.close();
+    std::size_t visited = 0;
+    visitFragmentStore(path.string(), [&](const StoredFragment&) { ++visited; });
+    require(fs::is_regular_file(path) && visited == 0, "empty store not published by the second close()");
+  }
+
   // A row group is read in batches of 65536 rows: precursors and their protein lists across a batch boundary.
   {
     Library lib;

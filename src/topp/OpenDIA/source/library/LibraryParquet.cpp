@@ -115,6 +115,24 @@ namespace OpenMS::OpenDIA
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": " + message);
     }
 
+    /// A single-threaded reader of @p path. A missing file is FileNotReadable, as every other file that cannot be opened.
+    std::unique_ptr<ArrowIOHelpers::ParquetColumnReader> openReader(const std::string& path)
+    {
+      try
+      {
+        return std::make_unique<ArrowIOHelpers::ParquetColumnReader>(path, false);
+      }
+      catch (const Exception::FileNotFound& e)
+      {
+        notReadable(path, e.what());
+      }
+    }
+
+    [[noreturn]] void addAfterClose(const char* writer)
+    {
+      throw Exception::Precondition(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, std::string(writer) + ": add() after close()");
+    }
+
     int threads()
     {
 #ifdef _OPENMP
@@ -359,6 +377,7 @@ namespace OpenMS::OpenDIA
   void ParquetLibraryWriter::add(const ParquetLibraryWriter::Precursor& p,
                                  const std::vector<ParquetLibraryWriter::Fragment>& fragments)
   {
+    if (impl_->closed) addAfterClose("ParquetLibraryWriter");
     if (fragments.empty())
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Precursor without fragments", std::string(p.id));
     if (precursors_ >= static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
@@ -454,6 +473,7 @@ namespace OpenMS::OpenDIA
 
   void FragmentStoreWriter::add(const StoredFragment& f)
   {
+    if (impl_->closed) addAfterClose("FragmentStoreWriter");
     auto& c = impl_->columns;
     c[0].int64_values.push_back(static_cast<Int64>(f.precursor));
     c[1].double_values.push_back(f.product_mz);
@@ -468,21 +488,26 @@ namespace OpenMS::OpenDIA
 
   void FragmentStoreWriter::close()
   {
-    // A store without rows still gets its schema: an empty table (the stream writes nothing without an append).
-    if (fragments_ == 0)
+    // A closed stream is a complete file: a call after a failed rename only renames it again.
+    if (!impl_->stream->closed())
     {
-      const auto table = ArrowIOHelpers::tableOfColumns(impl_->columns, 0, 1);
-      if (!table || !impl_->stream->append(table, 1)) notWritable(impl_->stream->filename());
+      // A store without rows still gets its schema: an empty table (the stream writes nothing without an append).
+      if (fragments_ == 0)
+      {
+        const auto table = ArrowIOHelpers::tableOfColumns(impl_->columns, 0, 1);
+        if (!table || !impl_->stream->append(table, 1)) notWritable(impl_->stream->filename());
+      }
+      impl_->flush(true);
+      if (!impl_->stream->close()) notWritable(impl_->stream->filename());
     }
-    impl_->flush(true);
-    if (!impl_->stream->close()) notWritable(impl_->stream->filename());
     std::filesystem::rename(impl_->partial, impl_->path);
     impl_->closed = true;
   }
 
   void visitFragmentStore(const std::string& path, const std::function<void(const StoredFragment&)>& visit)
   {
-    const ArrowIOHelpers::ParquetColumnReader reader(path, false);
+    const auto opened = openReader(path);
+    const ArrowIOHelpers::ParquetColumnReader& reader = *opened;
     const auto metadata = reader.metadata();
     const auto format = metadata.find(FORMAT_KEY);
     const auto version = metadata.find(SCHEMA_KEY);
@@ -495,7 +520,8 @@ namespace OpenMS::OpenDIA
     std::vector<Size> columns;
     for (std::size_t c = 0; c < expected.size(); ++c)
     {
-      if (fields[c].name != expected[c].name || fields[c].type != expected[c].type)
+      // Every column is required (non-nullable): a nullable column could hold a null value, read as 0.
+      if (fields[c].name != expected[c].name || fields[c].type != expected[c].type || fields[c].nullable)
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": unexpected column", fields[c].name);
       columns.push_back(c);
     }
@@ -537,7 +563,8 @@ namespace OpenMS::OpenDIA
   {
     // Single-threaded decode: on the 600k-precursor Astral libraries threaded decoding saved 1.7 s but left 0.62 GB
     // more peak resident memory (worker-thread malloc arenas).
-    const ArrowIOHelpers::ParquetColumnReader reader(path, false);
+    const auto opened = openReader(path);
+    const ArrowIOHelpers::ParquetColumnReader& reader = *opened;
     const auto metadata = reader.metadata();
     const auto format = metadata.find(FORMAT_KEY);
     const auto version = metadata.find(SCHEMA_KEY);
