@@ -25,7 +25,7 @@ namespace OpenMS
     // DataValue::operator== with exact doubles (it compares doubles with a tolerance and NaN unequal to itself)
     bool sameValue(const DataValue& a, const DataValue& b)
     {
-      if (a.valueType() != b.valueType()) return false;
+      if (a.valueType() != b.valueType() || a.getUnitType() != b.getUnitType() || a.getUnit() != b.getUnit()) return false;
       if (a.valueType() == DataValue::DOUBLE_VALUE) return sameDouble(static_cast<double>(a), static_cast<double>(b));
       if (a.valueType() == DataValue::DOUBLE_LIST)
       {
@@ -60,8 +60,9 @@ namespace OpenMS
     return true;
   }
 
-  void MzQC::CVParameter::setValue(const DataValue& v)
+  void MzQC::CVParameter::setValue(const DataValue& value_to_set)
   {
+    const DataValue v = value_to_set; // a copy: the argument may be an element of table or matrix
     table.clear();
     matrix.clear();
     json.clear();

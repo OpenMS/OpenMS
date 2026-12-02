@@ -98,6 +98,6 @@ with ``getColumn()``), a matrix in ``matrix`` and anything else (e.g. a boolean)
     if qc.run_qualities[0].hasMetric("QC:4000059"):
         print("MS1 spectra:", qc.run_qualities[0].getMetric("QC:4000059").value)
 
-Lists such as ``run_qualities`` or ``quality_metrics`` are returned as copies: to change one, modify the list and
-assign it back. :py:meth:`~.MzQCFile.store()` with a file name and an :py:class:`~.MzQC` object writes the data
+Attributes holding objects or lists of objects, such as ``metadata``, ``run_qualities`` or ``quality_metrics``,
+are returned as copies: to change one, modify the copy and assign it back. :py:meth:`~.MzQCFile.store()` with a file name and an :py:class:`~.MzQC` object writes the data
 back as mzQC, for example after merging the runs of several files into one object.

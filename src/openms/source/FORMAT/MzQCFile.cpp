@@ -24,6 +24,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <limits>
@@ -39,95 +40,144 @@ namespace OpenMS
   {
     using OrderedJSON = nlohmann::ordered_json;
 
-    // The mzQC specification recommends the bare JavaScript tokens NaN, Infinity and -Infinity for non-finite numbers,
-    // which JSON (and nlohmann::json) does not allow. Before parsing, they are replaced by strings made of a marker
-    // (control characters that do not occur in mzQC text) and the token; after writing, these strings become bare
-    // tokens again. String members (label, name, ...) holding a marked string are rejected, so a bare token cannot pass
-    // as a string.
-    const std::string NON_FINITE_MARK = "\x01\x02mzQC:";             // the marker as parsed
-    const std::string NON_FINITE_MARK_JSON = "\\u0001\\u0002mzQC:"; // the marker as JSON text (as nlohmann writes it)
     const std::array<std::string, 3> NON_FINITE_TOKENS = {"-Infinity", "Infinity", "NaN"};
 
-    // Replaces the bare tokens NaN, Infinity and -Infinity outside of JSON strings by marked strings
-    std::string quoteNonFinite(const std::string& text)
+    /*
+      The mzQC specification recommends the bare JavaScript tokens NaN, Infinity and -Infinity for non-finite numbers,
+      which JSON (and nlohmann::json) does not allow. Before parsing, they are replaced by strings made of a marker and
+      the token; after writing, these strings become bare tokens again. The marker starts with control characters and
+      ends with a number (the nonce). If a document holds a string or member name equal to a marked token (counted after
+      parsing, or before writing), the work is repeated with the next nonce, so a literal string is never taken for a
+      number nor written as one.
+    */
+    class NonFiniteCodec
     {
-      std::string out;
-      out.reserve(text.size());
-      bool in_string = false;
-      for (Size i = 0; i < text.size(); ++i)
+    public:
+      explicit NonFiniteCodec(Size nonce) :
+          mark_("\x01\x02mzQC" + std::to_string(nonce) + ":"), mark_json_("\\u0001\\u0002mzQC" + std::to_string(nonce) + ":")
       {
-        const char c = text[i];
-        if (in_string)
-        {
-          out += c;
-          if (c == '\\' && i + 1 < text.size())
-          {
-            out += text[++i]; // escaped character, e.g. \"
-          }
-          else if (c == '"')
-          {
-            in_string = false;
-          }
-          continue;
-        }
-        if (c == '"')
-        {
-          in_string = true;
-          out += c;
-          continue;
-        }
-        bool replaced = false;
-        for (const auto& token : NON_FINITE_TOKENS)
-        {
-          // a token followed by ':' would be a member name, which must be a string: left as it is, the parser rejects it
-          Size next = i + token.size();
-          while (next < text.size() && (text[next] == ' ' || text[next] == '\t' || text[next] == '\n' || text[next] == '\r')) ++next;
-          if (text.compare(i, token.size(), token) == 0 && (next == text.size() || text[next] != ':'))
-          {
-            out += "\"" + NON_FINITE_MARK_JSON + token + "\"";
-            i += token.size() - 1;
-            replaced = true;
-            break;
-          }
-        }
-        if (!replaced) out += c;
       }
-      return out;
-    }
 
-    // Turns the marked strings in JSON text (as written by nlohmann::json) back into bare tokens
-    std::string unquoteNonFinite(std::string text)
-    {
-      for (const auto& token : NON_FINITE_TOKENS)
+      // Replaces the bare tokens outside of JSON strings by marked strings; @p count is set to the number replaced
+      std::string quote(const std::string& text, Size& count) const
       {
-        const std::string quoted = "\"" + NON_FINITE_MARK_JSON + token + "\"";
-        for (Size pos = text.find(quoted); pos != std::string::npos; pos = text.find(quoted, pos + token.size()))
+        std::string out;
+        out.reserve(text.size());
+        count = 0;
+        bool in_string = false;
+        for (Size i = 0; i < text.size(); ++i)
         {
-          text.replace(pos, quoted.size(), token);
+          const char c = text[i];
+          if (in_string)
+          {
+            out += c;
+            if (c == '\\' && i + 1 < text.size())
+            {
+              out += text[++i]; // escaped character, e.g. \"
+            }
+            else if (c == '"')
+            {
+              in_string = false;
+            }
+            continue;
+          }
+          if (c == '"')
+          {
+            in_string = true;
+            out += c;
+            continue;
+          }
+          bool replaced = false;
+          if (c == 'N' || c == 'I' || c == '-')
+          {
+            for (const auto& token : NON_FINITE_TOKENS)
+            {
+              if (text.compare(i, token.size(), token) != 0) continue;
+              // a token followed by ':' would be a member name, which must be a string: left as it is, the parser rejects it
+              Size next = i + token.size();
+              while (next < text.size() && (text[next] == ' ' || text[next] == '\t' || text[next] == '\n' || text[next] == '\r')) ++next;
+              if (next < text.size() && text[next] == ':') break;
+              out += "\"" + mark_json_ + token + "\"";
+              i += token.size() - 1;
+              replaced = true;
+              ++count;
+              break;
+            }
+          }
+          if (!replaced) out += c;
         }
+        return out;
       }
-      return text;
-    }
 
-    // Is @p s a marked non-finite number? If so, @p d is set to it.
-    bool isNonFinite(const std::string& s, double& d)
-    {
-      if (s.compare(0, NON_FINITE_MARK.size(), NON_FINITE_MARK) != 0) return false;
-      const std::string_view token(s.data() + NON_FINITE_MARK.size(), s.size() - NON_FINITE_MARK.size());
-      if (token == "NaN") d = std::numeric_limits<double>::quiet_NaN();
-      else if (token == "Infinity") d = std::numeric_limits<double>::infinity();
-      else if (token == "-Infinity") d = -std::numeric_limits<double>::infinity();
-      else return false;
-      return true;
-    }
+      // Turns the marked strings in JSON text (as written by nlohmann::json) back into bare tokens
+      std::string unquote(const std::string& text) const
+      {
+        const std::string prefix = "\"" + mark_json_;
+        std::string out;
+        out.reserve(text.size());
+        Size done = 0;
+        for (Size pos = text.find(prefix); pos != std::string::npos; pos = text.find(prefix, pos + 1))
+        {
+          for (const auto& token : NON_FINITE_TOKENS)
+          {
+            if (text.compare(pos + prefix.size(), token.size() + 1, token + "\"") == 0)
+            {
+              out.append(text, done, pos - done);
+              out += token;
+              done = pos + prefix.size() + token.size() + 1;
+              pos = done - 1;
+              break;
+            }
+          }
+        }
+        out.append(text, done, std::string::npos);
+        return out;
+      }
 
-    // A double as JSON (non-finite numbers as marked strings)
-    OrderedJSON doubleToJSON(double d)
-    {
-      if (std::isnan(d)) return NON_FINITE_MARK + "NaN";
-      if (std::isinf(d)) return NON_FINITE_MARK + (d > 0 ? "Infinity" : "-Infinity");
-      return d;
-    }
+      // Is @p s a marked non-finite number? If so, @p d is set to it.
+      bool isNonFinite(const std::string& s, double& d) const
+      {
+        if (s.compare(0, mark_.size(), mark_) != 0) return false;
+        const std::string_view token(s.data() + mark_.size(), s.size() - mark_.size());
+        if (token == "NaN") d = std::numeric_limits<double>::quiet_NaN();
+        else if (token == "Infinity") d = std::numeric_limits<double>::infinity();
+        else if (token == "-Infinity") d = -std::numeric_limits<double>::infinity();
+        else return false;
+        return true;
+      }
+
+      // A double as JSON (non-finite numbers as marked strings)
+      OrderedJSON toJSON(double d) const
+      {
+        if (std::isnan(d)) return mark_ + "NaN";
+        if (std::isinf(d)) return mark_ + (d > 0 ? "Infinity" : "-Infinity");
+        return d;
+      }
+
+      // The number of strings and member names in @p j that are marked tokens
+      Size countMarked(const OrderedJSON& j) const
+      {
+        double d;
+        if (j.is_string()) return isNonFinite(j.get_ref<const std::string&>(), d) ? 1 : 0;
+        Size count = 0;
+        if (j.is_object())
+        {
+          for (const auto& item : j.items()) count += (isNonFinite(item.key(), d) ? 1 : 0) + countMarked(item.value());
+        }
+        else if (j.is_array())
+        {
+          for (const auto& e : j) count += countMarked(e);
+        }
+        return count;
+      }
+
+    private:
+      std::string mark_;      // the marker as parsed
+      std::string mark_json_; // the marker as JSON text (as nlohmann::json writes it)
+    };
+
+    // nonces tried before giving up (a document would need strings equal to all the markers tried)
+    const Size MAX_NONCE = 100;
 
     // A member name as JSON pointer token (RFC 6901: ~ as ~0, / as ~1)
     std::string pointerToken(const std::string& key)
@@ -151,10 +201,10 @@ namespace OpenMS
       OTHER // not a string or number (boolean, null, object, array)
     };
 
-    Kind kindOf(const OrderedJSON& j)
+    Kind kindOf(const OrderedJSON& j, const NonFiniteCodec& codec)
     {
       double d;
-      if (j.is_string()) return isNonFinite(j.get_ref<const std::string&>(), d) ? Kind::DOUBLE : Kind::STRING;
+      if (j.is_string()) return codec.isNonFinite(j.get_ref<const std::string&>(), d) ? Kind::DOUBLE : Kind::STRING;
       if (j.is_number_unsigned())
       {
         // integers beyond the range of a signed 64 bit integer are held as double
@@ -165,23 +215,29 @@ namespace OpenMS
       return Kind::OTHER;
     }
 
-    double toDouble(const OrderedJSON& j)
+    double toDouble(const OrderedJSON& j, const NonFiniteCodec& codec)
     {
       double d;
-      if (j.is_string() && isNonFinite(j.get_ref<const std::string&>(), d)) return d;
+      if (j.is_string() && codec.isNonFinite(j.get_ref<const std::string&>(), d)) return d;
       return j.get<double>();
     }
 
-    DataValue scalarValue(const OrderedJSON& j, Kind kind)
+    DataValue scalarValue(const OrderedJSON& j, Kind kind, const NonFiniteCodec& codec)
     {
       if (kind == Kind::STRING) return DataValue(j.get<std::string>());
       if (kind == Kind::INT) return DataValue(j.get<std::int64_t>());
-      return DataValue(toDouble(j));
+      return DataValue(toDouble(j, codec));
     }
 
     // Determines the list type (STRING_LIST, INT_LIST or DOUBLE_LIST) that holds all elements added
     struct ListType
     {
+      explicit ListType(const NonFiniteCodec& c) :
+          codec(c)
+      {
+      }
+
+      const NonFiniteCodec& codec;
       bool other = false;
       bool has_string = false;
       bool has_number = false;
@@ -189,7 +245,7 @@ namespace OpenMS
 
       void add(const OrderedJSON& e)
       {
-        const Kind kind = kindOf(e);
+        const Kind kind = kindOf(e, codec);
         if (kind == Kind::OTHER) other = true;
         else if (kind == Kind::STRING) has_string = true;
         else
@@ -215,7 +271,7 @@ namespace OpenMS
     };
 
     // Converts the JSON array @p array to a list of type @p type (as determined by ListType)
-    DataValue listValue(const OrderedJSON& array, DataValue::DataType type)
+    DataValue listValue(const OrderedJSON& array, DataValue::DataType type, const NonFiniteCodec& codec)
     {
       if (type == DataValue::STRING_LIST)
       {
@@ -230,7 +286,7 @@ namespace OpenMS
         return DataValue(list);
       }
       DoubleList list;
-      for (const auto& e : array) list.push_back(toDouble(e));
+      for (const auto& e : array) list.push_back(toDouble(e, codec));
       return DataValue(list);
     }
 
@@ -242,8 +298,8 @@ namespace OpenMS
     class Reader
     {
     public:
-      Reader(const std::string& filename, bool storing) :
-          filename_(filename), storing_(storing)
+      Reader(const std::string& filename, bool storing, const NonFiniteCodec& codec) :
+          filename_(filename), storing_(storing), codec_(codec)
       {
       }
 
@@ -324,7 +380,7 @@ namespace OpenMS
         if (j == nullptr) return "";
         double d;
         if (!j->is_string()) fail(path + "/" + key, std::string("expected a string, found ") + j->type_name());
-        if (isNonFinite(j->get_ref<const std::string&>(), d)) fail(path + "/" + key, "expected a string, found number (NaN or Infinity)");
+        if (codec_.isNonFinite(j->get_ref<const std::string&>(), d)) fail(path + "/" + key, "expected a string, found number (NaN or Infinity)");
         return j->get<std::string>();
       }
 
@@ -474,7 +530,7 @@ namespace OpenMS
         if (v.is_array())
         {
           bool rows = !v.empty();
-          ListType all;
+          ListType all(codec_);
           for (const auto& e : v)
           {
             rows = rows && e.is_array();
@@ -494,14 +550,14 @@ namespace OpenMS
               }
             }
             if (all.type() == DataValue::EMPTY_VALUE) return other(v, p);
-            for (const auto& row : v) p.matrix.push_back(listValue(row, all.type()));
+            for (const auto& row : v) p.matrix.push_back(listValue(row, all.type(), codec_));
             p.value_type = MzQC::ValueType::MATRIX;
             return;
           }
-          ListType type;
+          ListType type(codec_);
           for (const auto& e : v) type.add(e);
           if (type.type() == DataValue::EMPTY_VALUE) return other(v, p);
-          p.value = listValue(v, type.type());
+          p.value = listValue(v, type.type(), codec_);
           p.value_type = MzQC::ValueType::N_TUPLE;
           return;
         }
@@ -523,25 +579,25 @@ namespace OpenMS
           std::vector<std::pair<std::string, DataValue>> table;
           for (const auto& column : v.items())
           {
-            ListType type;
+            ListType type(codec_);
             for (const auto& e : column.value()) type.add(e);
             if (type.type() == DataValue::EMPTY_VALUE) return other(v, p);
-            table.emplace_back(column.key(), listValue(column.value(), type.type()));
+            table.emplace_back(column.key(), listValue(column.value(), type.type(), codec_));
           }
           p.table = std::move(table);
           p.value_type = MzQC::ValueType::TABLE;
           return;
         }
-        const Kind kind = kindOf(v);
+        const Kind kind = kindOf(v, codec_);
         if (kind == Kind::OTHER) return other(v, p);
-        p.value = scalarValue(v, kind);
+        p.value = scalarValue(v, kind, codec_);
         p.value_type = MzQC::ValueType::SINGLE_VALUE;
       }
 
       // Keeps a value that is no single value, n-tuple, table or matrix as JSON text
       void other(const OrderedJSON& v, MzQC::CVParameter& p) const
       {
-        p.json = unquoteNonFinite(v.dump(-1, ' ', false, OrderedJSON::error_handler_t::replace));
+        p.json = codec_.unquote(v.dump(-1, ' ', false, OrderedJSON::error_handler_t::replace));
         p.value_type = MzQC::ValueType::OTHER;
       }
 
@@ -557,6 +613,7 @@ namespace OpenMS
 
       const std::string& filename_;
       bool storing_;
+      const NonFiniteCodec& codec_;
     };
 
     // Writes MzQC objects as mzQC JSON. Inconsistent values are reported as Exception::InvalidParameter; everything else is
@@ -564,9 +621,15 @@ namespace OpenMS
     class Writer
     {
     public:
-      explicit Writer(const std::string& filename) :
-          filename_(filename)
+      Writer(const std::string& filename, const NonFiniteCodec& codec) :
+          filename_(filename), codec_(codec)
       {
+      }
+
+      // the number of marked tokens written (non-finite doubles, and bare tokens in OTHER values)
+      Size nonFiniteCount() const
+      {
+        return non_finite_;
       }
 
       OrderedJSON write(const MzQC& mzqc) const
@@ -702,13 +765,26 @@ namespace OpenMS
           {
             if (p.matrix.empty()) fail(path, p.accession + ": a matrix needs at least one row");
             OrderedJSON out = OrderedJSON::array();
-            for (Size i = 0; i < p.matrix.size(); ++i) out.push_back(list(p.matrix[i], path + "/" + std::to_string(i)));
+            for (Size i = 0; i < p.matrix.size(); ++i)
+            {
+              // rows of different list types would be read back as one type (or as JSON text)
+              if (p.matrix[i].valueType() != p.matrix[0].valueType())
+              {
+                fail(path + "/" + std::to_string(i), p.accession + ": all matrix rows need the same list type (row 0 is "
+                                                       + DataValue::NamesOfDataType[p.matrix[0].valueType()] + ", this row "
+                                                       + DataValue::NamesOfDataType[p.matrix[i].valueType()] + ")");
+              }
+              out.push_back(list(p.matrix[i], path + "/" + std::to_string(i)));
+            }
             return out;
           }
           case MzQC::ValueType::OTHER:
             try
             {
-              return OrderedJSON::parse(quoteNonFinite(p.json));
+              Size count = 0;
+              OrderedJSON v = OrderedJSON::parse(codec_.quote(p.json, count));
+              non_finite_ += count;
+              return v;
             }
             catch (const OrderedJSON::exception& e)
             {
@@ -739,7 +815,16 @@ namespace OpenMS
         return out;
       }
 
+      // A double as JSON (non-finite numbers as marked strings, counted)
+      OrderedJSON doubleToJSON(double d) const
+      {
+        if (!std::isfinite(d)) ++non_finite_;
+        return codec_.toJSON(d);
+      }
+
       const std::string& filename_;
+      const NonFiniteCodec& codec_;
+      mutable Size non_finite_ = 0;
     };
   } // namespace
 
@@ -757,36 +842,77 @@ namespace OpenMS
     std::stringstream text;
     text << is.rdbuf();
 
-    OrderedJSON root;
-    try
+    for (Size nonce = 0; nonce < MAX_NONCE; ++nonce)
     {
-      root = OrderedJSON::parse(quoteNonFinite(text.str()));
+      const NonFiniteCodec codec(nonce);
+      Size quoted = 0;
+      OrderedJSON root;
+      try
+      {
+        root = OrderedJSON::parse(codec.quote(text.str(), quoted));
+      }
+      catch (const OrderedJSON::exception& e)
+      {
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("Invalid JSON: ") + e.what());
+      }
+      // a string of the file that equals a marked token: try the next marker
+      if (codec.countMarked(root) != quoted) continue;
+      Reader(filename, false, codec).read(root, mzqc);
+      return;
     }
-    catch (const OrderedJSON::exception& e)
-    {
-      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("Invalid JSON: ") + e.what());
-    }
-    Reader(filename, false).read(root, mzqc);
+    throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, "Invalid mzQC file: strings collide with every internal marker for NaN");
   }
 
   void MzQCFile::store(const std::string& filename, const MzQC& mzqc) const
   {
-    const OrderedJSON root = Writer(filename).write(mzqc);
-    // check the result by the rules used for reading, so that every file written can be read
-    MzQC check;
-    Reader(filename, true).read(root, check);
+    std::string text;
+    for (Size nonce = 0; nonce <= MAX_NONCE; ++nonce)
+    {
+      if (nonce == MAX_NONCE)
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "Invalid mzQC data for '" + filename + "': strings collide with every internal marker for NaN");
+      }
+      const NonFiniteCodec codec(nonce);
+      Writer writer(filename, codec);
+      const OrderedJSON root = writer.write(mzqc);
+      // a string of the data that equals a marked token: try the next marker
+      if (codec.countMarked(root) != writer.nonFiniteCount()) continue;
+      // check the result by the rules used for reading, so that every file written can be read
+      MzQC check;
+      Reader(filename, true, codec).read(root, check);
+      try
+      {
+        text = codec.unquote(root.dump(2, ' ', false, OrderedJSON::error_handler_t::strict)) + "\n";
+      }
+      catch (const OrderedJSON::exception& e)
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "Invalid mzQC data for '" + filename + "': a string is not valid UTF-8 (" + e.what() + ")");
+      }
+      break;
+    }
 
-    std::ofstream os(filename, std::ios::binary);
+    // write a temporary file next to the destination and replace the destination only once it is complete
+    const std::string tmp = filename + "." + File::getUniqueName(false) + ".tmp";
+    std::ofstream os(tmp, std::ios::binary);
     if (!os)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
-    os << unquoteNonFinite(root.dump(2, ' ', false, OrderedJSON::error_handler_t::replace)) << '\n';
+    os << text;
     os.close();
     if (os.fail())
     {
-      File::remove(filename); // no partial file
+      File::remove(tmp);
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, filename, ec); // replaces an existing file in one step on POSIX
+    if (ec && !File::rename(tmp, filename, true, false))
+    {
+      File::remove(tmp);
+      throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, ec.message());
     }
   }
 

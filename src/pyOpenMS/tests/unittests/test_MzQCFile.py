@@ -91,18 +91,22 @@ def test_build_and_store(tmp_path):
     input_file = poms.MzQC.InputFile()
     input_file.name = "run_1.mzML"
     input_file.location = "file:///data/run_1.mzML"
-    input_file.file_format.accession = "MS:1000584"
-    input_file.file_format.name = "mzML format"
+    file_format = poms.MzQC.CVParameter()
+    file_format.accession = "MS:1000584"
+    file_format.name = "mzML format"
+    input_file.file_format = file_format
     software = poms.MzQC.AnalysisSoftware()
     software.accession = "MS:1003399"
     software.name = "quality control software"
     software.version = "3.6.0"
     software.uri = "https://www.openms.de"
 
+    metadata = poms.MzQC.Metadata()
+    metadata.label = "run_1"
+    metadata.input_files = [input_file]
+    metadata.analysis_software = [software]
     run = poms.MzQC.Quality()
-    run.metadata.label = "run_1"
-    run.metadata.input_files = [input_file]
-    run.metadata.analysis_software = [software]
+    run.metadata = metadata
     run.quality_metrics = [metric]
     cv = poms.MzQC.ControlledVocabulary()
     cv.name = "Proteomics Standards Initiative Mass Spectrometry Ontology"
@@ -123,3 +127,21 @@ def test_build_and_store(tmp_path):
     with pytest.raises(RuntimeError, match="controlledVocabularies"):
         poms.MzQCFile().store(str(tmp_path / "invalid.mzQC"), mzqc)
     assert not (tmp_path / "invalid.mzQC").exists()
+
+
+def test_attributes_are_copies():
+    mzqc = _load("MzQCFile_intro_run.mzQC")
+    run = mzqc.run_qualities[0]
+    run.metadata.label = "changed"  # edits a copy of the metadata of a copy of the run
+    assert mzqc.run_qualities[0].metadata.label == "mzqc_intro_run"
+    metadata = run.metadata
+    metadata.label = "changed"
+    run.metadata = metadata
+    assert run.metadata.label == "changed"
+    mzqc.run_qualities = [run]
+    assert mzqc.run_qualities[0].metadata.label == "changed"
+    # a list element taken before the list is replaced stays valid
+    kept = mzqc.run_qualities[0]
+    mzqc.run_qualities = []
+    assert kept.metadata.label == "changed"
+    assert kept.getMetric("MS:4000059").value == 5074

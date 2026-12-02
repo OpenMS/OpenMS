@@ -94,7 +94,9 @@ namespace OpenMS
         @brief Equality of all members
 
         Unlike DataValue::operator==, doubles are compared exactly and NaN equals NaN, so that a document with
-        non-finite values equals itself and its stored and reloaded copy.
+        non-finite values equals itself. A stored and reloaded copy is equal where the file keeps the value type; it
+        does not keep it for an empty list (always read as DOUBLE_LIST) and for numbers that load() holds as double (see
+        above).
       */
       bool operator==(const CVParameter& rhs) const;
     };

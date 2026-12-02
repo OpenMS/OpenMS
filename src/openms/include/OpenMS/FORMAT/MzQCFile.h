@@ -53,8 +53,9 @@ namespace OpenMS
 
       @throws Exception::FileNotFound if the file does not exist
       @throws Exception::FileNotReadable if the file cannot be read
-      @throws Exception::ParseError if the file is not JSON, is not valid mzQC or has a major version other than 1; the
-              message gives the location of the problem as a JSON pointer (e.g. /mzQC/runQualities/0/metadata/label)
+      @throws Exception::ParseError if the file is not JSON (the message starts with "Invalid JSON" and gives the JSON
+              parser's diagnostic) or is not valid mzQC, including a major version other than 1 (the message starts with
+              "Invalid mzQC file" and gives the location as a JSON pointer, e.g. /mzQC/runQualities/0/metadata/label)
     */
     void load(const std::string& filename, MzQC& mzqc) const;
 
@@ -62,7 +63,8 @@ namespace OpenMS
       @brief Stores an MzQC object as mzQC file
 
       Writes @p mzqc as JSON (indented by two spaces), checked by the same rules as load(), so that every file written
-      can be read back. Members that are empty and optional (description, contact, units, file properties, ...) are left
+      can be read back. The file is written under a temporary name in the same directory and renamed when complete, so
+      an existing file is replaced only by a complete one. Members that are empty and optional (description, contact, units, file properties, ...) are left
       out. An empty creation date is replaced by the current time (UTC). Non-finite numbers are written as NaN, Infinity
       and -Infinity.
 
@@ -70,8 +72,8 @@ namespace OpenMS
       @param[in] mzqc The data to write
 
       @throws Exception::InvalidParameter if @p mzqc violates the mzQC rules (e.g. no run or set quality, a quality
-              without metrics, an accession that is not of the form PREFIX:ID, a value that does not match its value type);
-              nothing is written in this case
+              without metrics, an accession that is not of the form PREFIX:ID, a value that does not match its value type,
+              matrix rows of different list types) or holds a string that is not valid UTF-8; nothing is written in this case
       @throws Exception::UnableToCreateFile if the file cannot be written
     */
     void store(const std::string& filename, const MzQC& mzqc) const;

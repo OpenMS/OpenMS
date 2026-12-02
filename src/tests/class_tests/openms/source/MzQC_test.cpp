@@ -72,6 +72,18 @@ START_SECTION(void CVParameter::setValue(const DataValue& v))
   p.setValue(DataValue());
   TEST_TRUE(p.value_type == MzQC::ValueType::NONE)
   TEST_TRUE(p.value.isEmpty())
+
+  // the argument may be an element of the members that setValue() clears
+  p.value_type = MzQC::ValueType::MATRIX;
+  p.matrix = {DataValue(IntList{7, 8, 9})};
+  p.setValue(p.matrix.front());
+  TEST_TRUE(p.value_type == MzQC::ValueType::N_TUPLE)
+  TEST_EQUAL(p.value.toIntList().size(), 3)
+  TEST_EQUAL(p.value.toIntList()[2], 9)
+  p.value_type = MzQC::ValueType::TABLE;
+  p.table = {{"MS:1000041", DataValue(StringList{"a", "b"})}};
+  p.setValue(p.getColumn("MS:1000041"));
+  TEST_EQUAL(p.value.toStringList()[1], "b")
 }
 END_SECTION
 
@@ -152,6 +164,16 @@ START_SECTION(bool operator==(const MzQC& rhs) const)
   TEST_FALSE(y == z)
   z.setValue(DataValue(IntList{1, 2}));
   TEST_FALSE(y == z)
+
+  // DataValue units are compared, also for doubles
+  MzQC::CVParameter u;
+  u.setValue(DataValue(1.0));
+  MzQC::CVParameter w = u;
+  w.value.setUnit(1);
+  w.value.setUnitType(DataValue::UNIT_ONTOLOGY);
+  TEST_FALSE(u == w)
+  w = u;
+  TEST_TRUE(u == w)
 }
 END_SECTION
 

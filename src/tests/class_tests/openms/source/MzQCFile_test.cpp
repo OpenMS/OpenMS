@@ -19,7 +19,9 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <sstream>
@@ -536,6 +538,125 @@ START_SECTION(void store(const std::string& filename, const MzQC& mzqc) const)
   invalid.run_qualities[0].quality_metrics[3].json = "{";
   TEST_NOT_EQUAL(storeError(invalid_file, invalid), "")
   TEST_FALSE(File::exists(invalid_file))
+}
+END_SECTION
+
+START_SECTION([EXTRA] strings like the internal marker for NaN stay strings)
+{
+  // a minimal document whose values are given as JSON text
+  auto document = [](const std::string& label, const std::string& value) {
+    return replaced(replaced(minimalMzQC(), R"("label": "r")", R"("label": )" + label), R"("value": 1)", R"("value": )" + value);
+  };
+  std::string tmp;
+  NEW_TMP_FILE(tmp)
+  {
+    std::ofstream os(tmp, std::ios::binary);
+    os << document(R"("\u0001\u0002mzQC:NaN")", R"({"\u0001\u0002mzQC:NaN": ["\u0001\u0002mzQC:Infinity", "x"], "b": [NaN, 1.5]})");
+  }
+  MzQC mzqc;
+  MzQCFile().load(tmp, mzqc);
+  const std::string mark_nan = std::string("\x01\x02") + "mzQC:NaN";
+  const std::string mark_inf = std::string("\x01\x02") + "mzQC:Infinity";
+  TEST_EQUAL(mzqc.run_qualities[0].metadata.label, mark_nan)
+  const MzQC::QualityMetric& table = mzqc.run_qualities[0].quality_metrics[0];
+  TEST_TRUE(table.value_type == MzQC::ValueType::TABLE)
+  TEST_EQUAL(table.getColumn(mark_nan).valueType(), DataValue::STRING_LIST)
+  TEST_EQUAL(table.getColumn(mark_nan).toStringList()[0], mark_inf)
+  TEST_TRUE(std::isnan(table.getColumn("b").toDoubleList()[0])) // a bare NaN is still a number
+
+  // ... and are written as strings
+  std::string out;
+  NEW_TMP_FILE(out)
+  MzQCFile().store(out, mzqc);
+  MzQC reloaded;
+  MzQCFile().load(out, reloaded);
+  TEST_TRUE(reloaded == mzqc)
+}
+END_SECTION
+
+START_SECTION([EXTRA] store: a matrix needs rows of one list type)
+{
+  MzQC mzqc;
+  MzQCFile().load(OPENMS_GET_TEST_DATA_PATH("MzQCFile_values.mzQC"), mzqc);
+  MzQC::QualityMetric& matrix = mzqc.run_qualities[0].quality_metrics[9];
+  TEST_EQUAL(matrix.accession, "MS:4000007")
+  std::string tmp;
+  NEW_TMP_FILE(tmp)
+  matrix.matrix = {DataValue(IntList{1}), DataValue(StringList{"x"})};
+  TEST_EQUAL(storeError(tmp, mzqc),
+             "Invalid mzQC data for '" + tmp + "': /mzQC/runQualities/0/qualityMetrics/9/value/1: MS:4000007: all matrix rows need the same list type (row 0 is IntList, this row StringList)")
+  matrix.matrix = {DataValue(IntList{1}), DataValue(DoubleList{1.5})}; // would be read back as two DoubleList rows
+  TEST_NOT_EQUAL(storeError(tmp, mzqc), "")
+  matrix.matrix = {DataValue(IntList{1}), DataValue(IntList{2})};
+  TEST_EQUAL(storeError(tmp, mzqc), "")
+}
+END_SECTION
+
+START_SECTION([EXTRA] store: invalid UTF-8 is rejected and not replaced)
+{
+  MzQC mzqc;
+  MzQCFile().load(OPENMS_GET_TEST_DATA_PATH("MzQCFile_FASTag.mzQC"), mzqc);
+  // two columns that "replace" would both write as U+FFFD
+  MzQC::QualityMetric& table = mzqc.run_qualities[0].quality_metrics[2];
+  TEST_EQUAL(table.accession, "MS:4000063")
+  table.table[0].first = "\xFF";
+  table.table[1].first = "\xEF\xBF\xBD";
+  std::string tmp;
+  NEW_TMP_FILE(tmp)
+  File::remove(tmp);
+  const std::string error = storeError(tmp, mzqc);
+  TEST_EQUAL(error.substr(0, error.find(':')), "Invalid mzQC data for '" + tmp + "'")
+  TEST_NOT_EQUAL(error.find("UTF-8"), std::string::npos)
+  TEST_FALSE(File::exists(tmp))
+}
+END_SECTION
+
+START_SECTION([EXTRA] store: an existing file is replaced only by a complete file)
+{
+  MzQC mzqc;
+  MzQCFile().load(OPENMS_GET_TEST_DATA_PATH("MzQCFile_intro_run.mzQC"), mzqc);
+  std::string tmp;
+  NEW_TMP_FILE(tmp)
+  MzQCFile().store(tmp, mzqc);
+  MzQC invalid = mzqc;
+  invalid.controlled_vocabularies.clear();
+  TEST_NOT_EQUAL(storeError(tmp, invalid), "")
+  MzQC reloaded;
+  MzQCFile().load(tmp, reloaded); // the previous file is intact
+  TEST_TRUE(reloaded == mzqc)
+  // no temporary files are left next to the destination
+  Size leftovers = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::absolute(tmp).parent_path()))
+  {
+    if (entry.path().filename().string().rfind(std::filesystem::path(tmp).filename().string() + ".", 0) == 0) ++leftovers;
+  }
+  TEST_EQUAL(leftovers, 0)
+  TEST_EXCEPTION(Exception::UnableToCreateFile, MzQCFile().store("/this/directory/does/not/exist/x.mzQC", mzqc))
+}
+END_SECTION
+
+START_SECTION([EXTRA] load and store take linear time)
+{
+  // long runs of white space (read) and many NaN values (write) once took quadratic time
+  std::string tmp;
+  NEW_TMP_FILE(tmp)
+  {
+    std::ofstream os(tmp, std::ios::binary);
+    os << replaced(minimalMzQC(), R"("value": 1)", R"("value": )" + std::string(500000, ' ') + "1");
+  }
+  MzQC mzqc;
+  auto start = std::chrono::steady_clock::now();
+  MzQCFile().load(tmp, mzqc);
+  TEST_EQUAL(std::chrono::steady_clock::now() - start < std::chrono::seconds(10), true)
+
+  mzqc.run_qualities[0].quality_metrics[0].setValue(DataValue(DoubleList(200000, std::numeric_limits<double>::quiet_NaN())));
+  start = std::chrono::steady_clock::now();
+  MzQCFile().store(tmp, mzqc);
+  TEST_EQUAL(std::chrono::steady_clock::now() - start < std::chrono::seconds(10), true)
+  MzQC reloaded;
+  MzQCFile().load(tmp, reloaded);
+  TEST_EQUAL(reloaded.run_qualities[0].quality_metrics[0].value.toDoubleList().size(), 200000)
+  TEST_TRUE(reloaded == mzqc)
 }
 END_SECTION
 

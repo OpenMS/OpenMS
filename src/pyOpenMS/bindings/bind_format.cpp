@@ -1685,8 +1685,8 @@ result as Chromatogram
         R"doc(
 Data model of an mzQC file (HUPO-PSI mzQC 1.0.0), read by MzQCFile.load() and written by MzQCFile.store()
 
-The attributes mirror the JSON members (in snake_case). Lists (run_qualities, quality_metrics, ...) are copies:
-to change one, modify the list and assign it back. A metric's value is in ``value`` (single value or n-tuple),
+The attributes mirror the JSON members (in snake_case). Attributes holding objects or lists of objects (metadata,
+run_qualities, quality_metrics, ...) return copies: to change one, modify the copy and assign it back. A metric's value is in ``value`` (single value or n-tuple),
 ``table`` (list of (column key, values) pairs), ``matrix`` (list of rows) or ``json`` (any other value, as JSON
 text), depending on ``value_type``.
 )doc");
@@ -1721,7 +1721,8 @@ text), depending on ``value_type``.
     nb::class_<OpenMS::MzQC::QualityMetric, OpenMS::MzQC::CVParameter>(mzqc_class, "QualityMetric", "A quality metric: a CV parameter with optional units")
         .def(nb::init<>())
         .def(nb::init<const OpenMS::MzQC::QualityMetric&>())
-        .def_rw("units", &OpenMS::MzQC::QualityMetric::units)
+        .def_prop_rw("units", [](const OpenMS::MzQC::QualityMetric& self) { return self.units; },
+            [](OpenMS::MzQC::QualityMetric& self, const decltype(OpenMS::MzQC::QualityMetric::units)& v) { self.units = v; })
         .def(nb::self == nb::self)
         ;
 
@@ -1738,8 +1739,10 @@ text), depending on ``value_type``.
         .def(nb::init<const OpenMS::MzQC::InputFile&>())
         .def_rw("name", &OpenMS::MzQC::InputFile::name)
         .def_rw("location", &OpenMS::MzQC::InputFile::location)
-        .def_rw("file_format", &OpenMS::MzQC::InputFile::file_format)
-        .def_rw("file_properties", &OpenMS::MzQC::InputFile::file_properties)
+        .def_prop_rw("file_format", [](const OpenMS::MzQC::InputFile& self) { return self.file_format; },
+            [](OpenMS::MzQC::InputFile& self, const decltype(OpenMS::MzQC::InputFile::file_format)& v) { self.file_format = v; })
+        .def_prop_rw("file_properties", [](const OpenMS::MzQC::InputFile& self) { return self.file_properties; },
+            [](OpenMS::MzQC::InputFile& self, const decltype(OpenMS::MzQC::InputFile::file_properties)& v) { self.file_properties = v; })
         .def(nb::self == nb::self)
         ;
 
@@ -1747,17 +1750,22 @@ text), depending on ``value_type``.
         .def(nb::init<>())
         .def(nb::init<const OpenMS::MzQC::Metadata&>())
         .def_rw("label", &OpenMS::MzQC::Metadata::label)
-        .def_rw("input_files", &OpenMS::MzQC::Metadata::input_files)
-        .def_rw("analysis_software", &OpenMS::MzQC::Metadata::analysis_software)
-        .def_rw("cv_parameters", &OpenMS::MzQC::Metadata::cv_parameters)
+        .def_prop_rw("input_files", [](const OpenMS::MzQC::Metadata& self) { return self.input_files; },
+            [](OpenMS::MzQC::Metadata& self, const decltype(OpenMS::MzQC::Metadata::input_files)& v) { self.input_files = v; })
+        .def_prop_rw("analysis_software", [](const OpenMS::MzQC::Metadata& self) { return self.analysis_software; },
+            [](OpenMS::MzQC::Metadata& self, const decltype(OpenMS::MzQC::Metadata::analysis_software)& v) { self.analysis_software = v; })
+        .def_prop_rw("cv_parameters", [](const OpenMS::MzQC::Metadata& self) { return self.cv_parameters; },
+            [](OpenMS::MzQC::Metadata& self, const decltype(OpenMS::MzQC::Metadata::cv_parameters)& v) { self.cv_parameters = v; })
         .def(nb::self == nb::self)
         ;
 
     nb::class_<OpenMS::MzQC::Quality>(mzqc_class, "Quality", "The metrics of one run (runQuality) or of a set of runs (setQuality)")
         .def(nb::init<>())
         .def(nb::init<const OpenMS::MzQC::Quality&>())
-        .def_rw("metadata", &OpenMS::MzQC::Quality::metadata)
-        .def_rw("quality_metrics", &OpenMS::MzQC::Quality::quality_metrics)
+        .def_prop_rw("metadata", [](const OpenMS::MzQC::Quality& self) { return self.metadata; },
+            [](OpenMS::MzQC::Quality& self, const decltype(OpenMS::MzQC::Quality::metadata)& v) { self.metadata = v; })
+        .def_prop_rw("quality_metrics", [](const OpenMS::MzQC::Quality& self) { return self.quality_metrics; },
+            [](OpenMS::MzQC::Quality& self, const decltype(OpenMS::MzQC::Quality::quality_metrics)& v) { self.quality_metrics = v; })
         .def("hasMetric", [](const OpenMS::MzQC::Quality& self, const std::string& accession) { return self.hasMetric(accession); }, "accession"_a,
             "Is there a metric with this accession?")
         .def("getMetric", [](const OpenMS::MzQC::Quality& self, const std::string& accession) { return OpenMS::MzQC::QualityMetric(self.getMetric(accession)); },
@@ -1784,9 +1792,12 @@ text), depending on ``value_type``.
         .def_rw("contact_name", &OpenMS::MzQC::contact_name)
         .def_rw("contact_address", &OpenMS::MzQC::contact_address)
         .def_rw("description", &OpenMS::MzQC::description)
-        .def_rw("run_qualities", &OpenMS::MzQC::run_qualities)
-        .def_rw("set_qualities", &OpenMS::MzQC::set_qualities)
-        .def_rw("controlled_vocabularies", &OpenMS::MzQC::controlled_vocabularies)
+        .def_prop_rw("run_qualities", [](const OpenMS::MzQC& self) { return self.run_qualities; },
+            [](OpenMS::MzQC& self, const decltype(OpenMS::MzQC::run_qualities)& v) { self.run_qualities = v; })
+        .def_prop_rw("set_qualities", [](const OpenMS::MzQC& self) { return self.set_qualities; },
+            [](OpenMS::MzQC& self, const decltype(OpenMS::MzQC::set_qualities)& v) { self.set_qualities = v; })
+        .def_prop_rw("controlled_vocabularies", [](const OpenMS::MzQC& self) { return self.controlled_vocabularies; },
+            [](OpenMS::MzQC& self, const decltype(OpenMS::MzQC::controlled_vocabularies)& v) { self.controlled_vocabularies = v; })
         .def(nb::self == nb::self)
         ;
 
