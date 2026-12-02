@@ -1,10 +1,10 @@
 Vendor Formats
 ==============
 
-OpenMS reads two vendor formats directly, without a conversion to {term}`mzML` first: Thermo
-Fisher `.raw` files and Bruker timsTOF `.d` directories. The OpenMS installers and the pyOpenMS
-wheels include both readers. For all other vendor formats, convert the data to mzML first, for
-example with ProteoWizard's `msconvert`.
+OpenMS reads three vendor formats directly, without a conversion to {term}`mzML` first: Thermo
+Fisher `.raw` files, Bruker timsTOF `.d` directories and SCIEX TripleTOF SWATH `.wiff` files. The
+OpenMS installers and the pyOpenMS wheels include these readers. For all other vendor formats,
+convert the data to mzML first, for example with ProteoWizard's `msconvert`.
 
 ## Thermo Fisher `.raw`
 
@@ -123,8 +123,71 @@ FileConverter -in sample.d -out sample.mzML -process_lowmemory
 
 This works for cachedMzML output (`-out sample.cachedMzML`) as well.
 
+## SCIEX `.wiff` (TripleTOF SWATH)
+
+OpenMS reads the `.wiff` files of SCIEX TripleTOF instruments that were acquired in SWATH (DIA)
+mode. The reader is a port of the one of the [andes](https://github.com/bigbio/andes) project and
+needs no SCIEX software or runtime. The spectra are stored in a second file, the `.wiff.scan`,
+which must lie next to the `.wiff` file under the same name (`sample.wiff` and
+`sample.wiff.scan`). Give the `.wiff` file to the tools.
+
+These tools accept `.wiff` input:
+DIAuditor, FileConverter, OpenSwathPeakMapExtractor, OpenSwathWorkflow and
+TransitionListEvidenceFilter.
+
+The run is read as MS1 and SWATH MS2 spectra in acquisition order. The precursor of each MS2
+spectrum is the centre of its SWATH window, with the isolation window as it was acquired, and the
+activation is beam-type collision-induced dissociation (as msconvert writes it). The native IDs
+have the form `sample=1 period=1 cycle=<c> experiment=<e>`, as with msconvert.
+
+The time-of-flight profile data are always centroided, with the centroider of andes. The
+intensity of a centroid is the area of its profile peak, so it differs from the intensities that
+SCIEX software (and msconvert with vendor peak picking) report. The total ion current of a
+spectrum (meta value `total ion current`) is the one the instrument recorded, not the sum of the
+centroid intensities, so the two are on different scales: on a PXD030304 run the recorded value
+was a few hundred times the sum of the centroid intensities.
+
+To convert a `.wiff` file to mzML:
+
+```bash
+FileConverter -in sample.wiff -out sample.mzML
+```
+
+The spectra are read one by one, so with `-process_lowmemory` FileConverter writes them as it
+reads them (mzML or cachedMzML output).
+
+### OpenSWATH
+
+OpenSwathWorkflow, OpenSwathPeakMapExtractor and TransitionListEvidenceFilter take the SWATH
+windows from the acquisition method. SCIEX SWATH methods usually let neighbouring windows overlap,
+typically by about 1 Th, which the window check of these tools refuses by default ("Extraction
+windows overlap"). When all neighbouring windows overlap by the same amount, set
+`-min_upper_edge_dist` to that overlap (e.g. `-min_upper_edge_dist 1` for the TripleTOF runs of
+PXD030304); the extraction of each window then ends that far below its upper edge, where the next
+window begins. Precursors within that distance of the upper edge of the highest window are then
+not extracted at all. When that matters, or when the overlaps differ, give non-overlapping
+extraction windows with `-swath_windows_file` instead. `-force` also overrides the check, but then
+the transitions in an overlap are extracted twice. `-readOptions onDisc` is not supported for
+`.wiff` input.
+
+```bash
+OpenSwathWorkflow -in sample.wiff -tr library.pqp -min_upper_edge_dist 1 -out_features sample.osw
+```
+
+### Limitations
+
+Only single-sample, single-period `.wiff` files are read. A `.wiff` file that holds several
+samples (or several acquisition periods), or whose `.wiff.scan` holds data beyond its scan index,
+is refused with an error instead of being converted with only its first sample; convert it with
+msconvert, which writes each sample to its own mzML file. Data-dependent (IDA) runs, triple
+quadrupole and QTRAP data, ZenoTOF `.wiff2` files and compressed `.wiff` files are not supported;
+convert them with msconvert.
+
+A build of OpenMS from source includes the reader if it was configured with `WITH_SCIEX_WIFF`
+(the default; the reader has no third-party dependencies).
+
 ## pyOpenMS
 
-pyOpenMS reads both formats as well; see
+pyOpenMS reads these formats as well; see
 [Vendor formats](https://pyopenms.readthedocs.io/en/latest/user_guide/vendor_formats.html) in
 the pyOpenMS user guide.

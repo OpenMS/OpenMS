@@ -504,6 +504,38 @@ START_SECTION([EXTRA] sector chains longer than the file)
 }
 END_SECTION
 
+START_SECTION([EXTRA] directory paths much longer than the file)
+{
+  // A chain of 64 nested storages (the maximum depth) whose names are 31 non-ASCII characters (93 UTF-8 bytes)
+  // each, so every entry below it has a path of about 6 KB for a 128-byte directory entry.
+  std::string deep;
+  for (int level = 0; level < 64; ++level)
+  {
+    deep += "/";
+    for (int c = 0; c < 31; ++c) deep += "\xE2\x82\xAC"; // U+20AC
+  }
+  std::string deep_file;
+  NEW_TMP_FILE(deep_file)
+
+  // a few streams below the chain: well within the bound, readable
+  std::map<std::string, std::vector<std::uint8_t>> few;
+  for (int k = 0; k < 10; ++k) few[deep + "/s" + std::to_string(k)] = makeData(5, 40 + k);
+  writeFile(3, few, deep_file);
+  {
+    CompoundFileReader r(deep_file);
+    TEST_EQUAL(r.listStreams().size(), 10)
+    TEST_EQUAL(roundTripOK(r, few), true)
+  }
+
+  // 400 empty streams below the chain: about 2.4 MB of paths for a file of about 60 KB (bound: 16 x file size + 1 MiB)
+  std::map<std::string, std::vector<std::uint8_t>> many;
+  for (int k = 0; k < 400; ++k) many[deep + "/s" + std::to_string(k)] = {};
+  writeFile(3, many, deep_file);
+  TEST_EQUAL(slurp(deep_file).size() < 100 * 1024, true)
+  TEST_EQUAL(parseErrorOnOpen(deep_file).find("directory paths too long") != std::string::npos, true)
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

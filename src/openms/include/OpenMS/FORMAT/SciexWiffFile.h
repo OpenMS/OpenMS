@@ -50,12 +50,18 @@ namespace OpenMS
       the algorithm of andes. @b Note: peak intensities are trapezoid areas of the profile peaks (counts times
       m/z width), not the centroid intensities written by the SCIEX software or by msconvert; they correlate
       with those (Pearson r of the log intensities about 0.91 on PXD030304) but are on a different scale.
-      m/z values agree to well below 1 ppm.
-    - Every spectrum has the meta value "total ion current" (MS:1000285) recorded for its scan in the scan index of
-      the .wiff file (the value of the SCIEX software, not the sum of the centroid intensities).
+      m/z values: andes reports a median difference of 0.09 ppm to the SCIEX converter over the 99.5% of peaks
+      matched within 40 ppm (PXD030304); the output of this port was bit-identical to that of andes (m/z and
+      intensity of all peaks) on the PXD030304 run 007L9 in our validation.
+    - Every spectrum has the meta value "total ion current" (MS:1000285): the TIC that the acquisition software
+      recorded for the scan in the scan index of the .wiff file. It is @b not the sum of the centroid intensities
+      and is on a different intensity scale (the centroid intensities are trapezoid areas): on PXD030304 007L9 it
+      is roughly 300 times (MS1) to 550 times (MS2, median) that sum. Do not mix it with peak intensities, e.g.
+      to compute intensity fractions; use MSSpectrum::calculateTIC() for a TIC on the scale of the peaks.
     - MS2 spectra have one precursor with the centre of the SWATH window as m/z, half the window width as
-      lower and upper isolation window offsets, activation method CID and, if the method records it, the meta
-      value "collision energy" (eV).
+      lower and upper isolation window offsets, activation method HCD (written as MS:1000422 "beam-type
+      collision-induced dissociation", as msconvert does for these QqTOF instruments) and, if the method
+      records it, the meta value "collision energy" (eV).
     - The scan range of an experiment (if recorded) becomes the scan window of its spectra.
     - The ExperimentalSettings get a SourceFile ("ABI WIFF format", "WIFF nativeID format"), an instrument with
       one TOF mass analyzer and a DataProcessing entry ("OpenMS SCIEX WIFF reader", format conversion and peak
@@ -66,12 +72,20 @@ namespace OpenMS
 
     This is a C++ port of the native SCIEX reader of andes (https://github.com/bigbio/andes, PR 627,
     crates/input/src/sciex, Apache-2.0), which follows the container, index and scan-block framing documented by
-    Sigilweaver's OpenSXRaw project (Apache-2.0). Deliberate deviation from andes: an optional .wiff stream
-    (TDCInfo, SWATHMethod, PeriodStream, ExperimentHeader, ExperimentHeaderEx, MassRangeEx) that exists but cannot
-    be read because the container is corrupt raises Exception::ParseError, where andes treats it as absent and
-    falls back to defaults (e.g. the default TDC bin width, which could mis-calibrate every m/z). Only a stream
-    that does not exist is treated as absent. Also unlike andes, multi-sample and multi-period files and a .wiff.scan
-    file with unindexed trailing data are refused (see above) instead of being read up to the end of the first sample.
+    Sigilweaver's OpenSXRaw project (Apache-2.0). Deliberate deviations from andes (on well-formed single-sample
+    SWATH runs, only the last two change the output, and the peaks are always the same):
+    - An optional .wiff stream (TDCInfo, SWATHMethod, PeriodStream, ExperimentHeader, ExperimentHeaderEx,
+      MassRangeEx) that exists but cannot be read because the container is corrupt raises Exception::ParseError,
+      where andes treats it as absent and falls back to defaults (e.g. the default TDC bin width, which could
+      mis-calibrate every m/z). Only a stream that does not exist is treated as absent.
+    - Multi-sample, multi-acquisition-method and multi-period files are refused (see above) instead of being read
+      as if they held only the first sample.
+    - A .wiff.scan file with unindexed data after the last block of the scan index is refused.
+    - Scan index records whose .wiff.scan blocks overlap are refused with Exception::ParseError.
+    - A SWATHMethod stream shorter than its 40-byte header raises Exception::ParseError (andes: no windows).
+    - The scan window is read from the f64 pair at bytes 0x42/0x4A of ExperimentHeaderEx; andes reads 0x3A/0x42,
+      which gives a denormal lower limit (e.g. 3.18e-313 to 350 instead of 350 to 1250 on PXD030304 007L9 MS1).
+    - MS2 activation is beam-type CID (MS:1000422, as msconvert writes) instead of the generic CID of andes.
 
     @ingroup FileIO
   */

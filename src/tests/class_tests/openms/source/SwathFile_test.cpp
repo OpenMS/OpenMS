@@ -614,7 +614,10 @@ START_SECTION((std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string&
   // (one peak at m/z 185.080219) with the SWATH window 399.5-406.5
   TempDir dir;
   const std::string wiff = Test::SciexWiffFixture::writeSyntheticWiffPair(dir.getPath());
-  const std::string tmp = SystemSettings::getTempDirectory() + "/";
+  // cache files of readoptions "cache" go into the TempDir (removed at the end of the section); the trailing '/'
+  // makes loadSciexWiff use a unique base name
+  std::string tmp = dir.getPath();
+  if (tmp.empty() || tmp.back() != '/') tmp += '/';
 
   for (const std::string readoptions : {"normal", "cache"})
   {
@@ -656,7 +659,8 @@ START_SECTION((std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string&
     TEST_EQUAL((*meta_exp)[1].getMSLevel(), 2)
     TEST_EQUAL((*meta_exp)[0].size() + (*meta_exp)[1].size(), 0)
     TEST_EQUAL((*meta_exp)[1].getNativeID(), "sample=1 period=1 cycle=1 experiment=2")
-    // the first pass reads metadata only (no peaks decoded): the SWATH window of the MS2 spectrum is still there
+    // the metadata pass keeps the SWATH window of the MS2 spectrum (that this pass decodes no peaks, i.e. that
+    // FileHandler passes metadata-only on to SciexWiffFile, is checked in FileHandler_test)
     TEST_EQUAL((*meta_exp)[1].getPrecursors().size(), 1)
     ABORT_IF((*meta_exp)[1].getPrecursors().size() != 1)
     TEST_REAL_SIMILAR((*meta_exp)[1].getPrecursors()[0].getMZ(), 403.0)

@@ -194,7 +194,7 @@ namespace
       TEST_EQUAL(p.getIsolationWindowUpperOffset(), 3.5)
       TEST_REAL_SIMILAR(p.getIsolationWindowLowerOffset() + p.getIsolationWindowUpperOffset(), 7.0)
       TEST_EQUAL(p.getActivationMethods().size(), 1)
-      TEST_EQUAL(p.getActivationMethods().count(Precursor::ActivationMethod::CID), 1)
+      TEST_EQUAL(p.getActivationMethods().count(Precursor::ActivationMethod::HCD), 1) // beam-type CID (MS:1000422)
       TEST_TRUE(p.metaValueExists("collision energy"))
       TOLERANCE_ABSOLUTE(1e-3)
       TEST_REAL_SIMILAR(double(p.getMetaValue("collision energy")), 22.05)
@@ -311,6 +311,22 @@ START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a scan record before it
   const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 50), idxRecord(40, 10)};
   const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 1000); });
   TEST_TRUE(contains(e, "scan 3 starts at block offset 40"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: overlapping blocks fail naming both scans)
+{
+  // scan 2 claims 900 bytes from offset 100 (a corrupt scan_size): scan 3 at offset 150 starts inside it, although
+  // the offsets do not decrease and every block ends inside the file
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 900), idxRecord(150, 0), idxRecord(150, 50)};
+  const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 1048); });
+  TEST_TRUE(contains(e, "scan 4 starts at byte 198, inside the block of scan 2, which ends at byte 1048"))
+  // blocks that touch do not overlap (empty records are skipped)
+  const std::vector<SciexWiffDecoder::IdxRecord> ok = {idxRecord(0, 100), idxRecord(100, 50), idxRecord(150, 0), idxRecord(150, 50)};
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(ok, 48, 248); }), "<no ParseError>")
+  // a block reaching one byte into the next one fails
+  const std::vector<SciexWiffDecoder::IdxRecord> by_one = {idxRecord(0, 101), idxRecord(100, 50)};
+  TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(by_one, 48, 198); }), "scan 2 starts at byte 148, inside the block of scan 1, which ends at byte 149"))
 }
 END_SECTION
 

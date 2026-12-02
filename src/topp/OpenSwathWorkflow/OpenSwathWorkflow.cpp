@@ -179,9 +179,10 @@ passes only if that end meets the lower edge of the next window within 0.01 Th
 (a larger distance is refused as a gap, a smaller one as an overlap). So when
 all neighbouring windows overlap by the same amount, set `-min_upper_edge_dist`
 to that overlap (e.g. `-min_upper_edge_dist 1` for 1 Th; precursors that close to
-the upper edge of a window are then extracted from the next window only); when
-the overlaps differ, supply non-overlapping extraction windows with
-`-swath_windows_file`. `-force` overrides the check (transitions in an overlap
+the upper edge of a window are then extracted from the next window only, and
+those that close to the upper edge of the highest window, which has no next
+window, are not extracted at all). When that matters, or when the overlaps
+differ, supply non-overlapping extraction windows with `-swath_windows_file`. `-force` overrides the check (transitions in an overlap
 are then extracted twice). `-readOptions onDisc` is not supported for
 .wiff input; DDA runs, QTRAP data and ZenoTOF .wiff2 files cannot be read.
 

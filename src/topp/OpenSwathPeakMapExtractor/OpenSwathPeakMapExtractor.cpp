@@ -47,7 +47,10 @@ parallel arrays for m/z, RT, ion mobility, and intensity.
 The tool supports:
  - single-file and multi-run mzML / sqMass / Bruker TDF style OpenSWATH input, and Thermo .raw
    (requires WITH_THERMO_RAW) and SCIEX TripleTOF SWATH .wiff files (requires WITH_SCIEX_WIFF; the
-   .wiff.scan must lie next to the .wiff, see FileConverter)
+   .wiff.scan must lie next to the .wiff, see FileConverter). SCIEX SWATH windows usually overlap by
+   about 1 Th, which the window check refuses by default ("Extraction windows overlap"): set
+   `-min_upper_edge_dist` to the overlap (e.g. 1), or give non-overlapping windows with
+   `-swath_windows_file`, as described for SCIEX .wiff input of OpenSwathWorkflow
  - transition libraries in TraML / TSV / PQP / OSWPQ
  - optional RT normalization and auto-iRT calibration
  - user-provided or auto-estimated extraction windows

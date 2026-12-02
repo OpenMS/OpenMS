@@ -53,6 +53,9 @@ namespace OpenMS
         actually needed are present. Sectors holding FAT, DIFAT, MiniFAT or directory data must be complete.
       - A cycle or shared node in the directory tree makes the whole file unreadable (Exception::ParseError
         at construction), which is stricter than some other CFB readers that only fail for affected streams.
+      - The full paths of all entries are kept in memory. Storages may be nested at most 64 deep, and the total
+        length of all entry paths may not exceed 16 times the file size plus 1 MiB (Exception::ParseError at
+        construction otherwise), so a crafted deep directory cannot make the index much larger than the file.
 
       All reading functions are const and serialized internally, so a single instance may be shared
       between threads. A moved-from instance may only be destroyed or assigned to.

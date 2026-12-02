@@ -23,7 +23,8 @@
 #include <utility>
 
 // Port of andes crates/input/src/sciex/{wiff,scan}.rs (https://github.com/bigbio/andes, PR 627, Apache-2.0).
-// Function by function the same logic, constants and error texts; comments name the andes function.
+// Function by function the same logic and constants, and the andes error texts where andes has the check; comments
+// name the andes function. The deliberate deviations are listed in the class documentation (SciexWiffDecoder.h).
 
 namespace OpenMS
 {
@@ -138,18 +139,6 @@ namespace OpenMS
         return static_cast<std::size_t>((tick - x0) / SciexWiffDecoder::TICKS_PER_STEP) + 1;
       }
 
-      /// andes scan.rs count_points_in_span
-      std::size_t countPointsInSpan(std::span<const SciexWiffDecoder::RawTofPoint> cluster, std::uint32_t x0, std::size_t l, std::size_t r)
-      {
-        std::size_t n = 0;
-        for (const auto& p : cluster)
-        {
-          const std::size_t g = gridIndex(p.tick, x0);
-          if (g >= l && g <= r) ++n;
-        }
-        return n;
-      }
-
       /// f64 -> f32 as Rust's 'as f32' (out of range gives +/-inf)
       float toFloat(double v)
       {
@@ -191,11 +180,24 @@ namespace OpenMS
         const std::size_t grid_len = inner_len + 2;
         std::vector<double>& ys = scratch.ys;
         ys.assign(grid_len, 0.0);
-        for (const auto& p : cluster)
+        // Ticks of a cluster piece do not decrease, so neither do their grid indices (all below grid_len - 1, as
+        // gridIndex(x1) == inner_len): the samples on grid slots l..r are cluster[first_pt[l] .. first_pt[r + 1]).
+        // This replaces andes' count_points_in_span and per-span scans of the whole piece (quadratic in the number of
+        // peaks) by one table, with the same samples visited in the same order (bit-identical results).
+        std::vector<std::size_t>& first_pt = scratch.first_pt;
+        first_pt.resize(grid_len + 1);
         {
-          const std::size_t idx = gridIndex(p.tick, x0);
-          if (idx < grid_len) ys[idx] += static_cast<double>(p.count);
+          std::size_t g = 0;
+          for (std::size_t k = 0; k < cluster.size(); ++k)
+          {
+            const std::size_t idx = gridIndex(cluster[k].tick, x0);
+            ys[idx] += static_cast<double>(cluster[k].count);
+            while (g <= idx) first_pt[g++] = k;
+          }
+          while (g <= grid_len) first_pt[g++] = cluster.size();
         }
+        // number of samples on grid slots l..r (andes scan.rs count_points_in_span)
+        auto countPointsInSpan = [&first_pt](std::size_t l, std::size_t r) { return first_pt[r + 1] - first_pt[l]; };
 
         std::vector<double>& smoothed = scratch.smoothed;
         smoothed.assign(ys.begin(), ys.end());
@@ -217,14 +219,14 @@ namespace OpenMS
             while (l > prev_end && smoothed[l - 1] <= smoothed[l] && smoothed[l - 1] > 0.0) --l;
             std::size_t r = i;
             while (r + 1 < grid_len && smoothed[r + 1] <= smoothed[r] && smoothed[r + 1] > 0.0) ++r;
-            const std::size_t n_pts = countPointsInSpan(cluster, x0, l, r);
+            const std::size_t n_pts = countPointsInSpan(l, r);
             if (!spans.empty())
             {
               auto& last = spans.back();
               double valley = std::numeric_limits<double>::infinity();
               for (std::size_t k = std::get<2>(last); k <= l; ++k) valley = std::min(valley, smoothed[k]);
               const double smaller_apex = std::min(smoothed[std::get<1>(last)], smoothed[i]);
-              const std::size_t prev_pts = countPointsInSpan(cluster, x0, std::get<0>(last), std::get<2>(last));
+              const std::size_t prev_pts = countPointsInSpan(std::get<0>(last), std::get<2>(last));
               if (valley > SciexWiffDecoder::MAX_VALLEY_RATIO * smaller_apex
                   || n_pts < SciexWiffDecoder::MIN_CLUSTER_POINTS
                   || prev_pts < SciexWiffDecoder::MIN_CLUSTER_POINTS)
@@ -252,20 +254,17 @@ namespace OpenMS
           double den = 0.0;
           auto& span_pts = scratch.span_pts;
           span_pts.clear();
-          for (const auto& p : cluster)
+          for (std::size_t k = first_pt[l]; k < first_pt[r + 1]; ++k)
           {
-            const std::size_t g = gridIndex(p.tick, x0);
-            if (g >= l && g <= r)
+            const auto& p = cluster[k];
+            const double raw = p.count;
+            if (raw > 0.0)
             {
-              const double raw = p.count;
-              if (raw > 0.0)
+              span_pts.emplace_back(p.tick, raw);
+              if (smoothed[gridIndex(p.tick, x0)] >= thresh)
               {
-                span_pts.emplace_back(p.tick, raw);
-                if (smoothed[g] >= thresh)
-                {
-                  num += static_cast<double>(p.tick) * raw;
-                  den += raw;
-                }
+                num += static_cast<double>(p.tick) * raw;
+                den += raw;
               }
             }
           }
@@ -426,6 +425,8 @@ namespace OpenMS
         }
       }
       std::uint64_t prev_offset = 0;
+      std::uint64_t prev_end = 0; // end byte of the previous non-empty block (0: none yet)
+      std::size_t prev_k = 0;
       const std::string len_str = std::to_string(scan_file_len);
       for (std::size_t k = 0; k < idx.size(); ++k)
       {
@@ -443,6 +444,14 @@ namespace OpenMS
           fail(IDX_PATH, "scan " + std::to_string(k + 1) + " starts at byte " + std::to_string(start) + ", past the end of the " +
                          len_str + "-byte .wiff.scan file; the scan index does not match the file");
         }
+        // Not in andes: overlapping blocks. A block reaching into the next one (e.g. a corrupt scan_size covering
+        // most of the file) would make the reader read, and decode, the same bytes again for each such scan.
+        if (start < prev_end)
+        {
+          fail(IDX_PATH, "scan " + std::to_string(k + 1) + " starts at byte " + std::to_string(start) + ", inside the block of scan " +
+                         std::to_string(prev_k + 1) + ", which ends at byte " + std::to_string(prev_end) +
+                         "; the scan index does not match the file layout");
+        }
         const std::uint64_t end = saturatingAdd(start, rec.scan_size);
         if (end > scan_file_len && last != k)
         {
@@ -450,6 +459,8 @@ namespace OpenMS
                          len_str + "-byte .wiff.scan file; the scan index does not match the file");
         }
         prev_offset = rec.scan_offset;
+        prev_end = end;
+        prev_k = k;
       }
 
       // Not in andes: data after the last indexed block are not referenced by this scan index, e.g. the blocks of the
@@ -721,8 +732,10 @@ namespace OpenMS
     {
       points.clear();
       if (block.size() < 4) return;
-      // every sample takes at least one byte of the block: no reallocation while decoding
-      points.reserve(block.size() - 4);
+      // Every sample takes at least one byte of the block, so this avoids reallocations for blocks up to 1 MiB (TripleTOF
+      // scans take some kB). Capped: the block size comes from the scan index, and decoding may stop early at an end
+      // marker, so a corrupt huge size must not reserve 8 bytes per block byte up front.
+      points.reserve(std::min<std::size_t>(block.size() - 4, std::size_t(1) << 20));
       const std::uint64_t init_tick = readU32(block.data());
       std::uint64_t cur_t = 0;
       std::size_t i = 4;

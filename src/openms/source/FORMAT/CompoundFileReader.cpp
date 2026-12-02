@@ -473,6 +473,13 @@ namespace OpenMS
         std::size_t depth;
       };
       std::vector<Pending> storages{{0, "", 0}};
+      // The full path of every entry is materialised (index_ key, stream_paths_), and a path can be up to
+      // MAX_DIRECTORY_DEPTH names of up to 93 UTF-8 bytes long, i.e. a few KB for a 128-byte directory entry.
+      // Bound the total path length by the file size so that a crafted directory (deep storage chain with many
+      // entries below it) fails with a ParseError instead of exhausting memory. Real files stay far below it
+      // (shallow paths of a few dozen bytes per entry).
+      const std::uint64_t max_total_path_bytes = 16 * file_size_ + (std::uint64_t(1) << 20);
+      std::uint64_t total_path_bytes = 0;
       while (!storages.empty())
       {
         Pending current = std::move(storages.back());
@@ -492,6 +499,12 @@ namespace OpenMS
           siblings.push_back(d.left);
           siblings.push_back(d.right);
           if (d.name.empty()) continue; // nameless entries are invalid; ignore them (but keep their siblings)
+          total_path_bytes += current.path.size() + 1 + d.name.size();
+          if (total_path_bytes > max_total_path_bytes)
+          {
+            fail_("directory paths too long (more than " + std::to_string(max_total_path_bytes) + " bytes in total for a file of "
+                  + std::to_string(file_size_) + " bytes)");
+          }
           std::string path = current.path + "/" + d.name;
           index_.emplace(normalizePath(path), id); // first one wins on (invalid) duplicate names
           if (d.type == TYPE_STORAGE)

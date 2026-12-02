@@ -62,24 +62,34 @@ namespace OpenMS
       intensities about 0.91 on PXD030304).
 
       This is a C++ port of the native SCIEX reader of andes (https://github.com/bigbio/andes, PR 627,
-      crates/input/src/sciex/{wiff,scan}.rs, Apache-2.0), with the same algorithm, constants and error messages.
+      crates/input/src/sciex/{wiff,scan}.rs, Apache-2.0), with the same algorithm and constants: on the real run
+      190115_9131_004HL_007L9_M06_S_1 (PXD030304) the centroided peak lists are bit-identical to andes.
       andes in turn follows the container, index and self-synchronizing scan-block framing documented by
       Sigilweaver's OpenSXRaw project (Apache-2.0), extended with binary observations on TripleTOF SWATH data.
 
-      Errors are reported as Exception::ParseError, whose message contains the andes error text.
+      Errors are reported as Exception::ParseError. Where andes has the same check, the message contains the andes
+      error text; the checks added by this port (below) have their own messages.
 
-      Deliberate divergence from andes: andes reads every optional .wiff stream (TDCInfo, SWATHMethod, PeriodStream,
-      ExperimentHeader, ExperimentHeaderEx, MassRangeEx) with a read that yields "absent" on any error, so a stream
-      that exists but cannot be read (a broken sector or mini-sector chain of the container) silently falls back to
-      the default (default TDC bin width, MS level by position, no scan window or collision energy). This port
-      treats only a stream that does not exist as absent (CompoundFileReader::tryReadStream()); a stream that
-      exists but cannot be read raises Exception::ParseError, because a silent fallback, e.g. to the default TDC bin
-      width, could mis-calibrate every m/z of the run.
-
-      Second divergence from andes: the reader decodes only the first sample (<tt>Sample1</tt>, <tt>Method1</tt>,
-      <tt>Period0</tt>). A .wiff file holding further samples, methods or periods (checkSingleAcquisition()) or a
-      .wiff.scan file with data after its last indexed block (checkScanLayout()) is refused with
-      Exception::ParseError instead of being converted silently incomplete.
+      Deliberate deviations from andes (all other behaviour follows andes):
+      - Corrupt optional streams: andes reads every optional .wiff stream (TDCInfo, SWATHMethod, PeriodStream,
+        ExperimentHeader, ExperimentHeaderEx, MassRangeEx) with a read that yields "absent" on any error, so a stream
+        that exists but cannot be read (a broken sector or mini-sector chain of the container) silently falls back to
+        the default (default TDC bin width, MS level by position, no scan window or collision energy). This port
+        treats only a stream that does not exist as absent (CompoundFileReader::tryReadStream()); a stream that
+        exists but cannot be read raises Exception::ParseError, because a silent fallback, e.g. to the default TDC
+        bin width, could mis-calibrate every m/z of the run.
+      - Further samples, methods or periods: the reader decodes only the first sample (<tt>Sample1</tt>,
+        <tt>Method1</tt>, <tt>Period0</tt>), as andes does, but a .wiff file holding more of them
+        (checkSingleAcquisition()) is refused instead of being converted silently incomplete.
+      - Scan layout (checkScanLayout()): a .wiff.scan file with data after its last indexed block, or a scan index
+        whose blocks overlap, is refused.
+      - A SWATHMethod stream too short for its 40-byte header raises Exception::ParseError, where andes gives no
+        isolation windows (parseSwathWindows()).
+      - The scan window is read from ExperimentHeaderEx at bytes 0x42 / 0x4A, not at 0x3A / 0x42 as in andes
+        (parseExperimentScanWindow()), so the scan window metadata differ from andes output.
+      - Implementation only, same results: the scan decoder and centroider reuse caller-provided buffers, and the
+        centroider counts the samples of a peak with a per-grid-slot index table instead of the scans of the whole
+        cluster in andes (which are quadratic in the number of peaks of a cluster).
 
       @ingroup FileIO
     */
@@ -205,6 +215,7 @@ namespace OpenMS
         std::vector<double> smoothed;                                       ///< smoothed grid
         std::vector<std::tuple<std::size_t, std::size_t, std::size_t>> spans; ///< peak spans (left, apex, right)
         std::vector<std::pair<std::uint32_t, double>> span_pts;             ///< (tick, count) of the samples of one peak
+        std::vector<std::size_t> first_pt;                                  ///< index of the first sample at or after each grid slot
       };
 
       /// @name .wiff stream parsers
@@ -218,7 +229,8 @@ namespace OpenMS
       /**
         @brief Checks that the Idx records describe a plausible .wiff.scan layout of @p scan_file_len bytes.
 
-        Blocks of non-empty records must start at non-decreasing offsets inside the file, and every block but the
+        Blocks of non-empty records must start at non-decreasing offsets inside the file, must not overlap (each
+        starts at or after the end of the previous non-empty block; not checked by andes), and every block but the
         last must end within it. The last block may run past the end of the file (real files cut its trailing end
         marker short; the block reader clamps that read). Records of size 0 hold no block and are not checked.
 

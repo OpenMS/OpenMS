@@ -20,7 +20,9 @@
 
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <system_error>
 #include <initializer_list>
 #include <string>
 #include <utility>
@@ -233,6 +235,20 @@ namespace OpenMS
         opt.cfb_version = cfb_version;
         opt.with_scan_file = with_scan_file;
         return writeSyntheticWiffPair(dir, opt);
+      }
+
+      /**
+        Truncates the .wiff.scan file of @p wiff_path to its header, i.e. removes all scan blocks. Meant to be called
+        from a consumer while SciexWiffFile reads the run (e.g. in setExperimentalSettings(), which comes after the
+        files were opened and their layout was checked, but before any block is read): every block read after it
+        fails, so a reader that decodes peaks throws Exception::ParseError while a metadata-only reader succeeds.
+        Returns false if the file could not be truncated (e.g. on a platform that refuses to resize an open file).
+      */
+      inline bool truncateScanBlocks(const std::string& wiff_path)
+      {
+        std::error_code ec;
+        std::filesystem::resize_file(wiff_path + ".scan", SciexWiffDecoder::SCAN_FILE_HEADER_BYTES, ec);
+        return !ec;
       }
     } // namespace SciexWiffFixture
   } // namespace Test

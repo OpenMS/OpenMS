@@ -591,6 +591,40 @@ START_SECTION(([SCIEX .wiff] metadata-only and fill-data off load and stream the
       }
     }
   }
+
+  // The options must reach SciexWiffFile so that it does not even read the peak blocks (the peaks would be dropped
+  // afterwards anyway, so the output alone cannot show this). This consumer removes all blocks from the .wiff.scan
+  // file once the run is open (after the layout check, before the first block is read): a reader that decodes
+  // peaks then fails, a metadata-only one does not.
+  struct TruncatingConsumer : MSDataStoringConsumer
+  {
+    std::string wiff_path;
+    bool truncated = false;
+    void setExperimentalSettings(const ExperimentalSettings& settings) override
+    {
+      truncated = Test::SciexWiffFixture::truncateScanBlocks(wiff_path);
+      MSDataStoringConsumer::setExperimentalSettings(settings);
+    }
+  };
+  {
+    TempDir dir2;
+    TruncatingConsumer consumer;
+    consumer.wiff_path = Test::SciexWiffFixture::writeSyntheticWiffPair(dir2.getPath());
+    TEST_EXCEPTION(Exception::ParseError, FileHandler().transformExperiment(consumer.wiff_path, &consumer, {FileTypes::WIFF}))
+    TEST_TRUE(consumer.truncated)
+  }
+  for (const bool metadata_only : {true, false})
+  {
+    TempDir dir2;
+    TruncatingConsumer consumer;
+    consumer.wiff_path = Test::SciexWiffFixture::writeSyntheticWiffPair(dir2.getPath());
+    FileHandler fh;
+    if (metadata_only) { fh.getOptions().setMetadataOnly(true); }
+    else { fh.getOptions().setFillData(false); }
+    fh.transformExperiment(consumer.wiff_path, &consumer, {FileTypes::WIFF}); // does not throw: no block is read
+    TEST_TRUE(consumer.truncated)
+    TEST_EQUAL(consumer.getData().size(), 2)
+  }
 }
 END_SECTION
 #endif

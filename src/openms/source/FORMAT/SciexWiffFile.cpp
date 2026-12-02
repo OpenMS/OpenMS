@@ -191,7 +191,12 @@ namespace OpenMS
         precursor.setMZ(exp.isolation_target_mz.value_or(0.0));
         if (exp.isolation_lower_offset) precursor.setIsolationWindowLowerOffset(*exp.isolation_lower_offset);
         if (exp.isolation_upper_offset) precursor.setIsolationWindowUpperOffset(*exp.isolation_upper_offset);
-        precursor.setActivationMethods({Precursor::ActivationMethod::CID});
+        // TripleTOF instruments are QqTOFs: fragmentation happens in the q2 collision cell, i.e. beam-type CID.
+        // OpenMS writes ActivationMethod::HCD as MS:1000422 "beam-type collision-induced dissociation", which is
+        // the term msconvert's ABI reader writes for these instruments; ActivationMethod::CID (MS:1000133) is
+        // commonly read as trap-type CID. (andes uses its generic CID, but picks its fragment model from the
+        // instrument type, which OpenMS tools do not have.)
+        precursor.setActivationMethods({Precursor::ActivationMethod::HCD});
         if (exp.collision_energy) precursor.setMetaValue("collision energy", *exp.collision_energy);
         spec.getPrecursors().push_back(precursor);
       }

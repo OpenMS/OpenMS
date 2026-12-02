@@ -139,21 +139,26 @@ which must lie next to the ``.wiff`` file under the same name (``my_run.wiff`` a
 
 The experiment holds the :term:`MS1` and SWATH :term:`MS2` spectra in the order in which they were
 acquired. The precursor of each :term:`MS2` spectrum is the centre of its SWATH window, with the
-isolation window offsets set to half its width, as it was acquired. The native IDs
-have the form ``sample=1 period=1 cycle=<c> experiment=<e>``, as with msconvert.
+isolation window offsets set to half its width, as it was acquired, and the activation method
+beam-type collision-induced dissociation (``Precursor.ActivationMethod.HCD``, MS:1000422, as msconvert writes it
+for these instruments). The native IDs have the form ``sample=1 period=1 cycle=<c> experiment=<e>``, as
+with msconvert.
 
 OpenSWATH reads these windows as they are, but SCIEX SWATH methods usually let neighbouring windows
 overlap (typically by about 1 Th), which ``OpenSwathWorkflow`` refuses by default ("Extraction windows
 overlap"). When all neighbouring windows overlap by the same amount, pass that overlap as
 ``-min_upper_edge_dist`` (e.g. ``-min_upper_edge_dist 1`` for an overlap of 1 Th; ``-force`` is then
 not needed): the extraction of each window then ends that far below its upper edge, where the next
-window begins. When the overlaps differ, give non-overlapping extraction windows with
-``-swath_windows_file`` instead.
+window begins, and precursors within that distance of the upper edge of the highest window are not
+extracted at all. When that matters, or when the overlaps differ, give non-overlapping extraction
+windows with ``-swath_windows_file`` instead.
 
 The time-of-flight profile data are always centroided. The centroider is the one of the `andes
 <https://github.com/bigbio/andes>`_ project, from which the reader is ported; the intensity of a peak
 is the area of its profile peak, so it differs from the intensities that SCIEX software (and msconvert
-with vendor peak picking) report. ``transform`` streams the spectra to a consumer instead of loading
+with vendor peak picking) report. The ``total ion current`` meta value of a spectrum is the total ion
+current the instrument recorded, not the sum of the centroid intensities, so the two are on different
+scales (on a PXD030304 run the recorded value was a few hundred times the sum). ``transform`` streams the spectra to a consumer instead of loading
 them all, and :py:class:`~.FileHandler` reads ``.wiff`` files like any other format.
 ``SciexWiffFile.isWiff(path)`` is a cheap check, reading no more than the first bytes, whether a path
 has the ``.wiff`` extension and is a Compound File Binary (OLE2) container. It does not guarantee that

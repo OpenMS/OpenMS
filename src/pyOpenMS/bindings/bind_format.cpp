@@ -266,6 +266,10 @@ The spectra are read from the companion ``.wiff.scan`` file, which must lie next
 to the ``.wiff`` file (``run.wiff`` + ``run.wiff.scan``). MS1 and SWATH MS2 spectra
 are returned in acquisition order, always centroided by OpenMS; the intensity of a
 centroid is the area of its profile peak, not the value SCIEX software reports.
+The "total ion current" meta value of a spectrum is the TIC recorded by the
+acquisition software, on a different intensity scale than the centroids (not their
+sum). MS2 precursors carry the activation method HCD, which OpenMS writes as
+MS:1000422 (beam-type CID, the fragmentation of these QqTOF instruments).
 DDA (IDA) runs, QTRAP data and ZenoTOF ``.wiff2`` files are not supported.
 
 Ported from the andes project (Apache-2.0), which builds on OpenSXRaw (Apache-2.0).

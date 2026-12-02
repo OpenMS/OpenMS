@@ -189,11 +189,12 @@ public:
     /**
       @brief Loads a SWATH run from a SCIEX .wiff file (TripleTOF; the .wiff.scan must lie next to it)
 
-      Like loadThermoRaw(): a first pass streams the spectra without their peaks to determine the SWATH
-      windows, then SciexWiffFile::transform() (through FileHandler::transformExperiment()) streams the
-      centroided spectra into the SWATH consumer (and @p plugin_consumer). The run is therefore never held
-      in memory as a whole (except with readoptions "normal", which keeps the SWATH maps in memory), but
-      its spectra are decoded twice.
+      Like loadThermoRaw(): a first, metadata-only pass streams the spectra without their peaks to determine
+      the SWATH windows, then SciexWiffFile::transform() (through FileHandler::transformExperiment()) streams
+      the centroided spectra into the SWATH consumer (and @p plugin_consumer). The run is therefore never held
+      in memory as a whole (except with readoptions "normal", which keeps the SWATH maps in memory). The .wiff
+      metadata is read twice, but the first pass does not decode the .wiff.scan peak blocks, so the peaks are
+      decoded and centroided only once.
 
       @param[in] file Path to a SCIEX .wiff file
       @param[in] tmp Temporary directory (for readoptions "cache" and "split")
