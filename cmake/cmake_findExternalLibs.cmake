@@ -524,28 +524,30 @@ find_package (Threads REQUIRED)
 #------------------------------------------------------------------------------
 # opentims (Bruker TimsTOF .d file reading)
 if (WITH_OPENTIMS)
-  # 1.2.1: opening a TDF no longer changes the locale of the process. An older installation is
-  # passed over, and opentims is fetched below.
-  find_package(Opentims 1.2.1 QUIET)
+  # The removed FindOpentims.cmake took an installation from Opentims_ROOT_DIR, and the package was spelled
+  # "Opentims". Settings that still use them would now be ignored without a word, so they are rejected.
+  foreach(_opentims_old_var Opentims_ROOT_DIR CMAKE_DISABLE_FIND_PACKAGE_Opentims CMAKE_REQUIRE_FIND_PACKAGE_Opentims)
+    if(DEFINED ${_opentims_old_var})
+      message(FATAL_ERROR "${_opentims_old_var} is no longer used. Select an opentims installation with opentims_ROOT "
+                          "or opentims_DIR, and use CMAKE_DISABLE_FIND_PACKAGE_opentims / CMAKE_REQUIRE_FIND_PACKAGE_opentims.")
+    endif()
+  endforeach()
 
-  if(Opentims_FOUND)
-    message(STATUS "opentims: using system installation (${Opentims_LIBRARIES})")
+  # Try to find a system-installed (or vcpkg) opentims first.
+  # 1.2.1 is the first release that leaves the locale of the process alone when it opens a TDF (before, it set the
+  # global locale to "C" while it read the Frames table). An installation without opentims's CMake package carries
+  # no version and is not used.
+  find_package(opentims 1.2.1 QUIET CONFIG)
+
+  if(opentims_FOUND)
+    message(STATUS "opentims: using system installation ${opentims_VERSION} (${opentims_DIR})")
 
     # If the installed library was built with OPENTIMS_LINK_SQLITE_STATICALLY,
     # that compile definition is propagated via the imported target's
     # INTERFACE_COMPILE_DEFINITIONS. OpenMS must then supply sqlite3 headers
     # and the library, just as it does in the FetchContent path.
-    # When the library was found via the manual search path (no CMake config
-    # package), INTERFACE_COMPILE_DEFINITIONS may not be set; in that case we
-    # conservatively inject sqlite3 because we cannot know how it was built.
     get_target_property(_opentims_defs opentims::opentims_cpp INTERFACE_COMPILE_DEFINITIONS)
-    set(_opentims_needs_sqlite FALSE)
-    if(_opentims_defs MATCHES "OPENTIMS_LINK_SQLITE_STATICALLY"
-       OR ((_opentims_defs MATCHES "NOTFOUND" OR _opentims_defs STREQUAL "") AND NOT opentims_FOUND))
-      set(_opentims_needs_sqlite TRUE)
-    endif()
-
-    if(_opentims_needs_sqlite)
+    if(_opentims_defs MATCHES "OPENTIMS_LINK_SQLITE_STATICALLY")
       #Deferred because unofficial::sqlite3::sqlite3 or SQLite::SQLite3 or SQLiteCpp doesn't exist yet,
       #they are created inside add_subdirectory(src).
       function(_openms_inject_opentims_sqlite)
