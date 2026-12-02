@@ -241,7 +241,11 @@ namespace
     }
     ~Writer()
     {
-      if (! closed_) stream_->abandon();
+      // Until the temporary is renamed or staged, this writer owns it: also a complete file whose rename or staging failed.
+      if (closed_) return;
+      stream_->abandon();
+      std::error_code ignored;
+      std::filesystem::remove(temporary_, ignored);
     }
     Writer(const Writer&) = delete;
     Writer& operator=(const Writer&) = delete;
