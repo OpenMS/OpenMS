@@ -152,13 +152,17 @@ openms_install_tool_registry("${registry}" COMPONENT Applications)
   installation keeps its own registries (`OPENMS_TOOL_REGISTRY_DESTINATION`, relative to the installation prefix:
   `share/OpenMS/TOOLS` unless OpenMS was configured with another `INSTALL_SHARE_DIR`), or into `<dir>`. Installed into
   the prefix of OpenMS, the project's registry is then next to those of OpenMS: `ToolHandler` reads only the first
-  directory that holds a registry, so a registry anywhere else is not read.
+  directory that holds a registry (and the one named by `OPENMS_TOOL_REGISTRY_PATH`), so a registry anywhere else is
+  not read.
 
 Every part of an installation registers its tools with a file of its own, so the file names must not collide:
 `OpenMS.tsv` and `OpenMS-TOPP.tsv` belong to OpenMS and `OpenMS-GUI.tsv` to OpenMS-TOPP-GUI; name the file of your project
 after it (e.g. `MetaProSIP.tsv` of [OpenMS-MetaProSIP](https://github.com/OpenMS/OpenMS-MetaProSIP)). A tool name may be
 registered only once across all files: `ToolHandler` refuses to start any tool when two files register the same name.
-To run a tool from the build tree, point `OPENMS_TOOL_REGISTRY_PATH` at `<build>/share/OpenMS/TOOLS`. The project
+To run a tool from the build tree while the project's registry is not installed into the OpenMS installation the tool
+uses, point `OPENMS_TOOL_REGISTRY_PATH` at `<build>/share/OpenMS/TOOLS`. Once it is installed there, leave the variable
+unset (or run the installed tool): the build-tree copy and the installed copy register the same names, and `ToolHandler`
+then starts no tool. The project
 `src/tests/external` of the OpenMS sources is a complete example (`TestExternalCodeTool`).
 
 ## Shipping external code to a new machine

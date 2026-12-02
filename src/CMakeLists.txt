@@ -112,6 +112,10 @@ endif()
 # a file named after them, with the same macros (installed with the CMake package, see
 # cmake/topp_tool_macros.cmake), into the same directory: the package exports it as
 # OPENMS_TOOL_REGISTRY_DESTINATION (cmake/OpenMSConfig.cmake.in), so keep the two in step.
+# ToolHandler reads only the first directory that holds a registry, so all layers have to
+# use the directory of the library layer: a layered build installs OpenMS-TOPP.tsv into the
+# OPENMS_TOOL_REGISTRY_DESTINATION of the library it builds against, not into a directory of
+# its own INSTALL_SHARE_DIR.
 #------------------------------------------------------------------------------
 if(NOT OPENMS_USE_INSTALLED_LIBRARY)
   openms_write_tool_registry("${OPENMS_TOOL_REGISTRY_BUILD_FILE}")
@@ -122,8 +126,18 @@ if(NOT OPENMS_USE_INSTALLED_LIBRARY)
 else()
   set(_registry_file "${OPENMS_TOOL_REGISTRY_BUILD_DIR}/OpenMS-TOPP.tsv")
   openms_write_tool_registry("${_registry_file}")
+  ## an installed library from before the package exported the directory: this layer's own
+  if(OPENMS_TOOL_REGISTRY_DESTINATION)
+    set(_registry_destination "${OPENMS_TOOL_REGISTRY_DESTINATION}")
+  else()
+    set(_registry_destination "${INSTALL_SHARE_DIR}/TOOLS")
+  endif()
+  if(NOT _registry_destination STREQUAL "${INSTALL_SHARE_DIR}/TOOLS")
+    message(STATUS "OpenMS-TOPP.tsv goes to the registry directory of the installed library, "
+                   "${_registry_destination} (INSTALL_SHARE_DIR of this layer: ${INSTALL_SHARE_DIR})")
+  endif()
   openms_install_tool_registry("${_registry_file}" COMPONENT Applications
-                               DESTINATION ${INSTALL_SHARE_DIR}/TOOLS)
+                               DESTINATION "${_registry_destination}")
   ## the registry file of a full build of an earlier configure of this build directory
   file(REMOVE "${OPENMS_TOOL_REGISTRY_BUILD_FILE}")
 endif()
