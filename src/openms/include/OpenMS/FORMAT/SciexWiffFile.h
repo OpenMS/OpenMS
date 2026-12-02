@@ -80,8 +80,12 @@ namespace OpenMS
       mis-calibrate every m/z). Only a stream that does not exist is treated as absent.
     - Multi-sample, multi-acquisition-method and multi-period files are refused (see above) instead of being read
       as if they held only the first sample.
-    - A .wiff.scan file with unindexed data after the last block of the scan index is refused.
+    - A .wiff.scan file with unindexed data after the last block of the scan index (or after its header if every
+      scan index record is empty) is refused, and so is a last block cut short by more than its 4-byte end marker.
     - Scan index records whose .wiff.scan blocks overlap are refused with Exception::ParseError.
+    - Runs without SWATH isolation windows (e.g. MS1-only runs, which andes reads) and runs whose first experiment
+      is an MS2 experiment are refused.
+    - A scan block that ends inside a token raises Exception::ParseError (andes emits the partial spectrum).
     - A SWATHMethod stream shorter than its 40-byte header raises Exception::ParseError (andes: no windows).
     - The scan window is read from the f64 pair at bytes 0x42/0x4A of ExperimentHeaderEx; andes reads 0x3A/0x42,
       which gives a denormal lower limit (e.g. 3.18e-313 to 350 instead of 350 to 1250 on PXD030304 007L9 MS1).

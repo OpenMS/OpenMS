@@ -64,7 +64,8 @@ namespace OpenMS
         @param[in] data stream contents (any size; < 4096 bytes go to the mini stream)
 
         @exception std::invalid_argument if the path is empty, a name is too long (> 31 UTF-16 code units),
-                   or the path collides with an existing stream/storage
+                   contains a character that MS-CFB reserves (':', '\\', '!'), or the path collides with an
+                   existing stream/storage. (A test that needs an invalid name patches the written file.)
       */
       void addStream(const std::string& path, const std::vector<std::uint8_t>& data)
       {
@@ -83,7 +84,10 @@ namespace OpenMS
         {
           const bool last = (i + 1 == parts.size());
           const std::u16string name = toUtf16_(parts[i]);
-          if (name.empty() || name.size() > 31) throw std::invalid_argument("CompoundFileTestWriter: invalid name '" + parts[i] + "'");
+          if (name.empty() || name.size() > 31 || parts[i].find_first_of(":\\!") != std::string::npos)
+          {
+            throw std::invalid_argument("CompoundFileTestWriter: invalid name '" + parts[i] + "'");
+          }
           std::size_t found = nodes_.size();
           for (std::size_t c : nodes_[parent].children)
           {

@@ -156,7 +156,13 @@ namespace OpenMS
                                     "read .wiff.scan block " + std::to_string(scan_idx + 1) + ": could not read " + std::to_string(len) +
                                     " bytes at offset " + std::to_string(start));
       }
-      SciexWiffDecoder::decodeScanBlock(buf.block, buf.points);
+      // Not in andes, which emits the samples before an incomplete token as the spectrum of an incomplete block
+      if (SciexWiffDecoder::decodeScanBlock(buf.block, buf.points) == SciexWiffDecoder::ScanBlockEnd::TRUNCATED_TOKEN)
+      {
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, run.scan_path,
+                                    "read .wiff.scan block " + std::to_string(scan_idx + 1) + ": the " + std::to_string(len) +
+                                    "-byte block at offset " + std::to_string(start) + " ends inside a token; the scan block is incomplete");
+      }
       SciexWiffDecoder::centroidTofPoints(buf.points, run.meta.calForScan(scan_idx), buf.centroids, buf.centroid_scratch);
     }
 

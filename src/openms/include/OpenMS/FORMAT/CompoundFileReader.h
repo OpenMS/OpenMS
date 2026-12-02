@@ -40,10 +40,12 @@ namespace OpenMS
         writers of .wiff files.
       - The directory tree is enumerated completely when the file is opened; the red-black ordering of
         sibling trees is not relied upon (real-world writers violate it). On duplicate names (which are
-        invalid) the first one found wins. Used directory entries with an empty name are ignored.
+        invalid) the first one found wins, and listStreams() lists only that one. Used directory entries with an
+        empty name are ignored.
       - All structures are validated: version / sector size combination, byte order mark, mini sector size,
         mini stream cutoff (only 4096 is accepted), sector chains (no FREESECT/FATSECT/DIFSECT inside a chain,
-        no cycles, no early end), directory links (in range, no cycles or shared nodes), and every read is
+        no cycles, no early end; the MiniFAT chain must hold the number of sectors declared in the header),
+        directory links (in range, no cycles or shared nodes), and every read is
         bounds-checked against the file size. Every sector of a chain must start inside the file (and every mini
         sector inside the mini stream), so a chain can never be longer than the file. Malformed files raise
         Exception::ParseError; a forged size field or sector chain never leads to a read outside the file or

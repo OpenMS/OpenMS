@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -289,10 +290,10 @@ START_SECTION(std::optional<std::vector<std::uint8_t>> tryReadStream(const std::
   TEST_EQUAL(r.tryReadStream("/MethodSubtree/Method1").has_value(), false) // a storage
   const auto opt = r.tryReadStream("/methodsubtree/method1/devicemethod0/swathmethod");
   TEST_EQUAL(opt.has_value(), true)
-  TEST_EQUAL(*opt == streams.at("/MethodSubtree/Method1/DeviceMethod0/SWATHMethod"), true)
+  if (opt) TEST_EQUAL(*opt == streams.at("/MethodSubtree/Method1/DeviceMethod0/SWATHMethod"), true)
   const auto empty = r.tryReadStream("/MethodSubtree/Method1/Empty");
   TEST_EQUAL(empty.has_value(), true)
-  TEST_EQUAL(empty->size(), 0)
+  if (empty) TEST_EQUAL(empty->size(), 0)
 }
 END_SECTION
 
@@ -306,6 +307,28 @@ START_SECTION(std::vector<std::string> listStreams() const)
   std::sort(expected.begin(), expected.end());
   TEST_EQUAL(list == expected, true) // original case, sorted
   TEST_EQUAL(list.front(), "/AA")
+
+  // duplicate names that differ only in case (invalid): only the stream that a lookup returns is listed
+  std::string dup_file;
+  NEW_TMP_FILE(dup_file)
+  const auto data_x = makeData(10, 31), data_y = makeData(20, 32);
+  writeFile(3, {{"/A/x", data_x}, {"/A/y", data_y}}, dup_file);
+  auto bytes = slurp(dup_file);
+  const std::size_t dir = (std::size_t(get32(bytes, 0x30)) + 1) * 512;
+  // entries: 0 root, 1 "A", 2 "x", 3 "y" (numbered in order of creation); rename "y" to "X"
+  TEST_EQUAL(bytes[dir + 3 * 128], 'y')
+  bytes[dir + 3 * 128] = 'X';
+  dump(dup_file, bytes);
+  CompoundFileReader rd(dup_file);
+  const std::vector<std::string> dup_list = rd.listStreams();
+  TEST_EQUAL(dup_list.size(), 1)
+  if (dup_list.size() == 1)
+  {
+    TEST_EQUAL(dup_list[0] == "/A/x" || dup_list[0] == "/A/X", true)
+    // the listed spelling is the one whose data a lookup returns
+    TEST_EQUAL(rd.readStream(dup_list[0]) == (dup_list[0] == "/A/x" ? data_x : data_y), true)
+  }
+  TEST_EQUAL(rd.readStream("/A/x") == rd.readStream("/A/X"), true)
 }
 END_SECTION
 
@@ -395,6 +418,18 @@ START_SECTION([EXTRA] malformed files)
     TEST_EXCEPTION(Exception::ParseError, r.readStream("/a"))
   }
 
+  // MiniFAT: the header declares more MiniFAT sectors than the chain holds (the writer's chain has one sector)
+  TEST_EQUAL(get32(good, 0x40), 1)
+  bytes = good;
+  put32(bytes, 0x40, 2);
+  dump(bad_file, bytes);
+  TEST_EQUAL(parseErrorOnOpen(bad_file).find("sector chain ends before the end") != std::string::npos, true)
+  // ... or a nonzero count without a MiniFAT chain
+  bytes = good;
+  put32(bytes, 0x3C, 0xFFFFFFFEu);
+  dump(bad_file, bytes);
+  TEST_EQUAL(parseErrorOnOpen(bad_file).find("MiniFAT sectors but no MiniFAT chain") != std::string::npos, true)
+
   // FAT chain problems in the regular stream "/b" (16 sectors, the last ones in the file)
   const std::uint32_t first_b = static_cast<std::uint32_t>(good.size() / 512 - 1 - 16);
   const std::size_t fat_entry = 512 + 4 * std::size_t(first_b); // FAT sector 0 is sector 0 in the writer's layout
@@ -457,6 +492,20 @@ START_SECTION([EXTRA] malformed files)
 }
 END_SECTION
 
+START_SECTION([EXTRA] test writer rejects invalid names)
+{
+  Test::CompoundFileTestWriter w(3);
+  const std::vector<std::uint8_t> d{1, 2, 3};
+  TEST_EXCEPTION(std::invalid_argument, w.addStream("/Run/A:B", d))
+  TEST_EXCEPTION(std::invalid_argument, w.addStream("/Run/A\\B", d))
+  TEST_EXCEPTION(std::invalid_argument, w.addStream("/Ru!n/AB", d))
+  TEST_EXCEPTION(std::invalid_argument, w.addStream("/" + std::string(32, 'a'), d))
+  TEST_EXCEPTION(std::invalid_argument, w.addStream("/", d))
+  w.addStream("/Run/AB", d);
+  TEST_EXCEPTION(std::invalid_argument, w.addStream("/run/ab", d)) // case-insensitive collision
+}
+END_SECTION
+
 START_SECTION([EXTRA] sector chains longer than the file)
 {
   // all chains are bounded by the number of sectors in the file: a forged FAT chain that runs far beyond
@@ -481,8 +530,12 @@ START_SECTION([EXTRA] sector chains longer than the file)
   std::string msg = parseErrorOnOpen(chain_file);
   TEST_EQUAL(msg.find("sector id 110 lies beyond the end of the file") != std::string::npos, true)
 
-  // same for the MiniFAT chain (with a forged MiniFAT sector count)
+  // a forged MiniFAT sector count larger than the file is rejected before the chain is walked
   dump(chain_file, makeLongChainFile(0, 1, 0x7FFFFFFFu));
+  msg = parseErrorOnOpen(chain_file);
+  TEST_EQUAL(msg.find("sector chain is longer than the file") != std::string::npos, true)
+  // a MiniFAT sector count that fits the file but runs past its last sector
+  dump(chain_file, makeLongChainFile(0, 1, 110));
   msg = parseErrorOnOpen(chain_file);
   TEST_EQUAL(msg.find("sector id 110 lies beyond the end of the file") != std::string::npos, true)
 

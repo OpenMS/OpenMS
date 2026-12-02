@@ -177,9 +177,9 @@ namespace OpenMS
       std::uint64_t sectorOffset_(std::uint32_t sector) const;
       std::size_t toSize_(std::uint64_t n, std::uint64_t factor, const char* what) const;
       void loadFat_(const std::uint8_t* header, std::uint32_t num_fat, std::uint32_t first_difat, std::uint32_t num_difat);
-      std::vector<std::uint32_t> collectChain_(std::uint32_t start, std::uint64_t n_needed, bool whole_chain, std::uint64_t max_sectors = std::numeric_limits<std::uint64_t>::max()) const;
+      std::vector<std::uint32_t> collectChain_(std::uint32_t start, std::uint64_t n_needed, bool whole_chain) const;
       std::vector<std::uint8_t> readChain_(std::uint32_t start, std::uint64_t size);
-      std::vector<std::uint8_t> readWholeChain_(std::uint32_t start, std::uint64_t max_sectors = std::numeric_limits<std::uint64_t>::max());
+      std::vector<std::uint8_t> readWholeChain_(std::uint32_t start);
       std::vector<std::uint8_t> readMiniChain_(std::uint32_t start, std::uint64_t size);
       void loadDirectory_(std::uint32_t first_dir_sector);
       void loadMiniFat_(std::uint32_t first_minifat, std::uint32_t num_minifat);
@@ -325,10 +325,10 @@ namespace OpenMS
       }
     }
 
-    std::vector<std::uint32_t> CompoundFileReader::Impl::collectChain_(std::uint32_t start, std::uint64_t n_needed, bool whole_chain, std::uint64_t max_sectors) const
+    std::vector<std::uint32_t> CompoundFileReader::Impl::collectChain_(std::uint32_t start, std::uint64_t n_needed, bool whole_chain) const
     {
-      // Walk a FAT chain (in memory). With whole_chain, follow it to ENDOFCHAIN (but take at most max_sectors
-      // sectors); otherwise collect exactly n_needed sectors (a longer chain is fine, a shorter one is an error).
+      // Walk a FAT chain (in memory). With whole_chain, follow it to ENDOFCHAIN; otherwise collect exactly
+      // n_needed sectors (a longer chain is fine, a shorter one is an error).
       // Every sector must start inside the file and may occur only once, so a chain never has more than
       // sectors_in_file_ entries and callers never allocate much more than the file size.
       if (!whole_chain && n_needed > sectors_in_file_) fail_("sector chain is longer than the file");
@@ -337,7 +337,7 @@ namespace OpenMS
       const std::uint64_t n_ids = std::min<std::uint64_t>(fat_.size(), sectors_in_file_);
       std::vector<bool> visited(static_cast<std::size_t>(n_ids), false);
       std::uint32_t sector = start;
-      while (whole_chain ? chain.size() < max_sectors : chain.size() < n_needed)
+      while (whole_chain || chain.size() < n_needed)
       {
         if (sector == ENDOFCHAIN)
         {
@@ -377,9 +377,9 @@ namespace OpenMS
       return out;
     }
 
-    std::vector<std::uint8_t> CompoundFileReader::Impl::readWholeChain_(std::uint32_t start, std::uint64_t max_sectors)
+    std::vector<std::uint8_t> CompoundFileReader::Impl::readWholeChain_(std::uint32_t start)
     {
-      const std::vector<std::uint32_t> chain = collectChain_(start, 0, true, max_sectors);
+      const std::vector<std::uint32_t> chain = collectChain_(start, 0, true);
       std::vector<std::uint8_t> out(toSize_(chain.size(), sector_size_, "sector chain"));
       for (std::size_t i = 0; i < chain.size(); ++i)
       {
@@ -453,11 +453,19 @@ namespace OpenMS
 
     void CompoundFileReader::Impl::loadMiniFat_(std::uint32_t first_minifat, std::uint32_t num_minifat)
     {
-      if (num_minifat == 0 || first_minifat == ENDOFCHAIN) return;
-      const std::vector<std::uint8_t> bytes = readWholeChain_(first_minifat, num_minifat); // extra sectors would be ignored anyway
-      const std::size_t n = std::min<std::uint64_t>(bytes.size() / 4, std::uint64_t(num_minifat) * (sector_size_ / 4));
-      minifat_.resize(n);
-      for (std::size_t i = 0; i < n; ++i) minifat_[i] = le32(&bytes[4 * i]);
+      if (num_minifat == 0) return; // no MiniFAT (the start sector is then irrelevant)
+      // The chain must hold (at least) the declared number of sectors: a nonzero count with an ENDOFCHAIN start or
+      // a chain that ends early is an error. Links beyond the declared count are ignored.
+      if (first_minifat == ENDOFCHAIN) fail_("header declares " + std::to_string(num_minifat) + " MiniFAT sectors but no MiniFAT chain");
+      const std::vector<std::uint32_t> chain = collectChain_(first_minifat, num_minifat, false);
+      const std::size_t entries_per_sector = sector_size_ / 4;
+      minifat_.resize(toSize_(chain.size(), entries_per_sector, "MiniFAT"));
+      std::vector<std::uint8_t> sector(sector_size_);
+      for (std::size_t i = 0; i < chain.size(); ++i)
+      {
+        readAt_(sectorOffset_(chain[i]), sector.data(), sector_size_);
+        for (std::size_t j = 0; j < entries_per_sector; ++j) minifat_[i * entries_per_sector + j] = le32(&sector[4 * j]);
+      }
     }
 
     void CompoundFileReader::Impl::buildIndex_()
@@ -506,14 +514,14 @@ namespace OpenMS
                   + std::to_string(file_size_) + " bytes)");
           }
           std::string path = current.path + "/" + d.name;
-          index_.emplace(normalizePath(path), id); // first one wins on (invalid) duplicate names
+          const bool inserted = index_.emplace(normalizePath(path), id).second; // first one wins on (invalid) duplicate names
           if (d.type == TYPE_STORAGE)
           {
             storages.push_back({id, path, current.depth + 1});
           }
-          else
+          else if (inserted)
           {
-            stream_paths_.push_back(std::move(path));
+            stream_paths_.push_back(std::move(path)); // list only streams that a lookup of their path returns
           }
         }
       }

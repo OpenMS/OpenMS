@@ -229,8 +229,11 @@ namespace
         TEST_EQUAL(dp.getProcessingActions().count(DataProcessing::ProcessingAction::PEAK_PICKING), 1)
       }
     }
-    // one DataProcessing object shared by all spectra
-    TEST_TRUE(exp[0].getDataProcessing()[0] == exp[1].getDataProcessing()[0])
+    // one DataProcessing object shared by all spectra (sizes checked above)
+    if (exp[0].getDataProcessing().size() == 1 && exp[1].getDataProcessing().size() == 1)
+    {
+      TEST_TRUE(exp[0].getDataProcessing()[0] == exp[1].getDataProcessing()[0])
+    }
   }
 }
 
@@ -273,6 +276,7 @@ START_SECTION([EXTRA] SciexWiffDecoder::parseIdx: idx record parses offset size 
   putF64(buf, r + 18, 16611.0);
   const auto parsed = SciexWiffDecoder::parseIdx(buf);
   TEST_EQUAL(parsed.size(), 1)
+  ABORT_IF(parsed.size() != 1)
   TEST_EQUAL(parsed[0].scan_offset, 100)
   TEST_EQUAL(parsed[0].scan_size, 532)
   TOLERANCE_ABSOLUTE(1e-12)
@@ -299,9 +303,15 @@ END_SECTION
 
 START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: the last block may run past the end of the scan file but must start inside it)
 {
+  // the last block ends at byte 48 + 160 = 208: it may lack its 4-byte end marker, but no more
   const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 60)};
-  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 204); }), "<no ParseError>")
-  const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 148); });
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 208 - SciexWiffDecoder::MAX_LAST_BLOCK_SHORTFALL_BYTES); }), "<no ParseError>")
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 207); }), "<no ParseError>")
+  std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 203); });
+  TEST_TRUE(contains(e, "scan 2 ends at byte 208, past the end of the 203-byte .wiff.scan file by more than its 4-byte end marker"))
+  e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 149); }); // one byte into the last block
+  TEST_TRUE(contains(e, "scan 2 ends at byte 208") && contains(e, "by more than its 4-byte end marker"))
+  e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 148); });
   TEST_TRUE(contains(e, "scan 2 starts at byte 148"))
 }
 END_SECTION
@@ -340,8 +350,12 @@ START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: data after the last ind
   const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 48, 216); });
   TEST_TRUE(contains(e, "the 216-byte .wiff.scan file holds 8 bytes after the end of its last indexed scan (scan 2, ending at byte 208)"))
   TEST_TRUE(contains(e, "may hold further samples or runs") && contains(e, "msconvert"))
-  // no non-empty block: nothing to anchor the check
-  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 0)}, 48, 1000); }), "<no ParseError>")
+  // no non-empty block: the indexed data end with the file header
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 0)}, 48, 48); }), "<no ParseError>")
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({}, 48, 48 + SciexWiffDecoder::MAX_UNINDEXED_TRAILING_BYTES); }), "<no ParseError>")
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 0)}, 48, 10); }), "<no ParseError>")
+  TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 0)}, 48, 1000); }),
+                     "the 1000-byte .wiff.scan file holds 952 bytes after its 48-byte header (every scan index record is empty)"))
 }
 END_SECTION
 
@@ -528,6 +542,36 @@ START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: an MS2 experiment without 
 }
 END_SECTION
 
+START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: a run without SWATH windows or starting with an MS2 experiment fails the read)
+{
+  TempDir tmp;
+  // MS1-only run (one experiment, no SWATHMethod): andes reads it as MS1 spectra, this reader refuses it
+  Streams ms1_only;
+  for (auto s : streamsWithoutSwathMethod())
+  {
+    if (s.first.ends_with("Experiment1/ExperimentHeader")) continue;
+    if (s.first.ends_with("PeriodStream")) putU32(s.second, 0x4A, 1);
+    ms1_only.push_back(s);
+  }
+  std::string e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/ms1.wiff", ms1_only); });
+  TEST_TRUE(contains(e, "the method has no SWATH isolation windows") && contains(e, "SWATH (DIA) acquisitions only"))
+  // a SWATHMethod declaring no windows
+  Streams no_windows = ms1_only;
+  no_windows.emplace_back("/MethodSubtree/Method1/DeviceMethod0/SWATHMethod", Bytes(40, 0));
+  e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/no_windows.wiff", no_windows); });
+  TEST_TRUE(contains(e, "the method has no SWATH isolation windows"))
+  // first experiment MS2 (MS level of Experiment0 swapped with Experiment1)
+  Streams ms2_first = streamsWithOneSwathWindow();
+  for (auto& [path, bytes] : ms2_first)
+  {
+    if (path.ends_with("Experiment0/ExperimentHeader")) putU32(bytes, 0xB0, 2);
+    if (path.ends_with("Experiment1/ExperimentHeader")) putU32(bytes, 0xB0, 1);
+  }
+  e = parseErrorOf([&] { loadMetadataOf(tmp.getPath() + "/ms2_first.wiff", ms2_first); });
+  TEST_TRUE(contains(e, "the first experiment is an MS2 experiment"))
+}
+END_SECTION
+
 START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: metadata of a SWATH run)
 {
   TempDir tmp;
@@ -539,6 +583,7 @@ START_SECTION([EXTRA] SciexWiffDecoder::loadMetadata: metadata of a SWATH run)
   TEST_EQUAL(meta.default_cal.dt_bin, 0.025)
   TEST_EQUAL(meta.scan_cals.size(), 0)
   TEST_EQUAL(meta.experiments.size(), 2)
+  ABORT_IF(meta.experiments.size() != 2)
   TEST_EQUAL(meta.experiments[0].ms_level, 1)
   TEST_FALSE(meta.experiments[0].isolation_target_mz.has_value())
   TEST_EQUAL(meta.experiments[1].ms_level, 2)
@@ -587,8 +632,8 @@ START_SECTION([EXTRA] SciexWiffDecoder::parseExperimentScanWindow and parseExper
   putF64(hx, 0x4A, 2000.0);
   const auto w = SciexWiffDecoder::parseExperimentScanWindow(hx);
   TEST_TRUE(w.has_value())
-  TEST_EQUAL(w->first, 100.0)
-  TEST_EQUAL(w->second, 2000.0)
+  TEST_EQUAL(w.value_or(std::make_pair(0.0, 0.0)).first, 100.0)
+  TEST_EQUAL(w.value_or(std::make_pair(0.0, 0.0)).second, 2000.0)
   // the smallest stream holding both values
   TEST_TRUE(SciexWiffDecoder::parseExperimentScanWindow(Bytes(hx.begin(), hx.begin() + 0x52)).has_value())
   TEST_FALSE(SciexWiffDecoder::parseExperimentScanWindow(Bytes(hx.begin(), hx.begin() + 0x51)).has_value())
@@ -641,10 +686,13 @@ START_SECTION([EXTRA] SciexWiffDecoder::decodeScanBlock: decodes symmetric inten
   append(blk, {0x7c, 0xc8});
   append(blk, {0xff, 0xff, 0xff, 0xff});
   const auto pts = SciexWiffDecoder::decodeScanBlock(blk);
+  const std::vector<SciexWiffDecoder::RawTofPoint> expected = {
+    {1073272 + 4, 0x063a}, {1073272 + 4 * (1 + 2317 + 1), 3982}, {1073272 + 4 * (1 + 1 + 2317 + 1 + 2), 200}};
   TEST_EQUAL(pts.size(), 3)
-  TEST_TRUE(pts[0] == (SciexWiffDecoder::RawTofPoint{1073272 + 4, 0x063a}))
-  TEST_TRUE(pts[1] == (SciexWiffDecoder::RawTofPoint{1073272 + 4 * (1 + 2317 + 1), 3982}))
-  TEST_TRUE(pts[2] == (SciexWiffDecoder::RawTofPoint{1073272 + 4 * (1 + 1 + 2317 + 1 + 2), 200}))
+  TEST_TRUE(pts == expected)
+  std::vector<SciexWiffDecoder::RawTofPoint> reused = {{1, 1}};
+  TEST_TRUE(SciexWiffDecoder::decodeScanBlock(blk, reused) == SciexWiffDecoder::ScanBlockEnd::END_MARKER)
+  TEST_TRUE(reused == expected)
 }
 END_SECTION
 
@@ -674,6 +722,32 @@ START_SECTION([EXTRA] SciexWiffDecoder::decodeScanBlock: a truncated wide token 
   const auto pts = SciexWiffDecoder::decodeScanBlock(blk);
   TEST_EQUAL(pts.size(), 1)
   TEST_TRUE(pts == (std::vector<SciexWiffDecoder::RawTofPoint>{{1000000, 7}}))
+  // ... and reports the block as incomplete (SciexWiffFile refuses such a scan; andes keeps the partial samples)
+  std::vector<SciexWiffDecoder::RawTofPoint> out;
+  TEST_TRUE(SciexWiffDecoder::decodeScanBlock(blk, out) == SciexWiffDecoder::ScanBlockEnd::TRUNCATED_TOKEN)
+  TEST_TRUE(out == pts)
+  // the same for a wide gap token (0xfd: 2-byte value, 1 present)
+  Bytes gap;
+  appendU32(gap, 1000000);
+  append(gap, {0x07, 0xfd, 0x01});
+  TEST_TRUE(SciexWiffDecoder::decodeScanBlock(gap, out) == SciexWiffDecoder::ScanBlockEnd::TRUNCATED_TOKEN)
+  TEST_EQUAL(out.size(), 1)
+  // up to three trailing 0xFF bytes are a cut-short end marker, not a truncated gap token: the block is complete
+  for (std::size_t n_ff = 1; n_ff <= 3; ++n_ff)
+  {
+    Bytes cut;
+    appendU32(cut, 1000000);
+    append(cut, {0x07, 0x08});
+    cut.insert(cut.end(), n_ff, 0xff);
+    TEST_TRUE(SciexWiffDecoder::decodeScanBlock(cut, out) == SciexWiffDecoder::ScanBlockEnd::END_MARKER)
+    TEST_TRUE(out == (std::vector<SciexWiffDecoder::RawTofPoint>{{1000000, 7}, {1000004, 8}}))
+  }
+  // a block without end marker that ends after a complete token
+  Bytes no_marker;
+  appendU32(no_marker, 1000000);
+  append(no_marker, {0x07, 0x7d, 0x10, 0x27});
+  TEST_TRUE(SciexWiffDecoder::decodeScanBlock(no_marker, out) == SciexWiffDecoder::ScanBlockEnd::END_OF_BLOCK)
+  TEST_TRUE(out == (std::vector<SciexWiffDecoder::RawTofPoint>{{1000000, 7}, {1000004, 10000}}))
   // a block shorter than its base tick gives nothing
   TEST_EQUAL(SciexWiffDecoder::decodeScanBlock(Bytes{0x01, 0x02, 0x03}).size(), 0)
 }
@@ -686,6 +760,8 @@ START_SECTION([EXTRA] SciexWiffDecoder::decodeScanBlock: a block whose ticks rea
   append(blk, {0x10, 0x20, 0x30, 0x20, 0x10, 0x05});
   append(blk, {0xff, 0xff, 0xff, 0xff});
   const auto pts = SciexWiffDecoder::decodeScanBlock(blk);
+  std::vector<SciexWiffDecoder::RawTofPoint> out;
+  TEST_TRUE(SciexWiffDecoder::decodeScanBlock(blk, out) == SciexWiffDecoder::ScanBlockEnd::TICK_LIMIT)
   std::vector<std::uint32_t> ticks;
   for (const auto& p : pts) ticks.push_back(p.tick);
   TEST_TRUE(ticks == (std::vector<std::uint32_t>{0xFFFFFFF0u, 0xFFFFFFF4u, 0xFFFFFFF8u, 0xFFFFFFFCu}))
@@ -707,7 +783,7 @@ START_SECTION([EXTRA] SciexWiffDecoder::decodeScanBlock: a wide gap beyond the t
   append(blk, {0xff, 0xff, 0xff, 0xff});
   const auto pts = SciexWiffDecoder::decodeScanBlock(blk);
   TEST_EQUAL(pts.size(), 2)
-  TEST_EQUAL(pts[1].tick, 1000004)
+  TEST_TRUE(pts == (std::vector<SciexWiffDecoder::RawTofPoint>{{1000000, 7}, {1000004, 8}}))
 }
 END_SECTION
 
@@ -753,6 +829,7 @@ START_SECTION([EXTRA] SciexWiffDecoder::centroidTofPoints: single noise points a
     {1070000, 15}, {1201764, 1000}, {1201768, 3000}, {1201772, 4300}, {1201776, 3000}, {1201780, 1000}};
   const auto centroids = SciexWiffDecoder::centroidTofPoints(pts, testCal());
   TEST_EQUAL(centroids.size(), 1)
+  ABORT_IF(centroids.size() != 1)
   TEST_TRUE(std::fabs(centroids[0].first - 445.1238) < 0.01)
   TEST_TRUE(centroids[0].second > 10.0f)
 }
@@ -863,6 +940,23 @@ START_SECTION([EXTRA] load(): unsupported and malformed runs)
   f.load(tmp.getPath() + "/synthetic.wiff", exp);
   TEST_EQUAL(exp.size(), 2)
   TEST_EQUAL(exp.size() == 2 ? exp[1].size() : 0, 1)
+
+  // ... but a last block cut short inside a token is refused, not emitted as a partial spectrum
+  {
+    const std::string scan_path = SciexWiffFile::scanFilePath(tmp.getPath() + "/synthetic.wiff");
+    std::ifstream is(scan_path, std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
+    is.close();
+    // 48-byte header, 24-byte MS1 block, then the MS2 block (base tick, three 3-byte tokens, end marker bytes):
+    // the first remaining end-marker byte becomes a 4-byte intensity token whose value is cut off
+    TEST_EQUAL(bytes.size(), 48 + 24 + 16)
+    ABORT_IF(bytes.size() != 48 + 24 + 16)
+    bytes[48 + 24 + 13] = '\x7e';
+    std::ofstream os(scan_path, std::ios::binary | std::ios::trunc);
+    os << bytes;
+  }
+  e = parseErrorOf([&] { f.load(tmp.getPath() + "/synthetic.wiff", exp); });
+  TEST_TRUE(contains(e, "read .wiff.scan block 2") && contains(e, "ends inside a token; the scan block is incomplete"))
 }
 END_SECTION
 
@@ -1096,7 +1190,7 @@ START_SECTION([EXTRA] load(): a real SWATH run)
   TEST_EQUAL(exp.getSourceFiles().empty() ? std::string() : exp.getSourceFiles()[0].getNativeIDTypeAccession(), "MS:1000770")
 
   std::size_t ms1 = 0, ms2 = 0, other_level = 0, not_centroid = 0, ms2_without_precursor = 0, bad_id = 0;
-  std::size_t rt_decreasing = 0, id_not_increasing = 0;
+  std::size_t rt_decreasing = 0, rt_not_finite = 0, id_not_increasing = 0;
   double last_rt = -1.0;
   Int last_scan = -1;
   for (const MSSpectrum& s : exp)
@@ -1117,8 +1211,9 @@ START_SECTION([EXTRA] load(): a real SWATH run)
     bad_id += scan <= 0;
     id_not_increasing += scan <= last_scan;
     last_scan = scan;
-    rt_decreasing += s.getRT() < last_rt;
-    last_rt = s.getRT();
+    rt_not_finite += !std::isfinite(s.getRT());
+    rt_decreasing += !(s.getRT() >= last_rt); // also counts a NaN RT
+    if (std::isfinite(s.getRT())) last_rt = s.getRT();
   }
   TEST_TRUE(ms1 > 0)
   TEST_TRUE(ms2 > 0) // SWATH MS2
@@ -1127,6 +1222,7 @@ START_SECTION([EXTRA] load(): a real SWATH run)
   TEST_EQUAL(ms2_without_precursor, 0)
   TEST_EQUAL(bad_id, 0)
   TEST_EQUAL(id_not_increasing, 0)
+  TEST_EQUAL(rt_not_finite, 0)
   TEST_EQUAL(rt_decreasing, 0)
   std::cerr << "real run: " << exp.size() << " spectra, " << ms1 << " MS1, " << ms2 << " MS2" << std::endl;
 }
@@ -1205,7 +1301,7 @@ START_SECTION([EXTRA] load(): matches the reference mzML)
     const auto it = native_by_id.find(m.getNativeID());
     if (it == native_by_id.end()) continue;
     const MSSpectrum& w = *it->second;
-    rt_mismatch += std::fabs(w.getRT() - m.getRT()) >= 1e-6;
+    rt_mismatch += !std::isfinite(w.getRT()) || !std::isfinite(m.getRT()) || !(std::fabs(w.getRT() - m.getRT()) < 1e-6);
     if (m.getMSLevel() >= 2)
     {
       const double ref_mz = m.getPrecursors().empty() ? 0.0 : m.getPrecursors()[0].getMZ();

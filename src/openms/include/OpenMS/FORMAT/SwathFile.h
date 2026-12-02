@@ -204,6 +204,8 @@ public:
       @return Swath maps for MS2 and MS1 (empty for "split")
 
       @throws Exception::IllegalArgument for readoptions "onDisc", which .wiff input does not support
+      @throws Exception::ParseError if the file cannot be read, or if two SWATH windows of the method share a center
+              (e.g. nested windows), since spectra are assigned to their SWATH map by window center
     */
     std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string& file,
                                                    const std::string& tmp,

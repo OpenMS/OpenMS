@@ -97,6 +97,9 @@ namespace OpenMS
         bool add_period1 = false;        ///< add a second period (Period1) to Method1/DeviceMethod0
         Streams extra_streams;           ///< further streams of the container (e.g. other device methods or sample tables)
         std::size_t trailing_scan_bytes = 0; ///< bytes (0xff) appended to the .wiff.scan file after the last indexed block
+        /// SWATH windows (lower, upper m/z) of the method, one MS2 experiment and one MS2 scan (the peak of the default
+        /// MS2 scan) per window in the cycle; empty for the default single window 399.5-406.5
+        std::vector<std::pair<double, double>> swath_windows;
       };
 
       /// andes tests/sciex_wiff.rs write_synthetic_wiff_pair: one cycle of a SWATH run, an MS1 scan (one peak) and an MS2
@@ -111,6 +114,9 @@ namespace OpenMS
         const double a = 0.0007018860047;
         const double b = -14.661869181;
         const double dt_bin = 0.025;
+        const std::vector<std::pair<double, double>> windows =
+          opt.swath_windows.empty() ? std::vector<std::pair<double, double>>{{399.5, 406.5}} : opt.swath_windows;
+        const std::size_t n_ms2 = windows.size();
 
         Bytes blk0;
         appendU32(blk0, 1201760);
@@ -133,27 +139,29 @@ namespace OpenMS
         if (with_scan_file)
         {
           Bytes scan_bytes(SciexWiffDecoder::SCAN_FILE_HEADER_BYTES, 0);
-          scan_bytes.insert(scan_bytes.end(), blk0.begin(), blk0.end());
-          scan_bytes.insert(scan_bytes.end(), blk1.begin(), blk1.end());
-          if (opt.add_sample2) // the second sample's blocks follow the first sample's
+          for (int s = 0; s < (opt.add_sample2 ? 2 : 1); ++s) // the second sample's blocks follow the first sample's
           {
             scan_bytes.insert(scan_bytes.end(), blk0.begin(), blk0.end());
-            scan_bytes.insert(scan_bytes.end(), blk1.begin(), blk1.end());
+            for (std::size_t k = 0; k < n_ms2; ++k) scan_bytes.insert(scan_bytes.end(), blk1.begin(), blk1.end());
           }
           scan_bytes.insert(scan_bytes.end(), opt.trailing_scan_bytes, 0xff);
           std::ofstream os(scan_path, std::ios::binary | std::ios::trunc);
           os.write(reinterpret_cast<const char*>(scan_bytes.data()), static_cast<std::streamsize>(scan_bytes.size()));
         }
 
-        // Idx of a sample whose two blocks start at block offset @p base
-        auto makeIdx = [&blk0, &blk1](std::uint32_t base)
+        // Idx of a sample whose blocks (MS1, then one MS2 block per window) start at block offset @p base
+        auto makeIdx = [&blk0, &blk1, n_ms2](std::uint32_t base)
         {
-          Bytes idx(32 + 2 * 54, 0);
+          struct Rec { std::uint32_t off, sz; double rt_ms, tic; };
+          std::vector<Rec> recs{{base, static_cast<std::uint32_t>(blk0.size()), 174.0, 12300.0}};
+          for (std::size_t k = 0; k < n_ms2; ++k)
+          {
+            recs.push_back({base + static_cast<std::uint32_t>(blk0.size() + k * blk1.size()), static_cast<std::uint32_t>(blk1.size()),
+                            231.0 + 57.0 * static_cast<double>(k), 2500.0});
+          }
+          Bytes idx(32 + recs.size() * 54, 0);
           putU32(idx, 4, 4);
-          const struct { std::uint32_t off, sz; double rt_ms, tic; } recs[2] = {
-            {base, static_cast<std::uint32_t>(blk0.size()), 174.0, 12300.0},
-            {base + static_cast<std::uint32_t>(blk0.size()), static_cast<std::uint32_t>(blk1.size()), 231.0, 2500.0}};
-          for (std::size_t k = 0; k < 2; ++k)
+          for (std::size_t k = 0; k < recs.size(); ++k)
           {
             const std::size_t r = 32 + k * 54;
             putU32(idx, r, recs[k].off);
@@ -181,12 +189,15 @@ namespace OpenMS
         Bytes ps(78, 0);
         putU32(ps, 0x4A, 2);
 
-        Bytes sw(40 + 20, 0);
+        Bytes sw(40 + 20 * n_ms2, 0);
         putU16(sw, 36, 1);
-        putU16(sw, 38, 1);
-        putF64(sw, 40, 399.5);
-        putF64(sw, 48, 406.5);
-        putF32(sw, 56, 5.0f);
+        putU16(sw, 38, static_cast<std::uint16_t>(n_ms2));
+        for (std::size_t k = 0; k < n_ms2; ++k)
+        {
+          putF64(sw, 40 + 20 * k, windows[k].first);
+          putF64(sw, 48 + 20 * k, windows[k].second);
+          putF32(sw, 56 + 20 * k, 5.0f);
+        }
 
         Bytes eh0(180, 0);
         putU32(eh0, 0xB0, 1);
@@ -214,7 +225,7 @@ namespace OpenMS
         Streams streams = sampleStreams("Sample1", "Method1", idx);
         if (opt.add_sample2)
         {
-          const Streams s2 = sampleStreams("Sample2", "Method2", makeIdx(static_cast<std::uint32_t>(blk0.size() + blk1.size())));
+          const Streams s2 = sampleStreams("Sample2", "Method2", makeIdx(static_cast<std::uint32_t>(blk0.size() + n_ms2 * blk1.size())));
           streams.insert(streams.end(), s2.begin(), s2.end());
         }
         if (opt.add_period1)

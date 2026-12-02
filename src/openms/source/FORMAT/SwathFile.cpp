@@ -344,6 +344,28 @@ namespace OpenMS
     countScansInSwath_(exp_stripped->getSpectra(), swath_counter, nr_ms1_spectra, known_window_boundaries);
     OPENMS_LOG_INFO << "Determined there to be " << swath_counter.size()
                     << " SWATH windows and in total " << nr_ms1_spectra << " MS1 spectra\n";
+    // FullSwathFileConsumer assigns an MS2 spectrum to the first window with its center (and ion mobility limits),
+    // while countScansInSwath_() tells windows apart by their bounds: of two windows of the SWATH method with the
+    // same center but different bounds (e.g. 400-450 and 420-430), the second would get no spectra and its spectra
+    // would go to the map of the first. The windows of a .wiff come from the static SWATHMethod table (center =
+    // midpoint of the bounds, no jitter between cycles), so such a pair is a nested window layout this loader
+    // cannot represent: refuse it instead of returning wrong maps.
+    for (Size i = 0; i < known_window_boundaries.size(); ++i)
+    {
+      for (Size j = i + 1; j < known_window_boundaries.size(); ++j)
+      {
+        const OpenSwath::SwathMap& a = known_window_boundaries[i];
+        const OpenSwath::SwathMap& b = known_window_boundaries[j];
+        // the tolerances of FullSwathFileConsumer::consumeSpectrum()
+        if (std::fabs(a.center - b.center) < 1e-6 && std::fabs(a.imLower - b.imLower) < 1e-6 && std::fabs(a.imUpper - b.imUpper) < 1e-6)
+        {
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, file,
+            "the SWATH windows " + StringUtils::toStr(a.lower) + "-" + StringUtils::toStr(a.upper) + " and " +
+            StringUtils::toStr(b.lower) + "-" + StringUtils::toStr(b.upper) + " m/z share the center " + StringUtils::toStr(a.center) + " m/z; the spectra of a SWATH run are assigned to their maps by "
+            "window center, so these windows cannot be told apart");
+        }
+      }
+    }
     endProgress();
 
     startProgress(0, 1, "Loading data file " + file);

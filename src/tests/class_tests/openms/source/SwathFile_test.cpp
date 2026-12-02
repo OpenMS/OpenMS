@@ -673,6 +673,32 @@ START_SECTION((std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string&
   TEST_EXCEPTION(Exception::IllegalArgument, SwathFile().loadSciexWiff(wiff, tmp, meta, "onDisc"))
   // a .wiff that does not exist
   TEST_EXCEPTION(Exception::FileNotFound, SwathFile().loadSciexWiff(dir.getPath() + "/missing.wiff", tmp, meta))
+
+  // two windows per cycle: distinct centers give one map per window
+  {
+    TempDir dir2;
+    Test::SciexWiffFixture::WiffPairOptions opt;
+    opt.swath_windows = {{399.5, 406.5}, {406.0, 420.0}};
+    const std::string wiff2 = Test::SciexWiffFixture::writeSyntheticWiffPair(dir2.getPath(), opt);
+    std::vector<OpenSwath::SwathMap> maps = SwathFile().loadSciexWiff(wiff2, tmp, meta);
+    TEST_EQUAL(maps.size(), 3)
+    ABORT_IF(maps.size() != 3)
+    std::sort(maps.begin(), maps.end(), sortSwathMaps);
+    TEST_EQUAL(maps[0].ms1, true)
+    TEST_REAL_SIMILAR(maps[1].center, 403.0)
+    TEST_EQUAL(maps[1].sptr->getNrSpectra(), 1)
+    TEST_REAL_SIMILAR(maps[2].center, 413.0)
+    TEST_EQUAL(maps[2].sptr->getNrSpectra(), 1)
+  }
+  // nested windows with the same center (400-450 and 420-430, center 425) cannot be told apart by the SWATH
+  // consumer, which assigns spectra by window center: refused instead of merging both windows into one map
+  {
+    TempDir dir2;
+    Test::SciexWiffFixture::WiffPairOptions opt;
+    opt.swath_windows = {{400.0, 450.0}, {420.0, 430.0}};
+    const std::string wiff2 = Test::SciexWiffFixture::writeSyntheticWiffPair(dir2.getPath(), opt);
+    TEST_EXCEPTION(Exception::ParseError, SwathFile().loadSciexWiff(wiff2, tmp, meta))
+  }
 }
 END_SECTION
 #endif

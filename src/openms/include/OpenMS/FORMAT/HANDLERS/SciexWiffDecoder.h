@@ -81,8 +81,17 @@ namespace OpenMS
       - Further samples, methods or periods: the reader decodes only the first sample (<tt>Sample1</tt>,
         <tt>Method1</tt>, <tt>Period0</tt>), as andes does, but a .wiff file holding more of them
         (checkSingleAcquisition()) is refused instead of being converted silently incomplete.
-      - Scan layout (checkScanLayout()): a .wiff.scan file with data after its last indexed block, or a scan index
-        whose blocks overlap, is refused.
+      - Scan layout (checkScanLayout()): a .wiff.scan file with data after its last indexed block (or, if every
+        Idx record is empty, after its header), a scan index whose blocks overlap, or a last block cut short by
+        more than its 4-byte end marker is refused (andes reads any cut-short last block up to the end of the file).
+      - Acquisition type (loadMetadata()): a run without SWATH isolation windows (e.g. a TOF MS1-only run, which
+        andes reads as MS1 spectra) or whose first experiment is an MS2 experiment is refused, so the reader only
+        returns the SWATH layout it documents (an MS1 experiment followed by the MS2 experiments of the windows).
+      - Incomplete scan blocks: a block that ends inside the value of a wide intensity or gap token
+        (decodeScanBlock() returns ScanBlockEnd::TRUNCATED_TOKEN) raises Exception::ParseError in SciexWiffFile,
+        where andes emits the samples decoded before it as the spectrum. A block that ends in up to three 0xFF
+        bytes is a block whose end marker was cut short and is complete. On PXD030304 run
+        190115_9131_004HL_007L9_M06_S_1 every one of the 165068 non-empty blocks ends at its end marker.
       - A SWATHMethod stream too short for its 40-byte header raises Exception::ParseError, where andes gives no
         isolation windows (parseSwathWindows()).
       - The scan window is read from ExperimentHeaderEx at bytes 0x42 / 0x4A, not at 0x3A / 0x42 as in andes
@@ -125,6 +134,18 @@ namespace OpenMS
       /// Largest number of .wiff.scan bytes after the last indexed block that checkScanLayout() tolerates: fewer than
       /// the 8 bytes of the smallest scan block (4-byte base tick plus 4-byte end marker), so they cannot hold a scan
       static constexpr std::uint64_t MAX_UNINDEXED_TRAILING_BYTES = 7;
+      /// Largest number of bytes by which checkScanLayout() lets the last indexed block run past the end of the
+      /// .wiff.scan file: the 4-byte end marker (or padding) that real files cut short
+      static constexpr std::uint64_t MAX_LAST_BLOCK_SHORTFALL_BYTES = 4;
+
+      /// How decodeScanBlock() stopped
+      enum class ScanBlockEnd
+      {
+        END_MARKER,      ///< at the 0xFFFFFFFF end marker, or at up to three trailing 0xFF bytes (a cut-short end marker)
+        END_OF_BLOCK,    ///< at the end of the block, after a complete token (block without end marker)
+        TICK_LIMIT,      ///< at a token whose tick would leave the uint32 range (as andes; earlier samples are kept)
+        TRUNCATED_TOKEN  ///< the block ends inside the value of a wide token: the block is incomplete
+      };
 
       /// Quadratic TOF calibration: m/z = (a * (x * dt_bin - b))^2
       struct OPENMS_DLLAPI TofCalibration
@@ -231,12 +252,15 @@ namespace OpenMS
 
         Blocks of non-empty records must start at non-decreasing offsets inside the file, must not overlap (each
         starts at or after the end of the previous non-empty block; not checked by andes), and every block but the
-        last must end within it. The last block may run past the end of the file (real files cut its trailing end
-        marker short; the block reader clamps that read). Records of size 0 hold no block and are not checked.
+        last must end within it. The last block may run past the end of the file by at most
+        MAX_LAST_BLOCK_SHORTFALL_BYTES bytes (real files cut its trailing end marker short; the block reader clamps
+        that read). andes accepts any shortfall of the last block; a larger one would drop profile data silently.
+        Records of size 0 hold no block and are not checked.
 
         Unlike andes, the file must also end within MAX_UNINDEXED_TRAILING_BYTES bytes after the end of the last
-        non-empty block: more data after it is not referenced by the scan index (e.g. the blocks of further samples
-        of a concatenated run) and would be dropped silently.
+        non-empty block (after the end of the @p scan_file_header_bytes header if every record is empty): more data
+        after it is not referenced by the scan index (e.g. the blocks of further samples of a concatenated run) and
+        would be dropped silently.
 
         @exception Exception::ParseError naming the 1-based scan, or the number of unindexed trailing bytes, otherwise
       */
@@ -310,8 +334,10 @@ namespace OpenMS
 
         @exception Exception::ParseError if the file holds more than one sample, method or period
                    (checkSingleAcquisition(); such files are refused rather than truncated), Idx or TOFCalibrationData
-                   is missing or invalid, TDCInfo or SWATHMethod is invalid, or an MS2 experiment has no SWATH window
-                   (non-SWATH / DDA acquisitions are not supported).
+                   is missing or invalid, TDCInfo or SWATHMethod is invalid, an MS2 experiment has no SWATH window
+                   (non-SWATH / DDA acquisitions are not supported), the method has no SWATH isolation window at all
+                   (e.g. an MS1-only run; not checked by andes) or its first experiment is an MS2 experiment (not
+                   checked by andes).
                    Unlike andes, a corrupt optional stream (one that exists but whose container chain cannot be
                    read) raises this exception instead of being treated as absent (see the class documentation).
       */
@@ -320,12 +346,19 @@ namespace OpenMS
 
       /// @name .wiff.scan decoding and centroiding
       //@{
-      /// Decodes one .wiff.scan block (starting with its base tick) into non-zero samples with strictly increasing ticks
+      /// Decodes one .wiff.scan block (starting with its base tick) into non-zero samples with strictly increasing ticks.
+      /// As andes, returns the samples decoded before decoding stopped, whatever the reason (see the overload below).
       static std::vector<RawTofPoint> decodeScanBlock(std::span<const std::uint8_t> block);
 
-      /// As decodeScanBlock(std::span<const std::uint8_t>), but into @p points (cleared first), whose capacity is reused
-      /// when the same vector is passed for every block of a run
-      static void decodeScanBlock(std::span<const std::uint8_t> block, std::vector<RawTofPoint>& points);
+      /**
+        @brief As decodeScanBlock(std::span<const std::uint8_t>), but into @p points (cleared first), whose capacity is
+        reused when the same vector is passed for every block of a run.
+
+        @return How decoding stopped. ScanBlockEnd::TRUNCATED_TOKEN means the block is incomplete (andes keeps its
+                partial samples; SciexWiffFile refuses the scan). Trailing 0xFF bytes shorter than an end marker
+                (a cut-short last block) count as ScanBlockEnd::END_MARKER.
+      */
+      static ScanBlockEnd decodeScanBlock(std::span<const std::uint8_t> block, std::vector<RawTofPoint>& points);
 
       /// Converts the decoded samples of one block into calibrated centroids (m/z ascending)
       static std::vector<Centroid> centroidTofPoints(const std::vector<RawTofPoint>& points, const TofCalibration& cal);
