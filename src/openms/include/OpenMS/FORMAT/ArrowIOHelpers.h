@@ -427,11 +427,12 @@ namespace ArrowIOHelpers
 
     @param[in] file_type QPX view token: @c "psm_file", @c "feature_file" or @c "pg_file"
     @param[in] config Write configuration; supplies @c compression_format
-    @param[in] extra Additional keys, e.g. <tt>{{"scan_format", "scan"}}</tt>. A key of the ones above replaces its
-               value in place (e.g. the @c identity_composite of a producer that supplies its own ids).
-               The other keys follow the keys above.
+    @param[in] extra Additional keys, e.g. <tt>{{"scan_format", "scan"}}</tt>. An @c identity_composite replaces
+               the generated value in place (a producer that supplies its own ids). Another key of the ones above
+               must have the generated value. The other keys follow the keys above.
     @return The metadata, or @c nullptr if @p config selects a compression QPX does not
-            define (LZ4). Callers must treat @c nullptr as a write failure.
+            define (LZ4) or @p extra gives another value for a generated key than @c identity_composite (e.g. a
+            @c file_type of another view). Callers must treat @c nullptr as a write failure.
   */
   OPENMS_DLLAPI std::shared_ptr<const arrow::KeyValueMetadata> qpxFileMetadata(
     const std::string& file_type,

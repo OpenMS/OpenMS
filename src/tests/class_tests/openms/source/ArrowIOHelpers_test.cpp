@@ -185,12 +185,16 @@ START_SECTION((std::shared_ptr<const arrow::KeyValueMetadata> qpxFileMetadata(co
   TEST_NOT_EQUAL(md3, nullptr)
   TEST_STRING_EQUAL(md3->Get("scan_format").ValueOrDie(), "index")
 
-  // An extra key of the canonical ones replaces its value in place: one entry per key.
+  // An extra identity_composite replaces its value in place: one entry per key.
   auto md4 = ArrowIOHelpers::qpxFileMetadata("feature_file", ParquetWriteConfig{}, {{"identity_composite", "run_file_name,cv_params"}});
   TEST_NOT_EQUAL(md4, nullptr)
   TEST_STRING_EQUAL(md4->Get("identity_composite").ValueOrDie(), "run_file_name,cv_params")
   TEST_EQUAL(std::count(md4->keys().begin(), md4->keys().end(), std::string("identity_composite")), 1)
   TEST_STRING_EQUAL(md4->Get("primary_key").ValueOrDie(), "feature_id")
+
+  // Another generated key cannot change: the file_type of another view is an error, the same value is not.
+  TEST_EQUAL(ArrowIOHelpers::qpxFileMetadata("feature_file", ParquetWriteConfig{}, {{"file_type", "run_file"}}), nullptr)
+  TEST_NOT_EQUAL(ArrowIOHelpers::qpxFileMetadata("feature_file", ParquetWriteConfig{}, {{"file_type", "feature_file"}}), nullptr)
 
   // compression_format vocabulary is zstd|snappy|gzip|lzo|none.
   ParquetWriteConfig cfg;

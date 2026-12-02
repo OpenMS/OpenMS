@@ -202,11 +202,19 @@ std::shared_ptr<const arrow::KeyValueMetadata> qpxFileMetadata(
 
   for (const auto& [k, v] : extra)
   {
-    // A key of the canonical ones replaces its value in place: one entry per key.
+    // One entry per key. Only identity_composite can replace its generated value. The other generated keys
+    // (e.g. file_type) identify the view: a different value for one of them is an error.
     const auto existing = std::find(keys.begin(), keys.end(), k);
     if (existing != keys.end())
     {
-      values[static_cast<size_t>(existing - keys.begin())] = v;
+      std::string& value = values[static_cast<size_t>(existing - keys.begin())];
+      if (k != "identity_composite" && value != v)
+      {
+        OPENMS_LOG_ERROR << "ArrowIOHelpers: the extra metadata key '" << k << "' (" << v
+                         << ") conflicts with the generated value (" << value << ")." << std::endl;
+        return nullptr;
+      }
+      value = v;
       continue;
     }
     keys.push_back(k);
