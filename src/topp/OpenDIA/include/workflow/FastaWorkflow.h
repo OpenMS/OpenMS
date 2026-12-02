@@ -25,11 +25,13 @@ namespace OpenMS::OpenDIA
     std::size_t prefilter_pairs = 0;               ///< K: pairs kept by the survey (0 = no prefilter).
     std::size_t panel_pairs = 40000;               ///< Calibration panel pairs of the survey library.
     bool survey_only = false;                      ///< Stop after the survey statistics (design stage).
+    /// Also write a survey-features TSV file with the survey stem, containing the best survey candidate's features per precursor and run.
+    bool survey_features = false;
   };
 
   struct FastaLibraryPaths
   {
-    std::string candidates;   ///< Survey library: every pair, theoretical fragments (panel: predicted).
+    std::string candidates;   ///< Survey library: every pair, top 6 predicted fragments.
     std::string survey;       ///< Survey statistics TSV (empty without prefilter).
     std::string library;      ///< Final library (N fragments), empty with survey_only.
     std::string search;       ///< Final search library (top 6), empty with survey_only.

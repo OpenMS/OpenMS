@@ -16,7 +16,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -263,11 +262,14 @@ namespace OpenMS::OpenDIA
                    number(run_options.search_valley_fraction) + "\nim_tolerance_scale=" + number(run_options.im_tolerance_scale) +
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
-                   "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) + "\n";
+                   "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) +
+                   "\nsurvey_normalized=" + (run_options.survey_normalized_coelution ? "1" : "0") + "\n";
       paths.runs_key = runsKey(runs, cache_dir);
       survey_key += paths.runs_key;
       paths.survey = keyedPath(stem, ".survey.", survey_key, ".tsv");
-      if (cached(paths.survey, survey_key))
+      const std::string features_path = keyedPath(stem, ".survey.features.", survey_key, ".tsv");
+      const bool survey_cached = cached(paths.survey, survey_key) && (!options.survey_features || cached(features_path, survey_key));
+      if (survey_cached)
       {
         say("FASTA survey: reusing " + paths.survey);
       }
@@ -288,6 +290,15 @@ namespace OpenMS::OpenDIA
           pairs = std::max(pairs, pair_of[i] + 1);
         }
         std::vector<double> best_target(pairs, 0.0), best_decoy(pairs, 0.0);
+        std::ofstream features;
+        if (options.survey_features)
+        {
+          fs::remove(features_path + ".key");
+          features.open(features_path);
+          if (!features) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+          features.precision(9);
+          features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
+        }
         for (std::size_t r = 0; r < runs.size(); ++r)
         {
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
@@ -297,6 +308,11 @@ namespace OpenMS::OpenDIA
           {
             auto& best = lib.precursors[i].decoy ? best_decoy[pair_of[i]] : best_target[pair_of[i]];
             best = std::max(best, s.coelution[i]);
+            const auto& c = s.best[i];
+            if (features.is_open() && c.precursor != UINT32_MAX)
+              features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << '\t'
+                       << c.coelution << '\t' << c.transition_support << '\t' << c.matched_scans << '\t' << c.apex_rt_error_seconds << '\t'
+                       << c.fwhm_seconds << '\t' << c.apex_intensity << '\t' << c.area << '\t' << c.peaks_in_window << '\n';
           }
         }
         std::vector<std::string> traml(pairs);
@@ -321,9 +337,20 @@ namespace OpenMS::OpenDIA
             throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial);
           }
         }
+        if (options.survey_features)
+        {
+          features.close();
+          if (!features)
+          {
+            std::error_code ignored;
+            fs::remove(partial, ignored);
+            throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+          }
+        }
         fs::remove(paths.survey + ".key");
         fs::rename(partial, paths.survey);
         writeKey(paths.survey, survey_key);
+        if (options.survey_features) writeKey(features_path, survey_key);
       }
       // Read back from the TSV (9 significant digits) also when just written, so a reused survey selects the same pairs.
       readSurvey(paths.survey, statistic, tie);
@@ -348,6 +375,47 @@ namespace OpenMS::OpenDIA
     std::optional<std::vector<bool>> keep;
     if (options.prefilter_pairs > 0)
     {
+      {
+        // Pooled survey: the target's modified sequence and proteins per pair, from the survey library.
+        struct Targets final : LibraryVisitor
+        {
+          std::vector<std::string> sequence;
+          std::vector<int> charge;
+          std::vector<std::vector<std::string>> proteins;
+          std::string last;
+          void reset() override { sequence.clear(); charge.clear(); proteins.clear(); last.clear(); }
+          void fragment(const FragmentView& f, const PrecursorView& c) override
+          {
+            if (c.id == last) return;
+            last.assign(c.id.data(), c.id.size());
+            if (f.decoy) return;
+            const std::size_t k = std::stoull(std::string(c.id)) / 2;
+            if (k >= sequence.size()) { sequence.resize(k + 1); charge.resize(k + 1); proteins.resize(k + 1); }
+            sequence[k] = c.sequence;
+            charge[k] = c.charge;
+            proteins[k].assign(c.proteins->begin(), c.proteins->end());
+          }
+        } targets;
+        visitParquetLibrary(paths.candidates, targets);
+        if (targets.sequence.size() > statistic.size())
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA survey has fewer pairs than the survey library",
+                                        paths.survey);
+        targets.sequence.resize(statistic.size());
+        targets.charge.resize(statistic.size());
+        targets.proteins.resize(statistic.size());
+        // Each survey row must name its pair's target in the survey library (empty for a pair absent from it).
+        // A present pair with statistic 0 and a lost ID would otherwise pass as absent.
+        for (std::size_t k = 0; k < statistic.size(); ++k)
+        {
+          const std::string expected =
+            targets.sequence[k].empty() ? std::string() : targets.sequence[k] + "/" + std::to_string(targets.charge[k]);
+          if (tie[k] != CrossFitScorer::fnv1a(expected))
+            throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "The FASTA survey does not match the survey library at pair " + std::to_string(k), paths.survey);
+        }
+        statistic = Preparation::pooledStatistic(statistic, targets.sequence, targets.proteins);
+        say("FASTA prefilter: pooled statistic (charge siblings + 0.5 x protein top-3)");
+      }
       keep.emplace(statistic.size(), false);
       for (const auto k : Preparation::selectPairs(statistic, tie, options.prefilter_pairs)) (*keep)[k] = true;
       // The panel pairs are the leading precursors of the survey library. Keep them too.
@@ -357,21 +425,17 @@ namespace OpenMS::OpenDIA
         std::size_t seen = 0;
         std::string last;
         std::vector<bool>& keep;
-        const std::string& survey;
-        PanelPairs(std::size_t panel_precursors, std::vector<bool>& k, const std::string& s) : limit(panel_precursors), keep(k), survey(s) {}
+        PanelPairs(std::size_t panel_precursors, std::vector<bool>& k) : limit(panel_precursors), keep(k) {}
         void fragment(const FragmentView&, const PrecursorView& precursor) override
         {
           if (seen >= limit || precursor.id == last) return;
           last.assign(precursor.id.data(), precursor.id.size());
           ++seen;
           const auto pair = static_cast<std::size_t>(std::stoull(last) / 2);
-          if (pair >= keep.size())
-            throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA survey has fewer pairs than the survey library",
-                                          survey);
-          keep[pair] = true;
+          if (pair < keep.size()) keep[pair] = true;
         }
         void reset() override { seen = 0; last.clear(); }
-      } panel_pairs(Preparation::surveyPanelPrecursors(paths.candidates), *keep, paths.survey);
+      } panel_pairs(Preparation::surveyPanelPrecursors(paths.candidates), *keep);
       visitParquetLibrary(paths.candidates, panel_pairs);
       const auto kept = static_cast<std::size_t>(std::count(keep->begin(), keep->end(), true));
       std::size_t positive = static_cast<std::size_t>(std::count_if(statistic.begin(), statistic.end(), [](double s) { return s > 0.0; }));

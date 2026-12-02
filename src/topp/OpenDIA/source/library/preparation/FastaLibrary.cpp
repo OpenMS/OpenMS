@@ -372,34 +372,6 @@ namespace OpenMS::OpenDIA::Preparation
     return (cumulative_.back() + full + Constants::PROTON_MASS_U * charge) / charge;
   }
 
-  std::vector<FragmentIon> surveyFragments(const IonLadder& ladder, double min_mz, double max_mz)
-  {
-    const std::size_t n = ladder.size();
-    std::vector<FragmentIon> out;
-    const auto pick = [&](char type, int centre)
-    {
-      std::vector<FragmentIon> ions;
-      for (std::size_t o = 3; o + 1 <= n; ++o)
-      {
-        const double mz = ladder.ion(type, o, 1);
-        if (mz >= min_mz && mz <= max_mz) ions.push_back({mz, 1.0f, static_cast<std::int16_t>(o), 1, type});
-      }
-      std::stable_sort(ions.begin(), ions.end(), [centre](const FragmentIon& a, const FragmentIon& b)
-      {
-        const int da = std::abs(a.ordinal - centre), db = std::abs(b.ordinal - centre);
-        return da != db ? da < db : a.ordinal < b.ordinal;
-      });
-      for (const auto& ion : ions)
-      {
-        if (out.size() == SEARCH_FRAGMENTS) break;
-        out.push_back(ion);
-      }
-    };
-    pick('y', 7);
-    pick('b', 5);
-    return out;
-  }
-
   std::vector<FragmentIon> predictedFragments(const IonLadder& ladder, int precursor_charge, const std::vector<float>& ms2,
                                               double min_mz, double max_mz, std::size_t count)
   {
@@ -518,6 +490,40 @@ namespace OpenMS::OpenDIA::Preparation
     }
     std::sort(pairs.begin(), pairs.end());
     return pairs;
+  }
+
+  std::vector<double> pooledStatistic(const std::vector<double>& statistic, const std::vector<std::string>& sequence,
+                                      const std::vector<std::vector<std::string>>& proteins, double protein_weight)
+  {
+    const std::size_t n = statistic.size();
+    if (sequence.size() != n || proteins.size() != n) invalid("pooledStatistic: one sequence and protein list per pair", std::to_string(n));
+    std::unordered_map<std::string_view, double> sibling;
+    std::unordered_map<std::string_view, std::vector<double>> per_protein;
+    for (std::size_t k = 0; k < n; ++k)
+    {
+      if (sequence[k].empty()) continue;  // pair absent from the survey library
+      auto& s = sibling[sequence[k]];
+      s = std::max(s, statistic[k]);
+      for (const auto& p : proteins[k]) per_protein[p].push_back(statistic[k]);
+    }
+    std::unordered_map<std::string_view, double> evidence;
+    for (auto& [p, v] : per_protein)
+    {
+      const std::size_t top = std::min<std::size_t>(3, v.size());
+      std::partial_sort(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(top), v.end(), std::greater<>());
+      double sum = 0.0;
+      for (std::size_t i = 0; i < top; ++i) sum += v[i];
+      evidence[p] = top ? sum / static_cast<double>(top) : 0.0;
+    }
+    std::vector<double> out(n, 0.0);
+    for (std::size_t k = 0; k < n; ++k)
+    {
+      if (sequence[k].empty()) continue;
+      double e = 0.0;
+      for (const auto& p : proteins[k]) e = std::max(e, evidence[p]);
+      out[k] = sibling[sequence[k]] + protein_weight * e;
+    }
+    return out;
   }
 
   std::string modelPath(const PredictionSettings& settings, const std::string& name)
@@ -679,21 +685,47 @@ namespace OpenMS::OpenDIA::Preparation
       for (std::size_t m = 0; m < 2; ++m) add(2 * panel_pairs[i] + m, rows(2 * panel_pairs[i] + m, panel_ions[2 * i + m], PANEL_FRAGMENTS));
     }
     std::size_t dropped = 0;
-    for (std::size_t k = 0; k < candidates.pairs(); ++k)
     {
-      if (is_panel[k]) continue;
-      std::vector<FragmentIon> ions[2];
-      for (std::size_t m = 0; m < 2; ++m)
+      // PLAN_SURVEY V1: the top 6 predicted fragments for every pair (same model and rule as the final library,
+      // 6 instead of N), in batches; a pair whose member has none is dropped.
+      PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
+      constexpr std::size_t CHUNK = 50000;  // pairs
+      std::vector<std::size_t> todo;
+      for (std::size_t k = 0; k < candidates.pairs(); ++k)
+        if (!is_panel[k]) todo.push_back(k);
+      for (std::size_t begin = 0; begin < todo.size(); begin += CHUNK)
       {
-        const auto& f = candidates.peptidoforms[candidates.precursors[2 * k + m].peptidoform];
-        ions[m] = surveyFragments(IonLadder(AASequence::fromString(f.sequence)), fragments.min_mz, fragments.max_mz);
+        const std::size_t end = std::min(todo.size(), begin + CHUNK);
+        std::vector<std::string> sequences;
+        std::vector<int> charges;
+        for (std::size_t i = begin; i < end; ++i)
+          for (std::size_t m = 0; m < 2; ++m)
+          {
+            const auto& p = candidates.precursors[2 * todo[i] + m];
+            sequences.push_back(candidates.peptidoforms[p.peptidoform].sequence);
+            charges.push_back(p.charge);
+          }
+        const auto ms2 = predictMS2(model, sequences, charges, settings);
+        for (std::size_t i = begin; i < end; ++i)
+        {
+          const std::size_t k = todo[i];
+          std::vector<FragmentIon> ions[2];
+          for (std::size_t m = 0; m < 2; ++m)
+          {
+            const std::size_t j = 2 * (i - begin) + m;
+            ions[m] = predictedFragments(IonLadder(AASequence::fromString(sequences[j])), charges[j], ms2[j], fragments.min_mz,
+                                         fragments.max_mz, SEARCH_FRAGMENTS);
+          }
+          if (ions[0].empty() || ions[1].empty())
+          {
+            ++dropped;
+            continue;
+          }
+          for (std::size_t m = 0; m < 2; ++m) add(2 * k + m, rows(2 * k + m, ions[m], SEARCH_FRAGMENTS));
+        }
+        say(log, "FASTA survey library: predicted " + std::to_string(end) + "/" + std::to_string(todo.size()) + " pairs, seconds=" +
+                 std::to_string(since(start)));
       }
-      if (ions[0].empty() || ions[1].empty())
-      {
-        ++dropped;
-        continue;
-      }
-      for (std::size_t m = 0; m < 2; ++m) add(2 * k + m, rows(2 * k + m, ions[m], SEARCH_FRAGMENTS));
     }
     writer.close();
     say(log, "FASTA survey library: " + path + " precursors=" + std::to_string(writer.precursors()) + " panel_pairs=" +

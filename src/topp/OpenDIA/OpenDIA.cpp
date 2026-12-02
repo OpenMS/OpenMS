@@ -168,9 +168,10 @@ protected:
     setValidFormats_("lib", {"pqp", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs (PLAN_FASTA). "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
-                       "survey of every run with theoretical fragments that keeps the -prefilter_pairs best target-decoy pairs (by "
-                       "the larger co-elution of target and decoy, so both are treated alike), then PeptDeep fragment intensities "
-                       "for the kept pairs only. Cached in -library_cache. Needs a WITH_ONNX build", false);
+                       "survey of every run with the top 6 predicted fragments of every pair that keeps the -prefilter_pairs best target-decoy "
+                       "pairs (by the larger co-elution of target and decoy, so both are treated alike, pooled over charge siblings plus "
+                       "0.5 x the protein's top-3 mean), then the -fragments best PeptDeep fragments for the kept pairs. Cached in -library_cache. Needs a "
+                       "WITH_ONNX build", false);
     setValidFormats_("fasta", {"fasta"});
     registerStringOption_("enzyme", "<name>", "Trypsin/P", "FASTA library: digestion enzyme (OpenMS enzyme name)", false);
     registerIntOption_("missed_cleavages", "<n>", 1, "FASTA library: maximum missed cleavages", false);
@@ -196,8 +197,8 @@ protected:
     setMaxInt_("fragments", 99);
     registerDoubleOption_("fragment_min_mz", "<m/z>", 200.0, "FASTA library: minimum fragment m/z", false);
     registerDoubleOption_("fragment_max_mz", "<m/z>", 1800.0, "FASTA library: maximum fragment m/z", false);
-    registerIntOption_("prefilter_pairs", "<n>", 800000, "FASTA library: target-decoy pairs kept by the survey prefilter and predicted "
-                       "(0 = no prefilter, every candidate pair is predicted; default K* of DESIGN_K)", false);
+    registerIntOption_("prefilter_pairs", "<n>", 1600000, "FASTA library: target-decoy pairs kept by the survey prefilter and predicted "
+                       "(0 = no prefilter, every candidate pair is predicted; default K = 1.6M fixed compromise from PLAN_KSWEEP)", false);
     setMinInt_("prefilter_pairs", 0);
     registerStringOption_("instrument", "<name>", "auto", "FASTA library: PeptDeep instrument (auto: timsTOF for .d runs, SciexTOF for "
                           ".wiff, QE otherwise)", false);
@@ -211,6 +212,9 @@ protected:
                           "installed models", false, true);
     registerFlag_("survey_only", "Advanced: FASTA library: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
                   "(the log gives the full path, design stage)", true);
+    registerFlag_("survey_normalized", "Advanced: FASTA library: survey co-elution on fragments scaled to their own maximum (PLAN_SURVEY V2)", true);
+    registerFlag_("survey_features", "Advanced: FASTA library: also write <fasta stem>.survey.features.<key hash>.tsv (best survey candidate per "
+                  "precursor and run)", true);
     registerInputFile_("scoring_lib", "<file>", "", "Optional library (PQP or OpenDIA .parquet) with up to 12 scoring fragments per precursor "
                        "(same precursor IDs); default: the search fragments", false);
     setValidFormats_("scoring_lib", {"pqp", "parquet"});
@@ -577,6 +581,12 @@ protected:
       fo.prefilter_pairs = static_cast<std::size_t>(getIntOption_("prefilter_pairs"));
       fo.panel_pairs = options.calibration.panel_targets;
       fo.survey_only = getFlag_("survey_only");
+      fo.survey_features = getFlag_("survey_features");
+      if (fo.survey_features && fo.prefilter_pairs == 0 && !fo.survey_only)
+      {
+        writeLogInfo_("WARNING: -prefilter_pairs 0 runs no survey. -survey_features has no effect.");
+      }
+      options.survey_normalized_coelution = getFlag_("survey_normalized");
       writeLogInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                     (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
       const auto paths = OpenDIA::buildFastaLibrary(fo, inputs, options, [this](const std::string& line) { writeLogInfo_(line); });

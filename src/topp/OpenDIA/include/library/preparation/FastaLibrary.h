@@ -16,7 +16,7 @@
 
 /**
   FASTA in silico library (PLAN_FASTA): candidates from a FASTA with one pseudo-reversed decoy per target, cheap
-  coordinates (PeptDeep RT, CCS) for all of them, a survey library with theoretical fragments for the data-driven
+  coordinates (PeptDeep RT, CCS) for all of them, a survey library with the top 6 predicted fragments for the data-driven
   prefilter, and the final library with predicted fragment intensities for the kept pairs only.
 */
 namespace OpenMS::OpenDIA::Preparation
@@ -117,13 +117,6 @@ namespace OpenMS::OpenDIA::Preparation
   };
 
   /**
-    @brief The 6 theoretical survey fragments (PLAN_FASTA step 3): y1+ of ordinal 3 .. n-1 in [@p min_mz, @p max_mz],
-    the 6 closest to ordinal 7 (lower first on ties), topped up with b1+ (ordinal 3 .. n-1, closest to 5, lower first).
-    Intensity 1, in selection order.
-  */
-  std::vector<FragmentIon> surveyFragments(const IonLadder& ladder, double min_mz, double max_mz);
-
-  /**
     @brief Final fragments from a PeptDeep MS2 prediction (8 channels per cleavage, b/y at z = 1, 2 first): ordinal >= 3,
     fragment charge <= max(1, min(2, z - 1)), m/z in range, intensity > 0; the top @p count by intensity (ties: lower
     m/z), in that order.
@@ -158,6 +151,17 @@ namespace OpenMS::OpenDIA::Preparation
   */
   std::vector<std::uint32_t> selectPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie, std::size_t keep);
 
+  /**
+    @brief PLAN_SURVEY +pool: per pair, the largest @p statistic over the pairs with the same target modified sequence
+    (charge siblings) plus @p protein_weight x the protein evidence, the largest over the pair's proteins of the mean
+    of that protein's top 3 pair statistics. @p sequence and @p proteins are the target's, per pair (label-free
+    attributes: the result is a symmetric function of each pair's max(target, decoy)). A pair with an empty @p sequence
+    (absent from the survey library) gets 0 and contributes nothing; a present pair with statistic 0 may be lifted by its
+    siblings and proteins.
+  */
+  std::vector<double> pooledStatistic(const std::vector<double>& statistic, const std::vector<std::string>& sequence,
+                                      const std::vector<std::vector<std::string>>& proteins, double protein_weight = 0.5);
+
   /// PeptDeep settings of a FASTA library.
   struct PredictionSettings
   {
@@ -185,8 +189,8 @@ namespace OpenMS::OpenDIA::Preparation
                           const std::function<void(const std::string&)>& log = {});
 
   /**
-    @brief Write the survey library: every pair with survey fragments, except the @p panel pairs, which come first and
-    have their top 6 predicted fragments (so the identification-free calibration sees intensities). The footer key
+    @brief Write the survey library: every pair with its top 6 predicted fragments (PLAN_SURVEY V1). The @p panel pairs
+    (at least 5 fragments per member, for the identification-free calibration) come first; the footer key
     opendia.fasta.panel_precursors holds the number of leading panel precursors.
   */
   void writeSurveyLibrary(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel, const PredictionSettings& settings,

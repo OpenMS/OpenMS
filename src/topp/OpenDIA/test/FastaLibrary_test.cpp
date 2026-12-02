@@ -98,21 +98,6 @@ namespace
 
   void fragmentRuleTests()
   {
-    // Survey fragments: y1+ ordinal 3..n-1, 6 closest to 7 (lower first), then b1+ closest to 5.
-    const P::IonLadder long_ladder(AASequence::fromString("AAAAAAAAAAAAAAAAAAAK"));  // n = 20
-    const auto survey = P::surveyFragments(long_ladder, 0.0, 1e9);
-    require(survey.size() == 6, "six survey fragments");
-    const std::vector<int> expected{7, 6, 8, 5, 9, 4};
-    for (std::size_t i = 0; i < 6; ++i) require(survey[i].type == 'y' && survey[i].ordinal == expected[i], "survey y order");
-    const P::IonLadder short_ladder(AASequence::fromString("AAAAAK"));  // n = 6: y3..y5 only, then b5, b4, b3
-    const auto top_up = P::surveyFragments(short_ladder, 0.0, 1e9);
-    require(top_up.size() == 6, "survey top-up to six");
-    require(top_up[0].type == 'y' && top_up[2].type == 'y' && top_up[3].type == 'b' && top_up[3].ordinal == 5 && top_up[5].ordinal == 3,
-            "survey b top-up order");
-    // m/z range applies.
-    const auto ranged = P::surveyFragments(long_ladder, 0.0, long_ladder.ion('y', 6, 1) + 0.01);
-    require(std::all_of(ranged.begin(), ranged.end(), [&](const auto& f) { return f.mz <= long_ladder.ion('y', 6, 1) + 0.01; }), "survey m/z range");
-
     // Predicted fragments: 8 channels per cleavage; z <= max(1, min(2, z_prec - 1)); ordinal >= 3; top N by intensity.
     const std::size_t n = 10;
     const P::IonLadder ladder(AASequence::fromString("AAAAAAAAAK"));
@@ -326,6 +311,18 @@ namespace
     require(P::selectPairs(s, tie, 0) == std::vector<std::uint32_t>({0, 1, 2, 3, 4}), "K = 0 keeps every pair");
     require(P::selectPairs(s, tie, 2) == std::vector<std::uint32_t>({3, 4}), "top K, ties by hash");
     require(P::selectPairs(s, tie, 10) == std::vector<std::uint32_t>({1, 2, 3, 4}), "S = 0 pairs are never kept");
+    // pooledStatistic: sibling max over the same modified sequence, plus 0.5 x the protein's top-3 mean; absent pairs
+    // (empty sequence) stay 0.
+    {
+      const std::vector<double> st{1.0, 3.0, 0.0, 2.0, 5.0};
+      const std::vector<std::string> seq{"PEPTIDEK", "PEPTIDEK", "OTHERK", "THIRDK", ""};
+      const std::vector<std::vector<std::string>> prot{{"A"}, {"A"}, {"A", "B"}, {"B"}, {"A"}};
+      const auto pooled = P::pooledStatistic(st, seq, prot, 0.5);
+      // protein A: top-3 of {1, 3, 0} = 4/3; B: {0, 2} = 1.
+      require(std::abs(pooled[0] - (3.0 + 0.5 * 4.0 / 3.0)) < 1e-12 && std::abs(pooled[1] - pooled[0]) < 1e-12, "siblings share the max");
+      require(std::abs(pooled[2] - (0.0 + 0.5 * 4.0 / 3.0)) < 1e-12, "a pair takes its best protein");
+      require(std::abs(pooled[3] - (2.0 + 0.5 * 1.0)) < 1e-12 && pooled[4] == 0.0, "absent pairs stay 0");
+    }
   }
 
   void writerTests(const fs::path& dir)
