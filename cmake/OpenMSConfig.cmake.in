@@ -56,6 +56,10 @@
 ###                                         directories of this installation
 ###   OPENMS_TOOL_MACROS_FILE               the TOPP tool macros of the CLI layer (empty
 ###                                         without it), see below
+###   OPENMS_TOOL_REGISTRY_DESTINATION      where this installation keeps its TOPP tool
+###                                         registries, as an install destination relative to
+###                                         its prefix (share/OpenMS/TOOLS by default): the
+###                                         default of openms_install_tool_registry()
 ###
 ### Functions: requesting the component CLI (COMPONENTS or OPTIONAL_COMPONENTS) of an
 ### installation with the CLI layer also includes the TOPP tool macros
@@ -313,6 +317,11 @@ unset(_openms_known_components)
 # registry (share/OpenMS/TOOLS/<project>.tsv) that ToolHandler lists them from. Included for
 # a project that requests the component CLI, which is what builds TOPP tools; they define
 # functions only.
+## The install destination of the registries (the core installs its own to
+## <INSTALL_SHARE_DIR>/TOOLS, src/CMakeLists.txt): relative, like the install destinations of a
+## consumer, so that a project installed into the prefix of OpenMS (also with --prefix, DESTDIR or
+## a staging prefix) puts its registry next to the one of OpenMS, where ToolHandler reads it.
+set(OPENMS_TOOL_REGISTRY_DESTINATION "@INSTALL_SHARE_DIR@/TOOLS")
 set(OPENMS_TOOL_MACROS_FILE "")
 if(OpenMS_CLI_FOUND AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TOOL_MACROS_FILE@")
   set(OPENMS_TOOL_MACROS_FILE "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TOOL_MACROS_FILE@")

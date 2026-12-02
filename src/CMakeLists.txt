@@ -110,7 +110,8 @@ endif()
 # OPENMS_INSTALL_DATA_PATH in src/openms/configh.cmake). The GUI layer (OpenMS-TOPP-GUI)
 # adds OpenMS-GUI.tsv for its TOPP tools ExecutePipeline and ImageCreator, and other add-ons
 # a file named after them, with the same macros (installed with the CMake package, see
-# cmake/topp_tool_macros.cmake).
+# cmake/topp_tool_macros.cmake), into the same directory: the package exports it as
+# OPENMS_TOOL_REGISTRY_DESTINATION (cmake/OpenMSConfig.cmake.in), so keep the two in step.
 #------------------------------------------------------------------------------
 if(NOT OPENMS_USE_INSTALLED_LIBRARY)
   openms_write_tool_registry("${OPENMS_TOOL_REGISTRY_BUILD_FILE}")

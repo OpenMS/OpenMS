@@ -9,6 +9,7 @@ option(EXPECT_GUI "The build tree has the stub OpenMSGUI package, so the GUI com
 option(REQUIRE_CLI "Require the CLI component, which a WITH_CLI=OFF build tree has to refuse" OFF)
 option(REQUIRE_GUI "Require the GUI component, which a build tree without the GUI package has to refuse" OFF)
 option(NO_COMPONENTS "Do not request any component: the GUI layer is then provided without its package configuration" OFF)
+set(EXPECT_REGISTRY_DESTINATION "share/OpenMS/TOOLS" CACHE STRING "Where the build tree's package says its registries are installed")
 
 ## each has to fail: the driving test passes on the reason OpenMSConfig.cmake gives
 if(REQUIRE_CLI)
@@ -52,6 +53,12 @@ else()
   endforeach()
 endif()
 
+## where the installation keeps its TOPP tool registries (the INSTALL_SHARE_DIR of the build)
+if(NOT OPENMS_TOOL_REGISTRY_DESTINATION STREQUAL EXPECT_REGISTRY_DESTINATION)
+  message(FATAL_ERROR "the build tree's package sets OPENMS_TOOL_REGISTRY_DESTINATION="
+                      "'${OPENMS_TOOL_REGISTRY_DESTINATION}', expected '${EXPECT_REGISTRY_DESTINATION}'")
+endif()
+
 ## The TOPP tool macros belong to the CLI layer: named by OPENMS_TOOL_MACROS_FILE whenever
 ## the layer is there, included only for a project that requests the component CLI, and
 ## gone with the layer (no stale copy of an earlier configuration of the build tree).
@@ -81,6 +88,9 @@ if(EXPECT_CLI)
     if(NOT _entries STREQUAL "ProbeTool\tUtilities")
       message(FATAL_ERROR "the TOPP tool macros of the package wrote '${_entries}' to ${_registry}")
     endif()
+    ## installed with the default destination: next to the stub's OpenMS.tsv
+    ## (PackageLayers_registries_* install both)
+    openms_install_tool_registry("${_registry}" COMPONENT probe_registry)
   endif()
 else()
   if(NOT OPENMS_TOOL_MACROS_FILE STREQUAL "" OR EXISTS "${_tool_macros_file}")

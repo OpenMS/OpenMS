@@ -148,9 +148,11 @@ openms_install_tool_registry("${registry}" COMPONENT Applications)
 - `openms_write_tool_registry(<file>.tsv [TOOLS <name>...])` writes the declared tools, ordered by name (with `TOOLS`
   only the given ones, e.g. for tools that go into different install components); without any tool it writes no
   file.
-- `openms_install_tool_registry(<file>.tsv COMPONENT <component> [DESTINATION <dir>])` installs it into
-  `share/OpenMS/TOOLS` of the installation prefix (or into `<dir>`), where `ToolHandler` finds it when the project is
-  installed into the prefix of OpenMS.
+- `openms_install_tool_registry(<file>.tsv COMPONENT <component> [DESTINATION <dir>])` installs it where the OpenMS
+  installation keeps its own registries (`OPENMS_TOOL_REGISTRY_DESTINATION`, relative to the installation prefix:
+  `share/OpenMS/TOOLS` unless OpenMS was configured with another `INSTALL_SHARE_DIR`), or into `<dir>`. Installed into
+  the prefix of OpenMS, the project's registry is then next to those of OpenMS: `ToolHandler` reads only the first
+  directory that holds a registry, so a registry anywhere else is not read.
 
 Every part of an installation registers its tools with a file of its own, so the file names must not collide:
 `OpenMS.tsv` and `OpenMS-TOPP.tsv` belong to OpenMS and `OpenMS-GUI.tsv` to OpenMS-TOPP-GUI; name the file of your project

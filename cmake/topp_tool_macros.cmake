@@ -30,6 +30,11 @@
 #   openms_install_tool_registry("${PROJECT_BINARY_DIR}/share/OpenMS/TOOLS/MyProject.tsv"
 #                                COMPONENT Applications)
 #
+# Installed into the prefix of OpenMS, the registry lands where OpenMS keeps its own
+# (OPENMS_TOOL_REGISTRY_DESTINATION of the package, share/OpenMS/TOOLS unless OpenMS was
+# configured with another INSTALL_SHARE_DIR): ToolHandler reads the first directory that holds
+# a registry, so a registry anywhere else would not be read.
+#
 # ToolHandler reads every *.tsv in share/OpenMS/TOOLS, so each part of an installation
 # registers its tools with a file of its own there. The file names are part of that
 # contract, because files of the same name overwrite each other when installed into one
@@ -194,10 +199,13 @@ endfunction()
 # openms_install_tool_registry(<file> COMPONENT <component> [DESTINATION <dir>])
 #
 # Install a registry written by openms_write_tool_registry() with the install component
-# <component> (the one that installs the tools it lists) into share/OpenMS/TOOLS of the
-# installation prefix, or into <dir>: where ToolHandler looks for it, next to the registries
-# of the other parts of the installation. Call it after openms_write_tool_registry(); when
-# that wrote no file (no tools declared), nothing is installed.
+# <component> (the one that installs the tools it lists) into the directory of the registries
+# of the installation prefix, next to those of the other parts of the installation: <dir>,
+# else OPENMS_TOOL_REGISTRY_DESTINATION (set by the OpenMS CMake package: where that OpenMS
+# installation keeps its registry, relative to its prefix unless OpenMS was configured with an
+# absolute INSTALL_SHARE_DIR), else share/OpenMS/TOOLS. Call it after
+# openms_write_tool_registry(); when that wrote no file (no tools declared), nothing is
+# installed.
 function(openms_install_tool_registry file)
   cmake_parse_arguments(PARSE_ARGV 1 _registry "" "COMPONENT;DESTINATION" "")
   if(_registry_UNPARSED_ARGUMENTS OR NOT _registry_COMPONENT)
@@ -205,7 +213,11 @@ function(openms_install_tool_registry file)
                         "openms_install_tool_registry(<file> COMPONENT <component> [DESTINATION <dir>])")
   endif()
   if(NOT _registry_DESTINATION)
-    set(_registry_DESTINATION share/OpenMS/TOOLS)
+    if(OPENMS_TOOL_REGISTRY_DESTINATION)
+      set(_registry_DESTINATION "${OPENMS_TOOL_REGISTRY_DESTINATION}")
+    else()
+      set(_registry_DESTINATION share/OpenMS/TOOLS)
+    endif()
   endif()
   if(NOT EXISTS "${file}")
     return()
