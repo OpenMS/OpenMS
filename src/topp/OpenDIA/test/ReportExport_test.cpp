@@ -412,7 +412,9 @@ namespace
     const auto wide = readParquet(bounded / "peptide_matrix.parquet");
     const ParquetColumnReader& reader = wide->reader;
     require(reader.rows() == 8200 && reader.rowGroups() >= 3, "multiple bounded row groups");
-    const std::size_t run_a = *reader.fieldIndex("runA");
+    const auto run_a_index = reader.fieldIndex("runA");
+    require(run_a_index.has_value(), "Missing Parquet column runA");
+    const std::size_t run_a = *run_a_index;
     for (std::size_t i = 0; i < reader.rowGroups(); ++i) require(reader.readRowGroup(i, {run_a})[0].double_values.size() <= 4096, "row group cap");
     require(strings(wide, "modified_sequence")->GetString(8199) == "PEPTIDE_8199" && doubles(wide, "runA")->Value(8199) == 8199, "multi-batch row order and numeric round trip");
     noPartials(bounded);
