@@ -179,8 +179,9 @@ filter reports and quantities, not the underlying candidate evidence.
   pi0 estimation and probit local-FDR estimation. Unestimable contexts are null with explicit warnings, without a
   substitute estimator. Successful contexts/runs remain available. Reusing the established method is not an empirical
   guarantee of true FDR calibration on every OpenDIA dataset.
-- Quantities are **raw integrated MS2 areas summed without normalization, imputation or MaxLFQ**. Missing matrix
-  cells are `NA`/null. A genuinely measured zero stays zero. Matrices contain targets only.
+- Quantities are **raw integrated MS2 areas summed without normalization, imputation or MaxLFQ**. On diaPASEF, each
+  fragment value in a scan is the sum of the points inside its m/z and 1/K0 window, so these areas are on a different
+  scale than the areas of OpenDIA versions that used the most intense point. Missing matrix cells are `NA`/null. A genuinely measured zero stays zero. Matrices contain targets only.
 
 OpenDIA supplies opaque QPX feature IDs generated from run name, original precursor ID and candidate row, avoiding
 rounded-RT collisions. The producer composite is recorded in the footer and checked independently of QPX's default
