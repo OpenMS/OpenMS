@@ -879,6 +879,19 @@ START_SECTION([EXTRA] tableOfColumns - int8 and list of int64 and binary columns
   // int8 is range-checked
   small.int64_values = {128, 0};
   TEST_TRUE(ArrowIOHelpers::tableOfColumns({small}, 2, 4) == nullptr)
+  // A UTF8 value must be valid UTF-8 (a BINARY value can hold any bytes).
+  Column text;
+  text.name = "text";
+  text.type = Column::Type::UTF8;
+  text.utf8_values = {"ok", std::string("\xff\xfe")};
+  TEST_TRUE(ArrowIOHelpers::tableOfColumns({text}, 2, 4) == nullptr)
+  Column texts;
+  texts.name = "texts";
+  texts.type = Column::Type::UTF8_LIST;
+  texts.utf8_lists = {{"ok"}, {std::string("\xc3")}};
+  TEST_TRUE(ArrowIOHelpers::tableOfColumns({texts}, 2, 4) == nullptr)
+  blob.utf8_values = {std::string("\xff\xfe"), ""};
+  TEST_TRUE(ArrowIOHelpers::tableOfColumns({blob}, 2, 4) != nullptr)
 }
 END_SECTION
 

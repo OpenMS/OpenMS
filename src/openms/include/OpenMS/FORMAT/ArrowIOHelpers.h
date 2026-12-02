@@ -175,7 +175,7 @@ namespace ArrowIOHelpers
     @param[in] columns The columns, each with @p rows entries
     @param[in] rows The number of rows
     @param[in] threads The columns are built in parallel on this number of threads (OpenMP)
-    @return the table, or null on an Arrow error (logged)
+    @return the table, or null on an Arrow error, e.g. a UTF8 value that is not valid UTF-8 (logged)
     @throws Exception::IllegalArgument if a column has another number of rows
   */
   OPENMS_DLLAPI std::shared_ptr<arrow::Table> tableOfColumns(
@@ -195,7 +195,7 @@ namespace ArrowIOHelpers
     @param[in] columns The columns, each with @p rows entries, each name once
     @param[in] rows The number of rows
     @param[in] threads The columns are built in parallel on this number of threads (OpenMP)
-    @return the table, or null on an Arrow error (logged)
+    @return the table, or null on an Arrow error, e.g. a UTF8 value that is not valid UTF-8 (logged)
     @throws Exception::IllegalArgument if a column has another number of rows, a name is twice in @p columns, a
             non-nullable field of @p schema has no column, or a column has another type than its field (apart from the
             nullability of nested fields)

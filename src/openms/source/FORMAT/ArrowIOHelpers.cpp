@@ -1038,6 +1038,8 @@ namespace
       try
       {
         status[i] = buildParquetColumn(columns[i], rows, fields[i], arrays[i]);
+        // The builders do not check the bytes of a UTF8 value: a full validation refuses a value that is not UTF-8.
+        if (status[i].ok()) { status[i] = arrays[i]->ValidateFull(); }
       }
       catch (const std::exception& e) // (an exception must not leave the parallel region)
       {
