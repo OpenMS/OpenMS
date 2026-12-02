@@ -9,8 +9,11 @@ import pytest
 import pyopenms as poms
 
 
+from test_data_paths import get_class_test_data_dir
+
+
 def _data(name):
-    return os.path.join(os.path.dirname(__file__), "..", "..", "..", "tests", "class_tests", "openms", "data", name)
+    return os.path.join(get_class_test_data_dir(), name)
 
 
 def _load(name):
@@ -55,6 +58,8 @@ def test_load_fastag_and_values():
     assert run.getMetric("MS:4000007").matrix == [[1.0, 2.0, 3.0], [4.0, 5.0, 6.5]]
     assert run.getMetric("MS:4000003").value_type == poms.MzQC.ValueType.OTHER
     assert run.getMetric("MS:4000003").json == "true"
+    values = _load("MzQCFile_values.mzQC")
+    assert values == values  # NaN equals NaN in MzQC comparisons
 
 
 def test_load_invalid():

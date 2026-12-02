@@ -67,12 +67,13 @@ Reading mzQC files
 ------------------
 
 :py:meth:`~.MzQCFile.load()` reads any mzQC 1.0 file (written by OpenMS or by other tools) into an
-:py:class:`~.MzQC` object and checks it against the mzQC 1.0.0 schema. Its attributes mirror the JSON
+:py:class:`~.MzQC` object and checks it against the rules of the mzQC 1.0.0 JSON schema (not against the
+controlled vocabularies). Its attributes mirror the JSON
 members: ``run_qualities`` and ``set_qualities`` hold the metrics of single runs and of sets of runs, each with
 its ``metadata`` (``label``, ``input_files``, ``analysis_software``) and its ``quality_metrics``. A metric is a
 controlled vocabulary term (``accession``, ``name``) with ``units`` and a value whose shape ``value_type`` gives:
 a single value or an n-tuple in ``value``, a table in ``table`` (pairs of column key and values, read one column
-with ``getColumn()``), a matrix in ``matrix``.
+with ``getColumn()``), a matrix in ``matrix`` and anything else (e.g. a boolean) as JSON text in ``json``.
 
 .. code-block:: python
     :linenos:
@@ -86,6 +87,10 @@ with ``getColumn()``), a matrix in ``matrix``.
         for metric in run.quality_metrics:
             if metric.value_type == oms.MzQC.ValueType.TABLE:
                 print(" ", metric.accession, metric.name, "table with columns", [c[0] for c in metric.table])
+            elif metric.value_type == oms.MzQC.ValueType.MATRIX:
+                print(" ", metric.accession, metric.name, "matrix", metric.matrix)
+            elif metric.value_type == oms.MzQC.ValueType.OTHER:
+                print(" ", metric.accession, metric.name, metric.json)
             else:
                 print(" ", metric.accession, metric.name, metric.value)
 

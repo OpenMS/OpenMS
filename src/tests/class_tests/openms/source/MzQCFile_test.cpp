@@ -89,20 +89,6 @@ std::string replaced(std::string text, const std::string& from, const std::strin
   return text.replace(pos, from.size(), to);
 }
 
-// Removes the metrics with a non-finite value, which DataValue::operator== cannot compare (NaN != NaN)
-void removeNonFinite(MzQC& mzqc)
-{
-  for (auto& q : mzqc.run_qualities)
-  {
-    std::vector<MzQC::QualityMetric> finite;
-    for (const auto& m : q.quality_metrics)
-    {
-      if (m.accession != "MS:4000006" && m.accession != "MS:4000126" && m.accession != "MS:4000127" && m.accession != "MS:4000128") finite.push_back(m);
-    }
-    q.quality_metrics = finite;
-  }
-}
-
 START_TEST(MzQCFile, "$Id$")
 
 /////////////////////////////////////////////////////////////
@@ -352,6 +338,24 @@ START_SECTION([EXTRA] load: checks against the mzQC 1.0.0 schema)
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": {"a": [1, 2], "b": [1]})")),
              parseMessage(metric + "/value/b: table columns differ in length (1 values, 'a' has 2)", tmp))
 
+  // the length rules hold whatever the values (mixed types are otherwise kept as JSON text)
+  TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": [[1], ["a", "b"]])")), parseMessage(metric + "/value/1: matrix rows differ in length (2 values, row 0 has 1)", tmp))
+  TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": {"a/b": [1], "c": [2, "x"]})")),
+             parseMessage(metric + "/value/c: table columns differ in length (2 values, 'a/b' has 1)", tmp))
+  TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": {"c": [1, 2], "a/b~": [1]})")),
+             parseMessage(metric + "/value/a~1b~0: table columns differ in length (1 values, 'c' has 2)", tmp)) // JSON pointer escapes
+
+  // bare non-finite tokens are numbers, not strings; a string like the internal marker stays a string
+  TEST_EQUAL(loadError(tmp, replaced(valid, R"("label": "r")", R"("label": NaN)")),
+             parseMessage("/mzQC/runQualities/0/metadata/label: expected a string, found number (NaN or Infinity)", tmp))
+  {
+    std::ofstream os(tmp, std::ios::binary);
+    os << replaced(valid, R"("value": 1)", R"("value": ["\u0001NaN", "Infinity"])");
+  }
+  MzQC strings;
+  MzQCFile().load(tmp, strings);
+  TEST_EQUAL(strings.run_qualities[0].quality_metrics[0].value.valueType(), DataValue::STRING_LIST)
+
   // invalid JSON
   TEST_EQUAL(loadError(tmp, replaced(valid, R"("value": 1)", R"("value": 1,)")).substr(0, 14), "Invalid JSON: ")
   TEST_EQUAL(loadError(tmp, "").substr(0, 14), "Invalid JSON: ")
@@ -370,19 +374,17 @@ START_SECTION(void store(const std::string& filename, const MzQC& mzqc) const)
     NEW_TMP_FILE(tmp)
     MzQCFile().store(tmp, original);
     MzQCFile().load(tmp, reloaded);
+    TEST_TRUE(original == original) // also with NaN values
+    TEST_TRUE(original == reloaded)
     if (name == "MzQCFile_values.mzQC")
     {
-      // non-finite values: compared one by one, as NaN != NaN
       const MzQC::Quality& run = reloaded.run_qualities[0];
       TEST_TRUE(std::isnan(static_cast<double>(run.getMetric("MS:4000127").value)))
       TEST_EQUAL(static_cast<double>(run.getMetric("MS:4000128").value), -std::numeric_limits<double>::infinity())
       TEST_EQUAL(run.getMetric("MS:4000126").value.toDoubleList()[3], -std::numeric_limits<double>::infinity())
       TEST_EQUAL(run.getMetric("MS:4000006").getColumn("UO:0000191").toDoubleList()[1], std::numeric_limits<double>::infinity())
-      removeNonFinite(original);
-      removeNonFinite(reloaded);
     }
-    TEST_TRUE(original == reloaded)
-    // DataValue::operator== compares doubles with a tolerance; the numbers are written exactly
+    // the numbers are written exactly
     if (name == "MzQCFile_FASTag.mzQC")
     {
       TEST_EQUAL(reloaded.run_qualities[0].getMetric("MS:4000063").getColumn("UO:0000191").toDoubleList()[1], 0.697841726618705)

@@ -12,6 +12,8 @@
 ///////////////////////////
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/FORMAT/MzQC.h>
+
+#include <limits>
 ///////////////////////////
 
 using namespace OpenMS;
@@ -137,6 +139,19 @@ START_SECTION(bool operator==(const MzQC& rhs) const)
   unit.accession = "UO:0000189";
   b.run_qualities[0].quality_metrics[0].units.push_back(unit);
   TEST_FALSE(a == b)
+
+  // doubles compare exactly, NaN equals NaN
+  MzQC::CVParameter x;
+  x.setValue(DataValue(std::numeric_limits<double>::quiet_NaN()));
+  TEST_TRUE(x == x)
+  MzQC::CVParameter y;
+  y.setValue(DataValue(DoubleList{1.0, std::numeric_limits<double>::quiet_NaN()}));
+  TEST_TRUE(y == y)
+  MzQC::CVParameter z = y;
+  z.setValue(DataValue(DoubleList{1.0000001, std::numeric_limits<double>::quiet_NaN()}));
+  TEST_FALSE(y == z)
+  z.setValue(DataValue(IntList{1, 2}));
+  TEST_FALSE(y == z)
 }
 END_SECTION
 

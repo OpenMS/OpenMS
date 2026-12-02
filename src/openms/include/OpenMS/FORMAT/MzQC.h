@@ -30,8 +30,10 @@ namespace OpenMS
 
     Metric values come in the shapes the mzQC specification defines (see ValueType): a single value, an n-tuple, a
     table or a matrix. Strings and numbers are held as DataValue (integers as INT_VALUE or INT_LIST, other numbers as
-    DOUBLE_VALUE or DOUBLE_LIST, so a column of charges stays integral). NaN and (-)Infinity, which the specification
-    recommends to write as the bare JavaScript tokens, are held as non-finite doubles.
+    DOUBLE_VALUE or DOUBLE_LIST, so a column of charges stays integral). Lists with an integer beyond the 32 bit range of
+    IntList, and single integers beyond 64 bit, are held as doubles (exact up to 2^53). NaN and (-)Infinity, which the
+    specification recommends to write as the bare JavaScript tokens, are held as non-finite doubles. Booleans, which
+    DataValue cannot hold, are kept as JSON text (ValueType::OTHER).
 
     Accessions are kept as written: PSI-MS terms (@em MS:) and the legacy terms of the former QC vocabulary (@em QC:),
     which older files and OpenMS' QCCalculator use, are both accepted. The two are not interchangeable: the PSI-MS
@@ -52,7 +54,7 @@ namespace OpenMS
       N_TUPLE,      ///< an array of strings or of numbers, in @p value (STRING_LIST, INT_LIST or DOUBLE_LIST)
       TABLE,        ///< an object of columns of equal length, in @p table (one list per column, in file order)
       MATRIX,       ///< an array of rows of equal length and one value type, in @p matrix (one list per row)
-      OTHER         ///< any other JSON value (e.g. a boolean, null or an array of mixed types), as JSON text in @p json
+      OTHER         ///< any other JSON value, as JSON text in @p json: a boolean (DataValue has no boolean type), null, nested objects, arrays of mixed types
     };
 
     /**
@@ -88,7 +90,13 @@ namespace OpenMS
       */
       const DataValue& getColumn(const std::string& key) const;
 
-      bool operator==(const CVParameter& rhs) const = default;
+      /**
+        @brief Equality of all members
+
+        Unlike DataValue::operator==, doubles are compared exactly and NaN equals NaN, so that a document with
+        non-finite values equals itself and its stored and reloaded copy.
+      */
+      bool operator==(const CVParameter& rhs) const;
     };
 
     /// A quality metric: a CV parameter with optional units (one per column for a table)

@@ -21,8 +21,8 @@ namespace OpenMS
       @brief File adapter for mzQC files used to load and store mzQC files
 
       load() reads an mzQC 1.0 file (https://hupo-psi.github.io/mzQC/) into an MzQC object, store(const std::string&, const MzQC&)
-      writes one. The first store() overload computes a fixed set of metrics (legacy QC: accessions) from an experiment, as
-      QCCalculator does.
+      writes one. The store() overload that takes an experiment computes a fixed set of metrics (legacy QC: accessions)
+      from it, as QCCalculator does.
 
       @ingroup FileIO
   */
@@ -43,7 +43,9 @@ namespace OpenMS
       of URIs and of the creation date is not checked either (JSON Schema draft-07 treats formats as annotations).
 
       Each JSON value is converted as described for MzQC::ValueType; the bare tokens NaN, Infinity and -Infinity, which
-      the specification recommends for non-finite numbers, are read as such.
+      the specification recommends for non-finite numbers, are read as such. Of a CV parameter, only accession, name,
+      description and value are kept (plus unit, version and uri where the schema defines them); further members, which
+      the schema allows, are not. Numbers beyond the range of a double (e.g. 1e400) are rejected by the JSON parser.
 
       @param[in] filename The mzQC file
       @param[out] mzqc The content of the file (previous content is replaced)

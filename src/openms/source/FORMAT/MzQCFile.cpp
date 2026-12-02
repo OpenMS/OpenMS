@@ -40,9 +40,12 @@ namespace OpenMS
     using OrderedJSON = nlohmann::ordered_json;
 
     // The mzQC specification recommends the bare JavaScript tokens NaN, Infinity and -Infinity for non-finite numbers,
-    // which JSON (and nlohmann::json) does not allow. Before parsing, they are replaced by strings made of a control
-    // character (that does not occur in mzQC text) and the token; after writing, these strings become bare tokens again.
-    const char NON_FINITE_MARK = '\x01';
+    // which JSON (and nlohmann::json) does not allow. Before parsing, they are replaced by strings made of a marker
+    // (control characters that do not occur in mzQC text) and the token; after writing, these strings become bare
+    // tokens again. String members (label, name, ...) holding a marked string are rejected, so a bare token cannot pass
+    // as a string.
+    const std::string NON_FINITE_MARK = "\x01\x02mzQC:";             // the marker as parsed
+    const std::string NON_FINITE_MARK_JSON = "\\u0001\\u0002mzQC:"; // the marker as JSON text (as nlohmann writes it)
     const std::array<std::string, 3> NON_FINITE_TOKENS = {"-Infinity", "Infinity", "NaN"};
 
     // Replaces the bare tokens NaN, Infinity and -Infinity outside of JSON strings by marked strings
@@ -78,7 +81,7 @@ namespace OpenMS
         {
           if (text.compare(i, token.size(), token) == 0)
           {
-            out += "\"\\u0001" + token + "\"";
+            out += "\"" + NON_FINITE_MARK_JSON + token + "\"";
             i += token.size() - 1;
             replaced = true;
             break;
@@ -94,7 +97,7 @@ namespace OpenMS
     {
       for (const auto& token : NON_FINITE_TOKENS)
       {
-        const std::string quoted = "\"\\u0001" + token + "\"";
+        const std::string quoted = "\"" + NON_FINITE_MARK_JSON + token + "\"";
         for (Size pos = text.find(quoted); pos != std::string::npos; pos = text.find(quoted, pos + token.size()))
         {
           text.replace(pos, quoted.size(), token);
@@ -106,8 +109,8 @@ namespace OpenMS
     // Is @p s a marked non-finite number? If so, @p d is set to it.
     bool isNonFinite(const std::string& s, double& d)
     {
-      if (s.size() < 2 || s[0] != NON_FINITE_MARK) return false;
-      const std::string_view token(s.data() + 1, s.size() - 1);
+      if (s.compare(0, NON_FINITE_MARK.size(), NON_FINITE_MARK) != 0) return false;
+      const std::string_view token(s.data() + NON_FINITE_MARK.size(), s.size() - NON_FINITE_MARK.size());
       if (token == "NaN") d = std::numeric_limits<double>::quiet_NaN();
       else if (token == "Infinity") d = std::numeric_limits<double>::infinity();
       else if (token == "-Infinity") d = -std::numeric_limits<double>::infinity();
@@ -118,9 +121,22 @@ namespace OpenMS
     // A double as JSON (non-finite numbers as marked strings)
     OrderedJSON doubleToJSON(double d)
     {
-      if (std::isnan(d)) return std::string(1, NON_FINITE_MARK) + "NaN";
-      if (std::isinf(d)) return std::string(1, NON_FINITE_MARK) + (d > 0 ? "Infinity" : "-Infinity");
+      if (std::isnan(d)) return NON_FINITE_MARK + "NaN";
+      if (std::isinf(d)) return NON_FINITE_MARK + (d > 0 ? "Infinity" : "-Infinity");
       return d;
+    }
+
+    // A member name as JSON pointer token (RFC 6901: ~ as ~0, / as ~1)
+    std::string pointerToken(const std::string& key)
+    {
+      std::string token;
+      for (const char c : key)
+      {
+        if (c == '~') token += "~0";
+        else if (c == '/') token += "~1";
+        else token += c;
+      }
+      return token;
     }
 
     // Kind of a JSON scalar as held in a DataValue
@@ -282,7 +298,7 @@ namespace OpenMS
         {
           bool known = false;
           for (const auto& name : allowed) known = known || (item.key() == name);
-          if (!known) fail(path + "/" + item.key(), "unknown member (the mzQC 1.0.0 schema does not allow it here)");
+          if (!known) fail(path + "/" + pointerToken(item.key()), "unknown member (the mzQC 1.0.0 schema does not allow it here)");
         }
       }
 
@@ -303,7 +319,9 @@ namespace OpenMS
       {
         const OrderedJSON* j = member(obj, path, key, required);
         if (j == nullptr) return "";
+        double d;
         if (!j->is_string()) fail(path + "/" + key, std::string("expected a string, found ") + j->type_name());
+        if (isNonFinite(j->get_ref<const std::string&>(), d)) fail(path + "/" + key, "expected a string, found number (NaN or Infinity)");
         return j->get<std::string>();
       }
 
@@ -460,15 +478,16 @@ namespace OpenMS
           }
           if (rows) // an array of arrays: a matrix (rows of equal length, values of one type)
           {
-            if (all.type() == DataValue::EMPTY_VALUE) return other(v, p);
-            for (Size i = 0; i < v.size(); ++i)
+            // the length rule holds for every matrix, whatever its values (values of mixed types are kept as JSON text)
+            for (Size i = 1; i < v.size(); ++i)
             {
               if (v[i].size() != v[0].size())
               {
                 fail(path + "/" + std::to_string(i), "matrix rows differ in length (" + std::to_string(v[i].size()) + " values, row 0 has " + std::to_string(v[0].size()) + ")");
               }
-              p.matrix.push_back(listValue(v[i], all.type()));
             }
+            if (all.type() == DataValue::EMPTY_VALUE) return other(v, p);
+            for (const auto& row : v) p.matrix.push_back(listValue(row, all.type()));
             p.value_type = MzQC::ValueType::MATRIX;
             return;
           }
@@ -481,24 +500,26 @@ namespace OpenMS
         }
         if (v.is_object()) // an object of arrays: a table (columns of equal length, values of one type per column)
         {
-          if (v.empty()) return other(v, p);
+          bool columns = !v.empty();
+          for (const auto& column : v.items()) columns = columns && column.value().is_array();
+          if (!columns) return other(v, p);
+          // the length rule holds for every table, whatever its values (columns of mixed types are kept as JSON text)
+          const Size rows = v.begin().value().size();
+          for (const auto& column : v.items())
+          {
+            if (column.value().size() != rows)
+            {
+              fail(path + "/" + pointerToken(column.key()), "table columns differ in length (" + std::to_string(column.value().size()) + " values, '"
+                                                            + v.begin().key() + "' has " + std::to_string(rows) + ")");
+            }
+          }
           std::vector<std::pair<std::string, DataValue>> table;
           for (const auto& column : v.items())
           {
-            if (!column.value().is_array()) return other(v, p);
             ListType type;
             for (const auto& e : column.value()) type.add(e);
             if (type.type() == DataValue::EMPTY_VALUE) return other(v, p);
             table.emplace_back(column.key(), listValue(column.value(), type.type()));
-          }
-          const auto& first = *v.begin();
-          for (const auto& column : v.items())
-          {
-            if (column.value().size() != first.size())
-            {
-              fail(path + "/" + column.key(), "table columns differ in length (" + std::to_string(column.value().size()) + " values, '" + v.begin().key()
-                                                + "' has " + std::to_string(first.size()) + ")");
-            }
           }
           p.table = std::move(table);
           p.value_type = MzQC::ValueType::TABLE;
@@ -666,7 +687,7 @@ namespace OpenMS
             for (const auto& column : p.table)
             {
               if (out.contains(column.first)) fail(path, p.accession + ": duplicate table column '" + column.first + "'");
-              out[column.first] = list(column.second, path + "/" + column.first);
+              out[column.first] = list(column.second, path + "/" + pointerToken(column.first));
             }
             return out;
           }
@@ -754,7 +775,8 @@ namespace OpenMS
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
     os << unquoteNonFinite(root.dump(2, ' ', false, OrderedJSON::error_handler_t::replace)) << '\n';
-    if (!os)
+    os.close();
+    if (os.fail())
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
