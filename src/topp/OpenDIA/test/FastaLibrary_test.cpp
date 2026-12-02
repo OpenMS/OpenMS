@@ -23,6 +23,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -366,6 +367,26 @@ namespace
 #ifdef WITH_ONNX
   void predictionTests(const fs::path& dir)
   {
+    // Every field of every fragment and precursor of a Parquet library, in library order.
+    const auto dump = [](const std::string& path)
+    {
+      struct Dump final : OpenDIA::LibraryVisitor
+      {
+        std::ostringstream out;
+        void reset() override { out.str(""); }
+        void fragment(const OpenDIA::FragmentView& f, const OpenDIA::PrecursorView& c) override
+        {
+          out.precision(17);
+          out << f.precursor_id << ' ' << f.transition_id << ' ' << f.fragment_type << ' ' << f.precursor_mz << ' ' << f.product_mz << ' '
+              << f.library_intensity << ' ' << f.precursor_im << ' ' << int(f.fragment_charge) << ' ' << f.fragment_nr << ' ' << f.decoy << ' '
+              << c.id << ' ' << c.sequence << ' ' << c.rt << ' ' << c.drift_time << ' ' << c.charge;
+          for (const auto p : *c.proteins) out << ' ' << p;
+          out << '\n';
+        }
+      } d;
+      OpenDIA::visitParquetLibrary(path, d);
+      return d.out.str();
+    };
     fs::create_directories(dir);
     const auto fasta = writeFasta(dir);
     P::CandidateOptions o;
@@ -417,6 +438,15 @@ namespace
     for (const auto& [id, count] : fragments_of) require(count >= 3 && count <= 12, "3 to 12 fragments");
     const auto analysis = OpenDIA::AnalysisLibrary::read(search, library);
     require(analysis.pairs == stats.pairs_out && analysis.calibration_pairs.size() == stats.pairs_out, "analysis pairs");
+
+    // K = 0 without a survey library: the same final and search libraries as the survey route keeping every pair.
+    const auto via_survey = (dir / "all.parquet").string(), via_survey_search = (dir / "all.search.parquet").string();
+    const auto direct = (dir / "direct.parquet").string(), direct_search = (dir / "direct.search.parquet").string();
+    const auto all = P::writeFinalLibrary(survey, [](std::size_t) { return true; }, settings, fragments, via_survey, via_survey_search, {});
+    const auto none = P::writeFinalLibrary(set, panel, settings, fragments, direct, direct_search, {});
+    require(all.pairs_out == none.pairs_out && all.panel_pairs == none.panel_pairs && all.fragments == none.fragments, "direct route stats");
+    require(dump(via_survey) == dump(direct) && dump(via_survey_search) == dump(direct_search), "direct route libraries");
+    require(P::surveyPanelPrecursors(direct) == P::surveyPanelPrecursors(via_survey), "direct route panel footer");
   }
 #endif
 }

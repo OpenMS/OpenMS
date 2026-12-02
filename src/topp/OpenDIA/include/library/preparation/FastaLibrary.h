@@ -217,4 +217,14 @@ namespace OpenMS::OpenDIA::Preparation
                                       const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
                                       const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
                                       const std::function<void(const std::string&)>& log = {});
+
+  /**
+    @brief The final library of every pair of @p candidates without a survey library (K = 0): the same output as
+    writeSurveyLibrary followed by writeFinalLibrary keeping every pair, without the survey's MS2 prediction.
+    The @p panel pairs that pass the survey's panel rule come first and are counted in the footer.
+  */
+  FinalLibraryStats writeFinalLibrary(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
+                                      const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
+                                      const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
+                                      const std::function<void(const std::string&)>& log = {});
 }
