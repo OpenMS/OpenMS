@@ -449,7 +449,7 @@ endfunction()
 
 ## Installs the licenses of the libraries under src/openms/extern and src/openms/thirdparty,
 ## of the third-party code in other OpenMS source files (libkdtree++ in KDTree.h,
-## MSNumpress), and of HiGHS when the build fetches it and links it into libOpenMS
+## MSNumpress), and of HiGHS and opentims when the build fetches them and links them into libOpenMS
 ## (cmake_findExternalLibs.cmake), under share/OpenMS/LICENSES/vendored. A library of src/openms/extern that the
 ## build takes from vcpkg or the system instead (USE_EXTERNAL_<name>) is left out; for a vcpkg
 ## port, openms_install_vcpkg_licenses() installs its license.
@@ -488,6 +488,14 @@ function(openms_install_vendored_licenses)
   ## find_package() instead, which leaves highs_SOURCE_DIR undefined.
   if(DEFINED highs_SOURCE_DIR)
     _openms_install_vendored_license(HiGHS "${highs_SOURCE_DIR}/LICENSE.txt")
+  endif()
+  ## The same for opentims (cmake_findExternalLibs.cmake). NOTICE holds the licenses of the
+  ## SQLite, Zstandard and mio code that opentims bundles. Unlike highs_SOURCE_DIR,
+  ## opentims_SOURCE_DIR is cached by opentims's own project() call, so it outlives a switch
+  ## to an installed opentims; the target opentims_cpp exists only when opentims is fetched
+  ## (an installed one is the imported opentims::opentims_cpp).
+  if(TARGET opentims_cpp)
+    _openms_install_vendored_license(opentims "${opentims_SOURCE_DIR}/LICENCE" "${opentims_SOURCE_DIR}/NOTICE")
   endif()
   ## mimalloc fetched for WITH_MIMALLOC (cmake/mimalloc.cmake); its DLLs ship with the TOPP tools.
   get_property(_mimalloc_active GLOBAL PROPERTY OPENMS_MIMALLOC_ACTIVE)

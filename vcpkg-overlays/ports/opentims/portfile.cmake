@@ -2,13 +2,10 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO michalsta/opentims
     REF "v${VERSION}"
-    SHA512 43f1b8345a41ac99e4b1ee4c09308f1d9f806bfa91f36c575d52cf7c2757c64877188d65c555c71c357da8dc4efe4b173a81de5b5b0bb0b0ee784b7dd7620a29
+    SHA512 f79ec9d05074af2951330de7b77e6cb6705a88e16144eaaf206b32f710adb33be4265f56e9195a58ae73592838097259e976472f6a0ff252870a5fde9888a23b
     HEAD_REF master
     PATCHES
         fix-static-sqlite-include.patch
-        # upstream adds /O2 to every MSVC configuration; cl.exe refuses it next to
-        # the /RTC1 of a Debug build, which a triplet that builds both halves needs
-        msvc-optimize-release-only.patch
 )
 
 # Map vcpkg linkage onto upstream's BUILD_SHARED_LIBS switch. Static opentims
@@ -45,4 +42,5 @@ file(REMOVE_RECURSE
 
 file(INSTALL "${CMAKE_CURRENT_LIST_DIR}/usage" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")
 
-vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENCE")
+# NOTICE holds the licenses of the bundled SQLite, Zstandard and mio
+vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENCE" "${SOURCE_PATH}/NOTICE")
