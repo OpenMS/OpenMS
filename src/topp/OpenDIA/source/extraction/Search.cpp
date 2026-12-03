@@ -550,7 +550,6 @@ namespace OpenMS::OpenDIA
       ++end;
     }
     closeCandidates_(end);
-    lap(pick_s_);
   }
 
   std::string StreamSearch::timing() const
@@ -566,6 +565,8 @@ namespace OpenMS::OpenDIA
     {
       return;
     }
+    // Picking is timed here, so pick_s also has the candidates that finish() closes (those without a library RT).
+    const auto start = std::chrono::steady_clock::now();
     const std::size_t count = end - begin;
     std::vector<std::vector<SearchCandidate>> kept(count);
 #ifdef _OPENMP
@@ -589,6 +590,7 @@ namespace OpenMS::OpenDIA
       kept_.insert(kept_.end(), k.begin(), k.end());
     }
     close_cursor_ = end;
+    pick_s_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   }
 
   void StreamSearch::pickCandidate_(std::size_t candidate_index, std::vector<float>& matrix, std::vector<double>& scratch,

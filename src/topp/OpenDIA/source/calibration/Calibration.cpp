@@ -714,7 +714,8 @@ namespace OpenMS::OpenDIA
           // Trace intensity is the sum over all points inside the m/z and 1/K0 tolerance (diaPASEF spreads one
           // fragment over many mobility scans). The 1/K0 is the intensity-weighted mean over the same points. The
           // mass error is that of the strongest point, so the fitted tolerance describes single centroids. The search
-          // and the extraction grid sum all points inside this tolerance.
+          // and the extraction grid also sum points, each inside its own m/z window: the search inside the fitted
+          // tolerance, the extraction grid inside grid_extraction_ppm.
           double total = 0.0, strongest = 0.0, strongest_ppm = 0.0, weighted_im = 0.0;
           for (auto point = mz_index_.lowerBound(target - tolerance); point != spectrum.end() && point->getMZ() <= target + tolerance; ++point)
           {
