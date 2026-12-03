@@ -3236,7 +3236,9 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
   const auto files = filesIn(d);
   // default (-1): the latest state, here state 1
   TEST_EQUAL(BrukerTimsFile::Config().calibration_state, -1)
-  auto [mz, im] = peak(d, BrukerTimsFile::Config());
+  // plain variables, not a structured binding: lambdas below capture them, which clang does not support for bindings yet
+  double mz = 0.0, im = 0.0;
+  std::tie(mz, im) = peak(d, BrukerTimsFile::Config());
   TEST_TRUE(ppm(mz, state_mz) < 1e-4)
   TEST_REAL_SIMILAR(im, state_im)
   std::tie(mz, im) = peak(d, with_state(1));
