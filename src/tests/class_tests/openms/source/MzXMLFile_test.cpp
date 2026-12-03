@@ -659,6 +659,37 @@ START_SECTION(([EXTRA] store/load of non-ASCII text is ASCII-only and round-trip
 }
 END_SECTION
 
+START_SECTION(([EXTRA] comments of spectra skipped by an RT range are not assigned to other spectra))
+{
+  auto utf8 = [](const char8_t* s) { return std::string(reinterpret_cast<const char*>(s)); };
+  PeakMap e1;
+  for (int i = 1; i <= 3; ++i)
+  {
+    MSSpectrum spec;
+    spec.setMSLevel(1);
+    spec.setRT(10.0 * i);
+    spec.push_back(Peak1D(100.0, 200.0f));
+    // non-ASCII => written as character references => the parser reports the comment in several chunks
+    spec.setComment(utf8(u8"comment \u00e4 ") + std::to_string(i));
+    spec.setMetaValue("index", i); // mzXML 3.1 allows a scan <comment> only after a <nameValue>
+    e1.addSpectrum(spec);
+  }
+  std::string tmp_filename;
+  NEW_TMP_FILE(tmp_filename);
+  MzXMLFile f;
+  f.store(tmp_filename, e1);
+
+  // keep only the middle spectrum: the skipped spectra before and after it must not change its comment
+  PeakMap e2;
+  f.getOptions().setRTRange(makeRange(15.0, 25.0));
+  f.load(tmp_filename, e2);
+  TEST_EQUAL(e2.size(), 1)
+  ABORT_IF(e2.size() != 1)
+  TEST_REAL_SIMILAR(e2[0].getRT(), 20.0)
+  TEST_STRING_EQUAL(e2[0].getComment(), utf8(u8"comment \u00e4 2"))
+}
+END_SECTION
+
 START_SECTION([EXTRA] static bool isValid(const std::string& filename))
 {
   std::string tmp_filename;

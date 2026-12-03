@@ -157,6 +157,8 @@ public:
         text is plain ASCII, valid in any encoding, and the XML parser restores the characters on reading.
 
         Bytes that are not part of a well-formed UTF-8 sequence are copied unchanged, as writeXMLEscape() does.
+        The noncharacters U+FFFE and U+FFFF, which XML does not allow (not even as references), are written as the
+        replacement character U+FFFD.
         For ASCII input, the result is that of writeXMLEscape().
       */
       static std::string writeXMLEscapeASCII(const std::string& to_escape);

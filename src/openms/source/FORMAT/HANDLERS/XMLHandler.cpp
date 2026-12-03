@@ -463,6 +463,12 @@ namespace OpenMS::Internal
         flush_ascii();
         if (valid)
         {
+          // U+FFFE and U+FFFF are no XML characters, not even as references (a parser rejects the document)
+          // => write the replacement character U+FFFD instead, so the file stays loadable
+          if (code == 0xFFFE || code == 0xFFFF)
+          {
+            code = 0xFFFD;
+          }
           result += "&#" + std::to_string(code) + ";";
           i += length;
         }

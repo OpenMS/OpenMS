@@ -524,6 +524,33 @@ namespace OpenMS::Internal
 
       static const char16_t* s_mzxml = u"mzXML";
       static const char16_t* s_scan = u"scan";
+      static const char16_t* s_comment = u"comment";
+
+      if (equal_(qname, s_comment))
+      {
+        // store the complete comment, collected from all character chunks (nothing while a spectrum is skipped)
+        if (!skip_spectrum_ && !comment_buffer_.empty() && open_tags_.size() >= 2)
+        {
+          const std::string& parent_tag = *(open_tags_.end() - 2);
+          if (parent_tag == "msInstrument")
+          {
+            exp_->getInstrument().setMetaValue("#comment", comment_buffer_);
+          }
+          else if (parent_tag == "dataProcessing")
+          {
+            //this is currently ignored
+          }
+          else if (parent_tag == "scan")
+          {
+            spectrum_data_.back().spectrum.setComment(comment_buffer_);
+          }
+          else if (!StringUtils::trim(comment_buffer_).empty())
+          {
+            warning(LOAD, std::string("Unhandled comment '") + comment_buffer_ + "' in element '" + open_tags_.back() + "'");
+          }
+        }
+        comment_buffer_.clear();
+      }
 
       open_tags_.pop_back();
 
@@ -594,28 +621,9 @@ namespace OpenMS::Internal
       }
       else if (open_tags_.back() == "comment")
       {
-        // chars may be split into several chunks (e.g. around character references) => concatenate them
+        // chars may be split into several chunks (e.g. around character references) => collect them;
+        // the complete comment is stored at the closing tag (see onEndElement)
         comment_buffer_ += sm_.convert(chars);
-        std::string transcoded_chars = comment_buffer_;
-        std::string parent_tag = *(open_tags_.end() - 2);
-        //std::cout << "- Comment of parent " << parent_tag << "\n";
-
-        if (parent_tag == "msInstrument")
-        {
-          exp_->getInstrument().setMetaValue("#comment", transcoded_chars);
-        }
-        else if (parent_tag == "dataProcessing")
-        {
-          //this is currently ignored
-        }
-        else if (parent_tag == "scan")
-        {
-          spectrum_data_.back().spectrum.setComment(transcoded_chars);
-        }
-        else if (!StringUtils::trim(transcoded_chars).empty())
-        {
-          warning(LOAD,std::string("Unhandled comment '") + transcoded_chars + "' in element '" + open_tags_.back() + "'");
-        }
       }
       else
       {
