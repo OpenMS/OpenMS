@@ -66,6 +66,12 @@
 #endif
 
 #ifdef OPENMS_WINDOWSPLATFORM
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h> // CommandLineToArgvW(), see utf8CommandLine()
+#include <cstdlib>    // __argc, __argv
 #undef min
 #undef max
 #else
@@ -98,6 +104,103 @@ namespace OpenMS
       }
 #endif
     }
+
+    /// The command line of the process as UTF-8 strings, and the argv-style array pointing into them.
+    struct Utf8Arguments
+    {
+      std::vector<std::string> args;
+      std::vector<const char*> argv; ///< args as C strings, followed by nullptr (like the argv of main())
+    };
+
+    /**
+      @brief The process's command line as UTF-8, where the narrow argv of main() may have lost characters.
+
+      On Windows, the C runtime builds the narrow argv of main() from the UTF-16 command line in the
+      process code page (usually an ANSI code page). Characters outside that code page, e.g. Chinese
+      characters in a file name, turn into '?' before OpenMS sees them (issue #11043). The tools carry an
+      application manifest that makes UTF-8 the process code page (Windows 10 1903+); where that is not
+      in effect, the arguments are taken from the UTF-16 command line instead and converted to UTF-8,
+      which is how OpenMS treats file names internally (see to_path()).
+
+      Only the process's own argv (that of main()) is replaced: TOPPBase::main() may also be given an
+      argument list built in code. If the C runtime and CommandLineToArgvW() do not split the command
+      line into the same number of arguments, argv is kept as well.
+
+      @return The UTF-8 arguments, or std::nullopt if @p argv is to be used as it is (always on other platforms)
+    */
+    std::optional<Utf8Arguments> utf8CommandLine(int argc, const char** argv)
+    {
+#ifdef OPENMS_WINDOWSPLATFORM
+      if (GetACP() == CP_UTF8) { return std::nullopt; } // the narrow argv is UTF-8 already
+      if (argc != __argc || argv != const_cast<const char**>(__argv)) { return std::nullopt; }
+      int wargc = 0;
+      LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+      if (wargv == nullptr) { return std::nullopt; }
+      std::optional<Utf8Arguments> result;
+      if (wargc == argc)
+      {
+        result.emplace();
+        result->args.reserve(wargc);
+        for (int i = 0; i < wargc; ++i)
+        {
+          result->args.push_back(from_path(std::filesystem::path(wargv[i]))); // UTF-16 -> UTF-8
+        }
+        for (const std::string& arg : result->args)
+        {
+          result->argv.push_back(arg.c_str());
+        }
+        result->argv.push_back(nullptr);
+      }
+      LocalFree(wargv);
+      return result;
+#else
+      (void)argc;
+      (void)argv;
+      return std::nullopt;
+#endif
+    }
+
+    /**
+      @brief Switches the Windows console to UTF-8 output for its lifetime, and back afterwards.
+
+      OpenMS strings (file names included) are UTF-8; a console in an ANSI or OEM code page would show
+      their non-ASCII characters garbled. The previous code page is restored so that the console a tool
+      was started from is left as it was. Does nothing on other platforms, or without a console.
+    */
+    class ConsoleUtf8Output
+    {
+    public:
+      ConsoleUtf8Output()
+      {
+#ifdef OPENMS_WINDOWSPLATFORM
+        const UINT current = GetConsoleOutputCP(); // 0 without a console
+        if (current != 0 && current != CP_UTF8 && SetConsoleOutputCP(CP_UTF8))
+        {
+          previous_ = current;
+        }
+#endif
+      }
+
+      ~ConsoleUtf8Output()
+      {
+#ifdef OPENMS_WINDOWSPLATFORM
+        if (previous_ != 0)
+        {
+          std::cout.flush();
+          std::cerr.flush();
+          SetConsoleOutputCP(previous_);
+        }
+#endif
+      }
+
+      ConsoleUtf8Output(const ConsoleUtf8Output&) = delete;
+      ConsoleUtf8Output& operator=(const ConsoleUtf8Output&) = delete;
+
+    private:
+#ifdef OPENMS_WINDOWSPLATFORM
+      UINT previous_ = 0; ///< code page to restore, 0 if nothing was changed
+#endif
+    };
 
     /// Does any entry of @p valid_strings denote the same format as @p type?
     /// Compared by type, so a tool declaring 'fasta' accepts 'db.fa' and one declaring 'fa' accepts 'db.fasta'.
@@ -303,6 +406,14 @@ namespace OpenMS
   TOPPBase::ExitCodes TOPPBase::main(int argc, const char** argv)
   {
     limitOpenBLASThreads(); // as early as possible: its threads spin from the start of the process
+
+    // UTF-8 console output and UTF-8 arguments on Windows (see the helpers for details)
+    const ConsoleUtf8Output console_utf8; // restores the console's code page on every return path
+    const std::optional<Utf8Arguments> utf8_args = utf8CommandLine(argc, argv);
+    if (utf8_args)
+    {
+      argv = const_cast<const char**>(utf8_args->argv.data());
+    }
     //----------------------------------------------------------
     //parse command line
     //----------------------------------------------------------

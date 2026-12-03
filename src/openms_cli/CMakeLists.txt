@@ -34,12 +34,30 @@ openms_add_library(TARGET_NAME OpenMS_CLI
                              ${PROJECT_BINARY_DIR}/include
                    LINK_LIBRARIES OpenMS
                    PRIVATE_LINK_LIBRARIES ${CMAKE_DL_LIBS} # dlsym() in TOPPBase.cpp
+                                          $<$<PLATFORM_ID:Windows>:shell32> # CommandLineToArgvW() in TOPPBase.cpp
                    DLL_EXPORT_PATH "OpenMS/APPLICATIONS/"
                    EXPORT_SET ${OPENMS_CLI_EXPORT_SET})
 
 if (MSVC)
   ## same strictness as libOpenMS: unused parameters and locals are errors
   target_compile_options(OpenMS_CLI PRIVATE "/we4100" "/we4189")
+endif()
+
+if (WIN32)
+  ## Every executable that links OpenMS_CLI (the TOPP tools, also when built against an installed
+  ## OpenMS, and the GUI tools) embeds this application manifest, which makes UTF-8 the process code
+  ## page, so that file names with characters outside the ANSI code page survive the command line and
+  ## the narrow-string Windows APIs of OpenMS and its dependencies (issue #11043).
+  ## The class tests of libOpenMS do not link OpenMS_CLI and run without it, so that they check that
+  ## libOpenMS itself handles such file names (as it must in pyOpenMS and other programs that load it).
+  set(_openms_utf8_manifest "${OPENMS_HOST_DIRECTORY}/cmake/Windows/OpenMS_UTF8.manifest")
+  target_sources(OpenMS_CLI INTERFACE
+                 "$<BUILD_INTERFACE:${_openms_utf8_manifest}>"
+                 "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${INSTALL_CMAKE_DIR}/OpenMS_UTF8.manifest>")
+  install(FILES "${_openms_utf8_manifest}"
+          DESTINATION "${INSTALL_CMAKE_DIR}"
+          COMPONENT "${${OPENMS_CLI_EXPORT_SET}_CMAKE_COMPONENT}")
+  unset(_openms_utf8_manifest)
 endif()
 
 openms_doc_path("${PROJECT_SOURCE_DIR}/include")
