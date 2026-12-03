@@ -25,9 +25,21 @@
 ###   OpenMS::OpenMS_GUI     the GUI library of OpenMS-TOPP-GUI    (component GUI; when its
 ###                          OpenMSGUI package of this version is installed next to this
 ###                          file, also without requesting the component)
+###   OpenMS::OpenMSTestFramework
+###                          the class-test framework: ClassTest.h, ClassTestUtils.h,
+###                          FuzzyStringComparator.h, MacrosTest.h (component TestFramework;
+###                          install components OpenMSTestFramework,
+###                          OpenMSTestFramework_headers and cmake_testframework)
+###   OpenMS::OpenMSTestSupport
+###                          what a class test of code that links libOpenMS links: the
+###                          framework, libOpenMS and the OpenMS test setup (fixed unique-ID
+###                          seed, OpenMS exception names in failure reports), compiled into
+###                          the test from source; link it into test executables only
+###                          (component TestFramework)
 ### and, for projects written against earlier releases, the un-namespaced aliases
 ### OpenMS and OpenSwathAlgo, plus OpenMS_CLI and OpenMS_GUI when those layers are
-### present. A core-only installation (install
+### present. The test framework is not a layer the others build on: a full `cmake --install`
+### and the SDK include it, the installers do not. A core-only installation (install
 ### components library, OpenMS_headers, OpenSwathAlgo_headers, thirdparty_headers,
 ### share and cmake, e.g. what the pyOpenMS wheels are built against) provides the
 ### first two targets; requesting COMPONENTS CLI fails on it. Requesting COMPONENTS GUI
@@ -45,6 +57,8 @@
 ###   OpenMS_VERSION_PRERELEASE             prerelease identifier (<branch>-<date>; empty
 ###                                         for a release)
 ###   OpenMS_CLI_FOUND                      the CLI layer is part of this installation
+###   OpenMS_TestFramework_FOUND            the class-test framework is part of this
+###                                         installation
 ###   OpenMS_GUI_FOUND                      the GUI component was requested and the
 ###                                         OpenMSGUI package was found
 ###   OpenMS_WITH_GUI                       the GUI layer is part of this installation
@@ -216,27 +230,43 @@ endif()
 # The imported targets: one file per layer. The core file is always present. The
 # CLI file is installed by the component cmake_cli (with the library in
 # library_cli), so it exists only when the installation includes that layer. It
-# refers to the targets of the core layer and is therefore included after it.
+# refers to the targets of the core layer and is therefore included after it. The
+# same holds for the file of the class-test framework (component cmake_testframework,
+# with the archive in OpenMSTestFramework): OpenMS::OpenMSTestSupport links
+# OpenMS::OpenMS.
 include("${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_EXPORT_FILE@")
 set(OpenMS_CLI_FOUND FALSE)
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_CLI_EXPORT_FILE@")
   include("${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_CLI_EXPORT_FILE@")
   set(OpenMS_CLI_FOUND TRUE)
 endif()
+set(OpenMS_TestFramework_FOUND FALSE)
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TESTFRAMEWORK_EXPORT_FILE@")
+  include("${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TESTFRAMEWORK_EXPORT_FILE@")
+  set(OpenMS_TestFramework_FOUND TRUE)
+endif()
 
 #------------------------------------------------------------------------------
 # Components. Core and OpenSwathAlgo are always present, CLI when the installation
-# includes the CLI layer. GUI is delegated to the OpenMSGUI package of
+# includes the CLI layer, TestFramework when it includes the class-test framework. GUI is delegated to the OpenMSGUI package of
 # OpenMS-TOPP-GUI, searched only next to this file (the same installation prefix
 # or build tree), so consumers of the core library never need Qt6. The core and
 # CLI targets exist at this point, so OpenMSGUIConfig.cmake does not search OpenMS
 # again.
-set(_openms_known_components Core OpenSwathAlgo CLI GUI)
+set(_openms_known_components Core OpenSwathAlgo CLI TestFramework GUI)
 set(OpenMS_Core_FOUND TRUE)
 set(OpenMS_OpenSwathAlgo_FOUND TRUE)
 if("CLI" IN_LIST OpenMS_FIND_COMPONENTS AND NOT OpenMS_CLI_FOUND AND OpenMS_FIND_REQUIRED_CLI)
   set(OpenMS_NOT_FOUND_MESSAGE
       "This OpenMS installation does not include the TOPP tool framework library OpenMS::OpenMS_CLI (install components library_cli and cmake_cli).")
+endif()
+if("TestFramework" IN_LIST OpenMS_FIND_COMPONENTS AND NOT OpenMS_TestFramework_FOUND
+   AND OpenMS_FIND_REQUIRED_TestFramework)
+  string(CONCAT OpenMS_NOT_FOUND_MESSAGE
+      "This OpenMS installation does not include the class-test framework "
+      "OpenMS::OpenMSTestFramework (install components OpenMSTestFramework, "
+      "OpenMSTestFramework_headers and cmake_testframework; the installers leave it out, "
+      "the SDK and a full `cmake --install` of an OpenMS build include it).")
 endif()
 set(OpenMS_GUI_FOUND FALSE)
 if("GUI" IN_LIST OpenMS_FIND_COMPONENTS AND OpenMS_CLI_FOUND)
