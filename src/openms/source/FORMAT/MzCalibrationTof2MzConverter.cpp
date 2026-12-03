@@ -24,9 +24,9 @@ namespace OpenMS
     double polynomial(const MzCalibrationTof2MzConverter::Correction& c, double m)
     {
       double value = 0.0;
-      for (int k = c.n - 1; k >= 0; --k)
+      for (auto k = c.coefficients.rbegin(); k != c.coefficients.rend(); ++k)
       {
-        value = value * m + c.coefficients[k];
+        value = value * m + *k;
       }
       return value;
     }
@@ -34,8 +34,38 @@ namespace OpenMS
     /// ModelType 2 correction at base-curve m/z @p m: polynomial inside [low, high], 0 outside
     double correctionAt(const MzCalibrationTof2MzConverter::Correction& c, double m)
     {
-      if (c.n <= 0 || m < c.low || m > c.high) return 0.0;
+      if (c.coefficients.empty() || m < c.low || m > c.high) return 0.0;
       return polynomial(c, m);
+    }
+
+    /// The ModelType 2 correction of the current row of @p q, which selects all columns of the table: C5 and C6 (the
+    /// limits of the calibrant range), C7 (the number n of coefficients) and the n coefficients in C8..C(7+n). The
+    /// tables have as many C columns as their rows need (up to C14 for n = 7). Returns false if the row has no usable
+    /// correction: a NULL or non-finite value, an empty range, n < 1, or a table without the columns up to C(7+n).
+    bool readCorrection(SQLite::Statement& q, MzCalibrationTof2MzConverter::Correction& correction)
+    {
+      try
+      {
+        const auto column = [&q](int k) { return q.getColumn(q.getColumnIndex(("C" + std::to_string(k)).c_str())); };
+        if (column(5).isNull() || column(6).isNull() || column(7).isNull()) return false;
+        MzCalibrationTof2MzConverter::Correction c;
+        c.low = column(5).getDouble();
+        c.high = column(6).getDouble();
+        const int n = column(7).getInt();
+        if (!(std::isfinite(c.low) && std::isfinite(c.high) && c.low < c.high && n >= 1)) return false;
+        for (int k = 0; k < n; ++k)
+        {
+          const auto value = column(8 + k);
+          if (value.isNull() || !std::isfinite(value.getDouble())) return false;
+          c.coefficients.push_back(value.getDouble());
+        }
+        correction = std::move(c);
+        return true;
+      }
+      catch (const SQLite::Exception&)
+      {
+        return false; // the table has no such column
+      }
     }
   }
 
@@ -121,7 +151,7 @@ namespace OpenMS
     // by far less than 1 per m/z unit, so the fixed-point iteration converges fast. Near the range limits
     // mz and base can lie on different sides of a limit, so the range is checked on the solved base.
     double base = mz;
-    if (m.correction.n > 0)
+    if (!m.correction.coefficients.empty())
     {
       double inside = mz;
       for (int i = 0; i < 4; ++i)
@@ -241,43 +271,16 @@ namespace OpenMS
         }
       }
 
-      // ModelType 2: correction polynomial in C5..C14 (these columns only exist in files with ModelType 2)
+      // ModelType 2: correction polynomial in C5 to C(7+n), n = C7 (these columns only exist in files with ModelType 2)
       size_t n_without_correction = 0;
       for (auto& [id, cal] : calibrations)
       {
         if (cal.model_type != 2) continue;
-        try
+        SQLite::Statement q(db, "SELECT * FROM MzCalibration WHERE Id = ?");
+        q.bind(1, static_cast<int64_t>(id));
+        if (q.executeStep() && !readCorrection(q, cal.correction))
         {
-          SQLite::Statement q(db, "SELECT C5, C6, C7, C8, C9, C10, C11, C12, C13, C14 FROM MzCalibration WHERE Id = ?");
-          q.bind(1, static_cast<int64_t>(id));
-          if (!q.executeStep()) continue;
-          bool usable = !q.getColumn(0).isNull() && !q.getColumn(1).isNull() && !q.getColumn(2).isNull();
-          MzCalibrationTof2MzConverter::Correction corr;
-          if (usable)
-          {
-            corr.low = q.getColumn(0).getDouble();
-            corr.high = q.getColumn(1).getDouble();
-            corr.n = q.getColumn(2).getInt();
-            usable = std::isfinite(corr.low) && std::isfinite(corr.high) && corr.low < corr.high
-                     && corr.n >= 1 && corr.n <= static_cast<int>(corr.coefficients.size());
-          }
-          for (int k = 0; usable && k < corr.n; ++k)
-          {
-            usable = !q.getColumn(3 + k).isNull() && std::isfinite(q.getColumn(3 + k).getDouble());
-            if (usable) corr.coefficients[k] = q.getColumn(3 + k).getDouble();
-          }
-          if (usable)
-          {
-            cal.correction = corr;
-          }
-          else
-          {
-            ++n_without_correction;
-          }
-        }
-        catch (const SQLite::Exception&)
-        {
-          ++n_without_correction; // no C5..C14 columns
+          ++n_without_correction;
         }
       }
 
@@ -361,7 +364,7 @@ namespace OpenMS
       if (n_without_correction > 0 && model_types.count(2))
       {
         OPENMS_LOG_WARN << label << n_without_correction << " ModelType 2 calibration(s) "
-                        << "without usable correction terms (C5..C14); m/z uses the base curve only, which "
+                        << "without usable correction columns (C5 and C6, the calibrant range; C7 = n; the n coefficients in C8..C(7+n)); m/z uses the base curve only, which "
                         << "can deviate from the Bruker SDK by a few ppm" << std::endl;
       }
 

@@ -813,7 +813,6 @@ namespace
     // C5..C14: calibrant range and correction polynomial
     c.correction.low = 225.951491;
     c.correction.high = 1519.712539;
-    c.correction.n = 7;
     c.correction.coefficients = {0.058519441907584555, -0.0005411344569873044, 1.8634987450927556e-06,
                                  -3.1297916646308927e-09, 2.7471965457754794e-12, -1.207997933655641e-15,
                                  2.095848318930801e-19};
@@ -2548,7 +2547,7 @@ START_SECTION(MzCalibrationTof2MzConverter ModelType 2 matches the Bruker SDK in
   // C3/C4 repeat C0/C2 in ModelType 2: no cubic term, no mass offset
   TEST_EQUAL(m.c3, 0.0)
   TEST_EQUAL(m.c4, 0.0)
-  TEST_EQUAL(m.correction.n, 7)
+  TEST_EQUAL(m.correction.coefficients.size(), 7)
   MzCalibrationTof2MzConverter conv({m});
 
   // Below, inside (150000, 250000) and above the calibrant range [225.95, 1519.71]
@@ -2600,13 +2599,12 @@ START_SECTION(MzCalibrationTof2MzConverter round-trip via inverse_convert)
   // below the limit after a positive correction; the inverse must still find the original TOF
   {
     MzCal cal = mzCalModelType2();
-    cal.correction.n = 1;
-    cal.correction.coefficients = {0.05, 0, 0, 0, 0, 0, 0}; // constant 50 mDa correction
+    cal.correction.coefficients = {0.05}; // constant 50 mDa correction
     auto m_edge = MzCalibrationTof2MzConverter::makeFrameModel(cal, MT2_FRAME_T1, MT2_FRAME_T2);
     const uint32_t tof_edge = 64000;
-    m_edge.correction.n = 0;
+    m_edge.correction.coefficients.clear();
     const double base_edge = MzCalibrationTof2MzConverter::tofToMz(m_edge, tof_edge);
-    m_edge.correction.n = 1;
+    m_edge.correction.coefficients = {0.05};
     m_edge.correction.low = base_edge - 0.01; // base just inside the range
     const double mz_edge = MzCalibrationTof2MzConverter::tofToMz(m_edge, tof_edge); // base - 0.05
     TEST_EQUAL(mz_edge < m_edge.correction.low, true)
@@ -2793,6 +2791,41 @@ START_SECTION(std::unique_ptr<Tof2MzConverter> tryCreateMzCalibrationConverter(c
       double mz = 0.0;
       conv_mt2_base->convert(1, &mz, &tof, 1);
       TEST_REAL_SIMILAR(mz, MzCalibrationTof2MzConverter::tofToMz(m_base, tof))
+    }
+  }
+
+  // ModelType 2 with 10 correction coefficients (C7 = 10, columns up to C17): the calibration of frame 1 in calibration
+  // state 1 of MassIVE MSV000100513 (00000000instrumentblank_1_1_1382.d, MetaboScape 3.8), with dC1 = 0 (no temperature
+  // correction, as for a calibration state), and the m/z of the Bruker SDK in that state
+  {
+    const std::string d = tmp_dir.getPath() + "/c7_10.d";
+    std::filesystem::create_directories(d);
+    {
+      SqliteConnector conn(d + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE_OR_CREATE);
+      conn.executeStatement("CREATE TABLE MzCalibration (Id INTEGER PRIMARY KEY, ModelType INTEGER, DigitizerTimebase REAL, "
+                            "DigitizerDelay REAL, T1 REAL, T2 REAL, dC1 REAL, dC2 REAL, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, "
+                            "C10, C11, C12, C13, C14, C15, C16, C17);");
+      conn.executeStatement("INSERT INTO MzCalibration VALUES (1, 2, 0.125, 25738.0, 20.836427616968663, 23.743179097191504, 0.0, 0.0, "
+                            "279.34257982457854, 154286.43912999926, -0.0001542215262326737, 279.34257982457854, -0.00015422153533786297, "
+                            "179.97305, 1473.734097, 10, 0.014681650848653971, -0.0002806561390871395, 2.179664738433179e-06, "
+                            "-8.991179229312216e-09, 2.185565783899354e-11, -3.2852413956987146e-14, 3.0900082670490244e-17, "
+                            "-1.771014498280321e-20, 5.6559038144743545e-24, -7.714173272416829e-28);");
+      conn.executeStatement("CREATE TABLE Frames (Id INTEGER PRIMARY KEY, MzCalibration INTEGER, T1 REAL, T2 REAL);");
+      conn.executeStatement("INSERT INTO Frames VALUES (1, 1, 20.86080905241482, 23.828115717154407);");
+    }
+    auto conv_c7 = tryCreateMzCalibrationConverter(d);
+    TEST_NOT_EQUAL(conv_c7.get(), nullptr)
+    if (conv_c7)
+    {
+      const std::vector<uint32_t> tofs = {20000, 60000, 120000, 200000, 280000, 360000};
+      const std::vector<double> sdk = {120.6037908827851, 167.59747122755104, 252.5523153879278, 392.8260608613916,
+                                       563.9571967252305, 765.9454371955611};
+      std::vector<double> mz(tofs.size());
+      conv_c7->convert(1, mz.data(), tofs.data(), static_cast<uint32_t>(tofs.size()));
+      for (size_t i = 0; i < tofs.size(); ++i)
+      {
+        TEST_TRUE(std::abs(mz[i] - sdk[i]) / sdk[i] * 1e6 < 1e-4) // ppm
+      }
     }
   }
 

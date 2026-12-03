@@ -9,7 +9,6 @@
 
 #include <OpenMS/OpenMSConfig.h>
 #include <opentims++/tof2mz_converter.h>
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -40,10 +39,12 @@ namespace OpenMS
    * - ModelType 2: the C3/C4 columns repeat C0/C2 and are ignored (c3 = c4 = 0).
    *   In addition, a polynomial in m/z is subtracted inside the calibrant range:
    *
-   *     m/z = m - sum_{k=0}^{C7-1} C(8+k) * m^k   for C5 <= m <= C6 (m: m/z from above)
+   *     m/z = m - sum_{k=0}^{n-1} C(8+k) * m^k   for C5 <= m <= C6 (m: m/z from above)
    *
-   *   C5/C6 are the lower/upper limit of the calibrant range, C7 the number of
-   *   coefficients and C8..C14 the coefficients. This is the high precision calibration
+   *   C5/C6 are the lower/upper limit of the calibrant range, C7 the number n of
+   *   coefficients, and C8..C(7+n) the n coefficients, of m^0 first (n = 7, in C8..C14,
+   *   in analysis.tdf; up to 11, in C8..C18, in the calibration states of
+   *   calibration.sqlite). This is the high precision calibration
    *   (HPC) correction as implemented for Bruker flex data by readBrukerFlexData
    *   (R/hpc-functions.R, GPL-3; HPC principle: Gobom et al., Anal. Chem. 74 (2002)
    *   3915-3923), with the column mapping used by mzPeakConverter
@@ -58,13 +59,12 @@ namespace OpenMS
   class OPENMS_DLLAPI MzCalibrationTof2MzConverter : public Tof2MzConverter
   {
   public:
-    /// ModelType 2 correction: polynomial in m/z subtracted inside [low, high] (columns C5..C14)
+    /// ModelType 2 correction: polynomial in m/z subtracted inside [low, high] (columns C5 to C(7+n), n = C7)
     struct Correction
     {
       double low = 0.0;  ///< C5: lower limit of the calibrant range
       double high = 0.0; ///< C6: upper limit of the calibrant range
-      int n = 0;         ///< C7: number of coefficients (0 = no correction)
-      std::array<double, 7> coefficients{}; ///< C8..C14, coefficient of m^0 first
+      std::vector<double> coefficients; ///< the n = C7 coefficients in C8..C(7+n), of m^0 first (empty = no correction)
     };
 
     /// One row of the MzCalibration table.
@@ -128,8 +128,8 @@ namespace OpenMS
   /// imaging, LC-MS). Returns nullptr (and logs why) if the tables or columns are missing,
   /// a frame references an unknown or unsupported (not ModelType 1 or 2) calibration, or the
   /// coefficients are unusable. Frames without temperatures use the reference temperatures.
-  /// ModelType 2 calibrations without usable correction columns (C5..C14) use the base curve only
-  /// (a warning is logged).
+  /// ModelType 2 calibrations without usable correction columns (C5 and C6, the calibrant range; C7, the number n of
+  /// coefficients; and the n coefficients in C8..C(7+n)) use the base curve only (a warning is logged).
   OPENMS_DLLAPI std::unique_ptr<Tof2MzConverter> tryCreateMzCalibrationConverter(
     const std::string& tims_dir_path);
 
