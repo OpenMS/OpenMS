@@ -79,6 +79,26 @@ stored in the file. If Bruker's SDK library (`timsdata.dll` or `libtimsdata.so`)
 installed, set the environment variable `OPENMS_BRUKER_SDK_PATH` to the library's path to
 convert ion mobility with Bruker's own code instead.
 
+If the run was recalibrated, by timsControl during acquisition (online lock mass calibration)
+or later by DataAnalysis, MetaboScape or TASQ, the recalibration is stored as a calibration
+state in `calibration.sqlite` in the `.d` directory. By default the latest state is applied, as
+by Bruker's SDK. m/z and ion mobility each fall back to the calibration of the acquisition, with
+a warning, if the latest state cannot be used for them, and without Bruker's SDK both do if
+`calibration.sqlite-wal` holds changes not yet merged into `calibration.sqlite` (opening and
+closing the run in Bruker software merges them). FileConverter, CometAdapter and PeakPickerIM
+select another state with `-bruker:calibration_state <Id>` (an error if it cannot be applied),
+or the calibration of the acquisition with `-bruker:calibration_state 0`; the log lists the states of a run. The other
+tools apply the latest state: to process a run with the calibration of the acquisition in
+them, convert it to mzML first with `FileConverter -bruker:calibration_state 0`. The m/z of DDA
+precursors keeps the calibration of the acquisition.
+
+The calibration used for each axis is recorded: mzML files written from `.d` input have the
+userParams `bruker_mz_calibration` and `bruker_im_calibration` in their `run` element, with
+values such as `calibration state 2 (DataAnalysis)`, `acquisition (MzCalibration table)`,
+`acquisition (TimsCalibration table)`, `acquisition (linear, GlobalMetadata)` or
+`Bruker SDK (acquisition calibration)`. TSF data (no ion mobility) gets `bruker_mz_calibration`
+only.
+
 These tools accept `.d` and `.d.zip` input:
 CometAdapter, FeatureFinderIdentification, FeatureFinderLFQ, FeatureFinderMetaboIdent,
 FileConverter, IonMobilityBinning, MetaboliteSpectralMatcher, NucleicAcidSearchEngine,

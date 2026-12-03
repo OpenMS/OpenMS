@@ -422,6 +422,7 @@ runtime.
         .def_rw("tims_calibration_strategy", &OpenMS::BrukerTimsFile::Config::tims_calibration_strategy, "Strategy for converting TIMS scan indices to 1/K0 values; every strategy except LINEAR also takes m/z from the MzCalibration table")
         .def_rw("pressure_compensation", &OpenMS::BrukerTimsFile::Config::pressure_compensation, "Pressure compensation strategy (only effective with BRUKER_SDK calibration)")
         .def_rw("bruker_sdk_path", &OpenMS::BrukerTimsFile::Config::bruker_sdk_path, "Path to Bruker SDK library (empty = discover from OPENMS_BRUKER_SDK_PATH env var)")
+        .def_rw("calibration_state", &OpenMS::BrukerTimsFile::Config::calibration_state, "Calibration state of calibration.sqlite applied instead of the acquisition calibration: -1 = the latest (default), 0 = the acquisition calibration, N > 0 = the state with CalibrationState Id N")
         ;
 
     nb::enum_<OpenMS::BrukerTimsFile::Config::CentroidAlgo>(brukertimsfile_config, "CentroidAlgo")

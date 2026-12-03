@@ -98,7 +98,11 @@ Bruker timsTOF .d directories, and zipped ones (.d.zip), are read with the built
 built with WITH_OPENTIMS (the default). DDA-PASEF data gives one MS1 spectrum per frame, with the ion
 mobility of every peak, and one MS2 spectrum per precursor; DIA-PASEF data gives MS2 spectra per frame and
 isolation window. The advanced bruker:* options select the export mode and control m/z recalibration,
-frame aggregation and centroiding along the ion mobility axis. TSF data (timsTOF without ion mobility: MALDI
+frame aggregation and centroiding along the ion mobility axis. By default m/z and 1/K0 come from the latest
+calibration state of the run's calibration.sqlite (a recalibration by Bruker software), if it has one, as with
+the Bruker SDK; bruker:calibration_state selects another one, or the acquisition calibration. CometAdapter and
+PeakPickerIM have this option as well; the other tools that read .d input apply the latest state. To process a run
+with the acquisition calibration in them, convert it first with FileConverter -bruker:calibration_state 0. TSF data (timsTOF without ion mobility: MALDI
 spot runs, LC-MS with TIMS off) gives one centroided spectrum per frame, MS2 spectra with their precursor; the
 bruker:* options for ion mobility, aggregation and recalibration do not apply to it.
 
@@ -275,6 +279,12 @@ protected:
     setMinFloat_("bruker:calibration_tolerance", 0.0);
     registerStringOption_("bruker:calibrate", "<toggle>", "false", "Enable m/z recalibration (may fail on some datasets)", false, true);
     setValidStrings_("bruker:calibrate", {"true", "false"});
+    registerIntOption_("bruker:calibration_state", "<id>", -1,
+      "Calibration state of calibration.sqlite in the .d directory, a recalibration by timsControl (online lock mass) "
+      "or later by DataAnalysis, MetaboScape or TASQ, to apply instead of the acquisition calibration: -1 = the latest "
+      "(as the Bruker SDK), 0 = the acquisition calibration, N > 0 = the state with CalibrationState Id N (the log lists "
+      "the states of a run). Applies to m/z and 1/K0, and to TSF data.", false, true);
+    setMinInt_("bruker:calibration_state", -1);
     registerStringOption_("bruker:load_ms1", "<toggle>", "true",
       "Load MS1 spectra. Disable for MS2-only workflows (peptide database search) "
       "where MS1 surveys are not needed — substantially cuts memory and time. Affects all export modes.", false, true);
@@ -476,6 +486,7 @@ protected:
     BrukerTimsFile::Config c;
     c.calibration_tolerance = getDoubleOption_("bruker:calibration_tolerance");
     c.calibrate = (getStringOption_("bruker:calibrate") == "true");
+    c.calibration_state = getIntOption_("bruker:calibration_state");
     c.load_ms1 = (getStringOption_("bruker:load_ms1") == "true");
     c.load_ms2 = (getStringOption_("bruker:load_ms2") == "true");
     std::string mode = getStringOption_("bruker:export_mode");
