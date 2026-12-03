@@ -47,7 +47,7 @@ START_SECTION((static std::string printSomething()))
 }
 END_SECTION
 
-START_SECTION((the framework's elementary tests))
+START_SECTION((elementary tests of the framework))
 {
   TOLERANCE_ABSOLUTE(0.01)
   TEST_REAL_SIMILAR(1.0, 1.001)
