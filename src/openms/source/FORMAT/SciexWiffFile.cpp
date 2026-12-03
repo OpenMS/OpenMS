@@ -44,23 +44,6 @@ namespace OpenMS
 
   namespace
   {
-    /// Starts a progress display and ends it when leaving the scope, also when an exception is thrown
-    class ProgressScope
-    {
-    public:
-      ProgressScope(const ProgressLogger& logger, SignedSize begin, SignedSize end, const std::string& label) :
-        logger_(logger)
-      {
-        logger_.startProgress(begin, end, label);
-      }
-      ~ProgressScope() { logger_.endProgress(); }
-      ProgressScope(const ProgressScope&) = delete;
-      ProgressScope& operator=(const ProgressScope&) = delete;
-
-    private:
-      const ProgressLogger& logger_;
-    };
-
     /// An opened run: the .wiff metadata and the .wiff.scan file
     struct OpenedRun
     {

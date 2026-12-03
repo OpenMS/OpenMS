@@ -56,23 +56,6 @@ namespace OpenMS
 
   namespace
   {
-    /// Starts a progress display and ends it when leaving the scope, also when an exception is thrown
-    class ProgressScope
-    {
-    public:
-      ProgressScope(const ProgressLogger& logger, SignedSize begin, SignedSize end, const std::string& label) :
-        logger_(logger)
-      {
-        logger_.startProgress(begin, end, label);
-      }
-      ~ProgressScope() { logger_.endProgress(); }
-      ProgressScope(const ProgressScope&) = delete;
-      ProgressScope& operator=(const ProgressScope&) = delete;
-
-    private:
-      const ProgressLogger& logger_;
-    };
-
     /// The SWATH consumer for @p readoptions ("normal", "cache" or "split"), with @p settings set.
     std::shared_ptr<FullSwathFileConsumer> makeSwathConsumer_(const std::string& readoptions,
                                                               const std::vector<OpenSwath::SwathMap>& known_window_boundaries,
