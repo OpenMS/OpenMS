@@ -169,6 +169,17 @@ namespace OpenMS::OpenDIA
     bool survey_normalized_coelution = false;
   };
 
+  /// StreamSearch input from the library calibrated by @p cal (RTs shifted by @p rt_correction when given). The key of
+  /// each search precursor is its library index. @p max_fragments: only the first fragments of each precursor (library
+  /// order). @p fixed_rt: run RT per precursor that replaces the calibrated library RT (NaN: the precursor is not
+  /// searched). Precursors with an empty ID, a non-positive m/z or no positive fragment m/z are not searched.
+  /// Order (the search numbers precursors in this order): with @p fixed_rt, library order. Else the order of first
+  /// appearance in the former query sort (precursor m/z, product m/z, untimed first, RT, transition ID, precursor ID),
+  /// that is by the leading fragment of each precursor. Fragments: product m/z, then (without @p fixed_rt) transition
+  /// ID, then library order.
+  SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
+                                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr);
+
   /// One scored candidate window of the run (the population), with its features and result.
   struct RunWindow
   {
@@ -244,7 +255,10 @@ namespace OpenMS::OpenDIA
                                                                                 const std::vector<double>& rt_correction,
                                                                                 double rt_tolerance_s, const Log& say,
                                                                                 bool normalized_coelution = false,
-                                                                                std::string_view pass = "initial");
+                                                                                std::string_view pass = "initial",
+                                                                                std::size_t max_fragments = SIZE_MAX,
+                                                                                const std::vector<double>* fixed_rt = nullptr,
+                                                                                bool ms1 = false);
     /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set.
     void openCache_(const Log& say);
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to
