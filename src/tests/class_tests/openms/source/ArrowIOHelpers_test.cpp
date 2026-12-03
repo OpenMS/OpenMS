@@ -1109,6 +1109,18 @@ START_SECTION([EXTRA] ParquetColumnReader - the columns of a file written with t
   });
   TEST_EQUAL(max_batches, 1)
 
+  // No columns: one call per batch of at most batch_rows rows (3 rows: 2 + 1, or 1 + 1 + 1), each without values.
+  for (const auto& [rows_per_batch, calls] : std::vector<std::pair<Size, Size>>{{2, 2}, {1, 3}})
+  {
+    Size empty_batches = 0;
+    reader.readRowGroup(1, {}, rows_per_batch, [&](std::vector<ArrowIOHelpers::ParquetColumnValues>& batch)
+    {
+      ++empty_batches;
+      TEST_EQUAL(batch.size(), 0)
+    });
+    TEST_EQUAL(empty_batches, calls)
+  }
+
   // In a batch: a whole row group read is accepted, a batched read of the same reader is not.
   bool nested_rejected = false;
   reader.readRowGroup(1, {0}, 2, [&](std::vector<ArrowIOHelpers::ParquetColumnValues>&)

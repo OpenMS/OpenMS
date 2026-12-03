@@ -1901,6 +1901,18 @@ void ParquetColumnReader::readRowGroup(Size group, const std::vector<Size>& colu
   } end_batched_read{r.batched_read};
   std::vector<int> leaves;
   const std::vector<Size> distinct = distinctColumns(*r.reader, r.fields, r.filename, columns, leaves);
+  if (leaves.empty())
+  {
+    // No columns: a batch has no values, only a row count. The Arrow reader would first make a list of every batch of the
+    // group (one entry per batch), so the calls are made here one by one: one per batch_rows rows, the rest in the last.
+    const Size rows = static_cast<Size>(r.reader->parquet_reader()->metadata()->RowGroup(static_cast<int>(group))->num_rows());
+    for (Size done = 0; done < rows; done += std::min(batch_rows, rows - done))
+    {
+      std::vector<ParquetColumnValues> values;
+      batch(values);
+    }
+    return;
+  }
   // The record batch reader decodes the pages of the row group as the batches need them: only one batch is in memory.
   // A larger request than int64_t holds asks for all rows of the group in one batch.
   r.reader->set_batch_size(static_cast<int64_t>(std::min<Size>(batch_rows, static_cast<Size>(std::numeric_limits<int64_t>::max()))));

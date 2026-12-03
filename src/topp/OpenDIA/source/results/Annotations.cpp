@@ -45,13 +45,16 @@ GeneAnnotations readGeneAnnotations(const std::string& path)
     for (const Size column : {*id_column, *gene_column})
       if (reader.fields()[column].type != ArrowIOHelpers::ParquetColumn::Type::UTF8)
         throw std::runtime_error("Library output annotation columns must be strings");
+    // Read in batches, so the memory does not grow with the size of a row group. values merges across batches.
+    constexpr Size batch_rows = 65536;
     for (Size group = 0; group < reader.rowGroups(); ++group)
     {
-      const auto columns = reader.readRowGroup(group, {*id_column, *gene_column});
-      const auto& ids = columns[0];
-      const auto& genes = columns[1];
-      for (Size i = 0; i + 1 < ids.string_offsets.size(); ++i)
-        if (! ids.isNull(i) && ! genes.isNull(i)) add(values, std::string(ids.string(i)), std::string(genes.string(i)));
+      reader.readRowGroup(group, {*id_column, *gene_column}, batch_rows, [&](std::vector<ArrowIOHelpers::ParquetColumnValues>& columns) {
+        const auto& ids = columns[0];
+        const auto& genes = columns[1];
+        for (Size i = 0; i + 1 < ids.string_offsets.size(); ++i)
+          if (! ids.isNull(i) && ! genes.isNull(i)) add(values, std::string(ids.string(i)), std::string(genes.string(i)));
+      });
     }
   }
   else
