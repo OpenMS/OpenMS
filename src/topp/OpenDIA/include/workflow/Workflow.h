@@ -167,6 +167,13 @@ namespace OpenMS::OpenDIA
     std::uint64_t peakmaps_run_id = 0;
     /// XicPickerOptions::normalized_coelution in the FASTA survey search only (RunAnalysis::survey).
     bool survey_normalized_coelution = false;
+    /// Two-stage survey (RunAnalysis::survey): stage 1 searches the first survey_stage1_fragments fragments of each
+    /// precursor. Stage 2 searches every library fragment and the MS1 isotopes M0..M2 again, only in
+    /// +-survey_stage2_window_s around the apex of the best stage-1 peak (largest co-elution), from the spectrum cache.
+    std::size_t survey_stage1_fragments = 6;
+    double survey_stage2_window_s = 10.0;
+    /// Stage 2 only for the top pairs of the run's stage-1 ranking (max of target and decoy best co-elution), 0 = all.
+    std::size_t survey_stage2_pairs = 0;
   };
 
   /// StreamSearch input from the library calibrated by @p cal (RTs shifted by @p rt_correction when given). The key of
@@ -231,16 +238,20 @@ namespace OpenMS::OpenDIA
     /// What survey() measured in one run.
     struct Survey
     {
-      std::vector<double> coelution;  ///< Per library precursor: the largest search candidate co-elution, 0 without a candidate.
-      /// The best (largest co-elution) candidate per precursor, for the survey feature dump; precursor = UINT32_MAX without one.
-      std::vector<SearchCandidate> best;
+      std::vector<double> coelution;  ///< Per library precursor: the largest stage-1 co-elution, 0 without a candidate.
+      /// Per library precursor: the best (largest co-elution) stage-1 peak and the stage-2 peak nearest its apex
+      /// (precursor = library index, UINT32_MAX without one).
+      std::vector<SearchCandidate> best, stage2;
+      double rt_tolerance_s = 0.0;  ///< The run's calibrated RT tolerance half width (CalibrationRT::tolerance_s).
       std::string calibration_json;
       std::vector<std::string> log;
     };
 
     /**
-      @brief Steps 1 and 2 only (the FASTA library prefilter): the unchanged calibration and the unchanged candidate
+      @brief Steps 1 and 2 only (the FASTA library prefilter): the unchanged calibration and the two-stage candidate
       search with the calibrated tolerances (im_tolerance_scale applied as in run()). No extraction, no scoring.
+      Stage 1 is the candidate search on the first RunOptions::survey_stage1_fragments fragments. Stage 2 searches
+      every fragment and the MS1 isotopes near the best stage-1 apex of the top RunOptions::survey_stage2_pairs pairs.
     */
     Survey survey(const std::string& path);
 

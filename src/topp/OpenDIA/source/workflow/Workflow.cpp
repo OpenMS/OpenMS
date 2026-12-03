@@ -872,23 +872,54 @@ namespace OpenMS::OpenDIA
     } cache_scope{cache_};
     openCache_(say);
     calibrate_(path, result, say, t_run);
+    // Stage 1: the first fragments of each precursor in the calibrated RT tolerance.
     const auto [candidates, search_to_library] =
-      search_(path, result.calibration, {}, result.calibration.tolerance_s, say, options_.survey_normalized_coelution, "survey");
+      search_(path, result.calibration, {}, result.calibration.tolerance_s, say, options_.survey_normalized_coelution, "survey",
+              options_.survey_stage1_fragments);
     Survey survey;
-    survey.coelution.assign(library_.precursors.size(), 0.0);
+    const std::size_t np = library_.precursors.size();
     SearchCandidate none;
     none.precursor = UINT32_MAX;
-    survey.best.assign(library_.precursors.size(), none);
+    survey.coelution.assign(np, 0.0);
+    survey.best.assign(np, none);
+    survey.stage2.assign(np, none);
+    survey.rt_tolerance_s = result.calibration.tolerance_s;
     for (const auto& c : candidates)
     {
       const auto i = search_to_library[c.precursor];
-      auto& best = survey.coelution[i];
-      if (c.coelution > best || survey.best[i].precursor == UINT32_MAX)
-      {
-        survey.best[i] = c;
-        survey.best[i].precursor = i;
-      }
-      best = std::max(best, c.coelution);
+      auto& best = survey.best[i];
+      if (best.precursor == UINT32_MAX || c.coelution > best.coelution) best = c, best.precursor = i;
+      survey.coelution[i] = std::max(survey.coelution[i], c.coelution);
+    }
+    // Stage 2: every fragment and the MS1 isotopes, only around the apex of the best stage-1 peak (spectrum cache).
+    std::vector<double> apex(np, std::numeric_limits<double>::quiet_NaN());
+    for (std::size_t i = 0; i < np; ++i)
+      if (survey.best[i].precursor != UINT32_MAX) apex[i] = survey.best[i].rt_apex;
+    if (options_.survey_stage2_pairs > 0)
+    {
+      // Only the top pairs of the stage-1 ranking (ties: lower pair).
+      std::size_t pairs = 0;
+      for (const auto& p : library_.precursors) pairs = std::max<std::size_t>(pairs, p.pair + 1);
+      std::vector<double> stat(pairs, 0.0);
+      for (std::size_t i = 0; i < np; ++i)
+        if (survey.best[i].precursor != UINT32_MAX) stat[library_.precursors[i].pair] = std::max(stat[library_.precursors[i].pair], survey.best[i].coelution);
+      std::vector<std::uint32_t> order(pairs);
+      std::iota(order.begin(), order.end(), 0u);
+      const std::size_t keep = std::min(pairs, options_.survey_stage2_pairs);
+      std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(keep), order.end(),
+                        [&](std::uint32_t a, std::uint32_t b) { return stat[a] != stat[b] ? stat[a] > stat[b] : a < b; });
+      std::vector<char> kept(pairs, 0);
+      for (std::size_t k = 0; k < keep; ++k) kept[order[k]] = 1;
+      for (std::size_t i = 0; i < np; ++i)
+        if (!kept[library_.precursors[i].pair]) apex[i] = std::numeric_limits<double>::quiet_NaN();
+    }
+    const auto [second, second_to_library] =
+      search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, false, "survey2", SIZE_MAX, &apex, true);
+    for (const auto& c : second)
+    {
+      const auto i = second_to_library[c.precursor];
+      auto& near = survey.stage2[i];
+      if (near.precursor == UINT32_MAX || std::abs(c.apex_rt_error_seconds) < std::abs(near.apex_rt_error_seconds)) near = c, near.precursor = i;
     }
     survey.calibration_json = std::move(result.calibration_json);
     survey.log = std::move(result.log);
