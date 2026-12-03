@@ -12,6 +12,14 @@ sets `OpenMS_GUI_FOUND`. The un-namespaced names `OpenMS` and `OpenSwathAlgo` of
 available as aliases, as do `OpenMS_CLI` and `OpenMS_GUI` when their layers are installed.
 Building OpenMS and consuming its CMake package both require CMake 3.24 or newer.
 
+Requesting the `CLI` component also provides the TOPP tool macros of the CLI layer
+(`OpenMSToolMacros.cmake`, named by `OPENMS_TOOL_MACROS_FILE`), with which a project registers its TOPP tools
+with `ToolHandler`, as OpenMS does: `TestExternalCodeTool` is declared with `openms_topp_tool()`, its registry
+`OpenMS-ExternalCodeTest.tsv` is written by `openms_write_tool_registry()` and installed by
+`openms_install_tool_registry()` where the installation keeps its own registries (`OPENMS_TOOL_REGISTRY_DESTINATION`,
+`share/OpenMS/TOOLS` by default), and the tool starts only when `ToolHandler` lists it
+(`TOPPBase` refuses an unregistered tool).
+
 It also serves as the test that the CMake package of an OpenMS installation works: when OpenMS is
 configured with `-DOPENMS_TEST_INSTALLED_CONSUMER=ON` (on in the CI presets), the CTest tests
 `TestExternalCode_*` install the development components (core and CLI layer) into

@@ -268,10 +268,14 @@ cmake -S OpenMS-TOPP-GUI -B build-gui -DCMAKE_PREFIX_PATH="<prefix>;<Qt prefix>"
 cmake --build build-gui && cmake --install build-gui
 \endcode
 
-Each application layer installs the registry of the tools it builds into
-<code>share/OpenMS/TOOLS</code>: <code>OpenMS-TOPP.tsv</code> (install component
+Each application layer installs the registry of the tools it builds into the registry directory of
+the library layer (<code>OPENMS_TOOL_REGISTRY_DESTINATION</code> of its CMake package:
+<code>share/OpenMS/TOOLS</code>, or <code>&lt;INSTALL_SHARE_DIR&gt;/TOOLS</code> of the library build),
+whatever the <code>INSTALL_SHARE_DIR</code> of the layer itself: <code>OpenMS-TOPP.tsv</code> (install component
 <code>Applications</code>) and, from OpenMS-TOPP-GUI, <code>OpenMS-GUI.tsv</code> (for ExecutePipeline
-and ImageCreator). A tool finds the registries in the shared data directory of the library (see
+and ImageCreator); other add-ons install a file named after them (e.g. <code>MetaProSIP.tsv</code> of
+OpenMS-MetaProSIP), written with the TOPP tool macros the CMake package provides with its
+<code>CLI</code> component. A tool name may be registered only once across all of them. A tool finds the registries in the shared data directory of the library (see
 <code>OPENMS_INSTALL_DATA_PATH</code>) or, failing that, in <code>../share/OpenMS/TOOLS</code> next to
 its executable; <code>OPENMS_TOOL_REGISTRY_PATH</code> names an additional directory. Installed into one
 prefix, or linked into one tree, all layers meet in the same directory. The GUI tools (TOPPView,

@@ -54,6 +54,20 @@
 ###                                         build options of this installation
 ###   OPENMS_DATA_DIR (= OPENMS_SHARE_DIR), OPENMS_LIB_DIR, OPENMS_BIN_DIR, OPENMS_DOC_DIR
 ###                                         directories of this installation
+###   OPENMS_TOOL_MACROS_FILE               the TOPP tool macros of the CLI layer (empty
+###                                         without it), see below
+###   OPENMS_TOOL_REGISTRY_DESTINATION      where this installation keeps its TOPP tool
+###                                         registries, as an install destination relative to
+###                                         its prefix (share/OpenMS/TOOLS by default): the
+###                                         default of openms_install_tool_registry()
+###
+### Functions: requesting the component CLI (COMPONENTS or OPTIONAL_COMPONENTS) of an
+### installation with the CLI layer also includes the TOPP tool macros
+### (OpenMSToolMacros.cmake, install component cmake_cli), with which a project declares its
+### TOPP tools and registers them with ToolHandler: openms_reset_topp_tools(),
+### openms_topp_tool(<Name> <Category>), openms_write_tool_registry(<file.tsv> [TOOLS ...])
+### and openms_install_tool_registry(<file.tsv> COMPONENT <component>). A project that does
+### not request the component includes OPENMS_TOOL_MACROS_FILE itself.
 
 # Consumers use exported header file sets and share the build's CMake minimum.
 if(CMAKE_VERSION VERSION_LESS 3.24)
@@ -296,6 +310,25 @@ foreach(_openms_component IN LISTS OpenMS_FIND_COMPONENTS)
 endforeach()
 unset(_openms_component)
 unset(_openms_known_components)
+
+#------------------------------------------------------------------------------
+# The TOPP tool macros of the CLI layer (cmake/topp_tool_macros.cmake of OpenMS): how a
+# project built against this package declares TOPP tools and writes and installs the tool
+# registry (share/OpenMS/TOOLS/<project>.tsv) that ToolHandler lists them from. Included for
+# a project that requests the component CLI, which is what builds TOPP tools; they define
+# functions only.
+## The install destination of the registries (the core installs its own to
+## <INSTALL_SHARE_DIR>/TOOLS, src/CMakeLists.txt): relative, like the install destinations of a
+## consumer, so that a project installed into the prefix of OpenMS (also with --prefix, DESTDIR or
+## a staging prefix) puts its registry next to the one of OpenMS, where ToolHandler reads it.
+set(OPENMS_TOOL_REGISTRY_DESTINATION "@INSTALL_SHARE_DIR@/TOOLS")
+set(OPENMS_TOOL_MACROS_FILE "")
+if(OpenMS_CLI_FOUND AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TOOL_MACROS_FILE@")
+  set(OPENMS_TOOL_MACROS_FILE "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TOOL_MACROS_FILE@")
+  if("CLI" IN_LIST OpenMS_FIND_COMPONENTS)
+    include("${OPENMS_TOOL_MACROS_FILE}")
+  endif()
+endif()
 
 #------------------------------------------------------------------------------
 # Aliases for projects that link the un-namespaced names of earlier releases.

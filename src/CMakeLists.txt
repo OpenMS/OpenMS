@@ -108,27 +108,36 @@ endif()
 # OpenMS-TOPP.tsv, installed with those tools (install component Applications), so each
 # layer contributes its own file to a TOOLS directory they share (see
 # OPENMS_INSTALL_DATA_PATH in src/openms/configh.cmake). The GUI layer (OpenMS-TOPP-GUI)
-# adds OpenMS-GUI.tsv for its TOPP tools ExecutePipeline and ImageCreator.
+# adds OpenMS-GUI.tsv for its TOPP tools ExecutePipeline and ImageCreator, and other add-ons
+# a file named after them, with the same macros (installed with the CMake package, see
+# cmake/topp_tool_macros.cmake), into the same directory: the package exports it as
+# OPENMS_TOOL_REGISTRY_DESTINATION (cmake/OpenMSConfig.cmake.in), so keep the two in step.
+# ToolHandler reads only the first directory that holds a registry, so all layers have to
+# use the directory of the library layer: a layered build installs OpenMS-TOPP.tsv into the
+# OPENMS_TOOL_REGISTRY_DESTINATION of the library it builds against, not into a directory of
+# its own INSTALL_SHARE_DIR.
 #------------------------------------------------------------------------------
-function(_openms_install_tool_registry file component)
-  if(EXISTS "${file}")
-    install(FILES "${file}"
-      DESTINATION ${INSTALL_SHARE_DIR}/TOOLS
-      COMPONENT ${component}
-      PERMISSIONS OWNER_WRITE OWNER_READ GROUP_READ WORLD_READ
-    )
-  endif()
-endfunction()
-
 if(NOT OPENMS_USE_INSTALLED_LIBRARY)
   openms_write_tool_registry("${OPENMS_TOOL_REGISTRY_BUILD_FILE}")
-  _openms_install_tool_registry("${OPENMS_TOOL_REGISTRY_BUILD_FILE}" share)
+  openms_install_tool_registry("${OPENMS_TOOL_REGISTRY_BUILD_FILE}" COMPONENT share
+                               DESTINATION ${INSTALL_SHARE_DIR}/TOOLS)
   ## the registry file of a layered build of an earlier configure of this build directory
   file(REMOVE "${OPENMS_TOOL_REGISTRY_BUILD_DIR}/OpenMS-TOPP.tsv")
 else()
   set(_registry_file "${OPENMS_TOOL_REGISTRY_BUILD_DIR}/OpenMS-TOPP.tsv")
   openms_write_tool_registry("${_registry_file}")
-  _openms_install_tool_registry("${_registry_file}" Applications)
+  ## an installed library from before the package exported the directory: this layer's own
+  if(OPENMS_TOOL_REGISTRY_DESTINATION)
+    set(_registry_destination "${OPENMS_TOOL_REGISTRY_DESTINATION}")
+  else()
+    set(_registry_destination "${INSTALL_SHARE_DIR}/TOOLS")
+  endif()
+  if(NOT _registry_destination STREQUAL "${INSTALL_SHARE_DIR}/TOOLS")
+    message(STATUS "OpenMS-TOPP.tsv goes to the registry directory of the installed library, "
+                   "${_registry_destination} (INSTALL_SHARE_DIR of this layer: ${INSTALL_SHARE_DIR})")
+  endif()
+  openms_install_tool_registry("${_registry_file}" COMPONENT Applications
+                               DESTINATION "${_registry_destination}")
   ## the registry file of a full build of an earlier configure of this build directory
   file(REMOVE "${OPENMS_TOOL_REGISTRY_BUILD_FILE}")
 endif()

@@ -378,6 +378,10 @@ void MyClass::process(const MSSpectrum& spectrum)
 - Declaring it with `openms_topp_tool(<Tool> "<Category>")` also registers it: the build generates the
   tool registry `share/OpenMS/TOOLS/OpenMS.tsv` from those declarations, so `ToolHandler` lists it and
   Doxygen help output is generated. There is no separate registry file to edit.
+- The same macros (`cmake/topp_tool_macros.cmake`) are installed with the CLI layer as
+  `OpenMSToolMacros.cmake`, which `OpenMSConfig.cmake` includes for `COMPONENTS CLI`: add-ons
+  (OpenMS-TOPP-GUI, OpenMS-MetaProSIP) register their tools with them, so keep their signatures stable
+  (`check_tool_macros.cmake` and `src/tests/external` test them).
 - Define parameters in `registerOptionsAndFlags_()`; read with `getStringOption_` and related helpers.
 - Document the tool and add to `doc/doxygen/public/TOPP.doxygen` where applicable.
 - Add TOPP tests in `src/tests/topp/CMakeLists.txt`.
@@ -587,7 +591,9 @@ perf report
   components `library`/`cmake`) and CLI (`OpenMSCLITargets`, `library_cli`/`cmake_cli`); headers have their own
   `<target>_headers` components. `openms_add_library(... EXPORT_SET <set>)` selects the layer. An installation
   may stop at any layer (the pyOpenMS wheels install the core layer only); `OpenMSConfig.cmake` includes the
-  target files that exist and sets `OpenMS_CLI_FOUND`. The GUI layer (`OpenMS::OpenMS_GUI`) comes from
+  target files that exist and sets `OpenMS_CLI_FOUND`. The CLI layer also carries the TOPP tool macros
+  (`OpenMSToolMacros.cmake`, a copy of `cmake/topp_tool_macros.cmake`, written and installed by
+  `openms_export_targets()`), included for `COMPONENTS CLI`. The GUI layer (`OpenMS::OpenMS_GUI`) comes from
   OpenMS-TOPP-GUI with a CMake package of its own (`OpenMSGUI`, export set `OpenMSGUITargets`); installed into
   the same prefix, `COMPONENTS GUI` delegates to it and sets `OpenMS_GUI_FOUND`/`OpenMS_WITH_GUI`; without
   that component, the GUI layer's `OpenMSGUITargets.cmake` (of the same version) is included directly, without
