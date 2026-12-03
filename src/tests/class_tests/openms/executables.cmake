@@ -200,6 +200,7 @@ set(format_executables_list
   Bzip2InputStream_test
   ChromeleonFile_test
   CVMappingFile_test
+  CompoundFileReader_test
   CompressedInputSource_test
   DecompressingInputStream_test
   ConsensusXMLFile_test
@@ -300,6 +301,7 @@ set(format_executables_list
   ProtXMLFile_test
   S3InputSource_test
   SVOutStream_test
+  SciexWiffFile_test
   SemanticValidator_test
   SequestInfile_test
   SequestOutfile_test

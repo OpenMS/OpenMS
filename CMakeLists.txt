@@ -134,6 +134,9 @@ option(ENABLE_OPENTIMS_TESTS "Download Bruker test data for opentims integration
 # architecture-neutral IL, and only the bridge around them is compiled per target.
 option(WITH_THERMO_RAW "Build with Thermo RAW file reading support via openms-thermo-bridge" ON)
 option(ENABLE_THERMO_RAW_TESTS "Download Thermo RAW test data for integration tests" OFF)
+# The SCIEX .wiff reader (TripleTOF SWATH) has no third-party dependency: it is built on
+# OpenMS's own Compound File Binary reader, so it is ON on every platform.
+option(WITH_SCIEX_WIFF "Build with native SCIEX .wiff (TripleTOF SWATH) reading support" ON)
 option(ENABLE_THERMO_FAIMS_DIA_TESTS "Download Thermo FAIMS-DIA test data for integration tests" OFF)
 option(ENABLE_THERMO_ASCEND_TESTS "Download Thermo Orbitrap Ascend test data (scan trailers that leave out fields) for integration tests" OFF)
 option(ENABLE_FAIMS_DDA_TESTS "Download FAIMS-DDA test data (mzML) for integration tests" OFF)
@@ -303,6 +306,25 @@ endif()
 if (FAIMS_DDA_TEST_DATA AND NOT EXISTS "${FAIMS_DDA_TEST_DATA}")
   message(FATAL_ERROR
     "FAIMS_DDA_TEST_DATA does not exist: ${FAIMS_DDA_TEST_DATA}")
+endif()
+
+# Optional SCIEX TripleTOF SWATH fixtures: SCIEX_WIFF_TEST_DATA is a local .wiff file (its
+# .wiff.scan must lie next to it), which SciexWiffFile_test and the pyOpenMS tests load and
+# sanity-check; SCIEX_WIFF_MZML_TEST_DATA is an mzML conversion of the same run, which
+# SciexWiffFile_test additionally compares the native reader against (it needs both).
+# There is no download; both are only used when set.
+set(SCIEX_WIFF_TEST_DATA "${SCIEX_WIFF_TEST_DATA}" CACHE FILEPATH
+    "Path to a SCIEX TripleTOF SWATH .wiff file (with .wiff.scan next to it) for integration testing")
+set(SCIEX_WIFF_MZML_TEST_DATA "${SCIEX_WIFF_MZML_TEST_DATA}" CACHE FILEPATH
+    "Path to an mzML conversion of SCIEX_WIFF_TEST_DATA to compare the native reader against")
+foreach(_sciex_var SCIEX_WIFF_TEST_DATA SCIEX_WIFF_MZML_TEST_DATA)
+  if (${_sciex_var} AND NOT EXISTS "${${_sciex_var}}")
+    message(FATAL_ERROR "${_sciex_var} does not exist: ${${_sciex_var}}")
+  endif()
+endforeach()
+if (SCIEX_WIFF_TEST_DATA AND NOT WITH_SCIEX_WIFF)
+  message(WARNING
+    "SCIEX_WIFF_TEST_DATA is set but WITH_SCIEX_WIFF=OFF; the SCIEX .wiff integration tests will not run.")
 endif()
 
 #------------------------------------------------------------------------------

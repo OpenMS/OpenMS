@@ -49,7 +49,7 @@
 ###                                         OpenMSGUI package was found
 ###   OpenMS_WITH_GUI                       the GUI layer is part of this installation
 ###                                         (OpenMS::OpenMS_GUI exists)
-###   OpenMS_WITH_OPENTIMS, OpenMS_WITH_THERMO_RAW, OpenMS_WITH_ONNX, OpenMS_WITH_OPENMP,
+###   OpenMS_WITH_OPENTIMS, OpenMS_WITH_THERMO_RAW, OpenMS_WITH_SCIEX_WIFF, OpenMS_WITH_ONNX, OpenMS_WITH_OPENMP,
 ###   OpenMS_WITH_WNETALIGN, OpenMS_BUILD_TOPP_TOOLS
 ###                                         build options of this installation
 ###   OPENMS_DATA_DIR (= OPENMS_SHARE_DIR), OPENMS_LIB_DIR, OPENMS_BIN_DIR, OPENMS_DOC_DIR
@@ -99,6 +99,7 @@ set(OpenMS_VERSION_PRERELEASE "@OPENMS_PACKAGE_VERSION_PRERELEASE_IDENTIFIER@")
 # Build options of this installation
 set(OpenMS_WITH_OPENTIMS "@WITH_OPENTIMS@")
 set(OpenMS_WITH_THERMO_RAW "@WITH_THERMO_RAW@")
+set(OpenMS_WITH_SCIEX_WIFF "@WITH_SCIEX_WIFF@")
 set(OpenMS_WITH_ONNX "@WITH_ONNX@")
 set(OpenMS_WITH_OPENMP "@OPENMP_FOUND@")
 set(OpenMS_WITH_WNETALIGN "@WITH_WNETALIGN@")

@@ -3,8 +3,8 @@ Reading Raw MS Data
 
 .. note::
 
-    Thermo Fisher ``.raw`` files and Bruker timsTOF ``.d`` directories can be read directly;
-    see :doc:`vendor_formats`.
+    Thermo Fisher ``.raw`` files, Bruker timsTOF ``.d`` directories and SCIEX TripleTOF SWATH ``.wiff``
+    files (with their ``.wiff.scan`` next to them) can be read directly; see :doc:`vendor_formats`.
 
 :term:`mzML` Files in Memory
 ****************************

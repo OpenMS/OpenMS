@@ -15,6 +15,9 @@
 #include <OpenMS/FORMAT/ThermoRawFile.h>
 #include "index_value_iterator.h"
 #endif
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/FORMAT/SciexWiffFile.h>
+#endif
 #include <OpenMS/FORMAT/CVMappingFile.h>
 #include <OpenMS/FORMAT/ControlledVocabulary.h>
 #include <OpenMS/FORMAT/CachedMzML.h>
@@ -247,6 +250,60 @@ Example::
         .def("getExperimentalSettings", [](const ODTRE& self) { return OpenMS::ExperimentalSettings(*self.getExperimentalSettings()); },
              "The run metadata (a copy)")
         ;
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+    // -----------------------------------------------------------------------
+    // SciexWiffFile (only when OpenMS was built with WITH_SCIEX_WIFF=ON, the default;
+    // use ``hasattr(pyopenms, "SciexWiffFile")`` to feature-detect)
+    // -----------------------------------------------------------------------
+    // ProgressLogger lives in another extension module, so its methods are added
+    // explicitly instead of declaring it as a nanobind base class.
+    auto sciexwifffile_class = nb::class_<OpenMS::SciexWiffFile>(m, "SciexWiffFile",
+        R"doc(
+Native reader for SCIEX TripleTOF SWATH (DIA) .wiff files.
+
+The spectra are read from the companion ``.wiff.scan`` file, which must lie next
+to the ``.wiff`` file (``run.wiff`` + ``run.wiff.scan``). MS1 and SWATH MS2 spectra
+are returned in acquisition order, always centroided by OpenMS; the intensity of a
+centroid is the area of its profile peak, not the value SCIEX software reports.
+The "total ion current" meta value of a spectrum is the TIC recorded by the
+acquisition software, on a different intensity scale than the centroids (not their
+sum). MS2 precursors carry the activation method HCD, which OpenMS writes as
+MS:1000422 (beam-type CID, the fragmentation of these QqTOF instruments).
+DDA (IDA) runs, QTRAP data and ZenoTOF ``.wiff2`` files are not supported.
+
+Ported from the andes project (Apache-2.0), which builds on OpenSXRaw (Apache-2.0).
+)doc");
+    sciexwifffile_class
+        .def(nb::init<>())
+        .def("load", &OpenMS::SciexWiffFile::load, "wiff_path"_a, "experiment"_a, nb::call_guard<nb::gil_scoped_release>(),
+             "Loads all spectra (MS1 and SWATH MS2, in acquisition order) of a .wiff file into an MSExperiment")
+        .def("transform", [](OpenMS::SciexWiffFile& self, const std::string& wiff_path, nb::object consumer) {
+            // each spectrum is a local that is dropped after the callback, so it is not read back
+            NanobindMSDataConsumer wrapper(consumer, /*caller_reads_back=*/false);
+            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
+            self.transform(wiff_path, &wrapper);
+        }, "wiff_path"_a, "consumer"_a,
+        R"doc(Streams the spectra of a .wiff file into a consumer, one spectrum at a time.
+
+The consumer is a Python object with the methods ``setExpectedSize(nr_spectra, nr_chromatograms)``,
+``setExperimentalSettings(settings)``, ``consumeSpectrum(spectrum)`` and ``consumeChromatogram(chromatogram)``
+(as for ``MzMLFile.transform``). The spectra are the ones load() returns, in the same order.
+)doc")
+        .def_static("isWiff", [](const std::string& path) { return OpenMS::SciexWiffFile::isWiff(path); }, "path"_a,
+             "Cheap check: True if the path has the extension .wiff and is a Compound File Binary (OLE2) file (only the first bytes "
+             "are read; never raises). True does not mean that load() succeeds: it still fails e.g. for a data-dependent run, a "
+             "missing .wiff.scan file or a truncated container")
+        .def_static("scanFilePath", [](const std::string& wiff_path) { return OpenMS::SciexWiffFile::scanFilePath(wiff_path); }, "wiff_path"_a,
+             "The path of the companion .wiff.scan file of a .wiff file (wiff_path + '.scan')")
+        .def("setMetadataOnly", &OpenMS::SciexWiffFile::setMetadataOnly, "metadata_only"_a,
+             "If True, load() and transform() return every spectrum with all metadata (RT, MS level, native ID, precursor and "
+             "isolation window, collision energy, total ion current) but without peaks: the .wiff.scan blocks are not decoded "
+             "(the .wiff.scan file must still exist). Default False")
+        .def("getMetadataOnly", &OpenMS::SciexWiffFile::getMetadataOnly,
+             "True if only metadata (no peaks) is read (see setMetadataOnly)");
+    def_ProgressLogger<OpenMS::SciexWiffFile>(sciexwifffile_class);
 #endif
 
     // -----------------------------------------------------------------------
@@ -1041,6 +1098,7 @@ Converts a file type name into a Type
         .value("PEFF", OpenMS::FileTypes::Type::PEFF)
         .value("YAML", OpenMS::FileTypes::Type::YAML)
         .value("MZPEAK", OpenMS::FileTypes::Type::MZPEAK)
+        .value("WIFF", OpenMS::FileTypes::Type::WIFF)
         .value("SIZE_OF_TYPE", OpenMS::FileTypes::Type::SIZE_OF_TYPE)
 
         .export_values();
