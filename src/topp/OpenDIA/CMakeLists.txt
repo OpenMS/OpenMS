@@ -55,6 +55,7 @@ add_library(OpenDIA_impl STATIC
   include/library/Library.h
   include/extraction/MzIndex.h
   include/extraction/Search.h
+  include/extraction/ParallelSort.h
   include/extraction/Traces.h
   include/calibration/RTMap.h
   include/calibration/Calibration.h
