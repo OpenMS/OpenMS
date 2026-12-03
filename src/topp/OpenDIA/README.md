@@ -87,9 +87,19 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    `<survey library>.fragments.parquet` the next ones up to `-fasta_library:fragments`. Up to
    40,000 calibration panel pairs (charge 2, no variable modification or
    missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate.
-4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
-   scoring. Each pair's raw statistic is the largest search co-elution of its target *or* decoy over all runs. Thus
-   targets and decoys are selected alike. `<stem>.survey.<key hash>.tsv` holds every pair's target and decoy statistic. Then
+4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and a two-stage candidate
+   search, with no extraction or scoring. Stage 1 searches the top 6 fragments of every precursor in the calibrated RT
+   tolerance. The pairs of the run are ranked by the larger best stage-1 co-elution of target and decoy. For the top
+   2 × K pairs of this ranking, stage 2 searches every survey fragment (the survey library and its side file) and the
+   MS1 isotopes M0..M2 again, only in ±10 s around the apex of the best stage-1 peak (from the spectrum cache). Each
+   precursor with a stage-2 peak gives one row per run of 15 features: co-elution, fragment support, matched scans, RT
+   error, FWHM, peaks in the window, cosine of the apex and area intensities with the library, top-1 and top-3 library
+   fragments at the apex, 1/K0 error, MS1 M0 area and apex, MS1 correlation with the fragments and MS1 isotope shape.
+   A logistic model of these features is learned on the run set in 2 rounds that start from the stage-1 co-elution:
+   positives are targets at pair q-value <= 1 %, negatives are decoys, with 3 folds by pair (each fold is scored by
+   the model of the other two). The statistic of a target or decoy is its largest probability over all runs, and the
+   pair's raw statistic is the larger of its target and decoy statistics. Thus targets and decoys are selected alike.
+   `<stem>.survey.<key hash>.tsv` holds every pair's target and decoy statistic. Then
    OpenDIA pools the statistic. A pair gets the largest statistic of its charge siblings (same target modified
    sequence). It also gets 0.5 × the protein evidence. The protein evidence is the largest mean of the top 3 pair
    statistics over the pair's proteins. The pooling uses only target attributes, so it is symmetric in target and

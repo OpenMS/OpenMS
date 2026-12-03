@@ -238,8 +238,10 @@ protected:
     setValidFormats_("lib", {"pqp", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
-                       "survey of every run with the top 6 predicted fragments of every pair that keeps the -fasta_library:prefilter_pairs best target-decoy "
-                       "pairs (by the larger co-elution of target and decoy, so both are treated alike, pooled over charge siblings plus "
+                       "two-stage survey of every run (the top 6 predicted fragments of every pair, then all survey fragments and the MS1 "
+                       "isotopes around the best peak of the top 2 x -fasta_library:prefilter_pairs pairs) that keeps the "
+                       "-fasta_library:prefilter_pairs best target-decoy pairs (by the larger learned survey score of target and decoy, "
+                       "so both are treated alike, pooled over charge siblings plus "
                        "0.5 x the protein's top-3 mean), then the -fasta_library:fragments best PeptDeep fragments for the kept pairs. Cached in -fasta_library:library_cache. Needs a "
                        "WITH_ONNX build", false);
     setValidFormats_("fasta", {"fasta"});

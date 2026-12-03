@@ -6,6 +6,7 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 #include <workflow/FastaWorkflow.h>
+#include <workflow/SurveyModel.h>
 
 #include <scoring/Scorer.h>
 
@@ -15,6 +16,11 @@
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
+#include <numeric>
+#include <random>
+#include <unordered_map>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -22,10 +28,39 @@
 #include <optional>
 #include <sstream>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace OpenMS::OpenDIA
 {
   namespace
   {
+    /// Adds the survey library's side-file fragments (past the top 6) to @p lib, after its own fragments of each precursor.
+    void addSurveyExtraFragments(AnalysisLibrary& lib, const std::string& survey)
+    {
+      std::unordered_map<std::uint64_t, std::uint32_t> by_id;
+      by_id.reserve(lib.precursors.size());
+      for (std::uint32_t i = 0; i < lib.precursors.size(); ++i) by_id[std::stoull(std::string(lib.precursors[i].id))] = i;
+      std::vector<std::vector<AnalysisLibrary::Fragment>> extra(lib.precursors.size());
+      std::int64_t next = std::int64_t(1) << 50;  // Transition IDs past every library transition.
+      visitFragmentStore(Preparation::surveyExtraPath(survey), [&](const StoredFragment& f)
+      {
+        const auto it = by_id.find(f.precursor);
+        if (it != by_id.end()) extra[it->second].push_back({f.product_mz, f.intensity, next++});
+      });
+      std::vector<AnalysisLibrary::Fragment> fragments;
+      std::vector<std::uint64_t> offset(lib.precursors.size() + 1, 0);
+      for (std::uint32_t i = 0; i < lib.precursors.size(); ++i)
+      {
+        fragments.insert(fragments.end(), lib.fragments.begin() + lib.fragment_offset[i], lib.fragments.begin() + lib.fragment_offset[i + 1]);
+        fragments.insert(fragments.end(), extra[i].begin(), extra[i].end());
+        offset[i + 1] = fragments.size();
+      }
+      lib.fragments = std::move(fragments);
+      lib.fragment_offset = std::move(offset);
+    }
+
     using Log = std::function<void(const std::string&)>;
     namespace fs = std::filesystem;
 
@@ -290,8 +325,10 @@ namespace OpenMS::OpenDIA
     std::string survey_key;
     if (options.prefilter_pairs > 0 || options.survey_only)
     {
-      // survey=2: the search sums the points of a fragment in its m/z and 1/K0 window (survey=1 took the most intense).
-      survey_key = candidates_key + "survey=2\nmax_peaks=" + std::to_string(run_options.max_peaks) + "\nvalley_fraction=" +
+      // survey=3: two-stage survey with the learned statistic. survey=2: the search sums the points of a fragment in its
+      // m/z and 1/K0 window. survey=1 took the most intense point.
+      const std::size_t stage2_pairs = 2 * options.prefilter_pairs;
+      survey_key = candidates_key + "survey=3\nstage2_pairs=" + std::to_string(stage2_pairs) + "\nmax_peaks=" + std::to_string(run_options.max_peaks) + "\nvalley_fraction=" +
                    number(run_options.search_valley_fraction) + "\nim_tolerance_scale=" + number(run_options.im_tolerance_scale) +
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
@@ -322,11 +359,13 @@ namespace OpenMS::OpenDIA
       else
       {
         AnalysisLibrary lib = AnalysisLibrary::read(paths.candidates, "", log);
+        // Stage 1 searches the first survey fragments of each precursor, stage 2 also the side-file fragments.
+        addSurveyExtraFragments(lib, paths.candidates);
         // Only the panel pairs (the leading precursors) calibrate, unchanged from the validated design.
         const std::size_t panel = Preparation::surveyPanelPrecursors(paths.candidates);
         std::erase_if(lib.calibration_pairs, [&](const auto& pair) { return pair.first >= panel; });
         say("FASTA survey: library precursors=" + std::to_string(lib.precursors.size()) + " calibration pairs=" +
-            std::to_string(lib.calibration_pairs.size()));
+            std::to_string(lib.calibration_pairs.size()) + " fragments=" + std::to_string(lib.fragments.size()));
         // Pair k is precursors 2k and 2k + 1; pairs without survey fragments are missing from the library (S = 0).
         std::vector<std::size_t> pair_of(lib.precursors.size());
         std::size_t pairs = 0;
@@ -336,6 +375,12 @@ namespace OpenMS::OpenDIA
           pairs = std::max(pairs, pair_of[i] + 1);
         }
         std::vector<double> best_target(pairs, 0.0), best_decoy(pairs, 0.0);
+        // Learned survey: one row per run and precursor with a stage-2 peak.
+        std::vector<double> pair_mass(pairs, 0.0);
+        for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+          if (!lib.precursors[i].decoy) pair_mass[pair_of[i]] = (lib.precursors[i].mz - 1.007276) * lib.precursors[i].charge;
+        std::vector<std::uint32_t> learn_precursor;
+        std::vector<float> learn_x, learn_s1;
         std::ofstream features;
         if (options.survey_features)
         {
@@ -352,14 +397,22 @@ namespace OpenMS::OpenDIA
         surveyRuns(runs, options.survey_runs, [&](std::size_t r)
         {
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
-          RunAnalysis analysis(lib, run_options, [&](const std::string& line) { say("  " + line); });
+          RunOptions survey_options = run_options;
+          survey_options.survey_stage2_pairs = stage2_pairs;
+          RunAnalysis analysis(lib, survey_options, [&](const std::string& line) { say("  " + line); });
           const RunAnalysis::Survey s = analysis.survey(runs[r]);
           for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           {
-            auto& best = lib.precursors[i].decoy ? best_decoy[pair_of[i]] : best_target[pair_of[i]];
-            best = std::max(best, s.coelution[i]);
             const auto& c = s.best[i];
-            if (features.is_open() && c.precursor != UINT32_MAX)
+            if (c.precursor == UINT32_MAX) continue;
+            if (s.stage2[i].precursor != UINT32_MAX)
+            {
+              const auto x = SurveyModel::stage2Features(lib, static_cast<std::uint32_t>(i), c, s.stage2[i], s.rt_tolerance_s, pair_mass[pair_of[i]]);
+              learn_precursor.push_back(static_cast<std::uint32_t>(i));
+              learn_x.insert(learn_x.end(), x.begin(), x.end());
+              learn_s1.push_back(static_cast<float>(c.coelution));
+            }
+            if (features.is_open())
               features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << '\t'
                        << c.coelution << '\t' << c.transition_support << '\t' << c.matched_scans << '\t' << c.apex_rt_error_seconds << '\t'
                        << c.fwhm_seconds << '\t' << c.apex_intensity << '\t' << c.area << '\t' << c.peaks_in_window << '\n';
@@ -371,6 +424,10 @@ namespace OpenMS::OpenDIA
           say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
           skipped_runs.emplace_back(runs[r], error.what());
         });
+        // The statistic of a precursor is its learned probability (0 without a stage-2 peak in any run).
+        const std::vector<double> learned = SurveyModel::learnedSurvey(lib, pair_of, pairs, learn_precursor, learn_x, learn_s1, say);
+        for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+          (lib.precursors[i].decoy ? best_decoy : best_target)[pair_of[i]] = learned[i];
         std::vector<std::string> traml(pairs);
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           if (!lib.precursors[i].decoy) traml[pair_of[i]] = lib.precursors[i].sequence + "/" + std::to_string(lib.precursors[i].charge);
