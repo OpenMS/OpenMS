@@ -184,8 +184,8 @@ samples (or several acquisition periods), or whose `.wiff.scan` holds data beyon
 is refused with an error instead of being converted with only its first sample; convert it with
 msconvert, which writes each sample to its own mzML file. The scan index of a `.wiff` file does not
 say which SWATH window a scan belongs to, only the position in the acquisition cycle does, so a
-scan index that does not match the `.wiff.scan` file or the acquisition cycle (a sign of a missing
-entry, after which every scan would land in the wrong window) is refused as well. A missing entry
+scan index that is detected not to match the `.wiff.scan` file or the acquisition cycle (a sign of a
+missing entry, after which every scan would land in the wrong window) is refused as well. A missing entry
 of a non-empty scan, or any missing entry of a run that stores a TOF calibration per scan (as the
 PXD030304 runs do), is always detected. In a run without per-scan calibrations, a missing entry of
 an empty scan can only be seen in the retention-time pattern and may go undetected, in particular
