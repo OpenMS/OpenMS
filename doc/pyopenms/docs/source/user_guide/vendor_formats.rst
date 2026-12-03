@@ -116,6 +116,11 @@ recalibration, frame aggregation and centroiding along the ion mobility axis.
 :py:class:`~.FileHandler` reads ``.d`` directories with the default configuration.
 
 Bruker's SDK is not needed: m/z and ion mobility are computed from the calibration stored in the
-file. If Bruker's SDK library (``timsdata.dll`` or ``libtimsdata.so``) is installed, set
+file. If the run was recalibrated, by timsControl during acquisition (online lock mass calibration) or
+later by DataAnalysis, MetaboScape or TASQ, the recalibration is stored as a calibration state in
+``calibration.sqlite`` in the ``.d`` directory, and the latest state is applied, as by Bruker's SDK.
+``config.calibration_state`` selects another state by its Id, or ``0`` the calibration of the
+acquisition; the log lists the states of a run. The m/z of DDA precursors keeps the calibration of the
+acquisition. If Bruker's SDK library (``timsdata.dll`` or ``libtimsdata.so``) is installed, set
 ``config.bruker_sdk_path``, or the environment variable ``OPENMS_BRUKER_SDK_PATH``, to its path
 to convert ion mobility with Bruker's own code.
