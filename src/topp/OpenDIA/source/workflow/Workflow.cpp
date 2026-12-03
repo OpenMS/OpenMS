@@ -238,6 +238,7 @@ namespace OpenMS::OpenDIA
 #endif
     {
       std::vector<std::uint64_t> fragments;
+      fragments.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(max_fragments, UINT32_MAX)));
 #ifdef _OPENMP
 #pragma omp for schedule(static, 4096)
 #endif
@@ -828,7 +829,7 @@ namespace OpenMS::OpenDIA
       so.fragment_tolerance_ppm = cal.ms2_tolerance_ppm;
       if (cal.has_im) so.ion_mobility_tolerance_vssc = cal.im_tolerance;
       so.ion_mobility_array_as_vssc = options_.im_array_as_vssc;
-      so.picker.max_peaks = options_.max_peaks;
+      so.picker.max_peaks = fixed_rt != nullptr && ms1 ? std::numeric_limits<std::size_t>::max() : options_.max_peaks;
       so.picker.valley_fraction = options_.search_valley_fraction;
       so.picker.boundary_half_widths = cal.boundary_half_widths;
       so.picker.normalized_coelution = normalized_coelution;
@@ -906,12 +907,20 @@ namespace OpenMS::OpenDIA
       std::vector<std::uint32_t> order(pairs);
       std::iota(order.begin(), order.end(), 0u);
       const std::size_t keep = std::min(pairs, options_.survey_stage2_pairs);
-      std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(keep), order.end(),
+      const std::size_t eligible = std::count_if(order.begin(), order.end(), [&](std::uint32_t pair) { return stat[pair] > 0.0; });
+      const std::size_t selected = std::min(eligible, keep);
+      std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(selected), order.end(),
                         [&](std::uint32_t a, std::uint32_t b) { return stat[a] != stat[b] ? stat[a] > stat[b] : a < b; });
       std::vector<char> kept(pairs, 0);
-      for (std::size_t k = 0; k < keep; ++k) kept[order[k]] = 1;
+      for (std::size_t k = 0; k < selected; ++k) kept[order[k]] = 1;
       for (std::size_t i = 0; i < np; ++i)
         if (!kept[library_.precursors[i].pair]) apex[i] = std::numeric_limits<double>::quiet_NaN();
+    }
+    if (std::none_of(apex.begin(), apex.end(), [](double rt) { return std::isfinite(rt); }))
+    {
+      survey.calibration_json = std::move(result.calibration_json);
+      survey.log = std::move(result.log);
+      return survey;
     }
     const auto [second, second_to_library] =
       search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, false, "survey2", SIZE_MAX, &apex, true);

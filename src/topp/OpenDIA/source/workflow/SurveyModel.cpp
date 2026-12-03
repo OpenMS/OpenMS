@@ -152,10 +152,18 @@ namespace OpenMS::OpenDIA::SurveyModel
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return std::max(target[a], decoy[a]) > std::max(target[b], decoy[b]); });
     std::vector<double> ratio(n), q(n, 1.0);
     double t = 0, d = 0;
-    for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t i = 0; i < n;)
     {
-      if (target[order[i]] > decoy[order[i]]) ++t; else ++d;
-      ratio[i] = d / std::max(t, 1.0);
+      const double score = std::max(target[order[i]], decoy[order[i]]);
+      std::size_t end = i;
+      while (end < n && std::max(target[order[end]], decoy[order[end]]) == score)
+      {
+        if (target[order[end]] > decoy[order[end]]) ++t; else ++d;
+        ++end;
+      }
+      const double current = d / std::max(t, 1.0);
+      std::fill(ratio.begin() + static_cast<std::ptrdiff_t>(i), ratio.begin() + static_cast<std::ptrdiff_t>(end), current);
+      i = end;
     }
     double low = std::numeric_limits<double>::infinity();
     for (std::size_t i = n; i-- > 0;) { low = std::min(low, ratio[i]); q[order[i]] = low; }
@@ -205,6 +213,7 @@ namespace OpenMS::OpenDIA::SurveyModel
         neg.resize(keep);
         positives_total += pos.size();
         const std::size_t m = pos.size() + neg.size();
+        if (pos.empty() || neg.empty()) continue;
         std::vector<double> mu(d, 0.0), sd(d, 0.0), xs(m * d), y(m, 0.0);
         for (std::size_t k = 0; k < m; ++k)
         {

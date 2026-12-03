@@ -51,6 +51,7 @@ namespace OpenMS::OpenDIA
           !std::isfinite(options.fragment_tolerance_ppm) || options.fragment_tolerance_ppm < 0.0 ||
           !std::isfinite(options.ion_mobility_tolerance_vssc) || !(options.ion_mobility_tolerance_vssc > 0.0) ||
           !std::isfinite(options.rt_window_seconds) || !(options.rt_window_seconds > 0.0) || options.min_transitions == 0 ||
+          (options.ms1_evidence && (!std::isfinite(options.ms1_tolerance_ppm) || !(options.ms1_tolerance_ppm > 0.0))) ||
           !std::isfinite(picker.valley_fraction) || !(picker.valley_fraction > 0.0) || picker.valley_fraction > 1.0 ||
           !std::isfinite(picker.boundary_fraction) || picker.boundary_fraction < 0.0 || !(picker.boundary_fraction < 1.0) ||
           picker.max_peaks == 0 || !std::isfinite(picker.boundary_half_widths) || picker.boundary_half_widths < 0.0)
@@ -173,7 +174,8 @@ namespace OpenMS::OpenDIA
     {
       const SearchPrecursor& p = library.precursors[static_cast<std::size_t>(c)];
       const std::size_t first = library.fragment_offsets[static_cast<std::size_t>(c)], last = library.fragment_offsets[static_cast<std::size_t>(c) + 1];
-      bool ok = last > first && last - first <= std::numeric_limits<std::uint16_t>::max() && std::isfinite(p.precursor_mz) && p.precursor_mz > 0.0;
+      bool ok = last > first && last <= library.fragment_mz.size() && last - first <= std::numeric_limits<std::uint16_t>::max() &&
+                std::isfinite(p.precursor_mz) && p.precursor_mz > 0.0;
       for (std::size_t f = first; ok && f < last; ++f)
       {
         const double mz = library.fragment_mz[f];
@@ -261,6 +263,12 @@ namespace OpenMS::OpenDIA
     {
       return;
     }
+    if (rt < last_consumed_rt_)
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                    "Input spectra must be delivered in non-decreasing retention-time order.");
+    }
+    last_consumed_rt_ = rt;
 
     std::vector<std::pair<double, double>> isolation_windows;
     for (const Precursor& precursor : spectrum.getPrecursors())
@@ -453,6 +461,16 @@ namespace OpenMS::OpenDIA
     lane.chunks.resize(first_chunk + chunk_count);
     lane.timed_chunks = first_chunk + timed_chunks;
     const double window = options_.rt_window_seconds;
+    for (std::size_t index = 0; index < chunk_count; ++index)
+    {
+      const bool is_timed = index < timed_chunks;
+      const std::size_t first = is_timed ? index * CANDIDATES_PER_CHUNK : timed + (index - timed_chunks) * CANDIDATES_PER_CHUNK;
+      const std::size_t last = std::min(is_timed ? timed : members.size(), first + CANDIDATES_PER_CHUNK);
+      std::size_t query_count = 0;
+      for (std::size_t m = first; m < last; ++m)
+        query_count += ms1 ? 3 : candidate_query_offsets_[members[m] + 1] - candidate_query_offsets_[members[m]];
+      lane.chunks[first_chunk + index].queries.reserve(query_count);
+    }
     const auto signed_chunks = static_cast<std::ptrdiff_t>(chunk_count);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 16)
@@ -475,10 +493,6 @@ namespace OpenMS::OpenDIA
         chunk.first_rt = -std::numeric_limits<double>::infinity();
         chunk.last_rt = std::numeric_limits<double>::infinity();
       }
-      std::size_t query_count = 0;
-      for (std::size_t m = first; m < last; ++m)
-        query_count += ms1 ? 3 : candidate_query_offsets_[members[m] + 1] - candidate_query_offsets_[members[m]];
-      chunk.queries.reserve(query_count);
       for (std::size_t m = first; m < last; ++m)
       {
         const std::size_t c = members[m];

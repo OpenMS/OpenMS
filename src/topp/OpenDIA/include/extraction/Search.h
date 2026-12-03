@@ -288,6 +288,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::vector<std::uint32_t>> candidate_lanes_;
     std::vector<std::size_t> close_order_;  ///< Candidates by RT-window end; no library RT last.
     std::size_t close_cursor_ = 0;
+    double last_consumed_rt_ = -std::numeric_limits<double>::infinity();
     std::size_t ms1_lane_ = SIZE_MAX;  ///< Index of the MS1 lane in grid_lanes_, SIZE_MAX before the first MS1 spectrum.
     std::uint32_t next_cell_id_ = 0;
     bool finished_ = false;
