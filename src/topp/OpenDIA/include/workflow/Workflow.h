@@ -201,10 +201,16 @@ namespace OpenMS::OpenDIA
     3. Population: every candidate of every pair whose best candidate has >= population_min_support fragments.
     4. One pass over the MS2 spectra collects, per population window, the 6-fragment trace tensor and the apex b/y ion
        counts (TraceCollector) and the 12-fragment grid (FragmentGridCollector).
-    5. Features (24): search (4), boundary (5), b/y ions (2), 12-fragment evidence (6), fragment deficit (3), shared-signal
-       interference (4).
+    5. Features (49): search (4), boundary (5), b/y ions (2), 12-fragment evidence (6), fragment deficit (3), shared-signal
+       interference (4), evidence block (12), matched filter (9) and charge-state siblings (4, from the first scoring
+       pass of step 6).
     6. CrossFitScorer: three folds, seeds = calibration anchor windows (positives), their decoys' best windows and a
-       random sample of decoy windows (negatives); q-values by pooled paired target-decoy competition.
+       random sample of decoy windows (negatives); q-values by pooled paired target-decoy competition. Then sibling
+       rescoring and hard-negative GBM rescoring.
+    7. RT refine (unless switched off): steps 2-6 again with RTs corrected from the run's own identifications; this
+       pass adds the claim-competition features (4).
+
+    See README.md for the details of steps 5-7.
 
     Steps 1, 2 and 4 each read the spectra once (calibration may take up to three passes).
   */

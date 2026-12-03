@@ -72,6 +72,11 @@ public:
         The information is read in and the information is stored in the
         corresponding variables
 
+        An uncompressed file of at least 8 MiB with a single identification run is parsed in parallel, in chunks,
+        with the OpenMP threads of the calling thread, unless load() is called from within a parallel region. All
+        other files are parsed serially. The result is the same in both cases. This also holds for the overload
+        without @p document_id.
+
         @exception Exception::FileNotFound is thrown if the file could not be opened
         @exception Exception::ParseError is thrown if an error occurs during parsing
     */

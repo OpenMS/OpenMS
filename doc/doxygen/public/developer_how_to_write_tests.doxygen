@@ -23,7 +23,7 @@
 
   @subsection supplementary_files Supplementary files
 
-  If a test needs supplementary files, put these files in the <code>src/tests/class_tests/libs/data</code> folder. The name of supplementary files has to begin with the name of the tested class.
+  If a test needs supplementary files, put these files in the <code>src/tests/class_tests/openms/data</code> folder. The name of supplementary files has to begin with the name of the tested class.
 
   @subsection macros_to_start_finish_and_evaluate_tests Macros to start, finish and evaluate tests
 

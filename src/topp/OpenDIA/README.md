@@ -146,6 +146,7 @@ areas are unchanged by the export layer.
 | `peptides.tsv`, `peptide_matrix.tsv` | Modified-sequence evidence and target peptide quantities, with charge states collapsed |
 | `protein_groups.tsv`, `protein_group_matrix.tsv` | Protein-group evidence and target protein-group quantities |
 | `<run>.calibration.json` | Full calibration sidecar |
+| `failed_runs.tsv` | One line (run, file, reason) per run that could not be analyzed and is therefore not in the reports; only the header if every run was analyzed |
 | `parameters.ini` | Effective CLI parameters, including libraries, seed, threads and reporting cuts |
 | `<run>.xipm`, with `-report:peakmaps_out` | Optional measured MS1/MS2 peak maps for visualization |
 | `<run>.features.tsv`, with `-report:features_out` | Optional scorer-feature dump |

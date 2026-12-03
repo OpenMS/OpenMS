@@ -1866,7 +1866,9 @@ text), depending on ``value_type``.
         R"doc(
 File adapter for mzQC files used to load and store mzQC files
 
-This class collects the data for the mzQC File
+load() reads an mzQC 1.0 file into an MzQC object, store(filename, mzqc) writes one.
+The store() overload that takes an experiment computes a fixed set of metrics from it,
+as QCCalculator does.
 )doc")
         .def(nb::init<>())
         .def("load", [](const OpenMS::MzQCFile& self, const std::string& filename, OpenMS::MzQC& mzqc) { self.load(filename, mzqc); }, "filename"_a, "mzqc"_a,

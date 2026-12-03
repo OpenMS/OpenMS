@@ -187,7 +187,8 @@ public:
 
     @note The input MS data must be set via setMSData() before calling this method.
     @note <b>This method modifies the stored MS data.</b> All spectra with MS level != 1 are removed;
-          if profile_mode is enabled the remaining spectra are centroided with PeakPickerHiRes; if
+          if profile_mode is enabled the remaining spectra are centroided with PeakPickerHiRes, except those
+          that are marked as centroided (by their spectrum type or a peak picking data processing entry); if
           tof_mode is enabled TOF intensity filtering is applied. Data containing FAIMS compensation
           voltages is split by CV internally and reassembled afterwards, so getMSData() returns the
           same kind of processed experiment on both paths. run() is therefore not idempotent — call

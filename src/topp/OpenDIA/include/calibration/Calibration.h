@@ -203,8 +203,9 @@ namespace OpenMS::OpenDIA
 
     A panel of library targets, stratified over library RT, and their paired decoys
     is extracted across the whole run in one streaming pass: per MS2 spectrum that
-    isolates the precursor, the most intense centroid within the wide m/z and 1/K0
-    search windows of each of the top six library fragments. No identifications,
+    isolates the precursor, the summed intensity of the points within the wide m/z and 1/K0
+    search windows of each of the top six library fragments (the mass error is that of the
+    strongest point). No identifications,
     iRT peptides or external RTs are used.
 
     Stage 1: the RT map from the pooled excess of target over paired-decoy

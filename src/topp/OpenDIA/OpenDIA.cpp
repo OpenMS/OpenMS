@@ -199,6 +199,8 @@ namespace
   `precursor_matrix`, `peptides`, `peptide_matrix`, `protein_groups` and `protein_group_matrix` (TSV, Parquet or both,
   see @p -report:output_format), and `parameters.ini` with the effective settings. OpenDIA writes no per-run precursor
   table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.json` sidecar.
+  A run that cannot be analyzed is skipped with a warning, is not in the reports and is listed with the reason in
+  `failed_runs.tsv`, which holds only its header if every run was analyzed.
   The QPX Parquet views preserve candidate-level features, scores,
   q-values, quantities and provenance. The high-level reports apply @p -report:q, @p -report:peptide_q and
   @p -report:protein_q, while the underlying candidate evidence remains available for downstream inspection. Optional

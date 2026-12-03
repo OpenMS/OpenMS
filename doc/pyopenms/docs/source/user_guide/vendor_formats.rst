@@ -113,8 +113,13 @@ example, the :term:`MS1` spectra are not needed:
 
 ``export_mode`` selects the layout: ``AUTO`` (the default) detects DDA or DIA, ``SPECTRUM``
 forces the per-precursor layout and ``FRAME`` returns the raw frames. Other fields control m/z
-recalibration, frame aggregation and centroiding along the ion mobility axis.
+recalibration, frame aggregation and centroiding along the ion mobility axis. ``ms1_decode_threads``
+sets the number of threads that decode :term:`MS1` frames (0, the default, uses up to 4; 1 decodes
+serially); the spectra and their order do not depend on it.
 :py:class:`~.FileHandler` reads ``.d`` directories with the default configuration.
+
+The ``.d`` directory of a MALDI imaging run is read by :py:class:`~.BrukerTimsImagingFile` into an
+:py:class:`~.MSImagingExperiment`, see :doc:`ms_imaging`.
 
 Bruker's SDK is not needed: m/z and ion mobility are computed from the calibration stored in the
 file. If Bruker's SDK library (``timsdata.dll`` or ``libtimsdata.so``) is installed, set

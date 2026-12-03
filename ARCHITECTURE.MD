@@ -213,7 +213,7 @@ OpenMS employs a comprehensive testing strategy with tests organized in differen
 - Located in `src/tests/class_tests/openms/`
 - Unit tests for OpenMS library components
 - Tests individual classes and functions for correctness
-- Follows a structured naming convention (e.g., `ClassNameTest.cpp` tests the `ClassName` class)
+- Follows a structured naming convention (e.g., `ClassName_test.cpp` tests the `ClassName` class)
 
 ### TOPP Tests
 - Located in `src/tests/topp/`

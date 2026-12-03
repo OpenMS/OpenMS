@@ -164,14 +164,14 @@
 
     @subsection install_vcpkg_optional_deps Optional Dependencies
 
-    Optional %OpenMS features that pull in additional dependencies (ONNX Runtime, the Wasserstein network alignment libraries, etc.) need **two** things to be turned on together: the corresponding CMake option (e.g. `-DWITH_ONNX=ON`, `-DWITH_WNETALIGN=ON`) *and* the matching vcpkg manifest feature via `-DVCPKG_MANIFEST_FEATURES="<feature1>;<feature2>;..."`, so that vcpkg actually installs the extra dependency. The `*-ci` presets show an example enabling several of these together:
+    Optional %OpenMS features that pull in additional dependencies (ONNX Runtime, the Wasserstein network alignment libraries, etc.) need **two** things to be turned on together: the corresponding CMake option (e.g. `-DWITH_ONNX=ON`, `-DWITH_WNETALIGN=ON`) *and* the matching vcpkg manifest feature via `-DVCPKG_MANIFEST_FEATURES="<feature1>;<feature2>;..."`, so that vcpkg actually installs the extra dependency. For example, to enable several of these together:
 
     \code
     -DVCPKG_MANIFEST_FEATURES="isospec;wnetalign;onnxruntime" \
     -DWITH_ONNX=ON -DWITH_WNETALIGN=ON -DUSE_EXTERNAL_ISOSPEC=ON
     \endcode
 
-    See @ref install_linux or other operating system build docs for the full
+    See @ref install_vcpkg_cmake_flags for the full
     list of `WITH_*`/`USE_EXTERNAL_*` build flags and what each optional feature does.
 
     The set of dependencies and their versions or features are declared in the manifest file [vcpkg.json](https://github.com/OpenMS/OpenMS/blob/develop/vcpkg.json) at the root of the repository, and an overlay settings are declared in [vcpkg-configuration.json](https://github.com/OpenMS/OpenMS/blob/develop/vcpkg-configuration.json). For a general introduction to vcpkg and manifest mode, see the [vcpkg documentation](https://learn.microsoft.com/en-us/vcpkg/concepts/manifest-mode).
@@ -188,7 +188,7 @@
     - `vcpkg-overlays/ports` contain one subdirectory per port. A port here can either
        replace a port of the same name from the public registry(e.g., to apply a patch
        or edit the existing port files) or provide an entirely a new port that is not
-       available upstream at all (e.g., `opentime`, `isospec`, `pylmcf`, etc.).
+       available upstream at all (e.g., `opentims`, `isospec`, `pylmcf`, etc.).
 
     - `vcpkg-overlays/triplets` contains custom triplets used to build these dependencies
        with non-default settings.

@@ -43,6 +43,8 @@ Each binding file covers a domain of the OpenMS C++ library:
      - ``bind_chromatogram.cpp``
    * - ``KERNEL/MSExperiment.h``
      - ``bind_experiment.cpp``
+   * - ``IMAGING/``
+     - ``bind_experiment.cpp``
    * - ``FORMAT/``
      - ``bind_format.cpp``
    * - ``ANALYSIS/``

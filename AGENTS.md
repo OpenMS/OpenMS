@@ -87,13 +87,13 @@ OpenMS/
 - **vcpkg is a git submodule**: run `git submodule update --init vcpkg` (or clone with `--recurse-submodules`) before configuring with a preset.
 - Builds without vcpkg use distro or Homebrew packages; set `CMAKE_PREFIX_PATH` as needed.
 - pyOpenMS build deps: install via `uv sync --only-group build` or `pip install -e .[dev]` (see `src/pyOpenMS/pyproject.toml`); enable with `-DPYOPENMS=ON`.
-- Style checks: formatting is `.clang-format`. Static analysis runs in CI (the `cppcheck-test` workflow), not from the build system.
+- Style checks: formatting is `.clang-format`. Static analysis runs in CI (the `cppcheck` workflow, `.github/workflows/cppcheck.yml`), not from the build system.
 
 **Required dependencies:**
 - libxml2 2.13+, Boost 1.81+ (date_time, regex, iostreams), Eigen3 (3.4.0+), libSVM (2.91+), HiGHS (LP solver; fetched automatically if not found), ZLIB, BZip2, zstd, libcurl
 - No Qt: the Qt-based GUI library and the GUI tools (TOPPView, TOPPAS, INIFileEditor, ExecutePipeline, ImageCreator) live in the separate repository [OpenMS-TOPP-GUI](https://github.com/OpenMS/OpenMS-TOPP-GUI), built against an installed OpenMS of the same version. GUI and Qt questions (build, tests, `QT_QPA_PLATFORM`, WebEngine) belong there.
 
-**Optional:** Bruker TimsTOF `.d` directory support via opentims (`-DWITH_OPENTIMS=ON`, default on; set `-DENABLE_OPENTIMS_TESTS=ON` to also fetch and run integration tests); Thermo RAW file reading via openms-thermo-bridge (`-DWITH_THERMO_RAW=ON`, default on except on Linux/aarch64; requires .NET 8+ runtime at run time; set `-DENABLE_THERMO_RAW_TESTS=ON` to download test data and run integration tests); SCIEX TripleTOF SWATH `.wiff` reading (`-DWITH_SCIEX_WIFF=ON`, default on, no third-party dependency; set `-DSCIEX_WIFF_TEST_DATA=<run.wiff>` and optionally `-DSCIEX_WIFF_MZML_TEST_DATA=<run.mzML>` to run integration tests against a local run)
+**Optional:** Bruker TimsTOF `.d` directory support via opentims (`-DWITH_OPENTIMS=ON`, default on; set `-DENABLE_OPENTIMS_TESTS=ON` to also fetch and run integration tests); Thermo RAW file reading via openms-thermo-bridge (`-DWITH_THERMO_RAW=ON`, default on; requires .NET 8+ runtime at run time; set `-DENABLE_THERMO_RAW_TESTS=ON` to download test data and run integration tests); SCIEX TripleTOF SWATH `.wiff` reading (`-DWITH_SCIEX_WIFF=ON`, default on, no third-party dependency; set `-DSCIEX_WIFF_TEST_DATA=<run.wiff>` and optionally `-DSCIEX_WIFF_MZML_TEST_DATA=<run.mzML>` to run integration tests against a local run)
 
 **Disabled by default (fetched via FetchContent when enabled; requires network or `FETCHCONTENT_SOURCE_DIR_*` override):** WNetAlign/WNet/PyLMCF for `FeatureLinkerWNet` (`-DWITH_WNETALIGN=ON` to enable)
 
@@ -134,7 +134,7 @@ OpenMS/
 
 ## Testing
 
-- Unit/class tests: `src/tests/class_tests/<lib>/source/`, add to `executables.cmake`; data in `src/tests/class_tests/libs/data/` (prefix files with class name).
+- Unit/class tests: `src/tests/class_tests/<lib>/source/`, add to `executables.cmake`; data in `src/tests/class_tests/<lib>/data/` (prefix files with class name).
 - TOPP tests: add to `src/tests/topp/CMakeLists.txt`, data in `src/tests/topp/`.
 - Build `all`/`ALL_BUILD` to include tests and `FuzzyDiff` (TOPP tests depend on it).
 - Use `NEW_TMP_FILE` for each output file in tests; avoid side effects in comparison macros.
@@ -414,7 +414,7 @@ void MyClass::process(const MSSpectrum& spectrum)
 - C++ API change: update nanobind bindings/addons, pyOpenMS tests, and relevant docs; tag commits with `API` as needed.
 - New/changed TOPP tool: declare in `src/topp/executables.cmake` with its category, add docs, add TOPP tests and data.
 - Parameter or I/O change: update tool docs/CTD and tests; use `PARAM`/`IO` commit tags (the `CHANGELOG` entry is generated automatically, see below).
-- File format change: update `FileHandler::NamesOfTypes[]`, schemas/validators, and tests.
+- File format change: update the `FileTypes::Type` enum and the `TypeNameBinding` table in `FileTypes.cpp`, `FileHandler`, schemas/validators, and tests.
 
 ## Contribution Workflow and Commit Messages
 
@@ -467,7 +467,7 @@ END_TEST
 1. Create `src/tests/class_tests/openms/source/ClassName_test.cpp`
 2. Add to `src/tests/class_tests/openms/executables.cmake`
 3. Use `NEW_TMP_FILE(filename)` for temp output files
-4. Test data goes in `src/tests/class_tests/libs/data/` (prefix with class name)
+4. Test data goes in `src/tests/class_tests/<lib>/data/` (prefix with class name)
 
 ## Git Workflow
 
@@ -500,7 +500,7 @@ C++ class (new) | Add `.h`/`.cpp`, Doxygen docs, class test, `OPENMS_DLLAPI`, CM
 C++ API | nanobind bindings (`bind_<domain>.cpp`), pyOpenMS addons, tests, docs
 TOPP tool (new) | `src/topp/executables.cmake` (name + category), docs, TOPP tests
 Parameters | Tool docs, CTD, tests (not `CHANGELOG`; it is generated weekly)
-File format | `FileHandler::NamesOfTypes[]`, schemas, tests
+File format | `FileTypes::Type` and `TypeNameBinding` table (`FileTypes.cpp`), `FileHandler`, schemas, tests
 
 ## pyOpenMS Wrapping
 

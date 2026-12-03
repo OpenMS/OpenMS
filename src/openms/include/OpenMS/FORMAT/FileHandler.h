@@ -235,7 +235,8 @@ public:
 
       The consumer receives IMSDataConsumer::setExpectedSize() and IMSDataConsumer::setExperimentalSettings()
       first, then the spectra and chromatograms. Supported are mzML (MzMLFile::transform), mzXML
-      (MzXMLFile::transform), Thermo .raw (ThermoRawFile::transform, OpenMS built with WITH_THERMO_RAW) and
+      (MzXMLFile::transform), mzPeak (MzPeakFile::transform), Thermo .raw (ThermoRawFile::transform, OpenMS built
+      with WITH_THERMO_RAW),
       Bruker timsTOF .d directories and .d.zip archives (BrukerTimsFile::transform, OpenMS built with WITH_OPENTIMS)
       and SCIEX .wiff files (SciexWiffFile::transform, OpenMS built with WITH_SCIEX_WIFF; metadata-only or fill-data off
       is passed to the reader, which then decodes no peaks, all options are applied to each spectrum on its way to the

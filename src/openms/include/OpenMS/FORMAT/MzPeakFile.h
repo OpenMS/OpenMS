@@ -30,7 +30,8 @@ namespace OpenMS
     directory with the same members; isMzPeak() tells the two from other files and directories.
 
     Reading: spectra (m/z, intensity, per-peak ion mobility arrays), their retention time (in seconds, converted from the
-    minutes the format stores), MS level, native ID, polarity, centroid/profile representation, scan windows, ion
+    minutes the format stores), MS level, native ID, polarity, centroid/profile representation, the scan's filter string (meta value
+    "filter string", MS:1000512), scan windows, ion
     mobility (drift time with its unit), precursors (isolation window, selected ion m/z, charge, intensity, ion mobility,
     activation methods and energy) and chromatograms; run-level metadata (run start time, source files, instrument
     model). The scan-level PeakFileOptions (MS levels, RT range, precursor m/z range) are applied before the peaks are
@@ -38,7 +39,7 @@ namespace OpenMS
     the OpenMP threads of the calling thread (one reader per thread, as the library's thread-safety model requires).
 
     Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, precursors (isolation window,
-    selected ion, charge, intensity) and the spectrum's ion mobility; run-level metadata (run start time, source files
+    selected ion, charge, intensity), the spectrum's ion mobility and the scan's filter string (meta value "filter string"); run-level metadata (run start time, source files
     with their checksum, file format and native ID format). Not written (yet), with a warning: other data arrays,
     activation methods and energies, and chromatograms; without one: scan windows and instrument metadata. An
     experiment with a per-peak ion mobility array is refused (Exception::IllegalArgument), as storing it without one
