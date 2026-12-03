@@ -59,6 +59,27 @@ namespace
   /// "liu yi ge shi" (CJK), a space and "aou" with umlauts (Latin-1)
   const std::string uni_ = utf8(u8"\u516d\u4e00\u4e2a\u8bd5 \u00e4\u00f6\u00fc");
 
+  // The test works in one fixed directory in its working directory (where NEW_TMP_FILE puts its files, too).
+  // The directory is deleted recursively (leftovers of an aborted run, and at the end), so its name is a
+  // single literal, not composed from other variables, and removeTestDir() deletes nothing else.
+  const std::string dir_prefix = "UnicodeFileNames_test.tmp_";
+  const std::string dir_name = utf8(u8"UnicodeFileNames_test.tmp_\u516d\u4e00\u4e2a\u8bd5 \u00e4\u00f6\u00fc");
+  // the same directory as an absolute path with '/' separators
+  const std::string dir = from_path_generic(std::filesystem::current_path() / to_path(dir_name));
+
+  /// recursively delete <cwd>/<dir_name> (and nothing else)
+  void removeTestDir()
+  {
+    // guard against edits of dir_name: it must stay a plain name below the working directory
+    if (dir_name.size() <= dir_prefix.size() || dir_name.compare(0, dir_prefix.size(), dir_prefix) != 0
+        || dir_name.find_first_of("/\\") != std::string::npos || dir_name.find("..") != std::string::npos)
+    {
+      return;
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(std::filesystem::current_path() / to_path(dir_name), ec);
+  }
+
   /// a small experiment with one MS1 spectrum
   PeakMap smallExperiment()
   {
@@ -96,14 +117,7 @@ START_TEST(UnicodeFileNames, "$Id$")
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 
-// <cwd>/UnicodeFileNames_test_<line>.tmp_<CJK> <Latin-1>, as an absolute path with '/' separators
-std::string tmp_base;
-NEW_TMP_FILE(tmp_base)
-const std::string dir = from_path_generic(std::filesystem::absolute(to_path(tmp_base + "_" + uni_)));
-{
-  std::error_code ec;
-  std::filesystem::remove_all(to_path(dir), ec); // leftovers of an earlier, aborted run
-}
+removeTestDir(); // leftovers of an earlier, aborted run
 
 // file names inside 'dir' that contain non-ASCII characters themselves
 const std::string fn_txt = dir + "/" + utf8(u8"\u6587\u672c \u00e4.txt");
@@ -118,7 +132,7 @@ const std::string dir_parquet = dir + "/" + utf8(u8"\u7279\u5f81 \u00e4.fmd");
 
 START_SECTION([EXTRA] setup: create a directory with a non-ASCII name)
 {
-  TEST_EQUAL(dir.size() > uni_.size(), true)
+  TEST_EQUAL(dir.size() > dir_name.size(), true)
   TEST_EQUAL(dir.find(uni_) != std::string::npos, true) // the name survived the path round-trip
   std::error_code ec;
   std::filesystem::create_directories(to_path(dir), ec);
@@ -448,8 +462,7 @@ START_SECTION([EXTRA] cleanup)
 {
   TEST_EQUAL(File::removeDirRecursively(dir), true)
   TEST_EQUAL(File::exists(dir), false)
-  std::error_code ec;
-  std::filesystem::remove_all(to_path(dir), ec); // in case the above failed
+  removeTestDir(); // in case the above failed
 }
 END_SECTION
 
