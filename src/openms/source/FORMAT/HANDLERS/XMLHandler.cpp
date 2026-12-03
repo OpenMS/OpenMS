@@ -413,7 +413,7 @@ namespace OpenMS::Internal
       {
         throw Exception::NotImplemented(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
       }
-      // the name is written as it is (as it always was), except for non-ASCII characters in a Latin-1 document
+      // the name is written as it is (as it always was), except in a Latin-1 document (ascii_only), where it is escaped like the value
       os << "\" name=\"" << (ascii_only ? writeXMLEscapeASCII(name) : name) << "\" value=\"" << val << "\"/>\n";
     }
 

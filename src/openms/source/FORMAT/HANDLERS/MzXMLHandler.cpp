@@ -49,6 +49,7 @@ namespace OpenMS::Internal
       scan_count_(0),
       logger_(logger)
     {
+      ascii_only_output_ = true; // write non-ASCII text as character references (document is declared ISO-8859-1)
       init_();
     }
 
@@ -64,6 +65,7 @@ namespace OpenMS::Internal
       scan_count_(0),
       logger_(logger)
     {
+      ascii_only_output_ = true; // write non-ASCII text as character references (document is declared ISO-8859-1)
       init_();
     }
 
@@ -127,7 +129,11 @@ namespace OpenMS::Internal
       {
         return;
       }
-      if (tag == "msRun")
+      if (tag == "comment")
+      {
+        comment_buffer_.clear();
+      }
+      else if (tag == "msRun")
       {
         Int count = 0;
         optionalAttributeAsInt_(count, attributes, s_count_);
@@ -588,7 +594,9 @@ namespace OpenMS::Internal
       }
       else if (open_tags_.back() == "comment")
       {
-        std::string transcoded_chars = sm_.convert(chars);
+        // chars may be split into several chunks (e.g. around character references) => concatenate them
+        comment_buffer_ += sm_.convert(chars);
+        std::string transcoded_chars = comment_buffer_;
         std::string parent_tag = *(open_tags_.end() - 2);
         //std::cout << "- Comment of parent " << parent_tag << "\n";
 
@@ -659,7 +667,7 @@ namespace OpenMS::Internal
         for (Size i = 0; i < cexp_->getSourceFiles().size(); ++i)
         {
           const SourceFile& sf = cexp_->getSourceFiles()[i];
-          os << "\t\t<parentFile fileName=\"" << sf.getNameOfFile() << "\" fileType=\"";
+          os << "\t\t<parentFile fileName=\"" << writeXMLEscapeASCII(sf.getNameOfFile()) << "\" fileType=\"";
           //file type is an enum in mzXML => search for 'raw' string
           if (StringUtils::hasSubstring(StringUtils::toLowered(std::string(sf.getFileType())), "raw"))
           {
@@ -677,7 +685,7 @@ namespace OpenMS::Internal
           }
           else
           {
-            os << sf.getChecksum();
+            os << writeXMLEscapeASCII(sf.getChecksum());
           }
           os << "\"/>\n";
         }
@@ -699,8 +707,8 @@ namespace OpenMS::Internal
           OPENMS_LOG_INFO << "Detected software '" << inst.getSoftware().getName() << "'. Setting <msManufacturer> as '" << manufacturer << "'." << std::endl;
         }
         os << "\t\t<msInstrument>\n"
-          << "\t\t\t<msManufacturer category=\"msManufacturer\" value=\"" << manufacturer << "\"/>\n"
-          << "\t\t\t<msModel category=\"msModel\" value=\"" << inst.getModel() << "\"/>\n";
+          << "\t\t\t<msManufacturer category=\"msManufacturer\" value=\"" << writeXMLEscapeASCII(manufacturer) << "\"/>\n"
+          << "\t\t\t<msModel category=\"msModel\" value=\"" << writeXMLEscapeASCII(inst.getModel()) << "\"/>\n";
 
         if (inst.getIonSources().empty() || inst.getIonSources()[0].getIonizationMethod() == IonSource::IonizationMethod::IONMETHODNULL || cv_terms_[2][static_cast<size_t>(inst.getIonSources()[0].getIonizationMethod())].empty())
         { // can be empty for MaxQuant
@@ -729,7 +737,7 @@ namespace OpenMS::Internal
         {
           os << "\t\t\t<msDetector category=\"msDetector\" value=\"" << cv_terms_[4][static_cast<size_t>(inst.getIonDetectors()[0].getType())] << "\"/>\n";
         }
-        os << "\t\t\t<software type=\"acquisition\" name=\"" << inst.getSoftware().getName() << "\" version=\"" << inst.getSoftware().getVersion() << "\"/>\n";
+        os << "\t\t\t<software type=\"acquisition\" name=\"" << writeXMLEscapeASCII(inst.getSoftware().getName()) << "\" version=\"" << writeXMLEscapeASCII(inst.getSoftware().getVersion()) << "\"/>\n";
         if (!(analyzers.empty() || cv_terms_[5][static_cast<size_t>(analyzers[0].getResolutionMethod())].empty()))
         { // must not be empty, otherwise MaxQuant crashes upon loading mzXML
           os << "\t\t\t<msResolution category=\"msResolution\" value=\"" << cv_terms_[5][static_cast<size_t>(analyzers[0].getResolutionMethod())] << "\"/>\n";
@@ -739,21 +747,21 @@ namespace OpenMS::Internal
         {
           const ContactPerson& cont = cexp_->getContacts()[0];
 
-          os << "\t\t\t<operator first=\"" << cont.getFirstName() << "\" last=\"" << cont.getLastName() << "\"";
+          os << "\t\t\t<operator first=\"" << writeXMLEscapeASCII(cont.getFirstName()) << "\" last=\"" << writeXMLEscapeASCII(cont.getLastName()) << "\"";
 
           if (!cont.getEmail().empty())
           {
-            os << " email=\"" << cont.getEmail() << "\"";
+            os << " email=\"" << writeXMLEscapeASCII(cont.getEmail()) << "\"";
           }
 
           if (!cont.getURL().empty())
           {
-            os << " URI=\"" << cont.getURL() << "\"";
+            os << " URI=\"" << writeXMLEscapeASCII(cont.getURL()) << "\"";
           }
 
           if (cont.metaValueExists("#phone"))
           {
-            os << " phone=\"" << writeXMLEscape(cont.getMetaValue("#phone").toString()) << "\"";
+            os << " phone=\"" << writeXMLEscapeASCII(cont.getMetaValue("#phone").toString()) << "\"";
           }
 
           os << "/>\n";
@@ -762,7 +770,7 @@ namespace OpenMS::Internal
 
         if (inst.metaValueExists("#comment"))
         {
-          os << "\t\t\t<comment>" << writeXMLEscape(inst.getMetaValue("#comment")) << "</comment>\n";
+          os << "\t\t\t<comment>" << writeXMLEscapeASCII(inst.getMetaValue("#comment")) << "</comment>\n";
         }
 
         os << "\t\t</msInstrument>\n";
@@ -791,21 +799,21 @@ namespace OpenMS::Internal
             << "\"";
           if (data_processing.metaValueExists("#intensity_cutoff"))
           {
-            os << " intensityCutoff=\"" << writeXMLEscape(data_processing.getMetaValue("#intensity_cutoff").toString()) << "\"";
+            os << " intensityCutoff=\"" << writeXMLEscapeASCII(data_processing.getMetaValue("#intensity_cutoff").toString()) << "\"";
           }
           os << ">\n"
             << "\t\t\t<software type=\"";
           if (data_processing.metaValueExists("#type"))
           {
-            os << writeXMLEscape(data_processing.getMetaValue("#type").toString());
+            os << writeXMLEscapeASCII(data_processing.getMetaValue("#type").toString());
           }
           else
           {
             os << "processing";
           }
 
-          os << "\" name=\"" << data_processing.getSoftware().getName()
-            << "\" version=\"" << data_processing.getSoftware().getVersion();
+          os << "\" name=\"" << writeXMLEscapeASCII(data_processing.getSoftware().getName())
+            << "\" version=\"" << writeXMLEscapeASCII(data_processing.getSoftware().getVersion());
 
           if (data_processing.getCompletionTime() != DateTime())
           {
@@ -940,7 +948,7 @@ namespace OpenMS::Internal
         if (spec.metaValueExists("filter string"))
         {
           os << " filterLine=\"";
-          os << writeXMLEscape(StringUtils::toStr(spec.getMetaValue("filter string")));
+          os << writeXMLEscapeASCII(StringUtils::toStr(spec.getMetaValue("filter string")));
           os << "\"";
         }
        
@@ -1076,7 +1084,7 @@ namespace OpenMS::Internal
         writeUserParam_(os, spec, ms_level + 2);
         if (!spec.getComment().empty())
         {
-          os << std::string(ms_level + 2, '\t') << "<comment>" << spec.getComment() << "</comment>\n";
+          os << std::string(ms_level + 2, '\t') << "<comment>" << writeXMLEscapeASCII(spec.getComment()) << "</comment>\n";
         }
 
         //check MS level of next scan and close scans (scans can be nested)
@@ -1140,7 +1148,7 @@ namespace OpenMS::Internal
       {
         if (key[0] != '#') // internally used meta info start with '#'
         {
-          os << std::string(indent, '\t') << "<" << tag << " name=\"" << key << "\" value=\"" << writeXMLEscape(StringUtils::toStr(meta.getMetaValue(key))) << "\"/>\n";
+          os << std::string(indent, '\t') << "<" << tag << " name=\"" << writeXMLEscapeASCII(key) << "\" value=\"" << writeXMLEscapeASCII(StringUtils::toStr(meta.getMetaValue(key))) << "\"/>\n";
         }
       }
     }

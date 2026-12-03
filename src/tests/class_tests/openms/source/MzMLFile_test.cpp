@@ -18,6 +18,7 @@
 #include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataWritingConsumer.h>
 #include <OpenMS/FORMAT/FileTypes.h>
+#include <OpenMS/FORMAT/HANDLERS/IndexedMzMLDecoder.h>
 #include <OpenMS/FORMAT/HANDLERS/MzMLHandler.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/OnDiscMSExperiment.h>
@@ -27,6 +28,7 @@
 #include <omp.h>
 #endif
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 
@@ -2323,6 +2325,70 @@ START_SECTION((data array names and the fraction identifier are XML-escaped))
   TEST_EQUAL(loaded[0].getIntegerDataArrays()[0].getName(), tricky)
   ABORT_IF(loaded.getChromatograms().empty() || loaded.getChromatograms()[0].getFloatDataArrays().empty())
   TEST_EQUAL(loaded.getChromatograms()[0].getFloatDataArrays()[0].getName(), tricky)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] non-ASCII software version, checksum, external spectrum ID and index IDs are written as character references))
+{
+  // The document is declared ISO-8859-1; raw UTF-8 bytes would be read back as Latin-1 (garbled).
+  auto utf8NonAscii = [](const char8_t* text) { return std::string(reinterpret_cast<const char*>(text)); };
+  const std::string native_id = utf8NonAscii(u8"scan=1 \u8c31\u00f6");
+  const std::string version = utf8NonAscii(u8"1.0-\u8c31\u00e9");
+  const std::string checksum = utf8NonAscii(u8"\u00f6\u8c31");
+  const std::string external_id = utf8NonAscii(u8"ext \u00e4\u8c31");
+  const std::string chromatogram_id = utf8NonAscii(u8"chrom \u00fc\u8c31");
+
+  PeakMap original;
+  original.getInstrument().getSoftware().setName("Xcalibur");
+  original.getInstrument().getSoftware().setVersion(version);
+  SourceFile source_file;
+  source_file.setNameOfFile("a.raw");
+  source_file.setPathToFile("file:///data");
+  source_file.setChecksum(checksum, SourceFile::ChecksumType::MD5);
+  original.getSourceFiles().push_back(source_file);
+  MSSpectrum spectrum;
+  spectrum.setNativeID(native_id);
+  spectrum.setRT(1); spectrum.setMSLevel(1);
+  spectrum.push_back(Peak1D(100.0, 1.0f));
+  Acquisition acquisition;
+  acquisition.setIdentifier(external_id);
+  spectrum.getAcquisitionInfo().push_back(acquisition);
+  original.addSpectrum(spectrum);
+  MSChromatogram chromatogram;
+  chromatogram.setNativeID(chromatogram_id);
+  chromatogram.push_back(ChromatogramPeak(1, 200));
+  original.addChromatogram(chromatogram);
+
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  MzMLFile file;
+  file.getOptions().setWriteIndex(true);
+  file.store(filename, original);
+
+  std::ifstream in(filename, std::ios::binary);
+  const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  TEST_EQUAL(std::count_if(content.begin(), content.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; }), 0)
+  TEST_TRUE(StringUtils::hasSubstring(content, "&#"))
+
+  PeakMap loaded;
+  file.load(filename, loaded);
+  ABORT_IF(loaded.size() != 1 || loaded.getChromatograms().size() != 1)
+  TEST_STRING_EQUAL(loaded.getInstrument().getSoftware().getVersion(), version)
+  ABORT_IF(loaded.getSourceFiles().empty())
+  TEST_STRING_EQUAL(loaded.getSourceFiles()[0].getChecksum(), checksum)
+  TEST_STRING_EQUAL(loaded[0].getNativeID(), native_id)
+  ABORT_IF(loaded[0].getAcquisitionInfo().empty())
+  TEST_STRING_EQUAL(loaded[0].getAcquisitionInfo()[0].getIdentifier(), external_id)
+  TEST_STRING_EQUAL(loaded.getChromatograms()[0].getNativeID(), chromatogram_id)
+
+  // the index refers to the spectrum and chromatogram by their (decoded) IDs
+  IndexedMzMLDecoder decoder;
+  IndexedMzMLDecoder::OffsetVector spectra_offsets, chromatograms_offsets;
+  const std::streampos index_offset = decoder.findIndexListOffset(filename);
+  TEST_EQUAL(decoder.parseOffsets(filename, index_offset, spectra_offsets, chromatograms_offsets), 0)
+  ABORT_IF(spectra_offsets.size() != 1 || chromatograms_offsets.size() != 1)
+  TEST_STRING_EQUAL(spectra_offsets[0].first, native_id)
+  TEST_STRING_EQUAL(chromatograms_offsets[0].first, chromatogram_id)
 }
 END_SECTION
 
