@@ -13,10 +13,10 @@
 #ifdef WITH_SCIEX_WIFF
 
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/CompoundFileReader.h>
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -80,13 +80,33 @@ namespace OpenMS
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, stream, message);
       }
 
-      /// Shortest round-trip representation of @p value (scientific notation where shorter), for messages
-      std::string formatShortest(double value)
+      /// @p value for messages (shortest round-trip representation)
+      std::string fmt(double value)
       {
-        char buf[64];
-        const auto res = std::to_chars(buf, buf + sizeof(buf), value);
-        if (res.ec != std::errc()) return std::to_string(value);
-        return std::string(buf, res.ptr);
+        return StringUtils::toStr(value);
+      }
+
+      /// Scan types of an ExperimentHeader for messages (SCIEX/Analyst numbering; the names of the types seen on real
+      /// files, the number otherwise)
+      std::string scanTypeText(std::uint32_t scan_type)
+      {
+        switch (scan_type)
+        {
+          case 1: return "scan type 1 (Q1 multiple ion, SIM)";
+          case 4: return "scan type 4 (MRM)";
+          case SciexWiffDecoder::SCAN_TYPE_TOF_MS: return "scan type 8 (TOF MS)";
+          case SciexWiffDecoder::SCAN_TYPE_TOF_PRODUCT_ION: return "scan type 9 (TOF product ion)";
+          default: return "scan type " + std::to_string(scan_type);
+        }
+      }
+
+      /// Median of @p v (upper median for an even size; @p v is reordered); 0 for an empty vector
+      double median(std::vector<double>& v)
+      {
+        if (v.empty()) return 0.0;
+        const auto mid = v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2);
+        std::nth_element(v.begin(), mid, v.end());
+        return *mid;
       }
 
       /// ASCII lower case of @p s (CFB names compare case-insensitively)
@@ -400,17 +420,6 @@ namespace OpenMS
     // .wiff stream parsers (andes wiff.rs)
     // ---------------------------------------------------------------------------------------------
 
-    std::string SciexWiffDecoder::formatDouble(double value)
-    {
-      if (std::isnan(value)) return "NaN";
-      if (std::isinf(value)) return value > 0 ? "inf" : "-inf";
-      // fixed notation without precision: shortest representation that round-trips, as Rust's Display
-      char buf[400];
-      const auto res = std::to_chars(buf, buf + sizeof(buf), value, std::chars_format::fixed);
-      if (res.ec != std::errc()) return std::to_string(value);
-      return std::string(buf, res.ptr);
-    }
-
     std::vector<SciexWiffDecoder::IdxRecord> SciexWiffDecoder::parseIdx(std::span<const std::uint8_t> data)
     {
       if (data.size() < IDX_HEADER_BYTES) fail(IDX_PATH, "Idx stream shorter than 32-byte header");
@@ -436,31 +445,24 @@ namespace OpenMS
       constexpr std::uint64_t max_u64 = std::numeric_limits<std::uint64_t>::max();
       auto saturatingAdd = [](std::uint64_t a, std::uint64_t b) { return a > max_u64 - b ? max_u64 : a + b; };
 
-      std::optional<std::size_t> last;
-      for (std::size_t k = idx.size(); k-- > 0;)
-      {
-        if (idx[k].scan_size > 0)
-        {
-          last = k;
-          break;
-        }
-      }
+      // The non-empty blocks tile the file: on PXD030304 run 190115_9131_004HL_007L9 (165068 non-empty blocks) and on
+      // the QSTAR Elite and QTRAP files of ProteoWizard, every block starts where the previous one ends, the first at
+      // block offset 0, and the last one ends exactly at the end of the file. andes only requires each block to start
+      // inside the file; every further check here is not in andes.
       std::uint64_t prev_offset = 0;
-      std::uint64_t prev_end = 0; // end byte of the previous non-empty block (0: none yet)
-      std::size_t prev_k = 0;
+      std::uint64_t prev_end = scan_file_header_bytes; // end byte of the previous non-empty block (or of the header)
+      std::optional<std::size_t> prev_k;               // previous non-empty record
       const std::string len_str = std::to_string(scan_file_len);
       for (std::size_t k = 0; k < idx.size(); ++k)
       {
         const IdxRecord& rec = idx[k];
         if (rec.scan_size == 0) continue;
-        // Not in andes: a non-empty block holds at least its 4-byte base tick and its 4-byte end marker. A shorter one
-        // (e.g. a 5-byte last block of which only one byte is in the file) would decode as an empty spectrum. The
-        // smallest blocks in real files have 8 bytes (QTRAP 6500) and 12 bytes (TripleTOF 6600, PXD030304 007L9).
+        // a non-empty block holds at least its 4-byte marker and its 4-byte base tick; a shorter one cannot be decoded
         if (rec.scan_size < SciexWiffDecoder::MIN_SCAN_BLOCK_BYTES)
         {
           fail(IDX_PATH, "scan " + std::to_string(k + 1) + " has a " + std::to_string(rec.scan_size) + "-byte block, shorter than the " +
                          std::to_string(SciexWiffDecoder::MIN_SCAN_BLOCK_BYTES) +
-                         " bytes of its base tick and end marker; the scan index does not match the file");
+                         " bytes of its block marker and base tick; the scan index does not match the file");
         }
         if (rec.scan_offset < prev_offset)
         {
@@ -474,45 +476,45 @@ namespace OpenMS
           fail(IDX_PATH, "scan " + std::to_string(k + 1) + " starts at byte " + std::to_string(start) + ", past the end of the " +
                          len_str + "-byte .wiff.scan file; the scan index does not match the file");
         }
-        // Not in andes: overlapping blocks. A block reaching into the next one (e.g. a corrupt scan_size covering
-        // most of the file) would make the reader read, and decode, the same bytes again for each such scan.
+        // overlapping blocks: e.g. a corrupt scan_size covering most of the file would make the reader read, and
+        // decode, the same bytes again for each such scan
         if (start < prev_end)
         {
-          fail(IDX_PATH, "scan " + std::to_string(k + 1) + " starts at byte " + std::to_string(start) + ", inside the block of scan " +
-                         std::to_string(prev_k + 1) + ", which ends at byte " + std::to_string(prev_end) +
+          fail(IDX_PATH, "scan " + std::to_string(k + 1) + " starts at byte " + std::to_string(start) +
+                         (prev_k ? ", inside the block of scan " + std::to_string(*prev_k + 1) + ", which ends at byte " + std::to_string(prev_end)
+                                 : ", inside the " + std::to_string(scan_file_header_bytes) + "-byte file header") +
                          "; the scan index does not match the file layout");
         }
+        // a gap: unindexed scan data, e.g. the block of a missing Idx record, after which every scan would be
+        // assigned to the wrong experiment
+        if (start > prev_end)
+        {
+          fail(IDX_PATH, "scan " + std::to_string(k + 1) + " starts at byte " + std::to_string(start) + ", " +
+                         std::to_string(start - prev_end) + " bytes after the end of " +
+                         (prev_k ? "the block of scan " + std::to_string(*prev_k + 1) : "the " + std::to_string(scan_file_header_bytes) + "-byte file header") +
+                         " (byte " + std::to_string(prev_end) + "); the scan index does not reference these bytes, so a scan index "
+                         "record may be missing and the scans after it would be assigned to the wrong SWATH window");
+        }
         const std::uint64_t end = saturatingAdd(start, rec.scan_size);
-        // The last block may be cut short by its end marker (the real run of PXD030304 below ends exactly 4 bytes
-        // before the end of its last block); andes tolerates any shortfall of the last block, which here would drop
-        // its profile data silently.
-        if (end > scan_file_len && (last != k || end - scan_file_len > SciexWiffDecoder::MAX_LAST_BLOCK_SHORTFALL_BYTES))
+        if (end > scan_file_len)
         {
           fail(IDX_PATH, "scan " + std::to_string(k + 1) + " ends at byte " + std::to_string(end) + ", past the end of the " +
-                         len_str + "-byte .wiff.scan file" +
-                         (last == k ? " by more than its " + std::to_string(SciexWiffDecoder::MAX_LAST_BLOCK_SHORTFALL_BYTES) +
-                                        "-byte end marker" : std::string()) +
-                         "; the scan index does not match the file");
+                         len_str + "-byte .wiff.scan file; the scan index does not match the file");
         }
         prev_offset = rec.scan_offset;
         prev_end = end;
         prev_k = k;
       }
 
-      // Not in andes: data after the last indexed block are not referenced by this scan index, e.g. the blocks of the
-      // further samples of a concatenated run, which would be dropped silently. The real TripleTOF 6600 run of
-      // PXD030304 (190115_9131_004HL_007L9_M06_S_1: 165069 records, contiguous blocks from offset 0) ends 4 bytes
-      // *before* the end of its last block (the cut-short end marker), i.e. real files carry no unindexed tail. A few
-      // bytes of padding (fewer than the 8 bytes of the smallest scan block) are tolerated. Without a non-empty record,
-      // the indexed data end with the file header.
-      const std::uint64_t last_end = last ? saturatingAdd(saturatingAdd(scan_file_header_bytes, idx[*last].scan_offset), idx[*last].scan_size)
-                                          : scan_file_header_bytes;
-      if (scan_file_len > last_end && scan_file_len - last_end > SciexWiffDecoder::MAX_UNINDEXED_TRAILING_BYTES)
+      // data after the last indexed block are not referenced by this scan index, e.g. the blocks of the further samples
+      // of a concatenated run, which would be dropped silently. Without a non-empty record, the indexed data end with
+      // the file header.
+      if (scan_file_len > prev_end)
       {
-        const std::string anchor = last ? "the end of its last indexed scan (scan " + std::to_string(*last + 1) + ", ending at byte " +
-                                            std::to_string(last_end) + ")"
-                                        : "its " + std::to_string(scan_file_header_bytes) + "-byte header (every scan index record is empty)";
-        fail(IDX_PATH, "the " + len_str + "-byte .wiff.scan file holds " + std::to_string(scan_file_len - last_end) +
+        const std::string anchor = prev_k ? "the end of its last indexed scan (scan " + std::to_string(*prev_k + 1) + ", ending at byte " +
+                                              std::to_string(prev_end) + ")"
+                                          : "its " + std::to_string(scan_file_header_bytes) + "-byte header (every scan index record is empty)";
+        fail(IDX_PATH, "the " + len_str + "-byte .wiff.scan file holds " + std::to_string(scan_file_len - prev_end) +
                        " bytes after " + anchor + " that the Sample1 scan index does not reference; the file may hold further "
                        "samples or runs, which this reader would silently drop. Convert it to mzML with msconvert first");
       }
@@ -526,8 +528,8 @@ namespace OpenMS
       }
       const double v = readF64(data.data() + 32);
       if (std::isfinite(v) && v > 0.0 && v < MAX_TDC_BIN_NS) return v;
-      fail(TDC_PATH, "TDCInfo holds an implausible TDC bin width of " + formatDouble(v) + " ns (expected above 0 and below " +
-                     formatDouble(MAX_TDC_BIN_NS) + " ns); the run's m/z cannot be calibrated");
+      fail(TDC_PATH, "TDCInfo holds an implausible TDC bin width of " + fmt(v) + " ns (expected above 0 and below " +
+                     fmt(MAX_TDC_BIN_NS) + " ns); the run's m/z cannot be calibrated");
     }
 
     std::optional<std::pair<SciexWiffDecoder::TofCalibration, std::vector<std::pair<double, double>>>>
@@ -573,7 +575,7 @@ namespace OpenMS
         if (!(std::isfinite(lo) && std::isfinite(hi) && hi > lo))
         {
           fail(SWATH_PATH, "SWATH window " + std::to_string(k + 1) + " of " + std::to_string(n_windows) +
-                           " in the method has an invalid m/z range (" + formatDouble(lo) + " to " + formatDouble(hi) +
+                           " in the method has an invalid m/z range (" + fmt(lo) + " to " + fmt(hi) +
                            "); the isolation windows of this run cannot be assigned");
         }
         out.emplace_back(lo, hi);
@@ -586,18 +588,16 @@ namespace OpenMS
       return out;
     }
 
-    std::optional<int> SciexWiffDecoder::parseExperimentMsLevel(std::span<const std::uint8_t> header)
-    {
-      if (header.size() < 0xB4) return std::nullopt;
-      const std::uint32_t v = readU32(header.data() + 0xB0);
-      if (v == 1 || v == 2) return static_cast<int>(v);
-      return std::nullopt;
-    }
-
     std::optional<std::uint32_t> SciexWiffDecoder::parseExperimentScanType(std::span<const std::uint8_t> header)
     {
-      if (header.size() < 0xB4) return std::nullopt;
-      return readU32(header.data() + 0xB0);
+      // Not as andes, which reads the u32 at 0xB0 (the number of mass ranges) as the MS level. Layout identified on
+      // the TripleTOF 6600 run of PXD030304 and the QSTAR Elite and QTRAP files of ProteoWizard (all with the default
+      // name "New experiment": u16 28 at 0x5A, ff ff at 0x78, scan type at 0x7A).
+      constexpr std::size_t name_len_pos = 0x5A;
+      if (header.size() < name_len_pos + 2) return std::nullopt;
+      const std::size_t pos = name_len_pos + 2 + readU16(header.data() + name_len_pos); // after the name
+      if (header.size() < pos + 6 || header[pos] != 0xff || header[pos + 1] != 0xff) return std::nullopt;
+      return readU32(header.data() + pos + 2);
     }
 
     std::optional<std::pair<double, double>> SciexWiffDecoder::parseExperimentScanWindow(std::span<const std::uint8_t> header_ex)
@@ -699,6 +699,54 @@ namespace OpenMS
       }
     }
 
+    void SciexWiffDecoder::checkCyclePattern(const std::vector<IdxRecord>& idx, std::size_t n_exp)
+    {
+      if (n_exp < 3 || idx.size() < 2 * n_exp + 1) return; // no MS2 slot besides the cycle ends, or fewer than two cycles of steps
+      auto differs = [](double x, double ref) { return std::fabs(x - ref) > std::max(MIN_CYCLE_STEP_DIFF_MS, MIN_CYCLE_STEP_DIFF_FRACTION * std::fabs(ref)); };
+      // step k: retention time from scan k to scan k + 1, in slot k % n_exp
+      auto step = [&idx](std::size_t k) { return idx[k + 1].rt_ms - idx[k].rt_ms; };
+      std::vector<double> slot_median(n_exp, 0.0);
+      {
+        std::vector<std::vector<double>> by_slot(n_exp);
+        for (std::size_t k = 0; k + 1 < idx.size(); ++k)
+        {
+          if (std::isfinite(step(k))) by_slot[k % n_exp].push_back(step(k));
+        }
+        for (std::size_t p = 0; p < n_exp; ++p) slot_median[p] = median(by_slot[p]);
+      }
+      std::vector<double> ms2_medians(slot_median.begin() + 1, slot_median.end() - 1);
+      const double ms2_median = median(ms2_medians);
+      std::optional<std::size_t> distinct_slot;
+      for (std::size_t p = 0; p < n_exp && !distinct_slot; ++p)
+      {
+        if (differs(slot_median[p], ms2_median)) distinct_slot = p;
+      }
+      if (!distinct_slot) return; // no timing signature: a shift cannot be seen
+      const std::string why = "; an Idx record may be missing, so the scans after it would be assigned to the wrong experiment and SWATH "
+                              "window. Convert the run to mzML with msconvert";
+      if (*distinct_slot != 0)
+      {
+        fail(IDX_PATH, "the retention-time pattern of the scan index does not repeat every " + std::to_string(n_exp) +
+                       " scans as the method requires: the median step after experiment " + std::to_string(*distinct_slot + 1) + " (" +
+                       fmt(slot_median[*distinct_slot]) + " ms) differs from that between MS2 scans (" + fmt(ms2_median) +
+                       " ms), but the step after the MS1 scan (" + fmt(slot_median[0]) + " ms) does not" + why);
+      }
+      // A record missing in the run shifts the steps before and after the MS1 scan in every later cycle: both differ
+      // from the medians of their slots (n_exp - 1 and 0). An acquisition pause lengthens one step, so it cannot make
+      // both steps around an MS1 scan differ.
+      for (std::size_t k = n_exp - 1; k + 2 < idx.size(); k += n_exp)
+      {
+        if (std::isfinite(step(k)) && std::isfinite(step(k + 1)) && differs(step(k), slot_median[n_exp - 1]) &&
+            differs(step(k + 1), slot_median[0]))
+        {
+          fail(IDX_PATH, "the retention-time pattern of the scan index does not repeat every " + std::to_string(n_exp) + " scans at scan " +
+                         std::to_string(k + 2) + ": the steps before (" + fmt(step(k)) + " ms) and after (" + fmt(step(k + 1)) +
+                         " ms) this MS1 scan differ from the medians of the run (" + fmt(slot_median[n_exp - 1]) + " and " +
+                         fmt(slot_median[0]) + " ms)" + why);
+        }
+      }
+    }
+
     SciexWiffDecoder::Metadata SciexWiffDecoder::loadMetadata(const CompoundFileReader& cfb)
     {
       checkSingleAcquisition(cfb.listStreams());
@@ -713,7 +761,12 @@ namespace OpenMS
       const double dt_bin = tdc_bin.value_or(DEFAULT_TDC_BIN_NS);
 
       std::optional<std::pair<TofCalibration, std::vector<std::pair<double, double>>>> tof;
-      if (const auto tof_bytes = cfb.tryReadStream(TOF_PATH)) tof = parseTofCalibration(*tof_bytes, dt_bin);
+      std::uint32_t tof_record_count = 0; // number of per-scan records declared in the TOFCalibrationData header
+      if (const auto tof_bytes = cfb.tryReadStream(TOF_PATH))
+      {
+        tof = parseTofCalibration(*tof_bytes, dt_bin);
+        if (tof_bytes->size() >= TOF_HEADER_BYTES) tof_record_count = readU32(tof_bytes->data() + TOF_RECORD_COUNT_POS);
+      }
       if (!tof)
       {
         fail(TOF_PATH, "missing or empty TripleTOF TOFCalibrationData stream; the native .wiff reader supports TripleTOF SWATH "
@@ -726,14 +779,25 @@ namespace OpenMS
       if (!isPlausibleTofCalibration(tof->first.a, tof->first.b))
       {
         fail(TOF_PATH, "TripleTOF TOFCalibrationData stream: its default calibration (a = " +
-                       formatShortest(tof->first.a) + ", b = " + formatShortest(tof->first.b) +
+                       fmt(tof->first.a) + ", b = " + fmt(tof->first.b) +
                        ") is implausible for a TOF instrument, as the placeholder written by quadrupole instruments such as "
                        "the QTRAP. The native .wiff reader supports TripleTOF SWATH runs only, convert other .wiff files to "
                        "mzML with msconvert");
       }
       meta.default_cal = tof->first;
       meta.scan_cals = std::move(tof->second);
-      meta.has_tof_data = true;
+      // Not in andes: TOFCalibrationData holds one record per scan (PXD030304 007L9: 165069 records, declared at 0x34,
+      // for 165069 Idx records). A missing Idx record would shift every later scan to the wrong experiment; this
+      // catches it as long as the calibration table is intact. Files without per-scan records (count 0, e.g. the
+      // QSTAR Elite) use the default calibration and are not checked.
+      if ((tof_record_count > 0 || !meta.scan_cals.empty()) &&
+          (tof_record_count != meta.scan_cals.size() || meta.scan_cals.size() != meta.idx.size()))
+      {
+        fail(TOF_PATH, "the TOFCalibrationData stream declares " + std::to_string(tof_record_count) + " per-scan calibration records and holds " +
+                       std::to_string(meta.scan_cals.size()) + ", but the scan index has " + std::to_string(meta.idx.size()) +
+                       " records; the scan index and the TOF calibration table disagree (an Idx record may be missing), so the "
+                       "scans cannot be assigned to their experiments");
+      }
 
       std::vector<std::pair<double, double>> swath_windows;
       if (const auto sw = cfb.tryReadStream(SWATH_PATH)) swath_windows = parseSwathWindows(*sw);
@@ -750,23 +814,25 @@ namespace OpenMS
         const auto mass_range = cfb.tryReadStream(base + "/MassRangeEx/MassRangeEx");
 
         ExperimentMeta em;
-        // andes: the MS level is the scan type at 0xB0 if it is 1 (MS1) or 2 (SWATH MS2), else by position (MS1 for the
-        // first experiment, MS2 for the others). Not in andes: only a missing ExperimentHeader falls back by position.
-        // An ExperimentHeader with another scan type (or too short to hold one) is not a TripleTOF SWATH experiment,
-        // e.g. type 5 (QSTAR product ion and 4000 QTRAP SIM), 6 (4000 QTRAP MRM) or 33 (QTRAP 6500), and is refused.
+        // Not as andes, which takes the MS level from the u32 at 0xB0 if it is 1 or 2 (that field is the number of mass
+        // ranges, 1 and 2 on TripleTOF SWATH runs) and by position otherwise: the MS level comes from the scan type, TOF
+        // MS (8) for MS1 and TOF product ion (9) for MS2. Any other scan type (e.g. 4 MRM of the QTRAPs, 1 SIM of the
+        // 4000 QTRAP) or an unexpected header layout is refused; only a missing ExperimentHeader falls back by position
+        // (MS1 for the first experiment, MS2 for the others).
         if (header)
         {
           const std::optional<std::uint32_t> scan_type = parseExperimentScanType(*header);
-          if (!scan_type || (*scan_type != 1 && *scan_type != 2))
+          if (!scan_type || (*scan_type != SCAN_TYPE_TOF_MS && *scan_type != SCAN_TYPE_TOF_PRODUCT_ION))
           {
             fail(base + "/ExperimentHeader",
                  "experiment " + std::to_string(e + 1) +
-                 (scan_type ? " has scan type " + std::to_string(*scan_type)
-                            : " has a " + std::to_string(header->size()) + "-byte ExperimentHeader, too short to hold its scan type") +
-                 "; the native .wiff reader supports TripleTOF SWATH runs (MS1 type 1, SWATH MS2 type 2) only, convert other .wiff "
-                 "files to mzML with msconvert");
+                 (scan_type ? " has " + scanTypeText(*scan_type)
+                            : " has a " + std::to_string(header->size()) + "-byte ExperimentHeader of unexpected layout (no scan type after "
+                              "the experiment name)") +
+                 "; the native .wiff reader supports TripleTOF SWATH runs (TOF MS scan type 8 and TOF product ion scan type 9) only, "
+                 "convert other .wiff files to mzML with msconvert");
           }
-          em.ms_level = static_cast<int>(*scan_type);
+          em.ms_level = *scan_type == SCAN_TYPE_TOF_MS ? 1 : 2;
         }
         else
         {
@@ -808,19 +874,14 @@ namespace OpenMS
       }
       // Not in andes, which reads such a run (e.g. TOF MS1 only) as MS1 spectra. Checked after the experiments, so a
       // data-dependent run without SWATHMethod fails above with the andes message naming its first MS2 experiment.
+      // With windows, every window has its MS2 experiment: n_exp is at least the number of windows plus one, every
+      // experiment after the first is MS2, and an MS2 experiment beyond the windows fails above.
       if (swath_windows.empty())
       {
         fail(SWATH_PATH, "the method has no SWATH isolation windows (missing or empty SWATHMethod stream); the native .wiff "
                          "reader supports SWATH (DIA) acquisitions only, convert other .wiff files to mzML");
       }
-      // Not in andes: every window belongs to one MS2 experiment. Implied by the checks above (n_exp is at least the
-      // number of windows plus one, every experiment after the first is MS2, and an MS2 experiment beyond the windows
-      // fails); kept so that a change of the experiment count cannot leave windows unassigned silently.
-      if (ms2_ordinal != swath_windows.size())
-      {
-        fail(SWATH_PATH, "the SWATH method has " + std::to_string(swath_windows.size()) + " isolation windows but the cycle has " +
-                         std::to_string(ms2_ordinal) + " MS2 experiments; the isolation windows of this run cannot be assigned");
-      }
+      checkCyclePattern(meta.idx, n_exp);
       return meta;
     }
 
@@ -838,10 +899,10 @@ namespace OpenMS
     SciexWiffDecoder::ScanBlockEnd SciexWiffDecoder::decodeScanBlock(std::span<const std::uint8_t> block, std::vector<RawTofPoint>& points)
     {
       points.clear();
-      if (block.size() < 4) return ScanBlockEnd::END_OF_BLOCK;
+      if (block.size() < 4) return ScanBlockEnd::TRUNCATED_TOKEN; // no base tick
       // Every sample takes at least one byte of the block, so this avoids reallocations for blocks up to 1 MiB (TripleTOF
-      // scans take some kB). Capped: the block size comes from the scan index, and decoding may stop early at an end
-      // marker, so a corrupt huge size must not reserve 8 bytes per block byte up front.
+      // scans take some kB). Capped: the block size comes from the scan index, and decoding may stop early (e.g. at a
+      // corrupt token), so a corrupt huge size must not reserve 8 bytes per block byte up front.
       points.reserve(std::min<std::size_t>(block.size() - 4, std::size_t(1) << 20));
       const std::uint64_t init_tick = readU32(block.data());
       std::uint64_t cur_t = 0;
@@ -849,7 +910,14 @@ namespace OpenMS
       while (i < block.size())
       {
         const std::uint8_t b = block[i];
-        if (b == 0xff && i + 3 < block.size() && block[i + 1] == 0xff && block[i + 2] == 0xff && block[i + 3] == 0xff) return ScanBlockEnd::END_MARKER;
+        // Not as andes, which stops at ff ff ff ff anywhere (its block includes the marker of the next block, as it
+        // reads 4 bytes after the true start): the block ends in 1 to 4 bytes of 0xFF padding. A truncated 0xff gap
+        // token would need 9 bytes, so the padding cannot be mistaken for a token.
+        if (b == 0xff && block.size() - i <= MAX_SCAN_BLOCK_PADDING_BYTES &&
+            std::all_of(block.begin() + static_cast<std::ptrdiff_t>(i), block.end(), [](std::uint8_t x) { return x == 0xff; }))
+        {
+          return ScanBlockEnd::PADDING;
+        }
         if (b < 0x80)
         {
           // intensity token
@@ -885,12 +953,7 @@ namespace OpenMS
           else
           {
             const auto v = readWideValue(block, i, b);
-            if (!v)
-            {
-              // up to three trailing 0xFF bytes: the end marker of a cut-short (last) block, not a truncated gap token
-              const bool cut_marker = std::all_of(block.begin() + i, block.end(), [](std::uint8_t x) { return x == 0xff; });
-              return cut_marker ? ScanBlockEnd::END_MARKER : ScanBlockEnd::TRUNCATED_TOKEN;
-            }
+            if (!v) return ScanBlockEnd::TRUNCATED_TOKEN;
             std::tie(dt, step) = *v;
           }
           if (cur_t > std::numeric_limits<std::uint64_t>::max() - dt) return ScanBlockEnd::TICK_LIMIT;

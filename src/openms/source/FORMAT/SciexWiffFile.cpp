@@ -15,6 +15,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/CompoundFileReader.h>
 #include <OpenMS/FORMAT/HANDLERS/SciexWiffDecoder.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
@@ -27,6 +28,7 @@
 #include <OpenMS/METADATA/SourceFile.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <functional>
@@ -76,7 +78,7 @@ namespace OpenMS
       if (run.meta.tdc_bin_defaulted)
       {
         OPENMS_LOG_WARN << wiff_path << " has no TDCInfo stream; its m/z uses the "
-                        << SciexWiffDecoder::formatDouble(SciexWiffDecoder::DEFAULT_TDC_BIN_NS)
+                        << StringUtils::toStr(SciexWiffDecoder::DEFAULT_TDC_BIN_NS)
                         << " ns TDC bin of the TripleTOF 6600 and may be wrong for other instruments. Convert the run "
                            "to mzML if its identifications or mass errors look off" << std::endl;
       }
@@ -145,25 +147,41 @@ namespace OpenMS
     {
       buf.centroids.clear();
       const SciexWiffDecoder::IdxRecord& rec = run.meta.idx[scan_idx];
+      if (rec.scan_size == 0) return;
+      // checkScanLayout() guarantees that the block lies inside the file
       const std::uint64_t start = SciexWiffDecoder::SCAN_FILE_HEADER_BYTES + rec.scan_offset; // offset is a uint32: no overflow
-      if (rec.scan_size == 0 || start >= run.scan_file_len) return;
-      const std::uint64_t len = std::min(rec.scan_size, run.scan_file_len - start);
+      const std::uint64_t len = rec.scan_size;
+      auto blockError = [&](const std::string& what)
+      {
+        return Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, run.scan_path,
+                                     "read .wiff.scan block " + std::to_string(scan_idx + 1) + ": the " + std::to_string(len) +
+                                     "-byte block at byte " + std::to_string(start) + " " + what);
+      };
       buf.block.resize(static_cast<std::size_t>(len));
       run.scan.clear();
       run.scan.seekg(static_cast<std::streamoff>(start));
       run.scan.read(reinterpret_cast<char*>(buf.block.data()), static_cast<std::streamsize>(len));
       if (!run.scan || run.scan.gcount() != static_cast<std::streamsize>(len))
       {
-        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, run.scan_path,
-                                    "read .wiff.scan block " + std::to_string(scan_idx + 1) + ": could not read " + std::to_string(len) +
-                                    " bytes at offset " + std::to_string(start));
+        throw blockError("could not be read");
       }
-      // Not in andes, which emits the samples before an incomplete token as the spectrum of an incomplete block
-      if (SciexWiffDecoder::decodeScanBlock(buf.block, buf.points) == SciexWiffDecoder::ScanBlockEnd::TRUNCATED_TOKEN)
+      // Not in andes, which reads the block from 4 bytes later (48 + offset) and stops at the ff ff ff ff marker of the
+      // next block: a block starts with its marker, so a block without one is not where the scan index says
+      if (!std::all_of(buf.block.begin(), buf.block.begin() + SciexWiffDecoder::SCAN_BLOCK_MARKER_BYTES, [](std::uint8_t x) { return x == 0xff; }))
       {
-        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, run.scan_path,
-                                    "read .wiff.scan block " + std::to_string(scan_idx + 1) + ": the " + std::to_string(len) +
-                                    "-byte block at offset " + std::to_string(start) + " ends inside a token; the scan block is incomplete");
+        throw blockError("does not start with the ff ff ff ff block marker; the scan index does not match the file");
+      }
+      const std::span<const std::uint8_t> body = std::span<const std::uint8_t>(buf.block).subspan(SciexWiffDecoder::SCAN_BLOCK_MARKER_BYTES);
+      // Not in andes, which emits the samples decoded before an incomplete token or a tick overflow as the spectrum
+      switch (SciexWiffDecoder::decodeScanBlock(body, buf.points))
+      {
+        case SciexWiffDecoder::ScanBlockEnd::TRUNCATED_TOKEN:
+          throw blockError("ends inside a token; the scan block is incomplete");
+        case SciexWiffDecoder::ScanBlockEnd::TICK_LIMIT:
+          throw blockError("has samples past the uint32 tick range; the scan block is corrupt");
+        case SciexWiffDecoder::ScanBlockEnd::PADDING:
+        case SciexWiffDecoder::ScanBlockEnd::END_OF_BLOCK:
+          break;
       }
       SciexWiffDecoder::centroidTofPoints(buf.points, run.meta.calForScan(scan_idx), buf.centroids, buf.centroid_scratch);
     }

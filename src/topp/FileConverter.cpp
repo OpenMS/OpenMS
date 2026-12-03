@@ -107,9 +107,9 @@ built-in reader when OpenMS is built with WITH_SCIEX_WIFF (the default). The spe
 .wiff.scan file, which must lie next to the .wiff file under the same name (run.wiff + run.wiff.scan). The TOF
 profile data are always centroided, with the centroider of the andes project; the intensity of a centroid is the
 (trapezoid) area of its profile peak, so it differs from the intensities SCIEX software (e.g. via msconvert)
-reports. Only single-sample, single-period .wiff files are read: a file with several samples or periods is
-refused with an error (not converted with only its first sample); convert it with msconvert, which writes each
-sample to its own mzML file. DDA (IDA) runs, triple quadrupole/QTRAP data, ZenoTOF/.wiff2 files and compressed .wiff files are
+reports, and isolated single-bin samples (mostly single ions) give no centroid. Only single-sample,
+single-period .wiff files are read: a file with several samples or periods is refused with an error (not
+converted with only its first sample); convert it with msconvert, which writes each sample to its own mzML file. DDA (IDA) runs, triple quadrupole/QTRAP data, ZenoTOF/.wiff2 files and compressed .wiff files are
 not supported; convert those with msconvert.
 
 For MaxQuant-flavoured mzXML the use of the advanced option '-force_MaxQuant_compatibility' is recommended.
@@ -281,7 +281,7 @@ protected:
     registerFlag_("zstd_compression", "[mzML output only] Compress binary data arrays with Zstandard (zstd) instead of zlib (lossless; can be combined with 'lossy_compression'). Attention: not all external tools can read zstd-compressed mzML files yet.", true);
     registerDoubleOption_("lossy_mass_accuracy", "<error>", -1.0, "Desired (absolute) m/z accuracy for lossy compression (e.g. use 0.0001 for a mass accuracy of 0.2 ppm at 500 m/z, default uses -1.0 for maximal accuracy).", false, true);
 
-    registerFlag_("process_lowmemory", "Whether to process the file on the fly without loading the whole file into memory first (only for conversions of mzXML/mzML/Bruker .d to mzML, mzML/Bruker .d to cachedMzML and, with RawToMzML:reader inprocess, Thermo RAW to mzML or cachedMzML).\nNote: this flag will prevent conversion from spectra to chromatograms.", true);
+    registerFlag_("process_lowmemory", "Whether to process the file on the fly without loading the whole file into memory first (only for conversions of mzXML/mzML/Bruker .d/SCIEX .wiff to mzML, mzML/Bruker .d/SCIEX .wiff to cachedMzML and, with RawToMzML:reader inprocess, Thermo RAW to mzML or cachedMzML).\nNote: this flag will prevent conversion from spectra to chromatograms.", true);
     
 #ifdef WITH_OPENTIMS
     registerTOPPSubsection_("bruker", "Options for reading Bruker TimsTOF .d files (requires WITH_OPENTIMS)");

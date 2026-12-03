@@ -13,6 +13,7 @@
 #include <OpenMS/config.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/DATASTRUCTURES/TypeAliases.h>
+#include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
 
 #include <vector>
@@ -204,8 +205,7 @@ public:
       @return Swath maps for MS2 and MS1 (empty for "split")
 
       @throws Exception::IllegalArgument for readoptions "onDisc", which .wiff input does not support
-      @throws Exception::ParseError if the file cannot be read, or if two SWATH windows of the method share a center
-              (e.g. nested windows), since spectra are assigned to their SWATH map by window center
+      @throws Exception::ParseError if the file cannot be read
     */
     std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string& file,
                                                    const std::string& tmp,
@@ -305,6 +305,11 @@ protected:
 
     /// Only read the meta data from a file and use it to populate exp_meta
     std::shared_ptr< PeakMap > populateMetaData_(const std::string& file);
+
+    /// Two-pass streaming load (metadata, then peaks) through FileHandler for vendor formats (Thermo .raw, SCIEX .wiff)
+    std::vector<OpenSwath::SwathMap> loadStreamed_(const std::string& file, FileTypes::Type type, const std::string& tmp,
+                                                   std::shared_ptr<ExperimentalSettings>& exp_meta, const std::string& readoptions,
+                                                   Interfaces::IMSDataConsumer* plugin_consumer);
 
     /// Counts the number of scans in a full Swath file (e.g. concatenated non-split file)
     void countScansInSwath_(const std::vector<MSSpectrum>& exp,

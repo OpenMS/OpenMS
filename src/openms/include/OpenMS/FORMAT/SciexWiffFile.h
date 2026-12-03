@@ -36,8 +36,8 @@ namespace OpenMS
 
     Supported are TripleTOF SWATH acquisitions: an MS1 experiment followed by one MS2 experiment per isolation
     window of the SWATH method. Other acquisitions are refused with Exception::ParseError: data-dependent ones
-    (MS2 experiments without a SWATH window), runs without SWATH windows, experiments whose scan type is not
-    MS1 or SWATH MS2 (e.g. QTRAP MRM or SIM, QSTAR product ion scans), and runs without a plausible TOF
+    (MS2 experiments without a SWATH window, e.g. QSTAR IDA runs), runs without SWATH windows, experiments whose
+    scan type is not TOF MS or TOF product ion (e.g. QTRAP MRM or SIM), and runs without a plausible TOF
     calibration (QTRAP and triple-quadrupole instruments, which have no TOFCalibrationData stream or only a
     placeholder in it). Convert those with the vendor tools (e.g. msconvert) to mzML. .wiff2 files are not
     supported.
@@ -48,6 +48,12 @@ namespace OpenMS
     silently converted with only its first sample; convert such files with msconvert, which writes each sample to
     its own mzML file. Further device methods (LC pumps, ADC channels) are normal and accepted.
 
+    The scan index of the .wiff file does not record the experiment of a scan: scan k belongs to experiment k modulo
+    the number of experiments of the cycle. A scan index that does not match the .wiff.scan file (gaps or overlaps
+    between the blocks), a TOF calibration table with another number of scans, or retention times that do not repeat
+    with the cycle (signs of a missing scan index record, which would put every later scan into the wrong SWATH
+    window) are refused with Exception::ParseError.
+
     Output:
     - All spectra (MS1 and MS2) in acquisition order, retention time in seconds, native IDs
       "sample=1 period=1 cycle=<c> experiment=<e>" (1-based; WIFF nativeID format, MS:1000770).
@@ -55,9 +61,13 @@ namespace OpenMS
       the algorithm of andes. @b Note: peak intensities are trapezoid areas of the profile peaks (counts times
       m/z width), not the centroid intensities written by the SCIEX software or by msconvert; they correlate
       with those (Pearson r of the log intensities about 0.91 on PXD030304) but are on a different scale.
-      m/z values: andes reports a median difference of 0.09 ppm to the SCIEX converter over the 99.5% of peaks
-      matched within 40 ppm (PXD030304); the output of this port was bit-identical to that of andes (m/z and
-      intensity of all peaks) on the PXD030304 run 007L9 in our validation.
+      m/z values: andes reports that 99.5% of the peaks written by the SCIEX converter have a native peak within
+      40 ppm, with a median difference of 0.09 ppm (PXD030304); the output of this port was bit-identical to that
+      of andes (m/z and intensity of all peaks) on the PXD030304 run 007L9 in our validation.
+    - Profile samples that have no other sample within 20 TDC ticks (an isolated single TDC bin) give no centroid
+      (Internal::SciexWiffDecoder::MIN_CLUSTER_POINTS = 2; andes behaves the same). These are mostly single-ion
+      hits; on PXD030304 run 007L9 they hold about 42% of the MS2 and 5% of the MS1 detector counts. Summed peak
+      intensities are therefore lower than the raw counts, and very low-abundance fragments may be missing.
     - Every spectrum has the meta value "total ion current" (MS:1000285): the TIC that the acquisition software
       recorded for the scan in the scan index of the .wiff file. It is @b not the sum of the centroid intensities
       and is on a different intensity scale (the centroid intensities are trapezoid areas): on PXD030304 007L9 it
@@ -81,25 +91,31 @@ namespace OpenMS
     SWATH runs, only the last two change the output; the peaks are the same as long as both readers use the same
     calibration, i.e. unless a per-scan calibration record is implausible and OpenMS falls back to the default
     calibration; on PXD030304 run 007L9 all 165,069 records are plausible and the peaks are bit-identical):
+    - The .wiff.scan framing: a block is read at 44 + offset as <tt>[ff ff ff ff][base tick][tokens][1 to 4 bytes
+      0xff padding]</tt> and decoded up to its padding, where andes reads it at 48 + offset and stops at the next
+      <tt>ff ff ff ff</tt>. Both give the same peaks on well-formed files; with exact block ends, a block that does
+      not start with its marker, ends inside a token or whose ticks pass the uint32 range raises
+      Exception::ParseError (andes emits the partial spectrum).
     - An optional .wiff stream (TDCInfo, SWATHMethod, PeriodStream, ExperimentHeader, ExperimentHeaderEx,
       MassRangeEx) that exists but cannot be read because the container is corrupt raises Exception::ParseError,
       where andes treats it as absent and falls back to defaults (e.g. the default TDC bin width, which could
       mis-calibrate every m/z). Only a stream that does not exist is treated as absent.
     - Multi-sample, multi-acquisition-method and multi-period files are refused (see above) instead of being read
       as if they held only the first sample.
-    - A .wiff.scan file with unindexed data after the last block of the scan index (or after its header if every
-      scan index record is empty) is refused, and so is a last block cut short by more than its 4-byte end marker
-      and a scan index record of fewer than 8 bytes (no room for the base tick and the end marker of a block).
-    - Scan index records whose .wiff.scan blocks overlap are refused with Exception::ParseError.
+    - The scan index must tile the .wiff.scan file: blocks that overlap, leave a gap, run past the end of the file
+      or leave unindexed data after the last block (or after the header if every scan index record is empty), and
+      scan index records of fewer than 8 bytes (no room for the block marker and the base tick) are refused.
+    - A TOF calibration table whose number of records differs from the scan index, and a scan index whose retention
+      times do not repeat with the cycle, are refused (see above).
     - Runs without SWATH isolation windows (e.g. MS1-only runs, which andes reads), runs whose first experiment
       is an MS2 experiment or that have an MS1 experiment after the first, and runs whose number of MS2
       experiments differs from the number of SWATH windows are refused.
-    - An experiment whose ExperimentHeader has a scan type other than 1 (MS1) or 2 (SWATH MS2) is refused; andes
-      assigns such experiments an MS level by position. A default TOF calibration that is not plausible (e.g. the
-      placeholder a = b = 1.7e+307 of the 4000 QTRAP, which andes accepts and reads as empty MS1 spectra) is
-      refused like a missing one, and an implausible per-scan calibration record falls back to the default
-      calibration (andes uses it).
-    - A scan block that ends inside a token raises Exception::ParseError (andes emits the partial spectrum).
+    - The MS level comes from the scan type of the ExperimentHeader (TOF MS: MS1, TOF product ion: MS2), and an
+      experiment of another scan type (e.g. MRM or SIM) is refused; andes reads the number of mass ranges of the
+      experiment as its MS level (1 or 2 on TripleTOF SWATH runs) and assigns other experiments an MS level by
+      position. A default TOF calibration that is not plausible (e.g. the placeholder a = b = 1.7e+307 of the
+      4000 QTRAP, which andes accepts and reads as empty MS1 spectra) is refused like a missing one, and an
+      implausible per-scan calibration record falls back to the default calibration (andes uses it).
     - A SWATHMethod stream shorter than its 40-byte header raises Exception::ParseError (andes: no windows).
     - The scan window is read from the f64 pair at bytes 0x42/0x4A of ExperimentHeaderEx; andes reads 0x3A/0x42,
       which gives a denormal lower limit (e.g. 3.18e-313 to 350 instead of 350 to 1250 on PXD030304 007L9 MS1).

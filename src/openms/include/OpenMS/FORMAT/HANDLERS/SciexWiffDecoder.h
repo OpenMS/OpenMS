@@ -41,33 +41,41 @@ namespace OpenMS
         (<tt>TOFCalibrationData</tt>), the TDC bin width (<tt>TDCInfo</tt>) and the acquisition method
         (<tt>/MethodSubtree/Method1/DeviceMethod0/...</tt>: <tt>PeriodStream</tt>, <tt>SWATHMethod</tt> and
         per experiment <tt>ExperimentHeader</tt>, <tt>ExperimentHeaderEx</tt>, <tt>MassRangeEx/MassRangeEx</tt>);
-      - the paired .wiff.scan file: a 48-byte header followed by one block per scan, located by the
-        Idx records (offsets count from the end of the header).
+      - the paired .wiff.scan file: a 44-byte header followed by one block per scan, located by the
+        Idx records (offsets count from the end of the header). The blocks are contiguous: each non-empty block
+        starts where the previous one ends, and the last one ends at the end of the file.
 
-      Every non-empty block starts with a little-endian @c uint32 base tick @c init, followed by an opcode
-      byte stream that ends at <tt>ff ff ff ff</tt>:
+      Every non-empty block starts with the marker <tt>ff ff ff ff</tt> and a little-endian @c uint32 base tick
+      @c init, followed by an opcode byte stream up to the end of the block, then 1 to 4 bytes of 0xFF padding (the
+      block size is a multiple of 4):
       - <tt>0x00..0x7f</tt>: intensity token (<tt><= 0x7b</tt>: literal value; <tt>0x7c</tt>, <tt>0x7d</tt>,
         <tt>0x7e</tt>, <tt>0x7f</tt> precede a 1-, 2-, 4- or 8-byte little-endian value). It gives the sample
         <tt>(init + 4 * t, value)</tt> if the value is non-zero and advances the time step @c t by one.
       - <tt>0x80..0xff</tt>: time-bin gap token (<tt><= 0xfb</tt>: <tt>b & 0x7f</tt>; <tt>0xfc..0xff</tt>
         precede a value of the same widths) adding to @c t.
 
-      Decoding stops at the end marker, at a truncated wide value, and where a tick would pass the @c uint32
-      range. Ticks convert to m/z with the quadratic calibration <tt>m/z = (a * (tick * dt_bin - b))^2</tt>.
+      Decoding stops at the padding (or the end of the block), at a truncated wide value, and where a tick would
+      pass the @c uint32 range; the last two mean the block is corrupt. Ticks convert to m/z with the quadratic calibration <tt>m/z = (a * (tick * dt_bin - b))^2</tt>.
 
-      The decoded profile is centroided by centroidTofPoints(): samples less than 5 steps apart form a cluster,
+      The decoded profile is centroided by centroidTofPoints(): samples at most 5 steps apart form a cluster,
       a [0.25, 0.5, 0.25]-smoothed grid is split into peaks at local maxima (merging two peaks whose valley is above
       55 % of the smaller apex, or that have fewer than 2 samples), the peak m/z is the intensity-weighted mean
       tick of the samples whose smoothed value is at least 30 % of the apex, and the peak intensity is the
       trapezoid area of the raw samples (in steps) times the m/z width of one step. These intensities are profile
       areas and differ from the centroid intensities written by the SCIEX converters (Pearson r of the log
-      intensities about 0.91 on PXD030304).
+      intensities about 0.91 on PXD030304). A cluster of a single sample (an isolated TDC bin with no other sample
+      within CLUSTER_GAP_TICKS, mostly a single ion hit) gives no centroid (MIN_CLUSTER_POINTS, as andes): on
+      PXD030304 run 190115_9131_004HL_007L9 these hold about 42 % of the MS2 and 5 % of the MS1 detector counts.
 
       This is a C++ port of the native SCIEX reader of andes (https://github.com/bigbio/andes, PR 627,
       crates/input/src/sciex/{wiff,scan}.rs, Apache-2.0), with the same algorithm and constants: on the real run
       190115_9131_004HL_007L9_M06_S_1 (PXD030304) the centroided peak lists are bit-identical to andes.
       andes in turn follows the container, index and self-synchronizing scan-block framing documented by
       Sigilweaver's OpenSXRaw project (Apache-2.0), extended with binary observations on TripleTOF SWATH data.
+      andes (and OpenSXRaw) place a block at 48 + offset as <tt>[base tick][tokens][ff ff ff ff]</tt>; this port
+      reads it at 44 + offset as <tt>[ff ff ff ff][base tick][tokens][0xFF padding]</tt>. Both decode the same
+      tokens from a well-formed file (all 165068 non-empty blocks of 007L9 and all 2902 of a QSTAR Elite file); the
+      corrected framing makes the end of a block exact, so an incomplete or misplaced block is detected.
 
       Errors are reported as Exception::ParseError. Where andes has the same check, the message contains the andes
       error text; the checks added by this port (below) have their own messages.
@@ -83,27 +91,36 @@ namespace OpenMS
       - Further samples, methods or periods: the reader decodes only the first sample (<tt>Sample1</tt>,
         <tt>Method1</tt>, <tt>Period0</tt>), as andes does, but a .wiff file holding more of them
         (checkSingleAcquisition()) is refused instead of being converted silently incomplete.
-      - Scan layout (checkScanLayout()): a .wiff.scan file with data after its last indexed block (or, if every
-        Idx record is empty, after its header), a scan index whose blocks overlap, or a last block cut short by
-        more than its 4-byte end marker is refused (andes reads any cut-short last block up to the end of the file).
-      - Scan blocks smaller than MIN_SCAN_BLOCK_BYTES (base tick plus end marker) are refused by checkScanLayout()
-        (andes decodes them as empty spectra).
+      - Scan layout (checkScanLayout()): the blocks must tile the .wiff.scan file: a scan index whose blocks overlap,
+        leave a gap (e.g. a missing Idx record), run past the end of the file or leave data after the last block (or,
+        if every Idx record is empty, after the header) is refused (andes reads a block cut short by the end of the
+        file up to there and ignores unindexed data).
+      - Scan blocks smaller than MIN_SCAN_BLOCK_BYTES (block marker plus base tick) are refused by checkScanLayout()
+        (andes decodes them as empty spectra), and a block that does not start with its <tt>ff ff ff ff</tt> marker is
+        refused by SciexWiffFile.
+      - Scan index guard (loadMetadata()): the Idx records carry no experiment or cycle number, so scan k belongs to
+        experiment k modulo the number of experiments, and a missing record would shift every later scan to the
+        wrong SWATH window. A TOFCalibrationData table whose record count (u32 at 0x34) differs from its records or
+        from the number of Idx records, and a retention-time pattern that does not repeat with the cycle
+        (checkCyclePattern()), are refused. Not in andes.
       - Acquisition type (loadMetadata()): a run without SWATH isolation windows (e.g. a TOF MS1-only run, which
         andes reads as MS1 spectra), whose first experiment is an MS2 experiment, with an MS1 experiment after the
         first, or whose number of MS2 experiments differs from the number of windows is refused, so the reader only
         returns the SWATH layout it documents (an MS1 experiment followed by one MS2 experiment per window).
-      - Non-TripleTOF runs (loadMetadata()): an ExperimentHeader with a scan type at 0xB0 other than 1 (MS1) or 2
-        (SWATH MS2), or too short to hold one, is refused (andes assigns the MS level by position); only a missing
+      - Non-TripleTOF runs (loadMetadata()): an experiment whose ExperimentHeader scan type
+        (parseExperimentScanType()) is not TOF MS (8, MS1) or TOF product ion (9, MS2), or whose ExperimentHeader does
+        not have the expected layout, is refused; andes takes the MS level from the u32 at 0xB0 (1 or 2), which is the
+        number of mass ranges of the experiment, not its scan type, and otherwise by position. Only a missing
         ExperimentHeader falls back by position. A TOFCalibrationData default calibration that is not
         isPlausibleTofCalibration() (the 1.7e+307 placeholder of the 4000 QTRAP) is refused like a missing one
         (andes accepts any finite a > 0 and reads such a QTRAP MRM run as empty MS1 spectra), and a per-scan record
         that is not plausible falls back to the default calibration (andes uses any finite record with a > 0; all
         records of PXD030304 007L9 are plausible, so its output is unchanged).
-      - Incomplete scan blocks: a block that ends inside the value of a wide intensity or gap token
-        (decodeScanBlock() returns ScanBlockEnd::TRUNCATED_TOKEN) raises Exception::ParseError in SciexWiffFile,
-        where andes emits the samples decoded before it as the spectrum. A block that ends in up to three 0xFF
-        bytes is a block whose end marker was cut short and is complete. On PXD030304 run
-        190115_9131_004HL_007L9_M06_S_1 every one of the 165068 non-empty blocks ends at its end marker.
+      - Incomplete or corrupt scan blocks: a block that ends inside the value of a wide intensity or gap token
+        (decodeScanBlock() returns ScanBlockEnd::TRUNCATED_TOKEN) or whose ticks pass the @c uint32 range
+        (ScanBlockEnd::TICK_LIMIT) raises Exception::ParseError in SciexWiffFile, where andes emits the samples
+        decoded before it as the spectrum. On PXD030304 run 190115_9131_004HL_007L9_M06_S_1 every one of the 165068
+        non-empty blocks decodes up to its 1 to 4 bytes of padding.
       - A SWATHMethod stream too short for its 40-byte header raises Exception::ParseError, where andes gives no
         isolation windows (parseSwathWindows()).
       - The scan window is read from ExperimentHeaderEx at bytes 0x42 / 0x4A, not at 0x3A / 0x42 as in andes
@@ -118,13 +135,19 @@ namespace OpenMS
     {
     public:
       /// Size in bytes of the .wiff.scan file header; block offsets in Idx count from its end
-      static constexpr std::uint64_t SCAN_FILE_HEADER_BYTES = 48;
+      static constexpr std::uint64_t SCAN_FILE_HEADER_BYTES = 44;
+      /// Size in bytes of the <tt>ff ff ff ff</tt> marker at the start of every non-empty scan block
+      static constexpr std::uint64_t SCAN_BLOCK_MARKER_BYTES = 4;
+      /// Largest number of 0xFF padding bytes after the last token of a scan block (the block size is a multiple of 4)
+      static constexpr std::size_t MAX_SCAN_BLOCK_PADDING_BYTES = 4;
       /// Size in bytes of the header preceding the records of the Idx stream
       static constexpr std::size_t IDX_HEADER_BYTES = 32;
       /// Size in bytes of one Idx record (block offset, block size, RT, TIC)
       static constexpr std::size_t IDX_RECORD_BYTES = 54;
       /// Size in bytes of the TOFCalibrationData header (default a, b at bytes 32..48)
       static constexpr std::size_t TOF_HEADER_BYTES = 56;
+      /// Byte position of the u32 number of per-scan records in the TOFCalibrationData header
+      static constexpr std::size_t TOF_RECORD_COUNT_POS = 0x34;
       /// Size in bytes of one per-scan record of TOFCalibrationData (a, b as double, 4 bytes not read)
       static constexpr std::size_t TOF_RECORD_BYTES = 20;
       /// TDC bin width (ns) used when the TDCInfo stream is missing: 25 ps, the TripleTOF 6600 bin
@@ -135,7 +158,8 @@ namespace OpenMS
       static constexpr std::uint32_t TICKS_PER_STEP = 4;
       /// Largest tick distance between consecutive samples of one cluster (5 steps)
       static constexpr std::uint32_t CLUSTER_GAP_TICKS = 20;
-      /// Fewest samples a cluster or a split peak needs to give a centroid
+      /// Fewest samples a cluster or a split peak needs to give a centroid. Isolated single samples (mostly single ion
+      /// hits) are dropped: about 42 % of the MS2 and 5 % of the MS1 counts on PXD030304 007L9 (as in andes)
       static constexpr std::size_t MIN_CLUSTER_POINTS = 2;
       /// Fraction of the smoothed apex above which samples enter the centroid m/z
       static constexpr double APEX_CENTROID_FRACTION = 0.3;
@@ -143,14 +167,16 @@ namespace OpenMS
       static constexpr double MAX_VALLEY_RATIO = 0.55;
       /// Largest span (in time steps) of the samples centroided on one smoothing grid
       static constexpr std::size_t MAX_CLUSTER_STEPS = 16384;
-      /// Smallest size in bytes of a non-empty scan block: its 4-byte base tick plus its 4-byte end marker
+      /// Smallest size in bytes of a non-empty scan block: its 4-byte marker plus its 4-byte base tick
       static constexpr std::uint64_t MIN_SCAN_BLOCK_BYTES = 8;
-      /// Largest number of .wiff.scan bytes after the last indexed block that checkScanLayout() tolerates: fewer than
-      /// the MIN_SCAN_BLOCK_BYTES of the smallest scan block, so they cannot hold a scan
-      static constexpr std::uint64_t MAX_UNINDEXED_TRAILING_BYTES = MIN_SCAN_BLOCK_BYTES - 1;
-      /// Largest number of bytes by which checkScanLayout() lets the last indexed block run past the end of the
-      /// .wiff.scan file: the 4-byte end marker (or padding) that real files cut short
-      static constexpr std::uint64_t MAX_LAST_BLOCK_SHORTFALL_BYTES = 4;
+      /// Scan type (ExperimentHeader) of a TOF MS experiment: the MS1 experiment of a SWATH cycle
+      static constexpr std::uint32_t SCAN_TYPE_TOF_MS = 8;
+      /// Scan type (ExperimentHeader) of a TOF product ion experiment: an MS2 (SWATH window) experiment
+      static constexpr std::uint32_t SCAN_TYPE_TOF_PRODUCT_ION = 9;
+      /// Smallest retention-time difference (ms) that checkCyclePattern() treats as a different scan timing
+      static constexpr double MIN_CYCLE_STEP_DIFF_MS = 3.0;
+      /// Smallest relative retention-time difference that checkCyclePattern() treats as a different scan timing
+      static constexpr double MIN_CYCLE_STEP_DIFF_FRACTION = 0.1;
       /// Largest |b| (ns) of a plausible TOF calibration (isPlausibleTofCalibration()); real runs have about -15 ns
       static constexpr double MAX_TOF_OFFSET_NS = 1000.0;
       /// Flight time (ns) at which isPlausibleTofCalibration() evaluates a calibration: 100 us, beyond the flight times of
@@ -164,10 +190,10 @@ namespace OpenMS
       /// How decodeScanBlock() stopped
       enum class ScanBlockEnd
       {
-        END_MARKER,      ///< at the 0xFFFFFFFF end marker, or at up to three trailing 0xFF bytes (a cut-short end marker)
-        END_OF_BLOCK,    ///< at the end of the block, after a complete token (block without end marker)
-        TICK_LIMIT,      ///< at a token whose tick would leave the uint32 range (as andes; earlier samples are kept)
-        TRUNCATED_TOKEN  ///< the block ends inside the value of a wide token: the block is incomplete
+        PADDING,         ///< at the 1 to MAX_SCAN_BLOCK_PADDING_BYTES 0xFF padding bytes that end the block (complete)
+        END_OF_BLOCK,    ///< at the end of the block, after a complete token (complete, without padding)
+        TICK_LIMIT,      ///< at a token whose tick would leave the uint32 range (as andes; earlier samples are kept): corrupt
+        TRUNCATED_TOKEN  ///< the block ends inside the value of a wide token (or before its base tick): incomplete
       };
 
       /// Quadratic TOF calibration: m/z = (a * (x * dt_bin - b))^2
@@ -199,7 +225,7 @@ namespace OpenMS
       /// One record of the Idx stream
       struct IdxRecord
       {
-        std::uint64_t scan_offset = 0; ///< block offset in .wiff.scan, relative to the end of its 48-byte header
+        std::uint64_t scan_offset = 0; ///< block offset in .wiff.scan, relative to the end of its 44-byte header
         std::uint64_t scan_size = 0;   ///< block size in bytes
         double rt_ms = 0.0;            ///< retention time in milliseconds
         double tic = 0.0;              ///< total ion current
@@ -231,7 +257,6 @@ namespace OpenMS
         TofCalibration default_cal;                        ///< default calibration (TOFCalibrationData header)
         std::vector<std::pair<double, double>> scan_cals;  ///< per-scan (a, b)
         std::vector<ExperimentMeta> experiments;           ///< one per experiment of the method (at least one)
-        bool has_tof_data = false;                         ///< TOFCalibrationData present and valid
         bool tdc_bin_defaulted = false;                    ///< no TDCInfo stream: dt_bin is DEFAULT_TDC_BIN_NS
 
         /// Calibration of 0-based scan @p scan_idx: its own record if isPlausibleTofCalibration() (andes: if a is finite
@@ -272,21 +297,19 @@ namespace OpenMS
       static std::vector<IdxRecord> parseIdx(std::span<const std::uint8_t> data);
 
       /**
-        @brief Checks that the Idx records describe a plausible .wiff.scan layout of @p scan_file_len bytes.
+        @brief Checks that the Idx records describe the .wiff.scan layout of @p scan_file_len bytes.
 
-        Blocks of non-empty records must start at non-decreasing offsets inside the file, must not overlap (each
-        starts at or after the end of the previous non-empty block; not checked by andes), and every block but the
-        last must end within it. The last block may run past the end of the file by at most
-        MAX_LAST_BLOCK_SHORTFALL_BYTES bytes (real files cut its trailing end marker short; the block reader clamps
-        that read). andes accepts any shortfall of the last block; a larger one would drop profile data silently.
-        Records of size 0 hold no block and are not checked; unlike andes, a non-empty record smaller than
-        MIN_SCAN_BLOCK_BYTES (no room for the base tick and the end marker) is refused, so a last block cut short by its
-        end marker still holds its base tick.
-
-        Unlike andes, the file must also end within MAX_UNINDEXED_TRAILING_BYTES bytes after the end of the last
-        non-empty block (after the end of the @p scan_file_header_bytes header if every record is empty): more data
-        after it is not referenced by the scan index (e.g. the blocks of further samples of a concatenated run) and
-        would be dropped silently.
+        The blocks of the non-empty records must tile the file: the first starts right after the
+        @p scan_file_header_bytes header (block offset 0), each further one where the previous non-empty block ends,
+        and the last one ends at the end of the file (if every record is empty, the file is just the header). Records
+        of size 0 hold no block and are not checked. andes only requires each block to start inside the file (and
+        reads a block cut short by the end of the file up to there); not in andes:
+        - a block overlapping the previous one (e.g. a corrupt scan_size covering most of the file),
+        - a gap before a block (e.g. a missing Idx record, which would shift every later scan to the wrong
+          experiment),
+        - a block running past the end of the file, data after the last block (e.g. the blocks of further samples of
+          a concatenated run, which would be dropped silently),
+        - a non-empty record smaller than MIN_SCAN_BLOCK_BYTES (no room for the block marker and the base tick).
 
         @exception Exception::ParseError naming the 1-based scan, or the number of unindexed trailing bytes, otherwise
       */
@@ -328,12 +351,19 @@ namespace OpenMS
       */
       static std::vector<std::pair<double, double>> parseSwathWindows(std::span<const std::uint8_t> data);
 
-      /// MS level (1 or 2) at byte 0xB0 of an ExperimentHeader stream; std::nullopt for other values or a short stream
-      static std::optional<int> parseExperimentMsLevel(std::span<const std::uint8_t> header);
+      /**
+        @brief Scan type of an ExperimentHeader stream.
 
-      /// Scan type (u32 at byte 0xB0) of an ExperimentHeader stream; std::nullopt for a stream shorter than 0xB4 bytes.
-      /// TripleTOF SWATH runs have 1 (MS1) and 2 (SWATH MS2); other instruments write e.g. 5 (QSTAR product ion,
-      /// 4000 QTRAP SIM), 6 (4000 QTRAP MRM) or 33 (QTRAP 6500).
+        The header holds the experiment name as a length-prefixed UTF-16 string (u16 byte length at 0x5A, the text
+        from 0x5C), then the bytes <tt>ff ff</tt> and the scan type as u32. With the default name "New experiment"
+        (28 bytes) the scan type is at 0x7A. Observed values (SCIEX/Analyst numbering): 8 TOF MS and 9 TOF product
+        ion (TripleTOF 6600 SWATH, QSTAR Elite IDA), 4 MRM (4000 QTRAP, QTRAP 6500), 1 Q1 multiple ion (SIM, 4000
+        QTRAP). The last u32 of the header (0xB0 with the default name) is the number of mass ranges of the experiment
+        (1 for TOF MS1, 2 for the SWATH MS2 of PXD030304, 5 / 6 / 33 for QSTAR product ion, SIM and MRM experiments),
+        which andes reads as the MS level.
+
+        @return std::nullopt if the header does not have this layout (too short, or no <tt>ff ff</tt> after the name)
+      */
       static std::optional<std::uint32_t> parseExperimentScanType(std::span<const std::uint8_t> header);
 
       /**
@@ -372,6 +402,28 @@ namespace OpenMS
       static void checkSingleAcquisition(const std::vector<std::string>& stream_paths);
 
       /**
+        @brief Checks that the retention times of the scan index repeat with the cycle of @p n_exp experiments.
+
+        The Idx records hold no experiment or cycle number: scan k is assigned to experiment k modulo @p n_exp. A
+        missing record (e.g. of an empty scan, which checkScanLayout() cannot see) would shift every later scan to
+        the wrong experiment, i.e. SWATH window and MS level. The retention-time step after a scan depends on its
+        experiment (on PXD030304 007L9: 57 ms after the MS1 scan, 31 to 32 ms between MS2 scans, 179 ms from the last
+        MS2 scan to the next MS1 scan), which gives the cycle a timing signature. With the median step m[p] of each
+        experiment slot p and the median M2 of the MS2 slots 1 to n_exp - 2, a step differs if it is more than
+        max(MIN_CYCLE_STEP_DIFF_MS, MIN_CYCLE_STEP_DIFF_FRACTION * reference) away from the reference. Refused are:
+        - a slot median that differs from M2 while that of slot 0 (the MS1 scan) does not: the MS1 slot is not where
+          the method puts it (e.g. the first record is missing),
+        - an MS1 scan (slot 0) whose steps before (slot n_exp - 1) and after (slot 0) both differ from the medians of
+          their slots: a record missing in the run shifts both at every later MS1 scan, while an acquisition pause
+          lengthens a single step.
+        Skipped for fewer than 3 experiments, fewer than two cycles of steps, or a cycle without timing signature (no
+        slot median differs from M2). Not in andes.
+
+        @exception Exception::ParseError naming the first scan whose step does not fit
+      */
+      static void checkCyclePattern(const std::vector<IdxRecord>& idx, std::size_t n_exp);
+
+      /**
         @brief Reads all .wiff streams needed to decode the .wiff.scan file.
 
         @exception Exception::ParseError if the file holds more than one sample, method or period
@@ -381,9 +433,10 @@ namespace OpenMS
                    (e.g. an MS1-only run; not checked by andes) or its first experiment is an MS2 experiment (not
                    checked by andes). Also not checked by andes: the default calibration of TOFCalibrationData is not
                    isPlausibleTofCalibration() (e.g. the placeholder of a QTRAP), an existing ExperimentHeader has a scan
-                   type other than 1 or 2 (parseExperimentScanType(); e.g. QTRAP MRM or SIM, QSTAR product ion scans),
-                   an experiment after the first is an MS1 experiment, or the number of MS2 experiments differs from
-                   the number of SWATH windows.
+                   type other than TOF MS (8) or TOF product ion (9) or an unexpected layout (parseExperimentScanType();
+                   e.g. QTRAP MRM or SIM), an experiment after the first is an MS1 experiment, the TOFCalibrationData
+                   record count disagrees with its records or the scan index, or the scan index fails
+                   checkCyclePattern().
                    Unlike andes, a corrupt optional stream (one that exists but whose container chain cannot be
                    read) raises this exception instead of being treated as absent (see the class documentation).
       */
@@ -392,17 +445,22 @@ namespace OpenMS
 
       /// @name .wiff.scan decoding and centroiding
       //@{
-      /// Decodes one .wiff.scan block (starting with its base tick) into non-zero samples with strictly increasing ticks.
-      /// As andes, returns the samples decoded before decoding stopped, whatever the reason (see the overload below).
+      /// Decodes one .wiff.scan block (after its <tt>ff ff ff ff</tt> marker, i.e. starting with its base tick) into
+      /// non-zero samples with strictly increasing ticks. As andes, returns the samples decoded before decoding
+      /// stopped, whatever the reason (see the overload below).
       static std::vector<RawTofPoint> decodeScanBlock(std::span<const std::uint8_t> block);
 
       /**
         @brief As decodeScanBlock(std::span<const std::uint8_t>), but into @p points (cleared first), whose capacity is
         reused when the same vector is passed for every block of a run.
 
-        @return How decoding stopped. ScanBlockEnd::TRUNCATED_TOKEN means the block is incomplete (andes keeps its
-                partial samples; SciexWiffFile refuses the scan). Trailing 0xFF bytes shorter than an end marker
-                (a cut-short last block) count as ScanBlockEnd::END_MARKER.
+        Decodes the tokens up to the end of @p block. Where 1 to MAX_SCAN_BLOCK_PADDING_BYTES bytes remain that are all
+        0xFF (which as a token would be a truncated 8-byte gap), they are the padding that ends the block. Unlike
+        andes, an <tt>ff ff ff ff</tt> inside the block is not an end marker: it decodes as a gap token.
+
+        @return How decoding stopped. ScanBlockEnd::PADDING and ScanBlockEnd::END_OF_BLOCK mean the block was decoded
+                completely; ScanBlockEnd::TRUNCATED_TOKEN (incomplete block) and ScanBlockEnd::TICK_LIMIT (corrupt
+                block) keep the partial samples as andes, and SciexWiffFile refuses such a scan.
       */
       static ScanBlockEnd decodeScanBlock(std::span<const std::uint8_t> block, std::vector<RawTofPoint>& points);
 
@@ -420,9 +478,6 @@ namespace OpenMS
         return static_cast<std::size_t>((x1 >= x0 ? x1 - x0 : 0) / TICKS_PER_STEP) + 1;
       }
       //@}
-
-      /// Formats @p value like Rust's f64 Display (shortest round-trip, fixed notation, no trailing ".0"), for messages
-      static std::string formatDouble(double value);
     };
   } // namespace Internal
 } // namespace OpenMS

@@ -145,7 +145,10 @@ intensity of a centroid is the area of its profile peak, so it differs from the 
 SCIEX software (and msconvert with vendor peak picking) report. The total ion current of a
 spectrum (meta value `total ion current`) is the one the instrument recorded, not the sum of the
 centroid intensities, so the two are on different scales: on a PXD030304 run the recorded value
-was a few hundred times the sum of the centroid intensities.
+was a few hundred times the sum of the centroid intensities. An isolated profile sample, a single
+time-of-flight bin with no other signal next to it (mostly a single ion), gives no centroid, as in
+andes. On a PXD030304 run such samples hold about 42% of the MS2 and 5% of the MS1 detector counts,
+so the summed peak intensities are lower than the raw counts and very weak fragments can be missing.
 
 To convert a `.wiff` file to mzML:
 
@@ -179,8 +182,11 @@ OpenSwathWorkflow -in sample.wiff -tr library.pqp -min_upper_edge_dist 1 -out_fe
 Only single-sample, single-period `.wiff` files are read. A `.wiff` file that holds several
 samples (or several acquisition periods), or whose `.wiff.scan` holds data beyond its scan index,
 is refused with an error instead of being converted with only its first sample; convert it with
-msconvert, which writes each sample to its own mzML file. Data-dependent (IDA) runs, triple
-quadrupole and QTRAP data, ZenoTOF `.wiff2` files and compressed `.wiff` files are not supported;
+msconvert, which writes each sample to its own mzML file. The scan index of a `.wiff` file does not
+say which SWATH window a scan belongs to, only the position in the acquisition cycle does, so a
+scan index that does not match the `.wiff.scan` file or the acquisition cycle (a sign of a missing
+entry, after which every scan would land in the wrong window) is refused as well. Data-dependent
+(IDA) runs, triple quadrupole and QTRAP data, ZenoTOF `.wiff2` files and compressed `.wiff` files are not supported;
 convert them with msconvert.
 
 A build of OpenMS from source includes the reader if it was configured with `WITH_SCIEX_WIFF`

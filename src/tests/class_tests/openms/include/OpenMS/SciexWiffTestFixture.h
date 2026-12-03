@@ -82,6 +82,49 @@ namespace OpenMS
         putF32(b, b.size() - 4, f);
       }
 
+      /// Byte position of the scan type in experimentHeader() (after the default experiment name)
+      constexpr std::size_t EXPERIMENT_SCAN_TYPE_POS = 0x7A;
+      /// Byte position of the number of mass ranges in experimentHeader() (its last u32)
+      constexpr std::size_t EXPERIMENT_MASS_RANGES_POS = 0xB0;
+
+      /// A 180-byte ExperimentHeader as on the TripleTOF 6600 run of PXD030304: the default experiment name "New
+      /// experiment" (u16 byte length 28 at 0x5A, UTF-16 text from 0x5C), ff ff, the scan type (u32 at 0x7A; 8 TOF MS,
+      /// 9 TOF product ion) and, as the last u32 (0xB0), the number of mass ranges (1 for MS1, 2 for SWATH MS2)
+      inline Bytes experimentHeader(std::uint32_t scan_type, std::uint32_t mass_ranges)
+      {
+        Bytes eh(180, 0);
+        const std::string name = "New experiment";
+        putU16(eh, 0x5A, static_cast<std::uint16_t>(2 * name.size()));
+        for (std::size_t k = 0; k < name.size(); ++k) eh[0x5C + 2 * k] = static_cast<std::uint8_t>(name[k]);
+        eh[0x78] = 0xff;
+        eh[0x79] = 0xff;
+        putU32(eh, EXPERIMENT_SCAN_TYPE_POS, scan_type);
+        putU32(eh, EXPERIMENT_MASS_RANGES_POS, mass_ranges);
+        return eh;
+      }
+
+      /// The 44-byte header of a .wiff.scan file (the same in every file seen: TripleTOF 6600, QSTAR Elite, QTRAPs)
+      inline Bytes scanFileHeader()
+      {
+        Bytes h(SciexWiffDecoder::SCAN_FILE_HEADER_BYTES, 0);
+        putU32(h, 0, 0x582);
+        putU32(h, 20, 0x11111111);
+        putU32(h, 24, 0x582);
+        putU32(h, 28, 1);
+        return h;
+      }
+
+      /// A .wiff.scan block: the ff ff ff ff marker, the base tick @p init_tick, the token bytes @p tokens and 1 to 4
+      /// bytes of 0xff padding up to a multiple of 4 bytes
+      inline Bytes scanBlock(std::uint32_t init_tick, std::initializer_list<std::uint8_t> tokens)
+      {
+        Bytes blk{0xff, 0xff, 0xff, 0xff};
+        appendU32(blk, init_tick);
+        blk.insert(blk.end(), tokens.begin(), tokens.end());
+        do blk.push_back(0xff); while (blk.size() % 4 != 0);
+        return blk;
+      }
+
       /// Writes a compound file holding @p streams to @p path
       inline void writeCompoundFile(const std::string& path, const Streams& streams, unsigned version = 3)
       {
@@ -120,27 +163,14 @@ namespace OpenMS
           opt.swath_windows.empty() ? std::vector<std::pair<double, double>>{{399.5, 406.5}} : opt.swath_windows;
         const std::size_t n_ms2 = windows.size();
 
-        Bytes blk0;
-        appendU32(blk0, 1201760);
-        append(blk0, {0x7d, 0xe8, 0x03});
-        append(blk0, {0x7d, 0xb8, 0x0b});
-        append(blk0, {0x7d, 0xcc, 0x10});
-        append(blk0, {0x7d, 0xb8, 0x0b});
-        append(blk0, {0x7d, 0xe8, 0x03});
-        append(blk0, {0xff, 0xff, 0xff, 0xff});
-        while (blk0.size() % 4 != 0) blk0.push_back(0xff);
-
-        Bytes blk1;
-        appendU32(blk1, 774716);
-        append(blk1, {0x7d, 0x20, 0x03});
-        append(blk1, {0x7d, 0x84, 0x03});
-        append(blk1, {0x7d, 0x20, 0x03});
-        append(blk1, {0xff, 0xff, 0xff, 0xff});
-        while (blk1.size() % 4 != 0) blk1.push_back(0xff);
+        // 24 bytes: marker, base tick, five 3-byte tokens, 1 byte padding
+        const Bytes blk0 = scanBlock(1201760, {0x7d, 0xe8, 0x03, 0x7d, 0xb8, 0x0b, 0x7d, 0xcc, 0x10, 0x7d, 0xb8, 0x0b, 0x7d, 0xe8, 0x03});
+        // 20 bytes: marker, base tick, three 3-byte tokens, 3 bytes padding
+        const Bytes blk1 = scanBlock(774716, {0x7d, 0x20, 0x03, 0x7d, 0x84, 0x03, 0x7d, 0x20, 0x03});
 
         if (with_scan_file)
         {
-          Bytes scan_bytes(SciexWiffDecoder::SCAN_FILE_HEADER_BYTES, 0);
+          Bytes scan_bytes = scanFileHeader();
           for (int s = 0; s < (opt.add_sample2 ? 2 : 1); ++s) // the second sample's blocks follow the first sample's
           {
             scan_bytes.insert(scan_bytes.end(), blk0.begin(), blk0.end());
@@ -178,11 +208,13 @@ namespace OpenMS
         Bytes tdc(72, 0);
         putF64(tdc, 32, dt_bin);
 
-        Bytes tof(56 + 2 * 20, 0);
+        // one calibration record per scan (Idx record), their number at 0x34
+        const std::size_t n_scans = 1 + n_ms2;
+        Bytes tof(56 + n_scans * 20, 0);
         putF64(tof, 32, a);
         putF64(tof, 40, b);
-        putU32(tof, 52, 2);
-        for (std::size_t k = 0; k < 2; ++k)
+        putU32(tof, 52, static_cast<std::uint32_t>(n_scans));
+        for (std::size_t k = 0; k < n_scans; ++k)
         {
           putF64(tof, 56 + k * 20, a);
           putF64(tof, 56 + k * 20 + 8, b);
@@ -201,10 +233,8 @@ namespace OpenMS
           putF32(sw, 56 + 20 * k, 5.0f);
         }
 
-        Bytes eh0(180, 0);
-        putU32(eh0, 0xB0, 1);
-        Bytes eh1(180, 0);
-        putU32(eh1, 0xB0, 2);
+        const Bytes eh0 = experimentHeader(SciexWiffDecoder::SCAN_TYPE_TOF_MS, 1);
+        const Bytes eh1 = experimentHeader(SciexWiffDecoder::SCAN_TYPE_TOF_PRODUCT_ION, 2);
 
         Bytes mr1;
         append(mr1, {0x04, 0x00, 'C', 0, 'E', 0});
