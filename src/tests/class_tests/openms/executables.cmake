@@ -257,6 +257,8 @@ set(format_executables_list
   MzMLSqliteHandler_test
   MzMLSqliteSwathHandler_test
   MzMLValidator_test
+  MzQC_test
+  MzQCFile_test
   MzTab_test
   MzTabFile_test
   MzTabM_test

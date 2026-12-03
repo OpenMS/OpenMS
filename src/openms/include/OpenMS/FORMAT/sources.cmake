@@ -64,6 +64,7 @@ MsInspectFile.h
 MzDataFile.h
 MzMLFile.h
 MzPeakFile.h
+MzQC.h
 MzQCFile.h
 MzTab.h
 MzTabBase.h
