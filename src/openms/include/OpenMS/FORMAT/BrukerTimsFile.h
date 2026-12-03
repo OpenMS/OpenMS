@@ -359,7 +359,15 @@ namespace OpenMS
         frame); the digitizer timebase and delay come from the frame's MzCalibration row. If the state cannot be
         used for m/z or 1/K0 (e.g. another ModelType, or a frame without a row), a warning gives the reason; with
         -1 that axis falls back to the acquisition calibration on its own, an explicitly requested state (N > 0)
-        throws Exception::InvalidParameter. The log names the source of each.
+        throws Exception::InvalidParameter. The log names the source of each, and the experiment (load(), and
+        the ExperimentalSettings that transform() and readDIAMetadata() give) records it in the meta values
+        bruker_mz_calibration and bruker_im_calibration (TSF data: m/z only), which mzML keeps as userParams of
+        its run: "calibration state N (Source)", "acquisition (MzCalibration table)" or "acquisition
+        (TimsCalibration table)", "acquisition (linear, GlobalMetadata)", or "Bruker SDK (...)" with what the
+        SDK applies (the acquisition calibration, or the latest calibration state). With calibrate, the OLS fit
+        of the linear m/z model to DDA precursors, load() adds "; MS2 spectra OLS-recalibrated from DDA
+        precursors" to the m/z value when the fit was applied, and transform(), whose consumer gets the settings
+        before the fit, "; OLS recalibration of the MS2 spectra from DDA precursors requested".
 
         calibration.sqlite is opened without writing to the .d directory (it is an SQLite database in WAL mode,
         whose readers otherwise create calibration.sqlite-wal and -shm next to it). If calibration.sqlite-wal
@@ -491,8 +499,9 @@ namespace OpenMS
     // The loaders emit their spectra in order of retention time, spectra of equal retention time MS1
     // first, unless the configuration is one of the two that transform() names.
 
-    /// Load DDA-PASEF data: MS1 frames (IM_PEAK) + MS2 spectra (scalar IM)
-    void loadDDA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config);
+    /// Load DDA-PASEF data: MS1 frames (IM_PEAK) + MS2 spectra (scalar IM). @p ols_applied, if given: set to whether the
+    /// OLS recalibration (Config::calibrate) was applied to the MS2 spectra
+    void loadDDA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config, bool* ols_applied = nullptr);
 
     /// Load DIA-PASEF data: MS1 frames (IM_PEAK) + MS2 frames split by SWATH window
     void loadDIA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config);
