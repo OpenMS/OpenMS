@@ -460,6 +460,22 @@ int main()
     bad_offsets.fragment_offsets.back() += 1;
     require(throws([&] { OpenDIA::StreamSearch search(bad_offsets, options); }), "offsets past the fragments accepted");
     require(throws([&] { OpenDIA::StreamSearch search(OpenDIA::SearchLibrary{}, options); }), "empty SearchLibrary accepted");
+
+    // Fragment limit: 65535 trace slots per precursor. MS1 evidence uses 3 of them for the isotopes.
+    const auto wide = [&](std::size_t fragments)
+    {
+      OpenDIA::SearchLibrary one;
+      one.precursors.push_back(library.precursors.front());
+      for (std::size_t f = 0; f < fragments; ++f) one.fragment_mz.push_back(200.0 + 0.001 * static_cast<double>(f));
+      one.fragment_offsets = {0, fragments};
+      return one;
+    };
+    options.ms1_evidence = false;
+    { OpenDIA::StreamSearch search(wide(65535), options); }
+    require(throws([&] { OpenDIA::StreamSearch search(wide(65536), options); }), "65536 fragments accepted");
+    options.ms1_evidence = true;
+    { OpenDIA::StreamSearch search(wide(65532), options); }
+    require(throws([&] { OpenDIA::StreamSearch search(wide(65533), options); }), "MS1 isotope slots past the 16-bit slot range accepted");
   }
 
   // parallelSort: equals std::sort for a total order, with any thread count, also on blocks of unequal size.

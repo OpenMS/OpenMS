@@ -40,6 +40,10 @@ namespace OpenMS::OpenDIA
         return std::hash<std::string_view>{}(key.first) ^ (std::hash<double>{}(key.second) * 0x9e3779b97f4a7c15ULL);
       }
     };
+
+    /// MS1 isotope queries per precursor (M0..M2). They use the trace slots after the fragment slots.
+    constexpr std::uint32_t MS1_ISOTOPES = 3;
+    static_assert(std::tuple_size_v<decltype(SearchCandidate::ms1_area)> == MS1_ISOTOPES, "one MS1 area per isotope query");
   }
 
   namespace
@@ -165,6 +169,10 @@ namespace OpenMS::OpenDIA
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Search library offsets do not match its fragments.");
     }
     candidates_.resize(count);
+    // Entry::slot (16 bit) numbers the fragment slots and, with MS1 evidence, the MS1 isotope slots after them.
+    // A precursor has at most 65535 slots.
+    const std::size_t ms1_slots = options_.ms1_evidence ? MS1_ISOTOPES : 0;
+    const std::size_t max_fragments = std::numeric_limits<std::uint16_t>::max() - ms1_slots;
     bool valid = true;
     const auto signed_count = static_cast<std::ptrdiff_t>(count);
 #ifdef _OPENMP
@@ -174,7 +182,7 @@ namespace OpenMS::OpenDIA
     {
       const SearchPrecursor& p = library.precursors[static_cast<std::size_t>(c)];
       const std::size_t first = library.fragment_offsets[static_cast<std::size_t>(c)], last = library.fragment_offsets[static_cast<std::size_t>(c) + 1];
-      bool ok = last > first && last <= library.fragment_mz.size() && last - first <= std::numeric_limits<std::uint16_t>::max() &&
+      bool ok = last > first && last <= library.fragment_mz.size() && last - first <= max_fragments &&
                 std::isfinite(p.precursor_mz) && p.precursor_mz > 0.0;
       for (std::size_t f = first; ok && f < last; ++f)
       {
@@ -195,7 +203,9 @@ namespace OpenMS::OpenDIA
     if (!valid)
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                        "Every search precursor needs a positive m/z and 1 to 65535 positive fragment m/z in ascending order.");
+                                        "Every search precursor needs a positive m/z and 1 to " + std::to_string(max_fragments) +
+                                          " positive fragment m/z in ascending order (65535 slots less " + std::to_string(ms1_slots) +
+                                          " MS1 isotope slots).");
     }
     fragment_mz_ = std::move(library.fragment_mz);
     candidate_query_offsets_ = std::move(library.fragment_offsets);
@@ -508,7 +518,7 @@ namespace OpenMS::OpenDIA
         if (ms1)
         {
           const std::uint32_t fragments = static_cast<std::uint32_t>(end - begin);
-          for (std::uint32_t k2 = 0; k2 < 3; ++k2)
+          for (std::uint32_t k2 = 0; k2 < MS1_ISOTOPES; ++k2)
           {
             const double mz = candidate.precursor_mz + k2 * 1.0033548 / candidate.charge, half = mz * options_.ms1_tolerance_ppm * 1e-6;
             lane_query.low_mz = mz - half;
@@ -866,7 +876,7 @@ namespace OpenMS::OpenDIA
           std::vector<double> x, y;
           for (const auto& [rt, iso] : scans)
           {
-            for (std::size_t k = 0; k < 3; ++k) c.ms1_area[k] += iso[k];
+            for (std::size_t k = 0; k < MS1_ISOTOPES; ++k) c.ms1_area[k] += iso[k];
             if (std::abs(rt - apex_rt) < best) { best = std::abs(rt - apex_rt); c.ms1_apex = iso[0]; }
             const auto near = std::lower_bound(rts.begin() + static_cast<std::ptrdiff_t>(peak.left), rts.begin() + static_cast<std::ptrdiff_t>(peak.right) + 1, rt);
             std::size_t row = static_cast<std::size_t>(near - rts.begin());

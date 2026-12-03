@@ -110,6 +110,7 @@ namespace OpenMS::OpenDIA
     /// For mzML files whose unitless "Ion Mobility" array actually stores 1/K0.
     bool ion_mobility_array_as_vssc = false;
     /// Also match the M0..M2 precursor isotopes in MS1 spectra (needs TransitionQuery::charge).
+    /// The isotopes use 3 of the 65535 trace slots of a precursor, so a precursor then has at most 65532 fragments.
     bool ms1_evidence = false;
     double ms1_tolerance_ppm = 20.0;
     /// Peak picker settings.
