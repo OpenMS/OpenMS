@@ -135,7 +135,8 @@ namespace OpenMS
   /// calibration.sqlite of the .d directory instead (see BrukerTimsFile::Config::calibration_state): the
   /// frame's FrameMzCalibration row (ModelType 1 or 2, C0..C4 and the correction terms) with the digitizer
   /// timebase and delay of its MzCalibration row, without temperature correction. Returns nullptr (and logs a
-  /// warning why) if any frame cannot be modelled from it; the caller then uses the acquisition calibration.
+  /// warning why) if any frame cannot be modelled from it, or if calibration.sqlite-wal is not empty
+  /// (calibrationSqliteWalNotEmpty()); the caller then uses the acquisition calibration.
   OPENMS_DLLAPI std::unique_ptr<Tof2MzConverter> tryCreateMzCalibrationConverter(
     const std::string& tims_dir_path, uint32_t calibration_state = 0);
 
@@ -144,6 +145,11 @@ namespace OpenMS
   /// it on any other open, or fail on read-only storage. Open it with SQLite::OPEN_READONLY | SQLite::OPEN_URI.
   /// Changes held in a calibration.sqlite-wal are not seen.
   OPENMS_DLLAPI std::string calibrationSqliteUri(const std::string& tims_dir_path);
+
+  /// Whether calibration.sqlite-wal of the .d directory @p tims_dir_path holds changes that are not merged into
+  /// calibration.sqlite (the file exists and is not empty). They cannot be read without writing to the directory, and
+  /// could hold a newer calibration state or newer rows of one: callers then do not use the states.
+  OPENMS_DLLAPI bool calibrationSqliteWalNotEmpty(const std::string& tims_dir_path);
 
 } // namespace OpenMS
 

@@ -125,6 +125,11 @@ namespace OpenMS
                       << std::endl;
     };
 
+    if (calibration_state != 0 && calibrationSqliteWalNotEmpty(tims_dir_path))
+    {
+      state_not_usable("calibration.sqlite-wal holds unmerged changes");
+      return nullptr;
+    }
     try
     {
       SQLite::Database db(tdf_path, SQLite::OPEN_READONLY);
@@ -136,6 +141,7 @@ namespace OpenMS
 
       // 1. Read TimsCalibration table
       std::unordered_map<uint32_t, RationalScan2ImConverter::Coefficients> calibrations;
+      std::unordered_map<uint32_t, int> unsupported; // state rows of another ModelType (id -> ModelType): fail only if used
       {
         SQLite::Statement q(cal_db ? *cal_db : db,
           std::string("SELECT Id, ModelType, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9 FROM TimsCalibration")
@@ -147,6 +153,11 @@ namespace OpenMS
           uint32_t id = static_cast<uint32_t>(q.getColumn(0).getInt());
           int model_type = q.getColumn(1).getInt();
 
+          if (model_type != 2 && cal_db)
+          {
+            unsupported[id] = model_type;
+            continue;
+          }
           if (model_type != 2)
           {
             OPENMS_LOG_WARN << (cal_db ? state_label + ": " : std::string()) << "TimsCalibration ModelType=" << model_type
@@ -174,7 +185,7 @@ namespace OpenMS
       {
         if (cal_db)
         {
-          state_not_usable("no TimsCalibration rows");
+          state_not_usable(unsupported.empty() ? "no TimsCalibration rows" : "no TimsCalibration rows of ModelType 2");
         }
         else
         {
@@ -236,6 +247,12 @@ namespace OpenMS
           frame_to_cal[frame_id] = cal_id;
 
           // Verify calibration ID exists
+          if (!calibrations.contains(cal_id) && unsupported.contains(cal_id))
+          {
+            state_not_usable("frame " + std::to_string(frame_id) + " uses TimsCalibration Id=" + std::to_string(cal_id)
+                             + " of ModelType " + std::to_string(unsupported.at(cal_id)) + ", which is not supported (only 2)");
+            return nullptr;
+          }
           if (!calibrations.contains(cal_id))
           {
             OPENMS_LOG_WARN << (cal_db ? state_label + ": " : std::string()) << "Frame " << frame_id

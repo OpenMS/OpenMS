@@ -234,6 +234,13 @@ namespace OpenMS
     return uri + "?immutable=1";
   }
 
+  bool calibrationSqliteWalNotEmpty(const std::string& tims_dir_path)
+  {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(to_path(tims_dir_path) / "calibration.sqlite-wal", ec);
+    return !ec && size > 0;
+  }
+
   namespace
   {
     /// TDF and TSF data have the same MzCalibration table and Frames columns. TDF takes precedence, as in
@@ -268,6 +275,10 @@ namespace OpenMS
                         << std::endl;
         return nullptr;
       };
+      if (calibrationSqliteWalNotEmpty(tims_dir_path))
+      {
+        return not_usable("calibration.sqlite-wal holds unmerged changes");
+      }
       try
       {
         // 1. Digitizer timebase and delay of the MzCalibration rows (the FrameMzCalibration rows have none)

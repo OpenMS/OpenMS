@@ -350,14 +350,16 @@ namespace OpenMS
           (see the Bruker SDK below).
         - N > 0: the state with CalibrationState Id N. A state that cannot be applied throws
           Exception::InvalidParameter: an Id the file does not have (the log lists the Ids), a state without
-          frame calibrations (HasFrameCalibrators = 0), or a calibration.sqlite that is missing, cannot be read
-          or has changes in calibration.sqlite-wal (below).
+          frame calibrations (HasFrameCalibrators = 0), a calibration.sqlite that is missing, cannot be read or
+          has changes in calibration.sqlite-wal (below), a state that cannot be used for m/z or 1/K0 (below), or
+          tims_calibration_strategy LINEAR.
 
         m/z and 1/K0 of a frame come from its rows of the state (FrameMzCalibration, TimsCalibration) with
         the models of the calibration tables above, without temperature correction (the state is fitted per
-        frame); the digitizer timebase and delay come from the frame's MzCalibration row. Each of m/z and 1/K0
-        falls back to the acquisition calibration on its own if the state cannot be used for it (e.g. another
-        ModelType, or a frame without a row), with a warning. The log names the source of each.
+        frame); the digitizer timebase and delay come from the frame's MzCalibration row. If the state cannot be
+        used for m/z or 1/K0 (e.g. another ModelType, or a frame without a row), a warning gives the reason; with
+        -1 that axis falls back to the acquisition calibration on its own, an explicitly requested state (N > 0)
+        throws Exception::InvalidParameter. The log names the source of each.
 
         calibration.sqlite is opened without writing to the .d directory (it is an SQLite database in WAL mode,
         whose readers otherwise create calibration.sqlite-wal and -shm next to it). If calibration.sqlite-wal
@@ -366,9 +368,19 @@ namespace OpenMS
 
         The Bruker SDK applies the latest state. If it is to be used (tims_calibration_strategy AUTO or
         BRUKER_SDK, and an SDK given) and another state is requested (0 for a run that has states, or N other
-        than the latest), AUTO does not use the SDK (an info line says so) and BRUKER_SDK throws
-        Exception::InvalidParameter. For a run without states, the SDK gives the acquisition calibration, so 0
-        keeps it. Not used with LINEAR.
+        than the latest), AUTO does not use the SDK (an info line says so, a warning if pressure_compensation is
+        requested, which only the SDK applies) and BRUKER_SDK throws Exception::InvalidParameter. For a run
+        without states, the SDK gives the acquisition calibration, so 0 keeps it. With 0 the SDK is also not
+        used if the states cannot be read (calibration.sqlite unreadable, or calibration.sqlite-wal holding
+        data). For a latest state without frame calibrations (HasFrameCalibrators = 0), -1 uses the acquisition
+        calibration with a warning, while the SDK applies that state.
+
+        An online lock mass state (timsControl, Source "timsTOF") already contains the per-frame pressure
+        compensation of 1/K0: on the MALDI runs checked, its TimsCalibration rows equal the acquisition
+        calibration with the Bruker SDK's per-frame pressure compensation.
+
+        LINEAR reads no calibration state and does not use the SDK: -1 and 0 give the linear models, N > 0
+        throws Exception::InvalidParameter.
 
         The m/z of DDA precursors (Precursors table) keeps the acquisition calibration, as with the Bruker SDK.
       */

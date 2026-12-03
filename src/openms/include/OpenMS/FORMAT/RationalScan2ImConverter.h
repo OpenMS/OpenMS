@@ -92,9 +92,10 @@ namespace OpenMS
   ///
   /// With @p calibration_state > 0, the TimsCalibration rows of that calibration state of the
   /// calibration.sqlite of the .d directory are used instead, for each frame the one its
-  /// TimsCalibrationMapping names (see BrukerTimsFile::Config::calibration_state). Returns nullptr (and
-  /// logs a warning why) if any frame cannot be modelled from it; the caller then uses the acquisition
-  /// calibration.
+  /// TimsCalibrationMapping names (see BrukerTimsFile::Config::calibration_state); rows that no frame uses
+  /// are not checked. Returns nullptr (and logs a warning why) if any frame cannot be modelled from it, or if
+  /// calibration.sqlite-wal is not empty (calibrationSqliteWalNotEmpty()); the caller then uses the
+  /// acquisition calibration.
   OPENMS_DLLAPI std::unique_ptr<Scan2InvIonMobilityConverter> tryCreateRationalConverter(
     const std::string& tims_dir_path, uint32_t calibration_state = 0);
 
