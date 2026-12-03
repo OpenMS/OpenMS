@@ -131,6 +131,15 @@ namespace OpenMS::OpenDIA
       return key;
     }
 
+    /// The file name of @p run that surveyOrder() hashes. A trailing separator ("/data/A.d/") is removed first, so a
+    /// directory run has its own name and not an empty one.
+    std::string runName(const std::string& run)
+    {
+      fs::path path = fs::path(run).lexically_normal();
+      if (!path.has_filename()) path = path.parent_path();
+      return path.filename().string();
+    }
+
     /// The canonical cache directory of @p options (as buildFastaLibrary keys the runs).
     fs::path canonicalCache(const FastaLibraryOptions& options)
     {
@@ -290,6 +299,8 @@ namespace OpenMS::OpenDIA
                    std::to_string(options.survey_runs) + "\n";
       paths.runs_key = runsKey(runs, cache_dir);
       survey_key += paths.runs_key;
+      // surveyOrder() selects runs by their file names, which the canonical paths in runs_key do not give.
+      for (const auto& run : runs) survey_key += "name=" + runName(run) + "\n";
       paths.survey = keyedPath(stem, ".survey.", survey_key, ".tsv");
       const std::string features_path = keyedPath(stem, ".survey.features.", survey_key, ".tsv");
       const bool survey_cached = cached(paths.survey, survey_key) && (!options.survey_features || cached(features_path, survey_key));
@@ -503,7 +514,7 @@ namespace OpenMS::OpenDIA
   std::vector<std::size_t> surveyOrder(const std::vector<std::string>& runs)
   {
     std::vector<std::pair<std::uint64_t, std::size_t>> keyed;
-    for (std::size_t r = 0; r < runs.size(); ++r) keyed.emplace_back(CrossFitScorer::fnv1a(fs::path(runs[r]).filename().string()), r);
+    for (std::size_t r = 0; r < runs.size(); ++r) keyed.emplace_back(CrossFitScorer::fnv1a(runName(runs[r])), r);
     std::sort(keyed.begin(), keyed.end());
     std::vector<std::size_t> order;
     for (const auto& [hash, r] : keyed) order.push_back(r);

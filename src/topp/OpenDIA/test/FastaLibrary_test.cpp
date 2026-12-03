@@ -520,7 +520,7 @@ namespace
       return OpenDIA::surveyRuns(runs, wanted, [&](std::size_t r)
       {
         called.push_back(r);
-        if (bad.count(r)) throw OpenDIA::RunDataError("no anchors");
+        if (bad.count(r)) throw OpenDIA::RunDataError("no anchors in run " + std::to_string(r));
       },
       [&](std::size_t r, const OpenDIA::RunDataError&) { failed.push_back(r); });
     };
@@ -537,9 +537,10 @@ namespace
     {
       survey({0, 1, 2, 3, 4}, 2);
     }
-    catch (const OpenDIA::RunDataError&)
+    catch (const OpenDIA::RunDataError& error)
     {
-      thrown = true;
+      // The error of the last run in survey order, not of the first.
+      thrown = std::string(error.what()) == "no anchors in run " + std::to_string(order.back());
     }
     require(thrown && failed == order, "no surveyable run rethrows the last error");
     thrown = false;
@@ -568,6 +569,10 @@ namespace
       require(std::filesystem::path(runs[order[i]]).filename() == std::filesystem::path(moved[moved_order[i]]).filename(),
               "survey order depends on the file names only");
     require(OpenDIA::surveyOrder({}).empty(), "no runs, no order");
+    // A trailing separator does not change the name: directory runs keep their file-name order.
+    require(OpenDIA::surveyOrder({"/a/x1.d/", "/a/x2.d/"}) == OpenDIA::surveyOrder({"/a/x1.d", "/a/x2.d"}) &&
+            OpenDIA::surveyOrder({"/a/x2.d/", "/a/x1.d/"}) == OpenDIA::surveyOrder({"/a/x2.d", "/a/x1.d"}),
+            "a trailing separator changes the survey order");
   }
 }
 
