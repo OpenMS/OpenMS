@@ -271,8 +271,7 @@ namespace OpenMS
                                 + "calibration state " + std::to_string(state) + " of calibration.sqlite";
       const auto not_usable = [&label](const std::string& reason) -> std::unique_ptr<Tof2MzConverter>
       {
-        OPENMS_LOG_WARN << label << " is not usable for m/z (" << reason << "); using the acquisition calibration"
-                        << std::endl;
+        OPENMS_LOG_WARN << label << " is not usable for m/z (" << reason << ")" << std::endl; // the caller decides what instead
         return nullptr;
       };
       if (calibrationSqliteWalNotEmpty(tims_dir_path))

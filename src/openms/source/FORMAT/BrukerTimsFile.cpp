@@ -2105,18 +2105,12 @@ namespace OpenMS
 
   /// Resolves Config::calibration_state @p requested for the .d directory @p d_path and logs the states of the run.
   /// With @p requested = 0, calibration.sqlite is read only to tell whether the Bruker SDK, which applies the latest
-  /// state, gives the acquisition calibration as well (a run without states).
-  /// @throws Exception::InvalidParameter for @p requested < -1, or a state @p requested > 0 that cannot be applied: the
-  /// run does not have it, it has no frame calibrations, calibration.sqlite cannot be read, or calibration.sqlite-wal
-  /// holds changes
+  /// state, gives the acquisition calibration as well (a run without states). @p requested is -1, 0 or an Id: the
+  /// overload for a Config below, the only caller, rejects other values.
+  /// @throws Exception::InvalidParameter for a state @p requested > 0 that cannot be applied: the run does not have it,
+  /// it has no frame calibrations, calibration.sqlite cannot be read, or calibration.sqlite-wal holds changes
   static CalibrationStateChoice chooseCalibrationState(const std::string& d_path, int requested)
   {
-    if (requested < -1)
-    {
-      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "calibration_state must be -1 (latest), 0 (acquisition calibration) or a CalibrationState Id, not "
-        + std::to_string(requested));
-    }
     // an explicitly requested state that cannot be applied is an error, not a silent fallback
     const auto not_applicable = [&d_path, requested](const std::string& reason)
     {
@@ -2148,7 +2142,8 @@ namespace OpenMS
       if (requested > 0) throw not_applicable(reason);
       if (requested == -1)
       {
-        OPENMS_LOG_WARN << "Calibration states: " << reason << "; using the acquisition calibration" << std::endl;
+        OPENMS_LOG_WARN << "Calibration states: " << reason << "; using the acquisition calibration, unless the Bruker "
+                           "SDK is used, which applies the latest calibration state itself" << std::endl;
       }
       choice.sdk_label = "Bruker SDK (latest calibration state, if any)";
       return choice; // 0: whether the run has states cannot be told either, so the SDK stays unused
@@ -2177,7 +2172,8 @@ namespace OpenMS
       if (requested > 0) throw not_applicable(reason);
       if (requested == -1)
       {
-        OPENMS_LOG_WARN << "Calibration states: " << reason << "; using the acquisition calibration" << std::endl;
+        OPENMS_LOG_WARN << "Calibration states: " << reason << "; using the acquisition calibration, unless the Bruker "
+                           "SDK is used, which applies the latest calibration state itself" << std::endl;
       }
       choice.sdk_label = "Bruker SDK (latest calibration state, if any)";
       return choice;
@@ -2229,9 +2225,16 @@ namespace OpenMS
   }
 
   /// chooseCalibrationState() for the tims_calibration_strategy of @p config: LINEAR reads no calibration state.
-  /// @throws Exception::InvalidParameter for an explicit Id (N > 0) with LINEAR, and as chooseCalibrationState()
+  /// @throws Exception::InvalidParameter for a value below -1 or an explicit Id (N > 0) with LINEAR, and as
+  /// chooseCalibrationState()
   static CalibrationStateChoice chooseCalibrationState(const std::string& d_path, const Config& config)
   {
+    if (config.calibration_state < -1)
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "calibration_state must be -1 (latest), 0 (acquisition calibration) or a CalibrationState Id, not "
+        + std::to_string(config.calibration_state));
+    }
     if (config.tims_calibration_strategy != Config::TimsCalibrationStrategy::LINEAR)
     {
       return chooseCalibrationState(d_path, config.calibration_state);
@@ -2361,11 +2364,14 @@ namespace OpenMS
         if (strategy == Strategy::BRUKER_SDK)
         {
           throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-            "the Bruker SDK applies the latest calibration state of calibration.sqlite, but calibration_state requests "
-            + state.description + " (use the AUTO strategy, or calibration_state -1)");
+            "OpenMS opens the Bruker SDK with its latest calibration state only (through opentims, use_recalibrated_state "
+            "= 1), but calibration_state requests " + state.description + " (use the AUTO strategy, or calibration_state -1)");
         }
-        const std::string not_used = "Bruker SDK not used: it applies the latest calibration state of calibration.sqlite, "
-                                     "but calibration_state requests " + state.description;
+        const std::string not_used = "Bruker SDK not used: calibration_state requests " + state.description
+                                     + ", but the Bruker SDK applies only the latest calibration state or, opened without "
+                                     "it, the acquisition calibration, never an older state, and OpenMS opens it with the "
+                                     "latest state (through opentims, use_recalibrated_state = 1); m/z and 1/K0 come from "
+                                     "OpenMS's calibration models instead";
         if (config.pressure_compensation != Config::PressureCompensation::NONE)
         {
           // checked on four MALDI runs: the TimsCalibration rows of their online lock mass states (Source timsTOF) equal
@@ -2377,7 +2383,7 @@ namespace OpenMS
         }
         else
         {
-          OPENMS_LOG_INFO << not_used << std::endl;
+          OPENMS_LOG_WARN << not_used << std::endl;
         }
       }
       else if (!sdk_path.empty())
@@ -2418,8 +2424,14 @@ namespace OpenMS
       }
     }
 
-    // an explicitly requested state that cannot be used for m/z is an error (the SDK, which applies it, returned above)
-    if (mz_state_unusable && state.explicit_id) throw stateNotUsable(state, "m/z");
+    // an explicitly requested state that cannot be used for m/z is an error (the SDK, which applies it, returned above);
+    // with -1, m/z falls back to the acquisition calibration
+    if (mz_state_unusable)
+    {
+      if (state.explicit_id) throw stateNotUsable(state, "m/z");
+      OPENMS_LOG_WARN << "Calibration state " << state.id << " cannot be used for m/z (the warning above gives the "
+                      << "reason); m/z uses the acquisition calibration" << std::endl;
+    }
 
     // 3. Try rational model from TimsCalibration table (AUTO or RATIONAL)
     if (strategy == Strategy::AUTO || strategy == Strategy::RATIONAL)
@@ -2428,7 +2440,12 @@ namespace OpenMS
       if (state.id != 0)
       {
         converter = tryCreateRationalConverter(path_string, state.id);
-        if (!converter && state.explicit_id) throw stateNotUsable(state, "1/K0");
+        if (!converter)
+        {
+          if (state.explicit_id) throw stateNotUsable(state, "1/K0");
+          OPENMS_LOG_WARN << "Calibration state " << state.id << " cannot be used for 1/K0 (the warning above gives the "
+                          << "reason); 1/K0 uses the acquisition calibration" << std::endl;
+        }
       }
       if (converter)
       {
@@ -3827,11 +3844,13 @@ namespace OpenMS
         if (strategy == Strategy::BRUKER_SDK)
         {
           throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-            "the Bruker SDK applies the latest calibration state of calibration.sqlite, but calibration_state requests "
-            + state.description + " (use the AUTO strategy, or calibration_state -1)");
+            "OpenMS opens the Bruker SDK's TSF functions with the latest calibration state only (use_recalibrated_state "
+            "= 1), but calibration_state requests " + state.description + " (use the AUTO strategy, or calibration_state -1)");
         }
-        OPENMS_LOG_INFO << "Bruker SDK not used: it applies the latest calibration state of calibration.sqlite, but "
-                        << "calibration_state requests " << state.description << std::endl;
+        OPENMS_LOG_WARN << "Bruker SDK not used: calibration_state requests " << state.description << ", but the Bruker "
+                        << "SDK applies only the latest calibration state or, opened without it, the acquisition "
+                        << "calibration, never an older state, and OpenMS opens its TSF functions with the latest state "
+                        << "(use_recalibrated_state = 1); m/z comes from OpenMS's calibration model instead" << std::endl;
       }
       else if (!sdk_path.empty())
       {
@@ -3861,7 +3880,12 @@ namespace OpenMS
           "Bruker SDK path not set (use OPENMS_BRUKER_SDK_PATH or Config::bruker_sdk_path)");
       }
     }
-    if (state_unusable && state.explicit_id) throw stateNotUsable(state, "m/z");
+    if (state_unusable)
+    {
+      if (state.explicit_id) throw stateNotUsable(state, "m/z");
+      OPENMS_LOG_WARN << "Calibration state " << state.id << " cannot be used for m/z (the warning above gives the "
+                      << "reason); m/z uses the acquisition calibration" << std::endl;
+    }
     if (!converter)
     {
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, d_path,

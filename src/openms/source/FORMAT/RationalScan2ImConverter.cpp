@@ -118,11 +118,12 @@ namespace OpenMS
     // the TimsCalibration rows of a calibration state in calibration.sqlite, or those of analysis.tdf
     const std::string state_label = "TIMS 1/K0 calibration: calibration state " + std::to_string(calibration_state)
                                     + " of calibration.sqlite";
-    const std::string fallback = calibration_state != 0 ? "using the acquisition calibration" : "falling back to linear converter";
+    // with a state, the caller decides what happens instead (BrukerTimsFile: the acquisition calibration, or an error for
+    // an explicitly requested state)
+    const std::string fallback = calibration_state != 0 ? "the state is not used for 1/K0" : "falling back to linear converter";
     const auto state_not_usable = [&state_label](const std::string& reason)
     {
-      OPENMS_LOG_WARN << state_label << " is not usable for 1/K0 (" << reason << "); using the acquisition calibration"
-                      << std::endl;
+      OPENMS_LOG_WARN << state_label << " is not usable for 1/K0 (" << reason << ")" << std::endl;
     };
 
     if (calibration_state != 0 && calibrationSqliteWalNotEmpty(tims_dir_path))

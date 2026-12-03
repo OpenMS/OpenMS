@@ -3263,13 +3263,16 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
     TEST_REAL_SIMILAR(linear_mz, mz)
     linear.calibration_state = 1;
     TEST_EXCEPTION(Exception::InvalidParameter, peak(d, linear))
+    linear.calibration_state = -2;
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(d, linear))
   }
   // the Bruker SDK applies the latest state: not used by AUTO for another one, refused by BRUKER_SDK
   {
     BrukerTimsFile::Config sdk = with_state(0);
     sdk.bruker_sdk_path = tmp.getPath() + "/no_such_sdk.so";
-    std::tie(mz, im) = peak(d, sdk);
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(d, sdk); });
     TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_TRUE(hasText(warnings, "Bruker SDK not used: calibration_state requests the acquisition calibration"))
     sdk.tims_calibration_strategy = BrukerTimsFile::Config::TimsCalibrationStrategy::BRUKER_SDK;
     TEST_EXCEPTION(Exception::InvalidParameter, peak(d, sdk))
     // the latest state: AUTO tries the SDK (which cannot be loaded here), then uses the state
@@ -3285,9 +3288,12 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
   {
     const std::string nulls = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
     const std::string per_axis = make_run("per_axis", {{2, "3, 285.8, 153883.9, -0.09, 0.0, 0.0, " + nulls, run.state_tims_calibration}});
-    std::tie(mz, im) = peak(per_axis, BrukerTimsFile::Config());
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(per_axis, BrukerTimsFile::Config()); });
     TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
     TEST_REAL_SIMILAR(im, state_im)
+    TEST_TRUE(hasText(warnings, "Calibration state 2 cannot be used for m/z"))
+    TEST_TRUE(hasText(warnings, "m/z uses the acquisition calibration"))
+    TEST_FALSE(hasText(warnings, "1/K0 uses the acquisition calibration"))
     std::tie(mz, im) = peak(per_axis, with_state(1));
     TEST_TRUE(ppm(mz, state_mz) < 1e-4)
     TEST_REAL_SIMILAR(im, state_im)
@@ -3298,9 +3304,12 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
   {
     const std::string per_axis_im = make_run("per_axis_im", {{2, run.frame_mz_calibration,
                                                               "1, 1, 1190, 200.6, 4.7, 42.9, 1, 0.11, 114.6, 6.3, 317.6"}});
-    std::tie(mz, im) = peak(per_axis_im, BrukerTimsFile::Config());
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(per_axis_im, BrukerTimsFile::Config()); });
     TEST_TRUE(ppm(mz, state_mz) < 1e-4)
     TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_TRUE(hasText(warnings, "Calibration state 2 cannot be used for 1/K0"))
+    TEST_TRUE(hasText(warnings, "1/K0 uses the acquisition calibration"))
+    TEST_FALSE(hasText(warnings, "m/z uses the acquisition calibration"))
     TEST_EXCEPTION(Exception::InvalidParameter, peak(per_axis_im, with_state(2)))
   }
 
@@ -3316,6 +3325,8 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
     pressure.pressure_compensation = BrukerTimsFile::Config::PressureCompensation::PER_FRAME;
     std::string warnings = warningsOf([&] { peak(online, pressure); });
     TEST_TRUE(hasText(warnings, "pressure compensation, which only the SDK applies, is not applied"))
+    TEST_TRUE(hasText(warnings, "the Bruker SDK applies only the latest calibration state or, opened without it, the "
+                                "acquisition calibration, never an older state"))
     TEST_TRUE(hasText(warnings, "calibration state 1, an online lock mass state of timsControl, already contains"))
     pressure.calibration_state = 0;
     warnings = warningsOf([&] { peak(online, pressure); });
@@ -3405,6 +3416,7 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
     TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
     TEST_REAL_SIMILAR(im, acquisition_im)
     TEST_TRUE(hasText(warnings, "calibration.sqlite-wal of '" + copy + "' holds changes that are not merged"))
+    TEST_TRUE(hasText(warnings, "unless the Bruker SDK is used, which applies the latest calibration state itself"))
     TEST_EXCEPTION(Exception::InvalidParameter, peak(copy, with_state(2)))
     TEST_EXCEPTION(Exception::InvalidParameter, peak(copy, with_state(1)))
     // an ordinary read-only open (which writes calibration.sqlite-shm) reads the WAL: state 2 is there
@@ -3579,7 +3591,8 @@ START_SECTION([EXTRA] Config::calibration_state on TSF data)
       if (spectrum.size() != expected.size()) return std::numeric_limits<double>::infinity();
       for (size_t i = 0; i < expected.size(); ++i)
       {
-        worst = std::max(worst, std::abs(spectrum[i].getMZ() - expected[i]) / expected[i] * 1e6);
+        const double deviation = std::abs(spectrum[i].getMZ() - expected[i]) / expected[i] * 1e6;
+        worst = std::isfinite(deviation) ? std::max(worst, deviation) : std::numeric_limits<double>::infinity();
       }
     }
     return worst;
@@ -3604,6 +3617,9 @@ START_SECTION([EXTRA] Config::calibration_state on TSF data)
   TEST_TRUE(max_ppm(load(d, 1), run.sdk_mz) < 1e-4)
   TEST_TRUE(max_ppm(load(d, 0), run.sdk_mz_acquisition) < 1e-3)
   TEST_TRUE(max_ppm(load(d, 0), run.sdk_mz) > 1.0) // the two differ
+  // 0 for a run with states: the SDK (here a path that cannot be loaded) is not tried, with a warning
+  TEST_TRUE(hasText(warningsOf([&] { load(d, 0); }), "Bruker SDK not used: calibration_state requests the acquisition "
+                                                     "calibration"))
   TEST_EXCEPTION(Exception::InvalidParameter, load(d, 2))
   // FileHandler (as the TOPP tools) applies the latest state, and the experiment records it (m/z only)
   {
@@ -3627,6 +3643,7 @@ START_SECTION([EXTRA] Config::calibration_state on TSF data)
     const std::string warnings = warningsOf([&] { exp = load(mt3, -1); });
     TEST_TRUE(max_ppm(exp, run.sdk_mz_acquisition) < 1e-3)
     TEST_TRUE(hasText(warnings, "TSF m/z calibration: calibration state 2 of calibration.sqlite is not usable for m/z"))
+    TEST_TRUE(hasText(warnings, "m/z uses the acquisition calibration"))
     TEST_TRUE(max_ppm(load(mt3, 1), run.sdk_mz) < 1e-4)
     // requested explicitly, state 2 cannot be used: an error
     TEST_EXCEPTION(Exception::InvalidParameter, load(mt3, 2))
@@ -3638,6 +3655,8 @@ START_SECTION([EXTRA] Config::calibration_state on TSF data)
     linear.calibration_state = 1;
     linear.tims_calibration_strategy = BrukerTimsFile::Config::TimsCalibrationStrategy::LINEAR;
     MSExperiment exp;
+    TEST_EXCEPTION(Exception::InvalidParameter, BrukerTimsFile().load(d, exp, linear))
+    linear.calibration_state = -2;
     TEST_EXCEPTION(Exception::InvalidParameter, BrukerTimsFile().load(d, exp, linear))
   }
 

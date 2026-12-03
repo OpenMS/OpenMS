@@ -371,17 +371,19 @@ namespace OpenMS
 
         calibration.sqlite is opened without writing to the .d directory (it is an SQLite database in WAL mode,
         whose readers otherwise create calibration.sqlite-wal and -shm next to it). If calibration.sqlite-wal
-        holds data, which only Bruker software can merge, -1 uses the acquisition calibration, with a warning,
-        and N > 0 throws.
+        holds data, which only Bruker software can merge, -1 uses the acquisition calibration, with a warning
+        (unless the Bruker SDK is used, which reads the states itself, see below), and N > 0 throws.
 
-        The Bruker SDK applies the latest state. If it is to be used (tims_calibration_strategy AUTO or
+        The Bruker SDK applies the latest state: OpenMS opens it with use_recalibrated_state = 1 (for TDF data
+        through opentims), which gives no other state. If it is to be used (tims_calibration_strategy AUTO or
         BRUKER_SDK, and an SDK given) and another state is requested (0 for a run that has states, or N other
-        than the latest), AUTO does not use the SDK (an info line says so, a warning if pressure_compensation is
-        requested, which only the SDK applies) and BRUKER_SDK throws Exception::InvalidParameter. For a run
+        than the latest), AUTO does not use the SDK (a warning says so and why, and that pressure_compensation, which
+        only the SDK applies, is not applied if requested) and BRUKER_SDK throws Exception::InvalidParameter. For a run
         without states, the SDK gives the acquisition calibration, so 0 keeps it. With 0 the SDK is also not
         used if the states cannot be read (calibration.sqlite unreadable, or calibration.sqlite-wal holding
-        data). For a latest state without frame calibrations (HasFrameCalibrators = 0), -1 uses the acquisition
-        calibration with a warning, while the SDK applies that state.
+        data); with -1 it is used then as well, and applies the latest state itself. For a latest state without
+        frame calibrations (HasFrameCalibrators = 0), -1 uses the acquisition calibration with a warning, while the
+        SDK applies that state.
 
         An online lock mass state (timsControl, Source "timsTOF") already contains the per-frame pressure
         compensation of 1/K0: on the MALDI runs checked, its TimsCalibration rows equal the acquisition

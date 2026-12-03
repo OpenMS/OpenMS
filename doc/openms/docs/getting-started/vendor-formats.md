@@ -77,7 +77,10 @@ are not zstd-compressed. Convert such runs to mzML with another tool first.
 Bruker's SDK is not needed: OpenMS computes m/z and ion mobility (1/K0) from the calibration
 stored in the file. If Bruker's SDK library (`timsdata.dll` or `libtimsdata.so`) is
 installed, set the environment variable `OPENMS_BRUKER_SDK_PATH` to the library's path to
-convert ion mobility with Bruker's own code instead.
+convert ion mobility with Bruker's own code instead. OpenMS opens the SDK with the run's latest
+calibration state only, so it is used only when that is what is requested: for a run with
+calibration states read with `-bruker:calibration_state 0` (the calibration of the acquisition)
+or an older state, OpenMS uses its own calibration models instead, and the log says so.
 
 If the run was recalibrated, by timsControl during acquisition (online lock mass calibration)
 or later by DataAnalysis, MetaboScape or TASQ, the recalibration is stored as a calibration

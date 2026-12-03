@@ -133,4 +133,8 @@ through it, apply the latest state; to process a run with the calibration of the
 convert it first with ``FileConverter -bruker:calibration_state 0`` (FileConverter, CometAdapter and
 PeakPickerIM have the option ``bruker:calibration_state``). If Bruker's SDK library (``timsdata.dll``
 or ``libtimsdata.so``) is installed, set ``config.bruker_sdk_path``, or the environment variable
-``OPENMS_BRUKER_SDK_PATH``, to its path to convert ion mobility with Bruker's own code.
+``OPENMS_BRUKER_SDK_PATH``, to its path to convert ion mobility with Bruker's own code. OpenMS opens
+the SDK with the run's latest calibration state only, so it is used only when that is what is
+requested: for a run with calibration states read with ``config.calibration_state = 0`` (the
+calibration of the acquisition) or an older state, OpenMS uses its own calibration models instead, and
+the log says so.
