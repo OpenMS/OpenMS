@@ -28,6 +28,7 @@ add_library(OpenDIA_impl STATIC
   source/extraction/FragmentGrid.cpp
   source/workflow/Workflow.cpp
   source/workflow/FastaWorkflow.cpp
+  source/workflow/SurveyModel.cpp
   source/calibration/RTRefine.cpp
   source/library/Library.cpp
   source/library/LibraryParquet.cpp
@@ -69,7 +70,8 @@ add_library(OpenDIA_impl STATIC
   include/calibration/RTRefine.h
   include/workflow/Workflow.h
   include/workflow/RunDataError.h
-  include/workflow/FastaWorkflow.h)
+  include/workflow/FastaWorkflow.h
+  include/workflow/SurveyModel.h)
 target_include_directories(OpenDIA_impl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(OpenDIA_impl PUBLIC OpenMS::OpenMS_CLI)
 # Arrow, Parquet and SQLite stay private dependencies of libOpenMS: OpenDIA reads and writes Parquet and PQP files
