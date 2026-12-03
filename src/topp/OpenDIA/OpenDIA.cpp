@@ -271,6 +271,10 @@ protected:
     registerIntOption_("fasta_library:prefilter_pairs", "<n>", 1600000, "Target-decoy pairs kept by the survey prefilter and predicted "
                        "(0 = no prefilter, every candidate pair is predicted; default K = 1.6M fixed validated compromise)", false);
     setMinInt_("fasta_library:prefilter_pairs", 0);
+    registerIntOption_("fasta_library:survey_runs", "<n>", static_cast<int>(OpenDIA::SURVEY_RUNS_DEFAULT),
+                       "Runs searched by the survey prefilter (0 = every run). The runs come in a fixed pseudo-random order "
+                       "of their file names; a run that cannot be surveyed is replaced by the next.", false);
+    setMinInt_("fasta_library:survey_runs", 0);
     registerStringOption_("fasta_library:instrument", "<name>", "auto", "PeptDeep instrument (auto: timsTOF for Bruker .d and .d.zip runs, SciexTOF for "
                           ".wiff, QE otherwise)", false);
     setValidStrings_("fasta_library:instrument", {"auto", "QE", "Lumos", "timsTOF", "SciexTOF", "ThermoTOF"});
@@ -670,6 +674,7 @@ protected:
       fo.fragments.min_mz = getDoubleOption_("fasta_library:fragment_min_mz");
       fo.fragments.max_mz = getDoubleOption_("fasta_library:fragment_max_mz");
       fo.prefilter_pairs = static_cast<std::size_t>(getIntOption_("fasta_library:prefilter_pairs"));
+      fo.survey_runs = static_cast<std::size_t>(getIntOption_("fasta_library:survey_runs"));
       fo.panel_pairs = options.calibration.panel_targets;
       fo.survey_only = getFlag_("fasta_library:survey_only");
       fo.survey_features = getFlag_("fasta_library:survey_features");

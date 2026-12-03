@@ -72,6 +72,21 @@ namespace
     require(rejected, what + " was accepted");
   }
 
+  /// Requires that @p action throws an add() precondition error (not only some other OpenMS exception).
+  template <typename Action> void rejectsAdd(Action action, const std::string& what)
+  {
+    bool rejected = false;
+    try
+    {
+      action();
+    }
+    catch (const Exception::Precondition&)
+    {
+      rejected = true;
+    }
+    require(rejected, what + " did not throw Exception::Precondition");
+  }
+
   LibraryTransition fragment(const std::string& id, const std::string& precursor, double mz, double intensity, bool decoy = false)
   {
     LibraryTransition t;
@@ -146,6 +161,106 @@ int main(int argc, char** argv)
     require(readParquetLibraryMetadata((dir / "missing.parquet").string()).empty(), "metadata of a missing file");
     // readAnyLibrary reads a .parquet directly.
     requireEqual(lib, readAnyLibrary(path), "readAnyLibrary(.parquet)");
+  }
+
+  // An empty library is a typed file of 0 rows, from writeParquetLibrary and from a streaming writer without add().
+  {
+    const std::string path = (dir / "empty.parquet").string();
+    writeParquetLibrary(Library{}, path);
+    requireEqual(Library{}, readParquetLibrary(path), "empty library");
+    require(readParquetLibraryMetadata(path).at("opendia.library.schema_version") == "1", "empty library metadata");
+    const std::string streamed = (dir / "empty_streamed.parquet").string();
+    ParquetLibraryWriter writer(streamed);
+    writer.close();
+    requireEqual(Library{}, readParquetLibrary(streamed), "empty streamed library");
+  }
+
+  // A missing library is FileNotReadable. A writer rejects add() after close().
+  {
+    bool not_readable = false;
+    try
+    {
+      readParquetLibrary((dir / "missing.parquet").string());
+    }
+    catch (const Exception::FileNotReadable&)
+    {
+      not_readable = true;
+    }
+    require(not_readable, "missing library not FileNotReadable");
+    ParquetLibraryWriter writer((dir / "closed.parquet").string());
+    writer.close();
+    const auto precursor = ParquetLibraryWriter::Precursor{};
+    rejectsAdd([&] { writer.add(precursor, {ParquetLibraryWriter::Fragment{}}); }, "library add() after close()");
+    FragmentStoreWriter store((dir / "closed_store.parquet").string());
+    store.close();
+    rejectsAdd([&] { store.add(StoredFragment{}); }, "store add() after close()");
+    require(store.fragments() == 0, "store counted a fragment after close()");
+  }
+
+  // An empty fragment store whose rename failed (the destination is a directory) is published by a second close().
+  {
+    const fs::path path = dir / "retry_store.parquet";
+    fs::create_directories(path / "blocker");
+    FragmentStoreWriter store(path.string());
+    bool rename_failed = false;
+    try
+    {
+      store.close();
+    }
+    catch (const fs::filesystem_error&)
+    {
+      rename_failed = true;
+    }
+    require(rename_failed, "close() onto a directory was accepted");
+    rejectsAdd([&] { store.add(StoredFragment{}); }, "store add() after a failed rename");
+    require(store.fragments() == 0, "store counted a fragment after a failed rename");
+    fs::remove_all(path);
+    store.close();
+    std::size_t visited = 0;
+    visitFragmentStore(path.string(), [&](const StoredFragment&) { ++visited; });
+    require(fs::is_regular_file(path) && visited == 0, "empty store not published by the second close()");
+  }
+
+  // An empty library whose rename failed is published by a second close(), and add() between them is rejected.
+  {
+    const fs::path path = dir / "retry_library.parquet";
+    fs::create_directories(path / "blocker");
+    ParquetLibraryWriter writer(path.string());
+    bool rename_failed = false;
+    try
+    {
+      writer.close();
+    }
+    catch (const fs::filesystem_error&)
+    {
+      rename_failed = true;
+    }
+    require(rename_failed, "library close() onto a directory was accepted");
+    const auto precursor = ParquetLibraryWriter::Precursor{};
+    rejectsAdd([&] { writer.add(precursor, {ParquetLibraryWriter::Fragment{}}); }, "library add() after a failed rename");
+    fs::remove_all(path);
+    writer.close();
+    requireEqual(Library{}, readParquetLibrary(path.string()), "empty library not published by the second close()");
+  }
+
+  // A row group is read in batches of 65536 rows: precursors and their protein lists across a batch boundary.
+  {
+    Library lib;
+    for (int p = 0; p < 7000; ++p)
+    {
+      LibraryCompound c;
+      c.id = std::to_string(p);
+      c.rt = p;
+      c.charge = 2 + p % 3;
+      c.sequence = "PEPTIDE" + std::to_string(p);
+      c.protein_refs = {"P" + std::to_string(p), "Q" + std::to_string(p / 7)};
+      lib.compounds.push_back(c);
+      lib.traml_ids.emplace_back(c.id, "pep_" + c.id);
+      for (int k = 0; k < 10; ++k) lib.transitions.push_back(fragment(c.id + "_" + std::to_string(k), c.id, 200.0 + k + p * 1e-3, 1.0 + k));
+    }
+    const std::string path = (dir / "batches.parquet").string();
+    writeParquetLibrary(lib, path);
+    requireEqual(lib, readParquetLibrary(path), "library of more than one read batch");
   }
 
   // Rejected inputs: a fragment of an unknown precursor, a non-OpenDIA Parquet file, a non-Parquet file.

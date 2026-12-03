@@ -6,27 +6,30 @@
 # --------------------------------------------------------------------------
 
 # Output contracts are tested through both native readers and direct Parquet inspection.
-foreach(_output_test IN ITEMS Quantification EntityInferenceParity QpxExport ReportExport PeakMapExport Annotations)
+foreach(_output_test IN ITEMS Quantification EntityInferenceParity PeakMapExport ReportExport Annotations)
   add_executable(OpenDIA${_output_test}_test ${_output_test}_test.cpp)
   target_link_libraries(OpenDIA${_output_test}_test PRIVATE OpenDIA_impl)
   add_test(NAME OpenDIA${_output_test}_test COMMAND OpenDIA${_output_test}_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA${_output_test}_test_data)
-  # The output tests inspect Parquet directly, so expose the selected Arrow and Parquet targets through OpenDIA_impl.
-  foreach(_output_arrow IN ITEMS ${OPENMS_ARROW_TARGET} ${OPENMS_PARQUET_TARGET} Arrow::arrow_shared Parquet::parquet_shared)
-    if(TARGET ${_output_arrow})
-      target_include_directories(OpenDIA${_output_test}_test SYSTEM PRIVATE $<TARGET_PROPERTY:${_output_arrow},INTERFACE_INCLUDE_DIRECTORIES>)
-    endif()
-  endforeach()
 endforeach()
+# This test reads the nested QPX views OpenDIA writes with Arrow itself, as the QPX class tests of libOpenMS do. It
+# links the Arrow and Parquet targets OpenMS is built with, which only a build of OpenMS itself has.
+if(OPENMS_ARROW_TARGET AND TARGET "${OPENMS_ARROW_TARGET}" AND OPENMS_PARQUET_TARGET AND TARGET "${OPENMS_PARQUET_TARGET}")
+  add_executable(OpenDIAQpxExport_test QpxExport_test.cpp)
+  target_link_libraries(OpenDIAQpxExport_test PRIVATE OpenDIA_impl ${OPENMS_ARROW_TARGET} ${OPENMS_PARQUET_TARGET})
+  add_test(NAME OpenDIAQpxExport_test COMMAND OpenDIAQpxExport_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIAQpxExport_test_data)
+endif()
 
 add_executable(OpenDIAPreparation_test Preparation_test.cpp)
 target_link_libraries(OpenDIAPreparation_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIAPreparation_test COMMAND OpenDIAPreparation_test ${CMAKE_CURRENT_BINARY_DIR}/preparation_sequences)
 
-# These tests include sqlite3.h directly. OpenDIA_impl links SQLite PRIVATE, so its include directories do not
-# propagate. Link the SQLite target OpenDIA_impl selected (see ../CMakeLists.txt) to them directly.
+# These tests write their PQP fixtures with the SQLite C API. Link the SQLite OpenMS is built with.
 if(OPENMS_USE_VCPKG AND TARGET unofficial::sqlite3::sqlite3)
   set(_opendia_test_sqlite unofficial::sqlite3::sqlite3)
 else()
+  if(NOT TARGET SQLite::SQLite3)
+    find_package(SQLite3 REQUIRED)
+  endif()
   set(_opendia_test_sqlite SQLite::SQLite3)
 endif()
 target_link_libraries(OpenDIAAnnotations_test PRIVATE ${_opendia_test_sqlite})
@@ -105,6 +108,9 @@ endif()
 # Design rule: no OpenSWATH code in the OpenDIA core library.
 add_test(NAME OpenDIA_no_openswath
   COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/.. -P ${CMAKE_CURRENT_SOURCE_DIR}/no_openswath.cmake)
+# Design rule: Arrow, Parquet and SQLite only through the OpenMS API (issue #11030).
+add_test(NAME OpenDIA_api_boundary
+  COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/.. -P ${CMAKE_CURRENT_SOURCE_DIR}/api_boundary.cmake)
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_17_input.mzML" AND
    EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp")

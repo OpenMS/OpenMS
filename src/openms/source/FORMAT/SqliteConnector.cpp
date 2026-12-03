@@ -330,4 +330,69 @@ namespace OpenMS
 
     }
 
+  SqliteQuery::SqliteQuery(SqliteConnector& connection, const std::string& sql) :
+    db_(Internal::SqliteHelper::getNativeHandle(connection))
+  {
+    sqlite3_stmt* stmt = nullptr;
+    Internal::SqliteHelper::prepareStatement(static_cast<sqlite3*>(db_), &stmt, sql);
+    stmt_ = stmt;
+  }
+
+  SqliteQuery::~SqliteQuery()
+  {
+    sqlite3_finalize(static_cast<sqlite3_stmt*>(stmt_));
+  }
+
+  bool SqliteQuery::next()
+  {
+    if (done_)
+    {
+      throw Exception::SqlOperationFailed(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "SqliteQuery::next() called after the last row");
+    }
+    const int rc = sqlite3_step(static_cast<sqlite3_stmt*>(stmt_));
+    if (rc == SQLITE_ROW) { return true; }
+    done_ = true;
+    if (rc == SQLITE_DONE) { return false; }
+    throw Exception::SqlOperationFailed(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        std::string("Sql operation failed: ") + sqlite3_errmsg(static_cast<sqlite3*>(db_)));
+  }
+
+  int SqliteQuery::columnCount() const
+  {
+    return sqlite3_column_count(static_cast<sqlite3_stmt*>(stmt_));
+  }
+
+  bool SqliteQuery::isNull(int column) const
+  {
+    return sqlite3_column_type(static_cast<sqlite3_stmt*>(stmt_), column) == SQLITE_NULL;
+  }
+
+  double SqliteQuery::getDouble(int column) const
+  {
+    return sqlite3_column_double(static_cast<sqlite3_stmt*>(stmt_), column);
+  }
+
+  Int64 SqliteQuery::getInt64(int column) const
+  {
+    return sqlite3_column_int64(static_cast<sqlite3_stmt*>(stmt_), column);
+  }
+
+  std::string_view SqliteQuery::getText(int column) const
+  {
+    auto* stmt = static_cast<sqlite3_stmt*>(stmt_);
+    // sqlite3_column_text() first, then sqlite3_column_bytes(): the order SQLite documents for a converted value
+    const auto* text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, column));
+    if (text == nullptr)
+    {
+      // NULL, or SQLite could not convert the value (e.g. out of memory)
+      if (sqlite3_column_type(stmt, column) != SQLITE_NULL)
+      {
+        throw Exception::SqlOperationFailed(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                            std::string("Conversion of column ") + std::to_string(column) + " to text failed: " +
+                                            sqlite3_errmsg(static_cast<sqlite3*>(db_)));
+      }
+      return {};
+    }
+    return {text, static_cast<std::size_t>(sqlite3_column_bytes(stmt, column))};
+  }
 }

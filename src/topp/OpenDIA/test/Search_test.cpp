@@ -365,8 +365,20 @@ int main()
     const auto serial = run(queries, options, spectra);
     omp_set_num_threads(4);
     const auto parallel = run(queries, options, spectra);
+    // An odd thread count: other merge buckets (candidate modulo the thread count).
+    omp_set_num_threads(3);
+    const auto odd = run(queries, options, spectra);
+    // timsTOF frames are not sorted by m/z: the same scans in reverse peak order go through the per-cell sort of
+    // flushBatch_ (cells in parallel) and must give the same candidates.
+    std::vector<MSSpectrum> reversed = spectra;
+    for (MSSpectrum& s : reversed) { std::reverse(s.begin(), s.end()); }
+    require(!reversed.front().isSorted(), "the reversed scans are not sorted by m/z");
+    omp_set_num_threads(4);
+    const auto unsorted = run(queries, options, reversed);
     omp_set_num_threads(original);
     require(serial == parallel, "candidates changed with the thread count");
+    require(serial == odd, "candidates changed with 3 threads");
+    require(serial == unsorted, "candidates changed with unsorted scans");
     require(serial.size() >= ids.size(), "expected at least one peak per precursor");
   }
 #endif

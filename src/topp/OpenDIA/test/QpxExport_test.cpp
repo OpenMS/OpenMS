@@ -383,6 +383,19 @@ int main(int argc, char** argv)
     require(rejected, "duplicate identity rejected rather than dropping row");
     require(bytes(duplicate_directory / "opendia/acquisition.candidates.parquet") == candidates_before,
             "failed replacement preserves previous complete output");
+    // The file is complete, but its rename fails (the destination is a directory): no partial file stays.
+    const auto blocked_directory = output / "blocked";
+    fs::create_directories(blocked_directory / "opendia/acquisition.candidates.parquet/blocker");
+    bool rename_failed = false;
+    try
+    {
+      writeCandidateEvidence(blocked_directory.string(), lib, sample);
+    }
+    catch (const fs::filesystem_error&)
+    {
+      rename_failed = true;
+    }
+    require(rename_failed, "candidates written onto a directory");
     for (const auto& file : fs::recursive_directory_iterator(output))
       require(file.path().filename().string().find(".partial.") == std::string::npos, "failed export leaves no partial file");
     fs::remove_all(output);

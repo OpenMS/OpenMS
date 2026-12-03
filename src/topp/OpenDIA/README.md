@@ -80,7 +80,9 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    UniMod formula are accepted: a terminal modification leaves no pseudo-reversed decoy.
 2. **Coordinates.** PeptDeep RT for every peptidoform (library RT = 100 x PeptDeep RT; the calibration maps any
    monotone scale) and, with `-fasta_library:library_im` (auto: for Bruker `.d` and `.d.zip` runs), CCS converted to 1/K0 for every precursor.
-3. **Survey library** (`<stem>.candidates.<key hash>.parquet`): every pair gets its top 6 PeptDeep fragments. Up to
+3. **Survey library** (`<stem>.candidates.<key hash>.parquet`): every pair gets PeptDeep MS2 once, with the fragment
+   rules of step 5. The survey library holds the top 6 fragments (the survey searches them), and
+   `<survey library>.fragments.parquet` the next ones up to `-fasta_library:fragments`. Up to
    40,000 calibration panel pairs (charge 2, no variable modification or
    missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate.
 4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
@@ -91,8 +93,9 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    statistics over the pair's proteins. The pooling uses only target attributes, so it is symmetric in target and
    decoy. The K pairs with the largest pooled statistic > 0 are kept (ties by FNV-1a of the target TRAML_ID). The panel
    pairs are always kept. `K = 0` runs no survey and predicts every pair.
-5. **Final library**: PeptDeep MS2 (`-fasta_library:instrument` auto: timsTOF for Bruker `.d` and `.d.zip`, SciexTOF for `.wiff`, QE otherwise; `-fasta_library:nce` 30)
-   for both members of each kept pair. b/y ions of ordinal >= 3, fragment charge <= max(1, min(2, z - 1)), m/z in
+5. **Final library**: the survey library's PeptDeep MS2 (`-fasta_library:instrument` auto: timsTOF for Bruker `.d` and
+   `.d.zip`, SciexTOF for `.wiff`, QE otherwise; `-fasta_library:nce` 30) for both members of each kept pair, with no
+   second prediction (`K = 0` predicts here, as it has no survey library). b/y ions of ordinal >= 3, fragment charge <= max(1, min(2, z - 1)), m/z in
    `-fasta_library:fragment_min_mz`/`-fasta_library:fragment_max_mz` (200-1800), top `-fasta_library:fragments` (12) by intensity. A pair is dropped if a member
    has fewer than 3. `<stem>.library.parquet` holds them all (scoring uses the top 12) and
    `<stem>.library.search.parquet` the top 6 (search).

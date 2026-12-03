@@ -14,6 +14,7 @@
 #include <OpenMS/METADATA/Precursor.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -21,6 +22,10 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 namespace OpenMS::OpenDIA
 {
@@ -271,6 +276,7 @@ namespace OpenMS::OpenDIA
     {
       flushBatch_();
     }
+    const auto t_points = std::chrono::steady_clock::now();
     cell.point_begin = grid_points_.size();
     grid_points_.reserve(grid_points_.size() + spectrum.size());
     for (std::size_t peak_index = 0; peak_index < spectrum.size(); ++peak_index)
@@ -286,14 +292,8 @@ namespace OpenMS::OpenDIA
       grid_points_.push_back({peak_mz, peak_intensity, cell.has_per_peak_im ? peak_im : -1.0f});
     }
     cell.point_end = grid_points_.size();
-    const auto points_begin = grid_points_.begin() + static_cast<std::ptrdiff_t>(cell.point_begin);
-    const auto points_end = grid_points_.begin() + static_cast<std::ptrdiff_t>(cell.point_end);
-    const auto by_mz = [](const GridPoint& lhs, const GridPoint& rhs) { return lhs.mz < rhs.mz; };
-    if (!std::is_sorted(points_begin, points_end, by_mz))
-    {
-      // Stable, so equal-m/z points keep their spectrum order (ties of the most intense match).
-      std::stable_sort(points_begin, points_end, by_mz);
-    }
+    points_s_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_points).count();
+    // The points are sorted by m/z per cell in flushBatch_, cells in parallel.
     batch_cells_.push_back(cell);
     if (batch_cells_.size() >= MAX_BATCH_CELLS || grid_points_.size() >= MAX_BATCH_POINTS)
     {
@@ -426,6 +426,27 @@ namespace OpenMS::OpenDIA
     {
       return;
     }
+    auto t = std::chrono::steady_clock::now();
+    const auto lap = [&t](double& total)
+    {
+      const auto now = std::chrono::steady_clock::now();
+      total += std::chrono::duration<double>(now - t).count();
+      t = now;
+    };
+    // Each cell's points by m/z. Stable, so equal-m/z points keep their spectrum order (ties of the most intense match).
+    const std::ptrdiff_t cell_count = static_cast<std::ptrdiff_t>(batch_cells_.size());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) if(cell_count > 1)
+#endif
+    for (std::ptrdiff_t c = 0; c < cell_count; ++c)
+    {
+      const GridCell& cell = batch_cells_[static_cast<std::size_t>(c)];
+      const auto points_begin = grid_points_.begin() + static_cast<std::ptrdiff_t>(cell.point_begin);
+      const auto points_end = grid_points_.begin() + static_cast<std::ptrdiff_t>(cell.point_end);
+      const auto by_mz = [](const GridPoint& lhs, const GridPoint& rhs) { return lhs.mz < rhs.mz; };
+      if (!std::is_sorted(points_begin, points_end, by_mz)) std::stable_sort(points_begin, points_end, by_mz);
+    }
+    lap(sort_s_);
     // Work units: (cell, chunk) pairs whose chunk has a candidate open at the cell's RT.
     units_.clear();
     for (std::size_t cell_order = 0; cell_order < batch_cells_.size(); ++cell_order)
@@ -451,28 +472,69 @@ namespace OpenMS::OpenDIA
     if (unit_matches_.size() < units_.size())
     {
       unit_matches_.resize(units_.size());
+      unit_bucket_begin_.resize(units_.size());
     }
     const std::ptrdiff_t unit_count = static_cast<std::ptrdiff_t>(units_.size());
+    // Merge buckets: candidate modulo buckets. Each unit groups its matches by bucket (stable), so the merge thread of a
+    // bucket reads only the matches of its own candidates.
 #ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 1) if(unit_count > 1)
+    const std::uint32_t buckets = static_cast<std::uint32_t>(std::max(1, omp_get_max_threads()));
+#else
+    const std::uint32_t buckets = 1;
 #endif
-    for (std::ptrdiff_t u = 0; u < unit_count; ++u)
+#ifdef _OPENMP
+#pragma omp parallel if(unit_count > 1)
+#endif
     {
-      const auto [cell_order, chunk] = units_[static_cast<std::size_t>(u)];
-      std::vector<Match>& matches = unit_matches_[static_cast<std::size_t>(u)];
-      matches.clear();
-      const GridCell& cell = batch_cells_[cell_order];
-      matchChunk_(cell, grid_lanes_[cell.lane].chunks[chunk], matches);
-    }
-    // Serial merge in unit order. A (cell, fragment) has at most one match, so the order within a candidate does
-    // not change any result.
-    for (std::size_t u = 0; u < units_.size(); ++u)
-    {
-      for (const Match& match : unit_matches_[u])
+      std::vector<Match> scratch;
+      std::vector<std::uint32_t> next;
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic, 1)
+#endif
+      for (std::ptrdiff_t u = 0; u < unit_count; ++u)
       {
-        entries_[match.candidate].push_back(match.entry);
+        const auto [cell_order, chunk] = units_[static_cast<std::size_t>(u)];
+        std::vector<Match>& matches = unit_matches_[static_cast<std::size_t>(u)];
+        std::vector<std::uint32_t>& begin = unit_bucket_begin_[static_cast<std::size_t>(u)];
+        matches.clear();
+        const GridCell& cell = batch_cells_[cell_order];
+        matchChunk_(cell, grid_lanes_[cell.lane].chunks[chunk], matches);
+        begin.assign(buckets + 1, 0);
+        if (buckets == 1)
+        {
+          begin[1] = static_cast<std::uint32_t>(matches.size());
+          continue;
+        }
+        // Counting sort by bucket, stable: the matches of a candidate keep their order.
+        for (const Match& match : matches) ++begin[match.candidate % buckets + 1];
+        for (std::uint32_t b = 0; b < buckets; ++b) begin[b + 1] += begin[b];
+        scratch.resize(matches.size());
+        next.assign(begin.begin(), begin.end() - 1);
+        for (const Match& match : matches) scratch[next[match.candidate % buckets]++] = match;
+        matches.swap(scratch);
       }
     }
+    lap(match_s_);
+    // Merge in unit order, one bucket per iteration: every candidate gets its matches in unit order, as in a serial
+    // merge, and a thread reads only the matches of its bucket. A (cell, fragment) has at most one match, so the order
+    // within a candidate does not change any result anyway.
+    const std::ptrdiff_t bucket_count = static_cast<std::ptrdiff_t>(buckets);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static, 1) if(unit_count > 1 && bucket_count > 1)
+#endif
+    for (std::ptrdiff_t b = 0; b < bucket_count; ++b)
+    {
+      for (std::size_t u = 0; u < units_.size(); ++u)
+      {
+        const std::vector<Match>& matches = unit_matches_[u];
+        const std::vector<std::uint32_t>& begin = unit_bucket_begin_[u];
+        for (std::uint32_t m = begin[static_cast<std::size_t>(b)]; m < begin[static_cast<std::size_t>(b) + 1]; ++m)
+        {
+          entries_[matches[m].candidate].push_back(matches[m].entry);
+        }
+      }
+    }
+    lap(merge_s_);
 
     // Spectra arrive in RT order: no later cell can match a candidate whose RT window ended before this one.
     const double last_rt = batch_cells_.back().rt;
@@ -489,6 +551,13 @@ namespace OpenMS::OpenDIA
       ++end;
     }
     closeCandidates_(end);
+    lap(pick_s_);
+  }
+
+  std::string StreamSearch::timing() const
+  {
+    return " points_s=" + std::to_string(points_s_) + " sort_s=" + std::to_string(sort_s_) + " match_s=" + std::to_string(match_s_) +
+           " merge_s=" + std::to_string(merge_s_) + " pick_s=" + std::to_string(pick_s_);
   }
 
   void StreamSearch::closeCandidates_(std::size_t end)

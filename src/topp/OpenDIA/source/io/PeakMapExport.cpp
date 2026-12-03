@@ -12,9 +12,7 @@
 #include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
-#include <arrow/api.h>
-#include <arrow/io/api.h>
-#include <parquet/arrow/writer.h>
+#include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <algorithm>
 #include <atomic>
 #include <charconv>
@@ -29,15 +27,8 @@ namespace OpenMS::OpenDIA
 {
   namespace
   {
-    void checked(const arrow::Status& status)
-    {
-      if (!status.ok()) throw std::runtime_error("XIPM export: " + status.ToString());
-    }
-    template <typename T> T take(arrow::Result<T> result)
-    {
-      checked(result.status());
-      return std::move(result).ValueOrDie();
-    }
+    using ArrowIOHelpers::ParquetColumn;
+
     struct Map
     {
       const RunWindow* window{};
@@ -225,57 +216,96 @@ namespace OpenMS::OpenDIA
       return ids;
     }
 
-    std::shared_ptr<arrow::Table> tableFor(const std::shared_ptr<arrow::Schema>& schema, const Map& map,
-                                         const AnalysisLibrary& library, const RunResult& run,
-                                         const PeakMapExportOptions& options, const std::vector<std::int64_t>& precursor_ids)
+    /// The columns OpenDIA writes: those it has of XIPMSchema (the other fields are null), then its own.
+    enum Column
+    {
+      RUN_ID, SOURCE_FILE, MS_LEVEL, PEAKMAP_TYPE, PRECURSOR_ID, TRANSITION_ID, MODIFIED_SEQUENCE, PRECURSOR_CHARGE,
+      PRECURSOR_DECOY, PRODUCT_DECOY, DETECTING_TRANSITION, TARGET_MZ, TARGET_RT, TARGET_ION_MOBILITY, RT_START, RT_END,
+      MZ_DATA, RT_DATA, MOBILITY_DATA, INTENSITY_DATA, MZ_COMPRESSION, RT_COMPRESSION, MOBILITY_COMPRESSION,
+      INTENSITY_COMPRESSION, OPENDIA_PRECURSOR_ID, OPENDIA_LIBRARY_INDEX, CANDIDATE_ID, OPENDIA_CANDIDATE_ROW,
+      RUN_FILE_NAME, FEATURE_ID, COLUMNS
+    };
+
+    std::vector<ParquetColumn> columns()
+    {
+      using Type = ParquetColumn::Type;
+      const std::vector<std::pair<const char*, Type>> fields{
+        {XIPMSchema::RUN_ID, Type::INT64}, {XIPMSchema::SOURCE_FILE, Type::UTF8}, {XIPMSchema::MS_LEVEL, Type::INT64},
+        {XIPMSchema::PEAKMAP_TYPE, Type::UTF8}, {XIPMSchema::PRECURSOR_ID, Type::INT64}, {XIPMSchema::TRANSITION_ID, Type::INT64},
+        {XIPMSchema::MODIFIED_SEQUENCE, Type::UTF8}, {XIPMSchema::PRECURSOR_CHARGE, Type::INT64},
+        {XIPMSchema::PRECURSOR_DECOY, Type::INT64}, {XIPMSchema::PRODUCT_DECOY, Type::INT64},
+        {XIPMSchema::DETECTING_TRANSITION, Type::INT64}, {XIPMSchema::TARGET_MZ, Type::DOUBLE}, {XIPMSchema::TARGET_RT, Type::DOUBLE},
+        {XIPMSchema::TARGET_ION_MOBILITY, Type::DOUBLE}, {XIPMSchema::RT_START, Type::DOUBLE}, {XIPMSchema::RT_END, Type::DOUBLE},
+        {XIPMSchema::MZ_DATA, Type::BINARY}, {XIPMSchema::RT_DATA, Type::BINARY}, {XIPMSchema::MOBILITY_DATA, Type::BINARY},
+        {XIPMSchema::INTENSITY_DATA, Type::BINARY}, {XIPMSchema::MZ_COMPRESSION, Type::INT64},
+        {XIPMSchema::RT_COMPRESSION, Type::INT64}, {XIPMSchema::MOBILITY_COMPRESSION, Type::INT64},
+        {XIPMSchema::INTENSITY_COMPRESSION, Type::INT64}, {"opendia_precursor_id", Type::UTF8},
+        {"opendia_library_index", Type::INT64}, {"candidate_id", Type::INT64}, {"opendia_candidate_row", Type::INT64},
+        {"run_file_name", Type::UTF8}, {"feature_id", Type::INT64}};
+      std::vector<ParquetColumn> out;
+      for (const auto& [name, type] : fields)
+      {
+        ParquetColumn c;
+        c.name = name;
+        c.type = type;
+        out.push_back(std::move(c));
+      }
+      return out;
+    }
+
+    /// The bytes of @p values (raw doubles, compression 0).
+    std::string bytes(const std::vector<double>& values)
+    {
+      return std::string(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(double));
+    }
+
+    /// Appends the row of @p map to @p out (null where it has no value).
+    void appendRow(std::vector<ParquetColumn>& out, const Map& map, const AnalysisLibrary& library, const RunResult& run,
+                   const PeakMapExportOptions& options, const std::vector<std::int64_t>& precursor_ids)
     {
       const auto& w = *map.window;
       const auto& p = library.precursors.at(w.precursor);
       const auto id = precursor_ids.at(w.precursor);
-      std::vector<std::shared_ptr<arrow::Array>> arrays;
-      for (const auto& field : schema->fields())
+      const bool transition = map.transition >= 0;
+      const Size row = out[RUN_ID].int64_values.size();
+      const auto null = [&](int c)
       {
-        const auto& name = field->name();
-        std::unique_ptr<arrow::ArrayBuilder> builder = take(arrow::MakeBuilder(field->type()));
-        bool assigned = false;
-        const auto integer = [&](std::int64_t value) { checked(static_cast<arrow::Int64Builder&>(*builder).Append(value)); assigned = true; };
-        const auto real = [&](double value) { checked(static_cast<arrow::DoubleBuilder&>(*builder).Append(value)); assigned = true; };
-        const auto text = [&](const std::string& value) { checked(static_cast<arrow::StringBuilder&>(*builder).Append(value)); assigned = true; };
-        const auto binary = [&](const std::vector<double>& values)
-        {
-          checked(static_cast<arrow::BinaryBuilder&>(*builder).Append(reinterpret_cast<const std::uint8_t*>(values.data()), static_cast<std::int32_t>(values.size() * sizeof(double))));
-          assigned = true;
-        };
-        if (name == "RUN_ID") integer(options.run_id);
-        else if (name == "SOURCE_FILE") text(run.run);
-        else if (name == "MS_LEVEL") integer(map.transition < 0 ? 1 : 2);
-        else if (name == "PEAKMAP_TYPE") text(map.transition < 0 ? "precursor" : "transition");
-        else if (name == "PRECURSOR_ID") integer(id);
-        else if (name == "TRANSITION_ID" && map.transition >= 0) integer(map.transition);
-        else if (name == "MODIFIED_SEQUENCE") text(p.sequence);
-        else if (name == "PRECURSOR_CHARGE") integer(p.charge);
-        else if (name == "PRECURSOR_DECOY" || (name == "PRODUCT_DECOY" && map.transition >= 0)) integer(p.decoy);
-        else if (name == "DETECTING_TRANSITION" && map.transition >= 0) integer(1);
-        else if (name == "TARGET_MZ") real(map.target);
-        else if (name == "TARGET_RT") real(w.peak.rt_apex);
-        else if (name == "TARGET_ION_MOBILITY" && run.calibration.has_im && p.library_im > 0) real(run.calibration.im_intercept + run.calibration.im_slope * p.library_im);
-        else if (name == "RT_START") real(w.peak.rt_start - options.rt_padding_s);
-        else if (name == "RT_END") real(w.peak.rt_end + options.rt_padding_s);
-        else if (name == "MZ_DATA") binary(map.mz);
-        else if (name == "RT_DATA") binary(map.rt);
-        else if (name == "MOBILITY_DATA") binary(map.im);
-        else if (name == "INTENSITY_DATA") binary(map.intensity);
-        else if (name.ends_with("_COMPRESSION")) integer(0);
-        else if (name == "opendia_precursor_id") text(std::string(p.id));
-        else if (name == "opendia_library_index") integer(w.precursor);
-        else if (name == "candidate_id" || name == "opendia_candidate_row") integer(w.candidate);
-        else if (name == "run_file_name") text(File::stemName(run.run));
-        else if (name == "feature_id") integer(QPXIdentity::deriveId({QPXIdentity::Value{File::stemName(run.run)},
-          QPXIdentity::Value{std::string(p.id)}, QPXIdentity::Value{static_cast<Int64>(w.candidate)}}));
-        if (!assigned) checked(builder->AppendNull());
-        arrays.push_back(take(builder->Finish()));
-      }
-      return arrow::Table::Make(schema, arrays);
+        if (out[c].null_rows.empty()) out[c].null_rows.assign(row, false);
+        out[c].null_rows.push_back(true);
+      };
+      const auto valid = [&](int c) { if (!out[c].null_rows.empty()) out[c].null_rows.push_back(false); };
+      const auto integer = [&](int c, std::optional<std::int64_t> value) { out[c].int64_values.push_back(value.value_or(0)); value ? valid(c) : null(c); };
+      const auto real = [&](int c, std::optional<double> value) { out[c].double_values.push_back(value.value_or(0.0)); value ? valid(c) : null(c); };
+      const auto text = [&](int c, std::string value) { out[c].utf8_values.push_back(std::move(value)); valid(c); };
+      integer(RUN_ID, static_cast<std::int64_t>(options.run_id));
+      text(SOURCE_FILE, run.run);
+      integer(MS_LEVEL, transition ? 2 : 1);
+      text(PEAKMAP_TYPE, transition ? "transition" : "precursor");
+      integer(PRECURSOR_ID, id);
+      integer(TRANSITION_ID, transition ? std::optional<std::int64_t>(map.transition) : std::nullopt);
+      text(MODIFIED_SEQUENCE, p.sequence);
+      integer(PRECURSOR_CHARGE, p.charge);
+      integer(PRECURSOR_DECOY, p.decoy);
+      integer(PRODUCT_DECOY, transition ? std::optional<std::int64_t>(p.decoy) : std::nullopt);
+      integer(DETECTING_TRANSITION, transition ? std::optional<std::int64_t>(1) : std::nullopt);
+      real(TARGET_MZ, map.target);
+      real(TARGET_RT, w.peak.rt_apex);
+      real(TARGET_ION_MOBILITY, run.calibration.has_im && p.library_im > 0 ?
+             std::optional<double>(run.calibration.im_intercept + run.calibration.im_slope * p.library_im) : std::nullopt);
+      real(RT_START, w.peak.rt_start - options.rt_padding_s);
+      real(RT_END, w.peak.rt_end + options.rt_padding_s);
+      text(MZ_DATA, bytes(map.mz));
+      text(RT_DATA, bytes(map.rt));
+      text(MOBILITY_DATA, bytes(map.im));
+      text(INTENSITY_DATA, bytes(map.intensity));
+      for (const int c : {MZ_COMPRESSION, RT_COMPRESSION, MOBILITY_COMPRESSION, INTENSITY_COMPRESSION}) integer(c, 0);
+      text(OPENDIA_PRECURSOR_ID, std::string(p.id));
+      integer(OPENDIA_LIBRARY_INDEX, static_cast<std::int64_t>(w.precursor));
+      integer(CANDIDATE_ID, static_cast<std::int64_t>(w.candidate));
+      integer(OPENDIA_CANDIDATE_ROW, static_cast<std::int64_t>(w.candidate));
+      text(RUN_FILE_NAME, File::stemName(run.run));
+      integer(FEATURE_ID, QPXIdentity::deriveId({QPXIdentity::Value{File::stemName(run.run)},
+        QPXIdentity::Value{std::string(p.id)}, QPXIdentity::Value{static_cast<Int64>(w.candidate)}}));
     }
   }
 
@@ -311,45 +341,39 @@ namespace OpenMS::OpenDIA
       if (winner && winner->q_value >= 0 && winner->q_value <= options.q_value &&
           (options.include_decoys || !library.precursors[winner->precursor].decoy)) selected.push_back(winner);
     }
-    auto fields = XIPMSchema::schema()->fields();
-    fields.push_back(arrow::field("opendia_precursor_id", arrow::utf8()));
-    fields.push_back(arrow::field("opendia_library_index", arrow::int64()));
-    fields.push_back(arrow::field("candidate_id", arrow::int64()));
-    fields.push_back(arrow::field("opendia_candidate_row", arrow::int64()));
-    fields.push_back(arrow::field("run_file_name", arrow::utf8()));
-    fields.push_back(arrow::field("feature_id", arrow::int64()));
-    auto schema = arrow::schema(fields);
     static std::atomic<std::uint64_t> serial{};
     const auto temporary = options.path + ".partial." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "." + std::to_string(serial++);
     try
     {
-      auto sink = take(arrow::io::FileOutputStream::Open(temporary));
-      parquet::WriterProperties::Builder properties;
-      properties.compression(parquet::Compression::ZSTD);
-      auto writer = take(parquet::arrow::FileWriter::Open(*schema, arrow::default_memory_pool(), sink, properties.build()));
-      std::vector<std::shared_ptr<arrow::Table>> completed;
-      std::size_t completed_points = 0;
-      const auto flush = [&]()
+      // Each flush is a row group of its own (bounded binary buffers and row-group metadata), not one of a fixed row count.
+      ParquetWriteConfig config;
+      config.compression = ParquetWriteConfig::Compression::ZSTD;
+      ArrowIOHelpers::ParquetTableStream stream(temporary, config, nullptr);
+      auto completed = columns();
+      std::size_t completed_maps = 0, completed_points = 0;
+      const auto flush = [&](bool force)
       {
-        if (completed.empty()) return;
-        const auto table = take(arrow::ConcatenateTables(completed));
-        checked(writer->WriteTable(*table, table->num_rows()));
-        completed.clear();
+        if (completed_maps == 0 && !(force && stream.rows() == 0)) return;
+        const auto table = ArrowIOHelpers::tableOfColumns(XIPMSchema::schema(), completed, completed_maps);
+        if (!table || !stream.append(table)) throw std::runtime_error("XIPM export: cannot write " + temporary);
+        stream.endRowGroup();
+        completed = columns();
+        completed_maps = 0;
         completed_points = 0;
       };
       Collector collector(library, result, options, std::move(selected), [&](const Map& map)
       {
         // Bound both encoded binary buffers and row-group metadata. A single large map is written immediately.
-        if (completed_points + map.mz.size() > 524288) flush();
-        completed.push_back(tableFor(schema, map, library, result, options, precursor_ids));
+        if (completed_points + map.mz.size() > 524288) flush(false);
+        appendRow(completed, map, library, result, options, precursor_ids);
+        ++completed_maps;
         completed_points += map.mz.size();
-        if (completed.size() >= options.batch_precursors * 7 || completed_points >= 524288) flush();
+        if (completed_maps >= options.batch_precursors * 7 || completed_points >= 524288) flush(false);
       });
       replay(collector, {1, 2});
       collector.finish();
-      flush();
-      checked(writer->Close());
-      checked(sink->Close());
+      flush(true);
+      if (!stream.close()) throw std::runtime_error("XIPM export: cannot write " + temporary);
       std::filesystem::rename(to_path(temporary), to_path(options.path));
     }
     catch (...)
