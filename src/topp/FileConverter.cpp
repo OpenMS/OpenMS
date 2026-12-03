@@ -100,7 +100,9 @@ mobility of every peak, and one MS2 spectrum per precursor; DIA-PASEF data gives
 isolation window. The advanced bruker:* options select the export mode and control m/z recalibration,
 frame aggregation and centroiding along the ion mobility axis. By default m/z and 1/K0 come from the latest
 calibration state of the run's calibration.sqlite (a recalibration by Bruker software), if it has one, as with
-the Bruker SDK; bruker:calibration_state selects another one, or the acquisition calibration. TSF data (timsTOF without ion mobility: MALDI
+the Bruker SDK; bruker:calibration_state selects another one, or the acquisition calibration. CometAdapter and
+PeakPickerIM have this option as well; the other tools that read .d input apply the latest state. To process a run
+with the acquisition calibration in them, convert it first with FileConverter -bruker:calibration_state 0. TSF data (timsTOF without ion mobility: MALDI
 spot runs, LC-MS with TIMS off) gives one centroided spectrum per frame, MS2 spectra with their precursor; the
 bruker:* options for ion mobility, aggregation and recalibration do not apply to it.
 
