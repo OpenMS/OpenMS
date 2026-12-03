@@ -394,7 +394,9 @@ namespace OpenMS::OpenDIA
       {
         continue;
       }
-      // The most intense point inside the m/z (and, when both sides have it, 1/K0) window; the first one wins ties.
+      // The sum over all points inside the m/z (and, when both sides have it, 1/K0) window, in m/z order. A diaPASEF
+      // frame has one fragment as many points (mobility scans and TOF bins); the extraction grid and the calibration
+      // also sum them. A centroided spectrum usually has one point in the window.
       double intensity = 0.0;
       bool matched = false;
       for (auto point = cursor; point != points_end && point->mz <= query.high_mz; ++point)
@@ -407,10 +409,7 @@ namespace OpenMS::OpenDIA
             continue;
           }
         }
-        if (!matched || point->intensity > intensity)
-        {
-          intensity = point->intensity;
-        }
+        intensity += point->intensity;
         matched = true;
       }
       if (matched)
@@ -433,7 +432,7 @@ namespace OpenMS::OpenDIA
       total += std::chrono::duration<double>(now - t).count();
       t = now;
     };
-    // Each cell's points by m/z. Stable, so equal-m/z points keep their spectrum order (ties of the most intense match).
+    // Each cell's points by m/z. Stable, so equal-m/z points keep their spectrum order (the sums do not depend on threads).
     const std::ptrdiff_t cell_count = static_cast<std::ptrdiff_t>(batch_cells_.size());
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) if(cell_count > 1)
@@ -551,7 +550,6 @@ namespace OpenMS::OpenDIA
       ++end;
     }
     closeCandidates_(end);
-    lap(pick_s_);
   }
 
   std::string StreamSearch::timing() const
@@ -567,6 +565,8 @@ namespace OpenMS::OpenDIA
     {
       return;
     }
+    // Picking is timed here, so pick_s also has the candidates that finish() closes (those without a library RT).
+    const auto start = std::chrono::steady_clock::now();
     const std::size_t count = end - begin;
     std::vector<std::vector<SearchCandidate>> kept(count);
 #ifdef _OPENMP
@@ -590,6 +590,7 @@ namespace OpenMS::OpenDIA
       kept_.insert(kept_.end(), k.begin(), k.end());
     }
     close_cursor_ = end;
+    pick_s_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   }
 
   void StreamSearch::pickCandidate_(std::size_t candidate_index, std::vector<float>& matrix, std::vector<double>& scratch,

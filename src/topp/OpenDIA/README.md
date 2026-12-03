@@ -28,7 +28,9 @@ Per run:
    The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
    the calibrated width.
-2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 5 peaks per precursor.
+2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 5 peaks per precursor. A
+   fragment's value in a scan is the sum of the points inside its m/z and 1/K0 window (on diaPASEF, one fragment is
+   many points of a frame), as in the extraction grid and the calibration.
 3. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
 4. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
    `-scoring:trace_tolerance_ppm`) and apex b/y ions, and the 12-fragment grid of every window. A grid is held only while its
@@ -177,8 +179,9 @@ filter reports and quantities, not the underlying candidate evidence.
   pi0 estimation and probit local-FDR estimation. Unestimable contexts are null with explicit warnings, without a
   substitute estimator. Successful contexts/runs remain available. Reusing the established method is not an empirical
   guarantee of true FDR calibration on every OpenDIA dataset.
-- Quantities are **raw integrated MS2 areas summed without normalization, imputation or MaxLFQ**. Missing matrix
-  cells are `NA`/null. A genuinely measured zero stays zero. Matrices contain targets only.
+- Quantities are **raw integrated MS2 areas summed without normalization, imputation or MaxLFQ**. On diaPASEF, each
+  fragment value in a scan is the sum of the points inside its m/z and 1/K0 window, so these areas are on a different
+  scale than the areas of OpenDIA versions that used the most intense point. Missing matrix cells are `NA`/null. A genuinely measured zero stays zero. Matrices contain targets only.
 
 OpenDIA supplies opaque QPX feature IDs generated from run name, original precursor ID and candidate row, avoiding
 rounded-RT collisions. The producer composite is recorded in the footer and checked independently of QPX's default

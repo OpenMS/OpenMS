@@ -383,6 +383,28 @@ int main(int argc, char** argv)
     require(rejected, "duplicate identity rejected rather than dropping row");
     require(bytes(duplicate_directory / "opendia/acquisition.candidates.parquet") == candidates_before,
             "failed replacement preserves previous complete output");
+    // A library id that is not valid UTF-8 cannot reach a string column: the export stops before it writes the table.
+    AnalysisLibrary invalid_lib;
+    invalid_lib.index.emplace("bad_\xE9", 0);
+    invalid_lib.index.emplace("DECOY_bad", 1);
+    for (const auto& id : {"bad_\xE9", "DECOY_bad"})
+    {
+      AnalysisLibrary::Precursor p = lib.precursors[invalid_lib.precursors.size()];
+      p.id = invalid_lib.index.find(id)->first;
+      invalid_lib.precursors.push_back(p);
+    }
+    const auto invalid_directory = output / "invalid_utf8";
+    bool invalid_rejected = false;
+    try
+    {
+      writeCandidateEvidence(invalid_directory.string(), invalid_lib, sample);
+    }
+    catch (const std::runtime_error&)
+    {
+      invalid_rejected = true;
+    }
+    require(invalid_rejected && ! fs::exists(invalid_directory / "opendia/acquisition.candidates.parquet"),
+            "invalid UTF-8 id rejected before the candidate file is written");
     // The file is complete, but its rename fails (the destination is a directory): no partial file stays.
     const auto blocked_directory = output / "blocked";
     fs::create_directories(blocked_directory / "opendia/acquisition.candidates.parquet/blocker");
