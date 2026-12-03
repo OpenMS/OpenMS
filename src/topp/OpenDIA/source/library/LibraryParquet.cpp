@@ -220,9 +220,14 @@ namespace OpenMS::OpenDIA
         rows_ = 0;
       }
 
-      /// Writes the rest and ends the file.
+      /// True after close() ended the file (also when a later rename failed).
+      bool closed() const { return stream_.closed(); }
+
+      /// Writes the rest and ends the file. A call on an ended file does nothing, so a retry after a failed rename
+      /// does not append again.
       void close()
       {
+        if (stream_.closed()) return;
         flush(true);
         if (!stream_.close()) notWritable(stream_.filename());
       }
@@ -377,7 +382,8 @@ namespace OpenMS::OpenDIA
   void ParquetLibraryWriter::add(const ParquetLibraryWriter::Precursor& p,
                                  const std::vector<ParquetLibraryWriter::Fragment>& fragments)
   {
-    if (impl_->closed) addAfterClose("ParquetLibraryWriter");
+    // An ended stream (close() with a failed rename) cannot take more rows.
+    if (impl_->closed || impl_->batch->closed()) addAfterClose("ParquetLibraryWriter");
     if (fragments.empty())
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Precursor without fragments", std::string(p.id));
     if (precursors_ >= static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
@@ -473,7 +479,8 @@ namespace OpenMS::OpenDIA
 
   void FragmentStoreWriter::add(const StoredFragment& f)
   {
-    if (impl_->closed) addAfterClose("FragmentStoreWriter");
+    // An ended stream (close() with a failed rename) cannot take more rows.
+    if (impl_->closed || impl_->stream->closed()) addAfterClose("FragmentStoreWriter");
     auto& c = impl_->columns;
     c[0].int64_values.push_back(static_cast<Int64>(f.precursor));
     c[1].double_values.push_back(f.product_mz);

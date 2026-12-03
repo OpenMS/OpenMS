@@ -72,6 +72,21 @@ namespace
     require(rejected, what + " was accepted");
   }
 
+  /// Requires that @p action throws an add() precondition error (not only some other OpenMS exception).
+  template <typename Action> void rejectsAdd(Action action, const std::string& what)
+  {
+    bool rejected = false;
+    try
+    {
+      action();
+    }
+    catch (const Exception::Precondition&)
+    {
+      rejected = true;
+    }
+    require(rejected, what + " did not throw Exception::Precondition");
+  }
+
   LibraryTransition fragment(const std::string& id, const std::string& precursor, double mz, double intensity, bool decoy = false)
   {
     LibraryTransition t;
@@ -175,10 +190,10 @@ int main(int argc, char** argv)
     ParquetLibraryWriter writer((dir / "closed.parquet").string());
     writer.close();
     const auto precursor = ParquetLibraryWriter::Precursor{};
-    rejects([&] { writer.add(precursor, {ParquetLibraryWriter::Fragment{}}); }, "library add() after close()");
+    rejectsAdd([&] { writer.add(precursor, {ParquetLibraryWriter::Fragment{}}); }, "library add() after close()");
     FragmentStoreWriter store((dir / "closed_store.parquet").string());
     store.close();
-    rejects([&] { store.add(StoredFragment{}); }, "store add() after close()");
+    rejectsAdd([&] { store.add(StoredFragment{}); }, "store add() after close()");
     require(store.fragments() == 0, "store counted a fragment after close()");
   }
 
@@ -197,11 +212,35 @@ int main(int argc, char** argv)
       rename_failed = true;
     }
     require(rename_failed, "close() onto a directory was accepted");
+    rejectsAdd([&] { store.add(StoredFragment{}); }, "store add() after a failed rename");
+    require(store.fragments() == 0, "store counted a fragment after a failed rename");
     fs::remove_all(path);
     store.close();
     std::size_t visited = 0;
     visitFragmentStore(path.string(), [&](const StoredFragment&) { ++visited; });
     require(fs::is_regular_file(path) && visited == 0, "empty store not published by the second close()");
+  }
+
+  // An empty library whose rename failed is published by a second close(), and add() between them is rejected.
+  {
+    const fs::path path = dir / "retry_library.parquet";
+    fs::create_directories(path / "blocker");
+    ParquetLibraryWriter writer(path.string());
+    bool rename_failed = false;
+    try
+    {
+      writer.close();
+    }
+    catch (const fs::filesystem_error&)
+    {
+      rename_failed = true;
+    }
+    require(rename_failed, "library close() onto a directory was accepted");
+    const auto precursor = ParquetLibraryWriter::Precursor{};
+    rejectsAdd([&] { writer.add(precursor, {ParquetLibraryWriter::Fragment{}}); }, "library add() after a failed rename");
+    fs::remove_all(path);
+    writer.close();
+    requireEqual(Library{}, readParquetLibrary(path.string()), "empty library not published by the second close()");
   }
 
   // A row group is read in batches of 65536 rows: precursors and their protein lists across a batch boundary.
