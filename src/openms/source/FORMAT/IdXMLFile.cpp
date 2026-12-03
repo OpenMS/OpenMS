@@ -23,6 +23,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/ProteinRunReferences.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <atomic>
@@ -31,6 +32,7 @@
 #include <fstream>
 #include <functional>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <unordered_map>
 
@@ -81,10 +83,13 @@ namespace OpenMS
     pep_ids_ = &peptide_ids;
     document_id_ = &document_id;
 
-    if (!loadInParallel_(filename, protein_ids, peptide_ids, document_id))
+    if (!loadInParallel_(filename))
     {
       protein_ids.clear();
       peptide_ids.clear();
+      parameters_.clear();
+      proteinid_to_accession_.clear();
+      proteinid_to_run_.clear();
       parse_(filename, this);
     }
 
@@ -105,11 +110,11 @@ namespace OpenMS
     endProgress();
   }
 
-  bool IdXMLFile::loadInParallel_(const std::string& filename, std::vector<ProteinIdentification>& protein_ids, PeptideIdentificationList& peptide_ids, std::string& document_id)
+  bool IdXMLFile::loadInParallel_(const std::string& filename)
   {
 #ifdef _OPENMP
     const int threads = SysInfo::ompThreadsOfThisThread();
-    std::ifstream in(filename, std::ios::binary | std::ios::ate);
+    std::ifstream in(to_path(filename), std::ios::binary | std::ios::ate);
     if (threads < 2 || omp_in_parallel() || !in || in.tellg() < (1 << 23)) { return false; }
     const Size size = in.tellg();
     auto read = [](std::ifstream& f, Size from, Size to)
@@ -119,6 +124,7 @@ namespace OpenMS
       f.read(s.data(), s.size());
       return s;
     };
+    if (read(in, 0, 1) != "<") { return false; } // compressed or with a byte order mark: parse serially
     const std::string tag = "<PeptideIdentification ";
     auto find = [&](Size from, Size to) // position of the first tag in [from, to), else to
     {
@@ -132,59 +138,54 @@ namespace OpenMS
     const Size first = find(0, size);
     const Size tail = std::max(first, size - 4096);
     const Size run_end = read(in, tail, size).rfind("</IdentificationRun>");
-    if (first == size || run_end == std::string::npos) { return false; }
+    if (run_end == std::string::npos) { return false; }
     const Size last = tail + run_end;
     try
     {
       // the file without its PeptideIdentifications: search parameters, run and proteins
       std::string skeleton_xml = read(in, 0, first);
+      // an earlier run without PeptideIdentifications: not a single-run file
+      if (skeleton_xml.find("<IdentificationRun") != skeleton_xml.rfind("<IdentificationRun")) { return false; }
       const std::string declaration = skeleton_xml.starts_with("<?xml") ? skeleton_xml.substr(0, skeleton_xml.find("?>") + 2) : "";
-      IdXMLFile skeleton;
-      skeleton.file_ = filename;
-      skeleton.prot_ids_ = &protein_ids;
-      skeleton.pep_ids_ = &peptide_ids;
-      skeleton.document_id_ = &document_id;
-      skeleton.parseBuffer_(skeleton_xml.append(read(in, last, size)), &skeleton);
+      parseBuffer_(skeleton_xml.append(read(in, last, size)), this);
       const Size chunks = std::min<Size>(threads * 4, (last - first) >> 20);
-      if (protein_ids.size() != 1 || chunks < 2) { return false; }
+      if (prot_ids_->size() != 1 || chunks < 2) { return false; }
       std::vector<Size> starts(chunks + 1, last);
-      for (Size k = 1; k < chunks; ++k) { starts[k] = find(first + k * (last - first) / chunks, last); }
-      starts[0] = first;
+      for (Size k = 0; k < chunks; ++k) { starts[k] = find(first + k * (last - first) / chunks, last); }
 
       std::vector<PeptideIdentificationList> parts(chunks);
       std::atomic<bool> failed = false;
 #pragma omp parallel num_threads(threads)
       {
-        IdXMLFile worker;
-        std::ifstream chunk_in(filename, std::ios::binary);
+        std::optional<IdXMLFile> worker;
+        std::optional<std::ifstream> chunk_in;
 #pragma omp for schedule(dynamic, 1)
         for (SignedSize k = 0; k < SignedSize(chunks); ++k)
         {
           try
           {
             if (failed) { continue; }
-            if (worker.file_.empty())
+            if (!worker)
             {
-              worker.file_ = filename;
-              worker.prot_ids_ = &protein_ids;
-              worker.prot_id_in_run_ = true;
-              worker.proteinid_to_accession_ = skeleton.proteinid_to_accession_;
-              worker.proteinid_to_run_ = skeleton.proteinid_to_run_;
+              worker.emplace();
+              chunk_in.emplace(to_path(filename), std::ios::binary);
+              worker->file_ = filename;
+              worker->prot_ids_ = prot_ids_;
+              worker->prot_id_in_run_ = true;
+              worker->proteinid_to_accession_ = proteinid_to_accession_;
+              worker->proteinid_to_run_ = proteinid_to_run_;
             }
-            const std::string xml = declaration + "<IdXMLChunk>" + read(chunk_in, starts[k], starts[k + 1]) + "</IdXMLChunk>";
-            // another run or protein list: not a single-run file
-            if (!chunk_in || xml.find("<IdentificationRun") != std::string::npos || xml.find("<ProteinIdentification") != std::string::npos) { failed = true; continue; }
-            worker.pep_ids_ = &parts[k];
-            worker.parseBuffer_(xml, &worker);
+            const std::string chunk = read(*chunk_in, starts[k], starts[k + 1]);
+            // another run, protein list or document: not a single-run file
+            if (!*chunk_in || chunk.contains("<IdentificationRun") || chunk.contains("<ProteinIdentification") || chunk.contains("<IdXML")) { failed = true; continue; }
+            worker->pep_ids_ = &parts[k];
+            worker->parseBuffer_(declaration + "<IdXMLChunk>" + chunk + "</IdXMLChunk>", &*worker);
           }
           catch (...) { failed = true; }
         }
       }
       if (failed) { return false; }
-      for (PeptideIdentificationList& part : parts)
-      {
-        peptide_ids.insert(peptide_ids.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
-      }
+      for (PeptideIdentificationList& part : parts) { pep_ids_->insert(pep_ids_->end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end())); }
       return true;
     }
     catch (...) { return false; } // the serial parse reports the error with its position
@@ -471,9 +472,8 @@ namespace OpenMS
         bool write_failed = false; // writing into the file failed; the exception is constructed after the parallel region
         std::atomic<bool> failed(false);
 
-        // at most one thread per block. The threads of this thread (SysInfo::ompThreadsOfThisThread(): a tool's helper
-        // thread sets its share there where the OpenMP runtime has no number per thread). Declared without OpenMP, too:
-        // with the -fopenmp-simd fallback the compiler still parses the clauses of the parallel pragma below.
+        // one thread per block at most, of SysInfo::ompThreadsOfThisThread(); declared without OpenMP, too, because
+        // the -fopenmp-simd fallback still parses the num_threads clause below
         [[maybe_unused]] int team_size = 1;
 #ifdef _OPENMP
         team_size = static_cast<int>(std::min<SignedSize>(SysInfo::ompThreadsOfThisThread(), std::max<SignedSize>(num_blocks, 1)));
@@ -767,11 +767,6 @@ namespace OpenMS
       // no memory for the note: the error is raised without it
     }
     throw;
-  }
-
-  void IdXMLFile::onStartElement(const char16_t* qname, const Internal::XMLAttributes& attributes)
-  {
-    tryOnStartElementUTF8(sm_.convert(qname), attributes);
   }
 
   bool IdXMLFile::tryOnStartElementUTF8(std::string_view tag, const Internal::XMLAttributes& attributes)
@@ -1128,9 +1123,8 @@ namespace OpenMS
         return true;
       }
 
-      auto [cached, inserted] = meta_index_cache_.try_emplace(name, 0);
-      if (inserted) { cached->second = MetaInfoInterface::metaRegistry().registerName(name); }
-      const UInt index = cached->second;
+      auto [cached, inserted] = meta_index_cache_.try_emplace(name);
+      const UInt index = inserted ? (cached->second = MetaInfoInterface::metaRegistry().registerName(name)) : cached->second;
       if (type == "int")
       {
         last_meta_->setMetaValue(index, attributeAsInt_(attributes, "value"));
@@ -1173,14 +1167,8 @@ namespace OpenMS
     return true;
   }
 
-  void IdXMLFile::onEndElement(const char16_t* qname)
-  {
-    tryOnEndElementUTF8(sm_.convert(qname));
-  }
-
   bool IdXMLFile::tryOnEndElementUTF8(std::string_view tag)
   {
-
     // START
     if (tag == "IdXML")
     {

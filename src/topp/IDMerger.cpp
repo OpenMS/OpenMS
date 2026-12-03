@@ -174,22 +174,15 @@ protected:
   {
     proteins.resize(file_names.size());
     peptides.resize(file_names.size());
-    std::exception_ptr first_error;
+    vector<std::exception_ptr> errors(file_names.size());
     // fewer files than threads: load one after the other, each file in parallel (see IdXMLFile::load)
 #pragma omp parallel for schedule(dynamic, 1) if (SignedSize(file_names.size()) >= SysInfo::ompThreadsOfThisThread())
     for (SignedSize i = 0; i < SignedSize(file_names.size()); ++i)
     {
-      try
-      {
-        FileHandler().loadIdentifications(file_names[i], proteins[i], peptides[i], {FileTypes::IDXML, FileTypes::IDPARQUET});
-      }
-      catch (...)
-      {
-#pragma omp critical (IDMerger_load_error)
-        if (!first_error) { first_error = std::current_exception(); }
-      }
+      try { FileHandler().loadIdentifications(file_names[i], proteins[i], peptides[i], {FileTypes::IDXML, FileTypes::IDPARQUET}); }
+      catch (...) { errors[i] = std::current_exception(); }
     }
-    if (first_error) { std::rethrow_exception(first_error); }
+    for (const std::exception_ptr& error : errors) { if (error) { std::rethrow_exception(error); } }
   }
 
   void registerOptionsAndFlags_() override
@@ -386,15 +379,14 @@ protected:
     for (Size i = 0; i < file_names.size(); ++i)
     {
       const std::string& file_name = file_names[i];
-      vector<ProteinIdentification>& additional_proteins = proteins_by_file[i];
 
       if (annotate_file_origin) // set MetaValue "file_origin" if flag is set
       {
-        annotateFileOrigin_(additional_proteins, peptides_by_file[i],
+        annotateFileOrigin_(proteins_by_file[i], peptides_by_file[i],
                             file_name);
       }
 
-      for (const ProteinIdentification& prot : additional_proteins)
+      for (const ProteinIdentification& prot : proteins_by_file[i])
       {
         const std::string& id = prot.getIdentifier();
         auto [it, inserted] = proteins_by_id.try_emplace(id, prot);
@@ -409,7 +401,7 @@ protected:
       // append peptides in same vector
       for (PeptideIdentificationList & peps : peptides_by_file)
       {
-        peptides.insert(peptides.end(), peps.begin(), peps.end());
+        peptides.insert(peptides.end(), std::make_move_iterator(peps.begin()), std::make_move_iterator(peps.end()));
       }
       // only append the runs (no merging of proteins) — in first-seen order
       for (const std::string& id : proteins_order)

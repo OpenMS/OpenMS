@@ -156,10 +156,15 @@ namespace
     return slurp4b(path).find(needle) != std::string::npos;
   }
 
-  // exposes the block formatter of the parallel writer
+  // exposes the block formatter of the parallel writer and the parallel reader
   struct IdXMLFileBlockWriter : public IdXMLFile
   {
     using IdXMLFile::formatBlock_;
+    bool loadInParallel(const std::string& file, std::vector<ProteinIdentification>& p, PeptideIdentificationList& q, std::string& id)
+    {
+      p.clear(); q.clear(); file_ = file; prot_ids_ = &p; pep_ids_ = &q; document_id_ = &id;
+      return loadInParallel_(file);
+    }
   };
 
   // whether the message of an error of store() names the file and says that a partial file may remain (store() does not
@@ -819,23 +824,25 @@ END_SECTION
 
 START_SECTION([EXTRA] load - a large file is read the same with one and with several threads)
 {
-  // larger than the size above which load() parses in parallel; two runs are read serially
-  for (Size runs : {1, 2})
+  // larger than the size above which load() parses in parallel; only a single run is parsed in parallel.
+  // empty_first: an empty first run, then a run of all peptides without ProteinIdentification
+  for (const auto& [runs, empty_first] : {std::pair<Size, bool>{1, false}, {2, false}, {2, true}})
   {
     std::vector<ProteinIdentification> prots(runs);
     PeptideIdentificationList peps(20000);
     for (Size r = 0; r < runs; ++r)
     {
       prots[r].setIdentifier("run" + StringUtils::toStr(r));
+      prots[r].setSearchEngine("engine" + StringUtils::toStr(r));
       prots[r].insertHit(ProteinHit(0.0, 1, "ACC" + StringUtils::toStr(r), ""));
       prots[r].setDateTime(DateTime::now());
     }
     for (Size l = 0; l < peps.size(); ++l)
     {
       PeptideHit hit(double(l), 0, 2, AASequence::fromString("PEPT(Oxidation)IDEM"));
-      hit.addPeptideEvidence(PeptideEvidence("ACC" + StringUtils::toStr(l % runs), 1, 9, 'K', 'R'));
+      if (!empty_first) { hit.addPeptideEvidence(PeptideEvidence("ACC" + StringUtils::toStr(l % runs), 1, 9, 'K', 'R')); }
       for (int m = 0; m < 8; ++m) { hit.setMetaValue("load_test_" + StringUtils::toStr(m), double(l) / (m + 1)); }
-      peps[l].setIdentifier(prots[l % runs].getIdentifier());
+      peps[l].setIdentifier(prots[empty_first ? 1 : l % runs].getIdentifier());
       peps[l].setRT(double(l));
       peps[l].insertHit(hit);
     }
@@ -844,13 +851,26 @@ START_SECTION([EXTRA] load - a large file is read the same with one and with sev
     NEW_TMP_FILE(file_1)
     NEW_TMP_FILE(file_n)
     IdXMLFile().store(file, prots, peps);
+    if (empty_first) // remove the ProteinIdentification of the second run
+    {
+      std::string xml = slurp4b(file);
+      const Size begin = xml.rfind("\t\t<ProteinIdentification");
+      xml.erase(begin, xml.find("</ProteinIdentification>\n", begin) + 25 - begin);
+      std::ofstream(file, std::ios::binary) << xml;
+    }
     TEST_EQUAL(File::fileSize(file) > (1 << 23), true)
+#ifdef _OPENMP
+    SysInfo::setOmpThreadsOfThisThread(4);
+    std::string id;
+    TEST_EQUAL(IdXMLFileBlockWriter().loadInParallel(file, prots, peps, id), runs == 1)
+#endif
     for (const auto& [threads, out] : {std::pair<int, std::string>{1, file_1}, {4, file_n}})
     {
       SysInfo::setOmpThreadsOfThisThread(threads);
       IdXMLFile().load(file, prots, peps);
       TEST_EQUAL(prots.size(), runs)
       TEST_EQUAL(peps.size(), 20000)
+      TEST_EQUAL(peps.back().getIdentifier(), prots.back().getIdentifier())
       IdXMLFile().store(out, prots, peps);
     }
     SysInfo::setOmpThreadsOfThisThread(0);
