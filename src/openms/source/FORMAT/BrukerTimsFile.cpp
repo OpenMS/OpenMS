@@ -2074,6 +2074,115 @@ namespace OpenMS
   static const char* const BRUKER_SDK_ATTRIBUTION =
     "This software uses Software software. Copyright \xC2\xA9 2019 by Bruker Daltonik GmbH. All rights reserved.";
 
+  /// The calibration state of calibration.sqlite to apply (Config::calibration_state) and whether the Bruker SDK, which
+  /// applies the latest state, gives the same calibration
+  struct CalibrationStateChoice
+  {
+    uint32_t id = 0;            ///< CalibrationState Id; 0: the acquisition calibration
+    bool sdk_gives_it = true;   ///< false: the SDK must not be used
+    std::string description;    ///< what was requested, for the log
+  };
+
+  /// Resolves Config::calibration_state @p requested for the .d directory @p d_path and logs the states of the run.
+  /// @throws Exception::InvalidParameter for @p requested < -1, or an Id the run does not have
+  static CalibrationStateChoice chooseCalibrationState(const std::string& d_path, int requested)
+  {
+    if (requested < -1)
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "calibration_state must be -1 (latest), 0 (acquisition calibration) or a CalibrationState Id, not "
+        + std::to_string(requested));
+    }
+    CalibrationStateChoice choice;
+    choice.description = requested == 0 ? "the acquisition calibration"
+                                        : requested == -1 ? "the latest calibration state"
+                                                          : "calibration state " + std::to_string(requested);
+    const std::filesystem::path file = to_path(d_path) / "calibration.sqlite";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec))
+    {
+      if (requested > 0)
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "calibration_state " + std::to_string(requested) + " requested, but '" + d_path + "' has no calibration.sqlite");
+      }
+      return choice; // no states: the SDK gives the acquisition calibration as well
+    }
+    choice.sdk_gives_it = requested == -1; // corrected below for an explicit Id of the latest state
+    if (requested == 0) return choice;
+
+    // Changes in calibration.sqlite-wal cannot be read without writing to the .d directory: they could hold the latest state
+    const auto wal_size = std::filesystem::file_size(to_path(d_path) / "calibration.sqlite-wal", ec);
+    if (!ec && wal_size > 0)
+    {
+      OPENMS_LOG_WARN << "Calibration states: calibration.sqlite-wal of '" << d_path << "' holds changes that are not "
+                      << "merged into calibration.sqlite, which cannot be read without writing to the .d directory; using "
+                      << "the acquisition calibration (opening and closing the run in Bruker software merges them)" << std::endl;
+      return choice;
+    }
+
+    struct State
+    {
+      uint32_t id;
+      std::string source, date_time;
+      bool has_frame_calibrators;
+    };
+    std::vector<State> states;
+    try
+    {
+      SQLite::Database db(calibrationSqliteUri(d_path), SQLite::OPEN_READONLY | SQLite::OPEN_URI);
+      SQLite::Statement q(db, "SELECT Id, Source, DateTime, HasFrameCalibrators FROM CalibrationState ORDER BY Id");
+      while (q.executeStep())
+      {
+        states.push_back({static_cast<uint32_t>(q.getColumn(0).getInt()), q.getColumn(1).getString(),
+                          q.getColumn(2).getString(), q.getColumn(3).getInt() != 0});
+      }
+    }
+    catch (const SQLite::Exception& e)
+    {
+      OPENMS_LOG_WARN << "Calibration states: calibration.sqlite of '" << d_path << "' cannot be read (" << e.what()
+                      << "); using the acquisition calibration" << std::endl;
+      return choice;
+    }
+
+    std::string listed;
+    for (const State& state : states)
+    {
+      listed += (listed.empty() ? "" : ", ") + std::to_string(state.id) + " (" + state.source + ", " + state.date_time + ")";
+    }
+    if (states.empty())
+    {
+      if (requested > 0)
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "calibration_state " + std::to_string(requested) + " requested, but the calibration.sqlite of '" + d_path
+          + "' has no calibration states");
+      }
+      choice.sdk_gives_it = true;
+      return choice;
+    }
+    OPENMS_LOG_INFO << "Calibration states in calibration.sqlite: " << listed << std::endl;
+
+    const uint32_t latest = states.back().id;
+    const uint32_t id = requested == -1 ? latest : static_cast<uint32_t>(requested);
+    const auto chosen = std::find_if(states.begin(), states.end(), [id](const State& s) { return s.id == id; });
+    if (chosen == states.end())
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "calibration_state " + std::to_string(requested) + " requested, but the calibration states of '" + d_path
+        + "' are: " + listed);
+    }
+    choice.sdk_gives_it = id == latest;
+    if (!chosen->has_frame_calibrators)
+    {
+      OPENMS_LOG_WARN << "Calibration state " << id << " has no frame calibrations (HasFrameCalibrators = 0), which "
+                      << "OpenMS does not support; using the acquisition calibration" << std::endl;
+      return choice;
+    }
+    choice.id = id;
+    return choice;
+  }
+
   static std::unique_ptr<TimsDataHandle> openTimsDataHandle(
     const std::string& path, const Config& config = Config())
   {
@@ -2122,11 +2231,18 @@ namespace OpenMS
                       << std::endl;
     }
 
+    // the calibration state of calibration.sqlite that replaces the calibration tables of analysis.tdf
+    const CalibrationStateChoice state = strategy == Strategy::LINEAR ? CalibrationStateChoice()
+                                                                      : chooseCalibrationState(path_string, config.calibration_state);
+
     // m/z: use the MzCalibration table with per-frame temperature correction unless the
     // linear GlobalMetadata model was requested. An optional Bruker SDK (below) replaces it.
     if (strategy != Strategy::LINEAR)
     {
-      if (auto mz_converter = tryCreateMzCalibrationConverter(path_string))
+      std::unique_ptr<Tof2MzConverter> mz_converter;
+      if (state.id != 0) mz_converter = tryCreateMzCalibrationConverter(path_string, state.id);
+      if (!mz_converter) mz_converter = tryCreateMzCalibrationConverter(path_string);
+      if (mz_converter)
       {
         handle->tof2mz_converter = std::move(mz_converter);
       }
@@ -2148,7 +2264,20 @@ namespace OpenMS
         if (env) sdk_path = env;
       }
 
-      if (!sdk_path.empty())
+      if (!sdk_path.empty() && !state.sdk_gives_it)
+      {
+        if (strategy == Strategy::BRUKER_SDK)
+        {
+          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "the Bruker SDK applies the latest calibration state of calibration.sqlite, but calibration_state requests "
+            + state.description + " (use the AUTO strategy, or calibration_state -1)");
+        }
+        OPENMS_LOG_INFO << "Bruker SDK not used: it applies the latest calibration state of calibration.sqlite, but "
+                        << "calibration_state requests " << state.description
+                        << (config.pressure_compensation != Config::PressureCompensation::NONE
+                              ? " (pressure compensation, which needs the SDK, is ignored)" : "") << std::endl;
+      }
+      else if (!sdk_path.empty())
       {
         try
         {
@@ -2187,7 +2316,9 @@ namespace OpenMS
     // 3. Try rational model from TimsCalibration table (AUTO or RATIONAL)
     if (strategy == Strategy::AUTO || strategy == Strategy::RATIONAL)
     {
-      auto converter = tryCreateRationalConverter(path_string);
+      std::unique_ptr<Scan2InvIonMobilityConverter> converter;
+      if (state.id != 0) converter = tryCreateRationalConverter(path_string, state.id);
+      if (!converter) converter = tryCreateRationalConverter(path_string);
       if (converter)
       {
         handle->scan2inv_ion_mobility_converter = std::move(converter);
@@ -3520,8 +3651,11 @@ namespace OpenMS
   {
     using Strategy = Config::TimsCalibrationStrategy;
     const Strategy strategy = config.tims_calibration_strategy;
+    const CalibrationStateChoice state = strategy == Strategy::LINEAR ? CalibrationStateChoice()
+                                                                      : chooseCalibrationState(d_path, config.calibration_state);
     std::unique_ptr<Tof2MzConverter> converter;
-    if (strategy != Strategy::LINEAR) converter = tryCreateMzCalibrationConverter(d_path);
+    if (strategy != Strategy::LINEAR && state.id != 0) converter = tryCreateMzCalibrationConverter(d_path, state.id);
+    if (strategy != Strategy::LINEAR && !converter) converter = tryCreateMzCalibrationConverter(d_path);
     if (!converter)
     {
       // linear in sqrt(m/z) over the acquisition range, as opentims' OpenSourceTof2MzConverterFactory for TDF data
@@ -3553,7 +3687,18 @@ namespace OpenMS
         const char* env = std::getenv("OPENMS_BRUKER_SDK_PATH");
         if (env) sdk_path = env;
       }
-      if (!sdk_path.empty())
+      if (!sdk_path.empty() && !state.sdk_gives_it)
+      {
+        if (strategy == Strategy::BRUKER_SDK)
+        {
+          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "the Bruker SDK applies the latest calibration state of calibration.sqlite, but calibration_state requests "
+            + state.description + " (use the AUTO strategy, or calibration_state -1)");
+        }
+        OPENMS_LOG_INFO << "Bruker SDK not used: it applies the latest calibration state of calibration.sqlite, but "
+                        << "calibration_state requests " << state.description << std::endl;
+      }
+      else if (!sdk_path.empty())
       {
         try
         {

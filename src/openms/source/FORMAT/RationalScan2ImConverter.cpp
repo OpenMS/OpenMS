@@ -6,10 +6,12 @@
 #ifdef WITH_OPENTIMS
 
 #include <OpenMS/FORMAT/RationalScan2ImConverter.h>
+#include <OpenMS/FORMAT/MzCalibrationTof2MzConverter.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <cmath>
+#include <optional>
 #include <sstream>
 
 namespace OpenMS
@@ -110,20 +112,35 @@ namespace OpenMS
   // =========================================================================
 
   std::unique_ptr<Scan2InvIonMobilityConverter> tryCreateRationalConverter(
-    const std::string& tims_dir_path)
+    const std::string& tims_dir_path, uint32_t calibration_state)
   {
     std::string tdf_path = tims_dir_path + "/analysis.tdf";
+    // the TimsCalibration rows of a calibration state in calibration.sqlite, or those of analysis.tdf
+    const std::string state_label = "TIMS 1/K0 calibration: calibration state " + std::to_string(calibration_state)
+                                    + " of calibration.sqlite";
+    const std::string fallback = calibration_state != 0 ? "using the acquisition calibration" : "falling back to linear converter";
+    const auto state_not_usable = [&state_label](const std::string& reason)
+    {
+      OPENMS_LOG_WARN << state_label << " is not usable for 1/K0 (" << reason << "); using the acquisition calibration"
+                      << std::endl;
+    };
 
     try
     {
       SQLite::Database db(tdf_path, SQLite::OPEN_READONLY);
+      std::optional<SQLite::Database> cal_db;
+      if (calibration_state != 0)
+      {
+        cal_db.emplace(calibrationSqliteUri(tims_dir_path), SQLite::OPEN_READONLY | SQLite::OPEN_URI);
+      }
 
       // 1. Read TimsCalibration table
       std::unordered_map<uint32_t, RationalScan2ImConverter::Coefficients> calibrations;
       {
-        SQLite::Statement q(db,
-          "SELECT Id, ModelType, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9 "
-          "FROM TimsCalibration");
+        SQLite::Statement q(cal_db ? *cal_db : db,
+          std::string("SELECT Id, ModelType, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9 FROM TimsCalibration")
+          + (cal_db ? " WHERE CalibrationState = ?" : ""));
+        if (cal_db) q.bind(1, static_cast<int64_t>(calibration_state));
 
         while (q.executeStep())
         {
@@ -132,9 +149,8 @@ namespace OpenMS
 
           if (model_type != 2)
           {
-            OPENMS_LOG_WARN << "TimsCalibration ModelType=" << model_type
-                            << " unsupported (only ModelType=2 implemented), "
-                            << "falling back to linear converter" << std::endl;
+            OPENMS_LOG_WARN << (cal_db ? state_label + ": " : std::string()) << "TimsCalibration ModelType=" << model_type
+                            << " unsupported (only ModelType=2 implemented), " << fallback << std::endl;
             return nullptr;
           }
 
@@ -156,28 +172,61 @@ namespace OpenMS
 
       if (calibrations.empty())
       {
-        OPENMS_LOG_DEBUG << "TimsCalibration table empty, "
-                         << "falling back to linear converter" << std::endl;
+        if (cal_db)
+        {
+          state_not_usable("no TimsCalibration rows");
+        }
+        else
+        {
+          OPENMS_LOG_DEBUG << "TimsCalibration table empty, "
+                           << "falling back to linear converter" << std::endl;
+        }
         return nullptr;
       }
 
-      // 2. Read frame-to-calibration mapping from Frames table
+      // the calibration of each frame in the state
+      std::unordered_map<uint32_t, uint32_t> state_frame_to_cal;
+      if (cal_db)
+      {
+        SQLite::Statement q(*cal_db, "SELECT FrameId, TimsCalibrationId FROM TimsCalibrationMapping WHERE CalibrationState = ?");
+        q.bind(1, static_cast<int64_t>(calibration_state));
+        while (q.executeStep())
+        {
+          state_frame_to_cal[static_cast<uint32_t>(q.getColumn(0).getInt())] = static_cast<uint32_t>(q.getColumn(1).getInt());
+        }
+      }
+
+      // 2. Read frame-to-calibration mapping from Frames table, or the TimsCalibrationMapping of the state
       //    (separate try/catch: column may not exist in old TDF versions)
       std::vector<uint32_t> frame_to_cal;
       try
       {
-        SQLite::Statement q(db, "SELECT Id, TimsCalibration FROM Frames ORDER BY Id");
+        SQLite::Statement q(db, cal_db ? "SELECT Id FROM Frames ORDER BY Id" : "SELECT Id, TimsCalibration FROM Frames ORDER BY Id");
         while (q.executeStep())
         {
           uint32_t frame_id = static_cast<uint32_t>(q.getColumn(0).getInt());
-          if (q.getColumn(1).isNull())
+          uint32_t cal_id = 0;
+          if (cal_db)
+          {
+            const auto mapped = state_frame_to_cal.find(frame_id);
+            if (mapped == state_frame_to_cal.end())
+            {
+              state_not_usable("frame " + std::to_string(frame_id) + " has no TimsCalibration");
+              return nullptr;
+            }
+            cal_id = mapped->second;
+          }
+          else if (q.getColumn(1).isNull())
           {
             OPENMS_LOG_WARN << "Frame " << frame_id
                             << " has NULL TimsCalibration FK, "
                             << "falling back to linear converter" << std::endl;
             return nullptr;
           }
-          uint32_t cal_id = static_cast<uint32_t>(q.getColumn(1).getInt());
+          else
+          {
+            cal_id = static_cast<uint32_t>(q.getColumn(1).getInt());
+          }
 
           // Ensure vector is large enough (frame IDs are 1-based)
           if (frame_to_cal.size() <= frame_id)
@@ -189,15 +238,20 @@ namespace OpenMS
           // Verify calibration ID exists
           if (!calibrations.contains(cal_id))
           {
-            OPENMS_LOG_WARN << "Frame " << frame_id
+            OPENMS_LOG_WARN << (cal_db ? state_label + ": " : std::string()) << "Frame " << frame_id
                             << " references unknown TimsCalibration Id=" << cal_id
-                            << ", falling back to linear converter" << std::endl;
+                            << ", " << fallback << std::endl;
             return nullptr;
           }
         }
       }
-      catch (const SQLite::Exception&)
+      catch (const SQLite::Exception& e)
       {
+        if (cal_db)
+        {
+          state_not_usable(e.what());
+          return nullptr;
+        }
         // TimsCalibration column does not exist in Frames table (old TDF format)
         OPENMS_LOG_DEBUG << "Frames table has no TimsCalibration column, "
                          << "falling back to linear converter" << std::endl;
@@ -206,12 +260,17 @@ namespace OpenMS
 
       if (frame_to_cal.size() <= 1) // only index 0 (unused)
       {
+        if (cal_db)
+        {
+          state_not_usable("no frames");
+          return nullptr;
+        }
         OPENMS_LOG_DEBUG << "No frames found, falling back to linear converter"
                          << std::endl;
         return nullptr;
       }
 
-      OPENMS_LOG_INFO << "TIMS calibration: rational (TimsCalibration table, "
+      OPENMS_LOG_INFO << (cal_db ? state_label + " (rational model, " : std::string("TIMS calibration: rational (TimsCalibration table, "))
                       << calibrations.size() << " segment"
                       << (calibrations.size() != 1 ? "s" : "")
                       << " for " << (frame_to_cal.size() - 1) << " frames)"
@@ -220,8 +279,13 @@ namespace OpenMS
       return std::make_unique<RationalScan2ImConverter>(
         std::move(calibrations), std::move(frame_to_cal));
     }
-    catch (const SQLite::Exception&)
+    catch (const SQLite::Exception& e)
     {
+      if (calibration_state != 0)
+      {
+        state_not_usable(e.what()); // e.g. a table is missing
+        return nullptr;
+      }
       // TimsCalibration table does not exist
       OPENMS_LOG_DEBUG << "TimsCalibration table not found in " << tdf_path
                        << ", falling back to linear converter" << std::endl;

@@ -130,8 +130,20 @@ namespace OpenMS
   /// coefficients are unusable. Frames without temperatures use the reference temperatures.
   /// ModelType 2 calibrations without usable correction columns (C5 and C6, the calibrant range; C7, the number n of
   /// coefficients; and the n coefficients in C8..C(7+n)) use the base curve only (a warning is logged).
+  ///
+  /// With @p calibration_state > 0, the model of each frame comes from that calibration state of the
+  /// calibration.sqlite of the .d directory instead (see BrukerTimsFile::Config::calibration_state): the
+  /// frame's FrameMzCalibration row (ModelType 1 or 2, C0..C4 and the correction terms) with the digitizer
+  /// timebase and delay of its MzCalibration row, without temperature correction. Returns nullptr (and logs a
+  /// warning why) if any frame cannot be modelled from it; the caller then uses the acquisition calibration.
   OPENMS_DLLAPI std::unique_ptr<Tof2MzConverter> tryCreateMzCalibrationConverter(
-    const std::string& tims_dir_path);
+    const std::string& tims_dir_path, uint32_t calibration_state = 0);
+
+  /// SQLite URI that opens calibration.sqlite of the .d directory @p tims_dir_path read-only without writing to the
+  /// directory (immutable=1): the file is in WAL mode, and SQLite would create calibration.sqlite-wal and -shm next to
+  /// it on any other open, or fail on read-only storage. Open it with SQLite::OPEN_READONLY | SQLite::OPEN_URI.
+  /// Changes held in a calibration.sqlite-wal are not seen.
+  OPENMS_DLLAPI std::string calibrationSqliteUri(const std::string& tims_dir_path);
 
 } // namespace OpenMS
 

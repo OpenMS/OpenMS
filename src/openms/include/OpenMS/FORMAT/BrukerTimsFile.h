@@ -304,7 +304,7 @@ namespace OpenMS
 
         m/z — every strategy except LINEAR uses the MzCalibration table of analysis.tdf with the
         per-frame temperature correction (MzCalibrationTof2MzConverter): exact for ModelType 1;
-        for ModelType 2 with usable correction columns (C5..C14) exact inside the calibrant range
+        for ModelType 2 with usable correction columns (C5 to C(7+n), n = C7) exact inside the calibrant range
         and within a few ppm of the Bruker SDK just outside it (without them, the base curve is
         used, which is within a few ppm everywhere). If the table is missing or
         unsupported, and always with LINEAR, m/z comes from the linear approximation in
@@ -319,6 +319,9 @@ namespace OpenMS
         TSF data (no ion mobility): m/z only, by the same rules from the tables of analysis.tsf, or from
         the SDK's TSF functions (logged as "TSF calibration: Bruker SDK (m/z)"). RATIONAL, a 1/K0 model,
         does not apply to it.
+
+        A calibration state (calibration_state) replaces the calibration tables above for every strategy
+        except LINEAR.
       */
       enum class TimsCalibrationStrategy { AUTO, BRUKER_SDK, RATIONAL, LINEAR };
       TimsCalibrationStrategy tims_calibration_strategy = TimsCalibrationStrategy::AUTO;
@@ -332,6 +335,39 @@ namespace OpenMS
       /// Path to Bruker SDK library (timsdata.dll / libtimsdata.so).
       /// Empty string (default): discover from OPENMS_BRUKER_SDK_PATH env var; neither set = no SDK.
       std::string bruker_sdk_path;
+
+      /**
+        @brief The calibration state of calibration.sqlite to apply instead of the acquisition calibration.
+
+        A calibration state is a recalibration of the run stored in calibration.sqlite in the .d directory:
+        written by timsControl during acquisition (online lock mass calibration) or later by DataAnalysis,
+        MetaboScape or TASQ, which can add further states. analysis.tdf and analysis.tsf keep the
+        acquisition calibration. (Unrelated to calibrate, the OLS fit to DDA precursors.)
+
+        - -1 (default): the latest state (highest CalibrationState Id), as the Bruker SDK applies it; the
+          acquisition calibration if the run has none.
+        - 0: the acquisition calibration; calibration.sqlite is not read.
+        - N > 0: the state with CalibrationState Id N. An Id the file does not have throws
+          Exception::InvalidParameter (the log lists the Ids).
+
+        m/z and 1/K0 of a frame come from its rows of the state (FrameMzCalibration, TimsCalibration) with
+        the models of the calibration tables above, without temperature correction (the state is fitted per
+        frame); the digitizer timebase and delay come from the frame's MzCalibration row. Each of m/z and 1/K0
+        falls back to the acquisition calibration on its own if the state cannot be used for it (e.g. another
+        ModelType, or a frame without a row), with a warning. The log names the source of each.
+
+        calibration.sqlite is opened without writing to the .d directory (it is an SQLite database in WAL mode,
+        whose readers otherwise create calibration.sqlite-wal and -shm next to it). If calibration.sqlite-wal
+        holds data, which only Bruker software can merge, the acquisition calibration is used, with a warning.
+
+        The Bruker SDK applies the latest state. If it is to be used (tims_calibration_strategy AUTO or
+        BRUKER_SDK, and an SDK given) and another state is requested (0, or N other than the latest), AUTO does
+        not use the SDK (an info line says so) and BRUKER_SDK throws Exception::InvalidParameter. Not used with
+        LINEAR.
+
+        The m/z of DDA precursors (Precursors table) keeps the acquisition calibration, as with the Bruker SDK.
+      */
+      int calibration_state = -1;
     };
 
     /// The Bruker data format of a .d directory, as told by the names of its files

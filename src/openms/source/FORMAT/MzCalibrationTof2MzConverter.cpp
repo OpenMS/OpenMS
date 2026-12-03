@@ -8,10 +8,13 @@
 #include <OpenMS/FORMAT/MzCalibrationTof2MzConverter.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
 #include <set>
 #include <unordered_map>
 
@@ -208,13 +211,198 @@ namespace OpenMS
   // Factory function: try to build a MzCalibrationTof2MzConverter from SQLite
   // =========================================================================
 
-  std::unique_ptr<Tof2MzConverter> tryCreateMzCalibrationConverter(
-    const std::string& tims_dir_path)
+  std::string calibrationSqliteUri(const std::string& tims_dir_path)
   {
-    // TDF and TSF data have the same MzCalibration table and Frames columns. TDF takes precedence, as in
-    // BrukerTimsFile::detectFormat() (keep the two in sync; this library function does not depend on BrukerTimsFile)
-    const bool tsf = !File::exists(tims_dir_path + "/analysis.tdf") && !File::exists(tims_dir_path + "/analysis.tdf_bin")
-                     && File::exists(tims_dir_path + "/analysis.tsf");
+    // UTF-8 throughout (paths in OpenMS and SQLite URIs are UTF-8; std::filesystem would use the ANSI code page on Windows)
+    const std::u8string utf8 = (std::filesystem::absolute(to_path(tims_dir_path)) / "calibration.sqlite").generic_u8string();
+    const std::string path(utf8.begin(), utf8.end());
+    // file:///C:/... on Windows, file:///home/... elsewhere; '?', '#' and '%' in the path are percent-encoded
+    std::string uri = path.empty() || path[0] != '/' ? "file:///" : "file://";
+    for (const char c : path)
+    {
+      if (c == '?' || c == '#' || c == '%')
+      {
+        char encoded[4];
+        std::snprintf(encoded, sizeof(encoded), "%%%02X", static_cast<unsigned char>(c));
+        uri += encoded;
+      }
+      else
+      {
+        uri += c;
+      }
+    }
+    return uri + "?immutable=1";
+  }
+
+  namespace
+  {
+    /// TDF and TSF data have the same MzCalibration table and Frames columns. TDF takes precedence, as in
+    /// BrukerTimsFile::detectFormat() (keep the two in sync; this library function does not depend on BrukerTimsFile)
+    bool isTSF(const std::string& tims_dir_path)
+    {
+      return !File::exists(tims_dir_path + "/analysis.tdf") && !File::exists(tims_dir_path + "/analysis.tdf_bin")
+             && File::exists(tims_dir_path + "/analysis.tsf");
+    }
+
+    /// Model 0 (for frame_id 0) is that of the first frame
+    void setModelOfFrame0(std::vector<MzCalibrationTof2MzConverter::FrameModel>& frame_models)
+    {
+      const auto first = std::find_if(frame_models.begin() + 1, frame_models.end(),
+                                      [](const auto& m) { return m.b != 0.0; });
+      if (first != frame_models.end() && frame_models[0].b == 0.0)
+      {
+        frame_models[0] = *first;
+      }
+    }
+
+    /// The m/z converter of calibration state @p state (see tryCreateMzCalibrationConverter())
+    std::unique_ptr<Tof2MzConverter> createFromCalibrationState(const std::string& tims_dir_path, uint32_t state)
+    {
+      using Calibration = MzCalibrationTof2MzConverter::Calibration;
+      const bool tsf = isTSF(tims_dir_path);
+      const std::string label = std::string(tsf ? "TSF m/z calibration: " : "TIMS m/z calibration: ")
+                                + "calibration state " + std::to_string(state) + " of calibration.sqlite";
+      const auto not_usable = [&label](const std::string& reason) -> std::unique_ptr<Tof2MzConverter>
+      {
+        OPENMS_LOG_WARN << label << " is not usable for m/z (" << reason << "); using the acquisition calibration"
+                        << std::endl;
+        return nullptr;
+      };
+      try
+      {
+        // 1. Digitizer timebase and delay of the MzCalibration rows (the FrameMzCalibration rows have none)
+        SQLite::Database db(tims_dir_path + (tsf ? "/analysis.tsf" : "/analysis.tdf"), SQLite::OPEN_READONLY);
+        std::unordered_map<uint32_t, std::pair<double, double>> digitizer;
+        {
+          SQLite::Statement q(db, "SELECT Id, DigitizerTimebase, DigitizerDelay FROM MzCalibration");
+          while (q.executeStep())
+          {
+            if (q.getColumn(1).isNull() || q.getColumn(2).isNull() || !(q.getColumn(1).getDouble() > 0.0)) continue;
+            digitizer[static_cast<uint32_t>(q.getColumn(0).getInt())] = {q.getColumn(1).getDouble(), q.getColumn(2).getDouble()};
+          }
+        }
+
+        // 2. The frame calibrations of the state, and which frame uses which. Rows that no frame uses are not checked.
+        SQLite::Database cal_db(calibrationSqliteUri(tims_dir_path), SQLite::OPEN_READONLY | SQLite::OPEN_URI);
+        std::unordered_map<uint32_t, Calibration> calibrations;
+        std::unordered_map<uint32_t, std::string> unusable; // calibration id -> reason
+        {
+          SQLite::Statement q(cal_db, "SELECT * FROM FrameMzCalibration WHERE CalibrationState = ?");
+          q.bind(1, static_cast<int64_t>(state));
+          while (q.executeStep())
+          {
+            const uint32_t id = static_cast<uint32_t>(q.getColumn("Id").getInt());
+            const int model_type = q.getColumn("ModelType").getInt();
+            if (model_type != 1 && model_type != 2)
+            {
+              unusable[id] = "ModelType " + std::to_string(model_type) + " is not supported (only 1 and 2)";
+              continue;
+            }
+            if (q.getColumn("C0").isNull() || q.getColumn("C1").isNull() || q.getColumn("C2").isNull())
+            {
+              unusable[id] = "NULL coefficients";
+              continue;
+            }
+            Calibration c; // no temperature correction: dC1 = dC2 = 0
+            c.model_type = model_type;
+            c.c0 = q.getColumn("C0").getDouble();
+            c.c1 = q.getColumn("C1").getDouble();
+            c.c2 = q.getColumn("C2").getDouble();
+            if (!(c.c1 > 0.0))
+            {
+              unusable[id] = "C1 must be positive";
+              continue;
+            }
+            if (model_type == 1)
+            {
+              c.c3 = q.getColumn("C3").isNull() ? 0.0 : q.getColumn("C3").getDouble();
+              c.c4 = q.getColumn("C4").isNull() ? 0.0 : q.getColumn("C4").getDouble();
+            }
+            else if (!readCorrection(q, c.correction))
+            {
+              unusable[id] = "no usable correction columns (C5 and C6, the calibrant range; C7 = n; the n coefficients in C8..C(7+n))";
+              continue;
+            }
+            calibrations[id] = c;
+          }
+        }
+        std::unordered_map<uint32_t, uint32_t> frame_to_calibration;
+        {
+          SQLite::Statement q(cal_db, "SELECT FrameId, FrameMzCalibrationId FROM FrameMzCalibrationMapping "
+                                      "WHERE CalibrationState = ?");
+          q.bind(1, static_cast<int64_t>(state));
+          while (q.executeStep())
+          {
+            frame_to_calibration[static_cast<uint32_t>(q.getColumn(0).getInt())] = static_cast<uint32_t>(q.getColumn(1).getInt());
+          }
+        }
+
+        // 3. One model per frame
+        std::vector<MzCalibrationTof2MzConverter::FrameModel> frame_models;
+        std::set<int> model_types;
+        size_t n_frames = 0;
+        SQLite::Statement q(db, "SELECT Id, MzCalibration FROM Frames ORDER BY Id");
+        while (q.executeStep())
+        {
+          const uint32_t frame_id = static_cast<uint32_t>(q.getColumn(0).getInt());
+          const auto dig = q.getColumn(1).isNull() ? digitizer.end() : digitizer.find(static_cast<uint32_t>(q.getColumn(1).getInt()));
+          if (dig == digitizer.end())
+          {
+            return not_usable("frame " + std::to_string(frame_id) + " has no MzCalibration row with a digitizer timebase and delay");
+          }
+          const auto mapped = frame_to_calibration.find(frame_id);
+          if (mapped == frame_to_calibration.end())
+          {
+            return not_usable("frame " + std::to_string(frame_id) + " has no FrameMzCalibration");
+          }
+          const auto it = calibrations.find(mapped->second);
+          if (it == calibrations.end())
+          {
+            const auto bad = unusable.find(mapped->second);
+            return not_usable("frame " + std::to_string(frame_id) + " uses FrameMzCalibration Id=" + std::to_string(mapped->second)
+                              + ": " + (bad != unusable.end() ? bad->second : std::string("unknown Id")));
+          }
+          Calibration cal = it->second;
+          cal.digitizer_timebase = dig->second.first;
+          cal.digitizer_delay = dig->second.second;
+          if (frame_models.size() <= frame_id)
+          {
+            frame_models.resize(frame_id + 1);
+          }
+          frame_models[frame_id] = MzCalibrationTof2MzConverter::makeFrameModel(cal, 0.0, 0.0); // dC1 = dC2 = 0: tc = 1
+          model_types.insert(cal.model_type);
+          ++n_frames;
+        }
+        if (n_frames == 0)
+        {
+          return not_usable("no frames");
+        }
+        setModelOfFrame0(frame_models);
+
+        std::string types;
+        for (int t : model_types)
+        {
+          types += (types.empty() ? "" : "/") + std::to_string(t);
+        }
+        OPENMS_LOG_INFO << label << " (FrameMzCalibration ModelType " << types << ", " << n_frames << " frames)" << std::endl;
+        return std::make_unique<MzCalibrationTof2MzConverter>(std::move(frame_models),
+          "MzCalibrationTof2MzConverter (calibration state " + std::to_string(state) + ", FrameMzCalibration ModelType " + types + ")");
+      }
+      catch (const SQLite::Exception& e)
+      {
+        return not_usable(e.what()); // e.g. a table or column is missing
+      }
+    }
+  }
+
+  std::unique_ptr<Tof2MzConverter> tryCreateMzCalibrationConverter(
+    const std::string& tims_dir_path, uint32_t calibration_state)
+  {
+    if (calibration_state != 0)
+    {
+      return createFromCalibrationState(tims_dir_path, calibration_state);
+    }
+    const bool tsf = isTSF(tims_dir_path);
     const std::string db_path = tims_dir_path + (tsf ? "/analysis.tsf" : "/analysis.tdf");
     using Calibration = MzCalibrationTof2MzConverter::Calibration;
 
@@ -338,12 +526,7 @@ namespace OpenMS
         return nullptr;
       }
       // index 0 is used for frame_id 0: same model as the first frame
-      const auto first = std::find_if(frame_models.begin() + 1, frame_models.end(),
-                                      [](const auto& m) { return m.b != 0.0; });
-      if (first != frame_models.end() && frame_models[0].b == 0.0)
-      {
-        frame_models[0] = *first;
-      }
+      setModelOfFrame0(frame_models);
 
       if (n_without_temperature > 0)
       {
