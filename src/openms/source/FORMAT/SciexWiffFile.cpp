@@ -44,6 +44,23 @@ namespace OpenMS
 
   namespace
   {
+    /// Starts a progress display and ends it when leaving the scope, also when an exception is thrown
+    class ProgressScope
+    {
+    public:
+      ProgressScope(const ProgressLogger& logger, SignedSize begin, SignedSize end, const std::string& label) :
+        logger_(logger)
+      {
+        logger_.startProgress(begin, end, label);
+      }
+      ~ProgressScope() { logger_.endProgress(); }
+      ProgressScope(const ProgressScope&) = delete;
+      ProgressScope& operator=(const ProgressScope&) = delete;
+
+    private:
+      const ProgressLogger& logger_;
+    };
+
     /// An opened run: the .wiff metadata and the .wiff.scan file
     struct OpenedRun
     {
@@ -251,14 +268,14 @@ namespace OpenMS
       on_settings(n, settings);
 
       ScanBuffers buf;
-      logger.startProgress(0, static_cast<SignedSize>(n), "reading SCIEX .wiff");
+      // ended also if a block fails to decode or the consumer throws
+      const ProgressScope progress(logger, 0, static_cast<SignedSize>(n), "reading SCIEX .wiff");
       for (std::size_t scan_idx = 0; scan_idx < n; ++scan_idx)
       {
         MSSpectrum spec = buildSpectrum(run, scan_idx, processing, metadata_only, buf);
         on_spectrum(spec);
         logger.setProgress(static_cast<SignedSize>(scan_idx + 1));
       }
-      logger.endProgress();
     }
   } // namespace
 

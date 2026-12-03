@@ -52,7 +52,11 @@ namespace OpenMS
     the number of experiments of the cycle. A scan index that does not match the .wiff.scan file (gaps or overlaps
     between the blocks), a TOF calibration table with another number of scans, or retention times that do not repeat
     with the cycle (signs of a missing scan index record, which would put every later scan into the wrong SWATH
-    window) are refused with Exception::ParseError.
+    window) are refused with Exception::ParseError. A missing record of a non-empty scan, and any missing record of a
+    run with per-scan TOF calibration records (as PXD030304 007L9), is always detected. A missing record of an empty
+    scan in a run without per-scan calibration records is only seen through the retention-time pattern and may go
+    undetected, in particular with fewer than 5 experiments per cycle (one to three SWATH windows), without distinct
+    scan timings, or after the last MS1 scan of the run (see Internal::SciexWiffDecoder::checkCyclePattern()).
 
     Output:
     - All spectra (MS1 and MS2) in acquisition order, retention time in seconds, native IDs
@@ -66,8 +70,8 @@ namespace OpenMS
       of andes (m/z and intensity of all peaks) on the PXD030304 run 007L9 in our validation.
     - Profile samples that have no other sample within 20 TDC ticks (an isolated single TDC bin) give no centroid
       (Internal::SciexWiffDecoder::MIN_CLUSTER_POINTS = 2; andes behaves the same). These are mostly single-ion
-      hits; on PXD030304 run 007L9 they hold about 42% of the MS2 and 5% of the MS1 detector counts. Summed peak
-      intensities are therefore lower than the raw counts, and very low-abundance fragments may be missing.
+      hits; on PXD030304 run 007L9 they hold about 42% of the MS2 and 5% of the MS1 detector counts, which no
+      peak of the output represents, so very low-abundance fragments may be missing.
     - Every spectrum has the meta value "total ion current" (MS:1000285): the TIC that the acquisition software
       recorded for the scan in the scan index of the .wiff file. It is @b not the sum of the centroid intensities
       and is on a different intensity scale (the centroid intensities are trapezoid areas): on PXD030304 007L9 it

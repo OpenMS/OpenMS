@@ -449,10 +449,16 @@ namespace OpenMS
       // the QSTAR Elite and QTRAP files of ProteoWizard, every block starts where the previous one ends, the first at
       // block offset 0, and the last one ends exactly at the end of the file. andes only requires each block to start
       // inside the file; every further check here is not in andes.
+      const std::string len_str = std::to_string(scan_file_len);
+      // also if every record is empty: a file shorter than its header is truncated, not an empty run
+      if (scan_file_len < scan_file_header_bytes)
+      {
+        fail(IDX_PATH, "the .wiff.scan file has " + len_str + " bytes, fewer than its " + std::to_string(scan_file_header_bytes) +
+                       "-byte header; the file is truncated or not a .wiff.scan file");
+      }
       std::uint64_t prev_offset = 0;
       std::uint64_t prev_end = scan_file_header_bytes; // end byte of the previous non-empty block (or of the header)
       std::optional<std::size_t> prev_k;               // previous non-empty record
-      const std::string len_str = std::to_string(scan_file_len);
       for (std::size_t k = 0; k < idx.size(); ++k)
       {
         const IdxRecord& rec = idx[k];
@@ -463,6 +469,14 @@ namespace OpenMS
           fail(IDX_PATH, "scan " + std::to_string(k + 1) + " has a " + std::to_string(rec.scan_size) + "-byte block, shorter than the " +
                          std::to_string(SciexWiffDecoder::MIN_SCAN_BLOCK_BYTES) +
                          " bytes of its block marker and base tick; the scan index does not match the file");
+        }
+        // the blocks are padded to whole 4-byte words: all 165068 non-empty blocks of PXD030304 007L9 and all
+        // non-empty records of the QSTAR Elite and QTRAP files of ProteoWizard have a size divisible by 4
+        if (rec.scan_size % SCAN_BLOCK_ALIGNMENT_BYTES != 0)
+        {
+          fail(IDX_PATH, "scan " + std::to_string(k + 1) + " has a " + std::to_string(rec.scan_size) + "-byte block, not a multiple of " +
+                         std::to_string(SCAN_BLOCK_ALIGNMENT_BYTES) + " bytes as the padded scan blocks are; the scan index does not "
+                         "match the file");
         }
         if (rec.scan_offset < prev_offset)
         {
@@ -789,7 +803,9 @@ namespace OpenMS
       // Not in andes: TOFCalibrationData holds one record per scan (PXD030304 007L9: 165069 records, declared at 0x34,
       // for 165069 Idx records). A missing Idx record would shift every later scan to the wrong experiment; this
       // catches it as long as the calibration table is intact. Files without per-scan records (count 0, e.g. the
-      // QSTAR Elite) use the default calibration and are not checked.
+      // QSTAR Elite) use the default calibration and are not checked: in them, a missing empty record (a missing
+      // non-empty one leaves a gap, checkScanLayout()) is only seen through the timing (checkCyclePattern()) and can go
+      // undetected, e.g. with fewer than 5 experiments
       if ((tof_record_count > 0 || !meta.scan_cals.empty()) &&
           (tof_record_count != meta.scan_cals.size() || meta.scan_cals.size() != meta.idx.size()))
       {

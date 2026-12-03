@@ -161,8 +161,8 @@ current the instrument recorded, not the sum of the centroid intensities, so the
 scales (on a PXD030304 run the recorded value was a few hundred times the sum). An isolated profile
 sample, a single time-of-flight bin with no other signal next to it (mostly a single ion), gives no
 centroid, as in andes: on a PXD030304 run such samples hold about 42% of the :term:`MS2` and 5% of the
-:term:`MS1` detector counts, so summed peak intensities are lower than the raw counts and very weak
-fragments can be missing. ``transform`` streams the spectra to a consumer instead of loading
+:term:`MS1` detector counts, which no peak of the output represents, so very weak fragments can be
+missing. ``transform`` streams the spectra to a consumer instead of loading
 them all, and :py:class:`~.FileHandler` reads ``.wiff`` files like any other format.
 ``SciexWiffFile.isWiff(path)`` is a cheap check, reading no more than the first bytes, whether a path
 has the ``.wiff`` extension and is a Compound File Binary (OLE2) container. It does not guarantee that

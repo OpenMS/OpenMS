@@ -56,6 +56,23 @@ namespace OpenMS
 
   namespace
   {
+    /// Starts a progress display and ends it when leaving the scope, also when an exception is thrown
+    class ProgressScope
+    {
+    public:
+      ProgressScope(const ProgressLogger& logger, SignedSize begin, SignedSize end, const std::string& label) :
+        logger_(logger)
+      {
+        logger_.startProgress(begin, end, label);
+      }
+      ~ProgressScope() { logger_.endProgress(); }
+      ProgressScope(const ProgressScope&) = delete;
+      ProgressScope& operator=(const ProgressScope&) = delete;
+
+    private:
+      const ProgressLogger& logger_;
+    };
+
     /// The SWATH consumer for @p readoptions ("normal", "cache" or "split"), with @p settings set.
     std::shared_ptr<FullSwathFileConsumer> makeSwathConsumer_(const std::string& readoptions,
                                                               const std::vector<OpenSwath::SwathMap>& known_window_boundaries,
@@ -260,24 +277,25 @@ namespace OpenMS
     FileHandler fh;
     fh.getOptions().setSkipChromatograms(true); // the SWATH consumers do not take chromatograms
 
-    startProgress(0, 1, "Loading metadata of " + file);
+    // each progress display is ended also if reading throws (e.g. a .wiff without its .wiff.scan in the first pass)
     auto exp_stripped = std::make_shared<PeakMap>();
-    {
-      FileHandler meta_fh = fh;
-      meta_fh.getOptions().setMetadataOnly(true);
-      meta_fh.loadExperiment(file, *exp_stripped, {type});
-    }
-    exp_meta = exp_stripped;
-
     std::vector<int> swath_counter;
     int nr_ms1_spectra;
     std::vector<OpenSwath::SwathMap> known_window_boundaries;
-    countScansInSwath_(exp_stripped->getSpectra(), swath_counter, nr_ms1_spectra, known_window_boundaries);
-    OPENMS_LOG_INFO << "Determined there to be " << swath_counter.size()
-                    << " SWATH windows and in total " << nr_ms1_spectra << " MS1 spectra\n";
-    endProgress();
+    {
+      const ProgressScope progress(*this, 0, 1, "Loading metadata of " + file);
+      {
+        FileHandler meta_fh = fh;
+        meta_fh.getOptions().setMetadataOnly(true);
+        meta_fh.loadExperiment(file, *exp_stripped, {type});
+      }
+      exp_meta = exp_stripped;
+      countScansInSwath_(exp_stripped->getSpectra(), swath_counter, nr_ms1_spectra, known_window_boundaries);
+      OPENMS_LOG_INFO << "Determined there to be " << swath_counter.size()
+                      << " SWATH windows and in total " << nr_ms1_spectra << " MS1 spectra\n";
+    }
 
-    startProgress(0, 1, "Loading data file " + file);
+    const ProgressScope progress(*this, 0, 1, "Loading data file " + file);
     std::shared_ptr<FullSwathFileConsumer> dataConsumer =
       makeSwathConsumer_(readoptions, known_window_boundaries, tmp, tmp_fname, nr_ms1_spectra, swath_counter, *exp_meta);
 
@@ -296,7 +314,6 @@ namespace OpenMS
 
     std::vector<OpenSwath::SwathMap> swath_maps;
     dataConsumer->retrieveSwathMaps(swath_maps);
-    endProgress();
     return swath_maps;
   }
 

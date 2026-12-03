@@ -97,6 +97,12 @@ namespace
     return s.find(part) != std::string::npos;
   }
 
+  /// The nesting depth of the running progress displays (shared by all ProgressLoggers)
+  struct ProgressDepth : ProgressLogger
+  {
+    static int get() { return recursion_depth_.load(); }
+  };
+
   /// andes wiff.rs streams_without_swath_method: a two-experiment run (MS1, then MS2) with no SWATHMethod, as in
   /// a data-dependent acquisition
   Streams streamsWithoutSwathMethod()
@@ -294,10 +300,10 @@ END_SECTION
 
 START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a scan record past the end of the scan file fails naming the scan)
 {
-  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 60), idxRecord(160, 0), idxRecord(160, 30)};
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 60), idxRecord(160, 0), idxRecord(160, 32)};
   const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 44, 200); });
   TEST_TRUE(contains(e, "scan 2 ends at byte 204") && contains(e, "200-byte"))
-  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 44, 234); }), "<no ParseError>")
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 44, 236); }), "<no ParseError>")
 }
 END_SECTION
 
@@ -328,9 +334,24 @@ START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a non-empty block witho
 }
 END_SECTION
 
+START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a block size that is not a multiple of 4 bytes fails)
+{
+  // the blocks are padded to whole 4-byte words; these records tile the file but scan 2 has 61 bytes
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 61), idxRecord(161, 63)};
+  std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 44, 268); });
+  TEST_TRUE(contains(e, "scan 2 has a 61-byte block, not a multiple of 4 bytes"))
+  for (std::uint64_t size : {9, 10, 11})
+  {
+    e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, size)}, 44, 44 + size); });
+    TEST_TRUE(contains(e, "scan 1 has a " + std::to_string(size) + "-byte block, not a multiple of 4 bytes"))
+  }
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 12)}, 44, 56); }), "<no ParseError>")
+}
+END_SECTION
+
 START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a scan record before its predecessor fails naming the scan)
 {
-  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 50), idxRecord(40, 10)};
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 52), idxRecord(40, 12)};
   const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 44, 1000); });
   TEST_TRUE(contains(e, "scan 3 starts at block offset 40"))
 }
@@ -340,30 +361,30 @@ START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: overlapping blocks fail
 {
   // scan 2 claims 900 bytes from offset 100 (a corrupt scan_size): scan 4 at offset 150 starts inside it, although
   // the offsets do not decrease and every block ends inside the file
-  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 900), idxRecord(150, 0), idxRecord(150, 50)};
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(100, 900), idxRecord(152, 0), idxRecord(152, 52)};
   const std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 44, 1044); });
-  TEST_TRUE(contains(e, "scan 4 starts at byte 194, inside the block of scan 2, which ends at byte 1044"))
+  TEST_TRUE(contains(e, "scan 4 starts at byte 196, inside the block of scan 2, which ends at byte 1044"))
   // blocks that touch do not overlap (empty records are skipped)
-  const std::vector<SciexWiffDecoder::IdxRecord> ok = {idxRecord(0, 100), idxRecord(100, 50), idxRecord(150, 0), idxRecord(150, 50)};
-  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(ok, 44, 244); }), "<no ParseError>")
-  // a block reaching one byte into the next one fails
-  const std::vector<SciexWiffDecoder::IdxRecord> by_one = {idxRecord(0, 101), idxRecord(100, 50)};
-  TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(by_one, 44, 194); }), "scan 2 starts at byte 144, inside the block of scan 1, which ends at byte 145"))
+  const std::vector<SciexWiffDecoder::IdxRecord> ok = {idxRecord(0, 100), idxRecord(100, 52), idxRecord(152, 0), idxRecord(152, 52)};
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(ok, 44, 248); }), "<no ParseError>")
+  // a block reaching into the next one fails
+  const std::vector<SciexWiffDecoder::IdxRecord> by_four = {idxRecord(0, 104), idxRecord(100, 52)};
+  TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(by_four, 44, 196); }), "scan 2 starts at byte 144, inside the block of scan 1, which ends at byte 148"))
 }
 END_SECTION
 
 START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: a gap between blocks (e.g. a missing scan index record) fails)
 {
   // the record of a 50-byte scan between scans 1 and 2 is missing
-  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(150, 60)};
-  std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 44, 254); });
-  TEST_TRUE(contains(e, "scan 2 starts at byte 194, 50 bytes after the end of the block of scan 1 (byte 144)"))
+  const std::vector<SciexWiffDecoder::IdxRecord> idx = {idxRecord(0, 100), idxRecord(152, 60)};
+  std::string e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 44, 256); });
+  TEST_TRUE(contains(e, "scan 2 starts at byte 196, 52 bytes after the end of the block of scan 1 (byte 144)"))
   TEST_TRUE(contains(e, "a scan index record may be missing"))
   // ... also before the first block (the first record is missing), and after empty records
   e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 0), idxRecord(12, 60)}, 44, 116); });
   TEST_TRUE(contains(e, "scan 2 starts at byte 56, 12 bytes after the end of the 44-byte file header (byte 44)"))
-  e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 100), idxRecord(100, 0), idxRecord(101, 60)}, 44, 205); });
-  TEST_TRUE(contains(e, "scan 3 starts at byte 145, 1 bytes after the end of the block of scan 1"))
+  e = parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 100), idxRecord(100, 0), idxRecord(104, 60)}, 44, 208); });
+  TEST_TRUE(contains(e, "scan 3 starts at byte 148, 4 bytes after the end of the block of scan 1"))
 }
 END_SECTION
 
@@ -378,7 +399,11 @@ START_SECTION([EXTRA] SciexWiffDecoder::checkScanLayout: data after the last ind
   TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout(idx, 44, 205); }), "holds 1 bytes after the end of its last indexed scan"))
   // no non-empty block: the indexed data end with the file header
   TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 0)}, 44, 44); }), "<no ParseError>")
-  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 0)}, 44, 10); }), "<no ParseError>")
+  // a file shorter than its header is truncated, also if every record is empty
+  TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 0)}, 44, 10); }),
+                     "the .wiff.scan file has 10 bytes, fewer than its 44-byte header"))
+  TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({}, 44, 43); }), "fewer than its 44-byte header"))
+  TEST_EQUAL(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({}, 44, 44); }), "<no ParseError>")
   TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({idxRecord(0, 0)}, 44, 1000); }),
                      "the 1000-byte .wiff.scan file holds 956 bytes after its 44-byte header (every scan index record is empty)"))
   TEST_TRUE(contains(parseErrorOf([&] { SciexWiffDecoder::checkScanLayout({}, 44, 45); }), "holds 1 bytes after its 44-byte header"))
@@ -1315,8 +1340,11 @@ START_SECTION([EXTRA] load(): unsupported and malformed runs)
   std::string bytes = good;
   bytes[44 + 24 + 2] = '\x00';
   writeScan(bytes);
+  const int depth = ProgressDepth::get();
   e = parseErrorOf([&] { f.load(wiff, exp); });
   TEST_TRUE(contains(e, "read .wiff.scan block 2: the 20-byte block at byte 68 does not start with the ff ff ff ff block marker"))
+  // the progress display of the failed load is ended
+  TEST_EQUAL(ProgressDepth::get(), depth)
   // ... which a metadata-only load does not read
   {
     SciexWiffFile meta_only;

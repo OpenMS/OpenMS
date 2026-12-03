@@ -205,7 +205,10 @@ public:
       @return Swath maps for MS2 and MS1 (empty for "split")
 
       @throws Exception::IllegalArgument for readoptions "onDisc", which .wiff input does not support
-      @throws Exception::ParseError if the file cannot be read
+      @throws Exception::FileNotFound if the .wiff file or its .wiff.scan file does not exist
+      @throws Exception::FileNotReadable if the .wiff.scan file cannot be opened
+      @throws Exception::ParseError if the .wiff file is not a SCIEX .wiff (compound) file or cannot be read as one,
+              or the .wiff or .wiff.scan file is malformed or holds an unsupported acquisition (see SciexWiffFile)
     */
     std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string& file,
                                                    const std::string& tmp,

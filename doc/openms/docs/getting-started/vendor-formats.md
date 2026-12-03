@@ -148,7 +148,7 @@ centroid intensities, so the two are on different scales: on a PXD030304 run the
 was a few hundred times the sum of the centroid intensities. An isolated profile sample, a single
 time-of-flight bin with no other signal next to it (mostly a single ion), gives no centroid, as in
 andes. On a PXD030304 run such samples hold about 42% of the MS2 and 5% of the MS1 detector counts,
-so the summed peak intensities are lower than the raw counts and very weak fragments can be missing.
+which no peak of the output represents, so very weak fragments can be missing.
 
 To convert a `.wiff` file to mzML:
 
@@ -185,8 +185,12 @@ is refused with an error instead of being converted with only its first sample; 
 msconvert, which writes each sample to its own mzML file. The scan index of a `.wiff` file does not
 say which SWATH window a scan belongs to, only the position in the acquisition cycle does, so a
 scan index that does not match the `.wiff.scan` file or the acquisition cycle (a sign of a missing
-entry, after which every scan would land in the wrong window) is refused as well. Data-dependent
-(IDA) runs, triple quadrupole and QTRAP data, ZenoTOF `.wiff2` files and compressed `.wiff` files are not supported;
+entry, after which every scan would land in the wrong window) is refused as well. A missing entry
+of a non-empty scan, or any missing entry of a run that stores a TOF calibration per scan (as the
+PXD030304 runs do), is always detected. In a run without per-scan calibrations, a missing entry of
+an empty scan can only be seen in the retention-time pattern and may go undetected, in particular
+with fewer than five experiments per cycle (one to three SWATH windows) or after the last MS1 scan.
+Data-dependent (IDA) runs, triple quadrupole and QTRAP data, ZenoTOF `.wiff2` files and compressed `.wiff` files are not supported;
 convert them with msconvert.
 
 A build of OpenMS from source includes the reader if it was configured with `WITH_SCIEX_WIFF`

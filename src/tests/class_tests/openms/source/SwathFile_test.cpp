@@ -26,15 +26,26 @@
 
 #ifdef WITH_SCIEX_WIFF
 #include <OpenMS/SciexWiffTestFixture.h>
+#include <OpenMS/FORMAT/SciexWiffFile.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 #endif
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <utility>
 
 
 using namespace OpenMS;
+
+#ifdef WITH_SCIEX_WIFF
+/// The nesting depth of the running progress displays (shared by all ProgressLoggers)
+struct ProgressDepth : ProgressLogger
+{
+  static int get() { return recursion_depth_.load(); }
+};
+#endif
 
 bool sortSwathMaps(const OpenSwath::SwathMap& left, const OpenSwath::SwathMap& right)
 {
@@ -673,6 +684,33 @@ START_SECTION((std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string&
   TEST_EXCEPTION(Exception::IllegalArgument, SwathFile().loadSciexWiff(wiff, tmp, meta, "onDisc"))
   // a .wiff that does not exist
   TEST_EXCEPTION(Exception::FileNotFound, SwathFile().loadSciexWiff(dir.getPath() + "/missing.wiff", tmp, meta))
+
+  // errors in either pass end the progress displays of both readers
+  {
+    TempDir dir3;
+    const std::string wiff3 = Test::SciexWiffFixture::writeSyntheticWiffPair(dir3.getPath());
+    const std::string scan3 = SciexWiffFile::scanFilePath(wiff3);
+    std::string bytes;
+    {
+      std::ifstream is(scan3, std::ios::binary);
+      bytes.assign(std::istreambuf_iterator<char>(is), std::istreambuf_iterator<char>());
+    }
+    const int depth = ProgressDepth::get();
+    // the first block does not start with its ff ff ff ff marker: only the second pass, which decodes the peaks, fails
+    ABORT_IF(bytes.size() <= 46)
+    std::string corrupt = bytes;
+    corrupt[46] = '\x00';
+    {
+      std::ofstream os(scan3, std::ios::binary | std::ios::trunc);
+      os << corrupt;
+    }
+    TEST_EXCEPTION(Exception::ParseError, SwathFile().loadSciexWiff(wiff3, tmp, meta))
+    TEST_EQUAL(ProgressDepth::get(), depth)
+    // the .wiff.scan file is missing: the first (metadata) pass fails
+    File::remove(scan3);
+    TEST_EXCEPTION(Exception::FileNotFound, SwathFile().loadSciexWiff(wiff3, tmp, meta))
+    TEST_EQUAL(ProgressDepth::get(), depth)
+  }
 
   // two windows per cycle: distinct centers give one map per window
   {

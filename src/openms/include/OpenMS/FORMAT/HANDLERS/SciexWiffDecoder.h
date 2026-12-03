@@ -96,13 +96,16 @@ namespace OpenMS
         if every Idx record is empty, after the header) is refused (andes reads a block cut short by the end of the
         file up to there and ignores unindexed data).
       - Scan blocks smaller than MIN_SCAN_BLOCK_BYTES (block marker plus base tick) are refused by checkScanLayout()
-        (andes decodes them as empty spectra), and a block that does not start with its <tt>ff ff ff ff</tt> marker is
-        refused by SciexWiffFile.
+        (andes decodes them as empty spectra), as are blocks whose size is not a multiple of
+        SCAN_BLOCK_ALIGNMENT_BYTES and a .wiff.scan file shorter than its header; a block that does not start with
+        its <tt>ff ff ff ff</tt> marker is refused by SciexWiffFile.
       - Scan index guard (loadMetadata()): the Idx records carry no experiment or cycle number, so scan k belongs to
         experiment k modulo the number of experiments, and a missing record would shift every later scan to the
         wrong SWATH window. A TOFCalibrationData table whose record count (u32 at 0x34) differs from its records or
         from the number of Idx records, and a retention-time pattern that does not repeat with the cycle
-        (checkCyclePattern()), are refused. Not in andes.
+        (checkCyclePattern()), are refused. Not in andes. A missing empty (size 0) record of a run without per-scan
+        calibration records (record count 0) is only seen through the timing and can go undetected, e.g. with fewer
+        than 5 experiments or after the last MS1 scan (see checkCyclePattern()).
       - Acquisition type (loadMetadata()): a run without SWATH isolation windows (e.g. a TOF MS1-only run, which
         andes reads as MS1 spectra), whose first experiment is an MS2 experiment, with an MS1 experiment after the
         first, or whose number of MS2 experiments differs from the number of windows is refused, so the reader only
@@ -169,6 +172,8 @@ namespace OpenMS
       static constexpr std::size_t MAX_CLUSTER_STEPS = 16384;
       /// Smallest size in bytes of a non-empty scan block: its 4-byte marker plus its 4-byte base tick
       static constexpr std::uint64_t MIN_SCAN_BLOCK_BYTES = 8;
+      /// The size of every non-empty scan block is a multiple of this: the blocks are padded to whole 4-byte words
+      static constexpr std::uint64_t SCAN_BLOCK_ALIGNMENT_BYTES = 4;
       /// Scan type (ExperimentHeader) of a TOF MS experiment: the MS1 experiment of a SWATH cycle
       static constexpr std::uint32_t SCAN_TYPE_TOF_MS = 8;
       /// Scan type (ExperimentHeader) of a TOF product ion experiment: an MS2 (SWATH window) experiment
@@ -309,7 +314,10 @@ namespace OpenMS
           experiment),
         - a block running past the end of the file, data after the last block (e.g. the blocks of further samples of
           a concatenated run, which would be dropped silently),
-        - a non-empty record smaller than MIN_SCAN_BLOCK_BYTES (no room for the block marker and the base tick).
+        - a non-empty record smaller than MIN_SCAN_BLOCK_BYTES (no room for the block marker and the base tick),
+        - a non-empty record whose size is not a multiple of SCAN_BLOCK_ALIGNMENT_BYTES (the blocks are padded to
+          whole 4-byte words),
+        - a file shorter than @p scan_file_header_bytes, also if every record is empty.
 
         @exception Exception::ParseError naming the 1-based scan, or the number of unindexed trailing bytes, otherwise
       */
@@ -418,6 +426,17 @@ namespace OpenMS
           lengthens a single step.
         Skipped for fewer than 3 experiments, fewer than two cycles of steps, or a cycle without timing signature (no
         slot median differs from M2). Not in andes.
+
+        Limits: the records carry no cycle position, so a missing record is only seen through the timing. On the
+        real Idx of PXD030304 007L9 (101 experiments), 477 of 480 simulated single-record deletions, including that
+        of the first record, were refused; the 3 missed ones lie after the last MS1 scan of the run, where no later
+        MS1 scan shows the shift. On simulated runs, deletions were refused with 5 or more experiments, but with 3 or 4
+        experiments (two or three SWATH windows) a shifted cycle can look like an intact one: with the 007L9 steps
+        (57, 31 and 179 ms after the MS1 scan, between MS2 scans and back to MS1) a missing first record was not
+        detected, and with the steps 110, 80 and 100 ms no deletion was. Telling these apart would need an assumption
+        about which step is the longest, which one run does not support. As the TOFCalibrationData record count (loadMetadata()) and checkScanLayout()
+        catch any missing record of a run with per-scan calibration records and any missing non-empty record, only a
+        missing empty (size 0) record of a run without per-scan calibration records can go undetected this way.
 
         @exception Exception::ParseError naming the first scan whose step does not fit
       */
