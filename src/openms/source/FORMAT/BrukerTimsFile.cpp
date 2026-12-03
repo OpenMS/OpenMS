@@ -2084,7 +2084,10 @@ namespace OpenMS
   };
 
   /// Resolves Config::calibration_state @p requested for the .d directory @p d_path and logs the states of the run.
-  /// @throws Exception::InvalidParameter for @p requested < -1, or an Id the run does not have
+  /// With @p requested = 0, calibration.sqlite is read only to tell whether the Bruker SDK, which applies the latest
+  /// state, gives the acquisition calibration as well (a run without states).
+  /// @throws Exception::InvalidParameter for @p requested < -1, or a state @p requested > 0 that cannot be applied: the
+  /// run does not have it, it has no frame calibrations, or calibration.sqlite cannot be read
   static CalibrationStateChoice chooseCalibrationState(const std::string& d_path, int requested)
   {
     if (requested < -1)
@@ -2093,6 +2096,13 @@ namespace OpenMS
         "calibration_state must be -1 (latest), 0 (acquisition calibration) or a CalibrationState Id, not "
         + std::to_string(requested));
     }
+    // an explicitly requested state that cannot be applied is an error, not a silent fallback
+    const auto not_applicable = [&d_path, requested](const std::string& reason)
+    {
+      return Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "calibration_state " + std::to_string(requested) + " requested, but " + reason
+        + " (calibration_state 0 selects the acquisition calibration)");
+    };
     CalibrationStateChoice choice;
     choice.description = requested == 0 ? "the acquisition calibration"
                                         : requested == -1 ? "the latest calibration state"
@@ -2101,23 +2111,24 @@ namespace OpenMS
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file, ec))
     {
-      if (requested > 0)
-      {
-        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          "calibration_state " + std::to_string(requested) + " requested, but '" + d_path + "' has no calibration.sqlite");
-      }
+      if (requested > 0) throw not_applicable("'" + d_path + "' has no calibration.sqlite");
       return choice; // no states: the SDK gives the acquisition calibration as well
     }
-    choice.sdk_gives_it = requested == -1; // corrected below for an explicit Id of the latest state
-    if (requested == 0) return choice;
+    // until the states are read: the SDK applies the latest state, which may differ from what is requested
+    choice.sdk_gives_it = requested == -1;
 
     // Changes in calibration.sqlite-wal cannot be read without writing to the .d directory: they could hold the latest state
     const auto wal_size = std::filesystem::file_size(to_path(d_path) / "calibration.sqlite-wal", ec);
     if (!ec && wal_size > 0)
     {
-      OPENMS_LOG_WARN << "Calibration states: calibration.sqlite-wal of '" << d_path << "' holds changes that are not "
-                      << "merged into calibration.sqlite, which cannot be read without writing to the .d directory; using "
-                      << "the acquisition calibration (opening and closing the run in Bruker software merges them)" << std::endl;
+      const std::string reason = "calibration.sqlite-wal of '" + d_path + "' holds changes that are not merged into "
+                                 "calibration.sqlite, which cannot be read without writing to the .d directory (opening "
+                                 "and closing the run in Bruker software merges them)";
+      if (requested > 0) throw not_applicable(reason);
+      if (requested == -1)
+      {
+        OPENMS_LOG_WARN << "Calibration states: " << reason << "; using the acquisition calibration" << std::endl;
+      }
       return choice;
     }
 
@@ -2140,8 +2151,12 @@ namespace OpenMS
     }
     catch (const SQLite::Exception& e)
     {
-      OPENMS_LOG_WARN << "Calibration states: calibration.sqlite of '" << d_path << "' cannot be read (" << e.what()
-                      << "); using the acquisition calibration" << std::endl;
+      const std::string reason = "calibration.sqlite of '" + d_path + "' cannot be read (" + e.what() + ")";
+      if (requested > 0) throw not_applicable(reason);
+      if (requested == -1)
+      {
+        OPENMS_LOG_WARN << "Calibration states: " << reason << "; using the acquisition calibration" << std::endl;
+      }
       return choice;
     }
 
@@ -2152,29 +2167,28 @@ namespace OpenMS
     }
     if (states.empty())
     {
-      if (requested > 0)
-      {
-        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          "calibration_state " + std::to_string(requested) + " requested, but the calibration.sqlite of '" + d_path
-          + "' has no calibration states");
-      }
-      choice.sdk_gives_it = true;
+      if (requested > 0) throw not_applicable("the calibration.sqlite of '" + d_path + "' has no calibration states");
+      choice.sdk_gives_it = true; // the SDK gives the acquisition calibration as well
       return choice;
     }
     OPENMS_LOG_INFO << "Calibration states in calibration.sqlite: " << listed << std::endl;
+    if (requested == 0) return choice; // the run has states: the SDK would apply the latest one
 
     const uint32_t latest = states.back().id;
     const uint32_t id = requested == -1 ? latest : static_cast<uint32_t>(requested);
     const auto chosen = std::find_if(states.begin(), states.end(), [id](const State& s) { return s.id == id; });
     if (chosen == states.end())
     {
-      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "calibration_state " + std::to_string(requested) + " requested, but the calibration states of '" + d_path
-        + "' are: " + listed);
+      throw not_applicable("the calibration states of '" + d_path + "' are: " + listed);
     }
     choice.sdk_gives_it = id == latest;
     if (!chosen->has_frame_calibrators)
     {
+      if (requested > 0)
+      {
+        throw not_applicable("calibration state " + std::to_string(id) + " has no frame calibrations "
+                             "(HasFrameCalibrators = 0), which OpenMS does not support");
+      }
       OPENMS_LOG_WARN << "Calibration state " << id << " has no frame calibrations (HasFrameCalibrators = 0), which "
                       << "OpenMS does not support; using the acquisition calibration" << std::endl;
       return choice;

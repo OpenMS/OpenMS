@@ -346,9 +346,12 @@ namespace OpenMS
 
         - -1 (default): the latest state (highest CalibrationState Id), as the Bruker SDK applies it; the
           acquisition calibration if the run has none.
-        - 0: the acquisition calibration; calibration.sqlite is not read.
-        - N > 0: the state with CalibrationState Id N. An Id the file does not have throws
-          Exception::InvalidParameter (the log lists the Ids).
+        - 0: the acquisition calibration; calibration.sqlite is read only to tell whether the run has states
+          (see the Bruker SDK below).
+        - N > 0: the state with CalibrationState Id N. A state that cannot be applied throws
+          Exception::InvalidParameter: an Id the file does not have (the log lists the Ids), a state without
+          frame calibrations (HasFrameCalibrators = 0), or a calibration.sqlite that is missing, cannot be read
+          or has changes in calibration.sqlite-wal (below).
 
         m/z and 1/K0 of a frame come from its rows of the state (FrameMzCalibration, TimsCalibration) with
         the models of the calibration tables above, without temperature correction (the state is fitted per
@@ -358,12 +361,14 @@ namespace OpenMS
 
         calibration.sqlite is opened without writing to the .d directory (it is an SQLite database in WAL mode,
         whose readers otherwise create calibration.sqlite-wal and -shm next to it). If calibration.sqlite-wal
-        holds data, which only Bruker software can merge, the acquisition calibration is used, with a warning.
+        holds data, which only Bruker software can merge, -1 uses the acquisition calibration, with a warning,
+        and N > 0 throws.
 
         The Bruker SDK applies the latest state. If it is to be used (tims_calibration_strategy AUTO or
-        BRUKER_SDK, and an SDK given) and another state is requested (0, or N other than the latest), AUTO does
-        not use the SDK (an info line says so) and BRUKER_SDK throws Exception::InvalidParameter. Not used with
-        LINEAR.
+        BRUKER_SDK, and an SDK given) and another state is requested (0 for a run that has states, or N other
+        than the latest), AUTO does not use the SDK (an info line says so) and BRUKER_SDK throws
+        Exception::InvalidParameter. For a run without states, the SDK gives the acquisition calibration, so 0
+        keeps it. Not used with LINEAR.
 
         The m/z of DDA precursors (Precursors table) keeps the acquisition calibration, as with the Bruker SDK.
       */

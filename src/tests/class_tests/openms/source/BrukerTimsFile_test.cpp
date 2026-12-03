@@ -3161,6 +3161,50 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
     std::tie(mz, im) = peak(wal, BrukerTimsFile::Config());
     TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
     TEST_REAL_SIMILAR(im, acquisition_im)
+    // an explicitly requested state cannot be applied: an error, not the acquisition calibration
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(wal, with_state(1)))
+    std::tie(mz, im) = peak(wal, with_state(0));
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+  }
+
+  // a state without frame calibrations (HasFrameCalibrators = 0): -1 uses the acquisition calibration, N throws
+  {
+    const std::string global = make_run("global");
+    {
+      SqliteConnector conn(global + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE CalibrationState SET HasFrameCalibrators = 0;");
+    }
+    std::tie(mz, im) = peak(global, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(global, with_state(1)))
+  }
+
+  // a calibration.sqlite that cannot be read: -1 uses the acquisition calibration, N throws
+  {
+    const std::string broken = make_run("broken");
+    std::ofstream(to_path(broken + "/calibration.sqlite"), std::ios::binary | std::ios::trunc) << "not an SQLite database";
+    std::tie(mz, im) = peak(broken, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(broken, with_state(1)))
+  }
+
+  // a calibration.sqlite without states: the SDK gives the acquisition calibration as well, so 0 keeps it
+  // (BRUKER_SDK fails on the SDK that cannot be loaded here, not on the calibration state)
+  {
+    const std::string empty = make_run("empty");
+    {
+      SqliteConnector conn(empty + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("DELETE FROM CalibrationState;");
+    }
+    std::tie(mz, im) = peak(empty, with_state(0));
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    BrukerTimsFile::Config sdk = with_state(0);
+    sdk.tims_calibration_strategy = BrukerTimsFile::Config::TimsCalibrationStrategy::BRUKER_SDK;
+    TEST_EXCEPTION(Exception::FileNotReadable, peak(empty, sdk))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(empty, with_state(1)))
   }
 
   // without calibration.sqlite: the acquisition calibration; an Id cannot be found
