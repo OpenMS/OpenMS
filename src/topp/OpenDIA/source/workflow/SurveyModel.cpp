@@ -8,6 +8,7 @@
 #include <workflow/SurveyModel.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -152,18 +153,10 @@ namespace OpenMS::OpenDIA::SurveyModel
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return std::max(target[a], decoy[a]) > std::max(target[b], decoy[b]); });
     std::vector<double> ratio(n), q(n, 1.0);
     double t = 0, d = 0;
-    for (std::size_t i = 0; i < n;)
+    for (std::size_t i = 0; i < n; ++i)
     {
-      const double score = std::max(target[order[i]], decoy[order[i]]);
-      std::size_t end = i;
-      while (end < n && std::max(target[order[end]], decoy[order[end]]) == score)
-      {
-        if (target[order[end]] > decoy[order[end]]) ++t; else ++d;
-        ++end;
-      }
-      const double current = d / std::max(t, 1.0);
-      std::fill(ratio.begin() + static_cast<std::ptrdiff_t>(i), ratio.begin() + static_cast<std::ptrdiff_t>(end), current);
-      i = end;
+      if (target[order[i]] > decoy[order[i]]) ++t; else ++d;
+      ratio[i] = d / std::max(t, 1.0);
     }
     double low = std::numeric_limits<double>::infinity();
     for (std::size_t i = n; i-- > 0;) { low = std::min(low, ratio[i]); q[order[i]] = low; }
@@ -198,9 +191,12 @@ namespace OpenMS::OpenDIA::SurveyModel
       const std::vector<double> q = pairQ(target, decoy);
       std::vector<double> next(n, 0.0);
       std::size_t positives_total = 0;
+      // Training rows of each fold: the best rows of the other two folds.
+      std::array<std::vector<std::size_t>, 3> fold_pos, fold_neg;
       for (std::size_t fold = 0; fold < 3; ++fold)
       {
-        std::vector<std::size_t> pos, neg;
+        std::vector<std::size_t>& pos = fold_pos[fold];
+        std::vector<std::size_t>& neg = fold_neg[fold];
         for (std::size_t i = 0; i < np; ++i)
         {
           if (pair_of[i] % 3 == fold || !(stat[i] > 0.0) || best_row[i] == SIZE_MAX) continue;
@@ -212,8 +208,21 @@ namespace OpenMS::OpenDIA::SurveyModel
         for (std::size_t k = 0; k < keep; ++k) std::swap(neg[k], neg[k + std::uniform_int_distribution<std::size_t>(0, neg.size() - 1 - k)(rng)]);
         neg.resize(keep);
         positives_total += pos.size();
+      }
+      // A fold without training rows has no model: keep the statistic of the previous round (stage 1 before the
+      // first round) for every pair, so that all pairs stay on one scale.
+      bool trainable = true;
+      for (std::size_t fold = 0; fold < 3; ++fold) trainable = trainable && !(fold_pos[fold].empty() && fold_neg[fold].empty());
+      if (!trainable)
+      {
+        say("FASTA survey: learned round " + std::to_string(round + 1) + " skipped, a fold has no training rows");
+        break;
+      }
+      for (std::size_t fold = 0; fold < 3; ++fold)
+      {
+        const std::vector<std::size_t>& pos = fold_pos[fold];
+        const std::vector<std::size_t>& neg = fold_neg[fold];
         const std::size_t m = pos.size() + neg.size();
-        if (pos.empty() || neg.empty()) continue;
         std::vector<double> mu(d, 0.0), sd(d, 0.0), xs(m * d), y(m, 0.0);
         for (std::size_t k = 0; k < m; ++k)
         {

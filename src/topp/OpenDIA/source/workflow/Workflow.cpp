@@ -232,13 +232,26 @@ namespace OpenMS::OpenDIA
     out.fragment_offsets.assign(order.size() + 1, 0);
     for (std::size_t k = 0; k < order.size(); ++k) out.fragment_offsets[k + 1] = out.fragment_offsets[k] + counts[order[k]];
     out.fragment_mz.resize(out.fragment_offsets.back());
+    const std::uint64_t fragment_cap = std::min<std::uint64_t>(max_fragments, UINT32_MAX);
+    std::uint64_t max_fragments_used = 0;
+    for (const std::uint32_t pi : order)
+      max_fragments_used = std::max(max_fragments_used, std::min(lib.fragment_offset[pi + 1] - lib.fragment_offset[pi], fragment_cap));
+#ifdef _OPENMP
+    std::vector<std::vector<std::uint64_t>> fragment_buffers(static_cast<std::size_t>(omp_get_max_threads()));
+#else
+    std::vector<std::vector<std::uint64_t>> fragment_buffers(1);
+#endif
+    for (auto& buffer : fragment_buffers) buffer.reserve(static_cast<std::size_t>(max_fragments_used));
     const auto signed_count = static_cast<std::ptrdiff_t>(order.size());
 #ifdef _OPENMP
 #pragma omp parallel
 #endif
     {
-      std::vector<std::uint64_t> fragments;
-      fragments.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(max_fragments, UINT32_MAX)));
+#ifdef _OPENMP
+      auto& fragments = fragment_buffers[static_cast<std::size_t>(omp_get_thread_num())];
+#else
+      auto& fragments = fragment_buffers[0];
+#endif
 #ifdef _OPENMP
 #pragma omp for schedule(static, 4096)
 #endif
@@ -247,7 +260,7 @@ namespace OpenMS::OpenDIA
         const std::uint32_t pi = order[static_cast<std::size_t>(k)];
         out.precursors[static_cast<std::size_t>(k)] = all[pi];
         const std::uint64_t f_begin = lib.fragment_offset[pi];
-        const std::uint64_t f_end = std::min<std::uint64_t>(lib.fragment_offset[pi + 1], f_begin + std::min<std::uint64_t>(max_fragments, UINT32_MAX));
+        const std::uint64_t f_end = std::min<std::uint64_t>(lib.fragment_offset[pi + 1], f_begin + fragment_cap);
         fragments.clear();
         for (std::uint64_t f = f_begin; f < f_end; ++f)
           if (usable(product(f))) fragments.push_back(f);
@@ -829,7 +842,7 @@ namespace OpenMS::OpenDIA
       so.fragment_tolerance_ppm = cal.ms2_tolerance_ppm;
       if (cal.has_im) so.ion_mobility_tolerance_vssc = cal.im_tolerance;
       so.ion_mobility_array_as_vssc = options_.im_array_as_vssc;
-      so.picker.max_peaks = fixed_rt != nullptr && ms1 ? std::numeric_limits<std::size_t>::max() : options_.max_peaks;
+      so.picker.max_peaks = options_.max_peaks;
       so.picker.valley_fraction = options_.search_valley_fraction;
       so.picker.boundary_half_widths = cal.boundary_half_widths;
       so.picker.normalized_coelution = normalized_coelution;
@@ -907,12 +920,10 @@ namespace OpenMS::OpenDIA
       std::vector<std::uint32_t> order(pairs);
       std::iota(order.begin(), order.end(), 0u);
       const std::size_t keep = std::min(pairs, options_.survey_stage2_pairs);
-      const std::size_t eligible = std::count_if(order.begin(), order.end(), [&](std::uint32_t pair) { return stat[pair] > 0.0; });
-      const std::size_t selected = std::min(eligible, keep);
-      std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(selected), order.end(),
+      std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(keep), order.end(),
                         [&](std::uint32_t a, std::uint32_t b) { return stat[a] != stat[b] ? stat[a] > stat[b] : a < b; });
       std::vector<char> kept(pairs, 0);
-      for (std::size_t k = 0; k < selected; ++k) kept[order[k]] = 1;
+      for (std::size_t k = 0; k < keep; ++k) kept[order[k]] = 1;
       for (std::size_t i = 0; i < np; ++i)
         if (!kept[library_.precursors[i].pair]) apex[i] = std::numeric_limits<double>::quiet_NaN();
     }

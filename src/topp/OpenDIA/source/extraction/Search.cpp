@@ -266,7 +266,8 @@ namespace OpenMS::OpenDIA
     if (rt < last_consumed_rt_)
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                    "Input spectra must be delivered in non-decreasing retention-time order.");
+                                    "Input spectra must be delivered in non-decreasing retention-time order.",
+                                    std::to_string(rt));
     }
     last_consumed_rt_ = rt;
 
