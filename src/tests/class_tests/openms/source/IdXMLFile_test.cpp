@@ -817,6 +817,48 @@ START_SECTION([EXTRA] load - definitions are registered before the sequences are
 }
 END_SECTION
 
+START_SECTION([EXTRA] load - a large file is read the same with one and with several threads)
+{
+  // larger than the size above which load() parses in parallel; two runs are read serially
+  for (Size runs : {1, 2})
+  {
+    std::vector<ProteinIdentification> prots(runs);
+    PeptideIdentificationList peps(20000);
+    for (Size r = 0; r < runs; ++r)
+    {
+      prots[r].setIdentifier("run" + StringUtils::toStr(r));
+      prots[r].insertHit(ProteinHit(0.0, 1, "ACC" + StringUtils::toStr(r), ""));
+      prots[r].setDateTime(DateTime::now());
+    }
+    for (Size l = 0; l < peps.size(); ++l)
+    {
+      PeptideHit hit(double(l), 0, 2, AASequence::fromString("PEPT(Oxidation)IDEM"));
+      hit.addPeptideEvidence(PeptideEvidence("ACC" + StringUtils::toStr(l % runs), 1, 9, 'K', 'R'));
+      for (int m = 0; m < 8; ++m) { hit.setMetaValue("load_test_" + StringUtils::toStr(m), double(l) / (m + 1)); }
+      peps[l].setIdentifier(prots[l % runs].getIdentifier());
+      peps[l].setRT(double(l));
+      peps[l].insertHit(hit);
+    }
+    std::string file, file_1, file_n;
+    NEW_TMP_FILE(file)
+    NEW_TMP_FILE(file_1)
+    NEW_TMP_FILE(file_n)
+    IdXMLFile().store(file, prots, peps);
+    TEST_EQUAL(File::fileSize(file) > (1 << 23), true)
+    for (const auto& [threads, out] : {std::pair<int, std::string>{1, file_1}, {4, file_n}})
+    {
+      SysInfo::setOmpThreadsOfThisThread(threads);
+      IdXMLFile().load(file, prots, peps);
+      TEST_EQUAL(prots.size(), runs)
+      TEST_EQUAL(peps.size(), 20000)
+      IdXMLFile().store(out, prots, peps);
+    }
+    SysInfo::setOmpThreadsOfThisThread(0);
+    TEST_EQUAL(slurp4b(file_1) == slurp4b(file_n), true)
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] store - many peptide identifications are written in input order with any number of threads and the first error is reported)
 {
   // more peptide identifications than one block of the parallel writer, in two runs; hits not in score order

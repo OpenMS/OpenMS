@@ -108,6 +108,12 @@ protected:
     // Docu in base class
     void onStartElement(const char16_t* qname, const Internal::XMLAttributes& attributes) override;
 
+    // Docu in base class; handle all elements without UTF-16 conversion
+    bool tryOnStartElementUTF8(std::string_view tag, const Internal::XMLAttributes& attributes) override;
+    bool tryOnEndElementUTF8(std::string_view tag) override;
+    /// idXML has no character data: ignore whitespace without converting it
+    bool tryOnCharactersUTF8(const char*, Size) override { return true; }
+
     /// Add data from ProteinGroups to a MetaInfoInterface
     /// Since it can be used during load and store, it needs to take a param for the current mode (LOAD/STORE)
     /// to throw appropriate warnings/errors
@@ -153,6 +159,9 @@ protected:
     */
     static void formatBlock_(std::ostream& block_os, const std::function<void(std::ostream&)>& write);
 
+    /// Parses the PeptideIdentifications of a single-run, uncompressed file in parallel chunks; false if not applicable or on error
+    bool loadInParallel_(const std::string& filename, std::vector<ProteinIdentification>& protein_ids, PeptideIdentificationList& peptide_ids, std::string& document_id);
+
 
     /// @name members for loading data
     //@{
@@ -162,6 +171,8 @@ protected:
     PeptideIdentificationList* pep_ids_;
     /// Pointer to last read object with MetaInfoInterface
     MetaInfoInterface* last_meta_;
+    /// UserParam name -> MetaInfoRegistry index (avoids the registry lock, which is contended when files load in parallel)
+    std::unordered_map<std::string, UInt> meta_index_cache_;
     /// Search parameters map (key is the "id")
     std::map<std::string, ProteinIdentification::SearchParameters> parameters_;
     /// Temporary search parameters variable

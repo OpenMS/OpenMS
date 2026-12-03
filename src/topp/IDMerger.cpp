@@ -14,9 +14,11 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/FORMAT/OMSFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/SysInfo.h>
 #include <OpenMS/METADATA/ProteinRunReferences.h>
 
 #include <algorithm>
+#include <exception>
 
 using namespace OpenMS;
 using namespace std;
@@ -168,6 +170,28 @@ protected:
     }
   }
 
+  static void loadFiles_(const StringList& file_names, vector<vector<ProteinIdentification>>& proteins, vector<PeptideIdentificationList>& peptides)
+  {
+    proteins.resize(file_names.size());
+    peptides.resize(file_names.size());
+    std::exception_ptr first_error;
+    // fewer files than threads: load one after the other, each file in parallel (see IdXMLFile::load)
+#pragma omp parallel for schedule(dynamic, 1) if (SignedSize(file_names.size()) >= SysInfo::ompThreadsOfThisThread())
+    for (SignedSize i = 0; i < SignedSize(file_names.size()); ++i)
+    {
+      try
+      {
+        FileHandler().loadIdentifications(file_names[i], proteins[i], peptides[i], {FileTypes::IDXML, FileTypes::IDPARQUET});
+      }
+      catch (...)
+      {
+#pragma omp critical (IDMerger_load_error)
+        if (!first_error) { first_error = std::current_exception(); }
+      }
+    }
+    if (first_error) { std::rethrow_exception(first_error); }
+  }
+
   void registerOptionsAndFlags_() override
   {
     vector<std::string> formats = {"idXML", "oms", "idparquet"};
@@ -304,17 +328,16 @@ protected:
     else if (merge_proteins_add_PSMs)
     {
       proteins.resize(1);
-      FileHandler idXMLf;
       IDMergerAlgorithm merger{};
       Param p = merger.getParameters();
       p.setValue("annotate_origin", annotate_file_origin ? "true" : "false");
       merger.setParameters(p);
-      for (std::string& file : file_names)
+      vector<vector<ProteinIdentification>> prots;
+      vector<PeptideIdentificationList> peps;
+      loadFiles_(file_names, prots, peps);
+      for (Size i = 0; i < file_names.size(); ++i)
       {
-        vector<ProteinIdentification> prots;
-        PeptideIdentificationList peps;
-        idXMLf.loadIdentifications(file,prots,peps, {FileTypes::IDXML, FileTypes::IDPARQUET});
-        merger.insertRuns(prots, peps);
+        merger.insertRuns(std::move(prots[i]), std::move(peps[i]));
       }
       merger.returnResultsAndClear(proteins[0], peptides);
     }
@@ -330,6 +353,9 @@ protected:
               << "peptide IDs: " << peptides.size() << endl;
     FileHandler().storeIdentifications(out, proteins, peptides, {FileTypes::IDXML, FileTypes::IDPARQUET});
 
+    // free the merged data in parallel: freed serially at exit, large merges take seconds longer
+#pragma omp parallel for schedule(static)
+    for (SignedSize i = 0; i < SignedSize(peptides.size()); ++i) { peptides[i] = PeptideIdentification(); }
     return EXECUTION_OK;
   }
 
@@ -355,12 +381,12 @@ protected:
       file_names.insert(file_names.begin(), add_to);
     }
 
-    peptides_by_file.resize(file_names.size());
+    vector<vector<ProteinIdentification>> proteins_by_file;
+    loadFiles_(file_names, proteins_by_file, peptides_by_file);
     for (Size i = 0; i < file_names.size(); ++i)
     {
       const std::string& file_name = file_names[i];
-      vector<ProteinIdentification> additional_proteins;
-      FileHandler().loadIdentifications(file_name, additional_proteins, peptides_by_file[i], {FileTypes::IDXML, FileTypes::IDPARQUET});
+      vector<ProteinIdentification>& additional_proteins = proteins_by_file[i];
 
       if (annotate_file_origin) // set MetaValue "file_origin" if flag is set
       {

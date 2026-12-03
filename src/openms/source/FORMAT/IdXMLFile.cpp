@@ -81,7 +81,12 @@ namespace OpenMS
     pep_ids_ = &peptide_ids;
     document_id_ = &document_id;
 
-    parse_(filename, this);
+    if (!loadInParallel_(filename, protein_ids, peptide_ids, document_id))
+    {
+      protein_ids.clear();
+      peptide_ids.clear();
+      parse_(filename, this);
+    }
 
     //reset members
     prot_ids_ = nullptr;
@@ -98,6 +103,94 @@ namespace OpenMS
     proteinid_to_run_.clear();
 
     endProgress();
+  }
+
+  bool IdXMLFile::loadInParallel_(const std::string& filename, std::vector<ProteinIdentification>& protein_ids, PeptideIdentificationList& peptide_ids, std::string& document_id)
+  {
+#ifdef _OPENMP
+    const int threads = SysInfo::ompThreadsOfThisThread();
+    std::ifstream in(filename, std::ios::binary | std::ios::ate);
+    if (threads < 2 || omp_in_parallel() || !in || in.tellg() < (1 << 23)) { return false; }
+    const Size size = in.tellg();
+    auto read = [](std::ifstream& f, Size from, Size to)
+    {
+      std::string s(to - from, '\0');
+      f.seekg(from);
+      f.read(s.data(), s.size());
+      return s;
+    };
+    const std::string tag = "<PeptideIdentification ";
+    auto find = [&](Size from, Size to) // position of the first tag in [from, to), else to
+    {
+      for (std::string window; from + tag.size() <= to; from += window.size() - tag.size() + 1)
+      {
+        window = read(in, from, std::min(to, from + (1 << 20)));
+        if (const Size hit = window.find(tag); hit != std::string::npos) { return from + hit; }
+      }
+      return to;
+    };
+    const Size first = find(0, size);
+    const Size tail = std::max(first, size - 4096);
+    const Size run_end = read(in, tail, size).rfind("</IdentificationRun>");
+    if (first == size || run_end == std::string::npos) { return false; }
+    const Size last = tail + run_end;
+    try
+    {
+      // the file without its PeptideIdentifications: search parameters, run and proteins
+      std::string skeleton_xml = read(in, 0, first);
+      const std::string declaration = skeleton_xml.starts_with("<?xml") ? skeleton_xml.substr(0, skeleton_xml.find("?>") + 2) : "";
+      IdXMLFile skeleton;
+      skeleton.file_ = filename;
+      skeleton.prot_ids_ = &protein_ids;
+      skeleton.pep_ids_ = &peptide_ids;
+      skeleton.document_id_ = &document_id;
+      skeleton.parseBuffer_(skeleton_xml.append(read(in, last, size)), &skeleton);
+      const Size chunks = std::min<Size>(threads * 4, (last - first) >> 20);
+      if (protein_ids.size() != 1 || chunks < 2) { return false; }
+      std::vector<Size> starts(chunks + 1, last);
+      for (Size k = 1; k < chunks; ++k) { starts[k] = find(first + k * (last - first) / chunks, last); }
+      starts[0] = first;
+
+      std::vector<PeptideIdentificationList> parts(chunks);
+      std::atomic<bool> failed = false;
+#pragma omp parallel num_threads(threads)
+      {
+        IdXMLFile worker;
+        std::ifstream chunk_in(filename, std::ios::binary);
+#pragma omp for schedule(dynamic, 1)
+        for (SignedSize k = 0; k < SignedSize(chunks); ++k)
+        {
+          try
+          {
+            if (failed) { continue; }
+            if (worker.file_.empty())
+            {
+              worker.file_ = filename;
+              worker.prot_ids_ = &protein_ids;
+              worker.prot_id_in_run_ = true;
+              worker.proteinid_to_accession_ = skeleton.proteinid_to_accession_;
+              worker.proteinid_to_run_ = skeleton.proteinid_to_run_;
+            }
+            const std::string xml = declaration + "<IdXMLChunk>" + read(chunk_in, starts[k], starts[k + 1]) + "</IdXMLChunk>";
+            // another run or protein list: not a single-run file
+            if (!chunk_in || xml.find("<IdentificationRun") != std::string::npos || xml.find("<ProteinIdentification") != std::string::npos) { failed = true; continue; }
+            worker.pep_ids_ = &parts[k];
+            worker.parseBuffer_(xml, &worker);
+          }
+          catch (...) { failed = true; }
+        }
+      }
+      if (failed) { return false; }
+      for (PeptideIdentificationList& part : parts)
+      {
+        peptide_ids.insert(peptide_ids.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
+      }
+      return true;
+    }
+    catch (...) { return false; } // the serial parse reports the error with its position
+#else
+    return false;
+#endif
   }
 
   void IdXMLFile::store(const std::string& filename, const std::vector<ProteinIdentification>& protein_ids, const PeptideIdentificationList& peptide_ids, const std::string& document_id)
@@ -378,13 +471,12 @@ namespace OpenMS
         bool write_failed = false; // writing into the file failed; the exception is constructed after the parallel region
         std::atomic<bool> failed(false);
 
-        // at most one thread per block and at most 16: with more, the formatting outruns the serial write into the file
-        // and the threads only wait. The threads of this thread (SysInfo::ompThreadsOfThisThread(): a tool's helper
+        // at most one thread per block. The threads of this thread (SysInfo::ompThreadsOfThisThread(): a tool's helper
         // thread sets its share there where the OpenMP runtime has no number per thread). Declared without OpenMP, too:
         // with the -fopenmp-simd fallback the compiler still parses the clauses of the parallel pragma below.
         [[maybe_unused]] int team_size = 1;
 #ifdef _OPENMP
-        team_size = static_cast<int>(std::min<SignedSize>({SysInfo::ompThreadsOfThisThread(), 16, std::max<SignedSize>(num_blocks, 1)}));
+        team_size = static_cast<int>(std::min<SignedSize>(SysInfo::ompThreadsOfThisThread(), std::max<SignedSize>(num_blocks, 1)));
 #endif
 #pragma omp parallel if (num_blocks > 1) num_threads(team_size)
         {
@@ -679,8 +771,11 @@ namespace OpenMS
 
   void IdXMLFile::onStartElement(const char16_t* qname, const Internal::XMLAttributes& attributes)
   {
-    std::string tag = sm_.convert(qname);
+    tryOnStartElementUTF8(sm_.convert(qname), attributes);
+  }
 
+  bool IdXMLFile::tryOnStartElementUTF8(std::string_view tag, const Internal::XMLAttributes& attributes)
+  {
     //START
     if (tag == "IdXML")
     {
@@ -888,10 +983,9 @@ namespace OpenMS
       pep_hit_.setSequence(AASequence::fromString(std::string(attributeAsString_(attributes, "sequence"))));
 
       //parse optional protein ids to determine accessions
-      const char16_t* refs = attributes.value(sm_.convert("protein_refs").c_str());
-      if (refs != nullptr)
+      std::string accession_string;
+      if (optionalAttributeAsString_(accession_string, attributes, "protein_refs"))
       {
-        std::string accession_string = sm_.convert(refs);
         StringUtils::trim(accession_string);
         std::vector<std::string> accessions;
         StringUtils::split(accession_string, ' ', accessions);
@@ -1031,16 +1125,19 @@ namespace OpenMS
         {
           current_analysis_result_.main_score = attributeAsDouble_(attributes, "value");
         }
-        return;
+        return true;
       }
 
+      auto [cached, inserted] = meta_index_cache_.try_emplace(name, 0);
+      if (inserted) { cached->second = MetaInfoInterface::metaRegistry().registerName(name); }
+      const UInt index = cached->second;
       if (type == "int")
       {
-        last_meta_->setMetaValue(name, attributeAsInt_(attributes, "value"));
+        last_meta_->setMetaValue(index, attributeAsInt_(attributes, "value"));
       }
       else if (type == "float")
       {
-        last_meta_->setMetaValue(name, attributeAsDouble_(attributes, "value"));
+        last_meta_->setMetaValue(index, attributeAsDouble_(attributes, "value"));
       }
       else if (type == "string")
       {
@@ -1052,32 +1149,37 @@ namespace OpenMS
           std::vector<PeptideHit::PeakAnnotation> annotations;
           parseFragmentAnnotation_(value, annotations);
           pep_hit_.setPeakAnnotations(annotations);
-          return;
+          return true;
       }
-        last_meta_->setMetaValue(name, value);
+        last_meta_->setMetaValue(index, value);
       }
       else if (type == "intList")
       {
-        last_meta_->setMetaValue(name, attributeAsIntList_(attributes, "value"));
+        last_meta_->setMetaValue(index, attributeAsIntList_(attributes, "value"));
       }
       else if (type == "floatList")
       {
-        last_meta_->setMetaValue(name, attributeAsDoubleList_(attributes, "value"));
+        last_meta_->setMetaValue(index, attributeAsDoubleList_(attributes, "value"));
       }
       else if (type == "stringList")
       {
-        last_meta_->setMetaValue(name, attributeAsStringList_(attributes, "value"));
+        last_meta_->setMetaValue(index, attributeAsStringList_(attributes, "value"));
       }
       else
       {
         fatalError(LOAD,std::string("Invalid UserParam type '") + type + "' of parameter '" + name + "'");
       }
     }
+    return true;
   }
 
   void IdXMLFile::onEndElement(const char16_t* qname)
   {
-    std::string tag = sm_.convert(qname);
+    tryOnEndElementUTF8(sm_.convert(qname));
+  }
+
+  bool IdXMLFile::tryOnEndElementUTF8(std::string_view tag)
+  {
 
     // START
     if (tag == "IdXML")
@@ -1158,6 +1260,7 @@ namespace OpenMS
       pep_id_.insertHit(std::move(pep_hit_));
       last_meta_ = &pep_id_;
     }
+    return true;
   }
 
   void IdXMLFile::addProteinGroups_(
