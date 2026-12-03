@@ -100,6 +100,9 @@ namespace OpenMS::OpenDIA
 
     /// Found candidates, in order of RT-window end.
     const std::vector<SearchCandidate>& candidates() const { return kept_; }
+    /// Wall seconds of the search steps so far, as " points_s=.. match_s=.. merge_s=.. pick_s=..": copying the peaks,
+    /// sorting each scan by m/z, matching the fragments, storing the matches, picking the peaks.
+    std::string timing() const;
     /// Precursor ids, indexed by SearchCandidate::precursor.
     std::size_t precursorCount() const { return candidates_.size(); }
     const std::string& precursorId(std::size_t p) const { return candidates_[p].id; }
@@ -213,7 +216,8 @@ namespace OpenMS::OpenDIA
     std::vector<std::size_t> candidates_by_mz_;
     std::vector<GridCell> batch_cells_;
     std::vector<std::pair<std::size_t, std::size_t>> units_;  ///< (batch cell, lane chunk) work units of a batch.
-    std::vector<std::vector<Match>> unit_matches_;
+    std::vector<std::vector<Match>> unit_matches_;  ///< Per unit, grouped by merge bucket (candidate modulo buckets).
+    std::vector<std::vector<std::uint32_t>> unit_bucket_begin_;  ///< Per unit, start of every bucket in unit_matches_ (buckets + 1).
     std::vector<GridPoint> grid_points_;
     std::vector<GridLane> grid_lanes_;
     std::map<std::vector<std::pair<double, double>>, std::size_t> lane_indices_;
@@ -224,5 +228,6 @@ namespace OpenMS::OpenDIA
     std::uint32_t next_cell_id_ = 0;
     bool finished_ = false;
     std::vector<SearchCandidate> kept_;
+    double points_s_ = 0.0, sort_s_ = 0.0, match_s_ = 0.0, merge_s_ = 0.0, pick_s_ = 0.0;
   };
 }

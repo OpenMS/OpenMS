@@ -131,6 +131,15 @@ namespace OpenMS::OpenDIA
       return key;
     }
 
+    /// The file name of @p run that surveyOrder() hashes. A trailing separator ("/data/A.d/") is removed first, so a
+    /// directory run has its own name and not an empty one.
+    std::string runName(const std::string& run)
+    {
+      fs::path path = fs::path(run).lexically_normal();
+      if (!path.has_filename()) path = path.parent_path();
+      return path.filename().string();
+    }
+
     /// The canonical cache directory of @p options (as buildFastaLibrary keys the runs).
     fs::path canonicalCache(const FastaLibraryOptions& options)
     {
@@ -218,7 +227,8 @@ namespace OpenMS::OpenDIA
                       "\nmz=" + number(c.min_mz) + "-" + number(c.max_mz) + "\nfixed=" + join(c.fixed_mods) + "\nvariable=" +
                       join(c.variable_mods) + "\nmax_variable=" + std::to_string(c.max_variable_mods) + "\ninstrument=" + p.instrument +
                       "\nnce=" + number(p.nce) + "\nim=" + (p.predict_im ? "1" : "0") + "\nfragment_mz=" + number(f.min_mz) + "-" +
-                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\npredicted_survey=1\n" +
+                      number(f.max_mz) + "\npanel_pairs=" + std::to_string(options.panel_pairs) + "\npredicted_survey=3\nsurvey_fragments=" +
+                      std::to_string(Preparation::surveyFragments(f)) + "\n" +
                       modelKey(p, "peptdeep_rt_dynamic.onnx") + modelKey(p, "peptdeep_ms2_dynamic.onnx") +
                       (p.predict_im ? modelKey(p, "peptdeep_ccs_dynamic.onnx") : std::string()) + "openms=" + VersionInfo::getVersion() +
                       " " + VersionInfo::getRevision() + "\n";
@@ -249,7 +259,8 @@ namespace OpenMS::OpenDIA
         return paths;
       }
     }
-    if (cached(paths.candidates, key))
+    // The survey library is complete with its side file (written before it).
+    if (cached(paths.candidates, key) && fs::exists(Preparation::surveyExtraPath(paths.candidates)))
     {
       say("FASTA library: reusing " + paths.candidates);
     }
@@ -284,9 +295,12 @@ namespace OpenMS::OpenDIA
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
                    "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) +
-                   "\nsurvey_normalized=" + (run_options.survey_normalized_coelution ? "1" : "0") + "\n";
+                   "\nsurvey_normalized=" + (run_options.survey_normalized_coelution ? "1" : "0") + "\nsurvey_runs=" +
+                   std::to_string(options.survey_runs) + "\n";
       paths.runs_key = runsKey(runs, cache_dir);
       survey_key += paths.runs_key;
+      // surveyOrder() selects runs by their file names, which the canonical paths in runs_key do not give.
+      for (const auto& run : runs) survey_key += "name=" + runName(run) + "\n";
       paths.survey = keyedPath(stem, ".survey.", survey_key, ".tsv");
       const std::string features_path = keyedPath(stem, ".survey.features.", survey_key, ".tsv");
       const bool survey_cached = cached(paths.survey, survey_key) && (!options.survey_features || cached(features_path, survey_key));
@@ -330,28 +344,15 @@ namespace OpenMS::OpenDIA
           features.precision(9);
           features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
         }
-        std::size_t surveyed = 0;
         std::vector<std::pair<std::string, std::string>> skipped_runs;
-        for (std::size_t r = 0; r < runs.size(); ++r)
+        const std::size_t wanted = options.survey_runs == 0 ? runs.size() : std::min(options.survey_runs, runs.size());
+        if (wanted < runs.size())
+          say("FASTA survey: " + std::to_string(wanted) + " of " + std::to_string(runs.size()) + " runs (-fasta_library:survey_runs, 0 = every run)");
+        surveyRuns(runs, options.survey_runs, [&](std::size_t r)
         {
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
           RunAnalysis analysis(lib, run_options, [&](const std::string& line) { say("  " + line); });
-          RunAnalysis::Survey s;
-          try
-          {
-            s = analysis.survey(runs[r]);
-          }
-          catch (const RunDataError& error)
-          {
-            // One run whose data cannot be surveyed (for example too few calibration anchors) does not stop the others.
-            // Every other error stops the job.
-            // The survey statistic then comes from the other runs.
-            say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
-            if (r + 1 == runs.size() && surveyed == 0) throw;
-            skipped_runs.emplace_back(runs[r], error.what());
-            continue;
-          }
-          ++surveyed;
+          const RunAnalysis::Survey s = analysis.survey(runs[r]);
           for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           {
             auto& best = lib.precursors[i].decoy ? best_decoy[pair_of[i]] : best_target[pair_of[i]];
@@ -362,7 +363,13 @@ namespace OpenMS::OpenDIA
                        << c.coelution << '\t' << c.transition_support << '\t' << c.matched_scans << '\t' << c.apex_rt_error_seconds << '\t'
                        << c.fwhm_seconds << '\t' << c.apex_intensity << '\t' << c.area << '\t' << c.peaks_in_window << '\n';
           }
-        }
+        },
+        [&](std::size_t r, const RunDataError& error)
+        {
+          // The survey statistic then comes from the other runs.
+          say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
+          skipped_runs.emplace_back(runs[r], error.what());
+        });
         std::vector<std::string> traml(pairs);
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           if (!lib.precursors[i].decoy) traml[pair_of[i]] = lib.precursors[i].sequence + "/" + std::to_string(lib.precursors[i].charge);
@@ -437,19 +444,26 @@ namespace OpenMS::OpenDIA
     std::optional<std::vector<bool>> keep;
     if (options.prefilter_pairs > 0)
     {
+      // The panel pairs: the pairs of the leading panel precursors of the survey library (read in the same pass).
+      std::vector<std::size_t> panel;
       {
         // Pooled survey: the target's modified sequence and proteins per pair, from the survey library.
         struct Targets final : LibraryVisitor
         {
+          const std::size_t panel_precursors;
+          std::vector<std::size_t>& panel;
+          std::size_t seen = 0;
           std::vector<std::string> sequence;
           std::vector<int> charge;
           std::vector<std::vector<std::string>> proteins;
           std::string last;
-          void reset() override { sequence.clear(); charge.clear(); proteins.clear(); last.clear(); }
+          Targets(std::size_t n, std::vector<std::size_t>& p) : panel_precursors(n), panel(p) {}
+          void reset() override { sequence.clear(); charge.clear(); proteins.clear(); last.clear(); panel.clear(); seen = 0; }
           void fragment(const FragmentView& f, const PrecursorView& c) override
           {
             if (c.id == last) return;
             last.assign(c.id.data(), c.id.size());
+            if (seen++ < panel_precursors) panel.push_back(static_cast<std::size_t>(std::stoull(last) / 2));
             if (f.decoy) return;
             const std::size_t k = std::stoull(std::string(c.id)) / 2;
             if (k >= sequence.size()) { sequence.resize(k + 1); charge.resize(k + 1); proteins.resize(k + 1); }
@@ -457,7 +471,7 @@ namespace OpenMS::OpenDIA
             charge[k] = c.charge;
             proteins[k].assign(c.proteins->begin(), c.proteins->end());
           }
-        } targets;
+        } targets(Preparation::surveyPanelPrecursors(paths.candidates), panel);
         visitParquetLibrary(paths.candidates, targets);
         if (targets.sequence.size() > statistic.size())
           throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA survey has fewer pairs than the survey library",
@@ -481,24 +495,8 @@ namespace OpenMS::OpenDIA
       keep.emplace(statistic.size(), false);
       for (const auto k : Preparation::selectPairs(statistic, tie, options.prefilter_pairs)) (*keep)[k] = true;
       // The panel pairs are the leading precursors of the survey library. Keep them too.
-      struct PanelPairs final : LibraryVisitor
-      {
-        const std::size_t limit;
-        std::size_t seen = 0;
-        std::string last;
-        std::vector<bool>& keep;
-        PanelPairs(std::size_t panel_precursors, std::vector<bool>& k) : limit(panel_precursors), keep(k) {}
-        void fragment(const FragmentView&, const PrecursorView& precursor) override
-        {
-          if (seen >= limit || precursor.id == last) return;
-          last.assign(precursor.id.data(), precursor.id.size());
-          ++seen;
-          const auto pair = static_cast<std::size_t>(std::stoull(last) / 2);
-          if (pair < keep.size()) keep[pair] = true;
-        }
-        void reset() override { seen = 0; last.clear(); }
-      } panel_pairs(Preparation::surveyPanelPrecursors(paths.candidates), *keep);
-      visitParquetLibrary(paths.candidates, panel_pairs);
+      for (const auto k : panel)
+        if (k < keep->size()) (*keep)[k] = true;
       const auto kept = static_cast<std::size_t>(std::count(keep->begin(), keep->end(), true));
       std::size_t positive = static_cast<std::size_t>(std::count_if(statistic.begin(), statistic.end(), [](double s) { return s > 0.0; }));
       say("FASTA prefilter: kept " + std::to_string(kept) + " of " + std::to_string(statistic.size()) + " pairs (" +
@@ -511,6 +509,41 @@ namespace OpenMS::OpenDIA
       final_meta, log);
     finish(stats, final_key);
     return paths;
+  }
+
+  std::vector<std::size_t> surveyOrder(const std::vector<std::string>& runs)
+  {
+    std::vector<std::pair<std::uint64_t, std::size_t>> keyed;
+    for (std::size_t r = 0; r < runs.size(); ++r) keyed.emplace_back(CrossFitScorer::fnv1a(runName(runs[r])), r);
+    std::sort(keyed.begin(), keyed.end());
+    std::vector<std::size_t> order;
+    for (const auto& [hash, r] : keyed) order.push_back(r);
+    return order;
+  }
+
+  std::size_t surveyRuns(const std::vector<std::string>& runs, std::size_t survey_runs, const std::function<void(std::size_t)>& survey,
+                         const std::function<void(std::size_t, const RunDataError&)>& failed)
+  {
+    const auto order = surveyOrder(runs);
+    const std::size_t wanted = survey_runs == 0 ? runs.size() : std::min(survey_runs, runs.size());
+    std::size_t surveyed = 0;
+    for (std::size_t o = 0; o < order.size() && surveyed < wanted; ++o)
+    {
+      try
+      {
+        survey(order[o]);
+      }
+      catch (const RunDataError& error)
+      {
+        // One run whose data cannot be surveyed (for example too few calibration anchors) does not stop the others.
+        // Every other error stops the job.
+        failed(order[o], error);
+        if (o + 1 == order.size() && surveyed == 0) throw;
+        continue;
+      }
+      ++surveyed;
+    }
+    return surveyed;
   }
 
   void checkFastaRuns(const FastaLibraryOptions& options, const std::vector<std::string>& runs, const FastaLibraryPaths& paths)
