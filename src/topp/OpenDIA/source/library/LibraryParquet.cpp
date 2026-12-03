@@ -11,6 +11,7 @@
 #include <library/Library.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <arrow/api.h>
@@ -218,22 +219,22 @@ namespace OpenMS::OpenDIA
     /// PQP size and modification time (ns), the key of its Parquet copy.
     std::pair<std::string, std::string> sourceKey(const std::string& pqp)
     {
-      return {std::to_string(static_cast<unsigned long long>(std::filesystem::file_size(pqp))),
-              std::to_string(static_cast<unsigned long long>(std::filesystem::last_write_time(pqp).time_since_epoch().count()))};
+      return {std::to_string(static_cast<unsigned long long>(std::filesystem::file_size(to_path(pqp)))),
+              std::to_string(static_cast<unsigned long long>(std::filesystem::last_write_time(to_path(pqp)).time_since_epoch().count()))};
     }
   }
 
   bool isParquetLibrary(const std::string& path)
   {
-    std::string extension = std::filesystem::path(path).extension().string();
+    std::string extension = from_path(to_path(path).extension());
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension == ".parquet";
   }
 
   std::string parquetCachePath(const std::string& pqp)
   {
-    const std::filesystem::path p(pqp);
-    return (p.parent_path() / (p.stem().string() + ".opendia.parquet")).string();
+    const std::filesystem::path p = to_path(pqp);
+    return from_path(p.parent_path() / to_path(from_path(p.stem()) + ".opendia.parquet"));
   }
 
   void writeParquetLibrary(const Library& library, const std::string& path, const std::vector<std::pair<std::string, std::string>>& metadata)
@@ -274,7 +275,7 @@ namespace OpenMS::OpenDIA
     const std::string partial = path + "." + std::to_string(SysInfo::getProcessId()) + "." +
                                   std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
     std::error_code ignored;
-    std::filesystem::remove(partial, ignored);
+    std::filesystem::remove(to_path(partial), ignored);
     try
     {
       std::vector<std::string> keys{FORMAT_KEY, SCHEMA_KEY, FRAGMENTS_KEY};
@@ -320,11 +321,11 @@ namespace OpenMS::OpenDIA
       flush(true);
       check((*writer)->Close(), partial);
       check((*out)->Close(), partial);
-      std::filesystem::rename(partial, path);
+      std::filesystem::rename(to_path(partial), to_path(path));
     }
     catch (...)
     {
-      std::filesystem::remove(partial, ignored);
+      std::filesystem::remove(to_path(partial), ignored);
       throw;
     }
   }
@@ -352,7 +353,7 @@ namespace OpenMS::OpenDIA
     impl_->partial = path + "." + std::to_string(SysInfo::getProcessId()) + "." +
                      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
     std::error_code ignored;
-    std::filesystem::remove(impl_->partial, ignored);
+    std::filesystem::remove(to_path(impl_->partial), ignored);
     // The fragment count is not known up front; it is only a capacity hint for the readers, so it is left out.
     std::vector<std::string> keys{FORMAT_KEY, SCHEMA_KEY};
     std::vector<std::string> values{FORMAT_VALUE, SCHEMA_VALUE};
@@ -365,7 +366,7 @@ namespace OpenMS::OpenDIA
     auto out = arrow::io::FileOutputStream::Open(impl_->partial);
     if (!out.ok())
     {
-      std::filesystem::remove(impl_->partial, ignored);
+      std::filesystem::remove(to_path(impl_->partial), ignored);
       notWritable(impl_->partial, out.status());
     }
     impl_->out = *out;
@@ -375,7 +376,7 @@ namespace OpenMS::OpenDIA
     if (!writer.ok())
     {
       (void)impl_->out->Close();
-      std::filesystem::remove(impl_->partial, ignored);
+      std::filesystem::remove(to_path(impl_->partial), ignored);
       notWritable(impl_->partial, writer.status());
     }
     impl_->writer = std::move(*writer);
@@ -388,7 +389,7 @@ namespace OpenMS::OpenDIA
       if (impl_->writer) (void)impl_->writer->Close();
       if (impl_->out) (void)impl_->out->Close();
       std::error_code ignored;
-      std::filesystem::remove(impl_->partial, ignored);
+      std::filesystem::remove(to_path(impl_->partial), ignored);
     }
   }
 
@@ -440,14 +441,14 @@ namespace OpenMS::OpenDIA
     impl_->flush(true);
     check(impl_->writer->Close(), impl_->partial);
     check(impl_->out->Close(), impl_->partial);
-    std::filesystem::rename(impl_->partial, impl_->path);
+    std::filesystem::rename(to_path(impl_->partial), to_path(impl_->path));
     impl_->closed = true;
   }
 
   std::unordered_map<std::string, std::string> readParquetLibraryMetadata(const std::string& path)
   {
     std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error)) return {};
+    if (!std::filesystem::is_regular_file(to_path(path), error)) return {};
     try
     {
       const auto reader = openReader(path);
@@ -623,9 +624,9 @@ namespace OpenMS::OpenDIA
       try
       {
         writeParquetLibrary(lib, cache, {{SOURCE_SIZE_KEY, size}, {SOURCE_MTIME_KEY, mtime}, {READER_KEY, READER_VALUE},
-                                         {"opendia.source.path", std::filesystem::absolute(path).string()}});
+                                         {"opendia.source.path", from_path(std::filesystem::absolute(to_path(path)))}});
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        say("Library: wrote Parquet copy " + cache + " (" + std::to_string(std::filesystem::file_size(cache) >> 20) + " MiB in " +
+        say("Library: wrote Parquet copy " + cache + " (" + std::to_string(std::filesystem::file_size(to_path(cache)) >> 20) + " MiB in " +
             std::to_string(static_cast<long>(seconds + 0.5)) + " s); later runs read it instead of the PQP");
       }
       catch (const std::exception& e)
@@ -660,9 +661,9 @@ namespace OpenMS::OpenDIA
         try
         {
           writeParquetLibrary(lib, cache, {{SOURCE_SIZE_KEY, size}, {SOURCE_MTIME_KEY, mtime}, {READER_KEY, READER_VALUE},
-                                           {"opendia.source.path", std::filesystem::absolute(path).string()}});
+                                           {"opendia.source.path", from_path(std::filesystem::absolute(to_path(path)))}});
           const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-          say("Library: wrote Parquet copy " + cache + " (" + std::to_string(std::filesystem::file_size(cache) >> 20) + " MiB in " +
+          say("Library: wrote Parquet copy " + cache + " (" + std::to_string(std::filesystem::file_size(to_path(cache)) >> 20) + " MiB in " +
               std::to_string(static_cast<long>(seconds + 0.5)) + " s); later runs read it instead of the PQP");
         }
         catch (const std::exception& e)

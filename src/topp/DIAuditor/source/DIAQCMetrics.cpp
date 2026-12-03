@@ -162,7 +162,7 @@ namespace OpenMS
     /// data-version of an OBO file (empty if not found); reads the header only
     std::string oboDataVersion(const std::string& obo_file)
     {
-      std::ifstream is(obo_file);
+      std::ifstream is(to_path(obo_file));
       std::string line;
       const std::string key = "data-version:";
       while (std::getline(is, line))

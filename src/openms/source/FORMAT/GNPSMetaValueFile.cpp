@@ -9,6 +9,7 @@
 
 #include <OpenMS/FORMAT/GNPSMetaValueFile.h>
 #include <OpenMS/FORMAT/SVOutStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <iostream>
@@ -23,7 +24,7 @@ namespace OpenMS
     {   
         StringList mzML_file_paths;
         consensus_map.getPrimaryMSRunPath(mzML_file_paths);
-        std::ofstream outstr(output_file.c_str());
+        std::ofstream outstr(to_path(output_file));
         SVOutStream out(outstr, "\t", "_", OpenMS::QuotingMethod::NONE);
 
         out << "" << "filename" << "ATTRIBUTE_MAPID" << std::endl;

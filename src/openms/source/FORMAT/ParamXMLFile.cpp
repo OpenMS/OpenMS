@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/ParamXMLFile.h>
 
 #include <OpenMS/FORMAT/HANDLERS/ParamXMLHandler.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <iostream>
 #include <fstream>
@@ -34,7 +35,7 @@ namespace OpenMS
     std::ostream* os_ptr;
     if (filename != "-")
     {
-      os_.open(filename.c_str(), std::ofstream::out);
+      os_.open(to_path(filename), std::ofstream::out);
       if (!os_)
       {
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

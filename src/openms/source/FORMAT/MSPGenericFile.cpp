@@ -12,6 +12,7 @@
 #include <OpenMS/KERNEL/SpectrumHelper.h>
 #include <OpenMS/METADATA/Precursor.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <boost/regex.hpp>
 #include <fstream>
 #include <array>
@@ -48,7 +49,7 @@ namespace OpenMS
   {
     loaded_spectra_names_.clear();
     synonyms_.clear();
-    std::ifstream ifs(filename, std::ifstream::in);
+    std::ifstream ifs(to_path(filename), std::ifstream::in);
     if (!ifs.is_open())
     {
       if (!File::exists(filename))
@@ -196,7 +197,7 @@ namespace OpenMS
 
   void MSPGenericFile::store(const std::string& filename, const MSExperiment& library) const
   {
-    std::ofstream output_file(filename.c_str());
+    std::ofstream output_file(to_path(filename));
 
     // checking if file is writable
     if (!File::writable(filename))

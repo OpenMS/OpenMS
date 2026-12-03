@@ -21,6 +21,7 @@
 #include <OpenMS/FORMAT/PepXMLFile.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/SYSTEM/JavaInfo.h>
 #include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
@@ -224,7 +225,7 @@ protected:
   
   void writeConfigurationFile_(const std::string& out_path, map<std::string, vector<std::string> >& config_map)
   {
-    ofstream output(out_path.c_str());
+    ofstream output(to_path(out_path));
     output << "## Input file for Luciphor2 (aka: LucXor). (part of OpenMS)\n\n";
 
     for (std::map<std::string, vector<std::string> >::iterator it = config_map.begin(); it != config_map.end(); ++it)

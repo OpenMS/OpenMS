@@ -20,6 +20,7 @@
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/METADATA/ExperimentalSettings.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <map>
@@ -301,7 +302,7 @@ protected:
 
     auto open = [](const std::string& filename, std::ofstream& os)
     {
-      os.open(filename);
+      os.open(to_path(filename));
       if (!os) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     };
     if (!out.empty())

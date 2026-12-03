@@ -2830,7 +2830,7 @@ namespace OpenMS
 
     std::string log_destination = param_.getValue("log").toString();
     if (log_destination.empty()) return;
-    log_->open(log_destination, std::ofstream::out | std::ofstream::app);
+    log_->open(to_path(log_destination), std::ofstream::out | std::ofstream::app);
     if (debug_level_ >= 1)
     {
       cout << "Writing to '" << log_destination << '\'' << "\n";
@@ -2906,7 +2906,7 @@ namespace OpenMS
         std::string out_dir_str = std::string(param_cmdline_.getValue(write_type).toString());
         if (out_dir_str.empty())
         {
-          out_dir_str = std::filesystem::current_path().generic_string();
+          out_dir_str = from_path_generic(std::filesystem::current_path());
         }
         StringList type_list = ToolHandler::getTypes(tool_name_);
         if (type_list.empty())

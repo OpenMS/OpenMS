@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
 #include <OpenMS/FORMAT/QPXIdentity.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <arrow/api.h>
@@ -349,12 +350,12 @@ namespace OpenMS::OpenDIA
       flush();
       checked(writer->Close());
       checked(sink->Close());
-      std::filesystem::rename(temporary, options.path);
+      std::filesystem::rename(to_path(temporary), to_path(options.path));
     }
     catch (...)
     {
       std::error_code ignored;
-      std::filesystem::remove(temporary, ignored);
+      std::filesystem::remove(to_path(temporary), ignored);
       throw;
     }
   }

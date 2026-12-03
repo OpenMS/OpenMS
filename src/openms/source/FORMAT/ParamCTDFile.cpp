@@ -10,6 +10,7 @@
 
 #include <OpenMS/DATASTRUCTURES/ParamTags.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <cstdint>
 #include <fstream>
@@ -25,7 +26,7 @@ namespace OpenMS
     std::ostream* os_ptr;
     if (filename != "-")
     {
-      os.open(filename.c_str(), std::ofstream::out);
+      os.open(to_path(filename), std::ofstream::out);
       if (!os)
       {
         // Replace the OpenMS specific exception with a std exception

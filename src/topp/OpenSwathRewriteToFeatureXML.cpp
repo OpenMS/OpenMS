@@ -11,6 +11,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/KERNEL/Feature.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 
@@ -89,7 +90,7 @@ class TOPPOpenSwathRewriteToFeatureXML :
       feature_map_ref[StringUtils::toStr(feature_map[i].getUniqueId())] = &feature_map[i];
     }
 
-    std::ifstream data(filename);
+    std::ifstream data(to_path(filename));
     std::string   line;
 
     // Read header

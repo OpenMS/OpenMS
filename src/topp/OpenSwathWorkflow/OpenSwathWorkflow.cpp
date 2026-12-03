@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <system_error>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SystemSettings.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
@@ -1189,7 +1190,7 @@ protected:
         // A PQP input already carries the canonical operational ID domain.
         // Copy it so the OSW result tables are appended to the same library.
         std::error_code copy_error;
-        std::filesystem::copy_file(tr_file, out_features,
+        std::filesystem::copy_file(to_path(tr_file), to_path(out_features),
                                    std::filesystem::copy_options::overwrite_existing,
                                    copy_error);
         if (copy_error)
@@ -1762,7 +1763,7 @@ protected:
       // Stream files into the zip archive instead of unzipping/rezipping the
       // whole directory. This uses ZipArchiveFile::addOrReplaceFromFile which
       // streams from disk and avoids loading large parquet blobs into memory.
-      const std::filesystem::path dirpath = std::filesystem::path(std::string(parquet_dir));
+      const std::filesystem::path dirpath = to_path(parquet_dir);
       const std::string output_zip_abs = File::absolutePath(out_features);
       if (File::exists(output_zip_abs))
       {
@@ -1773,8 +1774,8 @@ protected:
       {
         if (it->is_directory()) continue;
         const auto full = it->path();
-        std::string rel = std::filesystem::relative(full, dirpath).generic_string();
-        ZipArchiveFile::addOrReplaceFromFile(out_features,std::string(rel),std::string(full.string()));
+        std::string rel = from_path_generic(std::filesystem::relative(full, dirpath));
+        ZipArchiveFile::addOrReplaceFromFile(out_features,std::string(rel),from_path(full));
       }
       // Write the embedded sidecar index that enables random-access reads
       // directly from the archive without extracting (RAF pattern).

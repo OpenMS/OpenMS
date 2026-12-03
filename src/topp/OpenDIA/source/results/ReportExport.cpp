@@ -10,6 +10,7 @@
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <arrow/api.h>
 #include <arrow/io/file.h>
@@ -141,7 +142,7 @@ namespace OpenMS::OpenDIA
         if (tsv)
         {
           text_.exceptions(std::ios::badbit | std::ios::failbit);
-          text_.open(publication.add(base.string() + ".tsv"), std::ios::binary);
+          text_.open(publication.add(to_path(from_path(base) + ".tsv")), std::ios::binary);
           text_.imbue(std::locale::classic());
           text_ << std::setprecision(std::numeric_limits<double>::max_digits10);
           for (int i = 0; i < schema_->num_fields(); ++i)
@@ -153,7 +154,7 @@ namespace OpenMS::OpenDIA
         }
         if (parquet)
         {
-          output_ = unwrap(arrow::io::FileOutputStream::Open(publication.add(base.string() + ".parquet").string()));
+          output_ = unwrap(arrow::io::FileOutputStream::Open(from_path(publication.add(to_path(from_path(base) + ".parquet")))));
           parquet::WriterProperties::Builder properties;
           properties.compression(parquet::Compression::ZSTD);
           writer_ = unwrap(parquet::arrow::FileWriter::Open(*schema_, arrow::default_memory_pool(), output_, properties.build()));
@@ -360,7 +361,7 @@ namespace OpenMS::OpenDIA
         auto& winner = winners[window.precursor][r];
         if (!winner || window.score > winner->score) winner = &window;
       }
-    fs::create_directories(directory);
+    fs::create_directories(to_path(directory));
     Publication publication;
     const bool tsv = format != "parquet", parquet = format != "tsv";
     std::vector<std::shared_ptr<arrow::Field>> metadata{
@@ -376,10 +377,10 @@ namespace OpenMS::OpenDIA
     appendStatisticFields(long_fields, "peptide_");
     appendStatisticFields(long_fields, "protein_group_");
     long_fields.insert(long_fields.end(), {boolField("pass_peakgroup"), boolField("pass_peptide"), boolField("pass_protein_group")});
-    Table precursors(publication, fs::path(directory) / "precursors", long_fields, tsv, parquet);
+    Table precursors(publication, to_path(directory) / "precursors", long_fields, tsv, parquet);
     auto matrix_fields = metadata;
     for (const auto& name : run_names) matrix_fields.push_back(realField(name));
-    Table precursor_matrix(publication, fs::path(directory) / "precursor_matrix", matrix_fields, tsv, parquet);
+    Table precursor_matrix(publication, to_path(directory) / "precursor_matrix", matrix_fields, tsv, parquet);
     std::unordered_set<std::int64_t> feature_ids;
     for (const auto& [p, observed] : winners)
     {
@@ -439,8 +440,8 @@ namespace OpenMS::OpenDIA
       appendStatisticFields(fields, "");
       fields.insert(fields.end(), {boolField("decoy"), realField("area"),
                                   textField("quantity_type"), textField("inference_context"), boolField("pass")});
-      Table long_table(publication, fs::path(directory) / (stem == "peptide" ? "peptides" : "protein_groups"), fields, tsv, parquet);
-      Table matrix(publication, fs::path(directory) / (stem + "_matrix"), wide_fields, tsv, parquet);
+      Table long_table(publication, to_path(directory) / (stem == "peptide" ? "peptides" : "protein_groups"), fields, tsv, parquet);
+      Table matrix(publication, to_path(directory) / (stem + "_matrix"), wide_fields, tsv, parquet);
       for (const auto& e : entities)
       {
         const std::string proteins = membership(e.proteins);

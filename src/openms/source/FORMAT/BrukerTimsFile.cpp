@@ -1770,7 +1770,7 @@ namespace OpenMS
         const std::filesystem::path entry_path = to_path(entry);
         if (entry_path.parent_path().extension() != ".d") continue;
         if (std::find(entry_path.begin(), entry_path.end(), std::filesystem::path("__MACOSX")) != entry_path.end()) continue;
-        note(entry_path.filename().string());
+        note(from_path(entry_path.filename()));
       }
     }
     // TDF takes precedence over TSF, as in tryCreateMzCalibrationConverter() (keep the two in sync)
@@ -2034,7 +2034,7 @@ namespace OpenMS
       }
       std::error_code ec;
       if (dir.extension() == ".d"
-          && (std::filesystem::exists(dir / db_name, ec) || std::filesystem::exists(dir / (db_name + "_bin"), ec)))
+          && (std::filesystem::exists(dir / to_path(db_name), ec) || std::filesystem::exists(dir / to_path(db_name + "_bin"), ec)))
       {
         it.disable_recursion_pending();
         if (it.depth() < found_depth || (it.depth() == found_depth && dir < found))
@@ -2049,7 +2049,7 @@ namespace OpenMS
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         path, "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf");
     }
-    unpacked->d_path = found.string();
+    unpacked->d_path = from_path(found);
     return unpacked;
   }
 

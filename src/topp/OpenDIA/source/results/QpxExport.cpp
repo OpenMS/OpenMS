@@ -14,6 +14,7 @@
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
 #include <OpenMS/FORMAT/QPXDatasetExport.h>
 #include <OpenMS/FORMAT/QPXIdentity.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <algorithm>
 #include <arrow/api.h>
 #include <arrow/io/api.h>
@@ -241,7 +242,7 @@ namespace
       schema_ = schema_->WithMetadata(mutable_footer);
       try
       {
-        output_ = unwrap(arrow::io::FileOutputStream::Open(temporary_.string()));
+        output_ = unwrap(arrow::io::FileOutputStream::Open(from_path(temporary_)));
         parquet::WriterProperties::Builder properties;
         properties.compression(parquet::Compression::ZSTD);
         parquet::ArrowWriterProperties::Builder arrow_properties;
@@ -597,7 +598,7 @@ void writeCandidateEvidence(const std::string& directory, const AnalysisLibrary&
   for (const auto* key : {"opendia_peakgroup_fdr", "opendia_peptide_fdr", "opendia_protein_fdr", "opendia_entity_inference_context"})
     meta.erase(key);
   meta["opendia_calibration_json"] = run.calibration_json.empty() ? "null" : run.calibration_json;
-  Writer writer(std::filesystem::path(directory) / "opendia" / (runName(run.run) + ".candidates.parquet"), arrow::schema(fields), "candidates", meta);
+  Writer writer(to_path(directory) / "opendia" / to_path(runName(run.run) + ".candidates.parquet"), arrow::schema(fields), "candidates", meta);
   const auto best = winners(library, run);
   const std::string run_file_name = runName(run.run);
   std::unordered_set<std::int64_t> ids;
@@ -679,7 +680,7 @@ void writeQpxDataset(const std::string& directory,
   auto feature_metadata = datasetMetadata("feature");
   feature_metadata["opendia_decoy_accession_prefix"] = decoy_prefix;
   Generation generation;
-  Writer feature(std::filesystem::path(directory) / "opendia.feature.parquet", arrow::schema(fields), "feature", feature_metadata, &generation);
+  Writer feature(to_path(directory) / "opendia.feature.parquet", arrow::schema(fields), "feature", feature_metadata, &generation);
   // Per precursor and per protein group values, derived once (in parallel) instead of once per window.
   struct PrecursorValues
   {
@@ -991,7 +992,7 @@ void writeQpxDataset(const std::string& directory,
   pg_fields.push_back(arrow::field("x_opendia_experiment_qvalue", arrow::utf8()));
   auto pg_metadata = datasetMetadata("pg");
   pg_metadata["opendia_decoy_accession_prefix"] = decoy_prefix;
-  Writer pg(std::filesystem::path(directory) / "opendia.pg.parquet", arrow::schema(pg_fields), "pg", pg_metadata, &generation);
+  Writer pg(to_path(directory) / "opendia.pg.parquet", arrow::schema(pg_fields), "pg", pg_metadata, &generation);
   ids.clear();
   for (const auto& group : quant.protein_groups)
   {
@@ -1028,7 +1029,7 @@ void writeQpxDataset(const std::string& directory,
 
   // Producer companion keeps every context's full-precision statistics without duplicating
   // them across millions of candidate features. A null run denotes the global context.
-  Writer inference(std::filesystem::path(directory) / "opendia" / "inference.parquet",
+  Writer inference(to_path(directory) / "opendia" / "inference.parquet",
                    arrow::schema({arrow::field("level", arrow::utf8(), false),
                                   arrow::field("entity_id", arrow::utf8(), false),
                                   arrow::field("is_decoy", arrow::boolean(), false),
@@ -1080,7 +1081,7 @@ void writeQpxDataset(const std::string& directory,
     QPXDatasetExport::Run row;
     row.accession = runName(run.run);
     row.run_file_name = runName(run.run);
-    row.file_name = std::filesystem::path(run.run).filename().string();
+    row.file_name = from_path(to_path(run.run).filename());
     row.acquisition_method = "DIA";
     const std::string sample_accession = "opendia_run:" + runName(run.run);
     QPXDatasetExport::RunSample sample;
@@ -1109,19 +1110,19 @@ void writeQpxDataset(const std::string& directory,
     step.parameters.emplace_back(key, value);
   auto run_metadata = datasetMetadata("run");
   run_metadata["opendia_sample_accession_source"] = "producer-generated technical run identifier; biological sample unknown";
-  Writer run_writer(std::filesystem::path(directory) / "opendia.run.parquet", run_table->schema(), "run", run_metadata, &generation);
+  Writer run_writer(to_path(directory) / "opendia.run.parquet", run_table->schema(), "run", run_metadata, &generation);
   run_writer.appendTable(run_table);
   run_writer.close();
   auto sample_table = QPXDatasetExport::sampleView(sample_rows);
   if (! sample_table) throw std::runtime_error("OpenDIA QPX: cannot create sample view");
   auto sample_metadata = datasetMetadata("sample");
   sample_metadata["opendia_sample_accession_source"] = "producer-generated technical run identifier; biological sample unknown";
-  Writer sample_writer(std::filesystem::path(directory) / "opendia.sample.parquet", sample_table->schema(), "sample", sample_metadata, &generation);
+  Writer sample_writer(to_path(directory) / "opendia.sample.parquet", sample_table->schema(), "sample", sample_metadata, &generation);
   sample_writer.appendTable(sample_table);
   sample_writer.close();
   auto provenance_table = QPXDatasetExport::provenanceView({step});
   if (! provenance_table) throw std::runtime_error("OpenDIA QPX: cannot create provenance view");
-  Writer provenance_writer(std::filesystem::path(directory) / "opendia.provenance.parquet", provenance_table->schema(), "provenance",
+  Writer provenance_writer(to_path(directory) / "opendia.provenance.parquet", provenance_table->schema(), "provenance",
                            datasetMetadata("provenance"), &generation);
   provenance_writer.appendTable(provenance_table);
   provenance_writer.close();

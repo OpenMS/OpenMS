@@ -39,7 +39,7 @@ namespace OpenMS
         // first check folder relative to folder of design file
         // to allow, for example, a design in ./design.tsv and spectra in ./spectra/a.mzML
         // where ./ is the same folder
-        std::string design_file_dir = fs::absolute(to_path(tsv_file)).parent_path().generic_string();
+        std::string design_file_dir = from_path_generic(fs::absolute(to_path(tsv_file)).parent_path());
         std::string design_file_relative = design_file_dir + "/" + spec_file;
 
         if (File::exists(design_file_relative))

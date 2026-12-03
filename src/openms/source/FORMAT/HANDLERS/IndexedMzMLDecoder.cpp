@@ -13,6 +13,7 @@
 
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/DATAACCESS/S3InputSource.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <boost/regex.hpp>
 #include <boost/lexical_cast.hpp>
@@ -111,7 +112,7 @@ namespace OpenMS
       return domParseIndexedEnd_("<indexedmzML>" + tail + "\n", spectra_offsets, chromatograms_offsets);
     }
 
-    std::ifstream f(filename, std::ios::binary);
+    std::ifstream f(to_path(filename), std::ios::binary);
     if (!f.is_open())
     {
       if (!File::exists(filename))
@@ -158,7 +159,7 @@ namespace OpenMS
     // The last (at most) @p buffersize bytes of the local file @p filename; false if they cannot be read
     bool readLocalTail(const std::string& filename, int buffersize, std::string& buffer)
     {
-      std::ifstream f(filename, std::ios::binary);
+      std::ifstream f(to_path(filename), std::ios::binary);
       if (!f.is_open())
       {
         if (!File::exists(filename))

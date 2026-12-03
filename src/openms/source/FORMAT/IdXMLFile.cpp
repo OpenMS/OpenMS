@@ -23,6 +23,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/ProteinRunReferences.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <atomic>
@@ -125,7 +126,7 @@ namespace OpenMS
     file_ = filename;
 
     //open stream
-    std::ofstream os(filename.c_str());
+    std::ofstream os(to_path(filename));
     if (!os)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

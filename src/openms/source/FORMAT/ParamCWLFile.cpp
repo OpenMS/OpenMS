@@ -10,6 +10,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/FORMAT/ParamCWLFile.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -44,7 +45,7 @@ namespace OpenMS
     std::ostream* os_ptr;
     if (filename != "-")
     {
-      os.open(filename.c_str(), std::ofstream::out);
+      os.open(to_path(filename), std::ofstream::out);
       if (!os)
       {
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

@@ -10,6 +10,7 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <arrow/api.h>
 
@@ -454,7 +455,7 @@ namespace OpenMS
 
     if (config.format == OpenSwathExportFileFormat::TSV)
     {
-      std::ofstream os(filename.c_str());
+      std::ofstream os(to_path(filename));
       if (!os)
       {
         throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

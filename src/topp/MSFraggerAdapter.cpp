@@ -18,6 +18,7 @@
 #include <OpenMS/FORMAT/PepXMLFile.h>
 #include <OpenMS/CHEMISTRY/ProteaseDB.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/CHEMISTRY/ModifiedPeptideGenerator.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
@@ -25,6 +26,7 @@
 
 
 #include <iostream>
+#include <optional>
 
 using namespace OpenMS;
 using namespace std;
@@ -414,13 +416,13 @@ protected:
       if (this->exe.empty())
       {
         // looks for MSFRAGGER_PATH in the environment
-        const char* msfragger_path_env = getenv("MSFRAGGER_PATH");
-        if (msfragger_path_env == nullptr || strlen(msfragger_path_env) == 0)
+        const std::optional<std::string> msfragger_path_env = PathUtils::getEnv("MSFRAGGER_PATH");
+        if (!msfragger_path_env || msfragger_path_env->empty())
         {
           std::cerr << "No executable for MSFragger could be found (also not in MSFRAGGER_PATH)!";
           return ExitCodes::EXTERNAL_PROGRAM_NOTFOUND;
         }
-        this->exe = msfragger_path_env;
+        this->exe = *msfragger_path_env;
       }
       this->exe = File::absolutePath(this->exe);
 
@@ -554,7 +556,7 @@ protected:
       writeDebug_("Parameter file for MSFragger: '" + this->parameter_file_path + "'", TOPPMSFraggerAdapter::LOG_LEVEL_VERBOSE);
       writeDebug_("Working Directory: '" + working_directory.getPath() + "'", TOPPMSFraggerAdapter::LOG_LEVEL_VERBOSE);
       writeDebug_("If you want to keep the working directory and the parameter file, set the -debug to 2", 1);
-      ofstream os(this->parameter_file_path.c_str());
+      ofstream os(to_path(this->parameter_file_path));
 
 
       // Write all the parameters into the file
