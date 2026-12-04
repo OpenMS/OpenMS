@@ -90,4 +90,5 @@ changes.
 ## Imaging data (imzML)
 
 OpenMS 3.6 reads and writes imzML, the standard format for mass spectrometry imaging, in its library and in pyOpenMS.
-The TOPP tools and TOPPView do not accept imzML files yet.
+The TOPP tools and TOPPView do not accept imzML files yet. The library and pyOpenMS also load the MALDI imaging runs
+of Bruker timsTOF instruments with their pixel positions, see [Vendor formats](vendor-formats.md).

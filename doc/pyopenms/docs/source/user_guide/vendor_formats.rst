@@ -116,6 +116,9 @@ forces the per-precursor layout and ``FRAME`` returns the raw frames. Other fiel
 recalibration, frame aggregation and centroiding along the ion mobility axis.
 :py:class:`~.FileHandler` reads ``.d`` directories with the default configuration.
 
+:term:`MALDI` imaging runs are loaded with their pixel positions by :py:class:`~.BrukerTimsImagingFile`, see
+:doc:`ms_imaging`.
+
 Bruker's SDK is not needed: m/z and ion mobility are computed from the calibration stored in the
 file. If Bruker's SDK library (``timsdata.dll`` or ``libtimsdata.so``) is installed, set
 ``config.bruker_sdk_path``, or the environment variable ``OPENMS_BRUKER_SDK_PATH``, to its path
