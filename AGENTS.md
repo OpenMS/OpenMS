@@ -368,6 +368,11 @@ void MyClass::process(const MSSpectrum& spectrum)
 - Use `ProgressLogger` in tools for progress reporting.
 - Avoid `std::endl` for performance; prefer `\n`.
 - Prefer `OpenMS::StringUtils` (`toStr`, `toInt32`/`toInt64`/`toDouble`/`toFloat`, ...) over stream operators for numeric formatting and parsing (precision and speed); OpenMS uses `std::string`/`std::string_view` throughout, not a custom String class.
+- File names in a `std::string` are UTF-8. Never hand them to a narrow (`char`) file API: on Windows those interpret the bytes in the ANSI code page, so files with non-ASCII names (e.g. Chinese, or umlauts outside the code page) cannot be opened (#11043). Review new and changed code for this:
+  - Streams: `std::ifstream in(to_path(filename));` (also for `ofstream`/`fstream` and `.open()`), never `std::ifstream in(filename)` or `filename.c_str()`.
+  - `std::filesystem::path`: build it with `to_path(filename)` (`OpenMS/SYSTEM/PathUtils.h`), never from a `std::string` directly or implicitly (`fs::path p = filename;`, passing a string to a function taking `const fs::path&`); convert back with `from_path()`/`from_path_generic()`, never `path::string()`/`generic_string()`.
+  - C APIs: `PathUtils::fopen()` instead of `fopen()`, `PathUtils::getEnv()` instead of `getenv()`; for third-party libraries that take `const char*` paths, use their wide-character variant on Windows (e.g. `gzopen_w`), as the existing callers do.
+  - New file formats or readers/writers: add a store/load case with a non-ASCII file name to `UnicodeFileNames_test` (the Windows class tests run without the UTF-8 manifest, so they catch narrow-API use).
 - Use `Size`/`SignedSize` for STL `.size()` values.
 - Avoid pointers; prefer references.
 - Prefer forward declarations in headers; include only base class headers, non-pointer members, and templates.
