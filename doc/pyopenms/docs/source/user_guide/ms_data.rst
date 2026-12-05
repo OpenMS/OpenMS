@@ -45,7 +45,7 @@ First we create a mass spectrum and insert peaks with descending mass-to-charge 
         print(p.mz, p.intensity)
 
     # Access a peak by index
-    print("\nFirst peak: ", spectrum[0].mz, spectrum[0].intensity)
+    print("\nFirst peak:", spectrum[0].mz, spectrum[0].intensity)
 
 
 .. code-block:: output

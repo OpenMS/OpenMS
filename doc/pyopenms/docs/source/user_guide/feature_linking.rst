@@ -93,13 +93,13 @@ Now, we can print some summary information:
     ## how many consensus features are there which contain features from 1, 2, or all 3 feature maps?
     print("ConsensusFeature Size Distribution:", dict(stats), "\n\n")
 
-    for (i, cfeature) in enumerate(consensus_map):
-        if i > 3:
-            break
+    # show the first consensus features that have a feature from every map
+    complete = [cf for cf in consensus_map if len(cf.getFeatureList()) == len(feature_maps)]
+    for cfeature in complete[:3]:
         print(
             f"ConsensusFeature: average int: {cfeature.getIntensity()}, RT: {cfeature.getRT()}, m/z: {cfeature.getMZ()}"
         )
-        # The two features in map 1 and map 2 represent the same analyte at
+        # The features of the three maps represent the same analyte at
         # slightly different RT and m/z
         for fh in cfeature.getFeatureList():
             print(f" -- Feature: map#: {fh.getMapIndex()}, int: {fh.getIntensity()}, RT: {fh.getRT()}")
@@ -109,32 +109,25 @@ This then prints:
             
 .. code-block:: output
 
-    Map 0: Filename = BSA1_F1.featureXML, Size = 256, UniqueID = 15391035140702131759
-    Map 1: Filename = BSA2_F1.featureXML, Size = 235, UniqueID = 4409371154349730995
-    Map 2: Filename = BSA3_F1.featureXML, Size = 204, UniqueID = 16851873442542870272
     Total number of consensus features: 474
 
 
-    ConsensusFeature Size Distribution: {3: 55, 2: 111, 1: 308} 
+    ConsensusFeature Size Distribution: {1: 308, 2: 111, 3: 55} 
 
 
-    ConsensusFeature: average int: 674365.6875, RT: 1925.75138611056, m/z: 387.7128198087733
-     -- Feature: map#: 0, int: 1432460.0, RT: 1961.42395727216
-     -- Feature: map#: 1, int: 285228.0, RT: 1914.26950841529
-     -- Feature: map#: 2, int: 305409.0, RT: 1901.56069264423
-    ConsensusFeature: average int: 1154167.0, RT: 1787.5601793634498, m/z: 662.2911690419279
-     -- Feature: map#: 0, int: 834075.0, RT: 1836.92005770327
-     -- Feature: map#: 1, int: 2119760.0, RT: 1748.02632036743
-     -- Feature: map#: 2, int: 508666.0, RT: 1777.73416001965
-    ConsensusFeature: average int: 562620.0, RT: 1650.6520418306134, m/z: 779.7355985805051
-     -- Feature: map#: 0, int: 661665.0, RT: 1662.1136104186
-     -- Feature: map#: 1, int: 751397.0, RT: 1616.78250841374
-     -- Feature: map#: 2, int: 274798.0, RT: 1673.0600066595
-    ConsensusFeature: average int: 23445466.0, RT: 1877.1572820450535, m/z: 738.310987605286
-     -- Feature: map#: 0, int: 34988800.0, RT: 1901.57762589719
-     -- Feature: map#: 1, int: 25276700.0, RT: 1849.00759248543
-     -- Feature: map#: 2, int: 10070900.0, RT: 1880.88662775254
-            
+    ConsensusFeature: average int: 394987.34375, RT: 1568.7096778532534, m/z: 558.8631901833377
+     -- Feature: map#: 0, int: 695131.0, RT: 1586.04579155797
+     -- Feature: map#: 1, int: 313896.0, RT: 1528.95438040937
+     -- Feature: map#: 2, int: 175935.0, RT: 1591.12886159242
+    ConsensusFeature: average int: 554025.0, RT: 1575.1112060800833, m/z: 581.2042867186727
+     -- Feature: map#: 0, int: 800172.0, RT: 1611.30929596283
+     -- Feature: map#: 1, int: 676954.0, RT: 1549.77382330563
+     -- Feature: map#: 2, int: 184949.0, RT: 1564.25049897179
+    ConsensusFeature: average int: 585110.3125, RT: 1583.2257239875134, m/z: 581.2042745688631
+     -- Feature: map#: 0, int: 761048.0, RT: 1587.25757721129
+     -- Feature: map#: 1, int: 803340.0, RT: 1575.07421885867
+     -- Feature: map#: 2, int: 190943.0, RT: 1587.34537589258
+
 The results here are not ideal, since we only found 55 features which are present in all three feature maps. The remaining consensus features have a missing value for at least one feature map.
 We could tweak the parameters used for grouping, but you should make sure that the, for example, acceptable RT deltas are sensible. There is a tradeoff between sensitivity and specificity here.
 
@@ -159,3 +152,9 @@ Finally, we add some meta-data to the consensus map, which allows us to track th
     file_descriptions = consensus_map.getColumnHeaders()
     for index, header in file_descriptions.items():
         print(f"Map {index}: Filename = {header.filename}, Size = {header.size}, UniqueID = {header.unique_id}")
+
+.. code-block:: output
+
+    Map 0: Filename = BSA1_F1.featureXML, Size = 256, UniqueID = 15391035140702131759
+    Map 1: Filename = BSA2_F1.featureXML, Size = 235, UniqueID = 4409371154349730995
+    Map 2: Filename = BSA3_F1.featureXML, Size = 204, UniqueID = 16851873442542870272

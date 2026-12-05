@@ -25,7 +25,7 @@ interpretations within a narrow mass band of :math:`0.05\ Th`:
 
 .. code-block:: output
 
-    262.08097003420005
+    262.08097003419994
     262.1317435742
     262.0953584466
     

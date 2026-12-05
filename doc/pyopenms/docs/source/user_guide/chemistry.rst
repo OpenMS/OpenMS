@@ -240,7 +240,7 @@ Mass Defect
        nitrogen_isotope_difference = isotopes[1].getMZ() - isotopes[0].getMZ()
 
        print("Mass difference between 12C and 13C:", carbon_isotope_difference)
-       print("Mass difference between 14N and N15:", nitrogen_isotope_difference)
+       print("Mass difference between 14N and 15N:", nitrogen_isotope_difference)
        print(
            "Relative deviation:",
            100
@@ -251,8 +251,8 @@ Mass Defect
 
    .. code-block:: output
        
-       Mass difference between 12C and 13C: 1.003355
-       Mass difference between 14N and 15N: 0.997035
+       Mass difference between 12C and 13C: 1.0033550000000009
+       Mass difference between 14N and 15N: 0.9970350000000003
        Relative deviation: 0.6298867300208343 %
 
 This difference can actually be measured by a high resolution mass spectrometry
@@ -407,7 +407,7 @@ which produces
 .. code-block:: output
 
     Coarse Isotope Distribution:
-    This covers 0.9999999753596569 probability
+    This covers 1.000000014755642 probability
     Isotope 46.0418651914 has abundance 97.56630063056946 %
     Isotope 47.045220029199996 has abundance 2.21499539911747 %
     Isotope 48.048574867 has abundance 0.2142168115824461 %
@@ -559,13 +559,13 @@ basicity and pk values are also available.
 
 .. code-block:: output
 
-    'Lysine'
-    'LYS'
-    'K'
+    Lysine
+    Lys
+    K
     146.18788276708443
     146.1055284466
     2.16
-    u'C6H14N2O2'
+    C6H14N2O2
 
 As we can see, OpenMS knows common amino acids like lysine as well as
 some properties of them. These values are stored in ``Residues.xml`` in the
@@ -597,7 +597,7 @@ modifications. It contains UniMod as well as PSI modifications.
     35
     15.994915
     Oxidation
-    Oxidation (N)
+    Oxidation (D)
     Oxidation or Hydroxylation
     O1
 
@@ -688,13 +688,13 @@ same class. Currently, support for RNA is implemented.
 
 .. code-block:: output
 
-    'uridine'
-    'U'
-    244.2043
+    uridine
+    U
+    244.201
     244.0695
-    'C9H12N2O6'
+    C9H12N2O6
     False
-    '1-methyladenosine'
+    1-methyladenosine
     True
 
 .. We could also showcase the "get alternatives" method

@@ -83,13 +83,13 @@ Which will print
 
     The peptide DFPIANGER consists of the following amino acids:
     Aspartate : 133.0375092233
-    Phenylalanine : 165.0789793509
-    Proline : 115.0633292871
+    Phenylalanine : 165.07897935090003
+    Proline : 115.06332928709999
     Isoleucine : 131.0946294147
-    Alanine : 89.04767922330001
+    Alanine : 89.0476792233
     Asparagine : 132.0534932552
     Glycine : 75.0320291595
-    Glutamate : 147.05315928710002
+    Glutamate : 147.0531592871
     Arginine : 174.1116764466
 
 The N- and C-Terminus as well as the residues themself can be modified.
@@ -242,7 +242,7 @@ Which will produce
 
     ===================================
     y3 ion sequence: GER
-    y3 mz: 181.09514385
+    y3 mz: 181.09514384957103
     y3 molecular formula: C13H24N6O6
 
 Easy, isn't it? To generate full theoretical spectra watch out for the more specialized
@@ -287,7 +287,7 @@ The above code outputs:
     PEPTIDESEKUEM(Oxidation)CER
     PEPTIDESEKUEM(UniMod:35)CER
     PEPTIDESEKUEM[147]CER
-    PEPTIDESEKUEM[147.0354000171]CER
+    PEPTIDESEKUEM[147.03540001709996]CER
 
     DFPIAM(Oxidation)GER
     DFPIAM(Oxidation)GER

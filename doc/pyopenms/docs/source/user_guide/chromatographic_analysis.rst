@@ -86,11 +86,11 @@ However, our output above contains more information than only retention time:
 .. code-block:: output
 
   Feature for group tr_gr1 with precursor m/z 500.0
-    Feature found at RT = 3119.091968219877 with library dot product 0.9924204062692046
+    Feature found at RT = 3119.0919674032934 with library dot product 0.9925188231108175
   Feature for group tr_gr2 with precursor m/z 501.0
     Feature found at RT = 3055.584481870532 with library dot product 0.952054383474221
   Feature for group tr_gr2 with precursor m/z 501.0
-    Feature found at RT = 3119.0630105310684 with library dot product 0.7501676755451506  
+    Feature found at RT = 3119.0630105310684 with library dot product 0.7328570279465145
 
 Based on the output above, we can infer that the peak at :math:`3055\ seconds` is
 likely the correct peak  for ``tr_gr2`` since it has a high library dot product

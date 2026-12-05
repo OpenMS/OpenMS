@@ -124,11 +124,11 @@ description by using, for instance, the following simple function.
 
 .. code-block:: output
 
-    Param: b'gaussian_width' Value: 0.2 Description: Use a gaussian filter width which has approximately the same width as your mass peaks (FWHM in m/z).
-    Param: b'ppm_tolerance' Value: 10.0 Description: Gaussian width, depending on the m/z position.
+    Param: gaussian_width Value: 0.2 Description: Use a gaussian filter width which has approximately the same width as your mass peaks (FWHM in m/z).
+    Param: ppm_tolerance Value: 10.0 Description: Gaussian width, depending on the m/z position.
     The higher the value, the wider the peak and therefore the wider the gaussian.
-    Param: b'use_ppm_tolerance' Value: False Description: If true, instead of the gaussian_width value, the ppm_tolerance is used. The gaussian is calculated in each step anew, so this is much slower.
-    Param: b'write_log_messages' Value: False Description: true: Warn if no signal was found by the Gauss filter algorithm.
+    Param: use_ppm_tolerance Value: False Description: If true, instead of the gaussian_width value, the ppm_tolerance is used. The gaussian is calculated in each step anew, so this is much slower.
+    Param: write_log_messages Value: False Description: true: Warn if no signal was found by the Gauss filter algorithm.
 
 To print a simple key-value list, you can use ``asDict()``, as shown above:
 

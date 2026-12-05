@@ -50,18 +50,18 @@ Which will output
     AUGG
 
     Oligo length 10
-    Total precursor mass 3206.4885302061
-    y1+ ion mass of AAUG : 1248.2298440331
+    Total precursor mass 3206.4885302061007
+    y1+ ion mass of AAUG : 1248.2292954531958
 
     RNA Oligo AAUGCAAUGG has molecular formula C97H119N42O66P9
     ===================================
 
-    Isotope 3206.4885302061 : 0.25567981600761414
-    Isotope 3207.4918850439003 : 0.31783154606819153
-    Isotope 3208.4952398817004 : 0.23069815337657928
-    Isotope 3209.4985947195 : 0.12306403368711472
-    Isotope 3210.5019495573 : 0.053163252770900726
-    Isotope 3211.5053043951 : 0.01956319250166416
+    Isotope 3206.4885302061007 : 0.2556798458099365
+    Isotope 3207.4918850439008 : 0.31783154606819153
+    Isotope 3208.495239881701 : 0.2306981384754181
+    Isotope 3209.4985947195005 : 0.12306404113769531
+    Isotope 3210.5019495573006 : 0.053163252770900726
+    Isotope 3211.5053043951007 : 0.019563190639019012
 
 
 
@@ -88,8 +88,8 @@ Similarly to before for amino acid sequences, we can also generate internal frag
     oligo = oms.NASequence.fromString("AAUGCAAUGG")
     suffix = oligo.getSuffix(4)
 
-    oligo.size()
-    oligo.getMonoWeight()
+    print(oligo.size())
+    print(oligo.getMonoWeight())
 
     charge = 2
     mass = suffix.getMonoWeight(oms.NASequence.NASFragmentType.WIon, charge)
@@ -105,7 +105,7 @@ Which will output
 .. code-block:: output
 
     10
-    3206.4885302061
+    3206.4885302061007
     ===================================
     RNA Oligo w4++ ion AUGG has mz 672.5989092135458
     RNA Oligo w4++ ion AUGG has molecular formula C39H51N17O29P4
@@ -145,9 +145,9 @@ sequence as follows:
     )
 
     r = oligo_mod[1]
-    r.getName()
-    r.getHTMLCode()
-    r.getOrigin()
+    print(r.getName())
+    print(r.getHTMLCode())
+    print(r.getOrigin())
 
     for i in range(oligo_mod.size()):
         print(oligo_mod[i].isModified())
@@ -160,9 +160,9 @@ Which will output
     RNA Oligo A[m1A][Gm]A has molecular formula C42H53N20O23P3 and length 4
     ===================================
     RNA Oligo A[m1A][Gm]A has unmodified sequence AAGA
-    '1-methyladenosine'
-    '"'
-    'A'
+    1-methyladenosine
+    "
+    A
     False
     True
     True

@@ -115,6 +115,11 @@ The alignment contains a list of matched peak indices. We can simply inspect mat
     b9++          2      562.24          562.421
     y10++         2      584.251         584.412
     y11++         2      640.793         640.954
+    b11++         2      649.272         649.097
+    y6+           1      650.336         650.365
+    b5+           1      666.255         666.176
+    y7+           1      778.394         778.339
+    b6+           1      794.314         794.192
 
 The mirror plot can also be used to visualize the aligned mass spectrum:
 

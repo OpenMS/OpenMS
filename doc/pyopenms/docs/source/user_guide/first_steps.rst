@@ -271,17 +271,18 @@ This iterates through all available spectra (:py:class:`~.MSSpectrum`), we can a
 
     MS Level: 2
 
-Note that ``spec[1]`` will access the *second* spectrum (arrays start at
-``0``). We can access the raw peaksthrough :py:meth:`~.MSSpectrum.get_peaks()`:
+Note that ``exp[1]`` will access the *second* spectrum (arrays start at
+``0``). We can access the raw peaks through :py:meth:`~.MSSpectrum.get_peaks()`:
 
 .. code-block:: python
 
     spec = exp[1]
     mz, intensity = spec.get_peaks()
     print(sum(intensity))
+
 .. code-block:: output
 
-    110
+    110.0
 
 Which will access the data using a numpy array, storing the m/z information
 in the mz vector and the intensity in the ``i`` vector. Alternatively, we
