@@ -1800,7 +1800,7 @@ namespace OpenMS::OpenDIA
       out << ']';
     };
     out << std::setprecision(10) << "{\n"
-        << "  \"version\": 1,\n  \"experimental\": true,\n"
+        << "  \"version\": 2,\n  \"experimental\": true,\n"
         << "  \"method\": \"pooled target-minus-decoy RT map + co-elution anchors + identification-free latent peak/no-peak RT mixture + paired target-decoy anchors\",\n"
         << "  \"options\": {\"panel_targets\": " << o.panel_targets << ", \"search_ppm\": " << o.search_ppm
         << ", \"search_im\": " << o.search_im << ", \"candidates\": " << o.candidates
@@ -1906,7 +1906,8 @@ namespace OpenMS::OpenDIA
   CalibrationRT readCalibrationRT(std::istream& in, const std::string& path)
   {
     const nlohmann::json json = nlohmann::json::parse(in);
-    if (json.at("version").get<int>() != 1)
+    const int version = json.at("version").get<int>();
+    if (version != 1 && version != 2)
     {
       throw std::invalid_argument("Unsupported calibration file version in " + path);
     }
