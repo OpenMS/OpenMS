@@ -43,21 +43,38 @@ namespace OpenMS::OpenDIA
       by_id.reserve(lib.precursors.size());
       for (std::uint32_t i = 0; i < lib.precursors.size(); ++i) by_id[std::stoull(std::string(lib.precursors[i].id))] = i;
       std::vector<std::vector<AnalysisLibrary::Fragment>> extra(lib.precursors.size());
+      std::vector<std::vector<std::uint32_t>> extra_annotation(lib.precursors.size());
+      std::unordered_map<std::string, std::uint32_t> annotation_id;
+      for (std::uint32_t a = 0; a < lib.annotation_names.size(); ++a) annotation_id.emplace(lib.annotation_names[a], a);
       std::int64_t next = std::int64_t(1) << 50;  // Transition IDs past every library transition.
       visitFragmentStore(Preparation::surveyExtraPath(survey), [&](const StoredFragment& f)
       {
         const auto it = by_id.find(f.precursor);
-        if (it != by_id.end()) extra[it->second].push_back({f.product_mz, f.intensity, next++});
+        if (it == by_id.end()) return;
+        extra[it->second].push_back({f.product_mz, f.intensity, next++});
+        const auto name = fragmentAnnotation(std::string_view(&f.type, 1), f.ordinal, f.charge);
+        const auto [a, inserted] = annotation_id.emplace(name, static_cast<std::uint32_t>(lib.annotation_names.size()));
+        if (inserted) lib.annotation_names.push_back(name);
+        extra_annotation[it->second].push_back(a->second);
       });
+      // Annotations stay parallel to the fragments (UINT32_MAX where the library had none).
+      const bool annotated = lib.fragment_annotation.size() == lib.fragments.size();
       std::vector<AnalysisLibrary::Fragment> fragments;
+      std::vector<std::uint32_t> annotations;
       std::vector<std::uint64_t> offset(lib.precursors.size() + 1, 0);
       for (std::uint32_t i = 0; i < lib.precursors.size(); ++i)
       {
         fragments.insert(fragments.end(), lib.fragments.begin() + lib.fragment_offset[i], lib.fragments.begin() + lib.fragment_offset[i + 1]);
+        if (annotated)
+          annotations.insert(annotations.end(), lib.fragment_annotation.begin() + lib.fragment_offset[i], lib.fragment_annotation.begin() + lib.fragment_offset[i + 1]);
+        else
+          annotations.insert(annotations.end(), lib.fragment_offset[i + 1] - lib.fragment_offset[i], UINT32_MAX);
         fragments.insert(fragments.end(), extra[i].begin(), extra[i].end());
+        annotations.insert(annotations.end(), extra_annotation[i].begin(), extra_annotation[i].end());
         offset[i + 1] = fragments.size();
       }
       lib.fragments = std::move(fragments);
+      lib.fragment_annotation = std::move(annotations);
       lib.fragment_offset = std::move(offset);
     }
 
