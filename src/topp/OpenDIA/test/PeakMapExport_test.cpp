@@ -70,9 +70,9 @@ int main(int argc, char** argv)
     library.precursors[1].decoy = true;
     library.fragment_offset = {0, 1, 2, 3};
     library.fragments = {{300, 1, 701}, {300, 1, 702}, {300, 1, 703}};
-    // y3^1 for the first two fragments; the third has no annotation.
-    library.annotation_names = {"y3^1"};
-    library.fragment_annotation = {0, 0, UINT32_MAX};
+    // y3^1 for the target fragment, an unrecognized type for the decoy fragment, none for the third.
+    library.annotation_names = {"y3^1", "unknown3^1"};
+    library.fragment_annotation = {0, 1, UINT32_MAX};
     RunResult run;
     run.run = "synthetic.mzML";
     run.calibration.has_ms2 = true;
@@ -143,6 +143,7 @@ int main(int argc, char** argv)
     exportPeakMaps(library, run, options, replay);
     XIPMParquetFile(options.path).load(maps);
     check(maps.size() == 4 && replays == 2 && maps[2].precursor_decoy == 1 && maps[2].precursor_id == 1, "decoy flag and stable nonnumeric ID mapping");
+    check(maps[3].ms_level == 2 && maps[3].annotation.empty(), "no annotation for an unrecognized fragment type");
 
     // The same consumer contract must accept cache replay without changing raw values.
     SpectrumCache cache((directory / "cache").string());

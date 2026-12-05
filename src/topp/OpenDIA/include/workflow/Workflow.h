@@ -88,11 +88,13 @@ namespace OpenMS::OpenDIA
     /// Parallel to fragments when filled; empty for libraries built without them.
     std::vector<std::string> annotation_names;
     std::vector<std::uint32_t> fragment_annotation;
-    /// Annotation of fragment @p f, empty if unknown.
+    /// Annotation of fragment @p f, rebuilt from the library's fragment type, ordinal and charge (not copied from a PQP
+    /// ANNOTATION column). Empty if unknown, also for fragment types OpenDIA does not recognize.
     std::string_view annotation(std::size_t f) const
     {
       if (f >= fragment_annotation.size() || fragment_annotation[f] >= annotation_names.size()) return {};
-      return annotation_names[fragment_annotation[f]];
+      const std::string_view name = annotation_names[fragment_annotation[f]];
+      return name.starts_with("unknown") ? std::string_view{} : name;
     }
     /// Distinct protein columns of precursors.tsv (references joined by ';').
     std::vector<std::string> protein_sets;
