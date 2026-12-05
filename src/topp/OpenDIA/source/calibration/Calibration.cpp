@@ -1938,7 +1938,7 @@ namespace OpenMS::OpenDIA
         << ", \"points\": " << r.im_points << "}\n}\n";
   }
 
-  void writeCalibrationParquet(const CalibrationResult& r, const CalibrationOptions& o,
+  void writeCalibrationParquet(const CalibrationResult& r, const std::string& calibration_json,
                                const std::string& run_file_name, const std::string& path)
   {
     using Column = ArrowIOHelpers::ParquetColumn;
@@ -1979,32 +1979,32 @@ namespace OpenMS::OpenDIA
       columns[18].int32_lists[i] = m.ms2_fragment;
       columns[19].int32_lists[i] = m.ms2_scan_offset;
     }
-    std::ostringstream json;
-    writeCalibrationJSON(r, o, json);
     const auto table = ArrowIOHelpers::tableOfColumns(columns, rows, 1);
+    if (!table) throw std::runtime_error("Could not build the calibration table for " + path);
     const auto metadata = ArrowIOHelpers::keyValueMetadata({{"opendia_calibration_version", "2"},
-      {"opendia_calibration", json.str()}, {"opendia_run_file_name", run_file_name},
+      {"opendia_calibration", calibration_json}, {"opendia_run_file_name", run_file_name},
       {"opendia_openms_version", VersionInfo::getVersion()}, {"opendia_openms_revision", VersionInfo::getRevision()}});
     const std::string temporary = path + ".tmp";
     if (!ArrowIOHelpers::concatenateAndWriteToParquet({table}, temporary, {}, metadata))
     {
       throw std::runtime_error("Could not write calibration Parquet " + temporary);
     }
+    // rename() replaces an existing file in one step (also on Windows), so a failure keeps the previous sidecar.
     std::error_code error;
     std::filesystem::rename(temporary, path, error);
     if (error)
     {
-      std::filesystem::remove(path, error);
-      std::filesystem::rename(temporary, path, error);
+      std::error_code ignored;
+      std::filesystem::remove(temporary, ignored);
+      throw std::runtime_error("Could not replace calibration Parquet " + path + ": " + error.message());
     }
-    if (error) throw std::runtime_error("Could not replace calibration Parquet " + path);
   }
 
   CalibrationRT readCalibrationRT(std::istream& in, const std::string& path)
   {
     const nlohmann::json json = nlohmann::json::parse(in);
-    const int version = json.at("version").get<int>();
-    if (version != 1 && version != 2)
+    const auto& version = json.at("version");
+    if (!version.is_number_integer() || (version.get<int>() != 1 && version.get<int>() != 2))
     {
       throw std::invalid_argument("Unsupported calibration file version in " + path);
     }

@@ -762,8 +762,9 @@ protected:
       OpenDIA::RunResult result = analysis.run(inputs[r]);
       analyzed.push_back(inputs[r]);
       run_seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count());
-      OpenDIA::writeCalibrationParquet(result.calibration_result, options.calibration, file_name(r),
+      OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
                                        out_dir + "/" + name + ".calibration.parquet");
+      result.calibration_result = {};  // The rows are written: free them.
       const std::string features_path = out_dir + "/" + name + ".features.tsv";
       if (getFlag_("report:features_out") && !writeFeatures_(features_path, library, result))
       {

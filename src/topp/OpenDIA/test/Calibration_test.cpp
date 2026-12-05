@@ -407,14 +407,14 @@ int main()
       std::ifstream in(file, std::ios::binary);
       return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     };
-    OpenDIA::writeCalibrationParquet(result, options, "synthetic.mzML", path);
+    OpenDIA::writeCalibrationParquet(result, json.str(), "synthetic.mzML", path);
     const std::string first = bytes(path);
-    OpenDIA::writeCalibrationParquet(result, options, "synthetic.mzML", path);
+    OpenDIA::writeCalibrationParquet(result, json.str(), "synthetic.mzML", path);
     require(!first.empty() && bytes(path) == first, "calibration Parquet is deterministic");
 
     const OpenMS::ArrowIOHelpers::ParquetColumnReader reader(path);
     const std::size_t rows = reader.rows();
-    require(rows == result.members.size() && !result.members.empty() && reader.fieldIndex("ms2_ppm").has_value(),
+    require(rows == 2 * pairs && rows == result.members.size() && reader.fieldIndex("ms2_ppm").has_value(),
             "one Parquet row per panel member");
     std::vector<OpenMS::Size> wanted;
     for (const char* name : {"precursor_id", "partner_precursor_id", "is_decoy", "is_anchor", "anchor_used"})
@@ -437,13 +437,14 @@ int main()
       used.insert(used.end(), columns[4].int64_values.begin(), columns[4].int64_values.end());
     }
     std::unordered_map<std::string, std::size_t> row_of;
-    for (std::size_t i = 0; i < ids.size(); ++i) row_of[ids[i]] = i;
+    for (std::size_t i = 0; i < ids.size(); ++i)
+      require(row_of.emplace(ids[i], i).second && std::stoul(ids[i]) < 2 * pairs, "panel member " + ids[i] + " once");
     std::size_t anchors = 0, anchors_used = 0, points = 0;
     for (std::size_t i = 0; i < rows; ++i)
     {
       const auto partner = row_of.find(partners[i]);
-      require(partner != row_of.end() && partners[partner->second] == ids[i] && decoy[partner->second] != decoy[i],
-              "target-decoy partners are mutual");
+      require(partner != row_of.end() && partners[partner->second] == ids[i] && decoy[partner->second] != decoy[i] &&
+              std::stoul(ids[i]) / 2 == std::stoul(partners[i]) / 2, "target-decoy partners are mutual");
       require(!used[i] || is_anchor[i], "only anchors are used");
       anchors += is_anchor[i] != 0;
       anchors_used += used[i] != 0;
@@ -492,6 +493,22 @@ int main()
         threw = true;
       }
       require(threw, "empty or mismatched RT knots are rejected");
+    }
+    for (const std::string version : {"2", "2.5", "3"})
+    {
+      std::string text = file("[59.5]", "[99.4]");
+      text.replace(text.find("1"), 1, version);
+      std::istringstream in(text);
+      bool threw = false;
+      try
+      {
+        OpenDIA::readCalibrationRT(in, "version");
+      }
+      catch (const std::invalid_argument&)
+      {
+        threw = true;
+      }
+      require(threw == (version != "2"), "calibration version " + version);
     }
   }
 

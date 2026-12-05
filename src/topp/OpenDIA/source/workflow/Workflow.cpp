@@ -790,7 +790,6 @@ namespace OpenMS::OpenDIA
       }
       std::ostringstream json;
       writeCalibrationJSON(*calibrated, copt, json);
-      result.calibration_result = *calibrated;
       result.calibration_json = json.str();
       rt_r2 = calibrationR2(*calibrated);
       std::istringstream in(result.calibration_json);
@@ -812,6 +811,7 @@ namespace OpenMS::OpenDIA
             std::to_string(100.0 * calibrated->rt_tolerance_run_share) + " % of the run span. The RT evidence is weak and " +
             "fewer precursors are likely to pass. Check that the library matches the sample.");
       }
+      result.calibration_result = std::move(*calibrated);
     }
     if (options_.im_tolerance_scale != 1.0 && result.calibration.has_im)
       result.calibration.im_tolerance *= options_.im_tolerance_scale;
