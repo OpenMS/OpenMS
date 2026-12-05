@@ -183,11 +183,12 @@ namespace OpenMS::OpenDIA
     }
   }
 
-  void TraceCollector::enableEvidence(double ms1_ppm, double core_half_width_s)
+  void TraceCollector::enableEvidence(double ms1_ppm, double core_half_width_s, double ms1_offset_ppm)
   {
     require(std::isfinite(ms1_ppm) && ms1_ppm > 0.0 && std::isfinite(core_half_width_s) && core_half_width_s > 0.0,
             "Evidence tolerances must be finite and positive.");
     ms1_ppm_ = ms1_ppm;
+    ms1_offset_ppm_ = ms1_offset_ppm;
     core_half_width_ = core_half_width_s;
     evidence_on_ = true;
     if (on_close_)
@@ -340,6 +341,7 @@ namespace OpenMS::OpenDIA
     // MS1 points are summed over ion mobility; the precursor m/z window is narrow enough for that on DIA data.
     const auto sum_window = [&](double target, double& ppm_sum, double& weight)
     {
+      target *= 1.0 + ms1_offset_ppm_ * 1e-6;
       const double half = target * ms1_ppm_ * 1e-6;
       double total = 0.0;
       for (auto point = mz_index_.lowerBound(target - half); point != spectrum.end() && point->getMZ() <= target + half; ++point)

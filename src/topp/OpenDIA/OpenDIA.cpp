@@ -167,7 +167,7 @@ namespace
         every input run.</li>
     <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a panel of target-decoy pairs (with @p -fasta: the pairs with the
         best survey evidence) to
-        estimate the retention-time mapping, fragment m/z offset and tolerance, ion-mobility mapping when available,
+        estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
         and peak-boundary limits. The fitted values are written to a per-run calibration JSON sidecar.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
         are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
