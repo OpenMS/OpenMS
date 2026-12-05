@@ -12,6 +12,7 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
+#include <arrow/table.h>
 
 #include <nlohmann/json.hpp>
 
