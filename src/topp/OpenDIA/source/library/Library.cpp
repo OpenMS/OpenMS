@@ -105,7 +105,10 @@ namespace OpenMS::OpenDIA
     // UIS decoys their decoy transitions sit on target precursors. Only detecting transitions are fragments here, and
     // the decoy flag comes from the precursor.
     const bool detecting = d.columnExists("TRANSITION", "DETECTING");
-    const std::string only_detecting = detecting ? "WHERE TRANSITION.DETECTING = 1 " : "";
+    // The unary plus keeps SQLite from using DETECTING (nearly always 1) as an index term. Without it, PQPs lacking
+    // indexes on the mapping tables get an automatic index on DETECTING and a join order that rescans TRANSITION per
+    // peptide (quadratic: hours instead of seconds). The filter itself is unchanged.
+    const std::string only_detecting = detecting ? "WHERE +TRANSITION.DETECTING = 1 " : "";
     {
       SqliteQuery count(d, detecting ? "SELECT COUNT(*) FROM TRANSITION WHERE DETECTING = 1;" : "SELECT COUNT(*) FROM TRANSITION;");
       if (count.next()) transitions = static_cast<std::size_t>(count.getInt64(0));
