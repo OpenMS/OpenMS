@@ -236,6 +236,56 @@ int main()
     check(false_hits <= passing / 50 + 2, "false share at q <= 0.01 near the nominal level");
   }
 
+  // 5c. tailCompetition with most decoy scores tied (tree-model scores). pooledPairedTDC rejects the
+  // zero decoy spread, tailCompetition ranks the targets above the decoy tail first.
+  {
+    std::vector<bool> truth;
+    const auto in = synthetic(600, 1, 3.0, 5, truth);
+    std::vector<float> s(in.rows(), -2.0f);
+    std::size_t real = 0;
+    for (std::size_t r = 0; r < in.rows(); ++r)
+    {
+      if (truth[r]) { s[r] = 5.0f + 0.001f * static_cast<float>(r); ++real; }
+      else if (in.decoy[r] && r % 40 == 1) s[r] = 1.0f + 0.01f * static_cast<float>(r % 7);
+    }
+    std::vector<std::uint32_t> all(in.rows());
+    for (std::uint32_t r = 0; r < all.size(); ++r) all[r] = r;
+    bool threw = false;
+    try { CrossFitScorer::pooledPairedTDC(in, s, all); } catch (const std::exception&) { threw = true; }
+    check(threw, "pooledPairedTDC rejects tied decoy scores");
+    std::vector<float> c;
+    const auto comp = CrossFitScorer::tailCompetition(in, s, &c);
+    std::size_t passing = 0;
+    for (std::size_t i = 0; i < comp.ranked.size(); ++i) passing += comp.q[i] <= 0.01 && !in.decoy[comp.ranked[i]];
+    check(passing == real, "tailCompetition passes the targets above all decoys (" + std::to_string(passing) + " of " + std::to_string(real) + ")");
+    bool order = true;
+    for (std::size_t a = 0; a < in.rows(); ++a)
+      for (std::size_t b = 0; b < in.rows(); b += 13)
+        if (c[a] > -1e29f && c[b] > -1e29f && in.fold[a] == in.fold[b] && s[a] < s[b] && c[a] > c[b]) order = false;
+    check(order, "tailCompetition keeps the score order within a fold");
+  }
+
+  // 5d. perFoldCompetition does not compare folds. A shift of one fold's scores leaves every q unchanged,
+  // and every fold keeps its targets.
+  {
+    std::vector<bool> truth;
+    const auto in = synthetic(3000, 1, 0.0, 9, truth);
+    std::vector<float> s(in.rows()), t(in.rows());
+    for (std::uint32_t r = 0; r < in.rows(); ++r)
+    {
+      const float base = static_cast<float>((in.pair[r] * 2654435761u) % 1000u) / 100.0f;
+      s[r] = in.decoy[r] ? (in.pair[r] % 4 == 0 && base < 3.0f ? base + 1.0f : base - 2.0f) : base;
+      t[r] = in.fold[r] == 1 ? s[r] + 100.0f : s[r];
+    }
+    const auto a = CrossFitScorer::perFoldCompetition(in, s);
+    const auto b = CrossFitScorer::perFoldCompetition(in, t);
+    check(a.ranked == b.ranked && a.q == b.q, "perFoldCompetition is unchanged by a shift of one fold");
+    std::size_t fold_targets[3] = {0, 0, 0};
+    for (std::size_t i = 0; i < b.ranked.size(); ++i)
+      fold_targets[in.fold[b.ranked[i]]] += b.q[i] <= 0.01 && !in.decoy[b.ranked[i]];
+    check(fold_targets[0] > 0 && fold_targets[1] > 0 && fold_targets[2] > 0, "perFoldCompetition passes targets in every fold");
+  }
+
   // 6. Input validation.
   {
     std::vector<bool> truth;

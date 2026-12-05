@@ -232,7 +232,8 @@ namespace OpenMS::OpenDIA::Preparation
   FinalLibraryStats writeFinalLibrary(const std::string& survey, const std::function<bool(std::size_t)>& keep,
                                       const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
                                       const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
-                                      const std::function<void(const std::string&)>& log = {});
+                                      const std::function<void(const std::string&)>& log = {},
+                                      const std::function<bool(std::size_t)>& is_panel = {});
 
   /**
     @brief The final library of every pair of @p candidates without a survey library (K = 0): the same output as

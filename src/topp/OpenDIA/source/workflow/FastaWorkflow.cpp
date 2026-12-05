@@ -334,7 +334,7 @@ namespace OpenMS::OpenDIA
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
                    "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) +
                    "\nsurvey_normalized=" + (run_options.survey_normalized_coelution ? "1" : "0") + "\nsurvey_runs=" +
-                   std::to_string(options.survey_runs) + "\n";
+                   std::to_string(options.survey_runs) + "\npanel_retry=1\n";
       paths.runs_key = runsKey(runs, cache_dir);
       survey_key += paths.runs_key;
       // surveyOrder() selects runs by their file names, which the canonical paths in runs_key do not give.
@@ -363,7 +363,9 @@ namespace OpenMS::OpenDIA
         addSurveyExtraFragments(lib, paths.candidates);
         // Only the panel pairs (the leading precursors) calibrate, unchanged from the validated design.
         const std::size_t panel = Preparation::surveyPanelPrecursors(paths.candidates);
+        const auto all_calibration_pairs = lib.calibration_pairs;  // every target-decoy pair (retry panel)
         std::erase_if(lib.calibration_pairs, [&](const auto& pair) { return pair.first >= panel; });
+        const std::size_t panel_pairs = lib.calibration_pairs.size();
         say("FASTA survey: library precursors=" + std::to_string(lib.precursors.size()) + " calibration pairs=" +
             std::to_string(lib.calibration_pairs.size()) + " fragments=" + std::to_string(lib.fragments.size()));
         // Pair k is precursors 2k and 2k + 1; pairs without survey fragments are missing from the library (S = 0).
@@ -375,6 +377,8 @@ namespace OpenMS::OpenDIA
           pairs = std::max(pairs, pair_of[i] + 1);
         }
         std::vector<double> best_target(pairs, 0.0), best_decoy(pairs, 0.0);
+        // Per pair the largest stage-1 co-elution of target and decoy over the runs that calibrated (retry panel).
+        std::vector<double> stage1_best(pairs, 0.0);
         // Learned survey: one row per run and precursor with a stage-2 peak.
         std::vector<double> pair_mass(pairs, 0.0);
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
@@ -394,13 +398,15 @@ namespace OpenMS::OpenDIA
         const std::size_t wanted = options.survey_runs == 0 ? runs.size() : std::min(options.survey_runs, runs.size());
         if (wanted < runs.size())
           say("FASTA survey: " + std::to_string(wanted) + " of " + std::to_string(runs.size()) + " runs (-fasta_library:survey_runs, 0 = every run)");
-        surveyRuns(runs, options.survey_runs, [&](std::size_t r)
+        std::vector<std::pair<std::size_t, std::string>> failed_runs;  // run, reason
+        const auto survey_one = [&](std::size_t r)
         {
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
           RunOptions survey_options = run_options;
           survey_options.survey_stage2_pairs = stage2_pairs;
           RunAnalysis analysis(lib, survey_options, [&](const std::string& line) { say("  " + line); });
           const RunAnalysis::Survey s = analysis.survey(runs[r]);
+          for (std::size_t i = 0; i < lib.precursors.size(); ++i) stage1_best[pair_of[i]] = std::max(stage1_best[pair_of[i]], s.coelution[i]);
           for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           {
             const auto& c = s.best[i];
@@ -417,13 +423,45 @@ namespace OpenMS::OpenDIA
                        << c.coelution << '\t' << c.transition_support << '\t' << c.matched_scans << '\t' << c.apex_rt_error_seconds << '\t'
                        << c.fwhm_seconds << '\t' << c.apex_intensity << '\t' << c.area << '\t' << c.peaks_in_window << '\n';
           }
-        },
-        [&](std::size_t r, const RunDataError& error)
+        };
+        std::size_t surveyed = surveyRuns(runs, options.survey_runs, survey_one,
+        [&](std::size_t r, const RunDataError& error) { failed_runs.emplace_back(r, error.what()); });
+        if (!failed_runs.empty() && surveyed < wanted)
         {
+          // A low-load run can fail calibration on the fixed panel. It gets a second pass with a panel from the
+          // evidence of the runs that passed: the top pairs by stage-1 co-elution (target or decoy, so both enter the
+          // ranking alike), as many as the panel pairs.
+          std::vector<std::uint64_t> order_tie(pairs);
+          for (std::size_t k = 0; k < pairs; ++k) order_tie[k] = CrossFitScorer::fnv1a("panel" + std::to_string(k));
+          std::vector<bool> chosen(pairs, false);
+          for (const auto k : Preparation::selectPairs(stage1_best, order_tie, panel_pairs)) chosen[k] = true;
+          lib.calibration_pairs.clear();
+          for (const auto& pair : all_calibration_pairs)
+            if (chosen[pair_of[pair.first]]) lib.calibration_pairs.push_back(pair);
+          say("FASTA survey: " + std::to_string(failed_runs.size()) + " runs failed, retry with a panel of " +
+              std::to_string(lib.calibration_pairs.size()) + " pairs from the evidence of the other runs");
+          for (auto& [r, reason] : failed_runs)
+          {
+            if (surveyed == wanted) break;
+            try
+            {
+              survey_one(r);
+              reason.clear();
+              ++surveyed;
+            }
+            catch (const RunDataError& error)
+            {
+              reason = error.what();
+            }
+          }
+        }
+        for (const auto& [r, reason] : failed_runs)
+        {
+          if (reason.empty()) continue;
           // The survey statistic then comes from the other runs.
-          say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
-          skipped_runs.emplace_back(runs[r], error.what());
-        });
+          say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + reason);
+          skipped_runs.emplace_back(runs[r], reason);
+        }
         // The statistic of a precursor is its learned probability (0 without a stage-2 peak in any run).
         const std::vector<double> learned = SurveyModel::learnedSurvey(lib, pair_of, pairs, learn_precursor, learn_x, learn_s1, say);
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
@@ -490,7 +528,7 @@ namespace OpenMS::OpenDIA
     }
 
     // 3. Final library for the selected pairs.
-    const std::string final_key = final_key_of(survey_key.empty() ? candidates_key : survey_key);
+    const std::string final_key = final_key_of(survey_key.empty() ? candidates_key : survey_key) + (options.prefilter_pairs > 0 ? "panel=survey\n" : "");
     paths.library = keyedPath(stem, ".library.", final_key);
     paths.search = keyedPath(stem, ".library.search.", final_key);
     if (cached(paths.library, final_key) && cached(paths.search, final_key))
@@ -500,8 +538,14 @@ namespace OpenMS::OpenDIA
     }
     // No value: no prefilter, every pair is kept.
     std::optional<std::vector<bool>> keep;
+    std::vector<bool> survey_panel;  // the calibration panel pairs of the final library
     if (options.prefilter_pairs > 0)
     {
+      // The calibration panel of the final library: the top pairs of the survey statistic before pooling (the larger
+      // of target and decoy, so both are chosen alike), as many as the survey panel pairs. These pairs have evidence in
+      // the runs, unlike the fixed survey panel.
+      survey_panel.assign(statistic.size(), false);
+      for (const auto k : Preparation::selectPairs(statistic, tie, Preparation::surveyPanelPrecursors(paths.candidates) / 2)) survey_panel[k] = true;
       // The panel pairs: the pairs of the leading panel precursors of the survey library (read in the same pass).
       std::vector<std::size_t> panel;
       {
@@ -552,6 +596,10 @@ namespace OpenMS::OpenDIA
       }
       keep.emplace(statistic.size(), false);
       for (const auto k : Preparation::selectPairs(statistic, tie, options.prefilter_pairs)) (*keep)[k] = true;
+      for (std::size_t k = 0; k < survey_panel.size(); ++k)
+        if (survey_panel[k]) (*keep)[k] = true;
+      say("FASTA prefilter: calibration panel from the survey, " +
+          std::to_string(std::count(survey_panel.begin(), survey_panel.end(), true)) + " pairs");
       // The panel pairs are the leading precursors of the survey library. Keep them too.
       for (const auto k : panel)
         if (k < keep->size()) (*keep)[k] = true;
@@ -564,7 +612,8 @@ namespace OpenMS::OpenDIA
     fs::remove(paths.search + ".key");
     const auto stats = Preparation::writeFinalLibrary(
       paths.candidates, [&](std::size_t k) { return !keep || (k < keep->size() && (*keep)[k]); }, p, f, paths.library, paths.search,
-      final_meta, log);
+      final_meta, log,
+      survey_panel.empty() ? std::function<bool(std::size_t)>() : std::function<bool(std::size_t)>([&](std::size_t k) { return k < survey_panel.size() && survey_panel[k]; }));
     finish(stats, final_key);
     return paths;
   }

@@ -504,6 +504,152 @@ namespace OpenMS::OpenDIA
     return out;
   }
 
+  CrossFitScorer::Competition CrossFitScorer::perFoldCompetition(const Input& in, const std::vector<float>& s)
+  {
+    constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();
+    const std::size_t n = in.rows();
+    Competition comp;
+    std::uint32_t np = 0, n_pairs = 0;
+    for (std::uint32_t p : in.precursor) np = std::max(np, p + 1);
+    for (std::uint32_t p : in.pair) n_pairs = std::max(n_pairs, p + 1);
+    std::vector<std::uint32_t> best(np, NONE), pair_best(n_pairs, NONE);
+    for (std::uint32_t r = 0; r < n; ++r)
+    {
+      if (!(s[r] > -1e29f)) continue;
+      auto& b = best[in.precursor[r]];
+      if (b == NONE || s[r] > s[b] || (s[r] == s[b] && r < b)) b = r;
+    }
+    for (std::uint32_t b : best)
+      if (b != NONE) comp.winners.push_back(b);
+    std::sort(comp.winners.begin(), comp.winners.end());
+    for (std::uint32_t r : comp.winners)
+    {
+      if (!in.unpaired.empty() && in.unpaired[r]) continue;
+      auto& b = pair_best[in.pair[r]];
+      if (b == NONE || s[r] > s[b] || (s[r] == s[b] && in.decoy[r] && !in.decoy[b])) b = r;
+    }
+    std::uint8_t n_folds = 0;
+    for (std::uint32_t r : comp.winners) n_folds = std::max<std::uint8_t>(n_folds, in.fold[r] + 1);
+    std::vector<std::vector<std::uint32_t>> by_fold(n_folds);
+    for (std::uint32_t b : pair_best)
+      if (b != NONE) by_fold[in.fold[b]].push_back(b);
+    for (auto& v : by_fold)
+    {
+      std::sort(v.begin(), v.end(), [&](std::uint32_t a, std::uint32_t b)
+      {
+        if (s[a] != s[b]) return s[a] > s[b];
+        if (in.decoy[a] != in.decoy[b]) return in.decoy[a] > in.decoy[b];
+        return a < b;
+      });
+      std::vector<double> q(v.size());
+      double decoys = 0.0, targets = 0.0;
+      for (std::size_t i = 0; i < v.size(); ++i)
+      {
+        (in.decoy[v[i]] ? decoys : targets) += 1.0;
+        q[i] = std::min(1.0, (decoys + 1.0) / std::max(targets, 1.0));
+      }
+      for (std::size_t i = q.size(); i-- > 1;) q[i - 1] = std::min(q[i - 1], q[i]);
+      comp.ranked.insert(comp.ranked.end(), v.begin(), v.end());
+      comp.q.insert(comp.q.end(), q.begin(), q.end());
+    }
+    return comp;
+  }
+
+  CrossFitScorer::Competition CrossFitScorer::tailCompetition(const Input& in, const std::vector<float>& s, std::vector<float>* calibrated)
+  {
+    constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();
+    const std::size_t n = in.rows();
+    Competition comp;
+    {
+      std::uint32_t np = 0;
+      for (std::uint32_t p : in.precursor) np = std::max(np, p + 1);
+      std::vector<std::uint32_t> best(np, NONE);
+      for (std::uint32_t r = 0; r < n; ++r)
+      {
+        if (!(s[r] > -1e29f)) continue;
+        auto& b = best[in.precursor[r]];
+        if (b == NONE || s[r] > s[b] || (s[r] == s[b] && r < b)) b = r;
+      }
+      for (std::uint32_t b : best)
+        if (b != NONE) comp.winners.push_back(b);
+      std::sort(comp.winners.begin(), comp.winners.end());
+    }
+    std::vector<float> c(n, NOT_KEPT);
+    std::uint8_t n_folds = 0;
+    for (std::uint32_t r : comp.winners) n_folds = std::max<std::uint8_t>(n_folds, in.fold[r] + 1);
+    for (std::uint8_t f = 0; f < n_folds; ++f)
+    {
+      std::vector<double> d;
+      for (std::uint32_t r : comp.winners)
+        if (in.fold[r] == f && in.decoy[r]) d.push_back(s[r]);
+      const std::size_t m = d.size();
+      if (m < 10) throw RunDataError("tailCompetition: a fold has fewer than 10 decoy winners.");
+      std::sort(d.begin(), d.end());
+      const std::size_t top = std::max<std::size_t>(m / 100, 10);
+      const double th = d[m - top];
+      double beta = 0.0;
+      for (std::size_t i = m - top; i < m; ++i) beta += d[i] - th;
+      beta = std::max(beta / static_cast<double>(top), 1e-9);
+      const auto nls = [&](std::size_t i) { return -std::log(static_cast<double>(m - i + 1) / static_cast<double>(m + 1)); };
+      std::vector<double> xs, ys;
+      for (std::size_t i = 0; i <= m - top; ++i)
+      {
+        if (!xs.empty() && d[i] == xs.back()) continue;
+        xs.push_back(d[i]);
+        ys.push_back(nls(i));
+      }
+      const double y_t = nls(m - top);
+      const double slope = xs.size() > 1 ? (ys[1] - ys[0]) / std::max(xs[1] - xs[0], 1e-12) : 0.0;
+      for (std::uint32_t r : comp.winners)
+      {
+        if (in.fold[r] != f) continue;
+        const double v = s[r];
+        double x;
+        if (v > th) x = y_t + (v - th) / beta;
+        else if (v < xs.front()) x = xs.size() > 1 ? ys[0] + (v - xs[0]) * slope : ys[0];
+        else
+        {
+          const std::size_t j = static_cast<std::size_t>(std::upper_bound(xs.begin(), xs.end(), v) - xs.begin());
+          if (j >= xs.size()) x = ys.back();
+          else x = ys[j - 1] + (ys[j] - ys[j - 1]) * (v - xs[j - 1]) / (xs[j] - xs[j - 1]);
+        }
+        c[r] = static_cast<float>(x);
+      }
+    }
+    std::uint32_t n_pairs = 0;
+    for (std::uint32_t r : comp.winners) n_pairs = std::max(n_pairs, in.pair[r] + 1);
+    std::vector<std::uint32_t> pair_best(n_pairs, NONE);
+    for (std::uint32_t r : comp.winners)
+    {
+      if (!in.unpaired.empty() && in.unpaired[r]) continue;
+      auto& b = pair_best[in.pair[r]];
+      if (b == NONE) { b = r; continue; }
+      if (c[r] > c[b] || (c[r] == c[b] && in.decoy[r] && !in.decoy[b])) b = r;
+    }
+    std::vector<std::pair<double, std::uint32_t>> ranked;
+    for (std::uint32_t b : pair_best)
+      if (b != NONE) ranked.emplace_back(c[b], b);
+    std::sort(ranked.begin(), ranked.end(), [&](const auto& x, const auto& y)
+    {
+      if (x.first != y.first) return x.first > y.first;
+      if (in.decoy[x.second] != in.decoy[y.second]) return in.decoy[x.second] > in.decoy[y.second];
+      return x.second < y.second;
+    });
+    comp.ranked.resize(ranked.size());
+    comp.q.resize(ranked.size());
+    double decoys = 0.0, targets = 0.0;
+    for (std::size_t i = 0; i < ranked.size(); ++i)
+    {
+      comp.ranked[i] = ranked[i].second;
+      if (in.decoy[ranked[i].second]) decoys += 1.0;
+      else targets += 1.0;
+      comp.q[i] = std::min(1.0, (decoys + 1.0) / std::max(targets, 1.0));
+    }
+    for (std::size_t i = comp.q.size(); i-- > 1;) comp.q[i - 1] = std::min(comp.q[i - 1], comp.q[i]);
+    if (calibrated) *calibrated = std::move(c);
+    return comp;
+  }
+
   namespace
   {
     struct Fit

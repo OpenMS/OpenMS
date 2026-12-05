@@ -317,8 +317,6 @@ namespace OpenMS::OpenDIA
     for (std::uint8_t f : in.fold) n_folds = std::max<std::uint8_t>(n_folds, f + 1);
     std::uint32_t n_precursors = 0;
     for (std::uint32_t p : in.precursor) n_precursors = std::max(n_precursors, p + 1);
-    std::vector<std::uint32_t> all(n);
-    std::iota(all.begin(), all.end(), 0u);
 
     std::vector<float> s = score, next(n), prev;
     std::vector<std::uint8_t> label(n, 0);
@@ -326,21 +324,33 @@ namespace OpenMS::OpenDIA
     HistGBM::Options go;
     go.threads = threads;
     const int ROUNDS = rounds;
+    // Every competition is inside one fold (CrossFitScorer::perFoldCompetition): each fold has its own GBM, so scores of
+    // different folds are not on one scale. A round is kept only if it gives more target winners at q <= positive_q
+    // than the last kept score (the start score first). The first round that does not stops the loop.
+    const auto compete = [&](const std::vector<float>& sc) { return CrossFitScorer::perFoldCompetition(in, sc); };
+    const auto targetsAt = [&](const CrossFitScorer::Competition& c)
+    {
+      std::size_t k = 0;
+      for (std::size_t i = 0; i < c.ranked.size(); ++i) k += c.q[i] <= positive_q && !in.decoy[c.ranked[i]];
+      return k;
+    };
+    std::size_t kept_ids = targetsAt(compete(s));
+    if (log) log("GBM rescore: start targets " + std::to_string(kept_ids));
     int round = 0;
     for (; round < ROUNDS; ++round)
     {
-      CrossFitScorer::Competition comp;
-      try
+      const CrossFitScorer::Competition comp = compete(s);
+      if (round > 0)
       {
-        comp = CrossFitScorer::pooledPairedTDC(in, s, all);
-      }
-      catch (const RunDataError& e)
-      {
-        // Degenerate margins (e.g. tied decoy winners on tiny inputs): keep the previous round's scores.
-        if (round == 0) throw;
-        if (log) log("GBM rescore r" + std::to_string(round + 1) + ": stopped (" + e.what() + "); keeping round " + std::to_string(round) + " scores");
-        s = prev;
-        break;
+        const std::size_t ids = targetsAt(comp);
+        if (ids <= kept_ids)
+        {
+          if (log) log("GBM rescore r" + std::to_string(round) + ": targets " + std::to_string(ids) + " not above " + std::to_string(kept_ids) + ", discarded, stop");
+          s = prev;
+          break;
+        }
+        kept_ids = ids;
+        if (log) log("GBM rescore r" + std::to_string(round) + ": kept (targets " + std::to_string(ids) + ")");
       }
       std::vector<std::uint32_t> pos, neg;
       for (std::size_t i = 0; i < comp.ranked.size(); ++i)
@@ -413,15 +423,13 @@ namespace OpenMS::OpenDIA
     // its scores are constant) is discarded.
     if (round == ROUNDS)
     {
-      try
+      const std::size_t ids = targetsAt(compete(s));
+      if (ids <= kept_ids)
       {
-        CrossFitScorer::pooledPairedTDC(in, s, all);
-      }
-      catch (const RunDataError& e)
-      {
-        if (log) log("GBM rescore r" + std::to_string(ROUNDS) + ": discarded (" + e.what() + "); keeping round " + std::to_string(ROUNDS - 1) + " scores");
+        if (log) log("GBM rescore r" + std::to_string(ROUNDS) + ": targets " + std::to_string(ids) + " not above " + std::to_string(kept_ids) + ", discarded");
         s = prev;
       }
+      else if (log) log("GBM rescore r" + std::to_string(ROUNDS) + ": kept (targets " + std::to_string(ids) + ")");
     }
 
     // Per precursor the best window (ties: lower row) keeps its score.
@@ -436,9 +444,11 @@ namespace OpenMS::OpenDIA
     for (std::uint32_t b : keep)
       if (b != NONE) kept[b] = s[b];
     CrossFitScorer::Result res;
-    res.score = CrossFitScorer::calibrateTail(in, kept);
     res.q_value.assign(n, 1.0);
-    const auto comp = CrossFitScorer::pooledPairedTDC(in, res.score, all);
+    // The score is on the per-fold decoy tail scale (comparable across folds, for later steps). The q-value comes from
+    // the competition inside each fold.
+    CrossFitScorer::tailCompetition(in, kept, &res.score);
+    const auto comp = CrossFitScorer::perFoldCompetition(in, kept);
     for (std::size_t i = 0; i < comp.ranked.size(); ++i) res.q_value[comp.ranked[i]] = comp.q[i];
     return res;
   }

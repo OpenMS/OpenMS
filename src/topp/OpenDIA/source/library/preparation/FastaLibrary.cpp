@@ -820,10 +820,10 @@ namespace OpenMS::OpenDIA::Preparation
   FinalLibraryStats writeFinalLibrary(const std::string& survey, const std::function<bool(std::size_t)>& keep,
                                       const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
                                       const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
-                                      const Log& log)
+                                      const Log& log, const std::function<bool(std::size_t)>& is_panel)
   {
 #ifndef WITH_ONNX
-    (void)survey; (void)keep; (void)settings; (void)fragments; (void)path; (void)search_path; (void)metadata; (void)log;
+    (void)survey; (void)keep; (void)settings; (void)fragments; (void)path; (void)search_path; (void)metadata; (void)log; (void)is_panel;
     needsOnnx();
 #else
     if (fragments.count < 1 || fragments.count > 99) invalid("Library fragments per precursor must be in 1-99", std::to_string(fragments.count));
@@ -838,9 +838,11 @@ namespace OpenMS::OpenDIA::Preparation
       const std::function<bool(std::size_t)>& keep;
       const std::size_t lead;
       const std::size_t ions;  ///< Fragments per precursor in the survey library plus the side file (at most).
+      const std::function<bool(std::size_t)>& is_panel;  ///< Panel pairs given by the caller (else the lead).
       std::vector<Record> records;
       std::size_t last = SIZE_MAX, seen = 0;
-      Collector(const std::function<bool(std::size_t)>& k, std::size_t l, std::size_t n) : keep(k), lead(l), ions(n) {}
+      Collector(const std::function<bool(std::size_t)>& k, std::size_t l, std::size_t n, const std::function<bool(std::size_t)>& p)
+        : keep(k), lead(l), ions(n), is_panel(p) {}
       void reset() override { records.clear(); last = SIZE_MAX; seen = 0; }
       bool kept = false;
       void fragment(const FragmentView& f, const PrecursorView& c) override
@@ -851,7 +853,8 @@ namespace OpenMS::OpenDIA::Preparation
         if (id != last)
         {
           last = id;
-          const bool panel = seen++ < lead;
+          const bool lead_panel = seen++ < lead;
+          const bool panel = is_panel ? is_panel(id / 2) : lead_panel;
           kept = keep(id / 2);
           if (!kept) return;
           Record rec;
@@ -872,7 +875,7 @@ namespace OpenMS::OpenDIA::Preparation
         records.back().ions.push_back({f.product_mz, static_cast<float>(f.library_intensity), f.fragment_nr, f.fragment_charge,
                                        f.fragment_type.front()});
       }
-    } collector(keep, lead, surveyFragments(fragments));
+    } collector(keep, lead, surveyFragments(fragments), is_panel);
     // The decoy flag is implied by the ID (odd = decoy).
     visitParquetLibrary(survey, collector);
     // The fragments past the searched ones, from the side file, after those of the survey library (same order as predicted).
@@ -889,6 +892,23 @@ namespace OpenMS::OpenDIA::Preparation
       if (f.type != 'b' && f.type != 'y') invalid("FASTA survey fragment store type must be b or y", std::string(1, f.type));
       collector.records[record_of[f.precursor]].ions.push_back({f.product_mz, static_cast<float>(f.intensity), f.ordinal, f.charge, f.type});
     });
+    if (is_panel)
+    {
+      // A caller panel pair is a panel pair only if both members keep >= PANEL_MIN_FRAGMENTS final fragments (the
+      // calibration skips the others, and a member below min_count would leave the panel).
+      const std::size_t usable = std::min(fragments.count, PANEL_FRAGMENTS);
+      for (auto& rec : collector.records)
+      {
+        if (!rec.panel) continue;
+        const std::size_t partner = rec.id ^ 1u;
+        const bool ok = partner < record_of.size() && record_of[partner] != UINT32_MAX &&
+                        std::min(rec.ions.size(), usable) >= PANEL_MIN_FRAGMENTS &&
+                        std::min(collector.records[record_of[partner]].ions.size(), usable) >= PANEL_MIN_FRAGMENTS;
+        if (!ok) rec.panel = false;
+      }
+      for (auto& rec : collector.records)
+        if (rec.panel && !collector.records[record_of[rec.id ^ 1u]].panel) rec.panel = false;
+    }
     return writeFinal(collector.records, false, settings, fragments, path, search_path, metadata, log, start);
 #endif
   }
