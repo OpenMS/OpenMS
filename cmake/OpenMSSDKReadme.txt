@@ -4,9 +4,11 @@ OpenMS SDK
 This archive holds what you need to build your own C++ code against OpenMS:
 
   include/            headers of OpenMS, OpenSwathAlgo, the TOPP tool framework
-                      (OpenMS_CLI) and the bundled third-party headers
+                      (OpenMS_CLI), the class-test framework and the bundled
+                      third-party headers
   lib/ (bin/ on Windows)
-                      the OpenMS libraries and the shared libraries they depend on
+                      the OpenMS libraries and the shared libraries they depend on;
+                      the static class-test framework library is in lib/ everywhere
   lib/cmake/OpenMS/ (CMake/ on Windows)
                       the CMake package (OpenMSConfig.cmake)
   share/OpenMS/       shared data (CV files, chemistry, databases) needed at runtime;
@@ -27,6 +29,11 @@ Using it from CMake (3.24 or newer)
                                                     #   and the TOPP tool macros (openms_topp_tool(),
                                                     #   openms_write_tool_registry(), ...) that
                                                     #   register such tools with ToolHandler
+  find_package(OpenMS CONFIG REQUIRED COMPONENTS TestFramework)
+                                                    # + OpenMS::OpenMSTestSupport and
+                                                    #   OpenMS::OpenMSTestFramework: the class-test
+                                                    #   framework of OpenMS (START_TEST, TEST_EQUAL,
+                                                    #   ...) for tests of your own classes
 
   A version request has to name major and minor version (find_package(OpenMS @OPENMS_VERSION_MAJOR_MINOR@ ...)):
   the package is compatible within one minor version only.
@@ -34,12 +41,21 @@ Using it from CMake (3.24 or newer)
   add_executable(mytool mytool.cpp)
   target_link_libraries(mytool PRIVATE OpenMS::OpenMS_CLI)
 
+  add_executable(MyClass_test MyClass_test.cpp)     # a class test, written like those of OpenMS
+  target_link_libraries(MyClass_test PRIVATE OpenMS::OpenMSTestSupport)
+  add_test(NAME MyClass_test COMMAND MyClass_test)
+
+  OpenMS::OpenMSTestSupport links the framework and OpenMS::OpenMS, and compiles the
+  OpenMS test setup (fixed unique-ID seed, OpenMS exception names in failure reports)
+  into each test executable: link it into executables only. A test of code that does
+  not use libOpenMS can link OpenMS::OpenMSTestFramework alone.
+
 Configure your project with the SDK on the prefix path:
 
   cmake -S . -B build -DCMAKE_BUILD_TYPE=@BUILD_TYPE@ -DCMAKE_PREFIX_PATH=/path/to/OpenMS-SDK-<version>-<platform>@SDK_SUFFIX@
 
-A complete example project (library, plain program and TOPP-style tool) is in
-the OpenMS sources under src/tests/external.
+A complete example project (library, plain program, TOPP-style tool and class
+test) is in the OpenMS sources under src/tests/external.
 
 
 Requirements of your project
