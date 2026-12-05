@@ -198,7 +198,7 @@ namespace
   The output directory contains the canonical QPX evidence dataset under `qpx/`, the cross-run reports `precursors`,
   `precursor_matrix`, `peptides`, `peptide_matrix`, `protein_groups` and `protein_group_matrix` (TSV, Parquet or both,
   see @p -report:output_format), and `parameters.ini` with the effective settings. OpenDIA writes no per-run precursor
-  table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.json` sidecar.
+  table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.parquet` sidecar.
   The QPX Parquet views preserve candidate-level features, scores,
   q-values, quantities and provenance. The high-level reports apply @p -report:q, @p -report:peptide_q and
   @p -report:protein_q, while the underlying candidate evidence remains available for downstream inspection. Optional
@@ -762,10 +762,8 @@ protected:
       OpenDIA::RunResult result = analysis.run(inputs[r]);
       analyzed.push_back(inputs[r]);
       run_seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count());
-      {
-        std::ofstream json(out_dir + "/" + name + ".calibration.json");
-        json << result.calibration_json;
-      }
+      OpenDIA::writeCalibrationParquet(result.calibration_result, options.calibration, library, file_name(r),
+                                       out_dir + "/" + name + ".calibration.parquet");
       const std::string features_path = out_dir + "/" + name + ".features.tsv";
       if (getFlag_("report:features_out") && !writeFeatures_(features_path, library, result))
       {

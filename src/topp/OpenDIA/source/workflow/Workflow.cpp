@@ -790,6 +790,7 @@ namespace OpenMS::OpenDIA
       }
       std::ostringstream json;
       writeCalibrationJSON(*calibrated, copt, json);
+      result.calibration_result = *calibrated;
       result.calibration_json = json.str();
       rt_r2 = calibrationR2(*calibrated);
       std::istringstream in(result.calibration_json);

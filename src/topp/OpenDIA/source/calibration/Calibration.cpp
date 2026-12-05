@@ -10,6 +10,8 @@
 #include <workflow/RunDataError.h>
 
 #include <OpenMS/IONMOBILITY/IMTypes.h>
+#include <OpenMS/FORMAT/ArrowIOHelpers.h>
+#include <OpenMS/CONCEPT/VersionInfo.h>
 
 #include <nlohmann/json.hpp>
 
@@ -25,6 +27,8 @@
 #include <ostream>
 #include <stdexcept>
 #include <unordered_map>
+#include <filesystem>
+#include <cstdio>
 
 namespace OpenMS::OpenDIA
 {
@@ -1525,6 +1529,29 @@ namespace OpenMS::OpenDIA
       }
     }
     const auto q = pairedQValues_(evidence, is_decoy, partner, present);
+    result.members.clear();
+    result.members.reserve(panel_.size());
+    for (std::size_t m = 0; m < panel_.size(); ++m)
+    {
+      CalibrationMemberRecord record;
+      record.precursor_id = panel_[m].id;
+      record.partner_precursor_id = panel_[partner[m]].id;
+      record.precursor_mz = panel_[m].precursor_mz;
+      record.library_rt = panel_[m].library_rt;
+      record.library_im = panel_[m].library_im;
+      record.is_decoy = panel_[m].is_decoy;
+      record.present = present[m];
+      record.anchor_q = q[m];
+      if (present[m])
+      {
+        record.candidate_rt = best[m].rt;
+        record.candidate_score = best[m].score;
+        record.candidate_correlation = best[m].correlation;
+        record.candidate_cosine = best[m].cosine;
+        record.candidate_fragments = best[m].fragments;
+      }
+      result.members.push_back(std::move(record));
+    }
     std::vector<std::pair<double, double>> anchor_points;
     for (std::size_t m = 0; m < panel_.size(); ++m)
     {
@@ -1569,6 +1596,7 @@ namespace OpenMS::OpenDIA
         anchor.trace.assign(member.intensity.begin() + first, member.intensity.begin() + last + 1);
       }
       result.anchors.push_back(anchor);
+      result.members[m].is_anchor = true;
       anchor_points.emplace_back(anchor.library_rt, anchor.run_rt);
     }
     result.anchor_targets = result.anchors.size();
@@ -1627,13 +1655,16 @@ namespace OpenMS::OpenDIA
     {
       const double residual = anchor.run_rt - result.rt_map(anchor.library_rt);
       anchor.used = std::fabs(residual) <= cut;
+      const auto member_index = member_of.at(anchor.precursor_id);
+      result.members[member_index].anchor_used = anchor.used;
+      result.members[member_index].rt_residual_s = residual;
       if (!anchor.used)
       {
         continue;
       }
       rt_residuals.push_back(std::fabs(residual));
-      const auto& member = panel_[member_of.at(anchor.precursor_id)];
-      const auto& candidate = best[member_of.at(anchor.precursor_id)];
+      const auto& member = panel_[member_index];
+      const auto& candidate = best[member_index];
       // Mass errors at the apex spectrum and its two neighbours: the peak core, where most points are signal.
       const std::size_t first_scan = candidate.apex > 0 ? candidate.apex - 1 : 0;
       const std::size_t last_scan = std::min(member.rt.size() - 1, candidate.apex + 1);
@@ -1644,6 +1675,10 @@ namespace OpenMS::OpenDIA
           if (member.intensity[scan][f] > 0.0f)
           {
             ppm_values.push_back(member.ppm[scan][f]);
+            result.members[member_index].ms2_ppm.push_back(member.ppm[scan][f]);
+            result.members[member_index].ms2_intensity.push_back(member.intensity[scan][f]);
+            result.members[member_index].ms2_fragment.push_back(static_cast<std::int32_t>(f));
+            result.members[member_index].ms2_scan_offset.push_back(static_cast<std::int32_t>(scan) - static_cast<std::int32_t>(candidate.apex));
           }
         }
       }
@@ -1901,6 +1936,70 @@ namespace OpenMS::OpenDIA
         << "  \"im\": {\"available\": " << (r.has_im ? "true" : "false") << ", \"intercept_vssc\": " << r.im_intercept
         << ", \"slope\": " << r.im_slope << ", \"sigma_vssc\": " << r.im_sigma << ", \"tolerance_half_width_vssc\": " << r.im_tolerance
         << ", \"points\": " << r.im_points << "}\n}\n";
+  }
+
+  void writeCalibrationParquet(const CalibrationResult& r, const CalibrationOptions& o, const Library& library,
+                               const std::string& run_file_name, const std::string& path)
+  {
+    (void)library;
+    using Column = ArrowIOHelpers::ParquetColumn;
+    using Type = Column::Type;
+    const std::size_t rows = r.members.size();
+    auto text = [&](const std::string& name) { Column c; c.name = name; c.type = Type::UTF8; c.utf8_values.resize(rows); return c; };
+    auto real = [&](const std::string& name) { Column c; c.name = name; c.type = Type::DOUBLE; c.double_values.resize(rows); return c; };
+    auto integer = [&](const std::string& name) { Column c; c.name = name; c.type = Type::INT64; c.int64_values.resize(rows); return c; };
+    auto boolean = [&](const std::string& name) { Column c; c.name = name; c.type = Type::BOOL; c.int64_values.resize(rows); return c; };
+    auto floats = [&](const std::string& name) { Column c; c.name = name; c.type = Type::FLOAT_LIST; c.float_lists.resize(rows); return c; };
+    auto ints = [&](const std::string& name) { Column c; c.name = name; c.type = Type::INT32_LIST; c.int32_lists.resize(rows); return c; };
+    std::vector<Column> columns{text("precursor_id"), text("partner_precursor_id"), real("precursor_mz"), real("library_rt"),
+                                real("library_im_vssc"), boolean("is_decoy"), boolean("present"), real("candidate_rt_s"),
+                                real("candidate_score"), real("candidate_correlation"), real("candidate_cosine"), integer("candidate_fragments"),
+                                real("anchor_q"), boolean("is_anchor"), boolean("anchor_used"), real("rt_residual_s"), floats("ms2_ppm"),
+                                floats("ms2_intensity"), ints("ms2_fragment"), ints("ms2_scan_offset")};
+    for (std::size_t i = 0; i < rows; ++i)
+    {
+      const auto& m = r.members[i];
+      columns[0].utf8_values[i] = m.precursor_id;
+      columns[1].utf8_values[i] = m.partner_precursor_id;
+      columns[2].double_values[i] = m.precursor_mz;
+      columns[3].double_values[i] = m.library_rt;
+      columns[4].double_values[i] = m.library_im;
+      columns[5].int64_values[i] = m.is_decoy;
+      columns[6].int64_values[i] = m.present;
+      columns[7].double_values[i] = m.candidate_rt;
+      columns[8].double_values[i] = m.candidate_score;
+      columns[9].double_values[i] = m.candidate_correlation;
+      columns[10].double_values[i] = m.candidate_cosine;
+      columns[11].int64_values[i] = static_cast<std::int64_t>(m.candidate_fragments);
+      columns[12].double_values[i] = m.anchor_q;
+      columns[13].int64_values[i] = m.is_anchor;
+      columns[14].int64_values[i] = m.anchor_used;
+      columns[15].double_values[i] = m.rt_residual_s;
+      columns[16].float_lists[i] = m.ms2_ppm;
+      columns[17].float_lists[i] = m.ms2_intensity;
+      columns[18].int32_lists[i] = m.ms2_fragment;
+      columns[19].int32_lists[i] = m.ms2_scan_offset;
+    }
+    std::ostringstream json;
+    writeCalibrationJSON(r, o, json);
+    const auto table = ArrowIOHelpers::tableOfColumns(columns, rows, 1);
+    const auto metadata = ArrowIOHelpers::keyValueMetadata({{"opendia_calibration_version", "2"},
+      {"opendia_calibration", json.str()}, {"opendia_run_file_name", run_file_name},
+      {"opendia_openms_version", VersionInfo::getVersion()}, {"opendia_openms_revision", VersionInfo::getRevision()}});
+    const auto output = table->ReplaceSchemaMetadata(metadata);
+    const std::string temporary = path + ".tmp";
+    if (!ArrowIOHelpers::writeTableToParquet(output, temporary))
+    {
+      throw std::runtime_error("Could not write calibration Parquet " + temporary);
+    }
+    std::error_code error;
+    std::filesystem::rename(temporary, path, error);
+    if (error)
+    {
+      std::filesystem::remove(path, error);
+      std::filesystem::rename(temporary, path, error);
+    }
+    if (error) throw std::runtime_error("Could not replace calibration Parquet " + path);
   }
 
   CalibrationRT readCalibrationRT(std::istream& in, const std::string& path)
