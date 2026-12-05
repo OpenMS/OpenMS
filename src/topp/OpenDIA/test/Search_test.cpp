@@ -6,6 +6,7 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include <extraction/ParallelSort.h>
 #include <extraction/Search.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
@@ -17,7 +18,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <functional>
+#include <random>
 #include <initializer_list>
 #include <stdexcept>
 #include <string>
@@ -126,6 +129,38 @@ namespace
   double bell(double rt, double centre, double height = 1000.0)
   {
     return height * std::exp(-0.5 * (rt - centre) * (rt - centre) / 4.0);
+  }
+
+  /// Every field of a candidate (precursor as given), for exact comparisons.
+  std::vector<double> fields(const OpenDIA::SearchCandidate& c, double precursor)
+  {
+    std::vector<double> v{precursor, c.rt_start, c.rt_apex, c.rt_end, c.area, c.apex_intensity, double(c.transition_support), double(c.matched_scans),
+                          c.apex_rt_error_seconds, c.fwhm_seconds, c.coelution, double(c.peak_rank), double(c.peaks_in_window), double(c.im_error),
+                          double(c.ms1_apex), double(c.ms1_correlation), double(c.ms1_scans)};
+    for (std::size_t k = 0; k < c.fragment_apex.size(); ++k) v.push_back(c.fragment_apex[k]), v.push_back(c.fragment_area[k]);
+    for (const float a : c.ms1_area) v.push_back(a);
+    for (double& x : v) if (std::isnan(x)) x = -12345.0;  // NaN == NaN
+    return v;
+  }
+
+  /// Candidates of a search over @p spectra (each row: fields() with the precursor id from @p id).
+  template <typename Search, typename Id>
+  std::vector<std::vector<double>> consume(Search& search, std::vector<MSSpectrum> spectra, Id id)
+  {
+    for (auto& s : spectra) search.consumeSpectrum(s);
+    search.finish();
+    std::vector<std::vector<double>> rows;
+    for (const auto& c : search.candidates()) rows.push_back(fields(c, id(c.precursor)));
+    return rows;
+  }
+
+  MSSpectrum ms1Spectrum(double rt, std::vector<Peak1D> peaks)
+  {
+    MSSpectrum result;
+    result.setMSLevel(1);
+    result.setRT(rt);
+    for (const auto& peak : peaks) result.push_back(peak);
+    return result;
   }
 }
 
@@ -345,6 +380,128 @@ int main()
       require(row.fwhm > 3.0 && row.fwhm < 8.0, "FWHM of a sigma-2 s peak should be about 4.7 s");
       require(std::abs(row.apex_rt_error - (row.apex - (row.id == "late" ? 400.0 : 200.0))) < 1e-9, "apex RT error wrong");
     }
+  }
+
+  // SearchLibrary input: the same candidates as the TransitionQuery input with the precursors in first-appearance
+  // order and each precursor's fragments m/z ascending. The fragments come unsorted and interleaved in the queries.
+  {
+    std::vector<std::string> ids;
+    for (std::size_t c = 0; c < 60; ++c) ids.push_back("q" + std::to_string(c));
+    std::vector<OpenDIA::TransitionQuery> queries;
+    for (std::size_t t = 0; t < 4; ++t)
+    {
+      for (std::size_t c = 0; c < ids.size(); ++c)
+      {
+        const double fragment = 300.0 + static_cast<double>(c) * 0.1 - static_cast<double>(t) * 50.0;
+        queries.push_back({ids[c], 450.0 + static_cast<double>(c % 5), fragment, 20.0 + static_cast<double>(c % 7), c % 4 != 0, 0.0, false, c % 2 == 1, 2});
+      }
+    }
+    OpenDIA::SearchLibrary library;
+    for (std::size_t c = 0; c < ids.size(); ++c)
+    {
+      OpenDIA::SearchPrecursor p;
+      p.precursor_mz = 450.0 + static_cast<double>(c % 5);
+      p.library_rt = 20.0 + static_cast<double>(c % 7);
+      p.has_library_rt = c % 4 != 0;
+      p.is_decoy = c % 2 == 1;
+      p.charge = 2;
+      p.key = static_cast<std::uint32_t>(1000 + c);
+      library.precursors.push_back(p);
+      for (std::size_t t = 4; t-- > 0;) library.fragment_mz.push_back(300.0 + static_cast<double>(c) * 0.1 - static_cast<double>(t) * 50.0);
+      library.fragment_offsets.push_back(library.fragment_mz.size());
+    }
+    std::vector<MSSpectrum> spectra;
+    for (std::size_t scan = 0; scan < 40; ++scan)
+    {
+      const double rt = 10.0 + static_cast<double>(scan);
+      std::vector<Peak1D> peaks;
+      for (std::size_t c = 0; c < ids.size(); ++c)
+        for (std::size_t t = 0; t < 4; ++t)
+          peaks.emplace_back(300.0 + static_cast<double>(c) * 0.1 - static_cast<double>(t) * 50.0, bell(rt, 20.0 + static_cast<double>(c % 7), 100.0 + static_cast<double>(t)));
+      std::sort(peaks.begin(), peaks.end(), [](const Peak1D& a, const Peak1D& b) { return a.getMZ() < b.getMZ(); });
+      spectra.push_back(spectrum(rt, 452.0, peaks));
+      // MS1 isotopes M0..M2 of every precursor (charge 2).
+      std::vector<Peak1D> ms1;
+      for (std::size_t c = 0; c < 5; ++c)
+        for (std::size_t k = 0; k < 3; ++k) ms1.emplace_back(450.0 + static_cast<double>(c) + static_cast<double>(k) * 1.0033548 / 2.0, bell(rt, 20.0, 500.0) + 1.0);
+      std::sort(ms1.begin(), ms1.end(), [](const Peak1D& a, const Peak1D& b) { return a.getMZ() < b.getMZ(); });
+      spectra.push_back(ms1Spectrum(rt + 0.5, ms1));
+    }
+    OpenDIA::SearchOptions options = defaults();
+    options.rt_window_seconds = 15.0;
+    options.ms1_evidence = true;
+    OpenDIA::StreamSearch by_query(queries, options);
+    const auto a = consume(by_query, spectra, [&](std::uint32_t p) { return std::stod(by_query.precursorId(p).substr(1)); });
+    OpenDIA::StreamSearch by_library(library, options);
+    require(by_library.precursorId(0).empty(), "a SearchLibrary search has no precursor ids");
+    const auto b = consume(by_library, spectra, [&](std::uint32_t p) { return double(by_library.precursorKey(p) - 1000); });
+    require(!a.empty() && a == b, "SearchLibrary and TransitionQuery input give other candidates");
+    bool ms1_seen = false;
+    for (const auto& c : by_library.candidates())
+    {
+      require(c.transition_support <= 4 && c.fragment_apex[4] == 0.0f, "fragment slots past the precursor's fragments");
+      ms1_seen = ms1_seen || (c.ms1_area[0] > 0.0f && c.ms1_area[1] > 0.0f && c.ms1_area[2] > 0.0f && c.ms1_scans > 0 && c.ms1_apex > 0.0f);
+    }
+    require(ms1_seen, "MS1 isotope evidence missing");
+    const auto taken = by_library.takeCandidates();
+    require(taken.size() == b.size() && by_library.candidates().empty(), "takeCandidates moves the candidates out");
+
+    // Without MS1 evidence the MS1 spectra are ignored and the MS1 fields stay empty.
+    options.ms1_evidence = false;
+    OpenDIA::StreamSearch no_ms1(library, options);
+    consume(no_ms1, spectra, [](std::uint32_t p) { return double(p); });
+    for (const auto& c : no_ms1.candidates()) require(c.ms1_scans == 0 && c.ms1_area[0] == 0.0f, "MS1 evidence without ms1_evidence");
+
+    // Invalid SearchLibrary input.
+    OpenDIA::SearchLibrary unsorted = library;
+    std::swap(unsorted.fragment_mz[0], unsorted.fragment_mz[1]);
+    require(throws([&] { OpenDIA::StreamSearch search(unsorted, options); }), "fragments out of m/z order accepted");
+    OpenDIA::SearchLibrary bad_offsets = library;
+    bad_offsets.fragment_offsets.back() += 1;
+    require(throws([&] { OpenDIA::StreamSearch search(bad_offsets, options); }), "offsets past the fragments accepted");
+    require(throws([&] { OpenDIA::StreamSearch search(OpenDIA::SearchLibrary{}, options); }), "empty SearchLibrary accepted");
+
+    // Fragment limit: 65535 trace slots per precursor. MS1 evidence uses 3 of them for the isotopes.
+    const auto wide = [&](std::size_t fragments)
+    {
+      OpenDIA::SearchLibrary one;
+      one.precursors.push_back(library.precursors.front());
+      for (std::size_t f = 0; f < fragments; ++f) one.fragment_mz.push_back(200.0 + 0.001 * static_cast<double>(f));
+      one.fragment_offsets = {0, fragments};
+      return one;
+    };
+    options.ms1_evidence = false;
+    { OpenDIA::StreamSearch search(wide(65535), options); }
+    require(throws([&] { OpenDIA::StreamSearch search(wide(65536), options); }), "65536 fragments accepted");
+    options.ms1_evidence = true;
+    { OpenDIA::StreamSearch search(wide(65532), options); }
+    require(throws([&] { OpenDIA::StreamSearch search(wide(65533), options); }), "MS1 isotope slots past the 16-bit slot range accepted");
+  }
+
+  // parallelSort: equals std::sort for a total order, with any thread count, also on blocks of unequal size.
+  {
+    std::mt19937_64 rng(7);
+    std::vector<std::pair<int, std::uint32_t>> values(200003);
+    for (std::uint32_t i = 0; i < values.size(); ++i) values[i] = {static_cast<int>(rng() % 1000), i};
+    std::vector<std::pair<int, std::uint32_t>> expected = values;
+    std::sort(expected.begin(), expected.end());
+    for (const int threads : {1, 3, 4, 8})
+    {
+#ifdef _OPENMP
+      const int original = omp_get_max_threads();
+      omp_set_num_threads(threads);
+#endif
+      std::vector<std::pair<int, std::uint32_t>> sorted = values;
+      OpenDIA::parallelSort(sorted, [](const auto& l, const auto& r) { return l < r; });
+#ifdef _OPENMP
+      omp_set_num_threads(original);
+#endif
+      require(sorted == expected, "parallelSort differs from std::sort");
+      (void)threads;
+    }
+    std::vector<int> small{3, 1, 2};
+    OpenDIA::parallelSort(small, [](int l, int r) { return l < r; });
+    require(small == std::vector<int>({1, 2, 3}), "parallelSort of a small vector");
   }
 
 #ifdef _OPENMP

@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <extraction/Search.h>
+#include <extraction/ParallelSort.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
@@ -20,6 +21,7 @@
 #include <map>
 #include <numeric>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -38,29 +40,45 @@ namespace OpenMS::OpenDIA
         return std::hash<std::string_view>{}(key.first) ^ (std::hash<double>{}(key.second) * 0x9e3779b97f4a7c15ULL);
       }
     };
+
+    /// MS1 isotope queries per precursor (M0..M2). They use the trace slots after the fragment slots.
+    constexpr std::uint32_t MS1_ISOTOPES = 3;
+    static_assert(std::tuple_size_v<decltype(SearchCandidate::ms1_area)> == MS1_ISOTOPES, "one MS1 area per isotope query");
+  }
+
+  namespace
+  {
+    void checkOptions(const SearchOptions& options)
+    {
+      const XicPickerOptions& picker = options.picker;
+      if (!std::isfinite(options.fragment_tolerance_da) || !(options.fragment_tolerance_da > 0.0) ||
+          !std::isfinite(options.fragment_tolerance_ppm) || options.fragment_tolerance_ppm < 0.0 ||
+          !std::isfinite(options.ion_mobility_tolerance_vssc) || !(options.ion_mobility_tolerance_vssc > 0.0) ||
+          !std::isfinite(options.rt_window_seconds) || !(options.rt_window_seconds > 0.0) || options.min_transitions == 0 ||
+          (options.ms1_evidence && (!std::isfinite(options.ms1_tolerance_ppm) || !(options.ms1_tolerance_ppm > 0.0))) ||
+          !std::isfinite(picker.valley_fraction) || !(picker.valley_fraction > 0.0) || picker.valley_fraction > 1.0 ||
+          !std::isfinite(picker.boundary_fraction) || picker.boundary_fraction < 0.0 || !(picker.boundary_fraction < 1.0) ||
+          picker.max_peaks == 0 || !std::isfinite(picker.boundary_half_widths) || picker.boundary_half_widths < 0.0)
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "Search tolerances, the RT window and the minimum transition count must be positive.");
+      }
+    }
   }
 
   StreamSearch::StreamSearch(std::vector<TransitionQuery> queries, SearchOptions options) :
     options_(options)
   {
-    const XicPickerOptions& picker = options_.picker;
-    if (!std::isfinite(options_.fragment_tolerance_da) || !(options_.fragment_tolerance_da > 0.0) ||
-        !std::isfinite(options_.fragment_tolerance_ppm) || options_.fragment_tolerance_ppm < 0.0 ||
-        !std::isfinite(options_.ion_mobility_tolerance_vssc) || !(options_.ion_mobility_tolerance_vssc > 0.0) ||
-        !std::isfinite(options_.rt_window_seconds) || !(options_.rt_window_seconds > 0.0) || options_.min_transitions == 0 ||
-        !std::isfinite(picker.valley_fraction) || !(picker.valley_fraction > 0.0) || picker.valley_fraction > 1.0 ||
-        !std::isfinite(picker.boundary_fraction) || picker.boundary_fraction < 0.0 || !(picker.boundary_fraction < 1.0) ||
-        picker.max_peaks == 0 || !std::isfinite(picker.boundary_half_widths) || picker.boundary_half_widths < 0.0)
-    {
-      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                        "Search tolerances, the RT window and the minimum transition count must be positive.");
-    }
-
-    // Flatten the library into compact candidate/query arrays; candidates are numbered by first appearance.
+    checkOptions(options_);
+    // Group the queries by precursor; precursors are numbered by first appearance.
     std::unordered_map<std::pair<std::string_view, double>, std::size_t, PrecursorKeyHash> candidate_indices;
     candidate_indices.reserve(queries.size() / 4 + 1);
-    candidates_.reserve(queries.size() / 4 + 1);
-    queries_.reserve(queries.size());
+    SearchLibrary library;
+    std::vector<std::pair<std::size_t, double>> fragments;  // (precursor, fragment m/z), input order
+    fragments.reserve(queries.size());
+    std::string_view last_id;
+    double last_mz = 0.0;
+    std::size_t last_index = SIZE_MAX;
     for (auto& query : queries)
     {
       if (query.precursor_id.empty() || !std::isfinite(query.precursor_mz) || !(query.precursor_mz > 0.0) ||
@@ -68,81 +86,153 @@ namespace OpenMS::OpenDIA
       {
         continue;
       }
-      const auto [candidate_it, inserted] = candidate_indices.try_emplace({query.precursor_id, query.precursor_mz}, candidates_.size());
-      const std::size_t candidate_index = candidate_it->second;
+      // Queries of one precursor usually come together: skip the hash lookup for a repeat of the previous key.
+      bool inserted = false;
+      std::size_t candidate_index = last_index;
+      if (last_index == SIZE_MAX || query.precursor_mz != last_mz || query.precursor_id != last_id)
+      {
+        const auto [candidate_it, was_inserted] = candidate_indices.try_emplace({query.precursor_id, query.precursor_mz}, library.precursors.size());
+        candidate_index = candidate_it->second;
+        inserted = was_inserted;
+        last_id = query.precursor_id;
+        last_mz = query.precursor_mz;
+        last_index = candidate_index;
+      }
       if (inserted)
       {
-        Candidate candidate;
-        candidate.id = std::string(query.precursor_id);
-        candidate.precursor_mz = query.precursor_mz;
-        candidate.library_rt = query.library_rt;
-        candidate.has_library_rt = query.has_library_rt;
-        candidate.precursor_im = query.precursor_im;
-        candidate.has_precursor_im = query.has_precursor_im && std::isfinite(query.precursor_im) && query.precursor_im > 0.0;
-        candidate.is_decoy = query.is_decoy;
-        candidates_.push_back(std::move(candidate));
+        SearchPrecursor precursor;
+        precursor.precursor_mz = query.precursor_mz;
+        precursor.library_rt = query.library_rt;
+        precursor.has_library_rt = query.has_library_rt;
+        precursor.precursor_im = query.precursor_im;
+        precursor.has_precursor_im = query.has_precursor_im;
+        precursor.is_decoy = query.is_decoy;
+        precursor.charge = query.charge;
+        precursor.key = static_cast<std::uint32_t>(candidate_index);
+        library.precursors.push_back(precursor);
+        ids_.emplace_back(query.precursor_id);
       }
-      else if (candidates_[candidate_index].is_decoy != query.is_decoy)
+      else if (library.precursors[candidate_index].is_decoy != query.is_decoy)
       {
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                       "Transitions grouped under one precursor have inconsistent target/decoy labels.",
-                                      candidates_[candidate_index].id);
+                                      ids_[candidate_index]);
       }
-      queries_.push_back({query.fragment_mz, candidate_index});
+      fragments.emplace_back(candidate_index, query.fragment_mz);
     }
-    if (queries_.empty())
+    if (fragments.empty())
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                         "The transition library contains no usable fragment queries.");
     }
+    // Each precursor's fragments, m/z ascending (ties in input order).
+    library.fragment_offsets.assign(library.precursors.size() + 1, 0);
+    for (const auto& fragment : fragments) ++library.fragment_offsets[fragment.first + 1];
+    std::partial_sum(library.fragment_offsets.begin(), library.fragment_offsets.end(), library.fragment_offsets.begin());
+    library.fragment_mz.resize(fragments.size());
+    {
+      std::vector<std::size_t> next(library.fragment_offsets.begin(), library.fragment_offsets.end() - 1);
+      for (const auto& fragment : fragments) library.fragment_mz[next[fragment.first]++] = fragment.second;
+    }
+    for (std::size_t c = 0; c < library.precursors.size(); ++c)
+    {
+      std::stable_sort(library.fragment_mz.begin() + static_cast<std::ptrdiff_t>(library.fragment_offsets[c]),
+                       library.fragment_mz.begin() + static_cast<std::ptrdiff_t>(library.fragment_offsets[c + 1]));
+    }
+    init_(std::move(library));
+  }
 
-    // Each candidate's fragment queries, m/z ascending; the position is the trace column (slot).
-    std::sort(queries_.begin(), queries_.end(), [](const Query& lhs, const Query& rhs) { return lhs.fragment_mz < rhs.fragment_mz; });
-    candidate_query_offsets_.assign(candidates_.size() + 1, 0);
-    for (const Query& query : queries_)
+  StreamSearch::StreamSearch(SearchLibrary library, SearchOptions options) :
+    options_(options)
+  {
+    checkOptions(options_);
+    init_(std::move(library));
+  }
+
+  const std::string& StreamSearch::precursorId(std::size_t p) const
+  {
+    static const std::string none;
+    return ids_.empty() ? none : ids_[candidates_[p].key];
+  }
+
+  void StreamSearch::init_(SearchLibrary library)
+  {
+    const std::size_t count = library.precursors.size();
+    if (count == 0 || library.fragment_mz.empty())
     {
-      ++candidate_query_offsets_[query.candidate + 1];
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "The transition library contains no usable fragment queries.");
     }
-    std::partial_sum(candidate_query_offsets_.begin(), candidate_query_offsets_.end(), candidate_query_offsets_.begin());
-    candidate_query_indices_.resize(queries_.size());
-    std::vector<std::size_t> next_query(candidate_query_offsets_.begin(), candidate_query_offsets_.end() - 1);
-    for (std::size_t query_index = 0; query_index < queries_.size(); ++query_index)
+    if (library.fragment_offsets.size() != count + 1 || library.fragment_offsets.front() != 0 ||
+        library.fragment_offsets.back() != library.fragment_mz.size() || count > std::numeric_limits<std::uint32_t>::max())
     {
-      const std::size_t candidate_index = queries_[query_index].candidate;
-      queries_[query_index].slot = static_cast<std::uint32_t>(next_query[candidate_index] - candidate_query_offsets_[candidate_index]);
-      candidate_query_indices_[next_query[candidate_index]++] = query_index;
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Search library offsets do not match its fragments.");
     }
-    for (std::size_t c = 0; c < candidates_.size(); ++c)
+    candidates_.resize(count);
+    // Entry::slot (16 bit) numbers the fragment slots and, with MS1 evidence, the MS1 isotope slots after them.
+    // A precursor has at most 65535 slots.
+    const std::size_t ms1_slots = options_.ms1_evidence ? MS1_ISOTOPES : 0;
+    const std::size_t max_fragments = std::numeric_limits<std::uint16_t>::max() - ms1_slots;
+    bool valid = true;
+    const auto signed_count = static_cast<std::ptrdiff_t>(count);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static, 4096) reduction(&& : valid)
+#endif
+    for (std::ptrdiff_t c = 0; c < signed_count; ++c)
     {
-      if (candidate_query_offsets_[c + 1] - candidate_query_offsets_[c] > std::numeric_limits<std::uint16_t>::max())
+      const SearchPrecursor& p = library.precursors[static_cast<std::size_t>(c)];
+      const std::size_t first = library.fragment_offsets[static_cast<std::size_t>(c)], last = library.fragment_offsets[static_cast<std::size_t>(c) + 1];
+      bool ok = last > first && last <= library.fragment_mz.size() && last - first <= max_fragments &&
+                std::isfinite(p.precursor_mz) && p.precursor_mz > 0.0;
+      for (std::size_t f = first; ok && f < last; ++f)
       {
-        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "A precursor has more than 65535 fragment queries.");
+        const double mz = library.fragment_mz[f];
+        ok = std::isfinite(mz) && mz > 0.0 && (f == first || library.fragment_mz[f - 1] <= mz);
       }
+      valid = valid && ok;
+      Candidate& candidate = candidates_[static_cast<std::size_t>(c)];
+      candidate.key = p.key;
+      candidate.precursor_mz = p.precursor_mz;
+      candidate.library_rt = p.library_rt;
+      candidate.has_library_rt = p.has_library_rt;
+      candidate.precursor_im = p.precursor_im;
+      candidate.has_precursor_im = p.has_precursor_im && std::isfinite(p.precursor_im) && p.precursor_im > 0.0;
+      candidate.is_decoy = p.is_decoy;
+      candidate.charge = p.charge;
     }
-
-    candidates_by_mz_.resize(candidates_.size());
-    std::iota(candidates_by_mz_.begin(), candidates_by_mz_.end(), 0);
-    std::sort(candidates_by_mz_.begin(), candidates_by_mz_.end(), [this](std::size_t lhs, std::size_t rhs)
+    if (!valid)
     {
-      return candidates_[lhs].precursor_mz < candidates_[rhs].precursor_mz;
-    });
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "Every search precursor needs a positive m/z and 1 to " + std::to_string(max_fragments) +
+                                          " positive fragment m/z in ascending order (65535 slots less " + std::to_string(ms1_slots) +
+                                          " MS1 isotope slots).");
+    }
+    fragment_mz_ = std::move(library.fragment_mz);
+    candidate_query_offsets_ = std::move(library.fragment_offsets);
+    std::vector<SearchPrecursor>().swap(library.precursors);
+
+    // By precursor m/z (std::sort of the indices: the same order as before the SearchLibrary input).
+    {
+      std::vector<std::pair<double, std::size_t>> by_mz(count);
+      for (std::size_t c = 0; c < count; ++c) by_mz[c] = {candidates_[c].precursor_mz, c};
+      std::sort(by_mz.begin(), by_mz.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+      candidates_by_mz_.resize(count);
+      for (std::size_t c = 0; c < count; ++c) candidates_by_mz_[c] = by_mz[c].second;
+    }
 
     batch_cells_.reserve(MAX_BATCH_CELLS);
     grid_points_.reserve(65536);
-    entries_.resize(candidates_.size());
-    candidate_lanes_.resize(candidates_.size());
-    // Close schedule: a candidate is complete once the stream has passed the end of its RT window.
-    close_order_.resize(candidates_.size());
-    std::iota(close_order_.begin(), close_order_.end(), 0);
-    std::stable_sort(close_order_.begin(), close_order_.end(), [this](std::size_t lhs, std::size_t rhs)
+    entries_.resize(count);
+    candidate_lanes_.resize(count);
+    // Close schedule: a candidate is complete once the stream has passed the end of its RT window (ties by index).
     {
-      const auto end = [this](std::size_t c)
-      {
-        return candidates_[c].has_library_rt ? candidates_[c].library_rt + options_.rt_window_seconds
-                                             : std::numeric_limits<double>::infinity();
-      };
-      return end(lhs) < end(rhs);
-    });
+      std::vector<std::pair<double, std::size_t>> by_end(count);
+      for (std::size_t c = 0; c < count; ++c)
+        by_end[c] = {candidates_[c].has_library_rt ? candidates_[c].library_rt + options_.rt_window_seconds : std::numeric_limits<double>::infinity(), c};
+      parallelSort(by_end, [](const auto& lhs, const auto& rhs) { return lhs < rhs; });
+      close_order_.resize(count);
+      for (std::size_t c = 0; c < count; ++c) close_order_[c] = by_end[c].second;
+    }
   }
 
   void StreamSearch::consumeSpectrum(MSSpectrum& spectrum)
@@ -172,8 +262,9 @@ namespace OpenMS::OpenDIA
 
   void StreamSearch::consumeSpectrum_(const MSSpectrum& spectrum)
   {
+    const bool ms1 = options_.ms1_evidence && spectrum.getMSLevel() == 1;
     // An empty MS2 scan carries no match but is still a native trace point (a zero).
-    if (spectrum.getMSLevel() != 2 || spectrum.getPrecursors().empty())
+    if (!ms1 && (spectrum.getMSLevel() != 2 || spectrum.getPrecursors().empty()))
     {
       return;
     }
@@ -182,6 +273,13 @@ namespace OpenMS::OpenDIA
     {
       return;
     }
+    if (rt < last_consumed_rt_)
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                    "Input spectra must be delivered in non-decreasing retention-time order.",
+                                    std::to_string(rt));
+    }
+    last_consumed_rt_ = rt;
 
     std::vector<std::pair<double, double>> isolation_windows;
     for (const Precursor& precursor : spectrum.getPrecursors())
@@ -196,7 +294,7 @@ namespace OpenMS::OpenDIA
       }
       isolation_windows.emplace_back(center - lower_offset, center + upper_offset);
     }
-    if (isolation_windows.empty())
+    if (!ms1 && isolation_windows.empty())
     {
       return;
     }
@@ -253,12 +351,26 @@ namespace OpenMS::OpenDIA
       }
     }
 
-    const auto [lane_it, inserted] = lane_indices_.try_emplace(isolation_windows, grid_lanes_.size());
-    const std::size_t lane_index = lane_it->second;
-    if (inserted)
+    std::size_t lane_index = ms1_lane_;
+    if (ms1 && ms1_lane_ == SIZE_MAX)
     {
-      grid_lanes_.push_back({std::move(isolation_windows), {}, 0, {}, {}});
-      prepareLane_(grid_lanes_.back(), static_cast<std::uint32_t>(lane_index));
+      const auto t_lane = std::chrono::steady_clock::now();
+      lane_index = ms1_lane_ = grid_lanes_.size();
+      grid_lanes_.push_back({{}, {}, 0, {}, {}});
+      prepareLane_(grid_lanes_.back(), static_cast<std::uint32_t>(lane_index), true);
+      lanes_s_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_lane).count();
+    }
+    else if (!ms1)
+    {
+      const auto [lane_it, inserted] = lane_indices_.try_emplace(isolation_windows, grid_lanes_.size());
+      lane_index = lane_it->second;
+      if (inserted)
+      {
+        const auto t_lane = std::chrono::steady_clock::now();
+        grid_lanes_.push_back({std::move(isolation_windows), {}, 0, {}, {}});
+        prepareLane_(grid_lanes_.back(), static_cast<std::uint32_t>(lane_index));
+        lanes_s_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_lane).count();
+      }
     }
 
     GridCell cell;
@@ -278,18 +390,35 @@ namespace OpenMS::OpenDIA
     }
     const auto t_points = std::chrono::steady_clock::now();
     cell.point_begin = grid_points_.size();
-    grid_points_.reserve(grid_points_.size() + spectrum.size());
-    for (std::size_t peak_index = 0; peak_index < spectrum.size(); ++peak_index)
+    // Copy in parallel by peak index (a diaPASEF frame has millions of points), then drop the rare unusable points.
     {
-      const auto& peak = spectrum[peak_index];
-      const double peak_mz = peak.getMZ();
-      const double peak_intensity = peak.getIntensity();
-      if (!std::isfinite(peak_mz) || peak_mz < 0.0 || !std::isfinite(peak_intensity))
+      const std::size_t count = spectrum.size();
+      if (grid_points_.capacity() < cell.point_begin + count) grid_points_.reserve(std::max(2 * grid_points_.capacity(), cell.point_begin + count));
+      grid_points_.resize(cell.point_begin + count);
+      GridPoint* out = grid_points_.data() + cell.point_begin;
+      const bool per_peak_im = cell.has_per_peak_im;
+      std::size_t unusable = 0;
+      const auto signed_count = static_cast<std::ptrdiff_t>(count);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) reduction(+ : unusable) if(count >= 65536)
+#endif
+      for (std::ptrdiff_t i = 0; i < signed_count; ++i)
       {
-        continue;
+        const auto& peak = spectrum[static_cast<std::size_t>(i)];
+        const double peak_mz = peak.getMZ();
+        const double peak_intensity = peak.getIntensity();
+        const float peak_im = per_peak_im ? (*im_values)[static_cast<std::size_t>(i)] : -1.0f;
+        out[i] = {peak_mz, peak_intensity, peak_im};
+        if (!std::isfinite(peak_mz) || peak_mz < 0.0 || !std::isfinite(peak_intensity)) ++unusable;
       }
-      const float peak_im = im_values != nullptr ? (*im_values)[peak_index] : -1.0f;
-      grid_points_.push_back({peak_mz, peak_intensity, cell.has_per_peak_im ? peak_im : -1.0f});
+      if (unusable > 0)
+      {
+        const auto end = std::remove_if(grid_points_.begin() + static_cast<std::ptrdiff_t>(cell.point_begin), grid_points_.end(), [](const GridPoint& p)
+        {
+          return !std::isfinite(p.mz) || p.mz < 0.0 || !std::isfinite(p.intensity);
+        });
+        grid_points_.erase(end, grid_points_.end());
+      }
     }
     cell.point_end = grid_points_.size();
     points_s_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_points).count();
@@ -301,10 +430,15 @@ namespace OpenMS::OpenDIA
     }
   }
 
-  void StreamSearch::prepareLane_(GridLane& lane, std::uint32_t lane_index)
+  void StreamSearch::prepareLane_(GridLane& lane, std::uint32_t lane_index, bool ms1)
   {
     // The lane's candidates (precursor m/z inside an isolation window, inclusive), by library RT.
     std::vector<std::size_t> members;
+    if (ms1)
+    {
+      for (std::size_t c = 0; c < candidates_.size(); ++c)
+        if (candidates_[c].charge > 0) members.push_back(c);
+    }
     for (const auto& [low_mz, high_mz] : lane.isolation_windows)
     {
       auto candidate = std::lower_bound(candidates_by_mz_.begin(), candidates_by_mz_.end(), low_mz,
@@ -315,16 +449,50 @@ namespace OpenMS::OpenDIA
         candidate_lanes_[*candidate].push_back(lane_index);
       }
     }
-    std::stable_partition(members.begin(), members.end(), [this](std::size_t c) { return candidates_[c].has_library_rt; });
+    // Timed candidates by library RT, then the untimed ones; ties keep the member order.
+    {
+      std::vector<std::tuple<bool, double, std::size_t>> order(members.size());  // (untimed, RT, member position)
+      for (std::size_t m = 0; m < members.size(); ++m)
+      {
+        const Candidate& candidate = candidates_[members[m]];
+        order[m] = {!candidate.has_library_rt, candidate.has_library_rt ? candidate.library_rt : 0.0, m};
+      }
+      parallelSort(order, [](const auto& lhs, const auto& rhs) { return lhs < rhs; });
+      std::vector<std::size_t> sorted(members.size());
+      for (std::size_t m = 0; m < members.size(); ++m) sorted[m] = members[std::get<2>(order[m])];
+      members.swap(sorted);
+    }
     const auto timed_end = std::find_if(members.begin(), members.end(), [this](std::size_t c) { return !candidates_[c].has_library_rt; });
-    std::stable_sort(members.begin(), timed_end, [this](std::size_t lhs, std::size_t rhs) { return candidates_[lhs].library_rt < candidates_[rhs].library_rt; });
     const std::size_t timed = static_cast<std::size_t>(timed_end - members.begin());
 
     // Chunks of CANDIDATES_PER_CHUNK consecutive candidates; timed and untimed candidates never share a chunk.
+    const std::size_t timed_chunks = (timed + CANDIDATES_PER_CHUNK - 1) / CANDIDATES_PER_CHUNK;
+    const std::size_t chunk_count = timed_chunks + (members.size() - timed + CANDIDATES_PER_CHUNK - 1) / CANDIDATES_PER_CHUNK;
+    const std::size_t first_chunk = lane.chunks.size();
+    lane.chunks.resize(first_chunk + chunk_count);
+    lane.timed_chunks = first_chunk + timed_chunks;
     const double window = options_.rt_window_seconds;
-    const auto addChunk = [&](std::size_t first, std::size_t last, bool is_timed)
+    for (std::size_t index = 0; index < chunk_count; ++index)
     {
-      Chunk chunk;
+      const bool is_timed = index < timed_chunks;
+      const std::size_t first = is_timed ? index * CANDIDATES_PER_CHUNK : timed + (index - timed_chunks) * CANDIDATES_PER_CHUNK;
+      const std::size_t last = std::min(is_timed ? timed : members.size(), first + CANDIDATES_PER_CHUNK);
+      std::size_t query_count = 0;
+      for (std::size_t m = first; m < last; ++m)
+        query_count += ms1 ? 3 : candidate_query_offsets_[members[m] + 1] - candidate_query_offsets_[members[m]];
+      lane.chunks[first_chunk + index].queries.reserve(query_count);
+    }
+    const auto signed_chunks = static_cast<std::ptrdiff_t>(chunk_count);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 16)
+#endif
+    for (std::ptrdiff_t k = 0; k < signed_chunks; ++k)
+    {
+      const std::size_t index = static_cast<std::size_t>(k);
+      const bool is_timed = index < timed_chunks;
+      const std::size_t first = is_timed ? index * CANDIDATES_PER_CHUNK : timed + (index - timed_chunks) * CANDIDATES_PER_CHUNK;
+      const std::size_t last = std::min(is_timed ? timed : members.size(), first + CANDIDATES_PER_CHUNK);
+      Chunk& chunk = lane.chunks[first_chunk + index];
       if (is_timed)
       {
         // Conservative open range (1 ms margin against rounding); the exact window test is per query.
@@ -340,34 +508,37 @@ namespace OpenMS::OpenDIA
       {
         const std::size_t c = members[m];
         const Candidate& candidate = candidates_[c];
-        for (std::size_t q = candidate_query_offsets_[c]; q < candidate_query_offsets_[c + 1]; ++q)
+        LaneQuery lane_query;
+        lane_query.library_rt = candidate.library_rt;
+        lane_query.precursor_im = candidate.precursor_im;
+        lane_query.candidate = static_cast<std::uint32_t>(c);
+        lane_query.has_library_rt = candidate.has_library_rt;
+        lane_query.has_precursor_im = candidate.has_precursor_im;
+        const std::size_t begin = candidate_query_offsets_[c], end = candidate_query_offsets_[c + 1];
+        if (ms1)
         {
-          const std::size_t query_index = candidate_query_indices_[q];
-          const Query& query = queries_[query_index];
-          LaneQuery lane_query;
-          lane_query.low_mz = query.fragment_mz - halfWidth_(query.fragment_mz);
-          lane_query.high_mz = query.fragment_mz + halfWidth_(query.fragment_mz);
-          lane_query.library_rt = candidate.library_rt;
-          lane_query.precursor_im = candidate.precursor_im;
-          lane_query.candidate = static_cast<std::uint32_t>(c);
-          lane_query.slot = query.slot;
-          lane_query.has_library_rt = candidate.has_library_rt;
-          lane_query.has_precursor_im = candidate.has_precursor_im;
+          const std::uint32_t fragments = static_cast<std::uint32_t>(end - begin);
+          for (std::uint32_t k2 = 0; k2 < MS1_ISOTOPES; ++k2)
+          {
+            const double mz = candidate.precursor_mz + k2 * 1.0033548 / candidate.charge, half = mz * options_.ms1_tolerance_ppm * 1e-6;
+            lane_query.low_mz = mz - half;
+            lane_query.high_mz = mz + half;
+            lane_query.slot = fragments + k2;
+            chunk.queries.push_back(lane_query);
+          }
+          continue;
+        }
+        for (std::size_t q = begin; q < end; ++q)
+        {
+          const double mz = fragment_mz_[q];
+          lane_query.low_mz = mz - halfWidth_(mz);
+          lane_query.high_mz = mz + halfWidth_(mz);
+          lane_query.slot = static_cast<std::uint32_t>(q - begin);
           chunk.queries.push_back(lane_query);
         }
       }
       // The point cursor of a chunk only moves forward, so its queries are walked by lower bound.
       std::stable_sort(chunk.queries.begin(), chunk.queries.end(), [](const LaneQuery& lhs, const LaneQuery& rhs) { return lhs.low_mz < rhs.low_mz; });
-      lane.chunks.push_back(std::move(chunk));
-    };
-    for (std::size_t first = 0; first < timed; first += CANDIDATES_PER_CHUNK)
-    {
-      addChunk(first, std::min(timed, first + CANDIDATES_PER_CHUNK), true);
-    }
-    lane.timed_chunks = lane.chunks.size();
-    for (std::size_t first = timed; first < members.size(); first += CANDIDATES_PER_CHUNK)
-    {
-      addChunk(first, std::min(members.size(), first + CANDIDATES_PER_CHUNK), false);
     }
   }
 
@@ -382,9 +553,18 @@ namespace OpenMS::OpenDIA
                                    [](const GridPoint& point, double mz) { return point.mz < mz; });
     for (const LaneQuery& query : chunk.queries)
     {
-      while (cursor != points_end && cursor->mz < query.low_mz)
+      // Galloping search: a chunk's queries can be sparse against a dense spectrum (MS1, timsTOF frames).
+      if (cursor != points_end && cursor->mz < query.low_mz)
       {
-        ++cursor;
+        std::ptrdiff_t step = 1;
+        auto low = cursor;
+        while (points_end - low > step && (low + step)->mz < query.low_mz)
+        {
+          low += step;
+          step *= 2;
+        }
+        const auto high = points_end - low > step ? low + step + 1 : points_end;
+        cursor = std::lower_bound(low, high, query.low_mz, [](const GridPoint& point, double mz) { return point.mz < mz; });
       }
       if (cursor == points_end)
       {
@@ -397,8 +577,8 @@ namespace OpenMS::OpenDIA
       // The sum over all points inside the m/z (and, when both sides have it, 1/K0) window, in m/z order. A diaPASEF
       // frame has one fragment as many points (mobility scans and TOF bins); the extraction grid and the calibration
       // also sum them. A centroided spectrum usually has one point in the window.
-      double intensity = 0.0;
-      bool matched = false;
+      double intensity = 0.0, im_sum = 0.0;
+      bool matched = false, has_im = false;
       for (auto point = cursor; point != points_end && point->mz <= query.high_mz; ++point)
       {
         if (query.has_precursor_im && has_peak_im)
@@ -408,13 +588,17 @@ namespace OpenMS::OpenDIA
           {
             continue;
           }
+          im_sum += point->intensity * (peak_im - query.precursor_im);
+          has_im = true;
         }
         intensity += point->intensity;
         matched = true;
       }
       if (matched)
       {
-        matches.push_back({query.candidate, {cell.id, static_cast<std::uint16_t>(query.slot), static_cast<float>(intensity)}});
+        const std::int16_t im_offset = has_im && intensity > 0.0
+          ? static_cast<std::int16_t>(std::clamp(std::lround(im_sum / intensity * 1e4), -32767L, 32767L)) : std::int16_t(INT16_MIN);
+        matches.push_back({query.candidate, {cell.id, static_cast<std::uint16_t>(query.slot), im_offset, static_cast<float>(intensity)}});
       }
     }
   }
@@ -555,7 +739,7 @@ namespace OpenMS::OpenDIA
   std::string StreamSearch::timing() const
   {
     return " points_s=" + std::to_string(points_s_) + " sort_s=" + std::to_string(sort_s_) + " match_s=" + std::to_string(match_s_) +
-           " merge_s=" + std::to_string(merge_s_) + " pick_s=" + std::to_string(pick_s_);
+           " merge_s=" + std::to_string(merge_s_) + " pick_s=" + std::to_string(pick_s_) + " lanes_s=" + std::to_string(lanes_s_);
   }
 
   void StreamSearch::closeCandidates_(std::size_t end)
@@ -648,6 +832,70 @@ namespace OpenMS::OpenDIA
       c.coelution = peak.coelution;
       c.peak_rank = static_cast<std::uint16_t>(rank);
       c.peaks_in_window = static_cast<std::uint16_t>(peaks_found);
+      for (std::size_t k = 0; k < std::min<std::size_t>(fragments, c.fragment_apex.size()); ++k)
+      {
+        float apex = 0.0f, area = 0.0f;
+        for (std::size_t s = peak.apex == 0 ? 0 : peak.apex - 1; s <= std::min(peak.apex + 1, cells.size() - 1); ++s)
+          apex = std::max(apex, std::max(0.0f, matrix[s * fragments + k]));
+        for (std::size_t s = peak.left; s <= peak.right; ++s) area += std::max(0.0f, matrix[s * fragments + k]);
+        c.fragment_apex[k] = apex;
+        c.fragment_area[k] = area;
+      }
+      // 1/K0 error: fragment matches at the apex scan or next to it.
+      {
+        const std::size_t lo = peak.apex == 0 ? 0 : peak.apex - 1, hi = std::min(peak.apex + 1, cells.size() - 1);
+        double w = 0.0, sum = 0.0;
+        for (const Entry& entry : entries)
+        {
+          if (entry.slot >= fragments || entry.im_offset == INT16_MIN || entry.cell < cells[lo].first || entry.cell > cells[hi].first) continue;
+          w += entry.intensity;
+          sum += entry.intensity * entry.im_offset * 1e-4;
+        }
+        if (w > 0.0) c.im_error = static_cast<float>(sum / w);
+      }
+      if (ms1_lane_ != SIZE_MAX)
+      {
+        // MS1 scans inside the peak, with the summed fragment trace at the nearest MS2 scan.
+        const GridLane& lane = grid_lanes_[ms1_lane_];
+        std::vector<std::pair<double, std::array<float, 3>>> scans;  // (RT, M0..M2), by RT
+        const auto first = std::lower_bound(lane.cell_rts.begin(), lane.cell_rts.end(), start_rt);
+        const auto last = std::upper_bound(first, lane.cell_rts.end(), end_rt);
+        for (auto it = first; it != last; ++it) scans.push_back({*it, {0.0f, 0.0f, 0.0f}});
+        if (!scans.empty())
+        {
+          const std::uint32_t first_id = lane.cell_ids[static_cast<std::size_t>(first - lane.cell_rts.begin())];
+          for (const Entry& entry : entries)
+          {
+            if (entry.slot < fragments) continue;
+            const auto id = std::lower_bound(lane.cell_ids.begin(), lane.cell_ids.end(), entry.cell);
+            if (id == lane.cell_ids.end() || *id != entry.cell || entry.cell < first_id) continue;
+            const std::size_t s = static_cast<std::size_t>(id - lane.cell_ids.begin()) - static_cast<std::size_t>(first - lane.cell_rts.begin());
+            if (s < scans.size()) scans[s].second[entry.slot - fragments] += entry.intensity;
+          }
+          double best = std::numeric_limits<double>::infinity();
+          std::vector<double> x, y;
+          for (const auto& [rt, iso] : scans)
+          {
+            for (std::size_t k = 0; k < MS1_ISOTOPES; ++k) c.ms1_area[k] += iso[k];
+            if (std::abs(rt - apex_rt) < best) { best = std::abs(rt - apex_rt); c.ms1_apex = iso[0]; }
+            const auto near = std::lower_bound(rts.begin() + static_cast<std::ptrdiff_t>(peak.left), rts.begin() + static_cast<std::ptrdiff_t>(peak.right) + 1, rt);
+            std::size_t row = static_cast<std::size_t>(near - rts.begin());
+            if (row > peak.right || (row > peak.left && rt - rts[row - 1] < rts[row] - rt)) row -= 1;
+            double frag = 0.0;
+            for (std::size_t k = 0; k < fragments; ++k) frag += std::max(0.0f, matrix[row * fragments + k]);
+            x.push_back(iso[0]);
+            y.push_back(frag);
+          }
+          c.ms1_scans = static_cast<std::uint16_t>(std::min<std::size_t>(scans.size(), 65535));
+          if (x.size() >= 3)
+          {
+            const double mx = std::accumulate(x.begin(), x.end(), 0.0) / x.size(), my = std::accumulate(y.begin(), y.end(), 0.0) / y.size();
+            double sxy = 0, sxx = 0, syy = 0;
+            for (std::size_t i = 0; i < x.size(); ++i) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) * (x[i] - mx); syy += (y[i] - my) * (y[i] - my); }
+            if (sxx > 0 && syy > 0) c.ms1_correlation = static_cast<float>(sxy / std::sqrt(sxx * syy));
+          }
+        }
+      }
       kept.push_back(c);
     }
   }
