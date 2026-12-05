@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 #include <calibration/Calibration.h>
 
+#include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/METADATA/Precursor.h>
@@ -14,10 +15,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 #include <string>
 
 using namespace OpenMS;
@@ -381,6 +385,7 @@ int main()
   std::ostringstream json;
   OpenDIA::writeCalibrationJSON(result, options, json);
   require(json.str().find("\"offset_ppm\"") != std::string::npos, "JSON output");
+  require(json.str().find("\"version\": 2,") != std::string::npos, "JSON version 2");
 
   // The JSON reads back to the models used for extraction.
   {
@@ -393,6 +398,73 @@ int main()
             "JSON round trip of the RT and IM tolerances");
     for (double library_rt : {10.0, 50.0, 90.0})
       require(near(read.map(library_rt), result.runRT(library_rt)), "JSON round trip of the RT map");
+  }
+
+  // The Parquet sidecar has one row per panel member, the model JSON in the footer, and the same bytes for the same input.
+  {
+    const std::string path = "OpenDIACalibration_test.calibration.parquet";
+    const auto bytes = [](const std::string& file) {
+      std::ifstream in(file, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    OpenDIA::writeCalibrationParquet(result, options, "synthetic.mzML", path);
+    const std::string first = bytes(path);
+    OpenDIA::writeCalibrationParquet(result, options, "synthetic.mzML", path);
+    require(!first.empty() && bytes(path) == first, "calibration Parquet is deterministic");
+
+    const OpenMS::ArrowIOHelpers::ParquetColumnReader reader(path);
+    const std::size_t rows = reader.rows();
+    require(rows == result.members.size() && !result.members.empty() && reader.fieldIndex("ms2_ppm").has_value(),
+            "one Parquet row per panel member");
+    std::vector<OpenMS::Size> wanted;
+    for (const char* name : {"precursor_id", "partner_precursor_id", "is_decoy", "is_anchor", "anchor_used"})
+    {
+      require(reader.fieldIndex(name).has_value(), std::string("column ") + name);
+      wanted.push_back(*reader.fieldIndex(name));
+    }
+    std::vector<std::string> ids, partners;
+    std::vector<OpenMS::Int64> decoy, is_anchor, used;
+    for (OpenMS::Size group = 0; group < reader.rowGroups(); ++group)
+    {
+      const auto columns = reader.readRowGroup(group, wanted);
+      for (std::size_t i = 0; i < columns[0].string_offsets.size() - 1; ++i)
+      {
+        ids.emplace_back(columns[0].string(i));
+        partners.emplace_back(columns[1].string(i));
+      }
+      decoy.insert(decoy.end(), columns[2].int64_values.begin(), columns[2].int64_values.end());
+      is_anchor.insert(is_anchor.end(), columns[3].int64_values.begin(), columns[3].int64_values.end());
+      used.insert(used.end(), columns[4].int64_values.begin(), columns[4].int64_values.end());
+    }
+    std::unordered_map<std::string, std::size_t> row_of;
+    for (std::size_t i = 0; i < ids.size(); ++i) row_of[ids[i]] = i;
+    std::size_t anchors = 0, anchors_used = 0, points = 0;
+    for (std::size_t i = 0; i < rows; ++i)
+    {
+      const auto partner = row_of.find(partners[i]);
+      require(partner != row_of.end() && partners[partner->second] == ids[i] && decoy[partner->second] != decoy[i],
+              "target-decoy partners are mutual");
+      require(!used[i] || is_anchor[i], "only anchors are used");
+      anchors += is_anchor[i] != 0;
+      anchors_used += used[i] != 0;
+      points += result.members[i].ms2_ppm.size();
+      require(result.members[i].ms2_ppm.size() == result.members[i].ms2_fragment.size(), "fragment mass error lists align");
+    }
+    require(anchors == result.anchor_targets, "anchor rows " + std::to_string(anchors));
+    require(anchors_used == result.rt_map.anchors, "used anchor rows " + std::to_string(anchors_used));
+    require(points == result.ms2_points, "fragment mass error points " + std::to_string(points));
+
+    const auto metadata = reader.metadata();
+    require(metadata.at("opendia_calibration_version") == "2", "footer version");
+    require(metadata.at("opendia_run_file_name") == "synthetic.mzML", "footer run file name");
+    std::istringstream footer(metadata.at("opendia_calibration"));
+    const OpenDIA::CalibrationRT read = OpenDIA::readCalibrationRT(footer, "footer");
+    const auto near = [](double a, double b) { return std::fabs(a - b) <= 1e-6 * std::max(1.0, std::fabs(b)); };
+    require(read.has_ms2 && near(read.ms2_offset_ppm, result.ms2_offset_ppm) && near(read.ms2_tolerance_ppm, result.ms2_tolerance_ppm) &&
+            read.has_im && near(read.im_tolerance, result.im_tolerance) && near(read.tolerance_s, result.rt_tolerance_s),
+            "footer models equal the fitted models");
+    for (double library_rt : {10.0, 50.0, 90.0})
+      require(near(read.map(library_rt), result.runRT(library_rt)), "footer RT map equals the fitted map");
   }
 
   // A single-knot RT map (all anchors pooled into one isotonic block) reads back. Empty and mismatched knots fail.
