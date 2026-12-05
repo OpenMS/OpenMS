@@ -212,7 +212,9 @@ fragment MS2 channels. When the library annotates a fragment, its MS2 channel ha
 (for example `y7^1`), so viewers can label it the same way in every run. OpenDIA rebuilds this annotation from the
 fragment type, ordinal and charge of the library. It does not copy the `ANNOTATION` column of a PQP, so a neutral loss
 that is not in the fragment type (for example a PQP with `TYPE` `y` for `y7-H2O`) is not shown. Precursor MS1 channels,
-fragments without a type and fragments of an unrecognized type have a null `ANNOTATION`. This is optional additional I/O, not another scoring pass. Without the flag there is no
+fragments without a type and fragments of an unrecognized type have a null `ANNOTATION`. OpenDIA normalises the fragment
+type of a PQP and of a Parquet library in the same way (for example `b-H20` becomes `b-H2O`).
+This is optional additional I/O, not another scoring pass. Without the flag there is no
 peak-map extraction overhead. XIPM is separate from QPX for now, with candidate identifiers linking the evidence.
 
 **Raw files** need a .NET 8 runtime (set `DOTNET_ROOT` if it is not in a standard location); mzML works without it.

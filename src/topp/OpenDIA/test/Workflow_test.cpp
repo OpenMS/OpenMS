@@ -440,6 +440,27 @@ int main(int argc, char** argv)
       require(p.id.data() == search_only.index.find(p.id)->first.data(), "ID views own index after source destruction/reset");
     }
   }
+  {
+    // A Parquet library can hold any fragment type. A recognized type is normalised, and another type has no annotation.
+    auto types = synthetic(false, 7);
+    for (auto& t : types.transitions)
+    {
+      if (t.transition_name == "1") t.fragment_type = "foo";
+      if (t.transition_name == "1001") t.fragment_type = "b-H20";
+    }
+    const auto path = (dir / "types.parquet").string();
+    writeParquetLibrary(types, path);
+    const auto lib = AnalysisLibrary::read(path);
+    const auto annotation = [&](std::int64_t transition)
+    {
+      const auto f = std::find_if(lib.fragments.begin(), lib.fragments.end(), [&](const auto& x) { return x.transition == transition; });
+      require(f != lib.fragments.end(), "fragment of the library");
+      return lib.annotation(static_cast<std::size_t>(f - lib.fragments.begin()));
+    };
+    // Transitions 1, 1001 and 2001: fragments 0 (y1^2), 1 (b2^1) and 2 (y3^1) of precursor 101.
+    require(annotation(1).empty() && annotation(1001) == "b-H2O2^1" && annotation(2001) == "y3^1",
+            "fragment annotations of a Parquet library with an unrecognized type");
+  }
   if (argc > 2)
   {
     // IPF library (OpenSwathAssayGenerator -enable_ipf): 19 target precursors, 114 detecting and 2326 identifying
