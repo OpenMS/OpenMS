@@ -1939,10 +1939,9 @@ namespace OpenMS::OpenDIA
         << ", \"points\": " << r.im_points << "}\n}\n";
   }
 
-  void writeCalibrationParquet(const CalibrationResult& r, const CalibrationOptions& o, const Library& library,
+  void writeCalibrationParquet(const CalibrationResult& r, const CalibrationOptions& o,
                                const std::string& run_file_name, const std::string& path)
   {
-    (void)library;
     using Column = ArrowIOHelpers::ParquetColumn;
     using Type = Column::Type;
     const std::size_t rows = r.members.size();

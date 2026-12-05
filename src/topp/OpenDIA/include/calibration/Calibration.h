@@ -397,7 +397,7 @@ namespace OpenMS::OpenDIA
   /// Write @p result as JSON (units in keys) to @p out.
   void writeCalibrationJSON(const CalibrationResult& result, const CalibrationOptions& options, std::ostream& out);
 
-  void writeCalibrationParquet(const CalibrationResult& result, const CalibrationOptions& options, const Library& library,
+  void writeCalibrationParquet(const CalibrationResult& result, const CalibrationOptions& options,
                                const std::string& run_file_name, const std::string& path);
 
   /** @brief Models read back from a calibration JSON written by writeCalibrationJSON(). */
