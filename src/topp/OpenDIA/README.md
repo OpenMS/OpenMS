@@ -208,8 +208,9 @@ library's predicted fragment intensities are never presented as measured fragmen
 the run-local cache is still available. `-report:peakmaps_q` selects run-level precursor winners (default 0.01),
 `-report:peakmaps_rt_padding` adds seconds around each winning RT boundary (default 15), and `-report:peakmaps_decoys` includes
 passing decoys. Maps contain actual m/z, RT, available mobility and intensity samples for precursor MS1 and search
-fragment MS2 channels. Each MS2 channel has the library annotation of its fragment in `ANNOTATION` (for example
-`y7^1`), so viewers can label it the same way in every run. This is optional additional I/O, not another scoring pass. Without the flag there is no
+fragment MS2 channels. When the library annotates a fragment, its MS2 channel has that annotation in `ANNOTATION`
+(for example `y7^1`), so viewers can label it the same way in every run. Precursor MS1 channels and fragments
+without an annotation have a null `ANNOTATION`. This is optional additional I/O, not another scoring pass. Without the flag there is no
 peak-map extraction overhead. XIPM is separate from QPX for now, with candidate identifiers linking the evidence.
 
 **Raw files** need a .NET 8 runtime (set `DOTNET_ROOT` if it is not in a standard location); mzML works without it.
