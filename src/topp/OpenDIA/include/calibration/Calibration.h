@@ -128,6 +128,29 @@ namespace OpenMS::OpenDIA
     std::vector<std::array<float, 6>> trace; ///< Fragment intensities per stored spectrum (unused fragments are 0).
   };
 
+  struct CalibrationMemberRecord
+  {
+    std::string precursor_id;
+    std::string partner_precursor_id;
+    double precursor_mz = 0.0;
+    double library_rt = 0.0;
+    double library_im = 0.0;
+    bool is_decoy = false;
+    bool present = false;
+    double candidate_rt = 0.0;
+    double candidate_im = 0.0; ///< Median 1/K0 of the best candidate's apex fragment centroids; 0 without mobility data.
+    double candidate_score = 0.0;
+    double candidate_correlation = 0.0;
+    double candidate_cosine = 0.0;
+    std::size_t candidate_fragments = 0;
+    double anchor_q = 1.0;
+    bool is_anchor = false;
+    bool anchor_used = false;
+    double rt_residual_s = 0.0;
+    std::vector<float> ms2_ppm, ms2_intensity;
+    std::vector<std::int32_t> ms2_fragment, ms2_scan_offset;
+  };
+
   /** @brief Data-driven fragment mass tolerance: signal (two-Gaussian scale mixture) plus uniform background, in ppm. */
   struct MassToleranceFit
   {
@@ -191,6 +214,7 @@ namespace OpenMS::OpenDIA
     double im_sigma = 0.0, im_tolerance = 0.0;
     std::size_t im_points = 0;
     std::vector<CalibrationAnchor> anchors;
+    std::vector<CalibrationMemberRecord> members;
 
     /// Library RT to run RT in seconds.
     double runRT(double library_rt) const { return rt_map(library_rt); }
@@ -373,6 +397,11 @@ namespace OpenMS::OpenDIA
 
   /// Write @p result as JSON (units in keys) to @p out.
   void writeCalibrationJSON(const CalibrationResult& result, const CalibrationOptions& options, std::ostream& out);
+
+  /// Write one row per panel member of @p result to the Parquet file @p path, with @p calibration_json (the output of
+  /// writeCalibrationJSON() for the options of the successful pass) in the footer.
+  void writeCalibrationParquet(const CalibrationResult& result, const std::string& calibration_json,
+                               const std::string& run_file_name, const std::string& path);
 
   /** @brief Models read back from a calibration JSON written by writeCalibrationJSON(). */
   struct CalibrationRT
