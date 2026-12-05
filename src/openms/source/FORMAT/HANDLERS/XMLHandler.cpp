@@ -419,7 +419,14 @@ namespace OpenMS::Internal
 
     std::string XMLHandler::writeXMLEscapeASCII(const std::string& to_escape)
     {
-      if (std::all_of(to_escape.begin(), to_escape.end(), [](unsigned char c) { return c < 0x80; }))
+      // fast path for the common all-ASCII case: OR all bytes together. Unlike std::all_of, this loop has no early
+      // exit, so the compiler vectorizes it and the check costs only a few ns per string, whatever its length.
+      unsigned char all_bits = 0;
+      for (const unsigned char c : to_escape)
+      {
+        all_bits |= c;
+      }
+      if (all_bits < 0x80)
       {
         return writeXMLEscape(to_escape);
       }
