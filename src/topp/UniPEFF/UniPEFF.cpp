@@ -12,10 +12,12 @@
 #include "UniPEFFEntries.h"
 #include "UniProtXMLFile.h"
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -171,7 +173,7 @@ namespace
     // Hard-coded entry that mirrors the C# tool's setup.
     result.emplace("Half cystine", PtmEntry{"Half cystine", "", "MOD:00798", "374"});
 
-    std::ifstream in(filename);
+    std::ifstream in(to_path(filename));
     if (!in)
     {
       OPENMS_LOG_WARN << "UniPEFF: cannot read ptmlist '" << filename
@@ -252,7 +254,7 @@ namespace
   {
     OboNameMap result;
     if (filename.empty()) return result;
-    std::ifstream in(filename);
+    std::ifstream in(to_path(filename));
     if (!in)
     {
       OPENMS_LOG_WARN << "UniPEFF: cannot read OBO file '" << filename
@@ -972,7 +974,8 @@ protected:
       for (auto& [_, s] : spools)
       {
         if (s.out.is_open()) s.out.close();
-        std::remove(s.path.c_str());
+        std::error_code ec;
+        std::filesystem::remove(to_path(s.path), ec);
       }
     };
 
@@ -1006,7 +1009,7 @@ protected:
           // spools[p] and silently drop everything we tried to write for it.
           PrefixSpool s;
           s.path = out_file + "." + pe.prefix + ".tmp";
-          s.out.open(s.path, std::ios::binary | std::ios::trunc);
+          s.out.open(to_path(s.path), std::ios::binary | std::ios::trunc);
           if (!s.out)
           {
             spool_open_failed = true;
@@ -1084,7 +1087,7 @@ protected:
       if (s.out.is_open()) s.out.close();
     }
 
-    std::ofstream out(out_file, std::ios::binary | std::ios::trunc);
+    std::ofstream out(to_path(out_file), std::ios::binary | std::ios::trunc);
     if (!out)
     {
       cleanup_spools();
@@ -1110,7 +1113,7 @@ protected:
     // Now stream the per-prefix entry text in first-seen prefix order.
     for (const std::string& p : prefixes)
     {
-      std::ifstream tmp(spools[p].path, std::ios::binary);
+      std::ifstream tmp(to_path(spools[p].path), std::ios::binary);
       if (!tmp)
       {
         cleanup_spools();

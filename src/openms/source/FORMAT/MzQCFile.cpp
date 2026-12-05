@@ -20,6 +20,7 @@
 #include <OpenMS/QC/SpectrumCount.h>
 #include <OpenMS/QC/FeatureSummary.h>
 #include <OpenMS/QC/IdentificationSummary.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <nlohmann/json.hpp>
 #include <array>
 #include <cmath>
@@ -1072,7 +1073,7 @@ namespace OpenMS
     // preparing output stream, quality metrics json object, CV, status
     // and initialize QC metric classes
     // --------------------------------------------------------------------
-    ofstream os(output_file.c_str());
+    ofstream os(to_path(output_file));
     if (!os)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, output_file);

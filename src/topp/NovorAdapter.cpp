@@ -9,6 +9,7 @@
 #include <OpenMS/APPLICATIONS/TOPPExternalToolBase.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/CHEMISTRY/ProteaseDB.h>
@@ -33,6 +34,7 @@
 #include <filesystem>
 
 #include <fstream>
+#include <optional>
 
 using namespace OpenMS;
 using namespace std;
@@ -156,7 +158,7 @@ protected:
   
     // novorFile for custom alogrithm parameters of nova
     std::string cparamfile = getStringOption_("novorFile");
-    ifstream cpfile(cparamfile);
+    ifstream cpfile(to_path(cparamfile));
     if (cpfile)
     {
       os << "novorFile" << cparamfile << "\n";
@@ -183,20 +185,20 @@ protected:
 
     if (executable.empty())
     {
-      const char* novor_path_env = getenv("NOVOR_PATH");
-      if (novor_path_env == nullptr || strlen(novor_path_env) == 0)
+      const std::optional<std::string> novor_path_env = PathUtils::getEnv("NOVOR_PATH");
+      if (!novor_path_env || novor_path_env->empty())
       {
         writeLogError_("FATAL: Executable of Novor could not be found. Please either use NOVOR_PATH env variable or provide via '-executable'!");
         return MISSING_PARAMETERS;
       }
-      executable = novor_path_env;
+      executable = *novor_path_env;
     }
 
     // Normalize file path
     try
     {
-      auto canon = std::filesystem::canonical(std::filesystem::path(static_cast<std::string>(executable)));
-      executable = canon.string();
+      auto canon = std::filesystem::canonical(to_path(executable));
+      executable = from_path(canon);
     }
     catch (const std::filesystem::filesystem_error&)
     {
@@ -216,14 +218,14 @@ protected:
 
     // parameter file
     std::string tmp_param = tmp_dir.getPath() + "param.txt";    
-    ofstream os(tmp_param.c_str());
+    ofstream os(to_path(tmp_param));
     createParamFile_(os);
 
     // convert mzML to mgf format
     Size count_written{ 0 };
     std::string tmp_mgf = tmp_dir.getPath() + "tmp_mgf.mgf";
     {
-      std::ofstream ofs(tmp_mgf, std::ofstream::out);
+      std::ofstream ofs(to_path(tmp_mgf), std::ofstream::out);
       MascotGenericFile mgf;
 
       auto f = [&ofs, &in, &mgf, &count_written](const MSSpectrum& spec)

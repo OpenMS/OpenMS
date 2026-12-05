@@ -10,6 +10,7 @@
 
 #include <OpenMS/FORMAT/HANDLERS/IndexedMzMLDecoder.h>
 #include <OpenMS/FORMAT/HANDLERS/MzMLSpectrumDecoder.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <iostream>
 
@@ -85,7 +86,7 @@ namespace OpenMS::Internal
     spectra_before_chroms_(source.spectra_before_chroms_),
     // do not copy the filestream itself but open a new filestream using the same file
     // this is critical for parallel access to the same file!
-    filestream_(source.filename_.c_str()),
+    filestream_(to_path(source.filename_)),
     parsing_success_(source.parsing_success_),
     skip_xml_checks_(source.skip_xml_checks_)
   {
@@ -100,7 +101,7 @@ namespace OpenMS::Internal
       filestream_.close();
     }
     filename_ = filename;
-    filestream_.open(filename);
+    filestream_.open(to_path(filename));
     parseFooter_();
   }
 

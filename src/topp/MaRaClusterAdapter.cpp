@@ -20,6 +20,7 @@
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
 #include <iostream>
@@ -317,7 +318,7 @@ protected:
 
     // Create simple text file with one file path per line
     // TODO make a bit more exception safe
-    ofstream os(input_file_list.c_str());
+    ofstream os(to_path(input_file_list));
     map<std::string,Int> filename_to_file_idx;
     Int file_idx = 0;
     for (StringList::const_iterator fit = in_list.begin(); fit != in_list.end(); ++fit, ++file_idx) {

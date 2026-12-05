@@ -22,6 +22,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/SYSTEM/StopWatch.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/DATASTRUCTURES/Param.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
@@ -1675,7 +1676,7 @@ namespace OpenMS
     bool mzMLHeadNamesElectronActivation(const std::string& filename)
     {
       std::string head(Size(8) << 20, '\0');
-      std::ifstream in(filename, std::ios::binary);
+      std::ifstream in(to_path(filename), std::ios::binary);
       in.read(head.data(), static_cast<std::streamsize>(head.size()));
       head.resize(static_cast<Size>(in.gcount()));
       // MS:1000250, MS:1000598, MS:1003182 and MS:1002631: one pass for what they share

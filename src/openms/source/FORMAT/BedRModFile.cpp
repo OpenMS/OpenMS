@@ -15,6 +15,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/TextFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -381,7 +382,7 @@ namespace OpenMS
       }
     }
 
-    std::ofstream out(out_file.c_str());
+    std::ofstream out(to_path(out_file));
     if (!out.is_open())
     {
       throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_file);

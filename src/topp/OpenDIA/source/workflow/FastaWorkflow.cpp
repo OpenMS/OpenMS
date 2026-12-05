@@ -13,6 +13,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
@@ -66,7 +67,7 @@ namespace OpenMS::OpenDIA
 
     std::string readFile(const std::string& path)
     {
-      std::ifstream in(path, std::ios::binary);
+      std::ifstream in(to_path(path), std::ios::binary);
       return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     }
 
@@ -74,7 +75,7 @@ namespace OpenMS::OpenDIA
     bool cached(const std::string& path, const std::string& key)
     {
       std::error_code error;
-      return fs::is_regular_file(path, error) && readFile(path + ".key") == key;
+      return fs::is_regular_file(to_path(path), error) && readFile(path + ".key") == key;
     }
 
     /// Write @p key next to @p path (temporary name, then rename).
@@ -83,17 +84,17 @@ namespace OpenMS::OpenDIA
       const std::string partial = path + ".key." + std::to_string(SysInfo::getProcessId()) + "." +
                                    std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
       {
-        std::ofstream out(partial, std::ios::binary);
+        std::ofstream out(to_path(partial), std::ios::binary);
         out << key;
         out.close();
         if (!out)
         {
           std::error_code ignored;
-          fs::remove(partial, ignored);
+          fs::remove(to_path(partial), ignored);
           throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial);
         }
       }
-      fs::rename(partial, path + ".key");
+      fs::rename(to_path(partial), to_path(path + ".key"));
     }
 
     std::string join(const std::vector<std::string>& v)
@@ -125,9 +126,9 @@ namespace OpenMS::OpenDIA
     std::string runKey(const std::string& run, const fs::path& cache_dir)
     {
       std::error_code error;
-      const fs::path root = fs::weakly_canonical(run, error);
+      const fs::path root = fs::weakly_canonical(to_path(run), error);
       if (error) return "run=" + run + "\n";
-      std::string key = "run=" + root.generic_string() + "\n";
+      std::string key = "run=" + from_path_generic(root) + "\n";
       if (fs::is_directory(root, error))
       {
         std::vector<std::string> files;
@@ -142,7 +143,7 @@ namespace OpenMS::OpenDIA
             continue;
           }
           if (!it->is_regular_file(error)) continue;
-          const auto relative = fs::relative(it->path(), root, error).generic_string();
+          const auto relative = from_path_generic(fs::relative(it->path(), root, error));
           if (error) break;
           files.push_back(relative + " size=" + std::to_string(it->file_size(error)) + " mtime=" +
                           std::to_string(static_cast<unsigned long long>(it->last_write_time(error).time_since_epoch().count())));
@@ -170,16 +171,16 @@ namespace OpenMS::OpenDIA
     /// directory run has its own name and not an empty one.
     std::string runName(const std::string& run)
     {
-      fs::path path = fs::path(run).lexically_normal();
+      fs::path path = to_path(run).lexically_normal();
       if (!path.has_filename()) path = path.parent_path();
-      return path.filename().string();
+      return from_path(path.filename());
     }
 
     /// The canonical cache directory of @p options (as buildFastaLibrary keys the runs).
     fs::path canonicalCache(const FastaLibraryOptions& options)
     {
       std::error_code error;
-      return fs::weakly_canonical(options.cache_dir, error);
+      return fs::weakly_canonical(to_path(options.cache_dir), error);
     }
 
     /// The pair statistic and FNV-1a of the target TRAML_ID per pair, from a survey TSV.
@@ -187,7 +188,7 @@ namespace OpenMS::OpenDIA
     {
       statistic.clear();
       tie.clear();
-      std::ifstream in(path);
+      std::ifstream in(to_path(path));
       if (!in) throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
       constexpr const char* header = "pair\ttraml_id\ttarget_coelution\tdecoy_coelution\tstatistic";
       std::string line;
@@ -242,17 +243,17 @@ namespace OpenMS::OpenDIA
     if (!options.survey_only && f.count < 5)
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "FASTA library fragments must be at least 5 (calibration)",
                                     std::to_string(f.count));
-    fs::create_directories(options.cache_dir);
+    fs::create_directories(to_path(options.cache_dir));
     std::error_code cache_error;
-    const fs::path cache_dir = fs::weakly_canonical(options.cache_dir, cache_error);
+    const fs::path cache_dir = fs::weakly_canonical(to_path(options.cache_dir), cache_error);
     for (const auto& run : runs)
     {
       // The cache files would change the run key on every build, so a run directory cannot hold the cache itself.
       std::error_code same_error;
-      if (fs::equivalent(run, cache_dir, same_error))
+      if (fs::equivalent(to_path(run), cache_dir, same_error))
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA library cache must not be a run directory", run);
     }
-    const std::string stem = (fs::path(options.cache_dir) / fs::path(options.fasta).stem()).string();
+    const std::string stem = from_path(to_path(options.cache_dir) / to_path(options.fasta).stem());
     FastaLibraryPaths paths;
 
     // 1. Candidates with coordinates and survey fragments.
@@ -275,7 +276,7 @@ namespace OpenMS::OpenDIA
              "\nmin_fragments=" + std::to_string(f.min_count) + "\nsurvey_pool=1\n";
     };
     const std::vector<std::pair<std::string, std::string>> final_meta{
-      {"opendia.fasta.source", fs::absolute(options.fasta).string()}, {"opendia.fasta.prefilter_pairs", std::to_string(options.prefilter_pairs)}};
+      {"opendia.fasta.source", from_path(fs::absolute(to_path(options.fasta)))}, {"opendia.fasta.prefilter_pairs", std::to_string(options.prefilter_pairs)}};
     const auto finish = [&](const Preparation::FinalLibraryStats& stats, const std::string& final_key)
     {
       if (stats.pairs_out == 0) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA library has no pairs", paths.library);
@@ -295,7 +296,7 @@ namespace OpenMS::OpenDIA
       }
     }
     // The survey library is complete with its side file (written before it).
-    if (cached(paths.candidates, key) && fs::exists(Preparation::surveyExtraPath(paths.candidates)))
+    if (cached(paths.candidates, key) && fs::exists(to_path(Preparation::surveyExtraPath(paths.candidates))))
     {
       say("FASTA library: reusing " + paths.candidates);
     }
@@ -309,13 +310,13 @@ namespace OpenMS::OpenDIA
       {
         // K = 0 uses no survey: skip the survey library and its MS2 prediction of every pair.
         paths.candidates.clear();
-        fs::remove(paths.library + ".key");
-        fs::remove(paths.search + ".key");
+        fs::remove(to_path(paths.library + ".key"));
+        fs::remove(to_path(paths.search + ".key"));
         finish(Preparation::writeFinalLibrary(set, panel, p, f, paths.library, paths.search, final_meta, log), final_key_of(candidates_key));
         return paths;
       }
-      fs::remove(paths.candidates + ".key");
-      Preparation::writeSurveyLibrary(set, panel, p, f, paths.candidates, {{"opendia.fasta.source", fs::absolute(options.fasta).string()}}, log);
+      fs::remove(to_path(paths.candidates + ".key"));
+      Preparation::writeSurveyLibrary(set, panel, p, f, paths.candidates, {{"opendia.fasta.source", from_path(fs::absolute(to_path(options.fasta)))}}, log);
       writeKey(paths.candidates, key);
     }
 
@@ -347,12 +348,12 @@ namespace OpenMS::OpenDIA
       if (survey_cached)
       {
         say("FASTA survey: reusing " + paths.survey);
-        std::ifstream skipped(skipped_path);
+        std::ifstream skipped(to_path(skipped_path));
         for (std::string line; std::getline(skipped, line);)
         {
           const auto tab = line.find('\t');
           if (tab == std::string::npos) continue;
-          say("WARNING: FASTA survey: run " + fs::path(line.substr(0, tab)).filename().string() +
+          say("WARNING: FASTA survey: run " + from_path(to_path(line.substr(0, tab)).filename()) +
               " failed and adds no survey evidence (cached survey): " + line.substr(tab + 1));
         }
       }
@@ -384,8 +385,8 @@ namespace OpenMS::OpenDIA
         std::ofstream features;
         if (options.survey_features)
         {
-          fs::remove(features_path + ".key");
-          features.open(features_path);
+          fs::remove(to_path(features_path + ".key"));
+          features.open(to_path(features_path));
           if (!features) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
           features.precision(9);
           features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
@@ -421,7 +422,7 @@ namespace OpenMS::OpenDIA
         [&](std::size_t r, const RunDataError& error)
         {
           // The survey statistic then comes from the other runs.
-          say("WARNING: FASTA survey: run " + fs::path(runs[r]).filename().string() + " failed and adds no survey evidence: " + error.what());
+          say("WARNING: FASTA survey: run " + from_path(to_path(runs[r]).filename()) + " failed and adds no survey evidence: " + error.what());
           skipped_runs.emplace_back(runs[r], error.what());
         });
         // The statistic of a precursor is its learned probability (0 without a stage-2 peak in any run).
@@ -434,7 +435,7 @@ namespace OpenMS::OpenDIA
         const std::string partial = paths.survey + "." + std::to_string(SysInfo::getProcessId()) + "." +
                                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
         {
-          std::ofstream out(partial);
+          std::ofstream out(to_path(partial));
           out << "pair\ttraml_id\ttarget_coelution\tdecoy_coelution\tstatistic\n";
           out.precision(9);
           for (std::size_t k = 0; k < pairs; ++k)
@@ -446,7 +447,7 @@ namespace OpenMS::OpenDIA
           if (!out)
           {
             std::error_code ignored;
-            fs::remove(partial, ignored);
+            fs::remove(to_path(partial), ignored);
             throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial);
           }
         }
@@ -456,13 +457,13 @@ namespace OpenMS::OpenDIA
           if (!features)
           {
             std::error_code ignored;
-            fs::remove(partial, ignored);
+            fs::remove(to_path(partial), ignored);
             throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
           }
         }
-        fs::remove(paths.survey + ".key");
-        fs::rename(partial, paths.survey);
-        fs::remove(skipped_path);
+        fs::remove(to_path(paths.survey + ".key"));
+        fs::rename(to_path(partial), to_path(paths.survey));
+        fs::remove(to_path(skipped_path));
         if (!skipped_runs.empty())
         {
           // One line per run: path, tab, reason (tabs and line breaks in either become spaces).
@@ -471,7 +472,7 @@ namespace OpenMS::OpenDIA
             std::replace_if(text.begin(), text.end(), [](char c) { return c == '\t' || c == '\n' || c == '\r'; }, ' ');
             return text;
           };
-          std::ofstream skipped(skipped_path);
+          std::ofstream skipped(to_path(skipped_path));
           for (const auto& [run, reason] : skipped_runs) skipped << field(run) << '\t' << field(reason) << '\n';
           skipped.close();
           if (!skipped) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, skipped_path);
@@ -560,8 +561,8 @@ namespace OpenMS::OpenDIA
       say("FASTA prefilter: kept " + std::to_string(kept) + " of " + std::to_string(statistic.size()) + " pairs (" +
           std::to_string(positive) + " with a survey candidate)");
     }
-    fs::remove(paths.library + ".key");
-    fs::remove(paths.search + ".key");
+    fs::remove(to_path(paths.library + ".key"));
+    fs::remove(to_path(paths.search + ".key"));
     const auto stats = Preparation::writeFinalLibrary(
       paths.candidates, [&](std::size_t k) { return !keep || (k < keep->size() && (*keep)[k]); }, p, f, paths.library, paths.search,
       final_meta, log);

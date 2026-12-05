@@ -601,12 +601,12 @@ namespace OpenMS::Math
         auto parent_dir = plot_path.parent_path();
         if (parent_dir.empty())
         {
-          OPENMS_LOG_ERROR << "Could not navigate to output directory for plots from '" << plot_path.filename().string() << "'." << std::endl;
+          OPENMS_LOG_ERROR << "Could not navigate to output directory for plots from '" << from_path(plot_path.filename()) << "'." << std::endl;
           return false;
         }
-        if (!fs::exists(parent_dir) && !File::makeDir(parent_dir.generic_string()))
+        if (!fs::exists(parent_dir) && !File::makeDir(from_path_generic(parent_dir)))
         {
-          OPENMS_LOG_ERROR << "Could not create output directory for plots '" << parent_dir.generic_string() << "'." << std::endl;
+          OPENMS_LOG_ERROR << "Could not create output directory for plots '" << from_path_generic(parent_dir) << "'." << std::endl;
           return false;
         }
         //
@@ -1338,7 +1338,12 @@ namespace OpenMS::Math
     {
       OPENMS_LOG_INFO << "Attempting to call 'gnuplot' ...";
       std::string cmd =std::string("gnuplot \"") + gp_file + "\"";
-      if (system(cmd.c_str()))  // 0 is success!
+#ifdef _WIN32
+      const int ret = _wsystem(to_path(cmd).c_str()); // UTF-16 command line; system() would use the ANSI code page
+#else
+      const int ret = system(cmd.c_str());
+#endif
+      if (ret)  // 0 is success!
       {
         OPENMS_LOG_WARN << "Calling 'gnuplot' on '" << gp_file << "' failed. Please create plots manually." << std::endl;
       }

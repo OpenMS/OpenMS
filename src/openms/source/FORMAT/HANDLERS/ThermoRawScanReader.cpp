@@ -30,6 +30,7 @@
 #include <OpenMS/METADATA/Software.h>
 #include <OpenMS/METADATA/SourceFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
 #include <algorithm>
@@ -97,19 +98,19 @@ namespace
   */
   std::optional<std::filesystem::path> resolveManagedDirectory()
   {
-    if (const char* env = std::getenv("OPENMS_THERMO_MANAGED_DIR"); env != nullptr && env[0] != '\0')
+    if (const std::optional<std::string> env = PathUtils::getEnv("OPENMS_THERMO_MANAGED_DIR"); env && ! env->empty())
     {
-      std::filesystem::path dir(env);
+      std::filesystem::path dir = to_path(*env);
       if (isManagedDirectory(dir))
       {
         return dir;
       }
-      OPENMS_LOG_WARN << "ThermoRawFile: OPENMS_THERMO_MANAGED_DIR='" << env
+      OPENMS_LOG_WARN << "ThermoRawFile: OPENMS_THERMO_MANAGED_DIR='" << *env
                       << "' does not contain ThermoWrapperManaged.dll and its runtimeconfig.json; "
                       << "ignoring it and looking in the OpenMS share directory instead\n";
     }
 
-    std::filesystem::path share_dir(File::getOpenMSDataPath());
+    std::filesystem::path share_dir = to_path(File::getOpenMSDataPath());
     std::filesystem::path candidate = share_dir / "openms_thermo_bridge" / "managed";
     if (isManagedDirectory(candidate))
     {
@@ -792,7 +793,7 @@ ThermoRawScanReader::ThermoRawScanReader(const std::string& path, const Options&
   Impl& d = *impl_;
   d.options = options;
   if (! File::exists(path)) { throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path); }
-  d.raw_path = std::filesystem::path(path);
+  d.raw_path = to_path(path);
   std::filesystem::path open_path;
   // Thermo's RawFileReader opens plain RAW files only. A ZIP archive that holds one .raw file is extracted into a
   // temporary directory, which is removed with the reader and its accessors (as BrukerTimsFile does for a .d.zip).
@@ -803,7 +804,7 @@ ThermoRawScanReader::ThermoRawScanReader(const std::string& path, const Options&
   {
     const std::string entry = ZipArchiveFile::findSingleEntry(path, ".raw");
     std::unique_ptr<TempDir> dir;
-    open_path = std::filesystem::path(ZipArchiveFile::extractEntryToTempFile(path, entry, dir));
+    open_path = to_path(ZipArchiveFile::extractEntryToTempFile(path, entry, dir));
     d.unpacked = std::move(dir);
   }
   else if (compression != FileTypes::UNKNOWN)
@@ -873,8 +874,8 @@ void ThermoRawScanReader::fillSettings(ExperimentalSettings& settings) const
   const Impl& d = *impl_;
   const auto& file = d.metadata.at("file");
   SourceFile source;
-  source.setNameOfFile(d.raw_path.filename().string());
-  source.setPathToFile(d.raw_path.parent_path().string());
+  source.setNameOfFile(from_path(d.raw_path.filename()));
+  source.setPathToFile(from_path(d.raw_path.parent_path()));
   source.setFileType("Thermo RAW format");
   source.setNativeIDType("Thermo nativeID format");
   source.setNativeIDTypeAccession("MS:1000768");

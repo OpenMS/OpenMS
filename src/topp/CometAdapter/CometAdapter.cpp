@@ -32,6 +32,7 @@
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
 #include "CometModification.h"
@@ -661,7 +662,7 @@ protected:
     // the first line of 'comet.params.new' contains a string like: "# comet_version 2017.01 rev. 1"
     std::string comet_version; 
     {
-      std::ifstream ifs(tmp_dir.getPath() + "/comet.params.new");
+      std::ifstream ifs(to_path(tmp_dir.getPath() + "/comet.params.new"));
       getline(ifs, comet_version);
     }
     writeDebug_("Comet Version extracted is: '" + comet_version + "\n", 2);
@@ -686,7 +687,7 @@ protected:
     if (default_params.empty())
     {
         tmp_file = tmp_dir.getPath() + "param.txt";
-        ofstream os(tmp_file.c_str());
+        ofstream os(to_path(tmp_file));
         auto ret = createParamFile_(os, comet_version);
         os.close();
         if (ret != EXECUTION_OK)

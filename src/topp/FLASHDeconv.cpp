@@ -15,6 +15,7 @@
 #include <OpenMS/FORMAT/FLASHDeconvSpectrumFile.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 using namespace OpenMS;
 using namespace std;
@@ -303,7 +304,7 @@ protected:
     {
       OPENMS_LOG_INFO << "writing feature tsv ..." << endl;
       ofstream out_stream;
-      out_stream.open(out_file);
+      out_stream.open(to_path(out_file));
       if (!out_stream)
       {
         OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_file << "'" << endl;
@@ -330,7 +331,7 @@ protected:
           continue;
         OPENMS_LOG_INFO << "writing spectrum tsv for MS level " << (i + 1) << " ..." << endl;
 
-        out_spec_streams[i].open(out_spec_file[i]);
+        out_spec_streams[i].open(to_path(out_spec_file[i]));
         if (!out_spec_streams[i])
         {
           OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_spec_file[i] << "'" << endl;
@@ -367,7 +368,7 @@ protected:
     {
       OPENMS_LOG_INFO << "writing quantification tsv ..." << endl;
       ofstream out_quant_stream;
-      out_quant_stream.open(out_quant_file);
+      out_quant_stream.open(to_path(out_quant_file));
       if (!out_quant_stream)
       {
         OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_quant_file << "'" << endl;
@@ -389,7 +390,7 @@ protected:
           continue;
         OPENMS_LOG_INFO << "writing topfd *.feature for MS level " << (i + 1) << " ..." << endl;
 
-        out_topfd_feature_streams[i].open(out_topfd_feature_file[i]);
+        out_topfd_feature_streams[i].open(to_path(out_topfd_feature_file[i]));
         if (!out_topfd_feature_streams[i])
         {
           OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_topfd_feature_file[i] << "'" << endl;
@@ -412,7 +413,7 @@ protected:
           continue;
         OPENMS_LOG_INFO << "writing topfd *.msalign for MS level " << (i + 1) << " ..." << endl;
 
-        out_topfd_streams[i].open(out_topfd_file[i]);
+        out_topfd_streams[i].open(to_path(out_topfd_file[i]));
         if (!out_topfd_streams[i])
         {
           OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_topfd_file[i] << "'" << endl;

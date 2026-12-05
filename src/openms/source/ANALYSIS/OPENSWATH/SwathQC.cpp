@@ -13,6 +13,7 @@
 #include <OpenMS/PROCESSING/DEISOTOPING/Deisotoper.h>
 #include <OpenMS/METADATA/ExperimentalSettings.h>
 #include <OpenMS/PROCESSING/CENTROIDING/PeakPickerHiRes.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <nlohmann/json.hpp>
 
@@ -148,7 +149,7 @@ namespace OpenSwath
     json out;
     out["ChargeDistributionMS1"] = cd_;
     
-    std::ofstream o(filename);
+    std::ofstream o(to_path(filename));
     o << std::setw(2) << out << std::endl;
     // check after writing, to include check for full disk
     if (!o) // fail || bad 

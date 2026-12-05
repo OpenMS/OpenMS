@@ -12,6 +12,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/METADATA/Precursor.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <vector>
@@ -54,7 +55,7 @@ public:
     template <typename SpectrumType>
     void load(const std::string & filename, SpectrumType & spectrum)
     {
-      std::ifstream is(filename.c_str());
+      std::ifstream is(to_path(filename));
       if (!is)
       {
         if (!File::exists(filename))
@@ -176,7 +177,7 @@ public:
     template <typename SpectrumType>
     void store(const std::string & filename, const SpectrumType & spectrum) const
     {
-      std::ofstream os(filename.c_str());
+      std::ofstream os(to_path(filename));
       if (!os)
       {
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

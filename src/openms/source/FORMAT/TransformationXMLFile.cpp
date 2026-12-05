@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/FORMAT/TransformationXMLFile.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 
@@ -49,7 +50,7 @@ namespace OpenMS
     }
 
     //open stream
-    std::ofstream os(filename.c_str());
+    std::ofstream os(to_path(filename));
     if (!os)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

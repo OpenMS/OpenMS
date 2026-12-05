@@ -14,6 +14,7 @@
 #include <OpenMS/ML/REGRESSION/LinearRegression.h>
 #include <OpenMS/ML/REGRESSION/QuadraticRegression.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <OpenMS/ANALYSIS/OPENSWATH/DATAACCESS/SpectrumAccessQuadMZTransforming.h>
 #include <OpenMS/OPENSWATHALGO/DATAACCESS/SpectrumHelpers.h> // integrateWindow
@@ -169,7 +170,7 @@ namespace OpenMS
     if (!debug_im_file_.empty())
     {
       std::cout.precision(16);
-      os_im.open(debug_im_file_);
+      os_im.open(to_path(debug_im_file_));
       os_im << "mz" << "\t" << "im" << "\t" << "theo_im" << "\t" << "RT" << "\t" << "intensity\n";
       os_im.precision(writtenDigits(double()));
     }
@@ -497,7 +498,7 @@ namespace OpenMS
     if (!debug_mz_file_.empty())
     {
       std::cout.precision(16);
-      os.open(debug_mz_file_);
+      os.open(to_path(debug_mz_file_));
       os << "mz" << "\t" << "theo_mz" << "\t" << "drift_time" << "\t" << "diff_ppm" << "\t" << "log_intensity" << "\t" << "RT\n";
       os.precision(writtenDigits(double()));
     }
