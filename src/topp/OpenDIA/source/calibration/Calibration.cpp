@@ -12,7 +12,6 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
-#include <arrow/table.h>
 
 #include <nlohmann/json.hpp>
 
@@ -1986,9 +1985,8 @@ namespace OpenMS::OpenDIA
     const auto metadata = ArrowIOHelpers::keyValueMetadata({{"opendia_calibration_version", "2"},
       {"opendia_calibration", json.str()}, {"opendia_run_file_name", run_file_name},
       {"opendia_openms_version", VersionInfo::getVersion()}, {"opendia_openms_revision", VersionInfo::getRevision()}});
-    const auto output = table->ReplaceSchemaMetadata(metadata);
     const std::string temporary = path + ".tmp";
-    if (!ArrowIOHelpers::writeTableToParquet(output, temporary))
+    if (!ArrowIOHelpers::concatenateAndWriteToParquet({table}, temporary, {}, metadata))
     {
       throw std::runtime_error("Could not write calibration Parquet " + temporary);
     }
