@@ -34,6 +34,7 @@ namespace OpenMS::OpenDIA
       std::int64_t transition{-1};
       double target{};
       std::vector<double> mz, rt, im, intensity;
+      std::string_view annotation{};  ///< Fragment ion ("y7^1"); empty for the precursor and unannotated fragments.
     };
     class Collector final : public Interfaces::IMSDataConsumer
     {
@@ -171,7 +172,7 @@ namespace OpenMS::OpenDIA
           const double factor = run_.calibration.has_ms2 ? 1 + run_.calibration.ms2_offset_ppm * 1e-6 : 1;
           if (!std::isfinite(fragment.product_mz * factor) || fragment.product_mz * factor <= 0)
             throw std::invalid_argument("XIPM export invalid calibrated fragment m/z");
-          maps_.push_back({window, fragment.transition, fragment.product_mz * factor, {}, {}, {}, {}});
+          maps_.push_back({window, fragment.transition, fragment.product_mz * factor, {}, {}, {}, {}, library_.annotation(f)});
         }
       }
       const AnalysisLibrary& library_;
@@ -222,7 +223,7 @@ namespace OpenMS::OpenDIA
       PRECURSOR_DECOY, PRODUCT_DECOY, DETECTING_TRANSITION, TARGET_MZ, TARGET_RT, TARGET_ION_MOBILITY, RT_START, RT_END,
       MZ_DATA, RT_DATA, MOBILITY_DATA, INTENSITY_DATA, MZ_COMPRESSION, RT_COMPRESSION, MOBILITY_COMPRESSION,
       INTENSITY_COMPRESSION, OPENDIA_PRECURSOR_ID, OPENDIA_LIBRARY_INDEX, CANDIDATE_ID, OPENDIA_CANDIDATE_ROW,
-      RUN_FILE_NAME, FEATURE_ID, COLUMNS
+      RUN_FILE_NAME, FEATURE_ID, ANNOTATION, COLUMNS
     };
 
     std::vector<ParquetColumn> columns()
@@ -240,7 +241,7 @@ namespace OpenMS::OpenDIA
         {XIPMSchema::RT_COMPRESSION, Type::INT64}, {XIPMSchema::MOBILITY_COMPRESSION, Type::INT64},
         {XIPMSchema::INTENSITY_COMPRESSION, Type::INT64}, {"opendia_precursor_id", Type::UTF8},
         {"opendia_library_index", Type::INT64}, {"candidate_id", Type::INT64}, {"opendia_candidate_row", Type::INT64},
-        {"run_file_name", Type::UTF8}, {"feature_id", Type::INT64}};
+        {"run_file_name", Type::UTF8}, {"feature_id", Type::INT64}, {XIPMSchema::ANNOTATION, Type::UTF8}};
       std::vector<ParquetColumn> out;
       for (const auto& [name, type] : fields)
       {
@@ -305,6 +306,15 @@ namespace OpenMS::OpenDIA
       text(RUN_FILE_NAME, File::stemName(run.run));
       integer(FEATURE_ID, QPXIdentity::deriveId({QPXIdentity::Value{File::stemName(run.run)},
         QPXIdentity::Value{std::string(p.id)}, QPXIdentity::Value{static_cast<Int64>(w.candidate)}}));
+      if (map.annotation.empty())
+      {
+        out[ANNOTATION].utf8_values.emplace_back();
+        null(ANNOTATION);
+      }
+      else
+      {
+        text(ANNOTATION, std::string(map.annotation));
+      }
     }
   }
 

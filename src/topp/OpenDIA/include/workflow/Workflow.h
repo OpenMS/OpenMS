@@ -84,6 +84,16 @@ namespace OpenMS::OpenDIA
     /// Search fragments of precursor i: fragments[fragment_offset[i], fragment_offset[i + 1]), in library order.
     std::vector<Fragment> fragments;
     std::vector<std::uint64_t> fragment_offset;
+    /// Fragment ion annotations ("y7^1"): fragment_annotation[f] indexes annotation_names, UINT32_MAX if unknown.
+    /// Parallel to fragments when filled; empty for libraries built without them.
+    std::vector<std::string> annotation_names;
+    std::vector<std::uint32_t> fragment_annotation;
+    /// Annotation of fragment @p f, empty if unknown.
+    std::string_view annotation(std::size_t f) const
+    {
+      if (f >= fragment_annotation.size() || fragment_annotation[f] >= annotation_names.size()) return {};
+      return annotation_names[fragment_annotation[f]];
+    }
     /// Distinct protein columns of precursors.tsv (references joined by ';').
     std::vector<std::string> protein_sets;
     /// PQP precursor ID -> index. Owns the IDs (nodes are stable, so Precursor::id stays valid when moved).

@@ -710,6 +710,10 @@ namespace OpenMS::OpenDIA
       for (std::size_t s = 0; s < p.scoring_count; ++s) maximum = std::max(maximum, p.scoring_library[s]);
       for (std::size_t s = 0; s < p.scoring_count; ++s) p.scoring_library[s] /= std::max(maximum, 1e-12);
     }
+    // Keep the (small) annotation vocabulary for the peak-map export: one 4-byte index per fragment.
+    lib.annotation_names.assign(annotation_ids.size(), {});
+    for (auto& [name, id] : annotation_ids) lib.annotation_names[id] = name;
+    lib.fragment_annotation = std::move(search_annotations);
     return lib;
   }
 

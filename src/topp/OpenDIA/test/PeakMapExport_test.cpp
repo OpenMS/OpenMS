@@ -70,6 +70,9 @@ int main(int argc, char** argv)
     library.precursors[1].decoy = true;
     library.fragment_offset = {0, 1, 2, 3};
     library.fragments = {{300, 1, 701}, {300, 1, 702}, {300, 1, 703}};
+    // y3^1 for the first two fragments; the third has no annotation.
+    library.annotation_names = {"y3^1"};
+    library.fragment_annotation = {0, 0, UINT32_MAX};
     RunResult run;
     run.run = "synthetic.mzML";
     run.calibration.has_ms2 = true;
@@ -135,6 +138,7 @@ int main(int argc, char** argv)
     check(maps[1].transition_id == 701 && maps[1].mz.size() == 2, "multiple isolation windows, calibrated mz and IM filtering");
     check(maps[1].mz[0] == corrected && maps[1].rt[0] == 10.1234567890123 && maps[1].intensity[0] == 123.25 && maps[1].ion_mobility[0] == 1.125, "lossless native double roundtrip");
     check(std::isnan(maps[1].ion_mobility[1]) && maps[1].source_file == run.run && maps[1].run_id == 91, "missing IM and provenance");
+    check(maps[0].annotation.empty() && maps[1].annotation == "y3^1", "fragment annotation (none for the precursor)");
     options.include_decoys = true;
     exportPeakMaps(library, run, options, replay);
     XIPMParquetFile(options.path).load(maps);
