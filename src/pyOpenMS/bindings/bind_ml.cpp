@@ -262,7 +262,10 @@ namespace
             }, "peptides"_a, "charges"_a, "nce"_a = 30.0, "instrument"_a = "QE",
             "The raw predictions: one float32 array per peptide of shape (length - 1, 8), a row per cleavage position "
             "(N- to C-terminal; row i holds b(i+1) and y(length-1-i)) and a column per channel in CHANNELS. "
-            "Normalised so that the most intense value of a peptide is 1. Arguments as in predictSpectra().")
+            "Normalised so that the most intense value of a peptide is 1 (over all channels). All channels are returned as "
+            "the model predicts them: for a precursor of charge 1, the charge 2 channels (b_z2, y_z2, ...) are not ions of "
+            "the precursor (peptdeep masks them, as predictSpectra() does); see maxFragmentCharge(). "
+            "Arguments as in predictSpectra().")
             .def_static("toSpectrum", [](nb::handle peptide, nb::handle charge, nb::handle prediction, double min_intensity, bool modloss) {
                 const std::vector<std::string> seq = peptdeepPeptides(peptide);
                 if (seq.size() != 1) { throw nb::value_error("toSpectrum() takes one peptide"); }
@@ -310,6 +313,12 @@ namespace
                 return index;
             }, "length"_a, "type"_a, "ordinal"_a, "charge"_a,
             "Flat index (row * 8 + column) of the b or y ion of a peptide of the given length in a predictMS2() array")
+            .def_static("maxFragmentCharge", [](nb::handle precursor_charge) {
+                return PeptDeepMS2Inference::maxFragmentCharge(perPeptideCharge(precursor_charge, 1).front());
+            }, "precursor_charge"_a,
+            "The highest fragment charge of a precursor of this charge that the predictions hold: 2 for precursors of "
+            "charge 2 or more, otherwise 1 (peptdeep masks fragment charges above the precursor's). predictSpectra() "
+            "and toSpectrum() apply it; use it when reading predictMS2() arrays yourself.")
             ;
         ms2.attr("CHANNELS") = nb::make_tuple("b_z1", "b_z2", "y_z1", "y_z2", "b_modloss_z1", "b_modloss_z2", "y_modloss_z1", "y_modloss_z2");
 
