@@ -15,7 +15,9 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 
+#include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <filesystem>
 
@@ -26,6 +28,12 @@ DRange<1> makeRange(double a, double b)
 {
   DPosition<1> pa(a), pb(b);
   return DRange<1>(pa, pb);
+}
+
+// UTF-8 text from a u8"" literal (keeps this source ASCII-only)
+std::string utf8NonAscii(const char8_t* s)
+{
+  return std::string(reinterpret_cast<const char*>(s));
 }
 
 ///////////////////////////
@@ -971,6 +979,89 @@ START_SECTION([EXTRA] storing / loading of meta data arrays)
   TEST_REAL_SIMILAR(exp4[2].getFloatDataArrays()[1][0], -2.3);
   TEST_REAL_SIMILAR(exp4[2].getFloatDataArrays()[1][1], -2.4);
   TEST_REAL_SIMILAR(exp4[2].getFloatDataArrays()[1][2], -2.5);
+}
+END_SECTION
+
+START_SECTION([EXTRA] non-ASCII text round-trips through the ISO-8859-1 document as character references)
+{
+  // OpenMS strings are UTF-8, the document declares ISO-8859-1: non-ASCII characters must be written as
+  // character references, else they are read back garbled (each byte of a UTF-8 sequence as one Latin-1 character)
+  const std::string na = utf8NonAscii(u8"\u8c31 \u00f6\u00e9");
+  const std::string na_word = utf8NonAscii(u8"M\u00fcller\u8c31"); // no space: contact names are split at spaces
+
+  PeakMap exp;
+  exp.setIdentifier("lsid " + na); // attribute
+  exp.getSample().setName("sample " + na + " & <x> 'q' \"d\""); // element text (also XML special characters)
+  exp.getSample().setMetaValue("key " + na, "value " + na + " & 'q' \"d\""); // userParam name and value
+  SourceFile sf;
+  sf.setNameOfFile("file " + na + ".mzML");
+  sf.setPathToFile("/data/" + na);
+  exp.getSourceFiles().push_back(sf);
+  ContactPerson cp;
+  cp.setFirstName(na_word);
+  cp.setLastName("Last" + na_word);
+  cp.setInstitution("institution " + na);
+  cp.setContactInfo("info " + na);
+  exp.getContacts().push_back(cp);
+  exp.getInstrument().setName("instrument " + na);
+  exp.getInstrument().setVendor("vendor " + na); // cvParam value
+
+  MSSpectrum spec;
+  spec.setRT(500.0);
+  spec.resize(2);
+  spec[0].setMZ(1.0); spec[0].setIntensity(1.0f);
+  spec[1].setMZ(2.0); spec[1].setIntensity(2.0f);
+  DataProcessingPtr dp(new DataProcessing);
+  dp->getSoftware().setName("software " + na);
+  dp->getSoftware().setVersion("1.0 " + na);
+  spec.getDataProcessing().push_back(dp);
+  spec.getAcquisitionInfo().setMethodOfCombination("combination " + na);
+  Acquisition acquisition;
+  acquisition.setIdentifier("1");
+  spec.getAcquisitionInfo().push_back(acquisition);
+  spec.getFloatDataArrays().resize(1);
+  spec.getFloatDataArrays()[0].setName("array " + na);
+  spec.getFloatDataArrays()[0].push_back(1.5f);
+  spec.getFloatDataArrays()[0].push_back(2.5f);
+  exp.addSpectrum(spec);
+
+  std::string tmp_filename;
+  NEW_TMP_FILE(tmp_filename);
+  MzDataFile f;
+  f.store(tmp_filename, exp);
+
+  // the file is plain ASCII and uses character references
+  std::ifstream in(tmp_filename, std::ios::binary);
+  const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  TEST_EQUAL(std::count_if(content.begin(), content.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; }), 0)
+  TEST_EQUAL(content.find("&#") != std::string::npos, true)
+  // quotes stay literal in element text (as always), but are escaped in attribute values
+  TEST_EQUAL(content.find(" &amp; &lt;x&gt; 'q' \"d\"</sampleName>") != std::string::npos, true)
+  TEST_EQUAL(content.find(" &amp; &apos;q&apos; &quot;d&quot;\"/>") != std::string::npos, true)
+
+  PeakMap exp2;
+  f.load(tmp_filename, exp2);
+  TEST_STRING_EQUAL(exp2.getIdentifier(), "lsid " + na)
+  TEST_STRING_EQUAL(exp2.getSample().getName(), "sample " + na + " & <x> 'q' \"d\"")
+  TEST_EQUAL(exp2.getSample().metaValueExists("key " + na), true)
+  TEST_STRING_EQUAL(exp2.getSample().getMetaValue("key " + na).toString(), "value " + na + " & 'q' \"d\"")
+  ABORT_IF(exp2.getSourceFiles().size() != 1)
+  TEST_STRING_EQUAL(exp2.getSourceFiles()[0].getNameOfFile(), "file " + na + ".mzML")
+  TEST_STRING_EQUAL(exp2.getSourceFiles()[0].getPathToFile(), "/data/" + na)
+  ABORT_IF(exp2.getContacts().size() != 1)
+  TEST_STRING_EQUAL(exp2.getContacts()[0].getFirstName(), na_word)
+  TEST_STRING_EQUAL(exp2.getContacts()[0].getLastName(), "Last" + na_word)
+  TEST_STRING_EQUAL(exp2.getContacts()[0].getInstitution(), "institution " + na)
+  TEST_STRING_EQUAL(exp2.getContacts()[0].getContactInfo(), "info " + na)
+  TEST_STRING_EQUAL(exp2.getInstrument().getName(), "instrument " + na)
+  TEST_STRING_EQUAL(exp2.getInstrument().getVendor(), "vendor " + na)
+  ABORT_IF(exp2.size() != 1)
+  ABORT_IF(exp2[0].getDataProcessing().size() != 1)
+  TEST_STRING_EQUAL(exp2[0].getDataProcessing()[0]->getSoftware().getName(), "software " + na)
+  TEST_STRING_EQUAL(exp2[0].getDataProcessing()[0]->getSoftware().getVersion(), "1.0 " + na)
+  TEST_STRING_EQUAL(exp2[0].getAcquisitionInfo().getMethodOfCombination(), "combination " + na)
+  ABORT_IF(exp2[0].getFloatDataArrays().size() != 1)
+  TEST_STRING_EQUAL(exp2[0].getFloatDataArrays()[0].getName(), "array " + na)
 }
 END_SECTION
 

@@ -149,6 +149,21 @@ public:
       }
 
       /**
+        @brief Escapes a string like writeXMLEscape(), and writes non-ASCII characters as numeric character references
+
+        For documents that declare encoding="ISO-8859-1", as OpenMS writes mzML, featureXML, consensusXML, mzXML,
+        mzData and ParamXML (INI) files. OpenMS strings are UTF-8: written unchanged, their non-ASCII characters would
+        be read back as Latin-1 (e.g. "&ouml;" as "&Atilde;&para;"). As character references (e.g. "&amp;#246;") the
+        text is plain ASCII, valid in any encoding, and the XML parser restores the characters on reading.
+
+        Bytes that are not part of a well-formed UTF-8 sequence are copied unchanged, as writeXMLEscape() does.
+        The noncharacters U+FFFE and U+FFFF, which XML does not allow (not even as references), are written as the
+        replacement character U+FFFD.
+        For ASCII input, the result is that of writeXMLEscape().
+      */
+      static std::string writeXMLEscapeASCII(const std::string& to_escape);
+
+      /**
       *  @brief Convert an XSD type (e.g. 'xsd:double') to a DataValue.
       * 
       *  Not all conversions are supported yet, due to DataValue using an Int64 as the largest possible integer.
@@ -244,6 +259,9 @@ protected:
       /// parse only until total number of scans and chroms have been determined from attributes
       LOADDETAIL load_detail_; 
 
+      /// Set by handlers whose documents declare encoding="ISO-8859-1": writeUserParam_() then writes non-ASCII characters as character references (see writeXMLEscapeASCII())
+      bool ascii_only_output_ = false;
+
 
       /// Returns if two UTF-16 strings are equal
       inline bool equal_(const char16_t * a, const char16_t * b) const
@@ -268,6 +286,7 @@ protected:
         @param[in] tag_start Indentation and start of the tag up to the type, e.g. "\t\t<UserParam type=\""
         @param[in] name Name of the meta value
         @param[in] value The meta value
+        @param[in] ascii_only Write non-ASCII characters of the name and string values as character references (see writeXMLEscapeASCII())
 
         Does not access the MetaInfoRegistry, so several threads can call it at the same time.
 
@@ -275,7 +294,8 @@ protected:
                    string, but only a string value converts to std::string
         @exception Exception::NotImplemented is thrown for a value type that cannot be written
       */
-      static void writeUserParamValue_(std::ostream & os, const std::string & tag_start, const std::string & name, const DataValue & value);
+      static void writeUserParamValue_(std::ostream & os, const std::string & tag_start, const std::string & name, const DataValue & value,
+                                       bool ascii_only = false);
 
       //@}
 

@@ -29,6 +29,7 @@ namespace OpenMS::Internal
     Internal::XMLHandler("", "1.9")
   {
     resetMembers_();
+    ascii_only_output_ = true; // the document declares ISO-8859-1: write non-ASCII characters as character references
     map_ = &map;
     file_ = filename;
   }
@@ -37,6 +38,7 @@ namespace OpenMS::Internal
     Internal::XMLHandler("", "1.9")
   {
     resetMembers_();
+    ascii_only_output_ = true; // the document declares ISO-8859-1: write non-ASCII characters as character references
     cmap_ = &map;
     file_ = filename;
   }
@@ -79,7 +81,7 @@ namespace OpenMS::Internal
     // file id
     if (!feature_map.getIdentifier().empty())
     {
-      os << " document_id=\"" << feature_map.getIdentifier() << "\"";
+      os << " document_id=\"" << writeXMLEscapeASCII(feature_map.getIdentifier()) << "\"";
     }
     // unique id
     if (feature_map.hasValidUniqueId())
@@ -96,7 +98,7 @@ namespace OpenMS::Internal
     {
       const DataProcessing& processing = feature_map.getDataProcessing()[i];
       os << "\t<dataProcessing completion_time=\"" << processing.getCompletionTime().getDate() << 'T' << processing.getCompletionTime().getTime() << "\">\n";
-      os << "\t\t<software name=\"" << processing.getSoftware().getName() << "\" version=\"" << processing.getSoftware().getVersion() << "\" />\n";
+      os << "\t\t<software name=\"" << writeXMLEscapeASCII(processing.getSoftware().getName()) << "\" version=\"" << writeXMLEscapeASCII(processing.getSoftware().getVersion()) << "\" />\n";
       for (set<DataProcessing::ProcessingAction>::const_iterator it = processing.getProcessingActions().begin(); it != processing.getProcessingActions().end(); ++it)
       {
         os << "\t\t<processingAction name=\"" << DataProcessing::NamesOfProcessingAction[*it] << "\" />\n";
@@ -118,8 +120,8 @@ namespace OpenMS::Internal
       os << "id=\"PI_" << i << "\" ";
       identifier_id_[current_prot_id.getIdentifier()] =std::string("PI_") + i;
       os << "date=\"" << current_prot_id.getDateTime().getDate() << "T" << current_prot_id.getDateTime().getTime() << "\" ";
-      os << "search_engine=\"" << writeXMLEscape(current_prot_id.getSearchEngine()) << "\" ";
-      os << "search_engine_version=\"" << writeXMLEscape(current_prot_id.getSearchEngineVersion()) << "\">\n";
+      os << "search_engine=\"" << writeXMLEscapeASCII(current_prot_id.getSearchEngine()) << "\" ";
+      os << "search_engine_version=\"" << writeXMLEscapeASCII(current_prot_id.getSearchEngineVersion()) << "\">\n";
 
       //write search parameters
       ProteinIdentification::SearchParameters search_param = current_prot_id.getSearchParameters();
@@ -128,9 +130,9 @@ namespace OpenMS::Internal
         ModificationDefinitionIO::attach(search_param, d->second);
       }
       os << "\t\t<SearchParameters "
-         << "db=\"" << writeXMLEscape(search_param.db) << "\" "
-         << "db_version=\"" << writeXMLEscape(search_param.db_version) << "\" "
-         << "taxonomy=\"" << writeXMLEscape(search_param.taxonomy) << "\" ";
+         << "db=\"" << writeXMLEscapeASCII(search_param.db) << "\" "
+         << "db_version=\"" << writeXMLEscapeASCII(search_param.db_version) << "\" "
+         << "taxonomy=\"" << writeXMLEscapeASCII(search_param.taxonomy) << "\" ";
       if (search_param.mass_type == ProteinIdentification::PeakMassType::MONOISOTOPIC)
       {
         os << "mass_type=\"monoisotopic\" ";
@@ -156,12 +158,12 @@ namespace OpenMS::Internal
       //modifications
       for (Size j = 0; j != search_param.fixed_modifications.size(); ++j)
       {
-        os << "\t\t\t<FixedModification name=\"" << writeXMLEscape(search_param.fixed_modifications[j]) << "\" />\n";
+        os << "\t\t\t<FixedModification name=\"" << writeXMLEscapeASCII(search_param.fixed_modifications[j]) << "\" />\n";
         //Add MetaInfo, when modifications has it (Andreas)
       }
       for (Size j = 0; j != search_param.variable_modifications.size(); ++j)
       {
-        os << "\t\t\t<VariableModification name=\"" << writeXMLEscape(search_param.variable_modifications[j]) << "\" />\n";
+        os << "\t\t\t<VariableModification name=\"" << writeXMLEscapeASCII(search_param.variable_modifications[j]) << "\" />\n";
         //Add MetaInfo, when modifications has it (Andreas)
       }
 
@@ -171,7 +173,7 @@ namespace OpenMS::Internal
 
       //write protein identifications
       os << "\t\t<ProteinIdentification";
-      os << " score_type=\"" << writeXMLEscape(current_prot_id.getScoreType()) << "\"";
+      os << " score_type=\"" << writeXMLEscapeASCII(current_prot_id.getScoreType()) << "\"";
       os << " higher_score_better=\"" << (current_prot_id.isHigherScoreBetter() ? "true" : "false") << "\"";
       os << " significance_threshold=\"" << current_prot_id.getSignificanceThreshold() << "\">\n";
 
@@ -186,7 +188,7 @@ namespace OpenMS::Internal
         run_accessions[current_prot_id.getHits()[j].getAccession()] = prot_count;
         ++prot_count;
 
-        os << " accession=\"" << writeXMLEscape(current_prot_id.getHits()[j].getAccession()) << "\"";
+        os << " accession=\"" << writeXMLEscapeASCII(current_prot_id.getHits()[j].getAccession()) << "\"";
         os << " score=\"" << current_prot_id.getHits()[j].getScore() << "\"";
         
         double coverage = current_prot_id.getHits()[j].getCoverage();
@@ -195,7 +197,7 @@ namespace OpenMS::Internal
           os << " coverage=\"" << coverage << "\"";
         }
         
-        os << " sequence=\"" << writeXMLEscape(current_prot_id.getHits()[j].getSequence()) << "\">\n";
+        os << " sequence=\"" << writeXMLEscapeASCII(current_prot_id.getHits()[j].getSequence()) << "\">\n";
 
         writeUserParam_("UserParam", os, current_prot_id.getHits()[j], 4);
 
@@ -979,7 +981,7 @@ namespace OpenMS::Internal
     const auto& run_proteins = accession_to_id_.at(id.getIdentifier());
     os << indent << "<" << tag_name << " ";
     os << "identification_run_ref=\"" << identifier_id_[id.getIdentifier()] << "\" ";
-    os << "score_type=\"" << writeXMLEscape(id.getScoreType()) << "\" ";
+    os << "score_type=\"" << writeXMLEscapeASCII(id.getScoreType()) << "\" ";
     os << "higher_score_better=\"" << (id.isHigherScoreBetter() ? "true" : "false") << "\" ";
     os << "significance_threshold=\"" << id.getSignificanceThreshold() << "\" ";
     //mz
@@ -996,7 +998,7 @@ namespace OpenMS::Internal
     DataValue dv = id.getMetaValue("spectrum_reference");
     if (dv != DataValue::EMPTY)
     {
-      os << "spectrum_reference=\"" << writeXMLEscape(dv.toString()) << "\" ";
+      os << "spectrum_reference=\"" << writeXMLEscapeASCII(dv.toString()) << "\" ";
     }
     os << ">\n";
 
@@ -1006,7 +1008,7 @@ namespace OpenMS::Internal
       const PeptideHit& h = id.getHits()[j];
       os << indent << "\t<PeptideHit";
       os << " score=\"" << h.getScore() << "\"";
-      os << " sequence=\"" << writeXMLEscape(h.getSequence().toString()) << "\"";
+      os << " sequence=\"" << writeXMLEscapeASCII(h.getSequence().toString()) << "\"";
       os << " charge=\"" << h.getCharge() << "\"";
 
       const vector<PeptideEvidence>& pes = id.getHits()[j].getPeptideEvidences();

@@ -360,12 +360,13 @@ namespace OpenMS::Internal
       std::string p_prefix = std::string(indent, '\t') + "<" + writeXMLEscape(tag_name) + " type=\"";
       for (Size i = 0; i != keys.size(); ++i)
       {
-        writeUserParamValue_(os, p_prefix, keys[i], meta.getMetaValue(keys[i]));
+        writeUserParamValue_(os, p_prefix, keys[i], meta.getMetaValue(keys[i]), ascii_only_output_);
       }
     }
 
-    void XMLHandler::writeUserParamValue_(std::ostream& os, const std::string& tag_start, const std::string& name, const DataValue& d)
+    void XMLHandler::writeUserParamValue_(std::ostream& os, const std::string& tag_start, const std::string& name, const DataValue& d, bool ascii_only)
     {
+      const auto escape = ascii_only ? &XMLHandler::writeXMLEscapeASCII : &XMLHandler::writeXMLEscape;
       os << tag_start;
 
       std::string val;
@@ -373,7 +374,7 @@ namespace OpenMS::Internal
       if (d.valueType() == DataValue::STRING_VALUE || d.valueType() == DataValue::EMPTY_VALUE)
       {
         os << "string";
-        val = writeXMLEscape(d);
+        val = escape(d);
       }
       else if (d.valueType() == DataValue::INT_VALUE)
       {
@@ -406,13 +407,86 @@ namespace OpenMS::Internal
         {
           if (StringUtils::has(s, ',')) StringUtils::substitute(s, ",", "\\|");
         }
-        val = "[" + writeXMLEscape(ListUtils::concatenate(sl, ",")) + "]";
+        val = "[" + escape(ListUtils::concatenate(sl, ",")) + "]";
       }
       else
       {
         throw Exception::NotImplemented(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
       }
-      os << "\" name=\"" << name << "\" value=\"" << val << "\"/>\n";
+      // the name is written as it is (as it always was), except in a Latin-1 document (ascii_only), where it is escaped like the value
+      os << "\" name=\"" << (ascii_only ? writeXMLEscapeASCII(name) : name) << "\" value=\"" << val << "\"/>\n";
+    }
+
+    std::string XMLHandler::writeXMLEscapeASCII(const std::string& to_escape)
+    {
+      // fast path for the common all-ASCII case: OR all bytes together. Unlike std::all_of, this loop has no early
+      // exit, so the compiler vectorizes it and the check costs only a few ns per string, whatever its length.
+      unsigned char all_bits = 0;
+      for (const unsigned char c : to_escape)
+      {
+        all_bits |= c;
+      }
+      if (all_bits < 0x80)
+      {
+        return writeXMLEscape(to_escape);
+      }
+      std::string result;
+      result.reserve(to_escape.size() + 16);
+      std::string ascii_run;
+      const auto flush_ascii = [&]() {
+        if (ascii_run.empty()) return;
+        result += writeXMLEscape(ascii_run);
+        ascii_run.clear();
+      };
+      const Size n = to_escape.size();
+      for (Size i = 0; i < n;)
+      {
+        const unsigned char c = to_escape[i];
+        if (c < 0x80)
+        {
+          ascii_run += static_cast<char>(c);
+          ++i;
+          continue;
+        }
+        // decode one UTF-8 sequence (2-4 bytes); anything malformed is copied verbatim
+        Size length = 0;
+        unsigned int code = 0;
+        if ((c & 0xE0) == 0xC0) { length = 2; code = c & 0x1F; }
+        else if ((c & 0xF0) == 0xE0) { length = 3; code = c & 0x0F; }
+        else if ((c & 0xF8) == 0xF0) { length = 4; code = c & 0x07; }
+        bool valid = length != 0 && i + length <= n;
+        for (Size k = 1; valid && k < length; ++k)
+        {
+          const unsigned char cc = to_escape[i + k];
+          if ((cc & 0xC0) != 0x80) { valid = false; break; }
+          code = (code << 6) | (cc & 0x3F);
+        }
+        if (valid)
+        {
+          // reject overlong encodings, surrogates and out-of-range values
+          valid = !(length == 2 && code < 0x80) && !(length == 3 && code < 0x800) && !(length == 4 && code < 0x10000)
+                  && code <= 0x10FFFF && !(code >= 0xD800 && code <= 0xDFFF);
+        }
+        flush_ascii();
+        if (valid)
+        {
+          // U+FFFE and U+FFFF are no XML characters, not even as references (a parser rejects the document)
+          // => write the replacement character U+FFFD instead, so the file stays loadable
+          if (code == 0xFFFE || code == 0xFFFF)
+          {
+            code = 0xFFFD;
+          }
+          result += "&#" + std::to_string(code) + ";";
+          i += length;
+        }
+        else
+        {
+          result += static_cast<char>(c);
+          ++i;
+        }
+      }
+      flush_ascii();
+      return result;
     }
 
 

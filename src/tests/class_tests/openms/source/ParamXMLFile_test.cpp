@@ -21,7 +21,9 @@
 
 ///////////////////////////
 
+#include <algorithm>
 #include <fstream>
+#include <iterator>
 #ifdef __clang__
   #pragma clang diagnostic push
   #pragma clang diagnostic ignored "-Wshadow"
@@ -486,6 +488,62 @@ START_SECTION([EXTRA] loading files that omit the optional 'required' attribute)
   paramFile.load(filename, p2);
   TEST_TRUE(p2.hasTag("TagMatrix:adv_true_req_absent", "advanced"))
   TEST_FALSE(p2.hasTag("TagMatrix:adv_true_req_absent", "required"))
+}
+END_SECTION
+
+START_SECTION([EXTRA] storing and loading non-ASCII text)
+{
+  // The file is declared as ISO-8859-1: non-ASCII characters must be written as character references.
+  // The text is spelled with universal character names to keep this source file ASCII.
+  auto u8str = [](const auto& s) { return std::string(reinterpret_cast<const char*>(s)); };
+  const std::string cjk_latin1 = u8str(u8"\u8c31 \u00f6\u00e9"); // CJK + Latin-1
+  const std::string path = u8str(u8"/data/\u8c31 \u00f6.mzML");
+
+  Param p;
+  const std::string node = u8str(u8"n\u00f6de_\u8c31");
+  const std::string key_string = node + ":" + u8str(u8"str_\u00e9\u8c31");
+  const std::string key_file = node + ":in_file";
+  const std::string key_list = node + ":files";
+  const std::string key_strlist = "strlist";
+  p.setValue(key_string, cjk_latin1, u8str(u8"descr \u00e4 \u8c31\nline 2"), {u8str(u8"t\u00e4g")});
+  p.setValidStrings(key_string, {cjk_latin1, "ascii"});
+  p.setValue(key_file, path, "input file", {"input file"});
+  p.setValidStrings(key_file, {u8str(u8"mz\u00d6L")});
+  p.setValue(key_list, std::vector<std::string>{path, "b\tc"}, u8str(u8"list descr \u8c31"), {"output file"});
+  p.setValue(key_strlist, std::vector<std::string>{cjk_latin1, "x"}, "string list");
+  p.setValidStrings(key_strlist, {cjk_latin1, "x"});
+  p.setSectionDescription(node, u8str(u8"section \u00fc\u8c31"));
+
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  ParamXMLFile paramFile;
+  paramFile.store(filename, p);
+
+  // no raw non-ASCII bytes in the file, but character references
+  std::ifstream ifs(filename, std::ios::binary);
+  std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+  bool all_ascii = std::all_of(content.begin(), content.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+  TEST_EQUAL(all_ascii, true)
+  TEST_EQUAL(content.find("&#") != std::string::npos, true)
+
+  Param p2;
+  paramFile.load(filename, p2);
+  TEST_EQUAL(p2.exists(key_string), true)
+  TEST_STRING_EQUAL(p2.getValue(key_string).toString(), cjk_latin1)
+  TEST_STRING_EQUAL(p2.getDescription(key_string), u8str(u8"descr \u00e4 \u8c31\nline 2"))
+  TEST_EQUAL(p2.hasTag(key_string, u8str(u8"t\u00e4g")), true)
+  TEST_EQUAL(p2.getValidStrings(key_string) == p.getValidStrings(key_string), true)
+  TEST_STRING_EQUAL(p2.getValue(key_file).toString(), path)
+  TEST_EQUAL(p2.getValidStrings(key_file) == p.getValidStrings(key_file), true)
+  TEST_EQUAL(p2.getValue(key_list).valueType(), ParamValue::STRING_LIST)
+  std::vector<std::string> list2 = p2.getValue(key_list);
+  TEST_EQUAL(list2 == std::vector<std::string>({path, "b\tc"}), true)
+  TEST_STRING_EQUAL(p2.getDescription(key_list), u8str(u8"list descr \u8c31"))
+  std::vector<std::string> strlist2 = p2.getValue(key_strlist);
+  TEST_EQUAL(strlist2 == std::vector<std::string>({cjk_latin1, "x"}), true)
+  TEST_EQUAL(p2.getValidStrings(key_strlist) == p.getValidStrings(key_strlist), true)
+  TEST_STRING_EQUAL(p2.getSectionDescription(node), u8str(u8"section \u00fc\u8c31"))
+  TEST_EQUAL(p2 == p, true)
 }
 END_SECTION
 
