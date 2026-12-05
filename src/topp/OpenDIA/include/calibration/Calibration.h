@@ -207,6 +207,8 @@ namespace OpenMS::OpenDIA
     /// rt_tolerance_s / run_span_s. Above WIDE_RT_TOLERANCE_SHARE the RT window is wide and depth is likely lower.
     double rt_tolerance_run_share = 0.0;
     static constexpr double WIDE_RT_TOLERANCE_SHARE = 0.25;
+    /// Precursor (MS1 monoisotope) mass model of the used anchors, fitted as the fragment model. has_ms1 is false
+    /// without MS1 spectra or with fewer than 50 errors.
     double ms1_offset_ppm = 0.0, ms1_sigma_ppm = 0.0, ms1_tolerance_ppm = 0.0;
     MassToleranceFit ms1_fit;
     std::size_t ms1_points = 0;
@@ -338,6 +340,8 @@ namespace OpenMS::OpenDIA
       // One entry per isolating spectrum, in RT order. im is empty when the member has no library 1/K0.
       std::vector<double> rt;
       std::vector<std::array<float, FRAGMENTS>> intensity, ppm, im; ///< ppm: error of the strongest centroid.
+      // Targets only: one entry per MS1 spectrum in RT order, summed precursor intensity and the error of the
+      // strongest centroid.
       std::vector<double> ms1_rt;
       std::vector<float> ms1_intensity, ms1_ppm;
       bool closed = false; ///< Past window_high: traces complete and trimmed.
@@ -418,10 +422,10 @@ namespace OpenMS::OpenDIA
   {
     RTMap map; ///< Library RT to run RT (s).
     double tolerance_s = 0.0; ///< Half width of the RT window.
-    double ms1_offset_ppm = 0.0;
-    bool has_ms1 = false;
-    double ms1_tolerance_ppm = 0.0;
-    std::size_t ms1_points = 0;
+    double ms1_offset_ppm = 0.0; ///< Run precursor m/z = library m/z x (1 + offset x 1e-6).
+    bool has_ms1 = false; ///< False without MS1 spectra or when too few precursor errors were measured (no MS1 evidence).
+    double ms1_tolerance_ppm = 0.0; ///< Half width around the calibrated precursor m/z.
+    std::size_t ms1_points = 0; ///< Precursor mass errors behind the model.
     double ms2_offset_ppm = 0.0; ///< Run fragment m/z = library m/z x (1 + offset x 1e-6).
     bool has_ms2 = false; ///< False when too few fragment errors were measured.
     double ms2_tolerance_ppm = 0.0; ///< Half width around the calibrated fragment m/z.

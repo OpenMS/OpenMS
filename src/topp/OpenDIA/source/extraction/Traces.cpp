@@ -185,8 +185,8 @@ namespace OpenMS::OpenDIA
 
   void TraceCollector::enableEvidence(double ms1_ppm, double core_half_width_s, double ms1_offset_ppm)
   {
-    require(std::isfinite(ms1_ppm) && ms1_ppm > 0.0 && std::isfinite(core_half_width_s) && core_half_width_s > 0.0,
-            "Evidence tolerances must be finite and positive.");
+    require(std::isfinite(ms1_ppm) && ms1_ppm >= 0.0 && std::isfinite(ms1_offset_ppm) && std::isfinite(core_half_width_s) &&
+            core_half_width_s > 0.0, "Evidence tolerances must be finite, the MS1 one not negative and the core one positive.");
     ms1_ppm_ = ms1_ppm;
     ms1_offset_ppm_ = ms1_offset_ppm;
     core_half_width_ = core_half_width_s;
@@ -393,9 +393,9 @@ namespace OpenMS::OpenDIA
   void TraceCollector::consumeSpectrum(MSSpectrum& spectrum)
   {
     if (on_close_ && std::isfinite(spectrum.getRT()) && (spectrum.getMSLevel() == 1 || spectrum.getMSLevel() == 2)) close_(spectrum.getRT());
-    if (spectrum.getMSLevel() == 1 && evidence_on_ && !spectrum.empty() && std::isfinite(spectrum.getRT()))
+    if (spectrum.getMSLevel() == 1)
     {
-      consumeMS1_(spectrum);
+      if (evidence_on_ && ms1_ppm_ > 0.0 && !spectrum.empty() && std::isfinite(spectrum.getRT())) consumeMS1_(spectrum);
       return;
     }
     if (spectrum.getMSLevel() != 2 || spectrum.empty() || spectrum.getPrecursors().empty() ||

@@ -1469,7 +1469,7 @@ namespace OpenMS::OpenDIA
       traces.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
       traces.setFragmentTolerancePpm(options_.trace_tolerance_ppm);
       traces.setThreads(group_threads);
-      if (cal.has_ms1) traces.enableEvidence(cal.ms1_tolerance_ppm, options_.core_half_width_s, cal.ms1_offset_ppm);
+      traces.enableEvidence(cal.has_ms1 ? cal.ms1_tolerance_ppm : 0.0, options_.core_half_width_s, cal.ms1_offset_ppm);
       {
         // Sequence parsing reaches the shared residue and modification databases; set up one group at a time.
         std::lock_guard<std::mutex> lock(byion_setup);

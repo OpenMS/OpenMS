@@ -664,7 +664,7 @@ namespace OpenMS::OpenDIA
               ppm = (point->getMZ() - target) / target * 1e6;
             }
           }
-#pragma omp critical(OpenDIA_CalibrationCollector_ms1)
+          // Each member is written by its own iteration only.
           {
             if (!member.ms1_rt.empty() && member.ms1_rt.back() == rt)
             {

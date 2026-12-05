@@ -510,6 +510,7 @@ int main()
     std::istringstream one(file("[59.5]", "[99.4]"));
     const OpenDIA::CalibrationRT read = OpenDIA::readCalibrationRT(one, "single knot");
     require(read.map.library_rt.size() == 1 && std::fabs(read.map(10.0) - 99.4) < 1e-9, "single-knot RT map reads back");
+    require(!read.has_ms1, "a file without a precursor mass model reads without one");
     const std::vector<std::pair<std::string, std::string>> bad_knots{{"[]", "[]"}, {"[1.0]", "[1.0,2.0]"}};
     for (const auto& [kx, ky] : bad_knots)
     {
