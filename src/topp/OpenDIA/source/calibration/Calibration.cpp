@@ -1549,6 +1549,17 @@ namespace OpenMS::OpenDIA
         record.candidate_correlation = best[m].correlation;
         record.candidate_cosine = best[m].cosine;
         record.candidate_fragments = best[m].fragments;
+        // Median 1/K0 of the apex fragment centroids; 0 without mobility data.
+        const auto& member = panel_[m];
+        std::vector<double> ims;
+        for (std::size_t f = 0; f < member.fragment_count; ++f)
+        {
+          if (!member.im.empty() && member.intensity[best[m].apex][f] > 0.0f && member.im[best[m].apex][f] > 0.0f)
+          {
+            ims.push_back(member.im[best[m].apex][f]);
+          }
+        }
+        record.candidate_im = median_(ims);
       }
       result.members.push_back(std::move(record));
     }
@@ -1577,15 +1588,7 @@ namespace OpenMS::OpenDIA
       anchor.cosine = best[m].cosine;
       anchor.q_value = q[m];
       anchor.fragments = best[m].fragments;
-      std::vector<double> ims;
-      for (std::size_t f = 0; f < member.fragment_count; ++f)
-      {
-        if (!member.im.empty() && member.intensity[best[m].apex][f] > 0.0f && member.im[best[m].apex][f] > 0.0f)
-        {
-          ims.push_back(member.im[best[m].apex][f]);
-        }
-      }
-      anchor.observed_im = median_(ims);
+      anchor.observed_im = result.members[m].candidate_im;
       {
         // A +-64 spectrum slice of the raw-scan traces, for the peak-boundary cap estimate.
         const std::size_t apex = best[m].apex;
@@ -1951,7 +1954,7 @@ namespace OpenMS::OpenDIA
     auto floats = [&](const std::string& name) { Column c; c.name = name; c.type = Type::FLOAT_LIST; c.float_lists.resize(rows); return c; };
     auto ints = [&](const std::string& name) { Column c; c.name = name; c.type = Type::INT32_LIST; c.int32_lists.resize(rows); return c; };
     std::vector<Column> columns{text("precursor_id"), text("partner_precursor_id"), real("precursor_mz"), real("library_rt"),
-                                real("library_im_vssc"), boolean("is_decoy"), boolean("present"), real("candidate_rt_s"),
+                                real("library_im_vssc"), boolean("is_decoy"), boolean("present"), real("candidate_rt_s"), real("candidate_im_vssc"),
                                 real("candidate_score"), real("candidate_correlation"), real("candidate_cosine"), integer("candidate_fragments"),
                                 real("anchor_q"), boolean("is_anchor"), boolean("anchor_used"), real("rt_residual_s"), floats("ms2_ppm"),
                                 floats("ms2_intensity"), ints("ms2_fragment"), ints("ms2_scan_offset")};
@@ -1966,18 +1969,19 @@ namespace OpenMS::OpenDIA
       columns[5].int64_values[i] = m.is_decoy;
       columns[6].int64_values[i] = m.present;
       columns[7].double_values[i] = m.candidate_rt;
-      columns[8].double_values[i] = m.candidate_score;
-      columns[9].double_values[i] = m.candidate_correlation;
-      columns[10].double_values[i] = m.candidate_cosine;
-      columns[11].int64_values[i] = static_cast<std::int64_t>(m.candidate_fragments);
-      columns[12].double_values[i] = m.anchor_q;
-      columns[13].int64_values[i] = m.is_anchor;
-      columns[14].int64_values[i] = m.anchor_used;
-      columns[15].double_values[i] = m.rt_residual_s;
-      columns[16].float_lists[i] = m.ms2_ppm;
-      columns[17].float_lists[i] = m.ms2_intensity;
-      columns[18].int32_lists[i] = m.ms2_fragment;
-      columns[19].int32_lists[i] = m.ms2_scan_offset;
+      columns[8].double_values[i] = m.candidate_im;
+      columns[9].double_values[i] = m.candidate_score;
+      columns[10].double_values[i] = m.candidate_correlation;
+      columns[11].double_values[i] = m.candidate_cosine;
+      columns[12].int64_values[i] = static_cast<std::int64_t>(m.candidate_fragments);
+      columns[13].double_values[i] = m.anchor_q;
+      columns[14].int64_values[i] = m.is_anchor;
+      columns[15].int64_values[i] = m.anchor_used;
+      columns[16].double_values[i] = m.rt_residual_s;
+      columns[17].float_lists[i] = m.ms2_ppm;
+      columns[18].float_lists[i] = m.ms2_intensity;
+      columns[19].int32_lists[i] = m.ms2_fragment;
+      columns[20].int32_lists[i] = m.ms2_scan_offset;
     }
     const auto table = ArrowIOHelpers::tableOfColumns(columns, rows, 1);
     if (!table) throw std::runtime_error("Could not build the calibration table for " + path);

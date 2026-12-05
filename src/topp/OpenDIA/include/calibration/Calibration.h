@@ -138,6 +138,7 @@ namespace OpenMS::OpenDIA
     bool is_decoy = false;
     bool present = false;
     double candidate_rt = 0.0;
+    double candidate_im = 0.0; ///< Median 1/K0 of the best candidate's apex fragment centroids; 0 without mobility data.
     double candidate_score = 0.0;
     double candidate_correlation = 0.0;
     double candidate_cosine = 0.0;

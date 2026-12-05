@@ -416,6 +416,7 @@ int main()
     const std::size_t rows = reader.rows();
     require(rows == 2 * pairs && rows == result.members.size() && reader.fieldIndex("ms2_ppm").has_value(),
             "one Parquet row per panel member");
+    require(reader.fieldIndex("candidate_im_vssc").has_value(), "column candidate_im_vssc");
     std::vector<OpenMS::Size> wanted;
     for (const char* name : {"precursor_id", "partner_precursor_id", "is_decoy", "is_anchor", "anchor_used"})
     {
@@ -450,6 +451,14 @@ int main()
       anchors_used += used[i] != 0;
       points += result.members[i].ms2_ppm.size();
       require(result.members[i].ms2_ppm.size() == result.members[i].ms2_fragment.size(), "fragment mass error lists align");
+    }
+    std::unordered_map<std::string, double> anchor_im;
+    for (const auto& anchor : result.anchors) anchor_im.emplace(anchor.precursor_id, anchor.observed_im);
+    for (const auto& member : result.members)
+    {
+      const auto anchor = anchor_im.find(member.precursor_id);
+      require(anchor == anchor_im.end() || (member.candidate_im > 0.0 && member.candidate_im == anchor->second),
+              "anchor 1/K0 is the member's candidate 1/K0");
     }
     require(anchors == result.anchor_targets, "anchor rows " + std::to_string(anchors));
     require(anchors_used == result.rt_map.anchors, "used anchor rows " + std::to_string(anchors_used));
