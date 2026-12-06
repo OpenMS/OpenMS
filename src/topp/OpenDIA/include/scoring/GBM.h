@@ -90,16 +90,18 @@ namespace OpenMS::OpenDIA
   /**
     @brief Hard-negative GBM rescoring of CrossFitScorer windows.
 
-    Up to `rounds` rounds (default 5) form one chain. Round k: positives are the target winners at q <= `positive_q`
+    `rounds` rounds (default 5) form one chain. Round k: positives are the target winners at q <= `positive_q`
     (default 0.01) of the paired competition inside each fold (CrossFitScorer::perFoldCompetition) under round k - 1,
     negatives all rows of the top `hard_fraction` decoy precursors of each fold ranked by their winner score
     (hardNegatives). Per fold a HistGBM is trained on the other folds (negatives subsampled to at most 1.5 M, positive
-    weight n_neg / n_pos, validation rows by pair_hash % 100 < 10) and scores its fold by the raw margin. A round where
-    a fold model has no split (or no training rows) is discarded and stops the chain.
+    weight n_neg / n_pos, validation rows by pair_hash % 100 < 10) and scores its fold by the raw margin.
 
-    Each fold chooses its round without its own decoys: fold f keeps round k only if the other folds together have more
-    target winners at q <= `positive_q` under round k than under round k - 1. The first round that fails stops fold f
-    (round 0 is the input score). Thus the decoys that give the q-values of a fold do not choose its round.
+    The number of rounds is fixed in advance (`rounds`). No round is chosen by its target count: such a choice would
+    select on the statistic that gives the reported q-values. Only a degenerate round stops the chain at the round
+    before: no positives or negatives, or a fold whose model has no split, no training rows, or one score for every
+    held-out row. The models are cross-fitted (a fold's model never trains on that fold's rows), but the chain is not
+    nested: from round 2 on, the labels of the other folds come from models that trained on this fold's rows. Thus a
+    fold's model depends on its own decoys through the other folds' labels.
 
     Finally each precursor keeps its best window. The score is the per-fold decoy tail value of
     CrossFitScorer::tailCompetition (comparable across folds). The q-value comes from perFoldCompetition (inside each

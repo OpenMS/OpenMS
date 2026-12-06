@@ -267,6 +267,43 @@ int main()
     }
   }
 
+  // (g) The number of rounds is fixed: the chain runs every round even if a round loses targets, and the last round
+  // gives the score. A fold whose held-out rows all have the same features gets one score from a model with splits:
+  // that round is discarded.
+  {
+    CrossFitScorer::Input in;
+    const std::size_t pairs = 1500, d = 4;
+    in.dimension = d;
+    std::mt19937_64 rng(17);
+    std::vector<float> start;
+    for (std::uint32_t pr = 0; pr < pairs; ++pr)
+      for (int dec = 0; dec < 2; ++dec)
+      {
+        const bool signal = !dec && pr % 2 == 0;
+        for (std::size_t j = 0; j < d; ++j) in.features.push_back(nextNoise(rng) + (signal && j == 0 ? 3.0f : 0.0f));
+        in.precursor.push_back(2 * pr + dec);
+        in.pair.push_back(pr);
+        in.decoy.push_back(static_cast<std::uint8_t>(dec));
+        in.fold.push_back(static_cast<std::uint8_t>(pr % 3));
+        in.pair_hash.push_back(CrossFitScorer::fnv1a("g" + std::to_string(pr)));
+        start.push_back(in.features[in.features.size() - d] + 0.7f * nextNoise(rng));
+      }
+    std::vector<std::string> lines;
+    gbmRescore(in, start, 0.02, 1, 2, [&](const std::string& l) { lines.push_back(l); }, 3);
+    std::size_t trained = 0;
+    for (const auto& l : lines) trained += l.find("GBM rescore r") == 0;
+    check(trained == 3, "gbmRescore runs the fixed number of rounds (" + std::to_string(trained) + " of 3)");
+    check(!lines.empty() && lines.back() == "GBM rescore: score of round 3 of 3", "gbmRescore uses the last round");
+    // Fold 2: one feature vector for every row.
+    auto flat = in;
+    for (std::size_t r = 0; r < flat.rows(); ++r)
+      if (flat.fold[r] == 2)
+        for (std::size_t j = 0; j < d; ++j) flat.features[r * d + j] = 0.5f;
+    bool one_score = false;
+    gbmRescore(flat, start, 0.02, 1, 2, [&](const std::string& l) { one_score = one_score || l.find("fold 2 (one held-out score)") != std::string::npos; }, 3);
+    check(one_score, "gbmRescore discards a round whose fold gets one held-out score");
+  }
+
   // (f) gbmRescore with constant features: no fold model can split, so the first round is discarded.
   {
     CrossFitScorer::Input in;

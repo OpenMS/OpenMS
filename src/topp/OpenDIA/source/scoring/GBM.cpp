@@ -368,9 +368,9 @@ namespace OpenMS::OpenDIA
     go.threads = threads;
     // Every competition is inside one fold (CrossFitScorer::perFoldCompetition): each fold has its own GBM, so scores of
     // different folds are not on one scale. The rounds form one chain: round k trains on the competition of round k - 1.
-    // Each fold chooses its round from the chain without its own decoys: fold f keeps round k only if the other folds
-    // together have more target winners at q <= positive_q under round k than under round k - 1. The first round that
-    // fails stops fold f. Thus the decoys that give the q-values of fold f do not choose its round.
+    // The number of rounds is fixed in advance. No round is chosen by its target count: a choice on the targets at
+    // q <= positive_q would select on the statistic that gives the reported q-values. Only a degenerate round (no
+    // positives or negatives, or a fold whose held-out scores are all equal) stops the chain at the round before.
     const auto compete = [&](const std::vector<float>& sc) { return CrossFitScorer::perFoldCompetition(in, sc); };
     const auto foldTargets = [&](const CrossFitScorer::Competition& c)
     {
@@ -379,24 +379,15 @@ namespace OpenMS::OpenDIA
         if (c.q[i] <= positive_q && !in.decoy[c.ranked[i]]) ++t[in.fold[c.ranked[i]]];
       return t;
     };
-    const auto others = [](const std::vector<std::size_t>& t, std::uint8_t f)
-    {
-      std::size_t sum = 0;
-      for (std::size_t g = 0; g < t.size(); ++g)
-        if (g != f) sum += t[g];
-      return sum;
-    };
     const auto joined = [](const std::vector<std::size_t>& t)
     {
       std::string text;
       for (std::size_t g = 0; g < t.size(); ++g) text += (g ? "/" : "") + std::to_string(t[g]);
       return text;
     };
-    std::vector<float> out = score;  // per fold: the score of its chosen round
-    std::vector<bool> active(n_folds, true);
     CrossFitScorer::Competition comp = compete(s);
-    std::vector<std::size_t> last = foldTargets(comp);
-    if (log) log("GBM rescore: start targets per fold " + joined(last));
+    if (log) log("GBM rescore: start targets per fold " + joined(foldTargets(comp)));
+    int done = 0;
     for (int round = 1; round <= rounds; ++round)
     {
       std::vector<std::uint32_t> pos, neg;
@@ -451,6 +442,20 @@ namespace OpenMS::OpenDIA
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
           if (in.fold[r] == f) next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
+        // Also a model with splits can give every held-out row of the fold one score (degenerate features).
+        if (constant.find(" fold " + std::to_string(f) + " ") == std::string::npos)
+        {
+          float lo = std::numeric_limits<float>::infinity(), hi = -lo;
+          bool rows_in_fold = false;
+          for (std::size_t r = 0; r < n; ++r)
+          {
+            if (in.fold[r] != f) continue;
+            rows_in_fold = true;
+            lo = std::min(lo, next[r]);
+            hi = std::max(hi, next[r]);
+          }
+          if (rows_in_fold && !(hi > lo)) constant += " fold " + std::to_string(f) + " (one held-out score)";
+        }
       }
       if (!constant.empty())
       {
@@ -458,28 +463,12 @@ namespace OpenMS::OpenDIA
         if (log) log(line + ", constant model in" + constant + ": discarded, stop");
         break;
       }
-      comp = compete(next);
-      const std::vector<std::size_t> now = foldTargets(comp);
-      std::string kept;
-      bool any = false;
-      for (std::uint8_t f = 0; f < n_folds; ++f)
-      {
-        if (!active[f]) continue;
-        if (others(now, f) > others(last, f))
-        {
-          for (std::size_t r = 0; r < n; ++r)
-            if (in.fold[r] == f) out[r] = next[r];
-          kept += (kept.empty() ? "" : ",") + std::to_string(f);
-          any = true;
-        }
-        else active[f] = false;
-      }
-      if (log) log(line + ", targets per fold " + joined(now) + ", kept for folds " + (kept.empty() ? std::string("none") : kept));
-      if (!any) break;
       s.swap(next);
-      last = now;
+      comp = compete(s);
+      done = round;
+      if (log) log(line + ", targets per fold " + joined(foldTargets(comp)));
     }
-    s.swap(out);
+    if (log) log("GBM rescore: score of round " + std::to_string(done) + " of " + std::to_string(rounds));
 
     // Per precursor the best window (ties: lower row) keeps its score.
     constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();

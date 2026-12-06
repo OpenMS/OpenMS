@@ -49,9 +49,11 @@ Per run:
    - Hard-negative GBM rescoring: up to five cross-fitted histogram gradient boosting rounds on the final features,
      trained on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors of each fold. Each fold has
      its own model, so targets and decoys compete inside each fold (q = (D + 1) / T per fold), not across folds, and the
-     hard decoys are also selected inside each fold. The rounds form one chain. Each fold chooses its round without
-     its own decoys: fold f keeps round k only if the other folds together have more targets at q ≤ 0.01 than under
-     round k - 1, and the first round that fails stops fold f. A round where a fold model has no split stops the chain.
+     hard decoys are also selected inside each fold. The rounds form one chain with a fixed number of rounds: no round
+     is chosen by its target count, because that would select on the statistic that gives the q-values. Only a
+     degenerate round (no split, no training rows or one held-out score in a fold) stops the chain at the round
+     before. The chain is cross-fitted but not nested: from round 2 on, a fold's model depends on its own decoys
+     through the labels of the other folds.
      The scores are on the per-fold decoy tail scale (comparable across folds), the q-values come from the competition
      inside each fold. Both are final.
 7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed
