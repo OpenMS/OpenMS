@@ -8,6 +8,7 @@
 
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/IDBoostGraph.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/METADATA/PeptideHit.h>
@@ -233,6 +234,13 @@ namespace OpenMS
         isr.requested_score_higher_better
     );
 
+    // A group score cutoff without a type applies to the score type of the groups it was recorded for. Without
+    // regrouping, the groups (and the cutoff) are kept while the run's score type may change below: record that type.
+    if (prot_run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD) &&
+        !prot_run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE))
+    {
+      prot_run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE, prot_run.getScoreType());
+    }
     if (pep_scores)
     {
       prot_run.setScoreType("Posterior Probability");
@@ -252,6 +260,11 @@ namespace OpenMS
       IDFilter::removeDanglingProteinReferences(cmap, prot_run, true);
     }
 
+    if (group)
+    {
+      // the groups get new scores: a cutoff on the old ones does not apply (without grouping, they keep their scores)
+      IDFilter::removeGroupScoreThreshold(prot_run);
+    }
     if (group || resolve)
     {
       //TODO you could actually also do the aggregation/inference as well as the resolution on the Graph structure.
@@ -291,6 +304,12 @@ namespace OpenMS
         std::sort(std::begin(ipg), std::end(ipg));
       }
     }
+    // Without groups, the only group scores (e.g. the one-protein groups that the mzIdentML writer reports) are the
+    // protein scores computed above: a cutoff on the old scores does not apply to them.
+    if (!group && prot_run.getIndistinguishableProteins().empty())
+    {
+      IDFilter::removeGroupScoreThreshold(prot_run);
+    }
 
     prot_run.sort();
     IdentificationDataAdapter::storeInferenceResult(data, result);
@@ -317,6 +336,7 @@ namespace OpenMS
       proteins.getIndistinguishableProteins() = std::move(previous);
       throw;
     }
+    IDFilter::removeGroupScoreThreshold(proteins); // a cutoff on the old group scores does not apply to the new groups
   }
 
   void BasicProteinInferenceAlgorithm::run(PeptideIdentificationList &pep_ids,
@@ -622,6 +642,7 @@ namespace OpenMS
     // TODO actually clearing the scores should be enough, since this algorithm does not change the grouping
     prot_run.getProteinGroups().clear();
     prot_run.getIndistinguishableProteins().clear();
+    IDFilter::removeGroupScoreThreshold(prot_run); // a cutoff on the old group scores does not apply to the new groups
 
     bool group(param_.getValue("annotate_indistinguishable_groups").toBool());
     bool resolve(param_.getValue("greedy_group_resolution").toBool());

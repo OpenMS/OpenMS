@@ -8,6 +8,7 @@
 
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/TestFileValidation.h>
+#include <OpenMS/CompoundFileTestWriter.h>
 #include <OpenMS/test_config.h>
 
 ///////////////////////////
@@ -38,6 +39,9 @@
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Constants.h>
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/SciexWiffTestFixture.h>
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -103,6 +107,10 @@ TEST_EQUAL(tmp.getTypeByFileName("sample.d"), FileTypes::BRUKER_TDF)
 TEST_EQUAL(tmp.getTypeByFileName("sample.d.zip"), FileTypes::BRUKER_TDF)
 TEST_EQUAL(tmp.getTypeByFileName("/data/run 1.d.zip"), FileTypes::BRUKER_TDF)
 TEST_EQUAL(tmp.getTypeByFileName("plain_archive.zip"), FileTypes::UNKNOWN) // a plain .zip is not a Bruker .d
+// SCIEX .wiff: by name only; its .wiff.scan companion is no type of its own
+TEST_EQUAL(tmp.getTypeByFileName("run.wiff"), FileTypes::WIFF)
+TEST_EQUAL(tmp.getTypeByFileName("/data/RUN 1.WIFF"), FileTypes::WIFF)
+TEST_EQUAL(tmp.getTypeByFileName("run.wiff.scan"), FileTypes::UNKNOWN)
 END_SECTION
 
 START_SECTION((static bool hasValidExtension(const std::string& filename, const FileTypes::Type type)))
@@ -177,7 +185,72 @@ START_SECTION((static FileTypes::Type getType(const std::string &filename)))
     File::remove(dzip);
   }
 
+  // .wiff: a SCIEX WIFF file is a Compound File Binary (OLE2) container, which getType() checks for (WITH_SCIEX_WIFF)
+  {
+    std::string wiff_base;
+    NEW_TMP_FILE(wiff_base)
+    const std::string wiff = wiff_base + ".wiff";
+    { std::ofstream os(wiff.c_str(), std::ios::binary); os << "not a compound file"; }
+    TEST_EQUAL(tmp.getType(wiff), FileTypes::UNKNOWN)
+    File::remove(wiff);
+
+    Test::CompoundFileTestWriter writer;
+    writer.addStream("/SampleSubtree/Sample1/Idx", std::vector<std::uint8_t>(16, 0));
+    writer.write(wiff);
+#ifdef WITH_SCIEX_WIFF
+    TEST_EQUAL(tmp.getType(wiff), FileTypes::WIFF)
+#else
+    TEST_EQUAL(tmp.getType(wiff), FileTypes::UNKNOWN) // .wiff requires WITH_SCIEX_WIFF
+#endif
+    // a .wiff is no allowed type for a reader of mzML only
+    PeakMap wiff_exp;
+    TEST_EXCEPTION(Exception::ParseError, FileHandler().loadExperiment(wiff, wiff_exp, {FileTypes::MZML}))
+    File::remove(wiff);
+    // a .wiff that is not there is reported as missing, not as of unknown type
+    TEST_EXCEPTION(Exception::FileNotFound, tmp.getType(wiff))
+  }
+
   TEST_EXCEPTION(Exception::FileNotFound, tmp.getType("/bli/bla/bluff"))
+
+  // a remote location: by its name (without the query), its content is not looked at
+  TEST_EQUAL(tmp.getType("s3://bucket/data/run.mzML"), FileTypes::MZML)
+  TEST_EQUAL(tmp.getType("s3://key:secret@bucket/run.mzML.gz?endpoint_override=localhost:9000&scheme=http"), FileTypes::MZML)
+  TEST_EQUAL(tmp.getType("https://example.org/data/run.mzXML?file=/data/run.mzML"), FileTypes::MZXML)
+  TEST_EQUAL(tmp.getType("https://example.org/data/run"), FileTypes::UNKNOWN)
+END_SECTION
+
+START_SECTION((static bool isRemote(const std::string& filename)))
+  TEST_TRUE(FileHandler::isRemote("s3://bucket/data/run.mzML"))
+  TEST_TRUE(FileHandler::isRemote("http://example.org/run.mzML"))
+  TEST_TRUE(FileHandler::isRemote("https://example.org/run.mzML?token=1"))
+  TEST_TRUE(FileHandler::isRemote("ftp://example.org/run.mzML"))
+  TEST_FALSE(FileHandler::isRemote("run.mzML"))
+  TEST_FALSE(FileHandler::isRemote("/data/s3://bucket/run.mzML"))
+  TEST_FALSE(FileHandler::isRemote("file:///data/run.mzML")) // a local file
+  TEST_FALSE(FileHandler::isRemote("C:/data/run.mzML"))
+  TEST_FALSE(FileHandler::isRemote(""))
+END_SECTION
+
+START_SECTION((static std::string displayName(const std::string& filename)))
+  // a remote location: without user info, query and fragment
+  TEST_STRING_EQUAL(FileHandler::displayName("s3://key:secret@bucket/data/run.mzML?region=eu-central-1"), "s3://bucket/data/run.mzML")
+  TEST_STRING_EQUAL(FileHandler::displayName("https://example.org/data/run.mzML?X-Amz-Signature=abc#part"), "https://example.org/data/run.mzML")
+  TEST_STRING_EQUAL(FileHandler::displayName("s3://bucket/data/run.mzML"), "s3://bucket/data/run.mzML")
+  // names derived from it are those of the file
+  TEST_STRING_EQUAL(File::basename(FileHandler::displayName("s3://bucket/data/run.mzML?endpoint_override=localhost:9000/x")), "run.mzML")
+  // a local file name is kept
+  TEST_STRING_EQUAL(FileHandler::displayName("/data/run?1#2@3.mzML"), "/data/run?1#2@3.mzML")
+  TEST_STRING_EQUAL(FileHandler::displayName("run.mzML"), "run.mzML")
+  TEST_STRING_EQUAL(FileHandler::displayName(""), "")
+END_SECTION
+
+START_SECTION((static std::string displayText(const std::string& text)))
+  TEST_STRING_EQUAL(FileHandler::displayText("ProSE -in s3://key:secret@bucket/run.mzML?region=eu-central-1 -out run.idXML"),
+                    "ProSE -in s3://bucket/run.mzML -out run.idXML")
+  TEST_STRING_EQUAL(FileHandler::displayText("Value of string option 'in': https://example.org/run.mzML?X-Amz-Signature=abc"),
+                    "Value of string option 'in': https://example.org/run.mzML")
+  TEST_STRING_EQUAL(FileHandler::displayText("Value of string option 'in': /data/run.mzML"), "Value of string option 'in': /data/run.mzML")
+  TEST_STRING_EQUAL(FileHandler::displayText(""), "")
 END_SECTION
 
 
@@ -477,6 +550,82 @@ START_SECTION(([Bruker .d] getType() looks at the files of a .d directory))
   TEST_EXCEPTION(Exception::ParseError, FileHandler().loadExperiment(make_d("tsf", "analysis.tsf"), exp))
   TEST_EXCEPTION(Exception::ParseError, FileHandler().transformExperiment(make_d("tsf", "analysis.tsf"), &streamed))
   TEST_EXCEPTION(Exception::InvalidValue, FileHandler().loadImagingExperiment(make_d("tsf", "analysis.tsf"), img))
+}
+END_SECTION
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+START_SECTION(([SCIEX .wiff] metadata-only and fill-data off load and stream the spectra without peaks))
+{
+  // The synthetic one-cycle SWATH run (an MS1 and an MS2 spectrum with one peak each, see SciexWiffTestFixture.h)
+  TempDir dir;
+  const std::string wiff = Test::SciexWiffFixture::writeSyntheticWiffPair(dir.getPath());
+  PeakMap ref;
+  FileHandler().loadExperiment(wiff, ref, {FileTypes::WIFF});
+  TEST_EQUAL(ref.size(), 2)
+  ABORT_IF(ref.size() != 2)
+  TEST_EQUAL(ref[0].size(), 1)
+  TEST_EQUAL(ref[1].size(), 1)
+
+  for (const bool metadata_only : {true, false})
+  {
+    FileHandler fh;
+    if (metadata_only) { fh.getOptions().setMetadataOnly(true); }
+    else { fh.getOptions().setFillData(false); }
+    PeakMap loaded;
+    fh.loadExperiment(wiff, loaded, {FileTypes::WIFF});
+    MSDataStoringConsumer store;
+    fh.transformExperiment(wiff, &store, {FileTypes::WIFF});
+    const PeakMap streamed = store.getData();
+    for (const PeakMap* e : {static_cast<const PeakMap*>(&loaded), &streamed})
+    {
+      TEST_EQUAL(e->size(), ref.size())
+      if (e->size() != ref.size()) { continue; }
+      for (Size i = 0; i < ref.size(); ++i)
+      {
+        const MSSpectrum& s = (*e)[i];
+        TEST_EQUAL(s.size(), 0)
+        TEST_EQUAL(s.getRT(), ref[i].getRT())
+        TEST_EQUAL(s.getMSLevel(), ref[i].getMSLevel())
+        TEST_EQUAL(s.getNativeID(), ref[i].getNativeID())
+        TEST_TRUE(s.getPrecursors() == ref[i].getPrecursors())
+      }
+    }
+  }
+
+  // The options must reach SciexWiffFile so that it does not even read the peak blocks (the peaks would be dropped
+  // afterwards anyway, so the output alone cannot show this). This consumer removes all blocks from the .wiff.scan
+  // file once the run is open (after the layout check, before the first block is read): a reader that decodes
+  // peaks then fails, a metadata-only one does not.
+  struct TruncatingConsumer : MSDataStoringConsumer
+  {
+    std::string wiff_path;
+    bool truncated = false;
+    void setExperimentalSettings(const ExperimentalSettings& settings) override
+    {
+      truncated = Test::SciexWiffFixture::truncateScanBlocks(wiff_path);
+      MSDataStoringConsumer::setExperimentalSettings(settings);
+    }
+  };
+  {
+    TempDir dir2;
+    TruncatingConsumer consumer;
+    consumer.wiff_path = Test::SciexWiffFixture::writeSyntheticWiffPair(dir2.getPath());
+    TEST_EXCEPTION(Exception::ParseError, FileHandler().transformExperiment(consumer.wiff_path, &consumer, {FileTypes::WIFF}))
+    TEST_TRUE(consumer.truncated)
+  }
+  for (const bool metadata_only : {true, false})
+  {
+    TempDir dir2;
+    TruncatingConsumer consumer;
+    consumer.wiff_path = Test::SciexWiffFixture::writeSyntheticWiffPair(dir2.getPath());
+    FileHandler fh;
+    if (metadata_only) { fh.getOptions().setMetadataOnly(true); }
+    else { fh.getOptions().setFillData(false); }
+    fh.transformExperiment(consumer.wiff_path, &consumer, {FileTypes::WIFF}); // does not throw: no block is read
+    TEST_TRUE(consumer.truncated)
+    TEST_EQUAL(consumer.getData().size(), 2)
+  }
 }
 END_SECTION
 #endif

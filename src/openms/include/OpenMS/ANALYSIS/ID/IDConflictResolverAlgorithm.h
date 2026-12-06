@@ -62,8 +62,12 @@ public:
     @param[in] features Features to work on
     @param[in,out] keep_matching Keeps all IDs that match the modified sequence of the best
     hit in the feature (e.g. keeps all IDs in a ConsensusMap if id'd same across multiple runs)
+    @param[in] by_map_index Of identifications that score equally, keep the one with the lowest "map_index"
+    (identifications without one last), as if the identifications of every consensus feature were sorted by map index;
+    otherwise the first one in the order of BaseFeature::getLinkedIdentifications(). That order follows the maps only
+    where each map has its own runs, not where maps share a run (e.g. the channels of a labeled run).
   **/
-  static void resolve(ConsensusMap& features, bool keep_matching = false);
+  static void resolve(ConsensusMap& features, bool keep_matching = false, bool by_map_index = false);
 
   /** @brief Annotates the runs a consensus feature's identification was transferred to (match-between-runs).
 

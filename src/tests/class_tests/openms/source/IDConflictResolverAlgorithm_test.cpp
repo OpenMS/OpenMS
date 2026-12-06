@@ -127,6 +127,40 @@ START_SECTION((resolve with keep_matching and only hitless identifications))
 }
 END_SECTION
 
+START_SECTION((static void resolve(ConsensusMap& features, bool keep_matching = false, bool by_map_index = false)))
+{
+  // Of equally scoring identifications of a consensus feature the first is kept, or with 'by_map_index' the one of the
+  // lowest "map_index" (those without one come last); a better score wins either way.
+  const auto resolve = [](double score_of_map_1, bool by_map_index)
+  {
+    ConsensusMap map;
+    ConsensusFeature cf;
+    cf.setUniqueId(7);
+    map.push_back(cf);
+    PeptideIdentificationList ids;
+    ids.push_back(makePepID_("scan=1", "PEPTIDEM", 2, 0.1)); // no map index
+    ids.push_back(makePepID_("scan=2", "PEPTIDEK", 2, score_of_map_1));
+    ids.back().setMetaValue("map_index", 1);
+    ids.push_back(makePepID_("scan=3", "PEPTIDER", 2, 0.1));
+    ids.back().setMetaValue("map_index", 0);
+    for (auto& id : ids) id.setIdentifier("search");
+    MapPeptideIdentifications view;
+    view.features[{0}] = ids;
+    view.proteins = {makeSearch_()};
+    setIdentifications(map, view);
+    IDConflictResolverAlgorithm::resolve(map, false, by_map_index);
+    const auto kept = peptidesOf(map, {0});
+    TEST_EQUAL(kept.size(), 1)
+    TEST_EQUAL(unassignedOf(map).size(), 2)
+    return (kept.empty() || kept[0].getHits().empty()) ? std::string() : kept[0].getHits()[0].getSequence().toString();
+  };
+  TEST_EQUAL(resolve(0.1, false), "PEPTIDEM")
+  TEST_EQUAL(resolve(0.1, true), "PEPTIDER")
+  TEST_EQUAL(resolve(0.05, false), "PEPTIDEK")
+  TEST_EQUAL(resolve(0.05, true), "PEPTIDEK")
+}
+END_SECTION
+
 START_SECTION((static void annotateTransfers(ConsensusMap& features)))
 {
   const std::string& key = Constants::UserParam::MBR_TRANSFER_MAP_INDICES;

@@ -71,6 +71,24 @@ namespace OpenMS
       return entries;
     }
 
+    /// Order the identifications of a consensus feature by their map index ("map_index", ascending; those without one last,
+    /// otherwise stable): of equally scoring identifications, the one of the lowest map index is then the best
+    void sortByMapIndex(std::vector<Entry>& entries)
+    {
+      std::vector<std::pair<DataValue, Entry>> keyed;
+      keyed.reserve(entries.size());
+      for (auto& entry : entries)
+      {
+        DataValue map_index = entry.run->getIdentification(entry.query.query).getMetaValue("map_index");
+        keyed.emplace_back(std::move(map_index), std::move(entry));
+      }
+      std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) {
+        if (a.first.isEmpty() || b.first.isEmpty()) return ! a.first.isEmpty() && b.first.isEmpty();
+        return a.first < b.first;
+      });
+      for (Size i = 0; i < entries.size(); ++i) entries[i] = std::move(keyed[i].second);
+    }
+
     /// The best identification: the one whose best match scores best, the first of equal ones; identifications without
     /// matches only if no identification has matches
     Size bestEntry(const std::vector<Entry>& entries)
@@ -281,7 +299,7 @@ namespace OpenMS
     }
 
     template<class Map>
-    void resolveMap(Map& map, Mode mode)
+    void resolveMap(Map& map, Mode mode, bool by_map_index = false)
     {
       auto& data = map.getIdentificationData();
       Edits edits;
@@ -296,6 +314,7 @@ namespace OpenMS
         feature.setMetaValue("feature_id", uid);
         auto entries = entriesOf(feature, data);
         if (entries.empty()) continue;
+        if (by_map_index) sortByMapIndex(entries);
         if (mode != Mode::KEEP_MATCHING)
         {
           for (const auto& entry : entries)
@@ -366,9 +385,9 @@ namespace OpenMS
     resolveMap(features, keep_matching ? Mode::KEEP_MATCHING : Mode::BEST);
   }
 
-  void IDConflictResolverAlgorithm::resolve(ConsensusMap & features, bool keep_matching)
+  void IDConflictResolverAlgorithm::resolve(ConsensusMap & features, bool keep_matching, bool by_map_index)
   {
-    resolveMap(features, keep_matching ? Mode::KEEP_MATCHING : Mode::BEST);
+    resolveMap(features, keep_matching ? Mode::KEEP_MATCHING : Mode::BEST, by_map_index);
   }
 
   void IDConflictResolverAlgorithm::annotateTransfers(ConsensusMap& features)

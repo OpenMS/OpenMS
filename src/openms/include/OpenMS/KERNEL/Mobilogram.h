@@ -9,6 +9,7 @@
 #pragma once
 
 #include <OpenMS/KERNEL/MobilityPeak1D.h>
+#include <OpenMS/KERNEL/PeakContainerSort.h>
 #include <OpenMS/METADATA/MetaInfoDescription.h>
 #include <OpenMS/KERNEL/RangeManager.h>
 #include <OpenMS/METADATA/DataArrays.h>
@@ -273,6 +274,16 @@ namespace OpenMS
     */
     void setDriftTimeUnit(DriftTimeUnit dt) noexcept;
 
+    /**
+      @brief Copies the meta data of @p source into this mobilogram
+
+      Copies the retention time and the drift time unit.
+      Peaks, data arrays and ranges of this mobilogram are not changed.
+
+      @param[in] source The mobilogram to copy the meta data from
+    */
+    void copyMetaDataFrom(const Mobilogram& source) noexcept;
+
     //@}
 
     /**
@@ -389,12 +400,9 @@ namespace OpenMS
       // Validate up front, before running the (possibly data-array-indexing) predicate, so a
       // mis-sized array throws instead of being read out of bounds during the sort.
       checkDataArraySizes_();
-      std::vector<Size> indices(this->size());
-      std::iota(indices.begin(), indices.end(), 0);
-      std::stable_sort(indices.begin(), indices.end(), lambda);
-      // 'indices' is a permutation of [0, size): in range and duplicate-free by construction,
-      // so the unchecked path is safe and skips the redundant bounds re-scan.
-      selectUnchecked(indices);
+      // The sorted indices are a permutation of [0, size): in range and duplicate-free by
+      // construction, so the unchecked path is safe and skips the redundant bounds re-scan.
+      selectUnchecked(Internal::stableSortedIndices(this->size(), lambda));
     }
 
     //@}

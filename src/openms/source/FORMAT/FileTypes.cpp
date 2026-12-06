@@ -122,6 +122,7 @@ namespace OpenMS
     TypeNameBinding(FileTypes::IMZML, "imzML", "imzML mass spectrometry imaging file", {PROP::PROVIDES_EXPERIMENT, PROP::READABLE, PROP::WRITEABLE, PROP::COMPRESSED_READABLE}),
     TypeNameBinding(FileTypes::YAML, "yaml", "YAML file", {PROP::WRITEABLE}),
     TypeNameBinding(FileTypes::MZPEAK, "mzpeak", "mzPeak raw data file (HUPO-PSI, Parquet in a ZIP archive or a directory)", {PROP::PROVIDES_EXPERIMENT, PROP::READABLE, PROP::WRITEABLE}),
+    TypeNameBinding(FileTypes::WIFF, "wiff", "SCIEX WIFF (TripleTOF) raw data file", {PROP::PROVIDES_EXPERIMENT, PROP::READABLE}), // needs the .wiff.scan next to it, so no compressed reading
     TypeNameBinding(FileTypes::XML, "xml", "any XML file", {PROP::READABLE, PROP::COMPRESSED_READABLE}),  // make sure this comes last, since the name is a suffix of other formats and should only be matched last
   };
 
@@ -369,6 +370,7 @@ namespace OpenMS
       case FileTypes::XMASS: return "Bruker FID file";
       case FileTypes::BRUKER_TDF: return "Bruker TDF format";
       case FileTypes::RAW: return "Thermo RAW format";
+      case FileTypes::WIFF: return "ABI WIFF format";
       case FileTypes::MZPEAK: return "mzPeak format";
       default: return "";
     }

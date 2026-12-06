@@ -19,6 +19,7 @@
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/ProteaseDigestion.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/METADATA/AnnotatedMSRun.h>
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
@@ -1013,6 +1014,25 @@ START_SECTION((static void removePeptidesWithMatchingModifications(PeptideIdenti
 }
 END_SECTION
 
+START_SECTION((static bool hasMatchingModification(const AASequence& seq, const std::set<std::string>& modifications)))
+{
+  const AASequence unmodified = AASequence::fromString("PEPTIDEMK");
+  const AASequence oxidized = AASequence::fromString("PEPTIDEM(Oxidation)K");
+  const AASequence acetylated = AASequence::fromString(".(Acetyl)PEPTIDEMK");
+
+  TEST_FALSE(IDFilter::hasMatchingModification(unmodified, {"Oxidation (M)"}))
+  TEST_TRUE(IDFilter::hasMatchingModification(oxidized, {"Oxidation (M)"}))
+  TEST_TRUE(IDFilter::hasMatchingModification(oxidized, {"Acetyl (N-term)", "Oxidation (M)"}))
+  // the same modification with another specificity is a different modification
+  TEST_FALSE(IDFilter::hasMatchingModification(oxidized, {"Oxidation (W)"}))
+  // terminal modifications
+  TEST_TRUE(IDFilter::hasMatchingModification(acetylated, {"Acetyl (N-term)"}))
+  TEST_FALSE(IDFilter::hasMatchingModification(acetylated, {"Acetyl (K)"}))
+  // an empty set matches nothing, also for a modified sequence
+  TEST_FALSE(IDFilter::hasMatchingModification(oxidized, {}))
+}
+END_SECTION
+
 START_SECTION((static void removePeptidesWithMatchingRegEx(PeptideIdentificationList& peptides, const std::string& regex)))
 {
   PeptideIdentificationList peptides = global_peptides;
@@ -1934,6 +1954,37 @@ START_SECTION(([EXTRA] static void editProteinRuns(IdentificationData& data, con
     proteins[0].insertHit(ProteinHit(0.0, 1, "PROT4", ""));
   }))
   TEST_EXCEPTION(Exception::InvalidParameter, IDFilter::editProteinRuns(data, [](vector<ProteinIdentification>& proteins) { proteins.emplace_back(); }))
+
+  // an inference result takes its groups and meta values, e.g. the cutoff the groups were filtered with
+  ID::InferenceResult inference;
+  inference.identifier = "inference";
+  inference.proteins.setScoreType("Posterior Probability");
+  inference.proteins.setHigherScoreBetter(true);
+  for (const auto* accession : {"PROT2", "PROT3"})
+  {
+    ProteinHit hit;
+    hit.setAccession(accession);
+    inference.proteins.insertHit(hit);
+  }
+  for (const auto& [accession, probability] : {std::pair<std::string, double>{"PROT2", 0.999}, {"PROT3", 0.5}})
+  {
+    ProteinIdentification::ProteinGroup group;
+    group.accessions = {accession};
+    group.probability = probability;
+    inference.proteins.getIndistinguishableProteins().push_back(group);
+  }
+  const auto& run = data.getRuns()[0];
+  inference.inputs.push_back({run.getIdentifier(), run.getUuid(), std::nullopt, ""});
+  data.addInferenceResult(inference);
+  IDFilter::editProteinRuns(data, [](vector<ProteinIdentification>& proteins) {
+    TEST_EQUAL(proteins.size(), 1) // (the run has an inference result now)
+    IDFilter::filterGroupsByScore(proteins[0].getIndistinguishableProteins(), 0.99, true);
+    IDFilter::recordGroupScoreThreshold(proteins[0], 0.99);
+  });
+  const auto& edited = data.getInferenceResults()[0].proteins;
+  TEST_EQUAL(edited.getIndistinguishableProteins().size(), 1)
+  TEST_REAL_SIMILAR(edited.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), 0.99)
+  TEST_EQUAL(edited.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE), "Posterior Probability")
 }
 END_SECTION
 
@@ -1961,6 +2012,59 @@ START_SECTION(([EXTRA] void DigestionFilter::filterPeptideEvidences(Identificati
   const auto& evidence = data.getRuns()[0].getSources()[0].identifications[0].getMatches()[0].sequence_evidence;
   TEST_EQUAL(evidence.size(), 1)
   TEST_EQUAL(*evidence[0].end, 18)
+}
+END_SECTION
+
+START_SECTION((static void recordGroupScoreThreshold(ProteinIdentification& protein_id, double threshold_score)))
+{
+  ProteinIdentification run;
+  run.setScoreType("q-value");
+  run.setHigherScoreBetter(false);
+  IDFilter::recordGroupScoreThreshold(run, 0.05);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.05)
+  TEST_EQUAL(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE).toString(), "q-value")
+  // of repeated cutoffs on the same score type (also under another name), the stricter one is kept
+  IDFilter::recordGroupScoreThreshold(run, 0.1);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.05)
+  run.setScoreType("qvalue");
+  IDFilter::recordGroupScoreThreshold(run, 0.1); // the same score type under another name: the stricter 0.05 stays
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.05)
+  IDFilter::recordGroupScoreThreshold(run, 0.01);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.01)
+  TEST_EQUAL(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE).toString(), "qvalue")
+  // higher-is-better scores
+  run.setScoreType("Posterior Probability");
+  run.setHigherScoreBetter(true);
+  IDFilter::recordGroupScoreThreshold(run, 0.9); // another score type: replaces the cutoff
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.9)
+  IDFilter::recordGroupScoreThreshold(run, 0.8);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.9)
+  // a previous cutoff stored as string is compared by its value; a non-numeric one is replaced
+  run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD, "0.95");
+  IDFilter::recordGroupScoreThreshold(run, 0.8);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.95)
+  run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD, "unknown");
+  IDFilter::recordGroupScoreThreshold(run, 0.8);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.8)
+  // after recalculated group scores (keep_stricter = false), an earlier cutoff no longer applies
+  IDFilter::recordGroupScoreThreshold(run, 0.7, false);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.7)
+}
+END_SECTION
+
+START_SECTION((static void removeGroupScoreThreshold(ProteinIdentification& protein_id)))
+{
+  ProteinIdentification run;
+  run.setScoreType("q-value");
+  run.setHigherScoreBetter(false);
+  IDFilter::recordGroupScoreThreshold(run, 0.05);
+  run.setMetaValue("other", 1);
+  IDFilter::removeGroupScoreThreshold(run);
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE), false)
+  TEST_EQUAL(run.getMetaValue("other"), 1)
+  IDFilter::removeGroupScoreThreshold(run); // nothing to remove
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
 }
 END_SECTION
 

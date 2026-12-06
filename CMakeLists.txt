@@ -75,9 +75,6 @@ if(OPENMS_USE_VCPKG AND NOT VCPKG_TOOLCHAIN)
     "-DOPENMS_USE_VCPKG=OFF to take the dependencies from system packages or CMAKE_PREFIX_PATH.")
 endif()
 
-# required for cmake < 3.13 if ccache is used
-set(CMAKE_AUTOMOC_COMPILER_PREDEFINES OFF)
-
 #------------------------------------------------------------------------------
 # General CMake definitions & helper
 #------------------------------------------------------------------------------
@@ -116,13 +113,19 @@ enable_testing()
 #------------------------------------------------------------------------------
 option(MT_ENABLE_OPENMP "Enable OpenMP support" ON)
 option(MT_REQUIRE_OPENMP "With MT_ENABLE_OPENMP, fail the configuration if no OpenMP runtime is found, instead of falling back to -fopenmp-simd (no parallel regions). The CI presets set it." OFF)
-option(HAS_XSERVER "Indicates if an X server is available. If set to Off it will disable certain tests and the doc target." ON)
+option(HAS_XSERVER "Build the full documentation with the default target (OFF: only a minimal documentation)." ON)
 option(ENABLE_DOCS "Indicates whether documentation should be built." ON)
 option(BUILD_TOPP_TOOLS "Build the TOPP command-line applications." ON)
 option(INSTALL_OPENMS_EXAMPLES "Install the OpenMS example data." ON)
-option(WITH_GUI "Build GUI parts of OpenMS (TOPPView&Co). This requires QtGui." ON)
-option(NO_WEBENGINE_WIDGETS "Do not use QtWebengineWidgets. Disables Javascript views in TOPPView." OFF)
-option(WITH_HDF5 "Build HDF5 parts of OpenMS." OFF)
+## WITH_GUI was removed when the Qt GUI moved to OpenMS-TOPP-GUI. Stop instead of
+## ignoring it: a build that asked for the GUI would otherwise succeed without it.
+## OFF is accepted, so callers that switch the GUI off keep working.
+if(WITH_GUI)
+  message(FATAL_ERROR
+    "WITH_GUI was removed: TOPPView, TOPPAS, INIFileEditor, ExecutePipeline and ImageCreator "
+    "are built by https://github.com/OpenMS/OpenMS-TOPP-GUI against an installed OpenMS. "
+    "Drop -DWITH_GUI=ON. A build directory that still has the option cached needs 'cmake -U WITH_GUI'.")
+endif()
 option(WITH_OPENTIMS "Build with Bruker TimsTOF .d file support via opentims" ON)
 option(OPENMS_ENABLE_MZPEAK "Build with mzPeak (HUPO-PSI Parquet-based raw data format) support via the vendored mzPeak library (needs Arrow/Parquet, which OpenMS requires anyway)" ON)
 option(WITH_ONNX "Build with ONNX Runtime support for PeptDeep ML bindings" OFF)
@@ -131,17 +134,21 @@ option(ENABLE_OPENTIMS_TESTS "Download Bruker test data for opentims integration
 # architecture-neutral IL, and only the bridge around them is compiled per target.
 option(WITH_THERMO_RAW "Build with Thermo RAW file reading support via openms-thermo-bridge" ON)
 option(ENABLE_THERMO_RAW_TESTS "Download Thermo RAW test data for integration tests" OFF)
+# The SCIEX .wiff reader (TripleTOF SWATH) has no third-party dependency: it is built on
+# OpenMS's own Compound File Binary reader, so it is ON on every platform.
+option(WITH_SCIEX_WIFF "Build with native SCIEX .wiff (TripleTOF SWATH) reading support" ON)
 option(ENABLE_THERMO_FAIMS_DIA_TESTS "Download Thermo FAIMS-DIA test data for integration tests" OFF)
+option(ENABLE_THERMO_ASCEND_TESTS "Download Thermo Orbitrap Ascend test data (scan trailers that leave out fields) for integration tests" OFF)
 option(ENABLE_FAIMS_DDA_TESTS "Download FAIMS-DDA test data (mzML) for integration tests" OFF)
 option(ENABLE_TDL "Load dependency and compile against TDL (required for CWL file support)." OFF)
 option(ENABLE_CWL_GENERATION "Build and validate the CWL description files for all TOPP tools (Requires ENABLE_TDL=ON)." OFF)
 
-## Build only the applications (TOPP tools and/or the GUI) against an installed OpenMS
-## library of the same version instead of building the libraries, e.g. to package OpenMS in
-## layers (see cmake/find_installed_openms.cmake). Point OpenMS_DIR or CMAKE_PREFIX_PATH at
-## the installation. Tests, documentation and pyOpenMS need the library targets of this build
-## and are not built in this mode.
-option(OPENMS_USE_INSTALLED_LIBRARY "Build the TOPP tools and/or the GUI against an installed OpenMS library instead of building the libraries." OFF)
+## Build only the TOPP tools against an installed OpenMS library of the same version
+## instead of building the libraries, e.g. to package OpenMS in layers (see
+## cmake/find_installed_openms.cmake). Point OpenMS_DIR or CMAKE_PREFIX_PATH at the
+## installation. Tests, documentation and pyOpenMS need the library targets of this build
+## and are not built in this mode. The GUI layer is built by OpenMS-TOPP-GUI.
+option(OPENMS_USE_INSTALLED_LIBRARY "Build the TOPP tools against an installed OpenMS library instead of building the libraries." OFF)
 if(OPENMS_USE_INSTALLED_LIBRARY AND ENABLE_CWL_GENERATION)
   message(FATAL_ERROR "ENABLE_CWL_GENERATION is not supported together with OPENMS_USE_INSTALLED_LIBRARY.")
 endif()
@@ -242,6 +249,39 @@ if ((ENABLE_THERMO_FAIMS_DIA_TESTS OR THERMO_FAIMS_DIA_TEST_DATA) AND NOT WITH_T
     "Thermo FAIMS-DIA integration testing was requested but WITH_THERMO_RAW=OFF; the test will not run.")
 endif()
 
+# Optional regression fixture for scan trailers that do not list every field of the
+# trailer layout (#10897): an Orbitrap Ascend run acquired with instrument software 4.2.
+# A developer can either set THERMO_ASCEND_TEST_DATA explicitly to an existing local RAW
+# file, or enable ENABLE_THERMO_ASCEND_TESTS to fetch the pinned public PRIDE fixture. The
+# ~139 MB download remains opt-in and is not part of normal OpenMS builds/tests.
+set(THERMO_ASCEND_TEST_DATA "${THERMO_ASCEND_TEST_DATA}" CACHE FILEPATH
+    "Path to a Thermo Orbitrap Ascend RAW file for integration testing")
+if (ENABLE_THERMO_ASCEND_TESTS AND WITH_THERMO_RAW AND NOT THERMO_ASCEND_TEST_DATA)
+  include(FetchContent)
+  # Public FAIMS DDA run from PRIDE PXD077768. The pinned hash fixes the exact
+  # 139,358,606-byte input used by ThermoRawFile_test.
+  FetchContent_Declare(
+    thermo_ascend_testdata
+    URL "https://ftp.pride.ebi.ac.uk/pride/data/archive/2026/09/PXD077768/sa01113b.raw"
+    URL_HASH SHA256=e9b0b892afbafacbecd9fa5918d0a75557ecdb2baf360c04a85c3527f4c89966
+    DOWNLOAD_NO_EXTRACT TRUE
+  )
+  FetchContent_MakeAvailable(thermo_ascend_testdata)
+  set(THERMO_ASCEND_TEST_DATA
+      "${thermo_ascend_testdata_SOURCE_DIR}/sa01113b.raw"
+      CACHE FILEPATH "Path to a Thermo Orbitrap Ascend RAW file for integration testing" FORCE)
+endif()
+
+if (THERMO_ASCEND_TEST_DATA AND NOT EXISTS "${THERMO_ASCEND_TEST_DATA}")
+  message(FATAL_ERROR
+    "THERMO_ASCEND_TEST_DATA does not exist: ${THERMO_ASCEND_TEST_DATA}")
+endif()
+
+if ((ENABLE_THERMO_ASCEND_TESTS OR THERMO_ASCEND_TEST_DATA) AND NOT WITH_THERMO_RAW)
+  message(WARNING
+    "Thermo Orbitrap Ascend integration testing was requested but WITH_THERMO_RAW=OFF; the test will not run.")
+endif()
+
 # Optional end-to-end FAIMS-DDA integration fixture: a 2 h LC-MS/MS DDA run of E. coli lysate on an
 # Orbitrap Exploris 480 with FAIMS, stepping through three compensation voltages (-45, -55 and -65 V),
 # as mzML (converted from AWulf_060919_Ecoli_UV_S30_FAIMS_45_55_65.raw). A developer can either set
@@ -266,6 +306,25 @@ endif()
 if (FAIMS_DDA_TEST_DATA AND NOT EXISTS "${FAIMS_DDA_TEST_DATA}")
   message(FATAL_ERROR
     "FAIMS_DDA_TEST_DATA does not exist: ${FAIMS_DDA_TEST_DATA}")
+endif()
+
+# Optional SCIEX TripleTOF SWATH fixtures: SCIEX_WIFF_TEST_DATA is a local .wiff file (its
+# .wiff.scan must lie next to it), which SciexWiffFile_test and the pyOpenMS tests load and
+# sanity-check; SCIEX_WIFF_MZML_TEST_DATA is an mzML conversion of the same run, which
+# SciexWiffFile_test additionally compares the native reader against (it needs both).
+# There is no download; both are only used when set.
+set(SCIEX_WIFF_TEST_DATA "${SCIEX_WIFF_TEST_DATA}" CACHE FILEPATH
+    "Path to a SCIEX TripleTOF SWATH .wiff file (with .wiff.scan next to it) for integration testing")
+set(SCIEX_WIFF_MZML_TEST_DATA "${SCIEX_WIFF_MZML_TEST_DATA}" CACHE FILEPATH
+    "Path to an mzML conversion of SCIEX_WIFF_TEST_DATA to compare the native reader against")
+foreach(_sciex_var SCIEX_WIFF_TEST_DATA SCIEX_WIFF_MZML_TEST_DATA)
+  if (${_sciex_var} AND NOT EXISTS "${${_sciex_var}}")
+    message(FATAL_ERROR "${_sciex_var} does not exist: ${${_sciex_var}}")
+  endif()
+endforeach()
+if (SCIEX_WIFF_TEST_DATA AND NOT WITH_SCIEX_WIFF)
+  message(WARNING
+    "SCIEX_WIFF_TEST_DATA is set but WITH_SCIEX_WIFF=OFF; the SCIEX .wiff integration tests will not run.")
 endif()
 
 #------------------------------------------------------------------------------
@@ -555,19 +614,6 @@ set(PACKAGE_TYPE "none" CACHE STRING "Package type (internal): ${VALID_PACKAGE_T
 message(STATUS "Package type is '${PACKAGE_TYPE}'")
 is_valid_package(${PACKAGE_TYPE})
 
-## The install component of the GUI applications (TOPPView, TOPPAS, ..., and the TOPP tools
-## that need the GUI library, ExecutePipeline and ImageCreator), separate from the TOPP tools
-## (component Applications) so the two can be installed and packaged independently (see
-## OPENMS_USE_INSTALLED_LIBRARY). The macOS productbuild installer keeps them in
-## Applications: it stages every component in a prefix of its own, and fixing up and
-## signing bin/ (cmake/package_mac_productbuild.cmake) addresses the staging prefix of
-## Applications.
-if("${PACKAGE_TYPE}" STREQUAL "pkg")
-  set(OPENMS_GUI_APPLICATIONS_COMPONENT Applications)
-else()
-  set(OPENMS_GUI_APPLICATIONS_COMPONENT GUIApplications)
-endif()
-
 ## macOS code signing and notarization configuration
 ## Required for code signing:
 ##   SIGNING_IDENTITY - Developer ID Application certificate identity (e.g., "Developer ID Application: Your Name (TEAMID)")
@@ -607,7 +653,11 @@ set(OPENMS_WIN32_DLL_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 # The TOPP tool registry is generated (cmake/topp_tool_macros.cmake) rather than checked in,
 # so it lives in the build tree, not in the source share/ directory. It is installed into
 # the share component like the rest of share/OpenMS; a build tree that was never installed
-# is what OPENMS_BUILD_TOOL_REGISTRY_PATH in config.h points ToolHandler at.
+# is what OPENMS_BUILD_TOOL_REGISTRY_PATH in openms_data_path.h points ToolHandler at. The
+# same macros are installed with the CMake package for projects built against it
+# (OpenMSToolMacros.cmake, cmake/export_macros.cmake). A build against an installed library
+# (OPENMS_USE_INSTALLED_LIBRARY) gets them from there again when it finds that library (of
+# exactly this version) with COMPONENTS CLI, which redefines the same functions.
 include(${PROJECT_SOURCE_DIR}/cmake/topp_tool_macros.cmake)
 set(OPENMS_TOOL_REGISTRY_BUILD_DIR "${OPENMS_HOST_BINARY_DIRECTORY}/share/OpenMS/TOOLS")
 set(OPENMS_TOOL_REGISTRY_BUILD_FILE "${OPENMS_TOOL_REGISTRY_BUILD_DIR}/OpenMS.tsv")
@@ -630,10 +680,7 @@ endif()
 
 set(INSTALL_CMAKE_DIR ${DEF_INSTALL_CMAKE_DIR} CACHE PATH "Installation directory for CMake files")
 set(INSTALL_LIB_DIR ${DEF_INSTALL_LIB_DIR} CACHE PATH "Installation directory for libraries")
-set(INSTALL_PLUGIN_SUBDIR plugins CACHE PATH "Installation subdirectory under the lib dir for QT plugins")
-set(INSTALL_PLUGIN_DIR ${INSTALL_LIB_DIR}/${INSTALL_PLUGIN_SUBDIR})
 file(RELATIVE_PATH INSTALL_LIB_PATH_REL_TO_BIN /${INSTALL_BIN_DIR} /${INSTALL_LIB_DIR})
-set(QT_PLUGIN_PATH_REL_TO_BIN ${INSTALL_LIB_PATH_REL_TO_BIN}/${INSTALL_PLUGIN_SUBDIR})
 
 
 if(UNIX)
@@ -659,8 +706,8 @@ if(UNIX)
   # and run without LD_LIBRARY_PATH; the linker also uses this RPATH to resolve
   # the private dependencies of libOpenMS. System directories and directories
   # below the build tree are never added by CMake (see the vcpkg case below).
-  # On macOS this also covers dependencies built with @rpath install names (e.g.
-  # Qt). Packages that relocate dependencies (deb, macOS pkg) skip or override it.
+  # On macOS this also covers dependencies built with @rpath install names.
+  # Packages that relocate dependencies (deb, macOS pkg) skip or override it.
   if (NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
     if (APPLE)
       if (NOT "${PACKAGE_TYPE}" STREQUAL "pkg")

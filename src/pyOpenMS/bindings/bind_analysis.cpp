@@ -745,7 +745,7 @@ and also reduced to a single best hit
 
 :param keep_matching: Keeps all IDs that match the modified sequence of the best hit in the feature (e.g. keeps all IDs in a ConsensusMap if id'd same across multiple runs)
 )doc")
-        .def_static("resolve", [](OpenMS::ConsensusMap& features, bool keep_matching) { return OpenMS::IDConflictResolverAlgorithm::resolve(features, keep_matching); }, "features"_a, "keep_matching"_a = false, 
+        .def_static("resolve", [](OpenMS::ConsensusMap& features, bool keep_matching, bool by_map_index) { return OpenMS::IDConflictResolverAlgorithm::resolve(features, keep_matching, by_map_index); }, "features"_a, "keep_matching"_a = false, "by_map_index"_a = false, 
             R"doc(
 Resolves ambiguous annotations of consensus features with peptide identifications
 
@@ -753,6 +753,7 @@ The the filtered identifications are added to the vector of unassigned peptides
 and also reduced to a single best hit
 
 :param keep_matching: Keeps all IDs that match the modified sequence of the best hit in the feature (e.g. keeps all IDs in a ConsensusMap if id'd same across multiple runs)
+:param by_map_index: Of identifications that score equally, keep the one with the lowest "map_index" (otherwise the first one)
 )doc")
         .def_static("annotateTransfers", [](OpenMS::ConsensusMap& features) { OpenMS::IDConflictResolverAlgorithm::annotateTransfers(features); }, "features"_a,
             R"doc(

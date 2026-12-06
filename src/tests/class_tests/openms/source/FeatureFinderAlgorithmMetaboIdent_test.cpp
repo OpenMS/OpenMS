@@ -36,7 +36,7 @@ START_SECTION(([EXTRA] void run(const std::vector<FeatureFinderMetaboIdentCompou
   p.setValue("extract:rt_window", 20.0);
   p.setValue("detect:peak_width", 3.0);
   ff.setParameters(p);
-  ff.setMSData(std::move(exp));
+  ff.setFromMS1Data(std::move(exp));
 
   using Compound = FeatureFinderAlgorithmMetaboIdent::FeatureFinderMetaboIdentCompound;
   std::vector<Compound> targets;

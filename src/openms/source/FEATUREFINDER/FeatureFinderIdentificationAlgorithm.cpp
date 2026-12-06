@@ -75,6 +75,9 @@ namespace OpenMS
     defaults_.setValue("debug", 0, "Debug level for feature detection.", {"advanced"});
     defaults_.setMinInt("debug", 0);
 
+    defaults_.setValue("keep_chromatograms", "false", "Keep the extracted chromatograms of all batches, so that getChromatograms() returns them after the run (needs more memory).", {"advanced"});
+    defaults_.setValidStrings("keep_chromatograms", {"true", "false"});
+
     defaults_.setValue("extract:batch_size", 5000, "Nr of peptides used in each batch of chromatogram extraction."
                          " Smaller values decrease memory usage but increase runtime.");
     defaults_.setMinInt("extract:batch_size", 1);
@@ -180,7 +183,7 @@ namespace OpenMS
     return ms_data_;
   }
 
-  void FeatureFinderIdentificationAlgorithm::setMSData(const PeakMap& ms_data)
+  void FeatureFinderIdentificationAlgorithm::setFromMS1Data(const PeakMap& ms_data)
   {
     ms_data_ = ms_data; 
     
@@ -193,7 +196,7 @@ namespace OpenMS
       specs.end());    
   }
 
-  void FeatureFinderIdentificationAlgorithm::setMSData(PeakMap&& ms_data)
+  void FeatureFinderIdentificationAlgorithm::setFromMS1Data(PeakMap&& ms_data)
   {
     ms_data_ = std::move(ms_data); 
     
@@ -506,7 +509,7 @@ namespace OpenMS
         __LINE__,
         OPENMS_PRETTY_FUNCTION,
         "No spectra in the MS data passed to FeatureFinderIdentification. Set the MS data via "
-        "setMSData() before calling run(); note that an experiment consumed by another algorithm "
+        "setFromMS1Data() before calling run(); note that an experiment consumed by another algorithm "
         "may have been left empty.");
     }
   }
@@ -532,6 +535,9 @@ namespace OpenMS
     const std::string& spectra_file
     )
   {
+    chrom_data_.clear(true);
+    output_library_.clear(true);
+
     checkMSData_();
 
     // Check for FAIMS data
@@ -554,12 +560,18 @@ namespace OpenMS
     chrom_data_.clear(true);
     output_library_.clear(true);
     FeatureMap candidates; // of all groups, for candidates_out
-    // the FAIMS CV of the features of a group and of its identifications that no feature links
+    // the FAIMS CV of the features of a group and of its identifications that no feature links; the native IDs of the
+    // subordinates (mass traces) get the CV as suffix, as the chromatograms they come from, so that they stay unique
     const auto annotateCV = [](FeatureMap& group, double group_cv)
     {
+      const std::string cv_suffix = "_CV" + StringUtils::toStr(group_cv);
       for (auto& feat : group)
       {
         feat.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+        for (Feature& sub : feat.getSubordinates())
+        {
+          if (sub.metaValueExists("native_id")) sub.setMetaValue("native_id", StringUtils::toStr(sub.getMetaValue("native_id")) + cv_suffix);
+        }
       }
       for (const auto& unassigned : group.getUnassignedIdentifications())
       {
@@ -593,7 +605,7 @@ namespace OpenMS
       FeatureFinderIdentificationAlgorithm ffid_group;
       ffid_group.getProgressLogger().setLogType(prog_log_.getLogType());
       ffid_group.setParameters(this->getParameters());
-      ffid_group.setMSData(std::move(faims_group));
+      ffid_group.setFromMS1Data(std::move(faims_group));
 
       // Seeds found at this CV (DDAWorkflowCommons::calculateSeeds and Biosaur2 label them with FAIMS_CV); seeds
       // without a CV are tried at every CV, like identifications without one
@@ -614,12 +626,13 @@ namespace OpenMS
         IdentificationDataConverter::appendFeatures(candidates, candidates_cv);
       }
 
-      // Combine chromatograms
-      for (const auto& chrom : ffid_group.getChromatograms().getChromatograms())
+      // Combine chromatograms (their native IDs with the CV as suffix, like the mass traces of the features)
+      const std::string cv_suffix = "_CV" + StringUtils::toStr(group_cv);
+      for (auto& chrom : ffid_group.getChromatograms().getChromatograms())
       {
-        MSChromatogram chrom_copy = chrom;
-        chrom_copy.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
-        chrom_data_.addChromatogram(std::move(chrom_copy));
+        chrom.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+        chrom.setNativeID(chrom.getNativeID() + cv_suffix);
+        chrom_data_.addChromatogram(std::move(chrom));
       }
     }
 
@@ -789,6 +802,7 @@ namespace OpenMS
 
       ChromatogramExtractor extractor;
       // extractor.setLogType(ProgressLogger::NONE);
+      PeakMap chrom_batch;
       {
         vector<OpenSwath::ChromatogramPtr> chrom_temp;
         vector<ChromatogramExtractor::ExtractionCoordinates> coords;
@@ -814,10 +828,10 @@ namespace OpenMS
         }
 
         extractor.return_chromatogram(chrom_temp, coords, light_library, (*shared)[0],
-                                      chrom_data_.getChromatograms(), false);
+                                      chrom_batch.getChromatograms(), false);
       }
 
-      OPENMS_LOG_DEBUG << "Extracted " << chrom_data_.getNrChromatograms()
+      OPENMS_LOG_DEBUG << "Extracted " << chrom_batch.getNrChromatograms()
                        << " chromatogram(s)." << endl;
 
       OPENMS_LOG_DEBUG << "Detecting chromatographic peaks..." << endl;
@@ -827,9 +841,14 @@ namespace OpenMS
       {
         log_guard.emplace(getThreadLocalLogInfo(), cout);
       }
-      feat_finder_.pickExperiment(chrom_data_, features, library_,
+      feat_finder_.pickExperiment(chrom_batch, features, library_,
                                   TransformationDescription(), ms_data_);
-      chrom_data_.clear(true);
+      if (keep_chromatograms_)
+      {
+        auto& kept = chrom_data_.getChromatograms();
+        auto& batch = chrom_batch.getChromatograms();
+        kept.insert(kept.end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
+      }
       // Accumulate library entries for output before clearing
       for (const auto& pep : library_.getPeptides())
       {
@@ -1965,6 +1984,7 @@ namespace OpenMS
     // debug
     debug_level_ = param_.getValue("debug");
     candidates_out_ = param_.getValue("candidates_out").toString();
+    keep_chromatograms_ = param_.getValue("keep_chromatograms").toBool();
 
     // quantification of decoys
     quantify_decoys_ = param_.getValue("quantify_decoys").toBool();

@@ -20,6 +20,8 @@ The recommended way is to inherit from the class TOPPBase as in existing TOPP to
   A tool built outside the OpenMS source tree registers itself with a line holding its name and category, separated by a tab,
   in a `*.tsv` file of `share/OpenMS/TOOLS`, or of a directory named by the `OPENMS_TOOL_REGISTRY_PATH` environment
   variable (`OPENMS_TTD_INTERNAL_PATH`, its name in earlier releases, is still read); OpenMS need not be rebuilt.
+  A CMake project built against an installed OpenMS writes and installs that file with the same macros, which the
+  CMake package provides with the `CLI` component (see [External Code using OpenMS](link-external-code-to-openms.md)).
   Registration creates a doxygen page with the `--help` output of the tool (using `TOPPDocumenter`). This page must be
   included at the end of the doxygen documentation of your tool (see other tools for an example).
 - Add it to the TOPP docu page (in `doc/doxygen/public/TOPP.doxygen`)
@@ -46,10 +48,9 @@ conventions. For automatic file type recognition, you need to
 - register the file extension in the getTypeByFileName method of `/source/FORMAT/FileHandler.C`
 
 If the new file is a peak or feature file format you should also add it to loadExperiment or loadFeatures, respectively,
-of the FileHandler class. To add the file format to the TOPPView open dialog, you have to modify the file
-`/source/APPLICATIONS/TOPPViewBase.C`.
-
-- Add the file extensions to the filter_all and filter_single variables of the getFileList_ method.
+of the FileHandler class. To add the file format to the TOPPView open dialog, add its type to `supported_types` in
+`src/openms_gui/source/VISUAL/APPLICATIONS/TOPPViewBase.cpp` of the
+[OpenMS-TOPP-GUI](https://github.com/OpenMS/OpenMS-TOPP-GUI) repository.
 
 To add your format to TOPP applications:
 

@@ -31,6 +31,25 @@ namespace OpenMS
 {
   namespace
   {
+    /// The FDR (or q-value) that calculateFDRBasic_() recorded in @p score_to_fdr for the hits with @p score.
+    /// It records one value for the scores within 1e-12 of each other, under the best of them (the first in rank
+    /// order): the highest if @p higher_score_better, else the lowest. So a score that is not a key belongs to the
+    /// nearest key that is better. Looked up the other way round, such a score got the value of the next worse
+    /// group, or none (the end of the map) if its group is the worst one.
+    double fdrOfScore(const std::map<double, double>& score_to_fdr, double score, bool higher_score_better)
+    {
+      if (score_to_fdr.empty()) { return 1.0; }
+      if (higher_score_better)
+      {
+        auto it = score_to_fdr.lower_bound(score); // the lowest key that is not below the score
+        if (it == score_to_fdr.end()) { --it; }
+        return it->second;
+      }
+      auto it = score_to_fdr.upper_bound(score); // the highest key that is not above the score
+      if (it != score_to_fdr.begin()) { --it; }
+      return it->second;
+    }
+
     using ID = IdentificationData;
 
     /// The identifications that a map-level FDR is calculated from: those the features of @p cmap link (with their
@@ -64,21 +83,6 @@ namespace OpenMS
     double primaryValue(const ID::Run& run, const ID::Match& match)
     {
       return *run.bindScore(*run.getPrimaryScore())(match);
-    }
-
-    /// The FDR of @p score as legacy rescoring looks it up (by the orientation of the score); a score beyond the mapped
-    /// ones (of a PSM that the FDR was not calculated from) takes the FDR of the closest one
-    double lookupFDR(const std::map<double, double>& scores_to_fdr, double score, bool higher_better)
-    {
-      if (higher_better)
-      {
-        auto it = scores_to_fdr.lower_bound(score);
-        if (it == scores_to_fdr.end()) --it;
-        return it->second;
-      }
-      auto it = scores_to_fdr.upper_bound(score);
-      if (it != scores_to_fdr.begin()) --it;
-      return it->second;
     }
 
     /// The legacy FDR score definition: lower is better
@@ -857,9 +861,9 @@ namespace OpenMS
 #ifdef FALSE_DISCOVERY_RATE_DEBUG
         cerr << target_scores[i] << " " << decoy_scores[j] << " " << i << " " << j << " ";
 #endif
-        double fdr(0);
-
-        fdr = (double)j / (double)(i + 1);
+        // D/T, with T = i + 1 targets and D = j decoys at least as good; an estimate above 1 is set to 1
+        // (the q-values above are at most 1 anyway)
+        const double fdr = std::min(1.0, (double)j / (double)(i + 1));
 
 #ifdef FALSE_DISCOVERY_RATE_DEBUG
         cerr << fdr << endl;
@@ -869,6 +873,12 @@ namespace OpenMS
     }
 
     // assign q-value of decoy_score to closest target_score
+    // The search below needs the targets from the worst to the best score (as sorted for q-values). Without q-values
+    // they are sorted from the best to the worst, so a decoy would get the FDR of the wrong target.
+    if (!q_value)
+    {
+      std::reverse(target_scores.begin(), target_scores.end());
+    }
     for (Size i = 0; i != decoy_scores.size(); ++i)
     {
       const double& ds = decoy_scores[i];
@@ -1069,7 +1079,7 @@ namespace OpenMS
             const auto* fdrs = split_charge_variants ? mapping({group, match.charge}) : nullptr;
             if (fdrs == nullptr) fdrs = mapping({group, all_charges});
             if (fdrs == nullptr) fdrs = mapping({"", all_charges});
-            return lookupFDR(*fdrs, score, higher_score_better);
+            return fdrOfScore(*fdrs, score, higher_score_better);
           },
           "_score");
         if (!add_decoy_peptides)
@@ -1123,7 +1133,10 @@ namespace OpenMS
       IDScoreGetterSetter::getScores_(scores_labels, id.getIndistinguishableProteins(), decoy_accs);
       calculateFDRBasic_(scores_to_FDR, scores_labels, q_value, higher_score_better);
       if (!scores_labels.empty())
+      {
         IDScoreGetterSetter::setScores_(scores_to_FDR, id.getIndistinguishableProteins(), score_type, false, higher_score_better, q_value);
+        IDFilter::removeGroupScoreThreshold(id); // it applied to the old group scores
+      }
     }
 
     scores_to_FDR.clear();
@@ -1250,16 +1263,7 @@ namespace OpenMS
         // convert scores in unordered map to FDR/qvalues
         for (auto & seq_to_score_label : seq_to_score_labels)
         {
-          if (higher_better)
-          {
-            auto ub = score_to_fdr.upper_bound(seq_to_score_label.second.first);
-            if (ub != score_to_fdr.begin()) ub--;
-            seq_to_score_label.second.first = ub->second;
-          }
-          else
-          {
-            seq_to_score_label.second.first = score_to_fdr.lower_bound(seq_to_score_label.second.first)->second;
-          }
+          seq_to_score_label.second.first = fdrOfScore(score_to_fdr, seq_to_score_label.second.first, higher_better);
         }
         // In the scope, an identification keeps its best match and the matches tied with it whose peptide has an FDR:
         // the others would keep their search score under the FDR score type. Without decoys, it keeps only targets, and
@@ -1286,7 +1290,7 @@ namespace OpenMS
         IdentificationDataAdapter::replacePrimaryScore(data, fdrDefinition(score_type),
           [&](const ID::Run&, const ID::Match& match, double score) {
             const auto found = seq_to_score_labels.find(AASequence::fromString(match.representation).toUnmodifiedString());
-            return found != seq_to_score_labels.end() ? found->second.first : lookupFDR(score_to_fdr, score, higher_better);
+            return found != seq_to_score_labels.end() ? found->second.first : fdrOfScore(score_to_fdr, score, higher_better);
           },
           "");
         if (! removed.empty())
@@ -1325,16 +1329,7 @@ namespace OpenMS
     // convert scores in unordered map to FDR/qvalues
     for (auto & seq_to_score_label : seq_to_score_labels)
     {
-      if (higher_better)
-      {
-        auto ub = score_to_fdr.upper_bound(seq_to_score_label.second.first);
-        if (ub != score_to_fdr.begin()) ub--;
-        seq_to_score_label.second.first = ub->second;
-      }
-      else
-      {
-        seq_to_score_label.second.first = score_to_fdr.lower_bound(seq_to_score_label.second.first)->second;
-      }
+      seq_to_score_label.second.first = fdrOfScore(score_to_fdr, seq_to_score_label.second.first, higher_better);
     }
 
     IDScoreGetterSetter::setPeptideScoresFromMap_(seq_to_score_labels, ids, score_type, add_decoy_peptides);
@@ -1537,6 +1532,7 @@ namespace OpenMS
       IDScoreGetterSetter::getPickedProteinGroupScores_(picked_scores, scores_labels, id.getIndistinguishableProteins(), decoy_string, prefix);
       calculateFDRBasic_(scores_to_FDR, scores_labels, q_value, higher_score_better);
       IDScoreGetterSetter::setScores_(scores_to_FDR, id.getIndistinguishableProteins(), score_type, false, higher_score_better, q_value);
+      IDFilter::removeGroupScoreThreshold(id); // it applied to the old group scores
       scores_to_FDR.clear();
       scores_labels.clear();
     }
@@ -1773,25 +1769,26 @@ namespace OpenMS
     double decoys = 0.; // double to account for "partial" decoys
     double last_score = scores_labels[0].first;
 
+    // The FDR of accepting the 'accepted' hits with a score at least as good as 'score', of which 'decoys' are
+    // decoys (partial decoy labels count as fractions) and the rest targets T: (D+1)/T if conservative (the
+    // target-decoy competition estimate), else (D+1)/(T+D), the decoy fraction of all accepted hits. An estimate
+    // above 1, also for T = 0, is set to 1.
+    auto record = [&](double score, double accepted)
+    {
+      const double denominator = conservative ? accepted - decoys : accepted;
+      scores_to_FDR[score] = denominator > 0.0 ? std::min(1.0, (decoys + 1.0) / denominator) : 1.0;
+      #ifdef FALSE_DISCOVERY_RATE_DEBUG
+      OPENMS_LOG_DEBUG << "Recording score: " << score << " with " << decoys << " decoys among " << accepted << " hits -> fdr: " << scores_to_FDR[score] << '\n';
+      #endif
+    };
+
     size_t j = 0;
     for (; j < scores_labels.size(); ++j)
     {
       //Although we do not really care about equality we compare with tolerance to make it (more?) compiler independent.
       if (std::abs(scores_labels[j].first - last_score) > 1e-12)
       {
-        #ifdef FALSE_DISCOVERY_RATE_DEBUG
-        OPENMS_LOG_DEBUG << "Recording score: " << last_score << " with " << decoys << " decoys at index+1 = " << (j+1) << " -> fdr: " << decoys/(j+1.0) << '\n';
-        #endif
-        //we are using the conservative formula (Decoy + 1) / (Tgts)
-        if (conservative)
-        {
-          scores_to_FDR[last_score] = (decoys+1.0)/(double(j)+1.0-decoys);
-        }
-        else
-        {
-          scores_to_FDR[last_score] = (decoys+1.0)/(double(j)+1.0);
-        }
-
+        record(last_score, double(j)); // the j hits before this one are those at least as good as last_score
         last_score = scores_labels[j].first;
       }
 
@@ -1805,15 +1802,8 @@ namespace OpenMS
       */
     }
 
-    // in case there is only one score and generally to include the last score, I guess we need to do this
-    if (conservative)
-    {
-      scores_to_FDR[last_score] = (decoys+1.0)/(double(j)+1.0-decoys);
-    }
-    else
-    {
-      scores_to_FDR[last_score] = (decoys+1.0)/(double(j)+1.0);
-    }
+    // the last (worst) score: all hits are at least as good as it
+    record(last_score, double(scores_labels.size()));
 
     if (qvalue) //apply a cumulative minimum on the map (from low to high fdrs)
     {

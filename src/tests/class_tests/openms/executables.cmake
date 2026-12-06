@@ -172,6 +172,7 @@ set(kernel_executables_list
   FeatureUniqueIds_test
   Feature_test
   MassTrace_test
+  MassTraceStatistics_test
   Mobilogram_test
   MobilityPeak1D_test
   MobilityPeak2D_test
@@ -205,6 +206,7 @@ set(format_executables_list
   Bzip2InputStream_test
   ChromeleonFile_test
   CVMappingFile_test
+  CompoundFileReader_test
   CompressedInputSource_test
   DecompressingInputStream_test
   ConsensusXMLFile_test
@@ -262,6 +264,8 @@ set(format_executables_list
   MzMLSqliteHandler_test
   MzMLSqliteSwathHandler_test
   MzMLValidator_test
+  MzQC_test
+  MzQCFile_test
   MzTab_test
   MzTabFile_test
   MzTabM_test
@@ -302,6 +306,7 @@ set(format_executables_list
   ProtXMLFile_test
   S3InputSource_test
   SVOutStream_test
+  SciexWiffFile_test
   SemanticValidator_test
   SequestInfile_test
   SequestOutfile_test
@@ -348,10 +353,6 @@ set(format_executables_list
   MRMFeatureAccessOpenMS_test
   SiriusFragmentAnnotation_test
 )
-
-if(WITH_HDF5)
-  list(APPEND format_executables_list HDF5_test)
-endif()
 
 list(APPEND format_executables_list Arrow_test MSExperimentArrowExport_test ConsensusMapArrowExport_test
   ProteinGroupArrowExport_test QPXFile_test QPXCollectionExport_test QPXValueValidation_test QPXDatasetExport_test
