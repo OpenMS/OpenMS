@@ -208,7 +208,13 @@ library's predicted fragment intensities are never presented as measured fragmen
 the run-local cache is still available. `-report:peakmaps_q` selects run-level precursor winners (default 0.01),
 `-report:peakmaps_rt_padding` adds seconds around each winning RT boundary (default 15), and `-report:peakmaps_decoys` includes
 passing decoys. Maps contain actual m/z, RT, available mobility and intensity samples for precursor MS1 and search
-fragment MS2 channels. This is optional additional I/O, not another scoring pass. Without the flag there is no
+fragment MS2 channels. When the library annotates a fragment, its MS2 channel has that annotation in `ANNOTATION`
+(for example `y7^1`), so viewers can label it the same way in every run. OpenDIA rebuilds this annotation from the
+fragment type, ordinal and charge of the library. It does not copy the `ANNOTATION` column of a PQP, so a neutral loss
+that is not in the fragment type (for example a PQP with `TYPE` `y` for `y7-H2O`) is not shown. Precursor MS1 channels,
+fragments without a type and fragments of an unrecognized type have a null `ANNOTATION`. OpenDIA normalises the fragment
+type of a PQP and of a Parquet library in the same way (for example `b-H20` becomes `b-H2O`).
+This is optional additional I/O, not another scoring pass. Without the flag there is no
 peak-map extraction overhead. XIPM is separate from QPX for now, with candidate identifiers linking the evidence.
 
 **Raw files** need a .NET 8 runtime (set `DOTNET_ROOT` if it is not in a standard location); mzML works without it.

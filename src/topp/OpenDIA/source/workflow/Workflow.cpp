@@ -429,6 +429,16 @@ namespace OpenMS::OpenDIA
       return " read_s=" + std::to_string(total - timed.consume_s) + " consume_s=" + std::to_string(timed.consume_s) +
              " spectra=" + std::to_string(timed.spectra) + " peaks=" + std::to_string(timed.peaks) + source;
     }
+
+    /// Key of a fragment annotation. A recognized fragment type is normalised as the PQP reader does ("y3^1"). Any
+    /// other type, also from a Parquet library, gets the prefix "unknown:" (AnalysisLibrary::annotation() is empty for
+    /// it), and different unrecognized types keep different keys.
+    std::string annotationKey(std::string_view type, std::int16_t ordinal, std::int8_t charge)
+    {
+      const std::string normal = normaliseFragmentType(std::string(type));
+      if (normal != "unknown") return fragmentAnnotation(normal, ordinal, charge);
+      return "unknown:" + fragmentAnnotation(type, ordinal, charge);
+    }
   }
 
   /// Mobility half width (1/K0) of the trace tensor; also tells the matched filter the tensor's mobility bin width.
@@ -529,7 +539,7 @@ namespace OpenMS::OpenDIA
           invalid("Invalid or inconsistent library fragment", std::string(p.id));
         lib.fragments.push_back({f.product_mz, f.library_intensity, transitionNumber(f.transition_id)});
         precursor_of.push_back(it->second);
-        const std::string a = fragmentAnnotation(f.fragment_type, f.fragment_nr, f.fragment_charge);
+        const std::string a = annotationKey(f.fragment_type, f.fragment_nr, f.fragment_charge);
         annotation_of.push_back(annotations.try_emplace(a, static_cast<std::uint32_t>(annotations.size())).first->second);
       }
       void finish()
@@ -695,7 +705,7 @@ namespace OpenMS::OpenDIA
           p.scoring_count = static_cast<std::uint8_t>(count);
           p.scoring_mz[at] = f.product_mz;
           p.scoring_library[at] = f.library_intensity;
-          const auto a = annotation_ids.find(fragmentAnnotation(f.fragment_type, f.fragment_nr, f.fragment_charge));
+          const auto a = annotation_ids.find(annotationKey(f.fragment_type, f.fragment_nr, f.fragment_charge));
           p.scoring_in_search[at] = a != annotation_ids.end() &&
             std::find(search_annotations.begin() + lib.fragment_offset[pi], search_annotations.begin() + lib.fragment_offset[pi + 1], a->second)
              != search_annotations.begin() + lib.fragment_offset[pi + 1];
@@ -710,6 +720,10 @@ namespace OpenMS::OpenDIA
       for (std::size_t s = 0; s < p.scoring_count; ++s) maximum = std::max(maximum, p.scoring_library[s]);
       for (std::size_t s = 0; s < p.scoring_count; ++s) p.scoring_library[s] /= std::max(maximum, 1e-12);
     }
+    // Keep the (small) annotation vocabulary for the peak-map export: one 4-byte index per fragment.
+    lib.annotation_names.assign(annotation_ids.size(), {});
+    for (auto& [name, id] : annotation_ids) lib.annotation_names[id] = name;
+    lib.fragment_annotation = std::move(search_annotations);
     return lib;
   }
 
