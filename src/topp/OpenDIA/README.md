@@ -155,7 +155,7 @@ areas are unchanged by the export layer.
 | `precursor_matrix.tsv` | Target precursor raw MS2 areas passing both run and global peak-group cuts |
 | `peptides.tsv`, `peptide_matrix.tsv` | Modified-sequence evidence and target peptide quantities, with charge states collapsed |
 | `protein_groups.tsv`, `protein_group_matrix.tsv` | Protein-group evidence and target protein-group quantities |
-| `<run>.calibration.json` | Full calibration sidecar |
+| `<run>.calibration.parquet` | Full calibration sidecar with model metadata and one row per calibration panel member |
 | `parameters.ini` | Effective CLI parameters, including libraries, seed, threads and reporting cuts |
 | `<run>.xipm`, with `-report:peakmaps_out` | Optional measured MS1/MS2 peak maps for visualization |
 | `<run>.features.tsv`, with `-report:features_out` | Optional scorer-feature dump |

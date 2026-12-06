@@ -203,6 +203,7 @@ namespace OpenMS::OpenDIA
   {
     std::string run;
     CalibrationRT calibration;
+    CalibrationResult calibration_result;
     std::string calibration_json;  ///< Written calibration.
     std::vector<RunWindow> windows;
     std::vector<std::string> feature_names;
