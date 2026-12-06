@@ -10,6 +10,9 @@
 // OpenMSTestSupport target and linked by every class test of a project that links
 // libOpenMS -- the openms and openms_cli test projects and the
 // tool-local test/ folders -- but not by tests that do not, e.g. OpenSwathAlgo.
+// Installed with the framework's headers and compiled into the class tests of projects
+// built against the package, which link OpenMS::OpenMSTestSupport
+// (src/testframework/CMakeLists.txt).
 // Registers, at static init:
 //  1. a fixed UniqueIdGenerator seed, so IDs in output files match the reference
 //     files; without it they are drawn from a time-derived seed and ID-bearing

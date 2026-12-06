@@ -193,9 +193,10 @@ if(OPENMS_TEST_INSTALLED_CONSUMER AND "${PACKAGE_TYPE}" STREQUAL "none")
 
   # 1. The full development installation (no applications, documentation or
   #    packaging extras): what a library consumer that also builds TOPP-style
-  #    tools has.
+  #    tools and class tests has -- the components of the SDK (tools/ci/package_sdk.sh).
   set(_full_components
-    library library_cli OpenMS_headers OpenMS_CLI_headers OpenSwathAlgo_headers cmake cmake_cli share)
+    library library_cli OpenMS_headers OpenMS_CLI_headers OpenSwathAlgo_headers cmake cmake_cli
+    OpenMSTestFramework OpenMSTestFramework_headers cmake_testframework share)
   set(_full_prefix "${CMAKE_BINARY_DIR}/installed-consumer/prefix")
   _openms_add_installed_consumer_tests(TestExternalCode
     "${CMAKE_SOURCE_DIR}/src/tests/external"
@@ -276,6 +277,17 @@ if(OPENMS_TEST_INSTALLED_CONSUMER AND "${PACKAGE_TYPE}" STREQUAL "none")
   set_tests_properties(TestExternalCodeCore_reject_cli PROPERTIES
     FIXTURES_REQUIRED TestExternalCodeCore_installed
     PASS_REGULAR_EXPRESSION "does not include the TOPP tool framework library"
+    LABELS installed_consumer)
+  #    ... and one that requires the class-test framework.
+  add_test(NAME TestExternalCodeCore_reject_testframework
+    COMMAND ${CMAKE_COMMAND} -S "${CMAKE_SOURCE_DIR}/src/tests/external/core_only"
+            -B "${CMAKE_BINARY_DIR}/installed-consumer/build-core-reject-testframework"
+            -G "${CMAKE_GENERATOR}" "-DCMAKE_BUILD_TYPE=$<CONFIG>"
+            -DOPENMS_CORE_ONLY_REQUIRE_TESTFRAMEWORK=ON
+            "-DOpenMS_DIR=${_core_prefix}/${INSTALL_CMAKE_DIR}" ${_configure_args})
+  set_tests_properties(TestExternalCodeCore_reject_testframework PROPERTIES
+    FIXTURES_REQUIRED TestExternalCodeCore_installed
+    PASS_REGULAR_EXPRESSION "does not include the class-test framework"
     LABELS installed_consumer)
 
   # 3. A relocated installation: the prefix is renamed once the install is

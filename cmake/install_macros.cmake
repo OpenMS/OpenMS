@@ -19,17 +19,28 @@
 #   core   OpenMSTargets    library        cmake         OpenMS::OpenMS, OpenMS::OpenSwathAlgo
 #                                                        and the bundled third-party libraries
 #   CLI    OpenMSCLITargets library_cli    cmake_cli     OpenMS::OpenMS_CLI (links the core layer)
+#   test   OpenMSTestFrameworkTargets      cmake_testframework
+#                           OpenMSTestFramework          OpenMS::OpenMSTestFramework,
+#                                                        OpenMS::OpenMSTestSupport (links the core layer)
+#
+# The test layer is the class-test framework (src/testframework), for add-on
+# projects whose class tests are written like those of OpenMS. It is not a layer
+# the others build on, and it is not product payload: a plain `cmake --install`
+# of a build without a PACKAGE_TYPE installs it, the installers leave it out (see
+# openms_testframework_install_args() below), and the SDK installs its components
+# explicitly (tools/ci/package_sdk.sh).
 #
 # The GUI layer (OpenMS::OpenMS_GUI) is built by OpenMS-TOPP-GUI and installs a CMake
 # package of its own, OpenMSGUI, which OpenMSConfig.cmake finds for COMPONENTS GUI.
 #
 # Headers keep their own components (OpenMS_headers, OpenMS_CLI_headers,
-# OpenSwathAlgo_headers, thirdparty_headers). A core-only
+# OpenSwathAlgo_headers, thirdparty_headers, OpenMSTestFramework_headers). A core-only
 # installation (e.g. the one the pyOpenMS wheels are built against) is
 # library + the core header components + share + cmake.
 set(OPENMS_EXPORT_SET "OpenMSTargets")
 set(OPENMS_CLI_EXPORT_SET "OpenMSCLITargets")
-set(OPENMS_EXPORT_SETS ${OPENMS_EXPORT_SET} ${OPENMS_CLI_EXPORT_SET})
+set(OPENMS_TESTFRAMEWORK_EXPORT_SET "OpenMSTestFrameworkTargets")
+set(OPENMS_EXPORT_SETS ${OPENMS_EXPORT_SET} ${OPENMS_CLI_EXPORT_SET} ${OPENMS_TESTFRAMEWORK_EXPORT_SET})
 
 # the install components of each export set: <set>_LIBRARY_COMPONENT holds the
 # libraries, <set>_CMAKE_COMPONENT the exported target files
@@ -37,6 +48,36 @@ set(${OPENMS_EXPORT_SET}_LIBRARY_COMPONENT library)
 set(${OPENMS_EXPORT_SET}_CMAKE_COMPONENT cmake)
 set(${OPENMS_CLI_EXPORT_SET}_LIBRARY_COMPONENT library_cli)
 set(${OPENMS_CLI_EXPORT_SET}_CMAKE_COMPONENT cmake_cli)
+set(${OPENMS_TESTFRAMEWORK_EXPORT_SET}_LIBRARY_COMPONENT OpenMSTestFramework)
+set(${OPENMS_TESTFRAMEWORK_EXPORT_SET}_CMAKE_COMPONENT cmake_testframework)
+
+#------------------------------------------------------------------------------
+# openms_testframework_install_args(<out_var>)
+#
+# Sets <out_var> to EXCLUDE_FROM_ALL where the test layer must stay out of a full
+# installation, and to nothing where a full installation includes it. Every
+# install() rule of the test layer passes it on, so its library, headers and
+# target file are always installed together or not at all: a target file without
+# its archive would make find_package(OpenMS) fail for every consumer.
+#
+# A full installation includes the test layer in a build without a PACKAGE_TYPE
+# (`cmake --install`, `make install`). It is excluded
+#  - from the installers (a PACKAGE_TYPE is set): NSIS installs monolithically,
+#    which honors the flag; productbuild enumerates the components and drops
+#    them explicitly (cmake/package_mac_productbuild.cmake); deb and rpm list the
+#    components they ship. The SDK, packaged from the same build tree, installs
+#    the components by name (tools/ci/package_sdk.sh), which ignores the flag;
+#  - from a build against an installed OpenMS library (OPENMS_USE_INSTALLED_LIBRARY),
+#    which builds the framework for FuzzyDiff only and exports no package.
+# Installing a component by name (`--component OpenMSTestFramework`) works in
+# every case.
+function(openms_testframework_install_args out_var)
+  if((PACKAGE_TYPE AND NOT PACKAGE_TYPE STREQUAL "none") OR OPENMS_USE_INSTALLED_LIBRARY)
+    set(${out_var} EXCLUDE_FROM_ALL PARENT_SCOPE)
+  else()
+    set(${out_var} "" PARENT_SCOPE)
+  endif()
+endfunction()
 
 #------------------------------------------------------------------------------
 # Installs the library lib_target_name into the library component of its export
@@ -202,7 +243,7 @@ endmacro()
 #------------------------------------------------------------------------------
 # Installs the exported target information of every export set that has
 # targets: one <set>.cmake file per layer in the cmake component of that layer
-# (cmake, cmake_cli), so an installation without a layer has no file
+# (cmake, cmake_cli, cmake_testframework), so an installation without a layer has no file
 # claiming its libraries. Consumers see every target as OpenMS::<target>
 # (OpenMS::OpenMS, OpenMS::OpenSwathAlgo, OpenMS::OpenMS_CLI, ...); a target of
 # one layer refers to the targets of the layer below by these names, and
@@ -211,10 +252,15 @@ endmacro()
 macro(install_export_targets )
     foreach(_export_set IN LISTS OPENMS_EXPORT_SETS)
       if(_OPENMS_EXPORT_TARGETS_${_export_set})
+        set(_export_install_args)
+        if(_export_set STREQUAL OPENMS_TESTFRAMEWORK_EXPORT_SET)
+          openms_testframework_install_args(_export_install_args)
+        endif()
         install(EXPORT ${_export_set}
                 NAMESPACE OpenMS::
                 DESTINATION ${INSTALL_CMAKE_DIR}
-                COMPONENT ${${_export_set}_CMAKE_COMPONENT})
+                COMPONENT ${${_export_set}_CMAKE_COMPONENT}
+                ${_export_install_args})
       endif()
     endforeach()
 endmacro()
