@@ -286,7 +286,7 @@ protected:
         @param[in] tag_start Indentation and start of the tag up to the type, e.g. "\t\t<UserParam type=\""
         @param[in] name Name of the meta value
         @param[in] value The meta value
-        @param[in] ascii_only Write non-ASCII characters of string values as character references (see writeXMLEscapeASCII()); the name is written unchanged
+        @param[in] ascii_only Write non-ASCII characters of string values as character references (see writeXMLEscapeASCII()); the name is written unchanged (meta value names are ASCII, see MetaInfoRegistry::registerName())
 
         Does not access the MetaInfoRegistry, so several threads can call it at the same time.
 

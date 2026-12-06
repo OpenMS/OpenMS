@@ -6,6 +6,7 @@
 // $Authors: Marc Sturm, Hendrik Weisser $
 // -------------------------------------------------------------------------
 
+#include <algorithm>
 #include <mutex>
 #include <shared_mutex>
 #include <sstream>
@@ -135,6 +136,13 @@ namespace OpenMS
       {
         return it->second;
       }
+    }
+    // A new name. Every meta value name passes here before it is used, so this is the one place where
+    // names are checked: they are written to files unchanged (e.g. as attributes of XML documents that
+    // are declared as ISO-8859-1), so only ASCII is allowed.
+    if (std::any_of(name.begin(), name.end(), [](unsigned char c) { return c >= 0x80; }))
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Meta value names must not contain non-ASCII characters!", name);
     }
     std::unique_lock<std::shared_mutex> lock(registryMutex());
     // another thread may have registered the name in between

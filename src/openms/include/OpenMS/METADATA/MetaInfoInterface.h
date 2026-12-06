@@ -81,7 +81,11 @@ public:
     /// Returns whether an entry with the given index exists
     bool metaValueExists(UInt index) const;
 
-    /// Sets the DataValue corresponding to a name
+    /**
+      @brief Sets the DataValue corresponding to a name
+
+      @exception Exception::InvalidValue is thrown if @p name contains non-ASCII characters (see MetaInfoRegistry::registerName())
+    */
     void setMetaValue(const std::string& name, const DataValue& value);
     /// Sets the DataValue corresponding to an index
     void setMetaValue(UInt index, const DataValue& value);

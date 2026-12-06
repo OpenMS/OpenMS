@@ -49,6 +49,17 @@ START_SECTION((UInt registerName(const std::string& name, const std::string& des
   TEST_EQUAL(retention_time, 1025);
 	UInt another_testname = mir.registerName("another testname", "i will be set later", "me too");
   TEST_EQUAL(another_testname, 1026);
+
+  // names have to be ASCII; this is checked when a name is registered for the first time
+  MetaInfoRegistry ascii_only;
+  const std::string non_ascii = "gr\xC3\xB6\xC3\x9F" "e"; // UTF-8
+  TEST_EXCEPTION(Exception::InvalidValue, ascii_only.registerName(non_ascii))
+  TEST_EXCEPTION(Exception::InvalidValue, ascii_only.registerName("latin1 \xF6")) // any other 8-bit encoding
+  TEST_EQUAL(ascii_only.getIndex(non_ascii), UInt(-1)) // nothing was registered
+  const std::string printable_ascii = " !\"#$%&'()*+,-./0189:;<=>?@AZ[\\]^_`az{|}~";
+  const UInt printable_index = ascii_only.registerName(printable_ascii);
+  TEST_EQUAL(ascii_only.getIndex(printable_ascii), printable_index)
+  TEST_STRING_EQUAL(ascii_only.getName(printable_index), printable_ascii)
 }
 END_SECTION
 
