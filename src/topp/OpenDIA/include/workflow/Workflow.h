@@ -307,14 +307,4 @@ namespace OpenMS::OpenDIA
   /// Feature names of RunAnalysis before the sibling block, in column order.
   std::vector<std::string> runFeatureNames();
 
-  /// A run that analyzeEach skipped: its index and the RunDataError message.
-  struct RunFailure
-  {
-    std::size_t run = 0;
-    std::string reason;
-  };
-
-  /// Calls @p analyze(r) for r = 0 .. @p runs - 1 in order. A RunDataError skips run r and is returned with its reason.
-  /// Any other exception stops the loop and propagates.
-  std::vector<RunFailure> analyzeEach(std::size_t runs, const std::function<void(std::size_t)>& analyze);
 }

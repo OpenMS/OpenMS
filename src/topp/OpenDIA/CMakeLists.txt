@@ -27,6 +27,7 @@ add_library(OpenDIA_impl STATIC
   source/scoring/GBM.cpp
   source/extraction/FragmentGrid.cpp
   source/workflow/Workflow.cpp
+  source/workflow/RunPool.cpp
   source/workflow/FastaWorkflow.cpp
   source/workflow/SurveyModel.cpp
   source/calibration/RTRefine.cpp
@@ -70,6 +71,7 @@ add_library(OpenDIA_impl STATIC
   include/calibration/RTRefine.h
   include/workflow/Workflow.h
   include/workflow/RunDataError.h
+  include/workflow/RunPool.h
   include/workflow/FastaWorkflow.h
   include/workflow/SurveyModel.h)
 target_include_directories(OpenDIA_impl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

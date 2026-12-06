@@ -413,9 +413,9 @@ namespace OpenMS::OpenDIA
           }
           else
           {
-            OPENMS_LOG_WARN << "Warning: spectrum cache disabled after a write error (" << through.failure
-                            << "). Later passes read the raw file.\n";
-            source = " source=raw cache_write_failed";
+            // In the stage line of the run (runs can be analysed at the same time, so a run logs only through its log).
+            source = " source=raw cache_write_failed (spectrum cache disabled after a write error: " + through.failure +
+                     "; later passes read the raw file)";
           }
         }
         else
@@ -443,23 +443,6 @@ namespace OpenMS::OpenDIA
 
   /// Mobility half width (1/K0) of the trace tensor; also tells the matched filter the tensor's mobility bin width.
   constexpr double TRACE_IM_HALF_WIDTH = 0.03;
-
-  std::vector<RunFailure> analyzeEach(std::size_t runs, const std::function<void(std::size_t)>& analyze)
-  {
-    std::vector<RunFailure> failures;
-    for (std::size_t r = 0; r < runs; ++r)
-    {
-      try
-      {
-        analyze(r);
-      }
-      catch (const RunDataError& error)
-      {
-        failures.push_back({r, error.what()});
-      }
-    }
-    return failures;
-  }
 
   std::vector<std::string> runFeatureNames()
   {

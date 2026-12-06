@@ -11,6 +11,26 @@ OpenDIA -in run1.raw run2.raw ... -lib library.pqp [-library:scoring_lib library
 
 The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `calibration`, `extraction`, `scoring`, and `report` TOPP sections. Shared OpenMS options such as `-debug`, `-threads`, `-log`, and `-no_progress` remain at the top level. Resource-heavy and experimental controls are marked advanced and stay out of the normal parameter view, while remaining available in the generated INI and extended help.
 
+### Several runs at the same time
+
+OpenDIA can analyse several runs of one call at the same time. Each run gets an equal share of `-threads`. The results
+do not depend on the number of runs at the same time: each run has its own data and options, and the cross-run reports
+get the runs in input order.
+
+- `-parallel_runs 0` (default): automatic. The cores of the job (its CPU affinity and cgroup quota, at most `-threads`)
+  give one run for each 16 threads. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
+  threads busy, 53 % of 48 and of 96 threads). The largest run (by input size) then runs first and alone. OpenDIA
+  measures its peak memory and the memory that it keeps, and starts only as many runs as the available memory holds.
+  Before each run starts, the available memory must hold one more peak, else the run waits.
+- `-parallel_runs <n>`: at most `n` runs at the same time, without the measurement.
+- `-memory_limit <GB>`: the memory for the whole process. Default 0: the smallest of the cgroup memory limit of the job
+  (also on a cgroup above the task), SLURM's memory request and the free system memory. A container can hide the job
+  limits (for example Singularity `--cleanenv`): then only the free memory of the machine is left. Set
+  `-memory_limit` in that case. The `Parallel runs:` log line gives the number, the reason and the source of the
+  memory limit.
+
+A run alone logs as before. A run beside others logs one line when it starts, and its complete block when it ends.
+
 ### Logging
 
 The default `-debug 0` output is a concise run summary. It reports library construction or loading, run progress,

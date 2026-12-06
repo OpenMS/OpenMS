@@ -6,11 +6,17 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 #include <workflow/Workflow.h>
+#include <workflow/RunPool.h>
+#include <workflow/RunDataError.h>
 
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/METADATA/Precursor.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #include <charconv>
 #include <cstdint>
 #include <cmath>
@@ -370,46 +376,145 @@ void searchLibraryTests()
   require(stage2.precursors.size() == 2 && stage2.precursors[0].key == 1 && stage2.precursors[1].key == 3 &&
           stage2.precursors[0].library_rt == 30.0 && stage2.precursors[1].has_library_rt, "fixed_rt");
 }
+
+void runPoolTests()
+{
+  // One run at a time: input order. A RunDataError skips its run and the loop goes on. Any other error stops it.
+  RunPool::Options one;
+  one.threads = 4;
+  one.parallel_runs = 1;
+  {
+    std::vector<std::size_t> done;
+    std::vector<int> threads;
+    const auto failures = RunPool::run({1, 3, 2}, one, [&](std::size_t r, int t, bool alone)
+    {
+      require(alone, "RunPool: one run at a time runs alone");
+      if (r == 1) throw RunDataError("too few anchors");
+      done.push_back(r);
+      threads.push_back(t);
+    });
+    require(done == std::vector<std::size_t>{0, 2}, "RunPool analyzes the runs after a failed run, in input order");
+    require(threads == std::vector<int>{4, 4}, "RunPool gives one run at a time all threads");
+    require(failures.size() == 1 && failures[0].run == 1 && failures[0].reason == "too few anchors",
+            "RunPool returns the failed run and its reason");
+  }
+  for (const bool program_error : {false, true})
+  {
+    std::vector<std::size_t> done;
+    bool stopped = false;
+    try
+    {
+      RunPool::run({1, 1, 1}, one, [&](std::size_t r, int, bool)
+      {
+        if (r == 1)
+        {
+          if (program_error) throw std::out_of_range("bug");
+          throw std::runtime_error("unreadable input");
+        }
+        done.push_back(r);
+      });
+    }
+    catch (const std::exception&)
+    {
+      stopped = true;
+    }
+    require(stopped && done == std::vector<std::size_t>{0}, "RunPool stops on an error that is not a RunDataError");
+  }
+
+  // Three runs at a time: every run once, each with a third of the threads, never more than three at the same time.
+  {
+    RunPool::Options three;
+    three.threads = 12;
+    three.parallel_runs = 3;
+    std::mutex mutex;
+    std::vector<int> count(7, 0);
+    std::atomic<int> now{0}, most{0};
+    bool shares = true, never_alone = true;
+    const auto failures = RunPool::run({5, 1, 7, 3, 2, 6, 4}, three, [&](std::size_t r, int t, bool alone)
+    {
+      const int running = ++now;
+      int seen = most.load();
+      while (running > seen && !most.compare_exchange_weak(seen, running)) {}
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      --now;
+      std::lock_guard<std::mutex> lock(mutex);
+      ++count[r];
+      shares = shares && t == 4;
+      never_alone = never_alone && !alone;
+    });
+    require(failures.empty() && count == std::vector<int>(7, 1), "RunPool analyzes every run once");
+    require(most.load() > 1 && most.load() <= 3, "RunPool runs at most -parallel_runs runs at the same time");
+    require(shares && never_alone, "RunPool gives each of three runs a third of the threads");
+  }
+  {
+    // An error that is not a RunDataError propagates, also from a worker.
+    RunPool::Options three;
+    three.threads = 3;
+    three.parallel_runs = 3;
+    bool stopped = false;
+    try
+    {
+      RunPool::run({1, 1, 1, 1, 1, 1}, three, [&](std::size_t r, int, bool) { if (r == 2) throw std::runtime_error("bad"); });
+    }
+    catch (const std::runtime_error&)
+    {
+      stopped = true;
+    }
+    require(stopped, "RunPool propagates an error of a worker");
+  }
+
+  // Automatic: 64 cores / 16 threads per run = 4 runs by the cores. The largest run runs first and alone. It peaks
+  // 10 GB above the memory before it and keeps 1 GB. With 25 GB available, the 5 other runs keep 5 GB, and 20 GB hold
+  // 2 transient peaks: 2 runs at the same time.
+  {
+    constexpr std::size_t GB = 1024 * 1024; // in KB
+    std::atomic<std::size_t> memory{4 * GB};
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.process_memory_kb = [&] { return memory.load(); };
+    automatic.available_memory_kb = [](std::size_t& kb, std::string& source)
+    {
+      kb = 25 * GB;
+      source = "test";
+      return true;
+    };
+    std::vector<std::size_t> order;
+    std::vector<int> threads;
+    std::vector<bool> alone_flags;
+    std::mutex mutex;
+    std::vector<std::string> log;
+    RunPool::run({10, 30, 20, 10, 10, 10}, automatic, [&](std::size_t r, int t, bool alone)
+    {
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        order.push_back(r);
+        threads.push_back(t);
+        alone_flags.push_back(alone);
+      }
+      if (order.size() == 1)
+      {
+        memory = 14 * GB;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        memory = 5 * GB;
+      }
+    }, [&](const std::string& line) { log.push_back(line); });
+    require(!order.empty() && order[0] == 1 && alone_flags[0] && threads[0] == 16,
+            "RunPool measures the largest run first, alone, with the share of the cores");
+    const bool two = std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.rfind("Parallel runs: 2 (", 0) == 0; });
+    require(two, "RunPool sets 2 runs from the cores (4) and the measured memory (2)");
+    require(order.size() == 6 && std::all_of(threads.begin() + 1, threads.end(), [](int t) { return t == 32; }),
+            "RunPool gives each of 2 runs half of the threads");
+  }
+  require(RunPool::inputSize("/nonexistent/opendia/run.d") == 0, "RunPool::inputSize of a missing input is 0");
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
   if (argc < 2) return 2;
   searchLibraryTests();
-  {
-    // analyzeEach: a RunDataError skips its run and the loop goes on. Any other error stops the loop.
-    std::vector<std::size_t> done;
-    const auto failures = analyzeEach(3, [&](std::size_t r)
-    {
-      if (r == 1) throw RunDataError("too few anchors");
-      done.push_back(r);
-    });
-    require(done == std::vector<std::size_t>{0, 2}, "analyzeEach analyzes the runs after a failed run");
-    require(failures.size() == 1 && failures[0].run == 1 && failures[0].reason == "too few anchors",
-            "analyzeEach returns the failed run and its reason");
-    for (const bool program_error : {false, true})
-    {
-      done.clear();
-      bool stopped = false;
-      try
-      {
-        analyzeEach(3, [&](std::size_t r)
-        {
-          if (r == 1)
-          {
-            if (program_error) throw std::out_of_range("bug");
-            throw std::runtime_error("unreadable input");
-          }
-          done.push_back(r);
-        });
-      }
-      catch (const std::exception&)
-      {
-        stopped = true;
-      }
-      require(stopped && done == std::vector<std::size_t>{0}, "analyzeEach stops on an error that is not a RunDataError");
-    }
-  }
+  runPoolTests();
   const fs::path dir = fs::path(argv[1]) / "OpenDIAWorkflow_test";
   fs::remove_all(dir);
   fs::create_directories(dir);
