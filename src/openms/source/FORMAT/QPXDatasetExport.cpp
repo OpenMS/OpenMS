@@ -19,6 +19,7 @@
 #include <OpenMS/DATASTRUCTURES/ParamValue.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
+#include <OpenMS/FORMAT/ParquetFile.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
@@ -33,7 +34,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
+#include <limits>
 #include <deque>
 #include <exception>
 #include <future>
@@ -94,19 +97,7 @@ namespace OpenMS
     /// @p value as a JSON string literal
     std::string jsonString(const std::string& value)
     {
-      static const char* const hex = "0123456789abcdef";
-      std::string out = "\"";
-      for (char ch : value)
-      {
-        const unsigned char c = static_cast<unsigned char>(ch);
-        if (c == '"' || c == '\\') { out += '\\'; out += ch; }
-        else if (c == '\n') { out += "\\n"; }
-        else if (c == '\t') { out += "\\t"; }
-        else if (c == '\r') { out += "\\r"; }
-        else if (c < 0x20) { out += "\\u00"; out += hex[c >> 4]; out += hex[c & 0x0F]; }
-        else { out += ch; }
-      }
-      return out + "\"";
+      return "\"" + ParquetFile::jsonEscape(value) + "\"";
     }
 
     /// @p value (a Param value) as JSON
@@ -712,6 +703,24 @@ namespace OpenMS
   std::string QPXDatasetExport::formatNumber(double value, const std::string& non_finite)
   {
     if (!std::isfinite(value)) { return non_finite; }
+    if (value == 0.0 || std::fabs(value) >= std::numeric_limits<double>::min())
+    {
+      // Same text as the stream path below: std::to_chars with a precision is printf %.*g, and the read back rounds
+      // correctly like the stream read. No stream construction: QPX formats millions of values. The read back uses
+      // StringUtils::extractDouble: std::from_chars for double does not exist in libc++ (strtod_l in the "C" locale).
+      char buffer[64];
+      for (int digits = 15; digits <= 17; ++digits)
+      {
+        const char* end = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general, digits).ptr;
+        double back = 0.0;
+        const char* parsed = buffer;
+        if (digits == 17 || (StringUtils::extractDouble(parsed, end, back) && parsed == end && back == value))
+        {
+          return std::string(buffer, static_cast<std::size_t>(end - buffer));
+        }
+      }
+    }
+    // Subnormal values: keep the stream path, whose read of an underflowing value can differ.
     std::string text;
     for (int digits = 15; digits <= 17; ++digits)
     {

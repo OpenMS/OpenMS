@@ -658,6 +658,19 @@ START_SECTION(static void writeMzQC(const std::vector<RunMetrics>& runs, std::os
   TEST_STRING_EQUAL(fileFormat(2)["name"].get<std::string>(), "Bruker TDF format")
   TEST_STRING_EQUAL(fileFormat(3)["accession"].get<std::string>(), "MS:1000563")
   TEST_STRING_EQUAL(fileFormat(3)["name"].get<std::string>(), "Thermo RAW format")
+  // SCIEX .wiff input
+  {
+    DIAQCMetrics::RunMetrics wiff = DIAQCMetrics().compute();
+    wiff.source_file = "wiff_run";
+    wiff.input_path = "wiff_run.wiff";
+    wiff.input_type = FileTypes::WIFF;
+    std::ostringstream wiff_os;
+    DIAQCMetrics::writeMzQC({wiff}, wiff_os, "1.2.3", "2026-01-02T03:04:05Z");
+    const nlohmann::json wiff_mzqc = nlohmann::json::parse(wiff_os.str());
+    const auto& wiff_format = wiff_mzqc["mzQC"]["runQualities"][0]["metadata"]["inputFiles"][0]["fileFormat"];
+    TEST_STRING_EQUAL(wiff_format["accession"].get<std::string>(), "MS:1000562")
+    TEST_STRING_EQUAL(wiff_format["name"].get<std::string>(), "ABI WIFF format")
+  }
   TEST_STRING_EQUAL(metadata["analysisSoftware"][0]["accession"].get<std::string>(), "MS:1000752")
   TEST_STRING_EQUAL(metadata["analysisSoftware"][0]["version"].get<std::string>(), "1.2.3")
 

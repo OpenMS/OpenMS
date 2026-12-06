@@ -798,6 +798,11 @@ MzTab IdentificationDataConverter::exportMzTab(const ID& data, const std::set<st
         }
     }
   }
+  // MzTabFile writes the scores a row has: a declared score that a match lacks (e.g. the q-value that FDR leaves
+  // unset for a tied match) is null, so that every row has the columns of the header
+  for (auto& row : matches)
+    for (const auto& column : metadata.osm_search_engine_score)
+      row.search_engine_score.try_emplace(column.first);
   result.setMetaData(metadata);
   result.setNucleicAcidSectionRows(nucleic_acids);
   result.setOligonucleotideSectionRows(oligos);

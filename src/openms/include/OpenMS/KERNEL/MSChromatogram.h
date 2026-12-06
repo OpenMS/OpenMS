@@ -12,6 +12,7 @@
 #include <OpenMS/METADATA/MetaInfoDescription.h>
 #include <OpenMS/KERNEL/RangeManager.h>
 #include <OpenMS/KERNEL/ChromatogramPeak.h>
+#include <OpenMS/KERNEL/PeakContainerSort.h>
 #include <OpenMS/METADATA/DataArrays.h>
 
 #include <algorithm>
@@ -143,6 +144,16 @@ public:
     /// Sets the name
     void setName(const std::string& name);
 
+    /**
+      @brief Copies the meta data of @p source into this chromatogram
+
+      Copies the ChromatogramSettings and the name.
+      Peaks, data arrays and ranges of this chromatogram are not changed.
+
+      @param[in] source The chromatogram to copy the meta data from
+    */
+    void copyMetaDataFrom(const MSChromatogram& source);
+
     ///@}
 
     /// returns the mz of the product entry, makes sense especially for MRM scans
@@ -243,12 +254,9 @@ public:
       // Validate up front, before running the (possibly data-array-indexing) predicate, so a
       // mis-sized array throws instead of being read out of bounds during the sort.
       checkDataArraySizes_();
-      std::vector<Size> indices(this->size());
-      std::iota(indices.begin(), indices.end(), 0);
-      std::stable_sort(indices.begin(), indices.end(), lambda);
-      // 'indices' is a permutation of [0, size): in range and duplicate-free by construction,
-      // so the unchecked path is safe and skips the redundant bounds re-scan.
-      selectUnchecked(indices);
+      // The sorted indices are a permutation of [0, size): in range and duplicate-free by
+      // construction, so the unchecked path is safe and skips the redundant bounds re-scan.
+      selectUnchecked(Internal::stableSortedIndices(this->size(), lambda));
     }
 
     ///@}

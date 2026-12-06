@@ -1,5 +1,6 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+#include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/CHEMISTRY/AdductInfo.h>
 #include <OpenMS/CHEMISTRY/NASequence.h>
 #include <OpenMS/CONCEPT/ClassTest.h>
@@ -8,6 +9,8 @@
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
 #include <OpenMS/FORMAT/FeatureXMLFile.h>
+#include <OpenMS/FORMAT/MzTabFile.h>
+#include <OpenMS/FORMAT/TextFile.h>
 #include <OpenMS/test_config.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <limits>
@@ -80,6 +83,29 @@ namespace
       result.push_back(sequences);
     }
     return result;
+  }
+  // every row of the nucleic acid, oligonucleotide and OSM sections of a stored mzTab file has the cells of its
+  // section header, and each section has @p expected_rows rows
+  void checkRNAColumns(const std::string& filename, Size expected_rows)
+  {
+    std::map<std::string, Size> widths, row_counts;
+    for (const auto& line : TextFile(filename))
+    {
+      if (line.empty()) continue;
+      std::vector<std::string> cells;
+      StringUtils::split(line, '\t', cells);
+      if (cells[0] == "NUH" || cells[0] == "OLH" || cells[0] == "OSH") widths[cells[0].substr(0, 2)] = cells.size();
+      else if (cells[0] == "NUC" || cells[0] == "OLI" || cells[0] == "OSM")
+      {
+        const auto section = cells[0].substr(0, 2);
+        TEST_EQUAL(cells.size(), widths.at(section))
+        ++row_counts[section];
+      }
+    }
+    for (const auto* section : {"NU", "OL", "OS"})
+    {
+      TEST_EQUAL(row_counts[section], expected_rows)
+    }
   }
   template<class Map>
   void checkLinks(const Map& legacy)
@@ -204,6 +230,163 @@ START_SECTION(([EXTRA] caller-selected observation and match metadata use generi
   ABORT_IF(plain.size() != 1)
   TEST_EQUAL(plain[0].opt_.size(), 1)
   TEST_EQUAL(plain[0].opt_[0].first, "opt_global_adduct")
+}
+END_SECTION
+START_SECTION(([EXTRA] sparse RNA scores serialize all declared columns across runs))
+{
+  // the runs of a dataset share one score schema, and every candidate has the primary score ("score1"); only the
+  // second match (in the first run) has "score2"
+  ID data;
+  const std::vector<std::string> sequences {"AAA", "AAC", "AAU"};
+  for (Size r = 0; r < 2; ++r)
+  {
+    auto& run = data.addRun("search" + std::to_string(r + 1), ID::MoleculeKind::OLIGONUCLEOTIDE);
+    ID::ScoreDefinition score1, score2;
+    score1.name = "score1";
+    score2.name = "score2";
+    score2.higher_better = false;
+    run.setPrimaryScore(run.addScore(score1));
+    run.addScore(score2);
+    ID::RunSettings settings;
+    settings.software = "engine";
+    run.setSettings(settings);
+    ID::Database database;
+    database.path = "database";
+    const auto database_id = run.addDatabase(database);
+    ID::SourceFile source;
+    source.path = "run" + std::to_string(r + 1) + ".mzML";
+    const auto source_id = run.addSource(source);
+    std::vector<ID::DatabaseSequence> parents;
+    for (Size i = (r == 0 ? 0 : 2); i < (r == 0 ? 2 : 3); ++i)
+    {
+      ID::Observation observation;
+      observation.data_id = "scan=" + std::to_string(i);
+      observation.rt = 20;
+      observation.mz = 500;
+      const auto query = run.addIdentification(source_id, observation);
+      ID::MatchData match;
+      match.representation = sequences[i];
+      match.encoding = ID::Encoding::NA_SEQUENCE;
+      match.charge = -2;
+      match.target_decoy = ID::TargetDecoy::TARGET;
+      match.sequence_evidence.push_back({database_id, "rna" + std::to_string(i), 0, 2, '[', ']'});
+      run.addMatch(query, match, {i == 0 ? 1.0 : i == 1 ? 42.0 : 7.0, i == 1 ? std::optional<double> {3.0} : std::nullopt});
+      ID::DatabaseSequence parent;
+      parent.database = database_id;
+      parent.accession = "rna" + std::to_string(i);
+      parent.sequence = sequences[i];
+      parent.target_decoy = ID::TargetDecoy::TARGET;
+      parents.push_back(parent);
+    }
+    run.setDatabaseSequences(parents);
+  }
+
+  const auto table = IdentificationDataConverter::exportMzTab(data);
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  MzTabFile().store(filename, table);
+  checkRNAColumns(filename, 3);
+  const auto& definitions = table.getMetaData().osm_search_engine_score;
+  TEST_EQUAL(definitions.size(), 2)
+  const auto& rows = table.getOSMSectionRows();
+  TEST_EQUAL(rows.size(), 3)
+  ABORT_IF(rows.size() != 3)
+  for (Size i = 0; i < rows.size(); ++i)
+  {
+    const auto& scores = rows[i].search_engine_score;
+    TEST_EQUAL(scores.size(), 2)
+    for (const auto& [index, definition] : definitions)
+    {
+      if (definition.getName() == "score1")
+      {
+        TEST_REAL_SIMILAR(scores.at(index).get(), i == 0 ? 1.0 : i == 1 ? 42.0 : 7.0)
+      }
+      else if (i == 1)
+      {
+        TEST_REAL_SIMILAR(scores.at(index).get(), 3.0)
+      }
+      else
+      {
+        TEST_TRUE(scores.at(index).isNull())
+      }
+    }
+  }
+}
+END_SECTION
+START_SECTION(([EXTRA] tied RNA matches with missing q-values serialize after FDR))
+{
+  ID data;
+  auto& run = data.addRun("search", ID::MoleculeKind::OLIGONUCLEOTIDE);
+  ID::ScoreDefinition hyperscore;
+  hyperscore.name = "hyperscore";
+  run.setPrimaryScore(run.addScore(hyperscore));
+  ID::Database database;
+  database.path = "database";
+  const auto database_id = run.addDatabase(database);
+  ID::SourceFile source;
+  source.path = "ties.mzML";
+  ID::Observation observation;
+  observation.data_id = "scan=1";
+  observation.rt = 20;
+  observation.mz = 500;
+  const auto query = run.addIdentification(run.addSource(source), observation);
+  std::vector<ID::DatabaseSequence> parents;
+  for (const std::string sequence : {"AAC", "ACA"})
+  {
+    ID::MatchData match;
+    match.representation = sequence;
+    match.encoding = ID::Encoding::NA_SEQUENCE;
+    match.charge = -2;
+    match.target_decoy = ID::TargetDecoy::TARGET;
+    match.sequence_evidence.push_back({database_id, sequence, 0, 2, '[', ']'});
+    run.addMatch(query, match, {42.0});
+    ID::DatabaseSequence parent;
+    parent.database = database_id;
+    parent.accession = sequence;
+    parent.sequence = sequence;
+    parent.target_decoy = ID::TargetDecoy::TARGET;
+    parents.push_back(parent);
+  }
+  run.setDatabaseSequences(parents);
+  FalseDiscoveryRate fdr;
+  auto params = fdr.getParameters();
+  params.setValue("use_all_hits", "false");
+  fdr.setParameters(params);
+  const auto qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  const auto& scored = data.getRun("search");
+  Size scored_matches = 0;
+  for (const auto& match : scored.getSources()[0].identifications[0].getMatches())
+    scored_matches += scored.getScore(match.getId(), scored.findScore(qvalue)).has_value();
+  TEST_EQUAL(scored_matches, 1)
+
+  const auto table = IdentificationDataConverter::exportMzTab(data);
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  MzTabFile().store(filename, table);
+  checkRNAColumns(filename, 2);
+  Size null_qvalues = 0;
+  for (const auto& row : table.getOSMSectionRows())
+  {
+    TEST_EQUAL(row.search_engine_score.size(), 2)
+    for (const auto& [index, definition] : table.getMetaData().osm_search_engine_score)
+    {
+      const auto& value = row.search_engine_score.at(index);
+      if (definition.getName() == "hyperscore")
+      {
+        TEST_REAL_SIMILAR(value.get(), 42.0)
+      }
+      else
+      {
+        TEST_EQUAL(definition.getName(), qvalue.name)
+        null_qvalues += value.isNull();
+        if (! value.isNull())
+        {
+          TEST_REAL_SIMILAR(value.get(), 0.0)
+        }
+      }
+    }
+  }
+  TEST_EQUAL(null_qvalues, 1)
 }
 END_SECTION
 START_SECTION((feature ownership survives copies and reduced - data export including empty queries))

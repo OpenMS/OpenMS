@@ -12,6 +12,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace OpenMS
@@ -133,6 +134,57 @@ namespace OpenMS
     void* db_ = nullptr;
 
     friend struct Internal::SqliteConnectorFriend;
+  };
+
+  /**
+    @brief The result rows of one SQL statement on a SqliteConnector, read without SQLite types
+
+    For callers outside libOpenMS (TOPP tools) that read a table SQLite stores, e.g. a PQP, row by row. The
+    statement is prepared by the constructor. next() steps to each row, and the getters read a column of the
+    current row (0-based, in the order of the SELECT).
+
+    @code
+    SqliteConnector db("library.pqp", SqliteConnector::SqlOpenMode::READ_ONLY);
+    SqliteQuery query(db, "SELECT ID, TRAML_ID FROM PRECURSOR;");
+    while (query.next()) { Int64 id = query.getInt64(0); std::string traml(query.getText(1)); }
+    @endcode
+  */
+  class OPENMS_DLLAPI SqliteQuery
+  {
+  public:
+    /// Prepares @p sql on @p connection, which must stay open as long as the query
+    /// @throws Exception::IllegalArgument if SQLite cannot prepare the statement
+    SqliteQuery(SqliteConnector& connection, const std::string& sql);
+
+    /// Finalizes the statement
+    ~SqliteQuery();
+
+    SqliteQuery(const SqliteQuery&) = delete;
+    SqliteQuery& operator=(const SqliteQuery&) = delete;
+
+    /// Steps to the next row. False: no row is left, and next() must not be called again.
+    /// @throws Exception::SqlOperationFailed if SQLite reports an error, or when called after the query is done
+    bool next();
+
+    /// The number of columns of a row
+    int columnCount() const;
+
+    /// Whether @p column of the current row is NULL
+    bool isNull(int column) const;
+
+    /// @p column of the current row as a double (0 for NULL, as SQLite converts it)
+    double getDouble(int column) const;
+
+    /// @p column of the current row as a 64-bit integer (0 for NULL, as SQLite converts it)
+    Int64 getInt64(int column) const;
+
+    /// @p column of the current row as text (empty for NULL). The text stays valid until the next call of next().
+    std::string_view getText(int column) const;
+
+  private:
+    void* db_ = nullptr;   ///< Opaque native handle (really an sqlite3*) of the connection
+    void* stmt_ = nullptr; ///< Opaque native statement (really an sqlite3_stmt*)
+    bool done_ = false;    ///< next() returned false
   };
 
 } // namespace OpenMS

@@ -6,6 +6,10 @@
 // $Authors: Marc Sturm $
 // --------------------------------------------------------------------------
 
+#include "Sha1Helpers.h"
+#include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
+#include <OpenMS/FORMAT/DATAACCESS/S3InputSource.h>
+#include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/ANALYSIS/MAPMATCHING/TransformationDescription.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
@@ -67,6 +71,10 @@
 #include <OpenMS/FORMAT/ThermoRawFile.h>
 #endif
 
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/FORMAT/SciexWiffFile.h>
+#endif
+
 #include <cstdint>
 #include <functional>
 #include <cstring>
@@ -100,114 +108,6 @@ namespace OpenMS
         "with IDFileConverter of OpenMS 3.6.");
     }
   }
-
-  namespace // SHA-1 implementation per RFC 3174
-  {
-    inline uint32_t sha1_left_rotate(uint32_t x, uint32_t n)
-    {
-      return (x << n) | (x >> (32 - n));
-    }
-
-    struct SHA1
-    {
-      uint32_t h[5] = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
-      uint64_t total_bytes = 0;
-      uint8_t block[64] = {};
-      size_t block_len = 0;
-
-      void process_block()
-      {
-        uint32_t w[80];
-        for (int i = 0; i < 16; ++i)
-        {
-          w[i] = (uint32_t(block[i * 4]) << 24) | (uint32_t(block[i * 4 + 1]) << 16) |
-                 (uint32_t(block[i * 4 + 2]) << 8) | uint32_t(block[i * 4 + 3]);
-        }
-        for (int i = 16; i < 80; ++i)
-        {
-          w[i] = sha1_left_rotate(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-        }
-
-        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
-        for (int i = 0; i < 80; ++i)
-        {
-          uint32_t f, k;
-          if (i < 20)      { f = (b & c) | (~b & d);           k = 0x5A827999; }
-          else if (i < 40) { f = b ^ c ^ d;                    k = 0x6ED9EBA1; }
-          else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
-          else              { f = b ^ c ^ d;                    k = 0xCA62C1D6; }
-          uint32_t temp = sha1_left_rotate(a, 5) + f + e + k + w[i];
-          e = d; d = c; c = sha1_left_rotate(b, 30); b = a; a = temp;
-        }
-        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
-      }
-
-      void update(const void* data, size_t len)
-      {
-        auto* p = static_cast<const uint8_t*>(data);
-        total_bytes += len;
-        while (len > 0)
-        {
-          size_t n = std::min(len, size_t(64) - block_len);
-          std::memcpy(block + block_len, p, n);
-          block_len += n;
-          p += n;
-          len -= n;
-          if (block_len == 64)
-          {
-            process_block();
-            block_len = 0;
-          }
-        }
-      }
-
-      void finalize(uint32_t digest[5])
-      {
-        uint64_t total_bits = total_bytes * 8;
-        uint8_t pad = 0x80;
-        update(&pad, 1);
-        pad = 0;
-        while (block_len != 56)
-        {
-          update(&pad, 1);
-        }
-        uint8_t len_be[8];
-        for (int i = 7; i >= 0; --i)
-        {
-          len_be[i] = uint8_t(total_bits);
-          total_bits >>= 8;
-        }
-        update(len_be, 8);
-        std::memcpy(digest, h, sizeof(h));
-      }
-    };
-
-    std::string sha1ToHexString_(const uint32_t digest[5])
-    {
-      std::ostringstream result;
-      for (int i = 0; i < 5; ++i)
-      {
-        result << std::hex << std::setfill('0') << std::setw(8) << digest[i];
-      }
-      return result.str();
-    }
-
-    bool appendFileToSha1_(SHA1& sha, const std::string& filename)
-    {
-      std::ifstream file{std::filesystem::path{std::string(filename)}, std::ios::binary};
-      if (!file.is_open())
-      {
-        return false;
-      }
-      char buffer[8192];
-      while (file.read(buffer, sizeof(buffer)) || file.gcount() > 0)
-      {
-        sha.update(buffer, static_cast<std::size_t>(file.gcount()));
-      }
-      return true;
-    }
-
-  } // anonymous namespace
 
   namespace
   {
@@ -467,8 +367,30 @@ namespace OpenMS
     return aStrings;
   }
 
+  bool FileHandler::isRemote(const std::string& filename)
+  {
+    return HTTPInputSource::isURL(filename) || S3InputSource::isS3URI(filename);
+  }
+
+  std::string FileHandler::displayName(const std::string& filename)
+  {
+    return HTTPInputSource::redactURL(filename);
+  }
+
+  std::string FileHandler::displayText(const std::string& text)
+  {
+    return HTTPInputSource::redactURLs(text);
+  }
+
   FileTypes::Type FileHandler::getType(const std::string& filename)
   {
+    // A remote location is no file to look into: its type is that of its name, without the query (which may contain
+    // dots and slashes, e.g. ?endpoint_override=localhost:9000)
+    if (isRemote(filename))
+    {
+      return getTypeByFileName(displayName(filename));
+    }
+
     // Strip trailing directory separators (important for directory-based formats
     // like .d where shell tab-completion appends '/')
     std::string normalized = filename;
@@ -497,6 +419,23 @@ namespace OpenMS
       return FileTypes::UNKNOWN; // .d format requires WITH_OPENTIMS
     }
 #endif
+
+    if (type == FileTypes::WIFF)
+    {
+      // The content of a .wiff is looked into below, so a missing file is reported as such (as getTypeByContent()
+      // does for other files), not taken for an unknown type
+      if (!File::exists(normalized))
+      {
+        throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, normalized);
+      }
+#ifdef WITH_SCIEX_WIFF
+      // A SCIEX .wiff is a Compound File Binary (OLE2) container: anything else named .wiff is unknown. The companion
+      // .wiff.scan is looked for by the reader, which reports it if it is missing.
+      return SciexWiffFile::isWiff(normalized) ? FileTypes::WIFF : FileTypes::UNKNOWN;
+#else
+      return FileTypes::UNKNOWN; // .wiff requires WITH_SCIEX_WIFF
+#endif
+    }
 
     if (type == FileTypes::MZPEAK)
     {
@@ -1049,14 +988,7 @@ namespace OpenMS
 
   std::string FileHandler::computeFileHash(const std::string& filename)
   {
-    SHA1 sha;
-    if (!appendFileToSha1_(sha, filename))
-    {
-      return "";
-    }
-    uint32_t digest[5];
-    sha.finalize(digest);
-    return sha1ToHexString_(digest);
+    return Internal::sha1FileHex(filename);
   }
 
   void FileHandler::loadSpectrum(const std::string& filename, MSSpectrum& spec, const std::vector<FileTypes::Type> allowed_types)
@@ -1286,6 +1218,21 @@ namespace OpenMS
       break;
 #endif
 
+#ifdef WITH_SCIEX_WIFF
+      case FileTypes::WIFF:
+      {
+        // SciexWiffFile reads the .wiff and its .wiff.scan companion (always centroided). Metadata-only (or fill-data
+        // off) is passed to the reader, which then decodes no peaks; all other PeakFileOptions (MS levels, RT,
+        // precursor m/z, m/z, intensity) are applied after loading.
+        SciexWiffFile f;
+        f.setLogType(log);
+        f.setMetadataOnly(options_.getMetadataOnly() || !options_.getFillData());
+        f.load(filename, exp);
+        applyPostLoadOptions_(exp);
+      }
+      break;
+#endif
+
       default:
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, "type is not supported for loading experiments");
@@ -1293,7 +1240,8 @@ namespace OpenMS
     }
     // The ion mobility range, which the readers of the other formats ignore (applyPostLoadOptions_() applies it with the rest;
     // for mzML it is applied above, before the SRM spectra are converted to chromatograms)
-    if (options_.hasIMRange() && type != FileTypes::BRUKER_TDF && type != FileTypes::RAW && type != FileTypes::MZPEAK)
+    if (options_.hasIMRange() && type != FileTypes::BRUKER_TDF && type != FileTypes::RAW && type != FileTypes::MZPEAK
+        && type != FileTypes::WIFF)
     {
       if (type != FileTypes::MZML) { filterSpectra(exp, [this](MSSpectrum& s) { return applyIMRange(options_, s); }); }
       exp.updateRanges();
@@ -1372,6 +1320,20 @@ namespace OpenMS
         BrukerTimsFile f;
         f.setLogType(log);
         f.transform(filename, &forward, brukerConfig(options_, filename));
+      }
+      break;
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+      case FileTypes::WIFF:
+      {
+        // Metadata-only (or fill-data off) is passed to the reader, which then decodes no peaks; all options are
+        // applied to each spectrum, as loadExperiment() applies them to the loaded experiment.
+        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); });
+        SciexWiffFile f;
+        f.setLogType(log);
+        f.setMetadataOnly(options_.getMetadataOnly() || !options_.getFillData());
+        f.transform(filename, &forward);
       }
       break;
 #endif
