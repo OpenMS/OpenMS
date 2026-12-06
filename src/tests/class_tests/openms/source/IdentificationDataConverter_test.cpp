@@ -13,6 +13,7 @@
 #include <OpenMS/FORMAT/TextFile.h>
 #include <OpenMS/test_config.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <limits>
 #include <map>
 using namespace OpenMS;
@@ -313,6 +314,71 @@ START_SECTION(([EXTRA] sparse RNA scores serialize all declared columns across r
       }
     }
   }
+}
+END_SECTION
+START_SECTION(([EXTRA] RNA export writes the searched modifications of all runs))
+{
+  // fixed and variable modifications as NucleicAcidSearchEngine records them in the search settings of each run
+  ID data;
+  const std::vector<std::pair<std::vector<std::string>, std::vector<std::string>>> searched {
+    {{"m5C", "Gm"}, {"m1A"}}, {{"m5C"}, {"m6A", "m1A"}}};
+  for (Size r = 0; r < searched.size(); ++r)
+  {
+    auto& run = data.addRun("search" + std::to_string(r + 1), ID::MoleculeKind::OLIGONUCLEOTIDE);
+    ID::ScoreDefinition score;
+    score.name = "score";
+    run.setPrimaryScore(run.addScore(score));
+    ID::RunSettings settings;
+    settings.software = "engine";
+    settings.search.fixed_modifications = searched[r].first;
+    settings.search.variable_modifications = searched[r].second;
+    run.setSettings(settings);
+    ID::SourceFile source;
+    source.path = "run" + std::to_string(r + 1) + ".mzML";
+    const auto source_id = run.addSource(source);
+    ID::Observation observation;
+    observation.data_id = "scan=1";
+    observation.rt = 20;
+    observation.mz = 500;
+    ID::MatchData match;
+    match.representation = "AAU";
+    match.encoding = ID::Encoding::NA_SEQUENCE;
+    match.charge = -2;
+    match.target_decoy = ID::TargetDecoy::TARGET;
+    run.addMatch(run.addIdentification(source_id, observation), match, {1.0});
+  }
+
+  const auto table = IdentificationDataConverter::exportMzTab(data);
+  // each modification once, in alphabetical order
+  const auto names = [](const std::map<Size, MzTabModificationMetaData>& mods) {
+    std::vector<std::string> result;
+    for (const auto& [index, mod] : mods)
+    {
+      TEST_EQUAL(index, result.size() + 1)
+      result.push_back(mod.modification.getName());
+    }
+    return ListUtils::concatenate(result, ",");
+  };
+  TEST_EQUAL(names(table.getMetaData().fixed_mod), "Gm,m5C")
+  TEST_EQUAL(names(table.getMetaData().variable_mod), "m1A,m6A")
+
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  MzTabFile().store(filename, table);
+  std::vector<std::string> lines;
+  for (const auto& line : TextFile(filename))
+    if (StringUtils::hasPrefix(line, "MTD\tfixed_mod") || StringUtils::hasPrefix(line, "MTD\tvariable_mod")) lines.push_back(line);
+  const auto expected = [](const std::string& key, const std::string& name) {
+    MzTabParameter parameter;
+    parameter.setName(name);
+    return "MTD\t" + key + "\t" + parameter.toCellString();
+  };
+  TEST_EQUAL(lines.size(), 4)
+  ABORT_IF(lines.size() != 4)
+  TEST_STRING_EQUAL(lines[0], expected("fixed_mod[1]", "Gm"))
+  TEST_STRING_EQUAL(lines[1], expected("fixed_mod[2]", "m5C"))
+  TEST_STRING_EQUAL(lines[2], expected("variable_mod[1]", "m1A"))
+  TEST_STRING_EQUAL(lines[3], expected("variable_mod[2]", "m6A"))
 }
 END_SECTION
 START_SECTION(([EXTRA] tied RNA matches with missing q-values serialize after FDR))
