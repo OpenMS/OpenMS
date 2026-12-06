@@ -239,6 +239,8 @@ namespace OpenMS::OpenDIA
   {
   public:
     static constexpr std::size_t FRAGMENTS = 6;
+    /// Fewest eligible target-decoy pairs the panel needs (the constructors throw below it).
+    static constexpr std::size_t MIN_PAIRS = 50;
 
     /**
       @brief Select the panel from @p library.

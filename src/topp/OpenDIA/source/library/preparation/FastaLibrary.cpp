@@ -817,6 +817,11 @@ namespace OpenMS::OpenDIA::Preparation
     return it == meta.end() ? 0 : static_cast<std::size_t>(std::stoull(it->second));
   }
 
+  bool panelFragmentsOk(std::size_t survey_fragments, const FragmentOptions& fragments)
+  {
+    return std::min({survey_fragments, fragments.count, PANEL_FRAGMENTS}) >= PANEL_MIN_FRAGMENTS;
+  }
+
   FinalLibraryStats writeFinalLibrary(const std::string& survey, const std::function<bool(std::size_t)>& keep,
                                       const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
                                       const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
@@ -896,14 +901,12 @@ namespace OpenMS::OpenDIA::Preparation
     {
       // A caller panel pair is a panel pair only if both members keep >= PANEL_MIN_FRAGMENTS final fragments (the
       // calibration skips the others, and a member below min_count would leave the panel).
-      const std::size_t usable = std::min(fragments.count, PANEL_FRAGMENTS);
       for (auto& rec : collector.records)
       {
         if (!rec.panel) continue;
         const std::size_t partner = rec.id ^ 1u;
-        const bool ok = partner < record_of.size() && record_of[partner] != UINT32_MAX &&
-                        std::min(rec.ions.size(), usable) >= PANEL_MIN_FRAGMENTS &&
-                        std::min(collector.records[record_of[partner]].ions.size(), usable) >= PANEL_MIN_FRAGMENTS;
+        const bool ok = partner < record_of.size() && record_of[partner] != UINT32_MAX && panelFragmentsOk(rec.ions.size(), fragments) &&
+                        panelFragmentsOk(collector.records[record_of[partner]].ions.size(), fragments);
         if (!ok) rec.panel = false;
       }
       for (auto& rec : collector.records)

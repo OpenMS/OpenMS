@@ -231,6 +231,14 @@ namespace
 
   void panelAndSelectionTests()
   {
+    // The final panel needs 5 of the top 6 fragments, and the final library must hold at least 5.
+    {
+      P::FragmentOptions f;
+      f.count = 12;
+      require(!P::panelFragmentsOk(4, f) && P::panelFragmentsOk(5, f) && P::panelFragmentsOk(6, f), "panelFragmentsOk counts survey fragments");
+      f.count = 4;
+      require(!P::panelFragmentsOk(6, f), "panelFragmentsOk needs 5 final fragments");
+    }
     P::CandidateSet set;
     // 10 pairs: even k eligible (charge 2, unmodified, no missed cleavage, length 10); RT descending in k.
     for (std::uint32_t k = 0; k < 10; ++k)

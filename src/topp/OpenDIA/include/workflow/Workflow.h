@@ -17,7 +17,9 @@
 #include <workflow/RunDataError.h>
 
 #include <array>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -105,6 +107,15 @@ namespace OpenMS::OpenDIA
     {
       const auto it = index.find(id);
       return it == index.end() ? UINT32_MAX : it->second;
+    }
+
+    /// True if precursor @p i can be a calibration panel member under @p options: the rule of CalibrationCollector
+    /// (a finite library RT and at least strict_min_fragments of its top CalibrationCollector::FRAGMENTS fragments).
+    bool calibrates(std::uint32_t i, const CalibrationOptions& options) const
+    {
+      if (i >= precursors.size() || !std::isfinite(precursors[i].library_rt)) return false;
+      const std::uint64_t count = fragment_offset[i + 1] - fragment_offset[i];
+      return count != 0 && std::min<std::uint64_t>(count, CalibrationCollector::FRAGMENTS) >= options.strict_min_fragments;
     }
 
     /**

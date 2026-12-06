@@ -583,6 +583,8 @@ namespace OpenMS::OpenDIA
       for (std::uint32_t r : comp.winners)
         if (in.fold[r] == f && in.decoy[r]) d.push_back(s[r]);
       const std::size_t m = d.size();
+      // A fold without decoy winners has no tail to calibrate on. Its winners keep NOT_KEPT, as in calibrateTail.
+      if (m == 0) continue;
       if (m < 10) throw RunDataError("tailCompetition: a fold has fewer than 10 decoy winners.");
       std::sort(d.begin(), d.end());
       const std::size_t top = std::max<std::size_t>(m / 100, 10);

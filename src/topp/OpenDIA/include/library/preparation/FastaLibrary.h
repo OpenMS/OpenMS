@@ -216,6 +216,10 @@ namespace OpenMS::OpenDIA::Preparation
   /// Leading panel precursors of a survey or final FASTA library (0 if the footer key is missing).
   std::size_t surveyPanelPrecursors(const std::string& path);
 
+  /// True if a precursor with @p survey_fragments fragments in the survey library has enough final fragments to be a
+  /// calibration panel member (writeFinalLibrary keeps a caller panel pair only if both members pass).
+  bool panelFragmentsOk(std::size_t survey_fragments, const FragmentOptions& fragments);
+
   struct FinalLibraryStats
   {
     std::size_t pairs_in = 0, pairs_out = 0, fragments = 0, panel_pairs = 0;

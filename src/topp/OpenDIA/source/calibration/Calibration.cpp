@@ -469,9 +469,9 @@ namespace OpenMS::OpenDIA
       }
       eligible.emplace_back(std::move(target), std::move(decoy_member));
     }
-    if (eligible.size() < 50)
+    if (eligible.size() < MIN_PAIRS)
     {
-      throw std::invalid_argument("Calibration needs at least 50 target-decoy pairs with library RT and five fragments");
+      throw std::invalid_argument("Calibration needs at least " + std::to_string(MIN_PAIRS) + " target-decoy pairs with library RT and five fragments");
     }
     std::sort(eligible.begin(), eligible.end(), [](const auto& a, const auto& b)
     {

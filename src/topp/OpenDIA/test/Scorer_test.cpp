@@ -286,6 +286,62 @@ int main()
     check(fold_targets[0] > 0 && fold_targets[1] > 0 && fold_targets[2] > 0, "perFoldCompetition passes targets in every fold");
   }
 
+  // 5e. perFoldCompetition q-values by hand: fold 0 has 50 target pair winners, fold 1 has 150, no decoy wins a pair.
+  // q = (0 + 1) / T per fold: 1/50 in fold 0 and 1/150 in fold 1, so at q <= 0.01 only fold 1 passes.
+  {
+    CrossFitScorer::Input in;
+    in.dimension = 1;
+    const auto add = [&](std::uint32_t pair, std::uint8_t fold, bool decoy)
+    {
+      in.features.push_back(0.0f);
+      in.precursor.push_back(2 * pair + decoy);
+      in.pair.push_back(pair);
+      in.decoy.push_back(decoy);
+      in.fold.push_back(fold);
+      in.pair_hash.push_back(pair);
+    };
+    std::vector<float> s;
+    for (std::uint32_t p = 0; p < 200; ++p)
+    {
+      const std::uint8_t fold = p < 50 ? 0 : 1;
+      add(p, fold, false);
+      s.push_back(10.0f + static_cast<float>(p));
+      add(p, fold, true);
+      s.push_back(0.0f);
+    }
+    const auto comp = CrossFitScorer::perFoldCompetition(in, s);
+    bool exact = comp.ranked.size() == 200;
+    std::size_t passing[2] = {0, 0};
+    for (std::size_t i = 0; i < comp.ranked.size(); ++i)
+    {
+      const std::uint32_t r = comp.ranked[i];
+      exact = exact && !in.decoy[r] && std::abs(comp.q[i] - (in.fold[r] == 0 ? 1.0 / 50.0 : 1.0 / 150.0)) < 1e-12;
+      passing[in.fold[r]] += comp.q[i] <= 0.01;
+    }
+    check(exact, "perFoldCompetition gives q = 1/50 in fold 0 and q = 1/150 in fold 1");
+    check(passing[0] == 0 && passing[1] == 150, "perFoldCompetition at q <= 0.01 passes fold 1 only");
+  }
+
+  // 5f. tailCompetition skips a fold without decoy winners (as calibrateTail): no error, and that fold stays NOT_KEPT.
+  {
+    std::vector<bool> truth;
+    const auto in = synthetic(3000, 1, 0.0, 9, truth);
+    std::vector<float> s(in.rows());
+    for (std::uint32_t r = 0; r < in.rows(); ++r)
+    {
+      const float base = static_cast<float>((in.pair[r] * 2654435761u) % 1000u) / 100.0f;
+      s[r] = in.decoy[r] ? (in.fold[r] == 2 ? CrossFitScorer::NOT_KEPT : base - 2.0f) : base;
+    }
+    bool threw = false;
+    std::vector<float> c;
+    try { CrossFitScorer::tailCompetition(in, s, &c); } catch (const std::exception&) { threw = true; }
+    check(!threw, "tailCompetition accepts a fold without decoy winners");
+    bool skipped = !threw;
+    for (std::uint32_t r = 0; r < in.rows() && skipped; ++r)
+      if (in.fold[r] == 2 && c[r] > -1e29f) skipped = false;
+    check(skipped, "tailCompetition leaves a fold without decoy winners at NOT_KEPT");
+  }
+
   // 6. Input validation.
   {
     std::vector<bool> truth;

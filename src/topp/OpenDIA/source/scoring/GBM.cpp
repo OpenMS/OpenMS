@@ -304,6 +304,49 @@ namespace OpenMS::OpenDIA
     return z;
   }
 
+  std::vector<std::uint32_t> hardNegatives(const CrossFitScorer::Input& in, const std::vector<std::uint32_t>& winners,
+                                           const std::vector<float>& s, double hard_fraction, std::size_t* precursors)
+  {
+    std::uint8_t n_folds = 0;
+    std::vector<std::vector<std::uint32_t>> dw;  // decoy winners per fold
+    for (std::uint32_t w : winners)
+    {
+      if (!in.decoy[w]) continue;
+      if (in.fold[w] >= n_folds)
+      {
+        n_folds = in.fold[w] + 1;
+        dw.resize(n_folds);
+      }
+      dw[in.fold[w]].push_back(w);
+    }
+    std::vector<std::uint32_t> neg;
+    std::size_t hard_precursors = 0;
+    if (hard_fraction > 0.0)
+    {
+      std::uint32_t n_precursors = 0;
+      for (std::uint32_t p : in.precursor) n_precursors = std::max(n_precursors, p + 1);
+      std::vector<std::uint8_t> hard(n_precursors, 0);
+      for (auto& fold : dw)
+      {
+        if (fold.empty()) continue;
+        std::sort(fold.begin(), fold.end(), [&](std::uint32_t a, std::uint32_t b) { return s[a] != s[b] ? s[a] > s[b] : a < b; });
+        const std::size_t take = std::min(fold.size(), std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(hard_fraction * fold.size()))));
+        for (std::size_t i = 0; i < take; ++i) hard[in.precursor[fold[i]]] = 1;
+        hard_precursors += take;
+      }
+      for (std::uint32_t r = 0; r < in.rows(); ++r)
+        if (in.decoy[r] && hard[in.precursor[r]]) neg.push_back(r);
+    }
+    else
+    {
+      for (std::uint32_t w : winners)
+        if (in.decoy[w]) neg.push_back(w);
+      hard_precursors = neg.size();
+    }
+    if (precursors) *precursors = hard_precursors;
+    return neg;
+  }
+
   CrossFitScorer::Result gbmRescore(const CrossFitScorer::Input& in, const std::vector<float>& score, double hard_fraction,
                                     std::uint64_t seed, int threads, const std::function<void(const std::string&)>& log,
                                     int rounds, double positive_q)
@@ -356,24 +399,7 @@ namespace OpenMS::OpenDIA
       for (std::size_t i = 0; i < comp.ranked.size(); ++i)
         if (comp.q[i] <= positive_q && !in.decoy[comp.ranked[i]]) pos.push_back(comp.ranked[i]);
       std::size_t hard_precursors = 0;
-      std::vector<std::uint32_t> dw;
-      for (std::uint32_t w : comp.winners)
-        if (in.decoy[w]) dw.push_back(w);
-      if (hard_fraction > 0.0)
-      {
-        std::sort(dw.begin(), dw.end(), [&](std::uint32_t a, std::uint32_t b) { return s[a] != s[b] ? s[a] > s[b] : a < b; });
-        const std::size_t take = std::min(dw.size(), std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(hard_fraction * dw.size()))));
-        std::vector<std::uint8_t> hard(n_precursors, 0);
-        for (std::size_t i = 0; i < take; ++i) hard[in.precursor[dw[i]]] = 1;
-        hard_precursors = take;
-        for (std::uint32_t r = 0; r < n; ++r)
-          if (in.decoy[r] && hard[in.precursor[r]]) neg.push_back(r);
-      }
-      else
-      {
-        neg = dw;
-        hard_precursors = dw.size();
-      }
+      neg = hardNegatives(in, comp.winners, s, hard_fraction, &hard_precursors);
       std::sort(pos.begin(), pos.end());
       std::string line = "GBM rescore r" + std::to_string(round + 1) + ": pos " + std::to_string(pos.size()) + " neg " +
                          std::to_string(neg.size()) + " (hard precursors " + std::to_string(hard_precursors) + ") trees ";
@@ -382,6 +408,7 @@ namespace OpenMS::OpenDIA
         if (log) log(line + "none (no positives or negatives); stopped");
         break;
       }
+      bool constant_fold = false;  // a fold model without a tree gives one score to the whole fold
       for (std::uint8_t f = 0; f < n_folds; ++f)
       {
         std::vector<std::uint32_t> fp, fn;
@@ -410,17 +437,23 @@ namespace OpenMS::OpenDIA
         HistGBM model;
         if (!fp.empty() && !fn.empty() && !tr.empty()) model.fit(in.features.data(), d, tr, va, label, weight, go);
         else model.init = 0.0;
+        constant_fold = constant_fold || model.trees.empty();
         line += (f ? "/" : "") + std::to_string(model.trees.size());
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
           if (in.fold[r] == f) next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
       }
+      if (constant_fold)
+      {
+        // The competition in that fold would have no order. The round is discarded and the last kept score stays.
+        if (log) log(line + ", a fold has no tree, discarded, stop");
+        break;
+      }
       prev = std::move(s);
       s = next;
       if (log) log(line);
     }
-    // The last round gets the same check as the others: a degenerate round (e.g. a fold whose model kept no tree, so
-    // its scores are constant) is discarded.
+    // The last round gets the same target check as the others.
     if (round == ROUNDS)
     {
       const std::size_t ids = targetsAt(compete(s));

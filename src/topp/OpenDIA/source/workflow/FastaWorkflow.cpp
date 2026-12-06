@@ -334,7 +334,7 @@ namespace OpenMS::OpenDIA
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
                    "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) +
                    "\nsurvey_normalized=" + (run_options.survey_normalized_coelution ? "1" : "0") + "\nsurvey_runs=" +
-                   std::to_string(options.survey_runs) + "\npanel_retry=1\n";
+                   std::to_string(options.survey_runs) + "\npanel_retry=2\n";
       paths.runs_key = runsKey(runs, cache_dir);
       survey_key += paths.runs_key;
       // surveyOrder() selects runs by their file names, which the canonical paths in runs_key do not give.
@@ -430,28 +430,43 @@ namespace OpenMS::OpenDIA
         {
           // A low-load run can fail calibration on the fixed panel. It gets a second pass with a panel from the
           // evidence of the runs that passed: the top pairs by stage-1 co-elution (target or decoy, so both enter the
-          // ranking alike), as many as the panel pairs.
+          // ranking alike), as many as the panel pairs. Only pairs that the calibration accepts (both members with
+          // library RT and enough fragments) enter the ranking, so that the panel keeps its size.
           std::vector<std::uint64_t> order_tie(pairs);
           for (std::size_t k = 0; k < pairs; ++k) order_tie[k] = CrossFitScorer::fnv1a("panel" + std::to_string(k));
+          std::vector<double> retry_statistic(pairs, 0.0);
+          for (const auto& [target, decoy] : all_calibration_pairs)
+            if (lib.calibrates(target, run_options.calibration) && lib.calibrates(decoy, run_options.calibration))
+              retry_statistic[pair_of[target]] = stage1_best[pair_of[target]];
           std::vector<bool> chosen(pairs, false);
-          for (const auto k : Preparation::selectPairs(stage1_best, order_tie, panel_pairs)) chosen[k] = true;
-          lib.calibration_pairs.clear();
+          for (const auto k : Preparation::selectPairs(retry_statistic, order_tie, panel_pairs)) chosen[k] = true;
+          std::vector<std::pair<std::uint32_t, std::uint32_t>> retry_pairs;
           for (const auto& pair : all_calibration_pairs)
-            if (chosen[pair_of[pair.first]]) lib.calibration_pairs.push_back(pair);
-          say("FASTA survey: " + std::to_string(failed_runs.size()) + " runs failed, retry with a panel of " +
-              std::to_string(lib.calibration_pairs.size()) + " pairs from the evidence of the other runs");
-          for (auto& [r, reason] : failed_runs)
+            if (chosen[pair_of[pair.first]]) retry_pairs.push_back(pair);
+          if (retry_pairs.size() < CalibrationCollector::MIN_PAIRS)
           {
-            if (surveyed == wanted) break;
-            try
+            say("FASTA survey: " + std::to_string(failed_runs.size()) + " runs failed, no retry: the other runs give " +
+                std::to_string(retry_pairs.size()) + " calibration pairs, the calibration needs " +
+                std::to_string(CalibrationCollector::MIN_PAIRS));
+          }
+          else
+          {
+            lib.calibration_pairs = std::move(retry_pairs);
+            say("FASTA survey: " + std::to_string(failed_runs.size()) + " runs failed, retry with a panel of " +
+                std::to_string(lib.calibration_pairs.size()) + " pairs from the evidence of the other runs");
+            for (auto& [r, reason] : failed_runs)
             {
-              survey_one(r);
-              reason.clear();
-              ++surveyed;
-            }
-            catch (const RunDataError& error)
-            {
-              reason = error.what();
+              if (surveyed == wanted) break;
+              try
+              {
+                survey_one(r);
+                reason.clear();
+                ++surveyed;
+              }
+              catch (const RunDataError& error)
+              {
+                reason = error.what();
+              }
             }
           }
         }
@@ -528,7 +543,7 @@ namespace OpenMS::OpenDIA
     }
 
     // 3. Final library for the selected pairs.
-    const std::string final_key = final_key_of(survey_key.empty() ? candidates_key : survey_key) + (options.prefilter_pairs > 0 ? "panel=survey\n" : "");
+    const std::string final_key = final_key_of(survey_key.empty() ? candidates_key : survey_key) + (options.prefilter_pairs > 0 ? "panel=survey2\n" : "");
     paths.library = keyedPath(stem, ".library.", final_key);
     paths.search = keyedPath(stem, ".library.search.", final_key);
     if (cached(paths.library, final_key) && cached(paths.search, final_key))
@@ -541,11 +556,6 @@ namespace OpenMS::OpenDIA
     std::vector<bool> survey_panel;  // the calibration panel pairs of the final library
     if (options.prefilter_pairs > 0)
     {
-      // The calibration panel of the final library: the top pairs of the survey statistic before pooling (the larger
-      // of target and decoy, so both are chosen alike), as many as the survey panel pairs. These pairs have evidence in
-      // the runs, unlike the fixed survey panel.
-      survey_panel.assign(statistic.size(), false);
-      for (const auto k : Preparation::selectPairs(statistic, tie, Preparation::surveyPanelPrecursors(paths.candidates) / 2)) survey_panel[k] = true;
       // The panel pairs: the pairs of the leading panel precursors of the survey library (read in the same pass).
       std::vector<std::size_t> panel;
       {
@@ -558,20 +568,32 @@ namespace OpenMS::OpenDIA
           std::vector<std::string> sequence;
           std::vector<int> charge;
           std::vector<std::vector<std::string>> proteins;
+          std::vector<std::size_t> fragments;  // per precursor ID: its fragments in the survey library
           std::string last;
+          std::size_t id = 0;
           Targets(std::size_t n, std::vector<std::size_t>& p) : panel_precursors(n), panel(p) {}
-          void reset() override { sequence.clear(); charge.clear(); proteins.clear(); last.clear(); panel.clear(); seen = 0; }
+          void reset() override
+          {
+            sequence.clear(); charge.clear(); proteins.clear(); fragments.clear(); last.clear(); panel.clear(); seen = 0;
+          }
           void fragment(const FragmentView& f, const PrecursorView& c) override
           {
-            if (c.id == last) return;
-            last.assign(c.id.data(), c.id.size());
-            if (seen++ < panel_precursors) panel.push_back(static_cast<std::size_t>(std::stoull(last) / 2));
-            if (f.decoy) return;
-            const std::size_t k = std::stoull(std::string(c.id)) / 2;
-            if (k >= sequence.size()) { sequence.resize(k + 1); charge.resize(k + 1); proteins.resize(k + 1); }
-            sequence[k] = c.sequence;
-            charge[k] = c.charge;
-            proteins[k].assign(c.proteins->begin(), c.proteins->end());
+            if (c.id != last)
+            {
+              last.assign(c.id.data(), c.id.size());
+              id = static_cast<std::size_t>(std::stoull(last));
+              if (id >= fragments.size()) fragments.resize(id + 1, 0);
+              if (seen++ < panel_precursors) panel.push_back(id / 2);
+              if (!f.decoy)
+              {
+                const std::size_t k = id / 2;
+                if (k >= sequence.size()) { sequence.resize(k + 1); charge.resize(k + 1); proteins.resize(k + 1); }
+                sequence[k] = c.sequence;
+                charge[k] = c.charge;
+                proteins[k].assign(c.proteins->begin(), c.proteins->end());
+              }
+            }
+            ++fragments[id];
           }
         } targets(Preparation::surveyPanelPrecursors(paths.candidates), panel);
         visitParquetLibrary(paths.candidates, targets);
@@ -591,6 +613,23 @@ namespace OpenMS::OpenDIA
             throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                           "The FASTA survey does not match the survey library at pair " + std::to_string(k), paths.survey);
         }
+        // The calibration panel of the final library: the top pairs of the survey statistic before pooling (the larger
+        // of target and decoy, so both are chosen alike), as many as the survey panel pairs. These pairs have evidence
+        // in the runs, unlike the fixed survey panel. Only pairs whose members both have enough fragments for the
+        // calibration enter the ranking, so that the written panel keeps its size.
+        targets.fragments.resize(2 * statistic.size(), 0);
+        std::vector<double> panel_statistic(statistic.size(), 0.0);
+        for (std::size_t k = 0; k < statistic.size(); ++k)
+          if (Preparation::panelFragmentsOk(targets.fragments[2 * k], f) && Preparation::panelFragmentsOk(targets.fragments[2 * k + 1], f))
+            panel_statistic[k] = statistic[k];
+        survey_panel.assign(statistic.size(), false);
+        const auto panel_pairs = Preparation::selectPairs(panel_statistic, tie, Preparation::surveyPanelPrecursors(paths.candidates) / 2);
+        if (panel_pairs.size() < CalibrationCollector::MIN_PAIRS)
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "The FASTA survey gives " + std::to_string(panel_pairs.size()) +
+                                        " calibration panel pairs with enough fragments, the calibration needs " +
+                                        std::to_string(CalibrationCollector::MIN_PAIRS), paths.survey);
+        for (const auto k : panel_pairs) survey_panel[k] = true;
         statistic = Preparation::pooledStatistic(statistic, targets.sequence, targets.proteins);
         say("FASTA prefilter: pooled statistic (charge siblings + 0.5 x protein top-3)");
       }

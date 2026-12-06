@@ -178,6 +178,50 @@ int main()
     }
   }
 
+  // (d) hardNegatives selects inside each fold: 100 decoy winners per fold, hard_fraction 0.02 gives 2 per fold. A
+  // shift of one fold's scores (fold models are not on one scale) leaves the selection unchanged.
+  {
+    CrossFitScorer::Input in;
+    in.dimension = 1;
+    std::vector<float> s, t;
+    std::vector<std::uint32_t> winners;
+    for (std::uint32_t p = 0; p < 300; ++p)
+    {
+      const std::uint8_t fold = static_cast<std::uint8_t>(p % 3);
+      const float base = static_cast<float>((p * 2654435761u) % 1000u) / 100.0f;
+      for (int decoy = 0; decoy < 2; ++decoy)
+      {
+        // Two windows per precursor: the first is the winner.
+        for (int w = 0; w < 2; ++w)
+        {
+          const std::uint32_t row = static_cast<std::uint32_t>(in.precursor.size());
+          in.features.push_back(0.0f);
+          in.precursor.push_back(2 * p + decoy);
+          in.pair.push_back(p);
+          in.decoy.push_back(static_cast<std::uint8_t>(decoy));
+          in.fold.push_back(fold);
+          in.pair_hash.push_back(p);
+          const float v = base - (decoy ? 1.0f : 0.0f) - static_cast<float>(w);
+          s.push_back(v);
+          t.push_back(fold == 0 ? v + 10.0f : v);
+          if (w == 0) winners.push_back(row);
+        }
+      }
+    }
+    std::size_t na = 0, nb = 0;
+    const auto a = hardNegatives(in, winners, s, 0.02, &na);
+    const auto b = hardNegatives(in, winners, t, 0.02, &nb);
+    check(a == b && na == nb, "hardNegatives is unchanged by a shift of one fold");
+    std::size_t per_fold[3] = {0, 0, 0};
+    for (std::uint32_t r : b) per_fold[in.fold[r]] += 1;
+    // 2 precursors per fold, 2 windows each.
+    check(nb == 6 && per_fold[0] == 4 && per_fold[1] == 4 && per_fold[2] == 4, "hardNegatives takes 2 decoy precursors in each fold");
+    check(std::is_sorted(b.begin(), b.end()), "hardNegatives returns rows in row order");
+    std::size_t nall = 0;
+    const auto all = hardNegatives(in, winners, t, 0.0, &nall);
+    check(all.size() == 300 && nall == 300, "hardNegatives with fraction 0 returns every decoy winner");
+  }
+
   // Optional timing run: OPENDIA_GBM_BENCH_ROWS=<rows> (49 features, OPENDIA_GBM_BENCH_THREADS threads, default 8).
   if (const char* env = std::getenv("OPENDIA_GBM_BENCH_ROWS"))
   {
