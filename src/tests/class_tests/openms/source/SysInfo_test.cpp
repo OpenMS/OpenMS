@@ -67,6 +67,30 @@ START_SECTION(static bool getProcessMemoryConsumption(size_t& mem_virtual))
 }
 END_SECTION
 
+START_SECTION(static bool getAvailableMemory(size_t& available_kb, std::string& source))
+{
+  size_t available = 0, free_system = 0;
+  std::string source;
+  TEST_EQUAL(SysInfo::getAvailableMemory(available, source), true)
+  std::cout << "Available memory: " << available << " KB from " << source << std::endl;
+  TEST_EQUAL(source.empty(), false)
+  // never more than the free system memory, which is one of the limits
+  TEST_EQUAL(SysInfo::getFreeSystemMemory(free_system), true)
+  TEST_EQUAL(available <= free_system + 1024 * 1024, true) // the two reads are not at the same time
+#ifndef OPENMS_WINDOWSPLATFORM
+  // a SLURM request of 1 MB is the smallest limit (this process uses more than 1 MB)
+  const char* before = std::getenv("SLURM_MEM_PER_NODE");
+  const std::string saved = before == nullptr ? "" : before;
+  setenv("SLURM_MEM_PER_NODE", "1", 1);
+  TEST_EQUAL(SysInfo::getAvailableMemory(available, source), true)
+  TEST_EQUAL(available, 0)
+  TEST_EQUAL(source, "SLURM_MEM_PER_NODE")
+  if (before == nullptr) { unsetenv("SLURM_MEM_PER_NODE"); }
+  else { setenv("SLURM_MEM_PER_NODE", saved.c_str(), 1); }
+#endif
+}
+END_SECTION
+
 START_SECTION(static UInt getAvailablePhysicalCores())
 {
   const UInt cores = SysInfo::getAvailablePhysicalCores();
