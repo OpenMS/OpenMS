@@ -679,11 +679,14 @@ MzTab IdentificationDataConverter::exportMzTab(const ID& data, const std::set<st
   Size file = 0, software = 0;
   std::map<std::string, Size> ms_run_of_file; // a file listed more than once keeps one ms_run
   std::set<std::tuple<std::string, ID::QualifiedAccession, std::optional<UInt32>, std::optional<UInt32>>> seen;
+  std::set<std::string> fixed_mods, variable_mods; // searched, in all runs
   for (const auto& run : data.getRuns())
   {
     if (run.getMoleculeKind() != ID::MoleculeKind::OLIGONUCLEOTIDE)
       invalid("Use mzTab-M for compounds; mixed peptide/RNA export requires separate outputs");
     const auto& settings = run.getSettings();
+    fixed_mods.insert(settings.search.fixed_modifications.begin(), settings.search.fixed_modifications.end());
+    variable_mods.insert(settings.search.variable_modifications.begin(), settings.search.variable_modifications.end());
     MzTabSoftwareMetaData sw;
     sw.software.setName(settings.software);
     sw.software.setValue(settings.software_version);
@@ -798,6 +801,13 @@ MzTab IdentificationDataConverter::exportMzTab(const ID& data, const std::set<st
         }
     }
   }
+  for (const auto& [mods, section] : {std::pair {&fixed_mods, &metadata.fixed_mod}, std::pair {&variable_mods, &metadata.variable_mod}})
+    for (const auto& mod : *mods)
+    {
+      MzTabModificationMetaData mod_meta;
+      mod_meta.modification.setName(mod);
+      (*section)[section->size() + 1] = mod_meta;
+    }
   // MzTabFile writes the scores a row has: a declared score that a match lacks (e.g. the q-value that FDR leaves
   // unset for a tied match) is null, so that every row has the columns of the header
   for (auto& row : matches)
