@@ -40,8 +40,6 @@ namespace OpenMS::Internal
       skip_spectrum_(false),
       logger_(logger)
     {
-      // the document declares encoding="ISO-8859-1": write non-ASCII characters as character references
-      ascii_only_output_ = true;
       init_();
     }
 
@@ -54,8 +52,6 @@ namespace OpenMS::Internal
       skip_spectrum_(false),
       logger_(logger)
     {
-      // the document declares encoding="ISO-8859-1": write non-ASCII characters as character references
-      ascii_only_output_ = true;
       init_();
     }
 

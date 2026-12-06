@@ -141,9 +141,9 @@ namespace OpenMS::Internal
       {
         os << "mass_type=\"average\" ";
       }
-      os << "charges=\"" << search_param.charges << "\" ";
+      os << "charges=\"" << writeXMLEscapeASCII(search_param.charges) << "\" ";
       std::string enzyme_name = search_param.digestion_enzyme.getName();
-      os << "enzyme=\"" << StringUtils::toLower(enzyme_name) << "\" ";
+      os << "enzyme=\"" << writeXMLEscapeASCII(StringUtils::toLower(enzyme_name)) << "\" ";
 
       std::string precursor_unit = search_param.precursor_mass_tolerance_ppm ? "true" : "false";
       std::string peak_unit = search_param.fragment_mass_tolerance_ppm ? "true" : "false";

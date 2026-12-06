@@ -49,7 +49,6 @@ namespace OpenMS::Internal
       scan_count_(0),
       logger_(logger)
     {
-      ascii_only_output_ = true; // write non-ASCII text as character references (document is declared ISO-8859-1)
       init_();
     }
 
@@ -65,7 +64,6 @@ namespace OpenMS::Internal
       scan_count_(0),
       logger_(logger)
     {
-      ascii_only_output_ = true; // write non-ASCII text as character references (document is declared ISO-8859-1)
       init_();
     }
 
@@ -546,7 +544,7 @@ namespace OpenMS::Internal
           }
           else if (!StringUtils::trim(comment_buffer_).empty())
           {
-            warning(LOAD, std::string("Unhandled comment '") + comment_buffer_ + "' in element '" + open_tags_.back() + "'");
+            warning(LOAD, std::string("Unhandled comment '") + comment_buffer_ + "' in element '" + parent_tag + "'");
           }
         }
         comment_buffer_.clear();

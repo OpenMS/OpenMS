@@ -775,6 +775,7 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   sp.db = "/db/" + na + ".fasta";
   sp.db_version = "db " + na;
   sp.taxonomy = "tax " + na;
+  sp.charges = "+1 " + na;
   prot.setSearchParameters(sp);
   ProteinHit ph;
   ph.setAccession("ACC_" + na);
@@ -832,6 +833,7 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   TEST_STRING_EQUAL(prot_in.getSearchParameters().db, "/db/" + na + ".fasta")
   TEST_STRING_EQUAL(prot_in.getSearchParameters().db_version, "db " + na)
   TEST_STRING_EQUAL(prot_in.getSearchParameters().taxonomy, "tax " + na)
+  TEST_STRING_EQUAL(prot_in.getSearchParameters().charges, "+1 " + na)
   ABORT_IF(prot_in.getHits().size() != 1)
   TEST_STRING_EQUAL(prot_in.getHits()[0].getAccession(), "ACC_" + na)
   TEST_STRING_EQUAL(prot_in.getHits()[0].getMetaValue("hit_key").toString(), na)
