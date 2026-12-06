@@ -90,15 +90,21 @@ namespace OpenMS::OpenDIA
   /**
     @brief Hard-negative GBM rescoring of CrossFitScorer windows.
 
-    Up to `rounds` rounds (default 5): positives are the target winners at q <= `positive_q` (default 0.01) of the paired
-    competition inside each fold (CrossFitScorer::perFoldCompetition) under the current score, negatives
-    all rows of the top `hard_fraction` decoy precursors of each fold ranked by their winner score (hardNegatives). Per fold
-    a HistGBM is trained on the other folds (negatives subsampled to at most 1.5 M, positive weight n_neg / n_pos,
-    validation rows by pair_hash % 100 < 10) and scores its fold by the raw margin. A round is kept only if it gives more
-    target winners at q <= `positive_q` than the last kept score and every fold model has a split. The first round that
-    does not stops the rounds.
-    Finally each precursor keeps its best window, the score is the per-fold decoy tail value of
-    CrossFitScorer::tailCompetition and the q-value comes from perFoldCompetition. Only score and q_value are filled.
+    Up to `rounds` rounds (default 5) form one chain. Round k: positives are the target winners at q <= `positive_q`
+    (default 0.01) of the paired competition inside each fold (CrossFitScorer::perFoldCompetition) under round k - 1,
+    negatives all rows of the top `hard_fraction` decoy precursors of each fold ranked by their winner score
+    (hardNegatives). Per fold a HistGBM is trained on the other folds (negatives subsampled to at most 1.5 M, positive
+    weight n_neg / n_pos, validation rows by pair_hash % 100 < 10) and scores its fold by the raw margin. A round where
+    a fold model has no split (or no training rows) is discarded and stops the chain.
+
+    Each fold chooses its round without its own decoys: fold f keeps round k only if the other folds together have more
+    target winners at q <= `positive_q` under round k than under round k - 1. The first round that fails stops fold f
+    (round 0 is the input score). Thus the decoys that give the q-values of a fold do not choose its round.
+
+    Finally each precursor keeps its best window. The score is the per-fold decoy tail value of
+    CrossFitScorer::tailCompetition (comparable across folds). The q-value comes from perFoldCompetition (inside each
+    fold). Thus a row can have a larger score and a larger q-value than a row of another fold: order windows of one
+    precursor (one fold) by score, and threshold on q. Only score and q_value are filled.
   */
   CrossFitScorer::Result gbmRescore(const CrossFitScorer::Input& input, const std::vector<float>& score, double hard_fraction,
                                     std::uint64_t seed, int threads, const std::function<void(const std::string&)>& log = {},

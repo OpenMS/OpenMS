@@ -333,8 +333,8 @@ protected:
     registerDoubleOption_("scoring:trace_tolerance_ppm", "<ppm>", 10.0, "Advanced: fragment m/z half width of the 6-fragment trace tensor in ppm "
                           "(default 10; +18 % IDs at 1 % true FDP on the r ~ 7 HeLa entrapment)", false, true);
     setMinFloat_("scoring:trace_tolerance_ppm", 0.0);
-    registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: most hard-negative GBM rescore rounds (a round "
-                       "is kept only if it adds targets)", false, true);
+    registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: most hard-negative GBM rescore rounds (a fold "
+                       "keeps a round only if the other folds gain targets)", false, true);
     setMinInt_("scoring:gbm_rounds", 1);
     registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold)", false, true);
     setMinFloat_("scoring:gbm_positive_q", 0.0001);

@@ -543,7 +543,7 @@ namespace OpenMS::OpenDIA
     }
 
     // 3. Final library for the selected pairs.
-    const std::string final_key = final_key_of(survey_key.empty() ? candidates_key : survey_key) + (options.prefilter_pairs > 0 ? "panel=survey2\n" : "");
+    const std::string final_key = final_key_of(survey_key.empty() ? candidates_key : survey_key) + (options.prefilter_pairs > 0 ? "panel=survey3\n" : "");
     paths.library = keyedPath(stem, ".library.", final_key);
     paths.search = keyedPath(stem, ".library.search.", final_key);
     if (cached(paths.library, final_key) && cached(paths.search, final_key))
@@ -556,15 +556,10 @@ namespace OpenMS::OpenDIA
     std::vector<bool> survey_panel;  // the calibration panel pairs of the final library
     if (options.prefilter_pairs > 0)
     {
-      // The panel pairs: the pairs of the leading panel precursors of the survey library (read in the same pass).
-      std::vector<std::size_t> panel;
       {
         // Pooled survey: the target's modified sequence and proteins per pair, from the survey library.
         struct Targets final : LibraryVisitor
         {
-          const std::size_t panel_precursors;
-          std::vector<std::size_t>& panel;
-          std::size_t seen = 0;
           std::vector<std::string> sequence;
           std::vector<int> charge;
           std::vector<std::vector<std::string>> proteins;
@@ -572,11 +567,9 @@ namespace OpenMS::OpenDIA
           std::vector<std::uint8_t> finite_rt;  // per precursor ID: 1 if its library RT is finite
           std::string last;
           std::size_t id = 0;
-          Targets(std::size_t n, std::vector<std::size_t>& p) : panel_precursors(n), panel(p) {}
           void reset() override
           {
-            sequence.clear(); charge.clear(); proteins.clear(); fragments.clear(); finite_rt.clear(); last.clear(); panel.clear();
-            seen = 0;
+            sequence.clear(); charge.clear(); proteins.clear(); fragments.clear(); finite_rt.clear(); last.clear();
           }
           void fragment(const FragmentView& f, const PrecursorView& c) override
           {
@@ -586,7 +579,6 @@ namespace OpenMS::OpenDIA
               id = static_cast<std::size_t>(std::stoull(last));
               if (id >= fragments.size()) { fragments.resize(id + 1, 0); finite_rt.resize(id + 1, 0); }
               finite_rt[id] = std::isfinite(c.rt);
-              if (seen++ < panel_precursors) panel.push_back(id / 2);
               if (!f.decoy)
               {
                 const std::size_t k = id / 2;
@@ -598,7 +590,7 @@ namespace OpenMS::OpenDIA
             }
             ++fragments[id];
           }
-        } targets(Preparation::surveyPanelPrecursors(paths.candidates), panel);
+        } targets;
         visitParquetLibrary(paths.candidates, targets);
         if (targets.sequence.size() > statistic.size())
           throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The FASTA survey has fewer pairs than the survey library",
@@ -649,9 +641,6 @@ namespace OpenMS::OpenDIA
         if (survey_panel[k]) (*keep)[k] = true;
       say("FASTA prefilter: calibration panel from the survey, " +
           std::to_string(std::count(survey_panel.begin(), survey_panel.end(), true)) + " pairs");
-      // The panel pairs are the leading precursors of the survey library. Keep them too.
-      for (const auto k : panel)
-        if (k < keep->size()) (*keep)[k] = true;
       const auto kept = static_cast<std::size_t>(std::count(keep->begin(), keep->end(), true));
       std::size_t positive = static_cast<std::size_t>(std::count_if(statistic.begin(), statistic.end(), [](double s) { return s > 0.0; }));
       say("FASTA prefilter: kept " + std::to_string(kept) + " of " + std::to_string(statistic.size()) + " pairs (" +

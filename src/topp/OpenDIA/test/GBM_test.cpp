@@ -286,7 +286,7 @@ int main()
         start.push_back((dec ? 0.0f : (pr % 2 ? 3.0f : 0.0f)) + nextNoise(rng));
       }
     bool discarded = false;
-    gbmRescore(in, start, 0.02, 1, 2, [&](const std::string& l) { discarded = discarded || l.find("has no split") != std::string::npos; });
+    gbmRescore(in, start, 0.02, 1, 2, [&](const std::string& l) { discarded = discarded || l.find("constant model in fold") != std::string::npos; });
     check(discarded, "gbmRescore discards a round whose fold model has no split");
   }
 

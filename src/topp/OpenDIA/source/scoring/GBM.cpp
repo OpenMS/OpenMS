@@ -361,54 +361,58 @@ namespace OpenMS::OpenDIA
     std::uint32_t n_precursors = 0;
     for (std::uint32_t p : in.precursor) n_precursors = std::max(n_precursors, p + 1);
 
-    std::vector<float> s = score, next(n), prev;
+    std::vector<float> s = score, next(n);
     std::vector<std::uint8_t> label(n, 0);
     std::vector<double> weight(n, 1.0);
     HistGBM::Options go;
     go.threads = threads;
-    const int ROUNDS = rounds;
     // Every competition is inside one fold (CrossFitScorer::perFoldCompetition): each fold has its own GBM, so scores of
-    // different folds are not on one scale. A round is kept only if it gives more target winners at q <= positive_q
-    // than the last kept score (the start score first). The first round that does not stops the loop.
+    // different folds are not on one scale. The rounds form one chain: round k trains on the competition of round k - 1.
+    // Each fold chooses its round from the chain without its own decoys: fold f keeps round k only if the other folds
+    // together have more target winners at q <= positive_q under round k than under round k - 1. The first round that
+    // fails stops fold f. Thus the decoys that give the q-values of fold f do not choose its round.
     const auto compete = [&](const std::vector<float>& sc) { return CrossFitScorer::perFoldCompetition(in, sc); };
-    const auto targetsAt = [&](const CrossFitScorer::Competition& c)
+    const auto foldTargets = [&](const CrossFitScorer::Competition& c)
     {
-      std::size_t k = 0;
-      for (std::size_t i = 0; i < c.ranked.size(); ++i) k += c.q[i] <= positive_q && !in.decoy[c.ranked[i]];
-      return k;
+      std::vector<std::size_t> t(n_folds, 0);
+      for (std::size_t i = 0; i < c.ranked.size(); ++i)
+        if (c.q[i] <= positive_q && !in.decoy[c.ranked[i]]) ++t[in.fold[c.ranked[i]]];
+      return t;
     };
-    std::size_t kept_ids = targetsAt(compete(s));
-    if (log) log("GBM rescore: start targets " + std::to_string(kept_ids));
-    int round = 0;
-    for (; round < ROUNDS; ++round)
+    const auto others = [](const std::vector<std::size_t>& t, std::uint8_t f)
     {
-      const CrossFitScorer::Competition comp = compete(s);
-      if (round > 0)
-      {
-        const std::size_t ids = targetsAt(comp);
-        if (ids <= kept_ids)
-        {
-          if (log) log("GBM rescore r" + std::to_string(round) + ": targets " + std::to_string(ids) + " not above " + std::to_string(kept_ids) + ", discarded, stop");
-          s = prev;
-          break;
-        }
-        kept_ids = ids;
-        if (log) log("GBM rescore r" + std::to_string(round) + ": kept (targets " + std::to_string(ids) + ")");
-      }
+      std::size_t sum = 0;
+      for (std::size_t g = 0; g < t.size(); ++g)
+        if (g != f) sum += t[g];
+      return sum;
+    };
+    const auto joined = [](const std::vector<std::size_t>& t)
+    {
+      std::string text;
+      for (std::size_t g = 0; g < t.size(); ++g) text += (g ? "/" : "") + std::to_string(t[g]);
+      return text;
+    };
+    std::vector<float> out = score;  // per fold: the score of its chosen round
+    std::vector<bool> active(n_folds, true);
+    CrossFitScorer::Competition comp = compete(s);
+    std::vector<std::size_t> last = foldTargets(comp);
+    if (log) log("GBM rescore: start targets per fold " + joined(last));
+    for (int round = 1; round <= rounds; ++round)
+    {
       std::vector<std::uint32_t> pos, neg;
       for (std::size_t i = 0; i < comp.ranked.size(); ++i)
         if (comp.q[i] <= positive_q && !in.decoy[comp.ranked[i]]) pos.push_back(comp.ranked[i]);
       std::size_t hard_precursors = 0;
       neg = hardNegatives(in, comp.winners, s, hard_fraction, &hard_precursors);
       std::sort(pos.begin(), pos.end());
-      std::string line = "GBM rescore r" + std::to_string(round + 1) + ": pos " + std::to_string(pos.size()) + " neg " +
+      std::string line = "GBM rescore r" + std::to_string(round) + ": pos " + std::to_string(pos.size()) + " neg " +
                          std::to_string(neg.size()) + " (hard precursors " + std::to_string(hard_precursors) + ") trees ";
       if (pos.empty() || neg.empty())
       {
-        if (log) log(line + "none (no positives or negatives); stopped");
+        if (log) log(line + "none (no positives or negatives), stop");
         break;
       }
-      bool constant_fold = false;  // a fold model without a split gives one score to the whole fold
+      std::string constant;  // the folds whose model gives one score to the whole fold, and why
       for (std::uint8_t f = 0; f < n_folds; ++f)
       {
         std::vector<std::uint32_t> fp, fn;
@@ -418,7 +422,7 @@ namespace OpenMS::OpenDIA
           if (in.fold[r] != f) fn.push_back(r);
         if (fn.size() > MAX_NEG)
         {
-          std::uint64_t state = seed + 1000 * (round + 1) + f;
+          std::uint64_t state = seed + 1000 * round + f;
           for (std::size_t k = 0; k < MAX_NEG; ++k) std::swap(fn[k], fn[k + splitmix(state) % (fn.size() - k)]);
           fn.resize(MAX_NEG);
           std::sort(fn.begin(), fn.end());
@@ -435,36 +439,47 @@ namespace OpenMS::OpenDIA
           (in.pair_hash[r] % 100 < 10 ? va : tr).push_back(r);
         }
         HistGBM model;
-        if (!fp.empty() && !fn.empty() && !tr.empty()) model.fit(in.features.data(), d, tr, va, label, weight, go);
+        const bool trained = !fp.empty() && !fn.empty() && !tr.empty();
+        if (trained) model.fit(in.features.data(), d, tr, va, label, weight, go);
         else model.init = 0.0;
-        constant_fold = constant_fold || std::none_of(model.trees.begin(), model.trees.end(), [](const auto& t)
-                                                       { return std::any_of(t.begin(), t.end(), [](const auto& node) { return node.feature >= 0; }); });
+        if (!trained)
+          constant += " fold " + std::to_string(f) + " (no training rows: pos " + std::to_string(fp.size()) + " neg " + std::to_string(fn.size()) + ")";
+        else if (std::none_of(model.trees.begin(), model.trees.end(), [](const auto& t)
+                              { return std::any_of(t.begin(), t.end(), [](const auto& node) { return node.feature >= 0; }); }))
+          constant += " fold " + std::to_string(f) + " (no split)";
         line += (f ? "/" : "") + std::to_string(model.trees.size());
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
           if (in.fold[r] == f) next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
       }
-      if (constant_fold)
+      if (!constant.empty())
       {
-        // The competition in that fold would have no order. The round is discarded and the last kept score stays.
-        if (log) log(line + ", a fold model has no split, discarded, stop");
+        // The competition in such a fold would have no order. The round is discarded for every fold, and the chain stops.
+        if (log) log(line + ", constant model in" + constant + ": discarded, stop");
         break;
       }
-      prev = std::move(s);
-      s = next;
-      if (log) log(line);
-    }
-    // The last round gets the same target check as the others.
-    if (round == ROUNDS)
-    {
-      const std::size_t ids = targetsAt(compete(s));
-      if (ids <= kept_ids)
+      comp = compete(next);
+      const std::vector<std::size_t> now = foldTargets(comp);
+      std::string kept;
+      bool any = false;
+      for (std::uint8_t f = 0; f < n_folds; ++f)
       {
-        if (log) log("GBM rescore r" + std::to_string(ROUNDS) + ": targets " + std::to_string(ids) + " not above " + std::to_string(kept_ids) + ", discarded");
-        s = prev;
+        if (!active[f]) continue;
+        if (others(now, f) > others(last, f))
+        {
+          for (std::size_t r = 0; r < n; ++r)
+            if (in.fold[r] == f) out[r] = next[r];
+          kept += (kept.empty() ? "" : ",") + std::to_string(f);
+          any = true;
+        }
+        else active[f] = false;
       }
-      else if (log) log("GBM rescore r" + std::to_string(ROUNDS) + ": kept (targets " + std::to_string(ids) + ")");
+      if (log) log(line + ", targets per fold " + joined(now) + ", kept for folds " + (kept.empty() ? std::string("none") : kept));
+      if (!any) break;
+      s.swap(next);
+      last = now;
     }
+    s.swap(out);
 
     // Per precursor the best window (ties: lower row) keeps its score.
     constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();
@@ -482,8 +497,8 @@ namespace OpenMS::OpenDIA
     // The score is on the per-fold decoy tail scale (comparable across folds, for later steps). The q-value comes from
     // the competition inside each fold.
     CrossFitScorer::tailCompetition(in, kept, &res.score);
-    const auto comp = CrossFitScorer::perFoldCompetition(in, kept);
-    for (std::size_t i = 0; i < comp.ranked.size(); ++i) res.q_value[comp.ranked[i]] = comp.q[i];
+    const auto final_comp = CrossFitScorer::perFoldCompetition(in, kept);
+    for (std::size_t i = 0; i < final_comp.ranked.size(); ++i) res.q_value[final_comp.ranked[i]] = final_comp.q[i];
     return res;
   }
 }
