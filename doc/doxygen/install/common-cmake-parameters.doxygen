@@ -307,6 +307,14 @@ package (<code>OpenMSGUI</code>, target <code>OpenMS::OpenMS_GUI</code>); instal
 the libraries, <code>find_package(OpenMS COMPONENTS GUI)</code> finds it as well. See the
 <a href="https://github.com/OpenMS/OpenMS-TOPP-GUI">OpenMS-TOPP-GUI</a> README for its build options.
 
+The class-test framework (ClassTest.h) is not one of these layers. The library build of step 1 installs it
+with its own install components (<code>OpenMSTestFramework</code>, <code>OpenMSTestFramework_headers</code>
+and <code>cmake_testframework</code>), so that add-ons can build their class tests against it with
+<code>find_package(OpenMS COMPONENTS TestFramework)</code> and the target
+<code>OpenMS::OpenMSTestSupport</code>. Packaging builds (a <code>PACKAGE_TYPE</code> other than
+<code>none</code>) and builds against an installed library (<code>OPENMS_USE_INSTALLED_LIBRARY</code>)
+leave it out of the default installation; installing the components by name works in every case.
+
 A full list of the CMake variables is shown when you execute:
 
 \code

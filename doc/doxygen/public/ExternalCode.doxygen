@@ -21,19 +21,34 @@
 	
 	@section development_external Compiling external code
 	
-	It is very easy to set up an environment to write your own programs using %OpenMS. Make sure you downloaded and installed the source package of %OpenMS/TOPP properly.
-	Note that you cannot use the 'install' target when working with the development version of %OpenMS - it must be built and used within the build tree.
+	It is very easy to set up an environment to write your own programs using %OpenMS. Build %OpenMS from source or
+	install a development package (e.g. the %OpenMS SDK), then let CMake locate it with <code>find_package(OpenMS CONFIG)</code>:
+	point <code>OpenMS_DIR</code> at the directory holding <code>OpenMSConfig.cmake</code> (<code>&lt;prefix&gt;/lib/cmake/OpenMS</code>
+	of an installation, <code>&lt;prefix&gt;/CMake</code> on Windows, or the %OpenMS build directory), or add
+	<code>&lt;prefix&gt;</code> to <code>CMAKE_PREFIX_PATH</code>.
 	<br>
 	<br>
-	
-	All important compiler settings and preprocessor definitions along with the %OpenMS library will
-	be available to you.
-	The most important variables are:
+
+	The package provides the %OpenMS libraries as imported targets, which carry the include directories, compile
+	features and dependencies your code needs:
 	<UL>
-	<LI>OpenMS_INCLUDE_DIRECTORIES - all include directories containing %OpenMS headers
+	<LI><code>OpenMS::OpenMS</code> - the %OpenMS library (link this)
+	<LI><code>OpenMS::OpenSwathAlgo</code> - the OpenSWATH algorithm library
+	<LI><code>OpenMS::OpenMS_CLI</code> - the TOPP tool framework (TOPPBase, ToolHandler, ...) for programs deriving from
+	    TOPPBase; request it with <code>find_package(OpenMS CONFIG REQUIRED COMPONENTS CLI)</code>, which also provides the
+	    macros that register such tools (<code>openms_topp_tool()</code>, <code>openms_write_tool_registry()</code>,
+	    <code>openms_install_tool_registry()</code>)
+	<LI><code>OpenMS::OpenMSTestSupport</code> and <code>OpenMS::OpenMSTestFramework</code> - the class-test framework of
+	    %OpenMS (ClassTest.h: START_TEST, TEST_EQUAL, ...) for the class tests of your own classes; request it with
+	    <code>find_package(OpenMS CONFIG REQUIRED COMPONENTS TestFramework)</code> and link each test executable (not a
+	    library) against <code>OpenMS::OpenMSTestSupport</code>, which links the framework and the %OpenMS library and
+	    compiles the %OpenMS test setup into the test. The SDK and a full <code>cmake --install</code> of an %OpenMS build
+	    include the framework, the installers do not.
 	</UL>
-	and the %OpenMS target itself (which you can link against).
-	<br>	
+	The package reports the layers of an installation with <code>OpenMS_CLI_FOUND</code> and
+	<code>OpenMS_TestFramework_FOUND</code>. The project <em>src/tests/external</em> of the %OpenMS sources is a complete
+	example with a library, a plain program, a TOPP tool and a class test.
+	<br>
 	The example that follows will be explained in details:
 
 \include examples/external_code/CMakeLists.txt

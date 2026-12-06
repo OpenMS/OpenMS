@@ -593,7 +593,11 @@ perf report
   may stop at any layer (the pyOpenMS wheels install the core layer only); `OpenMSConfig.cmake` includes the
   target files that exist and sets `OpenMS_CLI_FOUND`. The CLI layer also carries the TOPP tool macros
   (`OpenMSToolMacros.cmake`, a copy of `cmake/topp_tool_macros.cmake`, written and installed by
-  `openms_export_targets()`), included for `COMPONENTS CLI`. The GUI layer (`OpenMS::OpenMS_GUI`) comes from
+  `openms_export_targets()`), included for `COMPONENTS CLI`. The class-test framework is a third export set
+  (`OpenMSTestFrameworkTargets`, components `OpenMSTestFramework`/`OpenMSTestFramework_headers`/
+  `cmake_testframework`; `COMPONENTS TestFramework`, `OpenMS_TestFramework_FOUND`): add-on class tests link
+  `OpenMS::OpenMSTestSupport`. A plain `cmake --install` and the SDK include it, the installers do not
+  (`openms_testframework_install_args()`). The GUI layer (`OpenMS::OpenMS_GUI`) comes from
   OpenMS-TOPP-GUI with a CMake package of its own (`OpenMSGUI`, export set `OpenMSGUITargets`); installed into
   the same prefix, `COMPONENTS GUI` delegates to it and sets `OpenMS_GUI_FOUND`/`OpenMS_WITH_GUI`; without
   that component, the GUI layer's `OpenMSGUITargets.cmake` (of the same version) is included directly, without

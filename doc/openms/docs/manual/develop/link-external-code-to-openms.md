@@ -32,20 +32,25 @@ your code needs:
   As in earlier releases, `find_package(OpenMS CONFIG)` without the `GUI` component also provides
   `OpenMS::OpenMS_GUI` of such an installation, but does not search Qt6: a project that links it then finds Qt6
   itself. Set `OpenMS_IGNORE_GUI_LAYER` to `TRUE` before `find_package(OpenMS)` to leave the GUI layer out.
+- `OpenMS::OpenMSTestSupport` and `OpenMS::OpenMSTestFramework`: the class-test framework of OpenMS (`ClassTest.h`
+  with `START_TEST`, `TEST_EQUAL`, ...) for the class tests of your own classes; request the `TestFramework`
+  component (see [Class tests of an external project](#class-tests-of-an-external-project)).
 
 The installed package is layered. The core layer (the install components `library`, `OpenMS_headers`,
 `OpenSwathAlgo_headers`, `thirdparty_headers`, `share` and `cmake`) is always present; the TOPP tool framework
 (`library_cli`, `cmake_cli` and `OpenMS_CLI_headers`) is an optional layer on top of it, linking the layer below; the
-GUI library of OpenMS-TOPP-GUI is a further layer on top of that. `cmake --install <build>`
+GUI library of OpenMS-TOPP-GUI is a further layer on top of that. The class-test framework (`OpenMSTestFramework`,
+`OpenMSTestFramework_headers` and `cmake_testframework`) is not a layer the others build on: the SDK and a full
+`cmake --install` of an OpenMS build include it, the installers do not. `cmake --install <build>`
 installs everything, `cmake --install <build> --component <name>` one component at a time; the pyOpenMS wheels, for
 instance, are built against a core-only installation. `OpenMSConfig.cmake` provides the targets of the layers an
-installation contains and reports them with `OpenMS_CLI_FOUND` and `OpenMS_WITH_GUI` and, when the `GUI`
-component is requested, `OpenMS_GUI_FOUND`.
+installation contains and reports them with `OpenMS_CLI_FOUND`, `OpenMS_TestFramework_FOUND` and `OpenMS_WITH_GUI`
+and, when the `GUI` component is requested, `OpenMS_GUI_FOUND`.
 
 The un-namespaced names `OpenMS` and `OpenSwathAlgo` remain available as aliases for projects written against earlier
 releases, as do `OpenMS_CLI` and `OpenMS_GUI` when their layers are installed. The package also reports the version of the installation (`OpenMS_VERSION`, and `OpenMS_VERSION_FULLSTRING` as used
 in the package names), its layers
-(`OpenMS_CLI_FOUND`, `OpenMS_WITH_GUI`), its build options (`OpenMS_WITH_OPENTIMS`,
+(`OpenMS_CLI_FOUND`, `OpenMS_TestFramework_FOUND`, `OpenMS_WITH_GUI`), its build options (`OpenMS_WITH_OPENTIMS`,
 `OpenMS_WITH_THERMO_RAW`, `OpenMS_WITH_ONNX`, `OpenMS_WITH_OPENMP`, `OpenMS_BUILD_TOPP_TOOLS`) and its directories (`OPENMS_DATA_DIR`,
 `OPENMS_LIB_DIR`, `OPENMS_BIN_DIR`, `OPENMS_DOC_DIR`). Whether an installation is shared or static is not a
 separate variable: ask the imported target with `get_target_property(<var> OpenMS::OpenMS TYPE)`.
@@ -164,6 +169,34 @@ uses, point `OPENMS_TOOL_REGISTRY_PATH` at `<build>/share/OpenMS/TOOLS`. Once it
 unset (or run the installed tool): the build-tree copy and the installed copy register the same names, and `ToolHandler`
 then starts no tool. The project
 `src/tests/external` of the OpenMS sources is a complete example (`TestExternalCodeTool`).
+
+## Class tests of an external project
+
+The class-test framework OpenMS tests its own classes with (`OpenMS/CONCEPT/ClassTest.h`: `START_TEST`,
+`START_SECTION`, `TEST_EQUAL`, `TEST_REAL_SIMILAR`, ...) is part of the CMake package, so an external project does not
+need a copy of it. Request the `TestFramework` component and link each test executable against
+`OpenMS::OpenMSTestSupport`:
+
+```cmake
+find_package(OpenMS CONFIG REQUIRED COMPONENTS TestFramework)
+
+include(CTest)
+add_executable(MyClass_test MyClass_test.cpp)   # written like the class tests of OpenMS
+target_link_libraries(MyClass_test PRIVATE my_custom_lib OpenMS::OpenMSTestSupport)
+add_test(NAME MyClass_test COMMAND MyClass_test)
+```
+
+- `OpenMS::OpenMSTestSupport` links the framework and `OpenMS::OpenMS` and compiles the OpenMS test setup (a fixed
+  seed of the unique-ID generator, the names of OpenMS exceptions in failure reports) from source into each test
+  executable. Link it into test executables only, not into libraries.
+- `OpenMS::OpenMSTestFramework` is the framework alone (`ClassTest.h`, `ClassTestUtils.h`, `FuzzyStringComparator.h`,
+  `MacrosTest.h`; a static library), for tests of code that does not use the OpenMS library.
+- Both targets exist under the `OpenMS::` namespace only. An installation without the framework sets
+  `OpenMS_TestFramework_FOUND` to `FALSE`, and requiring the component then fails when your project is configured.
+  The SDK and a full `cmake --install` of an OpenMS build include the framework; the installers do not (its install
+  components are `OpenMSTestFramework`, `OpenMSTestFramework_headers` and `cmake_testframework`).
+
+`ExampleLibraryFile_test` of `src/tests/external` is such a test.
 
 ## Shipping external code to a new machine
 
