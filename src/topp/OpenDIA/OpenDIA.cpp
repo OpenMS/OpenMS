@@ -199,7 +199,7 @@ namespace
   The output directory contains the canonical QPX evidence dataset under `qpx/`, the cross-run reports `precursors`,
   `precursor_matrix`, `peptides`, `peptide_matrix`, `protein_groups` and `protein_group_matrix` (TSV, Parquet or both,
   see @p -report:output_format), and `parameters.ini` with the effective settings. OpenDIA writes no per-run precursor
-  table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.json` sidecar.
+  table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.parquet` sidecar.
   The QPX Parquet views preserve candidate-level features, scores,
   q-values, quantities and provenance. The high-level reports apply @p -report:q, @p -report:peptide_q and
   @p -report:protein_q, while the underlying candidate evidence remains available for downstream inspection. Optional
@@ -239,8 +239,10 @@ protected:
     setValidFormats_("lib", {"pqp", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
-                       "survey of every run with the top 6 predicted fragments of every pair that keeps the -fasta_library:prefilter_pairs best target-decoy "
-                       "pairs (by the larger co-elution of target and decoy, so both are treated alike, pooled over charge siblings plus "
+                       "two-stage survey of every run (the top 6 predicted fragments of every pair, then all survey fragments and the MS1 "
+                       "isotopes around the best peak of the top 2 x -fasta_library:prefilter_pairs pairs) that keeps the "
+                       "-fasta_library:prefilter_pairs best target-decoy pairs (by the larger learned survey score of target and decoy, "
+                       "so both are treated alike, pooled over charge siblings plus "
                        "0.5 x the protein's top-3 mean), then the -fasta_library:fragments best PeptDeep fragments for the kept pairs. Cached in -fasta_library:library_cache. Needs a "
                        "WITH_ONNX build", false);
     setValidFormats_("fasta", {"fasta"});
@@ -761,10 +763,9 @@ protected:
       OpenDIA::RunResult result = analysis.run(inputs[r]);
       analyzed.push_back(inputs[r]);
       run_seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count());
-      {
-        std::ofstream json(to_path(out_dir + "/" + name + ".calibration.json"));
-        json << result.calibration_json;
-      }
+      OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
+                                       out_dir + "/" + name + ".calibration.parquet");
+      result.calibration_result = {};  // The rows are written: free them.
       const std::string features_path = out_dir + "/" + name + ".features.tsv";
       if (getFlag_("report:features_out") && !writeFeatures_(features_path, library, result))
       {

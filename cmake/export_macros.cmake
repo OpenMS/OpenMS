@@ -12,12 +12,13 @@ include(CMakePackageConfigHelpers)
 # a collection of wrapper for export functions that allows easier usage
 # througout the OpenMS build system
 #
-# The export sets (core, CLI; see cmake/install_macros.cmake) each get one
+# The export sets (core, CLI, test; see cmake/install_macros.cmake) each get one
 # target file, <set>.cmake, in the build tree and in the installation.
 # OpenMSConfig.cmake includes the core file and then the files of the layers
 # that are present.
 set(_OPENMS_EXPORT_FILE "${OPENMS_EXPORT_SET}.cmake")
 set(_OPENMS_CLI_EXPORT_FILE "${OPENMS_CLI_EXPORT_SET}.cmake")
+set(_OPENMS_TESTFRAMEWORK_EXPORT_FILE "${OPENMS_TESTFRAMEWORK_EXPORT_SET}.cmake")
 # The TOPP tool macros (cmake/topp_tool_macros.cmake) under the name the package gives
 # them: part of the CLI layer, so OpenMSConfig.cmake finds them next to its target file.
 set(_OPENMS_TOOL_MACROS_FILE "OpenMSToolMacros.cmake")

@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include "Sha1Helpers.h"
 #include <OpenMS/FORMAT/FileNameUtils.h>
+#include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/DATAACCESS/S3InputSource.h>
 #include <OpenMS/ANALYSIS/MAPMATCHING/TransformationDescription.h>
@@ -74,6 +75,10 @@
 
 #ifdef WITH_THERMO_RAW
 #include <OpenMS/FORMAT/ThermoRawFile.h>
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/FORMAT/SciexWiffFile.h>
 #endif
 
 #include <cstdint>
@@ -399,6 +404,23 @@ namespace OpenMS
       return FileTypes::UNKNOWN; // .d format requires WITH_OPENTIMS
     }
 #endif
+
+    if (type == FileTypes::WIFF)
+    {
+      // The content of a .wiff is looked into below, so a missing file is reported as such (as getTypeByContent()
+      // does for other files), not taken for an unknown type
+      if (!File::exists(normalized))
+      {
+        throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, normalized);
+      }
+#ifdef WITH_SCIEX_WIFF
+      // A SCIEX .wiff is a Compound File Binary (OLE2) container: anything else named .wiff is unknown. The companion
+      // .wiff.scan is looked for by the reader, which reports it if it is missing.
+      return SciexWiffFile::isWiff(normalized) ? FileTypes::WIFF : FileTypes::UNKNOWN;
+#else
+      return FileTypes::UNKNOWN; // .wiff requires WITH_SCIEX_WIFF
+#endif
+    }
 
     if (type == FileTypes::MZPEAK)
     {
@@ -1168,6 +1190,21 @@ namespace OpenMS
       break;
 #endif
 
+#ifdef WITH_SCIEX_WIFF
+      case FileTypes::WIFF:
+      {
+        // SciexWiffFile reads the .wiff and its .wiff.scan companion (always centroided). Metadata-only (or fill-data
+        // off) is passed to the reader, which then decodes no peaks; all other PeakFileOptions (MS levels, RT,
+        // precursor m/z, m/z, intensity) are applied after loading.
+        SciexWiffFile f;
+        f.setLogType(log);
+        f.setMetadataOnly(options_.getMetadataOnly() || !options_.getFillData());
+        f.load(filename, exp);
+        applyPostLoadOptions_(exp);
+      }
+      break;
+#endif
+
       default:
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, "type is not supported for loading experiments");
@@ -1175,7 +1212,8 @@ namespace OpenMS
     }
     // The ion mobility range, which the readers of the other formats ignore (applyPostLoadOptions_() applies it with the rest;
     // for mzML it is applied above, before the SRM spectra are converted to chromatograms)
-    if (options_.hasIMRange() && type != FileTypes::BRUKER_TDF && type != FileTypes::RAW && type != FileTypes::MZPEAK)
+    if (options_.hasIMRange() && type != FileTypes::BRUKER_TDF && type != FileTypes::RAW && type != FileTypes::MZPEAK
+        && type != FileTypes::WIFF)
     {
       if (type != FileTypes::MZML) { filterSpectra(exp, [this](MSSpectrum& s) { return applyIMRange(options_, s); }); }
       exp.updateRanges();
@@ -1254,6 +1292,20 @@ namespace OpenMS
         BrukerTimsFile f;
         f.setLogType(log);
         f.transform(filename, &forward, brukerConfig(options_, filename));
+      }
+      break;
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+      case FileTypes::WIFF:
+      {
+        // Metadata-only (or fill-data off) is passed to the reader, which then decodes no peaks; all options are
+        // applied to each spectrum, as loadExperiment() applies them to the loaded experiment.
+        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); });
+        SciexWiffFile f;
+        f.setLogType(log);
+        f.setMetadataOnly(options_.getMetadataOnly() || !options_.getFillData());
+        f.transform(filename, &forward);
       }
       break;
 #endif

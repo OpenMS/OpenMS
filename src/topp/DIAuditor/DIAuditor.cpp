@@ -47,7 +47,9 @@ data acquired elsewhere.
 <B>Inputs</B>: mzML files are read spectrum by spectrum, so their size does not matter. Depending on the build, Thermo
 .raw files (the OpenMS Thermo reader, which needs a .NET 8 runtime) and Bruker timsTOF .d directories or .d.zip
 archives (diaPASEF frames are split into their isolation windows) can be given directly. These readers load a whole run
-into memory, so large runs need correspondingly much memory; converting them to mzML first avoids that. mzML spectra
+into memory, so large runs need correspondingly much memory; converting them to mzML first avoids that. SCIEX
+TripleTOF SWATH .wiff files (with their .wiff.scan next to them) are read spectrum by spectrum; their spectra are
+centroided by OpenMS (see FileConverter), which matters for the peak counts. mzML spectra
 are used as they are stored, profile or centroided, which matters for the peak counts; .raw files are read with Thermo's
 peak picking, as FileConverter does by default. Values an input does not provide are NA, e.g. the mass resolving power
 (MS1Resolution, MassResolvingPower) for .d input, which has none, and for mzML from converters that do not write it
@@ -92,7 +94,7 @@ cycle time of a window measured only once) are written as NA.
 
 <B>Differences to the original DIAuditor</B>
 - Input files are given explicitly (@p in) instead of all mzML files in the current directory, and may also be Thermo
-  .raw files or Bruker .d directories.
+  .raw files, Bruker .d directories or SCIEX .wiff files.
 - Scan start times are converted from any unit the mzML reader supports; DIAuditor treats times written in seconds as
   minutes.
 - A FAIMS compensation voltage is attributed to its own spectrum; DIAuditor can attribute the value of an MS1 spectrum to
@@ -139,8 +141,8 @@ protected:
   void registerOptionsAndFlags_() override
   {
     registerInputFileList_("in", "<files>", ListUtils::create<std::string>(""),
-                           "Input files, one per run: mzML, Thermo .raw and Bruker timsTOF .d (directory or .d.zip), "
-                           "as supported by this build");
+                           "Input files, one per run: mzML, Thermo .raw, Bruker timsTOF .d (directory or .d.zip) and "
+                           "SCIEX .wiff (with its .wiff.scan next to it), as supported by this build");
     // one initializer: pushing onto a one-element list trips a false -Warray-bounds of GCC 12/13 at -O3
     const StringList in_formats = {"mzML",
 #ifdef WITH_THERMO_RAW
@@ -148,6 +150,9 @@ protected:
 #endif
 #ifdef WITH_OPENTIMS
                                    "d",
+#endif
+#ifdef WITH_SCIEX_WIFF
+                                   "wiff",
 #endif
     };
     setValidFormats_("in", in_formats);
@@ -233,6 +238,14 @@ protected:
         mzml.setLogType(log_type_);
         mzml.getOptions().setSortSpectraByMZ(false); // peaks are only counted and summed
         mzml.transform(file, &consumer, true);
+      }
+      else if (type == FileTypes::WIFF)
+      {
+        // stream the SCIEX run, as for mzML (the reader decodes one spectrum at a time)
+        MSDataTransformingConsumer consumer;
+        consumer.setExperimentalSettingsFunc([&metrics](const ExperimentalSettings& settings) { metrics.setExperimentalSettings(settings); });
+        consumer.setSpectraProcessingFunc([&metrics](MSSpectrum& spectrum) { metrics.addSpectrum(spectrum); });
+        FileHandler().transformExperiment(file, &consumer, {FileTypes::WIFF}, log_type_);
       }
       else
       {

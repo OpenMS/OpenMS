@@ -7,7 +7,12 @@
 // --------------------------------------------------------------------------
 #include <workflow/Workflow.h>
 
+#include <OpenMS/KERNEL/MSSpectrum.h>
+#include <OpenMS/METADATA/Precursor.h>
+
 #include <algorithm>
+#include <charconv>
+#include <cstdint>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -196,9 +201,181 @@ void checkIdentity(const AnalysisLibrary& library)
 }
 } // namespace
 
+namespace
+{
+bool transitionLess(std::int64_t a, std::int64_t b)
+{
+  return std::to_string(a) < std::to_string(b);
+}
+
+/// The search queries in the order of the former query list: every fragment, sorted by precursor m/z, product m/z,
+/// untimed first, RT, transition ID (as text), precursor ID (stable).
+std::vector<TransitionQuery> formerQueries(const AnalysisLibrary& lib, const CalibrationRT& cal)
+{
+  struct Key
+  {
+    double precursor_mz, product_mz, seconds;
+    std::uint32_t precursor;
+    bool has_rt;
+    std::uint64_t fragment;
+  };
+  const double factor = 1.0 + cal.ms2_offset_ppm * 1e-6;
+  std::vector<Key> keys;
+  for (std::uint32_t pi = 0; pi < lib.precursors.size(); ++pi)
+  {
+    double rt = lib.precursors[pi].library_rt;
+    if (std::isfinite(rt)) rt = cal.map(rt);
+    for (std::uint64_t f = lib.fragment_offset[pi]; f < lib.fragment_offset[pi + 1]; ++f)
+    {
+      double product = lib.fragments[f].product_mz;
+      product *= factor;
+      keys.push_back({lib.precursors[pi].mz, product, std::isfinite(rt) ? rt : 0.0, pi, std::isfinite(rt), f});
+    }
+  }
+  std::stable_sort(keys.begin(), keys.end(), [&lib](const Key& l, const Key& r)
+  {
+    if (l.precursor_mz != r.precursor_mz) return l.precursor_mz < r.precursor_mz;
+    if (l.product_mz != r.product_mz) return l.product_mz < r.product_mz;
+    if (l.has_rt != r.has_rt) return !l.has_rt;
+    if (l.has_rt && l.seconds != r.seconds) return l.seconds < r.seconds;
+    const std::int64_t a = lib.fragments[l.fragment].transition, b = lib.fragments[r.fragment].transition;
+    if (a != b) return transitionLess(a, b);
+    return lib.precursors[l.precursor].id < lib.precursors[r.precursor].id;
+  });
+  std::vector<TransitionQuery> queries;
+  for (const Key& k : keys)
+  {
+    const auto& p = lib.precursors[k.precursor];
+    double im = p.library_im;
+    if (cal.has_im && std::isfinite(im) && im > 0.0) im = cal.im_intercept + cal.im_slope * im;
+    queries.push_back({p.id, k.precursor_mz, k.product_mz, k.seconds, k.has_rt, im, std::isfinite(im) && im > 0.0, p.decoy, p.charge});
+  }
+  return queries;
+}
+
+/// A library with ties in precursor m/z, product m/z and RT, untimed precursors and repeated fragment m/z.
+AnalysisLibrary searchOrderLibrary()
+{
+  AnalysisLibrary lib;
+  std::mt19937 random(11);
+  lib.fragment_offset.push_back(0);
+  for (std::uint32_t i = 0; i < 120; ++i)
+  {
+    const std::string id = std::to_string(5000 - 7 * i);
+    lib.index.emplace(id, i);
+    AnalysisLibrary::Precursor p;
+    p.id = lib.index.find(id)->first;
+    p.charge = 2 + static_cast<int>(i % 2);
+    p.mz = 500.0 + static_cast<double>(random() % 6);
+    p.library_rt = i % 9 == 0 ? std::nan("") : 20.0 + static_cast<double>(random() % 5);
+    p.has_library_rt = std::isfinite(p.library_rt);
+    p.library_im = 0.9;
+    p.decoy = i % 2 == 1;
+    p.pair = i / 2;
+    lib.precursors.push_back(p);
+    const std::size_t count = 3 + random() % 5;
+    for (std::size_t f = 0; f < count; ++f)
+    {
+      const double mz = 300.0 + static_cast<double>(random() % 40) * 2.5;
+      lib.fragments.push_back({mz, 1.0 + static_cast<double>(f), static_cast<std::int64_t>(random() % 1000)});
+    }
+    lib.fragment_offset.push_back(lib.fragments.size());
+  }
+  return lib;
+}
+
+/// Candidate rows with the library precursor ID, for exact comparisons.
+template <typename Id>
+std::vector<std::tuple<std::string, double, double, double, double, std::uint32_t, std::uint32_t, double>> searchRows(StreamSearch& search, Id id)
+{
+  std::vector<OpenMS::MSSpectrum> spectra;
+  for (std::size_t scan = 0; scan < 60; ++scan)
+  {
+    OpenMS::MSSpectrum s;
+    s.setMSLevel(2);
+    s.setRT(5.0 + static_cast<double>(scan));
+    OpenMS::Precursor window;
+    window.setMZ(503.0);
+    window.setIsolationWindowLowerOffset(10.0);
+    window.setIsolationWindowUpperOffset(10.0);
+    s.setPrecursors({window});
+    for (std::size_t k = 0; k < 40; ++k)
+    {
+      const double rt = s.getRT(), centre = 20.0 + static_cast<double>(k % 5);
+      s.push_back(OpenMS::Peak1D(300.0 + static_cast<double>(k) * 2.5, 1.0 + 1000.0 * std::exp(-0.5 * (rt - centre) * (rt - centre) / 4.0)));
+    }
+    spectra.push_back(std::move(s));
+  }
+  for (auto& s : spectra) search.consumeSpectrum(s);
+  search.finish();
+  std::vector<std::tuple<std::string, double, double, double, double, std::uint32_t, std::uint32_t, double>> rows;
+  for (const auto& c : search.candidates())
+    rows.emplace_back(id(c.precursor), c.rt_start, c.rt_apex, c.rt_end, c.area, c.transition_support, c.matched_scans, c.coelution);
+  return rows;
+}
+
+void searchLibraryTests()
+{
+  const AnalysisLibrary lib = searchOrderLibrary();
+  CalibrationRT cal;
+  cal.map.library_rt = {0.0, 100.0};
+  cal.map.run_rt = {0.0, 100.0};
+  cal.map.low_slope = cal.map.high_slope = 1.0;
+  cal.ms2_offset_ppm = 3.0;
+  cal.has_im = true;
+  cal.im_intercept = 0.01;
+  SearchOptions options;
+  options.fragment_tolerance_da = 0.01;
+  options.rt_window_seconds = 10.0;
+  options.ion_mobility_tolerance_vssc = 0.05;
+
+  // The SearchLibrary of makeSearchLibrary numbers the precursors and orders their fragments as the former query list.
+  const std::vector<TransitionQuery> queries = formerQueries(lib, cal);
+  const SearchLibrary library = makeSearchLibrary(lib, cal, {});
+  std::vector<std::string_view> order;
+  std::unordered_map<std::string_view, std::vector<double>> fragments;
+  for (const auto& q : queries)
+  {
+    if (!fragments.count(q.precursor_id)) order.push_back(q.precursor_id);
+    fragments[q.precursor_id].push_back(q.fragment_mz);
+  }
+  require(order.size() == library.precursors.size(), "makeSearchLibrary keeps every precursor");
+  for (std::size_t k = 0; k < order.size(); ++k)
+  {
+    const auto& p = library.precursors[k];
+    require(lib.precursors[p.key].id == order[k], "makeSearchLibrary precursor order");
+    auto expected = fragments[order[k]];
+    std::stable_sort(expected.begin(), expected.end());
+    const std::vector<double> actual(library.fragment_mz.begin() + static_cast<std::ptrdiff_t>(library.fragment_offsets[k]),
+                                     library.fragment_mz.begin() + static_cast<std::ptrdiff_t>(library.fragment_offsets[k + 1]));
+    require(actual == expected, "makeSearchLibrary fragment m/z");
+    require(p.charge == lib.precursors[p.key].charge && p.is_decoy == lib.precursors[p.key].decoy && same(p.precursor_im, 0.91),
+            "makeSearchLibrary precursor fields");
+  }
+  // The same candidates as the TransitionQuery input.
+  StreamSearch by_query(queries, options);
+  const auto a = searchRows(by_query, [&](std::uint32_t p) { return by_query.precursorId(p); });
+  StreamSearch by_library(library, options);
+  const auto b = searchRows(by_library, [&](std::uint32_t p) { return std::string(lib.precursors[by_library.precursorKey(p)].id); });
+  require(!a.empty() && a == b, "SearchLibrary from makeSearchLibrary and the former query list give other candidates");
+
+  // max_fragments takes the first library fragments. fixed_rt keeps library order and skips NaN.
+  const SearchLibrary first_two = makeSearchLibrary(lib, cal, {}, 2);
+  for (std::size_t k = 0; k < first_two.precursors.size(); ++k)
+    require(first_two.fragment_offsets[k + 1] - first_two.fragment_offsets[k] == 2, "max_fragments");
+  std::vector<double> fixed(lib.precursors.size(), std::nan(""));
+  fixed[3] = 40.0;
+  fixed[1] = 30.0;
+  const SearchLibrary stage2 = makeSearchLibrary(lib, cal, {}, SIZE_MAX, &fixed);
+  require(stage2.precursors.size() == 2 && stage2.precursors[0].key == 1 && stage2.precursors[1].key == 3 &&
+          stage2.precursors[0].library_rt == 30.0 && stage2.precursors[1].has_library_rt, "fixed_rt");
+}
+} // namespace
+
 int main(int argc, char** argv)
 {
   if (argc < 2) return 2;
+  searchLibraryTests();
   {
     // analyzeEach: a RunDataError skips its run and the loop goes on. Any other error stops the loop.
     std::vector<std::size_t> done;
@@ -262,6 +439,27 @@ int main(int argc, char** argv)
     {
       require(p.id.data() == search_only.index.find(p.id)->first.data(), "ID views own index after source destruction/reset");
     }
+  }
+  {
+    // A Parquet library can hold any fragment type. A recognized type is normalised, and another type has no annotation.
+    auto types = synthetic(false, 7);
+    for (auto& t : types.transitions)
+    {
+      if (t.transition_name == "1") t.fragment_type = "foo";
+      if (t.transition_name == "1001") t.fragment_type = "b-H20";
+    }
+    const auto path = (dir / "types.parquet").string();
+    writeParquetLibrary(types, path);
+    const auto lib = AnalysisLibrary::read(path);
+    const auto annotation = [&](std::int64_t transition)
+    {
+      const auto f = std::find_if(lib.fragments.begin(), lib.fragments.end(), [&](const auto& x) { return x.transition == transition; });
+      require(f != lib.fragments.end(), "fragment of the library");
+      return lib.annotation(static_cast<std::size_t>(f - lib.fragments.begin()));
+    };
+    // Transitions 1, 1001 and 2001: fragments 0 (y1^2), 1 (b2^1) and 2 (y3^1) of precursor 101.
+    require(annotation(1).empty() && annotation(1001) == "b-H2O2^1" && annotation(2001) == "y3^1",
+            "fragment annotations of a Parquet library with an unrecognized type");
   }
   if (argc > 2)
   {

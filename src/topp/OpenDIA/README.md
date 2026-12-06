@@ -28,7 +28,9 @@ Per run:
    The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
    the calibrated width.
-2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 5 peaks per precursor.
+2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 5 peaks per precursor. A
+   fragment's value in a scan is the sum of the points inside its m/z and 1/K0 window (on diaPASEF, one fragment is
+   many points of a frame), as in the extraction grid and the calibration.
 3. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
 4. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
    `-scoring:trace_tolerance_ppm`) and apex b/y ions, and the 12-fragment grid of every window. A grid is held only while its
@@ -85,9 +87,19 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    `<survey library>.fragments.parquet` the next ones up to `-fasta_library:fragments`. Up to
    40,000 calibration panel pairs (charge 2, no variable modification or
    missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate.
-4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and candidate search, with no extraction or
-   scoring. Each pair's raw statistic is the largest search co-elution of its target *or* decoy over all runs. Thus
-   targets and decoys are selected alike. `<stem>.survey.<key hash>.tsv` holds every pair's target and decoy statistic. Then
+4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and a two-stage candidate
+   search, with no extraction or scoring. Stage 1 searches the top 6 fragments of every precursor in the calibrated RT
+   tolerance. The pairs of the run are ranked by the larger best stage-1 co-elution of target and decoy. For the top
+   2 × K pairs of this ranking, stage 2 searches every survey fragment (the survey library and its side file) and the
+   MS1 isotopes M0..M2 again, only in ±10 s around the apex of the best stage-1 peak (from the spectrum cache). Each
+   precursor with a stage-2 peak gives one row per run of 15 features: co-elution, fragment support, matched scans, RT
+   error, FWHM, peaks in the window, cosine of the apex and area intensities with the library, top-1 and top-3 library
+   fragments at the apex, 1/K0 error, MS1 M0 area and apex, MS1 correlation with the fragments and MS1 isotope shape.
+   A logistic model of these features is learned on the run set in 2 rounds that start from the stage-1 co-elution:
+   positives are targets at pair q-value <= 1 %, negatives are decoys, with 3 folds by pair (each fold is scored by
+   the model of the other two). The statistic of a target or decoy is its largest probability over all runs, and the
+   pair's raw statistic is the larger of its target and decoy statistics. Thus targets and decoys are selected alike.
+   `<stem>.survey.<key hash>.tsv` holds every pair's target and decoy statistic. Then
    OpenDIA pools the statistic. A pair gets the largest statistic of its charge siblings (same target modified
    sequence). It also gets 0.5 × the protein evidence. The protein evidence is the largest mean of the top 3 pair
    statistics over the pair's proteins. The pooling uses only target attributes, so it is symmetric in target and
@@ -143,7 +155,7 @@ areas are unchanged by the export layer.
 | `precursor_matrix.tsv` | Target precursor raw MS2 areas passing both run and global peak-group cuts |
 | `peptides.tsv`, `peptide_matrix.tsv` | Modified-sequence evidence and target peptide quantities, with charge states collapsed |
 | `protein_groups.tsv`, `protein_group_matrix.tsv` | Protein-group evidence and target protein-group quantities |
-| `<run>.calibration.json` | Full calibration sidecar |
+| `<run>.calibration.parquet` | Full calibration sidecar with model metadata and one row per calibration panel member |
 | `parameters.ini` | Effective CLI parameters, including libraries, seed, threads and reporting cuts |
 | `<run>.xipm`, with `-report:peakmaps_out` | Optional measured MS1/MS2 peak maps for visualization |
 | `<run>.features.tsv`, with `-report:features_out` | Optional scorer-feature dump |
@@ -177,8 +189,9 @@ filter reports and quantities, not the underlying candidate evidence.
   pi0 estimation and probit local-FDR estimation. Unestimable contexts are null with explicit warnings, without a
   substitute estimator. Successful contexts/runs remain available. Reusing the established method is not an empirical
   guarantee of true FDR calibration on every OpenDIA dataset.
-- Quantities are **raw integrated MS2 areas summed without normalization, imputation or MaxLFQ**. Missing matrix
-  cells are `NA`/null. A genuinely measured zero stays zero. Matrices contain targets only.
+- Quantities are **raw integrated MS2 areas summed without normalization, imputation or MaxLFQ**. On diaPASEF, each
+  fragment value in a scan is the sum of the points inside its m/z and 1/K0 window, so these areas are on a different
+  scale than the areas of OpenDIA versions that used the most intense point. Missing matrix cells are `NA`/null. A genuinely measured zero stays zero. Matrices contain targets only.
 
 OpenDIA supplies opaque QPX feature IDs generated from run name, original precursor ID and candidate row, avoiding
 rounded-RT collisions. The producer composite is recorded in the footer and checked independently of QPX's default
@@ -195,7 +208,13 @@ library's predicted fragment intensities are never presented as measured fragmen
 the run-local cache is still available. `-report:peakmaps_q` selects run-level precursor winners (default 0.01),
 `-report:peakmaps_rt_padding` adds seconds around each winning RT boundary (default 15), and `-report:peakmaps_decoys` includes
 passing decoys. Maps contain actual m/z, RT, available mobility and intensity samples for precursor MS1 and search
-fragment MS2 channels. This is optional additional I/O, not another scoring pass. Without the flag there is no
+fragment MS2 channels. When the library annotates a fragment, its MS2 channel has that annotation in `ANNOTATION`
+(for example `y7^1`), so viewers can label it the same way in every run. OpenDIA rebuilds this annotation from the
+fragment type, ordinal and charge of the library. It does not copy the `ANNOTATION` column of a PQP, so a neutral loss
+that is not in the fragment type (for example a PQP with `TYPE` `y` for `y7-H2O`) is not shown. Precursor MS1 channels,
+fragments without a type and fragments of an unrecognized type have a null `ANNOTATION`. OpenDIA normalises the fragment
+type of a PQP and of a Parquet library in the same way (for example `b-H20` becomes `b-H2O`).
+This is optional additional I/O, not another scoring pass. Without the flag there is no
 peak-map extraction overhead. XIPM is separate from QPX for now, with candidate identifiers linking the evidence.
 
 **Raw files** need a .NET 8 runtime (set `DOTNET_ROOT` if it is not in a standard location); mzML works without it.

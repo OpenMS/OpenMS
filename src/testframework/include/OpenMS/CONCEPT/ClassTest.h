@@ -366,7 +366,7 @@ namespace OpenMS
 
         The framework itself knows only @c std::exception. Test projects register
         translators for their library's exception hierarchy -- see
-        src/tests/class_tests/source/OpenMSTestSupport.cpp -- which is how
+        src/testframework/support/OpenMSTestSupport.cpp -- which is how
         failure reports show OpenMS exception names without the framework
         depending on libOpenMS. (Same design as Catch2's exception translators.)
       */
@@ -425,9 +425,11 @@ namespace TEST = OpenMS::Internal::ClassTest;
 
  Because the framework knows nothing about the library under test,
  library-specific behavior is <em>registered</em> by the test project
- (see <code>src/tests/class_tests/source/OpenMSTestSupport.cpp</code>, built as
+ (see <code>src/testframework/support/OpenMSTestSupport.cpp</code>, built as
  the <code>OpenMSTestSupport</code> target, which every class test of a project
- that links libOpenMS links in turn):
+ that links libOpenMS links in turn; a project built against an installed OpenMS
+ links <code>OpenMS::OpenMSTestSupport</code> of the package component
+ <code>TestFramework</code>):
 
  - OpenMS::Internal::ClassTest::registerExceptionTranslator() — so failure
    reports show the name and origin of unexpected OpenMS exceptions (the

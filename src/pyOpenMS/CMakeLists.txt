@@ -1037,17 +1037,22 @@ if((DEFINED OPENMS_TARGET AND TARGET ${OPENMS_TARGET}) OR TARGET OpenMS)
     WORKING_DIRECTORY ${PYOPENMS_BUILD_DIR}
   )
 
-  # Mirror the BrukerTimsFile_test pattern: forward optional CMake-configured
-  # paths to real Bruker .d directories as environment variables, so
-  # test_BrukerTimsFile.py can skip when they are unset.
-  if(OPENTIMS_DDA_TEST_DATA OR OPENTIMS_DIA_TEST_DATA)
-    set(_pyopenms_test_env "")
-    if(OPENTIMS_DDA_TEST_DATA)
-      list(APPEND _pyopenms_test_env "OPENTIMS_DDA_TEST_DATA=${OPENTIMS_DDA_TEST_DATA}")
-    endif()
-    if(OPENTIMS_DIA_TEST_DATA)
-      list(APPEND _pyopenms_test_env "OPENTIMS_DIA_TEST_DATA=${OPENTIMS_DIA_TEST_DATA}")
-    endif()
+  # Mirror the BrukerTimsFile_test / SciexWiffFile_test pattern: forward optional
+  # CMake-configured paths to real vendor files (Bruker .d directories, a SCIEX .wiff)
+  # as environment variables, so test_BrukerTimsFile.py and test_SciexWiffFile.py
+  # can skip when they are unset.
+  set(_pyopenms_test_env "")
+  if(OPENTIMS_DDA_TEST_DATA)
+    list(APPEND _pyopenms_test_env "OPENTIMS_DDA_TEST_DATA=${OPENTIMS_DDA_TEST_DATA}")
+  endif()
+  if(OPENTIMS_DIA_TEST_DATA)
+    list(APPEND _pyopenms_test_env "OPENTIMS_DIA_TEST_DATA=${OPENTIMS_DIA_TEST_DATA}")
+  endif()
+  if(WITH_SCIEX_WIFF AND SCIEX_WIFF_TEST_DATA)
+    file(TO_CMAKE_PATH "${SCIEX_WIFF_TEST_DATA}" _sciex_wiff_test_data)
+    list(APPEND _pyopenms_test_env "SCIEX_WIFF_TEST_DATA=${_sciex_wiff_test_data}")
+  endif()
+  if(_pyopenms_test_env)
     set_tests_properties(pyopenms_unittests PROPERTIES
       ENVIRONMENT "${_pyopenms_test_env}"
     )

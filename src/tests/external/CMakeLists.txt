@@ -23,9 +23,11 @@ set(my_sources
 ## tool framework (OpenMS_CLI_FOUND; a TOPP-style tool requests COMPONENTS CLI) and,
 ## with COMPONENTS GUI, OpenMS::OpenMS_GUI of the GUI layer (OpenMS-TOPP-GUI) when that
 ## is installed into the same prefix; its OpenMSGUI package also finds the Qt6 modules.
+## COMPONENTS TestFramework provides the class-test framework of OpenMS for the class
+## tests of this project (OpenMS::OpenMSTestSupport, OpenMS::OpenMSTestFramework).
 ## Select an installation with -DOpenMS_DIR=<prefix>/lib/cmake/OpenMS
 ## (<prefix>/CMake on Windows) or by adding <prefix> to CMAKE_PREFIX_PATH.
-find_package(OpenMS CONFIG REQUIRED COMPONENTS CLI OPTIONAL_COMPONENTS GUI)
+find_package(OpenMS CONFIG REQUIRED COMPONENTS CLI TestFramework OPTIONAL_COMPONENTS GUI)
 message(STATUS "Found OpenMS ${OpenMS_VERSION} at ${OpenMS_DIR}")
 
 #------------------------------------------------------------------------------
@@ -34,18 +36,41 @@ message(STATUS "Found OpenMS ${OpenMS_VERSION} at ${OpenMS_DIR}")
 ## installation (core_only/ covers a core-only one), so it checks what the package
 ## promises before using it. A plain consumer project does not need this block.
 
-## the CLI layer of the full installation was found ...
+## the CLI layer and the class-test framework of the full installation were found ...
 if(NOT OpenMS_CLI_FOUND)
   message(FATAL_ERROR "OpenMSConfig.cmake found the required CLI component without setting OpenMS_CLI_FOUND")
 endif()
+if(NOT OpenMS_TestFramework_FOUND)
+  message(FATAL_ERROR "OpenMSConfig.cmake found the required TestFramework component without setting OpenMS_TestFramework_FOUND")
+endif()
 ## ... the libraries are namespaced imported targets ...
-foreach(_target IN ITEMS OpenMS::OpenMS OpenMS::OpenSwathAlgo OpenMS::OpenMS_CLI)
+foreach(_target IN ITEMS OpenMS::OpenMS OpenMS::OpenSwathAlgo OpenMS::OpenMS_CLI
+                         OpenMS::OpenMSTestFramework OpenMS::OpenMSTestSupport)
   if(NOT TARGET ${_target})
     message(FATAL_ERROR "OpenMSConfig.cmake did not provide the target ${_target}")
   endif()
   get_target_property(_imported ${_target} IMPORTED)
   if(NOT _imported)
     message(FATAL_ERROR "${_target} is not an imported target")
+  endif()
+endforeach()
+## ... the class-test framework exists under the OpenMS:: namespace only, and the test
+## setup is compiled from the installed source into each test, not taken from an archive
+## (from which the linker would drop it: it exports no name anyone references) ...
+foreach(_leaked IN ITEMS OpenMSTestFramework OpenMSTestSupport)
+  if(TARGET ${_leaked})
+    message(FATAL_ERROR "OpenMSConfig.cmake leaked the un-namespaced test-framework target ${_leaked}")
+  endif()
+endforeach()
+get_target_property(_support_type OpenMS::OpenMSTestSupport TYPE)
+get_target_property(_support_sources OpenMS::OpenMSTestSupport INTERFACE_SOURCES)
+if(NOT _support_type STREQUAL "INTERFACE_LIBRARY" OR NOT _support_sources MATCHES "OpenMSTestSupport\\.cpp$")
+  message(FATAL_ERROR "OpenMS::OpenMSTestSupport is not an interface target compiling the test setup "
+                      "(TYPE ${_support_type}, INTERFACE_SOURCES ${_support_sources})")
+endif()
+foreach(_source IN LISTS _support_sources)
+  if(NOT EXISTS "${_source}")
+    message(FATAL_ERROR "OpenMS::OpenMSTestSupport names the source ${_source}, which the installation lacks")
   endif()
 endforeach()
 ## ... the un-namespaced names of earlier releases remain as aliases ...
@@ -235,6 +260,14 @@ add_test(TestExternalCodeOSWParquet TestExternalCodeOSWParquet)
 ## Enable testing - for Nightly Build log
 add_test(TestExternalCode TestExternalCode)
 
+## A class test of this project's own code, written with the class-test framework of OpenMS
+## (START_TEST, TEST_EQUAL, ...). OpenMS::OpenMSTestSupport links the framework and
+## OpenMS::OpenMS and compiles the OpenMS test setup (fixed unique-ID seed, OpenMS exception
+## names in failure reports) into the test, which checks that it ran.
+add_executable(ExampleLibraryFile_test ExampleLibraryFile_test.cpp)
+target_link_libraries(ExampleLibraryFile_test my_custom_lib OpenMS::OpenMSTestSupport)
+add_test(ExampleLibraryFile_test ExampleLibraryFile_test)
+
 ## A WITH_ONNX installation ships the PeptDeep inference classes and their ONNX
 ## models under OPENMS_DATA_DIR/models, and the ONNX Runtime library among its
 ## dependencies. The consumer loads every model from the installation and runs a
@@ -257,7 +290,7 @@ endif()
 ## tells us where the OpenMS libraries were installed.
 if(WIN32)
   foreach(_test IN ITEMS TestExternalCode TestExternalCodeCLI TestExternalCodeTool TestExternalCodePeptDeep
-                         TestExternalCodeOSWParquet)
+                         TestExternalCodeOSWParquet ExampleLibraryFile_test)
     if(TEST ${_test})
       set_property(TEST ${_test} APPEND PROPERTY
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${OPENMS_LIB_DIR}")

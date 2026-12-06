@@ -53,6 +53,10 @@ add_executable(OpenDIASearch_test Search_test.cpp)
 target_link_libraries(OpenDIASearch_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIASearch_test COMMAND OpenDIASearch_test)
 
+add_executable(OpenDIASurveyModel_test SurveyModel_test.cpp)
+target_link_libraries(OpenDIASurveyModel_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIASurveyModel_test COMMAND OpenDIASurveyModel_test)
+
 add_executable(OpenDIAFastaLibrary_test FastaLibrary_test.cpp)
 target_link_libraries(OpenDIAFastaLibrary_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIAFastaLibrary_test COMMAND OpenDIAFastaLibrary_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIAFastaLibrary_test_data)
