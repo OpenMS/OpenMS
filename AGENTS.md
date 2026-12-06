@@ -372,6 +372,7 @@ void MyClass::process(const MSSpectrum& spectrum)
   - Streams: `std::ifstream in(to_path(filename));` (also for `ofstream`/`fstream` and `.open()`), never `std::ifstream in(filename)` or `filename.c_str()`.
   - `std::filesystem::path`: build it with `to_path(filename)` (`OpenMS/SYSTEM/PathUtils.h`), never from a `std::string` directly or implicitly (`fs::path p = filename;`, passing a string to a function taking `const fs::path&`); convert back with `from_path()`/`from_path_generic()`, never `path::string()`/`generic_string()`.
   - C APIs: `PathUtils::fopen()` instead of `fopen()`, `PathUtils::getEnv()` instead of `getenv()`; for third-party libraries that take `const char*` paths, use their wide-character variant on Windows (e.g. `gzopen_w`), as the existing callers do.
+  - File names written into a file that another program reads (e.g. the parameter file of a search engine): `PathUtils::forExternalProgram(name)` if that program reads them in the ANSI code page, as native Windows programs do (e.g. Comet). File names on its command line need nothing: `ExternalProcess` passes them as UTF-16.
   - New file formats or readers/writers: add a store/load case with a non-ASCII file name to `UnicodeFileNames_test` (the Windows class tests run without the UTF-8 manifest, so they catch narrow-API use).
 - Use `Size`/`SignedSize` for STL `.size()` values.
 - Avoid pointers; prefer references.

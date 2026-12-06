@@ -1316,10 +1316,12 @@ namespace OpenMS::Math
       file << "set y2tics";
       file << "set key off";
       // important: use single quotes for paths, since otherwise backslashes will not be accepted on Windows!
-      file << "set output '" + out_plot + "_target_decoy.pdf'";
-      std::string plot = "plot '" + out_plot + "_target_decoy_scores.txt' using 1:2 with boxes, '"
-                         + out_plot + "_target_decoy_scores.txt' using 1:3 with boxes fill solid 0.8 noborder, '"
-                         + out_plot + "_target_decoy_scores.txt' using 1:4 with lines axes x1y2";
+      // gnuplot reads the file names in the script in the code page of the system
+      const std::string out_plot_gnuplot = PathUtils::forExternalProgram(out_plot);
+      file << "set output '" + out_plot_gnuplot + "_target_decoy.pdf'";
+      std::string plot = "plot '" + out_plot_gnuplot + "_target_decoy_scores.txt' using 1:2 with boxes, '"
+                         + out_plot_gnuplot + "_target_decoy_scores.txt' using 1:3 with boxes fill solid 0.8 noborder, '"
+                         + out_plot_gnuplot + "_target_decoy_scores.txt' using 1:4 with lines axes x1y2";
       if (mixture)
       {
         plot += ", " + ((this)->*(getNegativeGnuplotFormula_))(getIncorrectlyAssignedFitResult()) + "* " + StringUtils::toStr(getNegativePrior());

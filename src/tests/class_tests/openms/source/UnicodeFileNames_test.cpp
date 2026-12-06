@@ -28,6 +28,7 @@
 #include <OpenMS/FORMAT/FeatureMapArrowIO.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/FileTypes.h>
+#include <OpenMS/FORMAT/MzIdentMLFile.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/FORMAT/ParamXMLFile.h>
 #include <OpenMS/FORMAT/SqMassFile.h>
@@ -37,6 +38,8 @@
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
+#include <OpenMS/METADATA/PeptideIdentificationList.h>
+#include <OpenMS/METADATA/ProteinIdentification.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -45,11 +48,32 @@
 #include <system_error>
 #include <vector>
 
+#ifdef OPENMS_WINDOWSPLATFORM
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#endif
+
 using namespace OpenMS;
 using namespace std;
 
 namespace
 {
+#ifdef OPENMS_WINDOWSPLATFORM
+  /// the ANSI code page of the system locale, e.g. 1252 (asked from Windows in another way than the code under test does)
+  unsigned int systemAnsiCodePage()
+  {
+    DWORD code_page = 0;
+    GetLocaleInfoW(LOCALE_SYSTEM_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                   reinterpret_cast<LPWSTR>(&code_page), sizeof(code_page) / sizeof(wchar_t));
+    return code_page;
+  }
+#endif
+
   /// UTF-8 literal (u8"...", char8_t since C++20) as a std::string holding the same bytes
   std::string utf8(const char8_t* s)
   {
@@ -455,6 +479,66 @@ START_SECTION([EXTRA] FeatureMapArrowIO (Parquet): exportToParquet and importFro
   TEST_REAL_SIMILAR(fm2[0].getRT(), 100.0)
   TEST_REAL_SIMILAR(fm2[0].getMZ(), 500.25)
   TEST_EQUAL(fm2[0].getCharge(), 2)
+}
+END_SECTION
+
+START_SECTION([EXTRA] MzIdentMLFile: load / store / load)
+{
+  const std::string fn_mzid = dir + "/" + utf8(u8"\u9274\u5b9a \u00e4.mzid");
+  const std::string fn_mzid_copy = dir + "/" + utf8(u8"\u9274\u5b9a \u00f6 copy.mzid");
+  TEST_EQUAL(fsCopy(OPENMS_GET_TEST_DATA_PATH("MzIdentMLFile_msgf_mini.mzid"), fn_mzid), true)
+
+  std::vector<ProteinIdentification> proteins;
+  PeptideIdentificationList peptides;
+  MzIdentMLFile().load(fn_mzid, proteins, peptides);
+  TEST_EQUAL(proteins.empty(), false)
+  TEST_EQUAL(peptides.empty(), false)
+
+  MzIdentMLFile().store(fn_mzid_copy, proteins, peptides);
+  TEST_EQUAL(File::exists(fn_mzid_copy), true)
+  std::vector<ProteinIdentification> proteins_copy;
+  PeptideIdentificationList peptides_copy;
+  MzIdentMLFile().load(fn_mzid_copy, proteins_copy, peptides_copy);
+  TEST_EQUAL(proteins_copy.size(), proteins.size())
+  TEST_EQUAL(peptides_copy.size(), peptides.size())
+}
+END_SECTION
+
+START_SECTION([EXTRA] PathUtils::forExternalProgram / to_path: file names in the code page of the system)
+{
+  // ASCII names are the same in every code page
+  TEST_STRING_EQUAL(PathUtils::forExternalProgram("C:/data/file 1.mzML"), "C:/data/file 1.mzML")
+  TEST_STRING_EQUAL(PathUtils::forExternalProgram(""), "")
+
+  // Thai, Hebrew and CJK characters: no ANSI code page has all of them, so the name stays UTF-8 everywhere
+  const std::string mixed = utf8(u8"\u0e01\u05d0\u516d.txt");
+  TEST_STRING_EQUAL(PathUtils::forExternalProgram(mixed), mixed)
+
+  // "Mueller_aou" with umlauts: in the code page of the system on Windows (if it has them), UTF-8 elsewhere.
+  // Both name the same file, also for OpenMS: it reads a name that is not UTF-8 in that code page.
+  const std::string latin = utf8(u8"UnicodeFileNames_test_M\u00fcller_\u00e4\u00f6\u00fc.txt");
+  const std::string latin_external = PathUtils::forExternalProgram(latin);
+  TEST_EQUAL(to_path(latin_external) == to_path(latin), true)
+  {
+    std::ofstream os(to_path(latin));
+    os << "content";
+  }
+  TEST_EQUAL(File::exists(latin), true)
+  TEST_EQUAL(File::exists(latin_external), true)
+  TEST_EQUAL(File::remove(latin), true)
+#ifdef OPENMS_WINDOWSPLATFORM
+  if (systemAnsiCodePage() == 1252) // Western European, e.g. on the CI machines
+  {
+    const std::string latin_1252 = "UnicodeFileNames_test_M\xFCller_\xE4\xF6\xFC.txt";
+    TEST_STRING_EQUAL(latin_external, latin_1252)
+    TEST_EQUAL(to_path(latin_1252) == to_path(latin), true)
+  }
+#else
+  TEST_STRING_EQUAL(latin_external, latin)
+#endif
+
+  // bytes that are a file name in no encoding: no exception
+  TEST_EQUAL(File::exists("UnicodeFileNames_test_\xFF\xFE\x81.txt"), false)
 }
 END_SECTION
 

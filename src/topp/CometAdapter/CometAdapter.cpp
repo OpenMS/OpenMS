@@ -317,7 +317,8 @@ protected:
     os << comet_version << "\n";              // required as first line in the param file
     os << "# Comet MS/MS search engine parameters file.\n";
     os << "# Everything following the '#' symbol is treated as a comment.\n";
-    os << "database_name = " << getStringOption_("database") << "\n";
+    // Comet reads the file name in the code page of the system
+    os << "database_name = " << PathUtils::forExternalProgram(getStringOption_("database")) << "\n";
     os << "decoy_search = " << 0 << "\n";                                               // 0=no (default), 1=concatenated search, 2=separate search
     os << "peff_format = 0\n";                                                          // 0=no (normal fasta, default), 1=PEFF PSI-MOD, 2=PEFF Unimod
     os << "peff_obo =\n";                                                               // path to PSI Mod or Unimod OBO file

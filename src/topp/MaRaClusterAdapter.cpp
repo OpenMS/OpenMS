@@ -322,8 +322,10 @@ protected:
     map<std::string,Int> filename_to_file_idx;
     Int file_idx = 0;
     for (StringList::const_iterator fit = in_list.begin(); fit != in_list.end(); ++fit, ++file_idx) {
-      filename_to_file_idx[*fit] = file_idx;
-      os << *fit;
+      // MaRaCluster reads the file names in the code page of the system, and reports the clusters by these names
+      const std::string listed_name = PathUtils::forExternalProgram(*fit);
+      filename_to_file_idx[listed_name] = file_idx;
+      os << listed_name;
       if (fit + 1 != in_list.end())
       {
         os << endl;
