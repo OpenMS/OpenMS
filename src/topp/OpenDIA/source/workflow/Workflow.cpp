@@ -729,7 +729,7 @@ namespace OpenMS::OpenDIA
 
   // ------------------------------------------------------------------------------------------------ run
 
-  RunAnalysis::RunAnalysis(AnalysisLibrary& library, RunOptions options, Log log) :
+  RunAnalysis::RunAnalysis(const AnalysisLibrary& library, RunOptions options, Log log) :
     library_(library), options_(std::move(options)), log_(std::move(log))
   {
   }

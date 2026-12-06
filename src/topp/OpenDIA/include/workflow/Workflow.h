@@ -243,7 +243,7 @@ namespace OpenMS::OpenDIA
   {
   public:
     using Log = std::function<void(const std::string&)>;
-    RunAnalysis(AnalysisLibrary& library, RunOptions options, Log log = {});
+    RunAnalysis(const AnalysisLibrary& library, RunOptions options, Log log = {});
 
     /// Analyse one run (raw, mzML, ...). The library is calibrated for each run on the fly (it is not changed).
     RunResult run(const std::string& path);
@@ -298,7 +298,7 @@ namespace OpenMS::OpenDIA
                                                      const std::vector<std::uint32_t>& folds, double tolerance_s,
                                                      const std::string& label, const Log& say);
 
-    AnalysisLibrary& library_;
+    const AnalysisLibrary& library_;
     RunOptions options_;
     Log log_;
     std::unique_ptr<SpectrumCache> cache_; ///< Only during run().
