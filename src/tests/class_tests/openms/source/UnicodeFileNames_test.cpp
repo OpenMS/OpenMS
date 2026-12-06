@@ -30,6 +30,8 @@
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/MzIdentMLFile.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
+#include <OpenMS/FORMAT/MzQC.h>
+#include <OpenMS/FORMAT/MzQCFile.h>
 #include <OpenMS/FORMAT/ParamXMLFile.h>
 #include <OpenMS/FORMAT/SqMassFile.h>
 #include <OpenMS/FORMAT/TextFile.h>
@@ -501,6 +503,25 @@ START_SECTION([EXTRA] MzIdentMLFile: load / store / load)
   MzIdentMLFile().load(fn_mzid_copy, proteins_copy, peptides_copy);
   TEST_EQUAL(proteins_copy.size(), proteins.size())
   TEST_EQUAL(peptides_copy.size(), peptides.size())
+}
+END_SECTION
+
+START_SECTION([EXTRA] MzQCFile: load / store / load)
+{
+  const std::string fn_mzqc = dir + "/" + utf8(u8"\u8d28\u91cf \u00e4.mzQC");
+  const std::string fn_mzqc_copy = dir + "/" + utf8(u8"\u8d28\u91cf \u00f6 copy.mzQC");
+  TEST_EQUAL(fsCopy(OPENMS_GET_TEST_DATA_PATH("MzQCFile_intro_run.mzQC"), fn_mzqc), true)
+
+  MzQC mzqc;
+  MzQCFile().load(fn_mzqc, mzqc);
+  TEST_EQUAL(mzqc.run_qualities.size(), 1)
+
+  MzQCFile().store(fn_mzqc_copy, mzqc); // written to a temporary file next to it, which is then renamed
+  TEST_EQUAL(File::exists(fn_mzqc_copy), true)
+  MzQC mzqc_copy;
+  MzQCFile().load(fn_mzqc_copy, mzqc_copy);
+  TEST_EQUAL(mzqc_copy.run_qualities.size(), 1)
+  TEST_STRING_EQUAL(mzqc_copy.description, mzqc.description)
 }
 END_SECTION
 

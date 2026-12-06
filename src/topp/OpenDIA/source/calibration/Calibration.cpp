@@ -12,6 +12,7 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <nlohmann/json.hpp>
 
@@ -1995,11 +1996,11 @@ namespace OpenMS::OpenDIA
     }
     // rename() replaces an existing file in one step (also on Windows), so a failure keeps the previous sidecar.
     std::error_code error;
-    std::filesystem::rename(temporary, path, error);
+    std::filesystem::rename(to_path(temporary), to_path(path), error);
     if (error)
     {
       std::error_code ignored;
-      std::filesystem::remove(temporary, ignored);
+      std::filesystem::remove(to_path(temporary), ignored);
       throw std::runtime_error("Could not replace calibration Parquet " + path + ": " + error.message());
     }
   }

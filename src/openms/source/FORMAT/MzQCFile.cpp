@@ -979,7 +979,7 @@ namespace OpenMS
     {
       throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
-    std::ifstream is(filename, std::ios::binary);
+    std::ifstream is(to_path(filename), std::ios::binary);
     if (File::isDirectory(filename) || !File::readable(filename) || !is)
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -1037,7 +1037,7 @@ namespace OpenMS
 
     // write a temporary file next to the destination and replace the destination only once it is complete
     const std::string tmp = filename + "." + File::getUniqueName(false) + ".tmp";
-    std::ofstream os(tmp, std::ios::binary);
+    std::ofstream os(to_path(tmp), std::ios::binary);
     if (!os)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -1050,7 +1050,7 @@ namespace OpenMS
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
     std::error_code ec;
-    std::filesystem::rename(tmp, filename, ec); // replaces an existing file in one step on POSIX
+    std::filesystem::rename(to_path(tmp), to_path(filename), ec); // replaces an existing file in one step on POSIX
     if (ec && !File::rename(tmp, filename, true, false))
     {
       File::remove(tmp);
