@@ -28,6 +28,13 @@ with `ToolHandler`, as OpenMS does: `TestExternalCodeTool` is declared with `ope
 `share/OpenMS/TOOLS` by default), and the tool starts only when `ToolHandler` lists it
 (`TOPPBase` refuses an unregistered tool).
 
+The CMake package also names the build settings of OpenMS, `OPENMS_BUILD_SETTINGS_FILE`
+(`OpenMSBuildSettings.cmake`, part of the core layer), which `find_package()` does not include: a project that
+compiles the way OpenMS does (an add-on such as OpenMS-TOPP-GUI) includes it, which stops configuration on a
+compiler older than OpenMS supports and provides `openms_add_library_compiler_flags()` and
+`openms_add_executable_compiler_flags()`, the language standard, warning and platform flags of OpenMS;
+`TestExternalCodeCLI` is compiled with them.
+
 It also serves as the test that the CMake package of an OpenMS installation works: when OpenMS is
 configured with `-DOPENMS_TEST_INSTALLED_CONSUMER=ON` (on in the CI presets), the CTest tests
 `TestExternalCode_*` install the development components (core and CLI layer, class-test framework) into

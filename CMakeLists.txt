@@ -487,7 +487,9 @@ include(cmake/min_compiler_versions.cmake)
 # package needs to compile against OpenMS is a usage requirement of the library
 # targets (target_compile_features/definitions/options with PUBLIC or INTERFACE
 # scope), which the exported targets in OpenMSTargets.cmake carry;
-# OpenMSConfig.cmake exports no flag variables.
+# OpenMSConfig.cmake exports no flag variables. A project that wants the flags of the
+# OpenMS build itself (an add-on such as OpenMS-TOPP-GUI) includes this file, as installed
+# with the package, through OPENMS_BUILD_SETTINGS_FILE (cmake/OpenMSBuildSettings.cmake).
 include(cmake/compiler_flags.cmake)
 
 # Visibility settings
