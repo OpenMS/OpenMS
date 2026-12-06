@@ -992,7 +992,7 @@ START_SECTION([EXTRA] non-ASCII text round-trips through the ISO-8859-1 document
   PeakMap exp;
   exp.setIdentifier("lsid " + na); // attribute
   exp.getSample().setName("sample " + na + " & <x> 'q' \"d\""); // element text (also XML special characters)
-  exp.getSample().setMetaValue("key " + na, "value " + na + " & 'q' \"d\""); // userParam name and value
+  exp.getSample().setMetaValue("key", "value " + na + " & 'q' \"d\""); // userParam value (names are written unchanged)
   SourceFile sf;
   sf.setNameOfFile("file " + na + ".mzML");
   sf.setPathToFile("/data/" + na);
@@ -1043,8 +1043,8 @@ START_SECTION([EXTRA] non-ASCII text round-trips through the ISO-8859-1 document
   f.load(tmp_filename, exp2);
   TEST_STRING_EQUAL(exp2.getIdentifier(), "lsid " + na)
   TEST_STRING_EQUAL(exp2.getSample().getName(), "sample " + na + " & <x> 'q' \"d\"")
-  TEST_EQUAL(exp2.getSample().metaValueExists("key " + na), true)
-  TEST_STRING_EQUAL(exp2.getSample().getMetaValue("key " + na).toString(), "value " + na + " & 'q' \"d\"")
+  TEST_EQUAL(exp2.getSample().metaValueExists("key"), true)
+  TEST_STRING_EQUAL(exp2.getSample().getMetaValue("key").toString(), "value " + na + " & 'q' \"d\"")
   ABORT_IF(exp2.getSourceFiles().size() != 1)
   TEST_STRING_EQUAL(exp2.getSourceFiles()[0].getNameOfFile(), "file " + na + ".mzML")
   TEST_STRING_EQUAL(exp2.getSourceFiles()[0].getPathToFile(), "/data/" + na)

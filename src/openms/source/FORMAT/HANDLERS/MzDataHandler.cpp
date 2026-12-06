@@ -1588,7 +1588,7 @@ namespace OpenMS::Internal
         {
           std::ostringstream value;
           value << meta.getMetaValue(*it);
-          os << std::string(indent, '\t') << "<userParam name=\"" << writeXMLEscapeASCII(*it) << "\" value=\"" << writeXMLEscapeASCII(value.str()) << "\"/>\n";
+          os << std::string(indent, '\t') << "<userParam name=\"" << *it << "\" value=\"" << writeXMLEscapeASCII(value.str()) << "\"/>\n";
         }
       }
     }

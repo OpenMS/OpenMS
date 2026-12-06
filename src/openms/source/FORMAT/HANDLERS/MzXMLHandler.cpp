@@ -1156,7 +1156,7 @@ namespace OpenMS::Internal
       {
         if (key[0] != '#') // internally used meta info start with '#'
         {
-          os << std::string(indent, '\t') << "<" << tag << " name=\"" << writeXMLEscapeASCII(key) << "\" value=\"" << writeXMLEscapeASCII(StringUtils::toStr(meta.getMetaValue(key))) << "\"/>\n";
+          os << std::string(indent, '\t') << "<" << tag << " name=\"" << key << "\" value=\"" << writeXMLEscapeASCII(StringUtils::toStr(meta.getMetaValue(key))) << "\"/>\n";
         }
       }
     }

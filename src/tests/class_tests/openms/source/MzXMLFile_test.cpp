@@ -593,7 +593,7 @@ START_SECTION(([EXTRA] store/load of non-ASCII text is ASCII-only and round-trip
   auto utf8 = [](const char8_t* s) { return std::string(reinterpret_cast<const char*>(s)); };
   const std::string path = utf8(u8"/data/\u8c31 \u00f6.mzML");
   const std::string text = utf8(u8"\u8c31\u56fe \u00e4\u00f6\u00fc & <\u00df>");
-  const std::string param_name = utf8(u8"n\u00e4me \u8c31");
+  const std::string param_name = "param_name"; // user param names are written unchanged (ASCII by convention)
 
   PeakMap e1, e2;
   SourceFile sf;

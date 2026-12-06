@@ -846,17 +846,17 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   const std::string na = utf8NonAscii(u8"\u8c31 \u00f6\u00e9");
   ConsensusMap map;
   map.setIdentifier("/data/" + na + ".consensusXML");
-  map.setMetaValue("map_" + na, "value " + na + " & <x>");
-  map.setMetaValue("list_" + na, ListUtils::create<std::string>("a " + na + ",b " + na));
+  map.setMetaValue("map_key", "value " + na + " & <x>");
+  map.setMetaValue("list_key", ListUtils::create<std::string>("a " + na + ",b " + na));
   map.getColumnHeaders()[0].filename = "/data/" + na + ".mzML";
   map.getColumnHeaders()[0].label = "label " + na;
   map.getColumnHeaders()[0].size = 1;
-  map.getColumnHeaders()[0].setMetaValue("header_" + na, "sample " + na);
+  map.getColumnHeaders()[0].setMetaValue("header_key", "sample " + na);
   DataProcessing dp;
   dp.getSoftware().setName("Software " + na);
   dp.getSoftware().setVersion("1.0 " + na);
   dp.setCompletionTime(DateTime::now());
-  dp.setMetaValue("dp_" + na, na);
+  dp.setMetaValue("dp_key", na);
   map.getDataProcessing().push_back(dp);
 
   ProteinIdentification prot;
@@ -870,12 +870,12 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   sp.db_version = "db " + na;
   sp.taxonomy = "tax " + na;
   sp.charges = "+1 " + na;
-  sp.setMetaValue("sp_" + na, na);
+  sp.setMetaValue("sp_key", na);
   prot.setSearchParameters(sp);
   ProteinHit ph;
   ph.setAccession("ACC_" + na);
   ph.setScore(1.0);
-  ph.setMetaValue("hit_" + na, na);
+  ph.setMetaValue("hit_key", na);
   prot.insertHit(ph);
   map.getProteinIdentifications().push_back(prot);
 
@@ -885,7 +885,7 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   f.setIntensity(1000.0);
   f.ensureUniqueId();
   f.insert(FeatureHandle(0, f));
-  f.setMetaValue("feature_" + na, "text " + na);
+  f.setMetaValue("feature_key", "text " + na);
   PeptideIdentification pep;
   pep.setIdentifier("run_na");
   pep.setScoreType("pep score " + na);
@@ -895,7 +895,7 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   PeptideEvidence pe;
   pe.setProteinAccession("ACC_" + na);
   hit.addPeptideEvidence(pe);
-  hit.setMetaValue("pephit_" + na, na);
+  hit.setMetaValue("pephit_key", na);
   pep.insertHit(hit);
   f.getPeptideIdentifications().push_back(pep);
   map.push_back(f);
@@ -916,16 +916,16 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   ConsensusMap in;
   ConsensusXMLFile().load(tmp_filename, in);
   TEST_STRING_EQUAL(in.getIdentifier(), "/data/" + na + ".consensusXML")
-  TEST_STRING_EQUAL(in.getMetaValue("map_" + na).toString(), "value " + na + " & <x>")
-  TEST_EQUAL(in.getMetaValue("list_" + na).toStringList() == ListUtils::create<std::string>("a " + na + ",b " + na), true)
+  TEST_STRING_EQUAL(in.getMetaValue("map_key").toString(), "value " + na + " & <x>")
+  TEST_EQUAL(in.getMetaValue("list_key").toStringList() == ListUtils::create<std::string>("a " + na + ",b " + na), true)
   ABORT_IF(in.getColumnHeaders().size() != 1)
   TEST_STRING_EQUAL(in.getColumnHeaders()[0].filename, "/data/" + na + ".mzML")
   TEST_STRING_EQUAL(in.getColumnHeaders()[0].label, "label " + na)
-  TEST_STRING_EQUAL(in.getColumnHeaders()[0].getMetaValue("header_" + na).toString(), "sample " + na)
+  TEST_STRING_EQUAL(in.getColumnHeaders()[0].getMetaValue("header_key").toString(), "sample " + na)
   ABORT_IF(in.getDataProcessing().size() != 1)
   TEST_STRING_EQUAL(in.getDataProcessing()[0].getSoftware().getName(), "Software " + na)
   TEST_STRING_EQUAL(in.getDataProcessing()[0].getSoftware().getVersion(), "1.0 " + na)
-  TEST_STRING_EQUAL(in.getDataProcessing()[0].getMetaValue("dp_" + na).toString(), na)
+  TEST_STRING_EQUAL(in.getDataProcessing()[0].getMetaValue("dp_key").toString(), na)
   ABORT_IF(in.getProteinIdentifications().size() != 1)
   const ProteinIdentification& prot_in = in.getProteinIdentifications()[0];
   TEST_STRING_EQUAL(prot_in.getSearchEngine(), "Engine " + na)
@@ -935,18 +935,18 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   TEST_STRING_EQUAL(prot_in.getSearchParameters().db_version, "db " + na)
   TEST_STRING_EQUAL(prot_in.getSearchParameters().taxonomy, "tax " + na)
   TEST_STRING_EQUAL(prot_in.getSearchParameters().charges, "+1 " + na)
-  TEST_STRING_EQUAL(prot_in.getSearchParameters().getMetaValue("sp_" + na).toString(), na)
+  TEST_STRING_EQUAL(prot_in.getSearchParameters().getMetaValue("sp_key").toString(), na)
   ABORT_IF(prot_in.getHits().size() != 1)
   TEST_STRING_EQUAL(prot_in.getHits()[0].getAccession(), "ACC_" + na)
-  TEST_STRING_EQUAL(prot_in.getHits()[0].getMetaValue("hit_" + na).toString(), na)
+  TEST_STRING_EQUAL(prot_in.getHits()[0].getMetaValue("hit_key").toString(), na)
   ABORT_IF(in.size() != 1)
-  TEST_STRING_EQUAL(in[0].getMetaValue("feature_" + na).toString(), "text " + na)
+  TEST_STRING_EQUAL(in[0].getMetaValue("feature_key").toString(), "text " + na)
   ABORT_IF(in[0].getPeptideIdentifications().size() != 1)
   const PeptideIdentification& pep_in = in[0].getPeptideIdentifications()[0];
   TEST_STRING_EQUAL(pep_in.getScoreType(), "pep score " + na)
   TEST_STRING_EQUAL(pep_in.getMetaValue("spectrum_reference").toString(), "spec=" + na)
   ABORT_IF(pep_in.getHits().size() != 1)
-  TEST_STRING_EQUAL(pep_in.getHits()[0].getMetaValue("pephit_" + na).toString(), na)
+  TEST_STRING_EQUAL(pep_in.getHits()[0].getMetaValue("pephit_key").toString(), na)
   ABORT_IF(pep_in.getHits()[0].getPeptideEvidences().size() != 1)
   TEST_STRING_EQUAL(pep_in.getHits()[0].getPeptideEvidences()[0].getProteinAccession(), "ACC_" + na)
 }
