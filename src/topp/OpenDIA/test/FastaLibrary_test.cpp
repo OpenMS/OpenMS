@@ -231,13 +231,29 @@ namespace
 
   void panelAndSelectionTests()
   {
-    // The final panel needs 5 of the top 6 fragments, and the final library must hold at least 5.
+    // The final panel needs 5 of the top 6 fragments, at least min_count, and the final library must hold at least 5.
     {
       P::FragmentOptions f;
       f.count = 12;
+      f.min_count = 3;
       require(!P::panelFragmentsOk(4, f) && P::panelFragmentsOk(5, f) && P::panelFragmentsOk(6, f), "panelFragmentsOk counts survey fragments");
+      f.min_count = 6;
+      require(!P::panelFragmentsOk(5, f) && P::panelFragmentsOk(6, f), "panelFragmentsOk needs min_count final fragments");
+      f.min_count = 8;
+      require(!P::panelFragmentsOk(7, f) && P::panelFragmentsOk(8, f), "panelFragmentsOk counts side-file fragments for min_count");
+      f.min_count = 3;
       f.count = 4;
       require(!P::panelFragmentsOk(6, f), "panelFragmentsOk needs 5 final fragments");
+    }
+    // selectPanelPairs: only eligible pairs, by statistic, also pairs with statistic 0 to fill the panel.
+    {
+      const std::vector<double> statistic{0.9, 0.0, 0.5, 0.0, 0.8, 0.0};
+      const std::vector<std::uint64_t> tie{6, 5, 4, 3, 2, 1};
+      const std::vector<bool> eligible{false, true, true, true, true, false};
+      require(P::selectPanelPairs(statistic, tie, eligible, 2) == std::vector<std::uint32_t>{2, 4}, "selectPanelPairs takes the best eligible pairs");
+      require(P::selectPanelPairs(statistic, tie, eligible, 3) == std::vector<std::uint32_t>{2, 3, 4},
+              "selectPanelPairs fills with eligible statistic-0 pairs (ties by tie)");
+      require(P::selectPanelPairs(statistic, tie, eligible, 9) == std::vector<std::uint32_t>{1, 2, 3, 4}, "selectPanelPairs keeps only eligible pairs");
     }
     P::CandidateSet set;
     // 10 pairs: even k eligible (charge 2, unmodified, no missed cleavage, length 10); RT descending in k.

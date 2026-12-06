@@ -516,6 +516,29 @@ namespace OpenMS::OpenDIA::Preparation
     return pairs;
   }
 
+  std::vector<std::uint32_t> selectPanelPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie,
+                                              const std::vector<bool>& eligible, std::size_t keep)
+  {
+    if (eligible.size() != statistic.size() || tie.size() != statistic.size())
+      invalid("selectPanelPairs: one statistic, tie and eligibility per pair", std::to_string(statistic.size()));
+    std::vector<std::uint32_t> pairs;
+    for (std::uint32_t k = 0; k < statistic.size(); ++k)
+      if (eligible[k]) pairs.push_back(k);
+    const auto better = [&](std::uint32_t a, std::uint32_t b)
+    {
+      if (statistic[a] != statistic[b]) return statistic[a] > statistic[b];
+      if (tie[a] != tie[b]) return tie[a] < tie[b];
+      return a < b;
+    };
+    if (pairs.size() > keep)
+    {
+      std::nth_element(pairs.begin(), pairs.begin() + static_cast<std::ptrdiff_t>(keep), pairs.end(), better);
+      pairs.resize(keep);
+    }
+    std::sort(pairs.begin(), pairs.end());
+    return pairs;
+  }
+
   std::vector<double> pooledStatistic(const std::vector<double>& statistic, const std::vector<std::string>& sequence,
                                       const std::vector<std::vector<std::string>>& proteins, double protein_weight)
   {
@@ -817,9 +840,12 @@ namespace OpenMS::OpenDIA::Preparation
     return it == meta.end() ? 0 : static_cast<std::size_t>(std::stoull(it->second));
   }
 
-  bool panelFragmentsOk(std::size_t survey_fragments, const FragmentOptions& fragments)
+  bool panelFragmentsOk(std::size_t fragments_available, const FragmentOptions& fragments)
   {
-    return std::min({survey_fragments, fragments.count, PANEL_FRAGMENTS}) >= PANEL_MIN_FRAGMENTS;
+    // The final library keeps the top `count` (writeFinalLibrary), and drops a pair below max(1, min_count).
+    const std::size_t final_fragments = std::min(fragments_available, fragments.count);
+    return std::min(final_fragments, PANEL_FRAGMENTS) >= PANEL_MIN_FRAGMENTS &&
+           final_fragments >= std::max<std::size_t>(1, fragments.min_count);
   }
 
   FinalLibraryStats writeFinalLibrary(const std::string& survey, const std::function<bool(std::size_t)>& keep,

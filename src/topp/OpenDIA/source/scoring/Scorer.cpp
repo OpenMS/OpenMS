@@ -530,9 +530,14 @@ namespace OpenMS::OpenDIA
     }
     std::uint8_t n_folds = 0;
     for (std::uint32_t r : comp.winners) n_folds = std::max<std::uint8_t>(n_folds, in.fold[r] + 1);
+    // A fold without decoy winners has no decoy evidence, and tailCompetition cannot calibrate it. Its pairs do not
+    // compete, so the q-values, the round selection of gbmRescore and the calibrated score agree on the folds.
+    std::vector<std::uint8_t> has_decoy(n_folds, 0);
+    for (std::uint32_t r : comp.winners)
+      if (in.decoy[r]) has_decoy[in.fold[r]] = 1;
     std::vector<std::vector<std::uint32_t>> by_fold(n_folds);
     for (std::uint32_t b : pair_best)
-      if (b != NONE) by_fold[in.fold[b]].push_back(b);
+      if (b != NONE && has_decoy[in.fold[b]]) by_fold[in.fold[b]].push_back(b);
     for (auto& v : by_fold)
     {
       std::sort(v.begin(), v.end(), [&](std::uint32_t a, std::uint32_t b)
@@ -624,6 +629,7 @@ namespace OpenMS::OpenDIA
     for (std::uint32_t r : comp.winners)
     {
       if (!in.unpaired.empty() && in.unpaired[r]) continue;
+      if (!(c[r] > -1e29f)) continue;  // fold without decoy winners: not calibrated, does not compete
       auto& b = pair_best[in.pair[r]];
       if (b == NONE) { b = r; continue; }
       if (c[r] > c[b] || (c[r] == c[b] && in.decoy[r] && !in.decoy[b])) b = r;

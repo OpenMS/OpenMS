@@ -408,7 +408,7 @@ namespace OpenMS::OpenDIA
         if (log) log(line + "none (no positives or negatives); stopped");
         break;
       }
-      bool constant_fold = false;  // a fold model without a tree gives one score to the whole fold
+      bool constant_fold = false;  // a fold model without a split gives one score to the whole fold
       for (std::uint8_t f = 0; f < n_folds; ++f)
       {
         std::vector<std::uint32_t> fp, fn;
@@ -437,7 +437,8 @@ namespace OpenMS::OpenDIA
         HistGBM model;
         if (!fp.empty() && !fn.empty() && !tr.empty()) model.fit(in.features.data(), d, tr, va, label, weight, go);
         else model.init = 0.0;
-        constant_fold = constant_fold || model.trees.empty();
+        constant_fold = constant_fold || std::none_of(model.trees.begin(), model.trees.end(), [](const auto& t)
+                                                       { return std::any_of(t.begin(), t.end(), [](const auto& node) { return node.feature >= 0; }); });
         line += (f ? "/" : "") + std::to_string(model.trees.size());
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
@@ -446,7 +447,7 @@ namespace OpenMS::OpenDIA
       if (constant_fold)
       {
         // The competition in that fold would have no order. The round is discarded and the last kept score stays.
-        if (log) log(line + ", a fold has no tree, discarded, stop");
+        if (log) log(line + ", a fold model has no split, discarded, stop");
         break;
       }
       prev = std::move(s);

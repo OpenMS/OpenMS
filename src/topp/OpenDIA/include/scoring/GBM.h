@@ -95,7 +95,7 @@ namespace OpenMS::OpenDIA
     all rows of the top `hard_fraction` decoy precursors of each fold ranked by their winner score (hardNegatives). Per fold
     a HistGBM is trained on the other folds (negatives subsampled to at most 1.5 M, positive weight n_neg / n_pos,
     validation rows by pair_hash % 100 < 10) and scores its fold by the raw margin. A round is kept only if it gives more
-    target winners at q <= `positive_q` than the last kept score and every fold model has a tree. The first round that
+    target winners at q <= `positive_q` than the last kept score and every fold model has a split. The first round that
     does not stops the rounds.
     Finally each precursor keeps its best window, the score is the per-fold decoy tail value of
     CrossFitScorer::tailCompetition and the q-value comes from perFoldCompetition. Only score and q_value are filled.

@@ -50,7 +50,7 @@ Per run:
      trained on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors of each fold. Each fold has
      its own model, so targets and decoys compete inside each fold (q = (D + 1) / T per fold), not across folds, and the
      hard decoys are also selected inside each fold. A round is kept only if it gives more targets at q ≤ 0.01 than the
-     last kept score and every fold model has a tree. Its scores and q-values are final.
+     last kept score and every fold model has a split. Its scores and q-values are final.
 7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed
    q ≤ 0.01. `-report:q` does not change this cut. Then steps 2-6 run again with corrected RTs and a narrower RT
    window (`-calibration:no_rt_refine` skips it, about half the wall time). The second pass adds four claim-competition

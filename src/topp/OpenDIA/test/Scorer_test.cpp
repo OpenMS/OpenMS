@@ -340,6 +340,15 @@ int main()
     for (std::uint32_t r = 0; r < in.rows() && skipped; ++r)
       if (in.fold[r] == 2 && c[r] > -1e29f) skipped = false;
     check(skipped, "tailCompetition leaves a fold without decoy winners at NOT_KEPT");
+    bool absent = true;
+    if (!threw)
+    {
+      const auto tail = CrossFitScorer::tailCompetition(in, s);
+      for (std::uint32_t r : tail.ranked) absent = absent && in.fold[r] != 2;
+    }
+    const auto per = CrossFitScorer::perFoldCompetition(in, s);
+    for (std::uint32_t r : per.ranked) absent = absent && in.fold[r] != 2;
+    check(absent, "a fold without decoy winners competes in neither tailCompetition nor perFoldCompetition");
   }
 
   // 6. Input validation.

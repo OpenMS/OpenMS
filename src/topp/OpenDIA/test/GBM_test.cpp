@@ -222,6 +222,74 @@ int main()
     check(all.size() == 300 && nall == 300, "hardNegatives with fraction 0 returns every decoy winner");
   }
 
+  // (e) gbmRescore with a fold without decoy windows (fold 2): that fold is not calibrated and gets no accepted q.
+  // No row with a NOT_KEPT score has q < 1, and the other folds still pass targets.
+  {
+    CrossFitScorer::Input in;
+    const std::size_t pairs = 3000, wpp = 2, d = 6;
+    in.dimension = d;
+    std::mt19937_64 rng(11);
+    std::vector<float> weak;
+    for (std::uint32_t pr = 0; pr < pairs; ++pr)
+      for (int dec = 0; dec < 2; ++dec)
+      {
+        if (dec && pr % 3 == 2) continue;  // fold 2: targets only
+        for (std::size_t w = 0; w < wpp; ++w)
+        {
+          const bool signal = !dec && w == 0 && pr % 2 == 0;
+          for (std::size_t j = 0; j < d; ++j) in.features.push_back(nextNoise(rng));
+          if (signal) in.features[in.features.size() - d] += 3.0f;
+          in.precursor.push_back(2 * pr + dec);
+          in.pair.push_back(pr);
+          in.decoy.push_back(static_cast<std::uint8_t>(dec));
+          in.fold.push_back(static_cast<std::uint8_t>(pr % 3));
+          in.pair_hash.push_back(CrossFitScorer::fnv1a("f" + std::to_string(pr)));
+          weak.push_back(in.features[in.features.size() - d] + 0.7f * nextNoise(rng));
+        }
+      }
+    bool threw = false;
+    CrossFitScorer::Result res;
+    try { res = gbmRescore(in, weak, 0.02, 1, 2); } catch (const std::exception&) { threw = true; }
+    check(!threw, "gbmRescore runs with a fold without decoy windows");
+    if (!threw)
+    {
+      bool consistent = true;
+      std::size_t passing = 0, fold2 = 0;
+      for (std::size_t r = 0; r < in.rows(); ++r)
+      {
+        if (!(res.score[r] > -1e29f) && res.q_value[r] < 1.0) consistent = false;
+        fold2 += in.fold[r] == 2 && res.q_value[r] < 1.0;
+        passing += !in.decoy[r] && res.q_value[r] <= 0.01;
+      }
+      check(consistent, "gbmRescore gives no NOT_KEPT row an accepted q-value");
+      check(fold2 == 0, "gbmRescore gives the fold without decoys no q-value");
+      check(passing > 0, "gbmRescore passes targets in the other folds");
+    }
+  }
+
+  // (f) gbmRescore with constant features: no fold model can split, so the first round is discarded.
+  {
+    CrossFitScorer::Input in;
+    const std::size_t pairs = 600, d = 3;
+    in.dimension = d;
+    std::mt19937_64 rng(13);
+    std::vector<float> start;
+    for (std::uint32_t pr = 0; pr < pairs; ++pr)
+      for (int dec = 0; dec < 2; ++dec)
+      {
+        for (std::size_t j = 0; j < d; ++j) in.features.push_back(1.0f);
+        in.precursor.push_back(2 * pr + dec);
+        in.pair.push_back(pr);
+        in.decoy.push_back(static_cast<std::uint8_t>(dec));
+        in.fold.push_back(static_cast<std::uint8_t>(pr % 3));
+        in.pair_hash.push_back(CrossFitScorer::fnv1a("c" + std::to_string(pr)));
+        start.push_back((dec ? 0.0f : (pr % 2 ? 3.0f : 0.0f)) + nextNoise(rng));
+      }
+    bool discarded = false;
+    gbmRescore(in, start, 0.02, 1, 2, [&](const std::string& l) { discarded = discarded || l.find("has no split") != std::string::npos; });
+    check(discarded, "gbmRescore discards a round whose fold model has no split");
+  }
+
   // Optional timing run: OPENDIA_GBM_BENCH_ROWS=<rows> (49 features, OPENDIA_GBM_BENCH_THREADS threads, default 8).
   if (const char* env = std::getenv("OPENDIA_GBM_BENCH_ROWS"))
   {
