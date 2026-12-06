@@ -2144,8 +2144,8 @@ namespace OpenMS
       std::string sdk_path = config.bruker_sdk_path;
       if (sdk_path.empty())
       {
-        const char* env = std::getenv("OPENMS_BRUKER_SDK_PATH");
-        if (env) sdk_path = env;
+        // as UTF-8: std::getenv() returns the ANSI code page on Windows
+        if (const std::optional<std::string> env = PathUtils::getEnv("OPENMS_BRUKER_SDK_PATH")) sdk_path = *env;
       }
 
       if (!sdk_path.empty())
@@ -3550,8 +3550,8 @@ namespace OpenMS
       std::string sdk_path = config.bruker_sdk_path;
       if (sdk_path.empty())
       {
-        const char* env = std::getenv("OPENMS_BRUKER_SDK_PATH");
-        if (env) sdk_path = env;
+        // as UTF-8: std::getenv() returns the ANSI code page on Windows
+        if (const std::optional<std::string> env = PathUtils::getEnv("OPENMS_BRUKER_SDK_PATH")) sdk_path = *env;
       }
       if (!sdk_path.empty())
       {

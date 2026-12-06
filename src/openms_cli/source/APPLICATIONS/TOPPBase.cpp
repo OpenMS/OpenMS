@@ -124,7 +124,7 @@ namespace OpenMS
 
       Only the process's own argv (that of main()) is replaced: TOPPBase::main() may also be given an
       argument list built in code. If the C runtime and CommandLineToArgvW() do not split the command
-      line into the same number of arguments, argv is kept as well.
+      line into the same number of arguments, or an argument has no UTF-8 form, argv is kept as well.
 
       @return The UTF-8 arguments, or std::nullopt if @p argv is to be used as it is (always on other platforms)
     */
@@ -139,17 +139,24 @@ namespace OpenMS
       std::optional<Utf8Arguments> result;
       if (wargc == argc)
       {
-        result.emplace();
-        result->args.reserve(wargc);
-        for (int i = 0; i < wargc; ++i)
+        try
         {
-          result->args.push_back(from_path(std::filesystem::path(wargv[i]))); // UTF-16 -> UTF-8
+          result.emplace();
+          result->args.reserve(wargc);
+          for (int i = 0; i < wargc; ++i)
+          {
+            result->args.push_back(from_path(std::filesystem::path(wargv[i]))); // UTF-16 -> UTF-8
+          }
+          for (const std::string& arg : result->args)
+          {
+            result->argv.push_back(arg.c_str());
+          }
+          result->argv.push_back(nullptr);
         }
-        for (const std::string& arg : result->args)
+        catch (const std::exception&)
         {
-          result->argv.push_back(arg.c_str());
+          result.reset(); // e.g. an unpaired surrogate, which has no UTF-8 form: keep argv
         }
-        result->argv.push_back(nullptr);
       }
       LocalFree(wargv);
       return result;
