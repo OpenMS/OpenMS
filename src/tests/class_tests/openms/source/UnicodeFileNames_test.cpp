@@ -24,6 +24,8 @@
 
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
+#include <OpenMS/SYSTEM/TempFiles.h>
+#include <OpenMS/FORMAT/ExperimentalDesignFile.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/FORMAT/FeatureMapArrowIO.h>
 #include <OpenMS/FORMAT/FileHandler.h>
@@ -35,17 +37,20 @@
 #include <OpenMS/FORMAT/ParamXMLFile.h>
 #include <OpenMS/FORMAT/SqMassFile.h>
 #include <OpenMS/FORMAT/TextFile.h>
+#include <OpenMS/FORMAT/ZipArchiveFile.h>
 #include <OpenMS/DATASTRUCTURES/Param.h>
 #include <OpenMS/KERNEL/Feature.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
+#include <OpenMS/METADATA/ExperimentalDesign.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -525,6 +530,37 @@ START_SECTION([EXTRA] MzQCFile: load / store / load)
 }
 END_SECTION
 
+START_SECTION([EXTRA] ZipArchiveFile: zipDirectory / listEntries / unzipDirectory)
+{
+  // a directory with one file, both with non-ASCII names, packed into an archive with a non-ASCII name
+  const std::string zip_source_dir = dir + "/" + utf8(u8"\u538b\u7f29 \u00e4");
+  const std::string entry_name = utf8(u8"\u6587\u4ef6 \u00f6.txt");
+  const std::string fn_zip = dir + "/" + utf8(u8"\u538b\u7f29 \u00fc.zip");
+  TEST_EQUAL(File::makeDir(zip_source_dir), true)
+  {
+    std::ofstream os(to_path(zip_source_dir + "/" + entry_name), std::ios::binary);
+    os << "zipped content";
+  }
+  ZipArchiveFile::zipDirectory(zip_source_dir, fn_zip);
+  TEST_EQUAL(File::exists(fn_zip), true)
+
+  const std::vector<std::string> entries = ZipArchiveFile::listEntries(fn_zip);
+  TEST_EQUAL(entries.size(), 1)
+  ABORT_IF(entries.size() != 1)
+  TEST_STRING_EQUAL(entries[0], entry_name)
+
+  std::unique_ptr<TempDir> unpack_dir;
+  const std::string unpacked = ZipArchiveFile::unzipDirectory(fn_zip, unpack_dir);
+  TEST_EQUAL(unpack_dir != nullptr, true)
+  const std::string fn_unpacked = unpacked + "/" + entry_name;
+  TEST_EQUAL(File::exists(fn_unpacked), true)
+  std::ifstream is(to_path(fn_unpacked), std::ios::binary);
+  std::string content;
+  std::getline(is, content);
+  TEST_STRING_EQUAL(content, "zipped content")
+}
+END_SECTION
+
 START_SECTION([EXTRA] PathUtils::forExternalProgram / to_path: file names in the code page of the system)
 {
   // ASCII names are the same in every code page
@@ -560,6 +596,51 @@ START_SECTION([EXTRA] PathUtils::forExternalProgram / to_path: file names in the
 
   // bytes that are a file name in no encoding: no exception
   TEST_EQUAL(File::exists("UnicodeFileNames_test_\xFF\xFE\x81.txt"), false)
+}
+END_SECTION
+
+START_SECTION([EXTRA] ExperimentalDesignFile: spectra file names of a design saved in the code page of the system)
+{
+  // "Probe_Mueller" with an umlaut exists next to the design; "Fehlt_Groesse" with umlaut and sharp s does not exist
+  const std::string spectra_name = utf8(u8"Probe_M\u00fcller.mzML");
+  const std::string missing_name = utf8(u8"Fehlt_Gr\u00f6\u00dfe.mzML");
+  const std::string fn_spectra = dir + "/" + spectra_name;
+  {
+    std::ofstream os(to_path(fn_spectra));
+    os << "content";
+  }
+  // The names as another program saves the design (e.g. Excel, as tab delimited text): on Windows in the ANSI
+  // code page of the system (if that has the characters), as UTF-8 elsewhere.
+  const std::string spectra_name_saved = PathUtils::forExternalProgram(spectra_name);
+  const std::string missing_name_saved = PathUtils::forExternalProgram(missing_name);
+#ifdef OPENMS_WINDOWSPLATFORM
+  if (systemAnsiCodePage() == 1252) // Western European, e.g. on the CI machines
+  {
+    TEST_STRING_EQUAL(spectra_name_saved, "Probe_M\xFCller.mzML")
+    TEST_STRING_EQUAL(missing_name_saved, "Fehlt_Gr\xF6\xDF" "e.mzML")
+  }
+#endif
+  const std::string fn_design = dir + "/" + utf8(u8"\u8bbe\u8ba1 \u00e4.tsv");
+  {
+    std::ofstream os(to_path(fn_design), std::ios::binary);
+    os << "Fraction_Group\tFraction\tSpectra_Filepath\tLabel\tSample\n"
+       << "1\t1\t" << spectra_name_saved << "\t1\t1\n"
+       << "2\t1\t" << missing_name_saved << "\t1\t2\n";
+  }
+
+  const ExperimentalDesign design = ExperimentalDesignFile::load(fn_design, false);
+  const ExperimentalDesign::MSFileSection& files = design.getMSFileSection();
+  TEST_EQUAL(files.size(), 2)
+  ABORT_IF(files.size() != 2)
+  // the file next to the design (in a directory with a non-ASCII name) is found ...
+  TEST_EQUAL(File::exists(files[0].path), true)
+  TEST_EQUAL(to_path(files[0].path) == to_path(fn_spectra), true)
+  // ... and both names are UTF-8, as the tools compare them with the names of their input files
+  TEST_STRING_EQUAL(File::basename(files[0].path), spectra_name)
+  TEST_STRING_EQUAL(files[1].path, missing_name)
+
+  // with required spectra files, the missing one is reported
+  TEST_EXCEPTION(Exception::ParseError, ExperimentalDesignFile::load(fn_design, true))
 }
 END_SECTION
 

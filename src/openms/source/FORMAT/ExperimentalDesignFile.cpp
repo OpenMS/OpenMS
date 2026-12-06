@@ -22,10 +22,13 @@ using namespace std;
 
 namespace OpenMS
 {
-    std::string findSpectraFile(const std::string &spec_file, const std::string &tsv_file, const bool require_spectra_files)
+    std::string findSpectraFile(const std::string &spec_file_as_read, const std::string &tsv_file, const bool require_spectra_files)
     {
       std::string result;
       namespace fs = std::filesystem;
+      // The name as UTF-8, like the names it is combined with below and compared to by the tools. This changes only
+      // a name that is not UTF-8: on Windows, the one of a design saved in the ANSI code page (e.g. by Excel).
+      const std::string spec_file = from_path(to_path(spec_file_as_read));
       // On Windows, std::filesystem treats "/data/foo" as relative (no drive letter),
       // but Qt treated it as absolute. Check for '/' prefix to match Qt behavior.
       bool is_relative = to_path(spec_file).is_relative();

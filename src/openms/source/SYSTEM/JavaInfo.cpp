@@ -114,4 +114,9 @@ namespace OpenMS
     }
   }
 
+  std::string JavaInfo::utf8Option()
+  {
+    return "-Dfile.encoding=UTF-8";
+  }
+
 } // namespace OpenMS

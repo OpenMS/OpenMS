@@ -556,6 +556,7 @@ protected:
 
     std::vector<std::string> process_params; // the actual process is Java, not LuciPHOr2!
     process_params.push_back(java_memory);
+    process_params.push_back(JavaInfo::utf8Option()); // the configuration file has file names, which are UTF-8
 
     if (java_permgen > 0)
     {

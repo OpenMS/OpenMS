@@ -845,7 +845,9 @@ protected:
       return ILLEGAL_PARAMETERS;
     }
 
-    std::vector<std::string> process_params = {"-Xmx" + StringUtils::toStr(this->getIntOption_(java_heapmemory)) + "m", "-jar", this->exe, this->parameter_file_path, input_file};
+    std::vector<std::string> process_params = {"-Xmx" + StringUtils::toStr(this->getIntOption_(java_heapmemory)) + "m",
+                                               JavaInfo::utf8Option(), // the parameter file has file names, which are UTF-8
+                                               "-jar", this->exe, this->parameter_file_path, input_file};
 
     if (this->debug_level_ >= TOPPMSFraggerAdapter::LOG_LEVEL_VERBOSE)
     {

@@ -262,7 +262,8 @@ protected:
 
     std::string tmp_out = tmp_dir.getPath() + "tmp_out_novor.csv";
 
-    std::vector<std::string> process_params = {java_memory, "-jar", executable, "-f", "-o", tmp_out, "-p", tmp_param, tmp_mgf};
+    // the parameter file has a file name, which is UTF-8
+    std::vector<std::string> process_params = {java_memory, JavaInfo::utf8Option(), "-jar", executable, "-f", "-o", tmp_out, "-p", tmp_param, tmp_mgf};
 
     // print novor command line
     TOPPBase::ExitCodes exit_code = runExternalProcess_(java_executable, process_params, path_to_executable);

@@ -52,6 +52,22 @@ static unsigned int systemAnsiCodePage()
                  reinterpret_cast<LPWSTR>(&code_page), sizeof(code_page) / sizeof(wchar_t));
   return code_page;
 }
+
+/// The build number of Windows, 0 if unknown. Asked from the kernel, since GetVersionEx() reports Windows 8 to a
+/// program without a compatibility manifest.
+static unsigned long windowsBuildNumber()
+{
+  using RtlGetVersionFunction = LONG(WINAPI*)(OSVERSIONINFOW*);
+  const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  const FARPROC address = (ntdll != nullptr) ? GetProcAddress(ntdll, "RtlGetVersion") : nullptr;
+  if (address == nullptr)
+  {
+    return 0;
+  }
+  OSVERSIONINFOW version{};
+  version.dwOSVersionInfoSize = sizeof(version);
+  return (reinterpret_cast<RtlGetVersionFunction>(address)(&version) == 0) ? version.dwBuildNumber : 0;
+}
 #endif
 
 //test class with optional parameters
@@ -1402,7 +1418,16 @@ START_SECTION(([EXTRA] file names in the code page of the system, with the UTF-8
 {
   // On Windows, this test is built with the UTF-8 application manifest of the TOPP tools (it links OpenMS_CLI):
   // UTF-8 is the code page of the process, but not the one in which other programs read file names, or in
-  // which a text file with file names was saved. "Mueller_aou" with umlauts:
+  // which a text file with file names was saved.
+#ifdef OPENMS_WINDOWSPLATFORM
+  // The manifest is in effect (it is embedded and Windows accepts it), which the tests of the tools cannot tell:
+  // they also pass if the command line is converted. Windows before 10 version 1903 (build 18362) ignores it.
+  if (windowsBuildNumber() >= 18362)
+  {
+    TEST_EQUAL(GetACP(), CP_UTF8)
+  }
+#endif
+  // "Mueller_aou" with umlauts:
   const std::string latin = "TOPPBase_test_M\xC3\xBCller_\xC3\xA4\xC3\xB6\xC3\xBC.txt"; // UTF-8
   const std::string latin_external = PathUtils::forExternalProgram(latin);
   TEST_EQUAL(to_path(latin_external) == to_path(latin), true) // both name the same file
