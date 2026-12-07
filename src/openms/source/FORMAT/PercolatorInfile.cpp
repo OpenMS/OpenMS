@@ -493,7 +493,14 @@ namespace OpenMS
       {
         std::string value = row[to_idx.at(name)];
         if (name == "ln(-poisson)" && value == "inf") value = "3.5"; // workaround for Sage
-        ph.setMetaValue(name, value);
+        try
+        {
+          ph.setMetaValue(name, value);
+        }
+        catch (const Exception::InvalidMetaValueName& e) // the header of the column: name the file
+        {
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, pin_file, e.what());
+        }
       }
 
       // adding own meta values 

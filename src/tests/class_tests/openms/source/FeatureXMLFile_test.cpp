@@ -875,4 +875,30 @@ START_SECTION([EXTRA] load - an empty file list ('spectra_data') is not stored)
 }
 END_SECTION
 
+START_SECTION([EXTRA] load - a meta value name with non-ASCII characters is reported with the file)
+{
+  // Meta value names have to be ASCII, but a document can have another one (e.g. written before that rule): the
+  // stored ASCII name is replaced by "Intensitaet" with an umlaut, as a character reference
+  FeatureMap map;
+  Feature feature;
+  feature.setMetaValue("ascii_name", 1.5);
+  map.push_back(feature);
+  std::string stored;
+  NEW_TMP_FILE(stored)
+  FeatureXMLFile().store(stored, map);
+  std::string document = slurp4b(stored);
+  TEST_EQUAL(document.find("name=\"ascii_name\"") != std::string::npos, true)
+  StringUtils::substitute(document, "name=\"ascii_name\"", "name=\"Intensit&#228;t\"");
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(filename);
+    os << document;
+  }
+  FeatureMap loaded;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, FeatureXMLFile().load(filename, loaded),
+                              "the value 'Intensit\xC3\xA4t' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
+}
+END_SECTION
+
 END_TEST

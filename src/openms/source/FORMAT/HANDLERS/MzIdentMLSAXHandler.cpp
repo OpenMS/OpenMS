@@ -853,7 +853,12 @@ namespace OpenMS::Internal
           xmlCtxtReadFile(parser.get(), file.c_str(), nullptr, XML_PARSE_NONET | XML_PARSE_NO_XXE | XML_PARSE_NOENT | XML_PARSE_HUGE), xmlFreeDoc);
         if (exception)
         {
-          std::rethrow_exception(exception);
+          try { std::rethrow_exception(exception); }
+          catch (const Exception::InvalidMetaValueName& e)
+          {
+            // a meta value name of the document (of a userParam) that OpenMS does not accept: name the file
+            throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, file, e.what());
+          }
         }
         if (!parser->wellFormed)
         {

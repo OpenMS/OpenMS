@@ -68,7 +68,7 @@ public:
         Names have to consist of ASCII characters: they are written to files unchanged, also to XML
         documents that are declared as ISO-8859-1 (e.g. featureXML and consensusXML).
 
-        @exception Exception::InvalidValue is thrown if a name that is not registered yet contains non-ASCII characters
+        @exception Exception::InvalidMetaValueName (an Exception::InvalidValue) is thrown if a name that is not registered yet contains non-ASCII characters
     */
     UInt registerName(const std::string& name, const std::string& description = "", const std::string& unit = "");
 

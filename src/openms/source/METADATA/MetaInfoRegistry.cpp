@@ -142,7 +142,7 @@ namespace OpenMS
     // are declared as ISO-8859-1), so only ASCII is allowed.
     if (std::any_of(name.begin(), name.end(), [](unsigned char c) { return c >= 0x80; }))
     {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Meta value names must not contain non-ASCII characters!", name);
+      throw Exception::InvalidMetaValueName(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, name);
     }
     std::unique_lock<std::shared_mutex> lock(registryMutex());
     // another thread may have registered the name in between

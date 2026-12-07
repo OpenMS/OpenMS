@@ -1065,6 +1065,44 @@ START_SECTION([EXTRA] non-ASCII text round-trips through the ISO-8859-1 document
 }
 END_SECTION
 
+START_SECTION(([EXTRA] text of spectra skipped by an RT range is not assigned to other spectra))
+{
+  // The text of an element is collected and processed at the next tag. A spectrum is skipped only once its
+  // retention time was read: the names of the data arrays of skipped spectra must not reach the spectrum that is kept.
+  PeakMap e1;
+  for (int i = 1; i <= 3; ++i)
+  {
+    MSSpectrum spec;
+    spec.setMSLevel(1);
+    spec.setRT(10.0 * i);
+    spec.push_back(Peak1D(100.0, 200.0f));
+    MSSpectrum::FloatDataArray array;
+    // non-ASCII => written as character references => the parser reports the name in several chunks
+    array.setName(utf8NonAscii(u8"array \u00e4 ") + std::to_string(i));
+    array.push_back(1.0f * i);
+    spec.getFloatDataArrays().push_back(array);
+    e1.addSpectrum(spec);
+  }
+  std::string tmp_filename;
+  NEW_TMP_FILE(tmp_filename);
+  MzDataFile f;
+  f.store(tmp_filename, e1);
+
+  // keep only the middle spectrum
+  PeakMap e2;
+  f.getOptions().setRTRange(makeRange(15.0, 25.0));
+  f.load(tmp_filename, e2);
+  TEST_EQUAL(e2.size(), 1)
+  ABORT_IF(e2.size() != 1)
+  TEST_REAL_SIMILAR(e2[0].getRT(), 20.0)
+  TEST_EQUAL(e2[0].getFloatDataArrays().size(), 1)
+  ABORT_IF(e2[0].getFloatDataArrays().size() != 1)
+  TEST_STRING_EQUAL(e2[0].getFloatDataArrays()[0].getName(), utf8NonAscii(u8"array \u00e4 2"))
+  ABORT_IF(e2[0].getFloatDataArrays()[0].size() != 1)
+  TEST_REAL_SIMILAR(e2[0].getFloatDataArrays()[0][0], 2.0)
+}
+END_SECTION
+
 START_SECTION([EXTRA] static bool isValid(const std::string& filename))
 {
   std::string tmp_filename;

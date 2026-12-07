@@ -2476,4 +2476,41 @@ START_SECTION(([EXTRA] load() of an indexed file in parallel, with and without f
 }
 END_SECTION
 
+START_SECTION(([EXTRA] load: a userParam name with non-ASCII characters is reported with the file))
+{
+  // Meta value names have to be ASCII, but a file can have another one (from another program, or written before
+  // that rule): the stored ASCII name is replaced by "Intensitaet" with an umlaut, as a character reference of
+  // the same length (the file has an index)
+  MSExperiment exp;
+  MSSpectrum spectrum;
+  spectrum.setRT(1.0);
+  spectrum.setMSLevel(1);
+  spectrum.setNativeID("scan=1");
+  spectrum.push_back(Peak1D(100.0, 1.0));
+  spectrum.setMetaValue("ascii_name_0123", 35.0);
+  exp.addSpectrum(spectrum);
+  std::string stored;
+  NEW_TMP_FILE(stored)
+  MzMLFile().store(stored, exp);
+  std::string document;
+  {
+    std::ifstream is(stored, std::ios::binary);
+    std::stringstream buffer;
+    buffer << is.rdbuf();
+    document = buffer.str();
+  }
+  TEST_EQUAL(document.find("name=\"ascii_name_0123\"") != std::string::npos, true)
+  StringUtils::substitute(document, "name=\"ascii_name_0123\"", "name=\"Intensit&#228;t\"");
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(filename, std::ios::binary);
+    os << document;
+  }
+  MSExperiment loaded;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, MzMLFile().load(filename, loaded),
+                              "the value 'Intensit\xC3\xA4t' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
+}
+END_SECTION
+
 END_TEST

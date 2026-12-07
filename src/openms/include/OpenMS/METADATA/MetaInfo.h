@@ -100,7 +100,7 @@ public:
     /**
       @brief Sets the DataValue corresponding to a name
 
-      @exception Exception::InvalidValue is thrown if @p name contains non-ASCII characters (see MetaInfoRegistry::registerName())
+      @exception Exception::InvalidMetaValueName (an Exception::InvalidValue) is thrown if @p name contains non-ASCII characters (see MetaInfoRegistry::registerName())
     */
     void setValue(const std::string& name, const DataValue& value);
     /// Sets the DataValue corresponding to an index

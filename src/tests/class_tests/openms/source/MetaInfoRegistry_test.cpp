@@ -54,6 +54,9 @@ START_SECTION((UInt registerName(const std::string& name, const std::string& des
   MetaInfoRegistry ascii_only;
   const std::string non_ascii = "gr\xC3\xB6\xC3\x9F" "e"; // UTF-8
   TEST_EXCEPTION(Exception::InvalidValue, ascii_only.registerName(non_ascii))
+  // ... with a type of its own, which the file readers turn into a ParseError that names the file
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidMetaValueName, ascii_only.registerName(non_ascii),
+                              "the value 'gr\xC3\xB6\xC3\x9F" "e' was used but is not valid; Meta value names must not contain non-ASCII characters!")
   TEST_EXCEPTION(Exception::InvalidValue, ascii_only.registerName("latin1 \xF6")) // any other 8-bit encoding
   TEST_EQUAL(ascii_only.getIndex(non_ascii), UInt(-1)) // nothing was registered
   const std::string printable_ascii = " !\"#$%&'()*+,-./0189:;<=>?@AZ[\\]^_`az{|}~";

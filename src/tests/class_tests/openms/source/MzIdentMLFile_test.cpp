@@ -2357,4 +2357,30 @@ START_SECTION(([EXTRA] XL-MS userParams: value types from type or unitName, opti
 }
 END_SECTION
 
+START_SECTION(([EXTRA] load: a userParam name with non-ASCII characters is reported with the file))
+{
+  // Meta value names have to be ASCII, but a file can have another one (from another program, or written before
+  // that rule): the stored ASCII name is replaced by "Intensitaet" with an umlaut (mzIdentML is UTF-8)
+  std::vector<ProteinIdentification> proteins;
+  PeptideIdentificationList peptides;
+  MzIdentMLFile().load(OPENMS_GET_TEST_DATA_PATH("MzIdentMLFile_msgf_mini.mzid"), proteins, peptides);
+  ABORT_IF(peptides.empty() || peptides[0].getHits().empty())
+  peptides[0].getHits()[0].setMetaValue("ascii_name", "text");
+  std::string stored;
+  NEW_TMP_FILE_EXT(stored, ".mzid")
+  MzIdentMLFile().store(stored, proteins, peptides);
+  std::string document = readFile(stored);
+  TEST_EQUAL(countOf(document, "<userParam name=\"ascii_name\""), 1)
+  StringUtils::substitute(document, "name=\"ascii_name\"", "name=\"Intensit\xC3\xA4t\"");
+  std::string filename;
+  NEW_TMP_FILE_EXT(filename, ".mzid")
+  {
+    std::ofstream os(filename);
+    os << document;
+  }
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, MzIdentMLFile().load(filename, proteins, peptides),
+                              "the value 'Intensit\xC3\xA4t' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
+}
+END_SECTION
+
 END_TEST
