@@ -39,8 +39,10 @@ public:
   using NucleicAcidSearchEngine::generateLFQInput_;
   void enableAmbiguities() { resolve_ambiguous_mods_ = true; }
   bool ambiguitiesEnabled() const { return resolve_ambiguous_mods_; }
+  using NucleicAcidSearchEngine::DecoyRepairStats;
   using NucleicAcidSearchEngine::registerDigestedOligo_;
-  using NucleicAcidSearchEngine::reshuffleDecoyIfCollision_;
+  using NucleicAcidSearchEngine::registerDecoyOligo_;
+  using NucleicAcidSearchEngine::reshuffleDecoyProduct_;
 };
 
 static Int runSearch(const std::vector<std::string>& arguments)
@@ -1892,28 +1894,17 @@ START_SECTION(([EXTRA] collision retries are bounded and preserve chain termini)
   TestNASE tool;
   const NASequence original = NASequence::fromString("pACGUp");
   const set<NASequence> targets{original};
-  bool resolved = false;
-  Size attempts = 0;
-  const auto first = tool.reshuffleDecoyIfCollision_(original, targets, 5, resolved, attempts);
-  TEST_TRUE(resolved)
-  TEST_TRUE(attempts > 0 && attempts <= 5)
-  TEST_EQUAL(targets.count(first), 0)
-  TEST_EQUAL(first.getFivePrimeMod(), original.getFivePrimeMod())
-  TEST_EQUAL(first.getThreePrimeMod(), original.getThreePrimeMod())
-  const auto second = tool.reshuffleDecoyIfCollision_(original, targets, 5, resolved, attempts);
-  TEST_EQUAL(first, second)
-  tool.reshuffleDecoyIfCollision_(original, targets, 0, resolved, attempts);
-  TEST_FALSE(resolved)
-  TEST_EQUAL(attempts, 0)
-  const auto unique = tool.reshuffleDecoyIfCollision_(first, targets, 0, resolved, attempts);
-  TEST_TRUE(resolved)
-  TEST_EQUAL(attempts, 0)
-  TEST_EQUAL(unique, first)
+  const auto first = tool.reshuffleDecoyProduct_(original, targets, 5);
+  TEST_TRUE(first.has_value())
+  ABORT_IF(!first)
+  TEST_EQUAL(targets.count(*first), 0)
+  TEST_EQUAL(first->getFivePrimeMod(), original.getFivePrimeMod())
+  TEST_EQUAL(first->getThreePrimeMod(), original.getThreePrimeMod())
+  const auto second = tool.reshuffleDecoyProduct_(original, targets, 5);
+  TEST_TRUE(second == first)
+  TEST_FALSE(tool.reshuffleDecoyProduct_(original, targets, 0).has_value())
   const auto homopolymer = NASequence::fromString("AAAA");
-  const auto unresolved = tool.reshuffleDecoyIfCollision_(homopolymer, {homopolymer}, 5, resolved, attempts);
-  TEST_FALSE(resolved)
-  TEST_EQUAL(attempts, 5)
-  TEST_EQUAL(unresolved, homopolymer)
+  TEST_FALSE(tool.reshuffleDecoyProduct_(homopolymer, {homopolymer}, 5).has_value())
 }
 END_SECTION
 
@@ -1927,13 +1918,12 @@ START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic 
   auto target_ref = data.registerParentSequence(target);
   auto decoy_ref = data.registerParentSequence(decoy);
   const auto parent = NASequence::fromString(target.sequence);
-  set<NASequence> targets;
-  Size collisions = 0, resolved = 0, unresolved = 0, exhausted = 0;
-  tool.registerDigestedOligo_(data, target_ref, parent, {0, 4}, parent, targets, 5, collisions, resolved, unresolved, exhausted);
-  tool.registerDigestedOligo_(data, decoy_ref, parent, {0, 4}, parent, targets, 5, collisions, resolved, unresolved, exhausted);
-  TEST_EQUAL(collisions, 1)
-  TEST_EQUAL(resolved, 1)
-  TEST_EQUAL(unresolved, 0)
+  const set<NASequence> targets{parent};
+  TestNASE::DecoyRepairStats stats;
+  tool.registerDigestedOligo_(data, target_ref, parent, {parent, {0, 4}});
+  tool.registerDecoyOligo_(data, decoy_ref, parent, {parent, {0, 4}}, targets, 5, "no cleavage", stats);
+  TEST_EQUAL(stats.collisions, 1)
+  TEST_EQUAL(stats.repaired, 1)
   TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
   for (const auto& oligo : data.getIdentifiedOligos())
   {
@@ -1953,8 +1943,9 @@ START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic 
       TEST_EQUAL(NASequence::fromString(mapping.first->sequence).getSubsequence(match.start_pos, 4), oligo.sequence)
     }
   }
-  tool.registerDigestedOligo_(data, decoy_ref, parent, {0, 4}, parent, targets, 0, collisions, resolved, unresolved, exhausted);
-  TEST_EQUAL(unresolved, 1)
+  tool.registerDecoyOligo_(data, decoy_ref, parent, {parent, {0, 4}}, targets, 0, "no cleavage", stats);
+  TEST_EQUAL(stats.collisions, 2)
+  TEST_EQUAL(stats.repaired, 1)
   TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
   TEST_EQUAL(data.getParentSequences().size(), 3)
   TEST_EQUAL(decoy_ref->sequence, "pACGUp")
@@ -1985,15 +1976,6 @@ START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic 
     }
   }
   TEST_TRUE(synthetic)
-  bool success = false;
-  Size successful_budget = 0;
-  tool.reshuffleDecoyIfCollision_(parent, targets, 5, success, successful_budget);
-  TEST_TRUE(success)
-  collisions = resolved = unresolved = exhausted = 0;
-  tool.registerDigestedOligo_(data, decoy_ref, parent, {0, 4}, parent, targets, successful_budget,
-    collisions, resolved, unresolved, exhausted);
-  TEST_EQUAL(resolved, 1)
-  TEST_EQUAL(exhausted, 0)
 
   IdentificationData contextual_data;
   const auto contextual_parent = NASequence::fromString("pGAACGUCp");
@@ -2003,11 +1985,11 @@ START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic 
   auto contextual_ref = contextual_data.registerParentSequence(contextual_source);
   const auto contextual_product = contextual_parent.getSubsequence(1, 4);
   set<NASequence> contextual_targets{contextual_product};
-  collisions = resolved = unresolved = exhausted = 0;
-  tool.registerDigestedOligo_(contextual_data, contextual_ref, contextual_parent, {1, 4}, contextual_product,
-    contextual_targets, 20, collisions, resolved, unresolved, exhausted, "RNase_T1");
-  TEST_EQUAL(resolved, 1)
-  TEST_EQUAL(unresolved, 0)
+  stats = {};
+  tool.registerDecoyOligo_(contextual_data, contextual_ref, contextual_parent, {contextual_product, {1, 4}},
+    contextual_targets, 20, "RNase_T1", stats);
+  TEST_EQUAL(stats.collisions, 1)
+  TEST_EQUAL(stats.repaired, 1)
   TEST_EQUAL(contextual_ref->sequence, contextual_parent.toString())
   RNaseDigestion t1;
   t1.setEnzyme("RNase_T1");
@@ -2025,8 +2007,8 @@ START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic 
     TEST_EQUAL(match.left_neighbor, "G")
     TEST_EQUAL(match.right_neighbor, "U")
   }
-  TEST_EXCEPTION(Exception::IllegalArgument, tool.registerDigestedOligo_(contextual_data, contextual_ref,
-    contextual_parent, {6, 4}, contextual_product, contextual_targets, 0, collisions, resolved, unresolved, exhausted))
+  TEST_EXCEPTION(Exception::IllegalArgument, tool.registerDecoyOligo_(contextual_data, contextual_ref,
+    contextual_parent, {contextual_product, {6, 4}}, contextual_targets, 0, "no cleavage", stats))
 }
 END_SECTION
 

@@ -2443,7 +2443,6 @@ precursor charge without calling the constructor multiple times
         .def("getPrefix", [](const OpenMS::NASequence& self, size_t length) { return self.getPrefix(length); }, "length"_a, "Returns the prefix of the given length")
         .def("getSuffix", [](const OpenMS::NASequence& self, size_t length) { return self.getSuffix(length); }, "length"_a, "Returns the suffix of the given length")
         .def("getSubsequence", [](const OpenMS::NASequence& self, size_t start, size_t length) { return self.getSubsequence(start, length); }, "start"_a, "length"_a, "Returns a subsequence starting at start with the given length")
-        .def("getReversed", &OpenMS::NASequence::getReversed, "keep_five_prime"_a = false, "keep_three_prime"_a = false, "Reverse residues while preserving terminal chain modifications; optionally fix terminal residues.")
         .def("getSequenceIdentity", [](const OpenMS::NASequence& self, const OpenMS::NASequence& other) {
             if (self.size() != other.size()) { throw nb::value_error("Sequence lengths must match"); }
             return self.getSequenceIdentity(other);

@@ -6,7 +6,7 @@ Tests for newly bound CHEMISTRY methods in the nanobind build:
 - Residue.getHydrophobicity(HydrophobicityScaleMethod) + the enum
 - TheoreticalSpectrumGenerator.getPrefixAndSuffixIonsMZ(peptide, charge)
 - NucleicAcidSpectrumGenerator a1-B masses with a 5-prime modification
-- NASequence reversal and DecoyGenerator RNA permutations
+- NASequence identity and DecoyGenerator RNA permutations
 """
 import gc
 import math
@@ -75,13 +75,11 @@ def test_nasg_five_prime_a1_base_loss(charge):
     assert masses == pytest.approx([expected])
 
 
-def test_rna_decoy_reversal_and_identity():
-    """RNA reversal retains terminal chemistry and validates sequence lengths."""
+def test_rna_sequence_identity():
+    """RNA sequence identity is positional and validates sequence lengths."""
     sequence = poms.NASequence.fromString("pAUGCp")
-    assert sequence.getReversed().toString() == "pCGUAp"
-    assert sequence.getReversed(True, True).toString() == "pAGUCp"
     assert sequence.getSequenceIdentity(sequence) == 1
-    assert poms.NASequence().getReversed().empty()
+    assert sequence.getSequenceIdentity(poms.NASequence.fromString("pCGUAp")) == 0
     with pytest.raises(ValueError):
         sequence.getSequenceIdentity(poms.NASequence.fromString("A"))
 

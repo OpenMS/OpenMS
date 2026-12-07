@@ -47,6 +47,9 @@
 #include "RNAPrecursorCorrector.h"
 #include <OpenMS/CHEMISTRY/NASequence.h>
 #include <OpenMS/CHEMISTRY/DecoyGenerator.h>
+#include <OpenMS/CONCEPT/HashUtils.h>
+
+#include <optional>
 
 // preprocessing and filtering of spectra
 #include <OpenMS/PROCESSING/FILTERING/ThresholdMower.h>
@@ -120,14 +123,14 @@ the current run while database and digestion provenance remain from the cache.
 LFQ targets use a finite intensity-weighted retention time, falling back to the
 median of finite observations when no valid positive intensity weights exist.
 
-<B>The command line parameters of this tool are:</B>
-@verbinclude TOPP_NucleicAcidSearchEngine.cli
-<B>INI file documentation of this tool:</B>
 Optional @p fdr:max_decoy_reshuffle_attempts repairs digested decoys that share an oligo with a target.
 Repairs preserve composition and cleavage positions and record the actual synthetic parent.
 The default of zero keeps shared products. A cached digest without a recorded repair policy
 is treated as a zero-attempt digest. Use the same attempt limit as the producer when replaying a repaired digest.
 
+<B>The command line parameters of this tool are:</B>
+@verbinclude TOPP_NucleicAcidSearchEngine.cli
+<B>INI file documentation of this tool:</B>
 @htmlinclude TOPP_NucleicAcidSearchEngine.html
 */
 
@@ -496,127 +499,94 @@ protected:
   }
 
 
-  /// @brief Seed collision retries from sequence values rather than process state.
-  UInt64 stableHash64_(const std::string& input) const
+  /// @brief Decoy products that are also target oligos, and how many of them were repaired.
+  struct DecoyRepairStats
   {
-    const UInt64 fnv_offset = 1469598103934665603ULL;
-    const UInt64 fnv_prime = 1099511628211ULL;
-    UInt64 hash = fnv_offset;
-    for (unsigned char c : input)
-    {
-      hash ^= static_cast<UInt64>(c);
-      hash *= fnv_prime;
-    }
-    return hash;
-  }
+    Size collisions = 0;
+    Size repaired = 0;
+  };
 
-  /// @brief Try portable, composition- and cleavage-preserving library permutations.
-  NASequence reshuffleDecoyIfCollision_(const NASequence& original,
-                                        const set<NASequence>& target_oligos,
-                                        Size max_attempts, bool& resolved,
-                                        Size& attempts_used,
-                                        const std::string& rnase = "no cleavage",
-                                        const NASequence& parent = NASequence(),
-                                        const pair<Size, Size>& position = {0, 0}) const
+  /// @brief Find a composition- and cleavage-preserving permutation of a decoy product that is not a target oligo.
+  /// With a parent, the permutation placed at @p start must also keep the parent's cleavage positions.
+  std::optional<NASequence> reshuffleDecoyProduct_(const NASequence& product,
+                                                   const set<NASequence>& target_oligos,
+                                                   Size max_attempts,
+                                                   const std::string& rnase = "no cleavage",
+                                                   const NASequence& parent = NASequence(),
+                                                   Size start = 0) const
   {
-    attempts_used = 0;
-    resolved = !target_oligos.count(original);
-    if (resolved) return original;
-    if (!parent.empty() && (position.first > parent.size() ||
-        position.second > parent.size() - position.first || position.second != original.size()))
-    {
-      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Collision product coordinates must match its parent region.");
-    }
     RNaseDigestion digestor;
     digestor.setEnzyme(rnase);
     const auto original_cuts = parent.empty() ? vector<pair<Size, Size>>() : digestor.getFragmentPositions(parent);
+    DecoyGenerator generator;
     for (Size attempt = 1; attempt <= max_attempts; ++attempt)
     {
-      attempts_used = attempt;
-      DecoyGenerator generator;
-      generator.setSeed(stableHash64_(original.toString()) ^ (0x9e3779b97f4a7c15ULL + attempt));
-      const auto candidate = generator.shufflePeptides(original, rnase, 1, 1.0);
+      // shufflePeptides mixes each product's sequence into the seed, so the attempt number is enough.
+      generator.setSeed(attempt);
+      const auto candidate = generator.shufflePeptides(product, rnase, 1, 1.0);
       if (target_oligos.count(candidate)) continue;
       if (!parent.empty())
       {
         NASequence synthetic = parent;
-        for (Size i = 0; i < position.second; ++i) synthetic[position.first + i] = candidate[i];
+        for (Size i = 0; i < candidate.size(); ++i) synthetic[start + i] = candidate[i];
         if (digestor.getFragmentPositions(synthetic) != original_cuts) continue;
       }
-      resolved = true;
       return candidate;
     }
-    return original;
+    return std::nullopt;
   }
 
-  /// @brief Register normal shared products, or an opt-in repaired product against its actual synthetic parent.
-  void registerDigestedOligo_(IdentificationData& id_data,
-    IdentificationData::ParentSequenceRef parent_ref,
-    const NASequence& digestion_parent, const pair<Size, Size>& pos,
-    const NASequence& fragment, set<NASequence>& target_oligos,
-    Size max_decoy_reshuffle_attempts, Size& decoy_collisions,
-    Size& decoy_resolved, Size& decoy_unresolved,
-    Size& decoy_max_attempts_reached,
-    const std::string& rnase = "no cleavage") const
+  /// @brief Register a decoy product for opt-in repair.
+  ///
+  /// A product that is also a target oligo is replaced by a permutation and registered against a synthetic
+  /// parent that contains it. If no permutation is found, the product stays shared, as without repair.
+  void registerDecoyOligo_(IdentificationData& id_data,
+                           IdentificationData::ParentSequenceRef parent_ref,
+                           const NASequence& parent,
+                           const RNaseDigestion::DigestionProduct& product,
+                           const set<NASequence>& target_oligos,
+                           Size max_attempts, const std::string& rnase,
+                           DecoyRepairStats& stats) const
   {
-    if (pos.first > digestion_parent.size() || pos.second > digestion_parent.size() - pos.first ||
-        pos.second != fragment.size() || fragment.empty())
+    const auto& [start, length] = product.position;
+    if (start > parent.size() || length > parent.size() - start || length != product.fragment.size() || length == 0)
     {
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         "Digestion product coordinates must match a non-empty parent region.");
     }
-    NASequence final_fragment = fragment;
-    NASequence matched_parent = digestion_parent;
-    if (parent_ref->is_decoy && target_oligos.count(fragment))
+    if (!target_oligos.count(product.fragment))
     {
-      ++decoy_collisions;
-      bool resolved = false;
-      Size attempts_used = 0;
-      // Include the cleavage-sensitive modifications enumerated in this product.
-      for (Size i = 0; i < pos.second; ++i) matched_parent[pos.first + i] = fragment[i];
-      final_fragment = reshuffleDecoyIfCollision_(fragment, target_oligos,
-        max_decoy_reshuffle_attempts, resolved, attempts_used, rnase, matched_parent, pos);
-      if (!resolved)
-      {
-        ++decoy_unresolved;
-        if (max_decoy_reshuffle_attempts > 0 && attempts_used == max_decoy_reshuffle_attempts) ++decoy_max_attempts_reached;
-        // Retain OpenMS's normal target+decoy product convention, including when opt-in retries fail.
-        matched_parent = digestion_parent;
-      }
-      else
-      {
-        ++decoy_resolved;
-        for (Size i = 0; i < pos.second; ++i) matched_parent[pos.first + i] = final_fragment[i];
-        IdentificationData::ParentSequence synthetic = *parent_ref;
-        const std::string source_accession = synthetic.accession;
-        // Preserve both source prefix and suffix decoy naming conventions.
-        synthetic.accession += "__NASE_reshuffled_" + std::to_string(pos.first) + "_" + std::to_string(pos.second) +
-          "_" + std::to_string(stableHash64_(matched_parent.toString())) + "__" + source_accession;
-        synthetic.sequence = matched_parent.toString();
-        synthetic.coverage = 0.0;
-        synthetic.description += " [NASE opt-in cleavage-preserving reshuffle of " + source_accession + "]";
-        synthetic.setMetaValue("reshuffled_decoy", "true");
-        synthetic.setMetaValue("source_parent_accession", source_accession);
-        synthetic.setMetaValue("source_parent_start", static_cast<Int64>(pos.first));
-        synthetic.setMetaValue("source_parent_length", static_cast<Int64>(pos.second));
-        synthetic.setMetaValue("decoy_reshuffle_protocol", "cleavage_preserving_portable_v1");
-        parent_ref = id_data.registerParentSequence(synthetic);
-      }
+      registerDigestedOligo_(id_data, parent_ref, parent, product);
+      return;
     }
-    else if (!parent_ref->is_decoy)
+    ++stats.collisions;
+    // Include the cleavage-sensitive modifications enumerated in this product.
+    NASequence synthetic_parent = parent;
+    for (Size i = 0; i < length; ++i) synthetic_parent[start + i] = product.fragment[i];
+    const auto repaired = reshuffleDecoyProduct_(product.fragment, target_oligos, max_attempts, rnase,
+                                                 synthetic_parent, start);
+    if (!repaired)
     {
-      target_oligos.insert(fragment);
+      registerDigestedOligo_(id_data, parent_ref, parent, product);
+      return;
     }
-    IdentificationData::IdentifiedOligo oligo(final_fragment);
-    const Size end = pos.first + pos.second;
-    IdentificationData::ParentMatch match(pos.first, end - 1);
-    match.left_neighbor = pos.first > 0 ? matched_parent[pos.first - 1]->getCode() :
-      std::string(1, IdentificationData::ParentMatch::LEFT_TERMINUS);
-    match.right_neighbor = end < matched_parent.size() ? matched_parent[end]->getCode() :
-      std::string(1, IdentificationData::ParentMatch::RIGHT_TERMINUS);
-    oligo.parent_matches[parent_ref].insert(match);
-    id_data.registerIdentifiedOligo(oligo);
+    ++stats.repaired;
+    for (Size i = 0; i < length; ++i) synthetic_parent[start + i] = (*repaired)[i];
+    IdentificationData::ParentSequence synthetic = *parent_ref;
+    const std::string source_accession = synthetic.accession;
+    // Preserve both source prefix and suffix decoy naming conventions.
+    synthetic.accession += "__NASE_reshuffled_" + std::to_string(start) + "_" + std::to_string(length) +
+      "_" + std::to_string(fnv1a_hash_string(synthetic_parent.toString())) + "__" + source_accession;
+    synthetic.sequence = synthetic_parent.toString();
+    synthetic.coverage = 0.0;
+    synthetic.description += " [NASE opt-in cleavage-preserving reshuffle of " + source_accession + "]";
+    synthetic.setMetaValue("reshuffled_decoy", "true");
+    synthetic.setMetaValue("source_parent_accession", source_accession);
+    synthetic.setMetaValue("source_parent_start", static_cast<Int64>(start));
+    synthetic.setMetaValue("source_parent_length", static_cast<Int64>(length));
+    synthetic.setMetaValue("decoy_reshuffle_protocol", "cleavage_preserving_portable_v1");
+    registerDigestedOligo_(id_data, id_data.registerParentSequence(synthetic), synthetic_parent,
+                           {*repaired, product.position});
   }
 
   // check for minimum and maximum size
@@ -1900,45 +1870,38 @@ protected:
         vector<RNaseDigestion::DigestionProduct> products;
         digestor.digestWithCleavageSensitiveMods(parent, cleavage_sensitive_groups,
           max_variable_mods_per_oligo, products, min_oligo_length, max_oligo_length);
-        for (const auto& product : products)
-        {
-          if (defer_decoy) break;
-          registerDigestedOligo_(id_data, parent_ref, parent, product);
-        }
         if (defer_decoy)
         {
           deferred_decoys.push_back({parent_ref, std::move(parent), std::move(products)});
+          continue;
+        }
+        for (const auto& product : products)
+        {
+          registerDigestedOligo_(id_data, parent_ref, parent, product);
         }
       }
 
       if (!deferred_decoys.empty())
       {
-        // Deferred route scaffolds need their original parent for placement-time validation.
-        if (step.metaValueExists("digestion:placement_model"))
-        {
-          OPENMS_LOG_ERROR << "Decoy repair requires an enumerated digest. Disable the repair option for deferred route searches.\n";
-          return ILLEGAL_PARAMETERS;
-        }
         set<NASequence> target_oligos;
         for (const auto& oligo : id_data.getIdentifiedOligos())
         {
           target_oligos.insert(oligo.sequence);
         }
-        Size collisions = 0, resolved = 0, unresolved = 0, exhausted = 0;
+        DecoyRepairStats repair_stats;
         for (const auto& [parent_ref, parent, products] : deferred_decoys)
         {
           for (const auto& product : products)
           {
-            registerDigestedOligo_(id_data, parent_ref, parent, product.position, product.fragment,
-                                   target_oligos, repair_attempts, collisions, resolved, unresolved, exhausted,
-                                   digestor.getEnzymeName());
+            registerDecoyOligo_(id_data, parent_ref, parent, product, target_oligos, repair_attempts,
+                                digestor.getEnzymeName(), repair_stats);
           }
         }
-        if (collisions)
+        if (repair_stats.collisions)
         {
-          OPENMS_LOG_INFO << "Decoy oligo collisions: " << collisions << "; repaired: " << resolved
-                          << "; retained as shared: " << unresolved << " (" << exhausted
-                          << " exhausted the attempt limit).\n";
+          OPENMS_LOG_INFO << "Decoy oligo collisions: " << repair_stats.collisions << "; repaired: "
+                          << repair_stats.repaired << "; retained as shared: "
+                          << repair_stats.collisions - repair_stats.repaired << ".\n";
         }
       }
 

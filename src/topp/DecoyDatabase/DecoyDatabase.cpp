@@ -24,7 +24,6 @@
 #include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
-#include <regex>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -69,9 +68,6 @@ similar to a target peptide (aka relevant peptide) based on mass and spectral ch
 when searching complex samples, but only a subset of the peptides/proteins is of interest.
 See www.ncbi.nlm.nih.gov/pmc/articles/PMC8489664/ and NeighborSeq for details.
 
-<B>The command line parameters of this tool are:</B>
-@verbinclude TOPP_DecoyDatabase.cli
-<B>INI file documentation of this tool:</B>
 For RNA, terminal chain modifications remain at their original ends.
 The optional @p keep_terminal_nucleotides flag also fixes the first and last residues.
 With @p rnase, each original RNase product is reversed or shuffled within the parent;
@@ -81,6 +77,9 @@ Unspecific cleavage is unsupported because its overlapping products do not parti
 the parent. If an RNase produces only single-nucleotide fragments, a warning reports
 that the decoy remains identical to the target.
 
+<B>The command line parameters of this tool are:</B>
+@verbinclude TOPP_DecoyDatabase.cli
+<B>INI file documentation of this tool:</B>
 @htmlinclude TOPP_DecoyDatabase.html
 
 */
@@ -143,7 +142,9 @@ protected:
     registerFlag_("keep_terminal_nucleotides", "Keep the first and last nucleotide when reversing or shuffling RNA. Terminal chain modifications are always retained.", false);
     StringList all_rnases;
     RNaseDB::getInstance()->getAllNames(all_rnases);
-    registerStringOption_("rnase", "<enzyme>", "no cleavage", "RNase used for the digestion of the RNA. Only applicable if parameter 'type' is 'RNA'. Per-fragment reversal/shuffling (analogous to protein mode with an enzyme) is performed when an RNase other than 'no cleavage' is specified. Unspecific cleavage is unsupported because its products overlap; a warning is issued if all products are single nucleotides and the decoy is unchanged.", false);
+    // Unspecific cleavage yields overlapping products, which cannot define a per-product decoy.
+    std::erase(all_rnases, "unspecific cleavage");
+    registerStringOption_("rnase", "<enzyme>", "no cleavage", "RNase used for the digestion of the RNA. Only applicable if parameter 'type' is 'RNA'. Per-fragment reversal/shuffling (analogous to protein mode with an enzyme) is performed when an RNase other than 'no cleavage' is specified. Unspecific cleavage is not offered because its products overlap; a warning is issued if all products are single nucleotides and the decoy is unchanged.", false);
     setValidStrings_("rnase", all_rnases);
 
     // New options for neighbor peptide search
@@ -360,18 +361,10 @@ protected:
     if ((input_type == SeqType::protein) && ! enzyme.empty()) { digestion.setEnzyme(enzyme); }
 
     // Configure RNA enzymatic digestion
-    RNaseDigestion rnase_digestion;
     const std::string rna_enzyme = getStringOption_("rnase");
-    if (input_type == SeqType::RNA && ! rna_enzyme.empty() && rna_enzyme != "no cleavage")
-    {
-      if (rna_enzyme == "unspecific cleavage")
-      {
-        OPENMS_LOG_ERROR
-          << "The RNase 'unspecific cleavage' returns overlapping products and cannot be used for per-fragment RNA decoy generation.\n";
-        return ILLEGAL_PARAMETERS;
-      }
-      rnase_digestion.setEnzyme(rna_enzyme);
-    }
+    RNaseDigestion rnase_digestion;
+    rnase_digestion.setEnzyme(rna_enzyme);
+    DecoyGenerator rna_decoy_generator;
     if (entrapment_ratio > 0)
     {
       // the entrapment shuffle keeps only K, R and P in place inside a peptide; for an enzyme with other cleavage
@@ -637,12 +630,12 @@ protected:
                                 << entry.identifier << "'; the decoy is identical to the target.\n";
               }
             }
-            DecoyGenerator generator;
-            generator.setSeed(repeat_seed);
+            rna_decoy_generator.setSeed(repeat_seed);
             const auto transformed = shuffle
-              ? generator.shufflePeptides(sequence, rna_enzyme, max_attempts, identity_threshold,
-                                          keep_terminal_nucleotides, keep_terminal_nucleotides)
-              : generator.reversePeptides(sequence, rna_enzyme, keep_terminal_nucleotides, keep_terminal_nucleotides);
+              ? rna_decoy_generator.shufflePeptides(sequence, rna_enzyme, max_attempts, identity_threshold,
+                                                    keep_terminal_nucleotides, keep_terminal_nucleotides)
+              : rna_decoy_generator.reversePeptides(sequence, rna_enzyme, keep_terminal_nucleotides,
+                                                    keep_terminal_nucleotides);
             decoy_entry.sequence = transformed.toString();
           }
           else // protein input
