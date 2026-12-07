@@ -240,11 +240,13 @@ namespace OpenMS::OpenDIA::Preparation
           transition.fragment_type = fragment_type;
           experiment.transitions.push_back(std::move(transition));
         };
-        // The remaining four channels are modification-loss ions and are not emitted.
+        // The remaining four channels are modification-loss ions and are not emitted. Charge 2 fragments only for
+        // precursors of charge 2 or more (peptdeep masks the others), as in PeptDeepLibraryPredictor.
+        const bool doubly = PeptDeepMS2Inference::maxFragmentCharge(precursor.charge) >= 2;
         add_transition("b", cleavage, 1, b_fragment.getMZ(1, Residue::BIon), ms2[offset]);
-        add_transition("b", cleavage, 2, b_fragment.getMZ(2, Residue::BIon), ms2[offset + 1]);
+        if (doubly) add_transition("b", cleavage, 2, b_fragment.getMZ(2, Residue::BIon), ms2[offset + 1]);
         add_transition("y", y_ordinal, 1, y_fragment.getMZ(1, Residue::YIon), ms2[offset + 2]);
-        add_transition("y", y_ordinal, 2, y_fragment.getMZ(2, Residue::YIon), ms2[offset + 3]);
+        if (doubly) add_transition("y", y_ordinal, 2, y_fragment.getMZ(2, Residue::YIon), ms2[offset + 3]);
       }
     }
     return experiment;

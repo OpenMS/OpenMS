@@ -374,6 +374,20 @@ namespace
       terminal_old.push_back({peptide, id, 2, 30.0f, 0, {"P1", "P2"}});
       terminal_inputs.push_back({peptide, id, 2, 30.0f, 0, {"P1", "P2"}});
     }
+    // Singly charged precursors: no charge 2 fragments (peptdeep masks them), as PeptDeepLibraryPredictor emits them.
+    std::vector<PeptDeepLibraryPrecursor> singly_old;
+    std::vector<P::PredictionInput> singly_inputs;
+    for (const auto& sequence : {"PEPTIDEK", "LGGNEQVTR", "QYDGRPLEEGIAR"})
+    {
+      const auto peptide = AASequence::fromString(sequence);
+      const std::string id = "singly_" + std::to_string(singly_inputs.size());
+      singly_old.push_back({peptide, id, 1, 30.0f, 0, {"P1"}});
+      singly_inputs.push_back({peptide, id, 1, 30.0f, 0, {"P1"}});
+    }
+    const auto singly_expected = owned(legacy.predict(singly_old));
+    equal(predictor.predict(singly_inputs), singly_expected, "charge-1 predictor exact fields");
+    require(!singly_expected.transitions.empty(), "charge-1 predictor transitions");
+    for (const auto& t : singly_expected.transitions) require(t.fragment_charge == 1, "charge-1 precursor fragment charge");
     const auto terminal_expected = owned(legacy.predict(terminal_old));
     equal(predictor.predict(terminal_inputs), terminal_expected, "terminal-mod predictor exact fields");
     require(terminal_expected.compounds[0].modifications == std::vector<P::Modification>{{-1, 1}},
