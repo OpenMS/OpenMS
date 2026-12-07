@@ -227,6 +227,7 @@ jobs:
             CMAKE_BUILD_PARALLEL_LEVEL=2
             DOTNET_ROOT=/usr/lib64/dotnet
             PYOPENMS_THERMO_RAW_TEST_FILE=/project/thermo-testdata/Angiotensin_AllScans.raw
+            PYOPENMS_REQUIRE_S3=1
           CIBW_BUILD_VERBOSITY: 1
 
       # The dependencies are linked statically, so auditwheel should have grafted only
@@ -348,6 +349,7 @@ jobs:
             CMAKE_BUILD_PARALLEL_LEVEL=2
             DOTNET_ROOT=/usr/lib64/dotnet
             PYOPENMS_THERMO_RAW_TEST_FILE=/project/thermo-testdata/Angiotensin_AllScans.raw
+            PYOPENMS_REQUIRE_S3=1
           CIBW_BUILD_VERBOSITY: 1
 
       # The dependencies are linked statically, so auditwheel should have grafted only
@@ -510,12 +512,19 @@ jobs:
           cmake -DSHARE_DIR="$GITHUB_WORKSPACE/install/share/OpenMS" \
             -P "$GITHUB_WORKSPACE/cmake/third_party_notices.cmake"
 
-      # libOpenMS must not export the AWS SDK it links (see the comment on this job).
-      - name: Check that libOpenMS keeps the AWS SDK private
+      # libOpenMS must link Arrow's S3 filesystem (S3 support is optional in the CMake
+      # configuration, which turns it off when its link check fails) and must not export
+      # the AWS SDK under it (see the comment on this job).
+      - name: Check that libOpenMS has S3 and keeps the AWS SDK private
         run: |
           lib="$GITHUB_WORKSPACE/install/lib/libOpenMS.dylib"
           otool -L "$lib"
-          exported=$(nm -gU "$lib" | awk '{print $NF}' | grep -E '^(_aws_|_g_aws_)|3Aws|6smithy' || true)
+          symbols=$(nm -gU "$lib" | awk '{print $NF}')
+          if ! grep -q 'N5arrow2fs12S3FileSystem' <<<"$symbols"; then
+            echo "::error::libOpenMS.dylib has no arrow::fs::S3FileSystem: built without S3 support"
+            exit 1
+          fi
+          exported=$(grep -E '^(_aws_|_g_aws_)|3Aws|6smithy' <<<"$symbols" || true)
           if [[ -n "$exported" ]]; then
             echo "::error::libOpenMS.dylib exports $(wc -l <<<"$exported") AWS SDK symbols, e.g.:"
             head -20 <<<"$exported"
@@ -564,7 +573,8 @@ jobs:
           # The dependencies are installed above; the before-all of pyproject.toml
           # installs Homebrew's, which this build must not see.
           CIBW_BEFORE_ALL_MACOS: "echo 'dependencies: vcpkg (build/vcpkg_installed)'"
-          # DOTNET_ROOT and PYOPENMS_THERMO_RAW_TEST_FILE enable the Thermo RAW tests in the wheel test suite.
+          # DOTNET_ROOT and PYOPENMS_THERMO_RAW_TEST_FILE enable the Thermo RAW tests in the wheel test suite;
+          # PYOPENMS_REQUIRE_S3=1 makes its S3 tests fail rather than skip without S3 support.
           # MACOSX_DEPLOYMENT_TARGET must match src/pyOpenMS/pyproject.toml; this
           # overrides that table wholesale. The check below enforces it.
           CIBW_ENVIRONMENT: >-
@@ -575,6 +585,7 @@ jobs:
             CMAKE_BUILD_PARALLEL_LEVEL=2
             DOTNET_ROOT="$DOTNET_ROOT"
             PYOPENMS_THERMO_RAW_TEST_FILE="${{ github.workspace }}/thermo-testdata/Angiotensin_AllScans.raw"
+            PYOPENMS_REQUIRE_S3=1
           CIBW_BUILD_VERBOSITY: 1
           #CIBW_TEST_SKIP: "*"
 
@@ -790,6 +801,7 @@ jobs:
             CMAKE_TOOLCHAIN_FILE="${{ env.PYOPENMS_TOOLCHAIN }}"
             CMAKE_BUILD_PARALLEL_LEVEL=2
             PYOPENMS_THERMO_RAW_TEST_FILE="${{ env.THERMO_RAW_TEST_FILE }}"
+            PYOPENMS_REQUIRE_S3=1
           # install/bin holds OpenMS.dll and OpenSwathAlgo.dll (on Windows
           # INSTALL_LIB_DIR is 'bin'). --add-path goes in front of PATH, and the check
           # after this step fails on any DLL that is not OpenMS's own or the MSVC
@@ -947,6 +959,9 @@ jobs:
         env:
           OPENMS_CLASS_TEST_DATA_PATH: ${{ github.workspace }}/src/tests/class_tests/openms/data
           OPENMS_TEST_DATA_PATH: ${{ github.workspace }}/src/tests/topp
+          # Every wheel is built with Arrow's S3 filesystem: a wheel without it fails
+          # the S3 tests instead of skipping them.
+          PYOPENMS_REQUIRE_S3: "1"
         run: |
           # --import-mode=importlib and running from a directory without a
           # pyopenms/ source tree keep this honest: the installed wheel is what
