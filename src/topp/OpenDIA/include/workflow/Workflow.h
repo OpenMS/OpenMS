@@ -17,7 +17,9 @@
 #include <workflow/RunDataError.h>
 
 #include <array>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -119,6 +121,15 @@ namespace OpenMS::OpenDIA
       return it == index.end() ? UINT32_MAX : it->second;
     }
 
+    /// True if precursor @p i can be a calibration panel member under @p options: the rule of CalibrationCollector
+    /// (a finite library RT and at least strict_min_fragments of its top CalibrationCollector::FRAGMENTS fragments).
+    bool calibrates(std::uint32_t i, const CalibrationOptions& options) const
+    {
+      if (i >= precursors.size() || !std::isfinite(precursors[i].library_rt)) return false;
+      const std::uint64_t count = fragment_offset[i + 1] - fragment_offset[i];
+      return count != 0 && std::min<std::uint64_t>(count, CalibrationCollector::FRAGMENTS) >= options.strict_min_fragments;
+    }
+
     /**
       @brief Read the search library and, if given, the scoring library (same precursor IDs; up to 12 fragments each,
       in transition ID order). Without a scoring library the search fragments are the scoring fragments.
@@ -144,8 +155,8 @@ namespace OpenMS::OpenDIA
     /// resolver (default 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
     double im_tolerance_scale = 0.6;
     double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (default 10). Must be positive.
-    int gbm_rounds = 3;                 ///< GBM rescore rounds (default 3).
-    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this pooled q (default 0.01).
+    int gbm_rounds = 5;                 ///< Most GBM rescore rounds (default 5, a round is kept only if it adds targets).
+    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this per-fold q (default 0.01).
     std::size_t min_transitions = 1;
     std::size_t population_min_support = 3;     ///< Pairs whose best candidate has fewer supporting fragments are dropped.
     double grid_half_width_s = 15.0;

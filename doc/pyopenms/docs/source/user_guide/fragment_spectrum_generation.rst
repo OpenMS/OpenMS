@@ -177,3 +177,75 @@ singly and double charged peaks of the b, y and a series creating :math:`44` dif
 individual fragment ion peaks as well as neutral losses adding an additional
 :math:`102` peaks (neutral losses easily recognizable by their :math:`10-fold` lower intensity
 in the simulated spectrum).
+
+Predicted Fragment Intensities (PeptDeep)
+*****************************************
+
+The :py:class:`~.TheoreticalSpectrumGenerator` places peaks at the right :math:`m/z`, but
+their intensities are fixed per ion type. To get realistic intensities, pyOpenMS can predict
+them with the deep learning model of `AlphaPeptDeep <https://github.com/MannLabs/alphapeptdeep>`_,
+run through ONNX Runtime. :py:class:`~.PeptDeepMS2Inference` returns spectra annotated like those
+of the :py:class:`~.TheoreticalSpectrumGenerator` (b and y ions of charge 1 and 2, with an
+``IonNames`` string data array), with intensities relative to the most intense fragment:
+
+.. code-block:: python
+
+    import pyopenms as oms
+
+    ms2 = oms.PeptDeepMS2Inference()  # the first time, downloads the model (16 MB)
+    spectra = ms2.predictSpectra(
+        ["PEPTIDEK", "DFPIANGER", "PEPTM(Oxidation)IDEK"],
+        charges=2,  # one value for all peptides, or one per peptide
+        nce=30,  # normalised collision energy
+        instrument="Exploris 480",
+    )
+    spec = spectra[0]
+    for (mz, intensity), ion in zip(zip(*spec.get_peaks()), spec.getStringDataArrays()[0]):
+        print(f"{ion:6s} {mz:9.4f} {intensity:.2f}")
+
+.. code-block:: output
+
+    y1+     147.1128 0.14
+    b2+     227.1026 0.48
+    y2+     276.1554 0.25
+    y6++    351.6871 0.12
+    y3+     391.1823 0.21
+    y4+     504.2664 0.14
+    y5+     605.3141 0.15
+    b6+     653.3141 0.02
+    y6+     702.3669 1.00
+    y7+     831.4094 0.06
+
+The model also predicts the loss of phosphoric acid from fragments that contain a phosphorylated
+serine or threonine. Like AlphaPeptDeep's own defaults (and OpenMS' ProSE), :py:meth:`~.PeptDeepMS2Inference.predictSpectra`
+leaves these neutral-loss peaks out unless you pass ``modloss=True``; they are then named like
+``y7-H3O4P1+``, and for phosphopeptides they are often the most intense peaks. No other modification
+gets such a peak.
+
+To predict once and build spectra later (e.g. after filtering), decode the arrays of
+:py:meth:`~.PeptDeepMS2Inference.predictMS2` with :py:meth:`~.PeptDeepMS2Inference.toSpectrum`:
+
+.. code-block:: python
+
+    peptides = ["PEPTIDEK", "AGHS(Phospho)EWQK"]
+    predictions = ms2.predictMS2(peptides, charges=2, nce=30, instrument="Lumos")
+    spec = oms.PeptDeepMS2Inference.toSpectrum(peptides[0], 2, predictions[0])
+
+The model was trained on a few instrument classes, which :py:meth:`PeptDeepInstrument.names` lists
+(``QE``, ``Lumos``, ``timsTOF``, ``SciexTOF``, ``ThermoTOF``). Other instruments are predicted as the
+class they are closest to -- an Orbitrap Astral or Eclipse as ``Lumos``, an Exploris or Q Exactive
+HF as ``QE`` (:py:meth:`PeptDeepInstrument.aliases`). An instrument name that is not known is an
+error rather than a guess; :py:meth:`PeptDeepInstrument.resolve` shows which class a name selects.
+Getting the class right matters most between instrument families: a spectrum predicted for a
+timsTOF differs much more from one predicted for an Orbitrap than spectra predicted for two
+Orbitraps do.
+
+Retention times and collisional cross sections are predicted the same way, with
+:py:class:`~.PeptDeepRTInference` and :py:class:`~.PeptDeepCCSInference`. Predicted retention times
+are normalised (the fraction of the gradient, about 0 to 1); calibrate them against identified
+peptides of a run to compare them with observed retention times.
+
+The models are not part of the pyOpenMS package: each is downloaded on first use into a per-user
+cache and checked against its SHA256 checksum. For a computer without internet access, download them
+beforehand with :py:func:`download_peptdeep_models` into a directory and point the environment
+variable ``PYOPENMS_PEPTDEEP_MODEL_DIR`` at it, or pass the file to the predictor as ``model_path``.

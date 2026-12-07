@@ -454,9 +454,10 @@ jobs:
       # wheels (tools/ci/build_openms_manylinux.sh): the features openms-thermo-bridge
       # and opentims provide WITH_THERMO_RAW and WITH_OPENTIMS, and sqlitecpp with
       # USE_EXTERNAL_SQLITECPP takes SQLiteCpp and SQLite from vcpkg, which opentims
-      # links too. CMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge makes a failed lookup of
-      # the bridge an error rather than a silent fallback to FetchContent.
-      # --clean-after-build drops each port's build tree once it is installed.
+      # links too. onnxruntime with WITH_ONNX provides the PeptDeep predictors, with ONNX
+      # Runtime linked statically into libOpenMS. CMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge
+      # makes a failed lookup of the bridge an error rather than a silent fallback to
+      # FetchContent. --clean-after-build drops each port's build tree once it is installed.
       - name: Configure OpenMS
         run: |
           ws="$GITHUB_WORKSPACE"
@@ -468,7 +469,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ws/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
             -DVCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" \
-            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;opentims;sqlitecpp" \
+            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;opentims;sqlitecpp;onnxruntime" \
             -DVCPKG_INSTALL_OPTIONS="--clean-after-build" \
             -DUSE_EXTERNAL_SQLITECPP=ON \
             -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge=ON \
@@ -479,6 +480,7 @@ jobs:
             -DBUILD_TOPP_TOOLS=OFF \
             -DINSTALL_OPENMS_EXAMPLES=OFF \
             -DWITH_THERMO_RAW=ON \
+            -DWITH_ONNX=ON \
             -DENABLE_TUTORIALS=OFF \
             -DENABLE_DOCS=OFF
 
@@ -703,7 +705,8 @@ jobs:
             -DOPENMS_USE_VCPKG=ON \
             -DCMAKE_TOOLCHAIN_FILE="$ws/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
-            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;sqlitecpp" \
+            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;sqlitecpp;onnxruntime" \
+            -DWITH_ONNX=ON \
             -DUSE_EXTERNAL_SQLITECPP=ON \
             -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge=ON \
             -DPYOPENMS=OFF \

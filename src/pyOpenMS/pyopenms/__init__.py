@@ -293,6 +293,18 @@ from .addons import apply_addons
 
 apply_addons(globals())
 
+# PeptDeep (ONNX) prediction: the models are downloaded on first use (see _peptdeep_models.py). In a
+# build without ONNX Runtime the predictors are placeholders that say so, rather than missing names.
+from ._peptdeep_models import peptdeep_model_path, download_peptdeep_models, peptdeep_model_cache_dir
+
+if not globals().get("HAS_ONNX", False):
+    HAS_ONNX = False
+    from ._peptdeep_models import _unavailable_predictor
+
+    for _name in ("PeptDeepMS2Inference", "PeptDeepRTInference", "PeptDeepCCSInference"):
+        globals()[_name] = _unavailable_predictor(_name)
+    del _name, _unavailable_predictor
+
 # Add nested enum aliases for backwards compatibility
 # These enums are defined inside C++ classes but exposed at module level in nanobind
 # For compatibility, also add them as class attributes
