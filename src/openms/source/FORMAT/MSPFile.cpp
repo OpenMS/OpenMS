@@ -235,7 +235,14 @@ namespace OpenMS
 
         if (parse_headers && inst_type_correct)
         {
-          parseHeader_(line, spec);
+          try
+          {
+            parseHeader_(line, spec);
+          }
+          catch (const Exception::InvalidMetaValueName& e) // a key of the comment: name the file
+          {
+            throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, e.what());
+          }
         }
       }
       else if (StringUtils::hasPrefix(line, "Num peaks:") || StringUtils::hasPrefix(line, "NumPeaks:"))

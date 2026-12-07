@@ -158,6 +158,30 @@ elseif(OpenMS_GUI_FOUND AND NOT TARGET OpenMS::OpenMS_GUI)
   message(FATAL_ERROR "OpenMSConfig.cmake reports the GUI component without providing OpenMS::OpenMS_GUI")
 endif()
 
+## The build settings of OpenMS (part of the core layer, named by OPENMS_BUILD_SETTINGS_FILE and
+## not included by find_package()): a project that compiles the way OpenMS does includes them,
+## which checks the compiler against the minimums of OpenMS and provides the functions that give
+## a target the compiler flags of OpenMS (and add_asan_to_target(), which they use).
+if(NOT OPENMS_BUILD_SETTINGS_FILE OR NOT EXISTS "${OPENMS_BUILD_SETTINGS_FILE}")
+  message(FATAL_ERROR "find_package(OpenMS) did not name its build settings "
+                      "(OPENMS_BUILD_SETTINGS_FILE: '${OPENMS_BUILD_SETTINGS_FILE}')")
+endif()
+if(COMMAND openms_add_executable_compiler_flags)
+  message(FATAL_ERROR "find_package(OpenMS) included the build settings, which a project opts into")
+endif()
+include("${OPENMS_BUILD_SETTINGS_FILE}")
+foreach(_command IN ITEMS openms_add_compiler_flags openms_add_library_compiler_flags
+                          openms_add_executable_compiler_flags add_asan_to_target)
+  if(NOT COMMAND ${_command})
+    message(FATAL_ERROR "the build settings of OpenMS (${OPENMS_BUILD_SETTINGS_FILE}) did not provide ${_command}()")
+  endif()
+endforeach()
+foreach(_var IN ITEMS OPENMS_MIN_GCC OPENMS_MIN_CLANG OPENMS_MIN_APPLECLANG OPENMS_MIN_MSVC_VERSION)
+  if(NOT ${_var})
+    message(FATAL_ERROR "the build settings of OpenMS (${OPENMS_BUILD_SETTINGS_FILE}) did not set ${_var}")
+  endif()
+endforeach()
+
 #------------------------------------------------------------------------------
 ## library with additional classes from above
 add_library(my_custom_lib STATIC ${my_sources})
@@ -179,6 +203,8 @@ endforeach(i)
 ## tool framework OpenMS::OpenMS_CLI (which carries OpenMS::OpenMS transitively).
 add_executable(TestExternalCodeCLI TestExternalCodeCLI.cpp)
 target_link_libraries(TestExternalCodeCLI OpenMS::OpenMS_CLI)
+## ... compiled with the flags of OpenMS, from its build settings (included above)
+openms_add_executable_compiler_flags(TestExternalCodeCLI)
 add_test(TestExternalCodeCLI TestExternalCodeCLI -greeting "hello from OpenMS_CLI")
 set_tests_properties(TestExternalCodeCLI PROPERTIES PASS_REGULAR_EXPRESSION "hello from OpenMS_CLI")
 

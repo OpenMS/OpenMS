@@ -554,6 +554,11 @@ private:
       {
         try { std::rethrow_exception(state.exception); }
         catch (const XMLHandler::EndParsingSoftly&) { return; }
+        catch (const Exception::InvalidMetaValueName& e)
+        {
+          // a meta value name of the document (e.g. of a userParam) that OpenMS does not accept: name the file
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, e.what());
+        }
       }
       if (status)
       {

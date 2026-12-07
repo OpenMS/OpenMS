@@ -1029,4 +1029,22 @@ START_SECTION(([EXTRA] enzyme name "+keep_termini": a protein terminus counts as
 }
 END_SECTION
 
+START_SECTION(([EXTRA] load: an extra score column with non-ASCII characters in its header is reported with the file))
+{
+  // the headers of the extra score columns become meta value names, which have to be ASCII ("Groesse" with umlaut and sharp s)
+  const std::string column = "Gr\xC3\xB6\xC3\x9F" "e";
+  std::string pin_file;
+  NEW_TMP_FILE(pin_file);
+  {
+    std::ofstream os(pin_file, std::ios::binary); // the same line ends on every platform
+    os << "SpecId\tLabel\tScanNr\tretentiontime\tscore\t" << column << "\tPeptide\tProteins\n"
+       << "1\t1\t529\t2.0\t1.5\t7\tK.SAMPLER.S\tPROT1\n";
+  }
+  StringList filenames;
+  StringList extra_scores = {column};
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, PercolatorInfile::load(pin_file, true, "score", extra_scores, filenames, "DECOY_"),
+                              "the value '" + column + "' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + pin_file)
+}
+END_SECTION
+
 END_TEST
