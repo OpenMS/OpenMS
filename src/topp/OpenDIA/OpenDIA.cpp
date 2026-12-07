@@ -28,7 +28,6 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
-#include <condition_variable>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -101,31 +100,32 @@ namespace
       : info_(std::cout), warn_(std::cerr), error_(std::cerr), fatal_(std::cerr), debug_(std::cout),
         info_stream_(&info_), warn_stream_(&warn_), error_stream_(&error_), fatal_stream_(&fatal_), debug_stream_(&debug_)
     {
-      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogInfo(), std::cout));
-      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogWarn(), std::cerr));
-      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogError(), std::cerr));
-      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogFatal(), std::cerr));
-      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogDebug(), std::cout));
-      getGlobalLogInfo().insert(info_stream_);
-      getGlobalLogWarn().insert(warn_stream_);
-      getGlobalLogError().insert(error_stream_);
-      getGlobalLogFatal().insert(fatal_stream_);
-      getGlobalLogDebug().insert(debug_stream_);
+      // Only a level that writes to the console now is captured, so a level without a console sink (for example
+      // debug at -debug 0) stays silent.
+      capture_(getGlobalLogInfo(), std::cout, info_stream_);
+      capture_(getGlobalLogWarn(), std::cerr, warn_stream_);
+      capture_(getGlobalLogError(), std::cerr, error_stream_);
+      capture_(getGlobalLogFatal(), std::cerr, fatal_stream_);
+      capture_(getGlobalLogDebug(), std::cout, debug_stream_);
     }
 
     ~ParallelLogCapture()
     {
-      getGlobalLogInfo().remove(info_stream_);
-      getGlobalLogWarn().remove(warn_stream_);
-      getGlobalLogError().remove(error_stream_);
-      getGlobalLogFatal().remove(fatal_stream_);
-      getGlobalLogDebug().remove(debug_stream_);
+      for (const auto& [log, stream] : inserted_) log->remove(*stream);
     }
 
     ParallelLogCapture(const ParallelLogCapture&) = delete;
     ParallelLogCapture& operator=(const ParallelLogCapture&) = delete;
 
   private:
+    void capture_(Logger::LogStream& log, std::ostream& console, std::ostream& sink)
+    {
+      if (!log.hasStream(console)) return;
+      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(log, console));
+      log.insert(sink);
+      inserted_.emplace_back(&log, &sink);
+    }
+
     RunLogStreamBuf info_;
     RunLogStreamBuf warn_;
     RunLogStreamBuf error_;
@@ -137,6 +137,7 @@ namespace
     std::ostream fatal_stream_;
     std::ostream debug_stream_;
     std::vector<std::unique_ptr<Logger::LogSinkGuard>> guards_;
+    std::vector<std::pair<Logger::LogStream*, std::ostream*>> inserted_;
   };
 
   struct RunLogCaptureScope
@@ -171,19 +172,23 @@ namespace
       return next_sequence_++;
     }
 
-    void finish(std::size_t sequence, const std::vector<std::string>& lines, const std::function<void(const std::vector<std::string>&)>& print)
+    /// Stores the block of @p sequence and prints every block that is next in start order. It does not wait, so the
+    /// worker can start its next run while an earlier-started run is still running.
+    void finish(std::size_t sequence, std::vector<std::string> lines, const std::function<void(const std::vector<std::string>&)>& print)
     {
-      std::unique_lock<std::mutex> lock(mutex_);
-      ended_.wait(lock, [&] { return sequence == printed_sequence_; });
-      print(lines);
-      ++printed_sequence_;
-      lock.unlock();
-      ended_.notify_all();
+      std::lock_guard<std::mutex> lock(mutex_);
+      done_.emplace(sequence, std::move(lines));
+      for (auto it = done_.find(printed_sequence_); it != done_.end(); it = done_.find(printed_sequence_))
+      {
+        print(it->second);
+        done_.erase(it);
+        ++printed_sequence_;
+      }
     }
 
   private:
     std::mutex mutex_;
-    std::condition_variable ended_;
+    std::map<std::size_t, std::vector<std::string>> done_;
     std::size_t next_sequence_ = 0;
     std::size_t printed_sequence_ = 0;
   };
@@ -1013,6 +1018,7 @@ protected:
         throw;
       }
     }, logLine);
+    capture.reset(); // The console sinks are back for the cross-run steps.
     // The cross-run steps get the analysed runs in input order, whatever order they ran in.
     for (std::size_t r = 0; r < run_count; ++r)
     {
