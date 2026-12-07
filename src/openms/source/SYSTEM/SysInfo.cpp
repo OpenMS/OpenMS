@@ -260,36 +260,43 @@ namespace OpenMS
       return 0;
     }
 
-    UInt64 memoryStatWorkingSetText(const std::string& text, bool v1)
+    UInt64 memoryStatWorkingSetText(const std::string& text, bool v1, UInt64 usage)
     {
       std::istringstream stat(text);
       std::string name;
-      UInt64 value = 0, anonymous = 0, file = 0, active = 0, inactive = 0, dirty = 0, writeback = 0;
+      UInt64 value = 0, active = 0, inactive = 0, dirty = 0, writeback = 0;
       while (stat >> name >> value)
       {
-        if (name == (v1 ? "total_rss" : "anon")) anonymous = value;
-        if (name == (v1 ? "total_cache" : "file")) file = value;
         if (name == (v1 ? "total_active_file" : "active_file")) active = value;
         if (name == (v1 ? "total_inactive_file" : "inactive_file")) inactive = value;
         if (name == (v1 ? "total_dirty" : "file_dirty")) dirty = value;
         if (name == (v1 ? "total_writeback" : "file_writeback")) writeback = value;
       }
-      const UInt64 charged = anonymous + file;
       const UInt64 clean_file = active + inactive > dirty + writeback ? active + inactive - dirty - writeback : 0;
-      return charged > clean_file ? charged - clean_file : 0;
+      return usage > clean_file ? usage - clean_file : 0;
     }
   }
 #endif
 
   UInt64 SysInfo::memoryStatWorkingSet(const std::string& text, bool v1)
   {
-#ifdef __linux__
-    return memoryStatWorkingSetText(text, v1);
-#else
-    (void)text;
-    (void)v1;
-    return 0;
-#endif
+    UInt64 anonymous = 0, file = 0;
+    UInt64 active = 0, inactive = 0, dirty = 0, writeback = 0;
+    std::istringstream stat(text);
+    std::string name;
+    UInt64 value = 0;
+    while (stat >> name >> value)
+    {
+      if (name == (v1 ? "total_rss" : "anon")) anonymous = value;
+      if (name == (v1 ? "total_cache" : "file")) file = value;
+      if (name == (v1 ? "total_active_file" : "active_file")) active = value;
+      if (name == (v1 ? "total_inactive_file" : "inactive_file")) inactive = value;
+      if (name == (v1 ? "total_dirty" : "file_dirty")) dirty = value;
+      if (name == (v1 ? "total_writeback" : "file_writeback")) writeback = value;
+    }
+    const UInt64 usage = anonymous + file;
+    const UInt64 clean_file = active + inactive > dirty + writeback ? active + inactive - dirty - writeback : 0;
+    return usage > clean_file ? usage - clean_file : 0;
   }
 
   bool SysInfo::getProcessMemoryConsumption(size_t& mem_virtual)
@@ -394,7 +401,7 @@ namespace OpenMS
       std::ifstream stat_in(directory + "/memory.stat");
       const std::string stat_text((std::istreambuf_iterator<char>(stat_in)), std::istreambuf_iterator<char>());
       const bool v1 = limit_file == "memory.limit_in_bytes";
-      const UInt64 working = stat_text.empty() ? usage : memoryStatWorkingSetText(stat_text, v1);
+      const UInt64 working = stat_text.empty() ? usage : memoryStatWorkingSetText(stat_text, v1, usage);
       consider(limit > working ? (limit - working) / 1024 : 0, label + " " + directory);
     };
     for (const std::string& directory : cgroupDirectories(""))
