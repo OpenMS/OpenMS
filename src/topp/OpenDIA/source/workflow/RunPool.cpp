@@ -130,7 +130,9 @@ namespace OpenMS::OpenDIA
     // longest runs start first). Input order with one run at a time.
     std::vector<std::size_t> order(runs);
     std::iota(order.begin(), order.end(), 0);
-    if (options.parallel_runs != 1)
+    const int sizing_cores = std::max(1, std::min(threads, options.cores ? options.cores() : static_cast<int>(SysInfo::getAvailablePhysicalCores())));
+    const bool automatic_one = options.parallel_runs == 0 && sizing_cores / RunPool::THREADS_PER_RUN <= 1;
+    if (options.parallel_runs != 1 && !automatic_one)
       std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return sizes[a] > sizes[b]; });
 
     std::mutex mutex;
@@ -140,6 +142,7 @@ namespace OpenMS::OpenDIA
     std::exception_ptr error;
     std::size_t next = 0, running = 0;
     double transient_kb = 0.0; // the transient peak of one run (0: not measured)
+    int measured_threads = 0;
 
     // One run on the calling thread or a worker. Returns false if it failed with a RunDataError.
     const auto analyzeOne = [&](std::size_t r, int run_threads, bool alone)
@@ -161,6 +164,11 @@ namespace OpenMS::OpenDIA
     };
 
     int parallel = options.parallel_runs > 0 ? std::min<int>(options.parallel_runs, threads) : 0;
+    if (!options.openmp_synchronization)
+    {
+      parallel = 1;
+      say("Parallel runs: 1 (OpenMP synchronization is not available)");
+    }
     if (parallel == 0)
     {
       // Automatic. Cores first: the cores of the job, at most -threads.
@@ -232,6 +240,7 @@ namespace OpenMS::OpenDIA
               memory_text += " (the machine's free memory: in a container or a job without a visible limit, set -memory_limit)";
           }
           parallel = std::min({by_cores, by_memory, static_cast<int>(remaining)});
+          measured_threads = share;
           say("Parallel runs: " + std::to_string(parallel) + " (cores " + std::to_string(cores) + " / " +
               std::to_string(RunPool::THREADS_PER_RUN) + " threads per run: " + std::to_string(by_cores) + " runs; " + memory_text + ")");
         }
@@ -243,7 +252,7 @@ namespace OpenMS::OpenDIA
       say("Parallel runs: " + std::to_string(parallel) + " (-parallel_runs)");
     }
     parallel = std::max(1, std::min<int>(parallel, static_cast<int>(runs - std::min(next, runs))));
-    const int run_threads = std::max(1, threads / parallel);
+    const int run_threads = measured_threads > 0 ? measured_threads : std::max(1, threads / parallel);
     const bool alone = parallel == 1;
 
     // Worker k takes the next run in order. A run starts only if the available memory holds one transient peak (when
@@ -262,7 +271,12 @@ namespace OpenMS::OpenDIA
             if (running == 0 || transient_kb <= 0.0) break;
             std::string source;
             const double free_kb = available_kb(source);
-            if (free_kb < 0.0 || free_kb >= transient_kb) break;
+            if (free_kb < 0.0 || free_kb >= transient_kb * static_cast<double>(running + 1)) break;
+            if (log)
+            {
+              say("Parallel runs: waiting for memory (" + gigabytes(free_kb) + " available, " +
+                  gigabytes(transient_kb * static_cast<double>(running + 1)) + " needed)");
+            }
             ended.wait_for(lock, std::chrono::seconds(5));
           }
           r = order[next++];
@@ -291,7 +305,20 @@ namespace OpenMS::OpenDIA
     else
     {
       std::vector<std::thread> workers;
-      for (int k = 0; k < parallel; ++k) workers.emplace_back(worker);
+      try
+      {
+        for (int k = 0; k < parallel; ++k) workers.emplace_back(worker);
+      }
+      catch (...)
+      {
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          error = std::current_exception();
+        }
+        ended.notify_all();
+        for (auto& w : workers) w.join();
+        throw;
+      }
       for (auto& w : workers) w.join();
     }
     if (error) std::rethrow_exception(error);

@@ -71,7 +71,9 @@ namespace OpenMS
                     "SLURM_MEM_PER_NODE", "SLURM_MEM_PER_CPU x SLURM_CPUS_ON_NODE"), empty on failure
         @return True on success, false otherwise (then @p available_kb is 0)
       */
-      static bool getAvailableMemory(size_t& available_kb, std::string& source);
+    static bool getAvailableMemory(size_t& available_kb, std::string& source);
+    /// Returns cgroup working-set bytes from memory.stat text. Clean file cache is reclaimable.
+    static UInt64 memoryStatWorkingSet(const std::string& text, bool v1);
 
       /// `@brief` Get the current process ID
       ///

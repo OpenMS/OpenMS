@@ -420,6 +420,67 @@ void runPoolTests()
     }
     require(stopped && done == std::vector<std::size_t>{0}, "RunPool stops on an error that is not a RunDataError");
   }
+  {
+    RunPool::Options no_openmp = one;
+    no_openmp.parallel_runs = 3;
+    no_openmp.openmp_synchronization = false;
+    std::atomic<int> active{0};
+    std::atomic<int> most{0};
+    RunPool::run({1, 1, 1}, no_openmp, [&](std::size_t, int, bool alone)
+    {
+      require(alone, "RunPool disables concurrent runs without OpenMP synchronization");
+      const int count = ++active;
+      most = std::max(most.load(), count);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      --active;
+    });
+    require(most == 1, "RunPool runs one run without OpenMP synchronization");
+  }
+  {
+    constexpr std::size_t GB = 1024 * 1024;
+    std::atomic<int> running{0}, most{0};
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.process_memory_kb = [] { return std::size_t{4} * GB; };
+    automatic.available_memory_kb = [&](std::size_t& kb, std::string& source)
+    {
+      kb = running.load() == 0 ? 25 * GB : 5 * GB;
+      source = "test";
+      return true;
+    };
+    RunPool::run({10, 30, 20}, automatic, [&](std::size_t, int, bool)
+    {
+      const int now = ++running;
+      most = std::max(most.load(), now);
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      --running;
+    });
+    require(most == 1, "RunPool waits when memory cannot hold another peak");
+  }
+  {
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.process_memory_kb = [] { return std::size_t{4} * 1024 * 1024; };
+    automatic.available_memory_kb = [](std::size_t& kb, std::string& source) { kb = 100 * 1024 * 1024; source = "test"; return true; };
+    std::vector<std::size_t> order;
+    const auto failures = RunPool::run({5, 9, 7, 1}, automatic, [&](std::size_t r, int, bool)
+    {
+      order.push_back(r);
+      if (r == 1) throw RunDataError("too few anchors");
+    });
+    require(failures.size() == 1 && failures[0].run == 1 && order[0] == 1 && order[1] == 2,
+            "RunPool measures the next largest run after a failed measured run");
+  }
+  {
+    RunPool::Options automatic;
+    automatic.threads = 8;
+    automatic.cores = [] { return 8; };
+    std::vector<std::size_t> order;
+    RunPool::run({1, 3, 2}, automatic, [&](std::size_t r, int, bool) { order.push_back(r); });
+    require(order == std::vector<std::size_t>{0, 1, 2}, "RunPool automatic one-run mode keeps input order");
+  }
 
   // Three runs at a time: every run once, each with a third of the threads, never more than three at the same time.
   {
@@ -492,7 +553,12 @@ void runPoolTests()
         threads.push_back(t);
         alone_flags.push_back(alone);
       }
-      if (order.size() == 1)
+      bool first = false;
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        first = order.size() == 1;
+      }
+      if (first)
       {
         memory = 14 * GB;
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -503,8 +569,8 @@ void runPoolTests()
             "RunPool measures the largest run first, alone, with the share of the cores");
     const bool two = std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.rfind("Parallel runs: 2 (", 0) == 0; });
     require(two, "RunPool sets 2 runs from the cores (4) and the measured memory (2)");
-    require(order.size() == 6 && std::all_of(threads.begin() + 1, threads.end(), [](int t) { return t == 32; }),
-            "RunPool gives each of 2 runs half of the threads");
+    require(order.size() == 6 && std::all_of(threads.begin() + 1, threads.end(), [](int t) { return t == 16; }),
+            "RunPool gives each run the measured thread share");
   }
   require(RunPool::inputSize("/nonexistent/opendia/run.d") == 0, "RunPool::inputSize of a missing input is 0");
 }

@@ -236,10 +236,12 @@ namespace OpenMS
         point = unescapeMountField(point);
         if (root == "/") { root.clear(); }
         if (path.compare(0, root.size(), root) != 0 || (path.size() > root.size() && path[root.size()] != '/')) { continue; }
-        for (std::string below = path.substr(root.size());; below.erase(below.rfind('/')))
+        for (std::string below = path.substr(root.size());;)
         {
           directories.push_back(point + below);
-          if (below.find('/') == std::string::npos) { break; } // the root of the mount
+          const auto slash = below.rfind('/');
+          if (slash == std::string::npos) { break; } // the root of the mount
+          below.erase(slash);
         }
       }
       return directories;
@@ -257,8 +259,38 @@ namespace OpenMS
       }
       return 0;
     }
+
+    UInt64 memoryStatWorkingSetText(const std::string& text, bool v1)
+    {
+      std::istringstream stat(text);
+      std::string name;
+      UInt64 value = 0, anonymous = 0, file = 0, active = 0, inactive = 0, dirty = 0, writeback = 0;
+      while (stat >> name >> value)
+      {
+        if (name == (v1 ? "total_rss" : "anon")) anonymous = value;
+        if (name == (v1 ? "total_cache" : "file")) file = value;
+        if (name == (v1 ? "total_active_file" : "active_file")) active = value;
+        if (name == (v1 ? "total_inactive_file" : "inactive_file")) inactive = value;
+        if (name == (v1 ? "total_dirty" : "file_dirty")) dirty = value;
+        if (name == (v1 ? "total_writeback" : "file_writeback")) writeback = value;
+      }
+      const UInt64 charged = anonymous + file;
+      const UInt64 clean_file = active + inactive > dirty + writeback ? active + inactive - dirty - writeback : 0;
+      return charged > clean_file ? charged - clean_file : 0;
+    }
   }
 #endif
+
+  UInt64 SysInfo::memoryStatWorkingSet(const std::string& text, bool v1)
+  {
+#ifdef __linux__
+    return memoryStatWorkingSetText(text, v1);
+#else
+    (void)text;
+    (void)v1;
+    return 0;
+#endif
+  }
 
   bool SysInfo::getProcessMemoryConsumption(size_t& mem_virtual)
   {
@@ -350,7 +382,7 @@ namespace OpenMS
     // cgroup limits: the limit minus the working set (the usage without the inactive file cache, which the kernel
     // reclaims before it reaches the limit), for the cgroup of the process and every cgroup above it
     const auto cgroup = [&](const std::string& directory, const std::string& limit_file, const std::string& usage_file,
-                            const std::string& inactive_key, const std::string& label)
+                            const std::string& label)
     {
       std::ifstream limit_in(directory + "/" + limit_file), usage_in(directory + "/" + usage_file);
       std::string limit_text;
@@ -359,17 +391,19 @@ namespace OpenMS
       const UInt64 limit = std::strtoull(limit_text.c_str(), nullptr, 10);
       // cgroup v1 writes "no limit" as a number near 2^63
       if (limit == 0 || limit >= (UInt64(1) << 62)) { return; }
-      const UInt64 inactive = memoryStat(directory + "/memory.stat", inactive_key);
-      const UInt64 working = usage > inactive ? usage - inactive : 0;
+      std::ifstream stat_in(directory + "/memory.stat");
+      const std::string stat_text((std::istreambuf_iterator<char>(stat_in)), std::istreambuf_iterator<char>());
+      const bool v1 = limit_file == "memory.limit_in_bytes";
+      const UInt64 working = stat_text.empty() ? usage : memoryStatWorkingSetText(stat_text, v1);
       consider(limit > working ? (limit - working) / 1024 : 0, label + " " + directory);
     };
     for (const std::string& directory : cgroupDirectories(""))
     {
-      cgroup(directory, "memory.max", "memory.current", "inactive_file", "cgroup v2");
+      cgroup(directory, "memory.max", "memory.current", "cgroup v2");
     }
     for (const std::string& directory : cgroupDirectories("memory"))
     {
-      cgroup(directory, "memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file", "cgroup v1");
+      cgroup(directory, "memory.limit_in_bytes", "memory.usage_in_bytes", "cgroup v1");
     }
 #endif
     // SLURM's memory request (MB), if the job environment is visible (a container can remove it), minus the memory of

@@ -14,6 +14,7 @@
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
 #include <OpenMS/FORMAT/QPXDatasetExport.h>
 #include <OpenMS/FORMAT/QPXIdentity.h>
+#include <OpenMS/SYSTEM/SysInfo.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -415,7 +416,7 @@ namespace
   {
     std::vector<std::int64_t> out(end - begin);
     std::exception_ptr error;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(SysInfo::ompThreadsOfThisThread())
     for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(out.size()); ++i)
     {
       try

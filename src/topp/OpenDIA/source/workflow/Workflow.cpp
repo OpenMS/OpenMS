@@ -162,7 +162,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::uint64_t> lead(np, 0);  // leading fragment (first in fragment order)
     const auto signed_np = static_cast<std::ptrdiff_t>(np);
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static, 4096)
+#pragma omp parallel for schedule(static, 4096) num_threads(SysInfo::ompThreadsOfThisThread())
 #endif
     for (std::ptrdiff_t i = 0; i < signed_np; ++i)
     {
@@ -244,7 +244,7 @@ namespace OpenMS::OpenDIA
     for (auto& buffer : fragment_buffers) buffer.reserve(static_cast<std::size_t>(max_fragments_used));
     const auto signed_count = static_cast<std::ptrdiff_t>(order.size());
 #ifdef _OPENMP
-#pragma omp parallel
+#pragma omp parallel num_threads(SysInfo::ompThreadsOfThisThread())
 #endif
     {
 #ifdef _OPENMP

@@ -302,7 +302,8 @@ protected:
                        "Runs analysed at the same time, each with an equal share of -threads. 0: automatic. The automatic "
                        "number uses the cores of the job (at most -threads, about " + std::to_string(OpenDIA::RunPool::THREADS_PER_RUN) +
                        " threads per run) and its memory: the largest run runs first and alone, and its measured peak sets how "
-                       "many runs fit in the available memory (see -memory_limit). The results do not depend on this number.", false);
+                       "many runs fit in the available memory (see -memory_limit). The spectrum cache needs room for one cache per concurrent run. "
+                       "The results do not depend on this number.", false);
     setMinInt_("parallel_runs", 0);
     registerDoubleOption_("memory_limit", "<GB>", 0.0,
                           "Memory for the whole process (GB), for the automatic -parallel_runs. 0: automatic (the smallest of "
@@ -421,7 +422,7 @@ protected:
            startsWith_(line, "Survey only:") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
            startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") ||
            startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summary:") ||
-           startsWith_(line, "Overall:");
+           startsWith_(line, "Overall:") || startsWith_(line, "Parallel runs:");
   }
 
   void logInfo_(const std::string& line)

@@ -23,6 +23,7 @@ get the runs in input order.
   measures its peak memory and the memory that it keeps, and starts only as many runs as the available memory holds.
   Before each run starts, the available memory must hold one more peak, else the run waits.
 - `-parallel_runs <n>`: at most `n` runs at the same time, without the measurement.
+- The spectrum cache uses one cache for each concurrent run. Make sure that the cache directory has room for the selected number of runs.
 - `-memory_limit <GB>`: the memory for the whole process. Default 0: the smallest of the cgroup memory limit of the job
   (also on a cgroup above the task), SLURM's memory request and the free system memory. A container can hide the job
   limits (for example Singularity `--cleanenv`): then only the free memory of the machine is left. Set

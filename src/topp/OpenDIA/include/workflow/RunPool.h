@@ -63,6 +63,12 @@ namespace OpenMS::OpenDIA
       std::function<bool(std::size_t&, std::string&)> available_memory_kb;
       /// Cores that the process may use. Default: SysInfo::getAvailablePhysicalCores(). Tests can replace it.
       std::function<int()> cores;
+      /// Full OpenMP synchronization is available. Tests can replace this decision.
+#ifdef _OPENMP
+      bool openmp_synchronization = true;
+#else
+      bool openmp_synchronization = false;
+#endif
     };
 
     /// Called once per run: the run index, its threads, and whether it runs alone (no other run at the same time
