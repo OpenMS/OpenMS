@@ -45,6 +45,17 @@ jobs:
           # wants, so that version decides the pinning; constraining either one here
           # would hide exactly the breakage this workflow is meant to catch.
           conda install bioconda-utils conda-index -y
+          # Complete the environment from the requirements list bioconda-utils ships
+          # with itself (generated from its pixi.toml). That list is the one upstream
+          # maintains; the run requirements of the bioconda-utils conda recipe are a
+          # hand-kept copy of it and the two can drift: the 5.4.1 recipe left out
+          # zstandard, which 5.4.1 imports unconditionally, so `bioconda-utils lint`
+          # died with "ModuleNotFoundError: No module named 'zstandard'" (with 5.3.0 it
+          # merely happened to be installed as a transitive dependency).
+          # Still nothing pinned here: the specs come from whichever bioconda-utils
+          # was just resolved. find_spec locates the package without importing it.
+          bu_requirements=$(python -c "import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec('bioconda_utils').origin).parent / 'bioconda_utils-requirements.txt')")
+          conda install -y --file "$bu_requirements"
           # #9905 was a *silent* downgrade to a bioconda-utils carrying a 2024
           # pinning, which is invisible unless you read the solver output. Record the
           # resolved versions so the next such drift is one grep away in the log.
