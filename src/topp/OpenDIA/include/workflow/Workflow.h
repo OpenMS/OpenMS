@@ -173,6 +173,9 @@ namespace OpenMS::OpenDIA
     /// Per-run ridge RT correction and a second search/extract/score pass (-calibration:no_rt_refine turns it off).
     bool rt_refine = true;
     std::size_t rt_refine_min_ids = 500;  ///< Fewer training IDs skip the refinement.
+    /// Cross-run RT pass with two or more runs (CrossRunAligner, RunAnalysis::crossRunPass; -calibration:no_cross_run_rt
+    /// turns it off).
+    bool cross_run_rt = true;
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
     /// replay it (same spectra, same order; outputs unchanged). Removed after the run. Empty = read the raw file each pass.
     std::string spectrum_cache_dir;
@@ -207,9 +210,10 @@ namespace OpenMS::OpenDIA
   /// appearance in the former query sort (precursor m/z, product m/z, untimed first, RT, transition ID, precursor ID),
   /// that is by the leading fragment of each precursor. Fragments: product m/z, then (without @p fixed_rt) transition
   /// ID, then library order.
+  /// @p rt_window: per precursor RT window half width in seconds (empty or 0: SearchOptions::rt_window_seconds).
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                                   std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr,
-                                  int threads = 0);
+                                  int threads = 0, const std::vector<double>& rt_window = {});
 
   /// One scored candidate window of the run (the population), with its features and result.
   struct RunWindow
@@ -233,7 +237,14 @@ namespace OpenMS::OpenDIA
     std::vector<std::string> feature_names;
     std::vector<float> features;  ///< windows x feature_names, row-major.
     std::vector<std::string> log;
+    std::vector<std::pair<std::string, double>> anchors;  ///< Used calibration anchors (precursor ID, run RT).
+    /// Search RTs of the pass that gave windows: per precursor seconds added to the calibrated library RT (empty =
+    /// none), and the RT window half width of the precursors without their own window.
+    std::vector<double> rt_correction;
+    double rt_tolerance_s = 0.0;
   };
+
+  struct CrossRunRT;
 
   /**
     @brief The OpenDIA analysis of one DIA run, from raw spectra to scored precursors.
@@ -259,6 +270,21 @@ namespace OpenMS::OpenDIA
 
     /// Analyse one run (raw, mzML, ...). The library is calibrated for each run on the fly (it is not changed).
     RunResult run(const std::string& path);
+
+    /**
+      @brief Cross-run RT pass: search, extract and score the run of @p result again (same calibration).
+
+      Precursors with a finite centre in @p cross are searched within their own window around it (capped at the RT
+      window of the pass that gave @p result). The others keep the RTs and window of that pass. Claim competition comes
+      from @p result's windows, as in the RT refinement pass. Without centres (CrossRunRT::targets == 0) @p result is
+      kept and only the optional peak maps are written.
+
+      @param[in] path Run file of @p result
+      @param[in,out] result The run's final result before this pass, replaced by the result of this pass
+      @param[in] cross Centres and windows of this run (CrossRunAligner::forRun)
+      @return true if the run was searched and scored again
+    */
+    bool crossRunPass(const std::string& path, RunResult& result, const CrossRunRT& cross);
 
     /// What survey() measured in one run.
     struct Survey
@@ -294,15 +320,21 @@ namespace OpenMS::OpenDIA
                                                                                 std::string_view pass = "initial",
                                                                                 std::size_t max_fragments = SIZE_MAX,
                                                                                 const std::vector<double>* fixed_rt = nullptr,
-                                                                                bool ms1 = false);
+                                                                                bool ms1 = false, const std::vector<double>& rt_window = {});
     /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set.
     void openCache_(const Log& say);
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to
-    /// the calibrated library RT.
+    /// the calibrated library RT. @p rt_window (seconds per precursor, empty or 0 = @p rt_tolerance_s) is the RT window
+    /// half width.
     void searchAndScore_(const std::string& path, RunResult& result,
                          const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                          double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
-                         const std::vector<double>* claim_rank = nullptr, std::string_view pass = "initial");
+                         const std::vector<double>* claim_rank = nullptr, std::string_view pass = "initial",
+                         const std::vector<double>& rt_window = {});
+    /// Claim competition input from @p result's windows (two values per precursor, see run()).
+    std::vector<double> claimRanks_(const RunResult& result, const Log& say) const;
+    /// Optional peak-map export (RunOptions::peakmaps_path) of the final @p result, while the cache is open.
+    void exportMaps_(const std::string& path, const RunResult& result, const Log& say);
     /// Fit the ridge RT correction on @p train (library precursor indices, targets @p y in seconds, CV folds @p folds).
     /// Returns the per-precursor correction and the narrowed RT tolerance, or an empty correction when there are fewer
     /// than rt_refine_min_ids training rows.

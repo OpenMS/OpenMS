@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
+#include <workflow/CrossRunRT.h>
 
 #include <extraction/FragmentGrid.h>
 #include <extraction/ParallelSort.h>
@@ -141,7 +142,8 @@ namespace OpenMS::OpenDIA
   }  // namespace
 
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
-                                std::size_t max_fragments, const std::vector<double>* fixed_rt, int threads)
+                                std::size_t max_fragments, const std::vector<double>* fixed_rt, int threads,
+                                const std::vector<double>& rt_window)
   {
     const std::size_t np = lib.precursors.size();
     const double factor = 1.0 + cal.ms2_offset_ppm * 1e-6;
@@ -194,6 +196,7 @@ namespace OpenMS::OpenDIA
       sp.is_decoy = p.decoy;
       sp.charge = p.charge;
       sp.key = static_cast<std::uint32_t>(pi);
+      sp.rt_window_seconds = rt_window.empty() ? 0.0 : rt_window[pi];
     }
     std::vector<std::uint32_t> order;
     order.reserve(np);
@@ -829,7 +832,7 @@ namespace OpenMS::OpenDIA
                                                                                            double rt_tolerance_s, const Log& say,
                                                                                            bool normalized_coelution, std::string_view pass,
                                                                                            std::size_t max_fragments, const std::vector<double>* fixed_rt,
-                                                                                           bool ms1)
+                                                                                           bool ms1, const std::vector<double>& rt_window)
   {
     auto& lib = library_;
     const auto t_search = std::chrono::steady_clock::now();
@@ -852,7 +855,7 @@ namespace OpenMS::OpenDIA
       so.ms1_offset_ppm = cal.has_ms1 ? cal.ms1_offset_ppm : 0.0;
       // Candidates are kept in memory.
       const auto t_q = std::chrono::steady_clock::now();
-      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt, options_.threads);
+      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt, options_.threads, rt_window);
       const double queries_s = seconds(t_q);
       const std::size_t query_count = search_library.fragment_mz.size();
       const auto t_c = std::chrono::steady_clock::now();
@@ -970,40 +973,14 @@ namespace OpenMS::OpenDIA
     const auto anchors = calibrate_(path, result, say, t_run);
     const CalibrationRT& cal = result.calibration;
 
-    // Visualization is separate from scoring and runs only once, on the final result, while the cache is alive.
-    const auto export_maps = [&]
-    {
-      if (options_.peakmaps_path.empty()) return;
-      PeakMapExportOptions export_options;
-      export_options.path = options_.peakmaps_path;
-      export_options.q_value = options_.peakmaps_q;
-      export_options.rt_padding_s = options_.peakmaps_rt_padding_s;
-      export_options.include_decoys = options_.peakmaps_include_decoys;
-      export_options.im_array_as_vssc = options_.im_array_as_vssc;
-      export_options.run_id = options_.peakmaps_run_id;
-      const auto start = std::chrono::steady_clock::now();
-      // The peak-map export is an optional side output. A failure must not stop the analysis of this or later runs.
-      try
-      {
-        exportPeakMaps(lib, result, export_options, [&](Interfaces::IMSDataConsumer& consumer, const std::vector<int>& levels)
-        {
-          readSpectra(path, consumer, levels, cache_.get());
-        });
-      }
-      catch (const std::exception& e)
-      {
-        // exportPeakMaps removes its temporary file and replaces the target only after success. An existing map at the
-        // target path stays as it was.
-        say(std::string("Warning: peak map export failed (") + e.what() + "). No new peak maps for " + path + ".");
-        return;
-      }
-      say("Peak maps: " + options_.peakmaps_path + " seconds=" + std::to_string(seconds(start)));
-    };
     // Steps 2-6.
+    result.anchors = anchors;
     searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run, nullptr, "initial");
+    result.rt_correction.clear();
+    result.rt_tolerance_s = cal.tolerance_s;
     if (!options_.rt_refine)
     {
-      export_maps();
+      exportMaps_(path, result, say);
       return result;
     }
 
@@ -1030,17 +1007,68 @@ namespace OpenMS::OpenDIA
     const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine", say);
     if (refined.first.empty())
     {
-      export_maps();
+      exportMaps_(path, result, say);
       return result;
     }
     // Release the first pass before the second.
-    // Claim competition: per library precursor, the first pass's pooled paired TDC pair winners at
-    // q <= CLAIM_Q (targets and decoys by the same rule) rank by their first-pass score; every other precursor gets NaN (no
-    // claimant). The second pass adds the four cc_* features; without a second pass they are not added.
+    const std::vector<double> claim_rank = claimRanks_(result, say);
+    std::vector<RunWindow>().swap(result.windows);
+    std::vector<float>().swap(result.features);
+    result.feature_names.clear();
+    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
+    result.rt_correction = refined.first;
+    result.rt_tolerance_s = refined.second;
+    exportMaps_(path, result, say);
+    return result;
+  }
+
+  void RunAnalysis::exportMaps_(const std::string& path, const RunResult& result, const Log& say)
+  {
+    // Visualization is separate from scoring and runs only once, on the final result, while the cache is alive.
+    if (options_.peakmaps_path.empty()) return;
+    PeakMapExportOptions export_options;
+    export_options.path = options_.peakmaps_path;
+    export_options.q_value = options_.peakmaps_q;
+    export_options.rt_padding_s = options_.peakmaps_rt_padding_s;
+    export_options.include_decoys = options_.peakmaps_include_decoys;
+    export_options.im_array_as_vssc = options_.im_array_as_vssc;
+    export_options.run_id = options_.peakmaps_run_id;
+    const auto start = std::chrono::steady_clock::now();
+    // The peak-map export is an optional side output. A failure must not stop the analysis of this or later runs.
+    try
+    {
+      exportPeakMaps(library_, result, export_options, [&](Interfaces::IMSDataConsumer& consumer, const std::vector<int>& levels)
+      {
+        readSpectra(path, consumer, levels, cache_.get());
+      });
+    }
+    catch (const std::exception& e)
+    {
+      // exportPeakMaps removes its temporary file and replaces the target only after success. An existing map at the
+      // target path stays as it was.
+      say(std::string("Warning: peak map export failed (") + e.what() + "). No new peak maps for " + path + ".");
+      return;
+    }
+    say("Peak maps: " + options_.peakmaps_path + " seconds=" + std::to_string(seconds(start)));
+  }
+
+  std::vector<double> RunAnalysis::claimRanks_(const RunResult& result, const Log& say) const
+  {
+    const auto& lib = library_;
+    std::vector<std::uint32_t> best(lib.precursors.size(), UINT32_MAX);
+    for (std::uint32_t i = 0; i < result.windows.size(); ++i)
+    {
+      const auto& w = result.windows[i];
+      auto& b = best[w.precursor];
+      if (b == UINT32_MAX || w.score > result.windows[b].score) b = i;
+    }
+    // Claim competition: per library precursor, the earlier pass's pooled paired TDC pair winners at
+    // q <= CLAIM_Q (targets and decoys by the same rule) rank by their earlier-pass score; every other precursor gets NaN
+    // (no claimant). The later pass adds the four cc_* features; without a later pass they are not added.
     constexpr double CLAIM_Q = 0.01;
     std::vector<double> claim_rank;
     {
-      // Two values per precursor: [2 pi] the rank, [2 pi + 1] the first-pass apex (run seconds) of the claiming peak.
+      // Two values per precursor: [2 pi] the rank, [2 pi + 1] the earlier-pass apex (run seconds) of the claiming peak.
       claim_rank.assign(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
       std::size_t claim_t = 0, claim_d = 0;
       for (std::uint32_t pi = 0; pi < lib.precursors.size(); ++pi)
@@ -1055,12 +1083,83 @@ namespace OpenMS::OpenDIA
       say("Claim competition: first-pass claimants target=" + std::to_string(claim_t) + " decoy=" + std::to_string(claim_d) +
           " at q <= " + std::to_string(CLAIM_Q));
     }
-    std::vector<RunWindow>().swap(result.windows);
-    std::vector<float>().swap(result.features);
+    return claim_rank;
+  }
+
+  bool RunAnalysis::crossRunPass(const std::string& path, RunResult& result, const CrossRunRT& cross)
+  {
+    const auto& lib = library_;
+    const auto say = [&](const std::string& line)
+    {
+      result.log.push_back(line + memoryNote());
+      if (log_) log_(result.log.back());
+    };
+    const auto t_run = std::chrono::steady_clock::now();
+    struct CacheScope
+    {
+      std::unique_ptr<SpectrumCache>& cache;
+      ~CacheScope() { cache.reset(); }
+    } cache_scope{cache_};
+    if (cross.targets == 0)
+    {
+      if (!options_.peakmaps_path.empty())
+      {
+        openCache_(say);
+        exportMaps_(path, result, say);
+      }
+      return false;
+    }
+    openCache_(say);
+    const CalibrationRT& cal = result.calibration;
+    // A centre replaces the search RT (as a correction to the calibrated library RT) and gets its own window, at most the
+    // window of the pass that gave result. The other precursors keep the RTs and window of that pass.
+    std::vector<double> correction(lib.precursors.size(), 0.0), window(lib.precursors.size(), 0.0);
+    std::size_t moved = 0, capped = 0;
+    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+    {
+      const auto& p = lib.precursors[i];
+      if (!result.rt_correction.empty()) correction[i] = result.rt_correction[i];
+      if (i < cross.centre_s.size() && std::isfinite(cross.centre_s[i]) && p.has_library_rt && std::isfinite(p.library_rt))
+      {
+        correction[i] = cross.centre_s[i] - cal.map(p.library_rt);
+        window[i] = std::min(static_cast<double>(cross.window_s[i]), result.rt_tolerance_s);
+        if (window[i] < cross.window_s[i]) ++capped;
+        ++moved;
+      }
+    }
+    say("Cross-run RT: precursors=" + std::to_string(moved) + " capped=" + std::to_string(capped) +
+        " other_window_s=" + std::to_string(result.rt_tolerance_s));
+    const std::vector<double> claim_rank = claimRanks_(result, say);
+    // Transferred pairs: a target with a centre that was not confident before this pass, and its decoy. Only they take
+    // the result of this pass; every other precursor keeps its earlier windows, so rescoring cannot swap borderline IDs.
+    std::vector<char> before(lib.precursors.size(), 0), take(lib.precursors.size(), 0), transferred(lib.precursors.size(), 0);
+    for (const auto& w : result.windows)
+      if (w.precursor < before.size() && w.q_value <= 0.01) before[w.precursor] = 1;
+    for (std::size_t t = 0; t < lib.precursors.size(); ++t)
+    {
+      const auto& p = lib.precursors[t];
+      if (p.decoy || p.decoy_partner >= lib.precursors.size() || !std::isfinite(cross.centre_s[t]) || before[t]) continue;
+      transferred[t] = take[t] = take[p.decoy_partner] = 1;
+    }
+    std::vector<RunWindow> old_windows = std::move(result.windows);
+    std::vector<float> old_features = std::move(result.features);
+    const std::vector<std::string> old_names = std::move(result.feature_names);
+    result.windows.clear();
+    result.features.clear();
     result.feature_names.clear();
-    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
-    export_maps();
-    return result;
+    searchAndScore_(path, result, result.anchors, correction, result.rt_tolerance_s, say, t_run, &claim_rank, "cross_run", window);
+    const std::size_t passed = applyTransferQ(lib, result.windows, transferred);
+    mergeTransferred(result.windows, result.features, result.feature_names, old_windows, old_features, old_names, take);
+    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+      if (!take[i]) correction[i] = result.rt_correction.empty() ? 0.0 : result.rt_correction[i];
+    std::size_t at1 = 0, pairs = 0;
+    for (const auto& w : result.windows) at1 += !lib.precursors[w.precursor].decoy && w.q_value <= 0.01;
+    for (char t : transferred) pairs += t;
+    say("Cross-run q: transferred pairs=" + std::to_string(pairs) + " targets at subset q <= 0.01: " + std::to_string(passed) +
+        "; target windows at q <= 0.01 after the merge: " + std::to_string(at1));
+    result.rt_correction = std::move(correction);
+    exportMaps_(path, result, say);
+    return true;
   }
 
   std::pair<std::vector<double>, double> RunAnalysis::refineRT_(const std::vector<std::size_t>& train, const std::vector<double>& y,
@@ -1138,13 +1237,13 @@ namespace OpenMS::OpenDIA
   void RunAnalysis::searchAndScore_(const std::string& path, RunResult& result,
                                     const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                                     double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
-                                    const std::vector<double>* claim_rank, std::string_view pass)
+                                    const std::vector<double>* claim_rank, std::string_view pass, const std::vector<double>& rt_window)
   {
     auto& lib = library_;
     const CalibrationRT& cal = result.calibration;
 
     // 2. Search with the calibrated library (RTs shifted by the per-precursor correction when given).
-    auto [candidates, search_to_library] = search_(path, cal, rt_correction, rt_tolerance_s, say, false, pass);
+    auto [candidates, search_to_library] = search_(path, cal, rt_correction, rt_tolerance_s, say, false, pass, SIZE_MAX, nullptr, false, rt_window);
 
     // 3. Population: every candidate of pairs whose best candidate has enough supporting fragments.
     std::vector<std::uint32_t> pair_support(lib.pairs, 0);

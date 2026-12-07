@@ -6,6 +6,7 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 #include <workflow/Workflow.h>
+#include <workflow/CrossRunRT.h>
 #include <workflow/RunPool.h>
 #include <workflow/RunLog.h>
 #include <workflow/RunDataError.h>
@@ -24,6 +25,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <sstream>
@@ -380,6 +382,160 @@ void searchLibraryTests()
           stage2.precursors[0].library_rt == 30.0 && stage2.precursors[1].has_library_rt, "fixed_rt");
 }
 
+void crossRunTests()
+{
+  {
+    // IsotonicMap: pooled violators, pooled ties, linear interpolation, clipped outside.
+    const IsotonicMap map({{1.0, 1.0}, {2.0, 3.0}, {3.0, 2.0}, {4.0, 4.0}});
+    require(map(0.0) == 1.0 && map(5.0) == 4.0 && map(2.0) == 2.5 && map(3.0) == 2.5 && std::fabs(map(3.5) - 3.25) < 1e-12,
+            "isotonic map: violators pooled, interpolated, clipped");
+    const IsotonicMap ties({{1.0, 0.0}, {1.0, 2.0}, {2.0, 5.0}, {std::numeric_limits<double>::quiet_NaN(), 9.0}});
+    require(ties(1.0) == 1.0 && ties(2.0) == 5.0, "isotonic map: equal x pooled, non-finite points ignored");
+    require(IsotonicMap().empty() && std::isnan(IsotonicMap()(1.0)) && std::isnan(map(std::numeric_limits<double>::infinity())),
+            "isotonic map: empty map and non-finite x give NaN");
+  }
+  {
+    // CrossRunAligner: 600 pairs, four runs. A centre is one source's mapped apex (its jitter plus the map error), so
+    // the bounds allow about 5 s. Run RT of target k: base_k in run 0, base + 30 in run 1, a
+    // monotone nonlinear warp of it in run 2, base + 10 in run 3, plus +-2 s jitter (+-30 s in run 3, a poor run that
+    // the map MAD down-weights). Targets 0-499 are confident (run q 0.001) in all runs. Targets 500-549 only in run 0
+    // (no centre in run 0: its own apex never makes its centre). Targets 550-599 only in runs 1 and 2. Decoys of pairs
+    // 0-99 are confident hits at the RT of target k + 40 in every run: they get their own centre. Other decoys of pairs
+    // with a target centre get it as partners.
+    AnalysisLibrary lib;
+    const std::size_t pairs = 600;
+    lib.precursors.resize(2 * pairs);
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      lib.precursors[2 * k].decoy = false;
+      lib.precursors[2 * k].decoy_partner = static_cast<std::uint32_t>(2 * k + 1);
+      lib.precursors[2 * k + 1].decoy = true;
+      lib.precursors[2 * k].rt_fold = lib.precursors[2 * k + 1].rt_fold = static_cast<std::uint8_t>(k % 5);
+    }
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> jitter(-2.0, 2.0), noisy(-30.0, 30.0);
+    // Targets 500-599 lie between targets 0-499 (inside the range the maps are fitted on; outside it a map is clipped).
+    const auto rt = [](std::size_t run, std::size_t k)
+    {
+      const double base = k < 500 ? 100.0 + 5.0 * static_cast<double>(k) : 102.5 + 25.0 * static_cast<double>(k - 500);
+      if (run == 0) return base;
+      if (run == 1) return base + 30.0;
+      if (run == 2) return 1.1 * base + 15.0 * std::sin(base / 400.0);
+      return base + 10.0;
+    };
+    std::vector<RunResult> runs(4);
+    for (std::size_t r = 0; r < runs.size(); ++r)
+    {
+      for (std::size_t k = 0; k < pairs; ++k)
+      {
+        const bool confident = k < 500 || (k < 550 ? r == 0 : (r == 1 || r == 2));
+        RunWindow w;
+        w.precursor = static_cast<std::uint32_t>(2 * k);
+        w.peak.rt_apex = rt(r, k) + (r == 3 ? noisy(rng) : jitter(rng));
+        w.peak.fwhm_seconds = 6.0;
+        w.peak.area = 1000.0 + static_cast<double>(k);  // same area ranks in every run
+        w.score = 5.0f;
+        w.q_value = confident ? 0.001 : 0.5;
+        runs[r].windows.push_back(w);
+        // A weaker window of the same target elsewhere does not count.
+        RunWindow weak = w;
+        weak.peak.rt_apex += 400.0;
+        weak.score = 1.0f;
+        runs[r].windows.push_back(weak);
+        RunWindow decoy = w;
+        decoy.precursor = static_cast<std::uint32_t>(2 * k + 1);
+        if (k < 100) decoy.peak.rt_apex = rt(r, k + 40) + (r == 3 ? noisy(rng) : jitter(rng));
+        decoy.q_value = k < 100 ? 0.001 : 0.5;
+        runs[r].windows.push_back(decoy);
+      }
+    }
+    const CrossRunAligner aligner(lib, {&runs[0], &runs[1], &runs[2], &runs[3]});
+    const CrossRunRT cross = aligner.forRun(0);
+    require(cross.sources == 3 && cross.targets == 500 + 50 && cross.decoys == 100 && cross.partners == 450,
+            "cross-run RT: sources " + std::to_string(cross.sources) + " targets " + std::to_string(cross.targets) + " decoys " +
+              std::to_string(cross.decoys) + " partners " + std::to_string(cross.partners));
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      const double c = cross.centre_s[2 * k];
+      if (k >= 500 && k < 550)
+      {
+        require(std::isnan(c) && std::isnan(cross.centre_s[2 * k + 1]) && cross.window_s[2 * k] == 0.0f,
+                "cross-run RT: a run's own apex never makes its centre");
+        continue;
+      }
+      // At both ends of the RT range the map is clipped to its outermost fitted point (one fold is held out): looser.
+      const double bound = (k < 5 || (k >= 495 && k < 500)) ? 15.0 : 5.0;
+      require(std::fabs(c - rt(0, k)) < bound, "cross-run RT: centre of target " + std::to_string(k) + " " + std::to_string(c));
+      if (k < 100)
+        require(std::fabs(cross.centre_s[2 * k + 1] - rt(0, k + 40)) < 5.0, "cross-run RT: a confident decoy gets its own centre");
+      else
+        require(cross.centre_s[2 * k + 1] == c && cross.window_s[2 * k + 1] == cross.window_s[2 * k],
+                "cross-run RT: the paired decoy gets the target's centre and window");
+    }
+    // Targets 0-499 have three sources (bin 2-3), targets 550-599 two (same bin, not confident here: no residual).
+    require(cross.residual_points == 500 && cross.bins[1].residuals == 500 && !cross.bins[1].pooled && cross.bins[0].pooled &&
+              cross.bins[0].residuals == 0, "cross-run RT: residuals by source-count bin");
+    require(cross.fwhm_s == 6.0 && cross.bins[1].window_s > 6.0 && cross.bins[1].window_s < 6.0 + 7.0 &&
+              cross.window_s[0] == static_cast<float>(cross.bins[1].window_s),
+            "cross-run RT: window " + std::to_string(cross.bins[1].window_s));
+    require(cross.map_mad_s > 0.5 && cross.map_mad_s < 5.0, "cross-run RT: median map MAD " + std::to_string(cross.map_mad_s));
+    // A failed run (nullptr) is skipped. With no other run there is no centre.
+    const CrossRunRT alone = CrossRunAligner(lib, {&runs[0], nullptr}).forRun(0);
+    require(alone.targets == 0 && alone.sources == 0 &&
+              std::all_of(alone.centre_s.begin(), alone.centre_s.end(), [](double v) { return std::isnan(v); }),
+            "cross-run RT: no centre without another run");
+    require(cross.rejected == 0 && cross.min_correlation > 0.99, "cross-run RT: equal area ranks pass the pair gate");
+    // A run of different content (reversed area ranks) gives no map.
+    std::vector<RunResult> other = runs;
+    for (auto& w : other[1].windows) w.peak.area = 5000.0 - w.peak.area;
+    const CrossRunRT gated = CrossRunAligner(lib, {&other[0], &other[1], &other[2], &other[3]}).forRun(0);
+    require(gated.sources == 2 && gated.rejected == 1 && gated.min_correlation < -0.99,
+            "cross-run RT: an anti-correlated run is rejected, sources " + std::to_string(gated.sources));
+  }
+  {
+    // applyTransferQ: 302 pairs. Pairs 0 and 301 are not transferred: they keep their q. Pairs 1-199:
+    // target wins (pooled q <= 0.002); 200-209: decoy wins; 210-300: target wins at pooled q 0.05. Subset q of the first
+    // 199 = (0 + 1) / 199 (made monotone), of the last 91 = (10 + 1) / 290.
+    AnalysisLibrary lib;
+    const std::size_t pairs = 302;
+    lib.precursors.resize(2 * pairs);
+    std::vector<char> transferred(2 * pairs, 0);
+    for (std::size_t k = 1; k < 301; ++k) transferred[2 * k] = 1;
+    std::vector<RunWindow> windows;
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      lib.precursors[2 * k].decoy_partner = static_cast<std::uint32_t>(2 * k + 1);
+      lib.precursors[2 * k + 1].decoy = true;
+      const bool decoy_wins = k >= 200 && k < 210;
+      RunWindow t, d;
+      t.precursor = static_cast<std::uint32_t>(2 * k), d.precursor = static_cast<std::uint32_t>(2 * k + 1);
+      t.score = 5.0f, d.score = 1.0f;
+      t.q_value = decoy_wins ? 1.0 : (k < 200 || k == 301 ? 0.00001 * static_cast<double>(k) : 0.05);
+      d.q_value = decoy_wins ? 0.03 : 1.0;
+      windows.push_back(t);
+      windows.push_back(d);
+    }
+    const std::size_t passed = applyTransferQ(lib, windows, transferred);
+    require(passed == 199, "transfer q: subset targets passing " + std::to_string(passed));
+    require(windows[0].q_value == 0.0 && std::fabs(windows[2 * 301].q_value - 0.00301) < 1e-12, "transfer q: untransferred pairs keep their q");
+    require(windows[2 * 1].q_value == 1.0 / 199.0 && windows[2 * 199].q_value == 1.0 / 199.0, "transfer q: subset q of early targets");
+    require(windows[2 * 205].q_value == 1.0, "transfer q: a target whose decoy won gets q 1");
+    require(std::fabs(windows[2 * 250].q_value - 0.05) < 1e-12, "transfer q: the larger of pooled and subset q");
+  }
+  {
+    // mergeTransferred: precursor 0 takes the new pass, precursor 1 keeps its old window; old rows map by feature name.
+    std::vector<RunWindow> now(2), old(2);
+    now[0].precursor = old[0].precursor = 0;
+    now[1].precursor = old[1].precursor = 1;
+    now[0].score = 10.0f, now[1].score = 11.0f, old[0].score = 20.0f, old[1].score = 21.0f;
+    std::vector<float> f_now{1, 2, 3, 4}, f_old{7, 8, 9, 10, 11, 12};
+    mergeTransferred(now, f_now, {"a", "b"}, old, f_old, {"c", "b", "x"}, {1, 0});
+    require(now.size() == 2 && now[0].score == 10.0f && now[1].score == 21.0f, "merge: new window of a taken precursor, old of the other");
+    require(f_now.size() == 4 && f_now[0] == 1 && f_now[1] == 2 && std::isnan(f_now[2]) && f_now[3] == 11,
+            "merge: old feature rows mapped by name");
+  }
+}
+
 void runPoolTests()
 {
   // One run at a time: input order. A RunDataError skips its run and the loop goes on. Any other error stops it.
@@ -730,6 +886,7 @@ int main(int argc, char** argv)
 {
   if (argc < 2) return 2;
   searchLibraryTests();
+  crossRunTests();
   runPoolTests();
   runLogTests();
   const fs::path dir = fs::path(argv[1]) / "OpenDIAWorkflow_test";
