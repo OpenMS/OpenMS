@@ -27,6 +27,7 @@
 #include <results/QpxExport.h>
 #include <set>
 #include <stdexcept>
+#include <thread>
 #include <unordered_set>
 
 #ifdef _OPENMP
@@ -252,8 +253,14 @@ namespace
 
     /**
       Append @p rows rows column by column: a column is filled by fills.at(its name), or null when it has no
-      filler. The rows are filled and written in batches of at most BATCH_SIZE rows (the memory of one batch), the
-      columns of a batch in parallel.
+      filler. The rows are filled and written in batches of at most BATCH_SIZE rows (the memory of one batch).
+
+      One thread fills and converts a whole batch (all its columns): one column of one batch is too little work for
+      a thread, so the threads would mostly wait. Up to threads() batches (a wave) are made at the same time. Writing
+      a batch (Parquet encoding and compression, mostly on one thread) is the slow part, so one wave is written on a
+      second thread while the next wave is made. The batches are written in their order, so the file does not depend
+      on the number of threads. The first failing batch (in row order) throws, after the batches before it are
+      written.
     */
     void appendColumns(std::size_t rows, const std::map<std::string, Fill>& fills)
     {
@@ -266,36 +273,65 @@ namespace
         found += it != fills.end();
       }
       if (found != fills.size()) throw std::logic_error("OpenDIA QPX: a column filler names no column");
-      std::size_t begin = 0;
-      do
+      // The threads of the calling thread: the writing thread has OpenMP's default number, not the caller's.
+      const int thread_count = threads();
+      // At least one batch: an empty call writes a typed empty table (see close()).
+      const std::size_t batches = std::max<std::size_t>(1, (rows + BATCH_SIZE - 1) / BATCH_SIZE);
+      const std::size_t wave = std::min<std::size_t>(batches, static_cast<std::size_t>(thread_count));
+      std::vector<std::shared_ptr<arrow::Table>> made(wave), writing(wave);
+      std::vector<std::exception_ptr> errors(wave);
+      std::exception_ptr write_error;
+      struct Joined // the writing thread ends before this call returns or throws
       {
-        const std::size_t end = std::min(rows, begin + BATCH_SIZE);
-        std::vector<ParquetColumn> columns;
-        columns.reserve(columns_.size());
-        for (const auto& skeleton : columns_)
-          columns.push_back(column(skeleton.name, skeleton.type, skeleton.nullable, skeleton.struct_fields));
-        std::exception_ptr error;
-#pragma omp parallel for schedule(dynamic, 1)
-        for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(columns.size()); ++i)
+        std::thread thread;
+        ~Joined() { if (thread.joinable()) thread.join(); }
+      } writer;
+      const auto waitForWriter = [&] {
+        if (writer.thread.joinable()) writer.thread.join();
+        if (write_error) std::rethrow_exception(write_error);
+      };
+      for (std::size_t first = 0; first < batches; first += wave)
+      {
+        const std::size_t count = std::min(wave, batches - first);
+        std::fill(errors.begin(), errors.end(), nullptr);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(thread_count)
+        for (std::ptrdiff_t b = 0; b < static_cast<std::ptrdiff_t>(count); ++b)
         {
+          const std::size_t begin = (first + b) * BATCH_SIZE;
           try
           {
-            if (by_column[i]) (*by_column[i])(columns[i], begin, end);
-            else
-              nullRows(columns[i], end - begin);
+            made[b] = batch(by_column, begin, std::min(rows, begin + BATCH_SIZE));
           }
           catch (...)
           {
-#pragma omp critical(OpenDIA_QpxWriter_error)
-            if (! error) error = std::current_exception();
+            errors[b] = std::current_exception();
           }
         }
-        if (error) std::rethrow_exception(error);
-        const auto table = base_ ? ArrowIOHelpers::tableOfColumns(base_, columns, end - begin, threads())
-                                 : ArrowIOHelpers::tableOfColumns(columns, end - begin, threads());
-        append(table);
-        begin = end;
-      } while (begin < rows);
+        waitForWriter(); // the previous wave is written
+        const std::size_t good = static_cast<std::size_t>(std::find_if(errors.begin(), errors.begin() + count,
+                                                                       [](const auto& e) { return e != nullptr; }) - errors.begin());
+        made.swap(writing);
+        writer.thread = std::thread([&, good] {
+          try
+          {
+            for (std::size_t b = 0; b < good; ++b)
+            {
+              append(writing[b], thread_count);
+              writing[b].reset();
+            }
+          }
+          catch (...)
+          {
+            write_error = std::current_exception();
+          }
+        });
+        if (good < count)
+        {
+          waitForWriter();
+          std::rethrow_exception(errors[good]);
+        }
+      }
+      waitForWriter();
     }
     /// Append the rows of @p table (a view built by libOpenMS).
     void appendTable(const std::shared_ptr<arrow::Table>& table)
@@ -315,9 +351,27 @@ namespace
     }
 
   private:
-    void append(const std::shared_ptr<arrow::Table>& table)
+    /// The Arrow table of rows [begin, end) of an appendColumns() call, made on the calling thread.
+    std::shared_ptr<arrow::Table> batch(const std::vector<const Fill*>& by_column, std::size_t begin, std::size_t end) const
     {
-      if (! table || ! stream_->append(table, threads())) throw std::runtime_error("OpenDIA QPX: cannot write " + path_.string());
+      std::vector<ParquetColumn> columns;
+      columns.reserve(columns_.size());
+      for (std::size_t i = 0; i < columns_.size(); ++i)
+      {
+        const auto& skeleton = columns_[i];
+        columns.push_back(column(skeleton.name, skeleton.type, skeleton.nullable, skeleton.struct_fields));
+        if (by_column[i]) (*by_column[i])(columns.back(), begin, end);
+        else
+          nullRows(columns.back(), end - begin);
+      }
+      auto table = base_ ? ArrowIOHelpers::tableOfColumns(base_, columns, end - begin, 1)
+                         : ArrowIOHelpers::tableOfColumns(columns, end - begin, 1);
+      if (! table) throw std::runtime_error("OpenDIA QPX: cannot write " + path_.string());
+      return table;
+    }
+    void append(const std::shared_ptr<arrow::Table>& table, int thread_count = threads())
+    {
+      if (! table || ! stream_->append(table, thread_count)) throw std::runtime_error("OpenDIA QPX: cannot write " + path_.string());
       appended_ = true;
     }
     std::filesystem::path path_;
@@ -349,8 +403,9 @@ namespace
             column("opendia_winner", Type::BOOL, false)};
   }
 
-  /// Windows are written in chunks of this many: feature IDs are derived in parallel per chunk.
-  constexpr std::size_t CHUNK_SIZE = 8 * BATCH_SIZE;
+  /// Windows are written in chunks of this many: feature IDs are derived in parallel per chunk, and a chunk has enough
+  /// batches for every thread (Writer::appendColumns()).
+  constexpr std::size_t CHUNK_SIZE = 256 * BATCH_SIZE;
 
   /// Feature IDs of windows [begin, end) of @p run (derived in parallel), each checked for uniqueness in window order.
   std::vector<std::int64_t> featureIds(const AnalysisLibrary& library, const RunResult& run, std::size_t begin, std::size_t end,
