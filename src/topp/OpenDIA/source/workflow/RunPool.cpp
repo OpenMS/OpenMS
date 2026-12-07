@@ -240,6 +240,14 @@ namespace OpenMS::OpenDIA
           const double free_kb = available_kb(source);
           const std::size_t remaining = runs - next;
           if (remaining == 0) break;
+          if (transient_kb <= 0.0)
+          {
+            // No peak to divide by: the memory need of a run is not known.
+            parallel = 1;
+            say("Parallel runs: 1 (no memory peak was sampled; one run at a time)");
+            break;
+          }
+          measured_threads = share;
           int by_memory = by_cores;
           std::string memory_text;
           if (free_kb < 0.0)
@@ -249,19 +257,13 @@ namespace OpenMS::OpenDIA
           else
           {
             const double room = free_kb - kept * static_cast<double>(remaining);
-            by_memory = std::max(1, static_cast<int>(std::min<double>(by_cores, room / transient_kb)));
+            by_memory = static_cast<int>(std::clamp(room / transient_kb, 1.0, static_cast<double>(by_cores)));
             memory_text = gigabytes(free_kb) + " available from " + source + ", kept per run " + gigabytes(kept) +
                           ", transient per run " + gigabytes(transient_kb) + ": " + std::to_string(by_memory) + " runs";
             if (source == "free system memory")
               memory_text += " (the machine's free memory: in a container or a job without a visible limit, set -memory_limit)";
           }
           parallel = std::min({by_cores, by_memory, static_cast<int>(remaining)});
-          if (transient_kb <= 0.0)
-          {
-            parallel = 1;
-            say("Parallel runs: 1 (no memory peak was sampled; using conservative serial execution)");
-          }
-          measured_threads = share;
           say("Parallel runs: " + std::to_string(parallel) + " (cores " + std::to_string(cores) + " / " +
               std::to_string(RunPool::THREADS_PER_RUN) + " threads per run: " + std::to_string(by_cores) + " runs; " + memory_text + ")");
         }
@@ -273,7 +275,8 @@ namespace OpenMS::OpenDIA
       say("Parallel runs: " + std::to_string(parallel) + " (-parallel_runs)");
     }
     parallel = std::max(1, std::min<int>(parallel, static_cast<int>(runs - std::min(next, runs))));
-    const int run_threads = measured_threads > 0 ? measured_threads : std::max(1, threads / parallel);
+    // With runs at the same time, a run gets the thread share of the measured run, so its peak is the measured peak.
+    const int run_threads = parallel > 1 && measured_threads > 0 ? measured_threads : std::max(1, threads / parallel);
     const bool alone = parallel == 1;
 
     // Worker k takes the next run in order. A run starts only if the available memory holds one transient peak (when

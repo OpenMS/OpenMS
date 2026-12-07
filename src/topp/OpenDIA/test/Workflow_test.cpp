@@ -450,9 +450,15 @@ void runPoolTests()
     automatic.threads = 64;
     automatic.cores = [] { return 64; };
     automatic.openmp_synchronization = true;
+    // The first query sizes the pool (25 GB: more than one run). Every later query is a worker gate (5 GB: less than
+    // one 10 GB peak). The answer does not depend on when a callback starts.
+    std::atomic<int> queries{0};
+    std::atomic<bool> low_seen{false};
     automatic.available_memory_kb = [&](std::size_t& kb, std::string& source)
     {
-      kb = running.load() == 0 ? 25 * GB : 5 * GB;
+      const bool sizing = queries++ == 0;
+      kb = sizing ? 25 * GB : 5 * GB;
+      if (!sizing) low_seen = true;
       source = "test";
       return true;
     };
@@ -476,6 +482,7 @@ void runPoolTests()
       memory = 4 * GB;
       --running;
     });
+    require(low_seen, "RunPool asks the gate for memory before a second run starts");
     require(most == 1, "RunPool waits when memory cannot hold another peak");
   }
   {
@@ -498,6 +505,41 @@ void runPoolTests()
       --running;
     });
     require(most == 1, "RunPool uses one run when sizing samples no peak");
+  }
+  {
+    // No sampled peak, but the measured run keeps memory, and the memory cannot hold the kept part of the other runs.
+    // Only the calling thread (the measured run and its reads before and after) sees the kept memory, so the sampler
+    // thread never sees a peak.
+    constexpr std::size_t GB = 1024 * 1024;
+    const auto caller = std::this_thread::get_id();
+    std::atomic<bool> measured{false};
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.openmp_synchronization = true;
+    automatic.process_memory_kb = [&]
+    {
+      return std::this_thread::get_id() == caller && measured.load() ? 5 * GB : 4 * GB;
+    };
+    automatic.available_memory_kb = [](std::size_t& kb, std::string& source)
+    {
+      kb = 1 * GB;
+      source = "test";
+      return true;
+    };
+    std::atomic<int> most{0}, running{0};
+    std::vector<int> threads_of_run(3, 0);
+    RunPool::run({1, 2, 3}, automatic, [&](std::size_t r, int threads, bool)
+    {
+      most = std::max(most.load(), ++running);
+      threads_of_run[r] = threads;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      --running;
+      measured = true;
+    });
+    require(most == 1, "RunPool uses one run when sizing samples no peak and memory is tight");
+    require(threads_of_run[0] == 64 && threads_of_run[1] == 64,
+            "RunPool gives all threads to the runs after the measured run when they run one at a time");
   }
   {
     RunPool::Options automatic;
