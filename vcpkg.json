@@ -54,6 +54,7 @@
     "zlib",
     "zstd"
   ],
+  "overrides": [{ "name": "openssl", "version": "3.5.10" }],
   "features": {
     "eol-bspline": {
       "description": "Use external eol-bspline library instead of vendored version via -DUSE_EXTERNAL_EOLBSPLINE=ON.",
