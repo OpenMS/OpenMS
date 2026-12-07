@@ -374,7 +374,7 @@ namespace
       terminal_old.push_back({peptide, id, 2, 30.0f, 0, {"P1", "P2"}});
       terminal_inputs.push_back({peptide, id, 2, 30.0f, 0, {"P1", "P2"}});
     }
-    // Singly charged precursors: no charge 2 fragments (peptdeep masks them), as PeptDeepLibraryPredictor emits them.
+    // Singly charged precursors: no charge 2 fragments (peptdeep masks them), as in PeptDeepLibraryPredictor.
     std::vector<PeptDeepLibraryPrecursor> singly_old;
     std::vector<P::PredictionInput> singly_inputs;
     for (const auto& sequence : {"PEPTIDEK", "LGGNEQVTR", "QYDGRPLEEGIAR"})
@@ -396,6 +396,67 @@ namespace
             "C-terminal predictor modification location");
     require(terminal_expected.compounds[2].modifications == std::vector<P::Modification>{{7, 259}},
             "last-residue predictor modification location");
+    if (!predict_ccs)
+    {
+      // What reaches the library: the decoys of singly charged targets keep their top fragments by predicted
+      // intensity, so charge 2 channels predicted for them would be kept wherever they are intense.
+      std::vector<PeptDeepLibraryPrecursor> singly_targets;
+      for (const auto& sequence : sequences)
+      {
+        singly_targets.push_back({AASequence::fromString(sequence), "singly_target_" + std::to_string(singly_targets.size()), 1,
+                                  30.0f, 0, {"P1", "P2"}});
+      }
+      for (const auto& sequence : {"QYDGRPLEEGIAR", "EGDPNLGVIAETLTEHGTR", "SAMPLERPEPTIDEK", "ELVISLIVESK", "TESTPEPTIDER",
+                                   "GFTVSGNLTK", "IADPEHLVK", "LNGGKPVDEK"})
+      {
+        singly_targets.push_back({AASequence::fromString(sequence), "singly_target_" + std::to_string(singly_targets.size()), 1,
+                                  30.0f, 0, {"P3", "P4"}});
+      }
+      auto singly_library = legacy.predict(singly_targets);
+      std::vector<OpenSwath::LightTransition> singly_selected;
+      for (const auto& compound : singly_library.compounds)
+      {
+        std::vector<OpenSwath::LightTransition> candidates;
+        for (const auto& transition : singly_library.transitions)
+        {
+          if (transition.peptide_ref == compound.id && transition.fragment_nr >= 2 && transition.product_mz >= 200.0 &&
+              transition.product_mz <= 2000.0)
+          {
+            candidates.push_back(transition);
+          }
+        }
+        std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b)
+        {
+          return a.library_intensity > b.library_intensity;
+        });
+        candidates.resize(std::min<size_t>(candidates.size(), 6));
+        singly_selected.insert(singly_selected.end(), candidates.begin(), candidates.end());
+      }
+      for (const auto& t : singly_selected) require(t.fragment_charge == 1, "charge-1 library fragment charge");
+      singly_library.transitions = std::move(singly_selected);
+      const auto singly_path = (scratch / "preparation_singly.pqp").string();
+      std::filesystem::remove(singly_path);
+      TransitionPQPFile singly_writer;
+      singly_writer.setLogType(ProgressLogger::NONE);
+      singly_writer.convertLightTargetedExperimentToPQP(singly_path.c_str(), singly_library);
+      OpenSwath::LightTargetedExperiment singly_canonical;
+      singly_writer.convertPQPToTargetedExperiment(singly_path.c_str(), singly_canonical);
+      P::PredictionOptions singly_options;
+      singly_options.model_directory = models;
+      singly_options.threads = 4;
+      singly_options.log_type = ProgressLogger::NONE;
+      const auto singly_result = P::predictDecoys(owned(singly_canonical), singly_options);
+      size_t decoy_transitions = 0, doubly = 0;
+      for (const auto& t : singly_result.transitions)
+      {
+        if (!t.decoy) continue;
+        ++decoy_transitions;
+        doubly += t.fragment_charge == 2;
+      }
+      std::cout << "charge-1 decoys: " << decoy_transitions << " transitions, " << doubly << " of fragment charge 2" << std::endl;
+      require(decoy_transitions > 0, "charge-1 decoys have transitions");
+      require(doubly == 0, "charge-1 decoys keep no charge 2 fragments");
+    }
     // A library assay is a selected subset, not the predictor's exhaustive channel grid.
     // In particular, b1 is not annotatable by the historical MRM ion series. The no-IM
     // fixture requests six fragments to also exercise retention of short decoy assays.
