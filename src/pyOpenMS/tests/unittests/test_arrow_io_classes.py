@@ -261,9 +261,13 @@ class TestFeatureMapArrowZerocopy:
         # Feature 1 has 1 PSM, Feature 2 has 0
         assert table.num_rows >= 1
 
-    def test_features_arrow_round_trip(self, feature_map):
+    @pytest.mark.parametrize("chunked", [False, True])
+    def test_features_arrow_round_trip(self, feature_map, chunked):
         """Export features to Arrow, import back, verify data preserved."""
         table = featuremap_features_to_arrow(feature_map)
+        if chunked:
+            table = pa.Table.from_batches(table.to_batches(max_chunksize=1))
+            assert table["rt"].num_chunks == 2
 
         fmap2 = oms.FeatureMap()
         ok = featuremap_import_features_from_arrow(table, fmap2)
@@ -271,6 +275,7 @@ class TestFeatureMapArrowZerocopy:
         assert fmap2.size() == 2
         assert fmap2[0].getRT() == pytest.approx(100.0)
         assert fmap2[0].getMZ() == pytest.approx(500.25)
+        assert fmap2[1].getRT() == pytest.approx(200.0)
 
     def test_empty_featuremap(self):
         fmap = oms.FeatureMap()

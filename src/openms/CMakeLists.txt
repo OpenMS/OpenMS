@@ -469,12 +469,53 @@ if (OPENMS_ARROW_DATASET_TARGET)
   target_compile_definitions(OpenMS PRIVATE WITH_ARROW_DATASET)
 endif()
 
-# When Arrow is statically linked, hide its bundled third-party symbols from
+if(OPENMS_PYTHON_WHEEL)
+  if(NOT WITH_ARROW_S3)
+    message(FATAL_ERROR "The pyOpenMS wheel requires Arrow S3 support.")
+  endif()
+  foreach(_arrow_lib IN ITEMS "${OPENMS_ARROW_TARGET}" "${OPENMS_PARQUET_TARGET}"
+                              "${OPENMS_ARROW_COMPUTE_TARGET}" "${OPENMS_ARROW_DATASET_TARGET}"
+                              "${OPENMS_ARROW_S3_TARGET}")
+    if(_arrow_lib AND NOT _arrow_lib MATCHES "(_static|\\.a)$")
+      message(FATAL_ERROR "The pyOpenMS wheel requires static Arrow libraries, not ${_arrow_lib}.")
+    endif()
+  endforeach()
+
+  # Keep the C++ ABI needed by the bindings, but never export static dependency
+  # definitions (including weak definitions instantiated in OpenMS objects).
+  # Mach-O two-level namespaces do not prevent dyld weak coalescing.
+  set(_openms_exports
+    "_ZN6OpenMS*" "_ZNK6OpenMS*" "_ZNR6OpenMS*" "_ZNKR6OpenMS*"
+    "_ZNO6OpenMS*" "_ZNKO6OpenMS*" "_ZT[VISCT]N6OpenMS*"
+    "_ZT[hvc]*_N6OpenMS*" "_ZT[hvc]*_NK6OpenMS*" "_ZGVN6OpenMS*")
+  set(_export_file "${CMAKE_CURRENT_BINARY_DIR}/OpenMS_wheel_exports.txt")
+  if(APPLE)
+    list(TRANSFORM _openms_exports PREPEND "_")
+    string(JOIN "\n" _export_lines ${_openms_exports})
+    file(CONFIGURE OUTPUT "${_export_file}" CONTENT "@_export_lines@\n" @ONLY)
+    target_link_options(OpenMS PRIVATE "LINKER:-exported_symbols_list,${_export_file}")
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    string(JOIN ";\n    " _export_lines ${_openms_exports})
+    file(CONFIGURE OUTPUT "${_export_file}" CONTENT "{\n  global:\n    @_export_lines@;\n  local: *;\n};\n" @ONLY)
+    target_link_options(OpenMS PRIVATE "LINKER:--version-script,${_export_file}" "LINKER:--exclude-libs,ALL")
+  elseif(MSVC)
+    # PE symbols are reached by DLL name; only explicit dllexport declarations
+    # may enter OpenMS.dll's export table.
+    set_property(TARGET OpenMS PROPERTY WINDOWS_EXPORT_ALL_SYMBOLS OFF)
+  else()
+    message(FATAL_ERROR "No native dependency isolation for this pyOpenMS wheel platform.")
+  endif()
+  if(NOT MSVC)
+    set_property(TARGET OpenMS APPEND PROPERTY LINK_DEPENDS "${_export_file}")
+  endif()
+endif()
+
+# When Arrow is statically linked outside the wheel, hide its bundled third-party symbols from
 # libOpenMS.so's dynamic symbol table to avoid conflicts with system libraries.
 # NOTE: We intentionally do NOT hide libarrow.a or libparquet.a symbols because
 # the OpenMS public API exposes arrow::Table etc., and downstream consumers
 # (including test executables) need to resolve those symbols from libOpenMS.so.
-if(ARROW_USE_STATIC AND NOT MSVC AND NOT APPLE)
+if(ARROW_USE_STATIC AND NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
   target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libarrow_bundled_dependencies.a")
 endif()
 
@@ -485,10 +526,10 @@ endif()
 # So with another AWS SDK in the process, e.g. pyarrow's in the pyOpenMS wheel, one
 # copy's S3 client would run the other version's code and data, and the S3 setup aborted
 # with "mutex lock failed: Invalid argument" (#11033). Unexported, the copy linked here
-# is bound to itself. ELF needs none of this: Python loads extension modules
-# RTLD_LOCAL. The patterns match the C++ namespaces Aws and smithy and the aws-c-*
+# is bound to itself. For the SDK, keep Arrow visible and only hide AWS here.
+# The patterns match the C++ namespaces Aws and smithy and the aws-c-*
 # libraries' C functions and globals.
-if(APPLE AND OPENMS_ARROW_TARGET STREQUAL "Arrow::arrow_static")
+if(APPLE AND OPENMS_ARROW_TARGET STREQUAL "Arrow::arrow_static" AND NOT OPENMS_PYTHON_WHEEL)
   set(_openms_unexported "${CMAKE_CURRENT_BINARY_DIR}/OpenMS_unexported_symbols.txt")
   file(WRITE "${_openms_unexported}" "*3Aws*\n*6smithy*\n_aws_*\n_g_aws_*\n")
   target_link_options(OpenMS PRIVATE "LINKER:-unexported_symbols_list,${_openms_unexported}")
@@ -499,7 +540,7 @@ endif()
 # Keep a statically linked libxml2 private on ELF, so another XML library loaded
 # by the application cannot interpose parser functions or global state. This
 # option has no effect when LibXml2::LibXml2 resolves to a shared library.
-if(NOT MSVC AND NOT APPLE)
+if(NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
   target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libxml2.a")
 endif()
 

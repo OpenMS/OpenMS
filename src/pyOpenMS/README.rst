@@ -11,5 +11,9 @@ You can install pyopenms using::
 
   pip install pyopenms
 
+Prebuilt pip wheels include their own native Arrow and S3 support. PyArrow is
+optional and can be installed independently for Python Arrow table conversion;
+it need not match the Arrow C++ version bundled in the wheel.
+
 Please see https://pyopenms.readthedocs.io/en/latest/index.html for more information.
 

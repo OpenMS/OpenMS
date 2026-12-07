@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Audit the repaired wheel, not the pre-repair build tree."""
+
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from zipfile import ZipFile
+
+
+NATIVE = re.compile(r"(?:\.so(?:\.[0-9.]+)?|\.dylib|\.dll|\.pyd)$", re.I)
+PRIVATE_LIB = re.compile(
+    r"^(?:lib)?(?:arrow|parquet|aws|s2n|ssl|crypto|curl|brotli|snappy|lz4|zstd|"
+    r"bzip2|bz2|z(?:lib)?|thrift|protobuf|re2|nghttp2)[-_.0-9]", re.I
+)
+PRIVATE_SYMBOL = re.compile(
+    r"(?:^_?(?:aws_|g_aws_|s2n_|SSL_|OPENSSL_|CRYPTO_|EVP_|curl_|ZSTD_|"
+    r"Snappy_|LZ4_|Brotli|BZ2_|inflate|deflate|zlibVersion|crc32|adler32)"
+    r"|_Z\w*(?:5arrow|7parquet|3Aws|6smithy|6snappy)|@(?:arrow|parquet|Aws|smithy|snappy)@)"
+)
+OPENMS_SYMBOL = re.compile(
+    r"^_?_(?:ZN[KRVO]*6OpenMS|ZT[VISCT]N6OpenMS|ZT[hvc].*_N[K]*6OpenMS|ZGVN6OpenMS)"
+)
+CORE = re.compile(r"(?:lib)?OpenMS(?=[-_.0-9])", re.I)
+ALLOWED_LIB = re.compile(
+    r"(?:lib)?(?:OpenMS|OpenSwathAlgo|openms_thermo_bridge|nethost|omp|gomp|"
+    r"msvcp140(?:_\w+)?|vcomp140|concrt140|vcruntime140(?:_1|_threads)?)"
+    r"[-_.0-9]", re.I
+)
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True, errors="replace")
+
+
+def native_symbols(path):
+    if sys.platform == "win32":
+        report = output("dumpbin", "/nologo", "/exports", "/imports", str(path))
+        defined = re.findall(r"^\s+\d+\s+[\dA-F]+\s+[\dA-F]+\s+(\S+)", report, re.M)
+        imports = re.findall(r"^\s+[\dA-F]+\s+([?A-Za-z_]\S*)\s*$", report, re.M)
+        dependencies = re.findall(r"^\s+(\S+\.dll)\s*$", report, re.M | re.I)
+    elif sys.platform == "darwin":
+        defined = output("nm", "-gUj", str(path)).splitlines()
+        imports = output("nm", "-guj", str(path)).splitlines()
+        dependencies = [line.split()[0] for line in output("otool", "-L", str(path)).splitlines()[1:] if line.strip()]
+    else:
+        defined = [line.split()[0] for line in output("nm", "-D", "--defined-only", "-P", str(path)).splitlines()]
+        imports = [line.split()[0] for line in output("nm", "-D", "--undefined-only", "-P", str(path)).splitlines()]
+        dependencies = re.findall(r"^\s*NEEDED\s+(\S+)", output("objdump", "-p", str(path)), re.M)
+    return defined, imports, dependencies
+
+
+def audit(wheel):
+    errors = []
+    seen_core = seen_bridge = False
+    with ZipFile(wheel) as archive, tempfile.TemporaryDirectory() as tmp:
+        for member in archive.namelist():
+            if not NATIVE.search(member) or "/openms_thermo_bridge/managed/" in member:
+                continue
+            name = Path(member).name
+            is_module = name.startswith(("_pyopenms", "_arrow_zerocopy"))
+            if not is_module and not ALLOWED_LIB.match(name):
+                errors.append(f"{member}: unexpected bundled native library")
+            binary = Path(tmp, name)
+            binary.write_bytes(archive.read(member))
+            defined, imports, dependencies = native_symbols(binary)
+            if CORE.match(name):
+                seen_core = True
+                if not defined:
+                    errors.append(f"{member}: no OpenMS exports found")
+                if sys.platform == "win32":
+                    extra = [s for s in defined if "@OpenMS@@" not in s]
+                else:
+                    extra = [s for s in defined if not OPENMS_SYMBOL.match(s)]
+                if extra:
+                    errors.append(f"{member}: non-OpenMS exports: {extra[:20]}")
+            if name.startswith("_arrow_zerocopy"):
+                seen_bridge = True
+            leaked = [s for s in (*defined, *imports)
+                      if not OPENMS_SYMBOL.match(s) and "@OpenMS@@" not in s and PRIVATE_SYMBOL.search(s)]
+            external = [d for d in dependencies if PRIVATE_LIB.match(Path(d).name)]
+            if leaked or external:
+                errors.append(f"{member}: private symbols {leaked[:20]}, library dependencies {external}")
+            print(f"{member}: {len(defined)} exports; links {', '.join(dependencies)}")
+    if not seen_core or not seen_bridge:
+        errors.append("Wheel must contain both libOpenMS and _arrow_zerocopy")
+    if errors:
+        raise SystemExit("\n".join(errors))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: check_wheel_native_isolation.py WHEEL")
+    audit(sys.argv[1])

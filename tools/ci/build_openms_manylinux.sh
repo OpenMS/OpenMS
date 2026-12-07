@@ -86,10 +86,6 @@ export DOTNET_NOLOGO=1
 # two. The other libraries OpenMS vendors (USE_EXTERNAL_* OFF) stay vendored, as in
 # the earlier contrib-based wheels.
 #
-# ARROW_USE_STATIC is ON by default; it is spelled out because the standalone
-# pyOpenMS build that links _arrow_zerocopy against the same Arrow is configured
-# with it too (CIBW_ENVIRONMENT in the workflow).
-#
 # --clean-after-build drops each port's build tree once it is installed, which
 # keeps the cold build (Arrow with the AWS SDK, Boost, ...) within the runner's disk.
 cmake -S . -B build \
@@ -104,6 +100,7 @@ cmake -S . -B build \
   -DUSE_EXTERNAL_SQLITECPP=ON \
   -DVCPKG_INSTALL_OPTIONS="--clean-after-build" \
   -DARROW_USE_STATIC=ON \
+  -DOPENMS_PYTHON_WHEEL=ON \
   -DCMAKE_INSTALL_PREFIX="${src}/install" \
   -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON \
   -DPYOPENMS=OFF \

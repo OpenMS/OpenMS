@@ -28,7 +28,7 @@ on:
       - 'v[0-9]*'
     branches: [nightly, py_nightly_test]
   pull_request:
-    branches: [develop]
+    branches: [develop, ci/macos-wheel-static-vcpkg]
 
 # Cancel superseded PR runs without queuing or cancelling non-PR runs.
 concurrency:
@@ -219,7 +219,7 @@ jobs:
           # not needed and its mirrors can be out of sync (tools/ci/build_openms_manylinux.sh).
           CIBW_BEFORE_ALL: dnf install -y --disablerepo='epel*' ninja-build dotnet-runtime-8.0
           # Use install directory with stripped libraries, and the vcpkg tree it was
-          # built against (Arrow, Boost and Eigen for the bindings).
+          # built against (Boost and Eigen for the bindings).
           # PYOPENMS_THERMO_RAW_TEST_FILE enables the Thermo RAW tests in the wheel test suite.
           CIBW_ENVIRONMENT: >-
             OpenMS_ROOT=/project/install
@@ -228,6 +228,7 @@ jobs:
             DOTNET_ROOT=/usr/lib64/dotnet
             PYOPENMS_THERMO_RAW_TEST_FILE=/project/thermo-testdata/Angiotensin_AllScans.raw
             PYOPENMS_REQUIRE_S3=1
+            PYOPENMS_WHEEL_ISOLATED=1
           CIBW_BUILD_VERBOSITY: 1
 
       # The dependencies are linked statically, so auditwheel should have grafted only
@@ -238,6 +239,7 @@ jobs:
           "$RUNNER_TEMP/auditwheel/bin/pip" install -q auditwheel
           "$RUNNER_TEMP/auditwheel/bin/auditwheel" show wheelhouse/*.whl
           unzip -l wheelhouse/*.whl | grep -E '\.libs/' || true
+          python3 tools/ci/check_wheel_native_isolation.py wheelhouse/*.whl
 
       - uses: actions/upload-artifact@v4
         with:
@@ -350,6 +352,7 @@ jobs:
             DOTNET_ROOT=/usr/lib64/dotnet
             PYOPENMS_THERMO_RAW_TEST_FILE=/project/thermo-testdata/Angiotensin_AllScans.raw
             PYOPENMS_REQUIRE_S3=1
+            PYOPENMS_WHEEL_ISOLATED=1
           CIBW_BUILD_VERBOSITY: 1
 
       # The dependencies are linked statically, so auditwheel should have grafted only
@@ -360,6 +363,7 @@ jobs:
           "$RUNNER_TEMP/auditwheel/bin/pip" install -q auditwheel
           "$RUNNER_TEMP/auditwheel/bin/auditwheel" show wheelhouse/*.whl
           unzip -l wheelhouse/*.whl | grep -E '\.libs/' || true
+          python3 tools/ci/check_wheel_native_isolation.py wheelhouse/*.whl
 
       - uses: actions/upload-artifact@v4
         with:
@@ -473,6 +477,7 @@ jobs:
             -DUSE_EXTERNAL_SQLITECPP=ON \
             -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge=ON \
             -DARROW_USE_STATIC=ON \
+            -DOPENMS_PYTHON_WHEEL=ON \
             -DOpenMP_ROOT="$(brew --prefix libomp)" \
             -DMT_ENABLE_OPENMP=ON \
             -DPYOPENMS=OFF \
@@ -541,13 +546,11 @@ jobs:
           grep "^version" src/pyOpenMS/pyproject.toml
 
       # The standalone pyOpenMS build needs Boost (headers, through
-      # OpenMSConfig.cmake), Eigen3 and Arrow from the tree vcpkg installed above. It
+      # OpenMSConfig.cmake) and Eigen3 from the tree vcpkg installed above. It
       # gets them through vcpkg's own toolchain, as on Windows, so that the ports' CMake
       # wrappers apply as in the OpenMS build and nothing is taken from Homebrew; the
       # wrapper toolchain below points it at that tree instead of letting it install
-      # anything. With this triplet Arrow::arrow_static is the only Arrow target;
-      # ARROW_USE_STATIC (an option of the OpenMS build, which the standalone build does
-      # not include) says so.
+      # anything.
       - name: Prepare the pyOpenMS build
         run: |
           ws="$GITHUB_WORKSPACE"
@@ -556,7 +559,6 @@ jobs:
           set(VCPKG_TARGET_TRIPLET "$VCPKG_TRIPLET" CACHE STRING "")
           set(VCPKG_INSTALLED_DIR "$ws/build/vcpkg_installed" CACHE PATH "")
           set(VCPKG_MANIFEST_MODE OFF CACHE BOOL "")
-          set(ARROW_USE_STATIC ON CACHE BOOL "")
           include("$ws/vcpkg/scripts/buildsystems/vcpkg.cmake")
           EOT
           cat "$toolchain"
@@ -586,6 +588,7 @@ jobs:
             DOTNET_ROOT="$DOTNET_ROOT"
             PYOPENMS_THERMO_RAW_TEST_FILE="${{ github.workspace }}/thermo-testdata/Angiotensin_AllScans.raw"
             PYOPENMS_REQUIRE_S3=1
+            PYOPENMS_WHEEL_ISOLATED=1
           CIBW_BUILD_VERBOSITY: 1
           #CIBW_TEST_SKIP: "*"
 
@@ -595,14 +598,7 @@ jobs:
       # The dependencies are linked statically, so delocate should have bundled only
       # OpenMS's own libraries and libomp, and no Arrow or AWS SDK dylib.
       - name: Check the libraries bundled into the wheel
-        run: |
-          libs=$(unzip -Z1 wheelhouse/*.whl | grep -E '\.dylib$' || true)
-          echo "$libs"
-          bad=$(grep -E -i '/lib(arrow|parquet|aws)' <<<"$libs" || true)
-          if [[ -n "$bad" ]]; then
-            echo "::error::the wheel bundles Arrow or AWS SDK dylibs: $bad"
-            exit 1
-          fi
+        run: python3 tools/ci/check_wheel_native_isolation.py wheelhouse/*.whl
 
       - uses: actions/upload-artifact@v4
         with:
@@ -706,6 +702,7 @@ jobs:
             -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;sqlitecpp" \
             -DUSE_EXTERNAL_SQLITECPP=ON \
             -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge=ON \
+            -DOPENMS_PYTHON_WHEEL=ON \
             -DPYOPENMS=OFF \
             -DBUILD_TOPP_TOOLS=OFF \
             -DINSTALL_OPENMS_EXAMPLES=OFF \
@@ -753,12 +750,10 @@ jobs:
           grep "^version" src/pyOpenMS/pyproject.toml
 
       # The standalone pyOpenMS build needs Boost (headers, through
-      # OpenMSConfig.cmake), Eigen3 and Arrow from the tree vcpkg installed above.
+      # OpenMSConfig.cmake) and Eigen3 from the tree vcpkg installed above.
       # It gets them through vcpkg's own toolchain, so that the ports' CMake
       # wrappers apply as in the OpenMS build; the wrapper toolchain below points it
-      # at that tree instead of letting it install anything. With this triplet
-      # Arrow::arrow_static is the only Arrow target; ARROW_USE_STATIC (an option of
-      # the OpenMS build, which the standalone build does not include) says so.
+      # at that tree instead of letting it install anything.
       #
       # delvewheel gets OpenMS's install directories and a copy of the MSVC runtime
       # of the toolset that built everything (msvcp140 and the vcomp140 OpenMP
@@ -774,7 +769,6 @@ jobs:
           set(VCPKG_INSTALLED_DIR "$ws/build/vcpkg_installed" CACHE PATH "")
           set(VCPKG_MANIFEST_MODE OFF CACHE BOOL "")
           set(VCPKG_APPLOCAL_DEPS OFF CACHE BOOL "")
-          set(ARROW_USE_STATIC ON CACHE BOOL "")
           include("$ws/vcpkg/scripts/buildsystems/vcpkg.cmake")
           EOF
           cat "$toolchain"
@@ -819,6 +813,7 @@ jobs:
             CMAKE_BUILD_PARALLEL_LEVEL=2
             PYOPENMS_THERMO_RAW_TEST_FILE="${{ env.THERMO_RAW_TEST_FILE }}"
             PYOPENMS_REQUIRE_S3=1
+            PYOPENMS_WHEEL_ISOLATED=1
           # install/bin holds OpenMS.dll and OpenSwathAlgo.dll (on Windows
           # INSTALL_LIB_DIR is 'bin'). --add-path goes in front of PATH, and the check
           # after this step fails on any DLL that is not OpenMS's own or the MSVC
@@ -856,6 +851,7 @@ jobs:
           if bad or missing:
               sys.exit(f"unexpected DLLs: {bad}; missing: {missing}")
           EOF
+          python tools/ci/check_wheel_native_isolation.py wheelhouse/*.whl
 
       - uses: actions/upload-artifact@v4
         with:
@@ -969,7 +965,8 @@ jobs:
 
       - name: Install test dependencies
         shell: bash
-        run: python -m pip install pytest pytest-cov "pandas>=3" pyarrow "matplotlib>=3.5"
+        # vcpkg currently builds Arrow 24; test an independent PyArrow runtime.
+        run: python -m pip install pytest pytest-cov "pandas>=3" "pyarrow!=24.*" "matplotlib>=3.5"
 
       - name: Run the pyOpenMS test suite against the installed wheel
         shell: bash
@@ -979,6 +976,7 @@ jobs:
           # Every wheel is built with Arrow's S3 filesystem: a wheel without it fails
           # the S3 tests instead of skipping them.
           PYOPENMS_REQUIRE_S3: "1"
+          PYOPENMS_WHEEL_ISOLATED: "1"
         run: |
           # --import-mode=importlib and running from a directory without a
           # pyopenms/ source tree keep this honest: the installed wheel is what

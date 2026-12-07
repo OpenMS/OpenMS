@@ -251,16 +251,6 @@ repair-wheel-command = [
     "auditwheel repair -w {dest_dir} {wheel}",
 ]
 
-# Replaces the [tool.cibuildwheel.config-settings] table above on Linux, so it repeats
-# its entries. libOpenMS links vcpkg's static Arrow, and so must _arrow_zerocopy: the
-# standalone build does not see the OpenMS build's ARROW_USE_STATIC default.
-[tool.cibuildwheel.linux.config-settings]
-"override" = [
-    "cmake.options.NO_DEPENDENCIES=ON",
-    "cmake.options.PYOPENMS_PREPARE_WHEEL_REPAIR=ON",
-    "cmake.options.ARROW_USE_STATIC=ON",
-]
-
 [tool.cibuildwheel.macos]
 # Build for Apple Silicon (ARM64) only - x86_64 would need separate OpenMS build
 archs = ["arm64"]
