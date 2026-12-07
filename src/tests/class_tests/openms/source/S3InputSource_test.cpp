@@ -134,14 +134,24 @@ START_SECTION((static std::string readRange(const std::string& uri, Int64 offset
 }
 END_SECTION
 
+START_SECTION((static bool isInitialized()))
+{
+  // with S3 support, the sections above set S3 up (finalize() is tested below)
+  TEST_EQUAL(S3InputSource::isInitialized(), S3InputSource::isAvailable())
+}
+END_SECTION
+
 START_SECTION((static void finalize()))
 {
   S3InputSource::finalize();
+  TEST_FALSE(S3InputSource::isInitialized())
   S3InputSource::finalize(); // does nothing the second time
+  TEST_FALSE(S3InputSource::isInitialized())
   if (S3InputSource::isAvailable())
   {
     // S3 was set up by the sections above, and cannot be used once it was shut down
     TEST_EXCEPTION(Exception::IllegalArgument, S3InputSource("s3://bucket/run.mzML?region=us-east-1"))
+    TEST_FALSE(S3InputSource::isInitialized())
   }
 }
 END_SECTION

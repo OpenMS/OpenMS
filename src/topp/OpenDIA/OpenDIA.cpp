@@ -157,7 +157,8 @@ namespace
     <li><b>Read the run and library.</b> Input spectra are read from supported DIA formats, and the library is loaded
         from PQP or OpenDIA Parquet. With @p -fasta, one fixed target-decoy library is prepared once and reused for
         every input run.</li>
-    <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a fixed panel of target-decoy pairs to
+    <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a panel of target-decoy pairs (with @p -fasta: the pairs with the
+        best survey evidence) to
         estimate the retention-time mapping, fragment m/z offset and tolerance, ion-mobility mapping when available,
         and peak-boundary limits. The fitted values are written to a per-run calibration JSON sidecar.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
@@ -332,9 +333,10 @@ protected:
     registerDoubleOption_("scoring:trace_tolerance_ppm", "<ppm>", 10.0, "Advanced: fragment m/z half width of the 6-fragment trace tensor in ppm "
                           "(default 10; +18 % IDs at 1 % true FDP on the r ~ 7 HeLa entrapment)", false, true);
     setMinFloat_("scoring:trace_tolerance_ppm", 0.0);
-    registerIntOption_("scoring:gbm_rounds", "<n>", 3, "Advanced, experimental: hard-negative GBM rescore rounds", false, true);
+    registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
+                       "chosen by the target count; a degenerate round stops early)", false, true);
     setMinInt_("scoring:gbm_rounds", 1);
-    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this pooled q", false, true);
+    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold)", false, true);
     setMinFloat_("scoring:gbm_positive_q", 0.0001);
     setMaxFloat_("scoring:gbm_positive_q", 1.0);
     registerIntOption_("scoring:trace_tensor_gb", "<GiB>", 64, "Advanced: hard cap on the 6-fragment trace tensor in GiB (about 6.1 KiB per candidate window with ion mobility); "

@@ -197,6 +197,30 @@ namespace OpenMS::OpenDIA
     */
     static std::vector<float> calibrateTail(const Input& input, const std::vector<float>& score);
 
+    /**
+      @brief Paired competition on the per-fold decoy tail scale, without median/MAD standardisation.
+
+      Precursor winners are taken from the eligible rows as in pooledPairedTDC. Each winner's score is mapped per fold
+      as in calibrateTail (decoy winner survival, exponential tail above the top 1 %). The better winner of each pair
+      competes on this value (ties: the decoy), q = min(1, (D + 1) / T) with a reverse cumulative minimum. Ties of many
+      decoy scores (for example tree-model scores) do not stop the competition. If @p calibrated is given, it gets the
+      mapped value of each winner and NOT_KEPT for other rows. A fold without decoy winners has no tail: its winners get
+      NOT_KEPT and do not compete (as in perFoldCompetition).
+      @throws RunDataError If a fold has 1 to 9 decoy winners.
+    */
+    static Competition tailCompetition(const Input& input, const std::vector<float>& score, std::vector<float>* calibrated = nullptr);
+
+    /**
+      @brief Paired competition inside each fold on the raw score. Folds are not compared.
+
+      Precursor winners are taken from the eligible rows as in pooledPairedTDC. The better winner of each pair competes
+      (ties: the decoy). Pairs never span folds. Per fold, q = min(1, (D + 1) / T) over that fold's pair winners by
+      score, with a reverse cumulative minimum. `ranked` holds the folds one after the other, each by score.
+      Winners flagged in Input::unpaired do not compete. A fold without decoy winners does not compete (its pairs keep
+      no q), the same folds as tailCompetition calibrates.
+    */
+    static Competition perFoldCompetition(const Input& input, const std::vector<float>& score);
+
     /// FNV-1a 64 of a string (the validation split hash).
     static std::uint64_t fnv1a(const std::string& s);
   };

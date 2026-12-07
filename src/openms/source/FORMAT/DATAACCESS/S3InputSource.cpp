@@ -13,6 +13,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/DecompressingInputStream.h>
+#include <OpenMS/FORMAT/InputStream.h>
 #include <OpenMS/SYSTEM/CurlInit.h>
 
 #ifdef OPENMS_WITH_ARROW_S3
@@ -56,7 +57,8 @@ namespace OpenMS
     // handlers and static destructors run in the reverse order of their registration. So a first client is made right
     // away (it does not connect), and the exit handler is registered after it, to run before those statics are destroyed.
     // On Windows, there is no exit handler: the exit handlers of a DLL run after the other threads of the process were
-    // ended, and the shutdown of the AWS SDK waits for its threads forever. TOPPBase and pyOpenMS call finalize() instead.
+    // ended, and the shutdown of the AWS SDK waits for its threads forever. TOPPBase (on Windows) and pyOpenMS call
+    // finalize() instead.
     void ensureS3Initialized()
     {
       static std::once_flag once;
@@ -284,6 +286,15 @@ private:
     {
       (void)arrow::fs::EnsureS3Finalized(); // nothing is logged: at exit, the log streams may be gone
     }
+#endif
+  }
+
+  bool S3InputSource::isInitialized()
+  {
+#ifdef OPENMS_WITH_ARROW_S3
+    return s3_owned;
+#else
+    return false;
 #endif
   }
 

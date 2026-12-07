@@ -9,7 +9,6 @@
 #pragma once
 
 #include <OpenMS/CONCEPT/Types.h>
-#include <OpenMS/FORMAT/InputStream.h>
 #include <OpenMS/config.h>
 
 #include <memory>
@@ -17,6 +16,7 @@
 
 namespace OpenMS
 {
+  class InputStream; // internal (OpenMS/FORMAT/InputStream.h is not installed), see makeStream()
   /**
     @brief Source for reading XML files from Amazon S3 (s3://bucket/key), with Arrow's S3 filesystem.
 
@@ -52,6 +52,9 @@ public:
 
       Read errors of the stream throw Exception::IOException; corrupt compressed data throws Exception::ParseError.
 
+      For OpenMS' own readers only: InputStream is an internal type, whose header is not installed. Code outside OpenMS
+      reads S3 objects through the file classes, e.g. MzMLFile::load("s3://bucket/run.mzML", exp).
+
       @throws Exception::IOException if the object cannot be read
     */
     std::unique_ptr<InputStream> makeStream() const;
@@ -85,10 +88,14 @@ public:
 
       On Linux and macOS, OpenMS calls it at exit as well. On Windows it cannot: the exit handlers of OpenMS.dll run after
       Windows has ended the other threads of the process, and the shutdown of the AWS SDK waits for its threads forever.
-      TOPP tools (TOPPBase::main()) and pyOpenMS (at Python's exit) call it; other programs that open S3 URIs on
-      Windows should call it before they exit, or Arrow warns at exit that S3 was not finalized.
+      On Windows, TOPP tools call it when TOPPBase::main() ends (if S3 was set up while the tool ran, not before, by
+      its caller), and pyOpenMS calls it at Python's exit (on every platform); other programs that open S3 URIs on Windows should call it before they exit, or Arrow warns at exit
+      that S3 was not finalized.
     */
     static void finalize();
+
+    /// Whether OpenMS has set up Arrow's S3 APIs (for an S3 URI it opened) and finalize() has not shut them down since
+    static bool isInitialized();
 
     S3InputSource(const S3InputSource&) = delete;
     S3InputSource& operator=(const S3InputSource&) = delete;

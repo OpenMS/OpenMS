@@ -1,4 +1,7 @@
-"""Exercise the S3 runtimes, including process exit, without an AWS account."""
+"""Exercise both S3 runtimes without an AWS account.
+
+Child processes surface native crashes and shutdown hangs as test failures.
+"""
 
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,7 +12,6 @@ import sys
 from threading import Thread
 
 import pytest
-
 
 FIXTURE = Path(__file__).with_name("test.indexed.mzML")
 REQUIRE_S3 = os.environ.get("PYOPENMS_REQUIRE_S3") == "1"
@@ -122,13 +124,14 @@ def s3_endpoint():
 @pytest.mark.parametrize("case", CASES)
 def test_s3_coexistence_and_exit(case, s3_endpoint, tmp_path):
     if case != "native_only":
-        fs = pytest.importorskip("pyarrow.fs")
         try:
+            from pyarrow import fs
+
             fs.S3FileSystem
-        except ImportError:
+        except (ImportError, AttributeError) as error:
             if ISOLATED_WHEEL:
-                pytest.fail("The wheel coexistence test requires a PyArrow wheel with S3")
-            pytest.skip("PyArrow was built without S3 support")
+                pytest.fail(f"The wheel coexistence test requires PyArrow with S3: {error}")
+            pytest.skip(f"PyArrow S3 is unavailable: {error}")
 
     port, ranges = s3_endpoint
     script = SETUP + CASES[case] + 'print("end of script", flush=True)\n'
@@ -143,7 +146,9 @@ def test_s3_coexistence_and_exit(case, s3_endpoint, tmp_path):
                  NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost"),
     )
     output = child.stdout + child.stderr
-    if child.returncode == 77 and not REQUIRE_S3:
+    if child.returncode == 77:
+        if REQUIRE_S3:
+            pytest.fail("OpenMS was built without S3 support, but PYOPENMS_REQUIRE_S3=1")
         pytest.skip("OpenMS was built without S3 support")
     assert child.returncode == 0, output
     assert "end of script" in child.stdout

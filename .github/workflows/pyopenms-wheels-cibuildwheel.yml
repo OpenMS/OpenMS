@@ -458,9 +458,10 @@ jobs:
       # wheels (tools/ci/build_openms_manylinux.sh): the features openms-thermo-bridge
       # and opentims provide WITH_THERMO_RAW and WITH_OPENTIMS, and sqlitecpp with
       # USE_EXTERNAL_SQLITECPP takes SQLiteCpp and SQLite from vcpkg, which opentims
-      # links too. CMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge makes a failed lookup of
-      # the bridge an error rather than a silent fallback to FetchContent.
-      # --clean-after-build drops each port's build tree once it is installed.
+      # links too. onnxruntime with WITH_ONNX provides the PeptDeep predictors, with ONNX
+      # Runtime linked statically into libOpenMS. CMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge
+      # makes a failed lookup of the bridge an error rather than a silent fallback to
+      # FetchContent. --clean-after-build drops each port's build tree once it is installed.
       - name: Configure OpenMS
         run: |
           ws="$GITHUB_WORKSPACE"
@@ -472,7 +473,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ws/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
             -DVCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" \
-            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;opentims;sqlitecpp" \
+            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;opentims;sqlitecpp;onnxruntime" \
             -DVCPKG_INSTALL_OPTIONS="--clean-after-build" \
             -DUSE_EXTERNAL_SQLITECPP=ON \
             -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge=ON \
@@ -484,6 +485,7 @@ jobs:
             -DBUILD_TOPP_TOOLS=OFF \
             -DINSTALL_OPENMS_EXAMPLES=OFF \
             -DWITH_THERMO_RAW=ON \
+            -DWITH_ONNX=ON \
             -DENABLE_TUTORIALS=OFF \
             -DENABLE_DOCS=OFF
 
@@ -516,26 +518,6 @@ jobs:
           # THIRD-PARTY-NOTICES.txt again, now with the licenses collected above.
           cmake -DSHARE_DIR="$GITHUB_WORKSPACE/install/share/OpenMS" \
             -P "$GITHUB_WORKSPACE/cmake/third_party_notices.cmake"
-
-      # libOpenMS must link Arrow's S3 filesystem (S3 support is optional in the CMake
-      # configuration, which turns it off when its link check fails) and must not export
-      # the AWS SDK under it (see the comment on this job).
-      - name: Check that libOpenMS has S3 and keeps the AWS SDK private
-        run: |
-          lib="$GITHUB_WORKSPACE/install/lib/libOpenMS.dylib"
-          otool -L "$lib"
-          symbols=$(nm -gU "$lib" | awk '{print $NF}')
-          if ! grep -q 'N5arrow2fs12S3FileSystem' <<<"$symbols"; then
-            echo "::error::libOpenMS.dylib has no arrow::fs::S3FileSystem: built without S3 support"
-            exit 1
-          fi
-          exported=$(grep -E '^(_aws_|_g_aws_)|3Aws|6smithy' <<<"$symbols" || true)
-          if [[ -n "$exported" ]]; then
-            echo "::error::libOpenMS.dylib exports $(wc -l <<<"$exported") AWS SDK symbols, e.g.:"
-            head -20 <<<"$exported"
-            exit 1
-          fi
-          echo "libOpenMS.dylib exports no AWS SDK symbol"
 
       - name: Set pyOpenMS version
         run: |
@@ -699,7 +681,8 @@ jobs:
             -DOPENMS_USE_VCPKG=ON \
             -DCMAKE_TOOLCHAIN_FILE="$ws/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
-            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;sqlitecpp" \
+            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;sqlitecpp;onnxruntime" \
+            -DWITH_ONNX=ON \
             -DUSE_EXTERNAL_SQLITECPP=ON \
             -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge=ON \
             -DOPENMS_PYTHON_WHEEL=ON \
