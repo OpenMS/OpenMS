@@ -398,8 +398,11 @@ namespace
             "last-residue predictor modification location");
     if (!predict_ccs)
     {
-      // What reaches the library: the decoys of singly charged targets keep their top fragments by predicted
-      // intensity, so charge 2 channels predicted for them would be kept wherever they are intense.
+      // What reaches the library. The input library holds singly charged targets with their charge 1 fragments
+      // only, as a real library would (predicted here with PeptDeepLibraryPredictor, which masks charge 2).
+      // predictDecoys() then predicts every decoy sequence with AssayPredictor and keeps the top k of those
+      // predicted transitions (k and the m/z range come from the target): charge 2 rows that AssayPredictor
+      // emitted for a singly charged decoy would be kept wherever they are intense.
       std::vector<PeptDeepLibraryPrecursor> singly_targets;
       for (const auto& sequence : sequences)
       {
