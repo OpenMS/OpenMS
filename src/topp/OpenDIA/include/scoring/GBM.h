@@ -88,6 +88,20 @@ namespace OpenMS::OpenDIA
                                            const std::vector<float>& score, double hard_fraction, std::size_t* precursors = nullptr);
 
   /**
+    @brief The folds that compete, have target pair winners, and have no target at q <= @p q.
+
+    In a per-fold competition (CrossFitScorer::perFoldCompetition) q = (D + 1) / T, so the smallest q of a fold is
+    1 / T_f (T_f: the target pair winners of the fold). A fold with fewer than 1 / @p q targets cannot report a target at
+    q <= @p q, and a fold with few targets above its first decoys also cannot.
+    @param[in] input Windows (fold and decoy flag per row).
+    @param[in] competition The per-fold competition.
+    @param[in] q The q-value cut.
+    @return The fold numbers, ascending.
+  */
+  std::vector<std::uint8_t> foldsWithoutPassingTargets(const CrossFitScorer::Input& input,
+                                                       const CrossFitScorer::Competition& competition, double q);
+
+  /**
     @brief Hard-negative GBM rescoring of CrossFitScorer windows.
 
     `rounds` rounds (default 5) form one chain. Round k: positives are the target winners at q <= `positive_q`
@@ -107,6 +121,10 @@ namespace OpenMS::OpenDIA
     CrossFitScorer::tailCompetition (comparable across folds). The q-value comes from perFoldCompetition (inside each
     fold). Thus a row can have a larger score and a larger q-value than a row of another fold: order windows of one
     precursor (one fold) by score, and threshold on q. Only score and q_value are filled.
+
+    The per-fold q has a floor: the smallest q of a fold is 1 / T_f. With 3 folds, a run needs about 100 confident
+    targets in each fold (about 300 in total) before any target reaches q <= 0.01. A warning is logged for each fold
+    that has targets but no target at q <= 0.01 (foldsWithoutPassingTargets).
   */
   CrossFitScorer::Result gbmRescore(const CrossFitScorer::Input& input, const std::vector<float>& score, double hard_fraction,
                                     std::uint64_t seed, int threads, const std::function<void(const std::string&)>& log = {},

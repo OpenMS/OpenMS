@@ -56,6 +56,9 @@ Per run:
      through the labels of the other folds.
      The scores are on the per-fold decoy tail scale (comparable across folds), the q-values come from the competition
      inside each fold. Both are final.
+     The per-fold q-value has a floor: the smallest q of a fold is 1 / T, with T the fold's target pair winners. Thus a
+     run needs about 100 confident targets in each of the 3 folds (about 300 in total) before any target reaches
+     q ≤ 0.01. A warning is logged for each fold that has targets but none at q ≤ 0.01.
 7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed
    q ≤ 0.01. `-report:q` does not change this cut. Then steps 2-6 run again with corrected RTs and a narrower RT
    window (`-calibration:no_rt_refine` skips it, about half the wall time). The second pass adds four claim-competition

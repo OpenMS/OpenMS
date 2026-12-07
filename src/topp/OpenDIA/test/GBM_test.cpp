@@ -222,6 +222,36 @@ int main()
     check(all.size() == 300 && nall == 300, "hardNegatives with fraction 0 returns every decoy winner");
   }
 
+  // (d2) foldsWithoutPassingTargets: the per-fold q floor is 1 / T_f. Fold 0 has 150 winning targets (smallest q
+  // 1/150), fold 1 has 50 (smallest q 1/50 = 0.02), fold 2 has none. Only fold 1 is reported at q 0.01.
+  {
+    CrossFitScorer::Input in;
+    in.dimension = 1;
+    std::vector<float> s;
+    const std::uint32_t per_fold[3] = {150, 50, 0};
+    std::uint32_t p = 0;
+    for (std::uint8_t fold = 0; fold < 3; ++fold)
+    {
+      for (std::uint32_t i = 0; i < per_fold[fold]; ++i, ++p)
+      {
+        for (int decoy = 0; decoy < 2; ++decoy)
+        {
+          in.features.push_back(0.0f);
+          in.precursor.push_back(2 * p + decoy);
+          in.pair.push_back(p);
+          in.decoy.push_back(static_cast<std::uint8_t>(decoy));
+          in.fold.push_back(fold);
+          in.pair_hash.push_back(p);
+          s.push_back(decoy ? -1.0f - static_cast<float>(i) : 1000.0f - static_cast<float>(i));
+        }
+      }
+    }
+    const auto comp = CrossFitScorer::perFoldCompetition(in, s);
+    check(foldsWithoutPassingTargets(in, comp, 0.01) == std::vector<std::uint8_t>{1},
+          "foldsWithoutPassingTargets reports the fold with fewer than 100 targets");
+    check(foldsWithoutPassingTargets(in, comp, 0.05).empty(), "foldsWithoutPassingTargets is empty when every fold passes");
+  }
+
   // (e) gbmRescore with a fold without decoy windows (fold 2): that fold is not calibrated and gets no accepted q.
   // No row with a NOT_KEPT score has q < 1, and the other folds still pass targets.
   {

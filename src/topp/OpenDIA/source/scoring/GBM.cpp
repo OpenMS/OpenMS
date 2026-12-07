@@ -7,6 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <scoring/GBM.h>
+
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <workflow/RunDataError.h>
 
 #include <algorithm>
@@ -488,6 +490,32 @@ namespace OpenMS::OpenDIA
     CrossFitScorer::tailCompetition(in, kept, &res.score);
     const auto final_comp = CrossFitScorer::perFoldCompetition(in, kept);
     for (std::size_t i = 0; i < final_comp.ranked.size(); ++i) res.q_value[final_comp.ranked[i]] = final_comp.q[i];
+    for (std::uint8_t f : foldsWithoutPassingTargets(in, final_comp, 0.01))
+      OPENMS_LOG_WARN << "Warning: GBM fold " << static_cast<int>(f) << " has targets but none at q <= 0.01. The q-value of a "
+                      << "fold is at least 1 / (its targets), so a fold needs about 100 confident targets." << std::endl;
     return res;
+  }
+
+  std::vector<std::uint8_t> foldsWithoutPassingTargets(const CrossFitScorer::Input& in, const CrossFitScorer::Competition& comp,
+                                                       double q)
+  {
+    std::vector<std::uint8_t> has_target, passes;
+    for (std::size_t i = 0; i < comp.ranked.size(); ++i)
+    {
+      const std::uint32_t r = comp.ranked[i];
+      if (in.decoy[r]) continue;
+      const std::size_t f = in.fold[r];
+      if (f >= has_target.size())
+      {
+        has_target.resize(f + 1, 0);
+        passes.resize(f + 1, 0);
+      }
+      has_target[f] = 1;
+      if (comp.q[i] <= q) passes[f] = 1;
+    }
+    std::vector<std::uint8_t> out;
+    for (std::size_t f = 0; f < has_target.size(); ++f)
+      if (has_target[f] && !passes[f]) out.push_back(static_cast<std::uint8_t>(f));
+    return out;
   }
 }
