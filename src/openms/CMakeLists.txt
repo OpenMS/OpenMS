@@ -507,6 +507,7 @@ if(OPENMS_PYTHON_WHEEL)
     string(JOIN ";\n    " _export_lines ${_openms_exports})
     file(CONFIGURE OUTPUT "${_export_file}" CONTENT "{\n  global:\n    @_export_lines@;\n  local: *;\n};\n" @ONLY)
     target_link_options(OpenMS PRIVATE "LINKER:--version-script,${_export_file}" "LINKER:--exclude-libs,ALL")
+    target_sources(OpenMS PRIVATE source/CONCEPT/WheelPrivateWeakSymbols.cpp)
   elseif(MSVC)
     # PE symbols are reached by DLL name; only explicit dllexport declarations
     # may enter OpenMS.dll's export table.
