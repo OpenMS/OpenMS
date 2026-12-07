@@ -446,18 +446,29 @@ void runPoolTests()
     RunPool::Options automatic;
     automatic.threads = 64;
     automatic.cores = [] { return 64; };
-    automatic.process_memory_kb = [&] { return memory.load(); };
+    automatic.openmp_synchronization = true;
     automatic.available_memory_kb = [&](std::size_t& kb, std::string& source)
     {
       kb = 5 * GB;
       source = "test";
       return true;
     };
+    // The measured (first) run holds its 10 GB peak until the sampler has read it, so the test does not depend on the
+    // sampler interval. Later runs are not sampled.
+    std::atomic<int> reads{0};
+    automatic.process_memory_kb = [&] { ++reads; return memory.load(); };
+    std::atomic<bool> first{true};
     RunPool::run({10, 30, 20}, automatic, [&](std::size_t, int, bool)
     {
       const int now = ++running;
       most = std::max(most.load(), now);
       memory = 14 * GB;
+      if (first.exchange(false))
+      {
+        const int seen = reads.load();
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (reads.load() < seen + 2 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
       memory = 4 * GB;
       --running;
