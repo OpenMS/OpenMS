@@ -2056,4 +2056,30 @@ START_SECTION(([EXTRA] store() with the threads of this thread set by SysInfo::s
 }
 END_SECTION
 
+START_SECTION([EXTRA] load - a meta value name with non-ASCII characters is reported with the file)
+{
+  // Meta value names have to be ASCII, but a file can have another one (e.g. written before that rule): the
+  // stored ASCII name is replaced by "Intensitaet" with an umlaut (idXML is UTF-8)
+  std::vector<ProteinIdentification> proteins;
+  PeptideIdentificationList peptides;
+  IdXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IdXMLFile_whole.idXML"), proteins, peptides);
+  ABORT_IF(peptides.empty() || peptides[0].getHits().empty())
+  peptides[0].getHits()[0].setMetaValue("ascii_name", 1.5);
+  std::string stored;
+  NEW_TMP_FILE(stored)
+  IdXMLFile().store(stored, proteins, peptides);
+  std::string document = slurp4b(stored);
+  TEST_EQUAL(document.find("name=\"ascii_name\"") != std::string::npos, true)
+  StringUtils::substitute(document, "name=\"ascii_name\"", "name=\"Intensit\xC3\xA4t\"");
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(filename);
+    os << document;
+  }
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, IdXMLFile().load(filename, proteins, peptides),
+                              "the value 'Intensit\xC3\xA4t' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
+}
+END_SECTION
+
 END_TEST

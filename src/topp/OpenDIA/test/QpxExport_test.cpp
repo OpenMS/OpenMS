@@ -20,6 +20,9 @@
 #include <parquet/file_reader.h>
 #include <results/QpxExport.h>
 #include <stdexcept>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 using namespace OpenMS;
 using namespace OpenMS::OpenDIA;
@@ -351,6 +354,35 @@ int main(int argc, char** argv)
       auto parquet_reader = parquet::ParquetFileReader::OpenFile((output / "large/opendia/acquisition.candidates.parquet").string());
       require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 3, "bounded row groups");
     }
+#ifdef _OPENMP
+    // The wave hand-off must preserve rows and row groups at every thread count.
+    const int default_threads = omp_get_max_threads();
+    std::shared_ptr<arrow::Table> wave_reference;
+    for (const int thread_count : {default_threads, 1, 2})
+    {
+      omp_set_num_threads(thread_count);
+      const auto directory = output / ("waves_" + std::to_string(thread_count));
+      writeCandidateEvidence(directory.string(), lib, large);
+      const auto path = directory / "opendia/acquisition.candidates.parquet";
+      auto wave_reader = parquet::ParquetFileReader::OpenFile(path.string());
+      require(wave_reader->metadata()->num_row_groups() == 3, "row groups independent of thread count");
+      const auto table = read(path);
+      if (! wave_reference) wave_reference = table;
+      require(table->Equals(*wave_reference), "candidate rows independent of thread count");
+    }
+
+    // A conversion error in a later wave must not replace the previous complete dataset.
+    omp_set_num_threads(1);
+    auto overflow = large;
+    overflow.windows[5000].peak.rt_apex = 1e300;
+    const auto feature_before_overflow = bytes(output / "opendia.feature.parquet");
+    bool overflow_rejected = false;
+    try { writeQpxDataset(output.string(), lib, {overflow}, quant, {}, {}); }
+    catch (const std::runtime_error&) { overflow_rejected = true; }
+    omp_set_num_threads(default_threads);
+    require(overflow_rejected && bytes(output / "opendia.feature.parquet") == feature_before_overflow,
+            "later-wave error preserves previous complete view");
+#endif
     const auto original_charge = lib.precursors[0].charge;
     const auto feature_before = bytes(output / "opendia.feature.parquet");
     const auto pg_before = bytes(output / "opendia.pg.parquet");

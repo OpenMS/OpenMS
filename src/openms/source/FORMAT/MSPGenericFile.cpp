@@ -186,7 +186,14 @@ namespace OpenMS
       else if (boost::regex_search(line, m, re_metadatum))
       {
         // OPENMS_LOG_DEBUG << m[1] << m[2] << "\n";
-        spectrum.setMetaValue(std::string(m[1]),std::string(m[2]));
+        try
+        {
+          spectrum.setMetaValue(std::string(m[1]),std::string(m[2]));
+        }
+        catch (const Exception::InvalidMetaValueName& e) // the key of the line: name the file
+        {
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, e.what());
+        }
       }
     }
     // To make sure a spectrum is added even if no empty line is present before EOF
