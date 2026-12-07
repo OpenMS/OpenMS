@@ -9431,8 +9431,14 @@ add_test("TOPP_NucleicAcidSearchEngine_background_tsv_out" ${DIFF} -in1 ${TESTS_
 set_tests_properties("TOPP_NucleicAcidSearchEngine_background_out" PROPERTIES DEPENDS "TOPP_NucleicAcidSearchEngine_background")
 set_tests_properties("TOPP_NucleicAcidSearchEngine_background_tsv_out" PROPERTIES DEPENDS "TOPP_NucleicAcidSearchEngine_background")
 # the built-in human background is found and used without 'background:database'
-add_test("TOPP_NucleicAcidSearchEngine_background_builtin" ${TOPP_BIN_PATH}/NucleicAcidSearchEngine -test -in ${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.mzML.gz -database ${DATA_DIR_TOPP}/NucleicAcidSearchEngine_background.fasta -oligo:enzyme RNase_T1 -precursor:min_charge -2 -precursor:max_charge -3 -fdr:decoy_pattern DECOY_ -threads 1 -background:enable -out ${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_builtin.tmp.mzTab)
-set_tests_properties("TOPP_NucleicAcidSearchEngine_background_builtin" PROPERTIES PASS_REGULAR_EXPRESSION "Background: built-in human background")
+# check_exit_code.cmake: PASS_REGULAR_EXPRESSION alone would ignore a failure after the message
+add_test("TOPP_NucleicAcidSearchEngine_background_builtin" ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/NucleicAcidSearchEngine;-test;-in;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.mzML.gz;-database;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_background.fasta;-oligo:enzyme;RNase_T1;-precursor:min_charge;-2;-precursor:max_charge;-3;-fdr:decoy_pattern;DECOY_;-threads;1;-background:enable;-out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_builtin.tmp.mzTab"
+  -DEXPECTED_CODE=0 "-DEXPECTED_OUTPUT_REGEX=Background: built-in human background" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+# background output options without the background are an error
+add_test("TOPP_NucleicAcidSearchEngine_background_options" ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/NucleicAcidSearchEngine;-test;-in;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.mzML.gz;-database;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_background.fasta;-oligo:enzyme;no cleavage;-background:out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_options.tmp.tsv;-out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_options.tmp.mzTab"
+  -DEXPECTED_CODE=6 "-DEXPECTED_OUTPUT_REGEX='background:database' and 'background:out' require 'background:enable'" -DABSENT_FILE=${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_options.tmp.mzTab -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 # The one-spectrum fixture has too few decoys: rescoring falls back and must reproduce the native reference.
 add_test("TOPP_NucleicAcidSearchEngine_rescoring_fallback" ${CMAKE_COMMAND}
   "-DCOMMAND=${TOPP_BIN_PATH}/NucleicAcidSearchEngine;-test;-ini;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_1.ini;-in;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_1.mzML;-database;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_1.fasta;-out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_rescoring_fallback.tmp.mzTab;-rescoring:enable"

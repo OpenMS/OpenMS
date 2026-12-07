@@ -2047,12 +2047,12 @@ protected:
     // the seeds are fixed: the same inputs always give the same decoys
     RNABackgroundDatabase decoy_fix(*rnase, min_length, 1);
     std::set<std::string> target_keys, background_keys, decoy_keys;
+    std::set<std::string> database_accessions;
     for (const auto& entry : fasta_db)
     {
-      for (auto& key : decoy_fix.productKeys(entry.sequence, missed_cleavages))
-      {
-        (is_decoy(entry.identifier) ? decoy_keys : target_keys).insert(key);
-      }
+      database_accessions.insert(entry.identifier);
+      if (is_decoy(entry.identifier)) { continue; } // decoy keys are collected after the decoys are repaired
+      for (auto& key : decoy_fix.productKeys(entry.sequence, missed_cleavages)) { target_keys.insert(key); }
     }
     for (auto& entry : background)
     {
@@ -2063,6 +2063,12 @@ protected:
                                             "'); NASE makes them");
       }
       if (entry.identifier.rfind("BG_", 0) != 0) entry.identifier = "BG_" + entry.identifier;
+      // equal accessions would merge a background and a database parent into one
+      if (database_accessions.count(entry.identifier) || database_accessions.count(decoy_pattern + entry.identifier))
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "The background accession '" + entry.identifier + "' (or its decoy) also occurs in 'database'");
+      }
       for (auto& key : decoy_fix.productKeys(entry.sequence, missed_cleavages)) background_keys.insert(key);
     }
     auto real = [&](const std::string& key) { return target_keys.count(key) || background_keys.count(key); };
@@ -2087,7 +2093,6 @@ protected:
                                                          : std::string())
                       << endl;
     }
-    decoy_keys.clear();
     for (const auto& entry : fasta_db)
     {
       if (is_decoy(entry.identifier)) for (auto& key : decoy_fix.productKeys(entry.sequence, missed_cleavages)) decoy_keys.insert(key);
@@ -2625,6 +2630,17 @@ protected:
         OPENMS_LOG_ERROR << problem << '\n';
         return ILLEGAL_PARAMETERS;
       }
+    }
+    // A 'digest' input decides about the background itself (see below); a fresh digestion needs the flag.
+    if (in_digest.empty() && ! getFlag_("background:enable")
+        && (! getStringOption_("background:database").empty() || ! getStringOption_("background:out").empty()))
+    {
+      OPENMS_LOG_ERROR << "Error: 'background:database' and 'background:out' require 'background:enable'." << endl;
+      return ILLEGAL_PARAMETERS;
+    }
+    if (! in_digest.empty() && ! getStringOption_("background:database").empty())
+    {
+      OPENMS_LOG_WARN << "Warning: 'background:database' is ignored with a 'digest' input, which brings its own background." << endl;
     }
     bool include_unknown_charge = getFlag_("precursor:include_unknown_charge");
     bool single_charge_spectra = getFlag_("decharge_ms2");

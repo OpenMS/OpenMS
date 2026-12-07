@@ -242,6 +242,33 @@ START_SECTION(([EXTRA] resolved training labels include target parents from anot
 }
 END_SECTION
 
+START_SECTION(([EXTRA] background hits: a database target parent keeps an oligo in the search, a database decoy does not))
+{
+  IdentificationData data;
+  const auto parent = [&](const std::string& accession, bool decoy, bool background) {
+    IdentificationData::ParentSequence sequence(accession, IdentificationData::MoleculeType::RNA, "ACGUAC");
+    sequence.is_decoy = decoy;
+    if (background) { sequence.setMetaValue("NASE:background", "true"); }
+    return data.registerParentSequence(sequence);
+  };
+  const auto target = parent("T", false, false), decoy = parent("DECOY_T", true, false);
+  const auto background = parent("BG_X", false, true), background_decoy = parent("DECOY_BG_X", true, true);
+  const auto hit_with = [](const std::vector<IdentificationData::ParentSequenceRef>& parents) {
+    IdentificationData::IdentifiedOligo oligo(NASequence::fromString("ACGUAC"));
+    for (const auto& parent_ref : parents) { oligo.parent_matches[parent_ref].insert(IdentificationData::ParentMatch(0, 5)); }
+    TestNASE::AnnotatedHit hit;
+    hit.parent_override = oligo;
+    return hit;
+  };
+  TEST_TRUE(TestNASE::isBackgroundHit_(hit_with({background})))
+  TEST_TRUE(TestNASE::isBackgroundHit_(hit_with({background_decoy})))
+  TEST_TRUE(TestNASE::isBackgroundHit_(hit_with({background, decoy})))   // a real molecule that a database decoy shares
+  TEST_FALSE(TestNASE::isBackgroundHit_(hit_with({background, target}))) // a database target
+  TEST_FALSE(TestNASE::isBackgroundHit_(hit_with({target})))
+  TEST_FALSE(TestNASE::isBackgroundHit_(hit_with({decoy})))
+}
+END_SECTION
+
 START_SECTION(([EXTRA] Cross spectrum runner up parents resolve training labels independently of native reporting))
 {
   for (Size report_top_hits : {Size(1), Size(2)})
