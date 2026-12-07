@@ -275,4 +275,13 @@ private:
 #endif
   }
 
+  bool S3InputSource::isInitialized()
+  {
+#ifdef OPENMS_WITH_ARROW_S3
+    return s3_initialized;
+#else
+    return false;
+#endif
+  }
+
 } // namespace OpenMS
