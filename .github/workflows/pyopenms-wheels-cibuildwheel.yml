@@ -5,15 +5,12 @@
 #
 # Trigger: Release tags, nightly branch, develop PRs, or manual dispatch
 #
-# Thermo RAW support: every wheel is built with WITH_THERMO_RAW=ON. The managed half of
-# openms-thermo-bridge (ThermoWrapperManaged.dll and the Thermo CommonCore assemblies) is
-# taken from the bridge's pre-built release zip via tools/ci/fetch_thermo_assets.sh
-# (retried, SHA-256 pinned, cached between runs) when one is published for the pinned
-# bridge revision; otherwise the bridge publishes it with the .NET SDK during the OpenMS
-# build (NuGet restore + Thermo package download). The Linux and Windows wheels take the
-# bridge from the openms-thermo-bridge vcpkg port, which downloads the same release zip
-# itself (SHA-512 pinned in its portfile) and publishes the managed half only when no zip
-# is published for its pin.
+# Thermo RAW support: every wheel is built with WITH_THERMO_RAW=ON. Every wheel takes the
+# bridge from the openms-thermo-bridge vcpkg port, which downloads the bridge's pre-built
+# release zip with the managed half (ThermoWrapperManaged.dll and the Thermo CommonCore
+# assemblies; SHA-512 pinned in its portfile) and publishes the managed half with the .NET
+# SDK only when no zip is published for its pin. tools/ci/fetch_thermo_assets.sh (retried,
+# SHA-256 pinned, cached between runs) provides the RAW test file.
 # Compiling the native bridge always needs the nethost headers from a .NET SDK. The
 # finished wheels are smoke-tested by loading a real RAW file.
 
@@ -368,14 +365,32 @@ jobs:
           path: wheelhouse/*.whl
 
   # macOS: Build OpenMS and wheels in same job to preserve absolute library paths for delocate
+  #
+  # The dependencies come from vcpkg (the repository's submodule and manifest), as
+  # static libraries (overlay triplet arm64-osx-static-release), as in the Linux and
+  # Windows wheels. They are linked into libOpenMS.dylib, so delocate bundles no Arrow or
+  # AWS SDK dylib. libOpenMS also keeps the AWS SDK's symbols private
+  # (src/openms/CMakeLists.txt): dyld merges weak symbols of the same name across all
+  # loaded images, so with pyarrow in the process its AWS SDK and the wheel's would run
+  # each other's code, and S3 aborted with "mutex lock failed" (#11033).
   build-wheels-macos:
     needs: [setup]
     runs-on: macos-15
+    env:
+      VCPKG_TRIPLET: arm64-osx-static-release
+      # The submodule's vcpkg, never one the runner image may carry.
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DISABLE_METRICS: 1
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite"
+      # Must match the triplet's VCPKG_OSX_DEPLOYMENT_TARGET and CIBW_ENVIRONMENT below.
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
+      # Build tools and libomp (OpenMP, which Apple's Clang lacks); the libraries come
+      # from vcpkg below.
       - name: Install dependencies
         run: |
           bash tools/ci/deps-macos.sh --skip-doc-deps
@@ -384,23 +399,35 @@ jobs:
           brew install \
             uv
 
-          # These are now provided by vcpkg and thus removed from
-          # `tools/ci/deps-macos.sh`:
-          brew install \
-            apache-arrow \
-            boost \
-            eigen \
-            libsvm \
-            libzip \
-            sqlite \
-            libxml2 \
-            zstd
+          # Homebrew's flex and bison are keg-only; some ports need them rather than
+          # the older ones of macOS (as in .github/actions/dependencies).
+          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
 
-      # OpenMSThermoBridge needs the nethost headers/library from the .NET host
-      # pack for osx-arm64 to compile the native bridge and, unless pre-built
-      # assemblies are available (see below), the SDK to publish the managed
-      # half; the action installs the SDK and exports DOTNET_ROOT, which is also
-      # what the wheel test suite uses to find the runtime.
+      # The vcpkg binary cache, under a key of its own: no other build uses this
+      # triplet. The post step writes the ports built here back.
+      - name: Restore the vcpkg binary cache
+        uses: OpenMS/ci-tools/actions/rsync-cache@b0622a9a8ecfe12fa6e896795f45fddad12faa6c
+        with:
+          name: vcpkg-cache
+          path: ${{ github.workspace }}/.vcpkg-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-wheel-${{ env.VCPKG_TRIPLET }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-overlays/triplets/arm64-osx-static-release.cmake') }}
+          ssh_key: ${{ secrets.ARCHIVE_RRSYNC_SSH }}
+          ssh_host: ${{ secrets.ARCHIVE_RRSYNC_HOST }}
+          ssh_port: ${{ secrets.ARCHIVE_RRSYNC_PORT }}
+          ssh_user: ${{ secrets.ARCHIVE_RRSYNC_USER }}
+
+      - name: Check out and bootstrap vcpkg
+        run: |
+          git submodule update --init vcpkg
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-cache"
+          ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
+
+      # The openms-thermo-bridge port needs the nethost headers/library from the .NET
+      # host pack for osx-arm64 to compile the native bridge, and a .NET SDK to publish
+      # the managed half if its pin has no release zip; the action installs the SDK and
+      # exports DOTNET_ROOT, which is also what the wheel test suite uses to find the
+      # runtime.
       - name: Install .NET SDK
         uses: actions/setup-dotnet@v4
         with:
@@ -414,54 +441,87 @@ jobs:
             thermo-testdata
           key: thermo-assets-osx-arm64-${{ hashFiles('tools/ci/fetch_thermo_assets.sh') }}
 
-      - name: Fetch Thermo bridge assets (prebuilt managed assemblies + RAW test file)
+      # Only the RAW test file is used here: the bridge comes from the
+      # openms-thermo-bridge vcpkg port, which downloads the pre-built managed
+      # assemblies of the bridge release itself.
+      - name: Fetch Thermo RAW test file
         run: bash tools/ci/fetch_thermo_assets.sh osx-arm64 "$GITHUB_WORKSPACE"
 
-      - name: Build and install OpenMS
+      # vcpkg installs the manifest's dependencies during this step, from the binary
+      # cache or from source. The manifest features and options are those of the Linux
+      # wheels (tools/ci/build_openms_manylinux.sh): the features openms-thermo-bridge
+      # and opentims provide WITH_THERMO_RAW and WITH_OPENTIMS, and sqlitecpp with
+      # USE_EXTERNAL_SQLITECPP takes SQLiteCpp and SQLite from vcpkg, which opentims
+      # links too. CMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge makes a failed lookup of
+      # the bridge an error rather than a silent fallback to FetchContent.
+      # --clean-after-build drops each port's build tree once it is installed.
+      - name: Configure OpenMS
         run: |
-          THERMO_MANAGED_OPT=""
-          if [ -f "${{ github.workspace }}/thermo-managed/ThermoWrapperManaged.dll" ]; then
-            THERMO_MANAGED_OPT="-DOPENMS_THERMO_BRIDGE_PREBUILT_MANAGED_DIR=${{ github.workspace }}/thermo-managed"
-          fi
-          mkdir build && cd build
-          # Note: CMAKE_PREFIX_PATH uses semicolons as list separators when passed via -D
-          # ARROW_USE_STATIC=OFF since static Arrow still links to shared abseil libs anyway
-          # Install OpenMS so libraries are stripped and use proper install names
-          # OPENMS_USE_VCPKG=OFF: the dependencies come from Homebrew, not vcpkg
-          cmake .. \
-            -G Ninja \
-            -DOPENMS_USE_VCPKG=OFF \
+          ws="$GITHUB_WORKSPACE"
+          cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/install \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix libomp);$(brew --prefix libxml2)" \
-            -DCMAKE_INSTALL_NAME_DIR=${{ github.workspace }}/install/lib \
-            -DOpenMP_ROOT=$(brew --prefix libomp) \
-            -DARROW_USE_STATIC=OFF \
+            -DCMAKE_INSTALL_PREFIX="$ws/install" \
+            -DCMAKE_INSTALL_NAME_DIR="$ws/install/lib" \
+            -DOPENMS_USE_VCPKG=ON \
+            -DCMAKE_TOOLCHAIN_FILE="$ws/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
+            -DVCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" \
+            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;opentims;sqlitecpp" \
+            -DVCPKG_INSTALL_OPTIONS="--clean-after-build" \
+            -DUSE_EXTERNAL_SQLITECPP=ON \
+            -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge=ON \
+            -DARROW_USE_STATIC=ON \
+            -DOpenMP_ROOT="$(brew --prefix libomp)" \
+            -DMT_ENABLE_OPENMP=ON \
             -DPYOPENMS=OFF \
             -DBUILD_TOPP_TOOLS=OFF \
             -DINSTALL_OPENMS_EXAMPLES=OFF \
             -DWITH_THERMO_RAW=ON \
-            $THERMO_MANAGED_OPT \
             -DENABLE_TUTORIALS=OFF \
-            -DENABLE_DOCS=OFF \
-            -DMT_ENABLE_OPENMP=ON
+            -DENABLE_DOCS=OFF
+
+      - name: Upload vcpkg build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcpkg-logs-macos-arm64
+          path: |
+            vcpkg/buildtrees/**/*.log
+            build/vcpkg_installed/vcpkg/issue_body.md
+          if-no-files-found: ignore
+
+      - name: Build and install OpenMS
+        run: |
+          cd build
           # core layer only (libOpenMS, libOpenSwathAlgo): the CLI layer is a separate install component
-          ninja OpenMS OpenSwathAlgo
+          cmake --build . --target OpenMS OpenSwathAlgo
           cmake --install . --component library --strip
           cmake --install . --component OpenMS_headers
           cmake --install . --component OpenSwathAlgo_headers
           cmake --install . --component thirdparty_headers
           cmake --install . --component share
           cmake --install . --component cmake
-          # The licenses of the Homebrew libraries delocate copies into the wheel, and of
-          # Eigen, which is header-only and compiled into libOpenMS. The boost keg has no
-          # license file (Homebrew does not copy LICENSE_1_0.txt), so pass the text.
-          python3 ${{ github.workspace }}/tools/ci/collect_wheel_licenses.py \
-            --prefix ${{ github.workspace }}/install --homebrew-formula eigen \
-            --license-file boost=${{ github.workspace }}/cmake/third_party_licenses/homebrew/boost/LICENSE_1_0.txt
+          # The licenses of the Homebrew libraries delocate copies into the wheel (libomp).
+          # The vcpkg ports are skipped: the install of the component share put their
+          # texts into LICENSES/vcpkg.
+          python3 "$GITHUB_WORKSPACE/tools/ci/collect_wheel_licenses.py" \
+            --prefix "$GITHUB_WORKSPACE/install" --skip-prefix "$GITHUB_WORKSPACE/build/vcpkg_installed"
           # THIRD-PARTY-NOTICES.txt again, now with the licenses collected above.
-          cmake -DSHARE_DIR=${{ github.workspace }}/install/share/OpenMS \
-            -P ${{ github.workspace }}/cmake/third_party_notices.cmake
+          cmake -DSHARE_DIR="$GITHUB_WORKSPACE/install/share/OpenMS" \
+            -P "$GITHUB_WORKSPACE/cmake/third_party_notices.cmake"
+
+      # libOpenMS must not export the AWS SDK it links (see the comment on this job).
+      - name: Check that libOpenMS keeps the AWS SDK private
+        run: |
+          lib="$GITHUB_WORKSPACE/install/lib/libOpenMS.dylib"
+          otool -L "$lib"
+          exported=$(nm -gU "$lib" | awk '{print $NF}' | grep -E '^(_aws_|_g_aws_)|3Aws|6smithy' || true)
+          if [[ -n "$exported" ]]; then
+            echo "::error::libOpenMS.dylib exports $(wc -l <<<"$exported") AWS SDK symbols, e.g.:"
+            head -20 <<<"$exported"
+            exit 1
+          fi
+          echo "libOpenMS.dylib exports no AWS SDK symbol"
 
       - name: Set pyOpenMS version
         run: |
@@ -471,6 +531,28 @@ jobs:
           sed -i '' "s/^version = .*/version = \"${VERSION}\"/" src/pyOpenMS/pyproject.toml
           grep "^version" src/pyOpenMS/pyproject.toml
 
+      # The standalone pyOpenMS build needs Boost (headers, through
+      # OpenMSConfig.cmake), Eigen3 and Arrow from the tree vcpkg installed above. It
+      # gets them through vcpkg's own toolchain, as on Windows, so that the ports' CMake
+      # wrappers apply as in the OpenMS build and nothing is taken from Homebrew; the
+      # wrapper toolchain below points it at that tree instead of letting it install
+      # anything. With this triplet Arrow::arrow_static is the only Arrow target;
+      # ARROW_USE_STATIC (an option of the OpenMS build, which the standalone build does
+      # not include) says so.
+      - name: Prepare the pyOpenMS build
+        run: |
+          ws="$GITHUB_WORKSPACE"
+          toolchain="$ws/build/pyopenms-vcpkg-toolchain.cmake"
+          cat > "$toolchain" <<EOT
+          set(VCPKG_TARGET_TRIPLET "$VCPKG_TRIPLET" CACHE STRING "")
+          set(VCPKG_INSTALLED_DIR "$ws/build/vcpkg_installed" CACHE PATH "")
+          set(VCPKG_MANIFEST_MODE OFF CACHE BOOL "")
+          set(ARROW_USE_STATIC ON CACHE BOOL "")
+          include("$ws/vcpkg/scripts/buildsystems/vcpkg.cmake")
+          EOT
+          cat "$toolchain"
+          echo "PYOPENMS_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+
       - name: Build wheels with cibuildwheel
         uses: pypa/cibuildwheel@v3.3
         with:
@@ -479,14 +561,16 @@ jobs:
         env:
           CIBW_BUILD: ${{ needs.setup.outputs.cibw-build-macos-arm64 }}
           CIBW_ARCHS_MACOS: "arm64"
-          # Use old mechanism: copy libraries and use @loader_path
-          # NO_DEPENDENCIES=OFF enables legacy library copying for macOS (with our fix_dependencies script)
+          # The dependencies are installed above; the before-all of pyproject.toml
+          # installs Homebrew's, which this build must not see.
+          CIBW_BEFORE_ALL_MACOS: "echo 'dependencies: vcpkg (build/vcpkg_installed)'"
           # DOTNET_ROOT and PYOPENMS_THERMO_RAW_TEST_FILE enable the Thermo RAW tests in the wheel test suite.
           # MACOSX_DEPLOYMENT_TARGET must match src/pyOpenMS/pyproject.toml; this
           # overrides that table wholesale. The check below enforces it.
           CIBW_ENVIRONMENT: >-
             OpenMS_ROOT="${{ github.workspace }}/install"
-            CMAKE_PREFIX_PATH="/opt/homebrew:/opt/homebrew/opt/libomp:${{ github.workspace }}/install"
+            CMAKE_PREFIX_PATH="/opt/homebrew/opt/libomp:${{ github.workspace }}/install"
+            CMAKE_TOOLCHAIN_FILE="${{ env.PYOPENMS_TOOLCHAIN }}"
             MACOSX_DEPLOYMENT_TARGET=15.0
             CMAKE_BUILD_PARALLEL_LEVEL=2
             DOTNET_ROOT="$DOTNET_ROOT"
@@ -496,6 +580,18 @@ jobs:
 
       - name: Check the wheels run on the macOS their tag promises
         run: python3 tools/ci/check_macos_wheel_target.py wheelhouse/*.whl
+
+      # The dependencies are linked statically, so delocate should have bundled only
+      # OpenMS's own libraries and libomp, and no Arrow or AWS SDK dylib.
+      - name: Check the libraries bundled into the wheel
+        run: |
+          libs=$(unzip -Z1 wheelhouse/*.whl | grep -E '\.dylib$' || true)
+          echo "$libs"
+          bad=$(grep -E -i '/lib(arrow|parquet|aws)' <<<"$libs" || true)
+          if [[ -n "$bad" ]]; then
+            echo "::error::the wheel bundles Arrow or AWS SDK dylibs: $bad"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
