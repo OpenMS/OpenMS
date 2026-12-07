@@ -70,6 +70,8 @@
 ###                                         directories of this installation
 ###   OPENMS_TOOL_MACROS_FILE               the TOPP tool macros of the CLI layer (empty
 ###                                         without it), see below
+###   OPENMS_BUILD_SETTINGS_FILE            the build settings of OpenMS (compiler minimums,
+###                                         compiler flags), see below
 ###   OPENMS_TOOL_REGISTRY_DESTINATION      where this installation keeps its TOPP tool
 ###                                         registries, as an install destination relative to
 ###                                         its prefix (share/OpenMS/TOOLS by default): the
@@ -82,6 +84,14 @@
 ### openms_topp_tool(<Name> <Category>), openms_write_tool_registry(<file.tsv> [TOOLS ...])
 ### and openms_install_tool_registry(<file.tsv> COMPONENT <component>). A project that does
 ### not request the component includes OPENMS_TOOL_MACROS_FILE itself.
+###
+### A project that compiles the way OpenMS does (an add-on such as OpenMS-TOPP-GUI) includes
+### OPENMS_BUILD_SETTINGS_FILE (OpenMSBuildSettings.cmake, install component cmake) after
+### find_package(OpenMS): it stops on a compiler older than OpenMS supports (OPENMS_MIN_GCC,
+### OPENMS_MIN_CLANG, ...) and provides openms_add_library_compiler_flags(<target>) and
+### openms_add_executable_compiler_flags(<target>), which give a target the language standard,
+### warning and platform flags of OpenMS, and add_asan_to_target(<target>) for ADDRESS_SANITIZER.
+### It is not included by find_package(OpenMS), since it defines options and checks the compiler.
 
 # Consumers use exported header file sets and share the build's CMake minimum.
 if(CMAKE_VERSION VERSION_LESS 3.24)
@@ -359,6 +369,14 @@ if(OpenMS_CLI_FOUND AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TOOL_MACROS_F
   if("CLI" IN_LIST OpenMS_FIND_COMPONENTS)
     include("${OPENMS_TOOL_MACROS_FILE}")
   endif()
+endif()
+
+#------------------------------------------------------------------------------
+# The build settings of OpenMS (cmake/OpenMSBuildSettings.cmake of OpenMS), part of the core
+# layer; included by a project that compiles the way OpenMS does, not here.
+set(OPENMS_BUILD_SETTINGS_FILE "")
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_BUILD_SETTINGS_FILE@")
+  set(OPENMS_BUILD_SETTINGS_FILE "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_BUILD_SETTINGS_FILE@")
 endif()
 
 #------------------------------------------------------------------------------
