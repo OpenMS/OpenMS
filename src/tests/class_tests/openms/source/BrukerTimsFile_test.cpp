@@ -31,10 +31,12 @@
 
 #include <algorithm>
 #include <clocale>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <map>
 #include <memory>
 #include <set>
@@ -994,6 +996,32 @@ namespace
   {
     return logOf(OPENMS_LOG_INFO, call);
   }
+
+  // Removes an environment variable while it lives and restores its value after
+  struct UnsetEnvironmentVariable
+  {
+    explicit UnsetEnvironmentVariable(std::string variable) : name(std::move(variable))
+    {
+      if (const char* value = std::getenv(name.c_str())) old = value;
+      set(nullptr);
+    }
+    ~UnsetEnvironmentVariable() { set(old ? old->c_str() : nullptr); }
+    UnsetEnvironmentVariable(const UnsetEnvironmentVariable&) = delete;
+    UnsetEnvironmentVariable& operator=(const UnsetEnvironmentVariable&) = delete;
+
+    void set(const char* value) const
+    {
+#ifdef OPENMS_WINDOWSPLATFORM
+      _putenv_s(name.c_str(), value ? value : ""); // an empty value removes the variable
+#else
+      if (value) setenv(name.c_str(), value, 1);
+      else unsetenv(name.c_str());
+#endif
+    }
+
+    std::string name;
+    std::optional<std::string> old;
+  };
 }
 
 START_TEST(BrukerTimsFile, "$Id$")
@@ -2028,6 +2056,7 @@ START_SECTION([EXTRA] the calibration in use is logged at debug level; fallbacks
 {
   // The usual calibration (MzCalibration for m/z, TimsCalibration for 1/K0) is not news: it is logged only with -debug.
   // A fallback to the linear model is a warning that names the axis.
+  const UnsetEnvironmentVariable no_sdk("OPENMS_BRUKER_SDK_PATH"); // with a Bruker SDK, AUTO does not fall back
   TempDir tmp;
   MSExperiment exp;
 
