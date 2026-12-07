@@ -22,6 +22,7 @@
 #include <functional>
 #include <random>
 #include <initializer_list>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -272,6 +273,49 @@ int main()
       }
     }
     require(rows.front().id == "early", "candidates must be kept in order of RT-window end, untimed precursors last");
+  }
+
+  // Per-precursor RT window: a precursor with its own narrow window sees only its peak. Neighbours in the same lane and
+  // chunk keep the search window, also when the narrow window sits between wide ones (chunk ranges not monotone).
+  {
+    OpenDIA::SearchOptions options = defaults();
+    options.rt_window_seconds = 40.0;
+    std::vector<OpenDIA::TransitionQuery> queries = {{"wide_a", 500.0, 100.0, 45.0, true}, {"narrow", 500.0, 100.0, 50.0, true},
+                                                     {"wide_b", 500.0, 100.0, 55.0, true}};
+    queries[1].rt_window_seconds = 8.0;
+    std::vector<MSSpectrum> spectra;
+    for (int i = 0; i < 100; ++i)
+    {
+      const double rt = 1.0 + i;
+      spectra.push_back(spectrum(rt, 500.0, {Peak1D(100.0, bell(rt, 30.0) + bell(rt, 50.0, 3000.0) + bell(rt, 75.0))}));
+    }
+    const auto rows = run(queries, options, spectra);
+    require(count(rows, "narrow") == 1, "the narrow window holds one peak");
+    for (const Row& row : rows)
+    {
+      if (row.id == "narrow") require(row.apex == 50.0 && row.start >= 42.0 && row.end <= 58.0, "scan outside the narrow window entered a trace");
+    }
+    require(count(rows, "wide_a") == 3 && count(rows, "wide_b") == 3, "the search window of the other precursors changed");
+    // Equal own windows give the same candidates as the search window.
+    std::vector<OpenDIA::TransitionQuery> same = queries;
+    for (auto& q : same) q.rt_window_seconds = 40.0;
+    queries[1].rt_window_seconds = 0.0;
+    require(run(same, options, spectra) == run(queries, options, spectra), "an own window equal to the search window changed the candidates");
+    // A non-finite or negative own window is rejected.
+    for (const double bad : {std::numeric_limits<double>::infinity(), -1.0})
+    {
+      queries[1].rt_window_seconds = bad;
+      bool thrown = false;
+      try
+      {
+        run(queries, options, spectra);
+      }
+      catch (const Exception::InvalidParameter&)
+      {
+        thrown = true;
+      }
+      require(thrown, "an invalid precursor RT window is rejected");
+    }
   }
 
   // Ion mobility: applied only when both the library and the spectrum provide 1/K0.
