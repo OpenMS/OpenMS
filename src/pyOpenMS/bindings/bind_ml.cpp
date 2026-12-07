@@ -10,7 +10,22 @@
 #include <OpenMS/ML/RANSAC/RANSAC.h>
 #include <OpenMS/ML/RANSAC/RANSACModelLinear.h>
 #include <OpenMS/ML/RANSAC/RANSACModelQuadratic.h>
+#include <OpenMS/ML/PEPTDEEP/PeptDeepUtils.h>
+#include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/config.h>
+#ifdef WITH_ONNX
+#include <OpenMS/ML/PEPTDEEP/PeptDeepCCSInference.h>
+#include <OpenMS/ML/PEPTDEEP/PeptDeepMS2Inference.h>
+#include <OpenMS/ML/PEPTDEEP/PeptDeepRTInference.h>
+#include <OpenMS/KERNEL/MSSpectrum.h>
+#endif
+#include <cmath>
 #include <iomanip>
+#include <limits>
+#include <optional>
+#include <string>
+#include <vector>
 #include <nanobind/make_iterator.h>
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -24,6 +39,330 @@
 
 namespace nb = nanobind;
 using namespace nb::literals;
+
+// ===========================================================================
+// PeptDeep (ONNX) predictors
+// ===========================================================================
+// PeptDeepInstrument is header-only and bound in every build; the predictors exist only in builds
+// WITH_ONNX (HAS_ONNX tells which; pyopenms/__init__.py puts placeholders that explain the missing
+// support in their place otherwise). The Python layer is deliberately thin on top of the C++ API:
+// instrument names instead of indices, one value for all peptides or one each, numpy arrays instead
+// of flat vectors, models found (and downloaded on first use) by pyopenms/_peptdeep_models.py.
+namespace
+{
+    struct PeptDeepInstrumentNamespace {};
+
+    std::string peptdeepDefaultModel(const char* which)
+    {
+        nb::object locate = nb::module_::import_("pyopenms._peptdeep_models").attr("peptdeep_model_path");
+        return nb::cast<std::string>(locate(which));
+    }
+
+    bool isPeptide(nb::handle p)
+    {
+        return nb::isinstance<nb::str>(p) || nb::isinstance<OpenMS::AASequence>(p);
+    }
+
+    /// One peptide (str or AASequence) or an iterable of them, as the strings the C++ predictors parse
+    std::vector<std::string> peptdeepPeptides(nb::handle peptides)
+    {
+        std::vector<std::string> out;
+        auto add = [&out](nb::handle p) {
+            if (nb::isinstance<nb::str>(p)) { out.push_back(nb::cast<std::string>(p)); }
+            else if (nb::isinstance<OpenMS::AASequence>(p)) { out.push_back(nb::cast<const OpenMS::AASequence&>(p).toString()); }
+            else { throw nb::type_error("peptides must be str or AASequence (e.g. 'PEPTM(Oxidation)IDEK'), or a list of them"); }
+        };
+        if (isPeptide(peptides)) { add(peptides); }
+        else { for (nb::handle p : nb::iter(peptides)) { add(p); } }
+        if (out.empty()) { throw nb::value_error("no peptides given"); }
+        return out;
+    }
+
+    /// One value rather than one per peptide: a str, a number, or a 0-d numpy array (which has __iter__ but cannot be iterated)
+    bool isScalar(nb::handle v)
+    {
+        if (nb::isinstance<nb::str>(v) || !nb::hasattr(v, "__iter__")) { return true; }
+        return nb::hasattr(v, "ndim") && nb::cast<int>(v.attr("ndim")) == 0;
+    }
+
+    /// One value for all @p n peptides, or one each
+    template <typename T>
+    std::vector<T> perPeptide(nb::handle values, size_t n, const char* what)
+    {
+        if (isScalar(values)) { return std::vector<T>(n, nb::cast<T>(values)); }
+        std::vector<T> out;
+        for (nb::handle v : nb::iter(values)) { out.push_back(nb::cast<T>(v)); }
+        if (out.size() != n)
+        {
+            throw nb::value_error((std::string(what) + ": " + std::to_string(out.size()) + " values for " + std::to_string(n) +
+                                   " peptides; give one value for all peptides or one per peptide").c_str());
+        }
+        return out;
+    }
+
+    /// Precursor charges, one for all @p n peptides or one each, as integers: whole numbers given as floats are accepted
+    std::vector<int> perPeptideCharge(nb::handle charges, size_t n)
+    {
+        std::vector<int> out;
+        for (const double charge : perPeptide<double>(charges, n, "charges"))
+        {
+            // a cast of a non-finite or out-of-range double to int would be undefined: check before it
+            if (!std::isfinite(charge) || charge != std::floor(charge) || charge < 1.0 ||
+                charge > static_cast<double>(std::numeric_limits<int>::max()))
+            {
+                throw nb::value_error(("charges: " + std::to_string(charge) + " is not a positive whole number").c_str());
+            }
+            out.push_back(static_cast<int>(charge));
+        }
+        return out;
+    }
+
+    /// An instrument name (resolved through peptdeep's aliases) or an index, as the model's index
+    int64_t peptdeepInstrumentIndex(nb::handle instrument)
+    {
+        if (nb::isinstance<nb::str>(instrument))
+        {
+            try { return OpenMS::ML::instrumentIndex(nb::cast<std::string>(instrument)); }
+            catch (const OpenMS::Exception::BaseException& e) { throw nb::value_error(e.getMessage()); }
+        }
+        const int64_t index = nb::cast<int64_t>(instrument);
+        if (index < 0 || index >= OpenMS::ML::PEPTDEEP_MAX_INSTRUMENT_NUM)
+        {
+            throw nb::value_error(("instrument index " + std::to_string(index) + " is outside [0, " +
+                                   std::to_string(OpenMS::ML::PEPTDEEP_MAX_INSTRUMENT_NUM) + "); prefer instrument names").c_str());
+        }
+        return index;
+    }
+
+    std::vector<int64_t> peptdeepInstrumentIndices(nb::handle instruments, size_t n)
+    {
+        if (isScalar(instruments)) { return std::vector<int64_t>(n, peptdeepInstrumentIndex(instruments)); }
+        std::vector<int64_t> out;
+        for (nb::handle v : nb::iter(instruments)) { out.push_back(peptdeepInstrumentIndex(v)); }
+        if (out.size() != n)
+        {
+            throw nb::value_error(("instrument: " + std::to_string(out.size()) + " values for " + std::to_string(n) +
+                                   " peptides; give one instrument for all peptides or one per peptide").c_str());
+        }
+        return out;
+    }
+
+#ifdef WITH_ONNX
+    nb::ndarray<nb::numpy, float, nb::ndim<1>> floatArray(std::vector<float>&& values)
+    {
+        auto* data = new std::vector<float>(std::move(values));
+        nb::capsule owner(data, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
+        return nb::ndarray<nb::numpy, float, nb::ndim<1>>(data->data(), {data->size()}, owner);
+    }
+
+    nb::ndarray<nb::numpy, float, nb::ndim<2>> floatMatrix(std::vector<float>&& values, size_t columns)
+    {
+        auto* data = new std::vector<float>(std::move(values));
+        nb::capsule owner(data, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
+        return nb::ndarray<nb::numpy, float, nb::ndim<2>>(data->data(), {data->size() / columns, columns}, owner);
+    }
+
+    const char* const PEPTDEEP_INIT_DOC =
+        "model_path: the ONNX model; None (default) uses the PeptDeep model that comes with OpenMS, downloaded on "
+        "first use into a per-user cache and checked against its SHA256 (see pyopenms.peptdeep_model_path()).\n"
+        "threads: model runs (batches of peptides of one length) that run at once, one thread each.\n"
+        "batch_size: peptides per model run at most.";
+#endif
+
+    void bindPeptDeep(nb::module_& m)
+    {
+        using namespace OpenMS;
+
+        // -----------------------------------------------------------------------
+        // PeptDeepInstrument
+        // -----------------------------------------------------------------------
+        nb::class_<PeptDeepInstrumentNamespace>(m, "PeptDeepInstrument",
+            "The instrument classes the PeptDeep MS2 model was trained on, and the names that select them.\n\n"
+            "PeptDeep predicts fragment intensities per instrument class: 'QE', 'Lumos', 'timsTOF', 'SciexTOF' and "
+            "'ThermoTOF'. Other instruments are predicted as the class peptdeep groups them with (e.g. an Orbitrap "
+            "Astral or Eclipse as 'Lumos', an Exploris or Q Exactive HF as 'QE'); see aliases(). Names are compared "
+            "ignoring case, spaces, '-', '_' and a leading 'Orbitrap'. Unknown names are an error rather than a guess.")
+            .def_static("names", []() {
+                std::vector<std::string> names(ML::ALPHAPEPTDEEP_INSTRUMENTS.begin(), ML::ALPHAPEPTDEEP_INSTRUMENTS.end());
+                return names;
+            }, "The instrument classes, in the order of their index in the model")
+            .def_static("aliases", []() {
+                nb::dict aliases;
+                for (const auto& alias : ML::ALPHAPEPTDEEP_INSTRUMENT_ALIASES)
+                {
+                    aliases[nb::str(alias.alias.data(), alias.alias.size())] = nb::str(alias.instrument.data(), alias.instrument.size());
+                }
+                return aliases;
+            }, "Other instrument names that are accepted, and the class each one is predicted as")
+            .def_static("resolve", [](const std::string& name) {
+                try { return std::string(ML::resolveInstrument(name)); }
+                catch (const Exception::BaseException& e) { throw nb::value_error(e.getMessage()); }
+            }, "name"_a, "The instrument class an instrument name is predicted as (e.g. 'Orbitrap Astral' -> 'Lumos'); "
+                         "raises ValueError for an unknown name")
+            .def_static("index", [](nb::handle instrument) { return peptdeepInstrumentIndex(instrument); }, "instrument"_a,
+                "The model's index of an instrument name (or a checked index)")
+            ;
+
+#ifdef WITH_ONNX
+        m.attr("HAS_ONNX") = true;
+
+        // -----------------------------------------------------------------------
+        // PeptDeepMS2Inference
+        // -----------------------------------------------------------------------
+        auto ms2 = nb::class_<PeptDeepMS2Inference>(m, "PeptDeepMS2Inference",
+            "Predicts MS2 fragment intensities with the PeptDeep (AlphaPeptDeep) MS2 model.\n\n"
+            "    ms2 = PeptDeepMS2Inference()\n"
+            "    spectra = ms2.predictSpectra(['PEPTIDEK', 'PEPTM(Oxidation)IDEK'], charges=2, nce=30, instrument='Exploris')\n\n"
+            "predictSpectra() returns annotated MSSpectrum objects (b/y ions of charge 1 and 2, base peak 1.0), "
+            "predictMS2() the raw predictions. charges, nce and instrument take one value for all peptides or one "
+            "per peptide; instrument is a name (see PeptDeepInstrument).")
+            .def("__init__", [](PeptDeepMS2Inference* self, std::optional<std::string> model_path, int threads, size_t batch_size) {
+                const std::string path = model_path ? *model_path : peptdeepDefaultModel("ms2");
+                new (self) PeptDeepMS2Inference(path, threads, batch_size);
+            }, "model_path"_a = nb::none(), "threads"_a = 4, "batch_size"_a = 500, PEPTDEEP_INIT_DOC)
+            .def("predictSpectra", [](PeptDeepMS2Inference& self, nb::handle peptides, nb::handle charges, nb::handle nce,
+                                      nb::handle instrument, double min_intensity, bool modloss) {
+                const std::vector<std::string> seqs = peptdeepPeptides(peptides);
+                const std::vector<int> z = perPeptideCharge(charges, seqs.size());
+                const std::vector<float> nces = perPeptide<float>(nce, seqs.size(), "nce");
+                const std::vector<int64_t> instruments = peptdeepInstrumentIndices(instrument, seqs.size());
+                nb::gil_scoped_release release;
+                return self.predictSpectra(seqs, z, nces, instruments, min_intensity, modloss);
+            }, "peptides"_a, "charges"_a, "nce"_a = 30.0, "instrument"_a = "QE", "min_intensity"_a = 0.01, "modloss"_a = false,
+            "Predicted MS2 spectra, one per peptide: the b and y ions (charge 1 and 2, at most the precursor charge) "
+            "and, with modloss=True, their modification neutral losses (H3PO4 from phosphorylated S/T, e.g. "
+            "'y7-H3O4P1+'), with predicted intensity relative to the base peak (1.0), sorted by m/z and annotated like "
+            "TheoreticalSpectrumGenerator's (string data array 'IonNames', e.g. 'y6++', integer data array 'Charges', "
+            "precursor m/z and charge). With the defaults these are the predicted ions ProSE exports. "
+            "predictMS2() followed by toSpectrum().\n\n"
+            "peptides: a str or AASequence, or a list of them (OpenMS notation, e.g. 'PEPTM(Oxidation)IDEK').\n"
+            "charges: precursor charge(s), whole numbers. nce: normalised collision energy(ies) (default 30).\n"
+            "instrument: instrument name(s), e.g. 'QE' (default), 'Lumos', 'timsTOF', 'Orbitrap Astral'; see PeptDeepInstrument.\n"
+            "min_intensity: leave out fragments at or below this relative intensity (0 keeps every predicted fragment).\n"
+            "modloss: add the neutral-loss fragments (default False: peptdeep masks them by default, as do ProSE and its "
+            "rescoring).")
+            .def("predictMS2", [](PeptDeepMS2Inference& self, nb::handle peptides, nb::handle charges, nb::handle nce,
+                                  nb::handle instrument) {
+                const std::vector<std::string> seqs = peptdeepPeptides(peptides);
+                const std::vector<int> whole = perPeptideCharge(charges, seqs.size()); // as predictSpectra()
+                const std::vector<float> z(whole.begin(), whole.end());
+                const std::vector<float> nces = perPeptide<float>(nce, seqs.size(), "nce");
+                const std::vector<int64_t> instruments = peptdeepInstrumentIndices(instrument, seqs.size());
+                std::vector<std::vector<float>> predictions;
+                {
+                    nb::gil_scoped_release release;
+                    predictions = self.predictMS2(seqs, z, nces, instruments);
+                }
+                nb::list out;
+                for (std::vector<float>& prediction : predictions)
+                {
+                    out.append(floatMatrix(std::move(prediction), PeptDeepMS2Inference::ION_CHANNELS));
+                }
+                return out;
+            }, "peptides"_a, "charges"_a, "nce"_a = 30.0, "instrument"_a = "QE",
+            "The raw predictions: one float32 array per peptide of shape (length - 1, 8), a row per cleavage position "
+            "(N- to C-terminal; row i holds b(i+1) and y(length-1-i)) and a column per channel in CHANNELS. "
+            "Normalised so that the most intense value of a peptide is 1. Arguments as in predictSpectra().")
+            .def_static("toSpectrum", [](nb::handle peptide, nb::handle charge, nb::handle prediction, double min_intensity, bool modloss) {
+                const std::vector<std::string> seq = peptdeepPeptides(peptide);
+                if (seq.size() != 1) { throw nb::value_error("toSpectrum() takes one peptide"); }
+                const int z = perPeptideCharge(charge, 1).front();
+                const AASequence sequence = AASequence::fromString(seq.front());
+                // A predictMS2() array, shape (length - 1, 8), or the same flattened (8 values per cleavage position in a
+                // row). The shape is checked before flattening: a transposed or otherwise reshaped matrix has the same
+                // number of values, and would be decoded onto the wrong ions without an error.
+                nb::module_ np = nb::module_::import_("numpy");
+                nb::object array = np.attr("asarray")(prediction, "dtype"_a = "float32");
+                const size_t rows = sequence.size() > 0 ? sequence.size() - 1 : 0;
+                const size_t channels = PeptDeepMS2Inference::ION_CHANNELS;
+                const std::string expected = "a prediction for a peptide of " + std::to_string(sequence.size()) +
+                    " residues has shape (" + std::to_string(rows) + ", " + std::to_string(channels) + ") -- as predictMS2() "
+                    "returns it -- or is that flattened (" + std::to_string(rows * channels) + " values)";
+                const int ndim = nb::cast<int>(array.attr("ndim"));
+                if (ndim == 2)
+                {
+                    const std::vector<size_t> shape = nb::cast<std::vector<size_t>>(array.attr("shape"));
+                    if (shape[0] != rows || shape[1] != channels)
+                    {
+                        throw nb::value_error(("prediction has shape (" + std::to_string(shape[0]) + ", " + std::to_string(shape[1]) +
+                                               "), but " + expected).c_str());
+                    }
+                }
+                else if (ndim != 1)
+                {
+                    throw nb::value_error(("prediction has " + std::to_string(ndim) + " dimensions, but " + expected).c_str());
+                }
+                nb::object flat = np.attr("ascontiguousarray")(array).attr("ravel")();
+                const auto values = nb::cast<nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::cpu>>(flat);
+                if (values.shape(0) != rows * channels)
+                {
+                    throw nb::value_error(("prediction has " + std::to_string(values.shape(0)) + " values, but " + expected).c_str());
+                }
+                const std::vector<float> pred(values.data(), values.data() + values.shape(0));
+                return PeptDeepMS2Inference::toSpectrum(sequence, z, pred, min_intensity, modloss);
+            }, "peptide"_a, "charge"_a, "prediction"_a, "min_intensity"_a = 0.01, "modloss"_a = false,
+            "The annotated spectrum of a prediction of predictMS2() (one of its arrays, shape (length - 1, 8), or that "
+            "flattened; other shapes raise ValueError), as predictSpectra() makes it: "
+            "decode predictions made once (e.g. in batches) without predicting again. Arguments as in predictSpectra().")
+            .def_static("ionIndex", [](size_t length, char type, size_t ordinal, int charge) {
+                const size_t index = PeptDeepMS2Inference::ionIndex(length, type, ordinal, charge);
+                if (index == PeptDeepMS2Inference::NO_ION) { throw nb::value_error("the prediction has no such ion"); }
+                return index;
+            }, "length"_a, "type"_a, "ordinal"_a, "charge"_a,
+            "Flat index (row * 8 + column) of the b or y ion of a peptide of the given length in a predictMS2() array")
+            ;
+        ms2.attr("CHANNELS") = nb::make_tuple("b_z1", "b_z2", "y_z1", "y_z2", "b_modloss_z1", "b_modloss_z2", "y_modloss_z1", "y_modloss_z2");
+
+        // -----------------------------------------------------------------------
+        // PeptDeepRTInference
+        // -----------------------------------------------------------------------
+        nb::class_<PeptDeepRTInference>(m, "PeptDeepRTInference",
+            "Predicts peptide retention times with the PeptDeep (AlphaPeptDeep) RT model.\n\n"
+            "The predictions are normalised retention times -- the fraction of the gradient at which a peptide elutes, "
+            "about 0 to 1 -- not seconds and not iRT. Calibrate them against a run (e.g. a linear or LOWESS fit on "
+            "identified peptides) to compare them with observed retention times.")
+            .def("__init__", [](PeptDeepRTInference* self, std::optional<std::string> model_path, int threads, size_t batch_size) {
+                const std::string path = model_path ? *model_path : peptdeepDefaultModel("rt");
+                new (self) PeptDeepRTInference(path, threads, batch_size);
+            }, "model_path"_a = nb::none(), "threads"_a = 4, "batch_size"_a = 500, PEPTDEEP_INIT_DOC)
+            .def("predictRT", [](PeptDeepRTInference& self, nb::handle peptides) {
+                const std::vector<std::string> seqs = peptdeepPeptides(peptides);
+                std::vector<float> rt;
+                {
+                    nb::gil_scoped_release release;
+                    rt = self.predictRT(seqs);
+                }
+                return floatArray(std::move(rt));
+            }, "peptides"_a, "Normalised retention times (float32 array, one per peptide; about 0 to 1, see the class)")
+            ;
+
+        // -----------------------------------------------------------------------
+        // PeptDeepCCSInference
+        // -----------------------------------------------------------------------
+        nb::class_<PeptDeepCCSInference>(m, "PeptDeepCCSInference",
+            "Predicts collisional cross sections (CCS, in Å²) with the PeptDeep (AlphaPeptDeep) CCS model. "
+            "IMTypes.ccsToOneOverK0(ccs, mz, charge) converts them to reduced inverse ion mobility (1/K0).")
+            .def("__init__", [](PeptDeepCCSInference* self, std::optional<std::string> model_path, int threads, size_t batch_size) {
+                const std::string path = model_path ? *model_path : peptdeepDefaultModel("ccs");
+                new (self) PeptDeepCCSInference(path, threads, batch_size);
+            }, "model_path"_a = nb::none(), "threads"_a = 4, "batch_size"_a = 500, PEPTDEEP_INIT_DOC)
+            .def("predictCCS", [](PeptDeepCCSInference& self, nb::handle peptides, nb::handle charges) {
+                const std::vector<std::string> seqs = peptdeepPeptides(peptides);
+                const std::vector<int> whole = perPeptideCharge(charges, seqs.size()); // as predictSpectra()
+                const std::vector<float> z(whole.begin(), whole.end());
+                std::vector<float> ccs;
+                {
+                    nb::gil_scoped_release release;
+                    ccs = self.predictCCS(seqs, z);
+                }
+                return floatArray(std::move(ccs));
+            }, "peptides"_a, "charges"_a, "CCS in Å² (float32 array, one per peptide); charges: positive whole numbers, one for all peptides or one each")
+            ;
+#else
+        m.attr("HAS_ONNX") = false;
+#endif
+    }
+} // namespace
 
 NB_MODULE(_pyopenms_ml, m) {
     m.doc() = "pyOpenMS ml bindings";
@@ -265,4 +604,5 @@ See also: LocalClustering
         .def("__deepcopy__", [](const OpenMS::Math::RansacModelQuadratic& self, nb::dict) { return OpenMS::Math::RansacModelQuadratic(self); }, "memo"_a)
         ;
 
+    bindPeptDeep(m);
 }
