@@ -8,6 +8,7 @@
 
 #include <workflow/Workflow.h>
 #include <workflow/RunPool.h>
+#include <workflow/RunLog.h>
 #include <scoring/Scorer.h>
 #include <workflow/FastaWorkflow.h>
 #include <library/preparation/Preparation.h>
@@ -31,6 +32,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -47,151 +49,6 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
-
-  thread_local std::vector<std::string>* current_run_log_ = nullptr;
-
-  class RunLogStreamBuf final : public std::streambuf
-  {
-  public:
-    explicit RunLogStreamBuf(std::ostream& fallback) : fallback_(fallback) {}
-
-    int sync() override
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (text_.empty()) return 0;
-      if (current_run_log_ != nullptr)
-      {
-        if (!text_.empty() && text_.back() == '\n') text_.pop_back();
-        if (!text_.empty() && text_.back() == '\r') text_.pop_back();
-        current_run_log_->push_back(text_);
-      }
-      else
-      {
-        fallback_ << text_ << std::endl;
-      }
-      text_.clear();
-      return 0;
-    }
-
-    int_type overflow(int_type c = traits_type::eof()) override
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (c != traits_type::eof()) text_.push_back(static_cast<char>(c));
-      return c;
-    }
-
-    std::streamsize xsputn(const char* s, std::streamsize count) override
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      text_.append(s, static_cast<std::size_t>(count));
-      return count;
-    }
-
-  private:
-    std::ostream& fallback_;
-    std::mutex mutex_;
-    std::string text_;
-  };
-
-  class ParallelLogCapture
-  {
-  public:
-    ParallelLogCapture()
-      : info_(std::cout), warn_(std::cerr), error_(std::cerr), fatal_(std::cerr), debug_(std::cout),
-        info_stream_(&info_), warn_stream_(&warn_), error_stream_(&error_), fatal_stream_(&fatal_), debug_stream_(&debug_)
-    {
-      // Only a level that writes to the console now is captured, so a level without a console sink (for example
-      // debug at -debug 0) stays silent.
-      capture_(getGlobalLogInfo(), std::cout, info_stream_);
-      capture_(getGlobalLogWarn(), std::cerr, warn_stream_);
-      capture_(getGlobalLogError(), std::cerr, error_stream_);
-      capture_(getGlobalLogFatal(), std::cerr, fatal_stream_);
-      capture_(getGlobalLogDebug(), std::cout, debug_stream_);
-    }
-
-    ~ParallelLogCapture()
-    {
-      for (const auto& [log, stream] : inserted_) log->remove(*stream);
-    }
-
-    ParallelLogCapture(const ParallelLogCapture&) = delete;
-    ParallelLogCapture& operator=(const ParallelLogCapture&) = delete;
-
-  private:
-    void capture_(Logger::LogStream& log, std::ostream& console, std::ostream& sink)
-    {
-      if (!log.hasStream(console)) return;
-      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(log, console));
-      log.insert(sink);
-      inserted_.emplace_back(&log, &sink);
-    }
-
-    RunLogStreamBuf info_;
-    RunLogStreamBuf warn_;
-    RunLogStreamBuf error_;
-    RunLogStreamBuf fatal_;
-    RunLogStreamBuf debug_;
-    std::ostream info_stream_;
-    std::ostream warn_stream_;
-    std::ostream error_stream_;
-    std::ostream fatal_stream_;
-    std::ostream debug_stream_;
-    std::vector<std::unique_ptr<Logger::LogSinkGuard>> guards_;
-    std::vector<std::pair<Logger::LogStream*, std::ostream*>> inserted_;
-  };
-
-  struct RunLogCaptureScope
-  {
-    explicit RunLogCaptureScope(std::vector<std::string>& lines) : previous_(current_run_log_)
-    {
-      current_run_log_ = &lines;
-    }
-    ~RunLogCaptureScope()
-    {
-      getThreadLocalLogInfo().flushIncomplete();
-      getThreadLocalLogWarn().flushIncomplete();
-      getThreadLocalLogError().flushIncomplete();
-      getThreadLocalLogFatal().flushIncomplete();
-      getThreadLocalLogDebug().flushIncomplete();
-      getThreadLocalLogInfo()->clearCache();
-      getThreadLocalLogWarn()->clearCache();
-      getThreadLocalLogError()->clearCache();
-      getThreadLocalLogFatal()->clearCache();
-      getThreadLocalLogDebug()->clearCache();
-      current_run_log_ = previous_;
-    }
-    std::vector<std::string>* previous_;
-  };
-
-  class OrderedRunBlocks
-  {
-  public:
-    std::size_t start()
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      return next_sequence_++;
-    }
-
-    /// Stores the block of @p sequence and prints every block that is next in start order. It does not wait, so the
-    /// worker can start its next run while an earlier-started run is still running.
-    void finish(std::size_t sequence, std::vector<std::string> lines, const std::function<void(const std::vector<std::string>&)>& print)
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      done_.emplace(sequence, std::move(lines));
-      for (auto it = done_.find(printed_sequence_); it != done_.end(); it = done_.find(printed_sequence_))
-      {
-        print(it->second);
-        done_.erase(it);
-        ++printed_sequence_;
-      }
-    }
-
-  private:
-    std::mutex mutex_;
-    std::map<std::size_t, std::vector<std::string>> done_;
-    std::size_t next_sequence_ = 0;
-    std::size_t printed_sequence_ = 0;
-  };
 
   // The PQP reader/writer is the only preparation boundary using external assay records.
   template <typename To, typename From>
@@ -918,19 +775,30 @@ protected:
     options.peakmaps_rt_padding_s = getDoubleOption_("report:peakmaps_rt_padding");
     options.peakmaps_include_decoys = getFlag_("report:peakmaps_decoys");
     std::mutex log_mutex;
-    const auto logLines = [&](const std::vector<std::string>& lines)
+    // A captured line is replayed at the level it was logged at. The -debug 0 filter (logInfo_) applies to info lines
+    // only; warnings and errors were visible before the capture and stay visible.
+    const auto logLines = [&](const std::vector<OpenDIA::RunLogLine>& lines)
     {
       std::lock_guard<std::mutex> lock(log_mutex);
-      for (const auto& line : lines) logInfo_(line);
+      for (const auto& line : lines)
+      {
+        switch (line.level)
+        {
+          case OpenDIA::RunLogLine::Level::WARN: writeLogWarn_(line.text); break;
+          case OpenDIA::RunLogLine::Level::ERROR: writeLogError_(line.text); break;
+          case OpenDIA::RunLogLine::Level::DEBUG: writeDebug_(line.text, 1); break;
+          case OpenDIA::RunLogLine::Level::INFO: logInfo_(line.text); break;
+        }
+      }
     };
-    const auto logLine = [&](const std::string& line) { logLines({line}); };
+    const auto logLine = [&](const std::string& line) { logLines({{OpenDIA::RunLogLine::Level::INFO, line}}); };
     std::mutex capture_mutex;
-    std::shared_ptr<ParallelLogCapture> capture;
-    OrderedRunBlocks ordered_blocks;
+    std::shared_ptr<OpenDIA::RunLogCapture> capture;
+    OpenDIA::OrderedRunBlocks ordered_blocks;
     const auto acquire_capture = [&]()
     {
       std::lock_guard<std::mutex> lock(capture_mutex);
-      if (!capture) capture = std::make_shared<ParallelLogCapture>();
+      if (!capture) capture = std::make_shared<OpenDIA::RunLogCapture>(std::cout, std::cerr);
       return capture;
     };
     std::vector<std::uint64_t> sizes;
@@ -945,38 +813,43 @@ protected:
     {
       const std::string name = stem_(inputs[r]);
       const std::string header = "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r);
-      struct Block
-      {
-        bool alone;
-        std::size_t sequence = 0;
-        std::vector<std::string> lines;
-        std::function<void(const std::vector<std::string>&)> print;
-        OrderedRunBlocks* ordered = nullptr;
-        ~Block()
-        {
-          if (!alone) ordered->finish(sequence, lines, print);
-        }
-      } block{alone, alone ? 0 : ordered_blocks.start(), {"", header}, logLines, &ordered_blocks};
-      std::shared_ptr<ParallelLogCapture> capture_scope;
-      std::unique_ptr<RunLogCaptureScope> run_log_scope;
+      // With other runs at the same time, the log lines of this run (its own and those of libOpenMS on this thread)
+      // form a block that is printed whole, in the order in which the runs started.
+      const std::size_t sequence = alone ? 0 : ordered_blocks.start();
+      std::vector<OpenDIA::RunLogLine> block{{OpenDIA::RunLogLine::Level::INFO, ""}, {OpenDIA::RunLogLine::Level::INFO, header}};
+      std::shared_ptr<OpenDIA::RunLogCapture> capture_scope;
+      std::unique_ptr<OpenDIA::RunLogCaptureScope> run_log_scope;
       if (!alone)
       {
         capture_scope = acquire_capture();
-        run_log_scope = std::make_unique<RunLogCaptureScope>(block.lines);
+        run_log_scope = std::make_unique<OpenDIA::RunLogCaptureScope>(block);
       }
       const auto say = [&](const std::string& line)
       {
         if (alone) logLine(line);
-        else block.lines.push_back(line);
+        else block.push_back({OpenDIA::RunLogLine::Level::INFO, line});
+      };
+      // Progress lines (started, finished, failed) are printed now, once, not in the block.
+      const auto liveLine = [&](const std::string& line)
+      {
+        const OpenDIA::SuspendRunLogCapture live;
+        logLine(line);
+      };
+      // Ends the capture first: the block (and the blocks it releases) are printed through the console sinks.
+      const auto publish = [&]()
+      {
+        if (alone) return;
+        run_log_scope.reset();
+        ordered_blocks.finish(sequence, std::move(block), logLines);
       };
       if (alone)
       {
         // A blank line separates the library steps and each run.
-        logLines({"", header});
+        logLines(block);
       }
       else
       {
-        logLine(header + " started (threads=" + std::to_string(threads) + ")");
+        liveLine(header + " started (threads=" + std::to_string(threads) + ")");
       }
       OpenDIA::RunOptions run_options = options;
       run_options.threads = threads;
@@ -1006,17 +879,31 @@ protected:
         std::vector<float>().swap(result.features);
         slots[r] = std::move(result);
         slot_seconds[r] = seconds;
-        if (!alone) logLine(header + " finished (seconds=" + std::to_string(seconds) + ")");
+        if (!alone) liveLine(header + " finished (seconds=" + std::to_string(seconds) + ")");
       }
       catch (const OpenDIA::RunDataError& e)
       {
         if (!alone)
         {
           say("Run failed: " + std::string(e.what()));
-          logLine(header + " failed");
+          liveLine(header + " failed");
+        }
+        publish();
+        throw;
+      }
+      catch (...)
+      {
+        // The job stops. Print what the run logged, but a failure to print must not replace the original error.
+        try
+        {
+          publish();
+        }
+        catch (...)
+        {
         }
         throw;
       }
+      publish();
     }, logLine);
     capture.reset(); // The console sinks are back for the cross-run steps.
     // The cross-run steps get the analysed runs in input order, whatever order they ran in.
