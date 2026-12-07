@@ -88,11 +88,14 @@ START_SECTION(static bool getAvailableMemory(size_t& available_kb, std::string& 
 }
 END_SECTION
 
-START_SECTION(static UInt64 memoryStatWorkingSet(const std::string& text, bool v1))
+START_SECTION(static UInt64 memoryStatWorkingSet(const std::string& text, bool v1, UInt64 usage))
 {
   TEST_EQUAL(SysInfo::memoryStatWorkingSet("anon 100\nfile 900\nactive_file 400\ninactive_file 300\nfile_dirty 50\nfile_writeback 25\n", false), 375)
   TEST_EQUAL(SysInfo::memoryStatWorkingSet("total_rss 100\ntotal_cache 900\ntotal_active_file 400\ntotal_inactive_file 300\ntotal_dirty 50\ntotal_writeback 25\n", true), 375)
   TEST_EQUAL(SysInfo::memoryStatWorkingSet("anon 100\nfile 100\nactive_file 300\ninactive_file 300\nfile_dirty 0\nfile_writeback 0\n", false), 0)
+  // getAvailableMemory() passes the usage file: a charge outside anon + file (here 300 of 1000) stays counted
+  TEST_EQUAL(SysInfo::memoryStatWorkingSet("anon 100\nfile 600\nactive_file 400\ninactive_file 100\nfile_dirty 50\nfile_writeback 0\n", false, 1000), 550)
+  TEST_EQUAL(SysInfo::memoryStatWorkingSet("total_rss 100\ntotal_cache 600\ntotal_active_file 400\ntotal_inactive_file 100\ntotal_dirty 50\ntotal_writeback 0\n", true, 1000), 550)
 }
 END_SECTION
 

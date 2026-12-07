@@ -7,8 +7,10 @@
 // --------------------------------------------------------------------------
 #include <workflow/Workflow.h>
 #include <workflow/RunPool.h>
+#include <workflow/RunLog.h>
 #include <workflow/RunDataError.h>
 
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/METADATA/Precursor.h>
 
@@ -24,6 +26,7 @@
 #include <iostream>
 #include <numeric>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -449,7 +452,7 @@ void runPoolTests()
     automatic.openmp_synchronization = true;
     automatic.available_memory_kb = [&](std::size_t& kb, std::string& source)
     {
-      kb = 5 * GB;
+      kb = running.load() == 0 ? 25 * GB : 5 * GB;
       source = "test";
       return true;
     };
@@ -474,6 +477,27 @@ void runPoolTests()
       --running;
     });
     require(most == 1, "RunPool waits when memory cannot hold another peak");
+  }
+  {
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.openmp_synchronization = true;
+    automatic.process_memory_kb = [] { return std::size_t{4} * 1024 * 1024; };
+    automatic.available_memory_kb = [](std::size_t& kb, std::string& source)
+    {
+      kb = 100 * 1024 * 1024;
+      source = "test";
+      return true;
+    };
+    std::atomic<int> most{0}, running{0};
+    RunPool::run({1, 2, 3}, automatic, [&](std::size_t, int, bool)
+    {
+      most = std::max(most.load(), ++running);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      --running;
+    });
+    require(most == 1, "RunPool uses one run when sizing samples no peak");
   }
   {
     RunPool::Options automatic;
@@ -554,6 +578,7 @@ void runPoolTests()
     RunPool::Options automatic;
     automatic.threads = 64;
     automatic.cores = [] { return 64; };
+    automatic.openmp_synchronization = true;
     automatic.process_memory_kb = [&] { return memory.load(); };
     automatic.available_memory_kb = [](std::size_t& kb, std::string& source)
     {
@@ -597,11 +622,67 @@ void runPoolTests()
 }
 } // namespace
 
+void runLogTests()
+{
+  const auto count = [](const std::string& text, const std::string& part)
+  {
+    std::size_t n = 0;
+    for (std::size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) ++n;
+    return n;
+  };
+  std::ostringstream out, err;
+  OpenMS::getGlobalLogInfo().insert(out);
+  OpenMS::getGlobalLogWarn().insert(err);
+  {
+    RunLogCapture capture(out, err);
+    std::vector<RunLogLine> block;
+    {
+      RunLogCaptureScope scope(block);
+      OPENMS_LOG_INFO << "runlog test info" << std::endl;
+      OPENMS_LOG_WARN << "runlog test warning" << std::endl;
+      {
+        // A progress line of a captured run: printed now, once, and not in the block.
+        const SuspendRunLogCapture live;
+        OPENMS_LOG_INFO << "runlog test started" << std::endl;
+      }
+      require(count(out.str(), "runlog test started") == 1, "a live line reaches the console before the run ends, once");
+      require(count(out.str(), "runlog test info") == 0 && count(err.str(), "runlog test warning") == 0,
+              "captured lines wait for the block");
+      // A thread without a capture scope writes to the console at once.
+      std::thread([] { OPENMS_LOG_WARN << "runlog test other thread" << std::endl; }).join();
+      require(count(err.str(), "runlog test other thread") == 1, "lines of other threads are not captured");
+    }
+    require(block.size() == 2, "the block holds the captured lines only");
+    if (block.size() == 2)
+    {
+      require(block[0].level == RunLogLine::Level::INFO && block[0].text.find("runlog test info") != std::string::npos,
+              "captured info line with its level");
+      require(block[1].level == RunLogLine::Level::WARN && block[1].text.find("runlog test warning") != std::string::npos,
+              "captured warning keeps its level");
+    }
+  }
+  OPENMS_LOG_INFO << "runlog test after capture" << std::endl;
+  require(count(out.str(), "runlog test after capture") == 1, "the console sink is back after the capture");
+  OpenMS::getGlobalLogInfo().remove(out);
+  OpenMS::getGlobalLogWarn().remove(err);
+
+  // Blocks print in start order: a later-started run that ends first waits for the earlier one.
+  OrderedRunBlocks ordered;
+  const std::size_t first = ordered.start(), second = ordered.start();
+  std::vector<std::string> printed;
+  const auto print = [&](const std::vector<RunLogLine>& lines) { for (const auto& line : lines) printed.push_back(line.text); };
+  ordered.finish(second, {{RunLogLine::Level::INFO, "second"}}, print);
+  require(printed.empty(), "a block waits for the blocks of runs that started earlier");
+  ordered.finish(first, {{RunLogLine::Level::INFO, "first"}}, print);
+  require(printed == std::vector<std::string>{"first", "second"}, "blocks print in start order");
+}
+
 int main(int argc, char** argv)
 {
   if (argc < 2) return 2;
   searchLibraryTests();
   runPoolTests();
+  runLogTests();
   const fs::path dir = fs::path(argv[1]) / "OpenDIAWorkflow_test";
   fs::remove_all(dir);
   fs::create_directories(dir);

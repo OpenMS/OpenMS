@@ -11,6 +11,7 @@
 #include <OpenMS/config.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -72,8 +73,14 @@ namespace OpenMS
         @return True on success, false otherwise (then @p available_kb is 0)
       */
     static bool getAvailableMemory(size_t& available_kb, std::string& source);
-    /// Returns cgroup working-set bytes from memory.stat text. Clean file cache is reclaimable.
-    static UInt64 memoryStatWorkingSet(const std::string& text, bool v1);
+    /**
+      @brief Returns the cgroup working set in bytes: @p usage (memory.current or memory.usage_in_bytes) minus the clean
+      file cache of the memory.stat @p text (active and inactive file pages that are not dirty or under writeback).
+
+      Without @p usage, the usage is the anonymous plus file memory of @p text. getAvailableMemory() passes the usage
+      file, so charges outside anonymous and file memory (for example kernel memory) stay counted.
+    */
+    static UInt64 memoryStatWorkingSet(const std::string& text, bool v1, UInt64 usage = std::numeric_limits<UInt64>::max());
 
       /// `@brief` Get the current process ID
       ///
