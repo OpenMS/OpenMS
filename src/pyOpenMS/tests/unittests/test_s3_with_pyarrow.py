@@ -8,7 +8,8 @@ versions run each other's code: the macOS wheel aborted ("mutex lock failed: Inv
 argument") as soon as either side set up S3.
 
 Each case runs in a child process, so an abort shows up as the child's exit status and
-output instead of ending the test session. None of them needs the network: OpenMS sets up
+output instead of ending the test session, and a hang at exit (the shutdown of the AWS SDK
+on Windows, see S3InputSource::finalize()) as a timeout. None of them needs the network: OpenMS sets up
 S3 and then rejects "s3:///run.mzML" (no bucket) in Arrow's URI parser, before any
 request, and the pyarrow client is not used.
 
@@ -45,15 +46,31 @@ pyarrow.fs.S3FileSystem(anonymous=True, region="us-east-1")
 print("PYARROW-S3: ok", flush=True)
 """
 
+# the last line of each case: if the child then does not end, it hangs at exit
+END = 'print("CHILD: end of script", flush=True)\n'
+
 CASES = {
-    "pyarrow_s3_first": "import pyarrow.fs\n" + PYARROW_S3 + "import pyopenms as oms\n" + OPENMS_S3,
-    "openms_s3_first": "import pyopenms as oms\nimport pyarrow.fs\n" + OPENMS_S3 + PYARROW_S3,
+    "pyarrow_s3_first": "import pyarrow.fs\n" + PYARROW_S3 + "import pyopenms as oms\n" + OPENMS_S3 + END,
+    "openms_s3_first": "import pyopenms as oms\nimport pyarrow.fs\n" + OPENMS_S3 + PYARROW_S3 + END,
 }
+
+TIMEOUT = 120  # seconds; a case takes a few seconds (importing pyopenms)
+
+
+def _text(output):
+    """The output a TimeoutExpired carries: None, bytes or str, depending on the platform"""
+    if output is None:
+        return ""
+    return output.decode(errors="replace") if isinstance(output, bytes) else output
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_s3_next_to_pyarrow(case):
-    child = subprocess.run([sys.executable, "-c", CASES[case]], capture_output=True, text=True, timeout=300)
+    try:
+        child = subprocess.run([sys.executable, "-c", CASES[case]], capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired as timeout:
+        pytest.fail(f"the child did not end within {TIMEOUT} s (a hang at exit if it printed 'CHILD: end of script'):\n"
+                    + _text(timeout.stdout) + _text(timeout.stderr))
     output = child.stdout + child.stderr
     # an abort or crash fails the test whatever else the output says
     assert child.returncode == 0, f"exit status {child.returncode}:\n{output}"
@@ -65,3 +82,4 @@ def test_s3_next_to_pyarrow(case):
     assert "OPENMS-S3: exception:" in child.stdout, output
     assert REJECTED_URI in output, "the S3 URI was not rejected by Arrow after S3 was set up:\n" + output
     assert "PYARROW-S3: ok" in child.stdout, output
+    assert "CHILD: end of script" in child.stdout, output

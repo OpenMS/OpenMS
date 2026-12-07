@@ -77,6 +77,19 @@ public:
     */
     static std::string readRange(const std::string& uri, Int64 offset, Int64 length);
 
+    /**
+      @brief Shuts down Arrow's S3 APIs, which OpenMS sets up when it opens its first S3 URI.
+
+      Call it at the end of a program, after its last S3 access: no S3 URI can be opened afterwards. It does nothing if
+      OpenMS did not set up S3, or if it was shut down already.
+
+      On Linux and macOS, OpenMS calls it at exit as well. On Windows it cannot: the exit handlers of OpenMS.dll run after
+      Windows has ended the other threads of the process, and the shutdown of the AWS SDK waits for its threads forever.
+      TOPP tools (TOPPBase::main()) and pyOpenMS (at Python's exit) call it; other programs that open S3 URIs on
+      Windows should call it before they exit, or Arrow warns at exit that S3 was not finalized.
+    */
+    static void finalize();
+
     S3InputSource(const S3InputSource&) = delete;
     S3InputSource& operator=(const S3InputSource&) = delete;
 

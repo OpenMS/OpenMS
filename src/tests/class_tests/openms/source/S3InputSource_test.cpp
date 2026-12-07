@@ -77,7 +77,7 @@ END_SECTION
 START_SECTION(([EXTRA] an S3 server that cannot be reached))
 {
   // an S3 client is made, but cannot connect (port 1 on the local host): an error without the credentials, and the
-  // process still exits cleanly (S3 is finalized at exit)
+  // process still exits cleanly (S3 is shut down in the last section)
   std::string message;
   try
   {
@@ -131,6 +131,18 @@ END_SECTION
 START_SECTION((static std::string readRange(const std::string& uri, Int64 offset, Int64 length)))
 {
   NOT_TESTABLE // needs a server, see makeStream()
+}
+END_SECTION
+
+START_SECTION((static void finalize()))
+{
+  S3InputSource::finalize();
+  S3InputSource::finalize(); // does nothing the second time
+  if (S3InputSource::isAvailable())
+  {
+    // S3 was set up by the sections above, and cannot be used once it was shut down
+    TEST_EXCEPTION(Exception::IllegalArgument, S3InputSource("s3://bucket/run.mzML?region=us-east-1"))
+  }
 }
 END_SECTION
 
