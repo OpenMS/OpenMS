@@ -132,7 +132,7 @@ namespace OpenMS::OpenDIA
     std::iota(order.begin(), order.end(), 0);
     const int sizing_cores = std::max(1, std::min(threads, options.cores ? options.cores() : static_cast<int>(SysInfo::getAvailablePhysicalCores())));
     const bool automatic_one = options.parallel_runs == 0 && sizing_cores / RunPool::THREADS_PER_RUN <= 1;
-    if (options.parallel_runs != 1 && !automatic_one)
+    if (options.openmp_synchronization && options.parallel_runs != 1 && !automatic_one)
       std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return sizes[a] > sizes[b]; });
 
     std::mutex mutex;

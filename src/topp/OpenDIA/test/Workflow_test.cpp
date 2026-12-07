@@ -426,26 +426,30 @@ void runPoolTests()
     no_openmp.openmp_synchronization = false;
     std::atomic<int> active{0};
     std::atomic<int> most{0};
-    RunPool::run({1, 1, 1}, no_openmp, [&](std::size_t, int, bool alone)
+    std::vector<std::size_t> order;
+    RunPool::run({1, 3, 2}, no_openmp, [&](std::size_t r, int, bool alone)
     {
       require(alone, "RunPool disables concurrent runs without OpenMP synchronization");
+      order.push_back(r);
       const int count = ++active;
       most = std::max(most.load(), count);
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
       --active;
     });
     require(most == 1, "RunPool runs one run without OpenMP synchronization");
+    require(order == std::vector<std::size_t>{0, 1, 2}, "RunPool keeps input order without OpenMP synchronization");
   }
   {
     constexpr std::size_t GB = 1024 * 1024;
     std::atomic<int> running{0}, most{0};
+    std::atomic<std::size_t> memory{4 * GB};
     RunPool::Options automatic;
     automatic.threads = 64;
     automatic.cores = [] { return 64; };
-    automatic.process_memory_kb = [] { return std::size_t{4} * GB; };
+    automatic.process_memory_kb = [&] { return memory.load(); };
     automatic.available_memory_kb = [&](std::size_t& kb, std::string& source)
     {
-      kb = running.load() == 0 ? 25 * GB : 5 * GB;
+      kb = 5 * GB;
       source = "test";
       return true;
     };
@@ -453,7 +457,9 @@ void runPoolTests()
     {
       const int now = ++running;
       most = std::max(most.load(), now);
+      memory = 14 * GB;
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      memory = 4 * GB;
       --running;
     });
     require(most == 1, "RunPool waits when memory cannot hold another peak");
@@ -465,8 +471,10 @@ void runPoolTests()
     automatic.process_memory_kb = [] { return std::size_t{4} * 1024 * 1024; };
     automatic.available_memory_kb = [](std::size_t& kb, std::string& source) { kb = 100 * 1024 * 1024; source = "test"; return true; };
     std::vector<std::size_t> order;
+    std::mutex order_mutex;
     const auto failures = RunPool::run({5, 9, 7, 1}, automatic, [&](std::size_t r, int, bool)
     {
+      std::lock_guard<std::mutex> lock(order_mutex);
       order.push_back(r);
       if (r == 1) throw RunDataError("too few anchors");
     });
@@ -477,6 +485,7 @@ void runPoolTests()
     RunPool::Options automatic;
     automatic.threads = 8;
     automatic.cores = [] { return 8; };
+    automatic.openmp_synchronization = true;
     std::vector<std::size_t> order;
     RunPool::run({1, 3, 2}, automatic, [&](std::size_t r, int, bool) { order.push_back(r); });
     require(order == std::vector<std::size_t>{0, 1, 2}, "RunPool automatic one-run mode keeps input order");
@@ -487,6 +496,7 @@ void runPoolTests()
     RunPool::Options three;
     three.threads = 12;
     three.parallel_runs = 3;
+    three.openmp_synchronization = true;
     std::mutex mutex;
     std::vector<int> count(7, 0);
     std::atomic<int> now{0}, most{0};
