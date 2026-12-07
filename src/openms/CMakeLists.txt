@@ -161,10 +161,14 @@ if(WITH_ONNX)
       elseif(OPENMS_USE_VCPKG AND "${PACKAGE_TYPE}" STREQUAL "none")
           # Not installed. A plain vcpkg installation takes every dependency from the vcpkg
           # tree through its install RPATH (top-level CMakeLists.txt) and installs no runtime
-          # dependency set (cmake/install_macros.cmake). A copy of the vcpkg libonnxruntime in
-          # lib/ would come before the vcpkg one but not find its own dependencies (protobuf,
-          # re2, cpuinfo, ...: its RUNPATH is $ORIGIN), so linking against the installed
-          # libOpenMS (an add-on such as OpenMS-MetaProSIP) would fail with undefined references.
+          # dependency set (cmake/package_general.cmake, which the top-level CMakeLists.txt
+          # includes only with a package type). On Linux, a copy of the vcpkg libonnxruntime
+          # in lib/ would come before the vcpkg one, but the linker looks for its own
+          # dependencies (protobuf, re2, cpuinfo, ...) through its RUNPATH, $ORIGIN, and does
+          # not find them there: linking against the installed libOpenMS (an add-on such as
+          # OpenMS-MetaProSIP) failed with undefined references. On macOS the copy would work
+          # (dyld also searches the LC_RPATHs of libOpenMS, which hold the vcpkg lib dir), but
+          # it would only duplicate the vcpkg library, so it is left out there as well.
       else()
           # ORT_LIB_PATH is usually the unversioned symlink (libonnxruntime.so/.dylib), which
           # install() copies as a symlink, i.e. dangling without its target; and libOpenMS records
