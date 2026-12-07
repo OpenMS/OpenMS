@@ -73,16 +73,42 @@ namespace OpenMS::OpenDIA
   };
 
   /**
+    @brief The negative rows of one gbmRescore round.
+
+    Each fold has its own GBM, so scores of different folds are not on one scale. The selection is thus inside each
+    fold: the top `hard_fraction` (at least one) of the fold's decoy winners by @p score. The result holds every decoy
+    row of the selected precursors, in row order. With `hard_fraction` <= 0 the result is all decoy winners.
+    @param[in] input Windows (fold, decoy flag and precursor per row).
+    @param[in] winners Best row of each precursor (CrossFitScorer::Competition::winners), in row order.
+    @param[in] score Current score per row.
+    @param[in] hard_fraction Fraction of the decoy winners of each fold to select.
+    @param[out] precursors If not null, the number of selected decoy precursors.
+  */
+  std::vector<std::uint32_t> hardNegatives(const CrossFitScorer::Input& input, const std::vector<std::uint32_t>& winners,
+                                           const std::vector<float>& score, double hard_fraction, std::size_t* precursors = nullptr);
+
+  /**
     @brief Hard-negative GBM rescoring of CrossFitScorer windows.
 
-    Up to `rounds` rounds (default 3): positives are the target winners at pooled paired TDC q <= `positive_q` (default 0.01) under the current score, negatives
-    all rows of the top `hard_fraction` decoy precursors ranked by their winner score (0: all decoy winners). Per fold
-    a HistGBM is trained on the other folds (negatives subsampled to at most 1.5 M, positive weight n_neg / n_pos,
-    validation rows by pair_hash % 100 < 10) and scores its fold by the raw margin. Finally each precursor keeps its
-    best window, scores are calibrated with CrossFitScorer::calibrateTail and q-values come from pooledPairedTDC.
-    Only score and q_value of the result are filled.
+    `rounds` rounds (default 5) form one chain. Round k: positives are the target winners at q <= `positive_q`
+    (default 0.01) of the paired competition inside each fold (CrossFitScorer::perFoldCompetition) under round k - 1,
+    negatives all rows of the top `hard_fraction` decoy precursors of each fold ranked by their winner score
+    (hardNegatives). Per fold a HistGBM is trained on the other folds (negatives subsampled to at most 1.5 M, positive
+    weight n_neg / n_pos, validation rows by pair_hash % 100 < 10) and scores its fold by the raw margin.
+
+    The number of rounds is fixed in advance (`rounds`). No round is chosen by its target count: such a choice would
+    select on the statistic that gives the reported q-values. Only a degenerate round stops the chain at the round
+    before: no positives or negatives, or a fold whose model has no split, no training rows, or one score for every
+    held-out row. The models are cross-fitted (a fold's model never trains on that fold's rows), but the chain is not
+    nested: from round 2 on, the labels of the other folds come from models that trained on this fold's rows. Thus a
+    fold's model depends on its own decoys through the other folds' labels.
+
+    Finally each precursor keeps its best window. The score is the per-fold decoy tail value of
+    CrossFitScorer::tailCompetition (comparable across folds). The q-value comes from perFoldCompetition (inside each
+    fold). Thus a row can have a larger score and a larger q-value than a row of another fold: order windows of one
+    precursor (one fold) by score, and threshold on q. Only score and q_value are filled.
   */
   CrossFitScorer::Result gbmRescore(const CrossFitScorer::Input& input, const std::vector<float>& score, double hard_fraction,
                                     std::uint64_t seed, int threads, const std::function<void(const std::string&)>& log = {},
-                                    int rounds = 3, double positive_q = 0.01);
+                                    int rounds = 5, double positive_q = 0.01);
 }

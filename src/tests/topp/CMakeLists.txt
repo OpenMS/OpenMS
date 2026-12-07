@@ -6190,6 +6190,34 @@ add_test("TOPP_EntrapmentEvaluator_2" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test
 add_test("TOPP_EntrapmentEvaluator_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_output.tsv )
 set_tests_properties("TOPP_EntrapmentEvaluator_2_out" PROPERTIES DEPENDS "TOPP_EntrapmentEvaluator_2")
 
+# ... RNA reverse with keep_terminal_nucleotides
+add_test("TOPP_DecoyDatabase_rna_terminal" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_terminal.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method reverse -seed 42 -keep_terminal_nucleotides)
+add_test("TOPP_DecoyDatabase_rna_terminal_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_terminal.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_terminal_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_terminal_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_terminal")
+# ... RNA reverse with RNase_T1 digestion
+add_test("TOPP_DecoyDatabase_rna_rnase_reverse" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_reverse.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method reverse -seed 42 -rnase RNase_T1)
+add_test("TOPP_DecoyDatabase_rna_rnase_reverse_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_reverse.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_rnase_reverse_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_rnase_reverse_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_rnase_reverse")
+# ... RNA shuffle with RNase_T1 digestion and fixed terminal nucleotides
+add_test("TOPP_DecoyDatabase_rna_rnase_shuffle" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_shuffle.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method shuffle -seed 42 -rnase RNase_T1 -keep_terminal_nucleotides)
+add_test("TOPP_DecoyDatabase_rna_rnase_shuffle_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_shuffle.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_rnase_shuffle_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_rnase_shuffle_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_rnase_shuffle")
+# ... overlapping RNase products must fail cleanly before an output is created.
+foreach(method reverse shuffle)
+  add_test(NAME "TOPP_DecoyDatabase_rna_reject_overlaps_${method}" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-in;${DATA_DIR_TOPP}/DecoyDatabase_4.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_rna_reject_overlaps_${method}.tmp.fasta;-rnase;unspecific cleavage;-method;${method}"
+    -DEXPECTED_CODE=6
+    "-DEXPECTED_OUTPUT_REGEX=Invalid string parameter value 'unspecific cleavage' for parameter 'rnase'"
+    "-DABSENT_FILE=${TESTS_TEMP_DIR}/DecoyDatabase_rna_reject_overlaps_${method}.tmp.fasta"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  # ... an RNase that cuts at every site must report that its decoy is unchanged.
+  add_test(NAME "TOPP_DecoyDatabase_rna_single_residue_${method}" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-in;${DATA_DIR_TOPP}/DecoyDatabase_4.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_rna_single_residue_${method}.tmp.fasta;-rnase;RNase_H;-method;${method}"
+    -DEXPECTED_CODE=0
+    "-DEXPECTED_OUTPUT_REGEX=single-nucleotide fragments.*the decoy is identical to the target"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endforeach()
+
 
 # SimpleSearchEngine:
 add_test("TOPP_SimpleSearchEngine_1" ${TOPP_BIN_PATH}/SimpleSearchEngine -test

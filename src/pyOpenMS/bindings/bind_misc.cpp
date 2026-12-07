@@ -1308,6 +1308,14 @@ allows them learn this
         .def("__deepcopy__", [](const OpenMS::IMTypes& self, nb::dict) { return OpenMS::IMTypes(self); }, "memo"_a)
         .def_static("determineIMFormat", [](const OpenMS::MSExperiment& exp, int ms_level) { return OpenMS::IMTypes::determineIMFormat(exp, ms_level); }, "exp"_a, "ms_level"_a)
         .def_static("determineIMFormat", [](const OpenMS::MSSpectrum& spec) { return OpenMS::IMTypes::determineIMFormat(spec); }, "spec"_a)
+        .def_static("oneOverK0ToCCS", [](double one_over_k0, double mz, int charge, double buffer_gas_mass) {
+            return OpenMS::IMTypes::oneOverK0ToCCS(one_over_k0, mz, charge, buffer_gas_mass);
+        }, "one_over_k0"_a, "mz"_a, "charge"_a, "buffer_gas_mass"_a = OpenMS::IMTypes::N2_BUFFER_GAS_MASS,
+        "Collision cross section (CCS, Å²) of an ion with reduced inverse ion mobility one_over_k0 (V*s/cm²), m/z and charge (Mason-Schamp, N2 buffer gas by default)")
+        .def_static("ccsToOneOverK0", [](double ccs, double mz, int charge, double buffer_gas_mass) {
+            return OpenMS::IMTypes::ccsToOneOverK0(ccs, mz, charge, buffer_gas_mass);
+        }, "ccs"_a, "mz"_a, "charge"_a, "buffer_gas_mass"_a = OpenMS::IMTypes::N2_BUFFER_GAS_MASS,
+        "Reduced inverse ion mobility (1/K0, V*s/cm²) of an ion with collision cross section ccs (Å²), m/z and charge: the inverse of oneOverK0ToCCS()")
 
         .def_static("toDriftTimeUnit", [](const std::string& dtu_string) {
             return OpenMS::toDriftTimeUnit(dtu_string);

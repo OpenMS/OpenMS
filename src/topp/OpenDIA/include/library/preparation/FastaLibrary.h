@@ -155,6 +155,13 @@ namespace OpenMS::OpenDIA::Preparation
   std::vector<std::uint32_t> selectPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie, std::size_t keep);
 
   /**
+    @brief A calibration panel: the @p keep pairs with @p eligible set and the largest @p statistic (also 0), ties by
+    @p tie then index, returned sorted by index. Fewer only if fewer pairs are eligible.
+  */
+  std::vector<std::uint32_t> selectPanelPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie,
+                                              const std::vector<bool>& eligible, std::size_t keep);
+
+  /**
     @brief Pooled survey: per pair, the largest @p statistic over the pairs with the same target modified sequence
     (charge siblings) plus @p protein_weight x the protein evidence, the largest over the pair's proteins of the mean
     of that protein's top 3 pair statistics. @p sequence and @p proteins are the target's, per pair (label-free
@@ -216,6 +223,11 @@ namespace OpenMS::OpenDIA::Preparation
   /// Leading panel precursors of a survey or final FASTA library (0 if the footer key is missing).
   std::size_t surveyPanelPrecursors(const std::string& path);
 
+  /// True if a precursor with @p fragments_available fragments in the survey library and its side file keeps enough
+  /// final fragments to be a calibration panel member: 5 of its top 6, and at least FragmentOptions::min_count
+  /// (writeFinalLibrary keeps a caller panel pair only if both members pass).
+  bool panelFragmentsOk(std::size_t fragments_available, const FragmentOptions& fragments);
+
   struct FinalLibraryStats
   {
     std::size_t pairs_in = 0, pairs_out = 0, fragments = 0, panel_pairs = 0;
@@ -232,7 +244,8 @@ namespace OpenMS::OpenDIA::Preparation
   FinalLibraryStats writeFinalLibrary(const std::string& survey, const std::function<bool(std::size_t)>& keep,
                                       const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
                                       const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
-                                      const std::function<void(const std::string&)>& log = {});
+                                      const std::function<void(const std::string&)>& log = {},
+                                      const std::function<bool(std::size_t)>& is_panel = {});
 
   /**
     @brief The final library of every pair of @p candidates without a survey library (K = 0): the same output as

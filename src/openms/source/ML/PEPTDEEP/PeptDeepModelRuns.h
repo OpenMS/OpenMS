@@ -66,6 +66,50 @@ namespace OpenMS::ML::Internal
   }
 
   /// The inputs of a PeptDeep model, by name
+  /**
+    @brief The float32 values of the model output @p output, after checking that they are float32
+
+    A model given by path may have the expected output shape but another element type (e.g. float16);
+    GetTensorMutableData<float>() does not check that, so its values would be misread.
+    @throws Exception::InvalidValue for another element type
+  */
+  inline float* floatOutput(Ort::Value& output)
+  {
+    const ONNXTensorElementDataType type = output.GetTensorTypeAndShapeInfo().GetElementType();
+    if (type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The model's output has ONNX element type " + std::to_string(static_cast<int>(type)) +
+        ", but the PeptDeep predictors read float32 (type " + std::to_string(static_cast<int>(ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)) + ").",
+        std::to_string(static_cast<int>(type)));
+    }
+    return output.GetTensorMutableData<float>();
+  }
+
+  /**
+    @brief The values of a scalar predictor's output (RT, CCS): one float32 per peptide of the batch
+
+    @throws Exception::InvalidValue unless @p output is float32 of shape [n] or [n, 1] -- a model with another output
+    (e.g. a constant, or several values per peptide) would otherwise be read past its end or attach one peptide's values
+    to the next
+  */
+  inline const float* scalarOutputs(Ort::Value& output, size_t n)
+  {
+    const float* values = floatOutput(output);
+    const std::vector<int64_t> shape = output.GetTensorTypeAndShapeInfo().GetShape();
+    const bool per_peptide = (shape.size() == 1 || (shape.size() == 2 && shape[1] == 1)) && shape[0] == static_cast<int64_t>(n);
+    if (!per_peptide)
+    {
+      std::string dims;
+      for (const int64_t d : shape) { dims += (dims.empty() ? "" : ", ") + std::to_string(d); }
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The model's output has shape [" + dims + "] for a batch of " + std::to_string(n) +
+        " peptides; a PeptDeep RT or CCS model predicts one value per peptide (shape [" + std::to_string(n) + "] or [" +
+        std::to_string(n) + ", 1]).", "[" + dims + "]");
+    }
+    return values;
+  }
+
   enum class InputKind { AA_INDICES, MOD_X, CHARGES, NCES, INSTRUMENTS };
 
   /**
