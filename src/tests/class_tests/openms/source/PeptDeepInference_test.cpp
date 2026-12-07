@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 
 using namespace OpenMS;
 using namespace std;
@@ -633,6 +634,91 @@ START_SECTION(static MSSpectrum toSpectrum(const AASequence& peptide, int charge
     TEST_EQUAL(with_single[0].empty(), true)
     TEST_EQUAL(with_single[1] == ms2_engine.predictSpectra({"PEPTIDEK"}, {2}, {30.0f}, {lumos})[0], true)
     TEST_EXCEPTION(Exception::IllegalArgument, PeptDeepMS2Inference::toSpectrum(AASequence::fromString("PEPTIDEK"), 0, predictions[0]))
+END_SECTION
+
+START_SECTION(static int maxFragmentCharge(int precursor_charge))
+    TEST_EQUAL(PeptDeepMS2Inference::maxFragmentCharge(1), 1)
+    TEST_EQUAL(PeptDeepMS2Inference::maxFragmentCharge(2), 2)
+    TEST_EQUAL(PeptDeepMS2Inference::maxFragmentCharge(5), 2)
+END_SECTION
+
+START_SECTION([EXTRA] predictSpectra() reproduces the fragment ions of peptdeep itself)
+    // peptdeep_reference_ions.tsv (tools/scripts/make_peptdeep_reference_ions.py): the ions peptdeep itself (PyTorch,
+    // its generic models, mask_modloss=False) reports for 23 (phospho)peptides at precursor charges 1 to 4, with
+    // NCEs and instruments varied: m/z, and intensity relative to the most intense ion, down to 0.001. The decoding
+    // follows peptdeep: no charge 2 fragments of singly charged precursors, H3PO4 losses exactly on the fragments
+    // that contain a phosphorylated S or T, the same normalisation.
+    ifstream input(OPENMS_GET_TEST_DATA_PATH("peptdeep_reference_ions.tsv"));
+    TEST_EQUAL(input.good(), true)
+    using Ion = std::tuple<char, int, int, bool>; // type, ordinal, fragment charge, H3PO4 loss
+    std::map<std::tuple<string, int, float, string>, std::map<Ion, std::pair<double, double>>> reference;
+    string line;
+    while (getline(input, line))
+    {
+      if (line.empty() || line[0] == '#' || line.rfind("peptide\t", 0) == 0) { continue; }
+      vector<string> f;
+      std::stringstream fields(line);
+      for (string field; getline(fields, field, '\t');) { f.push_back(field); }
+      ABORT_IF(f.size() != 10)
+      reference[{f[0], std::stoi(f[1]), std::stof(f[2]), f[3]}][{f[4][0], std::stoi(f[5]), std::stoi(f[6]), f[7] == "H3PO4"}] =
+        {std::stod(f[8]), std::stod(f[9])};
+    }
+    TEST_EQUAL(reference.size(), 92)
+
+    vector<string> peptides;
+    vector<int> charges;
+    vector<float> nces;
+    vector<int64_t> instruments;
+    for (const auto& [precursor, ions] : reference)
+    {
+      peptides.push_back(std::get<0>(precursor));
+      charges.push_back(std::get<1>(precursor));
+      nces.push_back(std::get<2>(precursor));
+      instruments.push_back(ML::instrumentIndex(std::get<3>(precursor)));
+    }
+    PeptDeepMS2Inference ms2_engine(ms2_model, 2);
+    const vector<MSSpectrum> spectra = ms2_engine.predictSpectra(peptides, charges, nces, instruments, 0.01, true);
+    TEST_EQUAL(spectra.size(), 92)
+
+    // ions within 0.0005 of the 0.01 threshold may fall on either side (another ONNX Runtime, another CPU)
+    const double threshold = 0.01, margin = 0.0005;
+    Size compared = 0, missing = 0, extra = 0, h3po4 = 0, doubly_of_singly = 0;
+    double max_mz_error = 0.0, max_intensity_error = 0.0;
+    Size k = 0;
+    for (const auto& [precursor, ions] : reference)
+    {
+      const MSSpectrum& spectrum = spectra[k++];
+      std::set<Ion> predicted;
+      for (Size i = 0; i < spectrum.size(); ++i)
+      {
+        const string& name = spectrum.getStringDataArrays()[0][i];
+        Size digits = 1;
+        while (digits < name.size() && std::isdigit(static_cast<unsigned char>(name[digits]))) { ++digits; }
+        const Ion ion{name[0], std::stoi(name.substr(1, digits - 1)), static_cast<int>(std::count(name.begin(), name.end(), '+')),
+                      name.find('-') != string::npos};
+        predicted.insert(ion);
+        if (std::get<3>(ion)) { ++h3po4; }
+        if (std::get<1>(precursor) == 1 && std::get<2>(ion) == 2) { ++doubly_of_singly; }
+        const auto ref = ions.find(ion);
+        if (ref == ions.end() || ref->second.second < threshold - margin) { ++extra; continue; }
+        max_mz_error = std::max(max_mz_error, std::fabs(spectrum[i].getMZ() - ref->second.first));
+        max_intensity_error = std::max(max_intensity_error, std::fabs(spectrum[i].getIntensity() - ref->second.second));
+        ++compared;
+      }
+      for (const auto& [ion, value] : ions)
+      {
+        if (value.second > threshold + margin && predicted.count(ion) == 0) { ++missing; }
+      }
+    }
+    TEST_EQUAL(missing, 0)
+    TEST_EQUAL(extra, 0)
+    TEST_EQUAL(doubly_of_singly, 0)
+    TEST_EQUAL(compared > 1500, true)
+    TEST_EQUAL(h3po4 > 50, true)
+    TEST_EQUAL(max_mz_error < 5e-4, true)      // peptdeep keeps m/z as float32
+    TEST_EQUAL(max_intensity_error < 1e-4, true)
+    STATUS("compared " << compared << " ions (" << h3po4 << " H3PO4 losses): max m/z error " << max_mz_error
+           << ", max intensity error " << max_intensity_error)
 END_SECTION
 
 START_SECTION(PeptDeepMS2Inference refuses MS2 output layouts it cannot decode)

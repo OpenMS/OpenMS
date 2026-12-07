@@ -243,7 +243,7 @@ MSSpectrum PeptDeepMS2Inference::toSpectrum(const AASequence& peptide, int charg
         g.setParameters(param);
         return g;
     }();
-    const int max_charge = std::min(charge, 2);
+    const int max_charge = maxFragmentCharge(charge);
     PeakSpectrum theoretical;
     generator.getSpectrum(theoretical, peptide, 1, max_charge);
     const auto& names = theoretical.getStringDataArrays().at(0);

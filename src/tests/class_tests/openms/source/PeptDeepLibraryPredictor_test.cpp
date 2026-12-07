@@ -162,6 +162,28 @@ START_SECTION((default bundled model discovery))
 }
 END_SECTION
 
+START_SECTION((a precursor of charge 1 gets fragments of charge 1 only))
+{
+  PeptDeepLibraryPredictor::Config config;
+  config.intra_op_threads = 1;
+  PeptDeepLibraryPredictor predictor(config);
+
+  PeptDeepLibraryPrecursor precursor;
+  precursor.peptide = AASequence::fromString("PEPTIDEK");
+  precursor.id = "PEPTIDEK/1";
+  precursor.charge = 1;
+  precursor.protein_refs = {"P01234"};
+
+  // b and y of charge 1 per cleavage position (peptdeep masks fragment charges above the precursor's)
+  const auto experiment = predictor.predict({precursor});
+  TEST_EQUAL(experiment.transitions.size(), 14)
+  for (const auto& transition : experiment.transitions)
+  {
+    TEST_EQUAL(transition.fragment_charge, 1)
+  }
+}
+END_SECTION
+
 START_SECTION((input validation and optional CCS prediction))
 {
   PeptDeepLibraryPredictor::Config config;
