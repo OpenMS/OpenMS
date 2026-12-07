@@ -36,7 +36,7 @@ before target-decoy competition, for targets and decoys alike.
   directory for sources and how to rebuild it.
 - @p background:database: a FASTA file of other background sequences (without decoys). Accessions get the prefix
   @c BG_ if they lack it.
-- An oligo that also occurs in the database is a database oligo: background parents never make an oligo a background
+- An oligo that also occurs in a database target is a database oligo: background parents never make it a background
   hit or a decoy, and they are removed from the parents of reported oligos.
 - With @p fdr:decoy_pattern, NASE makes a decoy for every background sequence: each digestion product (without
   missed cleavages) is shuffled, keeping the enzyme's cleavage residues (e.g. G for RNase T1) and the 3' residue in

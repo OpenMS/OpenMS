@@ -9,6 +9,10 @@
 #include "NeighborSeq.h"
 #include <OpenMS/ANALYSIS/OPENSWATH/MRMDecoy.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
+#include <OpenMS/CHEMISTRY/NASequence.h>
+#include <OpenMS/CHEMISTRY/DecoyGenerator.h>
+#include <OpenMS/CHEMISTRY/RNaseDB.h>
+#include <OpenMS/CHEMISTRY/RNaseDigestion.h>
 #include <OpenMS/CHEMISTRY/ProteaseDB.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
@@ -78,6 +82,15 @@ The Neighbor Peptide functionality (see subsection 'NeighborSearch') is designed
 similar to a target peptide (aka relevant peptide) based on mass and spectral characteristics. This provides more power
 when searching complex samples, but only a subset of the peptides/proteins is of interest.
 See www.ncbi.nlm.nih.gov/pmc/articles/PMC8489664/ and NeighborSeq for details.
+
+For RNA, terminal chain modifications remain at their original ends.
+The optional @p keep_terminal_nucleotides flag also fixes the first and last residues.
+With @p rnase, each original RNase product is reversed or shuffled within the parent;
+the library transformation preserves the original RNase cleavage boundaries and composition.
+The shuffle identity threshold is best effort for RNA, with no nucleotide substitutions.
+Unspecific cleavage is unsupported because its overlapping products do not partition
+the parent. If an RNase produces only single-nucleotide fragments, a warning reports
+that the decoy remains identical to the target.
 
 <B>The command line parameters of this tool are:</B>
 @verbinclude TOPP_DecoyDatabase.cli
@@ -161,6 +174,14 @@ protected:
     setValidStrings_("enzyme", StringList(all_enzymes.begin(), all_enzymes.end()));
 
     registerSubsection_("Decoy", "Decoy parameters section");
+
+    registerFlag_("keep_terminal_nucleotides", "Keep the first and last nucleotide when reversing or shuffling RNA. Terminal chain modifications are always retained.", false);
+    StringList all_rnases;
+    RNaseDB::getInstance()->getAllNames(all_rnases);
+    // Unspecific cleavage yields overlapping products, which cannot define a per-product decoy.
+    std::erase(all_rnases, "unspecific cleavage");
+    registerStringOption_("rnase", "<enzyme>", "no cleavage", "RNase used for the digestion of the RNA. Only applicable if parameter 'type' is 'RNA'. Per-fragment reversal/shuffling (analogous to protein mode with an enzyme) is performed when an RNase other than 'no cleavage' is specified. Unspecific cleavage is not offered because its products overlap; a warning is issued if all products are single nucleotides and the decoy is unchanged.", false);
+    setValidStrings_("rnase", all_rnases);
 
     // New options for neighbor peptide search
     registerTOPPSubsection_("NeighborSearch", "Parameters for neighbor peptide search ('in' holds the neighbor candidates)");
@@ -329,6 +350,14 @@ protected:
     }
 
     const SeqType input_type = getStringOption_("type") == "RNA" ? SeqType::RNA : SeqType::protein;
+    bool keep_terminal_nucleotides = getFlag_("keep_terminal_nucleotides");
+
+    // Warn if keep_terminal_nucleotides is used with protein mode
+    if (keep_terminal_nucleotides && input_type == SeqType::protein)
+    {
+      OPENMS_LOG_WARN << "Warning: 'keep_terminal_nucleotides' flag is intended for RNA mode and will be ignored for protein sequences.\n";
+      keep_terminal_nucleotides = false;
+    }
 
     // 'enzyme' lists proteases and RNases: check that it fits 'type'
     std::string enzyme = StringUtils::trimmed(getStringOption_("enzyme"));
@@ -403,17 +432,22 @@ protected:
     ;
     std::string seed_option(getStringOption_("seed"));
     const int seed = (seed_option == "time") ? time(nullptr) : StringUtils::toInt32(seed_option);
-        
+
     // Configure Enzymatic digestion
-    // TODO: allow user-specified regex
     ProteaseDigestion digestion;
     if ((input_type == SeqType::protein) && ! enzyme.empty()) { digestion.setEnzyme(enzyme); }
+
+    // Configure RNA enzymatic digestion
+    const std::string rna_enzyme = getStringOption_("rnase");
+    RNaseDigestion rnase_digestion;
+    rnase_digestion.setEnzyme(rna_enzyme);
+    DecoyGenerator rna_decoy_generator;
     if (entrapment_ratio > 0)
     {
       // the entrapment shuffle keeps only K, R and P in place inside a peptide; for an enzyme with other cleavage
       // rules a shuffle can create or remove cleavage sites, so entrapment peptides are no longer mass-matched
       static const std::set<std::string> mass_matched_enzymes = {"Trypsin", "Trypsin/P", "Lys-C", "Lys-C/P", "Arg-C", "Arg-C/P"};
-      if (!mass_matched_enzymes.contains(enzyme))
+      if (! mass_matched_enzymes.contains(enzyme))
       {
         OPENMS_LOG_WARN << "Warning: entrapment sequences keep only K, R and P in place, which preserves the cleavage sites of "
                         << "Trypsin, Trypsin/P, Lys-C(/P) and Arg-C(/P). With enzyme '" << enzyme << "' the shuffle can create "
@@ -739,44 +773,23 @@ protected:
           }
           else if (input_type == SeqType::RNA)
           {
-            string quick_seq = decoy_entry.sequence;
-            bool five_p = (decoy_entry.sequence.front() == 'p');
-            bool three_p = (decoy_entry.sequence.back() == 'p');
-            if (five_p) // we don't want to reverse terminal phosphates
+            const NASequence sequence = NASequence::fromString(decoy_entry.sequence);
+            if (rna_enzyme != "no cleavage" && !sequence.empty())
             {
-              quick_seq.erase(0, 1);
+              const auto positions = rnase_digestion.getFragmentPositions(sequence);
+              if (std::all_of(positions.begin(), positions.end(), [](const auto& position) { return position.second == 1; }))
+              {
+                OPENMS_LOG_WARN << "RNase '" << rna_enzyme << "' produces only single-nucleotide fragments for RNA sequence '"
+                                << entry.identifier << "'; the decoy is identical to the target.\n";
+              }
             }
-            if (three_p) { quick_seq.pop_back(); }
-
-            vector<std::string> tokenized;
-            std::smatch m;
-            std::string pattern = R"([^\[]|(\[[^\[\]]*\]))";
-            std::regex re(pattern);
-
-            while (std::regex_search(quick_seq, m, re))
-            {
-              tokenized.emplace_back(m.str(0));
-              quick_seq = m.suffix();
-            }
-
-            if (shuffle)
-            {
-              shuffler.seed(repeat_seed);
-              shuffler.portable_random_shuffle(tokenized.begin(), tokenized.end());
-            }
-            else // reverse
-            {
-              reverse(tokenized.begin(), tokenized.end()); // reverse the tokens
-            }
-            if (five_p) // add back 5'
-            {
-              tokenized.insert(tokenized.begin(),std::string("p"));
-            }
-            if (three_p) // add back 3'
-            {
-              tokenized.emplace_back("p");
-            }
-            decoy_entry.sequence = ListUtils::concatenate(tokenized, "");
+            rna_decoy_generator.setSeed(repeat_seed);
+            const auto transformed = shuffle
+              ? rna_decoy_generator.shufflePeptides(sequence, rna_enzyme, max_attempts, identity_threshold,
+                                                    keep_terminal_nucleotides, keep_terminal_nucleotides)
+              : rna_decoy_generator.reversePeptides(sequence, rna_enzyme, keep_terminal_nucleotides,
+                                                    keep_terminal_nucleotides);
+            decoy_entry.sequence = transformed.toString();
           }
           else // protein input
           {

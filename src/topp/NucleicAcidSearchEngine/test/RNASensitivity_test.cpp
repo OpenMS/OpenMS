@@ -671,6 +671,41 @@ START_SECTION((graph routes retain multiple modifications and all six physical t
 }
 END_SECTION
 
+START_SECTION((each route search limit fails with its own reason and exports no candidates))
+{
+  const auto base = NASequence::fromString("ACUACUAG");
+  const auto modified = NASequence::fromString("[mA][mC][mU][mA]C[mU]AG");
+  const std::set<const Ribonucleotide*> mods {db->getRibonucleotide("mA"), db->getRibonucleotide("mC"), db->getRibonucleotide("mU")};
+  RNARouteCandidateGenerator::Options options;
+  options.max_modifications = 8;
+  options.max_completion_nodes = 1000000;
+  const auto spectrum = theory(modified);
+  const auto run = [&](const RNARouteCandidateGenerator::Options& run_options) {
+    return RNARouteCandidateGenerator({base}, mods, run_options).generate(spectrum, {modified.getMonoWeight()}, {}, true, 1);
+  };
+  const auto unlimited = run(options);
+  TEST_TRUE(unlimited.complete)
+  for (const auto& [field, reason] : std::vector<std::pair<Size RNARouteCandidateGenerator::Options::*, std::string>> {
+         {&RNARouteCandidateGenerator::Options::max_states, "graph:edge_limit"},
+         {&RNARouteCandidateGenerator::Options::max_candidates, "candidate_limit"},
+         {&RNARouteCandidateGenerator::Options::max_completion_nodes, "completion_node_limit"}})
+  {
+    auto limited_options = options;
+    limited_options.*field = 1;
+    const auto limited = run(limited_options);
+    TEST_FALSE(limited.complete)
+    TEST_STRING_EQUAL(limited.reason, reason)
+    TEST_TRUE(limited.candidates.empty())
+  }
+  auto state_limited = options; // the graph fits, the route states do not
+  state_limited.max_states = unlimited.graph_edges;
+  const auto limited = run(state_limited);
+  TEST_FALSE(limited.complete)
+  TEST_STRING_EQUAL(limited.reason, "route_state_limit")
+  TEST_TRUE(limited.candidates.empty())
+}
+END_SECTION
+
 START_SECTION((terminal-state masks restrict assignments per database entry and linkage modifications are rejected))
 {
   const auto base = NASequence::fromString("ACGUAGCUAG");

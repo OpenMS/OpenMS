@@ -44,6 +44,7 @@ public:
     Size max_unanchored_modifications = 25;
     Size max_length = 25;
     Size max_peaks = 200;
+    /// Minimum matched graph nodes of a route; at least 2, since spectra without graph edges yield no routes
     Size min_route_nodes = 2;
     Size max_states = 200000;
     Size max_completion_nodes = 5000000;

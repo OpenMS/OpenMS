@@ -84,7 +84,10 @@ export DOTNET_NOLOGO=1
 # and SQLite come from vcpkg (USE_EXTERNAL_SQLITECPP), as in the packages; opentims
 # links vcpkg's SQLite, so with the vendored copy libOpenMS would be linked against
 # two. The other libraries OpenMS vendors (USE_EXTERNAL_* OFF) stay vendored, as in
-# the earlier contrib-based wheels.
+# the earlier contrib-based wheels. onnxruntime (WITH_ONNX) provides the PeptDeep
+# predictors; ONNX Runtime is linked statically into libOpenMS like the other ports.
+# The PeptDeep models themselves are not put into the wheel: pyOpenMS downloads them
+# on first use (src/pyOpenMS/pyopenms/_peptdeep_models.py).
 #
 # ARROW_USE_STATIC is ON by default; it is spelled out because the standalone
 # pyOpenMS build that links _arrow_zerocopy against the same Arrow is configured
@@ -100,7 +103,8 @@ cmake -S . -B build \
   -DVCPKG_TARGET_TRIPLET="${triplet}" \
   -DVCPKG_HOST_TRIPLET="${triplet}" \
   -DVCPKG_INSTALLED_DIR="${src}/vcpkg_installed" \
-  -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;opentims;sqlitecpp" \
+  -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;opentims;sqlitecpp;onnxruntime" \
+  -DWITH_ONNX=ON \
   -DUSE_EXTERNAL_SQLITECPP=ON \
   -DVCPKG_INSTALL_OPTIONS="--clean-after-build" \
   -DARROW_USE_STATIC=ON \
