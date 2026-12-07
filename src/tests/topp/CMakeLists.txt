@@ -9429,6 +9429,13 @@ set_tests_properties("TOPP_NucleicAcidSearchEngine_background_builtin" PROPERTIE
 add_test("TOPP_NucleicAcidSearchEngine_oligo_fdr" ${TOPP_BIN_PATH}/NucleicAcidSearchEngine -test -in ${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.mzML.gz -database ${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.fasta -oligo:enzyme "no cleavage" -precursor:min_charge -2 -precursor:max_charge -3 -fdr:decoy_pattern DECOY_ -threads 1 -fdr:oligo_level -fdr:oligo_cutoff 0.05 -out ${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_oligo_fdr.tmp.mzTab)
 add_test("TOPP_NucleicAcidSearchEngine_oligo_fdr_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_oligo_fdr.tmp.mzTab -in2 ${DATA_DIR_TOPP}/NucleicAcidSearchEngine_oligo_fdr_out.mzTab -whitelist "ms_run[1]-location")
 set_tests_properties("TOPP_NucleicAcidSearchEngine_oligo_fdr_out" PROPERTIES DEPENDS "TOPP_NucleicAcidSearchEngine_oligo_fdr")
+# oligo-level FDR needs decoys, and its cutoff needs oligo-level FDR
+add_test("TOPP_NucleicAcidSearchEngine_oligo_fdr_no_decoys" ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/NucleicAcidSearchEngine;-test;-in;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.mzML.gz;-database;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.fasta;-oligo:enzyme;no cleavage;-fdr:oligo_level;-out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_oligo_fdr_no_decoys.tmp.mzTab"
+  -DEXPECTED_CODE=6 "-DEXPECTED_OUTPUT_REGEX='fdr:oligo_level' requires decoy sequences" -DABSENT_FILE=${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_oligo_fdr_no_decoys.tmp.mzTab -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+add_test("TOPP_NucleicAcidSearchEngine_oligo_cutoff_alone" ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/NucleicAcidSearchEngine;-test;-in;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.mzML.gz;-database;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.fasta;-oligo:enzyme;no cleavage;-fdr:decoy_pattern;DECOY_;-fdr:oligo_cutoff;0.05;-out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_oligo_cutoff_alone.tmp.mzTab"
+  -DEXPECTED_CODE=6 "-DEXPECTED_OUTPUT_REGEX='fdr:oligo_cutoff' requires 'fdr:oligo_level'" -DABSENT_FILE=${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_oligo_cutoff_alone.tmp.mzTab -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 # The one-spectrum fixture has too few decoys: rescoring falls back and must reproduce the native reference.
 add_test("TOPP_NucleicAcidSearchEngine_rescoring_fallback" ${CMAKE_COMMAND}
   "-DCOMMAND=${TOPP_BIN_PATH}/NucleicAcidSearchEngine;-test;-ini;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_1.ini;-in;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_1.mzML;-database;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_1.fasta;-out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_rescoring_fallback.tmp.mzTab;-rescoring:enable"
