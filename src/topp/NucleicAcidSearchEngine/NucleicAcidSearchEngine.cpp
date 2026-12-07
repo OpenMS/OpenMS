@@ -65,7 +65,6 @@
 
 
 #include <algorithm>
-#include <random>
 #include <iostream>
 #include <vector>
 #include <map>
@@ -113,13 +112,6 @@ For example, "mA?" stands for methyladenosine ("mA", see above) or 2'-O-methylad
 When using ambiguous modifications in a search, NucleicAcidSearchEngine can optionally try to assign the alternative that generates better a-B ion matches in a spectrum (see parameter @p modifications:resolve_ambiguities).
 
 
-During new database digestion, all target products are registered before decoys.
-Shared target/decoy products retain normal OpenMS labeling by default. Opt-in
-@p fdr:max_decoy_reshuffle_attempts uses portable, composition- and cleavage-preserving
-permutations with durable synthetic parent provenance; unresolved products remain shared.
-Reshuffled parent matches retain source coordinates and are marked as synthetic.
-Cached digests are reused as stored, without regenerating their decoys.
-
 Exact score ties at @p report:top_hits remain a complete group. Exported ties use
 the library's deterministic molecule, charge and adduct value order. A representative selected downstream
 is reproducible but does not establish unique modification localization.
@@ -131,6 +123,11 @@ median of finite observations when no valid positive intensity weights exist.
 <B>The command line parameters of this tool are:</B>
 @verbinclude TOPP_NucleicAcidSearchEngine.cli
 <B>INI file documentation of this tool:</B>
+Optional @p fdr:max_decoy_reshuffle_attempts repairs digested decoys that share an oligo with a target.
+Repairs preserve composition and cleavage positions and record the actual synthetic parent.
+The default of zero keeps shared products. A cached digest without a recorded repair policy
+is treated as a zero-attempt digest. Use the same attempt limit as the producer when replaying a repaired digest.
+
 @htmlinclude TOPP_NucleicAcidSearchEngine.html
 */
 
@@ -249,6 +246,21 @@ protected:
     registerTOPPSubsection_("preprocessing", "Spectrum preprocessing options");
     registerStringOption_("preprocessing:deisotoping", "<method>", "legacy", "Isotope removal: legacy spacing detector, none, or FLASHDeconv RNA averagine (profile or centroided input; requires ppm fragment tolerance)", false, true);
     setValidStrings_("preprocessing:deisotoping", {"legacy", "none", "flash"});
+    registerTOPPSubsection_("preprocessing:legacy", "Legacy isotope-spacing detector options");
+    registerIntOption_("preprocessing:legacy:min_isopeaks", "<num>", 3, "Minimum isotope peaks required for a legacy fragment charge assignment",
+                       false, true);
+    setMinInt_("preprocessing:legacy:min_isopeaks", 2);
+    setMaxInt_("preprocessing:legacy:min_isopeaks", 20);
+    registerDoubleOption_("preprocessing:legacy:mass_tolerance", "<ppm>", 0.0,
+                          "Legacy isotope-spacing tolerance in ppm; zero uses the fragment matching tolerance and unit", false, true);
+    setMinFloat_("preprocessing:legacy:mass_tolerance", 0.0);
+    registerFlag_("preprocessing:legacy:sum_intensities", "Sum assigned isotope-envelope intensities into each retained monoisotopic peak", true);
+    registerIntOption_("preprocessing:legacy:unknown_max_charge", "<num>", 0,
+                       "Optional maximum fragment charge for legacy isotope detection when precursor charge is unknown; zero preserves skipping "
+                       "this detection. Does not assign a precursor charge.",
+                       false, true);
+    setMinInt_("preprocessing:legacy:unknown_max_charge", 0);
+    setMaxInt_("preprocessing:legacy:unknown_max_charge", 20);
     registerTOPPSubsection_("preprocessing:flash", "FLASHDeconv RNA isotope detection options");
     registerDoubleOption_("preprocessing:flash:min_cos", "<value>", 0.85, "Minimum charge-specific RNA averagine isotope cosine", false, true);
     setMinFloat_("preprocessing:flash:min_cos", 0.5);
@@ -337,13 +349,14 @@ protected:
     setMaxFloat_("report:require_coverage", 1.0);
 
     registerTOPPSubsection_("fdr", "False Discovery Rate options");
+    registerIntOption_("fdr:max_decoy_reshuffle_attempts", "<num>", 0,
+                       "Maximum attempts to repair a shared target/decoy digestion product while preserving composition and cleavage. Zero leaves shared products unchanged. A cached digest requires the attempt limit used to generate it.", false, true);
+    setMinInt_("fdr:max_decoy_reshuffle_attempts", 0);
     registerStringOption_("fdr:decoy_pattern", "<string>", "", "std::string used as part of the accession to annotate decoy sequences (e.g. 'DECOY_'). Leave empty to skip the FDR/q-value calculation.", false);
     registerDoubleOption_("fdr:cutoff", "<value>", 1.0, "Cut-off for FDR filtering; search hits with higher q-values will be removed", false);
     setMinFloat_("fdr:cutoff", 0.0);
     setMaxFloat_("fdr:cutoff", 1.0);
     registerFlag_("fdr:remove_decoys", "Do not score hits to decoy sequences and remove them when filtering");
-    registerIntOption_("fdr:max_decoy_reshuffle_attempts", "<num>", 0, "Opt-in maximum portable, composition/cleavage-preserving reshuffle attempts for shared target/decoy products. Default 0 preserves shared labeling; unresolved products remain shared. Cached products are reused as stored; an explicitly incompatible setting requires a fresh digest", false, true);
-    setMinInt_("fdr:max_decoy_reshuffle_attempts", 0);
   }
 
   // relevant information about an MS2 precursor ion
@@ -464,14 +477,32 @@ protected:
     return count;
   }
 
+  /// @brief Register a digestion product with its original parent coordinates and neighbors.
+  void registerDigestedOligo_(IdentificationData& id_data,
+                             IdentificationData::ParentSequenceRef parent_ref,
+                             const NASequence& parent,
+                             const RNaseDigestion::DigestionProduct& product) const
+  {
+    IdentificationData::IdentifiedOligo oligo(product.fragment);
+    const Size start = product.position.first;
+    const Size end = start + product.position.second;
+    IdentificationData::ParentMatch match(start, end - 1);
+    match.left_neighbor = start > 0 ? parent[start - 1]->getCode() :
+      std::string(1, IdentificationData::ParentMatch::LEFT_TERMINUS);
+    match.right_neighbor = end < parent.size() ? parent[end]->getCode() :
+      std::string(1, IdentificationData::ParentMatch::RIGHT_TERMINUS);
+    oligo.parent_matches[parent_ref].insert(match);
+    id_data.registerIdentifiedOligo(oligo);
+  }
+
+
   /// @brief Seed collision retries from sequence values rather than process state.
   UInt64 stableHash64_(const std::string& input) const
   {
     const UInt64 fnv_offset = 1469598103934665603ULL;
     const UInt64 fnv_prime = 1099511628211ULL;
     UInt64 hash = fnv_offset;
-    const std::string text = input;
-    for (unsigned char c : text)
+    for (unsigned char c : input)
     {
       hash ^= static_cast<UInt64>(c);
       hash *= fnv_prime;
@@ -505,7 +536,7 @@ protected:
       attempts_used = attempt;
       DecoyGenerator generator;
       generator.setSeed(stableHash64_(original.toString()) ^ (0x9e3779b97f4a7c15ULL + attempt));
-      const auto candidate = generator.shufflePeptides(original, rnase, 1, 0.99);
+      const auto candidate = generator.shufflePeptides(original, rnase, 1, 1.0);
       if (target_oligos.count(candidate)) continue;
       if (!parent.empty())
       {
@@ -640,7 +671,9 @@ protected:
     bool keep_only_deisotoped = false,
     Size min_isopeaks = 3,
     Size max_isopeaks = 10,
-    bool make_single_charged = true)
+    bool make_single_charged = true,
+                                           bool annotate_charge = false,
+                                           bool sum_intensities = false)
   {
     if (in.empty()) return;
 
@@ -673,12 +706,13 @@ protected:
             double expected_mz = current_mz + i * Constants::C13C12_MASSDIFF_U / abs(q);
             Size p = old_spectrum.findNearest(expected_mz);
             double tolerance_dalton = fragment_unit_ppm ? fragment_tolerance * old_spectrum[p].getPosition()[0] * 1e-6 : fragment_tolerance;
-            if (fabs(old_spectrum[p].getPosition()[0] - expected_mz) > tolerance_dalton) // test for missing peak
+            // Duplicate m/z values can make findNearest select an earlier seed.
+            // An envelope must start at the current seed and then advance to
+            // distinct observed peaks for later isotope positions.
+            if (p < current_peak || fabs(old_spectrum[p].getPosition()[0] - expected_mz) > tolerance_dalton
+                || (! extensions.empty() && p <= extensions.back()))
             {
-              if (i < min_isopeaks)
-              {
-                has_min_isopeaks = false;
-              }
+              if (extensions.size() < min_isopeaks) { has_min_isopeaks = false; }
               break;
             }
             else
@@ -704,7 +738,7 @@ protected:
             }
           }
 
-          if (has_min_isopeaks)
+          if (has_min_isopeaks && extensions.size() >= min_isopeaks)
           {
             //cout << "min peaks at " << current_mz << " " << " extensions: " << extensions.size() << endl;
             mono_isotopic_peak[current_peak] = q;
@@ -718,7 +752,22 @@ protected:
       }
     }
 
+    std::vector<double> feature_intensities(feature_number, 0.0);
+    if (sum_intensities)
+    {
+      for (Size i = 0; i < old_spectrum.size(); ++i)
+      {
+        if (features[i] >= 0) { feature_intensities[features[i]] += old_spectrum[i].getIntensity(); }
+      }
+    }
     in.clear(false);
+    MSSpectrum::IntegerDataArray charge_labels;
+    charge_labels.setName("NASE:legacy_fragment_charge");
+    const auto append = [&](const Peak1D& peak, Int charge, Size index) {
+      in.push_back(peak);
+      if (sum_intensities && charge != 0) { in.back().setIntensity(feature_intensities[features[index]]); }
+      if (annotate_charge) { charge_labels.push_back(make_single_charged && charge != 0 ? 1 : std::abs(charge)); }
+    };
     for (Size i = 0; i != old_spectrum.size(); ++i)
     {
       Int z = mono_isotopic_peak[i];
@@ -731,8 +780,7 @@ protected:
 
         // if already single charged or no decharging selected keep peak as it is
         if (!make_single_charged)
-        {
-          in.push_back(old_spectrum[i]);
+        { append(old_spectrum[i], z, i);
         }
         else // make singly charged
         {
@@ -746,7 +794,7 @@ protected:
           {
             p.setMZ(p.getMZ() * z - (z - 1) * Constants::PROTON_MASS_U);
           }
-          in.push_back(p);
+          append(p, z, i);
         }
       }
       else
@@ -754,7 +802,7 @@ protected:
         // keep all unassigned peaks
         if (features[i] < 0)
         {
-          in.push_back(old_spectrum[i]);
+          append(old_spectrum[i], 0, i);
           continue;
         }
 
@@ -762,8 +810,7 @@ protected:
         if (z != 0)
         {
           if (!make_single_charged)
-          {
-            in.push_back(old_spectrum[i]);
+          { append(old_spectrum[i], z, i);
           }
           else // make singly charged
           {
@@ -777,11 +824,13 @@ protected:
             {
               p.setMZ(p.getMZ() * z - (z - 1) * Constants::PROTON_MASS_U);
             }
-            in.push_back(p);
+            append(p, z, i);
           }
         }
       }
     }
+
+    if (annotate_charge) { in.getIntegerDataArrays().push_back(std::move(charge_labels)); }
 
     in.sortByPosition();
   }
@@ -832,7 +881,12 @@ protected:
     }
   }
 
-  void preprocessSpectra_(PeakMap& exp, double fragment_mass_tolerance, bool fragment_mass_tolerance_unit_ppm, bool single_charge_spectra, bool negative_mode, Int min_charge, Int max_charge, bool include_unknown_charge, bool use_window_mower, double window_size, int window_peakcount, const std::string& window_movetype, bool use_nlargest, int nlargest_n, bool remove_precursor, double precursor_mass_tolerance, bool precursor_tolerance_ppm, int precursor_peak_isotopes, const std::string& deisotoping, double flash_min_cos, double flash_min_snr)
+  void preprocessSpectra_(PeakMap& exp, double fragment_mass_tolerance, bool fragment_mass_tolerance_unit_ppm, bool single_charge_spectra, bool negative_mode, Int min_charge, Int max_charge, bool include_unknown_charge, bool use_window_mower, double window_size, int window_peakcount, const std::string& window_movetype, bool use_nlargest, int nlargest_n, bool remove_precursor, double precursor_mass_tolerance, bool precursor_tolerance_ppm, int precursor_peak_isotopes, const std::string& deisotoping, double flash_min_cos, double flash_min_snr,
+                          bool annotate_legacy_charge = false,
+                          Size legacy_min_isopeaks = 3,
+                          double legacy_mass_tolerance = 0.0,
+                          bool legacy_sum_intensities = false,
+                          Size legacy_unknown_max_charge = 0)
   {
     // filter MS2 map
     // remove 0 intensities
@@ -886,6 +940,7 @@ protected:
          ++exp_index)
     {
       MSSpectrum& spec = exp[exp_index];
+      spec.removeMetaValue("legacy_unknown_fragment_charge_bound");
       // Keep the post-ThresholdMower base peak as the normalization divisor.
       // FLASH must see raw intensities; native IDs need not be unique or present.
       double normalization_scale = 0.0;
@@ -994,7 +1049,14 @@ protected:
       // @TODO: what happens here if "precursor_charge" is zero?
       if (deisotoping == "legacy")
       {
-        deisotopeAndSingleChargeMSSpectrum_(spec, coef, coef * precursor_charge, fragment_mass_tolerance, fragment_mass_tolerance_unit_ppm, false, 3, 20, single_charge_spectra);
+        // Fragment isotope spacings can establish their own charges while the
+        // precursor charge remains unknown. The opt-in bound limits these tests.
+        const Int fragment_charge_bound = precursor_charge ? precursor_charge : Int(legacy_unknown_max_charge);
+        if (! precursor_charge && fragment_charge_bound) { spec.setMetaValue("legacy_unknown_fragment_charge_bound", fragment_charge_bound); }
+        deisotopeAndSingleChargeMSSpectrum_(spec, coef, coef * fragment_charge_bound,
+                                            legacy_mass_tolerance > 0 ? legacy_mass_tolerance : fragment_mass_tolerance,
+                                            legacy_mass_tolerance > 0 || fragment_mass_tolerance_unit_ppm, false, legacy_min_isopeaks, 20,
+                                            single_charge_spectra, annotate_legacy_charge, legacy_sum_intensities);
       }
       else if (flash && (spec.getPrecursors()[0].getCharge() != 0 || include_unknown_charge))
       {
@@ -1192,11 +1254,11 @@ protected:
   void postProcessHits_(const PeakMap& exp,
                         vector<HitsByScore>& annotated_hits,
                         IdentificationData& id_data,
-                        bool negative_mode)
+                        bool negative_mode,
+                        IdentificationData::InputFileRef file_ref,
+                        IdentificationData::ScoreTypeRef score_ref)
   {
-    IdentificationData::InputFileRef file_ref = id_data.getInputFiles().begin();
-    IdentificationData::ScoreTypeRef score_ref =
-      id_data.getScoreTypes().begin();
+    // Use the current run references; cached entries may sort before them.
 
 // @TODO: change OpenMP schedule from default ("static") to "dynamic"/"guided"?
 #pragma omp parallel for
@@ -1752,7 +1814,7 @@ protected:
     // processing software meta data:
     const std::string scoring_method = getStringOption_("scoring:method");
     IdentificationData::ScoreType score(scoring_method == "mvh" ? "MVH score" : "hyperscore", true);
-    IdentificationData::ScoreTypeRef hyperscore_ref =
+    IdentificationData::ScoreTypeRef search_score_ref =
       id_data.registerScoreType(score);
     CVTerm qvalue("MS:1002354", "PSM-level q-value", "MS");
     score = IdentificationData::ScoreType(qvalue, false);
@@ -1762,13 +1824,19 @@ protected:
     // in test mode just overwrite with a generic version:
     if (test_mode_) software.setVersion("test");
     // @TODO: which should be the "primary" (first) score?
-    software.assigned_scores.push_back(hyperscore_ref);
+    software.assigned_scores.push_back(search_score_ref);
     software.assigned_scores.push_back(qvalue_ref);
     IdentificationData::ProcessingSoftwareRef software_ref =
       id_data.registerProcessingSoftware(software);
     // @TODO: add suitable data processing action
     IdentificationData::ProcessingStep step(software_ref, {file_ref});
     step.actions.insert(DataProcessing::IDENTIFICATION);
+    constexpr const char* repair_policy_key = "digestion:max_decoy_reshuffle_attempts";
+    const Int repair_attempts = getIntOption_("fdr:max_decoy_reshuffle_attempts");
+    if (repair_attempts > 0)
+    {
+      step.setMetaValue(repair_policy_key, repair_attempts);
+    }
     IdentificationData::ProcessingStepRef step_ref;
 
     // get digested sequences:
@@ -1780,9 +1848,6 @@ protected:
       search_param.digestion_enzyme = configured_enzyme;
       search_param.min_length = getIntOption_("oligo:min_size");
       search_param.max_length = getIntOption_("oligo:max_size");
-      const Size max_decoy_reshuffle_attempts = static_cast<Size>(getIntOption_("fdr:max_decoy_reshuffle_attempts"));
-      search_param.setMetaValue("digestion:max_decoy_reshuffle_attempts", static_cast<int>(max_decoy_reshuffle_attempts));
-      search_param.setMetaValue("digestion:decoy_reshuffle_protocol", "cleavage_preserving_portable_v1");
       IdentificationData::SearchParamRef search_ref =
         id_data.registerDBSearchParam(search_param);
       step_ref = id_data.registerProcessingStep(step, search_ref);
@@ -1804,90 +1869,76 @@ protected:
       OPENMS_LOG_INFO << "Performing in-silico digestion..." << endl;
       IdentificationDataConverter::importSequences(
         id_data, fasta_db, IdentificationData::MoleculeType::RNA, decoy_pattern);
-      Size decoy_collisions = 0;
-      Size decoy_resolved = 0;
-      Size decoy_unresolved = 0;
-      Size decoy_max_attempts_reached = 0;
-      set<NASequence> target_oligos;
-
-      vector<IdentificationData::ParentSequenceRef> target_parents, decoy_parents;
-      for (IdentificationData::ParentSequenceRef parent_ref =
-             id_data.getParentSequences().begin();
+      // Fixed internal modifications affect RNase cleavage. Terminal fixed
+      // modifications are applied to each resulting oligo during candidate expansion.
+      set<ConstRibonucleotidePtr> internal_fixed;
+      for (auto* mod : fixed_modifications)
+      {
+        if (mod->getTermSpecificity() == Ribonucleotide::ANYWHERE)
+        {
+          internal_fixed.insert(mod);
+        }
+      }
+      // Defer decoys only for opt-in repair, until all targets have been registered.
+      struct DecoyProducts
+      {
+        IdentificationData::ParentSequenceRef parent_ref;
+        NASequence parent;
+        vector<RNaseDigestion::DigestionProduct> products;
+      };
+      vector<DecoyProducts> deferred_decoys;
+      for (auto parent_ref = id_data.getParentSequences().begin();
            parent_ref != id_data.getParentSequences().end(); ++parent_ref)
       {
         if (parent_ref->molecule_type != IdentificationData::MoleculeType::RNA)
         {
           continue;
         }
-        if (parent_ref->is_decoy)
-        {
-          decoy_parents.push_back(parent_ref);
-        }
-        else
-        {
-          target_parents.push_back(parent_ref);
-        }
-      }
-
-      // Internal fixed modifications are shared by all parents in this digest.
-      set<ConstRibonucleotidePtr> internal_fixed;
-      for (auto* mod : fixed_modifications)
-      {
-        if (mod->getTermSpecificity() == Ribonucleotide::ANYWHERE) internal_fixed.insert(mod);
-      }
-      const auto digest_and_register_parent = [&](IdentificationData::ParentSequenceRef parent_ref)
-      {
+        const bool defer_decoy = repair_attempts > 0 && parent_ref->is_decoy;
         NASequence parent = NASequence::fromString(parent_ref->sequence);
         ModifiedNASequenceGenerator::applyFixedModifications(internal_fixed, parent);
         vector<RNaseDigestion::DigestionProduct> products;
-        // This API already delegates to normal digestion when the groups are empty.
         digestor.digestWithCleavageSensitiveMods(parent, cleavage_sensitive_groups,
           max_variable_mods_per_oligo, products, min_oligo_length, max_oligo_length);
         for (const auto& product : products)
         {
-          registerDigestedOligo_(id_data, parent_ref, parent, product.position, product.fragment,
-            target_oligos, max_decoy_reshuffle_attempts, decoy_collisions, decoy_resolved,
-            decoy_unresolved, decoy_max_attempts_reached, digestor.getEnzymeName());
+          if (defer_decoy) break;
+          registerDigestedOligo_(id_data, parent_ref, parent, product);
         }
-      };
-
-      if (!cleavage_sensitive_modifications.empty())
-      {
-        OPENMS_LOG_INFO
-          << "Applying cleavage-sensitive variable modifications during digestion..."
-          << endl;
-      }
-
-      for (IdentificationData::ParentSequenceRef parent_ref : target_parents)
-      {
-        digest_and_register_parent(parent_ref);
-      }
-      for (IdentificationData::ParentSequenceRef parent_ref : decoy_parents)
-      {
-        digest_and_register_parent(parent_ref);
-      }
-
-      if (decoy_collisions > 0)
-      {
-        OPENMS_LOG_INFO << "Detected " << decoy_collisions
-                        << " decoy oligo collisions with target oligos after digestion; "
-                        << decoy_resolved << " resolved by reshuffling (max "
-                        << max_decoy_reshuffle_attempts << " attempts)."
-                        << endl;
-        if (decoy_max_attempts_reached > 0)
+        if (defer_decoy)
         {
-          OPENMS_LOG_WARN
-            << "Reached the maximum number of decoy reshuffle attempts ("
-            << max_decoy_reshuffle_attempts << ") for "
-            << decoy_max_attempts_reached
-            << " colliding decoy oligo(s)." << endl;
+          deferred_decoys.push_back({parent_ref, std::move(parent), std::move(products)});
         }
-        if (decoy_unresolved > 0)
+      }
+
+      if (!deferred_decoys.empty())
+      {
+        // Deferred route scaffolds need their original parent for placement-time validation.
+        if (step.metaValueExists("digestion:placement_model"))
         {
-          OPENMS_LOG_INFO << "Retaining " << decoy_unresolved
-                          << " shared target+decoy oligo product(s) after "
-                          << max_decoy_reshuffle_attempts
-                          << " reshuffle attempts." << endl;
+          OPENMS_LOG_ERROR << "Decoy repair requires an enumerated digest. Disable the repair option for deferred route searches.\n";
+          return ILLEGAL_PARAMETERS;
+        }
+        set<NASequence> target_oligos;
+        for (const auto& oligo : id_data.getIdentifiedOligos())
+        {
+          target_oligos.insert(oligo.sequence);
+        }
+        Size collisions = 0, resolved = 0, unresolved = 0, exhausted = 0;
+        for (const auto& [parent_ref, parent, products] : deferred_decoys)
+        {
+          for (const auto& product : products)
+          {
+            registerDigestedOligo_(id_data, parent_ref, parent, product.position, product.fragment,
+                                   target_oligos, repair_attempts, collisions, resolved, unresolved, exhausted,
+                                   digestor.getEnzymeName());
+          }
+        }
+        if (collisions)
+        {
+          OPENMS_LOG_INFO << "Decoy oligo collisions: " << collisions << "; repaired: " << resolved
+                          << "; retained as shared: " << unresolved << " (" << exhausted
+                          << " exhausted the attempt limit).\n";
         }
       }
 
@@ -1909,32 +1960,29 @@ protected:
 
       IdentificationData::SearchParamRef search_ref =
         id_data.getDBSearchParams().begin();
-      const std::string setting = "fdr:max_decoy_reshuffle_attempts";
-      const bool explicitly_supplied = isOptionExplicitlySet_(setting);
-      const bool known_policy = search_ref->metaValueExists("digestion:max_decoy_reshuffle_attempts") &&
-        search_ref->metaValueExists("digestion:decoy_reshuffle_protocol");
-      if (explicitly_supplied && (!known_policy ||
-          static_cast<int>(search_ref->getMetaValue("digestion:max_decoy_reshuffle_attempts")) != getIntOption_(setting) ||
-          search_ref->getMetaValue("digestion:decoy_reshuffle_protocol").toString() != "cleavage_preserving_portable_v1"))
-      {
-        OPENMS_LOG_ERROR << "The explicitly requested decoy reshuffle setting does not match the cached digestion provenance (or the legacy policy is unknown). Generate a fresh digest to apply it.\n";
-        return ILLEGAL_PARAMETERS;
-      }
-      if (!known_policy)
-      {
-        OPENMS_LOG_WARN << "Cached digestion has no recorded decoy reshuffle policy; reusing its products as stored.\n";
-      }
-      else
-      {
-        OPENMS_LOG_INFO << "Reusing cached decoy digestion policy: "
-                        << search_ref->getMetaValue("digestion:decoy_reshuffle_protocol") << ", max attempts "
-                        << search_ref->getMetaValue("digestion:max_decoy_reshuffle_attempts") << ".\n";
-      }
       search_param.digestion_enzyme = search_ref->digestion_enzyme;
       cleavage_sensitive_groups = {};
       cleavage_sensitive_modifications.clear();
       cleavage_sensitive_mod_codes.clear();
       post_digest_variable_modifications = variable_modifications;
+      // The digest's processing step owns the policy. A legacy digest has zero attempts.
+      bool recorded_policy = false;
+      for (const auto& cached_step : id_data.getProcessingSteps())
+      {
+        if (!cached_step.metaValueExists(repair_policy_key)) continue;
+        recorded_policy = true;
+        const auto& value = cached_step.getMetaValue(repair_policy_key);
+        if (value.valueType() != DataValue::INT_VALUE || static_cast<Int64>(value) != repair_attempts)
+        {
+          OPENMS_LOG_ERROR << "Decoy reshuffle attempt limit does not match the cached digest. Generate a fresh digest to change it.\n";
+          return ILLEGAL_PARAMETERS;
+        }
+      }
+      if (!recorded_policy && repair_attempts > 0)
+      {
+        OPENMS_LOG_ERROR << "The cached digest has zero decoy reshuffle attempts. Generate a fresh digest to enable repair.\n";
+        return ILLEGAL_PARAMETERS;
+      }
       if (search_ref->digestion_enzyme)
       {
         RNaseDigestion cleavage_sensitive_digestor;
@@ -2014,7 +2062,9 @@ protected:
                        use_nlargest, nlargest_n,
                        remove_precursor, precursor_mass_tolerance,
                        precursor_tolerance_ppm, precursor_peak_isotopes,
-                       deisotoping, flash_min_cos, flash_min_snr);
+                       deisotoping, flash_min_cos, flash_min_snr, false,
+                       getIntOption_("preprocessing:legacy:min_isopeaks"), getDoubleOption_("preprocessing:legacy:mass_tolerance"),
+                       getFlag_("preprocessing:legacy:sum_intensities"), getIntOption_("preprocessing:legacy:unknown_max_charge"));
     const std::string out_preprocessed = getStringOption_("out_preprocessed");
     if (!out_preprocessed.empty())
     {
@@ -2337,7 +2387,7 @@ protected:
     }
 
     progresslogger.startProgress(0, 1, "post-processing search hits...");
-    postProcessHits_(spectra, annotated_hits, id_data, negative_mode);
+    postProcessHits_(spectra, annotated_hits, id_data, negative_mode, file_ref, search_score_ref);
     progresslogger.endProgress();
     OPENMS_LOG_INFO << "Identified spectra: " << id_data.getObservations().size()
                     << endl;

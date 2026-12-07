@@ -49,6 +49,14 @@ namespace OpenMS
    * export mode FRAME only (as BrukerTimsImagingFile does); the other modes and the DIA streaming
    * functions throw Exception::InvalidFileType for them.
    *
+   * The spectra of MALDI runs (TDF and TSF data) get the spot name of MaldiFrameInfo (SpotName) as the
+   * MetaValue "maldi_spot_id", which the mzML and imzML writers write as the spotID attribute of the
+   * spectrum (and the mzML reader reads back). A spectrum gets the spot of the frame its native ID names. A DDA MS2
+   * spectrum can combine precursor evidence from several frames, so its native ID names the first frame of its
+   * precursor. This first-frame interpretation is specific to DDA. The DIA streaming API does not attach MALDI spot
+   * metadata. For frame-aggregated DIA spectra from load() or transform(), the output is associated with the frame
+   * named by its native ID; no DIA MALDI data is known, so this mapping is unvalidated.
+   *
    * In FRAME export mode, raw TOF indices and intensities are returned without
    * any signal processing. TOF-to-m/z and scan-to-IM conversions are applied,
    * but no smoothing or centroiding is performed.
@@ -84,9 +92,8 @@ namespace OpenMS
    * spectrum, which the acquisition stored centroided, without ion mobility. The spectra of MS/MS frames (any
    * MsMsType but 0) are MS2 spectra with the precursor of FrameMsMsInfo (trigger m/z, isolation width, charge; the
    * collision energy as the meta value "collision energy" in eV, as for DDA-PASEF; CID). Spectra of MALDI runs get
-   * the spot name of MaldiFrameInfo as the MetaValue "maldi_spot_id", as the mzML reader stores the spotID of a
-   * spectrum. The native IDs are "frame=<id>" (Bruker TSF nativeID format). m/z comes from the same calibrations as
-   * for TDF data (see tims_calibration_strategy).
+   * their spot name as for TDF data (see above). The native IDs are "frame=<id>" (Bruker TSF nativeID format). m/z
+   * comes from the same calibrations as for TDF data (see tims_calibration_strategy).
    *
    * The ion mobility options do not apply to TSF data: load() and transform() throw Exception::InvalidParameter if
    * any of them differs from its default (im_min/im_max, the centroiding, isotopic prefilter and frame aggregation
@@ -114,6 +121,32 @@ namespace OpenMS
                                            ///< (feature detection, quantification): the MS2 frames are then
                                            ///< not decoded and, for DDA, the precursor table is not read.
                                            ///< Affects all export modes.
+
+      /// Threads that decode the DIA-PASEF MS2 frames of loadDIAStreaming() ahead, in parallel (each with its
+      /// own decompression context). 0: up to 4, as the other parallel loaders; 1: serial. An explicit value is
+      /// used as it is, beyond 4 and omp_get_max_threads() (at most 256, the frames of a batch). The spectra and
+      /// their order do not depend on it. Called from within a parallel region, the frames are decoded serially;
+      /// dia_ms2_parallel_for lets the threads of the caller do the work instead.
+      int dia_ms2_decode_threads = 0;
+
+      /// Threads that decode ahead, in parallel, the MS1 frames that become spectra as they are (not aggregated
+      /// with neighbours, not centroided) in the spectrum export modes of load() and transform() and in
+      /// loadDIAStreaming(). 0: up to 4; 1: serial; an explicit value is used as it is, beyond 4 and
+      /// omp_get_max_threads(). The spectra and their order do not depend on it. Export mode FRAME decodes its MS1
+      /// and MS2 frames together with up to 4 threads.
+      int ms1_decode_threads = 0;
+
+      /// Instead of a team of its own: loadDIAStreaming() calls it once per batch of up to 256 MS2 frames, and it
+      /// has to call body(i, slot) exactly once for every i in [0, n), in parallel as the caller sees fit, and
+      /// return only after every call of body has returned. slot has to be less than dia_ms2_parallel_for_slots
+      /// (at least 1) and unique among the calls running at the same time (e.g. the caller's thread number). For
+      /// a caller already in a parallel region whose threads should do the work rather than a nested team. body
+      /// does not throw: an error in the data is reported once the loop has returned (that of the first frame, as
+      /// without threads), as are the errors of the loop (Exception::InvalidParameter): a slot out of range or in
+      /// use by another call, and an index called twice or left out. An exception of the function itself leaves
+      /// loadDIAStreaming() as it is. Ignored with the converters of the Bruker SDK, which decode serially.
+      std::function<void(long n, const std::function<void(long i, int slot)>& body)> dia_ms2_parallel_for;
+      int dia_ms2_parallel_for_slots = 0; ///< number of slots of dia_ms2_parallel_for; 0 counts as 1
 
       /// Frame ID range filter (inclusive). Only frames with
       /// frame_id_min <= Id <= frame_id_max are read; all peak data for frames
@@ -345,7 +378,10 @@ namespace OpenMS
     DIAStreamingMetadata readDIAMetadata(const std::string& path, ExperimentalSettings& exp_settings,
                                          const Config& config);
 
-    /// Stream DIA spectra to a consumer one-at-a-time without accumulating.
+    /// Stream DIA spectra to a consumer one at a time, without accumulating the run.
+    /// With more than one decoding thread (Config::dia_ms2_decode_threads, Config::dia_ms2_parallel_for), the MS2
+    /// spectra of up to 256 frames of a window group are held at a time, so memory grows with the number of peaks
+    /// per frame (sample load), not with the length of the run.
     /// MS2 spectra are always raw (no aggregation/denoising/centroiding).
     /// MS1 centroiding respects the Config settings.
     void loadDIAStreaming(const std::string& path, FullSwathFileConsumer& consumer);

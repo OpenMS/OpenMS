@@ -130,7 +130,9 @@ public:
     std::string getToolPrefix() const;
 
     /// Returns a link to the documentation of the tool (accessible on our servers and only after inclusion in the nightly branch or a release).
-    std::string getDocumentationURL() const;
+    /// Virtual so that a tool outside the OpenMS release can point --help and its CTD at its own documentation:
+    /// the default URL is the OpenMS documentation page of the tool, which does not exist for it.
+    virtual std::string getDocumentationURL() const;
 
     /// The latest and greatest OpenMS citation
     static const Citation cite_openms;
@@ -427,6 +429,7 @@ protected:
       @param[in] tags A list of tags, extending/omitting automated checks on the input file (e.g. when its an executable)
                       Valid tags: @em 'skipexists' - will prevent checking if the given file really exists (useful for partial paths, e.g. in OpenMS/share/... which will be resolved by the TOPP tool internally)
                                   @em 'is_executable' - checks existence of the file first using its actual value, and upon failure also using the PATH environment (and common exe file endings on Windows, e.g. .exe and .bat).
+                                  @em 'remote' - a remote location (http://, https://, ftp:// or s3://, see FileHandler::isRemote()) is accepted in place of a file: it is not checked for existence, and its format is taken from its name. For tools whose reader streams remote data (e.g. MzMLFile).
     */
     void registerInputFile_(const std::string& name, const std::string& argument, const std::string& default_value, const std::string& description, bool required = true, bool advanced = false, const StringList& tags = StringList());
 
@@ -600,6 +603,7 @@ protected:
        @param[in] tags A list of tags, extending/omitting automated checks on the input file (e.g. when its an executable)
                        Valid tags: 'skipexists' - will prevent checking if the given file really exists (useful for partial paths, e.g. in OpenMS/share/... which will be resolved by the TOPP tool internally)
                                    'is_executable' - checks existence of the file using the PATH environment (and common exe file endings on Windows, e.g. .exe and .bat).
+                                   'remote' - a remote location (http://, https://, ftp:// or s3://, see FileHandler::isRemote()) is accepted in place of a file: it is not checked for existence, and its format is taken from its name. For tools whose reader streams remote data (e.g. MzMLFile).
        */
     void registerInputFileList_(const std::string& name, const std::string& argument, const StringList& default_value, const std::string& description, bool required = true, bool advanced = false, const StringList& tags = StringList());
 
@@ -738,19 +742,6 @@ protected:
       Returns a Param that contains everything you can get by the getParamAs...() methods.
     */
     Param const& getParam_() const;
-
-    /**
-      @brief Query whether an option occurs in the input providers before tool defaults are applied.
-
-      Checks the command line, tool-instance INI section, tool-specific common
-      section and common section. A supplied value equal to the default still
-      counts as supplied. JSON configuration loading prepopulates its provider
-      with defaults, so those entries conservatively count as configured too.
-
-      @param[in] name Option name without a command-line dash or tool prefix
-      @return True if an input provider contains the option
-    */
-    bool isOptionExplicitlySet_(const std::string& name) const;
 
     /**
       @brief Checks top-level entries of @p param according to the information during registration

@@ -16,6 +16,7 @@
 #include <OpenMS/DATASTRUCTURES/RegularExpression.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/CONCEPT/HashUtils.h>
 
 #include <chrono>
 #include <algorithm>
@@ -102,6 +103,7 @@ namespace
       preserve_terminal_context(after, false);
     }
     NASequence result = rna;
+    Size above_identity_target = 0;
     for (const auto& [start, length] : positions)
     {
       const auto fragment = rna.getSubsequence(start, length);
@@ -118,7 +120,8 @@ namespace
       NASequence best = fragment;
       double best_identity = 1.0;
       const int budget = shuffle ? max_attempts : 1;
-      Math::RandomShuffler product_shuffler(seed);
+      // Identical products take the same shuffle, with independent seeds for different sequences.
+      Math::RandomShuffler product_shuffler(seed ^ fnv1a_hash_string(fragment.toString()));
       for (int attempt = 0; attempt < budget && movable.size() > 1; ++attempt)
       {
         auto permutation = residues;
@@ -139,11 +142,16 @@ namespace
       }
       if (shuffle && max_attempts > 0 && best_identity > identity_threshold)
       {
-        OPENMS_LOG_WARN << "RNA decoy product '" << fragment.toString() << "' did not reach the best-effort identity target "
-                        << identity_threshold << " within " << max_attempts << " attempts (best " << best_identity
-                        << "); composition and modifications are retained.\n";
+        ++above_identity_target;
       }
       for (Size i = 0; i < length; ++i) result[start + i] = best[i];
+    }
+    if (above_identity_target > 0)
+    {
+      OPENMS_LOG_WARN << above_identity_target << " of " << positions.size()
+                      << " RNA decoy products stayed above the best-effort identity target "
+                      << identity_threshold << " after up to " << max_attempts
+                      << " attempts; composition and modifications are retained.\n";
     }
     if (digestor.getFragmentPositions(result) != positions)
     {

@@ -13,6 +13,7 @@
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
+#include <OpenMS/METADATA/ProteinIdentification.h>
 
 #include <functional>
 #include <memory>
@@ -69,9 +70,12 @@ namespace OpenMS
     at the call site if parallelism is required.
 
     @section reproducibility Reproducibility
-    Results are reproducible given the same seed, thread count, and input
-    ordering. Changing the thread count can perturb results because of
-    FeatureMemoryPool allocation ordering.
+    Results are reproducible given the same seed, parameters and input
+    order. They do not depend on the number of threads (num_threads): the
+    folds and (Cpos, Cneg) pairs are trained on their own, the sorts use total
+    orders, and the solvers add their partial sums in a fixed order (class test
+    "num_threads does not change the results"). The order of the input rows
+    can change results slightly (class test "input-order invariance").
 
     @see PSM rescoring example: PercolatorAdapter / ProSE.
     @see Transition rescoring example: OpenSwath layer (to be added when needed).
@@ -337,6 +341,28 @@ namespace OpenMS
       @throws Exception::UnableToCreateFile if @p filename can't be written
     */
     void storeWeights(const std::string& filename) const;
+
+    /// The search engine version that markRescoredRuns() records for the Percolator built into OpenMS
+    static constexpr const char* VENDORED_VERSION = "3.09-vendored";
+
+    /**
+      @brief Marks search runs as post-processed by Percolator, so that downstream tools see that their PSMs were rescored
+
+      Sets on every run of @p runs: the search engine "Percolator" with version @p version, the meta value
+      'percolator' = @p tool, and the meta values 'Percolator:\<name\>' of its search parameters from @p settings, in
+      their order. PercolatorAdapter, ProSE and OpenNuXL mark the runs whose PSMs they rescored with it; @p settings
+      are the options each ran Percolator with.
+
+      @param[in,out] runs The runs whose PSMs were rescored
+      @param[in] tool The tool that rescored them, e.g. "PercolatorAdapter"
+      @param[in] settings (name, value) of the search parameter meta values 'Percolator:\<name\>'. An empty value
+                 (DataValue::EMPTY) removes that meta value, for a setting that does not apply.
+      @param[in] version The search engine version, e.g. that of the percolator executable
+    */
+    static void markRescoredRuns(std::vector<ProteinIdentification>& runs,
+                                 const std::string& tool,
+                                 const std::vector<std::pair<std::string, DataValue>>& settings,
+                                 const std::string& version = VENDORED_VERSION);
 
     /// @brief The out-of-fold capped training of the last rescore() (subset_mode 'out_of_fold', 'out_of_fold_avg' or
     ///        'learning_curve', active).

@@ -19,16 +19,28 @@
 #   core   OpenMSTargets    library        cmake         OpenMS::OpenMS, OpenMS::OpenSwathAlgo
 #                                                        and the bundled third-party libraries
 #   CLI    OpenMSCLITargets library_cli    cmake_cli     OpenMS::OpenMS_CLI (links the core layer)
-#   GUI    OpenMSGUITargets library_gui    cmake_gui     OpenMS::OpenMS_GUI (links the CLI layer)
+#   test   OpenMSTestFrameworkTargets      cmake_testframework
+#                           OpenMSTestFramework          OpenMS::OpenMSTestFramework,
+#                                                        OpenMS::OpenMSTestSupport (links the core layer)
+#
+# The test layer is the class-test framework (src/testframework), for add-on
+# projects whose class tests are written like those of OpenMS. It is not a layer
+# the others build on, and it is not product payload: a plain `cmake --install`
+# of a build without a PACKAGE_TYPE installs it, the installers leave it out (see
+# openms_testframework_install_args() below), and the SDK installs its components
+# explicitly (tools/ci/package_sdk.sh).
+#
+# The GUI layer (OpenMS::OpenMS_GUI) is built by OpenMS-TOPP-GUI and installs a CMake
+# package of its own, OpenMSGUI, which OpenMSConfig.cmake finds for COMPONENTS GUI.
 #
 # Headers keep their own components (OpenMS_headers, OpenMS_CLI_headers,
-# OpenMS_GUI_headers, OpenSwathAlgo_headers, thirdparty_headers). A core-only
+# OpenSwathAlgo_headers, thirdparty_headers, OpenMSTestFramework_headers). A core-only
 # installation (e.g. the one the pyOpenMS wheels are built against) is
 # library + the core header components + share + cmake.
 set(OPENMS_EXPORT_SET "OpenMSTargets")
 set(OPENMS_CLI_EXPORT_SET "OpenMSCLITargets")
-set(OPENMS_GUI_EXPORT_SET "OpenMSGUITargets")
-set(OPENMS_EXPORT_SETS ${OPENMS_EXPORT_SET} ${OPENMS_CLI_EXPORT_SET} ${OPENMS_GUI_EXPORT_SET})
+set(OPENMS_TESTFRAMEWORK_EXPORT_SET "OpenMSTestFrameworkTargets")
+set(OPENMS_EXPORT_SETS ${OPENMS_EXPORT_SET} ${OPENMS_CLI_EXPORT_SET} ${OPENMS_TESTFRAMEWORK_EXPORT_SET})
 
 # the install components of each export set: <set>_LIBRARY_COMPONENT holds the
 # libraries, <set>_CMAKE_COMPONENT the exported target files
@@ -36,8 +48,36 @@ set(${OPENMS_EXPORT_SET}_LIBRARY_COMPONENT library)
 set(${OPENMS_EXPORT_SET}_CMAKE_COMPONENT cmake)
 set(${OPENMS_CLI_EXPORT_SET}_LIBRARY_COMPONENT library_cli)
 set(${OPENMS_CLI_EXPORT_SET}_CMAKE_COMPONENT cmake_cli)
-set(${OPENMS_GUI_EXPORT_SET}_LIBRARY_COMPONENT library_gui)
-set(${OPENMS_GUI_EXPORT_SET}_CMAKE_COMPONENT cmake_gui)
+set(${OPENMS_TESTFRAMEWORK_EXPORT_SET}_LIBRARY_COMPONENT OpenMSTestFramework)
+set(${OPENMS_TESTFRAMEWORK_EXPORT_SET}_CMAKE_COMPONENT cmake_testframework)
+
+#------------------------------------------------------------------------------
+# openms_testframework_install_args(<out_var>)
+#
+# Sets <out_var> to EXCLUDE_FROM_ALL where the test layer must stay out of a full
+# installation, and to nothing where a full installation includes it. Every
+# install() rule of the test layer passes it on, so its library, headers and
+# target file are always installed together or not at all: a target file without
+# its archive would make find_package(OpenMS) fail for every consumer.
+#
+# A full installation includes the test layer in a build without a PACKAGE_TYPE
+# (`cmake --install`, `make install`). It is excluded
+#  - from the installers (a PACKAGE_TYPE is set): NSIS installs monolithically,
+#    which honors the flag; productbuild enumerates the components and drops
+#    them explicitly (cmake/package_mac_productbuild.cmake); deb and rpm list the
+#    components they ship. The SDK, packaged from the same build tree, installs
+#    the components by name (tools/ci/package_sdk.sh), which ignores the flag;
+#  - from a build against an installed OpenMS library (OPENMS_USE_INSTALLED_LIBRARY),
+#    which builds the framework for FuzzyDiff only and exports no package.
+# Installing a component by name (`--component OpenMSTestFramework`) works in
+# every case.
+function(openms_testframework_install_args out_var)
+  if((PACKAGE_TYPE AND NOT PACKAGE_TYPE STREQUAL "none") OR OPENMS_USE_INSTALLED_LIBRARY)
+    set(${out_var} EXCLUDE_FROM_ALL PARENT_SCOPE)
+  else()
+    set(${out_var} "" PARENT_SCOPE)
+  endif()
+endfunction()
 
 #------------------------------------------------------------------------------
 # Installs the library lib_target_name into the library component of its export
@@ -88,13 +128,12 @@ endfunction()
 #------------------------------------------------------------------------------
 # What every installed header may include, as regular expressions matched against the
 # whole include name. A library adds the headers of its own PUBLIC dependencies with
-# openms_add_library(... ALLOWED_PUBLIC_INCLUDES ...), e.g. Qt for the GUI layer.
+# openms_add_library(... ALLOWED_PUBLIC_INCLUDES ...).
 set(OPENMS_PUBLIC_INCLUDE_ALLOWLIST
   "OpenMS/.*"                             # OpenMS' own headers
   "[a-z_]+"                               # the C++ standard library: <vector>, <string_view>, ...
   "sys/.*" "windows\\.h" "winternl\\.h"   # operating-system headers
-  "omp\\.h"                               # OpenMP, a PUBLIC dependency of libOpenMS
-  "CrawdadWrapper\\.h")                   # Crawdad, a PUBLIC dependency of WITH_CRAWDAD builds
+  "omp\\.h")                              # OpenMP, a PUBLIC dependency of libOpenMS
 
 #------------------------------------------------------------------------------
 # Reject every include of an installed header that is not on the allowlist above.
@@ -147,8 +186,7 @@ endfunction()
 #
 # @param tool_target_name The target name of the tool that should be installed
 # @param COMPONENT        The install component; 'Applications' (the TOPP tools) when
-#                         omitted. The GUI applications use
-#                         ${OPENMS_GUI_APPLICATIONS_COMPONENT} (see the top-level CMakeLists.txt).
+#                         omitted.
 function(install_tool tool_target_name)
     cmake_parse_arguments(_install_tool "" "COMPONENT" "" ${ARGN})
     if(_install_tool_UNPARSED_ARGUMENTS)
@@ -159,7 +197,6 @@ function(install_tool tool_target_name)
     endif()
     install(TARGETS ${tool_target_name} RUNTIME_DEPENDENCY_SET OPENMS_DEPS
       RUNTIME DESTINATION ${INSTALL_BIN_DIR} COMPONENT ${_install_tool_COMPONENT}
-      BUNDLE DESTINATION ${INSTALL_BIN_DIR} COMPONENT ${_install_tool_COMPONENT}
       )
 endfunction()
 
@@ -206,7 +243,7 @@ endmacro()
 #------------------------------------------------------------------------------
 # Installs the exported target information of every export set that has
 # targets: one <set>.cmake file per layer in the cmake component of that layer
-# (cmake, cmake_cli, cmake_gui), so an installation without a layer has no file
+# (cmake, cmake_cli, cmake_testframework), so an installation without a layer has no file
 # claiming its libraries. Consumers see every target as OpenMS::<target>
 # (OpenMS::OpenMS, OpenMS::OpenSwathAlgo, OpenMS::OpenMS_CLI, ...); a target of
 # one layer refers to the targets of the layer below by these names, and
@@ -215,10 +252,15 @@ endmacro()
 macro(install_export_targets )
     foreach(_export_set IN LISTS OPENMS_EXPORT_SETS)
       if(_OPENMS_EXPORT_TARGETS_${_export_set})
+        set(_export_install_args)
+        if(_export_set STREQUAL OPENMS_TESTFRAMEWORK_EXPORT_SET)
+          openms_testframework_install_args(_export_install_args)
+        endif()
         install(EXPORT ${_export_set}
                 NAMESPACE OpenMS::
                 DESTINATION ${INSTALL_CMAKE_DIR}
-                COMPONENT ${${_export_set}_CMAKE_COMPONENT})
+                COMPONENT ${${_export_set}_CMAKE_COMPONENT}
+                ${_export_install_args})
       endif()
     endforeach()
 endmacro()
@@ -349,82 +391,4 @@ macro(install_thirdparty_folder foldername)
             )
     list(APPEND THIRDPARTY_COMPONENT_GROUP ${foldername})
   endif()
-endmacro()
-
-#------------------------------------------------------------------------------
-# Installs Qt plugins. Prefix can be the usual CMAKE_INSTALL_PREFIX or
-# if you install to a bundle, the app folder
-# Fills _qt_plugins_var with paths to be used e.g. with fixup_bundle at INSTALL time.
-macro(install_qt6_plugin_installdir _qt_plugin_name _qt_plugins_var _targetpath _component)
-  get_target_property(_qt_plugin_path "${_qt_plugin_name}" LOCATION)
-  if(EXISTS "${_qt_plugin_path}")
-    get_filename_component(_qt_plugin_file "${_qt_plugin_path}" NAME)
-    get_filename_component(_qt_plugin_type "${_qt_plugin_path}" PATH)
-    get_filename_component(_qt_plugin_type "${_qt_plugin_type}" NAME)
-    set(_qt_plugin_dest "${_targetpath}/${_qt_plugin_type}")
-    install(FILES "${_qt_plugin_path}"
-      DESTINATION "${_qt_plugin_dest}"
-      COMPONENT ${_component})
-    set(${_qt_plugins_var}
-      "${${_qt_plugins_var}};\${CMAKE_INSTALL_PREFIX}/${_qt_plugin_dest}/${_qt_plugin_file}")
-  else()
-    message(FATAL_ERROR "Qt plugin ${_qt_plugin_name} not found")
-  endif()
-endmacro()
-
-#------------------------------------------------------------------------------
-# Installs Qt plugins. Prefix can be the usual CMAKE_INSTALL_PREFIX or
-# if you install to a bundle, the app folder
-# Fills _qt_plugins_var with paths to be used e.g. with fixup_bundle at BUILD time.
-macro(install_qt6_plugin_builddir _qt_plugin_name _qt_plugins_var _targetpath _component)
-  get_target_property(_qt_plugin_path "${_qt_plugin_name}" LOCATION)
-  if(EXISTS "${_qt_plugin_path}")
-    # Resolve symlinks to get the actual file
-    get_filename_component(_qt_plugin_path "${_qt_plugin_path}" REALPATH)
-    get_filename_component(_qt_plugin_file "${_qt_plugin_path}" NAME)
-    get_filename_component(_qt_plugin_type "${_qt_plugin_path}" PATH)
-    get_filename_component(_qt_plugin_type "${_qt_plugin_type}" NAME)
-    set(_qt_plugin_dest "${_targetpath}/${_qt_plugin_type}")
-    install(FILES "${_qt_plugin_path}"
-            DESTINATION "${_qt_plugin_dest}"
-            COMPONENT ${_component})
-    set(${_qt_plugins_var}
-        "${${_qt_plugins_var}};${_qt_plugin_dest}/${_qt_plugin_file}")
-  else()
-    message(FATAL_ERROR "Qt plugin ${_qt_plugin_name} not found")
-  endif()
-endmacro()
-
-#------------------------------------------------------------------------------
-# Installs QT6 libraries to CMAKE_INSTALL_PREFIX based on given components
-macro(install_qt6_libs _qt_components _targetpath _install_component)
-  foreach (_qt_component ${_qt_components})
-    get_target_property(_qt_lib_path "Qt6::${_qt_component}" LOCATION)
-    if(_qt_lib_path MATCHES "^.*\\/.*${_qt_component}\\.framework\\/.*$")
-    ## we could use if Mac but this is more general
-      get_filename_component(_qt_lib_path "${_qt_lib_path}" PATH)
-      if(EXISTS "${_qt_lib_path}")
-      install(DIRECTORY "${_qt_lib_path}"
-        DESTINATION "${_targetpath}"
-        COMPONENT ${_install_component})
-      else()
-        message(FATAL_ERROR "Qt lib ${_qt_component} not found at imported location ${_qt_lib_path} for install/package")
-      endif()
-    else()
-      if(EXISTS "${_qt_lib_path}")
-        if (UNIX AND "${_qt_lib_path}" MATCHES ".*\\.[0-9]+\\.[0-9]+\\.[0-9]+$")
-          string(REGEX REPLACE "\\.[0-9]+\\.[0-9]+$" "" _qt_lib_path_tgt ${_qt_lib_path})
-        else()
-          set(_qt_lib_path_tgt ${_qt_lib_path})
-        endif()
-        get_filename_component(_qt_lib_path_tgt "${_qt_lib_path_tgt}" NAME)
-        install(FILES "${_qt_lib_path}"
-          DESTINATION "${_targetpath}"
-          RENAME "${_qt_lib_path_tgt}"
-          COMPONENT ${_install_component})
-      else()
-        message(FATAL_ERROR "Qt lib ${_qt_component} not found at imported location ${_qt_lib_path} for install/package")
-      endif()
-    endif()
-  endforeach(_qt_component)
 endmacro()

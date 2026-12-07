@@ -12,35 +12,86 @@
 ### Configured by the OpenMS build system from <OpenMS>/cmake/OpenMSConfig.cmake.in.
 ###
 ### The installed package is layered: an installation contains the core layer and
-### optionally the CLI layer on top of it and the GUI layer on top of that (see
-### cmake/install_macros.cmake for the install components of each layer).
+### optionally the CLI layer on top of it (see cmake/install_macros.cmake for the
+### install components of each layer). The GUI layer is built by the repository
+### OpenMS-TOPP-GUI and installed into the same prefix with a CMake package of its
+### own, OpenMSGUI (lib/cmake/OpenMSGUI, or CMake/ on Windows).
 ### find_package(OpenMS CONFIG) provides the imported targets of the layers present:
 ###   OpenMS::OpenMS         the OpenMS library                   (component Core, always)
 ###   OpenMS::OpenSwathAlgo  the OpenSWATH algorithm library      (component OpenSwathAlgo, always)
 ###   OpenMS::OpenMS_CLI     the TOPP tool framework (TOPPBase, ToolHandler, ...); a
 ###                          TOPP-style tool links this            (component CLI; install
 ###                          components library_cli and cmake_cli)
-###   OpenMS::OpenMS_GUI     the GUI library of a WITH_GUI build  (component GUI, on request;
-###                          install components library_gui and cmake_gui)
+###   OpenMS::OpenMS_GUI     the GUI library of OpenMS-TOPP-GUI    (component GUI; when its
+###                          OpenMSGUI package of this version is installed next to this
+###                          file, also without requesting the component)
+###   OpenMS::OpenMSTestFramework
+###                          the class-test framework: ClassTest.h, ClassTestUtils.h,
+###                          FuzzyStringComparator.h, MacrosTest.h (component TestFramework;
+###                          install components OpenMSTestFramework,
+###                          OpenMSTestFramework_headers and cmake_testframework)
+###   OpenMS::OpenMSTestSupport
+###                          what a class test of code that links libOpenMS links: the
+###                          framework, libOpenMS and the OpenMS test setup (fixed unique-ID
+###                          seed, OpenMS exception names in failure reports), compiled into
+###                          the test from source; link it into test executables only
+###                          (component TestFramework)
 ### and, for projects written against earlier releases, the un-namespaced aliases
 ### OpenMS and OpenSwathAlgo, plus OpenMS_CLI and OpenMS_GUI when those layers are
-### installed. A core-only installation (install
+### present. The test framework is not a layer the others build on: a full `cmake --install`
+### and the SDK include it, the installers do not. A core-only installation (install
 ### components library, OpenMS_headers, OpenSwathAlgo_headers, thirdparty_headers,
 ### share and cmake, e.g. what the pyOpenMS wheels are built against) provides the
 ### first two targets; requesting COMPONENTS CLI fails on it. Requesting COMPONENTS GUI
-### (or OPTIONAL_COMPONENTS GUI) also finds the Qt6 modules the GUI library was built
-### against; without it, a consumer that links OpenMS::OpenMS_GUI finds Qt6 itself.
+### (or OPTIONAL_COMPONENTS GUI) loads the OpenMSGUI package, which also finds the Qt6
+### modules the GUI library links. Without it, the GUI layer's targets are included
+### without a Qt lookup, and a consumer that links OpenMS::OpenMS_GUI finds Qt6 itself
+### (set OpenMS_IGNORE_GUI_LAYER to TRUE before find_package to leave them out, e.g. in
+### OpenMS-TOPP-GUI itself, which builds that target).
 ###
 ### Variables:
-###   OpenMS_VERSION                        version of this installation
+###   OpenMS_VERSION                        version of this installation (X.Y.Z)
+###   OpenMS_VERSION_FULLSTRING             full version string of this installation, as
+###                                         used in package names: X.Y.Z for a release,
+###                                         X.Y.Z-pre-<prerelease> otherwise
+###   OpenMS_VERSION_PRERELEASE             prerelease identifier (<branch>-<date>; empty
+###                                         for a release)
 ###   OpenMS_CLI_FOUND                      the CLI layer is part of this installation
-###   OpenMS_GUI_FOUND                      the GUI component was requested and satisfied
-###   OpenMS_WITH_GUI                       the GUI library is part of this installation
-###   OpenMS_WITH_HDF5, OpenMS_WITH_OPENTIMS, OpenMS_WITH_THERMO_RAW, OpenMS_WITH_ONNX,
-###   OpenMS_WITH_OPENMP, OpenMS_WITH_WNETALIGN, OpenMS_BUILD_TOPP_TOOLS
+###   OpenMS_TestFramework_FOUND            the class-test framework is part of this
+###                                         installation
+###   OpenMS_GUI_FOUND                      the GUI component was requested and the
+###                                         OpenMSGUI package was found
+###   OpenMS_WITH_GUI                       the GUI layer is part of this installation
+###                                         (OpenMS::OpenMS_GUI exists)
+###   OpenMS_WITH_OPENTIMS, OpenMS_WITH_THERMO_RAW, OpenMS_WITH_SCIEX_WIFF, OpenMS_WITH_ONNX, OpenMS_WITH_OPENMP,
+###   OpenMS_WITH_WNETALIGN, OpenMS_BUILD_TOPP_TOOLS
 ###                                         build options of this installation
 ###   OPENMS_DATA_DIR (= OPENMS_SHARE_DIR), OPENMS_LIB_DIR, OPENMS_BIN_DIR, OPENMS_DOC_DIR
 ###                                         directories of this installation
+###   OPENMS_TOOL_MACROS_FILE               the TOPP tool macros of the CLI layer (empty
+###                                         without it), see below
+###   OPENMS_BUILD_SETTINGS_FILE            the build settings of OpenMS (compiler minimums,
+###                                         compiler flags), see below
+###   OPENMS_TOOL_REGISTRY_DESTINATION      where this installation keeps its TOPP tool
+###                                         registries, as an install destination relative to
+###                                         its prefix (share/OpenMS/TOOLS by default): the
+###                                         default of openms_install_tool_registry()
+###
+### Functions: requesting the component CLI (COMPONENTS or OPTIONAL_COMPONENTS) of an
+### installation with the CLI layer also includes the TOPP tool macros
+### (OpenMSToolMacros.cmake, install component cmake_cli), with which a project declares its
+### TOPP tools and registers them with ToolHandler: openms_reset_topp_tools(),
+### openms_topp_tool(<Name> <Category>), openms_write_tool_registry(<file.tsv> [TOOLS ...])
+### and openms_install_tool_registry(<file.tsv> COMPONENT <component>). A project that does
+### not request the component includes OPENMS_TOOL_MACROS_FILE itself.
+###
+### A project that compiles the way OpenMS does (an add-on such as OpenMS-TOPP-GUI) includes
+### OPENMS_BUILD_SETTINGS_FILE (OpenMSBuildSettings.cmake, install component cmake) after
+### find_package(OpenMS): it stops on a compiler older than OpenMS supports (OPENMS_MIN_GCC,
+### OPENMS_MIN_CLANG, ...) and provides openms_add_library_compiler_flags(<target>) and
+### openms_add_executable_compiler_flags(<target>), which give a target the language standard,
+### warning and platform flags of OpenMS, and add_asan_to_target(<target>) for ADDRESS_SANITIZER.
+### It is not included by find_package(OpenMS), since it defines options and checks the compiler.
 
 # Consumers use exported header file sets and share the build's CMake minimum.
 if(CMAKE_VERSION VERSION_LESS 3.24)
@@ -65,13 +116,14 @@ set(OPENMS_LIB_DIR "@PACKAGE_INSTALL_LIB_DIR@")
 # only for the OpenMP lookup below
 set(_openms_include_dir "@PACKAGE_INSTALL_INCLUDE_DIR@")
 
+set(OpenMS_VERSION_FULLSTRING "@OPENMS_PACKAGE_VERSION_FULLSTRING@")
+set(OpenMS_VERSION_PRERELEASE "@OPENMS_PACKAGE_VERSION_PRERELEASE_IDENTIFIER@")
+
 #------------------------------------------------------------------------------
-# Build options of this installation (OpenMS_WITH_GUI is set with the imported
-# targets below: it is true only when the GUI library is installed, not merely built)
-set(_openms_built_with_gui "@WITH_GUI@")
-set(OpenMS_WITH_HDF5 "@WITH_HDF5@")
+# Build options of this installation
 set(OpenMS_WITH_OPENTIMS "@WITH_OPENTIMS@")
 set(OpenMS_WITH_THERMO_RAW "@WITH_THERMO_RAW@")
+set(OpenMS_WITH_SCIEX_WIFF "@WITH_SCIEX_WIFF@")
 set(OpenMS_WITH_ONNX "@WITH_ONNX@")
 set(OpenMS_WITH_OPENMP "@OPENMP_FOUND@")
 set(OpenMS_WITH_WNETALIGN "@WITH_WNETALIGN@")
@@ -82,7 +134,7 @@ set(OpenMS_BUILD_TOPP_TOOLS "@BUILD_TOPP_TOOLS@")
 # Everything else OpenMS links is PRIVATE: the installed shared library resolves it
 # through its own RPATH/soname, and consumers need neither the CMake packages nor
 # the development files of those libraries (CURL, libxml2, libsvm, SQLite,
-# HDF5, Arrow, ...).
+# Arrow, ...).
 
 include(CMakeFindDependencyMacro)
 
@@ -187,72 +239,109 @@ endif()
 
 #------------------------------------------------------------------------------
 # The imported targets: one file per layer. The core file is always present. The
-# CLI and GUI files are installed by the components cmake_cli and cmake_gui (with
-# the libraries in library_cli and library_gui), so they exist only when the
-# installation includes those layers. Each file refers to the targets of the layer
-# below and is therefore included after it; a GUI file without the CLI layer is
-# an incomplete installation and is left out. The GUI file is also ignored when
-# this configuration was made without the GUI library: a file of an earlier
-# WITH_GUI configuration surviving in the same build or install directory does
-# not make the layer available.
+# CLI file is installed by the component cmake_cli (with the library in
+# library_cli), so it exists only when the installation includes that layer. It
+# refers to the targets of the core layer and is therefore included after it. The
+# same holds for the file of the class-test framework (component cmake_testframework,
+# with the archive in OpenMSTestFramework): OpenMS::OpenMSTestSupport links
+# OpenMS::OpenMS.
 include("${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_EXPORT_FILE@")
 set(OpenMS_CLI_FOUND FALSE)
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_CLI_EXPORT_FILE@")
   include("${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_CLI_EXPORT_FILE@")
   set(OpenMS_CLI_FOUND TRUE)
 endif()
-set(OpenMS_WITH_GUI FALSE)
-if(OpenMS_CLI_FOUND AND _openms_built_with_gui
-   AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_GUI_EXPORT_FILE@")
-  include("${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_GUI_EXPORT_FILE@")
-  set(OpenMS_WITH_GUI TRUE)
+set(OpenMS_TestFramework_FOUND FALSE)
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TESTFRAMEWORK_EXPORT_FILE@")
+  include("${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TESTFRAMEWORK_EXPORT_FILE@")
+  set(OpenMS_TestFramework_FOUND TRUE)
 endif()
 
 #------------------------------------------------------------------------------
 # Components. Core and OpenSwathAlgo are always present, CLI when the installation
-# includes the CLI layer. GUI is satisfied when the installation includes the GUI
-# library and the Qt6 modules it links are found; the lookup runs only when the
-# component is requested, so consumers of the core library never need Qt6.
-set(_openms_known_components Core OpenSwathAlgo CLI GUI)
+# includes the CLI layer, TestFramework when it includes the class-test framework. GUI is delegated to the OpenMSGUI package of
+# OpenMS-TOPP-GUI, searched only next to this file (the same installation prefix
+# or build tree), so consumers of the core library never need Qt6. The core and
+# CLI targets exist at this point, so OpenMSGUIConfig.cmake does not search OpenMS
+# again.
+set(_openms_known_components Core OpenSwathAlgo CLI TestFramework GUI)
 set(OpenMS_Core_FOUND TRUE)
 set(OpenMS_OpenSwathAlgo_FOUND TRUE)
 if("CLI" IN_LIST OpenMS_FIND_COMPONENTS AND NOT OpenMS_CLI_FOUND AND OpenMS_FIND_REQUIRED_CLI)
   set(OpenMS_NOT_FOUND_MESSAGE
       "This OpenMS installation does not include the TOPP tool framework library OpenMS::OpenMS_CLI (install components library_cli and cmake_cli).")
 endif()
+if("TestFramework" IN_LIST OpenMS_FIND_COMPONENTS AND NOT OpenMS_TestFramework_FOUND
+   AND OpenMS_FIND_REQUIRED_TestFramework)
+  string(CONCAT OpenMS_NOT_FOUND_MESSAGE
+      "This OpenMS installation does not include the class-test framework "
+      "OpenMS::OpenMSTestFramework (install components OpenMSTestFramework, "
+      "OpenMSTestFramework_headers and cmake_testframework; the installers leave it out, "
+      "the SDK and a full `cmake --install` of an OpenMS build include it).")
+endif()
 set(OpenMS_GUI_FOUND FALSE)
-if("GUI" IN_LIST OpenMS_FIND_COMPONENTS)
-  if(OpenMS_WITH_GUI)
-    if(OpenMS_FIND_REQUIRED_GUI AND NOT OpenMS_FIND_QUIETLY)
-      set(_openms_qt_quiet)
-    else()
-      set(_openms_qt_quiet QUIET)
-    endif()
-    # the Qt6 modules the GUI library was built against (Core plus the module lists
-    # of cmake/cmake_findExternalLibs.cmake); a newer Qt6 is binary compatible
-    set(_openms_gui_qt_modules Core @OpenMS_GUI_QT_COMPONENTS@ @OpenMS_GUI_QT_FOUND_COMPONENTS_OPT@)
-    find_package(Qt6 @Qt6_VERSION@ ${_openms_qt_quiet} COMPONENTS ${_openms_gui_qt_modules})
-    unset(_openms_qt_quiet)
-    if(Qt6_FOUND)
-      set(OpenMS_GUI_FOUND TRUE)
-    elseif(OpenMS_FIND_REQUIRED_GUI)
-      string(REPLACE ";" " " _openms_gui_qt_modules "${_openms_gui_qt_modules}")
-      string(CONCAT OpenMS_NOT_FOUND_MESSAGE
-          "The OpenMS GUI component needs Qt6 @Qt6_VERSION@ or newer with the modules "
-          "${_openms_gui_qt_modules}, which were not found. Add the Qt installation to CMAKE_PREFIX_PATH.")
-    endif()
-    unset(_openms_gui_qt_modules)
-  elseif(OpenMS_FIND_REQUIRED_GUI)
-    if(_openms_built_with_gui)
-      set(OpenMS_NOT_FOUND_MESSAGE
-          "This OpenMS installation does not include the GUI library OpenMS::OpenMS_GUI (install components library_gui and cmake_gui, which need library_cli and cmake_cli).")
-    else()
-      set(OpenMS_NOT_FOUND_MESSAGE
-          "This OpenMS installation was built without the GUI library (WITH_GUI=OFF).")
-    endif()
+if("GUI" IN_LIST OpenMS_FIND_COMPONENTS AND OpenMS_CLI_FOUND)
+  find_package(OpenMSGUI ${OpenMS_VERSION} EXACT CONFIG QUIET NO_DEFAULT_PATH
+               PATHS "${CMAKE_CURRENT_LIST_DIR}/../OpenMSGUI" "${CMAKE_CURRENT_LIST_DIR}")
+  if(OpenMSGUI_FOUND AND TARGET OpenMS::OpenMS_GUI)
+    set(OpenMS_GUI_FOUND TRUE)
   endif()
 endif()
-unset(_openms_built_with_gui)
+set(OpenMS_WITH_GUI ${OpenMS_GUI_FOUND})
+## Not requested: as before the GUI moved to OpenMS-TOPP-GUI, the targets of an
+## installed GUI layer are provided anyway, without a Qt lookup. Only a GUI layer of
+## exactly this version is included (read from its package version file).
+if(NOT "GUI" IN_LIST OpenMS_FIND_COMPONENTS AND OpenMS_CLI_FOUND AND NOT OpenMS_IGNORE_GUI_LAYER)
+  function(_openms_gui_layer_version _dir _result)
+    set(PACKAGE_FIND_VERSION "${OpenMS_VERSION}")
+    set(PACKAGE_FIND_VERSION_MAJOR "${OpenMS_VERSION_MAJOR}")
+    set(PACKAGE_FIND_VERSION_MINOR "${OpenMS_VERSION_MINOR}")
+    set(PACKAGE_FIND_VERSION_PATCH "${OpenMS_VERSION_PATCH}")
+    set(PACKAGE_FIND_VERSION_COUNT 3)
+    include("${_dir}/OpenMSGUIConfigVersion.cmake")
+    if(PACKAGE_VERSION_UNSUITABLE)
+      set(PACKAGE_VERSION "")
+    endif()
+    set(${_result} "${PACKAGE_VERSION}" PARENT_SCOPE)
+  endfunction()
+  foreach(_openms_gui_dir IN ITEMS "${CMAKE_CURRENT_LIST_DIR}/../OpenMSGUI" "${CMAKE_CURRENT_LIST_DIR}")
+    if(EXISTS "${_openms_gui_dir}/OpenMSGUITargets.cmake"
+       AND EXISTS "${_openms_gui_dir}/OpenMSGUIConfigVersion.cmake")
+      _openms_gui_layer_version("${_openms_gui_dir}" _openms_gui_version)
+      if(_openms_gui_version VERSION_EQUAL OpenMS_VERSION)
+        if(NOT TARGET OpenMS::OpenMS_GUI)
+          include("${_openms_gui_dir}/OpenMSGUITargets.cmake")
+        endif()
+        set(OpenMS_WITH_GUI TRUE)
+        break()
+      endif()
+    endif()
+  endforeach()
+  unset(_openms_gui_dir)
+  unset(_openms_gui_version)
+endif()
+if("GUI" IN_LIST OpenMS_FIND_COMPONENTS AND NOT OpenMS_GUI_FOUND AND OpenMS_FIND_REQUIRED_GUI)
+  if(NOT OpenMS_CLI_FOUND)
+    set(OpenMS_NOT_FOUND_MESSAGE
+        "The OpenMS GUI component needs the CLI layer, which this OpenMS installation does not include (install components library_cli and cmake_cli).")
+  elseif(OpenMSGUI_NOT_FOUND_MESSAGE)
+    ## the package exists but failed, e.g. Qt6 was not found
+    string(CONCAT OpenMS_NOT_FOUND_MESSAGE
+        "The OpenMS GUI component (${OpenMSGUI_CONSIDERED_CONFIGS}) was found but cannot be "
+        "used: ${OpenMSGUI_NOT_FOUND_MESSAGE}")
+  elseif(OpenMSGUI_CONSIDERED_VERSIONS)
+    string(CONCAT OpenMS_NOT_FOUND_MESSAGE
+        "The OpenMS GUI component needs the OpenMSGUI package of exactly this OpenMS version "
+        "(${OpenMS_VERSION}), but found ${OpenMSGUI_CONSIDERED_VERSIONS} "
+        "(${OpenMSGUI_CONSIDERED_CONFIGS}).")
+  else()
+    string(CONCAT OpenMS_NOT_FOUND_MESSAGE
+        "The OpenMS GUI library OpenMS::OpenMS_GUI is built by the separate repository "
+        "OpenMS-TOPP-GUI (https://github.com/OpenMS/OpenMS-TOPP-GUI). No OpenMSGUI package was "
+        "found next to this OpenMS installation (${CMAKE_CURRENT_LIST_DIR}): install the GUI "
+        "layer of version ${OpenMS_VERSION} into the same prefix.")
+  endif()
+endif()
 foreach(_openms_component IN LISTS OpenMS_FIND_COMPONENTS)
   if(NOT _openms_component IN_LIST _openms_known_components
      AND OpenMS_FIND_REQUIRED_${_openms_component})
@@ -262,6 +351,33 @@ foreach(_openms_component IN LISTS OpenMS_FIND_COMPONENTS)
 endforeach()
 unset(_openms_component)
 unset(_openms_known_components)
+
+#------------------------------------------------------------------------------
+# The TOPP tool macros of the CLI layer (cmake/topp_tool_macros.cmake of OpenMS): how a
+# project built against this package declares TOPP tools and writes and installs the tool
+# registry (share/OpenMS/TOOLS/<project>.tsv) that ToolHandler lists them from. Included for
+# a project that requests the component CLI, which is what builds TOPP tools; they define
+# functions only.
+## The install destination of the registries (the core installs its own to
+## <INSTALL_SHARE_DIR>/TOOLS, src/CMakeLists.txt): relative, like the install destinations of a
+## consumer, so that a project installed into the prefix of OpenMS (also with --prefix, DESTDIR or
+## a staging prefix) puts its registry next to the one of OpenMS, where ToolHandler reads it.
+set(OPENMS_TOOL_REGISTRY_DESTINATION "@INSTALL_SHARE_DIR@/TOOLS")
+set(OPENMS_TOOL_MACROS_FILE "")
+if(OpenMS_CLI_FOUND AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TOOL_MACROS_FILE@")
+  set(OPENMS_TOOL_MACROS_FILE "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_TOOL_MACROS_FILE@")
+  if("CLI" IN_LIST OpenMS_FIND_COMPONENTS)
+    include("${OPENMS_TOOL_MACROS_FILE}")
+  endif()
+endif()
+
+#------------------------------------------------------------------------------
+# The build settings of OpenMS (cmake/OpenMSBuildSettings.cmake of OpenMS), part of the core
+# layer; included by a project that compiles the way OpenMS does, not here.
+set(OPENMS_BUILD_SETTINGS_FILE "")
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_BUILD_SETTINGS_FILE@")
+  set(OPENMS_BUILD_SETTINGS_FILE "${CMAKE_CURRENT_LIST_DIR}/@_OPENMS_BUILD_SETTINGS_FILE@")
+endif()
 
 #------------------------------------------------------------------------------
 # Aliases for projects that link the un-namespaced names of earlier releases.

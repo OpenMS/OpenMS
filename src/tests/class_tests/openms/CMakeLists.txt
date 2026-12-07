@@ -92,8 +92,11 @@ endforeach()
 # MSVC does not share the stack slots of the sections, so the frame alone comes close to the 1 MB default stack of
 # Windows (938 KB without slot reuse at the time of writing), and the singletons initialised in the first section
 # overflowed it. Give the test the 8 MB of a Linux main thread.
+# ProSEAlgorithm_test: the same, 834 KB without slot reuse (GCC -O2 -fstack-reuse=none -fstack-usage, 2026-11-02), and the
+# searches of its chimeric section overflowed what was left (an access violation that CTest reports as a SegFault).
 if (MSVC)
   target_link_options(FragmentIndex_test PRIVATE "/STACK:8388608")
+  target_link_options(ProSEAlgorithm_test PRIVATE "/STACK:8388608")
 endif()
 
 # StopWatch_test needs to be run alone to avoid timing errors
@@ -166,11 +169,6 @@ target_link_libraries(PercolatorNewton_test OpenMS_Percolator)
 target_link_libraries(PercolatorSampler_test OpenMS_Percolator)
 target_link_libraries(PercolatorBestPositive_test OpenMS_Percolator)
 target_link_libraries(PercolatorScores_test OpenMS_Percolator)
-
-
-if (WITH_HDF5)
-  target_link_libraries(HDF5_test HDF5::HDF5)
-endif()
 
 target_link_libraries(OSWParquetFile_test ${OPENMS_ARROW_TARGET})
 
@@ -358,7 +356,7 @@ if (TARGET BrukerTimsImagingFile_test AND OPENTIMS_TSF_IMAGING_TEST_DATA)
   target_compile_definitions(BrukerTimsImagingFile_test PRIVATE OPENTIMS_TSF_IMAGING_TEST_DATA="${OPENTIMS_TSF_IMAGING_TEST_DATA}")
 endif()
 
-# Tests reading real Thermo .raw files: ThermoRawFile_test reads both fixtures, the
+# Tests reading real Thermo .raw files: ThermoRawFile_test reads every fixture, the
 # random-access tests only the small one.
 set(_thermo_raw_tests ThermoRawFile_test OnDiscThermoRawExperiment_test SpectrumAccessOnDisc_test)
 foreach(_thermo_test ${_thermo_raw_tests})
@@ -378,9 +376,37 @@ if (TARGET ThermoRawFile_test AND WITH_THERMO_RAW AND THERMO_FAIMS_DIA_TEST_DATA
     THERMO_FAIMS_DIA_TEST_DATA="${_thermo_faims_dia_test_data}")
 endif()
 
+# Optional Thermo Orbitrap Ascend regression fixture (scan trailers that leave out fields).
+# It can be supplied explicitly via THERMO_ASCEND_TEST_DATA or downloaded by
+# ENABLE_THERMO_ASCEND_TESTS.
+if (TARGET ThermoRawFile_test AND WITH_THERMO_RAW AND THERMO_ASCEND_TEST_DATA)
+  file(TO_CMAKE_PATH "${THERMO_ASCEND_TEST_DATA}" _thermo_ascend_test_data)
+  target_compile_definitions(ThermoRawFile_test PRIVATE
+    THERMO_ASCEND_TEST_DATA="${_thermo_ascend_test_data}")
+endif()
+
+# Optional real SCIEX TripleTOF SWATH run (SCIEX_WIFF_TEST_DATA, .wiff with its .wiff.scan
+# next to it) and an mzML conversion of it (SCIEX_WIFF_MZML_TEST_DATA); both are declared
+# in the top-level CMakeLists.txt. The .wiff alone enables a load-and-sanity-check section;
+# the comparison against the mzML needs both. Sections whose data is unset are skipped.
+if (TARGET SciexWiffFile_test AND WITH_SCIEX_WIFF AND SCIEX_WIFF_TEST_DATA)
+  # Normalize native (Windows) paths before embedding them as C++ string literals.
+  file(TO_CMAKE_PATH "${SCIEX_WIFF_TEST_DATA}" _sciex_wiff_test_data)
+  target_compile_definitions(SciexWiffFile_test PRIVATE
+    SCIEX_WIFF_TEST_DATA="${_sciex_wiff_test_data}")
+  if (SCIEX_WIFF_MZML_TEST_DATA)
+    file(TO_CMAKE_PATH "${SCIEX_WIFF_MZML_TEST_DATA}" _sciex_wiff_mzml_test_data)
+    target_compile_definitions(SciexWiffFile_test PRIVATE
+      SCIEX_WIFF_MZML_TEST_DATA="${_sciex_wiff_mzml_test_data}")
+  endif()
+  # a full SWATH run is a few GB of .wiff.scan
+  set_tests_properties(SciexWiffFile_test PROPERTIES TIMEOUT 1200)
+endif()
+
 foreach(_thermo_test ${_thermo_raw_tests})
   if (TARGET ${_thermo_test} AND WITH_THERMO_RAW AND
-      (THERMO_RAW_TEST_DATA OR (_thermo_test STREQUAL "ThermoRawFile_test" AND THERMO_FAIMS_DIA_TEST_DATA)))
+      (THERMO_RAW_TEST_DATA OR (_thermo_test STREQUAL "ThermoRawFile_test" AND
+                                (THERMO_FAIMS_DIA_TEST_DATA OR THERMO_ASCEND_TEST_DATA))))
     set_tests_properties(${_thermo_test} PROPERTIES TIMEOUT 1200)
 
     # Copy the managed bridge runtime (.dll + .runtimeconfig.json) next to the

@@ -17,9 +17,9 @@
 class TestNASE : public NucleicAcidSearchEngine
 {
 public:
+  using NucleicAcidSearchEngine::deisotopeAndSingleChargeMSSpectrum_;
+  using NucleicAcidSearchEngine::preprocessSpectra_;
   using NucleicAcidSearchEngine::getModifications_;
-  using NucleicAcidSearchEngine::reshuffleDecoyIfCollision_;
-  using NucleicAcidSearchEngine::registerDigestedOligo_;
   using NucleicAcidSearchEngine::calculatePrecursorPercentage_;
   using NucleicAcidSearchEngine::flashMassUpperBound_;
   using NucleicAcidSearchEngine::updatePrecursorPercentage_;
@@ -39,6 +39,8 @@ public:
   using NucleicAcidSearchEngine::generateLFQInput_;
   void enableAmbiguities() { resolve_ambiguous_mods_ = true; }
   bool ambiguitiesEnabled() const { return resolve_ambiguous_mods_; }
+  using NucleicAcidSearchEngine::registerDigestedOligo_;
+  using NucleicAcidSearchEngine::reshuffleDecoyIfCollision_;
 };
 
 static Int runSearch(const std::vector<std::string>& arguments)
@@ -172,150 +174,16 @@ namespace
   }
 }
 
+const MSSpectrum::IntegerDataArray* legacyCharges(const MSSpectrum& spectrum)
+{
+  for (const auto& array : spectrum.getIntegerDataArrays())
+  {
+    if (array.getName() == "NASE:legacy_fragment_charge" && array.size() == spectrum.size()) { return &array; }
+  }
+  return nullptr;
+}
+
 START_TEST(NASEDigestion, "$Id$")
-
-START_SECTION(([EXTRA] collision retries are bounded and preserve chain termini))
-{
-  TestNASE tool;
-  const NASequence original = NASequence::fromString("pACGUp");
-  const set<NASequence> targets{original};
-  bool resolved = false;
-  Size attempts = 0;
-  const auto first = tool.reshuffleDecoyIfCollision_(original, targets, 5, resolved, attempts);
-  TEST_TRUE(resolved)
-  TEST_TRUE(attempts > 0 && attempts <= 5)
-  TEST_EQUAL(targets.count(first), 0)
-  TEST_EQUAL(first.getFivePrimeMod(), original.getFivePrimeMod())
-  TEST_EQUAL(first.getThreePrimeMod(), original.getThreePrimeMod())
-  const auto second = tool.reshuffleDecoyIfCollision_(original, targets, 5, resolved, attempts);
-  TEST_EQUAL(first, second)
-  tool.reshuffleDecoyIfCollision_(original, targets, 0, resolved, attempts);
-  TEST_FALSE(resolved)
-  TEST_EQUAL(attempts, 0)
-  const auto unique = tool.reshuffleDecoyIfCollision_(first, targets, 0, resolved, attempts);
-  TEST_TRUE(resolved)
-  TEST_EQUAL(attempts, 0)
-  TEST_EQUAL(unique, first)
-  const auto homopolymer = NASequence::fromString("AAAA");
-  const auto unresolved = tool.reshuffleDecoyIfCollision_(homopolymer, {homopolymer}, 5, resolved, attempts);
-  TEST_FALSE(resolved)
-  TEST_EQUAL(attempts, 5)
-  TEST_EQUAL(unresolved, homopolymer)
-}
-END_SECTION
-
-START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic parents))
-{
-  TestNASE tool;
-  IdentificationData data;
-  IdentificationData::ParentSequence target("TARGET", IdentificationData::MoleculeType::RNA, "pACGUp");
-  IdentificationData::ParentSequence decoy("DECOY", IdentificationData::MoleculeType::RNA, "pACGUp");
-  decoy.is_decoy = true;
-  auto target_ref = data.registerParentSequence(target);
-  auto decoy_ref = data.registerParentSequence(decoy);
-  const auto parent = NASequence::fromString(target.sequence);
-  set<NASequence> targets;
-  Size collisions = 0, resolved = 0, unresolved = 0, exhausted = 0;
-  tool.registerDigestedOligo_(data, target_ref, parent, {0, 4}, parent, targets, 5, collisions, resolved, unresolved, exhausted);
-  tool.registerDigestedOligo_(data, decoy_ref, parent, {0, 4}, parent, targets, 5, collisions, resolved, unresolved, exhausted);
-  TEST_EQUAL(collisions, 1)
-  TEST_EQUAL(resolved, 1)
-  TEST_EQUAL(unresolved, 0)
-  TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
-  for (const auto& oligo : data.getIdentifiedOligos())
-  {
-    TEST_EQUAL(oligo.parent_matches.size(), 1)
-    ABORT_IF(oligo.parent_matches.size() != 1)
-    const auto& mapping = *oligo.parent_matches.begin();
-    if (mapping.first->is_decoy)
-    {
-      TEST_NOT_EQUAL(oligo.sequence, parent)
-      TEST_EQUAL(mapping.second.size(), 1)
-      ABORT_IF(mapping.second.size() != 1)
-      const auto& match = *mapping.second.begin();
-      TEST_EQUAL(match.start_pos, 0)
-      TEST_EQUAL(match.end_pos, 3)
-      TEST_EQUAL(mapping.first->getMetaValue("reshuffled_decoy").toString(), "true")
-      TEST_EQUAL(mapping.first->getMetaValue("source_parent_accession").toString(), "DECOY")
-      TEST_EQUAL(NASequence::fromString(mapping.first->sequence).getSubsequence(match.start_pos, 4), oligo.sequence)
-    }
-  }
-  tool.registerDigestedOligo_(data, decoy_ref, parent, {0, 4}, parent, targets, 0, collisions, resolved, unresolved, exhausted);
-  TEST_EQUAL(unresolved, 1)
-  TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
-  TEST_EQUAL(data.getParentSequences().size(), 3)
-  TEST_EQUAL(decoy_ref->sequence, "pACGUp")
-  bool shared = false;
-  for (const auto& oligo : data.getIdentifiedOligos())
-  {
-    if (oligo.sequence == parent)
-    {
-      shared = true;
-      TEST_EQUAL(oligo.parent_matches.size(), 2)
-      TEST_FALSE(oligo.allParentsAreDecoys())
-    }
-  }
-  TEST_TRUE(shared)
-  std::string persisted;
-  NEW_TMP_FILE(persisted)
-  OMSFile().store(persisted, data);
-  IdentificationData loaded;
-  OMSFile().load(persisted, loaded);
-  bool synthetic = false;
-  for (const auto& source : loaded.getParentSequences())
-  {
-    if (source.metaValueExists("reshuffled_decoy"))
-    {
-      synthetic = true;
-      TEST_EQUAL(source.getMetaValue("source_parent_accession").toString(), "DECOY")
-      TEST_TRUE(source.accession.find("__NASE_reshuffled_") != std::string::npos)
-    }
-  }
-  TEST_TRUE(synthetic)
-  bool success = false;
-  Size successful_budget = 0;
-  tool.reshuffleDecoyIfCollision_(parent, targets, 5, success, successful_budget);
-  TEST_TRUE(success)
-  collisions = resolved = unresolved = exhausted = 0;
-  tool.registerDigestedOligo_(data, decoy_ref, parent, {0, 4}, parent, targets, successful_budget,
-    collisions, resolved, unresolved, exhausted);
-  TEST_EQUAL(resolved, 1)
-  TEST_EQUAL(exhausted, 0)
-
-  IdentificationData contextual_data;
-  const auto contextual_parent = NASequence::fromString("pGAACGUCp");
-  IdentificationData::ParentSequence contextual_source("source_DECOY", IdentificationData::MoleculeType::RNA,
-    contextual_parent.toString());
-  contextual_source.is_decoy = true;
-  auto contextual_ref = contextual_data.registerParentSequence(contextual_source);
-  const auto contextual_product = contextual_parent.getSubsequence(1, 4);
-  set<NASequence> contextual_targets{contextual_product};
-  collisions = resolved = unresolved = exhausted = 0;
-  tool.registerDigestedOligo_(contextual_data, contextual_ref, contextual_parent, {1, 4}, contextual_product,
-    contextual_targets, 20, collisions, resolved, unresolved, exhausted, "RNase_T1");
-  TEST_EQUAL(resolved, 1)
-  TEST_EQUAL(unresolved, 0)
-  TEST_EQUAL(contextual_ref->sequence, contextual_parent.toString())
-  RNaseDigestion t1;
-  t1.setEnzyme("RNase_T1");
-  for (const auto& oligo : contextual_data.getIdentifiedOligos())
-  {
-    TEST_EQUAL(oligo.sequence[3]->getCode(), "G")
-    const auto& mapping = *oligo.parent_matches.begin();
-    const auto actual_parent = NASequence::fromString(mapping.first->sequence);
-    TEST_TRUE(t1.getFragmentPositions(actual_parent) == t1.getFragmentPositions(contextual_parent))
-    TEST_EQUAL(actual_parent.getSubsequence(1, 4), oligo.sequence)
-    TEST_TRUE(mapping.first->accession.ends_with("source_DECOY"))
-    const auto& match = *mapping.second.begin();
-    TEST_EQUAL(match.start_pos, 1)
-    TEST_EQUAL(match.end_pos, 4)
-    TEST_EQUAL(match.left_neighbor, "G")
-    TEST_EQUAL(match.right_neighbor, "U")
-  }
-  TEST_EXCEPTION(Exception::IllegalArgument, tool.registerDigestedOligo_(contextual_data, contextual_ref,
-    contextual_parent, {6, 4}, contextual_product, contextual_targets, 0, collisions, resolved, unresolved, exhausted))
-}
-END_SECTION
 
 START_SECTION(([EXTRA] variable-only ambiguity setup preserves terminal hypotheses))
 {
@@ -335,6 +203,182 @@ START_SECTION(([EXTRA] variable-only ambiguity setup preserves terminal hypothes
   hits.emplace(10.0, three);
   tool.resolveAmbiguousMods_(hits);
   TEST_EQUAL(hits.size(), 2)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] legacy fragment isotope thresholds and envelope intensity aggregation))
+{
+  MSSpectrum raw;
+  raw.emplace_back(500, 10);
+  raw.emplace_back(500 + Constants::C13C12_MASSDIFF_U / 2, 4);
+  auto unchanged = raw;
+  TestNASE tool;
+  tool.deisotopeAndSingleChargeMSSpectrum_(unchanged, -1, -2, 10, true, false, 3, 20, false, true);
+  TEST_EQUAL(unchanged.size(), 2)
+  TEST_EQUAL((*legacyCharges(unchanged))[0], 0)
+  auto monoisotopic = raw;
+  tool.deisotopeAndSingleChargeMSSpectrum_(monoisotopic, -1, -2, 10, true, false, 2, 20, false, true);
+  TEST_EQUAL(monoisotopic.size(), 1)
+  TEST_REAL_SIMILAR(monoisotopic[0].getIntensity(), 10)
+  TEST_EQUAL((*legacyCharges(monoisotopic))[0], 2)
+  auto summed = raw;
+  tool.deisotopeAndSingleChargeMSSpectrum_(summed, -1, -2, 10, true, false, 2, 20, false, true, true);
+  TEST_EQUAL(summed.size(), 1)
+  TEST_REAL_SIMILAR(summed[0].getIntensity(), 14)
+  TEST_REAL_SIMILAR(summed[0].getMZ(), 500)
+  auto decharged = raw;
+  tool.deisotopeAndSingleChargeMSSpectrum_(decharged, -1, -2, 10, true, false, 2, 20, true, true, true);
+  TEST_EQUAL(decharged.size(), 1)
+  TEST_REAL_SIMILAR(decharged[0].getIntensity(), 14)
+  TEST_REAL_SIMILAR(decharged[0].getMZ(), 1000 + Constants::PROTON_MASS_U)
+  TEST_EQUAL((*legacyCharges(decharged))[0], 1)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] legacy isotope envelopes require distinct observed peaks))
+{
+  TestNASE tool;
+  for (Int polarity : {-1, 1})
+  {
+    for (bool ppm : {false, true})
+    {
+      // The window is wider than the isotope spacing at charge 20. The
+      // nearest peak can therefore be returned for several isotope ordinals.
+      const double tolerance = ppm ? 320.0 : 0.16;
+      for (Size minimum : {Size(2), Size(3)})
+      {
+        for (bool decharge : {false, true})
+        {
+          MSSpectrum isolated;
+          isolated.emplace_back(500, 10);
+          tool.deisotopeAndSingleChargeMSSpectrum_(isolated, polarity, 20 * polarity, tolerance, ppm, false, minimum, 10, decharge, true, true);
+          TEST_EQUAL(isolated.size(), 1)
+          TEST_REAL_SIMILAR(isolated[0].getMZ(), 500)
+          TEST_REAL_SIMILAR(isolated[0].getIntensity(), 10)
+          TEST_EQUAL((*legacyCharges(isolated))[0], 0)
+        }
+      }
+      MSSpectrum isolated;
+      isolated.emplace_back(500, 10);
+      tool.deisotopeAndSingleChargeMSSpectrum_(isolated, polarity, 20 * polarity, tolerance, ppm, true, 2, 10, true, true, true);
+      TEST_TRUE(isolated.empty())
+      MSSpectrum doublet;
+      doublet.emplace_back(500, 10);
+      doublet.emplace_back(500 + Constants::C13C12_MASSDIFF_U / 20, 4);
+      auto insufficient = doublet;
+      // Revisiting the second peak must not turn a doublet into a triplet.
+      tool.deisotopeAndSingleChargeMSSpectrum_(insufficient, 20 * polarity, 20 * polarity, ppm ? 120.0 : 0.06, ppm, false, 3, 10, true, true, true);
+      TEST_EQUAL(insufficient.size(), 2)
+      for (Size i = 0; i < std::min(insufficient.size(), doublet.size()); ++i)
+      {
+        TEST_REAL_SIMILAR(insufficient[i].getMZ(), doublet[i].getMZ())
+        TEST_REAL_SIMILAR(insufficient[i].getIntensity(), doublet[i].getIntensity())
+        TEST_EQUAL((*legacyCharges(insufficient))[i], 0)
+      }
+      // A genuine doublet still passes a two-peak minimum, even when the
+      // next expected isotope would select the second peak again.
+      for (bool decharge : {false, true})
+      {
+        auto sufficient = doublet;
+        tool.deisotopeAndSingleChargeMSSpectrum_(sufficient, 20 * polarity, 20 * polarity, ppm ? 120.0 : 0.06, ppm, false, 2, 10, decharge, true,
+                                                 true);
+        TEST_EQUAL(sufficient.size(), 1)
+        TEST_REAL_SIMILAR(sufficient[0].getIntensity(), 14)
+        TEST_REAL_SIMILAR(sufficient[0].getMZ(), decharge ? 10000 - polarity * 19 * Constants::PROTON_MASS_U : 500)
+        TEST_EQUAL((*legacyCharges(sufficient))[0], decharge ? 1 : 20)
+      }
+    }
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] duplicate m / z seeds keep isotope features and summed intensities aligned))
+{
+  TestNASE tool;
+  for (Int polarity : {-1, 1})
+  {
+    for (Int charge : {1, 2})
+    {
+      for (bool keep_only : {false, true})
+      {
+        for (bool sum : {false, true})
+        {
+          for (bool decharge : {false, true})
+          {
+            MSSpectrum spectrum;
+            spectrum.emplace_back(500, 10);
+            spectrum.emplace_back(500, 20); // a distinct observation at the same m/z
+            spectrum.emplace_back(500 + Constants::C13C12_MASSDIFF_U / charge, 4);
+            spectrum.emplace_back(500 + 2 * Constants::C13C12_MASSDIFF_U / charge, 3);
+            tool.deisotopeAndSingleChargeMSSpectrum_(spectrum, polarity * charge, polarity * charge, 10, true, keep_only, 3, 10, decharge, true, sum);
+            TEST_EQUAL(spectrum.size(), keep_only ? 1 : 2)
+            const auto* charges = legacyCharges(spectrum);
+            TEST_NOT_EQUAL(charges, nullptr)
+            ABORT_IF(charges == nullptr)
+            TEST_EQUAL(charges->size(), spectrum.size())
+            Size assigned = 0, unassigned = 0;
+            double total = 0;
+            for (Size i = 0; i < spectrum.size(); ++i)
+            {
+              total += spectrum[i].getIntensity();
+              if ((*charges)[i] != 0)
+              {
+                ++assigned;
+                TEST_EQUAL((*charges)[i], decharge ? 1 : charge)
+                TEST_REAL_SIMILAR(spectrum[i].getIntensity(), sum ? 17 : 10)
+                TEST_REAL_SIMILAR(spectrum[i].getMZ(), decharge ? 500 * charge - polarity * (charge - 1) * Constants::PROTON_MASS_U : 500)
+              }
+              else
+              {
+                ++unassigned;
+                TEST_REAL_SIMILAR(spectrum[i].getMZ(), 500)
+                TEST_REAL_SIMILAR(spectrum[i].getIntensity(), 20)
+              }
+            }
+            TEST_EQUAL(assigned, 1)
+            TEST_EQUAL(unassigned, keep_only ? 0 : 1)
+            TEST_REAL_SIMILAR(total, (sum ? 17 : 10) + (keep_only ? 0 : 20))
+          }
+        }
+      }
+    }
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] optional legacy isotope detection retains unknown precursor charge))
+{
+  TestNASE tool;
+  const auto process = [&](Int precursor_charge, Size fragment_bound) {
+    MSExperiment experiment;
+    MSSpectrum raw;
+    raw.setMSLevel(2);
+    raw.emplace_back(500, 10);
+    raw.emplace_back(500 + Constants::C13C12_MASSDIFF_U / 2, 4);
+    Precursor precursor;
+    precursor.setMZ(600);
+    precursor.setCharge(precursor_charge);
+    raw.getPrecursors().push_back(precursor);
+    raw.setMetaValue("legacy_unknown_fragment_charge_bound", 99);
+    experiment.addSpectrum(raw);
+    tool.preprocessSpectra_(experiment, 20, true, false, true, -1, -6, true, false, 100, 50, "slide", false, 1000, false, 0.01, false, 2, "legacy",
+                            0.85, 0.25, true, 2, 10, false, fragment_bound);
+    return experiment[0];
+  };
+  const auto unchanged = process(0, 0);
+  TEST_EQUAL(unchanged.size(), 2)
+  TEST_EQUAL(unchanged.getPrecursors()[0].getCharge(), 0)
+  TEST_FALSE(unchanged.metaValueExists("legacy_unknown_fragment_charge_bound"))
+  const auto assigned = process(0, 2);
+  TEST_EQUAL(assigned.size(), 1)
+  TEST_EQUAL((*legacyCharges(assigned))[0], 2)
+  TEST_EQUAL(assigned.getPrecursors()[0].getCharge(), 0)
+  TEST_EQUAL(Int(assigned.getMetaValue("legacy_unknown_fragment_charge_bound")), 2)
+  // A known precursor bounds fragment charge even with a larger unknown bound.
+  const auto known = process(1, 6);
+  TEST_EQUAL(known.size(), 2)
+  TEST_EQUAL(known.getPrecursors()[0].getCharge(), 1)
+  TEST_FALSE(known.metaValueExists("legacy_unknown_fragment_charge_bound"))
 }
 END_SECTION
 
@@ -379,46 +423,19 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
       "-threads", "1", "-oligo:min_size", "1", "-oligo:missed_cleavages", "0"};
   };
   fixture("ACGUAC", "ACGUAC", 2);
-  auto producer_args = arguments();
-  producer_args.insert(producer_args.end(), {"-digest_out", digest});
-  TEST_EQUAL(runSearch(producer_args), 0)
-  IdentificationData cached_data;
-  OMSFile().load(digest, cached_data);
-  TEST_FALSE(cached_data.getDBSearchParams().empty())
-  ABORT_IF(cached_data.getDBSearchParams().empty())
-  TEST_EQUAL(static_cast<int>(cached_data.getDBSearchParams().begin()->getMetaValue("digestion:max_decoy_reshuffle_attempts")), 0)
-  // A cached producer can carry extra metadata omitted by current-search setup.
-  IdentificationData enriched;
-  auto enriched_parameters = *cached_data.getDBSearchParams().begin();
-  enriched_parameters.setMetaValue("arbitrary_producer_annotation", "retain this record");
-  const auto enriched_ref = enriched.registerDBSearchParam(enriched_parameters);
-  enriched.merge(cached_data);
-  TEST_EQUAL(enriched_ref->getMetaValue("arbitrary_producer_annotation").toString(), "retain this record")
-  OMSFile().store(digest, enriched);
-  const std::vector<std::string> cache_args{"-in", mzml, "-digest", digest, "-id_out", output,
-    "-out", output + ".mzTab", "-threads", "1"};
-  TEST_EQUAL(runSearch(cache_args), 0)
-  auto mismatch_args = cache_args;
-  mismatch_args.insert(mismatch_args.end(), {"-fdr:max_decoy_reshuffle_attempts", "1"});
-  TEST_EQUAL(runSearch(mismatch_args), 6)
-  auto matching_args = cache_args;
-  matching_args.insert(matching_args.end(), {"-fdr:max_decoy_reshuffle_attempts", "0"});
-  TEST_EQUAL(runSearch(matching_args), 0)
+  auto args = arguments();
+  args.insert(args.end(), {"-digest_out", digest, "-scoring:method", "mvh"});
+  TEST_EQUAL(runSearch(args), 0)
   TEST_EQUAL(hitCount(output), 1)
-  vector<ProteinIdentification> cached_proteins;
-  PeptideIdentificationList cached_hits;
-  IdXMLFile().load(output, cached_proteins, cached_hits);
-  TEST_FALSE(cached_proteins.empty())
-  ABORT_IF(cached_proteins.empty())
-  for (const auto& run : cached_proteins)
-  {
-    const auto& recorded = run.getSearchParameters();
-    TEST_EQUAL(static_cast<int>(recorded.getMetaValue("digestion:max_decoy_reshuffle_attempts")), 0)
-    TEST_EQUAL(recorded.getMetaValue("digestion:decoy_reshuffle_protocol").toString(), "cleavage_preserving_portable_v1")
-  }
 
+  // A later-sorting filename distinguishes current input from cached provenance.
+  const std::string replay_mzml = mzml + ".z.mzML";
+  {
+    std::ifstream original(mzml, std::ios::binary);
+    std::ofstream(replay_mzml, std::ios::binary) << original.rdbuf();
+  }
   // Reuse the digest with different search tolerances while preserving its database.
-  std::vector<std::string> args = {"-in", mzml, "-digest", digest, "-id_out", output, "-out", output + ".mzTab",
+  args = {"-in", replay_mzml, "-digest", digest, "-id_out", output, "-out", output + ".mzTab",
     "-precursor:mass_tolerance", "20", "-fragment:mass_tolerance", "25", "-threads", "1",
     "-db_out", output + ".oms"};
   TEST_EQUAL(runSearch(args), 0)
@@ -430,14 +447,12 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
   TEST_REAL_SIMILAR(proteins[0].getSearchParameters().precursor_mass_tolerance, 20)
   TEST_REAL_SIMILAR(proteins[0].getSearchParameters().fragment_mass_tolerance, 25)
   TEST_TRUE(proteins[0].getSearchParameters().db == fasta)
-  // A new search identity must also retain the cached decoy policy.
-  TEST_EQUAL(static_cast<int>(proteins[0].getSearchParameters().getMetaValue("digestion:max_decoy_reshuffle_attempts")), 0)
-  TEST_EQUAL(proteins[0].getSearchParameters().getMetaValue("digestion:decoy_reshuffle_protocol").toString(), "cleavage_preserving_portable_v1")
   IdentificationData result;
   OMSFile().load(output + ".oms", result);
   bool current_identification = false;
   for (const auto& match : result.getObservationMatches())
   {
+    TEST_STRING_EQUAL(match.observation_ref->input_file->name, replay_mzml)
     for (const auto& applied : match.steps_and_scores)
     {
       if (!applied.processing_step_opt ||
@@ -451,6 +466,28 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
     }
   }
   TEST_TRUE(current_identification)
+
+  // A digest produced by a different scorer must not replace this run's primary score.
+  for (const std::string method : {"hyperscore", "mvh"})
+  {
+    auto fresh_arguments = arguments();
+    fresh_arguments.insert(fresh_arguments.end(), {"-scoring:method", method});
+    TEST_EQUAL(runSearch(fresh_arguments), 0)
+    IdXMLFile().load(output, proteins, peptides);
+    TEST_EQUAL(peptides.size(), 1)
+    ABORT_IF(peptides.empty())
+    const auto expected_type = peptides[0].getScoreType();
+    const double expected_score = peptides[0].getHits()[0].getScore();
+    std::vector<std::string> cached_arguments {
+      "-in", replay_mzml,          "-digest", digest, "-id_out", output, "-out", output + ".mzTab", "-scoring:method", method, "-threads",
+      "1"};
+    TEST_EQUAL(runSearch(cached_arguments), 0)
+    IdXMLFile().load(output, proteins, peptides);
+    TEST_EQUAL(peptides.size(), 1)
+    ABORT_IF(peptides.empty())
+    TEST_STRING_EQUAL(peptides[0].getScoreType(), expected_type)
+    TEST_REAL_SIMILAR(peptides[0].getHits()[0].getScore(), expected_score)
+  }
 
   for (const std::string credit : {"true", "false"})
   {
@@ -1846,6 +1883,224 @@ START_SECTION((NASE directed deconvolution preserves ordinary FLASH and clears q
   TEST_EQUAL(fd_algo.getDeconvolvedSpectrum().size(), original.size())
   fd_algo.deconvolve(input[3], 4, {});
   TEST_EQUAL(fd_algo.getDeconvolvedSpectrum().size(), original.size())
+}
+END_SECTION
+
+
+START_SECTION(([EXTRA] collision retries are bounded and preserve chain termini))
+{
+  TestNASE tool;
+  const NASequence original = NASequence::fromString("pACGUp");
+  const set<NASequence> targets{original};
+  bool resolved = false;
+  Size attempts = 0;
+  const auto first = tool.reshuffleDecoyIfCollision_(original, targets, 5, resolved, attempts);
+  TEST_TRUE(resolved)
+  TEST_TRUE(attempts > 0 && attempts <= 5)
+  TEST_EQUAL(targets.count(first), 0)
+  TEST_EQUAL(first.getFivePrimeMod(), original.getFivePrimeMod())
+  TEST_EQUAL(first.getThreePrimeMod(), original.getThreePrimeMod())
+  const auto second = tool.reshuffleDecoyIfCollision_(original, targets, 5, resolved, attempts);
+  TEST_EQUAL(first, second)
+  tool.reshuffleDecoyIfCollision_(original, targets, 0, resolved, attempts);
+  TEST_FALSE(resolved)
+  TEST_EQUAL(attempts, 0)
+  const auto unique = tool.reshuffleDecoyIfCollision_(first, targets, 0, resolved, attempts);
+  TEST_TRUE(resolved)
+  TEST_EQUAL(attempts, 0)
+  TEST_EQUAL(unique, first)
+  const auto homopolymer = NASequence::fromString("AAAA");
+  const auto unresolved = tool.reshuffleDecoyIfCollision_(homopolymer, {homopolymer}, 5, resolved, attempts);
+  TEST_FALSE(resolved)
+  TEST_EQUAL(attempts, 5)
+  TEST_EQUAL(unresolved, homopolymer)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic parents))
+{
+  TestNASE tool;
+  IdentificationData data;
+  IdentificationData::ParentSequence target("TARGET", IdentificationData::MoleculeType::RNA, "pACGUp");
+  IdentificationData::ParentSequence decoy("DECOY", IdentificationData::MoleculeType::RNA, "pACGUp");
+  decoy.is_decoy = true;
+  auto target_ref = data.registerParentSequence(target);
+  auto decoy_ref = data.registerParentSequence(decoy);
+  const auto parent = NASequence::fromString(target.sequence);
+  set<NASequence> targets;
+  Size collisions = 0, resolved = 0, unresolved = 0, exhausted = 0;
+  tool.registerDigestedOligo_(data, target_ref, parent, {0, 4}, parent, targets, 5, collisions, resolved, unresolved, exhausted);
+  tool.registerDigestedOligo_(data, decoy_ref, parent, {0, 4}, parent, targets, 5, collisions, resolved, unresolved, exhausted);
+  TEST_EQUAL(collisions, 1)
+  TEST_EQUAL(resolved, 1)
+  TEST_EQUAL(unresolved, 0)
+  TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
+  for (const auto& oligo : data.getIdentifiedOligos())
+  {
+    TEST_EQUAL(oligo.parent_matches.size(), 1)
+    ABORT_IF(oligo.parent_matches.size() != 1)
+    const auto& mapping = *oligo.parent_matches.begin();
+    if (mapping.first->is_decoy)
+    {
+      TEST_NOT_EQUAL(oligo.sequence, parent)
+      TEST_EQUAL(mapping.second.size(), 1)
+      ABORT_IF(mapping.second.size() != 1)
+      const auto& match = *mapping.second.begin();
+      TEST_EQUAL(match.start_pos, 0)
+      TEST_EQUAL(match.end_pos, 3)
+      TEST_EQUAL(mapping.first->getMetaValue("reshuffled_decoy").toString(), "true")
+      TEST_EQUAL(mapping.first->getMetaValue("source_parent_accession").toString(), "DECOY")
+      TEST_EQUAL(NASequence::fromString(mapping.first->sequence).getSubsequence(match.start_pos, 4), oligo.sequence)
+    }
+  }
+  tool.registerDigestedOligo_(data, decoy_ref, parent, {0, 4}, parent, targets, 0, collisions, resolved, unresolved, exhausted);
+  TEST_EQUAL(unresolved, 1)
+  TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
+  TEST_EQUAL(data.getParentSequences().size(), 3)
+  TEST_EQUAL(decoy_ref->sequence, "pACGUp")
+  bool shared = false;
+  for (const auto& oligo : data.getIdentifiedOligos())
+  {
+    if (oligo.sequence == parent)
+    {
+      shared = true;
+      TEST_EQUAL(oligo.parent_matches.size(), 2)
+      TEST_FALSE(oligo.allParentsAreDecoys())
+    }
+  }
+  TEST_TRUE(shared)
+  std::string persisted;
+  NEW_TMP_FILE(persisted)
+  OMSFile().store(persisted, data);
+  IdentificationData loaded;
+  OMSFile().load(persisted, loaded);
+  bool synthetic = false;
+  for (const auto& source : loaded.getParentSequences())
+  {
+    if (source.metaValueExists("reshuffled_decoy"))
+    {
+      synthetic = true;
+      TEST_EQUAL(source.getMetaValue("source_parent_accession").toString(), "DECOY")
+      TEST_TRUE(source.accession.find("__NASE_reshuffled_") != std::string::npos)
+    }
+  }
+  TEST_TRUE(synthetic)
+  bool success = false;
+  Size successful_budget = 0;
+  tool.reshuffleDecoyIfCollision_(parent, targets, 5, success, successful_budget);
+  TEST_TRUE(success)
+  collisions = resolved = unresolved = exhausted = 0;
+  tool.registerDigestedOligo_(data, decoy_ref, parent, {0, 4}, parent, targets, successful_budget,
+    collisions, resolved, unresolved, exhausted);
+  TEST_EQUAL(resolved, 1)
+  TEST_EQUAL(exhausted, 0)
+
+  IdentificationData contextual_data;
+  const auto contextual_parent = NASequence::fromString("pGAACGUCp");
+  IdentificationData::ParentSequence contextual_source("source_DECOY", IdentificationData::MoleculeType::RNA,
+    contextual_parent.toString());
+  contextual_source.is_decoy = true;
+  auto contextual_ref = contextual_data.registerParentSequence(contextual_source);
+  const auto contextual_product = contextual_parent.getSubsequence(1, 4);
+  set<NASequence> contextual_targets{contextual_product};
+  collisions = resolved = unresolved = exhausted = 0;
+  tool.registerDigestedOligo_(contextual_data, contextual_ref, contextual_parent, {1, 4}, contextual_product,
+    contextual_targets, 20, collisions, resolved, unresolved, exhausted, "RNase_T1");
+  TEST_EQUAL(resolved, 1)
+  TEST_EQUAL(unresolved, 0)
+  TEST_EQUAL(contextual_ref->sequence, contextual_parent.toString())
+  RNaseDigestion t1;
+  t1.setEnzyme("RNase_T1");
+  for (const auto& oligo : contextual_data.getIdentifiedOligos())
+  {
+    TEST_EQUAL(oligo.sequence[3]->getCode(), "G")
+    const auto& mapping = *oligo.parent_matches.begin();
+    const auto actual_parent = NASequence::fromString(mapping.first->sequence);
+    TEST_TRUE(t1.getFragmentPositions(actual_parent) == t1.getFragmentPositions(contextual_parent))
+    TEST_EQUAL(actual_parent.getSubsequence(1, 4), oligo.sequence)
+    TEST_TRUE(mapping.first->accession.ends_with("source_DECOY"))
+    const auto& match = *mapping.second.begin();
+    TEST_EQUAL(match.start_pos, 1)
+    TEST_EQUAL(match.end_pos, 4)
+    TEST_EQUAL(match.left_neighbor, "G")
+    TEST_EQUAL(match.right_neighbor, "U")
+  }
+  TEST_EXCEPTION(Exception::IllegalArgument, tool.registerDigestedOligo_(contextual_data, contextual_ref,
+    contextual_parent, {6, 4}, contextual_product, contextual_targets, 0, collisions, resolved, unresolved, exhausted))
+}
+END_SECTION
+
+START_SECTION(([EXTRA] digest repair policy defaults and explicit INI replay))
+{
+  std::string mzml, fasta, output, legacy, repaired, ini;
+  NEW_TMP_FILE(mzml)
+  NEW_TMP_FILE(fasta)
+  NEW_TMP_FILE(output)
+  NEW_TMP_FILE(legacy)
+  NEW_TMP_FILE(repaired)
+  NEW_TMP_FILE(ini)
+  mzml += ".mzML";
+  fasta += ".fasta";
+  output += ".mzTab";
+  legacy += ".oms";
+  repaired += ".oms";
+  ini += ".ini";
+
+  std::ofstream(fasta) << ">DECOY_A_early\nACGUAC\n>TARGET_Z_late\nACGUAC\n";
+  const auto sequence = NASequence::fromString("ACGUAC");
+  NucleicAcidSpectrumGenerator generator;
+  MSSpectrum spectrum;
+  generator.getSpectrum(spectrum, sequence, -1, -2);
+  spectrum.setMSLevel(2);
+  spectrum.setNativeID("scan=1");
+  spectrum.setRT(20);
+  Precursor precursor;
+  precursor.setMZ(sequence.getMonoWeight(NASequence::Full, -2) / 2);
+  precursor.setCharge(2);
+  spectrum.setPrecursors({precursor});
+  MSExperiment exp;
+  exp.addSpectrum(spectrum);
+  FileHandler().storeExperiment(mzml, exp, {FileTypes::MZML});
+
+  const std::string option = "-fdr:max_decoy_reshuffle_attempts";
+  const std::string policy = "digestion:max_decoy_reshuffle_attempts";
+  std::vector<std::string> fresh{"-in", mzml, "-database", fasta, "-out", output,
+    "-oligo:enzyme", "no cleavage", "-fdr:decoy_pattern", "DECOY_", "-threads", "1",
+    "-digest_out", legacy};
+  TEST_EQUAL(runSearch(fresh), 0)
+  IdentificationData legacy_data;
+  OMSFile().load(legacy, legacy_data);
+  TEST_EQUAL(legacy_data.getIdentifiedOligos().size(), 1)
+  ABORT_IF(legacy_data.getIdentifiedOligos().empty())
+  TEST_EQUAL(legacy_data.getIdentifiedOligos().begin()->parent_matches.size(), 2)
+  for (const auto& step : legacy_data.getProcessingSteps())
+  {
+    TEST_FALSE(step.metaValueExists(policy))
+  }
+  TEST_EQUAL(runSearch({"-write_ini", ini}), 0)
+  const std::vector<std::string> replay{"-ini", ini, "-in", mzml, "-digest", legacy,
+    "-out", output, "-threads", "1"};
+  TEST_EQUAL(runSearch(replay), 0)
+
+  fresh.back() = repaired;
+  fresh.insert(fresh.end(), {option, "8"});
+  TEST_EQUAL(runSearch(fresh), 0)
+  IdentificationData repaired_data;
+  OMSFile().load(repaired, repaired_data);
+  TEST_EQUAL(repaired_data.getIdentifiedOligos().size(), 2)
+  TEST_EQUAL(repaired_data.getParentSequences().size(), 3)
+  TEST_EQUAL(repaired_data.getProcessingSteps().size(), 1)
+  ABORT_IF(repaired_data.getProcessingSteps().empty())
+  TEST_EQUAL(static_cast<Int>(repaired_data.getProcessingSteps().begin()->getMetaValue(policy)), 8)
+
+  auto mismatched = replay;
+  mismatched.insert(mismatched.end(), {option, "8"});
+  TEST_EQUAL(runSearch(mismatched), 6)
+  auto matching = replay;
+  matching[5] = repaired;
+  TEST_EQUAL(runSearch(matching), 6)
+  matching.insert(matching.end(), {option, "8"});
+  TEST_EQUAL(runSearch(matching), 0)
 }
 END_SECTION
 

@@ -78,6 +78,11 @@
 #include <OpenMS/COMPARISON/SpectrumAlignment.h>
 
 #include <OpenMS/FORMAT/IdXMLFile.h>
+#include <OpenMS/FORMAT/PercolatorInfile.h>
+#include <OpenMS/ANALYSIS/ID/Percolator.h>
+#include <OpenMS/ANALYSIS/ID/PercolatorFeatureSetHelper.h>
+#include <OpenMS/FORMAT/ArrowIOHelpers.h>
+#include <OpenMS/FORMAT/QPXDatasetExport.h>
 #include <OpenMS/FORMAT/TextFile.h>
 
 #include <OpenMS/MATH/MathFunctions.h>
@@ -102,6 +107,7 @@
 
 
 #include <map>
+#include <unordered_set>
 #include <algorithm>
 #include <iterator>
 #include <cmath>
@@ -637,9 +643,9 @@ struct NuXLRTPrediction
   {
     // detect features for accurate (elution profile apex) retention times
     FeatureFinderIdentificationAlgorithm ffid_algo;
-    MzMLFile mzml;
-    mzml.getOptions().addMSLevel(1);
-    mzml.load(spectra_filename, ffid_algo.getMSData());
+    FileHandler fh; // the input of OpenNuXL: mzML, Thermo .raw, Bruker timsTOF .d or mzPeak
+    fh.getOptions().addMSLevel(1);
+    fh.loadExperiment(spectra_filename, ffid_algo.getMSData(), {FileTypes::MZML, FileTypes::RAW, FileTypes::BRUKER_TDF, FileTypes::MZPEAK});
     FeatureMap features;
     ffid_algo.run(peptides, proteins, features, FeatureMap(), spectra_filename);
     
@@ -735,7 +741,21 @@ struct ImmoniumIonsInPeptide
 
     @brief Annotate NA to peptide crosslinks in MS/MS spectra.
 
-    1. Input files: centroided mzML file or Thermo raw file
+    1. Input files (-in): centroided mzML, Thermo .raw, Bruker timsTOF .d (DDA-PASEF) or mzPeak
+       - Thermo .raw is read natively (with Thermo's peak picking, so profile scans are centroided) if OpenMS was built
+         with Thermo RAW support (WITH_THERMO_RAW); no mzML conversion is written next to it. Otherwise it is converted with
+         ThermoRawFileParser (-ThermoRaw_executable, -NET_executable) into '\<input\>.raw.mzML' next to it, which is reused
+         by later runs.
+       - Bruker timsTOF .d directories (and .d.zip archives) need OpenMS built with OpenTIMS support (WITH_OPENTIMS),
+         mzPeak needs mzPeak support (WITH_MZPEAK). Of DDA-PASEF data, the MS2 spectra (one per precursor) are centroided
+         and carry the ion mobility (1/K0) of their precursor, which OpenNuXL converts to CCS and adds to the Percolator
+         features ('IM'). Precursors the instrument assigned no charge to (charge 0) are not searched. The precursor
+         purity (and the removal of co-isolated precursor peaks it enables) is not computed for .d input, as its MS1
+         frames are not collapsed over ion mobility; the 'precursor_purity' feature is then left out.
+       - Every run writes '\<input\>.ambiguous_masses.csv' next to the input (all formats).
+       - With the filter 'pcrecalibration', the recalibrated spectra are written as mzML next to the input
+         ('\<input without extension\>_pc.mzML', e.g. 'run_pc.mzML' for 'run.d' or a natively read 'run.raw'; for a
+         .raw converted with ThermoRawFileParser 'run.raw_pc.mzML', as before) and read from there.
     2. Data preprocessing:
        - (optional, precursor_correction) precursor mass correction
        - (optional, autotune) step determines precursor and fragment mass accuracy
@@ -780,11 +800,43 @@ struct ImmoniumIonsInPeptide
            -
            - For peptides with methionine try to also score plain precursors - CH4S (NM and DEB related methionie cross-link)
 
-    @note Score recalibration: PercolatorAdapter rescores the PSMs (given decoys and about 1000 PSMs or more) and
-    writes the model weights next to the output. By default ('-percolator_backend builtin') it uses the Percolator
-    built into OpenMS, so the percolator executable doesn't have to be installed. '-percolator_backend executable'
-    runs the percolator executable (-percolator_executable) instead; '-percolator_backend none' disables score
-    recalibration.
+    @note Score recalibration: Percolator rescores the PSMs (given decoys and about 1000 PSMs or more) and writes the
+    model weights next to the output. By default ('-percolator_backend builtin') OpenNuXL rescores them itself with the
+    Percolator built into OpenMS, with the options it gave PercolatorAdapter's in-process backend before, so neither
+    PercolatorAdapter nor the percolator executable is needed. '-percolator_backend executable' runs the
+    percolator executable (-percolator_executable) through PercolatorAdapter (beside OpenNuXL, else on the PATH)
+    instead; '-percolator_backend none' disables score recalibration.
+
+    @note QPX mz view (-out_qpx): with '-out_qpx DIR' OpenNuXL writes, once all its other outputs are written, the QPX
+    mz view of the MS2 spectra of the PSMs of -out to 'DIR/runs/BASENAME.mz.parquet', so that a viewer can show the
+    spectrum of each PSM without the input. BASENAME is the name of -in without its folder and extension, as ProSE
+    derives it ('run' for 'run.mzML', 'run.raw' or 'run.mzpeak', and for a Bruker 'run.d' folder 'run'). Only the mz
+    view is written: no psm, pg, run or other QPX views. An earlier 'BASENAME.mz.parquet' in 'DIR/runs/' is replaced
+    (removed before the spectra are read, so that a failure leaves none behind). Without -out_qpx nothing of this is
+    done and all outputs are unchanged.
+    - Rows: one per spectrum of the PeptideIdentifications with hits of -out (targets and decoys, all hit ranks
+      written), so that every PSM of -out and of the files derived from it (the FDR-filtered '_XLs'/'_peptides' idXMLs,
+      Percolator's) has its spectrum; in the order of the first PSM of each spectrum. A PSM's spectrum is the row whose
+      'id' (the key of the view) is its native ID (spectrum_reference). The columns, in this order, are those of the QPX
+      mz view (QPXDatasetExport::mzView()): 'id' (the native ID), 'run_file_name' (BASENAME), 'scan', 'ms_level',
+      'centroid', 'scan_start_time' (minutes), 'inverse_ion_mobility', 'ion_injection_time', 'total_ion_current' (of
+      all its peaks), 'precursors', 'mz', 'intensity', 'cv_params'.
+    - Peaks: the MS2 spectra as the input file has them (read again after the search; not OpenNuXL's preprocessed
+      peaks), filtered: the '-qpx_peak_top' most intense peaks of each '-qpx_peak_window' Th window (jumping windows:
+      each starts at its first peak; the last one too keeps '-qpx_peak_top' peaks) and the peaks of the fragment
+      annotations of all hits of each spectrum ('-qpx_peak_top 0' keeps all peaks). OpenNuXL's deisotoping removes the
+      isotope peaks but keeps every fragment's monoisotopic peak at its observed m/z (it does not move fragments of
+      higher charge to their 1+ m/z), and the fragment annotations are at the m/z of these peaks, so each annotated
+      fragment keeps the peak nearest to its m/z (within 0.01 Th). With the filter 'pcrecalibration', the search
+      annotated fragment m/z corrected by the global fragment mass error; the annotations are moved back to the m/z of
+      the input for the peak filter.
+    - The file: zstd, 256 rows per row group (a viewer decodes the row group of one spectrum), the footer keys of the
+      QPX views and 'nuxl_peak_window', 'nuxl_peak_top', 'nuxl_peak_annotated' (kept) that record the peak filter.
+    - Log lines: "-out_qpx: reading spectra" before the spectra are read again, "-out_qpx: writing PATH" before the file
+      is written, and "-out_qpx: wrote PATH (N spectra, K of M peaks)" after it.
+    - Failure: if the input cannot be read again or the view cannot be built or written, OpenNuXL warns (a line that
+      starts with "-out_qpx:" and says why), leaves no mz view behind and still exits successfully with all its other
+      outputs.
 
 
     <B>The command line parameters of this tool are:</B>
@@ -804,6 +856,8 @@ class OpenNuXL :
   set<char> standalone_; ///< nucleotides that only form adducts on their own (e.g., a cross-linker without nucleotide)
   bool nhs_localization_ = false; ///< localize cross-links by the NHS-ester chemistry (NuXL:localization NHS)
   NuXLSiteLocalization::ProteinTermini protein_termini_; ///< protein-terminal peptides of the digest (targets and decoys) for NHS localization
+  bool loss_aware_localization_ = false; ///< localize cross-links by the loss-aware consistency of the fragment ions (NuXL:localization loss_aware)
+  std::string enzyme_cleavage_residues_; ///< loss-aware localization: residues the enzyme cleaves after; such a C-terminal residue can't carry the cross-link unless the peptide ends a protein
   bool enzyme_cleaves_after_lysine_ = false; ///< NHS localization: a C-terminal lysine of a peptide that doesn't end a protein can't carry the cross-link
   Size named_adduct_count_ = 0; ///< localized cross-links written as a named modification
   Size mass_delta_adduct_count_ = 0; ///< localized cross-links written as an anonymous mass delta
@@ -822,37 +876,169 @@ protected:
   /// percolator feature set
   StringList feature_set_;
 
+  /// How Percolator recalibrates the scores (option @p percolator_backend), see recalibration_()
+  enum class Recalibration_
+  {
+    NONE,      ///< not at all
+    BUILTIN,   ///< in this process, with the Percolator built into OpenMS (rescoreInProcess_())
+    EXECUTABLE ///< the percolator executable, run by PercolatorAdapter
+  };
+
   /**
-    @brief Chooses the Percolator backend for score recalibration with PercolatorAdapter (option @p percolator_backend).
+    @brief The Percolator backend for score recalibration (option @p percolator_backend).
 
-    'builtin' (the default) rescores with the Percolator built into OpenMS, which needs no installation.
-    'executable' runs the percolator executable (option @p percolator_executable); if it isn't found, the built-in
-    Percolator rescores instead. Both write the model weights to @p weights_out, in the same format.
-    PercolatorAdapter gets the number of threads of this tool.
+    'builtin' (the default) rescores in this process with the Percolator built into OpenMS, which needs no
+    installation. 'executable' runs the percolator executable (option @p percolator_executable) through
+    PercolatorAdapter; if it isn't found, the built-in Percolator rescores instead. Both write the model weights in
+    the same format.
 
-    @param[in,out] process_params PercolatorAdapter parameters, extended by the backend
-    @param[in] weights_out file for the model weights
-    @return false if score recalibration is disabled ('none', or an empty @p percolator_executable)
+    @param[out] executable With EXECUTABLE: the percolator executable, as found
+    @return NONE if score recalibration is disabled ('none', or an empty @p percolator_executable)
   */
-  bool addPercolatorBackend_(std::vector<std::string>& process_params, const std::string& weights_out) const
+  Recalibration_ recalibration_(std::string& executable) const
   {
     const std::string backend = getStringOption_("percolator_backend");
-    std::string executable = getStringOption_("percolator_executable");
+    executable = getStringOption_("percolator_executable");
     // an empty executable disabled score recalibration before there was a choice of backend
-    if (backend == "none" || executable.empty()) { return false; }
+    if (backend == "none" || executable.empty()) { return Recalibration_::NONE; }
     if (backend == "executable")
     {
-      if (findExecutable_(executable))
+      if (findExecutable_(executable)) { return Recalibration_::EXECUTABLE; }
+      OPENMS_LOG_WARN << "Percolator executable '" << executable
+                      << "' not found: rescoring with the Percolator built into OpenMS." << endl;
+    }
+    return Recalibration_::BUILTIN;
+  }
+
+  /// The PercolatorAdapter parameters of the percolator executable @p executable: the executable, the model weights
+  /// (@p weights_out) and the threads of this tool
+  std::vector<std::string> percolatorExecutableParams_(const std::string& executable, const std::string& weights_out) const
+  {
+    return {"-use_subprocess", "true", "-percolator_executable", executable,
+            "-weights", weights_out, "-threads", std::to_string(getIntOption_("threads"))};
+  }
+
+  /**
+    @brief Rescores PSMs in this process with the Percolator built into OpenMS ('-percolator_backend builtin'), with the
+           options that OpenNuXL gave PercolatorAdapter's in-process backend before ('-train_best_positive
+           -post_processing_tdc', and the adapter's defaults otherwise).
+
+    What PercolatorAdapter does around its rescoring is done here as well:
+    - the run is merged into a new one, as PercolatorAdapter merges its input runs
+      (PercolatorFeatureSetHelper::mergeMULTISEProteinIds()): it keeps the search engine and its settings as the
+      search parameters 'SE:' + engine and engine + ':' + setting (ProteinIdentification::getOriginalSearchEngineName(),
+      the mzTab export), with the protein hits sorted by accession;
+    - a hit without target/decoy annotation counts as a target; without a decoy nothing is rescored;
+    - the feature set of the run (PercolatorInfile::getFeatureSet()) for the charges of the hits; the search's
+      'extra_features' are required (OpenNuXL doesn't pass -generic_feature_set);
+    - the enzyme of the enzN/enzC/enzInt features: lys-c for Lys-C, else trypsin (as OpenNuXL ran PercolatorAdapter);
+    - the model weights are written to @p weights_out, and with @p pin_file the .pin file of the PSMs as they were;
+    - the PSMs refer to the (one) run, and the runs are marked as rescored by Percolator (Percolator::markRescoredRuns()).
+
+    @param[in,out] prot_ids The run of the PSMs (the first one gives the search's extra features)
+    @param[in,out] pep_ids Target and decoy PSMs, rescored in place
+    @param[in] score_type The new main score: "q-value", "pep" or "svm" (PercolatorAdapter's -score_type)
+    @param[in] unit_norm Unit normalization of the features [0-1] instead of standard deviation normalization (-unitnorm)
+    @param[in] weights_out File for the model weights (-weights)
+    @param[in] pin_file If not empty, the .pin file of the PSMs is written to it, before they are rescored (-out_pin)
+    @return false (with a warning) if they were not rescored. Then @p prot_ids and @p pep_ids may be changed in part:
+            pass copies to keep the originals.
+  */
+  bool rescoreInProcess_(vector<ProteinIdentification>& prot_ids,
+                         PeptideIdentificationList& pep_ids,
+                         const std::string& score_type,
+                         bool unit_norm,
+                         const std::string& weights_out,
+                         const std::string& pin_file = "") const
+  {
+    if (prot_ids.empty() || pep_ids.empty())
+    {
+      OPENMS_LOG_WARN << "Percolator: no PSMs." << endl;
+      return false;
+    }
+    // as PercolatorAdapter reads its input: each run is merged into a new one, which keeps the original search engine
+    // and its settings (SE:OpenNuXL, OpenNuXL:...)
+    vector<ProteinIdentification> merged;
+    for (ProteinIdentification& run : prot_ids)
+    {
+      vector<ProteinIdentification> one;
+      one.push_back(std::move(run));
+      PercolatorFeatureSetHelper::mergeMULTISEProteinIds(merged, one);
+    }
+    prot_ids.swap(merged);
+    // the charge range of the charge<N> features, and the target/decoy annotations, as PercolatorAdapter reads its input
+    int min_charge = 10;
+    int max_charge = 0;
+    bool found_decoys = false;
+    for (PeptideIdentification& pi : pep_ids)
+    {
+      for (PeptideHit& ph : pi.getHits())
       {
-        process_params.insert(process_params.end(), {"-use_subprocess", "true", "-percolator_executable", executable});
-      }
-      else
-      {
-        OPENMS_LOG_WARN << "Percolator executable '" << executable
-                        << "' not found: rescoring with the Percolator built into OpenMS." << endl;
+        if (!ph.metaValueExists("target_decoy")) { ph.setMetaValue("target_decoy", "target"); }
+        else if (ph.isDecoy()) { found_decoys = true; }
+        min_charge = std::min(min_charge, ph.getCharge());
+        max_charge = std::max(max_charge, ph.getCharge());
       }
     }
-    process_params.insert(process_params.end(), {"-weights", weights_out, "-threads", std::to_string(getIntOption_("threads"))});
+    if (!found_decoys)
+    {
+      OPENMS_LOG_WARN << "Percolator: no decoy PSMs." << endl;
+      return false;
+    }
+    const ProteinIdentification::SearchParameters& search_parameters = prot_ids.front().getSearchParameters();
+    if (!search_parameters.metaValueExists("extra_features"))
+    {
+      OPENMS_LOG_WARN << "Percolator: the search has no 'extra_features'." << endl;
+      return false;
+    }
+    const StringList feature_set = PercolatorInfile::getFeatureSet(search_parameters, min_charge, max_charge);
+    const std::string enzyme = getStringOption_("peptide:enzyme") == "Lys-C" ? "lys-c" : "trypsin";
+
+    // Where PercolatorAdapter's defaults (those of the percolator executable) differ from Percolator's: c_pos chosen by
+    // cross-validation, training on all PSMs, the executable's PEPs. Percolator trains one model per cross-validation
+    // fold, so more than 3 threads do not help (0 or less, "all cores": 3, as the adapter).
+    Percolator percolator;
+    Param p = percolator.getParameters();
+    p.setValue("c_pos", 0.0);
+    p.setValue("subset_max_train", 0);
+    p.setValue("pep_method", "nonparametric");
+    p.setValue("normalizer", unit_norm ? "uni" : "stdv");
+    p.setValue("train_best_positive", "true");
+    p.setValue("post_processing_tdc", "true");
+    const int threads = getIntOption_("threads");
+    p.setValue("num_threads", threads <= 0 ? 3 : std::min(threads, 3));
+    percolator.setParameters(p);
+    try
+    {
+      if (!pin_file.empty())
+      {
+        PercolatorInfile::store(pin_file, pep_ids, feature_set, enzyme, min_charge, max_charge);
+      }
+      percolator.rescorePSMs(pep_ids, feature_set, enzyme, min_charge, max_charge, score_type);
+      percolator.storeWeights(weights_out);
+    }
+    catch (const std::exception& e)
+    {
+      OPENMS_LOG_WARN << "Percolator: " << e.what() << endl;
+      return false;
+    }
+
+    // as PercolatorAdapter's output: the PSMs refer to the run, which is marked as rescored by Percolator
+    const std::string run_identifier = prot_ids.front().getIdentifier();
+    for (PeptideIdentification& pi : pep_ids) { pi.setIdentifier(run_identifier); }
+    Percolator::markRescoredRuns(prot_ids, "OpenNuXL", {
+      {"peptide_level_fdrs", "false"},
+      {"protein_level_fdrs", "false"},
+      {"testFDR", static_cast<double>(p.getValue("test_fdr"))},
+      {"trainFDR", static_cast<double>(p.getValue("train_fdr"))},
+      {"maxiter", static_cast<int>(p.getValue("num_iterations"))},
+      {"subset_max_train", static_cast<int>(p.getValue("subset_max_train"))},
+      {"weights", weights_out},
+      {"cpos", static_cast<double>(p.getValue("c_pos"))},
+      {"unitnorm", unit_norm ? "true" : "false"},
+      {"seed", static_cast<int>(p.getValue("seed"))},
+      {"post_processing_tdc", p.getValue("post_processing_tdc").toString()},
+      {"train_best_positive", p.getValue("train_best_positive").toString()}});
     return true;
   }
 
@@ -885,8 +1071,24 @@ protected:
 
   void registerOptionsAndFlags_() override
   {
-    registerInputFile_("in", "<file>", "", "input file ");
-    setValidFormats_("in", ListUtils::create<std::string>("mzML,raw"));
+    registerInputFile_("in", "<file>", "", "Input spectra: centroided mzML, Thermo .raw (read natively if OpenMS was built with Thermo RAW support, "
+                                             "otherwise converted to mzML with ThermoRawFileParser, see -ThermoRaw_executable)"
+#ifdef WITH_OPENTIMS
+                                             ", Bruker timsTOF .d (DDA-PASEF)"
+#endif
+#ifdef WITH_MZPEAK
+                                             ", mzPeak"
+#endif
+                                             ".");
+    // .raw is always accepted: without native Thermo RAW support, it is converted with ThermoRawFileParser
+    setValidFormats_("in", {"mzML", "raw",
+#ifdef WITH_OPENTIMS
+      "d",
+#endif
+#ifdef WITH_MZPEAK
+      "mzpeak",
+#endif
+    });
     registerInputFile_("NET_executable", "<executable>", "", "The .NET framework executable. Only required on linux and mac.", false, true, ListUtils::create<std::string>("skipexists"));
     registerInputFile_("ThermoRaw_executable", "<file>", "ThermoRawFileParser.exe", "The ThermoRawFileParser executable.", false, true, ListUtils::create<std::string>("skipexists"));
 
@@ -901,6 +1103,12 @@ protected:
 
     registerOutputFile_("out_xls", "<file>", "", "XL output file with group q-values calculated at the XL PSM-level. Generated for the highest FDR threshold in report:xlFDR.", false);
     setValidFormats_("out_xls", ListUtils::create<std::string>("idXML"));
+
+    registerOutputDir_("out_qpx", "<dir>", "", "Output directory for the QPX mz view of the MS2 spectra of the PSMs of -out (filtered peaks, see -qpx_peak_top): writes <dir>/runs/<basename>.mz.parquet, basename the name of -in without folder and extension (e.g. 'run' for run.mzML or run.raw, and for a Bruker run.d folder 'run'). Only the mz view is written (no psm, pg, run or other QPX views). An earlier <basename>.mz.parquet in <dir>/runs/ is replaced. See the tool documentation.", false);
+    registerDoubleOption_("qpx_peak_window", "<Th>", 100.0, "-out_qpx: the m/z window of the peak filter of the mz view.", false, true);
+    setMinFloat_("qpx_peak_window", 1.0);
+    registerIntOption_("qpx_peak_top", "<n>", 100, "-out_qpx: the most intense peaks kept per -qpx_peak_window (with every annotated peak); 0 keeps all peaks.", false, true);
+    setMinInt_("qpx_peak_top", 0);
 
     registerStringOption_("output_folder", "<folder>", "", "Store intermediate files (and final result) also in this output folder. Convenient for workflow users because these files are otherwise only stored in tmp folders.", false, false);
 
@@ -1005,13 +1213,15 @@ protected:
       registerTOPPSubsection_(subsection_name, "Presets for " + p + " cross-link protocol (Note: changes will be ignored).");
       StringList target_nucleotides, mappings, modifications, fragment_adducts;
       std::string can_cross_link, standalone, localization;
-      NuXLPresets::getPresets(p, custom_presets_file, target_nucleotides, mappings, modifications, fragment_adducts, can_cross_link, standalone, localization);
+      std::string oligo_fragment_adducts;
+      NuXLPresets::getPresets(p, custom_presets_file, target_nucleotides, mappings, modifications, fragment_adducts, can_cross_link, standalone, localization, oligo_fragment_adducts);
 
       registerStringList_(subsection_name + ":target_nucleotides", "", target_nucleotides, "", false, true);
       registerStringList_(subsection_name + ":mapping", "", mappings, "", false, true);
       registerStringOption_(subsection_name + ":can_cross_link", "", can_cross_link, "", false, true);
       if (!standalone.empty()) { registerStringOption_(subsection_name + ":standalone", "", standalone, "", false, true); }
       if (!localization.empty()) { registerStringOption_(subsection_name + ":localization", "", localization, "", false, true); }
+      if (!oligo_fragment_adducts.empty()) { registerStringOption_(subsection_name + ":oligo_fragment_adducts", "", oligo_fragment_adducts, "", false, true); }
       registerStringList_(subsection_name + ":modifications", "", modifications, "", false, true);
       registerStringList_(subsection_name + ":fragment_adducts", "", fragment_adducts, "", false, true);
     }
@@ -1054,11 +1264,18 @@ protected:
 
     registerStringOption_("NuXL:localization",
                         "<method>",
-                        "fragments",
-                        "How cross-links are localized. 'fragments': at the residue the shifted fragment ions point to. 'NHS': for cross-linkers attached through an NHS ester (e.g. SDA), by its chemistry among the residues the fragment ions can't tell apart: the free protein N-terminus, then lysine, then S/T/Y with a histidine within four residues, skipping residues with a modification other than a pure isotope substitution (e.g. Acetyl (K) or TMT6plex (K), but not Label:13C(6) (K)) and, if the enzyme cleaves after lysine, a C-terminal lysine unless the peptide ends the protein; otherwise unlocalized. Reports how the site was chosen in NuXL:localization_method and the supported residues in NuXL:localization_range.",
+                        "loss_aware",
+                        "How cross-links are localized. 'fragments': at the residue the shifted fragment ions point to. 'loss_aware' (default): at the residue most consistent with all fragment ions: shifted ions count for the residues they contain and against all others, unshifted ions count against the residues they contain unless a shifted ion of the same length shows that the cross-link was merely lost, and the C-terminal residue the enzyme cleaved after is excluded unless the peptide ends the protein. Reports the tied residues (equally likely, as no fragment ion tells them apart) in NuXL:localization_range and the score distance to the best residue not tied with them in NuXL:localization_delta. If the fragment ions also show a second cross-linked form, distinguishable from the first by shifted ions only it explains, reports its site in NuXL:secondary_localization_position, the residues tied with it in NuXL:secondary_localization_range, and how much it improves the explanation of the fragment ions in NuXL:secondary_localization_gain (at least 0.2, in the units of NuXL:localization_delta; -1, NA and 0 if there is none). 'NHS': for cross-linkers attached through an NHS ester (e.g. SDA), by its chemistry among the residues the fragment ions can't tell apart: the free protein N-terminus, then lysine, then S/T/Y with a histidine within four residues, skipping residues with a modification other than a pure isotope substitution (e.g. Acetyl (K) or TMT6plex (K), but not Label:13C(6) (K)) and, if the enzyme cleaves after lysine, a C-terminal lysine unless the peptide ends the protein; otherwise unlocalized. Reports how the site was chosen in NuXL:localization_method and the supported residues in NuXL:localization_range.",
                         false,
                         true);
-    setValidStrings_("NuXL:localization", {"fragments", "NHS"});
+    setValidStrings_("NuXL:localization", {"fragments", "loss_aware", "NHS"});
+
+    registerStringOption_("NuXL:oligo_fragment_adducts",
+                        "<nucleotides>",
+                        "preset",
+                        "Larger fragment adducts for precursor adducts of two or more nucleotides. For every cross-linked nucleotide: the complete adduct, also after loss of H2O. For the cross-linked nucleotides N listed here (e.g. 'U'; each must be in NuXL:can_cross_link): N with the phosphate of its neighbour (N+HPO3, annotated 'pNp', and 'pNp-H2O') and N after loss of two waters ('N-H2O-H2O'). Only those that are a subformula of the precursor adduct are used, and none of them as marker ion. 'preset': as the preset says ('U' for the RNA-UV presets of the unmodified nucleotides, none without preset). 'none': no larger fragment adducts.",
+                        false,
+                        true);
 
     StringList modifications;
     modifications.emplace_back("U:");
@@ -1195,12 +1412,200 @@ protected:
     return (plss_Morph < MIN_SHIFTED_IONS && plss_im_MIC < 0.03);
   }
 
-  unordered_map<std::string, PrecursorPurity::PurityScores> calculatePrecursorPurities_(const std::string& in_mzml, double precursor_mass_tolerance, bool precursor_mass_tolerance_unit_ppm) const
+  /// The input (-in) without trailing directory separators: a Bruker .d directory may be given with one (shell tab-completion).
+  /// Stripped (as FileHandler::getType() does), so that the names derived from the input (the recalibrated '<input>_pc.mzML',
+  /// '<input>.ambiguous_masses.csv', the primary MS run path) are those of the directory and not of something inside it.
+  std::string inputPath_() const
+  {
+    std::string in = getStringOption_("in");
+    while (in.size() > 1 && (StringUtils::hasSuffix(in, '/') || StringUtils::hasSuffix(in, '\\'))) { in = StringUtils::prefix(in, in.size() - 1); }
+    return in;
+  }
+
+  /// The formats in which OpenNuXL reads its input spectra (-in). Thermo .raw is read here only with native Thermo RAW support
+  /// (WITH_THERMO_RAW): without it, main_() converts it to mzML first. Bruker .d needs WITH_OPENTIMS, mzPeak WITH_MZPEAK
+  /// (FileHandler rejects them otherwise, and so does the format check of -in).
+  static std::vector<FileTypes::Type> spectraFileTypes_()
+  {
+    return {FileTypes::MZML, FileTypes::RAW, FileTypes::BRUKER_TDF, FileTypes::MZPEAK};
+  }
+
+  /// Loads the input spectra @p filename (see spectraFileTypes_()) with the PeakFileOptions @p options
+  static void loadSpectra_(const std::string& filename, PeakMap& spectra, const PeakFileOptions& options = PeakFileOptions(),
+                           ProgressLogger::LogType log = ProgressLogger::NONE)
+  {
+    FileHandler f;
+    f.getOptions() = options;
+    f.loadExperiment(filename, spectra, spectraFileTypes_(), log);
+  }
+
+  /// The rows per row group of the QPX mz view of -out_qpx (as ProSE's): a viewer reads the peaks of one PSM by decoding
+  /// its row group
+  static constexpr Int64 QPX_SPECTRA_ROW_GROUP = 256;
+
+  /**
+    @brief The PSMs of -out for the QPX mz view of -out_qpx
+
+    One PeptideIdentification per element of @p peptide_ids with hits (native ID, RT and m/z), with one hit that has the
+    fragment annotations of all its hits: QPXDatasetExport::mzView() keeps the annotated peaks of the first hit of each
+    identification, and the view has to keep those of every hit rank written. With 'pcrecalibration' the search
+    annotated the m/z of spectra that were corrected by the global fragment mass error (@p fragment_shift_ppm, mz * (1 -
+    shift * 1e-6)); the annotations are moved back to the m/z of the input.
+  */
+  static PeptideIdentificationList qpxPSMs_(const PeptideIdentificationList& peptide_ids, double fragment_shift_ppm)
+  {
+    PeptideIdentificationList psms;
+    psms.reserve(peptide_ids.size());
+    const double factor = 1.0 / (1.0 - fragment_shift_ppm * 1e-6);
+    for (const PeptideIdentification& id : peptide_ids)
+    {
+      if (id.getHits().empty()) { continue; }
+      std::vector<PeptideHit::PeakAnnotation> annotations;
+      for (const PeptideHit& hit : id.getHits())
+      {
+        for (PeptideHit::PeakAnnotation annotation : hit.getPeakAnnotations())
+        {
+          if (fragment_shift_ppm != 0.0) { annotation.mz *= factor; }
+          annotations.push_back(std::move(annotation));
+        }
+      }
+      PeptideHit hit;
+      hit.setPeakAnnotations(std::move(annotations));
+      PeptideIdentification psm;
+      psm.setSpectrumReference(id.getSpectrumReference());
+      psm.setRT(id.getRT());
+      psm.setMZ(id.getMZ());
+      psm.insertHit(std::move(hit));
+      psms.push_back(std::move(psm));
+    }
+    return psms;
+  }
+
+  /// The footer keys of the mz view of -out_qpx: its peak filter (ProSE's keys, with the prefix nuxl_)
+  static std::map<std::string, std::string> qpxPeakMetadata_(const QPXDatasetExport::PeakFilter& filter)
+  {
+    return {{"nuxl_peak_window", QPXDatasetExport::formatNumber(filter.window, "0")}, {"nuxl_peak_top", std::to_string(filter.top)},
+            {"nuxl_peak_annotated", "kept"}};
+  }
+
+  /**
+    @brief Writes the QPX mz view of the MS2 spectra of the PSMs @p psms (qpxPSMs_()) of the input @p in to
+    @p out_qpx_dir/runs/<basename>.mz.parquet (-out_qpx; see the tool documentation)
+
+    The spectra are read again from @p spectra_file (the input, or the mzML that ThermoRawFileParser converted it to),
+    MS2 only, as the file has them; the basename and the view's run_file_name are those of @p in. Never fails the run: a
+    failure is logged as a warning ("-out_qpx: ...") and leaves no mz view of @p in behind (an earlier one is removed
+    first).
+  */
+  void writeQPXMzView_(const std::string& out_qpx_dir, const std::string& in, const std::string& spectra_file,
+                       const PeptideIdentificationList& psms) const
+  {
+    QPXDatasetExport::PeakFilter filter;
+    filter.window = getDoubleOption_("qpx_peak_window");
+    filter.top = static_cast<Size>(getIntOption_("qpx_peak_top"));
+    // OpenNuXL's deisotoping (preprocessSpectra_()) keeps the monoisotopic peak of each fragment at its observed m/z
+    // (no single charging), and the fragment annotations are at the m/z of these peaks: each is a peak of the spectrum
+    // as the file has it, at every charge
+    filter.deisotoped = false;
+
+    const std::string runs_dir = out_qpx_dir + "/runs";
+    const std::string basename = File::stemName(in);
+    const std::string file = runs_dir + "/" + basename + ".mz.parquet";
+    const auto removeView = [&file]() -> bool // (a folder of that name is no view of ours)
+    {
+      return !File::exists(file) || File::isDirectory(file) || File::remove(file);
+    };
+    try
+    {
+      // an earlier mz view of this basename is of another search: removed first, so that a failure leaves none behind
+      if (!removeView())
+      {
+        OPENMS_LOG_WARN << "-out_qpx: cannot replace the earlier " << file << "; no mz view is written." << endl;
+        return;
+      }
+      std::unordered_set<std::string> native_ids; // of the PSMs
+      for (const PeptideIdentification& psm : psms) { native_ids.insert(psm.getSpectrumReference()); }
+
+      OPENMS_LOG_INFO << "-out_qpx: reading spectra" << endl;
+      PeakMap spectra;
+      try
+      {
+        PeakFileOptions options;
+        options.clearMSLevels();
+        options.addMSLevel(2);
+        loadSpectra_(spectra_file, spectra, options);
+      }
+      catch (const std::exception& e)
+      {
+        OPENMS_LOG_WARN << "-out_qpx: cannot read the spectra of " << spectra_file << " again (" << e.what()
+                        << "); no mz view is written." << endl;
+        return;
+      }
+      // only the MS2 spectra of the PSMs
+      std::vector<MSSpectrum>& all = spectra.getSpectra();
+      all.erase(std::remove_if(all.begin(), all.end(), [&native_ids](const MSSpectrum& spectrum)
+      {
+        return spectrum.getMSLevel() != 2 || native_ids.count(spectrum.getNativeID()) == 0;
+      }), all.end());
+
+      QPXDatasetExport::MzView mz = QPXDatasetExport::mzView(spectra, psms, ArrowIOHelpers::qpxRunFileName(in), filter);
+      spectra.clear(true);
+      if (!mz.table)
+      {
+        OPENMS_LOG_WARN << "-out_qpx: the mz view of " << in << " could not be built (see the error above); no mz view is written." << endl;
+        return;
+      }
+      if (mz.without_spectrum > 0)
+      {
+        OPENMS_LOG_WARN << "-out_qpx: " << mz.without_spectrum << " PSM(s) have no MS2 spectrum of their native ID (and RT) in "
+                        << spectra_file << "; the mz view has none for them." << endl;
+      }
+      if (mz.unresolved > 0)
+      {
+        OPENMS_LOG_WARN << "-out_qpx: " << mz.unresolved << " PSM(s) are of a spectrum that shares its native ID with another"
+                        << " spectrum (at another RT), which has the mz row of that native ID: the mz view has none for them." << endl;
+      }
+
+      ParquetWriteConfig config;
+      config.row_group_size = QPX_SPECTRA_ROW_GROUP;
+      // m/z and intensities are mostly distinct: a dictionary per row group would make the file larger
+      config.plain_columns = {"mz", "intensity"};
+      std::map<std::string, std::string> keys = qpxPeakMetadata_(filter);
+      std::vector<std::string> references;
+      references.reserve(psms.size());
+      for (const PeptideIdentification& psm : psms)
+      {
+        if (!psm.getSpectrumReference().empty()) { references.push_back(psm.getSpectrumReference()); }
+      }
+      const std::string scan_format = ArrowIOHelpers::qpxScanFormat(references);
+      if (!scan_format.empty()) { keys["scan_format"] = scan_format; }
+
+      const Size rows = ArrowIOHelpers::tableRowCount(mz.table);
+      OPENMS_LOG_INFO << "-out_qpx: writing " << file << endl;
+      // (writeDataset() logs a failure)
+      if (!QPXDatasetExport::writeDataset(runs_dir, basename, {{"mz", {{mz.table}, config, keys}}}))
+      {
+        removeView();
+        OPENMS_LOG_WARN << "-out_qpx: cannot write " << file << " (see the error above); no mz view is written." << endl;
+        return;
+      }
+      OPENMS_LOG_INFO << "-out_qpx: wrote " << file << " (" << rows << " spectra, " << mz.peaks_kept << " of "
+                      << mz.peaks_read << " peaks)" << endl;
+    }
+    catch (const std::exception& e)
+    {
+      removeView();
+      OPENMS_LOG_WARN << "-out_qpx: the mz view of " << in << " could not be written (" << e.what()
+                      << "); no mz view is written." << endl;
+    }
+  }
+
+  unordered_map<std::string, PrecursorPurity::PurityScores> calculatePrecursorPurities_(const std::string& in_spectra, double precursor_mass_tolerance, bool precursor_mass_tolerance_unit_ppm) const
   {
     unordered_map<std::string, PrecursorPurity::PurityScores> purities;
     PeakMap tmp_spectra;
     // Important: load both MS1 and MS2 for precursor purity annotation
-    MzMLFile().load(in_mzml, tmp_spectra);
+    loadSpectra_(in_spectra, tmp_spectra);
     int nMS1 = std::count_if(tmp_spectra.begin(), tmp_spectra.end(), [](MSSpectrum& s){ return s.getMSLevel() == 1; });
     OPENMS_LOG_INFO << "Using " << nMS1 << " spectra for precursor purity calculation." << endl;
     if (nMS1 != 0)
@@ -2713,7 +3118,7 @@ protected:
     map<double, size_t> adduct_mass_count;
     map<double, size_t> aa_plus_adduct_mass_count;
     // Output CSV to same directory as input file
-    std::string input_file = getStringOption_("in");
+    std::string input_file = inputPath_();
     std::string dir = File::path(input_file);
     std::string csv_file;
     csv_file = dir;
@@ -2833,7 +3238,11 @@ protected:
                                          false, // no iso peak count annotation
                                          true, // decreasing isotope model
                                          2, // enforce only starting from second peak
-                                         true); // add up intensities
+                                         true, // add up intensities
+                                         false, // no feature annotation
+                                         false, // don't preserve high-intensity peaks
+                                         -1e10,
+                                         1500.0); // below 1500 Da an isotope can't be more intense than the monoisotopic peak
     }
 
     filterPeakInterference_(exp, purities);
@@ -2966,7 +3375,7 @@ protected:
 
 #ifdef DEBUG_OpenNuXL
     ofstream dist_file;
-    dist_file.open(getStringOption_("in") + ".fragment_dist.csv");
+    dist_file.open(inputPath_() + ".fragment_dist.csv");
     dist_file << "m/z\tfragments" << "\n";
     for (double mz = 0; mz < 2500.0; mz+=0.03)
     {
@@ -3255,8 +3664,8 @@ protected:
       rescoreFastHits_(exp, annotated_peptide_hits, mm, fixed_modifications, variable_modifications, max_variable_mods_per_peptide, fragment_mass_tolerance, fragment_mass_tolerance_unit_ppm, all_feasible_adducts);
     }
 
-    NuXLAnnotateAndLocate::annotateAndLocate_(exp, annotated_XL_hits, mm, fixed_modifications, variable_modifications, max_variable_mods_per_peptide, fragment_mass_tolerance, fragment_mass_tolerance_unit_ppm,  all_feasible_adducts, nhs_localization_, &protein_termini_, enzyme_cleaves_after_lysine_);
-    NuXLAnnotateAndLocate::annotateAndLocate_(exp, annotated_peptide_hits, mm, fixed_modifications, variable_modifications, max_variable_mods_per_peptide, fragment_mass_tolerance, fragment_mass_tolerance_unit_ppm, all_feasible_adducts, nhs_localization_, &protein_termini_, enzyme_cleaves_after_lysine_);
+    NuXLAnnotateAndLocate::annotateAndLocate_(exp, annotated_XL_hits, mm, fixed_modifications, variable_modifications, max_variable_mods_per_peptide, fragment_mass_tolerance, fragment_mass_tolerance_unit_ppm,  all_feasible_adducts, nhs_localization_, &protein_termini_, enzyme_cleaves_after_lysine_, loss_aware_localization_, enzyme_cleavage_residues_);
+    NuXLAnnotateAndLocate::annotateAndLocate_(exp, annotated_peptide_hits, mm, fixed_modifications, variable_modifications, max_variable_mods_per_peptide, fragment_mass_tolerance, fragment_mass_tolerance_unit_ppm, all_feasible_adducts, nhs_localization_, &protein_termini_, enzyme_cleaves_after_lysine_, loss_aware_localization_, enzyme_cleavage_residues_);
   }
 
   void fillSpectrumID_(
@@ -3409,11 +3818,19 @@ protected:
       }
       ph.setMetaValue("NuXL:best_localization", ah.best_localization);
       ph.setMetaValue("NuXL:best_localization_position", ah.best_localization_position);
-      if (!ah.localization_method.empty()) // NHS localization
+      if (!ah.localization_method.empty()) // NHS or loss-aware localization
       {
         ph.setMetaValue("NuXL:localization_method", ah.localization_method);
         ph.setMetaValue("NuXL:localization_range", ah.localization_range_begin < 0 ? std::string("NA")
           : StringUtils::toStr(ah.localization_range_begin) + "-" + StringUtils::toStr(ah.localization_range_end));
+        if (loss_aware_localization_)
+        {
+          ph.setMetaValue("NuXL:localization_delta", ah.localization_delta);
+          ph.setMetaValue("NuXL:secondary_localization_position", ah.secondary_localization_position);
+          ph.setMetaValue("NuXL:secondary_localization_range", ah.secondary_localization_range_begin < 0 ? std::string("NA")
+            : StringUtils::toStr(ah.secondary_localization_range_begin) + "-" + StringUtils::toStr(ah.secondary_localization_range_end));
+          ph.setMetaValue("NuXL:secondary_localization_gain", ah.secondary_localization_gain);
+        }
       }
 
       // one-hot encoding of cross-linked nucleotide
@@ -4540,18 +4957,21 @@ protected:
     progresslogger.setLogType(log_type_);
 
     // Parameter: Input
-    FileHandler fh;
-    FileTypes::Type in_type = fh.getType(getStringOption_("in"));
+    const std::string in = inputPath_();
 
-    std::string in_mzml; 
-    if (in_type == FileTypes::MZML)
+    // The spectra read by all steps below: the input itself (mzML, Thermo .raw with native support, Bruker .d, mzPeak), the
+    // mzML that ThermoRawFileParser converts a .raw input into (OpenMS without native Thermo RAW support), or the recalibrated
+    // mzML written by 'pcrecalibration' (see below)
+    std::string in_spectra = in;
+#ifndef WITH_THERMO_RAW
+    if (FileHandler::getType(in) == FileTypes::RAW)
     {
-      in_mzml = getStringOption_("in");
+      in_spectra = convertRawFile_(in);
     }
-    else if (in_type == FileTypes::RAW)
-    {
-      in_mzml = convertRawFile_(getStringOption_("in"));
-    }
+#endif
+    // -out_qpx: the QPX mz view of the PSMs' spectra, read again from this file (before 'pcrecalibration' replaces it)
+    const std::string qpx_spectra_file = in_spectra;
+    const std::string out_qpx_dir = getOutputDirOption("out_qpx"); // (empty if not set)
 
     std::string out_idxml = getStringOption_("out");
     std::string in_db = getStringOption_("database");
@@ -4597,13 +5017,14 @@ protected:
     bool RTpredict = find(filter.begin(), filter.end(), "RTpredict") != filter.end();
 
     if (pcrecalibration) 
-    { // recalibrate data and store in file {input_file_name}_pc.mzML
+    { // recalibrate data and store in file {input_file_name}_pc.mzML, next to the input (whatever its format: for a
+      // natively read Thermo 'run.raw' or a Bruker 'run.d' directory it is 'run_pc.mzML' beside it), which all later steps read
       MSExperiment e;
-      MzMLFile().load(in_mzml, e);
+      loadSpectra_(in_spectra, e);
       correctPrecursors(e);
-      in_mzml = FileHandler::stripExtension(in_mzml) + "_pc.mzML";
-      OPENMS_LOG_INFO << "Writing calibrated file to: " << in_mzml << endl;
-      MzMLFile().store(in_mzml, e);
+      in_spectra = FileHandler::stripExtension(in_spectra) + "_pc.mzML";
+      OPENMS_LOG_INFO << "Writing calibrated file to: " << in_spectra << endl;
+      MzMLFile().store(in_spectra, e);
     }
 
     InternalCalibration ic; // only filled if pcrecalibration is set and there are enough calibrants
@@ -4611,6 +5032,7 @@ protected:
     // autotune (only works if non-XL peptides present)
     set<std::string> skip_peptide_spectrum;
     double global_fragment_error(0);
+    double qpx_fragment_shift_ppm(0); // the global fragment error 'pcrecalibration' corrected the searched spectra by (-out_qpx)
 
     if (autotune || idfilter)
     {
@@ -4645,7 +5067,7 @@ protected:
         });
       sse.setParameters(p);
       OPENMS_LOG_INFO << "Running autotune..." << endl;
-      sse.search(in_mzml, in_db, prot_ids, pep_ids);      
+      sse.search(in_spectra, in_db, prot_ids, pep_ids);      
 
       if (RTpredict)
       {
@@ -4655,7 +5077,7 @@ protected:
         IDFilter::filterHitsByScore(peptides, 0.05);
         IDFilter::removeDecoyHits(peptides);
          IDFilter::keepBestPerPeptide(peptides, true, true, 1);
-        rt_pred.train(in_mzml, peptides, prot_ids);
+        rt_pred.train(in_spectra, peptides, prot_ids);
         rt_pred.predict(pep_ids);
 
         // add RT prediction as extra feature for percolator      
@@ -4671,12 +5093,34 @@ protected:
         PeptideIdentificationList perc_pep_ids;
 
         bool sufficient_PSMs_for_score_recalibration = pep_ids.size() > 1000;
-        std::vector<std::string> process_params;
         // (not by replacing ".idXML": with another spelling of the extension, e.g. ".idxml", it would be the
         // PercolatorAdapter input and output)
         const std::string weights_out = FileHandler::stripExtension(out_idxml) + "_sse_perc.weights";
-        if (sufficient_PSMs_for_score_recalibration && addPercolatorBackend_(process_params, weights_out)) // only try to call percolator if we have some PSMs
+        std::string percolator_executable;
+        // only try to call percolator if we have some PSMs
+        const Recalibration_ recalibration = sufficient_PSMs_for_score_recalibration ? recalibration_(percolator_executable)
+                                                                                     : Recalibration_::NONE;
+        if (recalibration == Recalibration_::BUILTIN)
         {
+          // in this process, on copies: the search's PSMs stay as they are
+          perc_prot_ids = prot_ids;
+          perc_pep_ids = pep_ids;
+          if (rescoreInProcess_(perc_prot_ids, perc_pep_ids, "q-value", false, weights_out))
+          {
+            // generate filtered results
+            IDFilter::keepNBestHits(perc_pep_ids, 1);
+            IDFilter::removeUnreferencedProteins(perc_prot_ids, perc_pep_ids);
+          }
+          else
+          {
+            OPENMS_LOG_WARN << "Score recalibration failed in IDFilter. Using original results." << endl;
+            perc_prot_ids.clear();
+            perc_pep_ids.clear();
+          }
+        }
+        else if (recalibration == Recalibration_::EXECUTABLE)
+        {
+          std::vector<std::string> process_params = percolatorExecutableParams_(percolator_executable, weights_out);
           std::string perc_in = out_idxml;
           StringUtils::substitute(perc_in, ".idXML", "_sse_perc_in.idXML");
           IdXMLFile().store(perc_in, prot_ids, pep_ids);
@@ -4731,13 +5175,10 @@ protected:
           Size skipped_similar_spectra(0);
           // load MS2 map
           PeakMap spectra;
-          MzMLFile f;
-          f.setLogType(log_type_);
           PeakFileOptions options;
           options.clearMSLevels();
           options.addMSLevel(2);
-          f.getOptions() = options;
-          f.load(in_mzml, spectra);
+          loadSpectra_(in_spectra, spectra, options, log_type_);
           spectra.sortSpectra(true);
           SpectrumLookup lookup;
           lookup.readSpectra(spectra);
@@ -4874,9 +5315,9 @@ protected:
         ic.fillCalibrants(pep_ids, precursor_mass_tolerance);
         if (global_fragment_error != 0)
         {
+          // in_spectra is the recalibrated '<input>_pc.mzML' here (pcrecalibration), never the original input
           PeakMap spectra;
-          MzMLFile f;
-          f.load(in_mzml, spectra);
+          loadSpectra_(in_spectra, spectra);
           spectra.sortSpectra(true);
           for (auto & s : spectra)
           {
@@ -4886,7 +5327,8 @@ protected:
               p.setMZ(p.getMZ() - Math::ppmToMass(global_fragment_error, p.getMZ())); // correct global fragment error
             }
           }
-         f.store(in_mzml, spectra); // TODO: do we really want to overwrite this?
+          qpx_fragment_shift_ppm = global_fragment_error;
+         MzMLFile().store(in_spectra, spectra); // TODO: do we really want to overwrite this?
         }
       }
     }
@@ -4979,7 +5421,8 @@ protected:
     StringList fragment_adducts;
     std::string can_cross_link;
     std::string standalone; // nucleotides that only form adducts on their own (e.g., a cross-linker without nucleotide)
-    std::string localization; // how cross-links are localized ("fragments" or "NHS")
+    std::string localization; // how cross-links are localized ("fragments", "loss_aware" or "NHS")
+    std::string oligo_fragment_adducts; // nucleotides whose larger fragment adducts precursor adducts of two or more nucleotides get (empty: none)
     // string format:  target,formula e.g. "A=C10H14N5O7P", ..., "U=C10H14N5O7P", "X=C9H13N2O8PS"  where X represents tU
     StringList target_nucleotides;
     // string format:  source->target e.g. "A->A", ..., "U->U", "U->X"
@@ -5014,8 +5457,9 @@ protected:
     { // set from presets
       std::string p = getStringOption_("NuXL:presets");
       std::string custom_presets_file = getStringOption_("NuXL:presets_file");
-      NuXLPresets::getPresets(p, custom_presets_file, target_nucleotides, mappings, modifications, fragment_adducts, can_cross_link, standalone, localization);
-      if (localization.empty()) { localization = "fragments"; }
+      NuXLPresets::getPresets(p, custom_presets_file, target_nucleotides, mappings, modifications, fragment_adducts, can_cross_link, standalone, localization, oligo_fragment_adducts);
+      // a preset that prescribes the localization (e.g. NHS for SDA) decides; otherwise the user's choice applies
+      if (localization.empty()) { localization = getStringOption_("NuXL:localization"); }
       
       // set if DNA or RNA preset
       if (StringUtils::hasSubstring(p, "RNA"))
@@ -5030,11 +5474,12 @@ protected:
     // convert string to set
     for (const auto& c : can_cross_link) { can_xl_.insert(c); } // sort and make unique
     standalone_ = std::set<char>(standalone.begin(), standalone.end());
-    if (localization != "fragments" && localization != "NHS")
+    if (localization != "fragments" && localization != "loss_aware" && localization != "NHS")
     {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Unknown localization method (valid: 'fragments', 'NHS').", localization);
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Unknown localization method (valid: 'fragments', 'loss_aware', 'NHS').", localization);
     }
     nhs_localization_ = localization == "NHS";
+    loss_aware_localization_ = localization == "loss_aware";
 
     std::string sequence_restriction = getStringOption_("NuXL:sequence");
 
@@ -5090,8 +5535,32 @@ protected:
       }
     }
 
+    // the user's choice overrides the preset
+    if (const std::string choice = getStringOption_("NuXL:oligo_fragment_adducts"); choice != "preset") { oligo_fragment_adducts = (choice == "none") ? "" : choice; }
+    std::map<char, EmpiricalFormula> nucleotide_formulas; // from entries like "U=C9H13N2O9P"
+    for (const std::string& t : target_nucleotides)
+    {
+      if (t.size() > 2 && t[1] == '=') { nucleotide_formulas[t[0]] = EmpiricalFormula(t.substr(2)); }
+    }
+    std::set<char> oligo_nucleotides;
+    for (const char c : oligo_fragment_adducts)
+    {
+      if (!nucleotide_formulas.contains(c))
+      {
+        OPENMS_LOG_ERROR << "NuXL:oligo_fragment_adducts: '" << c << "' is not one of the target nucleotides." << std::endl;
+        return ILLEGAL_PARAMETERS;
+      }
+      // only cross-linked nucleotides get fragment adducts: a nucleotide that can't cross-link would get none of its forms
+      if (!can_xl_.contains(c))
+      {
+        OPENMS_LOG_ERROR << "NuXL:oligo_fragment_adducts: '" << c << "' is not one of the nucleotides that can cross-link (NuXL:can_cross_link: '" << can_cross_link << "')." << std::endl;
+        return ILLEGAL_PARAMETERS;
+      }
+      oligo_nucleotides.insert(c);
+    }
+
     // calculate all feasible fragment adducts from all possible precursor adducts
-    NuXLParameterParsing::PrecursorsToMS2Adducts all_feasible_fragment_adducts = NuXLParameterParsing::getAllFeasibleFragmentAdducts(mm, nucleotide_to_fragment_adducts, can_xl_, true, isRNA);
+    NuXLParameterParsing::PrecursorsToMS2Adducts all_feasible_fragment_adducts = NuXLParameterParsing::getAllFeasibleFragmentAdducts(mm, nucleotide_to_fragment_adducts, can_xl_, true, isRNA, oligo_nucleotides, nucleotide_formulas);
     
     std::vector<NuXLFragmentAdductDefinition> all_possible_marker_ion_masses = NuXLParameterParsing::getMarkerIonsMassSet(all_feasible_fragment_adducts);
     PeakSpectrum all_possible_marker_ion_sub_score_spectrum_z1;   
@@ -5108,10 +5577,20 @@ protected:
 
     // load MS2 map
     PeakMap spectra;
-    MzMLFile f;
-    f.setLogType(log_type_);
 
-    unordered_map<std::string, PrecursorPurity::PurityScores> purities = calculatePrecursorPurities_(in_mzml, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm);
+    // Not for Bruker timsTOF input: its MS1 frames are not collapsed over ion mobility (one peak per TOF index and IM scan),
+    // which PrecursorPurity does not handle (signal proportion near 0, the precursor's own isotopes counted as interference
+    // and removed from the MS2 by filterPeakInterference_), and holding all of them in memory would take tens of GB for a
+    // full run. Without purities, there is neither the 'precursor_purity' feature nor the interference filtering.
+    unordered_map<std::string, PrecursorPurity::PurityScores> purities;
+    if (FileHandler::getType(in) == FileTypes::BRUKER_TDF)
+    {
+      OPENMS_LOG_INFO << "Bruker timsTOF input: no precursor purity calculation (MS1 not collapsed over ion mobility)." << endl;
+    }
+    else
+    {
+      purities = calculatePrecursorPurities_(in_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm);
+    }
 
     // define percolator feature set
     StringList data_dependent_features; // percolator features that only exist e.g., if MS1 spectra were present
@@ -5120,8 +5599,7 @@ protected:
     PeakFileOptions options;
     options.clearMSLevels();
     options.addMSLevel(2);
-    f.getOptions() = options;
-    f.load(in_mzml, spectra);
+    loadSpectra_(in_spectra, spectra, options, log_type_);
     spectra.sortSpectra(true);
     for (const auto& s : spectra) { if (!s.getIntegerDataArrays().empty()) throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Input spectra must not contain integer data arrays."); } 
 
@@ -5425,7 +5903,7 @@ protected:
     Size max_peptide_length = (Size)getIntOption_("peptide:max_size");
 
     // NHS localization: protein N-terminal peptides (targets and decoys) can carry the cross-link on their free N-terminus
-    if (nhs_localization_)
+    if (nhs_localization_ || loss_aware_localization_)
     {
       vector<std::string_view> protein_sequences;
       protein_sequences.reserve(fasta_db.size());
@@ -5437,6 +5915,16 @@ protected:
       // lysine can then only carry it at a protein C-terminus
       const std::string enzyme = getStringOption_("peptide:enzyme");
       enzyme_cleaves_after_lysine_ = enzyme != EnzymaticDigestion::UnspecificCleavage && digestor.countInternalCleavageSites("KA") > 0;
+
+      // loss-aware localization: the same holds for every residue the enzyme cleaves after
+      enzyme_cleavage_residues_.clear();
+      if (loss_aware_localization_ && enzyme != EnzymaticDigestion::UnspecificCleavage)
+      {
+        for (const char residue : std::string("ACDEFGHIKLMNPQRSTVWY"))
+        {
+          if (digestor.countInternalCleavageSites(std::string(1, residue) + "A") > 0) { enzyme_cleavage_residues_ += residue; }
+        }
+      }
     }
 
     Size count_proteins(0), count_peptides(0);
@@ -5975,7 +6463,7 @@ protected:
 
     // reload spectra from disc with same settings as before (important to keep same spectrum indices)
     spectra.clear(true);
-    f.load(in_mzml, spectra);
+    loadSpectra_(in_spectra, spectra, options, log_type_);
     spectra.sortSpectra(true);
     //auto [IM_format, IM_unit] = getMS2IMType(spectra);
 
@@ -6048,7 +6536,7 @@ protected:
 
     progresslogger.endProgress();
 
-    protein_ids[0].setPrimaryMSRunPath({"file://" + File::basename(in_mzml)});
+    protein_ids[0].setPrimaryMSRunPath({"file://" + File::basename(in_spectra)});
 
     // reindex ids
     PeptideIndexing indexer;
@@ -6108,6 +6596,8 @@ protected:
     // annotate NuXL related information to hits and create report
     vector<NuXLReportRow> csv_rows = NuXLReport::annotate(spectra, peptide_ids, meta_values_to_export, marker_ions_tolerance);
 
+  // -out_qpx: the PSMs of -out (taken when it is written), whose spectra the QPX mz view has
+  PeptideIdentificationList qpx_psms;
   if (generate_decoys) 
   {
       map<double, double, std::greater<double>> map_score2ppm;
@@ -6359,7 +6849,7 @@ protected:
                              std::make_move_iterator(std::end(xl_pi)));
 
         NuXLRTPrediction rt_pred;
-        rt_pred.train(in_mzml, pep_pi, protein_ids); // train on best XLs and best peptides
+        rt_pred.train(in_spectra, pep_pi, protein_ids); // train on best XLs and best peptides
         rt_pred.predict(peptide_ids); // predict on all
 
         // add RT prediction as extra feature for percolator      
@@ -6371,6 +6861,7 @@ protected:
 
       // write ProteinIdentifications and PeptideIdentifications to IdXML
       IdXMLFile().store(out_idxml, protein_ids, peptide_ids);
+      if (!out_qpx_dir.empty()) { qpx_psms = qpxPSMs_(peptide_ids, qpx_fragment_shift_ppm); }
 
       // generate filtered results
       IDFilter::keepNBestHits(peptide_ids, 1);
@@ -6428,10 +6919,10 @@ protected:
       // score recalibration with percolator
 
       bool sufficient_PSMs_for_score_recalibration = (xl_pi.size() + pep_pi.size()) >= 1000;
-      std::vector<std::string> process_params;
       const std::string weights_out = FileHandler::stripExtension(out_idxml) + ".weights"; // (see the autotune step)
-      const bool recalibrate = addPercolatorBackend_(process_params, weights_out);
-      if (recalibrate && sufficient_PSMs_for_score_recalibration) // only try to call percolator if we have some PSMs
+      std::string percolator_executable;
+      const Recalibration_ recalibration = recalibration_(percolator_executable);
+      if (recalibration != Recalibration_::NONE && sufficient_PSMs_for_score_recalibration) // only try to call percolator if we have some PSMs
       {
         // run percolator on idXML
         std::string perc_out = out_idxml;
@@ -6439,31 +6930,54 @@ protected:
         std::string pin = out_idxml;
         StringUtils::substitute(pin, ".idXML", ".tsv");
 
-        process_params.insert(process_params.end(), {"-in", out_idxml, "-out", perc_out,
-                       "-train_best_positive",
-                       "-score_type", "svm",
-                       "-unitnorm",
-                       "-post_processing_tdc",
-                       "-out_pin", pin});
-
-        if (getStringOption_("peptide:enzyme") == "Lys-C")
-        {
-          process_params.push_back("-enzyme"); process_params.push_back("lys-c");
-        }
-
+        bool recalibrated = false;
         OPENMS_LOG_INFO << "Running percolator." << endl;
-        TOPPBase::ExitCodes exit_code = runExternalProcess_(percolatorAdapterExecutable_(), process_params);
+        if (recalibration == Recalibration_::BUILTIN)
+        {
+          // In this process. The PSMs are those of out_idxml, with all their hits, as PercolatorAdapter read them
+          // (protein_ids and peptide_ids are filtered by now).
+          vector<ProteinIdentification> perc_protein_ids;
+          PeptideIdentificationList perc_peptide_ids;
+          IdXMLFile().load(out_idxml, perc_protein_ids, perc_peptide_ids);
+          if (rescoreInProcess_(perc_protein_ids, perc_peptide_ids, "svm", true, weights_out, pin))
+          {
+            // the rescored PSMs, as PercolatorAdapter wrote them
+            IdXMLFile().store(perc_out, perc_protein_ids, perc_peptide_ids);
+            protein_ids = std::move(perc_protein_ids);
+            peptide_ids = std::move(perc_peptide_ids);
+            recalibrated = true;
+          }
+        }
+        else
+        {
+          std::vector<std::string> process_params = percolatorExecutableParams_(percolator_executable, weights_out);
+          process_params.insert(process_params.end(), {"-in", out_idxml, "-out", perc_out,
+                         "-train_best_positive",
+                         "-score_type", "svm",
+                         "-unitnorm",
+                         "-post_processing_tdc",
+                         "-out_pin", pin});
+
+          if (getStringOption_("peptide:enzyme") == "Lys-C")
+          {
+            process_params.push_back("-enzyme"); process_params.push_back("lys-c");
+          }
+
+          if (runExternalProcess_(percolatorAdapterExecutable_(), process_params) == EXECUTION_OK)
+          {
+            // load back idXML
+            IdXMLFile().load(perc_out, protein_ids, peptide_ids);
+            recalibrated = true;
+          }
+        }
         OPENMS_LOG_INFO << "done." << endl;
 
-        if (exit_code != EXECUTION_OK) 
+        if (!recalibrated)
         { 
           OPENMS_LOG_WARN << "Score recalibration failed." << endl; 
         }
         else
         { 
-          // load back idXML
-          IdXMLFile().load(perc_out, protein_ids, peptide_ids);
- 
           // generate filtered results
           IDFilter::keepNBestHits(peptide_ids, 1);
           IDFilter::removeUnreferencedProteins(protein_ids, peptide_ids);
@@ -6548,6 +7062,7 @@ protected:
     {
       // write ProteinIdentifications and PeptideIdentifications to IdXML
       IdXMLFile().store(out_idxml, protein_ids, peptide_ids);
+      if (!out_qpx_dir.empty()) { qpx_psms = qpxPSMs_(peptide_ids, qpx_fragment_shift_ppm); }
       // TODO: probably not supported / wrong at this point
     }
 
@@ -6570,6 +7085,12 @@ protected:
     for (size_t i = 0; i != annotated_XLs_lock.size(); i++) { omp_destroy_lock(&(annotated_XLs_lock[i])); }
     for (size_t i = 0; i != annotated_peptides_lock.size(); i++) { omp_destroy_lock(&(annotated_peptides_lock[i])); }
  #endif
+
+    // -out_qpx: the QPX mz view of the spectra of the PSMs of -out, once all other outputs are written (never fails the run)
+    if (!out_qpx_dir.empty())
+    {
+      writeQPXMzView_(out_qpx_dir, in, qpx_spectra_file, qpx_psms);
+    }
 
     return EXECUTION_OK;
   }
