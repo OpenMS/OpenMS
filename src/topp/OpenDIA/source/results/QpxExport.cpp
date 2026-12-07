@@ -46,13 +46,10 @@ namespace
   constexpr std::size_t BATCH_SIZE = 4096;
   constexpr const char* IDENTITY = "run_file_name,opendia_precursor_id,opendia_candidate_row";
 
+  /// The thread share of this run (RunPool sets it per worker; without a share: the OpenMP maximum).
   int threads()
   {
-#ifdef _OPENMP
-    return std::max(1, omp_get_max_threads());
-#else
-    return 1;
-#endif
+    return SysInfo::ompThreadsOfThisThread();
   }
 
   /// A column of @p name without values.
