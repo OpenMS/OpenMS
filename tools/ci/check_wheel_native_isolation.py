@@ -15,7 +15,7 @@ PRIVATE_LIB = re.compile(
     r"bzip2|bz2|z(?:lib)?|thrift|protobuf|re2|nghttp2)[-_.0-9]", re.I
 )
 PRIVATE_SYMBOL = re.compile(
-    r"(?:^_?(?:aws_|g_aws_|s2n_|SSL_|OPENSSL_|CRYPTO_|EVP_|curl_|ZSTD_|"
+    r"(?:^_?(?:aws_|g_aws_|s2n_|SSL_|OPENSSL_|CRYPTO_|EVP_|HMAC_|curl_|ZSTD_|"
     r"Snappy_|LZ4_|Brotli|BZ2_|inflate|deflate|zlibVersion|crc32|adler32)"
     r"|_Z\w*(?:5arrow|7parquet|3Aws|6smithy|6snappy)|@(?:arrow|parquet|Aws|smithy|snappy)@)"
 )
@@ -24,6 +24,12 @@ OPENMS_SYMBOL = re.compile(
     r"|@(?:OpenMS|OpenSwath)@@"
 )
 CORE = re.compile(r"(?:lib)?OpenMS(?=[-.])", re.I)
+# The Linux wheel did not bind to independently loaded Zstd, zlib, or OpenSSL 3.
+# Global OpenSSL 1.0.2 did bind weak context imports, but signed S3 reads still
+# used the linked modern API. Report these weak imports by family, not by name.
+# Keep rejecting private exports, required imports, and Zstd tracing hooks:
+# a foreign provider of those hooks can actually be called.
+OPTIONAL_ELF_CONTEXT_IMPORT = re.compile(r"^(?:EVP_MD_CTX_|HMAC_CTX_)")
 OPENMS_LIBS = r"OpenMS|OpenSwathAlgo|openms_thermo_bridge|nethost"
 WINDOWS_RUNTIME = r"msvcp140(?:_\w+)?|vcomp140|concrt140|vcruntime140(?:_1|_threads)?"
 ALLOWED_LIB = re.compile(
@@ -37,6 +43,7 @@ def output(*args):
 
 
 def native_symbols(path):
+    optional_imports = []
     if sys.platform == "win32":
         report = output("dumpbin", "/nologo", "/exports", "/imports", str(path))
         defined = re.findall(r"^\s+\d+\s+[\dA-F]+\s+[\dA-F]+\s+(\S+)", report, re.M)
@@ -48,9 +55,15 @@ def native_symbols(path):
         dependencies = [line.split()[0] for line in output("otool", "-L", str(path)).splitlines()[1:] if line.strip()]
     else:
         defined = [line.split()[0] for line in output("nm", "-D", "--defined-only", "-P", str(path)).splitlines()]
-        imports = [line.split()[0] for line in output("nm", "-D", "--undefined-only", "-P", str(path)).splitlines()]
+        imports = []
+        for line in output("nm", "-D", "--undefined-only", "-P", str(path)).splitlines():
+            name, kind, *_ = line.split()
+            if kind == "w" and CORE.match(path.name) and OPTIONAL_ELF_CONTEXT_IMPORT.match(name):
+                optional_imports.append(name)
+            else:
+                imports.append(name)
         dependencies = re.findall(r"^\s*NEEDED\s+(\S+)", output("objdump", "-p", str(path)), re.M)
-    return defined, imports, dependencies
+    return defined, imports, dependencies, optional_imports
 
 
 def audit(wheel):
@@ -76,7 +89,7 @@ def audit(wheel):
                 errors.append(f"{member}: unexpected bundled native library")
             binary = Path(tmp, name)
             binary.write_bytes(archive.read(member))
-            defined, imports, dependencies = native_symbols(binary)
+            defined, imports, dependencies, optional_imports = native_symbols(binary)
             if CORE.match(name):
                 seen_core = True
                 if not defined:
@@ -91,6 +104,9 @@ def audit(wheel):
             external = [d for d in dependencies if PRIVATE_LIB.match(Path(d).name)]
             if leaked or external:
                 errors.append(f"{member}: private symbols {leaked[:20]}, library dependencies {external}")
+            if optional_imports:
+                print(f"{member}: optional weak OpenSSL context imports: {', '.join(optional_imports)}",
+                      file=sys.stderr)
             print(f"{member}: {len(defined)} exports; links {', '.join(dependencies)}")
     if not seen_core or not seen_bridge:
         errors.append("Wheel must contain both libOpenMS and _arrow_zerocopy")
