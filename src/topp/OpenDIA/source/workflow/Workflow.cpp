@@ -339,7 +339,7 @@ namespace OpenMS::OpenDIA
     /// of the other levels are not passed on); later calls replay the cache. Both deliver the same spectra in the same
     /// order as a direct read of @p levels.
     std::string readSpectra(const std::string& path, Interfaces::IMSDataConsumer& consumer, std::vector<Int> levels,
-                            SpectrumCache* cache = nullptr)
+                            SpectrumCache* cache = nullptr, std::function<void(const std::string&)> log = {})
     {
       const auto t = std::chrono::steady_clock::now();
       TimedConsumer timed(consumer);
@@ -398,6 +398,7 @@ namespace OpenMS::OpenDIA
               catch (const std::runtime_error& e)
               {
                 through.failure = e.what();
+                if (log) log("WARNING: spectrum cache write failed (" + through.failure + "). Passes read the raw file.");
                 cache->discard();
               }
             }
@@ -764,7 +765,7 @@ namespace OpenMS::OpenDIA
         CalibrationCollector collector(lib.calibration_pairs, describe, copt, window);
         collector.setThreads(options_.threads);
         collector.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
-        const std::string io = readSpectra(path, collector, {2}, cache_.get());
+        const std::string io = readSpectra(path, collector, {2}, cache_.get(), [&](const std::string& line) { say(line); });
         ++passes;
         say("Calibration: pass " + std::to_string(passes) + " collected panel=" + std::to_string(collector.panelSize()) + io);
         std::optional<CalibrationWindow> retry_window;
