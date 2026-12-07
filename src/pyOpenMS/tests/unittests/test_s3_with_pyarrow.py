@@ -14,7 +14,8 @@ S3 and then rejects "s3:///run.mzML" (no bucket) in Arrow's URI parser, before a
 request, and the pyarrow client is not used.
 
 Without S3 support in OpenMS the test is skipped, unless PYOPENMS_REQUIRE_S3=1: the wheel
-workflow sets it, as every wheel is built with Arrow's S3 filesystem.
+workflow sets it, as every wheel is built with Arrow's S3 filesystem. It is skipped without a
+pyarrow with S3; test_openms_has_s3 still requires S3 in OpenMS then.
 """
 
 import os
@@ -23,11 +24,13 @@ import sys
 
 import pytest
 
-pyarrow_fs = pytest.importorskip("pyarrow.fs")
 try:
-    pyarrow_fs.S3FileSystem  # pyarrow.fs raises ImportError (not AttributeError) for a component it was built without
-except (ImportError, AttributeError):
-    pytest.skip("pyarrow was built without S3 support", allow_module_level=True)
+    import pyarrow.fs
+
+    pyarrow.fs.S3FileSystem  # pyarrow.fs raises ImportError (not AttributeError) for a component it was built without
+    NO_PYARROW_S3 = None
+except (ImportError, AttributeError) as error:
+    NO_PYARROW_S3 = f"needs pyarrow with S3 support ({type(error).__name__}: {error})"
 
 REQUIRE_S3 = os.environ.get("PYOPENMS_REQUIRE_S3") == "1"
 NO_S3 = "built without S3 support"
@@ -66,8 +69,18 @@ def _text(output):
     return output.decode(errors="replace") if isinstance(output, bytes) else output
 
 
+@pytest.mark.skipif(not REQUIRE_S3, reason="S3 support is optional without PYOPENMS_REQUIRE_S3=1")
+def test_openms_has_s3():
+    """S3 support in OpenMS, whether pyarrow has S3 or not"""
+    import pyopenms
+
+    assert pyopenms.S3InputSource.isAvailable(), "OpenMS was built without S3 support, but PYOPENMS_REQUIRE_S3=1"
+
+
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_s3_next_to_pyarrow(case):
+    if NO_PYARROW_S3:
+        pytest.skip(NO_PYARROW_S3)
     try:
         child = subprocess.run([sys.executable, "-c", CASES[case]], capture_output=True, text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired as timeout:
