@@ -402,9 +402,23 @@ if(NOT DEFINED ARROW_S3 OR ARROW_S3)
   endif()
   include(CheckCXXSourceCompiles)
   set(CMAKE_REQUIRED_LIBRARIES ${OPENMS_ARROW_TARGET} ${OPENMS_ARROW_S3_TARGET})
+  # The check is built in CMAKE_TRY_COMPILE_CONFIGURATION, which is Debug unless set, whatever
+  # CMAKE_BUILD_TYPE is. With MSVC a Debug check links the debug CRT, which the libraries of a
+  # release-only vcpkg triplet (x64-windows-static-md-release) refuse, so the check failed and S3
+  # was off in every Windows build. Build it in the configuration of the build instead.
+  set(_openms_try_compile_configuration "${CMAKE_TRY_COMPILE_CONFIGURATION}")
+  if(NOT CMAKE_TRY_COMPILE_CONFIGURATION)
+    if(CMAKE_BUILD_TYPE)
+      set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
+    else()
+      set(CMAKE_TRY_COMPILE_CONFIGURATION Release) # multi-config generators
+    endif()
+  endif()
   check_cxx_source_compiles("
     #include <arrow/filesystem/s3fs.h>
     int main() { return arrow::fs::IsS3Initialized() ? 1 : 0; }" OPENMS_ARROW_S3_LINKS)
+  set(CMAKE_TRY_COMPILE_CONFIGURATION "${_openms_try_compile_configuration}")
+  unset(_openms_try_compile_configuration)
   unset(CMAKE_REQUIRED_LIBRARIES)
   if(OPENMS_ARROW_S3_LINKS)
     set(WITH_ARROW_S3 ON)

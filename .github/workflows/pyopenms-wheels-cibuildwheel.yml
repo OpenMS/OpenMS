@@ -713,6 +713,23 @@ jobs:
             -DENABLE_TUTORIALS=OFF \
             -DENABLE_DOCS=OFF
 
+      # Every wheel is built with S3 (PYOPENMS_REQUIRE_S3 below). If the configure check
+      # that links Arrow's S3 filesystem failed, stop here instead of after the build,
+      # and show why.
+      - name: Check that S3 support is on
+        shell: bash
+        run: |
+          if tr -d '\r' < build/CMakeCache.txt | grep -q '^OPENMS_ARROW_S3_LINKS:INTERNAL=1$'; then
+            echo "S3 support: ON"
+            exit 0
+          fi
+          echo "::error::the configure check OPENMS_ARROW_S3_LINKS failed, so OpenMS has no S3 support"
+          log=build/CMakeFiles/CMakeConfigureLog.yaml
+          if [[ -f "$log" ]]; then
+            grep -n -A120 'OPENMS_ARROW_S3_LINKS' "$log" | head -250
+          fi
+          exit 1
+
       - name: Build and install OpenMS
         shell: bash
         run: |
