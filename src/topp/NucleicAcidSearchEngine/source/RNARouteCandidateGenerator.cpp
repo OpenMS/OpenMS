@@ -43,7 +43,7 @@ RNARouteCandidateGenerator::RNARouteCandidateGenerator(const std::vector<NASeque
 {
   if (! std::isfinite(options.tolerance) || options.tolerance <= 0 || ! std::isfinite(options.precursor_tolerance) || options.precursor_tolerance <= 0
       || options.max_length == 0 || options.max_length > 32 || options.max_states == 0 || options.max_completion_nodes == 0
-      || options.max_candidates == 0 || options.max_supports == 0 || options.min_route_nodes == 0)
+      || options.max_candidates == 0 || options.max_supports == 0 || options.min_route_nodes < 2)
   {
     throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid RNA route candidate options");
   }
