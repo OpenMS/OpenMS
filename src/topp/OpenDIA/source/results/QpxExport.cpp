@@ -311,7 +311,7 @@ namespace
         const std::size_t good = static_cast<std::size_t>(std::find_if(errors.begin(), errors.begin() + count,
                                                                        [](const auto& e) { return e != nullptr; }) - errors.begin());
         made.swap(writing);
-        writer.thread = std::thread([&, good] {
+        const auto write = [&, good] {
           try
           {
             for (std::size_t b = 0; b < good; ++b)
@@ -324,7 +324,9 @@ namespace
           {
             write_error = std::current_exception();
           }
-        });
+        };
+        if (thread_count == 1) write();
+        else writer.thread = std::thread(write);
         if (good < count)
         {
           waitForWriter();
