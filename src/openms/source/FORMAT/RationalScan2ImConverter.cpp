@@ -211,7 +211,7 @@ namespace OpenMS
         return nullptr;
       }
 
-      // The usual case: show it only with -debug. The linear fallback is logged at info level.
+      // The usual case: show it only with -debug. The linear fallback is logged as a warning.
       OPENMS_LOG_DEBUG << "TIMS calibration: rational (TimsCalibration table, "
                        << calibrations.size() << " segment"
                        << (calibrations.size() != 1 ? "s" : "")

@@ -961,26 +961,38 @@ namespace
     return text.find(part) != std::string::npos;
   }
 
-  // The warnings that @p call logs
-  std::string warningsOf(const std::function<void()>& call)
+  // The lines that @p call logs to @p stream
+  std::string logOf(Logger::LogStream& stream, const std::function<void()>& call)
   {
     // Flush what earlier calls left in the buffer, and forget the lines already logged: a line repeating one of them
     // would not be passed on
-    OPENMS_LOG_WARN.flush();
-    OPENMS_LOG_WARN.rdbuf()->clearCache();
+    stream.flush();
+    stream.rdbuf()->clearCache();
     std::ostringstream captured;
-    OPENMS_LOG_WARN.insert(captured);
+    stream.insert(captured);
     try
     {
       call();
     }
     catch (...)
     {
-      OPENMS_LOG_WARN.remove(captured);
+      stream.remove(captured);
       throw;
     }
-    OPENMS_LOG_WARN.remove(captured);
+    stream.remove(captured);
     return captured.str();
+  }
+
+  // The warnings that @p call logs
+  std::string warningsOf(const std::function<void()>& call)
+  {
+    return logOf(OPENMS_LOG_WARN, call);
+  }
+
+  // The info lines that @p call logs
+  std::string infoOf(const std::function<void()>& call)
+  {
+    return logOf(OPENMS_LOG_INFO, call);
   }
 }
 
@@ -2009,6 +2021,37 @@ START_SECTION([EXTRA] loadDIAStreaming() gives the same MS2 spectra in the same 
   BrukerTimsFile::Config twice;
   twice.dia_ms2_parallel_for = [](long n, const std::function<void(long, int)>& body) { for (long i = 0; i < n; ++i) body(i, 0); body(0, 0); };
   TEST_EXCEPTION(Exception::InvalidParameter, stream(d, twice))
+}
+END_SECTION
+
+START_SECTION([EXTRA] the calibration in use is logged at debug level; fallbacks name their axis)
+{
+  // The usual calibration (MzCalibration for m/z, TimsCalibration for 1/K0) is not news: it is logged only with -debug.
+  // A fallback to the linear model is a warning that names the axis.
+  TempDir tmp;
+  MSExperiment exp;
+
+  // TSF run with a usable MzCalibration table
+  const std::string tsf = writeFakeTsf(tmp.getPath() + "/tsf.d", {{1.0, 0, {0, 1}, {1206.0f, 1197486.0f}}});
+  const std::string tsf_info = infoOf([&] { BrukerTimsFile().load(tsf, exp); });
+  TEST_EQUAL(exp.size(), 1)
+  TEST_FALSE(hasText(tsf_info, "MzCalibration table"))
+
+  // TDF run without calibration tables: m/z and 1/K0 fall back to the linear models, each with its own warning
+  const std::string tdf = makeSyntheticTdf(tmp.getPath() + "/tdf.d", {{1, 0, '+', 0}});
+  std::string tdf_info;
+  const std::string tdf_warnings = warningsOf([&] { tdf_info = infoOf([&] { BrukerTimsFile().load(tdf, exp); }); });
+  TEST_TRUE(hasText(tdf_warnings, "TIMS m/z calibration: MzCalibration table not usable"))
+  TEST_TRUE(hasText(tdf_warnings, "TIMS 1/K0 calibration: TimsCalibration table not usable"))
+  TEST_FALSE(hasText(tdf_info, "TIMS calibration:"))
+
+  // the linear strategy is a choice: one info line for both axes, no warning about the 1/K0 axis
+  BrukerTimsFile::Config linear;
+  linear.tims_calibration_strategy = BrukerTimsFile::Config::TimsCalibrationStrategy::LINEAR;
+  std::string linear_info;
+  const std::string linear_warnings = warningsOf([&] { linear_info = infoOf([&] { BrukerTimsFile().load(tdf, exp, linear); }); });
+  TEST_TRUE(hasText(linear_info, "TIMS calibration: linear m/z and 1/K0 (GlobalMetadata)"))
+  TEST_FALSE(hasText(linear_warnings, "TIMS 1/K0 calibration"))
 }
 END_SECTION
 

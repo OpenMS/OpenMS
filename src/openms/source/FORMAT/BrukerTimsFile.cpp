@@ -2200,8 +2200,17 @@ namespace OpenMS
       }
     }
 
-    // 4. Linear fallback (already set from step 1)
-    OPENMS_LOG_INFO << "TIMS calibration: linear (GlobalMetadata)" << std::endl;
+    // 4. 1/K0 keeps the linear model of the handle (m/z was decided in step 1)
+    if (strategy == Strategy::LINEAR)
+    {
+      OPENMS_LOG_INFO << "TIMS calibration: linear m/z and 1/K0 (GlobalMetadata)" << std::endl;
+    }
+    else
+    {
+      // The m/z axis logs its own fallback (step 1). With the usual calibration lines at debug level, name the axis.
+      OPENMS_LOG_WARN << "TIMS 1/K0 calibration: TimsCalibration table not usable, using the linear model of "
+                         "GlobalMetadata" << std::endl;
+    }
     return handle;
   }
 
