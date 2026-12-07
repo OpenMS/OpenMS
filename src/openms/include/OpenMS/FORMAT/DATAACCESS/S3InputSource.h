@@ -9,7 +9,6 @@
 #pragma once
 
 #include <OpenMS/CONCEPT/Types.h>
-#include <OpenMS/FORMAT/InputStream.h>
 #include <OpenMS/config.h>
 
 #include <memory>
@@ -17,6 +16,7 @@
 
 namespace OpenMS
 {
+  class InputStream; // a private header (OpenMS/FORMAT/InputStream.h), included where makeStream() is used
   /**
     @brief Source for reading XML files from Amazon S3 (s3://bucket/key), with Arrow's S3 filesystem.
 
