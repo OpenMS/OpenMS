@@ -9,7 +9,6 @@
 #include <OpenMS/ANALYSIS/ID/PROSE/ProSEAlgorithm.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/CHEMISTRY/EnzymaticDigestion.h>
-#include <OpenMS/CHEMISTRY/TheoreticalSpectrumGenerator.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/PROCESSING/DEISOTOPING/Deisotoper.h>
@@ -1019,48 +1018,25 @@ class ProSE :
       return result;
     }
 #ifdef WITH_ONNX
-    /// The predicted ions of the PeptDeep prediction @p flat of @p peptide at precursor charge @p z: its b and y ions of
-    /// charge 1 (and 2 for precursors of charge 2 or more), relative to the most intense of them, without those of 0.01
-    /// or less, with their m/z (of @p generator), by m/z. None (no prediction) if @p flat is empty (not predicted), has
-    /// another layout (@p layout false) or no intensity.
-    static PSMPrediction_ predictedIons_(const TheoreticalSpectrumGenerator& generator, const std::string& peptide, int z,
-                                         const std::vector<float>& flat, bool& layout)
+    /// The predicted ions of the PeptDeep prediction @p flat of @p peptide at precursor charge @p z, as
+    /// PeptDeepMS2Inference::toSpectrum() decodes it (with its defaults): its b and y ions of charge 1 (and 2 for
+    /// precursors of charge 2 or more), relative to the most intense of them, without those of 0.01 or less, with
+    /// TheoreticalSpectrumGenerator's m/z, by m/z. None (no prediction) if @p flat is empty (not predicted) or has no
+    /// intensity.
+    static PSMPrediction_ predictedIons_(const std::string& peptide, int z, const std::vector<float>& flat)
     {
       PSMPrediction_ ions;
       if (flat.empty()) { return ions; } // not predicted (counted by the caller)
-      const AASequence sequence = AASequence::fromString(peptide);
-      const Size length = sequence.size();
-      if (flat.size() != PeptDeepMS2Inference::ION_CHANNELS * (length - 1)) { layout = false; return ions; }
-      const int max_charge = z > 1 ? 2 : 1;
-      double base_peak = 0.0;
-      for (Size ordinal = 1; ordinal < length; ++ordinal)
+      const MSSpectrum spectrum = PeptDeepMS2Inference::toSpectrum(AASequence::fromString(peptide), z, flat);
+      ions.has_prediction = !spectrum.empty();
+      const auto& names = spectrum.getStringDataArrays().at(0);
+      ions.ion_type.assign(names.begin(), names.end());
+      ions.mz.reserve(spectrum.size());
+      ions.intensity.reserve(spectrum.size());
+      for (const Peak1D& peak : spectrum)
       {
-        for (int charge = 1; charge <= max_charge; ++charge)
-        {
-          base_peak = std::max({base_peak, static_cast<double>(flat[PeptDeepMS2Inference::ionIndex(length, 'b', ordinal, charge)]),
-                                static_cast<double>(flat[PeptDeepMS2Inference::ionIndex(length, 'y', ordinal, charge)])});
-        }
-      }
-      if (!(base_peak > 0.0)) { return ions; }
-
-      PeakSpectrum theoretical;
-      generator.getSpectrum(theoretical, sequence, 1, max_charge);
-      const auto& names = theoretical.getStringDataArrays().at(0);
-      const auto& ion_charges = theoretical.getIntegerDataArrays().at(0);
-      ions.has_prediction = true;
-      for (Size t = 0; t < theoretical.size(); ++t)
-      {
-        const std::string& name = names[t]; // e.g. "b3+", "y12++"
-        Size ordinal = 0;
-        for (Size i = 1; i < name.size() && name[i] >= '0' && name[i] <= '9'; ++i) { ordinal = ordinal * 10 + static_cast<Size>(name[i] - '0'); }
-        if (ion_charges[t] > max_charge) { continue; }
-        const Size index = PeptDeepMS2Inference::ionIndex(length, name[0], ordinal, ion_charges[t]);
-        if (index == PeptDeepMS2Inference::NO_ION) { continue; }
-        const double relative = static_cast<double>(flat[index]) / base_peak;
-        if (!(relative > 0.01)) { continue; }
-        ions.ion_type.push_back(name);
-        ions.mz.push_back(static_cast<float>(theoretical[t].getMZ()));
-        ions.intensity.push_back(static_cast<float>(relative));
+        ions.mz.push_back(static_cast<float>(peak.getMZ()));
+        ions.intensity.push_back(peak.getIntensity());
       }
       return ions;
     }
@@ -1164,6 +1140,15 @@ class ProSE :
         predicted = ms2.predictMS2(peptides, charges, std::vector<float>(peptides.size(), static_cast<float>(nce)),
                                    std::vector<int64_t>(peptides.size(), instrument_index));
       }
+      catch (const Exception::InvalidValue& e)
+      {
+        // The model's output cannot be decoded (its channels, rank or element type): the same for every peptide, so
+        // no peptide is predicted again one by one. Reported once, with the reason. (A peptide the model predicts
+        // too few cleavage positions for is an IllegalArgument, handled below.)
+        predicted.assign(peptides.size(), {});
+        OPENMS_LOG_WARN << "-qpx_extended: the PeptDeep MS2 model's output cannot be used (" << e.getMessage()
+                        << "); the predicted_* columns of " << in_file << " are null." << endl;
+      }
       catch (const Exception::BaseException&)
       {
         // A peptide the model cannot take fails the whole call: predict one by one, and leave out those that fail.
@@ -1181,44 +1166,25 @@ class ProSE :
                         << " peptides of " << in_file << "; their predicted_* columns are null." << endl;
       }
 
-      // The b and y ions of each pair, independently of each other: in parallel, with a generator per thread
-      // (exceptions must not leave the parallel region).
-      Param tsg = TheoreticalSpectrumGenerator().getParameters();
-      tsg.setValue("add_b_ions", "true");
-      tsg.setValue("add_y_ions", "true");
-      tsg.setValue("add_first_prefix_ion", "true");
-      tsg.setValue("add_metainfo", "true");
+      // The b and y ions of each pair, independently of each other: in parallel (exceptions must not leave the
+      // parallel region). predictMS2() refuses a model with another output layout, so every prediction is decodable.
       std::vector<PSMPrediction_> ions_of_key(peptides.size());
-      Size other_layout = 0;
       std::exception_ptr failure;
-#pragma omp parallel reduction(+ : other_layout)
+#pragma omp parallel for schedule(dynamic, 64)
+      for (SignedSize k = 0; k < static_cast<SignedSize>(peptides.size()); ++k)
       {
-        TheoreticalSpectrumGenerator generator;
-        generator.setParameters(tsg);
-#pragma omp for schedule(dynamic, 64)
-        for (SignedSize k = 0; k < static_cast<SignedSize>(peptides.size()); ++k)
+        try
         {
-          try
-          {
-            bool layout = true;
-            const Size key = static_cast<Size>(k);
-            ions_of_key[key] = predictedIons_(generator, peptides[key], static_cast<int>(charges[key]), predicted[key], layout);
-            if (!layout) { ++other_layout; }
-          }
-          catch (...)
-          {
+          const Size key = static_cast<Size>(k);
+          ions_of_key[key] = predictedIons_(peptides[key], static_cast<int>(charges[key]), predicted[key]);
+        }
+        catch (...)
+        {
 #pragma omp critical (ProSE_predictPSMSpectra)
-            if (!failure) { failure = std::current_exception(); }
-          }
+          if (!failure) { failure = std::current_exception(); }
         }
       }
       if (failure) { std::rethrow_exception(failure); }
-      if (other_layout > 0)
-      {
-        OPENMS_LOG_WARN << "-qpx_extended: the MS2 model gave " << other_layout << " of " << peptides.size()
-                        << " peptides of " << in_file << " another number of values than " << PeptDeepMS2Inference::ION_CHANNELS
-                        << " per cleavage (an unexpected model layout); their predicted_* columns are null." << endl;
-      }
       for (Size i = 0; i < peptide_ids.size(); ++i)
       {
         if (row_key[i] == std::numeric_limits<Size>::max()) { continue; }

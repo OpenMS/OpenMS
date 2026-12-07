@@ -12,6 +12,8 @@
 ///////////////////////////
 
 #include <OpenMS/ANALYSIS/ID/PeptDeepRescoring.h>
+#include <OpenMS/ML/PEPTDEEP/PeptDeepMS2Inference.h>
+#include <OpenMS/ML/PEPTDEEP/PeptDeepUtils.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
@@ -253,6 +255,137 @@ START_SECTION([EXTRA] annotate() writes every feature and registers them per run
       TEST_EQUAL(frac >= 0.0 && frac <= 1.0, true)
       const double rt_err = pi.getHits()[0].getMetaValue(Constants::UserParam::RT_ABS_ERROR);
       TEST_EQUAL(rt_err >= 0.0, true)
+    }
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] a singly charged precursor is compared on its charge 1 fragments only)
+{
+  if (!File::exists(ms2_model_path) || !File::exists(rt_model_path))
+  {
+    STATUS("PeptDeep ONNX models not found next to the test; skipping.")
+  }
+  else
+  {
+    // peptdeep masks the fragment charges above the precursor's, so an observed doubly charged fragment of a
+    // singly charged precursor must not enter its similarity; for a doubly charged precursor it does.
+    const std::vector<std::pair<std::string, double>> peaks =
+      {{"b2", 500.0}, {"y3", 900.0}, {"y4", 750.0}, {"b3", 300.0}, {"y5", 620.0}, {"y6", 410.0}};
+    const std::vector<std::string> seqs =
+      {"PEPTIDEK", "TESTPEPTIDER", "ELVISLIVESK", "SAMPLERPEPTIDEK", "LNGGKPVDEK", "VATVSLPRK", "AGGDLSTVEK",
+       "YLDGTSLSPK", "IADPEHLVK", "GFTVSGNLTK"};
+    auto features = [&](int charge, bool with_doubly_charged_peak) {
+      PeptideIdentificationList peps;
+      for (Size i = 0; i < seqs.size(); ++i)
+      {
+        PeptideHit hit = makeHit_(seqs[i], charge, 20.0 - i, peaks);
+        if (with_doubly_charged_peak)
+        {
+          std::vector<PeptideHit::PeakAnnotation> anns = hit.getPeakAnnotations();
+          PeptideHit::PeakAnnotation pa;
+          pa.annotation = "y4++";
+          pa.charge = 2;
+          pa.mz = 300.0;
+          pa.intensity = 5000.0;
+          anns.push_back(pa);
+          hit.setPeakAnnotations(anns);
+        }
+        peps.push_back(makeId_("run_A", 100.0 + 40.0 * i, hit));
+      }
+      std::vector<ProteinIdentification> prot(1);
+      prot[0].setIdentifier("run_A");
+      PeptDeepRescoring r;
+      Param p = r.getParameters();
+      p.setValue("ms2_model", ms2_model_path);
+      p.setValue("rt_model", rt_model_path);
+      p.setValue("nce", 30.0);
+      p.setValue("rt_model_type", "linear");
+      r.setParameters(p);
+      PeakMap exp;
+      r.annotate(exp, prot, peps);
+      std::vector<double> cosines;
+      for (const PeptideIdentification& pi : peps)
+      {
+        cosines.push_back(pi.getHits()[0].getMetaValue(Constants::UserParam::MS2_COSINE));
+      }
+      return cosines;
+    };
+    const std::vector<double> z1 = features(1, false), z1_with = features(1, true);
+    for (Size i = 0; i < seqs.size(); ++i) { TEST_REAL_SIMILAR(z1_with[i], z1[i]) }
+    const std::vector<double> z2 = features(2, false), z2_with = features(2, true);
+    Size changed = 0;
+    for (Size i = 0; i < seqs.size(); ++i) { if (std::fabs(z2_with[i] - z2[i]) > 1e-6) { ++changed; } }
+    TEST_EQUAL(changed > 0, true) // the peak counts for a doubly charged precursor
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] a singly charged PSM whose peaks are the predicted charge 1 ions scores a cosine of 1)
+{
+  if (!File::exists(ms2_model_path) || !File::exists(rt_model_path))
+  {
+    STATUS("PeptDeep ONNX models not found next to the test; skipping.")
+  }
+  else
+  {
+    // The case ProSE produces: it annotates fragments up to charge (precursor charge - 1), at least 1, so a singly
+    // charged PSM carries charge 1 annotations only. Its observed intensities are the model's own charge 1
+    // prediction, the best possible match. For peptides like QYDGRPLEEGIAR the model puts most of the b/y intensity
+    // into the charge 2 channels; compared against observed zeros, these would lower the cosine (to about 0.27).
+    const std::vector<std::string> seqs = {"QYDGRPLEEGIAR", "IFAMDGPKPASYLSVSFCNR", "EGDPNLGVIAETLTEHGTR", "PEPTIDEK",
+                                           "TESTPEPTIDER", "ELVISLIVESK", "LNGGKPVDEK", "VATVSLPRK", "AGGDLSTVEK", "YLDGTSLSPK"};
+    PeptDeepMS2Inference ms2(ms2_model_path, 1, 64);
+    const int64_t qe = ML::instrumentIndex("QE"); // PeptDeepRescoring's default instrument
+    PeptideIdentificationList peps;
+    double z2_share_max = 0.0;
+    for (Size i = 0; i < seqs.size(); ++i)
+    {
+      const Size length = AASequence::fromString(seqs[i]).size();
+      const std::vector<float> pred = ms2.predictMS2({seqs[i]}, {1.0f}, {30.0f}, {qe}).front();
+      PeptideHit hit;
+      hit.setSequence(AASequence::fromString(seqs[i]));
+      hit.setCharge(1);
+      hit.setScore(20.0 - i);
+      std::vector<PeptideHit::PeakAnnotation> anns;
+      double z1_sum = 0.0, z2_sum = 0.0;
+      for (Size ordinal = 1; ordinal < length; ++ordinal)
+      {
+        for (const char type : {'b', 'y'})
+        {
+          z2_sum += pred[PeptDeepMS2Inference::ionIndex(length, type, ordinal, 2)];
+          const float v = pred[PeptDeepMS2Inference::ionIndex(length, type, ordinal, 1)];
+          z1_sum += v;
+          if (v <= 0.0f) { continue; }
+          PeptideHit::PeakAnnotation pa;
+          pa.annotation = std::string(1, type) + std::to_string(ordinal) + "+";
+          pa.charge = 1;
+          pa.mz = 100.0 + anns.size();
+          pa.intensity = v;
+          anns.push_back(pa);
+        }
+      }
+      z2_share_max = std::max(z2_share_max, z2_sum / (z1_sum + z2_sum));
+      hit.setPeakAnnotations(anns);
+      peps.push_back(makeId_("run_A", 100.0 + 40.0 * i, hit));
+    }
+    TEST_EQUAL(z2_share_max > 0.5, true) // the set has peptides whose charge 2 channels carry most of the intensity
+
+    std::vector<ProteinIdentification> prot(1);
+    prot[0].setIdentifier("run_A");
+    PeptDeepRescoring r;
+    Param p = r.getParameters();
+    p.setValue("ms2_model", ms2_model_path);
+    p.setValue("rt_model", rt_model_path);
+    p.setValue("nce", 30.0);
+    p.setValue("rt_model_type", "linear");
+    r.setParameters(p);
+    PeakMap exp;
+    r.annotate(exp, prot, peps);
+    TOLERANCE_ABSOLUTE(1e-4)
+    for (const PeptideIdentification& pi : peps)
+    {
+      TEST_REAL_SIMILAR(pi.getHits()[0].getMetaValue(Constants::UserParam::MS2_COSINE), 1.0)
     }
   }
 }

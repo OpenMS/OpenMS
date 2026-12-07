@@ -90,6 +90,7 @@ namespace OpenMS
       return;
     }
 
+    CurlInit::setUpCACertificates(curl); // libcurl's built-in CA bundle may not exist here (e.g. in the Linux wheels)
     // Enable cookie engine (automatic cookie management)
     curl_easy_setopt(curl, CURLOPT_COOKIEFILE, "");
     // Thread-safe DNS timeout (avoids signal handler issues with OpenMP)

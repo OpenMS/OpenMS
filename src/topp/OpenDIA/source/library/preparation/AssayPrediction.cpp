@@ -157,7 +157,7 @@ namespace OpenMS::OpenDIA::Preparation
       charges.push_back(static_cast<float>(precursor.charge));
       nces.push_back(precursor.nce);
       instrument_indices.push_back(precursor.instrument_index);
-      transition_count += (precursor.peptide.size() - 1) * 4;
+      transition_count += (precursor.peptide.size() - 1) * 2 * PeptDeepMS2Inference::maxFragmentCharge(precursor.charge);
     }
 
     const std::vector<float> predicted_rt = impl_->rt_predictor.predictRT(peptide_strings);
@@ -217,6 +217,11 @@ namespace OpenMS::OpenDIA::Preparation
       }
 
       const auto& ms2 = predicted_ms2[precursor_index];
+      // Charge 2 fragments only for precursors of charge 2 or more (peptdeep masks the others), as in
+      // PeptDeepLibraryPredictor, whose output this reproduces. OpenDIA's FASTA library (predictedFragments() in
+      // FastaLibrary.cpp) selects its fragments by a stricter rule of its own (fragment charge up to z - 1): that is
+      // a choice of which predicted ions to extract, while this is the set of ions the model predicts at all.
+      const bool doubly = PeptDeepMS2Inference::maxFragmentCharge(precursor.charge) >= 2;
       for (Size row = 0; row < cleavage_count; ++row)
       {
         const Size cleavage = row + 1;
@@ -242,9 +247,9 @@ namespace OpenMS::OpenDIA::Preparation
         };
         // The remaining four channels are modification-loss ions and are not emitted.
         add_transition("b", cleavage, 1, b_fragment.getMZ(1, Residue::BIon), ms2[offset]);
-        add_transition("b", cleavage, 2, b_fragment.getMZ(2, Residue::BIon), ms2[offset + 1]);
+        if (doubly) add_transition("b", cleavage, 2, b_fragment.getMZ(2, Residue::BIon), ms2[offset + 1]);
         add_transition("y", y_ordinal, 1, y_fragment.getMZ(1, Residue::YIon), ms2[offset + 2]);
-        add_transition("y", y_ordinal, 2, y_fragment.getMZ(2, Residue::YIon), ms2[offset + 3]);
+        if (doubly) add_transition("y", y_ordinal, 2, y_fragment.getMZ(2, Residue::YIon), ms2[offset + 3]);
       }
     }
     return experiment;
