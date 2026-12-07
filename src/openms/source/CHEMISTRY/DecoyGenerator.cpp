@@ -118,6 +118,9 @@ namespace
         }
       }
       NASequence best = fragment;
+      // A thiophosphate linkage ('*') only counts before another residue, so moving one onto or off the
+      // product's last position would change the product's (and parent's) formula.
+      const EmpiricalFormula fragment_formula = fragment.getFormula();
       double best_identity = 1.0;
       const int budget = shuffle ? max_attempts : 1;
       // Identical products take the same shuffle, with independent seeds for different sequences.
@@ -132,6 +135,7 @@ namespace
         // Context motifs can otherwise create new cuts inside a product.
         const auto cuts = digestor.getFragmentPositions(candidate);
         if (cuts.size() != 1 || cuts[0] != std::make_pair(Size(0), length)) continue;
+        if (candidate.getFormula() != fragment_formula) continue;
         const double identity = fragment.getSequenceIdentity(candidate);
         if (!shuffle || identity < best_identity)
         {

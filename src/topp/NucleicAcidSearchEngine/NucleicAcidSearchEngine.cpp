@@ -1813,6 +1813,12 @@ protected:
     std::string decoy_pattern = getStringOption_("fdr:decoy_pattern");
     if (in_digest.empty()) // new digestion
     {
+      if (repair_attempts > 0 && enzyme_name == EnzymaticDigestion::UnspecificCleavage)
+      {
+        OPENMS_LOG_ERROR << "Decoy repair (fdr:max_decoy_reshuffle_attempts) needs a specific RNase: products of '"
+                         << enzyme_name << "' overlap and cannot be reshuffled.\n";
+        return ILLEGAL_PARAMETERS;
+      }
       search_param.database = in_db;
       search_param.missed_cleavages = getIntOption_("oligo:missed_cleavages");
       search_param.digestion_enzyme = configured_enzyme;

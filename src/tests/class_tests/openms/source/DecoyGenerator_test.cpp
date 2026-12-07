@@ -152,6 +152,15 @@ START_SECTION((NASequence reversePeptides(const NASequence& rna, const std::stri
   TEST_EQUAL(reversed.getFivePrimeMod(), original.getFivePrimeMod())
   TEST_EQUAL(reversed.getThreePrimeMod(), original.getThreePrimeMod())
   TEST_EXCEPTION(Exception::IllegalArgument, dg->reversePeptides(original, "unspecific cleavage"))
+  // A thiophosphate linkage only counts before another residue, so it must not move onto the last position.
+  const auto thio_end = NASequence::fromString("[A*]CG");
+  TEST_EQUAL(dg->reversePeptides(thio_end, "no cleavage"), thio_end)
+  const auto thio_inside = NASequence::fromString("C[A*]GU");
+  const auto thio_reversed = dg->reversePeptides(thio_inside, "no cleavage");
+  TEST_EQUAL(thio_reversed.toString(), "UG[A*]C")
+  TEST_TRUE(thio_reversed.getFormula() == thio_inside.getFormula())
+  const auto thio_long = NASequence::fromString("[A*]CGUACGU");
+  TEST_TRUE(dg->shufflePeptides(thio_long, "no cleavage", 50, 0.0).getFormula() == thio_long.getFormula())
   TEST_EQUAL(dg->reversePeptides(NASequence::fromString("pAUGCp"), "no cleavage").toString(), "pCGUAp")
   // Also preserve before-cut and multi-nucleotide contexts, not just T1's 3' G.
   const auto contextual = NASequence::fromString("pACAUCGACAACGUACAp");

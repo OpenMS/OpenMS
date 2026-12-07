@@ -2083,6 +2083,14 @@ START_SECTION(([EXTRA] digest repair policy defaults and explicit INI replay))
   TEST_EQUAL(runSearch(matching), 6)
   matching.insert(matching.end(), {option, "8"});
   TEST_EQUAL(runSearch(matching), 0)
+
+  // Unspecific cleavage products overlap, so repair is rejected before a digest is written.
+  std::string unspecific_digest;
+  NEW_TMP_FILE(unspecific_digest)
+  unspecific_digest += ".oms";
+  TEST_EQUAL(runSearch({"-in", mzml, "-database", fasta, "-out", output, "-oligo:enzyme", "unspecific cleavage",
+    "-fdr:decoy_pattern", "DECOY_", "-threads", "1", "-digest_out", unspecific_digest, option, "8"}), 6)
+  TEST_FALSE(File::exists(unspecific_digest))
 }
 END_SECTION
 
