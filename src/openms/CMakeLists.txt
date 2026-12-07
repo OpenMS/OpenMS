@@ -158,6 +158,13 @@ if(WITH_ONNX)
       # components by name and never install the unnamed default component.
       if(WIN32)
           install(PROGRAMS "${ORT_LIB_PATH}" DESTINATION "${INSTALL_BIN_DIR}" COMPONENT Dependencies)
+      elseif(OPENMS_USE_VCPKG AND "${PACKAGE_TYPE}" STREQUAL "none")
+          # Not installed. A plain vcpkg installation takes every dependency from the vcpkg
+          # tree through its install RPATH (top-level CMakeLists.txt) and installs no runtime
+          # dependency set (cmake/install_macros.cmake). A copy of the vcpkg libonnxruntime in
+          # lib/ would come before the vcpkg one but not find its own dependencies (protobuf,
+          # re2, cpuinfo, ...: its RUNPATH is $ORIGIN), so linking against the installed
+          # libOpenMS (an add-on such as OpenMS-MetaProSIP) would fail with undefined references.
       else()
           # ORT_LIB_PATH is usually the unversioned symlink (libonnxruntime.so/.dylib), which
           # install() copies as a symlink, i.e. dangling without its target; and libOpenMS records
