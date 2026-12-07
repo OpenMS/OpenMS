@@ -2483,6 +2483,22 @@ START_SECTION(([EXTRA] graph audit and fallback preserve scoring with FLASH MS1 
     TEST_FALSE(File::exists(early_digest))
     TEST_FALSE(File::exists(early_spectra))
   }
+  // Option combinations that depend only on the parameters are also rejected before either early output.
+  for (const auto& [method, extra] : std::vector<std::pair<std::string, std::vector<std::string>>> {
+         {"enumeration", {"-rescoring:enable"}},                                           // no 'fdr:decoy_pattern'
+         {"enumeration", {"-scoring:labile_scaffolds"}},                                   // needs graph_routes
+         {"graph_routes", {"-diagnostic:fixed_ions", "m1A"}},                              // no m/z
+         {"graph_routes", {"-diagnostic:fixed_ions", "m1A=abc"}},                          // m/z not a number
+         {"graph_routes", {"-modifications:variable", "m1A", "-diagnostic:fixed_ions", "m1A=-1"}},
+         {"graph_routes", {"-modifications:variable", "m1A", "-diagnostic:fixed_ions", "t6A=413.1"}}, // not a variable modification
+         {"graph_routes", {"-diagnostic:filter", "-diagnostic:filter_scope", "explicit"}}})  // filters nothing
+  {
+    auto arguments = extra;
+    arguments.insert(arguments.end(), {"-digest_out", early_digest, "-out_preprocessed", early_spectra});
+    rejects_without_results(method, arguments);
+    TEST_FALSE(File::exists(early_digest))
+    TEST_FALSE(File::exists(early_spectra))
+  }
   // Invalid parameters must not replace existing output files, either.
   std::ofstream(early_digest) << "existing digest";
   std::ofstream(early_spectra) << "existing spectra";

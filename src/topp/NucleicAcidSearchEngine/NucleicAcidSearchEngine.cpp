@@ -406,18 +406,18 @@ protected:
     registerIntOption_("routes:max_length", "<num>", 25, "Maximum route length in residues", false, true);
     setMinInt_("routes:max_length", 2);
     setMaxInt_("routes:max_length", 32);
-    for (const auto& [name, value] : vector<pair<std::string, Int>> {{"max_peaks", 200},
-                                                                     {"max_states", 1000000},
-                                                                     {"max_completion_nodes", 1000000000},
-                                                                     {"max_candidates", 5000000},
-                                                                     {"max_supports", 20000000},
-                                                                     {"min_nodes", 2}})
+    for (const auto& [name, value, description] : vector<std::tuple<std::string, Int, std::string>> {
+           {"max_peaks", 200, "Maximum MS2 peaks per spectrum (the most intense) used for route generation"},
+           {"max_states", 1000000, "Maximum mass-graph edges and route states per route-generation or route-scoring model query; "
+                                   "exceeding it fails the search"},
+           {"max_completion_nodes", 1000000000, "Maximum search nodes for completing uncovered route positions per spectrum; "
+                                                "exceeding it fails the search"},
+           {"max_candidates", 5000000, "Maximum generated candidates per spectrum; exceeding it fails the search"},
+           {"max_supports", 20000000, "Maximum labile-modification support variants per spectrum; exceeding it fails the search"},
+           {"min_nodes", 2, "Minimum matched graph nodes (peaks) of a route (at least 2: a route needs a graph edge)"}})
     {
-      const std::string description = name == "max_states"
-        ? "Maximum states per route-generation or route-scoring model query; exceeding it fails the search"
-        : "Route search setting: " + name;
       registerIntOption_("routes:" + name, "<num>", value, description, false, true);
-      setMinInt_("routes:" + name, 1);
+      setMinInt_("routes:" + name, name == "min_nodes" ? 2 : 1);
     }
     registerTOPPSubsection_("graph", "Bounded RNA mass tags; full-spectrum scoring and native FDR are retained");
     registerFlag_("graph:verify_matches", "Compare every prefilter rejection, prepared graph decision and witness with the reference matcher; fail on any mismatch", true);
@@ -1728,6 +1728,7 @@ protected:
   {
     // Use the current run references; cached entries may sort before them.
     const std::string graph_method = getStringOption_("candidates:method");
+    const bool route_scored = getStringOption_("scoring:method") == "route"; // not inside the parallel loop: logs at -debug
     vector<double> report_cutoffs(annotated_hits.size(), -std::numeric_limits<double>::infinity());
 
 #pragma omp parallel for
@@ -1801,7 +1802,7 @@ protected:
                            hit.precursor_error_ppm);
         match.setMetaValue("isotope_offset", hit.precursor_ref->isotope);
         if (graph_method == "graph_routes") { match.setMetaValue("candidate_method", graph_method); }
-        if (getStringOption_("scoring:method") == "route")
+        if (route_scored)
         {
           match.setMetaValue("route_score", hit.route_evidence.score);
           match.setMetaValue("route_unique_nodes", static_cast<unsigned int>(hit.route_evidence.nodes));
@@ -1961,6 +1962,30 @@ protected:
 
 
   /// q-values from target-decoy competition on @p score_ref (the score that ranks the hits)
+  /// Whether graph_routes models the terminal gains of @p rnase (OH, phosphate or 3' cyclic phosphate)
+  static bool knownTerminalGains_(const DigestionEnzymeRNA& rnase)
+  {
+    const std::string five_code = rnase.getFivePrimeGain(), three_code = rnase.getThreePrimeGain();
+    return (five_code.empty() || five_code == "p") && (three_code.empty() || three_code == "p" || three_code == "c");
+  }
+
+  /// Why graph_routes cannot digest with @p enzyme (empty if it can)
+  std::string routeEnzymeProblem_(const DigestionEnzyme* enzyme, bool canonical_cleavage) const
+  {
+    const bool enzyme_termini = getStringOption_("routes:terminal_states") == "enzyme";
+    const auto* rnase = dynamic_cast<const DigestionEnzymeRNA*>(enzyme);
+    if ((enzyme_termini || ! canonical_cleavage) && ! rnase)
+    {
+      return "graph_routes requires an RNase, unless 'routes:terminal_states' is 'all' and 'oligo:cleavage_model' is 'canonical'.";
+    }
+    if (enzyme_termini && rnase && ! knownTerminalGains_(*rnase))
+    {
+      return "graph_routes supports OH, phosphate and 3' cyclic phosphate termini; the terminal gains of '" + rnase->getName()
+             + "' require enumeration.";
+    }
+    return "";
+  }
+
   void calculateAndFilterFDR_(IdentificationData& id_data, bool only_top_hits, IdentificationData::ScoreTypeRef score_ref)
   {
     FalseDiscoveryRate fdr;
@@ -2285,6 +2310,71 @@ protected:
         return ILLEGAL_PARAMETERS;
       }
     }
+    // Checks that depend only on the parameters, before any output file is written:
+    const std::string scoring_method = getStringOption_("scoring:method");
+    if (rescoring_enabled && getStringOption_("fdr:decoy_pattern").empty())
+    {
+      OPENMS_LOG_ERROR << "Error: 'rescoring:enable' requires decoy sequences ('fdr:decoy_pattern')." << endl;
+      return ILLEGAL_PARAMETERS;
+    }
+    const bool native_labile_scaffolds = getFlag_("scoring:labile_scaffolds");
+    if (native_labile_scaffolds && (! route_generation || scoring_method == "route"))
+    {
+      OPENMS_LOG_ERROR << "scoring:labile_scaffolds requires graph_routes with MVH or HyperScore.\n";
+      return ILLEGAL_PARAMETERS;
+    }
+    // Diagnostic ions declared per modification code ("code=mz"); RNAModificationDiagnostics only has rules for
+    // internal variable modifications, so other codes would be ignored.
+    std::map<std::string, std::vector<double>> fixed_diagnostics;
+    for (const auto& item : getStringList_("diagnostic:fixed_ions"))
+    {
+      const auto separator = item.find('=');
+      double mz = 0.0;
+      bool valid = (separator != std::string::npos) && (separator > 0);
+      if (valid)
+      {
+        try
+        {
+          mz = StringUtils::toDouble(item.substr(separator + 1));
+        }
+        catch (const Exception::BaseException&)
+        {
+          valid = false;
+        }
+      }
+      if (! valid || ! std::isfinite(mz) || (mz <= 0.0))
+      {
+        OPENMS_LOG_ERROR << "Invalid 'diagnostic:fixed_ions' entry '" << item << "': expected code=m/z with a positive m/z.\n";
+        return ILLEGAL_PARAMETERS;
+      }
+      const std::string code = item.substr(0, separator);
+      const bool internal_variable = std::any_of(variable_modifications.begin(), variable_modifications.end(), [&](const auto* mod) {
+        return (mod->getCode() == code) && (mod->getTermSpecificity() == Ribonucleotide::ANYWHERE);
+      });
+      if (! internal_variable)
+      {
+        OPENMS_LOG_ERROR << "Invalid 'diagnostic:fixed_ions' entry '" << item << "': '" << code
+                         << "' is not an internal variable modification ('modifications:variable').\n";
+        return ILLEGAL_PARAMETERS;
+      }
+      fixed_diagnostics[code].push_back(mz);
+    }
+    const bool diagnostic_filter = getFlag_("diagnostic:filter");
+    const bool explicit_diagnostic_filter = getStringOption_("diagnostic:filter_scope") == "explicit";
+    if (diagnostic_filter && explicit_diagnostic_filter && fixed_diagnostics.empty())
+    {
+      OPENMS_LOG_ERROR << "'diagnostic:filter_scope explicit' filters only modifications with 'diagnostic:fixed_ions', and none are set.\n";
+      return ILLEGAL_PARAMETERS;
+    }
+    if (route_generation && in_digest.empty())
+    {
+      const std::string problem = routeEnzymeProblem_(configured_enzyme, canonical_cleavage);
+      if (! problem.empty())
+      {
+        OPENMS_LOG_ERROR << problem << '\n';
+        return ILLEGAL_PARAMETERS;
+      }
+    }
     bool include_unknown_charge = getFlag_("precursor:include_unknown_charge");
     bool single_charge_spectra = getFlag_("decharge_ms2");
     const std::string deisotoping = getStringOption_("preprocessing:deisotoping");
@@ -2398,7 +2488,6 @@ protected:
     IdentificationData::InputFileRef file_ref =
       id_data.registerInputFile(input);
     // processing software meta data:
-    const std::string scoring_method = getStringOption_("scoring:method");
     IdentificationData::ScoreType score(scoring_method == "route" ? "RNA route score" : (scoring_method == "mvh" ? "MVH score" : "hyperscore"), true);
     IdentificationData::ScoreTypeRef search_score_ref =
       id_data.registerScoreType(score);
@@ -2447,11 +2536,6 @@ protected:
 
     // get digested sequences:
     std::string decoy_pattern = getStringOption_("fdr:decoy_pattern");
-    if (rescoring_enabled && decoy_pattern.empty())
-    {
-      OPENMS_LOG_ERROR << "Error: 'rescoring:enable' requires decoy sequences ('fdr:decoy_pattern')." << endl;
-      return ILLEGAL_PARAMETERS;
-    }
     if (in_digest.empty()) // new digestion
     {
       if (repair_attempts > 0 && enzyme_name == EnzymaticDigestion::UnspecificCleavage)
@@ -2772,16 +2856,7 @@ protected:
     std::string precursor_tolerance_unit = getStringOption_("preprocessing:precursor_mass_tolerance_unit");
     bool precursor_tolerance_ppm = (precursor_tolerance_unit == "ppm");
     int precursor_peak_isotopes = getIntOption_("preprocessing:precursor_peak_isotopes");
-    const bool native_labile_scaffolds = getFlag_("scoring:labile_scaffolds");
-    if (native_labile_scaffolds && (! route_generation || scoring_method == "route"))
-    {
-      OPENMS_LOG_ERROR << "scoring:labile_scaffolds requires graph_routes with MVH or HyperScore.\n";
-      return ILLEGAL_PARAMETERS;
-    }
-    const bool diagnostic_filter = getFlag_("diagnostic:filter");
     const bool diagnostic_evaluate = diagnostic_filter || route_generation || scoring_method == "route";
-    const bool explicit_diagnostic_filter = getStringOption_("diagnostic:filter_scope") == "explicit";
-    std::set<std::string> explicit_diagnostic_codes;
     std::vector<RNAModificationDiagnostics::Evidence> diagnostic_evidence;
     // Input mzML may contain diagnostics from an earlier search. Only evidence
     // evaluated in this run may be used for permissions, features or output.
@@ -2795,17 +2870,6 @@ protected:
     }
     if (diagnostic_evaluate)
     {
-      std::map<std::string, std::vector<double>> fixed_diagnostics;
-      for (const auto& item : getStringList_("diagnostic:fixed_ions"))
-      {
-        const auto separator = item.find('=');
-        if (separator == std::string::npos || separator == 0)
-        {
-          throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Diagnostic rules require code=mz");
-        }
-        explicit_diagnostic_codes.insert(item.substr(0, separator));
-        fixed_diagnostics[item.substr(0, separator)].push_back(StringUtils::toDouble(item.substr(separator + 1)));
-      }
       RNAModificationDiagnostics diagnostics(variable_modifications, fixed_diagnostics, negative_mode, search_param.fragment_mass_tolerance,
                                              search_param.fragment_tolerance_ppm, getDoubleOption_("diagnostic:min_relative_intensity"),
                                              getIntOption_("diagnostic:max_charge"));
@@ -2852,7 +2916,7 @@ protected:
         RNAModificationDiagnostics::Evidence evidence;
         for (const auto* residue : variable_modifications)
         {
-          if (diagnostic_filter && (! explicit_diagnostic_filter || explicit_diagnostic_codes.contains(residue->getCode())))
+          if (diagnostic_filter && (! explicit_diagnostic_filter || fixed_diagnostics.contains(residue->getCode())))
           {
             evidence.tested.insert(residue->getCode());
           }
@@ -3172,7 +3236,7 @@ protected:
       options.min_route_nodes = getIntOption_("routes:min_nodes");
       const auto completion = getStringOption_("routes:completion");
       if ((completion == "labile" || completion == "bounded_labile") && ! variable_modifications.empty()
-          && getStringList_("diagnostic:fixed_ions").empty())
+          && fixed_diagnostics.empty())
       {
         OPENMS_LOG_WARN << "Warning: 'routes:completion " << completion << "' completes uncovered positions only with labile modifications, "
                         << "and no 'diagnostic:fixed_ions' rule declares one. Variable modifications without an intact graph placement "
@@ -3189,25 +3253,19 @@ protected:
       // product, as in enumeration. One sequence can occur at several
       // positions: the generator receives their union, and each parent match
       // is checked again once a candidate carries concrete termini.
-      const bool enzyme_termini = getStringOption_("routes:terminal_states") == "enzyme";
-      const auto* route_rnase = dynamic_cast<const DigestionEnzymeRNA*>(search_param.digestion_enzyme);
-      if ((enzyme_termini || ! canonical_cleavage) && ! route_rnase)
+      const std::string enzyme_problem = routeEnzymeProblem_(search_param.digestion_enzyme, canonical_cleavage); // cached digests
+      if (! enzyme_problem.empty())
       {
-        OPENMS_LOG_ERROR << "graph_routes requires an RNase, unless 'routes:terminal_states' is 'all' and 'oligo:cleavage_model' is 'canonical'.\n";
+        OPENMS_LOG_ERROR << enzyme_problem << '\n';
         return ILLEGAL_PARAMETERS;
       }
+      const bool enzyme_termini = getStringOption_("routes:terminal_states") == "enzyme";
+      const auto* route_rnase = dynamic_cast<const DigestionEnzymeRNA*>(search_param.digestion_enzyme);
       Size five_gain = 0, three_gain = 0;
-      bool known_terminal_gains = false;
+      const bool known_terminal_gains = route_rnase && knownTerminalGains_(*route_rnase);
       if (route_rnase)
       {
         const std::string five_code = route_rnase->getFivePrimeGain(), three_code = route_rnase->getThreePrimeGain();
-        known_terminal_gains = (five_code.empty() || five_code == "p") && (three_code.empty() || three_code == "p" || three_code == "c");
-        if (enzyme_termini && ! known_terminal_gains)
-        {
-          OPENMS_LOG_ERROR << "graph_routes supports OH, phosphate and 3' cyclic phosphate termini; the terminal gains of '"
-                           << route_rnase->getName() << "' require enumeration.\n";
-          return ILLEGAL_PARAMETERS;
-        }
         five_gain = five_code.empty() ? 0 : 1;
         three_gain = three_code.empty() ? 0 : (three_code == "p" ? 1 : 2);
       }
@@ -3527,7 +3585,7 @@ protected:
       {
         if (by_scan[scan].empty()) { continue; }
         const auto& result = route_results[scan];
-        if (diagnostics)
+        if (diagnostics.is_open())
         {
           diagnostics << scan << '\t' << spectra[scan].getNativeID() << '\t' << result.graph_nodes << '\t' << result.graph_edges << '\t'
                       << result.route_states << '\t' << result.routes << '\t' << result.completion_nodes << '\t' << result.support_variants << '\t'
@@ -3544,6 +3602,7 @@ protected:
             // Emit root causes from the main thread: worker-local log buffers
             // can otherwise hide the reason while only cancellation is visible.
             static const std::map<std::string, std::string> limit_options {{"route_state_limit", "routes:max_states"},
+                                                                            {"graph:edge_limit", "routes:max_states"},
                                                                             {"support_limit", "routes:max_supports"},
                                                                             {"candidate_limit", "routes:max_candidates"},
                                                                             {"completion_node_limit", "routes:max_completion_nodes"}};
