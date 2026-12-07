@@ -16,7 +16,7 @@
 
 namespace OpenMS
 {
-  class InputStream; // a private header (OpenMS/FORMAT/InputStream.h), included where makeStream() is used
+  class InputStream; // internal (OpenMS/FORMAT/InputStream.h is not installed), see makeStream()
   /**
     @brief Source for reading XML files from Amazon S3 (s3://bucket/key), with Arrow's S3 filesystem.
 
@@ -51,6 +51,9 @@ public:
       @brief A stream of the (decompressed) content of the object, for the parser.
 
       Read errors of the stream throw Exception::IOException; corrupt compressed data throws Exception::ParseError.
+
+      For OpenMS' own readers only: InputStream is an internal type, whose header is not installed. Code outside OpenMS
+      reads S3 objects through the file classes, e.g. MzMLFile::load("s3://bucket/run.mzML", exp).
 
       @throws Exception::IOException if the object cannot be read
     */
