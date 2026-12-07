@@ -8,10 +8,15 @@
 
 #include <OpenMS/FORMAT/HANDLERS/IndexedMzMLHandler.h>
 
+#include "IndexedMzMLRemote.h"
+#include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/HANDLERS/IndexedMzMLDecoder.h>
 #include <OpenMS/FORMAT/HANDLERS/MzMLSpectrumDecoder.h>
 
+#include <cstdint>
 #include <iostream>
+#include <limits>
 
 
 // #define DEBUG_READER
@@ -28,7 +33,8 @@ namespace OpenMS::Internal
     index_offset_ = IndexedMzMLDecoder().findIndexListOffset(filename_);
     if (index_offset_ == (std::streampos)-1)
     {
-      std::cerr << "IndexedMzMLHandler: Could not find element indexListOffset at the end of " << filename_
+      std::cerr << "IndexedMzMLHandler: Could not find element indexListOffset at the end of "
+                << HTTPInputSource::redactURL(filename_)
                 << ". Maybe this is not an indexedMzML.\n";
       parsing_success_ = false;
       return;
@@ -83,12 +89,14 @@ namespace OpenMS::Internal
     chromatograms_offsets_(source.chromatograms_offsets_),
     index_offset_(source.index_offset_),
     spectra_before_chroms_(source.spectra_before_chroms_),
-    // do not copy the filestream itself but open a new filestream using the same file
-    // this is critical for parallel access to the same file!
-    filestream_(source.filename_.c_str()),
     parsing_success_(source.parsing_success_),
     skip_xml_checks_(source.skip_xml_checks_)
   {
+    // Each local reader needs its own file position for parallel access.
+    if (source.filestream_.is_open())
+    {
+      filestream_.open(filename_, std::ios::binary);
+    }
   }
 
   IndexedMzMLHandler::~IndexedMzMLHandler() = default;
@@ -100,7 +108,10 @@ namespace OpenMS::Internal
       filestream_.close();
     }
     filename_ = filename;
-    filestream_.open(filename);
+    if (!IndexedMzMLRemote::isRemote(filename_))
+    {
+      filestream_.open(filename_, std::ios::binary);
+    }
     parseFooter_();
   }
 
@@ -117,6 +128,44 @@ namespace OpenMS::Internal
   size_t IndexedMzMLHandler::getNrChromatograms() const
   {
     return chromatograms_offsets_.size();
+  }
+
+  std::string IndexedMzMLHandler::readFragment_(std::streampos start, std::streampos end)
+  {
+    if (start < 0 || end <= start || end > index_offset_)
+    {
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                  HTTPInputSource::redactURL(filename_), "Invalid indexed mzML fragment offsets");
+    }
+    const std::streamoff length = end - start;
+    std::string text;
+    if (length > std::numeric_limits<std::streamsize>::max() ||
+        static_cast<std::uintmax_t>(length) > text.max_size())
+    {
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                  HTTPInputSource::redactURL(filename_), "Indexed mzML fragment is too large");
+    }
+    const auto size = static_cast<Size>(length);
+    if (IndexedMzMLRemote::isRemote(filename_))
+    {
+      if (static_cast<std::streamoff>(end) > std::numeric_limits<Int64>::max())
+      {
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                    HTTPInputSource::redactURL(filename_), "Indexed mzML fragment offset is too large");
+      }
+      text = IndexedMzMLRemote::readRange(filename_, static_cast<Int64>(start), static_cast<Int64>(length));
+      if (text.size() == size) { return text; }
+    }
+    else
+    {
+      text.resize(size);
+      filestream_.clear();
+      if (filestream_.seekg(start) && filestream_.read(text.data(), static_cast<std::streamsize>(length)))
+      {
+        return text;
+      }
+    }
+    throw Exception::IOException(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, HTTPInputSource::redactURL(filename_));
   }
 
   std::string IndexedMzMLHandler::getChromatogramById_helper_(int id)
@@ -163,13 +212,7 @@ namespace OpenMS::Internal
       endidx = chromatograms_offsets_[chromToGet + 1];
     }
 
-    std::streampos readl = endidx - startidx;
-    char* buffer = new char[readl + std::streampos(1)];
-    filestream_.seekg(startidx, filestream_.beg);
-    filestream_.read(buffer, readl);
-    buffer[readl] = '\0';
-    std::string text(buffer);
-    delete[] buffer;
+    std::string text = readFragment_(startidx, endidx);
 
 #ifdef DEBUG_READER
     // print the full text we just read
@@ -223,13 +266,7 @@ namespace OpenMS::Internal
       endidx = spectra_offsets_[spectrumToGet + 1];
     }
 
-    std::streampos readl = endidx - startidx;
-    char* buffer = new char[readl + std::streampos(1)];
-    filestream_.seekg(startidx, filestream_.beg);
-    filestream_.read(buffer, readl);
-    buffer[readl] = '\0';
-    std::string text(buffer);
-    delete[] buffer;
+    std::string text = readFragment_(startidx, endidx);
 
 #ifdef DEBUG_READER
     // print the full text we just read

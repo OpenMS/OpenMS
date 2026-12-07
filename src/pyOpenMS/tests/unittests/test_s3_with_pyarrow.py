@@ -25,6 +25,7 @@ uri = f"s3://bucket/run.mzML?endpoint_override=127.0.0.1:{port}&scheme=http&regi
 
 OPENMS_S3 = """
 import pyopenms as oms
+from numpy.testing import assert_array_equal
 if not oms.S3InputSource.isAvailable():
     sys.exit(77)
 def check_openms_s3():
@@ -33,7 +34,14 @@ def check_openms_s3():
     assert exp.size() == 2
     indexed = oms.OnDiscMSExperiment()
     assert oms.IndexedMzMLFileLoader().load(uri, indexed)
-    assert indexed.getSpectrum(0).size() == exp.getSpectrum(0).size() == 19914
+    assert indexed.getNrSpectra() == exp.size()
+    assert exp.getSpectrum(0).size() == 19914
+    for i in range(exp.size()):
+        for actual, expected in zip(indexed.getSpectrum(i).get_peaks(), exp.getSpectrum(i).get_peaks()):
+            assert_array_equal(actual, expected)
+    assert indexed.getNrChromatograms() == len(exp.getChromatograms()) == 1
+    for actual, expected in zip(indexed.getChromatogram(0).get_peaks(), exp.getChromatogram(0).get_peaks()):
+        assert_array_equal(actual, expected)
 check_openms_s3()
 """
 
@@ -165,7 +173,8 @@ def test_s3_coexistence_and_exit(case, s3_endpoint, tmp_path):
         pytest.skip("OpenMS was built without S3 support")
     assert child.returncode == 0, output
     assert "end of script" in child.stdout
-    assert any(start > 0 and start != 29 for start, _ in ranges), ranges
+    # The fixture's two spectrum fragments and one chromatogram, excluding the footer.
+    assert {(10563, 332143), (332144, 651946), (651947, 655444)} <= set(ranges), ranges
     if case != "native_only":
         assert (29, 39) in ranges, ranges
     else:
