@@ -197,7 +197,8 @@ namespace OpenMS::OpenDIA
   /// that is by the leading fragment of each precursor. Fragments: product m/z, then (without @p fixed_rt) transition
   /// ID, then library order.
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
-                                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr);
+                                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr,
+                                  int threads = 0);
 
   /// One scored candidate window of the run (the population), with its features and result.
   struct RunWindow

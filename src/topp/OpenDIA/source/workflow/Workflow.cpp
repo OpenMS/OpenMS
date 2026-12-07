@@ -141,7 +141,7 @@ namespace OpenMS::OpenDIA
   }  // namespace
 
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
-                                std::size_t max_fragments, const std::vector<double>* fixed_rt)
+                                std::size_t max_fragments, const std::vector<double>* fixed_rt, int threads)
   {
     const std::size_t np = lib.precursors.size();
     const double factor = 1.0 + cal.ms2_offset_ppm * 1e-6;
@@ -224,7 +224,7 @@ namespace OpenMS::OpenDIA
         const std::string_view x = lib.precursors[l.precursor].id, y = lib.precursors[r.precursor].id;
         if (x != y) return x < y;
         return l.precursor < r.precursor;
-      });
+      }, threads > 0 ? static_cast<std::size_t>(threads) : 0);
       for (std::size_t k = 0; k < order.size(); ++k) order[k] = keys[k].precursor;
     }
     SearchLibrary out;
@@ -849,7 +849,7 @@ namespace OpenMS::OpenDIA
       so.ms1_evidence = ms1;
       // Candidates are kept in memory.
       const auto t_q = std::chrono::steady_clock::now();
-      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt);
+      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt, options_.threads);
       const double queries_s = seconds(t_q);
       const std::size_t query_count = search_library.fragment_mz.size();
       const auto t_c = std::chrono::steady_clock::now();
