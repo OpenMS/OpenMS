@@ -870,7 +870,28 @@ We can easily filter our data accordingly:
             filtered.addSpectrum(s)
 
     # filtered only contains only fragment spectra with peaks in range [mz_start, mz_end]
-    
+
+The example above modifies each spectrum in place, so its meta data (retention time, MS level,
+precursors, native ID, ...) is kept. If you build a *new* :py:class:`~.MSSpectrum` from processed
+peaks instead, it starts without any meta data; :py:meth:`~.MSSpectrum.copyMetaDataFrom` copies it
+over from the original spectrum without touching the peaks, data arrays or ranges of the new one:
+
+.. code-block:: python
+    :linenos:
+
+    filtered = oms.MSExperiment()
+    for s in inp:
+        if s.getMSLevel() > 1:
+            mz, intensity = s.get_peaks()
+            keep = (mz > mz_start) & (mz < mz_end)
+            new_spectrum = oms.MSSpectrum()
+            new_spectrum.set_peaks((mz[keep], intensity[keep]))
+            # SpectrumSettings (precursors, native ID, ...), RT, drift time and its unit, MS level and name
+            new_spectrum.copyMetaDataFrom(s)
+            filtered.addSpectrum(new_spectrum)
+
+:py:class:`~.MSChromatogram` and :py:class:`~.Mobilogram` provide ``copyMetaDataFrom`` as well.
+
 For this simple example, you can achieve the same thing using :py:class:`~.PeakFileOptions` when loading the data:
 
 .. code-block:: python

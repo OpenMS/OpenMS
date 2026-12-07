@@ -32,6 +32,8 @@ your code needs:
   As in earlier releases, `find_package(OpenMS CONFIG)` without the `GUI` component also provides
   `OpenMS::OpenMS_GUI` of such an installation, but does not search Qt6: a project that links it then finds Qt6
   itself. Set `OpenMS_IGNORE_GUI_LAYER` to `TRUE` before `find_package(OpenMS)` to leave the GUI layer out.
+- `OpenMS::OpenMSTestSupport` and `OpenMS::OpenMSTestFramework`: the class-test framework of OpenMS, for the class
+  tests of your own code (component `TestFramework`, see [Class tests of an external project](#class-tests-of-an-external-project))
 
 The installed package is layered. The core layer (the install components `library`, `OpenMS_headers`,
 `OpenSwathAlgo_headers`, `thirdparty_headers`, `share` and `cmake`) is always present; the TOPP tool framework
@@ -40,14 +42,18 @@ GUI library of OpenMS-TOPP-GUI is a further layer on top of that. `cmake --insta
 installs everything, `cmake --install <build> --component <name>` one component at a time; the pyOpenMS wheels, for
 instance, are built against a core-only installation. `OpenMSConfig.cmake` provides the targets of the layers an
 installation contains and reports them with `OpenMS_CLI_FOUND` and `OpenMS_WITH_GUI` and, when the `GUI`
-component is requested, `OpenMS_GUI_FOUND`.
+component is requested, `OpenMS_GUI_FOUND`. The class-test framework is not a layer the others build on (install
+components `OpenMSTestFramework`, `OpenMSTestFramework_headers` and `cmake_testframework`): a full `cmake --install`
+and the SDK include it, the installers do not, and `OpenMS_TestFramework_FOUND` reports it.
 
 The un-namespaced names `OpenMS` and `OpenSwathAlgo` remain available as aliases for projects written against earlier
 releases, as do `OpenMS_CLI` and `OpenMS_GUI` when their layers are installed. The package also reports the version of the installation (`OpenMS_VERSION`, and `OpenMS_VERSION_FULLSTRING` as used
 in the package names), its layers
-(`OpenMS_CLI_FOUND`, `OpenMS_WITH_GUI`), its build options (`OpenMS_WITH_OPENTIMS`,
-`OpenMS_WITH_THERMO_RAW`, `OpenMS_WITH_ONNX`, `OpenMS_WITH_OPENMP`, `OpenMS_BUILD_TOPP_TOOLS`) and its directories (`OPENMS_DATA_DIR`,
-`OPENMS_LIB_DIR`, `OPENMS_BIN_DIR`, `OPENMS_DOC_DIR`). Whether an installation is shared or static is not a
+(`OpenMS_CLI_FOUND`, `OpenMS_TestFramework_FOUND`, `OpenMS_WITH_GUI`), its build options (`OpenMS_WITH_OPENTIMS`,
+`OpenMS_WITH_THERMO_RAW`, `OpenMS_WITH_SCIEX_WIFF`, `OpenMS_WITH_ONNX`, `OpenMS_WITH_OPENMP`, `OpenMS_WITH_WNETALIGN`,
+`OpenMS_BUILD_TOPP_TOOLS`), its directories (`OPENMS_DATA_DIR`,
+`OPENMS_LIB_DIR`, `OPENMS_BIN_DIR`, `OPENMS_DOC_DIR`) and the file with its build settings (`OPENMS_BUILD_SETTINGS_FILE`,
+see [Compiling with the build settings of OpenMS](#compiling-with-the-build-settings-of-openms)). Whether an installation is shared or static is not a
 separate variable: ask the imported target with `get_target_property(<var> OpenMS::OpenMS TYPE)`.
 Building OpenMS and consuming its CMake package both require CMake 3.24 or newer.
 
@@ -164,6 +170,59 @@ uses, point `OPENMS_TOOL_REGISTRY_PATH` at `<build>/share/OpenMS/TOOLS`. Once it
 unset (or run the installed tool): the build-tree copy and the installed copy register the same names, and `ToolHandler`
 then starts no tool. The project
 `src/tests/external` of the OpenMS sources is a complete example (`TestExternalCodeTool`).
+
+## Class tests of an external project
+
+Requesting the `TestFramework` component provides the class-test framework OpenMS tests its own classes with
+(`START_TEST`, `TEST_EQUAL`, ... from `OpenMS/CONCEPT/ClassTest.h`, together with `ClassTestUtils.h`,
+`FuzzyStringComparator.h` and `MacrosTest.h`), so that a project can write the class tests of its own code the same way:
+
+```cmake
+find_package(OpenMS CONFIG REQUIRED COMPONENTS TestFramework)
+
+enable_testing()
+add_executable(MyClass_test MyClass_test.cpp)
+target_link_libraries(MyClass_test PRIVATE my_custom_lib OpenMS::OpenMSTestSupport)
+add_test(NAME MyClass_test COMMAND MyClass_test)
+```
+
+- `OpenMS::OpenMSTestSupport` is what a class test of code that links the OpenMS library links: it carries the
+  framework library `OpenMS::OpenMSTestFramework` and `OpenMS::OpenMS`, and compiles the test setup of OpenMS (a fixed
+  unique-ID seed, OpenMS exception names in failure reports) into the test executable from source. Link it into test
+  executables only.
+- `OpenMS::OpenMSTestFramework` is the framework library alone.
+- Both targets exist under the `OpenMS::` namespace only. An installation without the framework (e.g. one made by an
+  installer, or a core-only installation) reports `OpenMS_TestFramework_FOUND` as `FALSE` and is rejected when the
+  component is required; use `OPTIONAL_COMPONENTS TestFramework` to build the tests only where it is available.
+
+`ExampleLibraryFile_test` of the project `src/tests/external` of the OpenMS sources is a complete example. See the
+OpenMS developer documentation for how to write a class test.
+
+## Compiling with the build settings of OpenMS
+
+A project that compiles the way OpenMS does (an add-on such as
+[OpenMS-TOPP-GUI](https://github.com/OpenMS/OpenMS-TOPP-GUI) or
+[OpenMS-MetaProSIP](https://github.com/OpenMS/OpenMS-MetaProSIP)) can reuse the build settings of OpenMS. The CMake
+package installs them with the core layer and names the file `OPENMS_BUILD_SETTINGS_FILE` (`OpenMSBuildSettings.cmake`).
+`find_package(OpenMS)` does not include it, since it checks the compiler and defines options; a project opts in:
+
+```cmake
+find_package(OpenMS CONFIG REQUIRED)
+include("${OPENMS_BUILD_SETTINGS_FILE}")
+
+add_library(MyLibrary MyLibrary.cpp)
+target_link_libraries(MyLibrary PUBLIC OpenMS::OpenMS)
+openms_add_library_compiler_flags(MyLibrary)   # openms_add_executable_compiler_flags() for an executable
+```
+
+Including the file
+
+- stops the configuration with a readable message on a compiler older than OpenMS supports, and sets the minimum
+  versions (`OPENMS_MIN_GCC`, `OPENMS_MIN_CLANG`, `OPENMS_MIN_APPLECLANG`, `OPENMS_MIN_MSVC_VERSION`, ...),
+- defines the options `ENABLE_GCC_WERROR`, `CXX_WARN_CONVERSION` and `MY_CXX_FLAGS`, and the functions
+  `openms_add_library_compiler_flags(<target>)` and `openms_add_executable_compiler_flags(<target>)`, which give a
+  target the language standard, the warning flags and the platform-specific flags of OpenMS,
+- provides `add_asan_to_target(<target>)`, which is active when the project sets `ADDRESS_SANITIZER` (Debug builds only).
 
 ## Shipping external code to a new machine
 

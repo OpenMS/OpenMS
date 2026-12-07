@@ -21,19 +21,39 @@
 	
 	@section development_external Compiling external code
 	
-	It is very easy to set up an environment to write your own programs using %OpenMS. Make sure you downloaded and installed the source package of %OpenMS/TOPP properly.
-	Note that you cannot use the 'install' target when working with the development version of %OpenMS - it must be built and used within the build tree.
+	It is very easy to set up an environment to write your own programs using %OpenMS. Build %OpenMS from source
+	or install a development package (e.g. the SDK of a release), then let CMake locate it with
+	<code>find_package(OpenMS CONFIG)</code>: point <code>OpenMS_DIR</code> at the directory holding
+	<code>OpenMSConfig.cmake</code> (<code>&lt;prefix&gt;/lib/cmake/OpenMS</code> of an installation,
+	<code>&lt;prefix&gt;/CMake</code> on Windows, or the %OpenMS build directory), or add the installation prefix to
+	<code>CMAKE_PREFIX_PATH</code>. Building %OpenMS and consuming its CMake package both require CMake 3.24 or newer.
 	<br>
 	<br>
-	
-	All important compiler settings and preprocessor definitions along with the %OpenMS library will
-	be available to you.
-	The most important variables are:
+
+	The package provides the %OpenMS libraries as imported targets, which carry the include directories, compile
+	features and dependencies your code needs:
 	<UL>
-	<LI>OpenMS_INCLUDE_DIRECTORIES - all include directories containing %OpenMS headers
+	<LI><code>OpenMS::OpenMS</code> - the %OpenMS library (link this)
+	<LI><code>OpenMS::OpenSwathAlgo</code> - the OpenSWATH algorithm library
+	<LI><code>OpenMS::OpenMS_CLI</code> - the TOPP tool framework (TOPPBase, ToolHandler, ...) for programs derived
+	    from TOPPBase; request it with <code>COMPONENTS CLI</code>, which also provides the macros that register a
+	    TOPP tool with ToolHandler (<code>openms_topp_tool()</code>, <code>openms_write_tool_registry()</code>,
+	    <code>openms_install_tool_registry()</code>)
+	<LI><code>OpenMS::OpenMS_GUI</code> - the GUI library of
+	    <a href="https://github.com/OpenMS/OpenMS-TOPP-GUI">OpenMS-TOPP-GUI</a>, when it is installed into the
+	    same prefix (<code>COMPONENTS GUI</code>)
+	<LI><code>OpenMS::OpenMSTestSupport</code> and <code>OpenMS::OpenMSTestFramework</code> - the class-test
+	    framework, see @ref development_external_tests
 	</UL>
-	and the %OpenMS target itself (which you can link against).
-	<br>	
+	The un-namespaced names OpenMS and OpenSwathAlgo of earlier releases remain available as aliases. The package also
+	reports the version of the installation (<code>OpenMS_VERSION</code>), its layers
+	(<code>OpenMS_CLI_FOUND</code>, <code>OpenMS_TestFramework_FOUND</code>, <code>OpenMS_WITH_GUI</code>), its build
+	options (e.g. <code>OpenMS_WITH_ONNX</code>, <code>OpenMS_WITH_OPENTIMS</code>, <code>OpenMS_WITH_SCIEX_WIFF</code>)
+	and its directories (<code>OPENMS_DATA_DIR</code>, <code>OPENMS_LIB_DIR</code>, <code>OPENMS_BIN_DIR</code>).
+	The header of <code>OpenMSConfig.cmake</code> lists all of them, and the page
+	<a href="https://openms.readthedocs.io/en/latest/manual/develop/link-external-code-to-openms.html">Link external
+	code to OpenMS</a> of the user documentation describes the components and the TOPP tool macros in detail.
+	<br>
 	The example that follows will be explained in details:
 
 \include examples/external_code/CMakeLists.txt
@@ -52,6 +72,42 @@ cmake -G "<generator>" .
 	For more information visit the website of cmake at cmake.org and consult the documentation.
 	<br>
 	<b>Have fun coding with %OpenMS!</b>
+
+@section development_external_tests Class tests of external code
+
+	Requesting the component <code>TestFramework</code> provides the class-test framework of %OpenMS (START_TEST,
+	TEST_EQUAL, ... from OpenMS/CONCEPT/ClassTest.h, see @ref developer_how_to_write_tests) for the class tests of your own code:
+@code
+find_package(OpenMS CONFIG REQUIRED COMPONENTS TestFramework)
+
+enable_testing()
+add_executable(MyClass_test MyClass_test.cpp)
+target_link_libraries(MyClass_test PRIVATE my_custom_lib OpenMS::OpenMSTestSupport)
+add_test(NAME MyClass_test COMMAND MyClass_test)
+@endcode
+	<code>OpenMS::OpenMSTestSupport</code> carries the framework library <code>OpenMS::OpenMSTestFramework</code> and
+	<code>OpenMS::OpenMS</code> and compiles the test setup of %OpenMS (a fixed unique-ID seed, %OpenMS exception names in
+	failure reports) into the test executable; link it into test executables only. A full <code>cmake --install</code>
+	and the SDK include the framework (install components <code>OpenMSTestFramework</code>,
+	<code>OpenMSTestFramework_headers</code> and <code>cmake_testframework</code>), the installers do not:
+	<code>OpenMS_TestFramework_FOUND</code> reports it, and requiring the component rejects an installation without it.
+
+@section development_external_build_settings Compiling with the build settings of OpenMS
+
+	A project that compiles the way %OpenMS does (an add-on such as OpenMS-TOPP-GUI or OpenMS-MetaProSIP) includes
+	the build settings the package installs with the core layer. <code>find_package(OpenMS)</code> names the file
+	(<code>OPENMS_BUILD_SETTINGS_FILE</code>) but does not include it, since it checks the compiler and defines options:
+@code
+find_package(OpenMS CONFIG REQUIRED)
+include("${OPENMS_BUILD_SETTINGS_FILE}")
+openms_add_library_compiler_flags(MyLibrary)     # or openms_add_executable_compiler_flags(MyTool)
+@endcode
+	Including it stops the configuration on a compiler older than %OpenMS supports (<code>OPENMS_MIN_GCC</code>,
+	<code>OPENMS_MIN_CLANG</code>, <code>OPENMS_MIN_APPLECLANG</code>, <code>OPENMS_MIN_MSVC_VERSION</code>, ...), defines the
+	options <code>ENABLE_GCC_WERROR</code>, <code>CXX_WARN_CONVERSION</code> and <code>MY_CXX_FLAGS</code>, and provides
+	<code>openms_add_library_compiler_flags()</code> and <code>openms_add_executable_compiler_flags()</code>, which
+	give a target the language standard, warning and platform flags of %OpenMS, as well as
+	<code>add_asan_to_target()</code> (active with <code>ADDRESS_SANITIZER</code>, Debug builds only).
 
 @section development_external_ship Shipping your external code to a new machine
 
