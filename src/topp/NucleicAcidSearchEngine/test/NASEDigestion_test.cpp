@@ -47,6 +47,10 @@ public:
   using NucleicAcidSearchEngine::generateLFQInput_;
   void enableAmbiguities() { resolve_ambiguous_mods_ = true; }
   bool ambiguitiesEnabled() const { return resolve_ambiguous_mods_; }
+  using NucleicAcidSearchEngine::DecoyRepairStats;
+  using NucleicAcidSearchEngine::registerDigestedOligo_;
+  using NucleicAcidSearchEngine::registerDecoyOligo_;
+  using NucleicAcidSearchEngine::reshuffleDecoyProduct_;
 };
 
 static Int runSearch(const std::vector<std::string>& arguments)
@@ -2558,6 +2562,22 @@ START_SECTION(([EXTRA] graph audit and fallback preserve scoring with FLASH MS1 
     TEST_FALSE(File::exists(early_digest))
     TEST_FALSE(File::exists(early_spectra))
   }
+  // Option combinations that depend only on the parameters are also rejected before either early output.
+  for (const auto& [method, extra] : std::vector<std::pair<std::string, std::vector<std::string>>> {
+         {"enumeration", {"-rescoring:enable"}},                                           // no 'fdr:decoy_pattern'
+         {"enumeration", {"-scoring:labile_scaffolds"}},                                   // needs graph_routes
+         {"graph_routes", {"-diagnostic:fixed_ions", "m1A"}},                              // no m/z
+         {"graph_routes", {"-diagnostic:fixed_ions", "m1A=abc"}},                          // m/z not a number
+         {"graph_routes", {"-modifications:variable", "m1A", "-diagnostic:fixed_ions", "m1A=-1"}},
+         {"graph_routes", {"-modifications:variable", "m1A", "-diagnostic:fixed_ions", "t6A=413.1"}}, // not a variable modification
+         {"graph_routes", {"-diagnostic:filter", "-diagnostic:filter_scope", "explicit"}}})  // filters nothing
+  {
+    auto arguments = extra;
+    arguments.insert(arguments.end(), {"-digest_out", early_digest, "-out_preprocessed", early_spectra});
+    rejects_without_results(method, arguments);
+    TEST_FALSE(File::exists(early_digest))
+    TEST_FALSE(File::exists(early_spectra))
+  }
   // Invalid parameters must not replace existing output files, either.
   std::ofstream(early_digest) << "existing digest";
   std::ofstream(early_spectra) << "existing spectra";
@@ -3284,6 +3304,219 @@ START_SECTION(([EXTRA] diagnostic - labile completion keeps its scored route sca
   TEST_NOT_EQUAL(runSearch(last_arguments), 0)
   TEST_FALSE(File::exists(failed_output))
   TEST_FALSE(File::exists(failed_output + ".mzTab"))
+}
+END_SECTION
+
+START_SECTION(([EXTRA] collision retries are bounded and preserve chain termini))
+{
+  TestNASE tool;
+  const NASequence original = NASequence::fromString("pACGUp");
+  const set<NASequence> targets{original};
+  const auto first = tool.reshuffleDecoyProduct_(original, targets, 5);
+  TEST_TRUE(first.has_value())
+  ABORT_IF(!first)
+  TEST_EQUAL(targets.count(*first), 0)
+  TEST_EQUAL(first->getFivePrimeMod(), original.getFivePrimeMod())
+  TEST_EQUAL(first->getThreePrimeMod(), original.getThreePrimeMod())
+  const auto second = tool.reshuffleDecoyProduct_(original, targets, 5);
+  TEST_TRUE(second == first)
+  TEST_FALSE(tool.reshuffleDecoyProduct_(original, targets, 0).has_value())
+  const auto homopolymer = NASequence::fromString("AAAA");
+  TEST_FALSE(tool.reshuffleDecoyProduct_(homopolymer, {homopolymer}, 5).has_value())
+}
+END_SECTION
+
+START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic parents))
+{
+  TestNASE tool;
+  IdentificationData data;
+  IdentificationData::ParentSequence target("TARGET", IdentificationData::MoleculeType::RNA, "pACGUp");
+  IdentificationData::ParentSequence decoy("DECOY", IdentificationData::MoleculeType::RNA, "pACGUp");
+  decoy.is_decoy = true;
+  auto target_ref = data.registerParentSequence(target);
+  auto decoy_ref = data.registerParentSequence(decoy);
+  const auto parent = NASequence::fromString(target.sequence);
+  const set<NASequence> targets{parent};
+  TestNASE::DecoyRepairStats stats;
+  tool.registerDigestedOligo_(data, target_ref, parent, {parent, {0, 4}});
+  tool.registerDecoyOligo_(data, decoy_ref, parent, {parent, {0, 4}}, targets, 5, "no cleavage", stats);
+  TEST_EQUAL(stats.collisions, 1)
+  TEST_EQUAL(stats.repaired, 1)
+  TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
+  for (const auto& oligo : data.getIdentifiedOligos())
+  {
+    TEST_EQUAL(oligo.parent_matches.size(), 1)
+    ABORT_IF(oligo.parent_matches.size() != 1)
+    const auto& mapping = *oligo.parent_matches.begin();
+    if (mapping.first->is_decoy)
+    {
+      TEST_NOT_EQUAL(oligo.sequence, parent)
+      TEST_EQUAL(mapping.second.size(), 1)
+      ABORT_IF(mapping.second.size() != 1)
+      const auto& match = *mapping.second.begin();
+      TEST_EQUAL(match.start_pos, 0)
+      TEST_EQUAL(match.end_pos, 3)
+      TEST_EQUAL(mapping.first->getMetaValue("reshuffled_decoy").toString(), "true")
+      TEST_EQUAL(mapping.first->getMetaValue("source_parent_accession").toString(), "DECOY")
+      TEST_EQUAL(NASequence::fromString(mapping.first->sequence).getSubsequence(match.start_pos, 4), oligo.sequence)
+    }
+  }
+  tool.registerDecoyOligo_(data, decoy_ref, parent, {parent, {0, 4}}, targets, 0, "no cleavage", stats);
+  TEST_EQUAL(stats.collisions, 2)
+  TEST_EQUAL(stats.repaired, 1)
+  TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
+  TEST_EQUAL(data.getParentSequences().size(), 3)
+  TEST_EQUAL(decoy_ref->sequence, "pACGUp")
+  bool shared = false;
+  for (const auto& oligo : data.getIdentifiedOligos())
+  {
+    if (oligo.sequence == parent)
+    {
+      shared = true;
+      TEST_EQUAL(oligo.parent_matches.size(), 2)
+      TEST_FALSE(oligo.allParentsAreDecoys())
+    }
+  }
+  TEST_TRUE(shared)
+  std::string persisted;
+  NEW_TMP_FILE(persisted)
+  OMSFile().store(persisted, data);
+  IdentificationData loaded;
+  OMSFile().load(persisted, loaded);
+  bool synthetic = false;
+  for (const auto& source : loaded.getParentSequences())
+  {
+    if (source.metaValueExists("reshuffled_decoy"))
+    {
+      synthetic = true;
+      TEST_EQUAL(source.getMetaValue("source_parent_accession").toString(), "DECOY")
+      TEST_TRUE(source.accession.find("__NASE_reshuffled_") != std::string::npos)
+    }
+  }
+  TEST_TRUE(synthetic)
+
+  IdentificationData contextual_data;
+  const auto contextual_parent = NASequence::fromString("pGAACGUCp");
+  IdentificationData::ParentSequence contextual_source("source_DECOY", IdentificationData::MoleculeType::RNA,
+    contextual_parent.toString());
+  contextual_source.is_decoy = true;
+  auto contextual_ref = contextual_data.registerParentSequence(contextual_source);
+  const auto contextual_product = contextual_parent.getSubsequence(1, 4);
+  set<NASequence> contextual_targets{contextual_product};
+  stats = {};
+  tool.registerDecoyOligo_(contextual_data, contextual_ref, contextual_parent, {contextual_product, {1, 4}},
+    contextual_targets, 20, "RNase_T1", stats);
+  TEST_EQUAL(stats.collisions, 1)
+  TEST_EQUAL(stats.repaired, 1)
+  TEST_EQUAL(contextual_ref->sequence, contextual_parent.toString())
+  RNaseDigestion t1;
+  t1.setEnzyme("RNase_T1");
+  for (const auto& oligo : contextual_data.getIdentifiedOligos())
+  {
+    TEST_EQUAL(oligo.sequence[3]->getCode(), "G")
+    const auto& mapping = *oligo.parent_matches.begin();
+    const auto actual_parent = NASequence::fromString(mapping.first->sequence);
+    TEST_TRUE(t1.getFragmentPositions(actual_parent) == t1.getFragmentPositions(contextual_parent))
+    TEST_EQUAL(actual_parent.getSubsequence(1, 4), oligo.sequence)
+    TEST_TRUE(mapping.first->accession.ends_with("source_DECOY"))
+    const auto& match = *mapping.second.begin();
+    TEST_EQUAL(match.start_pos, 1)
+    TEST_EQUAL(match.end_pos, 4)
+    TEST_EQUAL(match.left_neighbor, "G")
+    TEST_EQUAL(match.right_neighbor, "U")
+  }
+  TEST_EXCEPTION(Exception::IllegalArgument, tool.registerDecoyOligo_(contextual_data, contextual_ref,
+    contextual_parent, {contextual_product, {6, 4}}, contextual_targets, 0, "no cleavage", stats))
+}
+END_SECTION
+
+START_SECTION(([EXTRA] digest repair policy defaults and explicit INI replay))
+{
+  std::string mzml, fasta, output, legacy, repaired, ini;
+  NEW_TMP_FILE(mzml)
+  NEW_TMP_FILE(fasta)
+  NEW_TMP_FILE(output)
+  NEW_TMP_FILE(legacy)
+  NEW_TMP_FILE(repaired)
+  NEW_TMP_FILE(ini)
+  mzml += ".mzML";
+  fasta += ".fasta";
+  output += ".mzTab";
+  legacy += ".oms";
+  repaired += ".oms";
+  ini += ".ini";
+
+  std::ofstream(fasta) << ">DECOY_A_early\nACGUAC\n>TARGET_Z_late\nACGUAC\n";
+  const auto sequence = NASequence::fromString("ACGUAC");
+  NucleicAcidSpectrumGenerator generator;
+  MSSpectrum spectrum;
+  generator.getSpectrum(spectrum, sequence, -1, -2);
+  spectrum.setMSLevel(2);
+  spectrum.setNativeID("scan=1");
+  spectrum.setRT(20);
+  Precursor precursor;
+  precursor.setMZ(sequence.getMonoWeight(NASequence::Full, -2) / 2);
+  precursor.setCharge(2);
+  spectrum.setPrecursors({precursor});
+  MSExperiment exp;
+  exp.addSpectrum(spectrum);
+  FileHandler().storeExperiment(mzml, exp, {FileTypes::MZML});
+
+  const std::string option = "-fdr:max_decoy_reshuffle_attempts";
+  const std::string policy = "digestion:max_decoy_reshuffle_attempts";
+  std::vector<std::string> fresh{"-in", mzml, "-database", fasta, "-out", output,
+    "-oligo:enzyme", "no cleavage", "-fdr:decoy_pattern", "DECOY_", "-threads", "1",
+    "-digest_out", legacy};
+  TEST_EQUAL(runSearch(fresh), 0)
+  IdentificationData legacy_data;
+  OMSFile().load(legacy, legacy_data);
+  TEST_EQUAL(legacy_data.getIdentifiedOligos().size(), 1)
+  ABORT_IF(legacy_data.getIdentifiedOligos().empty())
+  TEST_EQUAL(legacy_data.getIdentifiedOligos().begin()->parent_matches.size(), 2)
+  for (const auto& step : legacy_data.getProcessingSteps())
+  {
+    TEST_FALSE(step.metaValueExists(policy))
+  }
+  TEST_EQUAL(runSearch({"-write_ini", ini}), 0)
+  const std::vector<std::string> replay{"-ini", ini, "-in", mzml, "-digest", legacy,
+    "-out", output, "-threads", "1"};
+  TEST_EQUAL(runSearch(replay), 0)
+
+  fresh.back() = repaired;
+  fresh.insert(fresh.end(), {option, "8"});
+  TEST_EQUAL(runSearch(fresh), 0)
+  IdentificationData repaired_data;
+  OMSFile().load(repaired, repaired_data);
+  TEST_EQUAL(repaired_data.getIdentifiedOligos().size(), 2)
+  TEST_EQUAL(repaired_data.getParentSequences().size(), 3)
+  TEST_EQUAL(repaired_data.getProcessingSteps().size(), 1)
+  ABORT_IF(repaired_data.getProcessingSteps().empty())
+  TEST_EQUAL(static_cast<Int>(repaired_data.getProcessingSteps().begin()->getMetaValue(policy)), 8)
+
+  auto mismatched = replay;
+  mismatched.insert(mismatched.end(), {option, "8"});
+  TEST_EQUAL(runSearch(mismatched), 6)
+  auto matching = replay;
+  matching[5] = repaired;
+  TEST_EQUAL(runSearch(matching), 6)
+  matching.insert(matching.end(), {option, "8"});
+  TEST_EQUAL(runSearch(matching), 0)
+
+  // Unspecific cleavage products overlap, so repair is rejected before a digest is written.
+  std::string unspecific_digest;
+  NEW_TMP_FILE(unspecific_digest)
+  unspecific_digest += ".oms";
+  TEST_EQUAL(runSearch({"-in", mzml, "-database", fasta, "-out", output, "-oligo:enzyme", "unspecific cleavage",
+    "-fdr:decoy_pattern", "DECOY_", "-threads", "1", "-digest_out", unspecific_digest, option, "8"}), 6)
+  TEST_FALSE(File::exists(unspecific_digest))
+
+  // graph_routes with modification-aware cleavage digests modification-dependent products: no repair either.
+  std::string route_digest;
+  NEW_TMP_FILE(route_digest)
+  route_digest += ".oms";
+  TEST_EQUAL(runSearch({"-in", mzml, "-database", fasta, "-out", output, "-candidates:method", "graph_routes",
+    "-fdr:decoy_pattern", "DECOY_", "-threads", "1", "-digest_out", route_digest, option, "8"}), 6)
+  TEST_FALSE(File::exists(route_digest))
 }
 END_SECTION
 

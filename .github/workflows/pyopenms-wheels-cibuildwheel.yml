@@ -394,6 +394,7 @@ jobs:
             libzip \
             sqlite \
             libxml2 \
+            onnxruntime \
             zstd
 
       # OpenMSThermoBridge needs the nethost headers/library from the .NET host
@@ -442,6 +443,7 @@ jobs:
             -DINSTALL_OPENMS_EXAMPLES=OFF \
             -DWITH_THERMO_RAW=ON \
             $THERMO_MANAGED_OPT \
+            -DWITH_ONNX=ON \
             -DENABLE_TUTORIALS=OFF \
             -DENABLE_DOCS=OFF \
             -DMT_ENABLE_OPENMP=ON
@@ -459,6 +461,19 @@ jobs:
           python3 ${{ github.workspace }}/tools/ci/collect_wheel_licenses.py \
             --prefix ${{ github.workspace }}/install --homebrew-formula eigen \
             --license-file boost=${{ github.workspace }}/cmake/third_party_licenses/homebrew/boost/LICENSE_1_0.txt
+          # The onnxruntime keg has only Microsoft's LICENSE, but Homebrew compiles further libraries into
+          # libonnxruntime (pytorch cpuinfo, FlatBuffers, SafeInt, Microsoft GSL, date, ...), whose texts ONNX
+          # Runtime lists in its ThirdPartyNotices.txt: add that of the bundled version, taken from ONNX Runtime's
+          # Python wheel of that version (any platform's: the file is the same). (On Linux and Windows these
+          # libraries are vcpkg ports of their own, with their own license files.)
+          ORT_VERSION=$(basename "$(realpath "$(brew --prefix onnxruntime)")" | sed 's/_.*//')
+          python3 -m venv "$RUNNER_TEMP/ort-notices"
+          "$RUNNER_TEMP/ort-notices/bin/pip" download --quiet --no-deps --only-binary=:all: --implementation cp \
+            --python-version 3.13 --platform manylinux_2_28_x86_64 --dest "$RUNNER_TEMP/ort-notices/wheel" \
+            "onnxruntime==${ORT_VERSION}"
+          ORT_NOTICES=${{ github.workspace }}/install/share/OpenMS/LICENSES/homebrew/onnxruntime/ThirdPartyNotices.txt
+          unzip -p "$RUNNER_TEMP"/ort-notices/wheel/onnxruntime-"${ORT_VERSION}"-*.whl onnxruntime/ThirdPartyNotices.txt > "$ORT_NOTICES"
+          test -s "$ORT_NOTICES"
           # THIRD-PARTY-NOTICES.txt again, now with the licenses collected above.
           cmake -DSHARE_DIR=${{ github.workspace }}/install/share/OpenMS \
             -P ${{ github.workspace }}/cmake/third_party_notices.cmake
@@ -596,7 +611,8 @@ jobs:
             -DOPENMS_USE_VCPKG=ON \
             -DCMAKE_TOOLCHAIN_FILE="$ws/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
-            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;sqlitecpp" \
+            -DVCPKG_MANIFEST_FEATURES="openms-thermo-bridge;sqlitecpp;onnxruntime" \
+            -DWITH_ONNX=ON \
             -DUSE_EXTERNAL_SQLITECPP=ON \
             -DCMAKE_REQUIRE_FIND_PACKAGE_OpenMSThermoBridge=ON \
             -DPYOPENMS=OFF \
