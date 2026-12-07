@@ -466,7 +466,7 @@ void runPoolTests()
     // sampler interval. Later runs are not sampled.
     std::atomic<int> reads{0};
     automatic.process_memory_kb = [&] { ++reads; return memory.load(); };
-    std::atomic<bool> first{true};
+    std::atomic<bool> first{true}, held{false};
     RunPool::run({10, 30, 20}, automatic, [&](std::size_t, int, bool)
     {
       const int now = ++running;
@@ -477,6 +477,13 @@ void runPoolTests()
         const int seen = reads.load();
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (reads.load() < seen + 2 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      else if (!held.exchange(true))
+      {
+        // The first run after the measured run stays active until the other worker has asked the gate for memory, so
+        // the gate must decide while a run is active. A gate that does not ask ends the wait after 10 s and fails.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!low_seen.load() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
       memory = 4 * GB;
