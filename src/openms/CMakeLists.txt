@@ -487,10 +487,16 @@ if(OPENMS_PYTHON_WHEEL)
   # Keep the C++ ABI needed by the bindings, but never export static dependency
   # definitions (including weak definitions instantiated in OpenMS objects).
   # Mach-O two-level namespaces do not prevent dyld weak coalescing.
-  set(_openms_exports
-    "_ZN6OpenMS*" "_ZNK6OpenMS*" "_ZNR6OpenMS*" "_ZNKR6OpenMS*"
-    "_ZNO6OpenMS*" "_ZNKO6OpenMS*" "_ZT[VISCT]N6OpenMS*"
-    "_ZT[hvc]*_N6OpenMS*" "_ZT[hvc]*_NK6OpenMS*" "_ZGVN6OpenMS*")
+  set(_openms_exports)
+  foreach(_abi_namespace IN ITEMS 6OpenMS 9OpenSwath)
+    list(APPEND _openms_exports "_ZT[VISCT]N${_abi_namespace}*" "_ZGVN${_abi_namespace}*")
+    foreach(_prefix IN ITEMS N NK NR NKR NO NKO)
+      # Inline functions' local statics and guards must be shared with the bindings.
+      list(APPEND _openms_exports
+        "_Z${_prefix}${_abi_namespace}*" "_ZT[hvc]*_${_prefix}${_abi_namespace}*"
+        "_ZZ${_prefix}${_abi_namespace}*" "_ZGVZ${_prefix}${_abi_namespace}*")
+    endforeach()
+  endforeach()
   set(_export_file "${CMAKE_CURRENT_BINARY_DIR}/OpenMS_wheel_exports.txt")
   if(APPLE)
     list(TRANSFORM _openms_exports PREPEND "_")

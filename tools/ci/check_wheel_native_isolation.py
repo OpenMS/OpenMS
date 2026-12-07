@@ -20,9 +20,10 @@ PRIVATE_SYMBOL = re.compile(
     r"|_Z\w*(?:5arrow|7parquet|3Aws|6smithy|6snappy)|@(?:arrow|parquet|Aws|smithy|snappy)@)"
 )
 OPENMS_SYMBOL = re.compile(
-    r"^_?_(?:ZN[KRVO]*6OpenMS|ZT[VISCT]N6OpenMS|ZT[hvc].*_N[K]*6OpenMS|ZGVN6OpenMS)"
+    r"^_?_Z(?:(?:GVZ?|Z)?N[KRVO]*|T[VISCT]N|T[hvc].*_N[KRVO]*)(?:6OpenMS|9OpenSwath)"
+    r"|@(?:OpenMS|OpenSwath)@@"
 )
-CORE = re.compile(r"(?:lib)?OpenMS(?=[-_.0-9])", re.I)
+CORE = re.compile(r"(?:lib)?OpenMS(?=[-.])", re.I)
 ALLOWED_LIB = re.compile(
     r"(?:lib)?(?:OpenMS|OpenSwathAlgo|openms_thermo_bridge|nethost|omp|gomp|"
     r"msvcp140(?:_\w+)?|vcomp140|concrt140|vcruntime140(?:_1|_threads)?)"
@@ -69,16 +70,13 @@ def audit(wheel):
                 seen_core = True
                 if not defined:
                     errors.append(f"{member}: no OpenMS exports found")
-                if sys.platform == "win32":
-                    extra = [s for s in defined if "@OpenMS@@" not in s]
-                else:
-                    extra = [s for s in defined if not OPENMS_SYMBOL.match(s)]
+                extra = [s for s in defined if not OPENMS_SYMBOL.search(s)]
                 if extra:
                     errors.append(f"{member}: non-OpenMS exports: {extra[:20]}")
             if name.startswith("_arrow_zerocopy"):
                 seen_bridge = True
             leaked = [s for s in (*defined, *imports)
-                      if not OPENMS_SYMBOL.match(s) and "@OpenMS@@" not in s and PRIVATE_SYMBOL.search(s)]
+                      if not OPENMS_SYMBOL.search(s) and PRIVATE_SYMBOL.search(s)]
             external = [d for d in dependencies if PRIVATE_LIB.match(Path(d).name)]
             if leaked or external:
                 errors.append(f"{member}: private symbols {leaked[:20]}, library dependencies {external}")

@@ -19,6 +19,10 @@ name: pyopenms-wheels-cibuildwheel
 on:
   workflow_dispatch:
     inputs:
+      test-only:
+        type: boolean
+        description: Build and test wheels without publishing them
+        default: false
       upload-to-pypi:
         type: boolean
         description: Upload release package to pypi.org
@@ -28,7 +32,7 @@ on:
       - 'v[0-9]*'
     branches: [nightly, py_nightly_test]
   pull_request:
-    branches: [develop, ci/macos-wheel-static-vcpkg]
+    branches: [develop]
 
 # Cancel superseded PR runs without queuing or cancelling non-PR runs.
 concurrency:
@@ -931,20 +935,7 @@ jobs:
       # partially populated package behind, so `import pyopenms` alone is not
       # evidence that the extensions loaded. Import each one explicitly.
       - name: Import every extension module
-        shell: bash
-        run: |
-          python - <<'EOF'
-          import importlib, pyopenms
-          domains = ["kernel", "metadata", "chemistry", "analysis", "featurefinder",
-                     "format", "processing", "datastructures", "ml", "misc",
-                     "spectrum", "chromatogram", "experiment"]
-          expected = [f"pyopenms._pyopenms_{d}" for d in domains]
-          expected += ["pyopenms._pyopenms", "pyopenms._arrow_zerocopy"]
-          for name in expected:
-              mod = importlib.import_module(name)
-              print("ok", name, getattr(mod, "__file__", ""))
-          print(f"all {len(expected)} extension modules imported")
-          EOF
+        run: python src/pyOpenMS/tests/check_extension_imports.py
 
       - name: Install test dependencies
         shell: bash
@@ -1014,7 +1005,9 @@ jobs:
     name: Upload nightly to Tuebingen
     needs: [test-wheels]
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/nightly')
+    if: >-
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.test-only)) &&
+      startsWith(github.ref, 'refs/heads/nightly')
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -1034,7 +1027,9 @@ jobs:
     name: Upload release to PyPI
     needs: [test-wheels]
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && inputs.upload-to-pypi && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.test-only &&
+      inputs.upload-to-pypi && startsWith(github.ref, 'refs/tags/v')
     environment:
       name: pypi
       url: https://pypi.org/p/pyopenms
@@ -1059,7 +1054,7 @@ jobs:
     needs: [setup, test-wheels]
     runs-on: ubuntu-latest
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.test-only) ||
       (github.event_name == 'push' &&
         (startsWith(github.ref, 'refs/heads/nightly') || startsWith(github.ref, 'refs/tags/v')))
     steps:

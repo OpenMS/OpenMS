@@ -57,23 +57,28 @@ template <typename Import>
 static bool from_pyarrow(const nb::object& pa_table, Import&& import_stream)
 {
     const auto pa = nb::module_::import_("pyarrow");
-    if (!nb::isinstance(pa_table, pa.attr("Table")))
+    const auto table_type = pa.attr("Table");
+    if (!nb::isinstance(pa_table, table_type))
         throw nb::type_error("Expected a pyarrow.Table");
 
-    // Keep the producer alive and the GIL held while consuming its callbacks.
-    if (nb::hasattr(pa_table, "__arrow_c_stream__")) {
-        const auto capsule = pa_table.attr("__arrow_c_stream__")();
+    // Use PyArrow's native TableBatchReader, not a subclass's stream provider.
+    // The table and capsule/reader outlive the import, including its buffer releases.
+    const auto read = [&](ArrowArrayStream* stream) {
+        nb::gil_scoped_release release;
+        return import_stream(stream);
+    };
+    if (nb::hasattr(table_type, "__arrow_c_stream__")) {
+        const auto capsule = table_type.attr("__arrow_c_stream__")(pa_table);
         auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), stream_capsule_name));
         if (!stream)
             throw nb::python_error();
-        return import_stream(stream);
+        return read(stream);
     }
 
-    const auto reader = pa.attr("RecordBatchReader").attr("from_batches")(
-        pa_table.attr("schema"), pa_table.attr("to_batches")());
+    const auto reader = table_type.attr("to_reader")(pa_table);
     auto stream = ArrowTableStream::allocate();
     reader.attr("_export_to_c")(reinterpret_cast<std::uintptr_t>(stream.get()));
-    return import_stream(stream.get());
+    return read(stream.get());
 }
 
 NB_MODULE(_arrow_zerocopy, m) {
