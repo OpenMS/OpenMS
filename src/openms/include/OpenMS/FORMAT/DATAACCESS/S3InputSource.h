@@ -88,8 +88,9 @@ public:
 
       On Linux and macOS, OpenMS calls it at exit as well. On Windows it cannot: the exit handlers of OpenMS.dll run after
       Windows has ended the other threads of the process, and the shutdown of the AWS SDK waits for its threads forever.
-      TOPP tools (TOPPBase::main()) and pyOpenMS (at Python's exit) call it; other programs that open S3 URIs on
-      Windows should call it before they exit, or Arrow warns at exit that S3 was not finalized.
+      On Windows, TOPP tools call it when TOPPBase::main() ends, and pyOpenMS calls it at Python's exit (on every
+      platform); other programs that open S3 URIs on Windows should call it before they exit, or Arrow warns at exit
+      that S3 was not finalized.
     */
     static void finalize();
 
