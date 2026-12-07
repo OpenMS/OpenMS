@@ -91,7 +91,7 @@ namespace OpenMS::OpenDIA
   struct FoldWithoutPassingTargets
   {
     std::uint8_t fold = 0;
-    bool competed = false; ///< false: the fold has no decoy winner, so its pairs do not compete and get no q-value.
+    bool competed = false; ///< false: the fold has no decoy winner. No q-value is estimated; its q_value stays 1.
     std::size_t target_pair_winners = 0; ///< T_f: the fold's targets in `ranked` (0 if the fold does not compete).
   };
 
@@ -102,7 +102,7 @@ namespace OpenMS::OpenDIA
     1 / T_f (T_f: the target pair winners of the fold). The bound is reached only when all T_f targets rank above the
     first decoy. Thus a fold with fewer than 1 / @p q target pair winners cannot report a target at q <= @p q. A fold
     with more can still have none, if its targets do not separate from its decoys. A fold without decoy winners does
-    not compete (`competed` false), so its targets get no q-value.
+    not compete (`competed` false): no q-value is estimated for its targets, and their q_value stays 1.
     @param[in] input Windows (fold, decoy and unpaired flags per row).
     @param[in] competition The per-fold competition.
     @param[in] q The q-value cut.

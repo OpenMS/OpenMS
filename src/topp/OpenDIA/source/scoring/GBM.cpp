@@ -494,8 +494,8 @@ namespace OpenMS::OpenDIA
     {
       const std::string fold = "Warning: GBM fold " + std::to_string(f.fold);
       if (!f.competed)
-        OPENMS_LOG_WARN << fold << " has target winners but no decoy winner. Its targets do not compete and get no q-value."
-                        << std::endl;
+        OPENMS_LOG_WARN << fold << " has target winners but no decoy winner. No q-value is estimated for its targets: their "
+                        << "q-value stays 1." << std::endl;
       else if (f.target_pair_winners < 100)
         OPENMS_LOG_WARN << fold << " has " << f.target_pair_winners << " target pair winners and none at q <= 0.01. The "
                         << "q-value of a fold is at least 1 / (its target pair winners), so a fold needs at least 100." << std::endl;
