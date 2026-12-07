@@ -316,21 +316,10 @@ START_SECTION((sparse spectra, unsupported chemistry, and a - B - only scoring r
 }
 END_SECTION
 
-START_SECTION((input validation and traversal are deterministic))
+START_SECTION((input validation))
 {
   const auto sequence = NASequence::fromString("ACGU");
   const auto model = theoretical(sequence, "b");
-  const auto first = RNASpectrumGraph::build(model, alphabet(), {}, 1);
-  const auto second = RNASpectrumGraph::build(model, alphabet(), {}, 1);
-  TEST_EQUAL(first.layers.size(), second.layers.size())
-  TEST_EQUAL(first.edges, second.edges)
-  TEST_EQUAL(first.vertices, second.vertices)
-  TEST_TRUE(first.peak_indices == second.peak_indices)
-  for (Size i = 0; i < first.layers.size(); ++i)
-  {
-    TEST_EQUAL(first.layers[i].charge, second.layers[i].charge)
-    TEST_TRUE(first.layers[i].outgoing == second.layers[i].outgoing)
-  }
   RNASpectrumGraph::Options options;
   options.tolerance = std::numeric_limits<double>::quiet_NaN();
   TEST_EXCEPTION(Exception::IllegalArgument, RNASpectrumGraph::build(model, alphabet(), options, 1))

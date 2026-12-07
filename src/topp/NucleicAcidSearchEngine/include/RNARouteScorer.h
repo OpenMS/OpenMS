@@ -23,8 +23,8 @@ namespace OpenMS
   n*(1+I_matched/I_local), crediting an observed peak once. Gaussian mass
   weighting follows NASE's existing scorer.
   Local background is the union of the strongest configured peaks within a
-  neutral-mass radius of each matched node. These explicit choices are NASE's
-  implementation; the paper does not publish the corresponding numerical rules.
+  neutral-mass radius of each matched node. These numerical rules are NASE's
+  own choices.
 */
 class RNARouteScorer
 {

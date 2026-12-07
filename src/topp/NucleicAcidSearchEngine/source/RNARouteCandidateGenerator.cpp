@@ -15,11 +15,9 @@
 #include <functional>
 #include <limits>
 #include <map>
-#include <numeric>
 #include <set>
 #include <string_view>
 #include <tuple>
-#include <unordered_set>
 
 namespace OpenMS
 {
@@ -90,7 +88,7 @@ RNARouteCandidateGenerator::RNARouteCandidateGenerator(const std::vector<NASeque
       {
         for (const auto* alternative : modifications)
         {
-          if (alternative->getTermSpecificity() == Ribonucleotide::ANYWHERE && alternative->getOrigin() == residue.getCode()[0])
+          if (alternative->getOrigin() == residue.getCode()[0]) // the constructor admits only internal modifications
           {
             mass = std::min(mass, alternative->getFormula().getMonoWeight());
           }
@@ -199,11 +197,6 @@ RNARouteCandidateGenerator::Result RNARouteCandidateGenerator::generate(const MS
   }
   for (const auto* residue : modifications_)
   {
-    if (residue->getTermSpecificity() != Ribonucleotide::ANYWHERE)
-    {
-      fail("terminal_variable_modification");
-      return result;
-    }
     if (! evidence.tested.contains(residue->getCode()) || evidence.allowed.contains(residue->getCode()))
     {
       alphabet.insert(residue);
@@ -229,12 +222,8 @@ RNARouteCandidateGenerator::Result RNARouteCandidateGenerator::generate(const MS
   const auto* legacy_charges = RNASpectrumGraph::legacyCharges(spectrum);
   // Unassigned legacy peaks retain bounded charge hypotheses for graph use only.
   // The scoring spectrum is never decharged or mutated by this operation.
-  for (Size index : original)
+  for (Size index : original) // selectPeakIndices keeps only finite, positive m/z and intensities
   {
-    if (! std::isfinite(spectrum[index].getMZ()) || ! std::isfinite(spectrum[index].getIntensity()) || spectrum[index].getIntensity() <= 0)
-    {
-      continue;
-    }
     std::set<Size> hypotheses;
     const Size assigned = legacy_charges ? Size(std::abs(Int64((*legacy_charges)[index]))) : 0;
     for (Size charge = 1; ! assigned && charge <= max_charge; ++charge)

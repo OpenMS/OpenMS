@@ -78,8 +78,8 @@ supported, including anchors after missing initial fragments.
 
 @p graph:min_tag_length counts observed ladder steps, not residues: every step
 joins two matched peaks, so the default of two steps needs three peaks of one
-series and charge. A single bridged step never forms a tag on its own, because
-its two peaks are already required to match the candidate's theoretical ions.
+series and charge. With the default, a single bridged step does not form a tag on
+its own: its two peaks already have to match the candidate's theoretical ions.
 @p graph:max_tag_length bounds the residues a tag may span.
 
 A mass-difference path is only a hypothesis. Each accepted path must also match

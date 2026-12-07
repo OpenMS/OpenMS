@@ -3243,10 +3243,9 @@ protected:
                         << "are not searched; set 'diagnostic:fixed_ions' or use 'routes:completion bounded'.\n";
       }
       options.complete_unanchored_modifications = completion == "bounded" || completion == "all";
-      if (completion == "bounded" || completion == "bounded_labile")
-      {
-        options.max_unanchored_modifications = getIntOption_("routes:max_unanchored_modifications");
-      }
+      // 'labile' and 'all' are not bounded: the per-oligo budget applies (the struct default would cap them at 25)
+      options.max_unanchored_modifications = (completion == "bounded" || completion == "bounded_labile")
+        ? Size(getIntOption_("routes:max_unanchored_modifications")) : max_variable_mods_per_oligo;
       options.index_precursor_mass = getStringOption_("routes:precursor_index") == "true";
       options.allow_full_length_routes = getStringOption_("routes:allow_full_length") == "true";
       // Terminal groups follow the RNase and the parent position of each
