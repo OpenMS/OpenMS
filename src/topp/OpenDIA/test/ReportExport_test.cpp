@@ -1,12 +1,13 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
+// $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 
 #include <results/ReportExport.h>
-#include <arrow/api.h>
-#include <arrow/io/file.h>
-#include <parquet/arrow/reader.h>
-#include <parquet/file_reader.h>
+#include <OpenMS/FORMAT/ArrowIOHelpers.h>
 
 #include <chrono>
 #include <cmath>
@@ -19,6 +20,8 @@
 #include <vector>
 
 using namespace OpenMS::OpenDIA;
+using OpenMS::ArrowIOHelpers::ParquetColumnReader;
+using OpenMS::ArrowIOHelpers::ParquetColumnValues;
 namespace fs = std::filesystem;
 
 namespace
@@ -26,17 +29,6 @@ namespace
   void require(bool condition, const std::string& message)
   {
     if (!condition) throw std::runtime_error(message);
-  }
-
-  template <typename T> T unwrap(arrow::Result<T> result)
-  {
-    if (!result.ok()) throw std::runtime_error(result.status().ToString());
-    return std::move(result).ValueOrDie();
-  }
-
-  void check(const arrow::Status& status)
-  {
-    require(status.ok(), status.ToString());
   }
 
   // Parse quoted TSV, including embedded line breaks and doubled quotes. Keeping an independent
@@ -78,23 +70,56 @@ namespace
     throw std::runtime_error("Missing TSV column " + name);
   }
 
-  std::shared_ptr<arrow::Table> readParquet(const fs::path& path)
+  // A column of a report Parquet file, all row groups in order, read through libOpenMS (the only Arrow in the process)
+  struct Column
   {
-    auto file = unwrap(arrow::io::ReadableFile::Open(path.string()));
-    auto reader = unwrap(parquet::arrow::OpenFile(file, arrow::default_memory_pool()));
-    std::shared_ptr<arrow::Table> table;
-    check(reader->ReadTable(&table));
-    return unwrap(table->CombineChunks());
+    std::vector<double> values;
+    std::vector<std::string> texts;
+    std::vector<bool> nulls;
+    bool IsNull(std::size_t row) const { return nulls.at(row); }
+    double Value(std::size_t row) const { return values.at(row); }
+    std::string GetString(std::size_t row) const { return texts.at(row); }
+  };
+
+  struct ParquetFile
+  {
+    explicit ParquetFile(const fs::path& path) : reader(path.string()) {}
+    std::size_t num_rows() const { return reader.rows(); }
+    std::shared_ptr<Column> column(const std::string& name, OpenMS::ArrowIOHelpers::ParquetColumn::Type type) const
+    {
+      const auto index = reader.fieldIndex(name);
+      require(index.has_value(), "Missing Parquet column " + name);
+      auto out = std::make_shared<Column>();
+      for (std::size_t group = 0; group < reader.rowGroups(); ++group)
+      {
+        const ParquetColumnValues c = reader.readRowGroup(group, {*index})[0];
+        require(c.type == type, "Parquet column " + name + " has another type");
+        const std::size_t rows = c.double_values.empty() ? c.string_offsets.size() - 1 : c.double_values.size();
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+          out->nulls.push_back(c.isNull(row));
+          if (!c.double_values.empty()) out->values.push_back(c.double_values[row]);
+          else out->texts.emplace_back(c.string(row));
+        }
+      }
+      return out;
+    }
+    ParquetColumnReader reader;
+  };
+
+  std::shared_ptr<ParquetFile> readParquet(const fs::path& path)
+  {
+    return std::make_shared<ParquetFile>(path);
   }
 
-  std::shared_ptr<arrow::DoubleArray> doubles(const std::shared_ptr<arrow::Table>& table, const std::string& name)
+  std::shared_ptr<Column> doubles(const std::shared_ptr<ParquetFile>& table, const std::string& name)
   {
-    return std::static_pointer_cast<arrow::DoubleArray>(table->GetColumnByName(name)->chunk(0));
+    return table->column(name, OpenMS::ArrowIOHelpers::ParquetColumn::Type::DOUBLE);
   }
 
-  std::shared_ptr<arrow::StringArray> strings(const std::shared_ptr<arrow::Table>& table, const std::string& name)
+  std::shared_ptr<Column> strings(const std::shared_ptr<ParquetFile>& table, const std::string& name)
   {
-    return std::static_pointer_cast<arrow::StringArray>(table->GetColumnByName(name)->chunk(0));
+    return table->column(name, OpenMS::ArrowIOHelpers::ParquetColumn::Type::UTF8);
   }
 
   void noPartials(const fs::path& directory)
@@ -384,11 +409,13 @@ namespace
     RunResult sparse_run;
     sparse_run.run = runs[0].run;
     writeReports(bounded.string(), empty_library, {sparse_run}, many, {}, options, "parquet");
-    auto reader = parquet::ParquetFileReader::OpenFile((bounded / "peptide_matrix.parquet").string());
-    const auto meta = reader->metadata();
-    require(meta->num_rows() == 8200 && meta->num_row_groups() >= 3, "multiple bounded row groups");
-    for (int i = 0; i < meta->num_row_groups(); ++i) require(meta->RowGroup(i)->num_rows() <= 4096, "row group cap");
     const auto wide = readParquet(bounded / "peptide_matrix.parquet");
+    const ParquetColumnReader& reader = wide->reader;
+    require(reader.rows() == 8200 && reader.rowGroups() >= 3, "multiple bounded row groups");
+    const auto run_a_index = reader.fieldIndex("runA");
+    require(run_a_index.has_value(), "Missing Parquet column runA");
+    const std::size_t run_a = *run_a_index;
+    for (std::size_t i = 0; i < reader.rowGroups(); ++i) require(reader.readRowGroup(i, {run_a})[0].double_values.size() <= 4096, "row group cap");
     require(strings(wide, "modified_sequence")->GetString(8199) == "PEPTIDE_8199" && doubles(wide, "runA")->Value(8199) == 8199, "multi-batch row order and numeric round trip");
     noPartials(bounded);
   }

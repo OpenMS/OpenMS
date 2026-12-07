@@ -14,6 +14,11 @@ namespace OpenMS::OpenDIA
   */
   void validateReportRunNames(const std::vector<std::string>& runs);
 
+  /// The reports' pass flag of a peptide or protein group in one run: a target whose q-value in the selected
+  /// inference context (run-specific or experiment-wide) and whose global q-value are both finite and at most
+  /// @p threshold. The run summaries count with the same rule.
+  bool entityRunPasses(const QuantifiedEntity& entity, const EntityRun& run, double threshold, const ReportingOptions& options);
+
   /// Full winner table (including decoys and pass flags) plus target-only, level-filtered raw MS2 area matrices.
   /// format is tsv, parquet, or both. Matrix missing values are null/NA, never imputed zeros.
   void writeReports(const std::string& directory, const AnalysisLibrary& library,

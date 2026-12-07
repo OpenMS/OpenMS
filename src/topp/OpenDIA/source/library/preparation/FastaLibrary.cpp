@@ -1,7 +1,10 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 #include <library/preparation/FastaLibrary.h>
 
 #include <library/Library.h>
@@ -31,8 +34,10 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -50,6 +55,27 @@ namespace OpenMS::OpenDIA::Preparation
     double since(std::chrono::steady_clock::time_point t)
     {
       return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+    }
+
+    /// body(i) for i in [0, n) on @p threads OpenMP threads; the first exception is rethrown after the loop.
+    template <typename Body>
+    void parallelFor(std::size_t n, int threads, const Body& body)
+    {
+      std::exception_ptr failure;
+#pragma omp parallel for schedule(dynamic, 256) num_threads(std::max(1, threads)) if (n > 1024 && threads > 1)
+      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i)
+      {
+        try
+        {
+          body(static_cast<std::size_t>(i));
+        }
+        catch (...)
+        {
+#pragma omp critical(OpenDIA_FastaLibrary_parallelFor)
+          if (!failure) failure = std::current_exception();
+        }
+      }
+      if (failure) std::rethrow_exception(failure);
     }
 
     [[noreturn]] void invalid(const std::string& message, const std::string& value)
@@ -106,7 +132,6 @@ namespace OpenMS::OpenDIA::Preparation
     constexpr const char* PANEL_KEY = "opendia.fasta.panel_precursors";
     constexpr std::size_t PANEL_FRAGMENTS = 6;
     constexpr std::size_t PANEL_MIN_FRAGMENTS = 5;  ///< CalibrationOptions::strict_min_fragments.
-    constexpr std::size_t SEARCH_FRAGMENTS = 6;
     constexpr std::size_t PANEL_MIN_PAIRS = 50;  ///< The calibration's minimum panel size.
 
     /// Tiers of unmodified pairs without missed cleavages:
@@ -144,9 +169,8 @@ namespace OpenMS::OpenDIA::Preparation
     std::vector<std::vector<float>> predictMS2(PeptDeepMS2Inference& model, const std::vector<std::string>& sequences,
                                                const std::vector<int>& charges, const PredictionSettings& settings)
     {
-      std::vector<std::string> peptides;
-      peptides.reserve(sequences.size());
-      for (const auto& s : sequences) peptides.push_back(AASequence::fromString(s).toString());
+      std::vector<std::string> peptides(sequences.size());
+      parallelFor(sequences.size(), settings.threads, [&](std::size_t i) { peptides[i] = AASequence::fromString(sequences[i]).toString(); });
       const std::vector<float> z(charges.begin(), charges.end());
       const std::vector<float> nce(sequences.size(), settings.nce);
       const std::vector<std::int64_t> instrument(sequences.size(), ML::instrumentIndex(settings.instrument));
@@ -607,9 +631,10 @@ namespace OpenMS::OpenDIA::Preparation
 
 #ifdef WITH_ONNX
     /// The calibration panel pairs (acceptPanel) that keep >= PANEL_MIN_FRAGMENTS of their top PANEL_FRAGMENTS predicted
-    /// fragments in both members, as pair indices; @p ions gets the fragments of accepted pair i at 2 i and 2 i + 1.
+    /// fragments in both members, as pair indices; @p ions gets the top @p count fragments of accepted pair i at 2 i
+    /// and 2 i + 1.
     std::vector<std::uint32_t> acceptedPanel(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
-                                             const PredictionSettings& settings, const FragmentOptions& fragments,
+                                             const PredictionSettings& settings, const FragmentOptions& fragments, std::size_t count,
                                              std::vector<std::vector<FragmentIon>>& ions)
     {
       PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
@@ -635,8 +660,11 @@ namespace OpenMS::OpenDIA::Preparation
           for (std::size_t m = 0; m < 2; ++m)
           {
             const IonLadder ladder(AASequence::fromString(sequences[2 * i + m]));
-            pair_ions[m] = predictedFragments(ladder, charges[2 * i + m], ms2[2 * i + m], fragments.min_mz, fragments.max_mz, PANEL_FRAGMENTS);
-            ok[i] = ok[i] && pair_ions[m].size() >= PANEL_MIN_FRAGMENTS;
+            pair_ions[m] = predictedFragments(ladder, charges[2 * i + m], ms2[2 * i + m], fragments.min_mz, fragments.max_mz,
+                                              std::max(count, PANEL_FRAGMENTS));
+            // The fragments are sorted most intense first: the top PANEL_FRAGMENTS are a prefix.
+            ok[i] = ok[i] && std::min(pair_ions[m].size(), PANEL_FRAGMENTS) >= PANEL_MIN_FRAGMENTS;
+            if (pair_ions[m].size() > count) pair_ions[m].resize(count);
           }
           if (ok[i]) kept[batch[i]] = std::move(pair_ions);
         }
@@ -661,11 +689,13 @@ namespace OpenMS::OpenDIA::Preparation
       double mz = 0.0, rt = 0.0, im = -1.0;
       int charge = 0;
       bool panel = false;
+      std::vector<FragmentIon> ions;  ///< Predicted fragments, most intense first (from the survey library), or none yet.
     };
   }
 
-  /// Shared tail of both writeFinalLibrary overloads: MS2 for every complete pair of @p records (panel pairs first).
-  static FinalLibraryStats writeFinal(std::vector<FinalRecord>& records, const PredictionSettings& settings, const FragmentOptions& fragments,
+  /// Shared tail of both writeFinalLibrary overloads: every complete pair of @p records (panel pairs first), with MS2
+  /// predicted here if @p predict (K = 0), else with the fragments and m/z of the survey library.
+  static FinalLibraryStats writeFinal(std::vector<FinalRecord>& records, bool predict, const PredictionSettings& settings, const FragmentOptions& fragments,
                                       const std::string& path, const std::string& search_path,
                                       const std::vector<std::pair<std::string, std::string>>& metadata, const Log& log,
                                       std::chrono::steady_clock::time_point start);
@@ -682,16 +712,23 @@ namespace OpenMS::OpenDIA::Preparation
     needsOnnx();
 #else
     const auto start = std::chrono::steady_clock::now();
+    // The final library's fragments (at least the SEARCH_FRAGMENTS the survey searches), so that the final library
+    // reuses this prediction.
+    const std::size_t count = surveyFragments(fragments);
     // Panel pairs with predicted fragments; a pair with a member below the calibration's 5 fragments is not a panel pair.
     std::vector<std::vector<FragmentIon>> panel_ions;
-    const auto panel_pairs = acceptedPanel(candidates, panel, settings, fragments, panel_ions);
+    const auto panel_pairs = acceptedPanel(candidates, panel, settings, fragments, count, panel_ions);
     std::vector<bool> is_panel(candidates.pairs(), false);
     for (const auto k : panel_pairs) is_panel[k] = true;
     auto meta = metadata;
     meta.emplace_back(PANEL_KEY, std::to_string(2 * panel_pairs.size()));
     ParquetLibraryWriter writer(path, meta);
-    const auto add = [&](std::size_t precursor, const std::vector<ParquetLibraryWriter::Fragment>& rows_)
+    // The fragments past the SEARCH_FRAGMENTS the survey searches go to a numeric side file (no strings per row).
+    FragmentStoreWriter store(surveyExtraPath(path));
+    const auto add = [&](std::size_t precursor, const std::vector<FragmentIon>& ions)
     {
+      for (std::size_t s = SEARCH_FRAGMENTS; s < std::min(count, ions.size()); ++s)
+        store.add({precursor, ions[s].mz, ions[s].intensity, ions[s].type, ions[s].ordinal, ions[s].charge});
       const auto& p = candidates.precursors[precursor];
       const auto& f = candidates.peptidoforms[p.peptidoform];
       const std::string id = std::to_string(precursor), traml = candidates.tramlId(precursor);
@@ -705,16 +742,16 @@ namespace OpenMS::OpenDIA::Preparation
       out.charge = p.charge;
       out.decoy = f.decoy;
       out.proteins = &candidates.protein_sets[f.proteins];
-      writer.add(out, rows_);
+      writer.add(out, rows(precursor, ions, SEARCH_FRAGMENTS));
     };
     for (std::size_t i = 0; i < panel_pairs.size(); ++i)
     {
-      for (std::size_t m = 0; m < 2; ++m) add(2 * panel_pairs[i] + m, rows(2 * panel_pairs[i] + m, panel_ions[2 * i + m], PANEL_FRAGMENTS));
+      for (std::size_t m = 0; m < 2; ++m) add(2 * panel_pairs[i] + m, panel_ions[2 * i + m]);
     }
     std::size_t dropped = 0;
     {
-      // PLAN_SURVEY V1: the top 6 predicted fragments for every pair (same model and rule as the final library,
-      // 6 instead of N), in batches; a pair whose member has none is dropped.
+      // The top count predicted fragments for every pair (same model and rule as the final library), in batches;
+      // a pair whose member has none is dropped.
       PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
       constexpr std::size_t CHUNK = 50000;  // pairs
       std::vector<std::size_t> todo;
@@ -733,31 +770,44 @@ namespace OpenMS::OpenDIA::Preparation
             charges.push_back(p.charge);
           }
         const auto ms2 = predictMS2(model, sequences, charges, settings);
+        // Fragments of the chunk in parallel, rows in pair order.
+        std::vector<std::vector<FragmentIon>> chunk_ions(sequences.size());
+        parallelFor(sequences.size(), settings.threads, [&](std::size_t j)
+        {
+          chunk_ions[j] = predictedFragments(IonLadder(AASequence::fromString(sequences[j])), charges[j], ms2[j], fragments.min_mz,
+                                             fragments.max_mz, count);
+        });
         for (std::size_t i = begin; i < end; ++i)
         {
           const std::size_t k = todo[i];
-          std::vector<FragmentIon> ions[2];
-          for (std::size_t m = 0; m < 2; ++m)
-          {
-            const std::size_t j = 2 * (i - begin) + m;
-            ions[m] = predictedFragments(IonLadder(AASequence::fromString(sequences[j])), charges[j], ms2[j], fragments.min_mz,
-                                         fragments.max_mz, SEARCH_FRAGMENTS);
-          }
+          const auto* ions = &chunk_ions[2 * (i - begin)];
           if (ions[0].empty() || ions[1].empty())
           {
             ++dropped;
             continue;
           }
-          for (std::size_t m = 0; m < 2; ++m) add(2 * k + m, rows(2 * k + m, ions[m], SEARCH_FRAGMENTS));
+          for (std::size_t m = 0; m < 2; ++m) add(2 * k + m, ions[m]);
         }
         say(log, "FASTA survey library: predicted " + std::to_string(end) + "/" + std::to_string(todo.size()) + " pairs, seconds=" +
                  std::to_string(since(start)));
       }
     }
+    // The side file first: a survey library under its name always has its side file.
+    store.close();
     writer.close();
     say(log, "FASTA survey library: " + path + " precursors=" + std::to_string(writer.precursors()) + " panel_pairs=" +
              std::to_string(panel_pairs.size()) + " dropped_without_fragments=" + std::to_string(dropped) + " seconds=" + std::to_string(since(start)));
 #endif
+  }
+
+  std::string surveyExtraPath(const std::string& survey)
+  {
+    return survey + ".fragments.parquet";
+  }
+
+  std::size_t surveyFragments(const FragmentOptions& fragments)
+  {
+    return std::max(fragments.count, SEARCH_FRAGMENTS);
   }
 
   std::size_t surveyPanelPrecursors(const std::string& path)
@@ -787,33 +837,59 @@ namespace OpenMS::OpenDIA::Preparation
     {
       const std::function<bool(std::size_t)>& keep;
       const std::size_t lead;
+      const std::size_t ions;  ///< Fragments per precursor in the survey library plus the side file (at most).
       std::vector<Record> records;
       std::size_t last = SIZE_MAX, seen = 0;
-      Collector(const std::function<bool(std::size_t)>& k, std::size_t l) : keep(k), lead(l) {}
+      Collector(const std::function<bool(std::size_t)>& k, std::size_t l, std::size_t n) : keep(k), lead(l), ions(n) {}
       void reset() override { records.clear(); last = SIZE_MAX; seen = 0; }
-      void fragment(const FragmentView&, const PrecursorView& c) override
+      bool kept = false;
+      void fragment(const FragmentView& f, const PrecursorView& c) override
       {
         std::size_t id = 0;
         const auto r = std::from_chars(c.id.data(), c.id.data() + c.id.size(), id);
         if (r.ec != std::errc() || r.ptr != c.id.data() + c.id.size()) invalid("FASTA survey library precursor IDs must be decimal", std::string(c.id));
-        if (id == last) return;
-        last = id;
-        const bool panel = seen++ < lead;
-        if (!keep(id / 2)) return;
-        Record rec;
-        rec.panel = panel;
-        rec.id = id;
-        rec.sequence = c.sequence;
-        for (const auto p : *c.proteins) rec.proteins.emplace_back(p);
-        rec.rt = c.rt;
-        rec.im = c.drift_time;
-        rec.charge = c.charge;
-        records.push_back(std::move(rec));
+        if (id != last)
+        {
+          last = id;
+          const bool panel = seen++ < lead;
+          kept = keep(id / 2);
+          if (!kept) return;
+          Record rec;
+          rec.panel = panel;
+          rec.id = id;
+          rec.sequence = c.sequence;
+          for (const auto p : *c.proteins) rec.proteins.emplace_back(p);
+          rec.mz = f.precursor_mz;
+          rec.rt = c.rt;
+          rec.im = c.drift_time;
+          rec.charge = c.charge;
+          rec.ions.reserve(ions);  // Exact size for a full precursor: no push_back growth past it.
+          records.push_back(std::move(rec));
+        }
+        if (!kept) return;
+        // The survey library's fragments in its order (most intense first), as writeSurveyLibrary predicted them.
+        if (f.fragment_type != "b" && f.fragment_type != "y") invalid("FASTA survey library fragment type must be b or y", std::string(f.fragment_type));
+        records.back().ions.push_back({f.product_mz, static_cast<float>(f.library_intensity), f.fragment_nr, f.fragment_charge,
+                                       f.fragment_type.front()});
       }
-    } collector(keep, lead);
-    // Precursor m/z is recomputed from the sequence and the decoy flag is implied by the ID (odd = decoy).
+    } collector(keep, lead, surveyFragments(fragments));
+    // The decoy flag is implied by the ID (odd = decoy).
     visitParquetLibrary(survey, collector);
-    return writeFinal(collector.records, settings, fragments, path, search_path, metadata, log, start);
+    // The fragments past the searched ones, from the side file, after those of the survey library (same order as predicted).
+    std::vector<std::uint32_t> record_of;
+    for (std::uint32_t r = 0; r < collector.records.size(); ++r)
+    {
+      const std::size_t id = collector.records[r].id;
+      if (id >= record_of.size()) record_of.resize(id + 1, UINT32_MAX);
+      record_of[id] = r;
+    }
+    visitFragmentStore(surveyExtraPath(survey), [&](const StoredFragment& f)
+    {
+      if (f.precursor >= record_of.size() || record_of[f.precursor] == UINT32_MAX) return;
+      if (f.type != 'b' && f.type != 'y') invalid("FASTA survey fragment store type must be b or y", std::string(1, f.type));
+      collector.records[record_of[f.precursor]].ions.push_back({f.product_mz, static_cast<float>(f.intensity), f.ordinal, f.charge, f.type});
+    });
+    return writeFinal(collector.records, false, settings, fragments, path, search_path, metadata, log, start);
 #endif
   }
 
@@ -831,7 +907,7 @@ namespace OpenMS::OpenDIA::Preparation
     // Every pair, without a survey library (K = 0): the records the survey library would carry, with the same panel rule.
     std::vector<std::vector<FragmentIon>> panel_ions;
     std::vector<bool> is_panel(candidates.pairs(), false);
-    for (const auto k : acceptedPanel(candidates, panel, settings, fragments, panel_ions)) is_panel[k] = true;
+    for (const auto k : acceptedPanel(candidates, panel, settings, fragments, PANEL_FRAGMENTS, panel_ions)) is_panel[k] = true;
     std::vector<FinalRecord> records;
     records.reserve(candidates.precursors.size());
     for (std::size_t id = 0; id < candidates.precursors.size(); ++id)
@@ -849,12 +925,12 @@ namespace OpenMS::OpenDIA::Preparation
       records.push_back(std::move(rec));
     }
     say(log, "FASTA final library: every candidate pair, no survey library (prefilter_pairs = 0)");
-    return writeFinal(records, settings, fragments, path, search_path, metadata, log, start);
+    return writeFinal(records, true, settings, fragments, path, search_path, metadata, log, start);
 #endif
   }
 
 #ifdef WITH_ONNX
-  static FinalLibraryStats writeFinal(std::vector<FinalRecord>& records, const PredictionSettings& settings, const FragmentOptions& fragments,
+  static FinalLibraryStats writeFinal(std::vector<FinalRecord>& records, bool predict, const PredictionSettings& settings, const FragmentOptions& fragments,
                                       const std::string& path, const std::string& search_path,
                                       const std::vector<std::pair<std::string, std::string>>& metadata, const Log& log,
                                       std::chrono::steady_clock::time_point start)
@@ -883,35 +959,51 @@ namespace OpenMS::OpenDIA::Preparation
     std::size_t panel_in = 0;
     while (2 * panel_in < pairs.size() && pairs[2 * panel_in].panel) ++panel_in;
     stats.panel_pairs = panel_in;
-    say(log, "FASTA final library: predicting MS2 for " + std::to_string(stats.pairs_in) + " pairs (" + std::to_string(panel_in) +
-             " calibration panel pairs first)");
+    say(log, std::string("FASTA final library: ") + (predict ? "predicting MS2 for " : "survey fragments of ") + std::to_string(stats.pairs_in) +
+             " pairs (" + std::to_string(panel_in) + " calibration panel pairs first)");
     auto meta = metadata;
     meta.emplace_back(PANEL_KEY, std::to_string(2 * panel_in));
     ParquetLibraryWriter scoring(path, meta), search(search_path, meta);
-    PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
+    std::optional<PeptDeepMS2Inference> model;
+    if (predict) model.emplace(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
     constexpr std::size_t CHUNK = 50000;  // precursors (even: pairs stay together)
     std::vector<std::string> sequences;
     std::vector<int> charges;
     for (std::size_t begin = 0; begin < pairs.size(); begin += CHUNK)
     {
       const std::size_t end = std::min(pairs.size(), begin + CHUNK);
-      sequences.clear();
-      charges.clear();
-      for (std::size_t i = begin; i < end; ++i)
+      std::vector<std::vector<FragmentIon>> chunk_ions(end - begin);
+      if (predict)
       {
-        sequences.push_back(pairs[i].sequence);
-        charges.push_back(pairs[i].charge);
+        sequences.clear();
+        charges.clear();
+        for (std::size_t i = begin; i < end; ++i)
+        {
+          sequences.push_back(pairs[i].sequence);
+          charges.push_back(pairs[i].charge);
+        }
+        const auto ms2 = predictMS2(*model, sequences, charges, settings);
+        // Precursor m/z and fragments of the chunk in parallel, rows in pair order.
+        parallelFor(end - begin, settings.threads, [&](std::size_t j)
+        {
+          auto& record = pairs[begin + j];
+          const IonLadder ladder(AASequence::fromString(record.sequence));
+          record.mz = ladder.precursor(record.charge);
+          chunk_ions[j] = predictedFragments(ladder, record.charge, ms2[j], fragments.min_mz, fragments.max_mz, fragments.count);
+        });
       }
-      const auto ms2 = predictMS2(model, sequences, charges, settings);
+      else
+      {
+        // The survey library holds the top surveyFragments() >= count fragments: the top count are a prefix.
+        for (std::size_t j = 0; j < end - begin; ++j)
+        {
+          chunk_ions[j] = std::move(pairs[begin + j].ions);
+          if (chunk_ions[j].size() > fragments.count) chunk_ions[j].resize(fragments.count);
+        }
+      }
       for (std::size_t i = begin; i < end; i += 2)
       {
-        std::vector<FragmentIon> ions[2];
-        for (std::size_t m = 0; m < 2; ++m)
-        {
-          const IonLadder ladder(AASequence::fromString(pairs[i + m].sequence));
-          pairs[i + m].mz = ladder.precursor(pairs[i + m].charge);
-          ions[m] = predictedFragments(ladder, pairs[i + m].charge, ms2[i + m - begin], fragments.min_mz, fragments.max_mz, fragments.count);
-        }
+        const auto* ions = &chunk_ions[i - begin];
         // At least one fragment per member also with min_count 0: the survey route has no pair without fragments either.
         const std::size_t min_count = std::max<std::size_t>(1, fragments.min_count);
         if (ions[0].size() < min_count || ions[1].size() < min_count)
@@ -942,7 +1034,7 @@ namespace OpenMS::OpenDIA::Preparation
         }
         ++stats.pairs_out;
       }
-      say(log, "FASTA final library: " + std::to_string(end / 2) + "/" + std::to_string(stats.pairs_in) + " pairs predicted, seconds=" +
+      say(log, "FASTA final library: " + std::to_string(end / 2) + "/" + std::to_string(stats.pairs_in) + " pairs written, seconds=" +
                std::to_string(since(start)));
     }
     stats.fragments = scoring.fragments();

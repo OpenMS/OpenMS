@@ -104,6 +104,7 @@ namespace OpenMS
       YAML,               ///< YAML Ain't Markup Language file (.yaml)
       BEDRMOD,            ///< bedRMod file (.bedrmod, also accepts .bed)
       MZPEAK,             ///< mzPeak raw data file (HUPO-PSI; Parquet tables in a ZIP archive, or the same members in a directory; see MzPeakFile)
+      WIFF,               ///< SCIEX WIFF raw data file (.wiff, TripleTOF SWATH; the spectra are in the companion .wiff.scan; see SciexWiffFile)
       SIZE_OF_TYPE        ///< No file type. Simply stores the number of types
     };
 

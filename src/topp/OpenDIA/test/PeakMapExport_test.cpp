@@ -1,8 +1,14 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
+// $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 #include <io/PeakMapExport.h>
 #include <OpenMS/FORMAT/XIPMParquetFile.h>
+#include <OpenMS/FORMAT/ArrowIOHelpers.h>
+#include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
@@ -19,6 +25,20 @@ namespace
   void check(bool value, const char* message)
   {
     if (!value) throw std::runtime_error(message);
+  }
+  /// Raw ANNOTATION column of an XIPM file, in row order: true marks a null value. load() reads null as "".
+  std::vector<bool> nullAnnotations(const std::string& path)
+  {
+    const ArrowIOHelpers::ParquetColumnReader reader(path);
+    const auto column = reader.fieldIndex(XIPMSchema::ANNOTATION);
+    check(column.has_value(), "ANNOTATION column");
+    std::vector<bool> nulls;
+    for (Size g = 0; g < reader.rowGroups(); ++g)
+    {
+      const auto values = reader.readRowGroup(g, {*column});
+      for (Size r = 0; r + 1 < values[0].string_offsets.size(); ++r) nulls.push_back(values[0].isNull(r));
+    }
+    return nulls;
   }
   MSSpectrum spectrum(unsigned level, double rt, double mz, bool im)
   {
@@ -66,6 +86,9 @@ int main(int argc, char** argv)
     library.precursors[1].decoy = true;
     library.fragment_offset = {0, 1, 2, 3};
     library.fragments = {{300, 1, 701}, {300, 1, 702}, {300, 1, 703}};
+    // y3^1 for the target fragment, an unrecognized type for the decoy fragment, none for the third.
+    library.annotation_names = {"y3^1", "unknown:foo3^1"};
+    library.fragment_annotation = {0, 1, UINT32_MAX};
     RunResult run;
     run.run = "synthetic.mzML";
     run.calibration.has_ms2 = true;
@@ -131,10 +154,15 @@ int main(int argc, char** argv)
     check(maps[1].transition_id == 701 && maps[1].mz.size() == 2, "multiple isolation windows, calibrated mz and IM filtering");
     check(maps[1].mz[0] == corrected && maps[1].rt[0] == 10.1234567890123 && maps[1].intensity[0] == 123.25 && maps[1].ion_mobility[0] == 1.125, "lossless native double roundtrip");
     check(std::isnan(maps[1].ion_mobility[1]) && maps[1].source_file == run.run && maps[1].run_id == 91, "missing IM and provenance");
+    check(maps[0].annotation.empty() && maps[1].annotation == "y3^1", "fragment annotation (none for the precursor)");
+    check(nullAnnotations(options.path) == std::vector<bool>({true, false}), "null annotation for the precursor");
     options.include_decoys = true;
     exportPeakMaps(library, run, options, replay);
     XIPMParquetFile(options.path).load(maps);
     check(maps.size() == 4 && replays == 2 && maps[2].precursor_decoy == 1 && maps[2].precursor_id == 1, "decoy flag and stable nonnumeric ID mapping");
+    check(maps[3].ms_level == 2 && maps[3].annotation.empty(), "no annotation for an unrecognized fragment type");
+    check(nullAnnotations(options.path) == std::vector<bool>({true, false, true, true}),
+          "null annotation for the precursors and an unrecognized fragment type");
 
     // The same consumer contract must accept cache replay without changing raw values.
     SpectrumCache cache((directory / "cache").string());

@@ -44,6 +44,14 @@ a target precursor is kept if it has evidence in any mzML file. Use
 If @p split_file_input is set, all input files are interpreted as split SWATH
 windows from one run, matching OpenSwathWorkflow's split-input mode.
 
+Depending on the build, Bruker timsTOF .d directories (WITH_OPENTIMS) and SCIEX
+TripleTOF SWATH .wiff files (WITH_SCIEX_WIFF; the .wiff.scan must lie next to the
+.wiff) can be given as well.
+SCIEX SWATH windows usually overlap by about 1 Th, which the window check refuses
+by default ("Extraction windows overlap"): set @p min_upper_edge_dist to the
+overlap (e.g. 1), or give non-overlapping windows with @p swath_windows_file, as
+described for SCIEX .wiff input of OpenSwathWorkflow.
+
 The evidence filter itself is target-only. If the output is meant for full
 target-decoy scoring, use @p decoy_handling keep_all or @p decoy_handling
 keep_matching; otherwise decoy transitions are removed from the filtered output.
@@ -77,6 +85,9 @@ protected:
     StringList in_formats = {"mzML", "mzXML", "sqMass"};
 #ifdef WITH_OPENTIMS
     in_formats.push_back("d");
+#endif
+#ifdef WITH_SCIEX_WIFF
+    in_formats.push_back("wiff"); // SCIEX TripleTOF SWATH, read as by OpenSwathWorkflow
 #endif
     setValidFormats_("in", in_formats);
 

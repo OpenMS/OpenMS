@@ -14,6 +14,7 @@
 
 #include <library/Library.h>
 #include <io/SpectrumCache.h>
+#include <workflow/RunDataError.h>
 
 #include <array>
 #include <chrono>
@@ -83,6 +84,18 @@ namespace OpenMS::OpenDIA
     /// Search fragments of precursor i: fragments[fragment_offset[i], fragment_offset[i + 1]), in library order.
     std::vector<Fragment> fragments;
     std::vector<std::uint64_t> fragment_offset;
+    /// Fragment ion annotations ("y7^1"): fragment_annotation[f] indexes annotation_names, UINT32_MAX if unknown.
+    /// Parallel to fragments when filled; empty for libraries built without them.
+    std::vector<std::string> annotation_names;
+    std::vector<std::uint32_t> fragment_annotation;
+    /// Annotation of fragment @p f, rebuilt from the library's fragment type, ordinal and charge (not copied from a PQP
+    /// ANNOTATION column). Empty if unknown, also for fragment types OpenDIA does not recognize.
+    std::string_view annotation(std::size_t f) const
+    {
+      if (f >= fragment_annotation.size() || fragment_annotation[f] >= annotation_names.size()) return {};
+      const std::string_view name = annotation_names[fragment_annotation[f]];
+      return name.starts_with("unknown") ? std::string_view{} : name;
+    }
     /// Distinct protein columns of precursors.tsv (references joined by ';').
     std::vector<std::string> protein_sets;
     /// PQP precursor ID -> index. Owns the IDs (nodes are stable, so Precursor::id stays valid when moved).
@@ -128,11 +141,11 @@ namespace OpenMS::OpenDIA
     std::size_t max_peaks = 5;
     double search_valley_fraction = 0.5;        ///< XicPickerOptions::valley_fraction of the candidate search.
     /// Multiplies the calibrated 1/K0 half width used by the search, the grid, the trace tensor and the interference
-    /// resolver (PLAN_IMNARROW D pass: 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
+    /// resolver (default 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
     double im_tolerance_scale = 0.6;
-    double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (PLAN_TRPPM D pass: 10). Must be positive.
-    int gbm_rounds = 3;                 ///< GBM rescore rounds (PRECHECK_GBMFIX; default 3 = PLAN_GBT).
-    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this pooled q (default 0.01 = PLAN_GBT).
+    double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (default 10). Must be positive.
+    int gbm_rounds = 3;                 ///< GBM rescore rounds (default 3).
+    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this pooled q (default 0.01).
     std::size_t min_transitions = 1;
     std::size_t population_min_support = 3;     ///< Pairs whose best candidate has fewer supporting fragments are dropped.
     double grid_half_width_s = 15.0;
@@ -146,7 +159,7 @@ namespace OpenMS::OpenDIA
     int threads = 1;
     bool im_array_as_vssc = false;
     std::size_t trace_tensor_gb = 64;  ///< Hard cap on the 6-fragment trace tensor (raw floats), in GiB.
-    /// Per-run ridge RT correction and a second search/extract/score pass (PLAN_RTR D pass; -no_rt_refine turns it off).
+    /// Per-run ridge RT correction and a second search/extract/score pass (-calibration:no_rt_refine turns it off).
     bool rt_refine = true;
     std::size_t rt_refine_min_ids = 500;  ///< Fewer training IDs skip the refinement.
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
@@ -164,9 +177,27 @@ namespace OpenMS::OpenDIA
     double peakmaps_rt_padding_s = 15.0;
     bool peakmaps_include_decoys = false;
     std::uint64_t peakmaps_run_id = 0;
-    /// PLAN_SURVEY V2/V3: XicPickerOptions::normalized_coelution in the FASTA survey search only (RunAnalysis::survey).
+    /// XicPickerOptions::normalized_coelution in the FASTA survey search only (RunAnalysis::survey).
     bool survey_normalized_coelution = false;
+    /// Two-stage survey (RunAnalysis::survey): stage 1 searches the first survey_stage1_fragments fragments of each
+    /// precursor. Stage 2 searches every library fragment and the MS1 isotopes M0..M2 again, only in
+    /// +-survey_stage2_window_s around the apex of the best stage-1 peak (largest co-elution), from the spectrum cache.
+    std::size_t survey_stage1_fragments = 6;
+    double survey_stage2_window_s = 10.0;
+    /// Stage 2 only for the top pairs of the run's stage-1 ranking (max of target and decoy best co-elution), 0 = all.
+    std::size_t survey_stage2_pairs = 0;
   };
+
+  /// StreamSearch input from the library calibrated by @p cal (RTs shifted by @p rt_correction when given). The key of
+  /// each search precursor is its library index. @p max_fragments: only the first fragments of each precursor (library
+  /// order). @p fixed_rt: run RT per precursor that replaces the calibrated library RT (NaN: the precursor is not
+  /// searched). Precursors with an empty ID, a non-positive m/z or no positive fragment m/z are not searched.
+  /// Order (the search numbers precursors in this order): with @p fixed_rt, library order. Else the order of first
+  /// appearance in the former query sort (precursor m/z, product m/z, untimed first, RT, transition ID, precursor ID),
+  /// that is by the leading fragment of each precursor. Fragments: product m/z, then (without @p fixed_rt) transition
+  /// ID, then library order.
+  SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
+                                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr);
 
   /// One scored candidate window of the run (the population), with its features and result.
   struct RunWindow
@@ -184,6 +215,7 @@ namespace OpenMS::OpenDIA
   {
     std::string run;
     CalibrationRT calibration;
+    CalibrationResult calibration_result;
     std::string calibration_json;  ///< Written calibration.
     std::vector<RunWindow> windows;
     std::vector<std::string> feature_names;
@@ -219,16 +251,20 @@ namespace OpenMS::OpenDIA
     /// What survey() measured in one run.
     struct Survey
     {
-      std::vector<double> coelution;  ///< Per library precursor: the largest search candidate co-elution, 0 without a candidate.
-      /// The best (largest co-elution) candidate per precursor, for the PLAN_SURVEY feature dump; precursor = UINT32_MAX without one.
-      std::vector<SearchCandidate> best;
+      std::vector<double> coelution;  ///< Per library precursor: the largest stage-1 co-elution, 0 without a candidate.
+      /// Per library precursor: the best (largest co-elution) stage-1 peak and the stage-2 peak nearest its apex
+      /// (precursor = library index, UINT32_MAX without one).
+      std::vector<SearchCandidate> best, stage2;
+      double rt_tolerance_s = 0.0;  ///< The run's calibrated RT tolerance half width (CalibrationRT::tolerance_s).
       std::string calibration_json;
       std::vector<std::string> log;
     };
 
     /**
-      @brief Steps 1 and 2 only (the FASTA library prefilter): the unchanged calibration and the unchanged candidate
+      @brief Steps 1 and 2 only (the FASTA library prefilter): the unchanged calibration and the two-stage candidate
       search with the calibrated tolerances (im_tolerance_scale applied as in run()). No extraction, no scoring.
+      Stage 1 is the candidate search on the first RunOptions::survey_stage1_fragments fragments. Stage 2 searches
+      every fragment and the MS1 isotopes near the best stage-1 apex of the top RunOptions::survey_stage2_pairs pairs.
     */
     Survey survey(const std::string& path);
 
@@ -242,7 +278,11 @@ namespace OpenMS::OpenDIA
     std::pair<std::vector<SearchCandidate>, std::vector<std::uint32_t>> search_(const std::string& path, const CalibrationRT& cal,
                                                                                 const std::vector<double>& rt_correction,
                                                                                 double rt_tolerance_s, const Log& say,
-                                                                                bool normalized_coelution = false);
+                                                                                bool normalized_coelution = false,
+                                                                                std::string_view pass = "initial",
+                                                                                std::size_t max_fragments = SIZE_MAX,
+                                                                                const std::vector<double>* fixed_rt = nullptr,
+                                                                                bool ms1 = false);
     /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set.
     void openCache_(const Log& say);
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to
@@ -250,7 +290,7 @@ namespace OpenMS::OpenDIA
     void searchAndScore_(const std::string& path, RunResult& result,
                          const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                          double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
-                         const std::vector<double>* claim_rank = nullptr);
+                         const std::vector<double>* claim_rank = nullptr, std::string_view pass = "initial");
     /// Fit the ridge RT correction on @p train (library precursor indices, targets @p y in seconds, CV folds @p folds).
     /// Returns the per-precursor correction and the narrowed RT tolerance, or an empty correction when there are fewer
     /// than rt_refine_min_ids training rows.
@@ -266,4 +306,15 @@ namespace OpenMS::OpenDIA
 
   /// Feature names of RunAnalysis before the sibling block, in column order.
   std::vector<std::string> runFeatureNames();
+
+  /// A run that analyzeEach skipped: its index and the RunDataError message.
+  struct RunFailure
+  {
+    std::size_t run = 0;
+    std::string reason;
+  };
+
+  /// Calls @p analyze(r) for r = 0 .. @p runs - 1 in order. A RunDataError skips run r and is returned with its reason.
+  /// Any other exception stops the loop and propagates.
+  std::vector<RunFailure> analyzeEach(std::size_t runs, const std::function<void(std::size_t)>& analyze);
 }

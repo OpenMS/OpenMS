@@ -11,7 +11,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
-#include <sqlite3.h>
+#include <OpenMS/FORMAT/SqliteConnector.h>
 
 #include <memory>
 #include <limits>
@@ -28,93 +28,38 @@ namespace OpenMS::OpenDIA
     /// Libraries up to this many transitions are read in an explicit order (as the OpenMS PQP reader).
     constexpr std::size_t STABLE_ORDER_LIMIT = 100000;
 
-    struct Database
+    /// The PQP @p file, opened read-only.
+    std::unique_ptr<SqliteConnector> openPQP(const std::string& file)
     {
-      sqlite3* db = nullptr;
-      std::string path;
-
-      explicit Database(const std::string& file) : path(file)
+      try
       {
-        if (sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK)
-        {
-          const std::string message = db ? sqlite3_errmsg(db) : "cannot open";
-          sqlite3_close(db);
-          throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, file + ": " + message);
-        }
+        return std::make_unique<SqliteConnector>(file, SqliteConnector::SqlOpenMode::READ_ONLY);
       }
-      ~Database() { sqlite3_close(db); }
-      Database(const Database&) = delete;
-      Database& operator=(const Database&) = delete;
-
-      void exec(const std::string& sql)
+      catch (const Exception::SqlOperationFailed& e)
       {
-        char* error = nullptr;
-        if (sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &error) != SQLITE_OK)
-        {
-          const std::string message = error ? error : "error";
-          sqlite3_free(error);
-          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path + ": " + message, sql);
-        }
+        throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, file + ": " + e.what());
       }
-    };
-
-    struct Statement
-    {
-      sqlite3_stmt* stmt = nullptr;
-      sqlite3* db = nullptr;
-      Statement(Database& d, const std::string& sql) : db(d.db)
-      {
-        if (sqlite3_prepare_v2(d.db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
-          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, d.path + ": " + sqlite3_errmsg(d.db), sql);
-      }
-      ~Statement() { sqlite3_finalize(stmt); }
-      Statement(const Statement&) = delete;
-      Statement& operator=(const Statement&) = delete;
-      bool step()
-      {
-        const int rc = sqlite3_step(stmt);
-        if (rc == SQLITE_ROW) return true;
-        if (rc == SQLITE_DONE) return false;
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, sqlite3_errmsg(db), "sqlite3_step");
-      }
-      bool null(int c) const { return sqlite3_column_type(stmt, c) == SQLITE_NULL; }
-      void get(int c, double& v) const { if (!null(c)) v = sqlite3_column_double(stmt, c); }
-      void get(int c, int& v) const { if (!null(c)) v = sqlite3_column_int(stmt, c); }
-      void get(int c, std::string& v) const { if (!null(c)) v = reinterpret_cast<const char*>(sqlite3_column_text(stmt, c)); }
-    };
-
-    bool tableExists(Database& d, const std::string& table)
-    {
-      Statement s(d, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='" + table + "';");
-      return s.step();
     }
 
-    bool tableHasRows(Database& d, const std::string& table)
-    {
-      Statement s(d, "SELECT 1 FROM " + table + " LIMIT 1;");
-      return s.step();
-    }
+    // A NULL column leaves the value as it is.
+    void get(const SqliteQuery& q, int c, double& v) { if (!q.isNull(c)) v = q.getDouble(c); }
+    void get(const SqliteQuery& q, int c, int& v) { if (!q.isNull(c)) v = static_cast<int>(q.getInt64(c)); }
+    void get(const SqliteQuery& q, int c, std::string& v) { if (!q.isNull(c)) v = q.getText(c); }
 
-    bool columnExists(Database& d, const std::string& table, const std::string& column)
+    bool tableHasRows(SqliteConnector& d, const std::string& table)
     {
-      Statement s(d, "PRAGMA table_info(" + table + ")");
-      while (s.step())
-      {
-        std::string name;
-        s.get(1, name);
-        if (name == column) return true;
-      }
-      return false;
+      SqliteQuery q(d, "SELECT 1 FROM " + table + " LIMIT 1;");
+      return q.next();
     }
 
     /// Same pragmas as the OpenMS PQP reader: a bounded page cache and mmap window for one read-only stream.
-    void configure(Database& d)
+    void configure(SqliteConnector& d)
     {
-      d.exec("PRAGMA cache_size = -524288;");
-      d.exec("PRAGMA mmap_size = 8589934592;");
-      d.exec("PRAGMA query_only = ON;");
+      d.executeStatement("PRAGMA cache_size = -524288;");
+      d.executeStatement("PRAGMA mmap_size = 8589934592;");
+      d.executeStatement("PRAGMA query_only = ON;");
 #ifdef _OPENMP
-      d.exec("PRAGMA threads = " + std::to_string(std::max(1, omp_get_max_threads())) + ";");
+      d.executeStatement("PRAGMA threads = " + std::to_string(std::max(1, omp_get_max_threads())) + ";");
 #endif
     }
   }
@@ -145,32 +90,36 @@ namespace OpenMS::OpenDIA
 
   Library readLibrary(const std::string& pqp)
   {
-    Database d(pqp);
+    const auto connection = openPQP(pqp);
+    SqliteConnector& d = *connection;
     configure(d);
     for (const char* table : {"PRECURSOR", "TRANSITION", "TRANSITION_PRECURSOR_MAPPING", "PRECURSOR_PEPTIDE_MAPPING", "PEPTIDE", "PROTEIN",
                               "PEPTIDE_PROTEIN_MAPPING"})
     {
-      if (!tableExists(d, table)) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, pqp + ": missing PQP table", table);
+      if (!d.tableExists(table)) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, pqp + ": missing PQP table", table);
     }
-    const bool compounds = tableExists(d, "PRECURSOR_COMPOUND_MAPPING") && tableHasRows(d, "PRECURSOR_COMPOUND_MAPPING");
+    const bool compounds = d.tableExists("PRECURSOR_COMPOUND_MAPPING") && tableHasRows(d, "PRECURSOR_COMPOUND_MAPPING");
 
     std::size_t transitions = 0;
     // IPF libraries (OpenSwathAssayGenerator -enable_ipf) also hold identifying transitions with DETECTING = 0, and with
     // UIS decoys their decoy transitions sit on target precursors. Only detecting transitions are fragments here, and
     // the decoy flag comes from the precursor.
-    const bool detecting = columnExists(d, "TRANSITION", "DETECTING");
-    const std::string only_detecting = detecting ? "WHERE TRANSITION.DETECTING = 1 " : "";
+    const bool detecting = d.columnExists("TRANSITION", "DETECTING");
+    // The unary plus keeps SQLite from using DETECTING (nearly always 1) as an index term. Without it, PQPs lacking
+    // indexes on the mapping tables get an automatic index on DETECTING and a join order that rescans TRANSITION per
+    // peptide (quadratic: hours instead of seconds). The filter itself is unchanged.
+    const std::string only_detecting = detecting ? "WHERE +TRANSITION.DETECTING = 1 " : "";
     {
-      Statement count(d, detecting ? "SELECT COUNT(*) FROM TRANSITION WHERE DETECTING = 1;" : "SELECT COUNT(*) FROM TRANSITION;");
-      if (count.step()) transitions = static_cast<std::size_t>(sqlite3_column_int64(count.stmt, 0));
+      SqliteQuery count(d, detecting ? "SELECT COUNT(*) FROM TRANSITION WHERE DETECTING = 1;" : "SELECT COUNT(*) FROM TRANSITION;");
+      if (count.next()) transitions = static_cast<std::size_t>(count.getInt64(0));
     }
     // The query follows the joins of the OpenMS PQP reader. Only libraries with at most STABLE_ORDER_LIMIT transitions
     // get its explicit ORDER BY, so only for those the row order (and every downstream ordering) matches that reader.
     // Larger libraries are read in SQLite's join order. Unused columns are retained for a consistent query.
-    const bool drift_time = columnExists(d, "PRECURSOR", "LIBRARY_DRIFT_TIME");
-    const bool gene = tableExists(d, "GENE") && tableHasRows(d, "GENE");
-    const bool peptidoforms = tableExists(d, "TRANSITION_PEPTIDE_MAPPING") && tableHasRows(d, "TRANSITION_PEPTIDE_MAPPING");
-    const std::string annotation = columnExists(d, "TRANSITION", "ANNOTATION") ? "TRANSITION.ANNOTATION AS Annotation, " : "'' AS Annotation, ";
+    const bool drift_time = d.columnExists("PRECURSOR", "LIBRARY_DRIFT_TIME");
+    const bool gene = d.tableExists("GENE") && tableHasRows(d, "GENE");
+    const bool peptidoforms = d.tableExists("TRANSITION_PEPTIDE_MAPPING") && tableHasRows(d, "TRANSITION_PEPTIDE_MAPPING");
+    const std::string annotation = d.columnExists("TRANSITION", "ANNOTATION") ? "TRANSITION.ANNOTATION AS Annotation, " : "'' AS Annotation, ";
     std::string sql = "SELECT PRECURSOR.PRECURSOR_MZ AS precursor, TRANSITION.PRODUCT_MZ AS product, PRECURSOR.LIBRARY_RT AS rt_calibrated, "
                       "TRANSITION.ID AS transition_name, -1 AS CE, TRANSITION.LIBRARY_INTENSITY AS library_intensity, "
                       "PRECURSOR.ID AS group_id, PRECURSOR.DECOY AS decoy, PEPTIDE.UNMODIFIED_SEQUENCE AS PeptideSequence, "
@@ -209,7 +158,7 @@ namespace OpenMS::OpenDIA
     if (compounds)
     {
       // Non-peptide compounds (as the OpenMS reader's second branch): no sequence or proteins.
-      const std::string adducts = columnExists(d, "COMPOUND", "ADDUCTS") ? "COMPOUND.ADDUCTS AS Adducts, " : "'' AS Adducts, ";
+      const std::string adducts = d.columnExists("COMPOUND", "ADDUCTS") ? "COMPOUND.ADDUCTS AS Adducts, " : "'' AS Adducts, ";
       sql += "UNION ALL SELECT PRECURSOR.PRECURSOR_MZ AS precursor, TRANSITION.PRODUCT_MZ AS product, PRECURSOR.LIBRARY_RT AS rt_calibrated, "
              "TRANSITION.ID AS transition_name, -1 AS CE, TRANSITION.LIBRARY_INTENSITY AS library_intensity, "
              "PRECURSOR.ID AS group_id, PRECURSOR.DECOY AS decoy, NULL AS PeptideSequence, NULL AS ProteinName, " + annotation +
@@ -236,30 +185,30 @@ namespace OpenMS::OpenDIA
     lib.compounds.reserve(transitions / 6 + 1);
     std::unordered_set<std::string> seen;
     seen.reserve(transitions / 6 + 1);
-    Statement s(d, sql);
-    while (s.step())
+    SqliteQuery s(d, sql);
+    while (s.next())
     {
-      if (s.null(0)) break;
+      if (s.isNull(0)) break;
       LibraryTransition t;
       double rt = std::numeric_limits<double>::quiet_NaN(), im = -1.0;
       int decoy = 0, charge = 0, fragment_charge = 0, fragment_nr = -1;
       std::string peptide, proteins, modified, type, compound_name;
-      s.get(0, t.precursor_mz);
-      s.get(1, t.product_mz);
-      s.get(2, rt);
-      s.get(3, t.transition_name);
-      s.get(5, t.library_intensity);
-      s.get(6, t.peptide_ref);
-      s.get(7, decoy);
-      s.get(8, peptide);
-      s.get(9, proteins);
-      s.get(11, modified);
-      s.get(12, compound_name);
-      s.get(16, charge);
-      s.get(19, fragment_charge);
-      s.get(20, fragment_nr);
-      s.get(23, type);
-      if (drift_time) s.get(29, im);
+      get(s, 0, t.precursor_mz);
+      get(s, 1, t.product_mz);
+      get(s, 2, rt);
+      get(s, 3, t.transition_name);
+      get(s, 5, t.library_intensity);
+      get(s, 6, t.peptide_ref);
+      get(s, 7, decoy);
+      get(s, 8, peptide);
+      get(s, 9, proteins);
+      get(s, 11, modified);
+      get(s, 12, compound_name);
+      get(s, 16, charge);
+      get(s, 19, fragment_charge);
+      get(s, 20, fragment_nr);
+      get(s, 23, type);
+      if (drift_time) get(s, 29, im);
       t.precursor_im = im;
       t.fragment_charge = static_cast<std::int8_t>(fragment_charge);
       t.fragment_nr = static_cast<std::int16_t>(fragment_nr);
@@ -286,12 +235,12 @@ namespace OpenMS::OpenDIA
       }
       lib.transitions.push_back(std::move(t));
     }
-    Statement ids(d, "SELECT ID, TRAML_ID FROM PRECURSOR;");
-    while (ids.step())
+    SqliteQuery ids(d, "SELECT ID, TRAML_ID FROM PRECURSOR;");
+    while (ids.next())
     {
       std::string id, traml;
-      ids.get(0, id);
-      ids.get(1, traml);
+      get(ids, 0, id);
+      get(ids, 1, traml);
       lib.traml_ids.emplace_back(std::move(id), std::move(traml));
     }
     return lib;
@@ -387,14 +336,14 @@ namespace OpenMS::OpenDIA
 
   std::unordered_map<std::string, std::string> readPrecursorTraMLIDs(const std::string& pqp)
   {
-    Database d(pqp);
-    Statement s(d, "SELECT ID, TRAML_ID FROM PRECURSOR;");
+    const auto d = openPQP(pqp);
+    SqliteQuery s(*d, "SELECT ID, TRAML_ID FROM PRECURSOR;");
     std::unordered_map<std::string, std::string> out;
-    while (s.step())
+    while (s.next())
     {
       std::string id, traml;
-      s.get(0, id);
-      s.get(1, traml);
+      get(s, 0, id);
+      get(s, 1, traml);
       out.emplace(std::move(id), std::move(traml));
     }
     return out;

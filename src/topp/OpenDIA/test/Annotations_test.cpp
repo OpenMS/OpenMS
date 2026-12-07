@@ -1,16 +1,19 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
-#include <arrow/api.h>
-#include <arrow/io/file.h>
+// $Authors: Justin Sing $
+// --------------------------------------------------------------------------
+#include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <filesystem>
 #include <iostream>
-#include <parquet/arrow/writer.h>
 #include <results/Annotations.h>
 #include <sqlite3.h>
 #include <stdexcept>
 
 using namespace OpenMS::OpenDIA;
+using OpenMS::ArrowIOHelpers::ParquetColumn;
 namespace fs = std::filesystem;
 namespace
 {
@@ -28,38 +31,39 @@ void sql(sqlite3* db, const char* query)
     throw std::runtime_error(message);
   }
 }
+// The fixture is written through libOpenMS, the only Arrow in the process (OpenDIA links no Arrow of its own).
 void parquetFile(const fs::path& path, const std::string& gene_column, bool wrong_type = false)
 {
-  arrow::StringBuilder ids, genes;
-  for (const auto& id : {"0042", "0042", "decoy-original", "null-gene", "empty-gene"})
-    require(ids.Append(id).ok(), "append id");
-  require(genes.Append("Z;A").ok(), "append genes");
-  require(genes.Append("A;B;NA").ok(), "append duplicate genes");
-  require(genes.Append("D").ok(), "append decoy gene");
-  require(genes.AppendNull().ok(), "append null gene");
-  require(genes.Append("").ok(), "append empty gene");
-  std::shared_ptr<arrow::Array> id_array, gene_array;
-  require(ids.Finish(&id_array).ok() && genes.Finish(&gene_array).ok(), "finish arrays");
+  const auto text = [](const std::string& name, std::vector<std::string> values) {
+    ParquetColumn c;
+    c.name = name;
+    c.type = ParquetColumn::Type::UTF8;
+    c.utf8_values = std::move(values);
+    return c;
+  };
+  ParquetColumn genes = text("genes", {"Z;A", "A;B;NA", "D", "", ""});
+  genes.null_rows = {false, false, false, true, false};
   // An unrelated leading column distinguishes projection from row-group selection.
-  std::vector<std::shared_ptr<arrow::Field>> fields {arrow::field("unrelated", arrow::utf8()), arrow::field("precursor_id", arrow::utf8())};
-  std::vector<std::shared_ptr<arrow::Array>> arrays {gene_array, id_array};
+  ParquetColumn unrelated = genes;
+  unrelated.name = "unrelated";
+  std::vector<ParquetColumn> columns {unrelated, text("precursor_id", {"0042", "0042", "decoy-original", "null-gene", "empty-gene"})};
   if (wrong_type)
   {
-    fields[1] = arrow::field("precursor_id", arrow::int64());
-    const auto null_ids = arrow::MakeArrayOfNull(arrow::int64(), 5);
-    require(null_ids.ok(), "make malformed ID array");
-    arrays[1] = *null_ids;
+    ParquetColumn& ids = columns[1];
+    ids.type = ParquetColumn::Type::INT64;
+    ids.utf8_values.clear();
+    ids.int64_values.assign(5, 0);
+    ids.null_rows.assign(5, true);
   }
   if (! gene_column.empty())
   {
-    fields.push_back(arrow::field(gene_column, arrow::utf8()));
-    arrays.push_back(gene_array);
+    genes.name = gene_column;
+    columns.push_back(genes);
   }
-  const auto opened = arrow::io::FileOutputStream::Open(path.string());
-  require(opened.ok(), "open parquet fixture");
-  require(parquet::arrow::WriteTable(*arrow::Table::Make(arrow::schema(fields), arrays), arrow::default_memory_pool(), *opened, 2).ok(),
+  OpenMS::ParquetWriteConfig config;
+  config.row_group_size = 2;
+  require(OpenMS::ArrowIOHelpers::writeTableToParquet(OpenMS::ArrowIOHelpers::tableOfColumns(columns, 5), path.string(), config),
           "write fixture");
-  require((*opened)->Close().ok(), "close fixture");
 }
 } // namespace
 int main(int argc, char** argv)

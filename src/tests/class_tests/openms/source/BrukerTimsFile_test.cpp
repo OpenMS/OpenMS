@@ -32,6 +32,7 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <clocale>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1904,7 +1905,7 @@ START_SECTION([EXTRA] frames that cannot be decoded are reported as ParseError)
   frame_mode.export_mode = BrukerTimsFile::Config::FRAME;
   const std::string d = makeSyntheticTdf(tmp.getPath() + "/corrupt.d", {{1, 0, '+', 0}, {2, 0, '+', 5}, {3, 0, '+', 0}});
 
-  const std::string expected = "Cannot read the Bruker TDF data: Error uncompressing frame";
+  const std::string expected = "Cannot read the Bruker TDF data: Frame 2: error uncompressing frame";
   TEST_EQUAL(hasText(parseErrorOf([&] { f.load(d, exp, frame_mode); }), expected), true)
   TEST_EQUAL(hasText(parseErrorOf([&] { f.load(d, exp); }), expected), true)
   TEST_EQUAL(hasText(parseErrorOf([&] { MSDataStoringConsumer consumer; f.transform(d, &consumer, frame_mode); }), expected), true)
@@ -1915,6 +1916,37 @@ START_SECTION([EXTRA] frames that cannot be decoded are reported as ParseError)
   first_frame.frame_id_max = 1;
   f.load(d, exp, first_frame);
   TEST_EQUAL(exp.size(), 1)
+}
+END_SECTION
+
+START_SECTION([EXTRA] reading a TDF leaves the C locale of the process as it is)
+{
+  // opentims before 1.2.1 set the global locale to "C" while it read the Frames table, and with it the C locale of the
+  // whole process. Every C locale other than "C" shows that, so no decimal-comma locale is needed.
+  const std::string initial = std::setlocale(LC_ALL, nullptr);
+  std::string before;
+  for (const char* name : {"C.UTF-8", "C.utf8", "en_US.UTF-8", ".UTF-8"})
+  {
+    const char* set = std::setlocale(LC_ALL, name);
+    if (set != nullptr && std::string(set) != "C")
+    {
+      before = set;
+      break;
+    }
+  }
+  if (before.empty())
+  {
+    STATUS("no C locale other than \"C\" available: skipped")
+  }
+  else
+  {
+    TempDir tmp;
+    BrukerTimsFile f;
+    MSExperiment exp;
+    f.load(makeSyntheticTdf(tmp.getPath() + "/locale.d", {{1, 0, '+', 0}}), exp);
+    TEST_STRING_EQUAL(std::setlocale(LC_ALL, nullptr), before)
+  }
+  std::setlocale(LC_ALL, initial.c_str());
 }
 END_SECTION
 
@@ -2120,7 +2152,7 @@ START_SECTION([EXTRA] loadDIAStreaming() gives the same MS2 spectra in the same 
   }
 
   // a frame that cannot be decoded is a ParseError, with a team of its own and with the caller's loop
-  const std::string expected_error = "Cannot read the Bruker TDF data: Error uncompressing frame";
+  const std::string expected_error = "Cannot read the Bruker TDF data: Frame 300: error uncompressing frame";
   for (const int threads : {1, 4})
   {
     BrukerTimsFile::Config config;

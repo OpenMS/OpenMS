@@ -50,6 +50,12 @@ namespace OpenMS::OpenDIA
     /// Measured in the first pass (memory sizing only): median spectrum spacing per precursor and the MS2 RT range.
     double cycle_s = 0.0;
     double run_first_rt = 0.0, run_last_rt = 0.0;
+    /// Stage-1 diagnostics of the first pass, reported again by the windowed pass (which skips stage 1). Without them
+    /// (has_stage1_diagnostics false) the windowed result marks them unavailable instead of reporting zeros.
+    bool has_stage1_diagnostics = false;
+    std::size_t stage1_targets = 0, stage1_decoys = 0;
+    std::vector<double> stage1_path_library, stage1_path_run;
+    double stage1_path_excess = 0.0, stage1_window_s = 0.0, stage1_excess_offset_s = 0.0, stage1_excess_sigma_s = 0.0;
   };
 
   /** @brief Fixed settings of the identification-free run calibration. */
@@ -60,11 +66,13 @@ namespace OpenMS::OpenDIA
     double search_im = 0.05; ///< Uncalibrated 1/K0 search half width around the library mobility.
     std::size_t candidates = 10; ///< Local maxima of the summed trace evaluated per precursor.
     std::size_t seed_half_window = 4; ///< Co-elution half window (spectra) before the peak width is measured.
-    // Stage 1: whole-run anchors by paired target-decoy competition (no RT information).
+    // Stage 1: the whole-run RT map from the pooled excess of target over paired-decoy candidates (no per-precursor
+    // decision, no RT information), its selection-free RT spread, then anchors by paired target-decoy competition
+    // within rt_sigma_multiple x spread of that map.
     std::size_t strict_min_fragments = 5; ///< Library fragments a panel precursor needs.
-    double stage1_fdr = 0.05; ///< Paired target-decoy q-value cut for the whole-run anchors.
-    std::size_t mode_bins = 20;
-    double mode_bandwidth_s = 15.0;
+    double stage1_fdr = 0.05; ///< Paired target-decoy q-value cut for the stage-1 anchors.
+    std::size_t map_library_bins = 24; ///< Library-RT bins (quantiles of the panel targets) of the pooled excess map.
+    std::size_t map_run_bins = 120; ///< Run-RT bins of the pooled excess map.
     // Stage 2: identification-free latent peak/no-peak mixture.
     double presence_prior = 0.3; ///< Fixed presence prior pi (v0.13).
     double em_sigma_fraction = 0.07; ///< Fixed Gaussian RT width as a fraction of the run duration (v0.13).
@@ -74,7 +82,13 @@ namespace OpenMS::OpenDIA
     // Stage 3: target-decoy controlled anchors inside the stage-2 window.
     std::size_t min_fragments = 4;
     double min_window_s = 30.0;
-    double anchor_fdr = 0.01;
+    /// Paired target-decoy q-value cut for the anchors. As at stage 1, 5 %: the fits on the anchors (monotone RT map with
+    /// cross-validated rejection, mass and 1/K0 models with a background term) tolerate that share of chance anchors.
+    /// At 1 % the (decoys + 1) / targets estimate needs at least 100 x (d + 1) target winners at a cutoff with d winning
+    /// decoys (targets ranked below a decoy count too: the q-value is the minimum over deeper cutoffs), so at least 100
+    /// before any anchor counts, a floor the panel does not reach on low-load or short-gradient runs that have hundreds
+    /// of anchors at 2-5 %.
+    double anchor_fdr = 0.05;
     // Tolerance multiples of the robust error widths.
     double rt_sigma_multiple = 4.0;
     double ms2_sigma_multiple = 5.0; ///< Unused since the mass tolerance is fitted (MassToleranceFit); kept for the JSON options record.
@@ -114,6 +128,29 @@ namespace OpenMS::OpenDIA
     std::vector<std::array<float, 6>> trace; ///< Fragment intensities per stored spectrum (unused fragments are 0).
   };
 
+  struct CalibrationMemberRecord
+  {
+    std::string precursor_id;
+    std::string partner_precursor_id;
+    double precursor_mz = 0.0;
+    double library_rt = 0.0;
+    double library_im = 0.0;
+    bool is_decoy = false;
+    bool present = false;
+    double candidate_rt = 0.0;
+    double candidate_im = 0.0; ///< Median 1/K0 of the best candidate's apex fragment centroids; 0 without mobility data.
+    double candidate_score = 0.0;
+    double candidate_correlation = 0.0;
+    double candidate_cosine = 0.0;
+    std::size_t candidate_fragments = 0;
+    double anchor_q = 1.0;
+    bool is_anchor = false;
+    bool anchor_used = false;
+    double rt_residual_s = 0.0;
+    std::vector<float> ms2_ppm, ms2_intensity;
+    std::vector<std::int32_t> ms2_fragment, ms2_scan_offset;
+  };
+
   /** @brief Data-driven fragment mass tolerance: signal (two-Gaussian scale mixture) plus uniform background, in ppm. */
   struct MassToleranceFit
   {
@@ -131,6 +168,13 @@ namespace OpenMS::OpenDIA
     std::size_t panel_targets = 0, panel_decoys = 0, pairs = 0;
     std::size_t stage1_targets = 0, stage1_decoys = 0, stage1_kept = 0;
     double stage1_sigma_s = 0.0;
+    double cycle_s = 0.0; ///< Median spectrum spacing of the panel traces: the RT resolution of an apex.
+    /// Pooled excess map (stage 1): knots, total excess on the path, and the window and RT spread of the anchor search.
+    std::vector<double> stage1_path_library, stage1_path_run;
+    double stage1_path_excess = 0.0, stage1_window_s = 0.0, stage1_excess_offset_s = 0.0, stage1_excess_sigma_s = 0.0;
+    /// False only for a windowed pass whose window did not carry the first pass's stage-1 diagnostics: the stage-1
+    /// counts, pooled map and spread above are then unavailable (null in the calibration JSON), not measured zeros.
+    bool stage1_diagnostics = true;
     std::size_t em_iterations = 0;
     bool em_converged = false;
     double em_sigma_s = 0.0; ///< Fixed model width in seconds (em_sigma_fraction x run duration).
@@ -145,14 +189,22 @@ namespace OpenMS::OpenDIA
     // Final models.
     RTMap rt_map;
     double rt_p50_s = 0.0, rt_p95_s = 0.0, rt_p99_s = 0.0;
-    /// RT error of an arbitrary precursor: the Gaussian width of a signal-plus-background fit to all stage-3 target
-    /// winners' residuals to rt_map (background shape from the decoy winners). Not selected for small residuals, unlike
-    /// the anchors behind rt_map.sigma. Equals rt_map.sigma when the fit is not possible.
+    /// RT error of an arbitrary precursor: the Gaussian width of a signal-plus-background fit to the residuals of the
+    /// stage-3 target winners inside the map's support whose score reaches the decoy winners' SPREAD_DECOY_QUANTILE and
+    /// whose residual is within the stage-3 half window. A target's residual is taken to rt_map, an anchor's to the
+    /// held-out map of the other folds where available (the isotonic map interpolates its own anchors). The background
+    /// shape comes from the decoy winners inside the support (their residuals to the stage-3 search centre).
+    /// Selected on score, not for small residuals, unlike the anchors behind rt_map.sigma. Equals rt_map.sigma when the
+    /// fit is not possible.
     double rt_spread_s = 0.0;
     double rt_spread_offset_s = 0.0; ///< Offset of that Gaussian from rt_map (0 when not fitted).
     double rt_spread_share = 0.0; ///< Share of the target winners in the Gaussian (0 when not fitted).
     std::size_t rt_spread_points = 0; ///< Target winners in the fit (0 when not fitted).
     double rt_tolerance_s = 0.0; ///< Half width, rt_sigma_multiple x rt_spread_s.
+    double run_span_s = 0.0; ///< RT span of the run's MS2 spectra.
+    /// rt_tolerance_s / run_span_s. Above WIDE_RT_TOLERANCE_SHARE the RT window is wide and depth is likely lower.
+    double rt_tolerance_run_share = 0.0;
+    static constexpr double WIDE_RT_TOLERANCE_SHARE = 0.25;
     double ms2_offset_ppm = 0.0, ms2_sigma_ppm = 0.0, ms2_tolerance_ppm = 0.0;
     MassToleranceFit ms2_fit; ///< Model behind ms2_tolerance_ppm.
     std::size_t ms2_points = 0;
@@ -162,6 +214,7 @@ namespace OpenMS::OpenDIA
     double im_sigma = 0.0, im_tolerance = 0.0;
     std::size_t im_points = 0;
     std::vector<CalibrationAnchor> anchors;
+    std::vector<CalibrationMemberRecord> members;
 
     /// Library RT to run RT in seconds.
     double runRT(double library_rt) const { return rt_map(library_rt); }
@@ -178,17 +231,23 @@ namespace OpenMS::OpenDIA
     search windows of each of the top six library fragments. No identifications,
     iRT peptides or external RTs are used.
 
-    Stage 1 (DIATraceExtractor concept): strict co-elution anchors over the whole
-    run (fragment Pearson correlation x library cosine), filtered by the per-bin RT
-    mode, give the initial map. Stage 2 (identification-free concept): a latent
+    Stage 1: the RT map from the pooled excess of target over paired-decoy
+    co-elution candidates (fragment Pearson correlation x library cosine) in
+    (library RT, run RT) bins, a monotone path found by dynamic programming with no
+    per-precursor decision. The RT spread of the true peaks about it is fitted on
+    score-selected targets against the decoys as background. Anchors by paired
+    competition within rt_sigma_multiple x spread of the path give the initial map.
+    Stage 2 (identification-free concept): a latent
     peak-versus-no-peak mixture over all candidate peaks of all panel targets,
     weighted by within-precursor score contrast and a Gaussian RT term around the
-    current monotone map, refines the map and estimates its RT spread. Stage 3:
-    targets and their paired decoys are rescored inside max(4 sigma, min_window)
-    of that map; paired target-decoy competition selects anchors at anchor_fdr,
+    current monotone map, gives a smooth map that the JSON records (diagnostic).
+    Stage 3: targets and their paired decoys are rescored inside
+    max(rt_sigma_multiple x RT spread, min_window) of the initial map; paired
+    target-decoy competition selects anchors at anchor_fdr,
     ranking each member by the evidence of its co-elution score (-log of its
     upper-tail p-value among the panel's decoy scores) plus the log-likelihood
-    ratio of its apex RT residual under a Gaussian of the stage-1 spread against a
+    ratio of its apex RT residual under a Gaussian of the RT spread (the stage-1 fit
+    again, about the initial map) against a
     uniform over the window. The score alone stops separating targets from decoys
     when decoys match background as often as targets do (predicted decoys); a
     chance peak's RT is uniform over the window, a target's is near the map.
@@ -338,6 +397,11 @@ namespace OpenMS::OpenDIA
 
   /// Write @p result as JSON (units in keys) to @p out.
   void writeCalibrationJSON(const CalibrationResult& result, const CalibrationOptions& options, std::ostream& out);
+
+  /// Write one row per panel member of @p result to the Parquet file @p path, with @p calibration_json (the output of
+  /// writeCalibrationJSON() for the options of the successful pass) in the footer.
+  void writeCalibrationParquet(const CalibrationResult& result, const std::string& calibration_json,
+                               const std::string& run_file_name, const std::string& path);
 
   /** @brief Models read back from a calibration JSON written by writeCalibrationJSON(). */
   struct CalibrationRT

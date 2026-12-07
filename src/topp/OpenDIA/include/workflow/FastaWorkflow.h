@@ -1,7 +1,10 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
+// --------------------------------------------------------------------------
 #pragma once
 
 #include <library/preparation/FastaLibrary.h>
@@ -14,7 +17,10 @@
 
 namespace OpenMS::OpenDIA
 {
-  /// Settings of a FASTA library (PLAN_FASTA).
+  /// Default FastaLibraryOptions::survey_runs (0 = every run). A subset is opt-in: on small run sets every subset tested lost identifications.
+  constexpr std::size_t SURVEY_RUNS_DEFAULT = 0;
+
+  /// Settings of a FASTA library.
   struct FastaLibraryOptions
   {
     std::string fasta;
@@ -25,13 +31,29 @@ namespace OpenMS::OpenDIA
     std::size_t prefilter_pairs = 0;               ///< K: pairs kept by the survey (0 = no prefilter).
     std::size_t panel_pairs = 40000;               ///< Calibration panel pairs of the survey library.
     bool survey_only = false;                      ///< Stop after the survey statistics (design stage).
+    /// Runs the survey searches, in surveyOrder() (0 = every run). A run that cannot be surveyed is replaced by the next.
+    std::size_t survey_runs = SURVEY_RUNS_DEFAULT;
     /// Also write a survey-features TSV file with the survey stem, containing the best survey candidate's features per precursor and run.
     bool survey_features = false;
   };
 
+  /**
+    @brief The order in which the survey takes @p runs: by FNV-1a of the file name (a fixed pseudo-random order that
+    does not depend on the input order or the directory), ties by input position. Returns input positions.
+  */
+  std::vector<std::size_t> surveyOrder(const std::vector<std::string>& runs);
+
+  /**
+    @brief Calls @p survey(r) for the runs in surveyOrder() until min(@p survey_runs, runs) calls returned (0 = every run).
+    A call that throws RunDataError is reported to @p failed and the next run replaces it. If no run could be surveyed,
+    the last RunDataError is rethrown. Other exceptions pass through. Returns the number of surveyed runs.
+  */
+  std::size_t surveyRuns(const std::vector<std::string>& runs, std::size_t survey_runs, const std::function<void(std::size_t)>& survey,
+                         const std::function<void(std::size_t, const RunDataError&)>& failed);
+
   struct FastaLibraryPaths
   {
-    std::string candidates;   ///< Survey library: every pair, top 6 predicted fragments (may be absent with K = 0).
+    std::string candidates;   ///< Survey library: every pair, top surveyFragments() predicted fragments (may be absent with K = 0).
     std::string survey;       ///< Survey statistics TSV (empty without prefilter).
     std::string library;      ///< Final library (N fragments), empty with survey_only.
     std::string search;       ///< Final search library (top 6), empty with survey_only.

@@ -23,9 +23,11 @@ set(my_sources
 ## tool framework (OpenMS_CLI_FOUND; a TOPP-style tool requests COMPONENTS CLI) and,
 ## with COMPONENTS GUI, OpenMS::OpenMS_GUI of the GUI layer (OpenMS-TOPP-GUI) when that
 ## is installed into the same prefix; its OpenMSGUI package also finds the Qt6 modules.
+## COMPONENTS TestFramework provides the class-test framework of OpenMS for the class
+## tests of this project (OpenMS::OpenMSTestSupport, OpenMS::OpenMSTestFramework).
 ## Select an installation with -DOpenMS_DIR=<prefix>/lib/cmake/OpenMS
 ## (<prefix>/CMake on Windows) or by adding <prefix> to CMAKE_PREFIX_PATH.
-find_package(OpenMS CONFIG REQUIRED COMPONENTS CLI OPTIONAL_COMPONENTS GUI)
+find_package(OpenMS CONFIG REQUIRED COMPONENTS CLI TestFramework OPTIONAL_COMPONENTS GUI)
 message(STATUS "Found OpenMS ${OpenMS_VERSION} at ${OpenMS_DIR}")
 
 #------------------------------------------------------------------------------
@@ -34,18 +36,41 @@ message(STATUS "Found OpenMS ${OpenMS_VERSION} at ${OpenMS_DIR}")
 ## installation (core_only/ covers a core-only one), so it checks what the package
 ## promises before using it. A plain consumer project does not need this block.
 
-## the CLI layer of the full installation was found ...
+## the CLI layer and the class-test framework of the full installation were found ...
 if(NOT OpenMS_CLI_FOUND)
   message(FATAL_ERROR "OpenMSConfig.cmake found the required CLI component without setting OpenMS_CLI_FOUND")
 endif()
+if(NOT OpenMS_TestFramework_FOUND)
+  message(FATAL_ERROR "OpenMSConfig.cmake found the required TestFramework component without setting OpenMS_TestFramework_FOUND")
+endif()
 ## ... the libraries are namespaced imported targets ...
-foreach(_target IN ITEMS OpenMS::OpenMS OpenMS::OpenSwathAlgo OpenMS::OpenMS_CLI)
+foreach(_target IN ITEMS OpenMS::OpenMS OpenMS::OpenSwathAlgo OpenMS::OpenMS_CLI
+                         OpenMS::OpenMSTestFramework OpenMS::OpenMSTestSupport)
   if(NOT TARGET ${_target})
     message(FATAL_ERROR "OpenMSConfig.cmake did not provide the target ${_target}")
   endif()
   get_target_property(_imported ${_target} IMPORTED)
   if(NOT _imported)
     message(FATAL_ERROR "${_target} is not an imported target")
+  endif()
+endforeach()
+## ... the class-test framework exists under the OpenMS:: namespace only, and the test
+## setup is compiled from the installed source into each test, not taken from an archive
+## (from which the linker would drop it: it exports no name anyone references) ...
+foreach(_leaked IN ITEMS OpenMSTestFramework OpenMSTestSupport)
+  if(TARGET ${_leaked})
+    message(FATAL_ERROR "OpenMSConfig.cmake leaked the un-namespaced test-framework target ${_leaked}")
+  endif()
+endforeach()
+get_target_property(_support_type OpenMS::OpenMSTestSupport TYPE)
+get_target_property(_support_sources OpenMS::OpenMSTestSupport INTERFACE_SOURCES)
+if(NOT _support_type STREQUAL "INTERFACE_LIBRARY" OR NOT _support_sources MATCHES "OpenMSTestSupport\\.cpp$")
+  message(FATAL_ERROR "OpenMS::OpenMSTestSupport is not an interface target compiling the test setup "
+                      "(TYPE ${_support_type}, INTERFACE_SOURCES ${_support_sources})")
+endif()
+foreach(_source IN LISTS _support_sources)
+  if(NOT EXISTS "${_source}")
+    message(FATAL_ERROR "OpenMS::OpenMSTestSupport names the source ${_source}, which the installation lacks")
   endif()
 endforeach()
 ## ... the un-namespaced names of earlier releases remain as aliases ...
@@ -133,6 +158,30 @@ elseif(OpenMS_GUI_FOUND AND NOT TARGET OpenMS::OpenMS_GUI)
   message(FATAL_ERROR "OpenMSConfig.cmake reports the GUI component without providing OpenMS::OpenMS_GUI")
 endif()
 
+## The build settings of OpenMS (part of the core layer, named by OPENMS_BUILD_SETTINGS_FILE and
+## not included by find_package()): a project that compiles the way OpenMS does includes them,
+## which checks the compiler against the minimums of OpenMS and provides the functions that give
+## a target the compiler flags of OpenMS (and add_asan_to_target(), which they use).
+if(NOT OPENMS_BUILD_SETTINGS_FILE OR NOT EXISTS "${OPENMS_BUILD_SETTINGS_FILE}")
+  message(FATAL_ERROR "find_package(OpenMS) did not name its build settings "
+                      "(OPENMS_BUILD_SETTINGS_FILE: '${OPENMS_BUILD_SETTINGS_FILE}')")
+endif()
+if(COMMAND openms_add_executable_compiler_flags)
+  message(FATAL_ERROR "find_package(OpenMS) included the build settings, which a project opts into")
+endif()
+include("${OPENMS_BUILD_SETTINGS_FILE}")
+foreach(_command IN ITEMS openms_add_compiler_flags openms_add_library_compiler_flags
+                          openms_add_executable_compiler_flags add_asan_to_target)
+  if(NOT COMMAND ${_command})
+    message(FATAL_ERROR "the build settings of OpenMS (${OPENMS_BUILD_SETTINGS_FILE}) did not provide ${_command}()")
+  endif()
+endforeach()
+foreach(_var IN ITEMS OPENMS_MIN_GCC OPENMS_MIN_CLANG OPENMS_MIN_APPLECLANG OPENMS_MIN_MSVC_VERSION)
+  if(NOT ${_var})
+    message(FATAL_ERROR "the build settings of OpenMS (${OPENMS_BUILD_SETTINGS_FILE}) did not set ${_var}")
+  endif()
+endforeach()
+
 #------------------------------------------------------------------------------
 ## library with additional classes from above
 add_library(my_custom_lib STATIC ${my_sources})
@@ -154,8 +203,79 @@ endforeach(i)
 ## tool framework OpenMS::OpenMS_CLI (which carries OpenMS::OpenMS transitively).
 add_executable(TestExternalCodeCLI TestExternalCodeCLI.cpp)
 target_link_libraries(TestExternalCodeCLI OpenMS::OpenMS_CLI)
+## ... compiled with the flags of OpenMS, from its build settings (included above)
+openms_add_executable_compiler_flags(TestExternalCodeCLI)
 add_test(TestExternalCodeCLI TestExternalCodeCLI -greeting "hello from OpenMS_CLI")
 set_tests_properties(TestExternalCodeCLI PROPERTIES PASS_REGULAR_EXPRESSION "hello from OpenMS_CLI")
+
+## A registered TOPP tool of an external project. Requesting the component CLI also
+## provides the TOPP tool macros of the package (OpenMSToolMacros.cmake): the tool is
+## declared with openms_topp_tool(), and the registry ToolHandler lists it from is written
+## by openms_write_tool_registry() and installed by openms_install_tool_registry() into the
+## directory the OpenMS installation keeps its own registries in (OPENMS_TOOL_REGISTRY_DESTINATION,
+## share/OpenMS/TOOLS by default), where an installed tool finds it next to them.
+## Here the tool runs from the build tree, so the test points ToolHandler at the registry
+## of this build with OPENMS_TOOL_REGISTRY_PATH; it starts only when that registry lists it
+## (TOPPBase refuses an unregistered tool) and checks the category it is listed in.
+foreach(_command IN ITEMS openms_reset_topp_tools openms_topp_tool openms_write_tool_registry
+                          openms_install_tool_registry)
+  if(NOT COMMAND ${_command})
+    message(FATAL_ERROR "find_package(OpenMS COMPONENTS CLI) did not provide the TOPP tool macro ${_command}() "
+                        "(OPENMS_TOOL_MACROS_FILE: '${OPENMS_TOOL_MACROS_FILE}')")
+  endif()
+endforeach()
+if(NOT OPENMS_TOOL_REGISTRY_DESTINATION)
+  message(FATAL_ERROR "find_package(OpenMS) did not set OPENMS_TOOL_REGISTRY_DESTINATION")
+endif()
+## ... which is where the installation keeps the registry of OpenMS itself
+if(OpenMS_BUILD_TOPP_TOOLS AND NOT IS_ABSOLUTE "${OPENMS_TOOL_REGISTRY_DESTINATION}")
+  string(LENGTH "/${OPENMS_TOOL_REGISTRY_DESTINATION}" _tail_length)
+  string(LENGTH "${OPENMS_DATA_DIR}/TOOLS" _length)
+  if(_length GREATER_EQUAL _tail_length)
+    math(EXPR _tail_start "${_length} - ${_tail_length}")
+    string(SUBSTRING "${OPENMS_DATA_DIR}/TOOLS" ${_tail_start} -1 _tail)
+  else()
+    set(_tail "")
+  endif()
+  if(NOT _tail STREQUAL "/${OPENMS_TOOL_REGISTRY_DESTINATION}" OR NOT EXISTS "${OPENMS_DATA_DIR}/TOOLS/OpenMS.tsv")
+    message(FATAL_ERROR "OPENMS_TOOL_REGISTRY_DESTINATION (${OPENMS_TOOL_REGISTRY_DESTINATION}) is not where the "
+                        "installation keeps the registry of OpenMS (${OPENMS_DATA_DIR}/TOOLS/OpenMS.tsv)")
+  endif()
+endif()
+set(_tool_registry_dir "${PROJECT_BINARY_DIR}/share/OpenMS/TOOLS")
+set(_tool_registry "${_tool_registry_dir}/OpenMS-ExternalCodeTest.tsv")
+openms_reset_topp_tools()
+openms_topp_tool(TestExternalCodeTool "Utilities")
+openms_write_tool_registry("${_tool_registry}")
+openms_install_tool_registry("${_tool_registry}" COMPONENT tool_registry)
+add_executable(TestExternalCodeTool TestExternalCodeTool.cpp)
+target_link_libraries(TestExternalCodeTool OpenMS::OpenMS_CLI)
+add_test(TestExternalCodeTool TestExternalCodeTool -category Utilities)
+set_tests_properties(TestExternalCodeTool PROPERTIES
+  ENVIRONMENT "OPENMS_TOOL_REGISTRY_PATH=${_tool_registry_dir}"
+  PASS_REGULAR_EXPRESSION "TestExternalCodeTool is registered in the category Utilities")
+## the installed registry: where openms_install_tool_registry() puts it by default, as written,
+## in a scratch prefix emptied first (an absolute destination, from an OpenMS configured with an
+## absolute INSTALL_SHARE_DIR, ignores the prefix, so it is not installed there)
+if(IS_ABSOLUTE "${OPENMS_TOOL_REGISTRY_DESTINATION}")
+  message(STATUS "OPENMS_TOOL_REGISTRY_DESTINATION is absolute (${OPENMS_TOOL_REGISTRY_DESTINATION}): "
+                 "the installation of the registry is not tested")
+else()
+  set(_tool_registry_prefix "${PROJECT_BINARY_DIR}/tool-registry-prefix")
+  add_test(NAME TestExternalCodeToolRegistryClean
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${_tool_registry_prefix}")
+  add_test(NAME TestExternalCodeToolRegistryInstall
+    COMMAND ${CMAKE_COMMAND} --install "${PROJECT_BINARY_DIR}"
+            --prefix "${_tool_registry_prefix}" --component tool_registry)
+  add_test(NAME TestExternalCodeToolRegistryInstalled
+    COMMAND ${CMAKE_COMMAND} -E compare_files
+            "${_tool_registry_prefix}/${OPENMS_TOOL_REGISTRY_DESTINATION}/OpenMS-ExternalCodeTest.tsv"
+            "${_tool_registry}")
+  set_tests_properties(TestExternalCodeToolRegistryClean PROPERTIES FIXTURES_SETUP tool_registry_clean)
+  set_tests_properties(TestExternalCodeToolRegistryInstall PROPERTIES
+    FIXTURES_REQUIRED tool_registry_clean FIXTURES_SETUP tool_registry_installed)
+  set_tests_properties(TestExternalCodeToolRegistryInstalled PROPERTIES FIXTURES_REQUIRED tool_registry_installed)
+endif()
 
 ## OSWPQ storage must build against installed public headers, with no Arrow
 ## target or source-tree include directory.
@@ -165,6 +285,14 @@ add_test(TestExternalCodeOSWParquet TestExternalCodeOSWParquet)
 
 ## Enable testing - for Nightly Build log
 add_test(TestExternalCode TestExternalCode)
+
+## A class test of this project's own code, written with the class-test framework of OpenMS
+## (START_TEST, TEST_EQUAL, ...). OpenMS::OpenMSTestSupport links the framework and
+## OpenMS::OpenMS and compiles the OpenMS test setup (fixed unique-ID seed, OpenMS exception
+## names in failure reports) into the test, which checks that it ran.
+add_executable(ExampleLibraryFile_test ExampleLibraryFile_test.cpp)
+target_link_libraries(ExampleLibraryFile_test my_custom_lib OpenMS::OpenMSTestSupport)
+add_test(ExampleLibraryFile_test ExampleLibraryFile_test)
 
 ## A WITH_ONNX installation ships the PeptDeep inference classes and their ONNX
 ## models under OPENMS_DATA_DIR/models, and the ONNX Runtime library among its
@@ -187,7 +315,8 @@ endif()
 ## dependencies OpenMS was built against) through PATH. OpenMSConfig.cmake
 ## tells us where the OpenMS libraries were installed.
 if(WIN32)
-  foreach(_test IN ITEMS TestExternalCode TestExternalCodeCLI TestExternalCodePeptDeep TestExternalCodeOSWParquet)
+  foreach(_test IN ITEMS TestExternalCode TestExternalCodeCLI TestExternalCodeTool TestExternalCodePeptDeep
+                         TestExternalCodeOSWParquet ExampleLibraryFile_test)
     if(TEST ${_test})
       set_property(TEST ${_test} APPEND PROPERTY
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${OPENMS_LIB_DIR}")

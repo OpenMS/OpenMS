@@ -385,6 +385,24 @@ if (TARGET ThermoRawFile_test AND WITH_THERMO_RAW AND THERMO_ASCEND_TEST_DATA)
     THERMO_ASCEND_TEST_DATA="${_thermo_ascend_test_data}")
 endif()
 
+# Optional real SCIEX TripleTOF SWATH run (SCIEX_WIFF_TEST_DATA, .wiff with its .wiff.scan
+# next to it) and an mzML conversion of it (SCIEX_WIFF_MZML_TEST_DATA); both are declared
+# in the top-level CMakeLists.txt. The .wiff alone enables a load-and-sanity-check section;
+# the comparison against the mzML needs both. Sections whose data is unset are skipped.
+if (TARGET SciexWiffFile_test AND WITH_SCIEX_WIFF AND SCIEX_WIFF_TEST_DATA)
+  # Normalize native (Windows) paths before embedding them as C++ string literals.
+  file(TO_CMAKE_PATH "${SCIEX_WIFF_TEST_DATA}" _sciex_wiff_test_data)
+  target_compile_definitions(SciexWiffFile_test PRIVATE
+    SCIEX_WIFF_TEST_DATA="${_sciex_wiff_test_data}")
+  if (SCIEX_WIFF_MZML_TEST_DATA)
+    file(TO_CMAKE_PATH "${SCIEX_WIFF_MZML_TEST_DATA}" _sciex_wiff_mzml_test_data)
+    target_compile_definitions(SciexWiffFile_test PRIVATE
+      SCIEX_WIFF_MZML_TEST_DATA="${_sciex_wiff_mzml_test_data}")
+  endif()
+  # a full SWATH run is a few GB of .wiff.scan
+  set_tests_properties(SciexWiffFile_test PROPERTIES TIMEOUT 1200)
+endif()
+
 foreach(_thermo_test ${_thermo_raw_tests})
   if (TARGET ${_thermo_test} AND WITH_THERMO_RAW AND
       (THERMO_RAW_TEST_DATA OR (_thermo_test STREQUAL "ThermoRawFile_test" AND

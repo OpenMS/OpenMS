@@ -134,6 +134,9 @@ option(ENABLE_OPENTIMS_TESTS "Download Bruker test data for opentims integration
 # architecture-neutral IL, and only the bridge around them is compiled per target.
 option(WITH_THERMO_RAW "Build with Thermo RAW file reading support via openms-thermo-bridge" ON)
 option(ENABLE_THERMO_RAW_TESTS "Download Thermo RAW test data for integration tests" OFF)
+# The SCIEX .wiff reader (TripleTOF SWATH) has no third-party dependency: it is built on
+# OpenMS's own Compound File Binary reader, so it is ON on every platform.
+option(WITH_SCIEX_WIFF "Build with native SCIEX .wiff (TripleTOF SWATH) reading support" ON)
 option(ENABLE_THERMO_FAIMS_DIA_TESTS "Download Thermo FAIMS-DIA test data for integration tests" OFF)
 option(ENABLE_THERMO_ASCEND_TESTS "Download Thermo Orbitrap Ascend test data (scan trailers that leave out fields) for integration tests" OFF)
 option(ENABLE_FAIMS_DDA_TESTS "Download FAIMS-DDA test data (mzML) for integration tests" OFF)
@@ -305,6 +308,25 @@ if (FAIMS_DDA_TEST_DATA AND NOT EXISTS "${FAIMS_DDA_TEST_DATA}")
     "FAIMS_DDA_TEST_DATA does not exist: ${FAIMS_DDA_TEST_DATA}")
 endif()
 
+# Optional SCIEX TripleTOF SWATH fixtures: SCIEX_WIFF_TEST_DATA is a local .wiff file (its
+# .wiff.scan must lie next to it), which SciexWiffFile_test and the pyOpenMS tests load and
+# sanity-check; SCIEX_WIFF_MZML_TEST_DATA is an mzML conversion of the same run, which
+# SciexWiffFile_test additionally compares the native reader against (it needs both).
+# There is no download; both are only used when set.
+set(SCIEX_WIFF_TEST_DATA "${SCIEX_WIFF_TEST_DATA}" CACHE FILEPATH
+    "Path to a SCIEX TripleTOF SWATH .wiff file (with .wiff.scan next to it) for integration testing")
+set(SCIEX_WIFF_MZML_TEST_DATA "${SCIEX_WIFF_MZML_TEST_DATA}" CACHE FILEPATH
+    "Path to an mzML conversion of SCIEX_WIFF_TEST_DATA to compare the native reader against")
+foreach(_sciex_var SCIEX_WIFF_TEST_DATA SCIEX_WIFF_MZML_TEST_DATA)
+  if (${_sciex_var} AND NOT EXISTS "${${_sciex_var}}")
+    message(FATAL_ERROR "${_sciex_var} does not exist: ${${_sciex_var}}")
+  endif()
+endforeach()
+if (SCIEX_WIFF_TEST_DATA AND NOT WITH_SCIEX_WIFF)
+  message(WARNING
+    "SCIEX_WIFF_TEST_DATA is set but WITH_SCIEX_WIFF=OFF; the SCIEX .wiff integration tests will not run.")
+endif()
+
 #------------------------------------------------------------------------------
 # Extend module path with our modules
 # (create an empty list if CMAKE_MODULE_PATH does not exist)
@@ -465,7 +487,9 @@ include(cmake/min_compiler_versions.cmake)
 # package needs to compile against OpenMS is a usage requirement of the library
 # targets (target_compile_features/definitions/options with PUBLIC or INTERFACE
 # scope), which the exported targets in OpenMSTargets.cmake carry;
-# OpenMSConfig.cmake exports no flag variables.
+# OpenMSConfig.cmake exports no flag variables. A project that wants the flags of the
+# OpenMS build itself (an add-on such as OpenMS-TOPP-GUI) includes this file, as installed
+# with the package, through OPENMS_BUILD_SETTINGS_FILE (cmake/OpenMSBuildSettings.cmake).
 include(cmake/compiler_flags.cmake)
 
 # Visibility settings
@@ -631,7 +655,11 @@ set(OPENMS_WIN32_DLL_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 # The TOPP tool registry is generated (cmake/topp_tool_macros.cmake) rather than checked in,
 # so it lives in the build tree, not in the source share/ directory. It is installed into
 # the share component like the rest of share/OpenMS; a build tree that was never installed
-# is what OPENMS_BUILD_TOOL_REGISTRY_PATH in config.h points ToolHandler at.
+# is what OPENMS_BUILD_TOOL_REGISTRY_PATH in openms_data_path.h points ToolHandler at. The
+# same macros are installed with the CMake package for projects built against it
+# (OpenMSToolMacros.cmake, cmake/export_macros.cmake). A build against an installed library
+# (OPENMS_USE_INSTALLED_LIBRARY) gets them from there again when it finds that library (of
+# exactly this version) with COMPONENTS CLI, which redefines the same functions.
 include(${PROJECT_SOURCE_DIR}/cmake/topp_tool_macros.cmake)
 set(OPENMS_TOOL_REGISTRY_BUILD_DIR "${OPENMS_HOST_BINARY_DIRECTORY}/share/OpenMS/TOOLS")
 set(OPENMS_TOOL_REGISTRY_BUILD_FILE "${OPENMS_TOOL_REGISTRY_BUILD_DIR}/OpenMS.tsv")

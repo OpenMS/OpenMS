@@ -1,19 +1,20 @@
 Vendor Formats
 ==============
 
-pyOpenMS reads two vendor formats directly, without a conversion to :term:`mzML`: Thermo Fisher
-``.raw`` files and Bruker timsTOF ``.d`` directories. The pyOpenMS wheels include both readers.
-A pyOpenMS built from source has them only if OpenMS was built with ``WITH_THERMO_RAW`` and
-``WITH_OPENTIMS`` (the default), so code that may run on such a build should check for them:
+pyOpenMS reads three vendor formats directly, without a conversion to :term:`mzML`: Thermo Fisher
+``.raw`` files, Bruker timsTOF ``.d`` directories and SCIEX TripleTOF SWATH ``.wiff`` files. The
+pyOpenMS wheels include all three readers. A pyOpenMS built from source has them only if OpenMS was
+built with ``WITH_THERMO_RAW``, ``WITH_OPENTIMS`` and ``WITH_SCIEX_WIFF`` (the default), so code that
+may run on such a build should check for them:
 
 .. code-block:: python
     :linenos:
 
     import pyopenms as oms
 
-    print(hasattr(oms, "ThermoRawFile"), hasattr(oms, "BrukerTimsFile"))
+    print(hasattr(oms, "ThermoRawFile"), hasattr(oms, "BrukerTimsFile"), hasattr(oms, "SciexWiffFile"))
 
-The examples below read ``my_run.raw`` and ``my_run.d``; use one of your own files instead.
+The examples below read ``my_run.raw``, ``my_run.d`` and ``my_run.wiff``; use one of your own files instead.
 
 Thermo Fisher .raw
 ******************
@@ -138,3 +139,61 @@ the SDK with the run's latest calibration state only, so it is used only when th
 requested: for a run with calibration states read with ``config.calibration_state = 0`` (the
 calibration of the acquisition) or an older state, OpenMS uses its own calibration models instead, and
 the log says so.
+
+SCIEX .wiff (TripleTOF SWATH)
+*****************************
+
+:py:class:`~.SciexWiffFile` reads the ``.wiff`` files of SCIEX TripleTOF instruments that were
+acquired in SWATH (DIA) mode. The spectra themselves are stored in a second file, the ``.wiff.scan``,
+which must lie next to the ``.wiff`` file under the same name (``my_run.wiff`` and
+``my_run.wiff.scan``). No SCIEX software or runtime is needed:
+
+.. code-block:: python
+    :linenos:
+
+    reader = oms.SciexWiffFile()
+    print(reader.scanFilePath("my_run.wiff"))  # my_run.wiff.scan
+    exp = oms.MSExperiment()
+    reader.load("my_run.wiff", exp)
+
+The experiment holds the :term:`MS1` and SWATH :term:`MS2` spectra in the order in which they were
+acquired. The precursor of each :term:`MS2` spectrum is the centre of its SWATH window, with the
+isolation window offsets set to half its width, as it was acquired, and the activation method
+beam-type collision-induced dissociation (``Precursor.ActivationMethod.HCD``, MS:1000422, as msconvert writes it
+for these instruments). The native IDs have the form ``sample=1 period=1 cycle=<c> experiment=<e>``, as
+with msconvert.
+
+OpenSWATH reads these windows as they are, but SCIEX SWATH methods usually let neighbouring windows
+overlap (typically by about 1 Th), which ``OpenSwathWorkflow`` refuses by default ("Extraction windows
+overlap"). When all neighbouring windows overlap by the same amount, pass that overlap as
+``-min_upper_edge_dist`` (e.g. ``-min_upper_edge_dist 1`` for an overlap of 1 Th; ``-force`` is then
+not needed): the extraction of each window then ends that far below its upper edge, where the next
+window begins, and precursors within that distance of the upper edge of the highest window are not
+extracted at all. When that matters, or when the overlaps differ, give non-overlapping extraction
+windows with ``-swath_windows_file`` instead.
+
+The time-of-flight profile data are always centroided. The centroider is the one of the `andes
+<https://github.com/bigbio/andes>`_ project, from which the reader is ported; the intensity of a peak
+is the area of its profile peak, so it differs from the intensities that SCIEX software (and msconvert
+with vendor peak picking) report. The ``total ion current`` meta value of a spectrum is the total ion
+current the instrument recorded, not the sum of the centroid intensities, so the two are on different
+scales (on a PXD030304 run the recorded value was a few hundred times the sum). An isolated profile
+sample, a single time-of-flight bin with no other signal next to it (mostly a single ion), gives no
+centroid, as in andes: on a PXD030304 run such samples hold about 42% of the :term:`MS2` and 5% of the
+:term:`MS1` detector counts, which no peak of the output represents, so very weak fragments can be
+missing. ``transform`` streams the spectra to a consumer instead of loading
+them all, and :py:class:`~.FileHandler` reads ``.wiff`` files like any other format.
+``SciexWiffFile.isWiff(path)`` is a cheap check, reading no more than the first bytes, whether a path
+has the ``.wiff`` extension and is a Compound File Binary (OLE2) container. It does not guarantee that
+``load`` succeeds: that still fails, for example, for a data-dependent run, a missing ``.wiff.scan`` file
+or a truncated container.
+
+Only single-sample, single-period ``.wiff`` files are read. A ``.wiff`` file that holds several
+samples (or several acquisition periods), or whose ``.wiff.scan`` holds data beyond its scan index,
+is refused with an error instead of being converted silently with only its first sample: convert
+it with msconvert, which writes each sample to its own mzML file. A scan index that does not match the
+``.wiff.scan`` file or the acquisition cycle (a sign of a missing entry, after which every scan would
+be assigned to the wrong SWATH window) is refused as well.
+
+Not supported are data-dependent (IDA) runs, triple quadrupole and QTRAP data, ZenoTOF ``.wiff2``
+files and compressed ``.wiff`` files; convert them with msconvert.

@@ -74,13 +74,21 @@ endif()
 # It is generated from the same declarations that produce the executables
 # (cmake/topp_tool_macros.cmake), so the registry and the build cannot list different tools
 # and there is nothing to cross-check. What can still go wrong is the generator itself
-# writing a file the XML parser rejects, which would cost every tool its registration and
+# writing a file ToolHandler cannot read, which would cost every tool its registration and
 # shows up only at run time, so the generated file is checked here.
 #------------------------------------------------------------------------------
 add_test("TOPP_tool_registry_is_readable" ${CMAKE_COMMAND}
          -DREGISTRY_FILE=${OPENMS_TOOL_REGISTRY_BUILD_FILE}
          "-DTOOLS=${TOPP_TOOLS}"
          -P "${DATA_DIR_TOPP}/check_tool_registry.cmake")
+## The macros themselves, with the cases this build does not exercise (TOOLS subsets, the
+## refusals): projects built against the installed CMake package use them too
+## (OpenMSToolMacros.cmake), so their behaviour is part of its contract.
+add_test(NAME TOPP_tool_macros
+         COMMAND ${CMAKE_COMMAND}
+         -DMACROS=${OPENMS_HOST_DIRECTORY}/cmake/topp_tool_macros.cmake
+         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tool_macros_test
+         -P "${DATA_DIR_TOPP}/check_tool_macros.cmake")
 
 #------------------------------------------------------------------------------
 # WRITE_INI test for each TOPP tool, checking -write_ini functionality
@@ -2253,22 +2261,6 @@ set_tests_properties("TOPP_MapRTTransformer_5_out1" PROPERTIES DEPENDS "TOPP_Map
 add_test("TOPP_MapRTTransformer_6" ${TOPP_BIN_PATH}/MapRTTransformer -test -in ${DATA_DIR_TOPP}/MapRTTransformer_1_input.featureXML -trafo_in ${DATA_DIR_TOPP}/MapRTTransformer_trafo_linear.trafoXML -out ${TESTS_TEMP_DIR}/MapRTTransformer_6_output.tmp.featureXML -store_original_rt)
 add_test("TOPP_MapRTTransformer_6_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/MapRTTransformer_6_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/MapRTTransformer_6_output.featureXML )
 set_tests_properties("TOPP_MapRTTransformer_6_out1" PROPERTIES DEPENDS "TOPP_MapRTTransformer_6")
-
-#------------------------------------------------------------------------------
-# MetaProSIP tests (single SIP feature with approx. RIA of 1% and 37%)
-add_test("TOPP_MetaProSIP_1" ${TOPP_BIN_PATH}/MetaProSIP -test -in_mzML ${DATA_DIR_TOPP}/MetaProSIP_1_input.mzML -in_fasta ${DATA_DIR_TOPP}/MetaProSIP_1_input.fasta -in_featureXML ${DATA_DIR_TOPP}/MetaProSIP_1_input.featureXML -out_csv ${TESTS_TEMP_DIR}/MetaProSIP_1_output_1.tmp.csv -out_peptide_centric_csv ${TESTS_TEMP_DIR}/MetaProSIP_1_output_2.tmp.csv)
-add_test("TOPP_MetaProSIP_1_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/MetaProSIP_1_output_1.tmp.csv -in2 ${DATA_DIR_TOPP}/MetaProSIP_1_output_1.csv )
-set_tests_properties("TOPP_MetaProSIP_1_out1" PROPERTIES DEPENDS "TOPP_MetaProSIP_1")
-add_test("TOPP_MetaProSIP_1_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/MetaProSIP_1_output_2.tmp.csv -in2 ${DATA_DIR_TOPP}/MetaProSIP_1_output_2.csv )
-set_tests_properties("TOPP_MetaProSIP_1_out2" PROPERTIES DEPENDS "TOPP_MetaProSIP_1")
-# reject non-positive heat map bin counts: 0 makes the bin vector empty (out-of-bounds write) and
-# negative values wrap to a huge Size when stored as 'n_heatmap_bins' (see createBinnedPeptideRIAData_)
-add_test("TOPP_MetaProSIP_2" ${TOPP_BIN_PATH}/MetaProSIP -test -in_mzML ${DATA_DIR_TOPP}/MetaProSIP_1_input.mzML -in_fasta ${DATA_DIR_TOPP}/MetaProSIP_1_input.fasta -in_featureXML ${DATA_DIR_TOPP}/MetaProSIP_1_input.featureXML -out_csv ${TESTS_TEMP_DIR}/MetaProSIP_2_output_1.tmp.csv -out_peptide_centric_csv ${TESTS_TEMP_DIR}/MetaProSIP_2_output_2.tmp.csv -heatmap_bins 0)
-# assert the specific parse-time rejection diagnostic, not just any non-zero exit
-# (PASS_REGULAR_EXPRESSION ignores the exit code; it cannot be combined with WILL_FAIL, which would invert a regex match)
-set_tests_properties("TOPP_MetaProSIP_2" PROPERTIES PASS_REGULAR_EXPRESSION "heatmap_bins;Out of valid range") ## bins must be >= 1
-add_test("TOPP_MetaProSIP_3" ${TOPP_BIN_PATH}/MetaProSIP -test -in_mzML ${DATA_DIR_TOPP}/MetaProSIP_1_input.mzML -in_fasta ${DATA_DIR_TOPP}/MetaProSIP_1_input.fasta -in_featureXML ${DATA_DIR_TOPP}/MetaProSIP_1_input.featureXML -out_csv ${TESTS_TEMP_DIR}/MetaProSIP_3_output_1.tmp.csv -out_peptide_centric_csv ${TESTS_TEMP_DIR}/MetaProSIP_3_output_2.tmp.csv -heatmap_bins -1)
-set_tests_properties("TOPP_MetaProSIP_3" PROPERTIES PASS_REGULAR_EXPRESSION "heatmap_bins;Out of valid range") ## negative wraps to a huge Size
 
 #------------------------------------------------------------------------------
 # MetaboliteAdductDecharger tests

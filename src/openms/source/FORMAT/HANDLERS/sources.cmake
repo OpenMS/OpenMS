@@ -40,6 +40,10 @@ if (WITH_THERMO_RAW)
   list(APPEND sources_list ThermoRawScanReader.cpp)
 endif()
 
+if (WITH_SCIEX_WIFF)
+  list(APPEND sources_list SciexWiffDecoder.cpp)
+endif()
+
 ### add path to the filenames
 set(sources)
 foreach(i ${sources_list})

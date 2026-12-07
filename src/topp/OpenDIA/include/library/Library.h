@@ -105,7 +105,8 @@ namespace OpenMS::OpenDIA
     @brief Writes an OpenDIA Parquet library one precursor at a time, so a library much larger than memory can be written.
 
     Precursors get consecutive precursor_index values in call order. The file appears under its name only after close();
-    until then it is written to a temporary name, which the destructor removes if close() was not reached.
+    until then it is written to a temporary name, which the destructor removes if close() was not reached. add() after
+    close() throws Exception::Precondition.
   */
   class ParquetLibraryWriter
   {
@@ -140,6 +141,45 @@ namespace OpenMS::OpenDIA
     std::unique_ptr<Impl> impl_;
     std::size_t precursors_ = 0, fragments_ = 0;
   };
+
+  /// One fragment of a FragmentStore file: its precursor (the decimal library precursor ID as a number) and fields.
+  struct StoredFragment
+  {
+    std::uint64_t precursor = 0;
+    double product_mz = 0.0, intensity = 0.0;
+    char type = 'y';
+    std::int16_t ordinal = -1;
+    std::int8_t charge = 0;
+  };
+
+  /**
+    @brief A Parquet file of fragments with numeric columns only (no precursor or transition strings per row): the
+    FASTA survey library's fragments past the ones the survey searches, which the final library reuses.
+
+    Rows are kept in add() order. The file appears under its name only after close(); the destructor removes an
+    unfinished file. add() after close() throws Exception::Precondition. If close() fails to rename the complete file,
+    a second close() renames it again.
+  */
+  class FragmentStoreWriter
+  {
+  public:
+    explicit FragmentStoreWriter(const std::string& path);
+    ~FragmentStoreWriter();
+    FragmentStoreWriter(const FragmentStoreWriter&) = delete;
+    FragmentStoreWriter& operator=(const FragmentStoreWriter&) = delete;
+    void add(const StoredFragment& fragment);
+    void close();
+    std::size_t fragments() const { return fragments_; }
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    std::size_t fragments_ = 0;
+  };
+
+  /// Every fragment of a FragmentStoreWriter file, in file order.
+  /// @throws Exception::FileNotReadable or Exception::InvalidValue if it is not such a file (e.g. a nullable column)
+  void visitFragmentStore(const std::string& path, const std::function<void(const StoredFragment&)>& visit);
 
   /**
     @brief Read an OpenDIA Parquet library written by writeParquetLibrary.
@@ -230,7 +270,7 @@ namespace OpenMS::OpenDIA
   void visitLibrary(const Library& library, LibraryVisitor& visitor);
 
   /**
-    @brief Stream an OpenDIA Parquet library into @p visitor (one row group in memory at a time).
+    @brief Stream an OpenDIA Parquet library into @p visitor (one batch of 65536 rows in memory at a time).
     @return Library::traml_ids.
     @throws Exception::FileNotReadable, Exception::InvalidValue As readParquetLibrary.
   */
