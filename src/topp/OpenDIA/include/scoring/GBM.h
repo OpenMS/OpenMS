@@ -92,6 +92,7 @@ namespace OpenMS::OpenDIA
   {
     std::uint8_t fold = 0;
     bool competed = false; ///< false: the fold has no decoy winner, so its pairs do not compete and get no q-value.
+    std::size_t target_pair_winners = 0; ///< T_f: the fold's targets in `ranked` (0 if the fold does not compete).
   };
 
   /**
@@ -99,8 +100,9 @@ namespace OpenMS::OpenDIA
 
     In a per-fold competition (CrossFitScorer::perFoldCompetition) q = (D + 1) / T, so every q of a fold is at least
     1 / T_f (T_f: the target pair winners of the fold). The bound is reached only when all T_f targets rank above the
-    first decoy. Thus a fold with fewer than 1 / @p q target winners cannot report a target at q <= @p q. A fold without
-    decoy winners does not compete (`competed` false), so its targets get no q-value.
+    first decoy. Thus a fold with fewer than 1 / @p q target pair winners cannot report a target at q <= @p q. A fold
+    with more can still have none, if its targets do not separate from its decoys. A fold without decoy winners does
+    not compete (`competed` false), so its targets get no q-value.
     @param[in] input Windows (fold, decoy and unpaired flags per row).
     @param[in] competition The per-fold competition.
     @param[in] q The q-value cut.

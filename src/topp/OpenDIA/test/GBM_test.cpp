@@ -224,14 +224,15 @@ int main()
 
   // (d2) foldsWithoutPassingTargets: every q of a fold is at least 1 / T_f. Fold 0 has 150 winning targets (smallest q
   // 1/150), fold 1 has 50 (smallest q 1/50 = 0.02), fold 2 has none, fold 3 has 120 targets and no decoy (it does not
-  // compete). Fold 1 is reported as competing, fold 3 as not competing.
+  // compete). Fold 4 has 600 pairs, and the decoy wins every second pair: 300 target pair winners, but no target
+  // separates from the decoys. Folds 1 and 4 are reported as competing (with T_f), fold 3 as not competing.
   {
     CrossFitScorer::Input in;
     in.dimension = 1;
     std::vector<float> s;
-    const std::uint32_t per_fold[4] = {150, 50, 0, 120};
+    const std::uint32_t per_fold[5] = {150, 50, 0, 120, 600};
     std::uint32_t p = 0;
-    for (std::uint8_t fold = 0; fold < 4; ++fold)
+    for (std::uint8_t fold = 0; fold < 5; ++fold)
     {
       for (std::uint32_t i = 0; i < per_fold[fold]; ++i, ++p)
       {
@@ -243,17 +244,22 @@ int main()
           in.decoy.push_back(static_cast<std::uint8_t>(decoy));
           in.fold.push_back(fold);
           in.pair_hash.push_back(p);
-          s.push_back(decoy ? -1.0f - static_cast<float>(i) : 1000.0f - static_cast<float>(i));
+          if (fold == 4) // interleaved: pair i has the score 1000 - i, and the decoy wins every second pair
+            s.push_back(1000.0f - static_cast<float>(i) - ((i % 2 == 0) == (decoy == 1) ? 0.0f : 0.5f));
+          else
+            s.push_back(decoy ? -1.0f - static_cast<float>(i) : 1000.0f - static_cast<float>(i));
         }
       }
     }
     const auto comp = CrossFitScorer::perFoldCompetition(in, s);
     const auto at1 = foldsWithoutPassingTargets(in, comp, 0.01);
-    check(at1.size() == 2 && at1[0].fold == 1 && at1[0].competed && at1[1].fold == 3 && !at1[1].competed,
-          "foldsWithoutPassingTargets reports the fold with fewer than 100 targets and the fold without decoys");
+    check(at1.size() == 3 && at1[0].fold == 1 && at1[0].competed && at1[0].target_pair_winners == 50 &&
+          at1[1].fold == 3 && !at1[1].competed && at1[1].target_pair_winners == 0 &&
+          at1[2].fold == 4 && at1[2].competed && at1[2].target_pair_winners == 300,
+          "foldsWithoutPassingTargets reports the small fold, the fold without decoys and the fold without separation");
     const auto at5 = foldsWithoutPassingTargets(in, comp, 0.05);
-    check(at5.size() == 1 && at5[0].fold == 3 && !at5[0].competed,
-          "foldsWithoutPassingTargets reports only the fold without decoys when the other folds pass");
+    check(at5.size() == 2 && at5[0].fold == 3 && !at5[0].competed && at5[1].fold == 4,
+          "foldsWithoutPassingTargets at q 0.05: the fold without decoys and the fold without separation");
   }
 
   // (e) gbmRescore with a fold without decoy windows (fold 2): that fold is not calibrated and gets no accepted q.

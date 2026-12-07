@@ -492,12 +492,16 @@ namespace OpenMS::OpenDIA
     for (std::size_t i = 0; i < final_comp.ranked.size(); ++i) res.q_value[final_comp.ranked[i]] = final_comp.q[i];
     for (const auto& f : foldsWithoutPassingTargets(in, final_comp, 0.01))
     {
-      if (f.competed)
-        OPENMS_LOG_WARN << "Warning: GBM fold " << static_cast<int>(f.fold) << " has target winners but none at q <= 0.01. "
-                        << "The q-value of a fold is at least 1 / (its target winners), so a fold needs at least 100." << std::endl;
+      const std::string fold = "Warning: GBM fold " + std::to_string(f.fold);
+      if (!f.competed)
+        OPENMS_LOG_WARN << fold << " has target winners but no decoy winner. Its targets do not compete and get no q-value."
+                        << std::endl;
+      else if (f.target_pair_winners < 100)
+        OPENMS_LOG_WARN << fold << " has " << f.target_pair_winners << " target pair winners and none at q <= 0.01. The "
+                        << "q-value of a fold is at least 1 / (its target pair winners), so a fold needs at least 100." << std::endl;
       else
-        OPENMS_LOG_WARN << "Warning: GBM fold " << static_cast<int>(f.fold) << " has target winners but no decoy winner. "
-                        << "Its targets do not compete and get no q-value." << std::endl;
+        OPENMS_LOG_WARN << fold << " has " << f.target_pair_winners << " target pair winners but none at q <= 0.01: its "
+                        << "targets do not separate from its decoys." << std::endl;
     }
     return res;
   }
@@ -506,6 +510,7 @@ namespace OpenMS::OpenDIA
                                                                     const CrossFitScorer::Competition& comp, double q)
   {
     std::vector<std::uint8_t> has_target, competed, passes;
+    std::vector<std::size_t> pair_targets;
     const auto grow = [&](std::size_t f)
     {
       if (f >= has_target.size())
@@ -513,6 +518,7 @@ namespace OpenMS::OpenDIA
         has_target.resize(f + 1, 0);
         competed.resize(f + 1, 0);
         passes.resize(f + 1, 0);
+        pair_targets.resize(f + 1, 0);
       }
     };
     // Target winners per fold, from all precursor winners: a fold without decoy winners is not in `ranked`.
@@ -527,11 +533,13 @@ namespace OpenMS::OpenDIA
       const std::uint32_t r = comp.ranked[i];
       grow(in.fold[r]);
       competed[in.fold[r]] = 1;
-      if (!in.decoy[r] && comp.q[i] <= q) passes[in.fold[r]] = 1;
+      if (in.decoy[r]) continue;
+      ++pair_targets[in.fold[r]];
+      if (comp.q[i] <= q) passes[in.fold[r]] = 1;
     }
     std::vector<FoldWithoutPassingTargets> out;
     for (std::size_t f = 0; f < has_target.size(); ++f)
-      if (has_target[f] && !passes[f]) out.push_back({static_cast<std::uint8_t>(f), competed[f] != 0});
+      if (has_target[f] && !passes[f]) out.push_back({static_cast<std::uint8_t>(f), competed[f] != 0, pair_targets[f]});
     return out;
   }
 
