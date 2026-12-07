@@ -24,7 +24,9 @@ import sys
 import pytest
 
 pyarrow_fs = pytest.importorskip("pyarrow.fs")
-if not hasattr(pyarrow_fs, "S3FileSystem"):
+try:
+    pyarrow_fs.S3FileSystem  # pyarrow.fs raises ImportError (not AttributeError) for a component it was built without
+except (ImportError, AttributeError):
     pytest.skip("pyarrow was built without S3 support", allow_module_level=True)
 
 REQUIRE_S3 = os.environ.get("PYOPENMS_REQUIRE_S3") == "1"
