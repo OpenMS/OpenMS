@@ -222,19 +222,20 @@ int main()
     check(all.size() == 300 && nall == 300, "hardNegatives with fraction 0 returns every decoy winner");
   }
 
-  // (d2) foldsWithoutPassingTargets: the per-fold q floor is 1 / T_f. Fold 0 has 150 winning targets (smallest q
-  // 1/150), fold 1 has 50 (smallest q 1/50 = 0.02), fold 2 has none. Only fold 1 is reported at q 0.01.
+  // (d2) foldsWithoutPassingTargets: every q of a fold is at least 1 / T_f. Fold 0 has 150 winning targets (smallest q
+  // 1/150), fold 1 has 50 (smallest q 1/50 = 0.02), fold 2 has none, fold 3 has 120 targets and no decoy (it does not
+  // compete). Fold 1 is reported as competing, fold 3 as not competing.
   {
     CrossFitScorer::Input in;
     in.dimension = 1;
     std::vector<float> s;
-    const std::uint32_t per_fold[3] = {150, 50, 0};
+    const std::uint32_t per_fold[4] = {150, 50, 0, 120};
     std::uint32_t p = 0;
-    for (std::uint8_t fold = 0; fold < 3; ++fold)
+    for (std::uint8_t fold = 0; fold < 4; ++fold)
     {
       for (std::uint32_t i = 0; i < per_fold[fold]; ++i, ++p)
       {
-        for (int decoy = 0; decoy < 2; ++decoy)
+        for (int decoy = 0; decoy < (fold == 3 ? 1 : 2); ++decoy)
         {
           in.features.push_back(0.0f);
           in.precursor.push_back(2 * p + decoy);
@@ -247,9 +248,12 @@ int main()
       }
     }
     const auto comp = CrossFitScorer::perFoldCompetition(in, s);
-    check(foldsWithoutPassingTargets(in, comp, 0.01) == std::vector<std::uint8_t>{1},
-          "foldsWithoutPassingTargets reports the fold with fewer than 100 targets");
-    check(foldsWithoutPassingTargets(in, comp, 0.05).empty(), "foldsWithoutPassingTargets is empty when every fold passes");
+    const auto at1 = foldsWithoutPassingTargets(in, comp, 0.01);
+    check(at1.size() == 2 && at1[0].fold == 1 && at1[0].competed && at1[1].fold == 3 && !at1[1].competed,
+          "foldsWithoutPassingTargets reports the fold with fewer than 100 targets and the fold without decoys");
+    const auto at5 = foldsWithoutPassingTargets(in, comp, 0.05);
+    check(at5.size() == 1 && at5[0].fold == 3 && !at5[0].competed,
+          "foldsWithoutPassingTargets reports only the fold without decoys when the other folds pass");
   }
 
   // (e) gbmRescore with a fold without decoy windows (fold 2): that fold is not calibrated and gets no accepted q.

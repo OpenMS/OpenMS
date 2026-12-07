@@ -125,8 +125,10 @@ namespace OpenMS::OpenDIA
       double lambda = 1e-2;
       std::size_t batch_positive = 256;
       std::size_t batch_negative = 1024;
-      // Fits run to convergence: with 30 epochs and patience 5, the sibling-feature fits of low-load runs often stopped
-      // at the epoch limit, and the result then depended strongly on the seed (RESULT_SCORER_SEED_DIAG).
+      // Limits that let the fits come closer to convergence. With 30 epochs and patience 5, the sibling-feature fits of
+      // low-load runs often stopped at the epoch limit, and the result then depended strongly on the seed. A fit stops
+      // after 20 epochs without improvement of the validation objective, or at 200 epochs. Neither stop guarantees
+      // convergence; on the benchmark runs, 1 of 1836 fits reached 200 epochs.
       int max_epochs = 200;
       int steps_per_epoch = 100;
       int patience = 20;
