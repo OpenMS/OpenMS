@@ -18,6 +18,7 @@
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/ParamXMLFile.h>
@@ -27,13 +28,16 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <thread>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -44,6 +48,145 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
+
+  thread_local std::vector<std::string>* current_run_log_ = nullptr;
+
+  class RunLogStreamBuf final : public std::streambuf
+  {
+  public:
+    explicit RunLogStreamBuf(std::ostream& fallback) : fallback_(fallback) {}
+
+    int sync() override
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (text_.empty()) return 0;
+      if (current_run_log_ != nullptr)
+      {
+        if (!text_.empty() && text_.back() == '\n') text_.pop_back();
+        if (!text_.empty() && text_.back() == '\r') text_.pop_back();
+        current_run_log_->push_back(text_);
+      }
+      else
+      {
+        fallback_ << text_ << std::endl;
+      }
+      text_.clear();
+      return 0;
+    }
+
+    int_type overflow(int_type c = traits_type::eof()) override
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (c != traits_type::eof()) text_.push_back(static_cast<char>(c));
+      return c;
+    }
+
+    std::streamsize xsputn(const char* s, std::streamsize count) override
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      text_.append(s, static_cast<std::size_t>(count));
+      return count;
+    }
+
+  private:
+    std::ostream& fallback_;
+    std::mutex mutex_;
+    std::string text_;
+  };
+
+  class ParallelLogCapture
+  {
+  public:
+    ParallelLogCapture()
+      : info_(std::cout), warn_(std::cerr), error_(std::cerr), fatal_(std::cerr), debug_(std::cout),
+        info_stream_(&info_), warn_stream_(&warn_), error_stream_(&error_), fatal_stream_(&fatal_), debug_stream_(&debug_)
+    {
+      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogInfo(), std::cout));
+      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogWarn(), std::cerr));
+      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogError(), std::cerr));
+      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogFatal(), std::cerr));
+      guards_.emplace_back(std::make_unique<Logger::LogSinkGuard>(getGlobalLogDebug(), std::cout));
+      getGlobalLogInfo().insert(info_stream_);
+      getGlobalLogWarn().insert(warn_stream_);
+      getGlobalLogError().insert(error_stream_);
+      getGlobalLogFatal().insert(fatal_stream_);
+      getGlobalLogDebug().insert(debug_stream_);
+    }
+
+    ~ParallelLogCapture()
+    {
+      getGlobalLogInfo().remove(info_stream_);
+      getGlobalLogWarn().remove(warn_stream_);
+      getGlobalLogError().remove(error_stream_);
+      getGlobalLogFatal().remove(fatal_stream_);
+      getGlobalLogDebug().remove(debug_stream_);
+    }
+
+    ParallelLogCapture(const ParallelLogCapture&) = delete;
+    ParallelLogCapture& operator=(const ParallelLogCapture&) = delete;
+
+  private:
+    RunLogStreamBuf info_;
+    RunLogStreamBuf warn_;
+    RunLogStreamBuf error_;
+    RunLogStreamBuf fatal_;
+    RunLogStreamBuf debug_;
+    std::ostream info_stream_;
+    std::ostream warn_stream_;
+    std::ostream error_stream_;
+    std::ostream fatal_stream_;
+    std::ostream debug_stream_;
+    std::vector<std::unique_ptr<Logger::LogSinkGuard>> guards_;
+  };
+
+  struct RunLogCaptureScope
+  {
+    explicit RunLogCaptureScope(std::vector<std::string>& lines) : previous_(current_run_log_)
+    {
+      current_run_log_ = &lines;
+    }
+    ~RunLogCaptureScope()
+    {
+      getThreadLocalLogInfo().flushIncomplete();
+      getThreadLocalLogWarn().flushIncomplete();
+      getThreadLocalLogError().flushIncomplete();
+      getThreadLocalLogFatal().flushIncomplete();
+      getThreadLocalLogDebug().flushIncomplete();
+      getThreadLocalLogInfo()->clearCache();
+      getThreadLocalLogWarn()->clearCache();
+      getThreadLocalLogError()->clearCache();
+      getThreadLocalLogFatal()->clearCache();
+      getThreadLocalLogDebug()->clearCache();
+      current_run_log_ = previous_;
+    }
+    std::vector<std::string>* previous_;
+  };
+
+  class OrderedRunBlocks
+  {
+  public:
+    std::size_t start()
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      return next_sequence_++;
+    }
+
+    void finish(std::size_t sequence, const std::vector<std::string>& lines, const std::function<void(const std::vector<std::string>&)>& print)
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      ended_.wait(lock, [&] { return sequence == printed_sequence_; });
+      print(lines);
+      ++printed_sequence_;
+      lock.unlock();
+      ended_.notify_all();
+    }
+
+  private:
+    std::mutex mutex_;
+    std::condition_variable ended_;
+    std::size_t next_sequence_ = 0;
+    std::size_t printed_sequence_ = 0;
+  };
 
   // The PQP reader/writer is the only preparation boundary using external assay records.
   template <typename To, typename From>
@@ -776,6 +919,15 @@ protected:
       for (const auto& line : lines) logInfo_(line);
     };
     const auto logLine = [&](const std::string& line) { logLines({line}); };
+    std::mutex capture_mutex;
+    std::shared_ptr<ParallelLogCapture> capture;
+    OrderedRunBlocks ordered_blocks;
+    const auto acquire_capture = [&]()
+    {
+      std::lock_guard<std::mutex> lock(capture_mutex);
+      if (!capture) capture = std::make_shared<ParallelLogCapture>();
+      return capture;
+    };
     std::vector<std::uint64_t> sizes;
     for (const auto& in : inputs) sizes.push_back(OpenDIA::RunPool::inputSize(in));
     OpenDIA::RunPool::Options pool;
@@ -788,14 +940,25 @@ protected:
     {
       const std::string name = stem_(inputs[r]);
       const std::string header = "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r);
-      // The block of a run beside others: printed as a whole when the run ends, also when it fails.
       struct Block
       {
         bool alone;
+        std::size_t sequence = 0;
         std::vector<std::string> lines;
         std::function<void(const std::vector<std::string>&)> print;
-        ~Block() { if (!alone) print(lines); }
-      } block{alone, {"", header}, logLines};
+        OrderedRunBlocks* ordered = nullptr;
+        ~Block()
+        {
+          if (!alone) ordered->finish(sequence, lines, print);
+        }
+      } block{alone, alone ? 0 : ordered_blocks.start(), {"", header}, logLines, &ordered_blocks};
+      std::shared_ptr<ParallelLogCapture> capture_scope;
+      std::unique_ptr<RunLogCaptureScope> run_log_scope;
+      if (!alone)
+      {
+        capture_scope = acquire_capture();
+        run_log_scope = std::make_unique<RunLogCaptureScope>(block.lines);
+      }
       const auto say = [&](const std::string& line)
       {
         if (alone) logLine(line);
@@ -815,27 +978,40 @@ protected:
       run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
       run_options.peakmaps_run_id = r;
       const auto run_start = std::chrono::steady_clock::now();
-      OpenDIA::RunAnalysis analysis(library, run_options, say);
-      OpenDIA::RunResult result = analysis.run(inputs[r]);
-      const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count();
-      OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
-                                       out_dir + "/" + name + ".calibration.parquet");
-      result.calibration_result = {};  // The rows are written: free them.
-      const std::string features_path = out_dir + "/" + name + ".features.tsv";
-      if (features_out && !writeFeatures_(features_path, library, result))
+      try
       {
-        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+        OpenDIA::RunAnalysis analysis(library, run_options, say);
+        OpenDIA::RunResult result = analysis.run(inputs[r]);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count();
+        OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
+                                         out_dir + "/" + name + ".calibration.parquet");
+        result.calibration_result = {};  // The rows are written: free them.
+        const std::string features_path = out_dir + "/" + name + ".features.tsv";
+        if (features_out && !writeFeatures_(features_path, library, result))
+        {
+          throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+        }
+        const auto evidence_start = std::chrono::steady_clock::now();
+        OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
+        say("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
+            std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
+        say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
+            " threads=" + std::to_string(threads));
+        // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
+        std::vector<float>().swap(result.features);
+        slots[r] = std::move(result);
+        slot_seconds[r] = seconds;
+        if (!alone) logLine(header + " finished (seconds=" + std::to_string(seconds) + ")");
       }
-      const auto evidence_start = std::chrono::steady_clock::now();
-      OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
-      say("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
-          std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
-      say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
-          " threads=" + std::to_string(threads));
-      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
-      std::vector<float>().swap(result.features);
-      slots[r] = std::move(result);
-      slot_seconds[r] = seconds;
+      catch (const OpenDIA::RunDataError& e)
+      {
+        if (!alone)
+        {
+          say("Run failed: " + std::string(e.what()));
+          logLine(header + " failed");
+        }
+        throw;
+      }
     }, logLine);
     // The cross-run steps get the analysed runs in input order, whatever order they ran in.
     for (std::size_t r = 0; r < run_count; ++r)

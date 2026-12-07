@@ -30,7 +30,7 @@ get the runs in input order.
   `-memory_limit` in that case. The `Parallel runs:` log line gives the number, the reason and the source of the
   memory limit.
 
-A run alone logs as before. A run beside others logs one line when it starts, and its complete block when it ends.
+A run alone logs as before. Runs beside others print a live start and finish line, while each complete block is printed in dispatch order. OpenMS log lines emitted by the run thread are included in that run's block; messages from unrelated threads remain live console output.
 
 ### Logging
 
