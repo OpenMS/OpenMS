@@ -456,13 +456,15 @@ jobs:
           # below the existing nightly/, so nightlies keep running without it.
           mkpath: ${{ needs.build-and-test.outputs.has_version }}
 
-  # The GUI layer (OpenMS/OpenMS-TOPP-GUI) builds its nightly installers on top of
-  # the OpenMS nightly installers just uploaded. It is started from here instead of
-  # on a schedule because update_nightly.yml runs no release on a day without a new
-  # commit on develop (and a release can fail): a scheduled GUI build then waits for
-  # an archive folder that never appears.
-  trigger-gui-nightly:
-    name: "Start the GUI Nightly Installers"
+  # The add-ons built against an installed OpenMS (OpenMS/OpenMS-TOPP-GUI: the GUI
+  # layer; OpenMS/OpenMS-MetaProSIP: the MetaProSIP tool) build their nightlies on top
+  # of the OpenMS nightly installers just uploaded. They are started from here instead
+  # of on a schedule because update_nightly.yml runs no release on a day without a new
+  # commit on develop (and a release can fail): a scheduled add-on build then waits for
+  # an archive folder that never appears. The OpenMS GitHub App has to be installed on
+  # each repository listed here.
+  trigger-addon-nightly:
+    name: "Start the Add-on Nightlies (${{ matrix.repository }})"
     # !cancelled(): the Debug SDK job is an ancestor through deploy-installer and may
     # have failed (see there), which would skip this job under the implicit success()
     if: ${{ !cancelled() && needs.deploy-installer.result == 'success' && needs.deploy-installer.outputs.uploaded == 'true' && github.repository == 'OpenMS/OpenMS' && github.ref_name == 'nightly' && needs.build-and-test.outputs.version_type == 'nightly' }}
@@ -470,25 +472,33 @@ jobs:
     needs:
       - build-and-test
       - deploy-installer
+    strategy:
+      # one add-on that cannot be started must not keep the others from starting
+      fail-fast: false
+      matrix:
+        repository:
+          - OpenMS-TOPP-GUI
+          - OpenMS-MetaProSIP
     steps:
-      - name: Get a Token for OpenMS-TOPP-GUI
+      - name: Get a Token for ${{ matrix.repository }}
         uses: actions/create-github-app-token@v1
         id: app-token
         with:
           app-id: ${{ vars.OPENMS_GITHUB_APP_ID }}
           private-key: ${{ secrets.OPENMS_GITHUB_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: OpenMS-TOPP-GUI
+          repositories: ${{ matrix.repository }}
 
-      # client_payload.version: the folder nightly/<date> just uploaded, so that the GUI
-      # builds on it also when its run starts after midnight UTC
+      # client_payload.version: the folder nightly/<date> just uploaded, so that the
+      # add-on builds on it also when its run starts after midnight UTC
       - name: Dispatch openms-core-nightly
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPOSITORY: ${{ matrix.repository }}
           VERSION: ${{ needs.build-and-test.outputs.version }}
         run: |
-          gh api "repos/${GITHUB_REPOSITORY_OWNER}/OpenMS-TOPP-GUI/dispatches" \
+          gh api "repos/${GITHUB_REPOSITORY_OWNER}/${REPOSITORY}/dispatches" \
             -f event_type=openms-core-nightly \
             -f "client_payload[version]=$VERSION"
 
