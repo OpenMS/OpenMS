@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+from importlib.util import find_spec
 import os
 import shutil
 import subprocess
@@ -198,22 +199,34 @@ def _report_environment(package_dir: Path, dirs: list[Path]) -> None:
 def main() -> int:
     """Import every expected module; return 0 if all load, 1 with diagnostics otherwise."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
         "--package-dir",
-        required=True,
         type=Path,
         help="the built pyopenms package directory (containing the extensions)",
     )
+    source.add_argument("--installed", action="store_true", help="check the installed pyopenms wheel")
     parser.add_argument(
         "--domains",
-        required=True,
         nargs="+",
         help="domain names, i.e. the _pyopenms_<domain> modules that must import",
     )
     opt = parser.parse_args()
 
-    package_dir = opt.package_dir.resolve()
-    expected = [f"_pyopenms_{domain}" for domain in opt.domains] + list(EXTRA_MODULES)
+    if opt.installed:
+        spec = find_spec("pyopenms")
+        if spec is None or spec.origin is None:
+            parser.error("pyopenms is not installed")
+        package_dir = Path(spec.origin).resolve().parent
+        domains = (package_dir / "_binding_domains.txt").read_text(encoding="ascii").split()
+        if not domains:
+            parser.error("the installed pyopenms domain inventory is empty")
+    else:
+        package_dir = opt.package_dir.resolve()
+        domains = opt.domains
+        if not domains:
+            parser.error("--domains is required with --package-dir")
+    expected = [f"_pyopenms_{domain}" for domain in domains] + list(EXTRA_MODULES)
 
     # Import the package the way stubgen will: by name, from its parent directory.
     sys.path.insert(0, str(package_dir.parent))
@@ -243,8 +256,7 @@ def main() -> int:
 
     print(
         f"\nerror: {len(failures)} of {len(expected)} expected pyOpenMS extension "
-        f"modules failed to import; refusing to generate stubs from an "
-        f"incomplete package.",
+        f"modules failed to import; the package is incomplete.",
         file=sys.stderr,
     )
     for name, exc in failures:

@@ -8,6 +8,8 @@
 #include <OpenMS/FORMAT/ArrowTableStream.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
 #include <OpenMS/FORMAT/ConsensusMapArrowIO.h>
 #include <OpenMS/FORMAT/FeatureMapArrowIO.h>
 #include <OpenMS/FORMAT/ProteinIdentificationArrowIO.h>
@@ -42,6 +44,33 @@ namespace OpenMS
                                          "Failed to read Arrow stream: " + table.status().ToString());
       }
       return *std::move(table);
+    }
+
+    template <typename Destination>
+    bool importRows(::ArrowArrayStream* stream, Destination& destination,
+                    bool (*convert)(const std::shared_ptr<arrow::Table>&, Destination&),
+                    std::shared_ptr<arrow::Schema> (*expected_schema)())
+    {
+      auto table = importTable(stream);
+      if (table->num_rows() != 0)
+      {
+        return convert(table, destination);
+      }
+
+      // Without rows, validate the exported schema and leave the destination untouched.
+      const auto validation = ArrowSchemaValidation::validate(table, expected_schema(), ArrowSchemaValidation::Mode::Extensible);
+      if (!validation.valid)
+      {
+        OPENMS_LOG_ERROR << "Incompatible empty Arrow table: " << validation.toString() << '\n';
+      }
+      return validation.valid;
+    }
+
+    std::shared_ptr<arrow::Schema> consensusPSMSchema()
+    {
+      auto fields = QPXPSMSchema::schema()->fields();
+      fields.insert(fields.begin(), arrow::field("consensus_feature_unique_id", arrow::int64()));
+      return arrow::schema(std::move(fields));
     }
   }
 
@@ -113,36 +142,36 @@ namespace OpenMS
 
   bool ArrowTableStream::importFeatures(::ArrowArrayStream* stream, FeatureMap& map)
   {
-    return FeatureMapArrowIO::importFeaturesFromArrow(importTable(stream), map);
+    return importRows(stream, map, FeatureMapArrowIO::importFeaturesFromArrow, FeatureSchema::schema);
   }
 
   bool ArrowTableStream::importPSMs(::ArrowArrayStream* stream, FeatureMap& map)
   {
-    return FeatureMapArrowIO::importPSMsFromArrow(importTable(stream), map);
+    return importRows(stream, map, FeatureMapArrowIO::importPSMsFromArrow, PSMSchema::schema);
   }
 
   bool ArrowTableStream::importFeatures(::ArrowArrayStream* stream, ConsensusMap& map)
   {
-    return ConsensusMapArrowIO::importFeaturesFromArrow(importTable(stream), map);
+    return importRows(stream, map, ConsensusMapArrowIO::importFeaturesFromArrow, ConsensusFeatureSchema::schema);
   }
 
   bool ArrowTableStream::importPSMs(::ArrowArrayStream* stream, ConsensusMap& map)
   {
-    return ConsensusMapArrowIO::importPSMsFromArrow(importTable(stream), map);
+    return importRows(stream, map, ConsensusMapArrowIO::importPSMsFromArrow, consensusPSMSchema);
   }
 
   bool ArrowTableStream::importProteins(::ArrowArrayStream* stream, std::vector<ProteinIdentification>& ids)
   {
-    return ProteinIdentificationArrowIO::importProteinsFromArrow(importTable(stream), ids);
+    return importRows(stream, ids, ProteinIdentificationArrowIO::importProteinsFromArrow, ProteinSchema::schema);
   }
 
   bool ArrowTableStream::importProteinGroups(::ArrowArrayStream* stream, std::vector<ProteinIdentification>& ids)
   {
-    return ProteinIdentificationArrowIO::importProteinGroupsFromArrow(importTable(stream), ids);
+    return importRows(stream, ids, ProteinIdentificationArrowIO::importProteinGroupsFromArrow, ProteinGroupSchema::schema);
   }
 
   bool ArrowTableStream::importSearchParams(::ArrowArrayStream* stream, std::vector<ProteinIdentification>& ids)
   {
-    return ProteinIdentificationArrowIO::importSearchParamsFromArrow(importTable(stream), ids);
+    return importRows(stream, ids, ProteinIdentificationArrowIO::importSearchParamsFromArrow, SearchParamsSchema::schema);
   }
 }

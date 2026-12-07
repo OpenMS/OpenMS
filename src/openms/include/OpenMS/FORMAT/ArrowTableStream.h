@@ -32,10 +32,18 @@ namespace OpenMS
     @brief Exchange tables with another Arrow runtime through the Arrow C Stream Interface.
 
     All Arrow C++ operations stay in libOpenMS. An exported stream keeps its
-    buffers alive independently of the source OpenMS object. Import consumes the
-    stream (not its storage) and buffers remain owned by the producer's release
-    callbacks. Malformed streams or failed conversions throw
-    Exception::ConversionError; import methods return false for incompatible tables.
+    buffers alive independently of the source OpenMS object. Empty exports have a
+    schema but no batches. Imports consume the stream (not its storage), including
+    when schema validation returns false or reading fails. The caller must not
+    reuse the consumed stream. Buffers remain owned by the producer's release
+    callbacks.
+
+    Imports add or update data in the destination. An empty table with the
+    corresponding export schema (optionally followed by extra columns) succeeds
+    without modifying the destination.
+
+    @throws Exception::ConversionError if a stream is already consumed or cannot be read,
+      or if an export cannot be produced
 
     @ingroup FileIO
   */
@@ -48,7 +56,11 @@ namespace OpenMS
     /// Allocate an empty, zero-initialized stream for a producer that writes into caller-owned storage.
     static OPENMS_DLLAPI Ptr allocate();
 
-    /// Release and free a stream allocated by OpenMS.
+    /**
+      @brief Release and free a stream allocated by OpenMS.
+
+      @param[in] stream Stream storage allocated by allocate() or an export method
+    */
     static OPENMS_DLLAPI void destroy(::ArrowArrayStream* stream) noexcept;
 
     /// Export spectra with the requested layout and filters.
@@ -67,15 +79,61 @@ namespace OpenMS
     static OPENMS_DLLAPI Ptr exportProteinGroups(const std::vector<ProteinIdentification>& ids);
     static OPENMS_DLLAPI Ptr exportSearchParams(const std::vector<ProteinIdentification>& ids);
 
-    /// Consume the stream and populate feature or PSM rows in the destination map.
+    /**
+      @brief Append feature rows to a feature map.
+
+      @param[in,out] stream Stream to consume
+      @param[in,out] map Map to append to
+      @return Whether the import succeeded
+    */
     static OPENMS_DLLAPI bool importFeatures(::ArrowArrayStream* stream, FeatureMap& map);
+    /**
+      @brief Add peptide identifications to a feature map.
+
+      @param[in,out] stream Stream to consume
+      @param[in,out] map Map containing the features referenced by the PSMs
+      @return Whether the import succeeded
+    */
     static OPENMS_DLLAPI bool importPSMs(::ArrowArrayStream* stream, FeatureMap& map);
-    /// Consume the stream and populate consensus feature or PSM rows in the destination map.
+    /**
+      @brief Append consensus feature rows to a consensus map.
+
+      @param[in,out] stream Stream to consume
+      @param[in,out] map Map to append to
+      @return Whether the import succeeded
+    */
     static OPENMS_DLLAPI bool importFeatures(::ArrowArrayStream* stream, ConsensusMap& map);
+    /**
+      @brief Add peptide identifications and update protein identification runs in a consensus map.
+
+      @param[in,out] stream Stream to consume
+      @param[in,out] map Map containing the consensus features referenced by the PSMs
+      @return Whether the import succeeded
+    */
     static OPENMS_DLLAPI bool importPSMs(::ArrowArrayStream* stream, ConsensusMap& map);
-    /// Consume the stream and populate protein hits, groups, or search parameters, respectively.
+    /**
+      @brief Add protein hits to matching identification runs, creating runs as needed.
+
+      @param[in,out] stream Stream to consume
+      @param[in,out] ids Protein identification runs to update
+      @return Whether the import succeeded
+    */
     static OPENMS_DLLAPI bool importProteins(::ArrowArrayStream* stream, std::vector<ProteinIdentification>& ids);
+    /**
+      @brief Add protein groups to matching identification runs, creating runs as needed.
+
+      @param[in,out] stream Stream to consume
+      @param[in,out] ids Protein identification runs to update
+      @return Whether the import succeeded
+    */
     static OPENMS_DLLAPI bool importProteinGroups(::ArrowArrayStream* stream, std::vector<ProteinIdentification>& ids);
+    /**
+      @brief Append identification runs constructed from search parameters.
+
+      @param[in,out] stream Stream to consume
+      @param[in,out] ids Protein identification runs to append to
+      @return Whether the import succeeded
+    */
     static OPENMS_DLLAPI bool importSearchParams(::ArrowArrayStream* stream, std::vector<ProteinIdentification>& ids);
 
   private:

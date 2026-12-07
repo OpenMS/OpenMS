@@ -27,12 +27,24 @@ OPENMS_S3 = """
 import pyopenms as oms
 if not oms.S3InputSource.isAvailable():
     sys.exit(77)
-exp = oms.MSExperiment()
-oms.MzMLFile().load(uri, exp)
-assert exp.size() == 2
-indexed = oms.OnDiscMSExperiment()
-assert oms.IndexedMzMLFileLoader().load(uri, indexed)
-assert indexed.getSpectrum(0).size() == exp.getSpectrum(0).size() == 19914
+def check_openms_s3():
+    exp = oms.MSExperiment()
+    oms.MzMLFile().load(uri, exp)
+    assert exp.size() == 2
+    indexed = oms.OnDiscMSExperiment()
+    assert oms.IndexedMzMLFileLoader().load(uri, indexed)
+    assert indexed.getSpectrum(0).size() == exp.getSpectrum(0).size() == 19914
+check_openms_s3()
+"""
+
+FINALIZE_OWNED = """
+oms.S3InputSource.finalize()
+try:
+    oms.MzMLFile().load(uri, oms.MSExperiment())
+except Exception:
+    print("owned S3 no longer usable", flush=True)
+else:
+    raise AssertionError("OpenMS S3 still usable after explicit finalization")
 """
 
 PYARROW_S3 = """
@@ -60,8 +72,9 @@ assert local.get_file_info(path).size > 0
 """
 
 CASES = {
-    "native_only": 'sys.modules["pyarrow"] = None\n' + OPENMS_S3,
-    "openms_first": OPENMS_S3 + 'assert "pyarrow.fs" not in sys.modules\n' + PYARROW_S3 + LOCAL_PARQUET,
+    "native_only": 'sys.modules["pyarrow"] = None\n' + OPENMS_S3 + FINALIZE_OWNED,
+    "openms_first": OPENMS_S3 + 'assert "pyarrow.fs" not in sys.modules\n' + PYARROW_S3 + LOCAL_PARQUET
+    + "check_openms_s3()\n",
     "pyarrow_first": PYARROW_S3 + LOCAL_PARQUET + 'resolve = getattr(fs, "_resolve_filesystem_and_path", None)\n'
     + OPENMS_S3 + 'assert getattr(fs, "_resolve_filesystem_and_path", None) is resolve\n' + LOCAL_PARQUET,
     "pyarrow_first_finalize": PYARROW_S3 + OPENMS_S3 + "oms.S3InputSource.finalize()\ncheck_pyarrow_s3()\n",
@@ -155,3 +168,6 @@ def test_s3_coexistence_and_exit(case, s3_endpoint, tmp_path):
     assert any(start > 0 and start != 29 for start, _ in ranges), ranges
     if case != "native_only":
         assert (29, 39) in ranges, ranges
+    else:
+        assert "owned S3 no longer usable" in output
+        assert "it was shut down (S3InputSource::finalize())" in output

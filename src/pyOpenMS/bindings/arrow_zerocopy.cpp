@@ -61,6 +61,9 @@ static bool from_pyarrow(const nb::object& pa_table, Import&& import_stream)
     if (!nb::isinstance(pa_table, table_type))
         throw nb::type_error("Expected a pyarrow.Table");
 
+    // Align chunks before streaming: otherwise a fragmented column splits
+    // contiguous columns too, and OpenMS's table converters copy them to rejoin them.
+    const auto aligned_table = table_type.attr("combine_chunks")(pa_table);
     // Use PyArrow's native TableBatchReader, not a subclass's stream provider.
     // The table and capsule/reader outlive the import, including its buffer releases.
     const auto read = [&](ArrowArrayStream* stream) {
@@ -68,14 +71,14 @@ static bool from_pyarrow(const nb::object& pa_table, Import&& import_stream)
         return import_stream(stream);
     };
     if (nb::hasattr(table_type, "__arrow_c_stream__")) {
-        const auto capsule = table_type.attr("__arrow_c_stream__")(pa_table);
+        const auto capsule = table_type.attr("__arrow_c_stream__")(aligned_table);
         auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), stream_capsule_name));
         if (!stream)
             throw nb::python_error();
         return read(stream);
     }
 
-    const auto reader = table_type.attr("to_reader")(pa_table);
+    const auto reader = table_type.attr("to_reader")(aligned_table);
     auto stream = ArrowTableStream::allocate();
     reader.attr("_export_to_c")(reinterpret_cast<std::uintptr_t>(stream.get()));
     return read(stream.get());

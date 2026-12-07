@@ -363,6 +363,7 @@ list(APPEND format_executables_list Arrow_test MSExperimentArrowExport_test Cons
   ParquetFile_test
   ProteinIdentificationArrowIO_test
   FeatureMapArrowIO_test
+  ArrowTableStream_test
   ConsensusMapArrowIO_test
   PSMArrowIO_test
   ModificationDefinitionIO_test

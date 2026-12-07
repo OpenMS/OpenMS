@@ -575,6 +575,11 @@ else()
   )
   _pyopenms_module_props(_arrow_zerocopy)
 
+  # The installed-wheel smoke check uses the same domain inventory as stubgen.
+  string(JOIN "\n" _binding_domains ${PYOPENMS_DOMAINS})
+  file(GENERATE OUTPUT "${PYOPENMS_BUILD_DIR}/pyopenms/_binding_domains.txt"
+       CONTENT "${_binding_domains}\n")
+
   # --------------------------------------------------------------------------
   # Aggregate compile target
   # --------------------------------------------------------------------------
@@ -902,6 +907,7 @@ else()
     PATTERN "*.py"
     PATTERN "*.pyi"
     PATTERN "py.typed"
+    PATTERN "_binding_domains.txt"
     PATTERN "__pycache__" EXCLUDE
   )
 endif() # PYOPENMS_USE_PREBUILT

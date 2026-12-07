@@ -85,6 +85,9 @@ public:
 
       Call it at the end of a program, after its last S3 access. It does nothing
       if the runtime was initialized by another library or already shut down.
+      When several libraries use the same shared Arrow runtime, this shuts down
+      S3 for all of them if OpenMS initialized it. Do not call it while another
+      consumer of that runtime still needs S3.
 
       On Linux and macOS, OpenMS calls it at exit as well. On Windows it cannot: the exit handlers of OpenMS.dll run after
       Windows has ended the other threads of the process, and the shutdown of the AWS SDK waits for its threads forever.

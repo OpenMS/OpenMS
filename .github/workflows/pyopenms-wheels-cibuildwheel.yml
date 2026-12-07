@@ -813,32 +813,7 @@ jobs:
       # ships as package data under share/, which delvewheel does not touch.
       - name: Check the DLLs bundled into the wheel
         shell: bash
-        run: |
-          python - wheelhouse/*.whl <<'EOF'
-          import re, sys, zipfile
-          wheels = sys.argv[1:]
-          if len(wheels) != 1:
-              sys.exit(f"expected exactly one wheel, found {wheels}")
-          dlls = sorted(n for n in zipfile.ZipFile(wheels[0]).namelist() if n.lower().endswith(".dll"))
-          managed = [n for n in dlls if "/openms_thermo_bridge/managed/" in n]
-          native = [n for n in dlls if n not in managed]
-          mangled = r"(-[0-9a-f]+)?\.dll"
-          allowed = re.compile(
-              r"pyopenms\.libs/(OpenMS|OpenSwathAlgo|openms_thermo_bridge|nethost"
-              r"|msvcp140(_\w+)?|vcomp140|concrt140|vcruntime140(_1|_threads)?)" + mangled,
-              re.IGNORECASE)
-          for n in native:
-              print("ok        " if allowed.fullmatch(n) else "UNEXPECTED", n)
-          print(len(managed), "managed Thermo bridge assemblies")
-          bad = [n for n in native if not allowed.fullmatch(n)]
-          missing = [lib for lib in ("OpenMS", "msvcp140")
-                     if not any(re.fullmatch(rf"pyopenms\.libs/{lib}{mangled}", n, re.IGNORECASE) for n in native)]
-          if not managed:
-              missing.append("openms_thermo_bridge/managed")
-          if bad or missing:
-              sys.exit(f"unexpected DLLs: {bad}; missing: {missing}")
-          EOF
-          python tools/ci/check_wheel_native_isolation.py wheelhouse/*.whl
+        run: python tools/ci/check_wheel_native_isolation.py wheelhouse/*.whl
 
       - uses: actions/upload-artifact@v4
         with:
@@ -935,7 +910,7 @@ jobs:
       # partially populated package behind, so `import pyopenms` alone is not
       # evidence that the extensions loaded. Import each one explicitly.
       - name: Import every extension module
-        run: python src/pyOpenMS/tests/check_extension_imports.py
+        run: python -P src/pyOpenMS/check_bindings.py --installed
 
       - name: Install test dependencies
         shell: bash

@@ -24,11 +24,12 @@ OPENMS_SYMBOL = re.compile(
     r"|@(?:OpenMS|OpenSwath)@@"
 )
 CORE = re.compile(r"(?:lib)?OpenMS(?=[-.])", re.I)
+OPENMS_LIBS = r"OpenMS|OpenSwathAlgo|openms_thermo_bridge|nethost"
+WINDOWS_RUNTIME = r"msvcp140(?:_\w+)?|vcomp140|concrt140|vcruntime140(?:_1|_threads)?"
 ALLOWED_LIB = re.compile(
-    r"(?:lib)?(?:OpenMS|OpenSwathAlgo|openms_thermo_bridge|nethost|omp|gomp|"
-    r"msvcp140(?:_\w+)?|vcomp140|concrt140|vcruntime140(?:_1|_threads)?)"
-    r"[-_.0-9]", re.I
+    rf"(?:lib)?(?:{OPENMS_LIBS}|omp|gomp|{WINDOWS_RUNTIME})[-_.0-9]", re.I
 )
+WINDOWS_DLL = re.compile(rf"pyopenms\.libs/({OPENMS_LIBS}|{WINDOWS_RUNTIME})(?:-[0-9a-f]+)?\.dll", re.I)
 
 
 def output(*args):
@@ -55,13 +56,23 @@ def native_symbols(path):
 def audit(wheel):
     errors = []
     seen_core = seen_bridge = False
+    windows_dlls = set()
+    managed_dlls = 0
     with ZipFile(wheel) as archive, tempfile.TemporaryDirectory() as tmp:
         for member in archive.namelist():
-            if not NATIVE.search(member) or "/openms_thermo_bridge/managed/" in member:
+            if not NATIVE.search(member):
+                continue
+            if "/openms_thermo_bridge/managed/" in member:
+                managed_dlls += member.lower().endswith(".dll")
                 continue
             name = Path(member).name
-            is_module = name.startswith(("_pyopenms", "_arrow_zerocopy"))
-            if not is_module and not ALLOWED_LIB.match(name):
+            if sys.platform == "win32" and name.lower().endswith(".dll"):
+                match = WINDOWS_DLL.fullmatch(member)
+                if match is None:
+                    errors.append(f"{member}: unexpected bundled Windows DLL")
+                else:
+                    windows_dlls.add(match[1].lower())
+            elif not name.startswith(("_pyopenms", "_arrow_zerocopy")) and not ALLOWED_LIB.match(name):
                 errors.append(f"{member}: unexpected bundled native library")
             binary = Path(tmp, name)
             binary.write_bytes(archive.read(member))
@@ -83,6 +94,12 @@ def audit(wheel):
             print(f"{member}: {len(defined)} exports; links {', '.join(dependencies)}")
     if not seen_core or not seen_bridge:
         errors.append("Wheel must contain both libOpenMS and _arrow_zerocopy")
+    if sys.platform == "win32":
+        missing = {"openms", "msvcp140"} - windows_dlls
+        if not managed_dlls:
+            missing.add("openms_thermo_bridge/managed")
+        if missing:
+            errors.append(f"Missing bundled Windows DLLs: {', '.join(sorted(missing))}")
     if errors:
         raise SystemExit("\n".join(errors))
 
