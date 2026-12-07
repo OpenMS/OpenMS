@@ -280,7 +280,10 @@ namespace OpenMS
       }
       try
       {
-        // 1. Digitizer timebase and delay of the MzCalibration rows (the FrameMzCalibration rows have none)
+        // 1. Digitizer timebase and delay of the MzCalibration rows. calibration.sqlite also stores them per state
+        //    (DigitizerConstants), which the Bruker SDK reads; in every run checked they equal the acquisition values,
+        //    and some states have no DigitizerConstants row. Only delay - C0 enters the model, so a state that kept the
+        //    delay has its offset in C0.
         SQLite::Database db(tims_dir_path + (tsf ? "/analysis.tsf" : "/analysis.tdf"), SQLite::OPEN_READONLY);
         std::unordered_map<uint32_t, std::pair<double, double>> digitizer;
         {

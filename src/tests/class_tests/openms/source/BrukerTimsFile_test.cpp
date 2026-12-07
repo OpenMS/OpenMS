@@ -3344,6 +3344,20 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
     TEST_FALSE(hasText(warnings, "m/z uses the acquisition calibration"))
     TEST_EXCEPTION(Exception::InvalidParameter, peak(per_axis_im, with_state(2)))
   }
+  // and for a TimsCalibration row of ModelType 2 with NULL or degenerate coefficients (here C3 = C2, a 1/K0 that does
+  // not depend on the scan), which would give NaN or one 1/K0 for every scan
+  for (const auto& [name, row, reason] : std::vector<std::tuple<std::string, std::string, std::string>>{
+         {"im_null", "2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL", "NULL or non-finite coefficients"},
+         {"im_flat", "2, 1, 1190, 200.6, 200.6, 42.9, 1, 0.11, 114.6, 6.3, 317.6", "degenerate coefficients"}})
+  {
+    const std::string bad_im = make_run(name, {{2, run.frame_mz_calibration, row}});
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(bad_im, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_TRUE(hasText(warnings, reason))
+    TEST_TRUE(hasText(warnings, "1/K0 uses the acquisition calibration"))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(bad_im, with_state(2)))
+  }
 
   // pressure compensation, which only the SDK applies, is not applied when the SDK is not used (with a warning); only an
   // online lock mass state (Source timsTOF) is said to contain it

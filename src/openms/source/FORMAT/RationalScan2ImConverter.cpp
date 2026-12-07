@@ -10,6 +10,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 
 #include <SQLiteCpp/SQLiteCpp.h>
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <sstream>
@@ -142,7 +143,7 @@ namespace OpenMS
 
       // 1. Read TimsCalibration table
       std::unordered_map<uint32_t, RationalScan2ImConverter::Coefficients> calibrations;
-      std::unordered_map<uint32_t, int> unsupported; // state rows of another ModelType (id -> ModelType): fail only if used
+      std::unordered_map<uint32_t, std::string> unusable; // state rows that cannot be used (id -> reason): fail only if used
       {
         SQLite::Statement q(cal_db ? *cal_db : db,
           std::string("SELECT Id, ModelType, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9 FROM TimsCalibration")
@@ -156,7 +157,7 @@ namespace OpenMS
 
           if (model_type != 2 && cal_db)
           {
-            unsupported[id] = model_type;
+            unusable[id] = "ModelType " + std::to_string(model_type) + " is not supported (only 2)";
             continue;
           }
           if (model_type != 2)
@@ -178,6 +179,26 @@ namespace OpenMS
           c.c8 = q.getColumn(10).getDouble();
           c.c9 = q.getColumn(11).getDouble();
 
+          if (cal_db)
+          {
+            // the coefficients the model uses (C5, C8, C9 are not): NULL or non-finite, or a 1/K0 that does not depend on
+            // the scan (C1 = 0 or C3 = C2: no voltage ramp; C7 = 0)
+            bool missing = false;
+            for (int col : {2, 3, 4, 5, 6, 8, 9})
+            {
+              missing = missing || q.getColumn(col).isNull() || !std::isfinite(q.getColumn(col).getDouble());
+            }
+            if (missing)
+            {
+              unusable[id] = "NULL or non-finite coefficients";
+              continue;
+            }
+            if (c.c1 == 0.0 || c.c3 == c.c2 || c.c7 == 0.0)
+            {
+              unusable[id] = "degenerate coefficients (C1 = 0, C3 = C2 or C7 = 0)";
+              continue;
+            }
+          }
           calibrations[id] = c;
         }
       }
@@ -186,7 +207,16 @@ namespace OpenMS
       {
         if (cal_db)
         {
-          state_not_usable(unsupported.empty() ? "no TimsCalibration rows" : "no TimsCalibration rows of ModelType 2");
+          if (unusable.empty())
+          {
+            state_not_usable("no TimsCalibration rows");
+          }
+          else
+          {
+            const auto first = std::min_element(unusable.begin(), unusable.end(),
+                                                [](const auto& a, const auto& b) { return a.first < b.first; });
+            state_not_usable("no usable TimsCalibration rows; Id=" + std::to_string(first->first) + ": " + first->second);
+          }
         }
         else
         {
@@ -248,10 +278,10 @@ namespace OpenMS
           frame_to_cal[frame_id] = cal_id;
 
           // Verify calibration ID exists
-          if (!calibrations.contains(cal_id) && unsupported.contains(cal_id))
+          if (!calibrations.contains(cal_id) && unusable.contains(cal_id))
           {
             state_not_usable("frame " + std::to_string(frame_id) + " uses TimsCalibration Id=" + std::to_string(cal_id)
-                             + " of ModelType " + std::to_string(unsupported.at(cal_id)) + ", which is not supported (only 2)");
+                             + ": " + unusable.at(cal_id));
             return nullptr;
           }
           if (!calibrations.contains(cal_id))
