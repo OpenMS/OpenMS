@@ -130,9 +130,24 @@ namespace OpenMS::OpenDIA
     // longest runs start first). Input order with one run at a time.
     std::vector<std::size_t> order(runs);
     std::iota(order.begin(), order.end(), 0);
-    const int sizing_cores = std::max(1, std::min(threads, options.cores ? options.cores() : static_cast<int>(SysInfo::getAvailablePhysicalCores())));
+    const auto available_cores = [&]()
+    {
+      if (options.cores) return options.cores();
+      std::vector<int> cpus;
+#if defined(_OPENMP) && _OPENMP >= 201511
+      for (int place = 0; place < omp_get_num_places(); ++place)
+      {
+        std::vector<int> ids(static_cast<std::size_t>(std::max(0, omp_get_place_num_procs(place))));
+        omp_get_place_proc_ids(place, ids.data());
+        cpus.insert(cpus.end(), ids.begin(), ids.end());
+      }
+#endif
+      return static_cast<int>(SysInfo::getAvailablePhysicalCores(cpus));
+    };
+    const int sizing_cores = std::max(1, std::min(threads, available_cores()));
     const bool automatic_one = options.parallel_runs == 0 && sizing_cores / RunPool::THREADS_PER_RUN <= 1;
-    if (options.openmp_synchronization && options.parallel_runs != 1 && !automatic_one)
+    const int explicit_parallel = options.parallel_runs > 0 ? std::min<int>(options.parallel_runs, threads) : 0;
+    if (options.openmp_synchronization && explicit_parallel != 1 && !automatic_one)
       std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return sizes[a] > sizes[b]; });
 
     std::mutex mutex;
@@ -172,7 +187,7 @@ namespace OpenMS::OpenDIA
     if (parallel == 0)
     {
       // Automatic. Cores first: the cores of the job, at most -threads.
-      const int cores = std::max(1, std::min(threads, options.cores ? options.cores() : static_cast<int>(SysInfo::getAvailablePhysicalCores())));
+      const int cores = std::max(1, std::min(threads, available_cores()));
       const int by_cores = std::max(1, cores / RunPool::THREADS_PER_RUN);
       const int share = std::max(1, threads / by_cores);
       if (by_cores == 1 || runs == 1)
@@ -219,7 +234,8 @@ namespace OpenMS::OpenDIA
           // Kept: what the run leaves in memory (its result). Transient: the whole peak above the memory before the
           // run (it includes the kept part, so a run at the same time is counted with both).
           const double kept = std::max(0.0, process_kb() - before);
-          transient_kb = std::max(1.0, peak.load() - before);
+          const double sampled_peak = peak.load();
+          transient_kb = sampled_peak > before ? sampled_peak - before : 0.0;
           std::string source;
           const double free_kb = available_kb(source);
           const std::size_t remaining = runs - next;
@@ -240,6 +256,11 @@ namespace OpenMS::OpenDIA
               memory_text += " (the machine's free memory: in a container or a job without a visible limit, set -memory_limit)";
           }
           parallel = std::min({by_cores, by_memory, static_cast<int>(remaining)});
+          if (transient_kb <= 0.0)
+          {
+            parallel = 1;
+            say("Parallel runs: 1 (no memory peak was sampled; using conservative serial execution)");
+          }
           measured_threads = share;
           say("Parallel runs: " + std::to_string(parallel) + " (cores " + std::to_string(cores) + " / " +
               std::to_string(RunPool::THREADS_PER_RUN) + " threads per run: " + std::to_string(by_cores) + " runs; " + memory_text + ")");
@@ -274,8 +295,17 @@ namespace OpenMS::OpenDIA
             if (free_kb < 0.0 || free_kb >= transient_kb * static_cast<double>(running + 1)) break;
             if (log)
             {
-              say("Parallel runs: waiting for memory (" + gigabytes(free_kb) + " available, " +
-                  gigabytes(transient_kb * static_cast<double>(running + 1)) + " needed)");
+              try
+              {
+                say("Parallel runs: waiting for memory (" + gigabytes(free_kb) + " available, " +
+                    gigabytes(transient_kb * static_cast<double>(running + 1)) + " needed)");
+              }
+              catch (...)
+              {
+                if (!error) error = std::current_exception();
+                ended.notify_all();
+                return;
+              }
             }
             ended.wait_for(lock, std::chrono::seconds(5));
           }
