@@ -216,8 +216,12 @@ int main()
                 << " background_share=" << b << " expected tolerance=" << expected << " points=" << r.ms1_points << '\n';
       require(r.has_ms1 && std::fabs(r.ms1_offset_ppm - offset) < 0.5, "MS1 offset with background " + std::to_string(r.ms1_offset_ppm));
       require(b > 0.02 && b < 0.6, "MS1 background share " + std::to_string(b));
-      require(std::fabs(r.ms1_tolerance_ppm - expected) < 0.2 * expected, "MS1 tolerance " + std::to_string(r.ms1_tolerance_ppm) +
-              " vs the signal-background crossing " + std::to_string(expected));
+      // The expected value is the crossing of one Gaussian with the true sigma. fitMassTolerance_ fits two Gaussians, and
+      // the second can absorb background near the centre, which moves the crossing out: in a Monte Carlo of 1000 random
+      // streams per offset (review of #11072), the fitted half width was 0.93 to 1.64 x this value (99th percentile 1.36),
+      // never below 2.7 sigma.
+      require(r.ms1_tolerance_ppm > 0.8 * expected && r.ms1_tolerance_ppm < 1.7 * expected && r.ms1_tolerance_ppm >= 2.5 * sigma,
+              "MS1 tolerance " + std::to_string(r.ms1_tolerance_ppm) + " vs the signal-background crossing " + std::to_string(expected));
       require(!r.ms1_window_limited, "MS1 window not limited at offset " + std::to_string(offset));
     }
     // An offset of 12 ppm: the edge of the +-15 ppm measurement window sets the half width, and the result says so.
@@ -578,6 +582,8 @@ int main()
     const OpenDIA::CalibrationRT read = OpenDIA::readCalibrationRT(one, "single knot");
     require(read.map.library_rt.size() == 1 && std::fabs(read.map(10.0) - 99.4) < 1e-9, "single-knot RT map reads back");
     require(!read.has_ms1, "a file without a precursor mass model reads without one");
+    require(read.ms1Tolerance() == OpenDIA::CalibrationRT::FALLBACK_MS1_PPM && read.ms1Offset() == 0.0,
+            "without a precursor mass model the MS1 evidence uses the library m/z and the fallback width");
     const std::vector<std::pair<std::string, std::string>> bad_knots{{"[]", "[]"}, {"[1.0]", "[1.0,2.0]"}};
     for (const auto& [kx, ky] : bad_knots)
     {
@@ -612,7 +618,11 @@ int main()
   }
 
   // Windowed second pass: collect only inside +-60 s of a supplied stage-1 map, skip stages 1 and 2.
+  // MS1 spectra too: a member's MS1 entries then start at its window (ms1_first > 0). Each MS1 spectrum has the
+  // precursor at +3 ppm and 2 weaker background peaks per target within +-15 ppm, so MS1 entries read away from the
+  // apex would lose the offset. Every 10th RT has a second, stronger MS1 spectrum at the same RT (the merge branch).
   {
+    constexpr double MS1_SHIFT = 3.0;
     OpenDIA::CalibrationWindow window;
     for (double library_rt = 0.0; library_rt <= 100.0; library_rt += 2.0)
     {
@@ -626,6 +636,8 @@ int main()
     window.peak_fwhm_s = result.peak_fwhm_s;
     OpenDIA::CalibrationCollector windowed(library, traml_ids, options, window);
     std::mt19937 rng2(11);
+    PortableRandom ms1_rng(12);
+    std::size_t ms1_index = 0;
     for (double rt = run_start; rt <= run_end; rt += 1.0)
     {
       MSSpectrum spectrum;
@@ -654,9 +666,39 @@ int main()
       }
       spectrum.sortByPosition();
       windowed.consumeSpectrum(spectrum);
+      for (int copy = 0; copy < (ms1_index % 10 == 0 ? 2 : 1); ++copy)
+      {
+        MSSpectrum ms1;
+        ms1.setMSLevel(1);
+        ms1.setRT(rt);
+        for (const auto& t : truth)
+        {
+          const double shape = std::exp(-0.5 * std::pow((rt - t.run_rt) / 4.0, 2));
+          if (t.present && shape >= 1e-3)
+          {
+            const double ppm = MS1_SHIFT + 0.5 * ms1_rng.normal();
+            ms1.emplace_back(t.precursor_mz * (1.0 + ppm * 1e-6), static_cast<float>((copy + 1) * 1000.0 * shape));
+          }
+          for (int k = 0; k < 2; ++k)
+          {
+            const double where = ms1_rng.uniform(), height = ms1_rng.uniform();
+            ms1.emplace_back(t.precursor_mz * (1.0 + 30.0 * (where - 0.5) * 1e-6), static_cast<float>(100.0 * height));
+          }
+        }
+        ms1.sortByPosition();
+        windowed.consumeSpectrum(ms1);
+      }
+      ++ms1_index;
     }
     const auto windowed_result = windowed.calibrate();
     require(windowed_result.windowed, "windowed flag");
+    require(windowed_result.has_ms1 && std::fabs(windowed_result.ms1_offset_ppm - MS1_SHIFT) < 0.5,
+            "windowed MS1 offset " + std::to_string(windowed_result.ms1_offset_ppm));
+    {
+      std::size_t points = 0;
+      for (const auto& m : windowed_result.members) points += m.ms1_ppm.size();
+      require(windowed_result.ms1_points == points, "windowed MS1 point count");
+    }
     require(windowed_result.anchor_targets >= 150, "windowed anchor count " + std::to_string(windowed_result.anchor_targets));
     require(windowed_result.anchor_decoys <= 3, "windowed decoy anchors " + std::to_string(windowed_result.anchor_decoys));
     for (double library_rt : {10.0, 50.0, 90.0})
