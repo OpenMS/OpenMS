@@ -49,7 +49,9 @@ namespace OpenMS::OpenDIA::IPF
     (posteriorErrorProbabilities() of all combined site z against all combined null z, on at most 2 million values of
     each, evenly spaced in sorted order) gives the ion PEPs, and the posteriors are computed again
     (windowPosteriors()); the peak-group PEP stays the window's own. Windows without an evidence set keep their
-    within-run posteriors.
+    within-run posteriors. With Options::propagate off there are no links: the evidence set is the window itself and
+    the same experiment-level fit applies (on U2OS the per-run fit was unstable: 1178 to 7893 windows with a
+    posterior >= 0.99 per run).
 
     Why: the null ions get the same combination as the site ions, so interference that repeats across runs is part of
     the null. On 20 U2OS runs, taking the smallest ion PEP over aligned runs (STRIDE) gave a false localization rate of

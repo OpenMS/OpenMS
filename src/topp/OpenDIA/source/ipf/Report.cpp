@@ -71,10 +71,11 @@ namespace OpenMS::OpenDIA::IPF
         }
     std::vector<RunInference*> runs;
     for (auto& result : results) runs.push_back(&result.ipf);
+    // The experiment-level ion model runs with and without transfer (Options::propagate only controls the links).
     const bool transfer = options.propagate && results.size() > 1;
-    if (transfer) summary.cross_run = transferAcrossRuns(runs, classes, options);
+    summary.cross_run = transferAcrossRuns(runs, classes, options);
     const auto posterior = [&](const WindowInference& wi) -> const std::vector<float>&
-    { return transfer && !wi.posterior_xrun.empty() ? wi.posterior_xrun : wi.posterior; };
+    { return !wi.posterior_xrun.empty() ? wi.posterior_xrun : wi.posterior; };
 
     // Rows: every (window, hypothesis); run q over all of them.
     std::vector<Row> rows;

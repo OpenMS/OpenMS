@@ -108,6 +108,16 @@ int main()
     transferAcrossRuns(pointers, classes, options);
     for (auto& r : runs) require(r.windows.back().posterior_xrun[0] < 0.9f, "a single run's moderate evidence stays weak");
 
+    // propagate off: no links, the same experiment-level model on each window alone.
+    for (auto& r : runs)
+      for (auto& w : r.windows) w.posterior_xrun.clear();
+    options.align_tolerance = 1.0;
+    options.propagate = false;
+    const CrossRunSummary alone = transferAcrossRuns(pointers, classes, options);
+    require(alone.links == 0 && alone.windows_with_transfer == 0 && alone.fit_site > 0, "propagate off: no links, a fit");
+    for (auto& r : runs) require(!r.windows.back().posterior_xrun.empty() && r.windows.back().posterior_xrun[0] < 0.9f, "propagate off: no transfer");
+    options.propagate = true;
+
     // Sources above transfer_pep (peak-group PEP) are not used.
     for (auto& r : runs)
       for (auto& w : r.windows) w.posterior_xrun.clear();

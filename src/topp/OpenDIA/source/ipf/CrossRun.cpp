@@ -38,8 +38,9 @@ namespace OpenMS::OpenDIA::IPF
     const auto window = [&](const std::pair<std::size_t, std::size_t>& rw) -> WindowInference& { return runs[rw.first]->windows[rw.second]; };
 
     // Tolerance from confident windows of classes seen in two runs or more.
-    double tolerance = options.align_tolerance;
-    if (!(tolerance > 0.0))
+    // Options::propagate off: no links, each window's evidence set is itself (same model, no transfer).
+    double tolerance = options.propagate ? options.align_tolerance : 0.0;
+    if (options.propagate && !(tolerance > 0.0))
     {
       std::vector<double> deviations;
       for (const auto& [key, members] : by_class)
