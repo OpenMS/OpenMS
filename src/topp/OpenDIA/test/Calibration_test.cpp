@@ -137,11 +137,15 @@ namespace
         if (shape < 1e-3) continue;
         for (std::size_t f = 0; f < 6; ++f)
         {
-          spectrum.emplace_back(t.fragments[f] * (1.0 + (PPM_SHIFT + rng.normal()) * 1e-6),
-                                static_cast<float>(signal_scale * t.intensities[f] * shape * (1.0 + 0.05 * rng.normal())));
+          const double intensity = signal_scale * t.intensities[f] * shape * (1.0 + 0.05 * rng.normal());
+          spectrum.emplace_back(t.fragments[f] * (1.0 + (PPM_SHIFT + rng.normal()) * 1e-6), static_cast<float>(intensity));
         }
       }
-      for (int k = 0; k < interference; ++k) spectrum.emplace_back(200.0 + 710.0 * rng.uniform(), static_cast<float>(50.0 * rng.uniform()));
+      for (int k = 0; k < interference; ++k)
+      {
+        const float intensity = static_cast<float>(50.0 * rng.uniform());
+        spectrum.emplace_back(200.0 + 710.0 * rng.uniform(), intensity);
+      }
       spectrum.sortByPosition();
       collector.consumeSpectrum(spectrum);
       if (with_ms1)
@@ -158,7 +162,10 @@ namespace
         }
         for (const auto& t : targets)
           for (int k = 0; k < ms1_sim.background; ++k)
-            ms1.emplace_back(t.precursor_mz * (1.0 + 60.0 * (ms1_rng.uniform() - 0.5) * 1e-6), static_cast<float>(300.0 * ms1_rng.uniform()));
+          {
+            const float intensity = static_cast<float>(300.0 * ms1_rng.uniform());
+            ms1.emplace_back(t.precursor_mz * (1.0 + 60.0 * (ms1_rng.uniform() - 0.5) * 1e-6), intensity);
+          }
         ms1.sortByPosition();
         collector.consumeSpectrum(ms1);
       }
