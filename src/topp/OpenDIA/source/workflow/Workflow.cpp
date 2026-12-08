@@ -1129,33 +1129,46 @@ namespace OpenMS::OpenDIA
     }
     say("Cross-run RT: precursors=" + std::to_string(moved) + " capped=" + std::to_string(capped) +
         " other_window_s=" + std::to_string(result.rt_tolerance_s));
-    const std::vector<double> claim_rank = claimRanks_(result, say);
     // Transferred pairs: a target with a centre that was not confident before this pass, and its decoy. Only they take
     // the result of this pass; every other precursor keeps its earlier windows, so rescoring cannot swap borderline IDs.
-    std::vector<char> before(lib.precursors.size(), 0), take(lib.precursors.size(), 0), transferred(lib.precursors.size(), 0);
-    for (const auto& w : result.windows)
-      if (w.precursor < before.size() && w.q_value <= 0.01) before[w.precursor] = 1;
-    for (std::size_t t = 0; t < lib.precursors.size(); ++t)
+    const TransferSelection selection = selectTransfers(lib, result.windows, cross);
+    const auto& take = selection.take;
+    if (selection.pairs == 0)
     {
-      const auto& p = lib.precursors[t];
-      if (p.decoy || p.decoy_partner >= lib.precursors.size() || !std::isfinite(cross.centre_s[t]) || before[t]) continue;
-      transferred[t] = take[t] = take[p.decoy_partner] = 1;
+      // No pair can take the result of this pass: it would only be discarded.
+      say("Cross-run q: transferred pairs=0, the earlier result is kept");
+      exportMaps_(path, result, say);
+      return false;
     }
+    const std::vector<double> claim_rank = claimRanks_(result, say);
     std::vector<RunWindow> old_windows = std::move(result.windows);
     std::vector<float> old_features = std::move(result.features);
-    const std::vector<std::string> old_names = std::move(result.feature_names);
+    std::vector<std::string> old_names = std::move(result.feature_names);
     result.windows.clear();
     result.features.clear();
     result.feature_names.clear();
-    searchAndScore_(path, result, result.anchors, correction, result.rt_tolerance_s, say, t_run, &claim_rank, "cross_run", window);
-    const std::size_t passed = applyTransferQ(lib, result.windows, transferred);
+    try
+    {
+      searchAndScore_(path, result, result.anchors, correction, result.rt_tolerance_s, say, t_run, &claim_rank, "cross_run", window);
+    }
+    catch (const RunDataError& e)
+    {
+      // The population of this pass can fail where the earlier one did not (for example a fold without a validation
+      // seed). The run keeps its earlier result, which passed.
+      result.windows = std::move(old_windows);
+      result.features = std::move(old_features);
+      result.feature_names = std::move(old_names);
+      say(std::string("WARNING: Cross-run RT pass failed, the earlier result is kept: ") + e.what());
+      exportMaps_(path, result, say);
+      return false;
+    }
+    const std::size_t passed = applyTransferQ(lib, result.windows, selection.transferred);
     mergeTransferred(result.windows, result.features, result.feature_names, old_windows, old_features, old_names, take);
     for (std::size_t i = 0; i < lib.precursors.size(); ++i)
       if (!take[i]) correction[i] = result.rt_correction.empty() ? 0.0 : result.rt_correction[i];
-    std::size_t at1 = 0, pairs = 0;
+    std::size_t at1 = 0;
     for (const auto& w : result.windows) at1 += !lib.precursors[w.precursor].decoy && w.q_value <= 0.01;
-    for (char t : transferred) pairs += t;
-    say("Cross-run q: transferred pairs=" + std::to_string(pairs) + " targets at subset q <= 0.01: " + std::to_string(passed) +
+    say("Cross-run q: transferred pairs=" + std::to_string(selection.pairs) + " targets at subset q <= 0.01: " + std::to_string(passed) +
         "; target windows at q <= 0.01 after the merge: " + std::to_string(at1));
     result.rt_correction = std::move(correction);
     exportMaps_(path, result, say);

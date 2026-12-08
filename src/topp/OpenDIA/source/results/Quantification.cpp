@@ -148,6 +148,10 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
           || w.peak.area < 0)
         throw std::invalid_argument("Invalid quantification window index, score, q-value or area");
       if (w.score <= CrossFitScorer::NOT_KEPT) continue;
+      // A window of a transferred pair (cross-run RT pass) passed its own subset q, not the population's. It counts as
+      // evidence only as an accepted target; its decoy partner and rejected transfers stay out of the statistics, as if
+      // that pass had not searched them.
+      if (w.transferred && (library.precursors[w.precursor].decoy || w.q_value > options.peakgroup_fdr)) continue;
       best[w.precursor] = std::max(best[w.precursor], static_cast<double>(w.score));
       auto [it, added] = winners[r].emplace(w.precursor, &w);
       // A repeated candidate never contributes area twice. Equal scores retain the first input row.

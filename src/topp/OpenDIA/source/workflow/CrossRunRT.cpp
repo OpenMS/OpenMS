@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <tuple>
 
 namespace OpenMS::OpenDIA
@@ -126,6 +127,9 @@ namespace OpenMS::OpenDIA
   CrossRunAligner::CrossRunAligner(const AnalysisLibrary& lib, const std::vector<const RunResult*>& runs, CrossRunOptions options) :
     lib_(lib), options_(options)
   {
+    // sortedQuantile reads v[quantile * (n - 1)]: outside [0, 1] (or NaN) that index is out of range.
+    if (!(options_.quantile >= 0.0 && options_.quantile <= 1.0))
+      throw std::invalid_argument("CrossRunAligner: quantile must be in [0, 1]");
     if (options_.folds < 2) options_.folds = 2;
     hits_.resize(runs.size());
     const std::size_t np = lib.precursors.size();
@@ -307,6 +311,28 @@ namespace OpenMS::OpenDIA
     return out;
   }
 
+  TransferSelection selectTransfers(const AnalysisLibrary& lib, const std::vector<RunWindow>& windows, const CrossRunRT& cross, double q)
+  {
+    const std::size_t np = lib.precursors.size();
+    TransferSelection out;
+    out.transferred.assign(np, 0);
+    out.take.assign(np, 0);
+    std::vector<char> before(np, 0);
+    for (const auto& w : windows)
+      if (w.precursor < np && w.q_value <= q) before[w.precursor] = 1;
+    const auto searchable = [&](std::size_t i) { return lib.precursors[i].has_library_rt && std::isfinite(lib.precursors[i].library_rt); };
+    for (std::size_t t = 0; t < np && t < cross.centre_s.size(); ++t)
+    {
+      const auto& p = lib.precursors[t];
+      if (p.decoy || p.decoy_partner >= np || !std::isfinite(cross.centre_s[t]) || before[t]) continue;
+      // Without a library RT the search applies no centre: the pass would search that member without an RT filter.
+      if (!searchable(t) || !searchable(p.decoy_partner)) continue;
+      out.transferred[t] = out.take[t] = out.take[p.decoy_partner] = 1;
+      ++out.pairs;
+    }
+    return out;
+  }
+
   std::size_t applyTransferQ(const AnalysisLibrary& lib, std::vector<RunWindow>& windows, const std::vector<char>& transferred, double q)
   {
     const std::size_t np = lib.precursors.size();
@@ -372,6 +398,7 @@ namespace OpenMS::OpenDIA
     {
       if (windows[i].precursor >= take.size() || !take[windows[i].precursor]) continue;
       w.push_back(windows[i]);
+      w.back().transferred = true;
       f.insert(f.end(), features.begin() + i * d, features.begin() + (i + 1) * d);
     }
     for (std::size_t i = 0; i < old_windows.size(); ++i)

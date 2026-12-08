@@ -288,6 +288,24 @@ int main()
           "unpaired target does not change paired precursor q");
   }
 
+  // Windows of transferred pairs (cross-run RT pass): only an accepted target is evidence. A transferred decoy and a
+  // rejected transferred target change nothing, even with the highest score of the job.
+  {
+    std::vector<RunResult> with_transfers = legacy_runs;
+    with_transfers.emplace_back();
+    hit(with_transfers[1], 1, 100, 1, 0.001);  // decoy of a transferred pair
+    hit(with_transfers[1], 6, 100, 1, 1.0);    // rejected transferred target
+    hit(with_transfers[1], 8, 5, 1, 0.001);    // accepted transferred target
+    for (auto& w : with_transfers[1].windows) w.transferred = true;
+    const ReportingOptions cut {0.01, 1, 1};
+    const auto transfers = quantify(legacy, with_transfers, cut);
+    const auto reference = quantify(legacy, legacy_runs, cut);
+    check(std::memcmp(transfers.global_precursor_q.data(), reference.global_precursor_q.data(), reference.global_precursor_q.size() * sizeof(double)) == 0,
+          "transferred decoys and rejected transfers do not change the precursor q");
+    const auto runs_of = [&](std::uint32_t p) { return peptide(transfers, p).runs.size(); };
+    check(runs_of(1) == 1 && runs_of(6) == 1 && runs_of(8) == 2, "only an accepted transferred target is entity evidence in its run");
+  }
+
   // Missing decoy distribution is explicitly unavailable, never a tuned fallback.
   std::vector<RunResult> tiny(1);
   hit(tiny[0], 0, 10, 0);
