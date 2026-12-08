@@ -452,6 +452,30 @@ int main()
     consume(no_ms1, spectra, [](std::uint32_t p) { return double(p); });
     for (const auto& c : no_ms1.candidates()) require(c.ms1_scans == 0 && c.ms1_area[0] == 0.0f, "MS1 evidence without ms1_evidence");
 
+    // The precursor m/z offset moves the MS1 windows: with the MS1 peaks at +10 ppm, a 2 ppm window finds them with
+    // an offset of 10 ppm and not with 0.
+    {
+      std::vector<MSSpectrum> shifted = spectra;
+      for (auto& s : shifted)
+        if (s.getMSLevel() == 1)
+          for (auto& peak : s) peak.setMZ(peak.getMZ() * (1.0 + 10e-6));
+      const auto ms1_found = [&](double offset_ppm)
+      {
+        OpenDIA::SearchOptions o = defaults();
+        o.rt_window_seconds = 15.0;
+        o.ms1_evidence = true;
+        o.ms1_tolerance_ppm = 2.0;
+        o.ms1_offset_ppm = offset_ppm;
+        OpenDIA::StreamSearch search(library, o);
+        consume(search, shifted, [](std::uint32_t p) { return double(p); });
+        bool found = false;
+        for (const auto& c : search.candidates()) found = found || (c.ms1_area[0] > 0.0f && c.ms1_scans > 0);
+        return found;
+      };
+      require(ms1_found(10.0), "MS1 peaks at +10 ppm found with an offset of 10 ppm");
+      require(!ms1_found(0.0), "MS1 peaks at +10 ppm outside a 2 ppm window without offset");
+    }
+
     // Invalid SearchLibrary input.
     OpenDIA::SearchLibrary unsorted = library;
     std::swap(unsorted.fragment_mz[0], unsorted.fragment_mz[1]);

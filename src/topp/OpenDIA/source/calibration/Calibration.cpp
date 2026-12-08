@@ -533,6 +533,11 @@ namespace OpenMS::OpenDIA
       const Member& member = panel_[by_mz_[s]];
       slots_[s] = {member.precursor_mz, member.window_low, member.window_high, member.closed};
     }
+    for (std::size_t m = 0; m < panel_.size(); ++m)
+    {
+      const Member& member = panel_[m];
+      if (!member.is_decoy) ms1_slots_.push_back({member.precursor_mz, member.library_im, member.window_low, member.window_high, m});
+    }
     member_last_rt_.resize(panel_.size());
     for (std::size_t m = 0; m < panel_.size(); ++m)
     {
@@ -639,24 +644,28 @@ namespace OpenMS::OpenDIA
       }
       const double scalar_im = spectrum.getDriftTime();
       const bool scalar_valid = spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC && std::isfinite(scalar_im) && scalar_im > 0.0;
+      if (!ms1_rt_.empty() && rt < ms1_rt_.back()) throw std::runtime_error("Calibration requires MS1 spectra in nondecreasing RT order");
+      if (ms1_rt_.empty() || ms1_rt_.back() != rt) ms1_rt_.push_back(rt);
+      const std::size_t current = ms1_rt_.size() - 1;
+      const double search_ppm = options_.search_ppm;
       std::exception_ptr error = nullptr;
-#pragma omp parallel for schedule(dynamic, 32) num_threads(threads_) if (threads_ > 1 && panel_.size() >= 256)
-      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(panel_.size()); ++i)
+#pragma omp parallel for schedule(dynamic, 32) num_threads(threads_) if (threads_ > 1 && ms1_slots_.size() >= 256)
+      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(ms1_slots_.size()); ++i)
       {
         try
         {
-          Member& member = panel_[static_cast<std::size_t>(i)];
-          if (member.is_decoy || rt < member.window_low || rt > member.window_high) continue;
+          const Ms1Slot& slot = ms1_slots_[static_cast<std::size_t>(i)];
+          if (rt < slot.low || rt > slot.high) continue;
           double total = 0.0, strongest = 0.0, ppm = 0.0;
-          const double target = member.precursor_mz, half = target * options_.search_ppm * 1e-6;
+          const double target = slot.mz, half = target * search_ppm * 1e-6;
           for (auto point = mz_index_.lowerBound(target - half); point != spectrum.end() && point->getMZ() <= target + half; ++point)
           {
             const double intensity = point->getIntensity();
             if (!std::isfinite(intensity) || intensity <= 0.0) continue;
-            if (member.library_im > 0.0 && (mobilities != nullptr || scalar_valid))
+            if (slot.im > 0.0 && (mobilities != nullptr || scalar_valid))
             {
               const double point_im = mobilities != nullptr ? (*mobilities)[point - spectrum.begin()] : scalar_im;
-              if (!std::isfinite(point_im) || std::fabs(point_im - member.library_im) > options_.search_im) continue;
+              if (!std::isfinite(point_im) || std::fabs(point_im - slot.im) > options_.search_im) continue;
             }
             total += intensity;
             if (intensity > strongest)
@@ -665,23 +674,22 @@ namespace OpenMS::OpenDIA
               ppm = (point->getMZ() - target) / target * 1e6;
             }
           }
-          // Each member is written by its own iteration only.
+          // Each member is written by its own iteration only. A member gets an entry for every MS1 RT inside its
+          // range, so its entries are the contiguous range ms1_rt_[ms1_first ...].
+          Member& member = panel_[slot.member];
+          if (member.ms1_ppm.empty()) member.ms1_first = current;
+          if (member.ms1_first + member.ms1_ppm.size() == current + 1)
           {
-            if (!member.ms1_rt.empty() && member.ms1_rt.back() == rt)
+            if (total > member.ms1_intensity.back())  // a second spectrum at the same RT
             {
-              if (total > member.ms1_intensity.back())
-              {
-                member.ms1_intensity.back() = static_cast<float>(total);
-                member.ms1_ppm.back() = static_cast<float>(ppm);
-              }
+              member.ms1_intensity.back() = static_cast<float>(total);
+              member.ms1_ppm.back() = static_cast<float>(ppm);
             }
-            else
-            {
-              if (!member.ms1_rt.empty() && rt < member.ms1_rt.back()) throw std::runtime_error("Calibration requires MS1 spectra in nondecreasing RT order");
-              member.ms1_rt.push_back(rt);
-              member.ms1_intensity.push_back(static_cast<float>(total));
-              member.ms1_ppm.push_back(static_cast<float>(ppm));
-            }
+          }
+          else
+          {
+            member.ms1_intensity.push_back(static_cast<float>(total));
+            member.ms1_ppm.push_back(static_cast<float>(ppm));
           }
         }
         catch (...)
@@ -744,7 +752,6 @@ namespace OpenMS::OpenDIA
             member.intensity.shrink_to_fit();
             member.ppm.shrink_to_fit();
             member.im.shrink_to_fit();
-            member.ms1_rt.shrink_to_fit();
             member.ms1_intensity.shrink_to_fit();
             member.ms1_ppm.shrink_to_fit();
             member.closed = true;
@@ -1749,13 +1756,23 @@ namespace OpenMS::OpenDIA
           }
         }
       }
-      if (!member.is_decoy && !member.ms1_rt.empty())
+      if (!member.is_decoy && !member.ms1_ppm.empty())
       {
-        const auto apex_it = std::min_element(member.ms1_rt.begin(), member.ms1_rt.end(), [&](double a, double b)
-        { return std::fabs(a - candidate.rt) < std::fabs(b - candidate.rt); });
-        const std::size_t apex = static_cast<std::size_t>(apex_it - member.ms1_rt.begin());
-        const std::size_t first = apex > 0 ? apex - 1 : 0;
-        const std::size_t last = std::min(member.ms1_rt.size() - 1, apex + 1);
+        // The three MS1 spectra nearest the anchor apex in RT (the apex spectrum and its neighbours when the spacing
+        // is even; at a trace end the next two inward).
+        const auto rt_of = [&](std::size_t k) { return ms1_rt_[member.ms1_first + k]; };
+        const std::size_t n = member.ms1_ppm.size();
+        std::size_t apex = 0;
+        for (std::size_t k = 1; k < n; ++k)
+          if (std::fabs(rt_of(k) - candidate.rt) < std::fabs(rt_of(apex) - candidate.rt)) apex = k;
+        std::size_t first = apex, last = apex;
+        while (last - first < 2 && (first > 0 || last + 1 < n))
+        {
+          if (first == 0) ++last;
+          else if (last + 1 == n) --first;
+          else if (std::fabs(rt_of(first - 1) - candidate.rt) <= std::fabs(rt_of(last + 1) - candidate.rt)) --first;
+          else ++last;
+        }
         for (std::size_t scan = first; scan <= last; ++scan)
         {
           if (member.ms1_intensity[scan] > 0.0f)
@@ -1830,11 +1847,17 @@ namespace OpenMS::OpenDIA
     result.ms1_points = ms1_values.size();
     if (ms1_values.size() >= 50)
     {
+      // Measured and fitted within +-search_ppm of the library m/z. A wider measurement window with a fit re-centred
+      // on the median (PLAN_MS1_REVIEW) widened the half width on every timsTOF run and lost IDs at low load: the
+      // background near the precursor is not uniform, so the fitted width depends on the window. A large offset
+      // instead marks the window as limited.
       result.ms1_offset_ppm = median_(ms1_values);
       result.ms1_sigma_ppm = robustSigma_(ms1_values, result.ms1_offset_ppm);
       result.ms1_fit = fitMassTolerance_(ms1_values, options_.search_ppm, result.ms1_offset_ppm, result.ms1_sigma_ppm);
       result.ms1_offset_ppm = result.ms1_fit.centre;
       result.ms1_tolerance_ppm = std::max(result.ms1_fit.half_width, 0.1);
+      result.ms1_window_limited =
+        std::fabs(result.ms1_offset_ppm) + result.ms1_tolerance_ppm >= options_.search_ppm - CalibrationOptions::MS1_EDGE_MARGIN_PPM;
       result.has_ms1 = true;
     }
     result.ms2_points = ppm_values.size();
@@ -2030,7 +2053,7 @@ namespace OpenMS::OpenDIA
     out << "]},\n"
         << "  \"ms1_mz\": {\"available\": " << (r.has_ms1 ? "true" : "false") << ", \"offset_ppm\": " << r.ms1_offset_ppm
         << ", \"sigma_ppm\": " << r.ms1_sigma_ppm << ", \"tolerance_half_width_ppm\": " << r.ms1_tolerance_ppm << ", \"points\": " << r.ms1_points
-        << ", \"tolerance_model\": \"signal_background_crossing\", \"signal_weights\": [" << r.ms1_fit.weights[0] << ", " << r.ms1_fit.weights[1]
+        << ", \"window_limited\": " << (r.ms1_window_limited ? "true" : "false") << ", \"tolerance_model\": \"signal_background_crossing\", \"signal_weights\": [" << r.ms1_fit.weights[0] << ", " << r.ms1_fit.weights[1]
         << "], \"signal_sigmas_ppm\": [" << r.ms1_fit.sigmas[0] << ", " << r.ms1_fit.sigmas[1] << "], \"background_share\": " << r.ms1_fit.background_share << "},\n"
         << "  \"im\": {\"available\": " << (r.has_im ? "true" : "false") << ", \"intercept_vssc\": " << r.im_intercept
         << ", \"slope\": " << r.im_slope << ", \"sigma_vssc\": " << r.im_sigma << ", \"tolerance_half_width_vssc\": " << r.im_tolerance
@@ -2145,6 +2168,7 @@ namespace OpenMS::OpenDIA
       result.ms1_offset_ppm = ms1.at("offset_ppm").get<double>();
       result.ms1_tolerance_ppm = ms1.at("tolerance_half_width_ppm").get<double>();
       result.ms1_points = ms1.at("points").get<std::size_t>();
+      result.ms1_window_limited = ms1.contains("window_limited") && ms1.at("window_limited").get<bool>();
       result.has_ms1 = ms1.at("available").get<bool>() && std::isfinite(result.ms1_offset_ppm) &&
                        std::isfinite(result.ms1_tolerance_ppm) && result.ms1_tolerance_ppm > 0.0;
     }

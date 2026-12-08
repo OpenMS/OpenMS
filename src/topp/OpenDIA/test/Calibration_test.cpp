@@ -44,14 +44,24 @@ namespace
   /// A synthetic run: @p pairs target-decoy pairs (80 % of the targets present), run RT = trueRT + N(0, rt_scatter_s),
   /// Gaussian peaks of sigma 4 s, fragment intensities x @p signal_scale over @p interference random peaks per spectrum
   /// (intensity up to 50). Spectra every second from 250 to 1050 s.
-  OpenDIA::CalibrationResult simulate(std::size_t pairs, double rt_scatter_s, double signal_scale, int interference, unsigned seed, bool with_ms1 = false)
+  /// MS1 (with_ms1): per present target, its precursor at library m/z x (1 + N(ms1_offset, ms1_sigma) x 1e-6), intensity
+  /// 1000 x a log-normal factor per target x the peak shape; and per target and spectrum ms1_background peaks uniform
+  /// within +-30 ppm of its m/z, intensity up to 300 (so weak precursors lose the strongest-centroid test at times).
+  struct Ms1Simulation
+  {
+    double offset = 3.0, sigma = 1.5;
+    int background = 0;
+  };
+  OpenDIA::CalibrationResult simulate(std::size_t pairs, double rt_scatter_s, double signal_scale, int interference, unsigned seed,
+                                      bool with_ms1 = false, Ms1Simulation ms1_sim = {})
   {
     std::mt19937 rng(seed);
     std::uniform_real_distribution<double> uniform(0.0, 1.0);
     std::normal_distribution<double> noise(0.0, 1.0);
+    std::mt19937 ms1_rng(seed + 1000); // MS1 draws: the MS2 values stay those of the run without MS1
     struct Target
     {
-      double library_rt, run_rt, precursor_mz;
+      double library_rt, run_rt, precursor_mz, ms1_scale;
       std::array<double, 6> fragments, intensities;
       bool present;
     };
@@ -65,6 +75,7 @@ namespace
       t.run_rt = trueRT(t.library_rt) + rt_scatter_s * noise(rng);
       t.precursor_mz = 450.0 + 100.0 * uniform(rng);
       t.present = p % 5 != 0;
+      t.ms1_scale = std::exp(1.2 * noise(ms1_rng));
       for (std::size_t f = 0; f < 6; ++f)
       {
         t.fragments[f] = 200.0 + 700.0 * uniform(rng);
@@ -128,8 +139,12 @@ namespace
         {
           if (!t.present) continue;
           const double shape = std::exp(-0.5 * std::pow((rt - t.run_rt) / 4.0, 2));
-          if (shape >= 1e-3) ms1.emplace_back(t.precursor_mz * (1.0 + (3.0 + 1.5 * noise(rng)) * 1e-6), static_cast<float>(1000.0 * shape));
+          if (shape >= 1e-3)
+            ms1.emplace_back(t.precursor_mz * (1.0 + (ms1_sim.offset + ms1_sim.sigma * noise(ms1_rng)) * 1e-6), static_cast<float>(1000.0 * t.ms1_scale * shape));
         }
+        for (const auto& t : targets)
+          for (int k = 0; k < ms1_sim.background; ++k)
+            ms1.emplace_back(t.precursor_mz * (1.0 + 60.0 * (uniform(ms1_rng) - 0.5) * 1e-6), static_cast<float>(300.0 * uniform(ms1_rng)));
         ms1.sortByPosition();
         collector.consumeSpectrum(ms1);
       }
@@ -151,12 +166,43 @@ int main()
             "low signal: anchors " + std::to_string(r.anchor_targets) + " decoys " + std::to_string(r.anchor_decoys));
   }
   {
+    // Precursor mass model without MS1 background: the fit has no background, the half width is the window edge.
     const auto r = simulate(400, 5.0, 1.0, 400, 2, true);
     require(r.has_ms1, "synthetic MS1 model is available");
     require(std::fabs(r.ms1_offset_ppm - 3.0) < 0.5, "synthetic MS1 offset " + std::to_string(r.ms1_offset_ppm));
-    require(r.ms1_tolerance_ppm > 4.5 && r.ms1_tolerance_ppm < 15.0, "synthetic MS1 tolerance " + std::to_string(r.ms1_tolerance_ppm));
     require(r.ms1_points == [&] { std::size_t n = 0; for (const auto& m : r.members) n += m.ms1_ppm.size(); return n; }(), "synthetic MS1 point count");
     std::cout << "Synthetic MS1 fit: offset=" << r.ms1_offset_ppm << " sigma=" << r.ms1_sigma_ppm << " tolerance=" << r.ms1_tolerance_ppm << " points=" << r.ms1_points << '\n';
+    // JSON round trip: the search reads the precursor mass model back from the JSON.
+    std::ostringstream json;
+    OpenDIA::writeCalibrationJSON(r, OpenDIA::CalibrationOptions{}, json);
+    std::istringstream in(json.str());
+    const OpenDIA::CalibrationRT read = OpenDIA::readCalibrationRT(in, "ms1");
+    const auto near = [](double a, double b) { return std::fabs(a - b) <= 1e-6 * std::max(1.0, std::fabs(b)); };
+    require(read.has_ms1 && near(read.ms1_offset_ppm, r.ms1_offset_ppm) && near(read.ms1_tolerance_ppm, r.ms1_tolerance_ppm) &&
+            read.ms1_points == r.ms1_points && read.ms1_window_limited == r.ms1_window_limited, "JSON round trip of the precursor mass model");
+    require(near(read.ms1Tolerance(), r.ms1_tolerance_ppm) && near(read.ms1Offset(), r.ms1_offset_ppm), "the search uses the model");
+  }
+  {
+    // With MS1 background the half width is where the signal density meets the background density. The signal is one
+    // Gaussian (sigma 2 ppm); the background is uniform over the +-search_ppm measurement window.
+    const double sigma = 2.0, window = 2.0 * OpenDIA::CalibrationOptions{}.search_ppm;
+    for (const double offset : {0.0, 3.0})
+    {
+      const auto r = simulate(400, 5.0, 1.0, 400, 3, true, {offset, sigma, 2});
+      const double b = r.ms1_fit.background_share;
+      const double expected = sigma * std::sqrt(2.0 * std::log((1.0 - b) * window / (b * sigma * std::sqrt(2.0 * 3.141592653589793))));
+      std::cout << "Synthetic MS1 fit with background: true offset=" << offset << " offset=" << r.ms1_offset_ppm << " tolerance=" << r.ms1_tolerance_ppm
+                << " background_share=" << b << " expected tolerance=" << expected << " points=" << r.ms1_points << '\n';
+      require(r.has_ms1 && std::fabs(r.ms1_offset_ppm - offset) < 0.5, "MS1 offset with background " + std::to_string(r.ms1_offset_ppm));
+      require(b > 0.02 && b < 0.6, "MS1 background share " + std::to_string(b));
+      require(std::fabs(r.ms1_tolerance_ppm - expected) < 0.2 * expected, "MS1 tolerance " + std::to_string(r.ms1_tolerance_ppm) +
+              " vs the signal-background crossing " + std::to_string(expected));
+      require(!r.ms1_window_limited, "MS1 window not limited at offset " + std::to_string(offset));
+    }
+    // An offset of 12 ppm: the edge of the +-15 ppm measurement window sets the half width, and the result says so.
+    const auto far = simulate(400, 5.0, 1.0, 400, 3, true, {12.0, sigma, 2});
+    std::cout << "Synthetic MS1 fit at 12 ppm: offset=" << far.ms1_offset_ppm << " tolerance=" << far.ms1_tolerance_ppm << '\n';
+    require(far.has_ms1 && far.ms1_window_limited, "MS1 window limited at 12 ppm");
   }
   // Wide RT scatter: run RT = trueRT + N(0, sigma). The pooled map's excess width and the final RT spread recover sigma
   // (before, the stage-3 window came from a spread truncated by the stage-1 window).
