@@ -7,6 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
+#include <workflow/RunPool.h>
+#include <workflow/RunLog.h>
 #include <scoring/Scorer.h>
 #include <workflow/FastaWorkflow.h>
 #include <library/preparation/Preparation.h>
@@ -17,6 +19,7 @@
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/ParamXMLFile.h>
@@ -29,9 +32,14 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -296,6 +304,18 @@ protected:
                        "(same precursor IDs); default: the search fragments", false);
     setValidFormats_("library:scoring_lib", {"pqp", "parquet"});
     registerOutputDir_("out_dir", "<dir>", "", "Output directory");
+    registerIntOption_("parallel_runs", "<n>", 0,
+                       "Runs analysed at the same time, each with an equal share of -threads. 0: automatic. The automatic "
+                       "number uses the cores of the job (at most -threads, about " + std::to_string(OpenDIA::RunPool::THREADS_PER_RUN) +
+                       " threads per run) and its memory: the largest run runs first and alone, and its measured peak sets how "
+                       "many runs fit in the available memory (see -memory_limit). The spectrum cache needs room for one cache per concurrent run. "
+                       "The results do not depend on this number.", false);
+    setMinInt_("parallel_runs", 0);
+    registerDoubleOption_("memory_limit", "<GB>", 0.0,
+                          "Memory for the whole process (GB), for the automatic -parallel_runs. 0: automatic (the smallest of "
+                          "the cgroup memory limit of the job, SLURM's memory request and the free system memory). Set it if a "
+                          "container hides the limit of the job (the log names the source of the limit).", false);
+    setMinFloat_("memory_limit", 0.0);
     registerDoubleOption_("report:q", "<q>", 0.01, "Run and global peak-group q-value cut for quantification matrices", false);
     setMinFloat_("report:q", 0.0);
     setMaxFloat_("report:q", 1.0);
@@ -409,7 +429,7 @@ protected:
            startsWith_(line, "Survey only:") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
            startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") ||
            startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summary:") ||
-           startsWith_(line, "Overall:");
+           startsWith_(line, "Overall:") || startsWith_(line, "Parallel runs:");
   }
 
   void logInfo_(const std::string& line)
@@ -744,43 +764,159 @@ protected:
     std::vector<OpenDIA::RunResult> results;
     std::vector<double> run_seconds;
     std::vector<std::string> analyzed;
-    run_seconds.reserve(inputs.size());
+    const std::size_t run_count = inputs.size();
     const auto file_name = [&](std::size_t r) { return std::filesystem::path(inputs[r]).filename().string(); };
+    // Several runs can be analysed at the same time (OpenDIA::RunPool). Thus each run has its own result slot and its
+    // own options copy, the options are read here once, and every log line goes through one mutex. A run that runs
+    // alone logs directly. A run beside others logs one line when it starts, and its whole block when it ends.
+    std::vector<std::optional<OpenDIA::RunResult>> slots(run_count);
+    std::vector<double> slot_seconds(run_count, 0.0);
+    const bool peakmaps_out = getFlag_("report:peakmaps_out");
+    const bool features_out = getFlag_("report:features_out");
+    options.peakmaps_q = getDoubleOption_("report:peakmaps_q");
+    options.peakmaps_rt_padding_s = getDoubleOption_("report:peakmaps_rt_padding");
+    options.peakmaps_include_decoys = getFlag_("report:peakmaps_decoys");
+    std::mutex log_mutex;
+    // A captured line is replayed at the level it was logged at. The -debug 0 filter (logInfo_) applies to info lines
+    // only; warnings and errors were visible before the capture and stay visible.
+    const auto logLines = [&](const std::vector<OpenDIA::RunLogLine>& lines)
+    {
+      std::lock_guard<std::mutex> lock(log_mutex);
+      for (const auto& line : lines)
+      {
+        switch (line.level)
+        {
+          case OpenDIA::RunLogLine::Level::WARN: writeLogWarn_(line.text); break;
+          case OpenDIA::RunLogLine::Level::ERROR: writeLogError_(line.text); break;
+          case OpenDIA::RunLogLine::Level::DEBUG: writeDebug_(line.text, 1); break;
+          case OpenDIA::RunLogLine::Level::INFO: logInfo_(line.text); break;
+        }
+      }
+    };
+    const auto logLine = [&](const std::string& line) { logLines({{OpenDIA::RunLogLine::Level::INFO, line}}); };
+    std::mutex capture_mutex;
+    std::shared_ptr<OpenDIA::RunLogCapture> capture;
+    OpenDIA::OrderedRunBlocks ordered_blocks;
+    const auto acquire_capture = [&]()
+    {
+      std::lock_guard<std::mutex> lock(capture_mutex);
+      if (!capture) capture = std::make_shared<OpenDIA::RunLogCapture>(std::cout, std::cerr);
+      return capture;
+    };
+    std::vector<std::uint64_t> sizes;
+    for (const auto& in : inputs) sizes.push_back(OpenDIA::RunPool::inputSize(in));
+    OpenDIA::RunPool::Options pool;
+    pool.threads = options.threads;
+    pool.parallel_runs = getIntOption_("parallel_runs");
+    pool.memory_limit_gb = getDoubleOption_("memory_limit");
     // A run whose data cannot support the analysis (OpenDIA::RunDataError, for example too few calibration anchors) is
     // skipped. Every other error stops the job.
-    const auto failures = OpenDIA::analyzeEach(inputs.size(), [&](std::size_t r)
+    const auto failures = OpenDIA::RunPool::run(sizes, pool, [&](std::size_t r, int threads, bool alone)
     {
       const std::string name = stem_(inputs[r]);
-      // A blank line separates the library steps and each run.
-      logInfo_("");
-      logInfo_("Run " + std::to_string(r + 1) + "/" + std::to_string(inputs.size()) + ": " + file_name(r));
-      options.peakmaps_path = getFlag_("report:peakmaps_out") ? out_dir + "/" + name + ".xipm" : "";
-      options.peakmaps_q = getDoubleOption_("report:peakmaps_q");
-      options.peakmaps_rt_padding_s = getDoubleOption_("report:peakmaps_rt_padding");
-      options.peakmaps_include_decoys = getFlag_("report:peakmaps_decoys");
-      options.peakmaps_run_id = r;
-      const auto run_start = std::chrono::steady_clock::now();
-      OpenDIA::RunAnalysis analysis(library, options, [&](const std::string& line) { logInfo_(line); });
-      OpenDIA::RunResult result = analysis.run(inputs[r]);
-      analyzed.push_back(inputs[r]);
-      run_seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count());
-      OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
-                                       out_dir + "/" + name + ".calibration.parquet");
-      result.calibration_result = {};  // The rows are written: free them.
-      const std::string features_path = out_dir + "/" + name + ".features.tsv";
-      if (getFlag_("report:features_out") && !writeFeatures_(features_path, library, result))
+      const std::string header = "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r);
+      // With other runs at the same time, the log lines of this run (its own and those of libOpenMS on this thread)
+      // form a block that is printed whole, in the order in which the runs started.
+      const std::size_t sequence = alone ? 0 : ordered_blocks.start();
+      std::vector<OpenDIA::RunLogLine> block{{OpenDIA::RunLogLine::Level::INFO, ""}, {OpenDIA::RunLogLine::Level::INFO, header}};
+      std::shared_ptr<OpenDIA::RunLogCapture> capture_scope;
+      std::unique_ptr<OpenDIA::RunLogCaptureScope> run_log_scope;
+      if (!alone)
       {
-        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+        capture_scope = acquire_capture();
+        run_log_scope = std::make_unique<OpenDIA::RunLogCaptureScope>(block);
       }
-      const auto evidence_start = std::chrono::steady_clock::now();
-      OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
-      logInfo_("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
-               std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
-      logInfo_("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(run_seconds.back()));
-      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
-      std::vector<float>().swap(result.features);
-      results.push_back(std::move(result));
-    });
+      const auto say = [&](const std::string& line)
+      {
+        if (alone) logLine(line);
+        else block.push_back({OpenDIA::RunLogLine::Level::INFO, line});
+      };
+      // Progress lines (started, finished, failed) are printed now, once, not in the block.
+      const auto liveLine = [&](const std::string& line)
+      {
+        const OpenDIA::SuspendRunLogCapture live;
+        logLine(line);
+      };
+      // Ends the capture first: the block (and the blocks it releases) are printed through the console sinks.
+      const auto publish = [&]()
+      {
+        if (alone) return;
+        run_log_scope.reset();
+        ordered_blocks.finish(sequence, std::move(block), logLines);
+      };
+      if (alone)
+      {
+        // A blank line separates the library steps and each run.
+        logLines(block);
+      }
+      else
+      {
+        liveLine(header + " started (threads=" + std::to_string(threads) + ")");
+      }
+      OpenDIA::RunOptions run_options = options;
+      run_options.threads = threads;
+      run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
+      run_options.peakmaps_run_id = r;
+      const auto run_start = std::chrono::steady_clock::now();
+      try
+      {
+        OpenDIA::RunAnalysis analysis(library, run_options, say);
+        OpenDIA::RunResult result = analysis.run(inputs[r]);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count();
+        OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
+                                         out_dir + "/" + name + ".calibration.parquet");
+        result.calibration_result = {};  // The rows are written: free them.
+        const std::string features_path = out_dir + "/" + name + ".features.tsv";
+        if (features_out && !writeFeatures_(features_path, library, result))
+        {
+          throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+        }
+        const auto evidence_start = std::chrono::steady_clock::now();
+        OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
+        say("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
+            std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
+        say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
+            " threads=" + std::to_string(threads));
+        // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
+        std::vector<float>().swap(result.features);
+        slots[r] = std::move(result);
+        slot_seconds[r] = seconds;
+        if (!alone) liveLine(header + " finished (seconds=" + std::to_string(seconds) + ")");
+      }
+      catch (const OpenDIA::RunDataError& e)
+      {
+        if (!alone)
+        {
+          say("Run failed: " + std::string(e.what()));
+          liveLine(header + " failed");
+        }
+        publish();
+        throw;
+      }
+      catch (...)
+      {
+        // The job stops. Print what the run logged, but a failure to print must not replace the original error.
+        try
+        {
+          publish();
+        }
+        catch (...)
+        {
+        }
+        throw;
+      }
+      publish();
+    }, logLine);
+    capture.reset(); // The console sinks are back for the cross-run steps.
+    // The cross-run steps get the analysed runs in input order, whatever order they ran in.
+    for (std::size_t r = 0; r < run_count; ++r)
+    {
+      if (!slots[r]) continue;
+      analyzed.push_back(inputs[r]);
+      run_seconds.push_back(slot_seconds[r]);
+      results.push_back(std::move(*slots[r]));
+    }
+    slots.clear();
     {
       // failed_runs.tsv: one line per skipped run (header only when every run was analyzed), for workflow managers.
       std::ofstream failed_tsv(out_dir + "/failed_runs.tsv");
