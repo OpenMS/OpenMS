@@ -695,9 +695,18 @@ int main()
     require(windowed_result.has_ms1 && std::fabs(windowed_result.ms1_offset_ppm - MS1_SHIFT) < 0.5,
             "windowed MS1 offset " + std::to_string(windowed_result.ms1_offset_ppm));
     {
-      std::size_t points = 0;
-      for (const auto& m : windowed_result.members) points += m.ms1_ppm.size();
+      // Every MS1 point is the precursor at the apex (+-1 spectrum), not background: with a wrong ms1_first, most points
+      // come from spectra away from the apex (a 30-spectrum shift gave 195 of 720 near the offset).
+      std::size_t points = 0, near = 0;
+      for (const auto& m : windowed_result.members)
+        for (const float ppm : m.ms1_ppm)
+        {
+          ++points;
+          near += std::fabs(ppm - MS1_SHIFT) < 2.0;
+        }
       require(windowed_result.ms1_points == points, "windowed MS1 point count");
+      require(points > 0 && near >= 0.95 * static_cast<double>(points),
+              "windowed MS1 points at the apex: " + std::to_string(near) + " of " + std::to_string(points));
     }
     require(windowed_result.anchor_targets >= 150, "windowed anchor count " + std::to_string(windowed_result.anchor_targets));
     require(windowed_result.anchor_decoys <= 3, "windowed decoy anchors " + std::to_string(windowed_result.anchor_decoys));
