@@ -79,7 +79,7 @@ searches, maximum in brackets).
 | | Percolator | 5% | off / on | 1828 / 1893 | 7.2% (13.7%) / 5.1% (15.6%) |
 | | Percolator | 10% | off / on | 2013 / 1982 | 10.8% (21.9%) / 9.2% (21.5%) |
 
-The background left out about 3300-3500 spectra per search, mostly spectra that had no database hit at all. It
+The background left out about 3300-3500 spectra per search. It
 gains the most with decoys (and entrapment sequences) shuffled per digestion product: whole-sequence shuffles of
 related tRNAs give more distinct decoy oligos than target oligos. Single searches still exceed the nominal FDR, and
 oligo-level results at 1% are too few to judge.
@@ -90,6 +90,9 @@ oligo-level results at 1% are too few to judge.
   genes) or modified forms that the search settings cannot express. Such molecules can still match decoys or false
   targets; a sample-specific background (e.g. from genome or RNA-seq data) covers them.
 - Searching the background makes searches several times slower, mainly because of the mitochondrial genome.
+- Background hits count towards the hits kept per spectrum (@p report:top_hits, @p rescoring:top_hits) before they
+  are removed. Fewer database hits than requested can then remain for a spectrum, and with one hit per spectrum (the
+  default) a left-out spectrum shows no database hit in @p background:out.
 - A pre-digested database (@p digest) keeps the background it was made with (@p digest_out with
   @p background:enable).
 */
