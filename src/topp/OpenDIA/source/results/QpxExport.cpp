@@ -15,6 +15,7 @@
 #include <OpenMS/FORMAT/QPXDatasetExport.h>
 #include <OpenMS/FORMAT/QPXIdentity.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
+#include <OpenMS/SYSTEM/SysInfo.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -46,13 +47,10 @@ namespace
   constexpr std::size_t BATCH_SIZE = 4096;
   constexpr const char* IDENTITY = "run_file_name,opendia_precursor_id,opendia_candidate_row";
 
+  /// The thread share of this run (RunPool sets it per worker; without a share: the OpenMP maximum).
   int threads()
   {
-#ifdef _OPENMP
-    return std::max(1, omp_get_max_threads());
-#else
-    return 1;
-#endif
+    return SysInfo::ompThreadsOfThisThread();
   }
 
   /// A column of @p name without values.
@@ -416,7 +414,7 @@ namespace
   {
     std::vector<std::int64_t> out(end - begin);
     std::exception_ptr error;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(SysInfo::ompThreadsOfThisThread())
     for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(out.size()); ++i)
     {
       try

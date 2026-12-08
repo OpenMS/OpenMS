@@ -141,7 +141,7 @@ namespace OpenMS::OpenDIA
   }  // namespace
 
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
-                                std::size_t max_fragments, const std::vector<double>* fixed_rt)
+                                std::size_t max_fragments, const std::vector<double>* fixed_rt, int threads)
   {
     const std::size_t np = lib.precursors.size();
     const double factor = 1.0 + cal.ms2_offset_ppm * 1e-6;
@@ -162,7 +162,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::uint64_t> lead(np, 0);  // leading fragment (first in fragment order)
     const auto signed_np = static_cast<std::ptrdiff_t>(np);
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static, 4096)
+#pragma omp parallel for schedule(static, 4096) num_threads(SysInfo::ompThreadsOfThisThread())
 #endif
     for (std::ptrdiff_t i = 0; i < signed_np; ++i)
     {
@@ -224,7 +224,7 @@ namespace OpenMS::OpenDIA
         const std::string_view x = lib.precursors[l.precursor].id, y = lib.precursors[r.precursor].id;
         if (x != y) return x < y;
         return l.precursor < r.precursor;
-      });
+      }, threads > 0 ? static_cast<std::size_t>(threads) : 0);
       for (std::size_t k = 0; k < order.size(); ++k) order[k] = keys[k].precursor;
     }
     SearchLibrary out;
@@ -244,7 +244,7 @@ namespace OpenMS::OpenDIA
     for (auto& buffer : fragment_buffers) buffer.reserve(static_cast<std::size_t>(max_fragments_used));
     const auto signed_count = static_cast<std::ptrdiff_t>(order.size());
 #ifdef _OPENMP
-#pragma omp parallel
+#pragma omp parallel num_threads(SysInfo::ompThreadsOfThisThread())
 #endif
     {
 #ifdef _OPENMP
@@ -339,7 +339,7 @@ namespace OpenMS::OpenDIA
     /// of the other levels are not passed on); later calls replay the cache. Both deliver the same spectra in the same
     /// order as a direct read of @p levels.
     std::string readSpectra(const std::string& path, Interfaces::IMSDataConsumer& consumer, std::vector<Int> levels,
-                            SpectrumCache* cache = nullptr)
+                            SpectrumCache* cache = nullptr, std::function<void(const std::string&)> log = {})
     {
       const auto t = std::chrono::steady_clock::now();
       TimedConsumer timed(consumer);
@@ -398,6 +398,7 @@ namespace OpenMS::OpenDIA
               catch (const std::runtime_error& e)
               {
                 through.failure = e.what();
+                if (log) log("WARNING: spectrum cache write failed (" + through.failure + "). Passes read the raw file.");
                 cache->discard();
               }
             }
@@ -413,9 +414,9 @@ namespace OpenMS::OpenDIA
           }
           else
           {
-            OPENMS_LOG_WARN << "Warning: spectrum cache disabled after a write error (" << through.failure
-                            << "). Later passes read the raw file.\n";
-            source = " source=raw cache_write_failed";
+            // In the stage line of the run (runs can be analysed at the same time, so a run logs only through its log).
+            source = " source=raw cache_write_failed (spectrum cache disabled after a write error: " + through.failure +
+                     "; later passes read the raw file)";
           }
         }
         else
@@ -443,23 +444,6 @@ namespace OpenMS::OpenDIA
 
   /// Mobility half width (1/K0) of the trace tensor; also tells the matched filter the tensor's mobility bin width.
   constexpr double TRACE_IM_HALF_WIDTH = 0.03;
-
-  std::vector<RunFailure> analyzeEach(std::size_t runs, const std::function<void(std::size_t)>& analyze)
-  {
-    std::vector<RunFailure> failures;
-    for (std::size_t r = 0; r < runs; ++r)
-    {
-      try
-      {
-        analyze(r);
-      }
-      catch (const RunDataError& error)
-      {
-        failures.push_back({r, error.what()});
-      }
-    }
-    return failures;
-  }
 
   std::vector<std::string> runFeatureNames()
   {
@@ -729,7 +713,7 @@ namespace OpenMS::OpenDIA
 
   // ------------------------------------------------------------------------------------------------ run
 
-  RunAnalysis::RunAnalysis(AnalysisLibrary& library, RunOptions options, Log log) :
+  RunAnalysis::RunAnalysis(const AnalysisLibrary& library, RunOptions options, Log log) :
     library_(library), options_(std::move(options)), log_(std::move(log))
   {
   }
@@ -781,7 +765,7 @@ namespace OpenMS::OpenDIA
         CalibrationCollector collector(lib.calibration_pairs, describe, copt, window);
         collector.setThreads(options_.threads);
         collector.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
-        const std::string io = readSpectra(path, collector, {2}, cache_.get());
+        const std::string io = readSpectra(path, collector, {2}, cache_.get(), [&](const std::string& line) { say(line); });
         ++passes;
         say("Calibration: pass " + std::to_string(passes) + " collected panel=" + std::to_string(collector.panelSize()) + io);
         std::optional<CalibrationWindow> retry_window;
@@ -865,7 +849,7 @@ namespace OpenMS::OpenDIA
       so.ms1_evidence = ms1;
       // Candidates are kept in memory.
       const auto t_q = std::chrono::steady_clock::now();
-      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt);
+      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt, options_.threads);
       const double queries_s = seconds(t_q);
       const std::size_t query_count = search_library.fragment_mz.size();
       const auto t_c = std::chrono::steady_clock::now();
