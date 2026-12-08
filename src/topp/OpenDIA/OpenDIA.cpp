@@ -510,10 +510,13 @@ protected:
       writeLogError_("-fasta_library:survey_only needs -fasta. The survey runs only on a FASTA library.");
       return ILLEGAL_PARAMETERS;
     }
+    const auto log_line = [this](const std::string& line) { logInfo_(line); };
+    std::string tsv_source;
     if (FileHandler::getTypeByFileName(lib_path) == FileTypes::TSV && getStringOption_("library:decoys") != "predict")
     {
       // An OpenSWATH TSV is read into a Parquet copy, which is the library from then on (the PQP copy contract).
-      lib_path = OpenDIA::tsvParquetLibrary(lib_path, out_dir, [this](const std::string& line) { logInfo_(line); });
+      tsv_source = lib_path;
+      lib_path = OpenDIA::tsvParquetLibrary(lib_path, out_dir, log_line);
     }
     OpenDIA::FastaLibraryOptions fasta_options;
     OpenDIA::FastaLibraryPaths fasta_paths;
@@ -616,8 +619,21 @@ protected:
       lib_path = predictDecoys_(lib_path, cache.empty() ? out_dir : cache);
     }
     logInfo_("Reading library " + lib_path);
-    OpenDIA::AnalysisLibrary library =
-      OpenDIA::AnalysisLibrary::read(lib_path, scoring_path, [this](const std::string& line) { logInfo_(line); });
+    OpenDIA::AnalysisLibrary library = [&] {
+      // A TSV copy whose data cannot be read (a damaged page under a valid footer) is written again from the TSV, as the
+      // PQP path does for its copy.
+      try
+      {
+        return OpenDIA::AnalysisLibrary::read(lib_path, scoring_path, log_line);
+      }
+      catch (const std::exception& e)
+      {
+        if (tsv_source.empty()) throw;
+        logInfo_("Library: cannot read " + lib_path + " (" + e.what() + "); reading " + tsv_source + " again");
+        lib_path = OpenDIA::tsvParquetLibrary(tsv_source, out_dir, log_line, true);
+        return OpenDIA::AnalysisLibrary::read(lib_path, scoring_path, log_line);
+      }
+    }();
     if (!fasta.empty())
     {
       // As in the survey: only the panel pairs (the leading precursors of the FASTA library) calibrate.

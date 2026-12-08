@@ -209,11 +209,13 @@ namespace
       TransitionTSVFile().convertLightTargetedExperimentToTSV(tsv.string().c_str(), exp);
     }
     const fs::path from_tsv = tsv.string() + ".pqp";
+    std::size_t detecting = 0;
     {
       OpenSwath::LightTargetedExperiment exp;
       TransitionTSVFile().convertTSVToTargetedExperiment(tsv.string().c_str(), FileTypes::TSV, exp);
       require(std::any_of(exp.transitions.begin(), exp.transitions.end(), [](const auto& t) { return t.getFragmentType().size() > 1; }),
               "neutral-loss type not in the TSV");
+      detecting = static_cast<std::size_t>(std::count_if(exp.transitions.begin(), exp.transitions.end(), [](const auto& t) { return t.isDetectingTransition(); }));
       const auto source_ids = OpenSwathLibraryIDNormalizer::normalizeSourceIDs(exp);
       TransitionPQPFile().convertLightTargetedExperimentToPQP(from_tsv.string().c_str(), exp, &source_ids);
     }
@@ -225,6 +227,10 @@ namespace
             tsv.string() + ": no precursor without library RT");
     requireEqual(expected, readTSVLibrary(tsv.string()), tsv.string());
     requireEqual(readLibrary(from_tsv.string(), 0), readTSVLibrary(tsv.string(), 0), tsv.string() + " above the limit");
+    // The limit counts every detecting transition, also those of the peptide without proteins (dropped from the rows).
+    requireEqual(readLibrary(from_tsv.string(), detecting - 1), readTSVLibrary(tsv.string(), detecting - 1),
+                 tsv.string() + " just above the limit");
+    if (peptides) require(expected.transitions.size() < detecting, tsv.string() + ": no detecting rows dropped");
     return expected;
   }
 }
@@ -479,8 +485,29 @@ int main(int argc, char** argv)
       require(tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record) == fallback && log.size() == 1 &&
                 log[0].find("reading " + fallback) != std::string::npos,
               "fallback TSV copy not reused");
+      // A TSV with the same file name, size and modification time in another read-only directory: its fallback copy
+      // is not the copy of the first TSV.
+      const fs::path locked2 = dir / "locked_tsv2";
+      fs::create_directories(locked2);
+      fs::copy_file(locked / "library.tsv", locked2 / "library.tsv");
+      fs::last_write_time(locked2 / "library.tsv", fs::last_write_time(locked / "library.tsv"));
+      fs::permissions(locked2, fs::perms::owner_read | fs::perms::owner_exec);
+      log.clear();
+      require(tsvParquetLibrary((locked2 / "library.tsv").string(), out.string(), record) == fallback && log.size() == 2 &&
+                log[1].find("wrote Parquet copy") != std::string::npos,
+              "fallback copy of another TSV reused");
+      fs::permissions(locked2, fs::perms::owner_all);
     }
     fs::permissions(locked, fs::perms::owner_all);
+    // rebuild (the caller could not read the copy): a current copy is written again.
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("reading " + copy) != std::string::npos,
+            "TSV copy not current before the rebuild");
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record, true) == copy && log.size() == 1 &&
+              log[0].find("wrote Parquet copy") != std::string::npos,
+            "current TSV copy not rebuilt");
+    requireEqual(smaller, readParquetLibrary(copy), "rebuilt TSV copy");
   }
 
   // The boundary of -library:decoys predict: targets only (canonical IDs), the same from a PQP and from its TSV, and a

@@ -35,22 +35,24 @@ namespace OpenMS::OpenDIA
   Library readTSVLibrary(const std::string& tsv, std::size_t stable_order_limit = PQP_STABLE_ORDER_LIMIT, std::size_t* gene_precursors = nullptr);
 
   /// Reader version stored with the Parquet copies of TSV libraries. Change it when readTSVLibrary returns something else.
-  inline constexpr const char* TSV_READER_VERSION = "tsv-1";
+  inline constexpr const char* TSV_READER_VERSION = "tsv-2";
 
   /**
     @brief The OpenDIA Parquet library for the OpenSWATH TSV @p tsv, with the copy contract of the PQP (readAnyLibrary).
 
     The copy is \<tsv\>.opendia.parquet next to the TSV, or \<fallback_dir\>/\<file name\>.opendia.parquet if that
     directory is not writable. A copy is used only while it is current (isCurrentParquetCopy: the size and modification
-    time of the TSV, TSV_READER_VERSION, a readable footer). Otherwise the TSV is read and the copy is written again
-    (atomically, as writeParquetLibrary). @p log receives one line per decision.
+    time of the TSV, TSV_READER_VERSION, a readable footer; for the fallback copy also the path of the TSV). Otherwise the
+    TSV is read and the copy is written again (atomically, as writeParquetLibrary). @p log receives one line per decision.
     @param[in] tsv The OpenSWATH TSV library.
     @param[in] fallback_dir A writable directory (the output directory).
     @param[in] log Log callback.
+    @param[in] rebuild Write the copy again also if it is current (the caller could not read it).
     @return The path of the current Parquet copy.
     @throws Exception::FileNotWritable If no copy can be written.
   */
-  std::string tsvParquetLibrary(const std::string& tsv, const std::string& fallback_dir, const std::function<void(const std::string&)>& log = {});
+  std::string tsvParquetLibrary(const std::string& tsv, const std::string& fallback_dir, const std::function<void(const std::string&)>& log = {},
+                                bool rebuild = false);
 
   /// The target assays of a library and the counts of its target and decoy precursors (readLibraryTargets).
   struct LibraryTargets

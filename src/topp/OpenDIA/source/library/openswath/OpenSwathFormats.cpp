@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -207,7 +208,10 @@ namespace OpenMS::OpenDIA
     // PQP (it always writes GENE rows) SQLite then returns the peptide rows by PEPTIDE.ID (the rank of the modified
     // sequence), precursor ID and transition ID, and the rows of non-peptide compounds after them (UNION ALL) in
     // TRANSITION_PRECURSOR_MAPPING order, which is the transition ID order.
-    const bool stable = lib.transitions.size() <= stable_order_limit;
+    // The PQP reader counts every detecting transition of the PQP, also those of peptides without proteins.
+    const auto detecting = static_cast<std::size_t>(
+      std::count_if(exp.transitions.begin(), exp.transitions.end(), [](const auto& t) { return t.isDetectingTransition(); }));
+    const bool stable = detecting <= stable_order_limit;
     using Key = std::tuple<std::pair<bool, double>, std::pair<bool, double>, std::pair<bool, double>, long long, long long>;
     using Grouped = std::tuple<bool, std::string_view, long long, long long>;
     std::vector<std::pair<Key, std::size_t>> order;
@@ -261,15 +265,19 @@ namespace OpenMS::OpenDIA
     return lib;
   }
 
-  std::string tsvParquetLibrary(const std::string& tsv, const std::string& fallback_dir, const std::function<void(const std::string&)>& log)
+  std::string tsvParquetLibrary(const std::string& tsv, const std::string& fallback_dir, const std::function<void(const std::string&)>& log, bool rebuild)
   {
     const auto say = [&](const std::string& line) { if (log) log(line); };
     const std::array<std::string, 2> copies{tsv + ".opendia.parquet",
                                             from_path(to_path(fallback_dir) / to_path(from_path(to_path(tsv).filename()) + ".opendia.parquet"))};
     const LibrarySourceKey key = librarySourceKey(tsv);
-    for (const auto& copy : copies)
+    // The fallback copy is named after the file name only: it must also come from this TSV (path).
+    const std::string source_path = from_path(std::filesystem::absolute(to_path(tsv)));
+    for (std::size_t i = 0; i < copies.size() && !rebuild; ++i)
     {
+      const std::string& copy = copies[i];
       if (!isCurrentParquetCopy(copy, key, TSV_READER_VERSION)) continue;
+      if (i > 0 && readParquetLibraryMetadata(copy)[PARQUET_SOURCE_PATH_KEY] != source_path) continue;
       say("Library: reading " + copy + " (Parquet copy of " + tsv + ")");
       return copy;
     }

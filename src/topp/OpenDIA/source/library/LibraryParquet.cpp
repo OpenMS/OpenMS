@@ -306,7 +306,7 @@ namespace OpenMS::OpenDIA
                         const std::string& reader_version)
   {
     writeParquetLibrary(library, copy, {{SOURCE_SIZE_KEY, source_key.first}, {SOURCE_MTIME_KEY, source_key.second}, {READER_KEY, reader_version},
-                                        {"opendia.source.path", from_path(std::filesystem::absolute(to_path(source)))}});
+                                        {PARQUET_SOURCE_PATH_KEY, from_path(std::filesystem::absolute(to_path(source)))}});
   }
 
   void writeParquetLibrary(const Library& library, const std::string& path, const std::vector<std::pair<std::string, std::string>>& metadata)
