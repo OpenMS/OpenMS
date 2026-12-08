@@ -396,7 +396,8 @@ void crossRunTests()
   }
   {
     // CrossRunAligner: 600 pairs, four runs. A centre is one source's mapped apex (its jitter plus the map error), so
-    // the bounds allow about 5 s. Run RT of target k: base_k in run 0, base + 30 in run 1, a
+    // the bounds allow 7.5 s (over 5,000 seeds the largest error inside the RT range was 5.8 s). Run RT of target k:
+    // base_k in run 0, base + 30 in run 1, a
     // monotone nonlinear warp of it in run 2, base + 10 in run 3, plus +-2 s jitter (+-30 s in run 3, a poor run that
     // the map MAD down-weights). Targets 0-499 are confident (run q 0.001) in all runs. Targets 500-549 only in run 0
     // (no centre in run 0: its own apex never makes its centre). Targets 550-599 only in runs 1 and 2. Decoys of pairs
@@ -464,10 +465,10 @@ void crossRunTests()
         continue;
       }
       // At both ends of the RT range the map is clipped to its outermost fitted point (one fold is held out): looser.
-      const double bound = (k < 5 || (k >= 495 && k < 500)) ? 15.0 : 5.0;
+      const double bound = (k < 5 || (k >= 495 && k < 500)) ? 15.0 : 7.5;
       require(std::fabs(c - rt(0, k)) < bound, "cross-run RT: centre of target " + std::to_string(k) + " " + std::to_string(c));
       if (k < 100)
-        require(std::fabs(cross.centre_s[2 * k + 1] - rt(0, k + 40)) < 5.0, "cross-run RT: a confident decoy gets its own centre");
+        require(std::fabs(cross.centre_s[2 * k + 1] - rt(0, k + 40)) < 7.5, "cross-run RT: a confident decoy gets its own centre");
       else
         require(cross.centre_s[2 * k + 1] == c && cross.window_s[2 * k + 1] == cross.window_s[2 * k],
                 "cross-run RT: the paired decoy gets the target's centre and window");
@@ -491,6 +492,80 @@ void crossRunTests()
     const CrossRunRT gated = CrossRunAligner(lib, {&other[0], &other[1], &other[2], &other[3]}).forRun(0);
     require(gated.sources == 2 && gated.rejected == 1 && gated.min_correlation < -0.99,
             "cross-run RT: an anti-correlated run is rejected, sources " + std::to_string(gated.sources));
+    // A quantile outside [0, 1] would index past the residuals.
+    for (const double quantile : {-0.1, 1.5, std::numeric_limits<double>::quiet_NaN()})
+    {
+      CrossRunOptions bad;
+      bad.quantile = quantile;
+      bool thrown = false;
+      try
+      {
+        (void)CrossRunAligner(lib, {&runs[0], &runs[1]}, bad);
+      }
+      catch (const std::invalid_argument&)
+      {
+        thrown = true;
+      }
+      require(thrown, "cross-run RT: quantile " + std::to_string(quantile) + " is rejected");
+    }
+  }
+  {
+    // Held-out fit: two runs, the identity map at 10 s steps. Target 100 has its apex 4 s late in run 1, between its
+    // neighbours. A map fitted with target 100 would reproduce 1004 s (isotonic, in sample). Its fold is held out, so
+    // its centre in run 1 follows its neighbours (990 and 1010 s): 1000 s.
+    AnalysisLibrary lib;
+    const std::size_t pairs = 200;
+    lib.precursors.resize(2 * pairs);
+    std::vector<RunResult> runs(2);
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      lib.precursors[2 * k].decoy_partner = static_cast<std::uint32_t>(2 * k + 1);
+      lib.precursors[2 * k + 1].decoy = true;
+      lib.precursors[2 * k].rt_fold = lib.precursors[2 * k + 1].rt_fold = static_cast<std::uint8_t>(k % 5);
+      for (std::size_t r = 0; r < 2; ++r)
+      {
+        RunWindow w;
+        w.precursor = static_cast<std::uint32_t>(2 * k);
+        w.peak.rt_apex = 10.0 * static_cast<double>(k) + (r == 1 && k == 100 ? 4.0 : 0.0);
+        w.peak.fwhm_seconds = 6.0;
+        w.peak.area = 1000.0 + static_cast<double>(k);
+        w.score = 5.0f;
+        w.q_value = 0.001;
+        runs[r].windows.push_back(w);
+      }
+    }
+    const CrossRunRT cross = CrossRunAligner(lib, {&runs[0], &runs[1]}).forRun(1);
+    require(std::fabs(cross.centre_s[2 * 100] - 1000.0) < 1e-9 && std::fabs(cross.centre_s[2 * 50] - 500.0) < 1e-9,
+            "cross-run RT: the map that predicts a target is fitted without its fold, centre " + std::to_string(cross.centre_s[2 * 100]));
+  }
+  {
+    // selectTransfers: pair 0 has a centre and was not confident (transferred), pair 1 was confident (kept), pair 2 has
+    // no centre, pair 3 has a centre but its decoy has no library RT, pair 4 has a centre but its target no library RT.
+    AnalysisLibrary lib;
+    lib.precursors.resize(10);
+    CrossRunRT cross;
+    cross.centre_s.assign(10, std::numeric_limits<double>::quiet_NaN());
+    std::vector<RunWindow> windows;
+    for (std::uint32_t k = 0; k < 5; ++k)
+    {
+      auto& t = lib.precursors[2 * k];
+      auto& d = lib.precursors[2 * k + 1];
+      t.decoy_partner = 2 * k + 1;
+      d.decoy = true;
+      t.has_library_rt = d.has_library_rt = true;
+      t.library_rt = d.library_rt = 100.0 * k;
+      if (k != 2) cross.centre_s[2 * k] = cross.centre_s[2 * k + 1] = 100.0 * k;
+      RunWindow w;
+      w.precursor = 2 * k;
+      w.q_value = k == 1 ? 0.001 : 0.5;
+      windows.push_back(w);
+    }
+    lib.precursors[7].has_library_rt = false;
+    lib.precursors[8].library_rt = std::numeric_limits<double>::quiet_NaN();
+    const TransferSelection s = selectTransfers(lib, windows, cross);
+    require(s.pairs == 1 && s.transferred == std::vector<char>{1, 0, 0, 0, 0, 0, 0, 0, 0, 0} &&
+              s.take == std::vector<char>{1, 1, 0, 0, 0, 0, 0, 0, 0, 0},
+            "select transfers: only a pair with a centre, not confident before, and library RTs on both members");
   }
   {
     // applyTransferQ: 302 pairs. Pairs 0 and 301 are not transferred: they keep their q. Pairs 1-199:
@@ -531,6 +606,7 @@ void crossRunTests()
     std::vector<float> f_now{1, 2, 3, 4}, f_old{7, 8, 9, 10, 11, 12};
     mergeTransferred(now, f_now, {"a", "b"}, old, f_old, {"c", "b", "x"}, {1, 0});
     require(now.size() == 2 && now[0].score == 10.0f && now[1].score == 21.0f, "merge: new window of a taken precursor, old of the other");
+    require(now[0].transferred && !now[1].transferred, "merge: the windows of the cross-run pass are marked transferred");
     require(f_now.size() == 4 && f_now[0] == 1 && f_now[1] == 2 && std::isnan(f_now[2]) && f_now[3] == 11,
             "merge: old feature rows mapped by name");
   }

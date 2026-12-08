@@ -225,6 +225,10 @@ namespace OpenMS::OpenDIA
     std::uint32_t candidate = 0;  ///< Search candidate row.
     SearchCandidate peak;
     float score = CrossFitScorer::NOT_KEPT;
+    /// Result of the cross-run RT pass for a transferred pair (target or decoy, mergeTransferred). Its q_value includes
+    /// the transferred-subset q (applyTransferQ). The peptide and protein statistics use such a window only as an accepted
+    /// target (quantify).
+    bool transferred = false;
     double q_value = 1.0;
     float network_score = CrossFitScorer::NOT_KEPT;  ///< Calibrated network score before the GBM rescore (diagnostic).
     double network_q_value = 1.0;                     ///< Pooled paired TDC q of network_score (diagnostic).

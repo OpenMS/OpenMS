@@ -906,8 +906,11 @@ protected:
           std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
       say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
           " threads=" + std::to_string(threads));
-      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
+      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting. The search RTs and anchors
+      // only serve a later pass of this run: free them.
       std::vector<float>().swap(result.features);
+      std::vector<double>().swap(result.rt_correction);
+      std::vector<std::pair<std::string, double>>().swap(result.anchors);
     };
     // One job of a run pool (the first passes, then the cross-run pass): the log block of the job (see above) around
     // @p work(r, threads, say), which returns the job's seconds. @p title(r) heads the block.
@@ -1098,8 +1101,8 @@ protected:
       capture.reset();
       if (!cross_failures.empty())
       {
-        // The runs passed their first analysis, so the data of a run cannot fail here: stop rather than report a run
-        // whose result the failed pass left incomplete.
+        // crossRunPass keeps the earlier result when its data fail (RunDataError), so a run cannot get here with an
+        // incomplete result. Stop rather than report one.
         writeLogError_("Cross-run RT pass failed for " + std::filesystem::path(analyzed[cross_failures.front().run]).filename().string() +
                        ": " + cross_failures.front().reason);
         return UNKNOWN_ERROR;

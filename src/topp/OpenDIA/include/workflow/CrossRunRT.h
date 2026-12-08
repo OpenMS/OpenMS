@@ -85,6 +85,29 @@ namespace OpenMS::OpenDIA
     std::array<Bin, 4> bins{};
   };
 
+  /// Precursors that the cross-run pass may change (selectTransfers).
+  struct TransferSelection
+  {
+    std::vector<char> transferred;  ///< Per precursor 1 for a transferred target.
+    std::vector<char> take;         ///< Per precursor 1 for both members of a transferred pair.
+    std::size_t pairs = 0;          ///< Transferred pairs.
+  };
+
+  /**
+    @brief The transferred pairs of a run: a target with a cross-run centre that was not confident before, and its decoy.
+
+    A pair is transferred only if both members have a library RT: the search applies a centre only to such a precursor.
+    Every other precursor keeps the result of the earlier pass.
+
+    @param[in] lib The analysis library
+    @param[in] windows The windows of the earlier pass (confident: any window at q <= @p q)
+    @param[in] cross Centres of this run (CrossRunAligner::forRun)
+    @param[in] q Run q-value of a confident hit
+    @return The transferred targets and the precursors that take the cross-run result
+  */
+  TransferSelection selectTransfers(const AnalysisLibrary& lib, const std::vector<RunWindow>& windows, const CrossRunRT& cross,
+                                    double q = 0.01);
+
   /**
     @brief Separate q-values for the hits that depend on the cross-run RT: q = max(q, transferred-subset q).
 
@@ -105,7 +128,8 @@ namespace OpenMS::OpenDIA
   /**
     @brief Result of the cross-run pass: its windows of the precursors in @p take, the earlier windows of all others.
 
-    Feature rows of the earlier windows are mapped onto @p names by name (NaN for a name the earlier pass lacks).
+    Feature rows of the earlier windows are mapped onto @p names by name (NaN for a name the earlier pass lacks). The
+    windows of the cross-run pass are marked RunWindow::transferred.
 
     @param[in,out] windows Windows of the cross-run pass; on return the merged windows
     @param[in,out] features Their feature rows (windows x names); on return the merged rows
@@ -134,7 +158,8 @@ namespace OpenMS::OpenDIA
     apex RTs, with weight 1 / max(MAD_sr, 0.1 s)^2 (MAD_sr: cross-fitted residual MAD of the map, a run similarity).
     A pair member without its own centre gets its partner's centre and window, so the pair competes in one RT range.
     Decoys are transferred like targets: a false target hit often comes from a signal that is in every run, and a
-    confident decoy hit is the same kind of chance match.
+    confident decoy hit is the same kind of chance match. So when both members have their own centre, each keeps it: a
+    decoy is searched where it recurs, as a false target is.
 
     Window: per source-count bin (CrossRunRT::BIN_LOW), the CrossRunOptions::quantile of |apex - centre| over the targets
     confident in this run, plus the median FWHM of the run's confident targets (the peak must fit). A bin with fewer than
@@ -149,6 +174,8 @@ namespace OpenMS::OpenDIA
       @param[in] lib The analysis library (kept by reference: it must outlive the aligner)
       @param[in] runs The first results of all runs, nullptr for a failed run (skipped)
       @param[in] options Settings
+
+      @throws std::invalid_argument if CrossRunOptions::quantile is not in [0, 1]
     */
     CrossRunAligner(const AnalysisLibrary& lib, const std::vector<const RunResult*>& runs, CrossRunOptions options = {});
     /**
