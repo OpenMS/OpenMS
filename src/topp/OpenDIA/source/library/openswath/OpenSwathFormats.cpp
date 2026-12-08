@@ -141,6 +141,9 @@ namespace OpenMS::OpenDIA
     {
       return std::isnan(value) ? std::pair<bool, double>{false, 0.0} : std::pair<bool, double>{true, value};
     }
+
+    /// A double as the PQP reader returns it: SQLite stores NaN as NULL, and the reader keeps its default for NULL.
+    double pqpValue(double value, double null_value) { return std::isnan(value) ? null_value : value; }
   } // namespace
 
   Library readTSVLibrary(const std::string& tsv, std::size_t stable_order_limit, std::size_t* gene_precursors)
@@ -192,10 +195,10 @@ namespace OpenMS::OpenDIA
       LibraryTransition out;
       out.transition_name = t.transition_name;
       out.peptide_ref = t.peptide_ref;
-      out.library_intensity = t.library_intensity;
+      out.library_intensity = pqpValue(t.library_intensity, 0.0);
       out.product_mz = t.product_mz;
       out.precursor_mz = precursor_mz_of.at(t.peptide_ref);
-      out.precursor_im = compound_of.at(t.peptide_ref)->drift_time;
+      out.precursor_im = pqpValue(compound_of.at(t.peptide_ref)->drift_time, -1.0);
       out.fragment_charge = t.fragment_charge;
       out.fragment_nr = t.fragment_nr;
       // The PQP writer stores the first character of the type ("b-H2O" becomes "b").
@@ -256,7 +259,7 @@ namespace OpenMS::OpenDIA
       LibraryCompound out;
       out.id = c.id;
       out.rt = c.rt;
-      out.drift_time = c.drift_time;
+      out.drift_time = pqpValue(c.drift_time, -1.0);
       out.charge = c.charge;
       out.sequence = c.sequence;
       if (c.isPeptide()) out.protein_refs = proteins_of.at(c.sequence);
@@ -269,12 +272,14 @@ namespace OpenMS::OpenDIA
   std::string tsvParquetLibrary(const std::string& tsv, const std::string& fallback_dir, const std::function<void(const std::string&)>& log, bool rebuild)
   {
     const auto say = [&](const std::string& line) { if (log) log(line); };
-    // The fallback copy name holds a hash of the TSV path, so TSVs with the same file name never share a fallback copy.
-    const std::string source_path = from_path(std::filesystem::absolute(to_path(tsv)).lexically_normal());
+    // The fallback copy is named by a hash of the resolved TSV path only: TSVs with the same file name never share it,
+    // and the name stays short for any TSV name (the temporary name of the write adds a suffix).
+    std::error_code resolve_error;
+    std::filesystem::path resolved = std::filesystem::weakly_canonical(std::filesystem::absolute(to_path(tsv)), resolve_error);
+    if (resolve_error) resolved = std::filesystem::absolute(to_path(tsv)).lexically_normal();
     const std::array<std::string, 2> copies{
       tsv + ".opendia.parquet",
-      from_path(to_path(fallback_dir) / to_path(from_path(to_path(tsv).filename()) + "." + std::to_string(CrossFitScorer::fnv1a(source_path)) +
-                                                ".opendia.parquet"))};
+      from_path(to_path(fallback_dir) / to_path("tsv." + std::to_string(CrossFitScorer::fnv1a(from_path(resolved))) + ".opendia.parquet"))};
     const LibrarySourceKey key = librarySourceKey(tsv);
     for (const auto& copy : copies)
     {

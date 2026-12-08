@@ -35,14 +35,15 @@ namespace OpenMS::OpenDIA
   Library readTSVLibrary(const std::string& tsv, std::size_t stable_order_limit = PQP_STABLE_ORDER_LIMIT, std::size_t* gene_precursors = nullptr);
 
   /// Reader version stored with the Parquet copies of TSV libraries. Change it when readTSVLibrary returns something else.
-  inline constexpr const char* TSV_READER_VERSION = "tsv-2";
+  inline constexpr const char* TSV_READER_VERSION = "tsv-3";
 
   /**
     @brief The OpenDIA Parquet library for the OpenSWATH TSV @p tsv, with the copy contract of the PQP (readAnyLibrary).
 
-    The copy is \<tsv\>.opendia.parquet next to the TSV, or \<fallback_dir\>/\<file name\>.\<hash of the TSV path\>.opendia.parquet
-    if that directory is not writable (TSVs with the same file name do not share it). A copy is used only while it is
-    current (isCurrentParquetCopy: the size and modification time of the TSV, TSV_READER_VERSION, a readable footer).
+    The copy is \<tsv\>.opendia.parquet next to the TSV, or \<fallback_dir\>/tsv.\<hash of the resolved TSV path\>.opendia.parquet
+    if that directory is not writable (TSVs with the same file name do not share it, and the name is short for any TSV
+    name). A copy is used only while it is current (isCurrentParquetCopy: the size and modification time of the TSV,
+    TSV_READER_VERSION, a readable footer).
     Otherwise the TSV is read and the copy is written again (atomically, as writeParquetLibrary). @p log receives one line
     per decision.
     @param[in] tsv The OpenSWATH TSV library.

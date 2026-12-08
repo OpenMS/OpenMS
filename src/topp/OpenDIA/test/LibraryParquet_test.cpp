@@ -181,6 +181,9 @@ namespace
       later[1]->precursor_mz += 0.001;
       later[1]->setFragmentType("b-H2O");
       later[2]->setFragmentType("y-NH3");
+      // Missing values the PQP stores as NULL: a library intensity and a drift time.
+      later[0]->library_intensity = std::numeric_limits<double>::quiet_NaN();
+      changed->drift_time = std::numeric_limits<double>::quiet_NaN();
       // IPF: a non-detecting decoy row as the first row of a target precursor.
       auto ipf = *rows(c[0].id).front();
       ipf.transition_name = "ipf_decoy_row";
@@ -215,6 +218,9 @@ namespace
       TransitionTSVFile().convertTSVToTargetedExperiment(tsv.string().c_str(), FileTypes::TSV, exp);
       require(std::any_of(exp.transitions.begin(), exp.transitions.end(), [](const auto& t) { return t.getFragmentType().size() > 1; }),
               "neutral-loss type not in the TSV");
+      require(std::any_of(exp.transitions.begin(), exp.transitions.end(), [](const auto& t) { return std::isnan(t.library_intensity); }) &&
+                std::any_of(exp.compounds.begin(), exp.compounds.end(), [](const auto& c) { return std::isnan(c.drift_time); }),
+              "NaN library intensity or drift time not in the TSV");
       detecting = static_cast<std::size_t>(std::count_if(exp.transitions.begin(), exp.transitions.end(), [](const auto& t) { return t.isDetectingTransition(); }));
       const auto source_ids = OpenSwathLibraryIDNormalizer::normalizeSourceIDs(exp);
       TransitionPQPFile().convertLightTargetedExperimentToPQP(from_tsv.string().c_str(), exp, &source_ids);
@@ -477,7 +483,7 @@ int main(int argc, char** argv)
       log.clear();
       const std::string fallback = tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record);
       const std::string name = fs::path(fallback).filename().string();
-      require(fs::path(fallback).parent_path() == out && name.starts_with("library.tsv.") && name.ends_with(".opendia.parquet") &&
+      require(fs::path(fallback).parent_path() == out && name.starts_with("tsv.") && name.ends_with(".opendia.parquet") &&
                 fs::exists(fallback) && !fs::exists(locked / "library.tsv.opendia.parquet"),
               "TSV copy not in the fallback directory");
       require(log.size() == 2 && log[0].find("no Parquet copy written") != std::string::npos, "read-only TSV directory not reported");
@@ -502,6 +508,24 @@ int main(int argc, char** argv)
       require(tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record) == fallback && log.size() == 1 &&
                 log[0].find("reading " + fallback) != std::string::npos,
               "fallback copy replaced by the copy of another TSV");
+      // The same TSV through a symlinked directory: the same fallback copy (the hash takes the resolved path).
+      std::error_code link_error;
+      fs::create_directory_symlink(locked, dir / "alias", link_error);
+      if (!link_error)
+      {
+        log.clear();
+        require(tsvParquetLibrary((dir / "alias" / "library.tsv").string(), out.string(), record) == fallback &&
+                  log.size() == 1 && log[0].find("reading " + fallback) != std::string::npos,
+                "fallback copy not reused through a symlink");
+      }
+      // A TSV name of 240 bytes: the fallback name stays short, so the fallback copy is written.
+      const std::string long_name = std::string(236, 'n') + ".tsv";
+      fs::permissions(locked2, fs::perms::owner_all);
+      fs::copy_file(locked2 / "library.tsv", locked2 / long_name);
+      fs::permissions(locked2, fs::perms::owner_read | fs::perms::owner_exec);
+      log.clear();
+      const std::string long_copy = tsvParquetLibrary((locked2 / long_name).string(), out.string(), record);
+      require(fs::path(long_copy).parent_path() == out && fs::exists(long_copy), "no fallback copy for a long TSV name");
       fs::permissions(locked2, fs::perms::owner_all);
     }
     fs::permissions(locked, fs::perms::owner_all);
