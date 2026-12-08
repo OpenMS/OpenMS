@@ -33,9 +33,10 @@ namespace OpenMS::OpenDIA::IPF
     Peptidoform PEP = 1 - posterior (after transfer when it ran). Run q: qValuesFromPEP() over every (window, hypothesis)
     of the run. Global q: per peptidoform (sequence and charge) its smallest PEP over runs, then qValuesFromPEP().
 
-    Writes @p directory/peptidoforms.tsv: one row per window and hypothesis with posterior >= 0.01 (columns: run,
-    peptidoform, decoy, charge, precursor_id, rt, rt_start, rt_end, area, peakgroup_pep, posterior, pep, run_q,
-    global_q, posterior_run_only, hypotheses, site_ions, ions_used, site_probabilities), and
+    Writes @p directory/peptidoforms.tsv: one row per window and hypothesis with PEP <= Options::max_report_pep (at most
+    one per window with the default 0.4; columns: run, peptidoform, decoy, charge, precursor_id, rt, area,
+    peakgroup_pep, posterior, run_q, global_q, posterior_run_only, hypotheses, site_ions, ions_used,
+    site_probabilities), and
     @p directory/peptidoform_matrix.tsv: target peptidoforms with global q <= @p q, the area per run of windows with run
     q <= @p q.
     @throws Exception::UnableToCreateFile If a table cannot be written.

@@ -28,6 +28,7 @@ namespace
     w.peakgroup_pep = 0.01f;
     w.library_rt = library_rt;
     w.ion_pep = std::move(ion_pep);
+    w.measured = true;
     return w;
   }
 }
@@ -53,9 +54,10 @@ int main()
     // Runs: A (confident, library RT 50), B (no evidence, 50.4: linked), C (no evidence, 60: not linked),
     // D (two windows near 50: ambiguous, no link).
     RunInference a, b, c, d;
-    for (RunInference* r : {&a, &b, &c, &d}) r->class_keys = {cls.key}, r->class_precursor = {0};
+    for (RunInference* r : {&a, &b, &c, &d}) r->class_keys = {cls.key}, r->class_precursor = {0}, r->ion_prior_absent = 0.9;
     a.windows = {window(50.0f, confident)};
-    b.windows = {window(50.4f, nothing)};
+    // B measured every ion at the run's prior (no information either way).
+    b.windows = {window(50.4f, std::vector<float>(cls.ions.size(), 0.9f))};
     c.windows = {window(60.0f, nothing)};
     d.windows = {window(49.8f, nothing), window(50.2f, nothing)};
     for (RunInference* r : {&a, &b, &c, &d})
@@ -73,7 +75,24 @@ int main()
     require(a.windows[0].posterior_xrun == a.windows[0].posterior, "A has nothing to receive");
     require(summary.windows_with_transfer == 1 && summary.transferred_ions == 1, "one window, one ion");
 
-    // Above transfer_pep nothing moves.
+    // A chance low PEP in one run is outweighed when several linked runs measured the ion as absent.
+    {
+      RunInference x, y1, y2, y3;
+      for (RunInference* r : {&x, &y1, &y2, &y3}) r->class_keys = {cls.key}, r->class_precursor = {0}, r->ion_prior_absent = 0.9;
+      std::vector<float> weak(cls.ions.size(), 0.99f);
+      weak[s_ion] = 0.3f;  // below max_ion_pep in x only
+      x.windows = {window(50.0f, weak)};
+      for (RunInference* r : {&y1, &y2, &y3}) r->windows = {window(50.0f, std::vector<float>(cls.ions.size(), 0.99f))};
+      for (RunInference* r : {&x, &y1, &y2, &y3}) r->windows[0].posterior = windowPosteriors(0.01f, cls, r->windows[0].ion_pep, 0.6);
+      std::vector<RunInference*> group{&x, &y1, &y2, &y3};
+      Options o;
+      o.align_tolerance = 1.0;
+      transferAcrossRuns(group, classes, o);
+      for (RunInference* r : {&y1, &y2, &y3}) require(r->windows[0].posterior_xrun == r->windows[0].posterior, "a weak ion in one run is not transferred");
+      require(x.windows[0].posterior_xrun == x.windows[0].posterior, "native evidence is kept");
+    }
+
+    // Linked windows above transfer_pep (peak-group PEP) give nothing.
     b.windows[0].posterior_xrun.clear();
     options.transfer_pep = 0.005;
     transferAcrossRuns(runs, classes, options);

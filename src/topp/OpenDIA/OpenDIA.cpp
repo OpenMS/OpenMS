@@ -361,9 +361,12 @@ protected:
     setMinFloat_("ipf:max_ion_pep", 0.0);
     setMaxFloat_("ipf:max_ion_pep", 1.0);
     registerFlag_("ipf:no_propagate", "Advanced: no cross-run transfer of ion evidence between aligned windows", true);
-    registerDoubleOption_("ipf:transfer_pep", "<pep>", 0.5, "Advanced: ions with a PEP at or below this are transferred to aligned windows of other runs", false, true);
+    registerDoubleOption_("ipf:transfer_pep", "<pep>", 0.5, "Advanced: aligned windows of other runs with a peak-group PEP at or below this add their ion evidence", false, true);
     setMinFloat_("ipf:transfer_pep", 0.0);
     setMaxFloat_("ipf:transfer_pep", 1.0);
+    registerDoubleOption_("ipf:max_report_pep", "<pep>", 0.4, "Advanced: peptidoforms.tsv rows with a peptidoform PEP at or below this", false, true);
+    setMinFloat_("ipf:max_report_pep", 0.0);
+    setMaxFloat_("ipf:max_report_pep", 1.0);
     registerDoubleOption_("ipf:align_tolerance", "<library RT>", 0.0, "Advanced: cross-run alignment tolerance in library RT units (0 = estimated)", false, true);
     setMinFloat_("ipf:align_tolerance", 0.0);
     registerStringOption_("ipf:decoy_residues", "<residues>", "", "Advanced: residues that also get placements of each inferable "
@@ -659,6 +662,7 @@ protected:
     options.ipf.propagate = !getFlag_("ipf:no_propagate");
     options.ipf.transfer_pep = getDoubleOption_("ipf:transfer_pep");
     options.ipf.align_tolerance = getDoubleOption_("ipf:align_tolerance");
+    options.ipf.max_report_pep = getDoubleOption_("ipf:max_report_pep");
     options.ipf.grid_half_width_s = options.grid_half_width_s;
     if (options.ipf.enabled)
     {

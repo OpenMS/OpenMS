@@ -42,8 +42,13 @@ namespace OpenMS::OpenDIA::IPF
     median of confident windows (peak-group PEP <= 0.01) of classes seen in at least two runs (at least 20 such values;
     else no transfer).
 
-    The evidence of a window is its own ion PEPs; an ion of a linked window with PEP <= Options::transfer_pep replaces
-    a larger own PEP. The posteriors are computed again (windowPosteriors()). The peak-group PEP stays the window's own.
+    Evidence of an ion: its log odds of presence from the window's own PEP, plus, per linked window with ions measured
+    and a peak-group PEP <= Options::transfer_pep, that window's log likelihood ratio (log odds of its PEP minus the log
+    prior odds of its run, RunInference::ion_prior_absent). PEPs are clipped to [1e-3, 0.99]. This treats the runs as
+    independent measurements of the same ion: a chance low PEP in one run is outweighed by its absence in the others,
+    unlike taking the smallest PEP over runs (which inflated the false localization rate about four-fold on 20 U2OS
+    runs). The combined PEP replaces the window's own PEP only when it is smaller (native evidence is kept). The
+    posteriors are computed again (windowPosteriors()); the peak-group PEP stays the window's own.
 
     @param[in,out] runs Per run its inference (class keys index @p classes).
     @param[in] classes Isomer class per key (PeptidoformEnumerator::build()).

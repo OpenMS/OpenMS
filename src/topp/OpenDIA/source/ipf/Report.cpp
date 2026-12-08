@@ -117,8 +117,8 @@ namespace OpenMS::OpenDIA::IPF
     // peptidoforms.tsv
     const std::string path = directory + "/peptidoforms.tsv";
     std::ofstream out(path, std::ios::binary);
-    out << "run\tpeptidoform\tdecoy\tcharge\tprecursor_id\trt\trt_start\trt_end\tarea\tpeakgroup_pep\tposterior\tpep\trun_q\t"
-           "global_q\tposterior_run_only\thypotheses\tsite_ions\tions_used\tsite_probabilities\n";
+    out << "run\tpeptidoform\tdecoy\tcharge\tprecursor_id\trt\tarea\tpeakgroup_pep\tposterior\trun_q\tglobal_q\t"
+           "posterior_run_only\thypotheses\tsite_ions\tions_used\tsite_probabilities\n";
     std::map<std::pair<std::string, int>, std::vector<std::pair<double, double>>> matrix;  // -> per run (pep, area)
     for (std::size_t i = 0; i < rows.size(); ++i)
     {
@@ -138,7 +138,7 @@ namespace OpenMS::OpenDIA::IPF
         }
       }
       const auto& post = posterior(wi);
-      if (post[row.hypothesis] < 0.01f) continue;
+      if (!(row.pep <= options.max_report_pep)) continue;
       std::size_t used = 0;
       for (float p : wi.ion_pep) used += p <= options.max_ion_pep;
       std::string sites;
@@ -154,9 +154,8 @@ namespace OpenMS::OpenDIA::IPF
                  number(std::round(probability * 1000.0) / 1000.0);
       }
       out << run_names[row.run] << '\t' << hyp.sequence << '\t' << (hyp.decoy ? 1 : 0) << '\t' << library.precursors[wi.precursor].charge << '\t'
-          << library.precursors[wi.precursor].id << '\t' << number(peak.rt_apex) << '\t' << number(peak.rt_start) << '\t' << number(peak.rt_end)
-          << '\t' << number(peak.area) << '\t' << number(wi.peakgroup_pep) << '\t' << number(post[row.hypothesis]) << '\t' << number(row.pep)
-          << '\t' << number(row.run_q) << '\t' << number(row.global_q) << '\t' << number(wi.posterior[row.hypothesis]) << '\t'
+          << library.precursors[wi.precursor].id << '\t' << number(peak.rt_apex) << '\t' << number(peak.area) << '\t'
+          << number(wi.peakgroup_pep) << '\t' << number(post[row.hypothesis]) << '\t' << number(row.run_q) << '\t' << number(row.global_q) << '\t' << number(wi.posterior[row.hypothesis]) << '\t'
           << cls.hypotheses.size() << '\t' << cls.ions.size() << '\t' << used << '\t' << sites << '\n';
       ++summary.rows;
     }

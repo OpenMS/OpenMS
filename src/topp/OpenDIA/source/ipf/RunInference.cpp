@@ -261,6 +261,8 @@ namespace OpenMS::OpenDIA::IPF
     const std::vector<double> ion_pep = posteriorErrorProbabilities(site_scores, null_scores);
     out.target_ions = site_scores.size();
     out.null_ions = null_scores.size();
+    if (!ion_pep.empty())
+      out.ion_prior_absent = std::accumulate(ion_pep.begin(), ion_pep.end(), 0.0) / static_cast<double>(ion_pep.size());
 
     // 5. Posteriors.
     double lib_lo = std::numeric_limits<double>::infinity(), lib_hi = -lib_lo;
@@ -283,6 +285,7 @@ namespace OpenMS::OpenDIA::IPF
     for (std::size_t k = 0; k < site_rows.size(); ++k)
     {
       const std::size_t r = site_rows[k];
+      out.windows[row_window[r]].measured = true;
       auto& pep = out.windows[row_window[r]].ion_pep[row_ion[r]];
       pep = std::min(pep, static_cast<float>(ion_pep[k]));  // an ion listed twice keeps its best evidence
     }

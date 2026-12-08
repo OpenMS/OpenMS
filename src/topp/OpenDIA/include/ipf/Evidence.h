@@ -35,9 +35,12 @@ namespace OpenMS::OpenDIA::IPF
     double extraction_ppm = 0.0;      ///< 0 = the run's calibrated fragment tolerance (10 ppm without one).
     std::size_t folds = 3;            ///< Cross-fit folds of the ion model (by isomer class).
     double l2 = 1.0;                  ///< Ridge weight of the ion model.
-    /// Cross-run evidence transfer (STRIDE): ions with a PEP at or below this in an aligned window of another run.
+    /// Cross-run evidence transfer (STRIDE): ions of aligned windows of other runs add to a window's evidence.
     bool propagate = true;
+    /// Only aligned windows with a peak-group PEP at or below this share their ion evidence.
     double transfer_pep = 0.5;
+    /// Reported rows: peptidoforms with a PEP at or below this (PyProphet export default 0.4: one row per window at most).
+    double max_report_pep = 0.4;
     double align_tolerance = 0.0;     ///< Library-RT units; 0 = auto (median across-run spread x 3, at least 1 unit).
   };
 
@@ -51,6 +54,7 @@ namespace OpenMS::OpenDIA::IPF
     float rt_apex = 0.0f;           ///< Run RT (s).
     float library_rt = 0.0f;        ///< Apex mapped back to library RT (cross-run alignment).
     std::vector<float> ion_pep;     ///< Per class ion (IsomerClass::ions order); 1 = no evidence.
+    bool measured = false;          ///< The ions were extracted and scored (false: too few sampled bins, or no ions).
     std::vector<float> posterior;   ///< Hypotheses 0..H-1, then h0 (within-run evidence).
     std::vector<float> posterior_xrun; ///< After cross-run transfer (empty when not computed).
   };
@@ -61,5 +65,7 @@ namespace OpenMS::OpenDIA::IPF
     std::vector<std::uint32_t> class_precursor; ///< Per class, a library precursor that builds it.
     std::vector<WindowInference> windows;
     std::size_t target_ions = 0, null_ions = 0;
+    /// Mean ion PEP of the run's site-determining ions: the estimated share of absent ions (the ion prior), 1 if none.
+    double ion_prior_absent = 1.0;
   };
 }

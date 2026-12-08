@@ -77,9 +77,16 @@ namespace OpenMS::OpenDIA::IPF
       for (const auto& rw : members)
       {
         WindowInference& wi = window(rw);
-        std::vector<float> pep = wi.ion_pep;
+        // Log odds that each ion is present: the window's own evidence, then each linked measured window's
+        // likelihood ratio against its run's ion prior (naive Bayes over runs; PEPs clipped to [1e-3, 0.99]).
+        const auto clip = [](double p) { return std::clamp(p, 1e-3, 0.99); };
+        const auto logit_present = [&](double p) { p = clip(p); return std::log((1.0 - p) / p); };
+        const auto prior = [&](std::size_t run) { const double a = std::clamp(runs[run]->ion_prior_absent, 1e-3, 1.0 - 1e-3); return std::log((1.0 - a) / a); };
+        std::vector<double> log_odds(wi.ion_pep.size(), prior(rw.first));
+        if (wi.measured)
+          for (std::size_t i = 0; i < log_odds.size(); ++i) log_odds[i] = logit_present(wi.ion_pep[i]);
         bool any = false;
-        if (tolerance > 0.0)
+        if (tolerance > 0.0 && !wi.ion_pep.empty())
         {
           // Candidates per other run within the tolerance.
           std::map<std::size_t, std::vector<std::size_t>> near;  // run -> member indices
@@ -96,17 +103,29 @@ namespace OpenMS::OpenDIA::IPF
               if (m.first == rw.first && std::abs(window(m).library_rt - other.library_rt) <= tolerance) ++back;
             if (back != 1) continue;
             if (rw.first < run) ++summary.links;
-            for (std::size_t i = 0; i < pep.size() && i < other.ion_pep.size(); ++i)
-              if (other.ion_pep[i] <= options.transfer_pep && other.ion_pep[i] < pep[i])
-              {
-                if (pep[i] == wi.ion_pep[i]) ++summary.transferred_ions;
-                pep[i] = other.ion_pep[i];
-                any = true;
-              }
+            if (!other.measured || !(other.peakgroup_pep <= options.transfer_pep)) continue;
+            for (std::size_t i = 0; i < log_odds.size() && i < other.ion_pep.size(); ++i)
+              log_odds[i] += logit_present(other.ion_pep[i]) - prior(run);
+            any = true;
           }
         }
-        if (any) ++summary.windows_with_transfer;
-        wi.posterior_xrun = any ? windowPosteriors(wi.peakgroup_pep, cls->second, pep, options.max_ion_pep) : wi.posterior;
+        // Native evidence is always kept: the combined PEP only replaces a larger own PEP.
+        std::vector<float> pep = wi.ion_pep;
+        bool lowered = false;
+        if (any)
+          for (std::size_t i = 0; i < pep.size(); ++i)
+          {
+            const float combined = static_cast<float>(1.0 / (1.0 + std::exp(log_odds[i])));
+            // Only a change that is evidence counts (ions above max_ion_pep are not used), not a rounding change.
+            if (combined <= options.max_ion_pep && combined < pep[i] - 1e-6f)
+            {
+              if (pep[i] > options.max_ion_pep && combined <= options.max_ion_pep) ++summary.transferred_ions;
+              pep[i] = combined;
+              lowered = true;
+            }
+          }
+        if (lowered) ++summary.windows_with_transfer;
+        wi.posterior_xrun = lowered ? windowPosteriors(wi.peakgroup_pep, cls->second, pep, options.max_ion_pep) : wi.posterior;
       }
     }
     return summary;
