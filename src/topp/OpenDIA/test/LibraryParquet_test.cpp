@@ -8,9 +8,11 @@
 // OpenDIA Parquet library: PQP round trip, the automatic Parquet copy of a PQP (reuse, staleness, size threshold),
 // precursors without fragments, repeated precursor IDs and rejected inputs. Writes only below argv[1].
 #include <library/Library.h>
-#include "../LibraryTSV.h"
+#include <library/openswath/OpenSwathFormats.h>
 
+#include <OpenMS/ANALYSIS/OPENSWATH/OpenSwathLibraryIDNormalizer.h>
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
+#include <OpenMS/ANALYSIS/OPENSWATH/TransitionTSVFile.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
 #include <algorithm>
@@ -22,6 +24,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 
 using namespace OpenMS;
 using namespace OpenMS::OpenDIA;
@@ -423,6 +426,43 @@ int main(int argc, char** argv)
               "fallback TSV copy not reused");
     }
     fs::permissions(locked, fs::perms::owner_all);
+  }
+
+  // The PQP boundary of -library:decoys predict: targets only (canonical IDs), and a round trip through writePQPAssays.
+  {
+    // The fixture has no decoys: mark the transitions of the first precursor as decoy.
+    const fs::path with_decoys = dir / "with_decoys.pqp";
+    {
+      OpenSwath::LightTargetedExperiment exp;
+      TransitionPQPFile().convertPQPToTargetedExperiment(pqp.string().c_str(), exp);
+      for (auto& t : exp.transitions)
+      {
+        if (t.peptide_ref == exp.compounds.front().id) t.setDecoy(true);
+      }
+      TransitionPQPFile().convertLightTargetedExperimentToPQP(with_decoys.string().c_str(), exp);
+    }
+    const auto targets = readPQPTargets(with_decoys.string(), (dir / "targets_scratch.pqp").string());
+    OpenSwath::LightTargetedExperiment oracle;
+    TransitionPQPFile().convertPQPToTargetedExperiment(with_decoys.string().c_str(), oracle);
+    std::unordered_set<std::string> decoy_ids;
+    for (const auto& t : oracle.transitions)
+    {
+      if (t.getDecoy()) decoy_ids.insert(t.peptide_ref);
+    }
+    const auto oracle_targets = static_cast<std::size_t>(
+      std::count_if(oracle.compounds.begin(), oracle.compounds.end(), [&](const auto& c) { return !decoy_ids.contains(c.id); }));
+    require(targets.decoys_dropped == decoy_ids.size() && !decoy_ids.empty() && targets.target_precursors == oracle_targets &&
+              targets.assays.compounds.size() == oracle_targets,
+            "PQP targets");
+    require(std::none_of(targets.assays.transitions.begin(), targets.assays.transitions.end(), [](const auto& t) { return t.decoy; }),
+            "PQP targets hold decoys");
+    const std::size_t transitions = targets.assays.transitions.size();
+    const std::size_t compounds = targets.assays.compounds.size();
+    auto assays = targets.assays;
+    writePQPAssays(std::move(assays), (dir / "targets_written.pqp").string());
+    const auto again = readPQPTargets((dir / "targets_written.pqp").string(), (dir / "targets_scratch2.pqp").string());
+    require(again.decoys_dropped == 0 && again.assays.compounds.size() == compounds && again.assays.transitions.size() == transitions,
+            "writePQPAssays round trip");
   }
 
   // An unwritable directory: the PQP is read, no copy is made.

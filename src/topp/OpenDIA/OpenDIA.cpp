@@ -11,14 +11,12 @@
 #include <workflow/RunLog.h>
 #include <scoring/Scorer.h>
 #include <workflow/FastaWorkflow.h>
+#include <library/openswath/OpenSwathFormats.h>
 #include <library/preparation/Preparation.h>
 #include <results/Annotations.h>
 #include <results/QpxExport.h>
 #include <results/ReportExport.h>
 
-#include "LibraryTSV.h"
-
-#include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
@@ -52,105 +50,6 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
-
-  // The PQP reader/writer is the only preparation boundary using external assay records.
-  template <typename To, typename From>
-  void moveCompoundMetadata(To& to, From& from)
-  {
-    to.id = std::move(from.id);
-    to.sequence = std::move(from.sequence);
-    to.charge = from.charge;
-    to.rt = from.rt;
-    to.rt_start = from.rt_start;
-    to.rt_end = from.rt_end;
-    to.drift_time = from.drift_time;
-    to.protein_refs = std::move(from.protein_refs);
-    to.peptide_group_label = std::move(from.peptide_group_label);
-    to.gene_name = std::move(from.gene_name);
-    to.sum_formula = std::move(from.sum_formula);
-    to.compound_name = std::move(from.compound_name);
-    to.label_type = std::move(from.label_type);
-    to.smiles = std::move(from.smiles);
-    to.adducts = std::move(from.adducts);
-    to.modifications.reserve(from.modifications.size());
-    for (const auto& mod : from.modifications) to.modifications.push_back({mod.location, mod.unimod_id});
-  }
-
-  template <typename To, typename From>
-  void moveTransitionMetadata(To& to, From& from)
-  {
-    to.transition_name = std::move(from.transition_name);
-    to.peptide_ref = std::move(from.peptide_ref);
-    to.library_intensity = from.library_intensity;
-    to.product_mz = from.product_mz;
-    to.precursor_mz = from.precursor_mz;
-    to.precursor_im = from.precursor_im;
-    to.fragment_charge = from.fragment_charge;
-    to.fragment_nr = from.fragment_nr;
-    to.peptidoforms = std::move(from.peptidoforms);
-  }
-
-  Preparation::Assays fromPQP(OpenSwath::LightTargetedExperiment&& source)
-  {
-    Preparation::Assays result;
-    result.compounds.reserve(source.compounds.size());
-    result.transitions.reserve(source.transitions.size());
-    result.proteins.reserve(source.proteins.size());
-    for (auto& c : source.compounds)
-    {
-      Preparation::Compound compound;
-      moveCompoundMetadata(compound, c);
-      result.compounds.push_back(std::move(compound));
-    }
-    for (auto& t : source.transitions)
-    {
-      Preparation::Transition transition;
-      moveTransitionMetadata(transition, t);
-      transition.fragment_type = t.getFragmentType();
-      transition.decoy = t.getDecoy();
-      transition.detecting = t.isDetectingTransition();
-      transition.quantifying = t.isQuantifyingTransition();
-      transition.identifying = t.isIdentifyingTransition();
-      result.transitions.push_back(std::move(transition));
-    }
-    for (auto& p : source.proteins)
-      result.proteins.push_back({std::move(p.id), std::move(p.sequence), std::move(p.uniprot_id)});
-    return result;
-  }
-
-  OpenSwath::LightTargetedExperiment toPQP(Preparation::Assays&& source)
-  {
-    OpenSwath::LightTargetedExperiment result;
-    result.compounds.reserve(source.compounds.size());
-    result.transitions.reserve(source.transitions.size());
-    result.proteins.reserve(source.proteins.size());
-    for (auto& c : source.compounds)
-    {
-      OpenSwath::LightCompound compound;
-      moveCompoundMetadata(compound, c);
-      result.compounds.push_back(std::move(compound));
-    }
-    for (auto& t : source.transitions)
-    {
-      OpenSwath::LightTransition transition;
-      moveTransitionMetadata(transition, t);
-      transition.setFragmentType(t.fragment_type);
-      transition.setDecoy(t.decoy);
-      transition.setDetectingTransition(t.detecting);
-      transition.setQuantifyingTransition(t.quantifying);
-      transition.setIdentifyingTransition(t.identifying);
-      result.transitions.push_back(std::move(transition));
-    }
-    for (auto& p : source.proteins)
-    {
-      OpenSwath::LightProtein protein;
-      protein.id = std::move(p.id);
-      protein.sequence = std::move(p.sequence);
-      protein.uniprot_id = std::move(p.uniprot_id);
-      result.proteins.push_back(std::move(protein));
-    }
-    return result;
-  }
 }
 
 /**
@@ -452,7 +351,7 @@ protected:
   /// so two libraries with the same file name in different directories do not collide. A library with a matching .key is
   /// reused. The library and its key are written to unique temporary names (process ID and clock tick) and renamed, so a
   /// concurrent or interrupted call never leaves a partial library or key under the final name.
-  /// TransitionPQPFile remains the format boundary; sequence generation and inference use OpenDIA-owned records.
+  /// The PQP reader/writer is the format boundary (library/openswath). Sequence generation and inference use OpenDIA-owned records.
   std::string predictDecoys_(const std::string& lib, const std::string& cache_dir)
   {
     const std::string stem = stem_(lib);
@@ -474,34 +373,6 @@ protected:
       }
     }
     std::filesystem::create_directories(to_path(cache_dir));
-    OpenSwath::LightTargetedExperiment all;
-    // The written library has canonical precursor IDs (the output's precursor_id refers to it); sequence, charge and
-    // proteins are those of the input.
-    TransitionPQPFile().convertPQPToTargetedExperiment(lib.c_str(), all);
-    OpenSwath::LightTargetedExperiment targets;
-    std::set<std::string> decoy_ids;
-    for (const auto& t : all.transitions)
-    {
-      if (t.getDecoy()) decoy_ids.insert(t.peptide_ref);
-    }
-    for (auto& c : all.compounds)
-    {
-      if (!decoy_ids.contains(c.id)) targets.compounds.push_back(std::move(c));
-    }
-    for (auto& t : all.transitions)
-    {
-      if (!t.getDecoy()) targets.transitions.push_back(std::move(t));
-    }
-    std::set<std::string> used;
-    for (const auto& c : targets.compounds) used.insert(c.protein_refs.begin(), c.protein_refs.end());
-    for (auto& p : all.proteins)
-    {
-      if (used.contains(p.id)) targets.proteins.push_back(std::move(p));
-    }
-    all = OpenSwath::LightTargetedExperiment();
-    logInfo_("Predicting decoys for " + std::to_string(targets.compounds.size()) + " target precursors (" +
-             std::to_string(decoy_ids.size()) + " library decoys dropped)");
-
     // Unique temporary suffix (same scheme as the Parquet library writer): process ID and clock tick.
     const std::string tag = "." + std::to_string(SysInfo::getProcessId()) + "." +
                             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
@@ -520,19 +391,16 @@ protected:
         for (const auto& p : paths) std::filesystem::remove(to_path(p), ignored);
       }
     } cleanup{{targets_pqp, partial, partial_key}};
-    TransitionPQPFile().convertLightTargetedExperimentToPQP(targets_pqp.c_str(), targets);
-    targets = OpenSwath::LightTargetedExperiment();
-
-    // Preserve the canonical-ID and numeric round trip of the previous preparation path.
-    TransitionPQPFile().convertPQPToTargetedExperiment(targets_pqp.c_str(), targets);
-    auto assays = fromPQP(std::move(targets));
-    targets = OpenSwath::LightTargetedExperiment();
+    // The written library has canonical precursor IDs (the output's precursor_id refers to it); sequence, charge and
+    // proteins are those of the input.
+    auto targets = OpenDIA::readPQPTargets(lib, targets_pqp);
+    logInfo_("Predicting decoys for " + std::to_string(targets.target_precursors) + " target precursors (" +
+             std::to_string(targets.decoys_dropped) + " library decoys dropped)");
     Preparation::PredictionOptions options;
     options.model_directory = getStringOption_("library:decoy_model_dir");
     options.threads = std::max(1, getIntOption_("threads"));
     options.log_type = log_type_;
-    auto predicted = toPQP(Preparation::predictDecoys(std::move(assays), options));
-    TransitionPQPFile().convertLightTargetedExperimentToPQP(partial.c_str(), predicted);
+    OpenDIA::writePQPAssays(Preparation::predictDecoys(std::move(targets.assays), options), partial);
     std::filesystem::rename(to_path(partial), to_path(out));
     {
       std::ofstream key_out(to_path(partial_key), std::ios::binary);

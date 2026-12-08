@@ -1,35 +1,48 @@
-# OpenDIA uses OpenMS readers and low-level classes only, no OpenSWATH code (design rule). Fails if the OpenDIA core
-# library sources (include/, source/) reference OpenSWATH headers or the OpenSwath:: namespace. The command-line tool
-# may use only TransitionPQPFile at the PQP conversion edge for -decoys predict, and LibraryTSV.h only TransitionTSVFile
-# and OpenSwathLibraryIDNormalizer to read an OpenSWATH TSV library.
+# OpenDIA uses OpenMS readers and low-level classes only, no OpenSWATH code (design rule). The only exception is the
+# OpenSWATH file-format boundary include/library/openswath/ and source/library/openswath/: it may include only
+# TransitionTSVFile, TransitionPQPFile and OpenSwathLibraryIDNormalizer, and its headers expose OpenDIA types only.
+# Fails if any other OpenDIA core file (include/, source/) or the command-line tool references OpenSWATH headers or the
+# OpenSwath:: namespace, or if a core file outside the boundary includes it (only the command-line tool and tests do).
 file(GLOB_RECURSE core "${SOURCE_DIR}/include/*.h" "${SOURCE_DIR}/source/*.cpp")
 if(NOT core)
   message(FATAL_ERROR "No OpenDIA core files found under ${SOURCE_DIR}")
 endif()
+set(boundary_regex "/(include|source)/library/openswath/")
+set(allowed_include "^#include <OpenMS/ANALYSIS/OPENSWATH/(TransitionTSVFile|TransitionPQPFile|OpenSwathLibraryIDNormalizer)\\.h>$")
 set(bad "")
+set(boundary_files 0)
 foreach(f IN LISTS core)
-  file(STRINGS "${f}" hits REGEX "OPENSWATH|OpenSwath::|PeakMapExtractor|TransitionPQPFile|DIAHelper")
-  if(hits)
-    list(APPEND bad "${f}: ${hits}")
+  if(f MATCHES "${boundary_regex}")
+    math(EXPR boundary_files "${boundary_files} + 1")
+    file(STRINGS "${f}" includes REGEX "^#include .*OpenMS/(ANALYSIS/OPENSWATH|OPENSWATHALGO)/")
+    foreach(include IN LISTS includes)
+      if(NOT include MATCHES "${allowed_include}")
+        list(APPEND bad "${f}: ${include}")
+      endif()
+    endforeach()
+    if(f MATCHES "\\.h$")
+      file(STRINGS "${f}" hits REGEX "OPENSWATH|OpenSwath::")
+      if(hits)
+        list(APPEND bad "${f} (boundary header exposes OpenSWATH): ${hits}")
+      endif()
+    endif()
+  else()
+    file(STRINGS "${f}" hits REGEX "OPENSWATH|OpenSwath::|PeakMapExtractor|TransitionPQPFile|DIAHelper|library/openswath/")
+    if(hits)
+      list(APPEND bad "${f}: ${hits}")
+    endif()
   endif()
 endforeach()
-# Keep the CLI format edge narrow as library-building functionality grows.
-file(STRINGS "${SOURCE_DIR}/OpenDIA.cpp" edge_includes
-  REGEX "^#include .*OpenMS/(ANALYSIS/OPENSWATH|OPENSWATHALGO)/")
-foreach(include IN LISTS edge_includes)
-  if(NOT include STREQUAL "#include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>")
-    list(APPEND bad "OpenDIA.cpp: ${include}")
-  endif()
-endforeach()
-file(STRINGS "${SOURCE_DIR}/LibraryTSV.h" edge_includes
-  REGEX "^#include .*OpenMS/(ANALYSIS/OPENSWATH|OPENSWATHALGO)/")
-foreach(include IN LISTS edge_includes)
-  if(NOT include MATCHES "^#include <OpenMS/ANALYSIS/OPENSWATH/(TransitionTSVFile|OpenSwathLibraryIDNormalizer)\\.h>$")
-    list(APPEND bad "LibraryTSV.h: ${include}")
-  endif()
-endforeach()
+if(boundary_files EQUAL 0)
+  message(FATAL_ERROR "No OpenSWATH boundary files found under ${SOURCE_DIR}/include/library/openswath")
+endif()
+# The command-line tool uses the boundary only.
+file(STRINGS "${SOURCE_DIR}/OpenDIA.cpp" hits REGEX "OPENSWATH|OpenSwath::|TransitionPQPFile|TransitionTSVFile")
+if(hits)
+  list(APPEND bad "OpenDIA.cpp: ${hits}")
+endif()
 if(bad)
   string(REPLACE ";" "\n" bad "${bad}")
   message(FATAL_ERROR "OpenSWATH code in the OpenDIA core:\n${bad}")
 endif()
-message(STATUS "OpenDIA core: no OpenSWATH references in ${SOURCE_DIR}/include and /source")
+message(STATUS "OpenDIA core: OpenSWATH references only in ${SOURCE_DIR}/include/library/openswath and /source/library/openswath")
