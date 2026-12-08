@@ -16,6 +16,8 @@
 #include <results/QpxExport.h>
 #include <results/ReportExport.h>
 
+#include "LibraryTSV.h"
+
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/CONCEPT/Exception.h>
@@ -242,10 +244,11 @@ protected:
     registerTOPPSubsection_("report", "Reporting and optional evidence-export options");
 
     registerInputFileList_("in", "<files>", {}, "DIA runs (Thermo raw, mzML, ...)");
-    registerInputFile_("lib", "<file>", "", "Library (PQP or OpenDIA .parquet) with decoys named DECOY_<target TRAML_ID> (search fragments, "
-                       "up to 6 per precursor). A PQP is converted once to <stem>.opendia.parquet next to it, which later runs read instead. "
+    registerInputFile_("lib", "<file>", "", "Library (PQP, OpenSWATH TSV or OpenDIA .parquet) with decoys named DECOY_<target TRAML_ID> (search fragments, "
+                       "up to 6 per precursor). A PQP is converted once to <stem>.opendia.parquet next to it, a TSV to <file>.opendia.parquet. "
+                       "Later runs read the Parquet copy instead. Gene annotations are read from a PQP only. "
                        "Either -lib or -fasta", false);
-    setValidFormats_("lib", {"pqp", "parquet"});
+    setValidFormats_("lib", {"pqp", "tsv", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
                        "two-stage survey of every run (the top 6 predicted fragments of every pair, then all survey fragments and the MS1 "
@@ -637,6 +640,18 @@ protected:
     {
       writeLogError_("-fasta_library:survey_only needs -fasta. The survey runs only on a FASTA library.");
       return ILLEGAL_PARAMETERS;
+    }
+    if (FileHandler::getTypeByFileName(lib_path) == FileTypes::TSV)
+    {
+      // An OpenSWATH TSV is read once into <file>.opendia.parquet next to it (again when the TSV is newer), which is the
+      // library from then on.
+      const std::string parquet = lib_path + ".opendia.parquet";
+      if (!std::filesystem::exists(parquet) || std::filesystem::last_write_time(parquet) < std::filesystem::last_write_time(lib_path))
+      {
+        logInfo_("Library: converting " + lib_path + " to " + parquet);
+        OpenDIA::writeParquetLibrary(OpenDIA::readTSVLibrary(lib_path), parquet);
+      }
+      lib_path = parquet;
     }
     OpenDIA::FastaLibraryOptions fasta_options;
     OpenDIA::FastaLibraryPaths fasta_paths;

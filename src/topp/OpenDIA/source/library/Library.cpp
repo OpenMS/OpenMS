@@ -26,7 +26,7 @@ namespace OpenMS::OpenDIA
   namespace
   {
     /// Libraries up to this many transitions are read in an explicit order (as the OpenMS PQP reader).
-    constexpr std::size_t STABLE_ORDER_LIMIT = 100000;
+    constexpr std::size_t STABLE_ORDER_LIMIT = PQP_STABLE_ORDER_LIMIT;
 
     /// The PQP @p file, opened read-only.
     std::unique_ptr<SqliteConnector> openPQP(const std::string& file)

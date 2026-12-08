@@ -73,6 +73,9 @@ namespace OpenMS::OpenDIA
   /// Normalise a PQP ion type ("b-H20" is read as "b-H2O"; an unrecognised type becomes "unknown").
   std::string normaliseFragmentType(const std::string& type);
 
+  /// readLibrary applies the OpenMS PQP reader's ORDER BY only to libraries with at most this many (detecting) fragments.
+  inline constexpr std::size_t PQP_STABLE_ORDER_LIMIT = 100000;
+
   /**
     @brief Read a PQP library (read-only SQLite access, the same query and row order as the OpenMS PQP reader).
     @throws Exception::FileNotReadable If the file cannot be opened.

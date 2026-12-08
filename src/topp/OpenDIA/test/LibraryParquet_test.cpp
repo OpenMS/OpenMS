@@ -8,9 +8,12 @@
 // OpenDIA Parquet library: PQP round trip, the automatic Parquet copy of a PQP (reuse, staleness, size threshold),
 // precursors without fragments, repeated precursor IDs and rejected inputs. Writes only below argv[1].
 #include <library/Library.h>
+#include "../LibraryTSV.h"
 
+#include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -319,6 +322,55 @@ int main(int argc, char** argv)
   requireEqual(reference, readAnyLibrary(pqp.string(), record, 0), "damaged copy");
   require(log.size() == 1 && log[0].find("wrote Parquet copy") != std::string::npos, "damaged copy not replaced");
   requireEqual(reference, readParquetLibrary(cache), "replaced copy");
+
+  // An OpenSWATH TSV (the fixture as TargetedFileConverter writes it, rows reversed) reads into the Library of the PQP
+  // that TargetedFileConverter writes from that TSV, and survives the Parquet copy the command line writes.
+  {
+    const fs::path tsv = dir / "library_tsv.tsv";
+    {
+      OpenSwath::LightTargetedExperiment exp;
+      TransitionPQPFile().convertPQPToTargetedExperiment(pqp.string().c_str(), exp, true);
+      TransitionTSVFile().convertLightTargetedExperimentToTSV(tsv.string().c_str(), exp);
+      std::ifstream in(tsv);
+      std::vector<std::string> rows;
+      for (std::string row; std::getline(in, row);) rows.push_back(row);
+      in.close();
+      std::reverse(rows.begin() + 1, rows.end());
+      std::ofstream out(tsv, std::ios::trunc);
+      for (const auto& row : rows) out << row << '\n';
+    }
+    const fs::path from_tsv = dir / "library_from_tsv.pqp";
+    {
+      OpenSwath::LightTargetedExperiment exp;
+      TransitionTSVFile().convertTSVToTargetedExperiment(tsv.string().c_str(), FileTypes::TSV, exp);
+      const auto source_ids = OpenSwathLibraryIDNormalizer::normalizeSourceIDs(exp);
+      TransitionPQPFile().convertLightTargetedExperimentToPQP(from_tsv.string().c_str(), exp, &source_ids);
+    }
+    const Library expected = readLibrary(from_tsv.string());
+    require(expected.transitions.size() == reference.transitions.size(), "TSV round trip keeps the fragments");
+    const Library from_text = readTSVLibrary(tsv.string());
+    requireEqual(expected, from_text, "TSV");
+    // Above the ORDER BY limit: TRANSITION.ID order (as SQLite returns a TargetedFileConverter PQP), the same content.
+    {
+      const Library large = readTSVLibrary(tsv.string(), 0);
+      const auto by_id = [](const LibraryTransition& a, const LibraryTransition& b) { return std::stoll(a.transition_name) < std::stoll(b.transition_name); };
+      require(std::is_sorted(large.transitions.begin(), large.transitions.end(), by_id), "TSV above the limit in TRANSITION.ID order");
+      Library sorted = from_text;
+      std::stable_sort(sorted.transitions.begin(), sorted.transitions.end(), by_id);
+      require(sorted.transitions.size() == large.transitions.size(), "TSV above the limit keeps the fragments");
+      for (std::size_t i = 0; i < sorted.transitions.size(); ++i)
+      {
+        const auto& a = sorted.transitions[i];
+        const auto& b = large.transitions[i];
+        require(a.transition_name == b.transition_name && a.peptide_ref == b.peptide_ref && a.product_mz == b.product_mz &&
+                  a.library_intensity == b.library_intensity && a.decoy == b.decoy, "TSV above the limit content");
+      }
+      require(large.compounds.size() == from_text.compounds.size() && large.traml_ids == from_text.traml_ids, "TSV above the limit compounds");
+    }
+    const std::string copy = tsv.string() + ".opendia.parquet";
+    writeParquetLibrary(from_text, copy);
+    requireEqual(expected, readParquetLibrary(copy), "Parquet copy of the TSV");
+  }
 
   // An unwritable directory: the PQP is read, no copy is made.
   {
