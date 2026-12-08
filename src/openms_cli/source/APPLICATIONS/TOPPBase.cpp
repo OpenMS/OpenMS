@@ -904,11 +904,13 @@ namespace OpenMS
     if (ver.pre_release_identifier.empty())
     {
       std::string release_version =StringUtils::toStr(ver.version_major) + "." + StringUtils::toStr(ver.version_minor) + "." + StringUtils::toStr(ver.version_patch);
-      return std::string("http://www.openms.de/doxygen/release/") + release_version + "/html/"+ tool_prefix + tool_name_ + ".html";
+      return std::string("https://www.openms.de/doxygen/release/") + release_version + "/html/"+ tool_prefix + tool_name_ + ".html";
     }
     else
     {
-      return std::string("http://www.openms.de/doxygen/nightly/html/") + tool_prefix + tool_name_ + ".html";
+      // the documentation of the newest nightly: nightly/<date>/ folders with a 'latest'
+      // link to the newest (release.yml); nightly/html/ is a stale copy of an older layout
+      return std::string("https://www.openms.de/doxygen/nightly/latest/html/") + tool_prefix + tool_name_ + ".html";
     }
   }
 
