@@ -23,6 +23,11 @@
 
 namespace OpenMS::OpenDIA::IPF
 {
+  bool extractionIntervalsOverlap(const double a, const double b, const double ppm)
+  {
+    return std::fabs(a - b) <= (a + b) * ppm * 1e-6;
+  }
+
   namespace
   {
     std::uint64_t fnv1a(const std::string& s)
@@ -275,13 +280,13 @@ namespace OpenMS::OpenDIA::IPF
       for (std::uint32_t i = gw.ion_begin; i < gw.ion_end; ++i)
       {
         if (ion_role[i].first == Role::DETECTION) continue;
-        // A site or null ion that is also a detection fragment (the library placement's own site ions) is scored
-        // against the detection profile without that fragment, so no ion is part of its own reference.
+        // A site or null ion that overlaps a detection fragment's extraction interval is scored against the
+        // detection profile without that fragment, so no ion contributes its own signal to its reference.
         Profile reference = detection;
         std::vector<double> reference_area;
         for (std::size_t d = 0; d < detection_ion.size(); ++d)
         {
-          if (std::fabs(grid.mz(detection_ion[d]) - grid.mz(i)) <= std::max(grid.mz(detection_ion[d]), grid.mz(i)) * ppm * 1e-6)
+          if (extractionIntervalsOverlap(grid.mz(detection_ion[d]), grid.mz(i), ppm))
           {
             const Profile c = compact(grid.profile(detection_ion[d]));
             for (std::size_t k = 0; k < bins.size(); ++k) reference[k] -= c[k];

@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <extraction/IonGrid.h>
+#include <ipf/RunInference.h>
 
 #include <OpenMS/METADATA/Precursor.h>
 
@@ -92,6 +93,52 @@ int main()
     try { IonGridCollector bad({w0}, {400.0, 300.0}, 10.0); }
     catch (const std::invalid_argument&) { threw = true; }
     require(threw, "unsorted ions of a window throw");
+
+    // A centroid midway between two ion centres 15 ppm apart is inside both inclusive 10 ppm extraction windows.
+    // This is the near-isobaric case that the leave-one-out reference must exclude.
+    const double a = 818.369563;
+    const double b = a * (1.0 + 15e-6);
+    const double shared = (a + b) / 2.0;
+    IonGridCollector::Window overlap_window;
+    overlap_window.precursor_mz = 500.0;
+    overlap_window.apex = 100.0;
+    overlap_window.half = 5.0;
+    overlap_window.rt_start = 95.0;
+    overlap_window.rt_end = 105.0;
+    overlap_window.ion_begin = 0;
+    overlap_window.ion_end = 2;
+    IonGridCollector overlap_grid({overlap_window}, {a, b}, 10.0);
+    for (double rt : {99.0, 100.0, 101.0})
+    {
+      MSSpectrum s = ms2(rt, 500.0, 12.5, {{shared, static_cast<float>(std::exp(-0.5 * (rt - 100.0) * (rt - 100.0)))}});
+      overlap_grid.consumeSpectrum(s);
+    }
+    float overlap_a = 0.0f, overlap_b = 0.0f;
+    for (std::size_t bin = 0; bin < IonGridCollector::BINS; ++bin)
+    {
+      overlap_a += overlap_grid.profile(0)[bin];
+      overlap_b += overlap_grid.profile(1)[bin];
+    }
+    require(overlap_a > 0.0f && overlap_a == overlap_b, "one shared centroid is extracted into both overlapping ion profiles");
+    require(OpenMS::OpenDIA::IPF::extractionIntervalsOverlap(a, b, 10.0), "overlapping extraction intervals are detected");
+
+    // At 25 ppm separation, the midpoint is outside both 10 ppm windows.
+    const double c = a * (1.0 + 25e-6);
+    const double disjoint_midpoint = (a + c) / 2.0;
+    IonGridCollector disjoint_grid({overlap_window}, {a, c}, 10.0);
+    for (double rt : {99.0, 100.0, 101.0})
+    {
+      MSSpectrum s = ms2(rt, 500.0, 12.5, {{disjoint_midpoint, 1.0f}});
+      disjoint_grid.consumeSpectrum(s);
+    }
+    float disjoint_a = 0.0f, disjoint_c = 0.0f;
+    for (std::size_t bin = 0; bin < IonGridCollector::BINS; ++bin)
+    {
+      disjoint_a += disjoint_grid.profile(0)[bin];
+      disjoint_c += disjoint_grid.profile(1)[bin];
+    }
+    require(disjoint_a == 0.0f && disjoint_c == 0.0f && !OpenMS::OpenDIA::IPF::extractionIntervalsOverlap(a, c, 10.0),
+            "disjoint extraction intervals do not extract their midpoint");
   }
   catch (const std::exception& e)
   {

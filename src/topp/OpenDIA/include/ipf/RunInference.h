@@ -17,6 +17,9 @@
 
 namespace OpenMS::OpenDIA::IPF
 {
+  /// True when the inclusive ppm extraction intervals for two ion centres overlap.
+  bool extractionIntervalsOverlap(double a, double b, double ppm);
+
   /**
     @brief The inference of peptidoforms of one run, after its final scoring pass.
 

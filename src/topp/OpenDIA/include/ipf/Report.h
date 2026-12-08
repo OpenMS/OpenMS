@@ -34,8 +34,9 @@ namespace OpenMS::OpenDIA::IPF
     Peptidoform PEP = 1 - posterior (after transfer when it ran). Run q: qValuesFromPEP() over every (window, hypothesis)
     of the run. Global q: per peptidoform (sequence and charge) its smallest PEP over runs, then qValuesFromPEP().
     With transfer the posteriors of linked windows hold the evidence of all their runs. Without transfer (one run or
-    Options::propagate off) the global q is the q of the best run: the smallest of several PEPs is not a PEP, so it
-    is not an experiment-wide FDR and its error grows with the number of runs (decoy-residue FLR at global q <= 1 % on
+    Options::propagate off) the global q is recalculated by applying qValuesFromPEP() to each peptidoform's minimum PEP
+    across runs. The smallest of several PEPs is not a PEP, so it is not an experiment-wide FDR and its error grows with
+    the number of runs (decoy-residue FLR at global q <= 1 % on
     20 U2OS runs: 4.9 % without transfer, 0.5 % with transfer).
 
     Writes @p directory/peptidoforms.tsv: one row per window and hypothesis with PEP <= Options::max_report_pep (at most
