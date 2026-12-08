@@ -42,7 +42,8 @@ namespace OpenMS::OpenDIA::IPF
     std::string number(double v)
     {
       char buffer[32];
-      const auto r = std::to_chars(buffer, buffer + sizeof(buffer), v);
+      // Six significant digits: enough for RT, areas and probabilities, and a third of the shortest-round-trip size.
+      const auto r = std::to_chars(buffer, buffer + sizeof(buffer), v, std::chars_format::general, 6);
       return std::string(buffer, r.ptr);
     }
 
