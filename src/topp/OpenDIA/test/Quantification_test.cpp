@@ -288,22 +288,39 @@ int main()
           "unpaired target does not change paired precursor q");
   }
 
-  // Windows of transferred pairs (cross-run RT pass): only an accepted target is evidence. A transferred decoy and a
-  // rejected transferred target change nothing, even with the highest score of the job.
+  // Windows of transferred pairs (cross-run RT pass): the statistics keep the pair's earlier windows
+  // (RunResult::superseded); only an accepted transferred target uses its cross-run window. So a run equals the run
+  // made of the earlier windows, with the accepted target's window instead of its earlier one.
   {
-    std::vector<RunResult> with_transfers = legacy_runs;
+    std::vector<RunResult> with_transfers = legacy_runs, expected = legacy_runs;
     with_transfers.emplace_back();
+    expected.emplace_back();
     hit(with_transfers[1], 1, 100, 1, 0.001);  // decoy of a transferred pair
     hit(with_transfers[1], 6, 100, 1, 1.0);    // rejected transferred target
     hit(with_transfers[1], 8, 5, 1, 0.001);    // accepted transferred target
     for (auto& w : with_transfers[1].windows) w.transferred = true;
+    for (const std::uint32_t p : {1u, 6u, 8u})
+    {
+      RunWindow earlier;
+      earlier.precursor = p;
+      earlier.score = 0.5f;
+      earlier.q_value = 0.9;
+      earlier.peak.area = 1;
+      with_transfers[1].superseded.push_back(earlier);
+      if (p != 8) expected[1].windows.push_back(earlier);
+    }
+    hit(expected[1], 8, 5, 1, 0.001);
     const ReportingOptions cut {0.01, 1, 1};
     const auto transfers = quantify(legacy, with_transfers, cut);
-    const auto reference = quantify(legacy, legacy_runs, cut);
+    const auto reference = quantify(legacy, expected, cut);
     check(std::memcmp(transfers.global_precursor_q.data(), reference.global_precursor_q.data(), reference.global_precursor_q.size() * sizeof(double)) == 0,
-          "transferred decoys and rejected transfers do not change the precursor q");
-    const auto runs_of = [&](std::uint32_t p) { return peptide(transfers, p).runs.size(); };
-    check(runs_of(1) == 1 && runs_of(6) == 1 && runs_of(8) == 2, "only an accepted transferred target is entity evidence in its run");
+          "transferred pairs: precursor q as with the earlier windows and the accepted target");
+    for (const std::uint32_t p : {1u, 6u, 8u})
+    {
+      const auto& a = peptide(transfers, p).runs;
+      const auto& b = peptide(reference, p).runs;
+      check(a.size() == b.size() && a.back().score == b.back().score, "transferred pairs: entity evidence as with the earlier windows");
+    }
   }
 
   // Missing decoy distribution is explicitly unavailable, never a tuned fallback.

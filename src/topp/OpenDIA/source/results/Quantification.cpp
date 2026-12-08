@@ -141,22 +141,35 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
 
   std::vector<double> best(n, absent);
   std::vector<std::map<std::uint32_t, const RunWindow*>> winners(runs.size());
-  for (std::size_t r = 0; r < runs.size(); ++r)
-    for (const auto& w : runs[r].windows)
+  std::vector<char> accepted;
+  {
+    const auto add = [&](std::size_t r, const RunWindow& w)
     {
       if (w.precursor >= n || ! std::isfinite(w.score) || ! std::isfinite(w.q_value) || w.q_value < 0 || w.q_value > 1 || ! std::isfinite(w.peak.area)
           || w.peak.area < 0)
         throw std::invalid_argument("Invalid quantification window index, score, q-value or area");
-      if (w.score <= CrossFitScorer::NOT_KEPT) continue;
-      // A window of a transferred pair (cross-run RT pass) passed its own subset q, not the population's. It counts as
-      // evidence only as an accepted target; its decoy partner and rejected transfers stay out of the statistics, as if
-      // that pass had not searched them.
-      if (w.transferred && (library.precursors[w.precursor].decoy || w.q_value > options.peakgroup_fdr)) continue;
+      if (w.score <= CrossFitScorer::NOT_KEPT) return;
       best[w.precursor] = std::max(best[w.precursor], static_cast<double>(w.score));
       auto [it, added] = winners[r].emplace(w.precursor, &w);
       // A repeated candidate never contributes area twice. Equal scores retain the first input row.
       if (! added && w.score > it->second->score) it->second = &w;
+    };
+    // A transferred pair (cross-run RT pass) passed its own subset q, not the population's. For the statistics below,
+    // both members keep their earlier-pass windows (RunResult::superseded), so the target-decoy population is the one
+    // of that pass. Only an accepted transferred target replaces its earlier windows by its cross-run windows.
+    const auto accepts = [&](const RunWindow& w)
+    { return w.precursor < n && ! library.precursors[w.precursor].decoy && w.q_value <= options.peakgroup_fdr; };
+    for (std::size_t r = 0; r < runs.size(); ++r)
+    {
+      accepted.assign(n, 0);
+      for (const auto& w : runs[r].windows)
+        if (w.transferred && accepts(w)) accepted[w.precursor] = 1;
+      for (const auto& w : runs[r].windows)
+        if (! w.transferred || (w.precursor < n && accepted[w.precursor])) add(r, w);
+      for (const auto& w : runs[r].superseded)
+        if (w.precursor >= n || ! accepted[w.precursor]) add(r, w);
     }
+  }
 
   // Preserve the existing CLI global_precursor_q algorithm and its ordering exactly.
   out.global_precursor_q.assign(n, 1.0);

@@ -385,8 +385,10 @@ namespace OpenMS::OpenDIA
 
   void mergeTransferred(std::vector<RunWindow>& windows, std::vector<float>& features, const std::vector<std::string>& names,
                         const std::vector<RunWindow>& old_windows, const std::vector<float>& old_features,
-                        const std::vector<std::string>& old_names, const std::vector<char>& take)
+                        const std::vector<std::string>& old_names, const std::vector<char>& take,
+                        std::vector<RunWindow>* superseded)
   {
+    if (superseded) superseded->clear();
     const std::size_t d = names.size(), d_old = old_names.size();
     std::vector<std::size_t> from(d, SIZE_MAX);
     for (std::size_t j = 0; j < d; ++j)
@@ -403,7 +405,11 @@ namespace OpenMS::OpenDIA
     }
     for (std::size_t i = 0; i < old_windows.size(); ++i)
     {
-      if (old_windows[i].precursor < take.size() && take[old_windows[i].precursor]) continue;
+      if (old_windows[i].precursor < take.size() && take[old_windows[i].precursor])
+      {
+        if (superseded) superseded->push_back(old_windows[i]);
+        continue;
+      }
       w.push_back(old_windows[i]);
       for (std::size_t j = 0; j < d; ++j) f.push_back(from[j] == SIZE_MAX ? NaN32 : old_features[i * d_old + from[j]]);
     }
