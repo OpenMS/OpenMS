@@ -2638,6 +2638,12 @@ protected:
       OPENMS_LOG_ERROR << "Error: 'background:database' and 'background:out' require 'background:enable'." << endl;
       return ILLEGAL_PARAMETERS;
     }
+    if (in_digest.empty() && getFlag_("background:enable") && enzyme_name == EnzymaticDigestion::UnspecificCleavage)
+    {
+      OPENMS_LOG_ERROR << "Error: 'background:enable' needs a specific RNase: products of '" << enzyme_name
+                       << "' overlap, so background decoys cannot be made from them." << endl;
+      return ILLEGAL_PARAMETERS;
+    }
     if (! in_digest.empty() && ! getStringOption_("background:database").empty())
     {
       OPENMS_LOG_WARN << "Warning: 'background:database' is ignored with a 'digest' input, which brings its own background." << endl;
