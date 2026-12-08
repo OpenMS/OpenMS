@@ -1163,7 +1163,8 @@ namespace OpenMS::OpenDIA
       return false;
     }
     const std::size_t passed = applyTransferQ(lib, result.windows, selection.transferred);
-    mergeTransferred(result.windows, result.features, result.feature_names, old_windows, old_features, old_names, take);
+    mergeTransferred(result.windows, result.features, result.feature_names, old_windows, old_features, old_names, take,
+                     &result.superseded);
     for (std::size_t i = 0; i < lib.precursors.size(); ++i)
       if (!take[i]) correction[i] = result.rt_correction.empty() ? 0.0 : result.rt_correction[i];
     std::size_t at1 = 0;

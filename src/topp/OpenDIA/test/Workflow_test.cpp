@@ -604,7 +604,9 @@ void crossRunTests()
     now[1].precursor = old[1].precursor = 1;
     now[0].score = 10.0f, now[1].score = 11.0f, old[0].score = 20.0f, old[1].score = 21.0f;
     std::vector<float> f_now{1, 2, 3, 4}, f_old{7, 8, 9, 10, 11, 12};
-    mergeTransferred(now, f_now, {"a", "b"}, old, f_old, {"c", "b", "x"}, {1, 0});
+    std::vector<RunWindow> superseded;
+    mergeTransferred(now, f_now, {"a", "b"}, old, f_old, {"c", "b", "x"}, {1, 0}, &superseded);
+    require(superseded.size() == 1 && superseded[0].score == 20.0f, "merge: the earlier window of a taken precursor is kept as superseded");
     require(now.size() == 2 && now[0].score == 10.0f && now[1].score == 21.0f, "merge: new window of a taken precursor, old of the other");
     require(now[0].transferred && !now[1].transferred, "merge: the windows of the cross-run pass are marked transferred");
     require(f_now.size() == 4 && f_now[0] == 1 && f_now[1] == 2 && std::isnan(f_now[2]) && f_now[3] == 11,

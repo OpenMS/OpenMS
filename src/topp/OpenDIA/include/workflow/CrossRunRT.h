@@ -129,7 +129,8 @@ namespace OpenMS::OpenDIA
     @brief Result of the cross-run pass: its windows of the precursors in @p take, the earlier windows of all others.
 
     Feature rows of the earlier windows are mapped onto @p names by name (NaN for a name the earlier pass lacks). The
-    windows of the cross-run pass are marked RunWindow::transferred.
+    windows of the cross-run pass are marked RunWindow::transferred. The earlier windows of the precursors in @p take go
+    to @p superseded (when given).
 
     @param[in,out] windows Windows of the cross-run pass; on return the merged windows
     @param[in,out] features Their feature rows (windows x names); on return the merged rows
@@ -138,10 +139,12 @@ namespace OpenMS::OpenDIA
     @param[in] old_features Their feature rows (old_windows x old_names)
     @param[in] old_names Feature names of the earlier pass
     @param[in] take Per precursor 1 if it takes the cross-run result
+    @param[out] superseded If not null: the earlier windows of the precursors in @p take (replaced)
   */
   void mergeTransferred(std::vector<RunWindow>& windows, std::vector<float>& features, const std::vector<std::string>& names,
                         const std::vector<RunWindow>& old_windows, const std::vector<float>& old_features,
-                        const std::vector<std::string>& old_names, const std::vector<char>& take);
+                        const std::vector<std::string>& old_names, const std::vector<char>& take,
+                        std::vector<RunWindow>* superseded = nullptr);
 
   /**
     @brief Run-to-run RT alignment from the confident hits of all runs: per precursor an expected apex RT in each run.

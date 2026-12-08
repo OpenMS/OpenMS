@@ -223,8 +223,8 @@ namespace OpenMS::OpenDIA
     SearchCandidate peak;
     float score = CrossFitScorer::NOT_KEPT;
     /// Result of the cross-run RT pass for a transferred pair (target or decoy, mergeTransferred). Its q_value includes
-    /// the transferred-subset q (applyTransferQ). The peptide and protein statistics use such a window only as an accepted
-    /// target (quantify).
+    /// the transferred-subset q (applyTransferQ). The peptide and protein statistics use such a window only for an
+    /// accepted target; otherwise they use the pair's earlier windows (RunResult::superseded, quantify).
     bool transferred = false;
     double q_value = 1.0;
     float network_score = CrossFitScorer::NOT_KEPT;  ///< Calibrated network score before the GBM rescore (diagnostic).
@@ -238,6 +238,9 @@ namespace OpenMS::OpenDIA
     CalibrationResult calibration_result;
     std::string calibration_json;  ///< Written calibration.
     std::vector<RunWindow> windows;
+    /// Earlier-pass windows of the precursors whose cross-run result replaced them (mergeTransferred). Only the peptide
+    /// and protein statistics read them (quantify); every output of the precursors uses windows.
+    std::vector<RunWindow> superseded;
     std::vector<std::string> feature_names;
     std::vector<float> features;  ///< windows x feature_names, row-major.
     std::vector<std::string> log;
