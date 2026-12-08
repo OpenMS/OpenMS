@@ -65,6 +65,10 @@ add_executable(OpenDIAIonGrid_test IonGrid_test.cpp)
 target_link_libraries(OpenDIAIonGrid_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIAIonGrid_test COMMAND OpenDIAIonGrid_test)
 
+add_executable(OpenDIACrossRun_test CrossRun_test.cpp)
+target_link_libraries(OpenDIACrossRun_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIACrossRun_test COMMAND OpenDIACrossRun_test)
+
 add_executable(OpenDIASurveyModel_test SurveyModel_test.cpp)
 target_link_libraries(OpenDIASurveyModel_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIASurveyModel_test COMMAND OpenDIASurveyModel_test)
