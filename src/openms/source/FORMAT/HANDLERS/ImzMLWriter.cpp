@@ -19,6 +19,7 @@
 #include <OpenMS/FORMAT/OPTIONS/PeakFileOptions.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/METADATA/Instrument.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -939,7 +940,7 @@ namespace
   // RFC 1321 MD5 (hex digest), streaming over file contents.
   std::string md5Hex_(const std::string& file_path)
   {
-    std::ifstream in(file_path.c_str(), std::ios::binary);
+    std::ifstream in(to_path(file_path), std::ios::binary);
     if (!in)
     {
       return "";
@@ -1137,7 +1138,7 @@ namespace
                       const bool mz_32_bit,
                       const bool int_32_bit)
   {
-    std::ofstream os(imzml_path.c_str(), std::ios::binary);
+    std::ofstream os(to_path(imzml_path), std::ios::binary);
     if (!os)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, imzml_path);
@@ -1410,7 +1411,7 @@ void ImzMLWriter::store(const std::string& imzml_path,
   logger.startProgress(0, work.size() + 2, "storing imzML file");
 
   {
-    UniqueFile_ ibd(fopen(ibd_path.c_str(), "wb"));
+    UniqueFile_ ibd(PathUtils::fopen(ibd_path, "wb"));
     if (!ibd.get())
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, ibd_path);

@@ -11,6 +11,7 @@
 #include <OpenMS/MATH/STATISTICS/BasicStatistics.h>
 #include <OpenMS/ML/INTERPOLATION/LinearInterpolation.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <boost/math/special_functions/fpclassify.hpp> // isnan
 
@@ -148,7 +149,7 @@ namespace OpenMS
     if (do_dump_pairs)
     {
       dump_pairs_filename = dump_pairs_basename + "_phase_two_" + StringUtils::toStr(dump_buckets_serial);
-      dump_pairs_file.open(dump_pairs_filename.c_str());
+      dump_pairs_file.open(to_path(dump_pairs_filename));
       dump_pairs_file << "#" << ' ' << "i" << ' ' << "j" << ' ' << "k" << ' ' << "l" << ' ' << '\n';
     }
 
@@ -317,7 +318,7 @@ namespace OpenMS
     if (do_dump_buckets)
     {
       dump_buckets_filename = dump_buckets_basename + "_scale_" + StringUtils::toStr(dump_buckets_serial);
-      dump_buckets_file.open(dump_buckets_filename.c_str());
+      dump_buckets_file.open(to_path(dump_buckets_filename));
 
       dump_buckets_file << "# rt scale hash table buckets dump ( scale, height ) : " << dump_buckets_filename << '\n';
       dump_buckets_file << "# unfiltered hash data\n";
@@ -473,7 +474,7 @@ namespace OpenMS
     if (do_dump_buckets)
     {
       dump_buckets_low_filename = dump_buckets_basename + "_low_" + StringUtils::toStr(dump_buckets_serial);
-      dump_buckets_low_file.open(dump_buckets_low_filename.c_str());
+      dump_buckets_low_file.open(to_path(dump_buckets_low_filename));
 
       dump_buckets_low_file << "# rt low hash table buckets dump ( scale, height ) : " << dump_buckets_low_filename << '\n';
       dump_buckets_low_file << "# unfiltered hash data\n";
@@ -486,7 +487,7 @@ namespace OpenMS
       dump_buckets_low_file << '\n';
 
       dump_buckets_high_filename = dump_buckets_basename + "_high_" + StringUtils::toStr(dump_buckets_serial);
-      dump_buckets_high_file.open(dump_buckets_high_filename.c_str());
+      dump_buckets_high_file.open(to_path(dump_buckets_high_filename));
 
       dump_buckets_high_file << "# rt high hash table buckets dump ( scale, height ) : " << dump_buckets_high_filename << '\n';
       dump_buckets_high_file << "# unfiltered hash data\n";

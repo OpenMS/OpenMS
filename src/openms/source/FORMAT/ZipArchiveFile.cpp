@@ -11,6 +11,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
 #ifdef __has_include
@@ -59,8 +60,8 @@ namespace
 void ZipArchiveFile::zipDirectory(const std::string& directory_path, const std::string& output_zip)
 {
 #if defined(OPENMS_HAVE_LIBZIP)
-  const std::filesystem::path dirpath = std::filesystem::u8path(std::string(directory_path));
-  const std::filesystem::path outpath = std::filesystem::u8path(std::string(output_zip));
+  const std::filesystem::path dirpath = to_path(directory_path);
+  const std::filesystem::path outpath = to_path(output_zip);
   const std::string output_zip_abs = File::absolutePath(output_zip);
   if (File::exists(output_zip_abs))
   {
@@ -68,7 +69,7 @@ void ZipArchiveFile::zipDirectory(const std::string& directory_path, const std::
   }
 
   int err = 0;
-  zip_t* za = zip_open(outpath.string().c_str(), ZIP_CREATE | ZIP_TRUNCATE, &err);
+  zip_t* za = zip_open(from_path(outpath).c_str(), ZIP_CREATE | ZIP_TRUNCATE, &err);
   if (!za)
   {
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -80,13 +81,13 @@ void ZipArchiveFile::zipDirectory(const std::string& directory_path, const std::
     if (it->is_directory()) continue;
     const auto full = it->path();
     // compute relative path inside the zip
-    std::string rel = std::filesystem::relative(full, dirpath).generic_string();
-    zip_source_t* zs = zip_source_file(za, full.string().c_str(), 0, 0);
+    std::string rel = from_path_generic(std::filesystem::relative(full, dirpath));
+    zip_source_t* zs = zip_source_file(za, from_path(full).c_str(), 0, 0);
     if (!zs)
     {
       zip_close(za);
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                    "Failed to add file to zip", full.string());
+                                    "Failed to add file to zip", from_path(full));
     }
     zip_int64_t idx = zip_file_add(za, rel.c_str(), zs, ZIP_FL_ENC_UTF_8);
     if (idx < 0)
@@ -94,14 +95,14 @@ void ZipArchiveFile::zipDirectory(const std::string& directory_path, const std::
       zip_source_free(zs);
       zip_close(za);
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                    "Failed to add file to zip", full.string());
+                                    "Failed to add file to zip", from_path(full));
     }
     // Create an uncompressed archive
     if (zip_set_file_compression(za, static_cast<zip_uint64_t>(idx), ZIP_CM_STORE, 0) < 0)
     {
       zip_close(za);
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                    "Failed to set stored (no compression) for file in zip", full.string());
+                                    "Failed to set stored (no compression) for file in zip", from_path(full));
     }
   }
 
@@ -143,7 +144,7 @@ std::string ZipArchiveFile::unzipDirectory(const std::string& input_path, std::u
   }
 
   zip_int64_t num = zip_get_num_entries(za, 0);
-  const std::filesystem::path base_path = std::filesystem::u8path(std::string(unpack_dir)).lexically_normal();
+  const std::filesystem::path base_path = to_path(unpack_dir).lexically_normal();
 
   // Extraction budget, checked before anything is written: at most MAX_ENTRIES entries, and the
   // declared uncompressed sizes must fit into the free space of the temporary directory (see
@@ -185,7 +186,7 @@ std::string ZipArchiveFile::unzipDirectory(const std::string& input_path, std::u
     std::string entry_name(name);
 
     // Protect against path traversal: do not allow absolute paths or '..' to escape the base unpack dir.
-    std::filesystem::path entry_path = std::filesystem::u8path(entry_name);
+    std::filesystem::path entry_path = to_path(entry_name);
     if (entry_path.is_absolute())
     {
       zip_close(za);
@@ -219,12 +220,12 @@ std::string ZipArchiveFile::unzipDirectory(const std::string& input_path, std::u
                                     "Failed to read zip entry", entry_name);
     }
 
-    std::ofstream ofs(outpath.string(), std::ios::binary);
+    std::ofstream ofs(outpath, std::ios::binary);
     if (!ofs.is_open())
     {
       zip_fclose(zf);
       zip_close(za);
-      throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, outpath.string());
+      throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, from_path(outpath));
     }
 
     constexpr size_t BUF_SIZE = 1 << 16;
@@ -247,7 +248,7 @@ std::string ZipArchiveFile::unzipDirectory(const std::string& input_path, std::u
       {
         zip_fclose(zf);
         zip_close(za);
-        throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, outpath.string());
+        throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, from_path(outpath));
       }
     }
     if (nread < 0)
@@ -371,17 +372,17 @@ void ZipArchiveFile::writeSidecarIndex(const std::string& archive_path)
   if (File::isDirectory(archive_path))
   {
     std::vector<std::pair<std::string, uint64_t>> entries;
-    const std::filesystem::path base = std::filesystem::u8path(std::string(archive_path));
+    const std::filesystem::path base = to_path(archive_path);
     for (auto it = std::filesystem::recursive_directory_iterator(base); it != std::filesystem::recursive_directory_iterator(); ++it)
     {
       if (it->is_directory()) continue;
       const auto full = it->path();
-      const std::string rel = std::filesystem::relative(full, base).generic_string();
+      const std::string rel = from_path_generic(std::filesystem::relative(full, base));
       const uint64_t sz = static_cast<uint64_t>(std::filesystem::file_size(full));
       entries.emplace_back(rel, sz);
     }
     const std::string outpath = std::string(archive_path) + ".idx.json";
-    std::ofstream ofs(outpath, std::ios::binary);
+    std::ofstream ofs(to_path(outpath), std::ios::binary);
     if (!ofs.is_open()) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, outpath);
     ofs << "{\n";
     for (size_t i = 0; i < entries.size(); ++i)
@@ -437,7 +438,7 @@ void ZipArchiveFile::writeSidecarIndex(const std::string& archive_path)
                                   "Failed to open zip archive for sidecar write", archive_path);
   }
 
-  const std::string sidecar_name_str = std::filesystem::path(std::string(archive_path)).filename().string() + ".idx.json";
+  const std::string sidecar_name_str = from_path(to_path(archive_path).filename()) + ".idx.json";
   const char* sidecar_name = sidecar_name_str.c_str();
   zip_source_t* src = zip_source_buffer(za2, json.data(), json.size(), 0);
   if (!src)
@@ -494,13 +495,13 @@ std::string ZipArchiveFile::extractEntryToTempFile(const std::string& archive_pa
   // treat it as an unpacked layout and return the matching file path directly.
   if (File::isDirectory(archive_path))
   {
-    const std::filesystem::path base = std::filesystem::u8path(std::string(archive_path));
-    const std::filesystem::path entry_path = (base / std::filesystem::u8path(std::string(entry_name))).lexically_normal();
+    const std::filesystem::path base = to_path(archive_path);
+    const std::filesystem::path entry_path = (base / to_path(entry_name)).lexically_normal();
     if (!std::filesystem::exists(entry_path))
     {
-      throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, entry_path.string());
+      throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, from_path(entry_path));
     }
-    return std::string(entry_path.string());
+    return from_path(entry_path);
   }
 
   if (!File::readable(archive_path))
@@ -546,7 +547,7 @@ std::string ZipArchiveFile::extractEntryToTempFile(const std::string& archive_pa
   const std::string base = temp_dir->getPath();
 
   // construct output path and create parent dirs
-  const std::filesystem::path entry_path = std::filesystem::u8path(std::string(entry_name));
+  const std::filesystem::path entry_path = to_path(entry_name);
   if (entry_path.is_absolute())
   {
     zip_fclose(zf);
@@ -558,7 +559,7 @@ std::string ZipArchiveFile::extractEntryToTempFile(const std::string& archive_pa
   // As in unzipDirectory(): the base is normalized as the output path is (on Windows lexically_normal() turns the '/'
   // in the TempDir path into '\', so comparing strings with the unnormalized base rejected every entry), and path
   // elements are compared, not strings
-  const std::filesystem::path base_path = std::filesystem::u8path(std::string(base)).lexically_normal();
+  const std::filesystem::path base_path = to_path(base).lexically_normal();
   const std::filesystem::path outpath = (base_path / entry_path).lexically_normal();
   const std::filesystem::path relative = outpath.lexically_relative(base_path);
   if (relative.empty() || *relative.begin() == "..")
@@ -581,17 +582,17 @@ std::string ZipArchiveFile::extractEntryToTempFile(const std::string& archive_pa
     std::filesystem::create_directories(outpath);
     zip_fclose(zf);
     zip_close(za);
-    return std::string(outpath.string());
+    return from_path(outpath);
   }
 
   if (outpath.has_parent_path()) std::filesystem::create_directories(outpath.parent_path());
 
-  std::ofstream ofs(outpath.string(), std::ios::binary);
+  std::ofstream ofs(outpath, std::ios::binary);
   if (!ofs.is_open())
   {
     zip_fclose(zf);
     zip_close(za);
-    throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, outpath.string());
+    throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, from_path(outpath));
   }
 
   constexpr size_t BUF_SIZE = 1 << 16;
@@ -614,7 +615,7 @@ std::string ZipArchiveFile::extractEntryToTempFile(const std::string& archive_pa
     {
       zip_fclose(zf);
       zip_close(za);
-      throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, outpath.string());
+      throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, from_path(outpath));
     }
   }
   if (nread < 0)
@@ -629,7 +630,7 @@ std::string ZipArchiveFile::extractEntryToTempFile(const std::string& archive_pa
   zip_fclose(zf);
   zip_close(za);
 
-  return std::string(outpath.string());
+  return from_path(outpath);
 #else
   (void)archive_path;
   (void)entry_name;
@@ -653,7 +654,7 @@ std::string ZipArchiveFile::findSingleEntry(const std::string& archive_path, con
   for (const std::string& entry : entries)
   {
     if (entry.empty() || entry.back() == '/') continue;
-    const std::filesystem::path entry_path = std::filesystem::u8path(entry);
+    const std::filesystem::path entry_path = to_path(entry);
     if (std::find(entry_path.begin(), entry_path.end(), std::filesystem::path("__MACOSX")) != entry_path.end()) continue;
     if (StringUtils::hasSuffix(StringUtils::toLowered(entry), suffix)) found.push_back(entry);
   }

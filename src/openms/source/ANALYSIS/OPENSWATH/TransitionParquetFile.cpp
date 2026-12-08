@@ -24,6 +24,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/OPENSWATHALGO/DATAACCESS/TransitionExperiment.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 
@@ -114,7 +115,7 @@ namespace
     const Size transitions_target = stats.transitions_total - stats.transitions_decoy;
 
     const std::string metadata_path = library_dir + "/metadata.json";
-    std::ofstream out(metadata_path.c_str(), std::ios::out | std::ios::trunc);
+    std::ofstream out(OpenMS::to_path(metadata_path), std::ios::out | std::ios::trunc);
     if (!out.is_open())
     {
       throw OpenMS::Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, metadata_path);
@@ -712,8 +713,8 @@ namespace OpenMS
       // archive without unzipping/rezipping everything. Use a staging archive
       // and rename into place atomically to avoid destroying the existing
       // archive on partial failures.
-      const std::filesystem::path dirpath = std::filesystem::u8path(std::string(base_dir));
-      const std::filesystem::path outpath = std::filesystem::u8path(std::string(oswpq_path));
+      const std::filesystem::path dirpath = to_path(base_dir);
+      const std::filesystem::path outpath = to_path(oswpq_path);
       const std::string output_zip_abs = File::absolutePath(oswpq_path);
       const std::string staging_zip = output_zip_abs + ".tmp";
 
@@ -726,9 +727,9 @@ namespace OpenMS
       {
         if (it->is_directory()) continue;
         const auto full = it->path();
-        std::string rel = std::filesystem::relative(full, dirpath).generic_string();
-        // Ensure forward slashes (zip expects '/'). generic_string() already uses '/'.
-        ZipArchiveFile::addOrReplaceFromFile(staging_zip,std::string(rel),std::string(full.string()));
+        std::string rel = from_path_generic(std::filesystem::relative(full, dirpath));
+        // Ensure forward slashes (zip expects '/'). from_path_generic() already uses '/'.
+        ZipArchiveFile::addOrReplaceFromFile(staging_zip,std::string(rel),from_path(full));
       }
       // After adding/replacing files in the staging archive, write a sidecar index
       // and then atomically move the staging archive into place.
@@ -737,8 +738,7 @@ namespace OpenMS
       {
         File::remove(output_zip_abs);
       }
-      std::filesystem::rename(std::filesystem::u8path(std::string(staging_zip)),
-                              std::filesystem::u8path(std::string(output_zip_abs)));
+      std::filesystem::rename(to_path(staging_zip), to_path(output_zip_abs));
     }
   }
 } // namespace OpenMS

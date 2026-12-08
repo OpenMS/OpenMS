@@ -24,6 +24,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/ParamXMLFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
@@ -452,23 +453,23 @@ protected:
   {
     const std::string stem = stem_(lib);
     std::error_code path_error;
-    std::filesystem::path absolute = std::filesystem::weakly_canonical(lib, path_error);
-    if (path_error) absolute = std::filesystem::absolute(lib);
-    const std::string key = "lib=" + absolute.generic_string() + "\nlib_sha1=" + FileHandler::computeFileHash(lib) + "\nmodel_dir=" +
+    std::filesystem::path absolute = std::filesystem::weakly_canonical(to_path(lib), path_error);
+    if (path_error) absolute = std::filesystem::absolute(to_path(lib));
+    const std::string key = "lib=" + from_path_generic(absolute) + "\nlib_sha1=" + FileHandler::computeFileHash(lib) + "\nmodel_dir=" +
                             getStringOption_("library:decoy_model_dir") + "\nopenms=" + VersionInfo::getVersion() + " " +
                             VersionInfo::getRevision() + "\n";
     const std::string out = cache_dir + "/" + stem + ".predicted_decoys." + std::to_string(OpenDIA::CrossFitScorer::fnv1a(key)) + ".pqp";
     const std::string key_file = out + ".key";
     {
-      std::ifstream in(key_file, std::ios::binary);
+      std::ifstream in(to_path(key_file), std::ios::binary);
       const std::string cached((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-      if (cached == key && std::filesystem::is_regular_file(out))
+      if (cached == key && std::filesystem::is_regular_file(to_path(out)))
       {
         logInfo_("Decoy prediction: reusing " + out + " (same input library, models and OpenMS revision)");
         return out;
       }
     }
-    std::filesystem::create_directories(cache_dir);
+    std::filesystem::create_directories(to_path(cache_dir));
     OpenSwath::LightTargetedExperiment all;
     // The written library has canonical precursor IDs (the output's precursor_id refers to it); sequence, charge and
     // proteins are those of the input.
@@ -512,7 +513,7 @@ protected:
       ~Cleanup()
       {
         std::error_code ignored;
-        for (const auto& p : paths) std::filesystem::remove(p, ignored);
+        for (const auto& p : paths) std::filesystem::remove(to_path(p), ignored);
       }
     } cleanup{{targets_pqp, partial, partial_key}};
     TransitionPQPFile().convertLightTargetedExperimentToPQP(targets_pqp.c_str(), targets);
@@ -528,20 +529,20 @@ protected:
     options.log_type = log_type_;
     auto predicted = toPQP(Preparation::predictDecoys(std::move(assays), options));
     TransitionPQPFile().convertLightTargetedExperimentToPQP(partial.c_str(), predicted);
-    std::filesystem::rename(partial, out);
+    std::filesystem::rename(to_path(partial), to_path(out));
     {
-      std::ofstream key_out(partial_key, std::ios::binary);
+      std::ofstream key_out(to_path(partial_key), std::ios::binary);
       key_out << key;
       key_out.close();
       if (!key_out) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial_key);
     }
-    std::filesystem::rename(partial_key, key_file);
+    std::filesystem::rename(to_path(partial_key), to_path(key_file));
     // Check the final names after the renames. The library is published before its key, so a reader that finds the key
     // also finds a complete library. A concurrent writer for the same entry renames an equal library and key, so only a
     // missing library or a different key is an error.
-    std::ifstream check(key_file, std::ios::binary);
+    std::ifstream check(to_path(key_file), std::ios::binary);
     const std::string written((std::istreambuf_iterator<char>(check)), std::istreambuf_iterator<char>());
-    if (!std::filesystem::is_regular_file(out) || (check.is_open() && written != key))
+    if (!std::filesystem::is_regular_file(to_path(out)) || (check.is_open() && written != key))
     {
       throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);
     }
@@ -571,7 +572,7 @@ protected:
       writeLogError_("Peak-map RT padding must be finite.");
       return ILLEGAL_PARAMETERS;
     }
-    std::filesystem::create_directories(out_dir);
+    std::filesystem::create_directories(to_path(out_dir));
     std::map<std::string, int> stems;
     for (const auto& in : inputs)
     {
@@ -671,7 +672,7 @@ protected:
         std::string name = run;
         while (!name.empty() && (name.back() == '/' || name.back() == '\\')) name.pop_back();
         if (FileHandler::getTypeByFileName(name) == FileTypes::BRUKER_TDF) return std::string("timsTOF");
-        std::string e = std::filesystem::path(name).extension().string();
+        std::string e = from_path(to_path(name).extension());
         std::transform(e.begin(), e.end(), e.begin(), [](unsigned char x) { return static_cast<char>(std::tolower(x)); });
         return e == ".wiff" || e == ".wiff2" ? std::string("SciexTOF") : std::string("QE");
       };
@@ -755,7 +756,7 @@ protected:
     const auto genes = OpenDIA::readGeneAnnotations(lib_path);
     const OpenDIA::ReportingOptions reporting{q_cut, getDoubleOption_("report:peptide_q"), getDoubleOption_("report:protein_q"), getStringOption_("report:inference_context")};
     const std::string qpx_dir = out_dir + "/qpx";
-    std::filesystem::create_directories(qpx_dir);
+    std::filesystem::create_directories(to_path(qpx_dir));
     ParamXMLFile().store(out_dir + "/parameters.ini", getParam_());
 
     // The survey keyed the library to the runs. Stop if a run changed since then (size and mtime only).
@@ -765,7 +766,7 @@ protected:
     std::vector<double> run_seconds;
     std::vector<std::string> analyzed;
     const std::size_t run_count = inputs.size();
-    const auto file_name = [&](std::size_t r) { return std::filesystem::path(inputs[r]).filename().string(); };
+    const auto file_name = [&](std::size_t r) { return from_path(to_path(inputs[r]).filename()); };
     // Several runs can be analysed at the same time (OpenDIA::RunPool). Thus each run has its own result slot and its
     // own options copy, the options are read here once, and every log line goes through one mutex. A run that runs
     // alone logs directly. A run beside others logs one line when it starts, and its whole block when it ends.
@@ -919,7 +920,7 @@ protected:
     slots.clear();
     {
       // failed_runs.tsv: one line per skipped run (header only when every run was analyzed), for workflow managers.
-      std::ofstream failed_tsv(out_dir + "/failed_runs.tsv");
+      std::ofstream failed_tsv(to_path(out_dir + "/failed_runs.tsv"));
       failed_tsv << "run\tfile\treason\n";
       for (const auto& failure : failures)
       {
@@ -1006,7 +1007,7 @@ protected:
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       run_total_seconds += run_seconds[r];
-      logInfo_("Run " + std::filesystem::path(analyzed[r]).filename().string() + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
+      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
                " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
                " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
                " seconds=" + std::to_string(run_seconds[r]));
@@ -1032,7 +1033,7 @@ protected:
   /// Every scored window with its features (candidate_row = search feature table row).
   static bool writeFeatures_(const std::string& path, const OpenDIA::AnalysisLibrary& library, const OpenDIA::RunResult& result)
   {
-    std::ofstream out(path);
+    std::ofstream out(to_path(path));
     out << "candidate_row\tprecursor_id\tis_decoy\tfold\trt_apex";
     for (const auto& n : result.feature_names) out << '\t' << n;
     out << "\tscore\tq_value\tnetwork_score\tnetwork_q_value\n";

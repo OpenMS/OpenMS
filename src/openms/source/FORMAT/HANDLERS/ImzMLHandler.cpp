@@ -15,6 +15,7 @@
 #include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 
 #include <algorithm>
@@ -428,7 +429,7 @@ void ImzMLHandler::connectDecodeConsumer(Interfaces::IMSDataConsumer* downstream
 
 void ImzMLHandler::openIBD(const std::string& ibd_path)
 {
-  FILE* new_ibd = fopen(ibd_path.c_str(), "rb");
+  FILE* new_ibd = PathUtils::fopen(ibd_path, "rb");
   if (!new_ibd)
   {
     throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, ibd_path);

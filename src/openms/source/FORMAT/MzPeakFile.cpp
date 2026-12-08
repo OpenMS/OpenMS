@@ -21,6 +21,7 @@
 #include <OpenMS/METADATA/Precursor.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <atomic>
 #include <cstdint>
@@ -133,7 +134,7 @@ namespace OpenMS
   bool MzPeakFile::isMzPeak(const std::string& path)
   {
     std::error_code ec;
-    const std::filesystem::path p(path);
+    const std::filesystem::path p = to_path(path);
     if (std::filesystem::is_directory(p, ec))
     {
       return std::filesystem::is_regular_file(p / "mzpeak_index.json", ec);
@@ -141,7 +142,7 @@ namespace OpenMS
     if (!std::filesystem::is_regular_file(p, ec)) { return false; }
     const std::uintmax_t size = std::filesystem::file_size(p, ec);
     if (ec || size < 22) { return false; }
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(p, std::ios::binary);
     char magic[4] = {0, 0, 0, 0};
     in.read(magic, 4);
     // a ZIP archive: local file header (an empty archive, PK\5\6 only, holds no index) ...
@@ -701,23 +702,23 @@ namespace OpenMS
       constexpr bool atomic_rename_replaces = true;
 #endif
       std::error_code ec;
-      if (atomic_rename_replaces || !std::filesystem::exists(filename, ec))
+      if (atomic_rename_replaces || !std::filesystem::exists(to_path(filename), ec))
       {
-        std::filesystem::rename(tmp, filename); // (throws, e.g. for a directory in the way)
+        std::filesystem::rename(to_path(tmp), to_path(filename)); // (throws, e.g. for a directory in the way)
         return;
       }
       const std::string backup = filename + ".bak-" + File::getUniqueName(false);
-      std::filesystem::rename(filename, backup); // the archive that was there, set aside
-      std::filesystem::rename(tmp, filename, ec);
+      std::filesystem::rename(to_path(filename), to_path(backup)); // the archive that was there, set aside
+      std::filesystem::rename(to_path(tmp), to_path(filename), ec);
       if (ec)
       {
         std::error_code restore;
-        std::filesystem::rename(backup, filename, restore); // put it back
+        std::filesystem::rename(to_path(backup), to_path(filename), restore); // put it back
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                             filename + " (cannot replace it with the finished archive " + tmp + ": " + ec.message()
                                             + (restore ? "; the previous archive is " + backup : std::string()) + ")");
       }
-      std::filesystem::remove(backup, ec);
+      std::filesystem::remove(to_path(backup), ec);
     }
 
     /// Opens the archive, with the library's errors as OpenMS exceptions
@@ -726,7 +727,7 @@ namespace OpenMS
       if (!File::exists(filename)) { throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename); }
       try
       {
-        return MzPeak::open(filename);
+        return MzPeak::open(to_path(filename));
       }
       catch (const std::exception& e)
       {
@@ -1149,7 +1150,7 @@ namespace OpenMS
     try
     {
       {
-        MzPeak::RunArchiveWriter writer(tmp);
+        MzPeak::RunArchiveWriter writer(to_path(tmp));
         writer.set_metadata(toRunMetadata(exp));
         startProgress(0, exp.size(), "Storing mzPeak file");
         for (Size i = 0; i < exp.size(); ++i)
@@ -1165,12 +1166,12 @@ namespace OpenMS
     }
     catch (Exception::BaseException&)
     {
-      if (!finished) { std::error_code ec; std::filesystem::remove(tmp, ec); }
+      if (!finished) { std::error_code ec; std::filesystem::remove(to_path(tmp), ec); }
       throw;
     }
     catch (const std::exception& e)
     {
-      if (!finished) { std::error_code ec; std::filesystem::remove(tmp, ec); }
+      if (!finished) { std::error_code ec; std::filesystem::remove(to_path(tmp), ec); }
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename + " (" + e.what() + (finished ? "; the finished archive is " + tmp : std::string()) + ")");
     }
     if (!exp.getChromatograms().empty())

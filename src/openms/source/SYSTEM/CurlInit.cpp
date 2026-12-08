@@ -9,6 +9,7 @@
 #include <OpenMS/SYSTEM/CurlInit.h>
 
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <curl/curl.h>
 
@@ -125,13 +126,13 @@ namespace OpenMS
         }
         curl_easy_cleanup(probe);
       }
-      const char* env_file = std::getenv("SSL_CERT_FILE");
-      const char* env_directory = std::getenv("SSL_CERT_DIR");
+      const auto env_file = PathUtils::getEnv("SSL_CERT_FILE");
+      const auto env_directory = PathUtils::getEnv("SSL_CERT_DIR");
       const CALocations chosen = chooseCALocations(
-        builtin_file, builtin_directory, env_file != nullptr ? env_file : "", env_directory != nullptr ? env_directory : "",
+        builtin_file, builtin_directory, env_file.value_or(""), env_directory.value_or(""),
         commonCAFiles(),
-        [](const std::string& path) { std::error_code ec; return std::filesystem::is_regular_file(path, ec); },
-        [](const std::string& path) { std::error_code ec; return std::filesystem::is_directory(path, ec); });
+        [](const std::string& path) { std::error_code ec; return std::filesystem::is_regular_file(to_path(path), ec); },
+        [](const std::string& path) { std::error_code ec; return std::filesystem::is_directory(to_path(path), ec); });
       if (!chosen.use_builtin)
       {
         OPENMS_LOG_DEBUG << "libcurl's built-in CA certificates ('" << builtin_file << "', '" << builtin_directory

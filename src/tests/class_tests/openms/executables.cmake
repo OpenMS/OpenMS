@@ -149,6 +149,7 @@ set(system_executables_list
   SysInfo_test
   SystemSettings_test
   TempFiles_test
+  UnicodeFileNames_test
   UpdateCheck_test
 )
 

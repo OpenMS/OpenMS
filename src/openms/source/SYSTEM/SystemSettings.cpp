@@ -8,6 +8,7 @@
 
 #include <OpenMS/SYSTEM/SystemSettings.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
@@ -22,7 +23,6 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using std::getenv;
 
 namespace OpenMS
 {
@@ -30,9 +30,9 @@ namespace OpenMS
   {
     Param p = getSystemParameters();
     std::string dir;
-    if (getenv("OPENMS_TMPDIR") != nullptr)
+    if (const auto env = PathUtils::getEnv("OPENMS_TMPDIR"))
     {
-      dir = getenv("OPENMS_TMPDIR");
+      dir = *env;
     }
     else if (p.exists("temp_dir") && !StringUtils::trimmed(p.getValue("temp_dir").toString()).empty())
     {
@@ -40,7 +40,7 @@ namespace OpenMS
     }
     else
     {
-      dir = fs::temp_directory_path().generic_string();
+      dir = from_path_generic(fs::temp_directory_path());
     }
     return dir;
   }
@@ -50,9 +50,9 @@ namespace OpenMS
   {
     Param p = getSystemParameters();
     std::string dir;
-    if (getenv("OPENMS_HOME_PATH") != nullptr)
+    if (const auto env = PathUtils::getEnv("OPENMS_HOME_PATH"))
     {
-      dir = getenv("OPENMS_HOME_PATH");
+      dir = *env;
     }
     else if (p.exists("home_dir") && !StringUtils::trimmed(p.getValue("home_dir").toString()).empty())
     {
@@ -61,11 +61,11 @@ namespace OpenMS
     else
     {
 #ifdef OPENMS_WINDOWSPLATFORM
-      const char* home = getenv("USERPROFILE");
+      const auto home = PathUtils::getEnv("USERPROFILE");
 #else
-      const char* home = getenv("HOME");
+      const auto home = PathUtils::getEnv("HOME");
 #endif
-      dir = home ? std::string(home) : std::string(".");
+      dir = home ? *home : std::string(".");
       StringUtils::substitute(dir, '\\', '/');
     }
     StringUtils::ensureLastChar(dir, '/');
@@ -94,18 +94,18 @@ namespace OpenMS
   {
     std::string home_path;
     // set path where OpenMS.ini is found from environment or use default
-    if (getenv("OPENMS_HOME_PATH") != nullptr)
+    if (const auto env = PathUtils::getEnv("OPENMS_HOME_PATH"))
     {
-      home_path = getenv("OPENMS_HOME_PATH");
+      home_path = *env;
     }
     else
     {
 #ifdef OPENMS_WINDOWSPLATFORM
-      const char* home = getenv("USERPROFILE");
+      const auto home = PathUtils::getEnv("USERPROFILE");
 #else
-      const char* home = getenv("HOME");
+      const auto home = PathUtils::getEnv("HOME");
 #endif
-      home_path = home ? std::string(home) : std::string(".");
+      home_path = home ? *home : std::string(".");
       StringUtils::substitute(home_path, '\\', '/');
     }
     return home_path;
@@ -116,9 +116,9 @@ namespace OpenMS
     // Comply with https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html on unix identifying systems.
     // This is the single source of truth for the per-user config dir (OpenMS.ini, update-check .ver files, ...).
     #ifdef __unix__
-      if (getenv("XDG_CONFIG_HOME"))
+      if (const auto xdg = PathUtils::getEnv("XDG_CONFIG_HOME"))
       {
-        return std::string(getenv("XDG_CONFIG_HOME")) + "/OpenMS";
+        return *xdg + "/OpenMS";
       }
       return SystemSettings::getOpenMSHomePath() + "/.config/OpenMS";
     #else

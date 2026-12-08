@@ -10,6 +10,7 @@
 
 #include "workflow/RunDataError.h"
 
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
@@ -82,9 +83,10 @@ namespace OpenMS::OpenDIA
     }
   }
 
-  std::uint64_t RunPool::inputSize(const std::string& path)
+  std::uint64_t RunPool::inputSize(const std::string& name)
   {
     namespace fs = std::filesystem;
+    const fs::path path = to_path(name);
     std::error_code error;
     if (fs::is_regular_file(path, error)) return fs::file_size(path, error);
     std::uint64_t total = 0;

@@ -21,6 +21,7 @@
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/KERNEL/OnDiscMSExperiment.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <numeric>
@@ -105,13 +106,13 @@ public:
   explicit FileAbstraction(std::string filename) :
     filename_(filename)
   {
-    ifs_.open(filename.c_str(), std::ios::binary);
+    ifs_.open(to_path(filename), std::ios::binary);
   }
 
   // copy constructor
   FileAbstraction(const FileAbstraction& source) :
     filename_(source.filename_),
-    ifs_(source.filename_.c_str())
+    ifs_(to_path(source.filename_))
   {}
 
   // access to underlying stream
@@ -304,7 +305,7 @@ protected:
       const std::vector<std::streampos> spectra_index = cache.getSpectraIndex();
 
       std::ifstream ifs_;
-      ifs_.open(in.c_str(), std::ios::binary);
+      ifs_.open(to_path(in), std::ios::binary);
 
       double TIC = 0.0;
       long int nr_peaks = 0;

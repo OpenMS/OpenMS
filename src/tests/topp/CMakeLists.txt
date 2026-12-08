@@ -1148,6 +1148,17 @@ set_tests_properties("TOPP_FileInfo_7_out1" PROPERTIES DEPENDS "TOPP_FileInfo_7"
 add_test("TOPP_FileInfo_9" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_9_input.mzML -m -p -s -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_9.tmp.txt)
 add_test("TOPP_FileInfo_9_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_9.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_9_output.txt )
 set_tests_properties("TOPP_FileInfo_9_out1" PROPERTIES DEPENDS "TOPP_FileInfo_9")
+# Non-ASCII (CJK, Latin-1) characters and a space in the input and output file names (issue #11043):
+# FileInfo must read the input and write the output under their UTF-8 names (on Windows, argv and the
+# file APIs would otherwise go through the ANSI code page). Same input and reference as FileInfo_9.
+set(_fileinfo_unicode_in "${TESTS_TEMP_DIR}/FileInfo_unicode_六一个试 äöü.mzML")
+set(_fileinfo_unicode_out "${TESTS_TEMP_DIR}/FileInfo_unicode_输出 äöü.tmp.txt")
+add_test(NAME "TOPP_FileInfo_unicode_prepare" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_9_input.mzML" "${_fileinfo_unicode_in}")
+set_tests_properties("TOPP_FileInfo_unicode_prepare" PROPERTIES FIXTURES_SETUP "FileInfo_unicode_prepare")
+add_test("TOPP_FileInfo_unicode" ${TOPP_BIN_PATH}/FileInfo -test -in "${_fileinfo_unicode_in}" -m -p -s -no_progress -out "${_fileinfo_unicode_out}")
+set_tests_properties("TOPP_FileInfo_unicode" PROPERTIES FIXTURES_REQUIRED "FileInfo_unicode_prepare" FIXTURES_SETUP "FileInfo_unicode")
+add_test("TOPP_FileInfo_unicode_out1" ${DIFF} -whitelist "File name" -in1 "${_fileinfo_unicode_out}" -in2 ${DATA_DIR_TOPP}/FileInfo_9_output.txt )
+set_tests_properties("TOPP_FileInfo_unicode_out1" PROPERTIES FIXTURES_REQUIRED "FileInfo_unicode")
 add_test("TOPP_FileInfo_10" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_10_input.idXML -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_10.tmp.txt)
 add_test("TOPP_FileInfo_10_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_10.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_10_output.txt )
 set_tests_properties("TOPP_FileInfo_10_out1" PROPERTIES DEPENDS "TOPP_FileInfo_10")

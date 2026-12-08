@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/ID/IDDecoyProbability.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <boost/math/special_functions/gamma.hpp>
 #include <fstream>
@@ -481,14 +482,14 @@ namespace OpenMS
     Size number_of_bins(param_.getValue("number_of_bins"));
 
     // write distribution to file
-    ofstream o((filename + "_dist_tmp.dat").c_str());
+    ofstream o(to_path(filename + "_dist_tmp.dat"));
     for (Size i = 0; i < number_of_bins; ++i)
     {
       o << (double)i / (double)number_of_bins << " " << ids[i] << endl;
     }
     o.close();
 
-    ofstream os((filename + "_gnuplot.gpl").c_str());
+    ofstream os(to_path(filename + "_gnuplot.gpl"));
     os << "set terminal png" << endl;
     os << "set output '" << filename << "_distribution.png'" << endl;
     os << formula << endl;
@@ -511,14 +512,14 @@ namespace OpenMS
   {
     Size number_of_bins(param_.getValue("number_of_bins"));
 
-    ofstream all_output((filename + "_all_tmp.dat").c_str());
+    ofstream all_output(to_path(filename + "_all_tmp.dat"));
     for (Size i = 0; i < number_of_bins; ++i)
     {
       all_output << (double)i / (double)number_of_bins * all_trans.diff_score + all_trans.min_score << " " << all_ids[i] / all_trans.max_intensity << endl;
     }
     all_output.close();
 
-    ofstream os((filename + "_both_gnuplot.gpl").c_str());
+    ofstream os(to_path(filename + "_both_gnuplot.gpl"));
     os << "set terminal png" << endl;
     os << "set output '" << filename << "_both_distributions.png'" << endl;
     os << fwd_formula << endl;

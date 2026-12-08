@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/SYSTEM/ExternalProcess.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <string>
 #include <thread>
 #include <boost/version.hpp>
@@ -33,6 +34,7 @@
 
 #include <array>
 #include <chrono>
+#include <filesystem>
 #include <thread>
 #include <utility>
 
@@ -93,27 +95,35 @@ namespace OpenMS
       callbackStdOut_(cmd);
     }
 
-    // Convert args from std::string to std::string
-    std::vector<std::string> std_args;
+    // Convert the UTF-8 strings to the native encoding: on Windows, boost::process passes narrow strings
+    // to CreateProcessA (ANSI code page), so file names in arguments would break; with UTF-16 strings it
+    // uses CreateProcessW. Elsewhere this is a no-op.
+    using NativeString = std::filesystem::path::string_type;
+    const auto native = [](const std::string& s) -> NativeString { return to_path(s).native(); };
+    std::vector<NativeString> std_args;
     std_args.reserve(args.size());
     for (const auto& a : args)
     {
-      std_args.push_back(static_cast<std::string>(a));
+      std_args.push_back(native(a));
     }
 
     // Resolve executable via PATH search (bp::child with a plain string does not search PATH)
-    std::string exe_str = static_cast<std::string>(exe);
+    NativeString exe_str = native(exe);
     auto resolved = bp::search_path(exe_str);
     if (!resolved.empty())
     {
-      exe_str = resolved.string();
+      exe_str = resolved.native();
     }
 
     // Build environment: inherit current + add custom vars
+#ifdef _WIN32
+    auto proc_env = boost::this_process::wenvironment();
+#else
     auto proc_env = boost::this_process::environment();
+#endif
     for (const auto& kv : env)
     {
-      proc_env[static_cast<std::string>(kv.first)] = static_cast<std::string>(kv.second);
+      proc_env[native(kv.first)] = native(kv.second);
     }
 
     try
@@ -128,7 +138,7 @@ namespace OpenMS
         bp::async_pipe ap_out(io_ctx);
         bp::async_pipe ap_err(io_ctx);
 
-        std::string start_dir_str = working_dir.empty() ? "." : static_cast<std::string>(working_dir);
+        const NativeString start_dir_str = native(working_dir.empty() ? std::string(".") : working_dir);
 
         bp::child child(
           exe_str,
@@ -230,7 +240,7 @@ namespace OpenMS
       else
       {
         // No I/O mode or write-only: just run and wait
-        std::string start_dir_str = working_dir.empty() ? "." : static_cast<std::string>(working_dir);
+        const NativeString start_dir_str = native(working_dir.empty() ? std::string(".") : working_dir);
 
         bp::child child(
           exe_str,
