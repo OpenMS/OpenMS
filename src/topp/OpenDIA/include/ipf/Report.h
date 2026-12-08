@@ -27,8 +27,8 @@ namespace OpenMS::OpenDIA::IPF
   };
 
   /**
-    @brief Experiment-level IPF: the cross-run transfer (Options::propagate, two runs or more), the peptidoform q-values
-    and the tables.
+    @brief Experiment-level IPF: the experiment-level ion model with the cross-run transfer (Options::propagate, two
+    runs or more), the peptidoform q-values and the tables.
 
     Peptidoform PEP = 1 - posterior (after transfer when it ran). Run q: qValuesFromPEP() over every (window, hypothesis)
     of the run. Global q: per peptidoform (sequence and charge) its smallest PEP over runs, then qValuesFromPEP().
@@ -39,8 +39,11 @@ namespace OpenMS::OpenDIA::IPF
     site_probabilities), and
     @p directory/peptidoform_matrix.tsv: target peptidoforms with global q <= @p q, the area per run of windows with run
     q <= @p q.
+    With @p format "parquet" or "both" (-report:output_format) the same tables are also (or only) written as
+    `.parquet` (ZSTD, reals as float32).
     @throws Exception::UnableToCreateFile If a table cannot be written.
   */
   ReportSummary writePeptidoforms(const std::string& directory, const AnalysisLibrary& library, std::vector<RunResult>& results,
-                                  const Options& options, double q, const std::function<void(const std::string&)>& say);
+                                  const Options& options, double q, const std::string& format,
+                                  const std::function<void(const std::string&)>& say);
 }

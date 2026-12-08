@@ -11,6 +11,7 @@
 #include <ipf/Inference.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/SYSTEM/File.h>
 
 #include <algorithm>
@@ -19,7 +20,9 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <unordered_map>
+#include <variant>
 
 namespace OpenMS::OpenDIA::IPF
 {
@@ -47,6 +50,94 @@ namespace OpenMS::OpenDIA::IPF
       return std::string(buffer, r.ptr);
     }
 
+    using ArrowIOHelpers::ParquetColumn;
+    using Cell = std::variant<std::monostate, std::string, double, std::int64_t>;
+
+    /// A table written as TSV (reals with six significant digits, an empty cell for a missing value) and/or as Parquet
+    /// (ZSTD; reals as float32, the precision of the inference).
+    class TableOut
+    {
+    public:
+      TableOut(const std::string& base, const std::vector<std::pair<std::string, ParquetColumn::Type>>& columns, bool tsv, bool parquet)
+      {
+        for (const auto& [name, type] : columns)
+        {
+          ParquetColumn c;
+          c.name = name;
+          c.type = type;
+          columns_.push_back(std::move(c));
+        }
+        if (tsv)
+        {
+          tsv_path_ = base + ".tsv";
+          text_.open(tsv_path_, std::ios::binary);
+          for (std::size_t i = 0; i < columns_.size(); ++i) text_ << (i ? "\t" : "") << columns_[i].name;
+          text_ << '\n';
+        }
+        if (parquet)
+        {
+          ParquetWriteConfig config;
+          config.compression = ParquetWriteConfig::Compression::ZSTD;
+          config.row_group_size = BATCH;
+          stream_.emplace(base + ".parquet", config, nullptr);
+        }
+      }
+
+      void append(const std::vector<Cell>& row)
+      {
+        for (std::size_t i = 0; i < row.size(); ++i)
+        {
+          const Cell& cell = row[i];
+          if (text_.is_open())
+          {
+            if (i) text_ << '\t';
+            if (const auto* t = std::get_if<std::string>(&cell)) text_ << *t;
+            else if (const auto* d = std::get_if<double>(&cell)) text_ << number(*d);
+            else if (const auto* n = std::get_if<std::int64_t>(&cell)) text_ << *n;
+          }
+          if (!stream_) continue;
+          auto& c = columns_[i];
+          const bool null = std::holds_alternative<std::monostate>(cell);
+          if (null && c.null_rows.empty()) c.null_rows.assign(buffered_, false);
+          if (!c.null_rows.empty()) c.null_rows.push_back(null);
+          if (c.type == ParquetColumn::Type::UTF8) c.utf8_values.push_back(null ? std::string() : std::get<std::string>(cell));
+          else if (c.type == ParquetColumn::Type::FLOAT) c.double_values.push_back(null ? 0.0 : std::get<double>(cell));
+          else c.int64_values.push_back(null ? 0 : std::get<std::int64_t>(cell));
+        }
+        if (text_.is_open()) text_ << '\n';
+        if (++buffered_ >= BATCH) flush();
+      }
+
+      void close()
+      {
+        if (stream_)
+        {
+          if (buffered_ || stream_->rows() == 0) flush();  // a table without rows is still a typed file
+          if (!stream_->close()) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, stream_->filename());
+        }
+        if (text_.is_open())
+        {
+          text_.close();
+          if (!text_) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, tsv_path_);
+        }
+      }
+
+    private:
+      static constexpr std::size_t BATCH = 65536;
+      void flush()
+      {
+        const auto table = ArrowIOHelpers::tableOfColumns(columns_, buffered_);
+        if (!table || !stream_->append(table)) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, stream_->filename());
+        for (auto& c : columns_) c.utf8_values.clear(), c.double_values.clear(), c.int64_values.clear(), c.null_rows.clear();
+        buffered_ = 0;
+      }
+      std::vector<ParquetColumn> columns_;
+      std::string tsv_path_;
+      std::ofstream text_;
+      std::optional<ArrowIOHelpers::ParquetTableStream> stream_;
+      std::size_t buffered_ = 0;
+    };
+
     struct Row
     {
       std::size_t run = 0, window = 0, hypothesis = 0;
@@ -55,7 +146,8 @@ namespace OpenMS::OpenDIA::IPF
   }
 
   ReportSummary writePeptidoforms(const std::string& directory, const AnalysisLibrary& library, std::vector<RunResult>& results,
-                                  const Options& options, double q, const std::function<void(const std::string&)>& say)
+                                  const Options& options, double q, const std::string& format,
+                                  const std::function<void(const std::string&)>& say)
   {
     const auto t0 = std::chrono::steady_clock::now();
     ReportSummary summary;
@@ -115,11 +207,15 @@ namespace OpenMS::OpenDIA::IPF
     std::vector<std::string> run_names;
     for (const auto& result : results) run_names.push_back(File::stemName(result.run));
 
-    // peptidoforms.tsv
-    const std::string path = directory + "/peptidoforms.tsv";
-    std::ofstream out(path, std::ios::binary);
-    out << "run\tpeptidoform\tdecoy\tcharge\tprecursor_id\trt\tarea\tpeakgroup_pep\tposterior\trun_q\tglobal_q\t"
-           "posterior_run_only\thypotheses\tsite_ions\tions_used\tsite_probabilities\n";
+    // peptidoforms
+    using T = ParquetColumn::Type;
+    const bool tsv = format != "parquet", parquet = format != "tsv";
+    TableOut out(directory + "/peptidoforms",
+                 {{"run", T::UTF8}, {"peptidoform", T::UTF8}, {"decoy", T::INT64}, {"charge", T::INT64}, {"precursor_id", T::UTF8},
+                  {"rt", T::FLOAT}, {"area", T::FLOAT}, {"peakgroup_pep", T::FLOAT}, {"posterior", T::FLOAT}, {"run_q", T::FLOAT},
+                  {"global_q", T::FLOAT}, {"posterior_run_only", T::FLOAT}, {"hypotheses", T::INT64}, {"site_ions", T::INT64},
+                  {"ions_used", T::INT64}, {"site_probabilities", T::UTF8}},
+                 tsv, parquet);
     std::map<std::pair<std::string, int>, std::vector<std::pair<double, double>>> matrix;  // -> per run (pep, area)
     for (std::size_t i = 0; i < rows.size(); ++i)
     {
@@ -154,36 +250,31 @@ namespace OpenMS::OpenDIA::IPF
         sites += (position < letters.size() ? std::string(1, letters[position]) : std::string("?")) + std::to_string(position + 1) + ":" +
                  number(std::round(probability * 1000.0) / 1000.0);
       }
-      out << run_names[row.run] << '\t' << hyp.sequence << '\t' << (hyp.decoy ? 1 : 0) << '\t' << library.precursors[wi.precursor].charge << '\t'
-          << library.precursors[wi.precursor].id << '\t' << number(peak.rt_apex) << '\t' << number(peak.area) << '\t'
-          << number(wi.peakgroup_pep) << '\t' << number(post[row.hypothesis]) << '\t' << number(row.run_q) << '\t' << number(row.global_q) << '\t' << number(wi.posterior[row.hypothesis]) << '\t'
-          << cls.hypotheses.size() << '\t' << cls.ions.size() << '\t' << used << '\t' << sites << '\n';
+      const auto& precursor = library.precursors[wi.precursor];
+      out.append({std::string(run_names[row.run]), std::string(hyp.sequence), std::int64_t{hyp.decoy ? 1 : 0},
+                  static_cast<std::int64_t>(precursor.charge), std::string(precursor.id),
+                  double(peak.rt_apex), double(peak.area), double(wi.peakgroup_pep), double(post[row.hypothesis]), row.run_q, row.global_q,
+                  double(wi.posterior[row.hypothesis]), std::int64_t(cls.hypotheses.size()), std::int64_t(cls.ions.size()),
+                  std::int64_t(used), sites});
       ++summary.rows;
     }
     out.close();
-    if (!out) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
 
-    // peptidoform_matrix.tsv
-    const std::string matrix_path = directory + "/peptidoform_matrix.tsv";
-    std::ofstream mx(matrix_path, std::ios::binary);
-    mx << "peptidoform\tcharge\tglobal_q";
-    for (const auto& name : run_names) mx << '\t' << name;
-    mx << '\n';
+    // peptidoform_matrix
+    std::vector<std::pair<std::string, T>> matrix_columns{{"peptidoform", T::UTF8}, {"charge", T::INT64}, {"global_q", T::FLOAT}};
+    for (const auto& name : run_names) matrix_columns.emplace_back(name, T::FLOAT);
+    TableOut mx(directory + "/peptidoform_matrix", matrix_columns, tsv, parquet);
     for (const auto& [key, cells] : matrix)
     {
       const double global_q = best_pep.at(key);
       if (!(global_q <= q)) continue;
       ++summary.global_ids;
-      mx << key.first << '\t' << key.second << '\t' << number(global_q);
+      std::vector<Cell> row{std::string(key.first), static_cast<std::int64_t>(key.second), global_q};
       for (std::size_t r = 0; r < results.size(); ++r)
-      {
-        mx << '\t';
-        if (r < cells.size() && cells[r].first <= 1.0) mx << number(cells[r].second);
-      }
-      mx << '\n';
+        row.push_back(r < cells.size() && cells[r].first <= 1.0 ? Cell(double(cells[r].second)) : Cell{});
+      mx.append(row);
     }
     mx.close();
-    if (!mx) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, matrix_path);
 
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     say("IPF report: classes=" + std::to_string(classes.size()) + " transfer=" + (transfer ? "on" : "off") + " tolerance=" +

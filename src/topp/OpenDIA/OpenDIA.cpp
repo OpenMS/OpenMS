@@ -347,7 +347,7 @@ protected:
     registerFlag_("report:peakmaps_decoys", "Include decoys passing report:peakmaps_q in optional XIPM export");
     registerFlag_("report:features_out", "Also write <run>.features.tsv with every scored window and its features");
     registerFlag_("ipf:enable", "Infer the site of the inferable modifications (IPF, Rosenberger et al. 2017) after scoring; writes "
-                  "peptidoforms.tsv and peptidoform_matrix.tsv. Hypotheses and site-determining ions are computed at analysis time, "
+                  "the peptidoforms and peptidoform_matrix tables (format of report:output_format). Hypotheses and site-determining ions are computed at analysis time, "
                   "not stored in the library");
     registerStringList_("ipf:modifications", "<mods>", {"Phospho (STY)"}, "Advanced: inferable modifications as 'Name (RESIDUES)'", false, true);
     registerIntOption_("ipf:max_alternatives", "<n>", 64, "Advanced: isomer classes with more placements are not inferred", false, true);
@@ -365,7 +365,7 @@ protected:
     setMinFloat_("ipf:transfer_pep", 0.0);
     setMaxFloat_("ipf:transfer_pep", 1.0);
     registerFlag_("ipf:keep_native", "Advanced: after the cross-run step, keep the within-run ion PEP when it is smaller than the combined PEP (more identifications, higher false localization rate)", true);
-    registerDoubleOption_("ipf:max_report_pep", "<pep>", 0.4, "Advanced: peptidoforms.tsv rows with a peptidoform PEP at or below this", false, true);
+    registerDoubleOption_("ipf:max_report_pep", "<pep>", 0.4, "Advanced: peptidoforms table rows with a peptidoform PEP at or below this", false, true);
     setMinFloat_("ipf:max_report_pep", 0.0);
     setMaxFloat_("ipf:max_report_pep", 1.0);
     registerDoubleOption_("ipf:align_tolerance", "<library RT>", 0.0, "Advanced: cross-run alignment tolerance in library RT units (0 = estimated)", false, true);
@@ -1106,7 +1106,7 @@ protected:
     const auto reports_start = std::chrono::steady_clock::now();
     OpenDIA::writeReports(out_dir, library, results, quantification, genes, reporting, getStringOption_("report:output_format"));
     if (options.ipf.enabled)
-      OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, [this](const std::string& line) { logInfo_(line); });
+      OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, getStringOption_("report:output_format"), [this](const std::string& line) { logInfo_(line); });
     logInfo_("QPX and reports: seconds=" + since(reporting_start) + " quantify_s=" + quantify_seconds + " qpx_s=" + qpx_seconds +
              " reports_s=" + since(reports_start));
 
