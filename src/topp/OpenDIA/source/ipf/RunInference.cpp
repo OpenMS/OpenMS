@@ -92,7 +92,7 @@ namespace OpenMS::OpenDIA::IPF
     // 2. Gate and isomer classes.
     std::unordered_map<std::string, std::uint32_t> class_index;
     std::vector<Planned> planned;
-    std::size_t gated = 0, not_inferable = 0;
+    std::size_t gated = 0, not_inferable = 0, unambiguous = 0, above_cap = 0;
     for (std::size_t k = 0; k < target_precursors.size(); ++k)
     {
       if (!(pg_pep[k] <= options.max_peakgroup_pep)) continue;
@@ -102,7 +102,11 @@ namespace OpenMS::OpenDIA::IPF
       IsomerClass cls;
       try { cls = enumerator.build(prec.sequence, prec.charge); }
       catch (const Exception::BaseException&) { ++not_inferable; continue; }
-      if (!cls.inferable) { ++not_inferable; continue; }
+      // Reported: classes with at least one inferable modification and at most max_alternatives placements. A class
+      // with one placement (or without site-determining ions) gets its posteriors from the peak-group PEP alone.
+      if (cls.hypotheses.empty() && cls.placements > enumerator.options().max_alternatives) { ++above_cap; continue; }
+      if (cls.hypotheses.empty() || cls.hypotheses.front().sites.empty()) { ++not_inferable; continue; }
+      if (!cls.inferable) ++unambiguous;
       auto [it, inserted] = class_index.emplace(cls.key, static_cast<std::uint32_t>(out.class_keys.size()));
       if (inserted)
       {
@@ -151,9 +155,10 @@ namespace OpenMS::OpenDIA::IPF
       const auto& prec = library.precursors[pl.precursor];
       const auto& peak = result.windows[pl.window].peak;
       std::vector<double> detection;
-      for (std::size_t f = 0; f < prec.scoring_count && f < prec.scoring_mz.size(); ++f)
-        if (prec.scoring_mz[f] > 0) detection.push_back(prec.scoring_mz[f]);
-      if (prec.decoy_partner != UINT32_MAX)
+      if (pl.cls.inferable)
+        for (std::size_t f = 0; f < prec.scoring_count && f < prec.scoring_mz.size(); ++f)
+          if (prec.scoring_mz[f] > 0) detection.push_back(prec.scoring_mz[f]);
+      if (pl.cls.inferable && prec.decoy_partner != UINT32_MAX)
       {
         try
         {
@@ -289,7 +294,8 @@ namespace OpenMS::OpenDIA::IPF
       if (*std::max_element(wi.posterior.begin(), wi.posterior.end() - 1) >= 0.99f) ++confident;
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    say("IPF: gated=" + std::to_string(gated) + " not_inferable=" + std::to_string(not_inferable) + " windows=" +
+    say("IPF: gated=" + std::to_string(gated) + " unmodified=" + std::to_string(not_inferable) + " above_cap=" + std::to_string(above_cap) + " unambiguous=" +
+        std::to_string(unambiguous) + " windows=" +
         std::to_string(out.windows.size()) + " classes=" + std::to_string(out.class_keys.size()) + " site_ions=" +
         std::to_string(out.target_ions) + " null_ions=" + std::to_string(out.null_ions) + " posterior>=0.99=" +
         std::to_string(confident) + " ppm=" + std::to_string(ppm) + " seconds=" + std::to_string(secs));
