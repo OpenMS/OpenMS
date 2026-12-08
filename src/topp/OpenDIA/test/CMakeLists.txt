@@ -53,6 +53,18 @@ add_executable(OpenDIASearch_test Search_test.cpp)
 target_link_libraries(OpenDIASearch_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIASearch_test COMMAND OpenDIASearch_test)
 
+add_executable(OpenDIAInference_test Inference_test.cpp)
+target_link_libraries(OpenDIAInference_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAInference_test COMMAND OpenDIAInference_test)
+
+add_executable(OpenDIAPeptidoforms_test Peptidoforms_test.cpp)
+target_link_libraries(OpenDIAPeptidoforms_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAPeptidoforms_test COMMAND OpenDIAPeptidoforms_test)
+
+add_executable(OpenDIAIonGrid_test IonGrid_test.cpp)
+target_link_libraries(OpenDIAIonGrid_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAIonGrid_test COMMAND OpenDIAIonGrid_test)
+
 add_executable(OpenDIASurveyModel_test SurveyModel_test.cpp)
 target_link_libraries(OpenDIASurveyModel_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIASurveyModel_test COMMAND OpenDIASurveyModel_test)

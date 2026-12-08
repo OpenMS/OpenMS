@@ -14,6 +14,7 @@
 
 #include <library/Library.h>
 #include <io/SpectrumCache.h>
+#include <ipf/Evidence.h>
 #include <workflow/RunDataError.h>
 
 #include <array>
@@ -200,6 +201,8 @@ namespace OpenMS::OpenDIA
     double survey_stage2_window_s = 10.0;
     /// Stage 2 only for the top pairs of the run's stage-1 ranking (max of target and decoy best co-elution), 0 = all.
     std::size_t survey_stage2_pairs = 0;
+    /// Inference of peptidoforms after the final scoring pass (IPF::inferRun); off unless ipf.enabled.
+    IPF::Options ipf;
   };
 
   /// StreamSearch input from the library calibrated by @p cal (RTs shifted by @p rt_correction when given). The key of
@@ -242,6 +245,7 @@ namespace OpenMS::OpenDIA
     /// none), and the RT window half width of the precursors without their own window.
     std::vector<double> rt_correction;
     double rt_tolerance_s = 0.0;
+    IPF::RunInference ipf;        ///< Empty unless RunOptions::ipf.enabled.
   };
 
   struct CrossRunRT;
@@ -335,6 +339,9 @@ namespace OpenMS::OpenDIA
     std::vector<double> claimRanks_(const RunResult& result, const Log& say) const;
     /// Optional peak-map export (RunOptions::peakmaps_path) of the final @p result, while the cache is open.
     void exportMaps_(const std::string& path, const RunResult& result, const Log& say);
+    /// Steps on the final @p result of a run, while the cache is open: the inference of peptidoforms
+    /// (RunOptions::ipf.enabled, one more replay), then exportMaps_.
+    void finishRun_(const std::string& path, RunResult& result, const Log& say);
     /// Fit the ridge RT correction on @p train (library precursor indices, targets @p y in seconds, CV folds @p folds).
     /// Returns the per-precursor correction and the narrowed RT tolerance, or an empty correction when there are fewer
     /// than rt_refine_min_ids training rows.

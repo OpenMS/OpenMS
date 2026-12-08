@@ -1,0 +1,298 @@
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
+// $Maintainer: Justin Sing $
+// $Authors: Justin Sing $
+// --------------------------------------------------------------------------
+
+#include <ipf/RunInference.h>
+
+#include <extraction/IonGrid.h>
+#include <ipf/CrossRun.h>
+#include <ipf/Inference.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <unordered_map>
+
+namespace OpenMS::OpenDIA::IPF
+{
+  namespace
+  {
+    std::uint64_t fnv1a(const std::string& s)
+    {
+      std::uint64_t h = 1469598103934665603ull;
+      for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
+      return h;
+    }
+
+    double median(std::vector<double> v)
+    {
+      if (v.empty()) return 0.0;
+      const std::size_t m = v.size() / 2;
+      std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m), v.end());
+      if (v.size() % 2) return v[m];
+      const double hi = v[m];
+      return 0.5 * (*std::max_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m)) + hi);
+    }
+
+    /// Role of an extracted ion of one window.
+    enum class Role : std::uint8_t { DETECTION, SITE, NULL_ION };
+
+    struct Planned
+    {
+      std::uint32_t precursor = 0, window = 0, isomer_class = 0;
+      double peakgroup_pep = 1.0;
+      IsomerClass cls;
+      std::vector<double> null_mz;
+    };
+  }
+
+  double libraryRT(const RTMap& map, double run_rt, double lo, double hi)
+  {
+    if (!(lo < hi)) return lo;
+    for (int i = 0; i < 80; ++i)
+    {
+      const double mid = 0.5 * (lo + hi);
+      if (map(mid) < run_rt) lo = mid; else hi = mid;
+    }
+    return 0.5 * (lo + hi);
+  }
+
+  RunInference inferRun(const AnalysisLibrary& library, const RunResult& result, const PeptidoformEnumerator& enumerator,
+                        const Options& options, const SpectrumReplay& replay, const std::function<void(const std::string&)>& say)
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    RunInference out;
+    const std::size_t np = library.precursors.size();
+
+    // 1. Peak-group PEP of the best window per target precursor.
+    std::vector<std::uint32_t> best(np, UINT32_MAX);
+    for (std::uint32_t i = 0; i < result.windows.size(); ++i)
+    {
+      const RunWindow& w = result.windows[i];
+      if (w.score == CrossFitScorer::NOT_KEPT || !std::isfinite(w.score)) continue;
+      auto& b = best[w.precursor];
+      if (b == UINT32_MAX || w.score > result.windows[b].score) b = i;
+    }
+    std::vector<double> target_scores, decoy_scores;
+    std::vector<std::uint32_t> target_precursors;
+    for (std::uint32_t p = 0; p < np; ++p)
+    {
+      if (best[p] == UINT32_MAX) continue;
+      if (library.precursors[p].decoy) decoy_scores.push_back(result.windows[best[p]].score);
+      else target_scores.push_back(result.windows[best[p]].score), target_precursors.push_back(p);
+    }
+    const std::vector<double> pg_pep = posteriorErrorProbabilities(target_scores, decoy_scores);
+
+    // 2. Gate and isomer classes.
+    std::unordered_map<std::string, std::uint32_t> class_index;
+    std::vector<Planned> planned;
+    std::size_t gated = 0, not_inferable = 0;
+    for (std::size_t k = 0; k < target_precursors.size(); ++k)
+    {
+      if (!(pg_pep[k] <= options.max_peakgroup_pep)) continue;
+      const std::uint32_t p = target_precursors[k];
+      const auto& prec = library.precursors[p];
+      ++gated;
+      IsomerClass cls;
+      try { cls = enumerator.build(prec.sequence, prec.charge); }
+      catch (const Exception::BaseException&) { ++not_inferable; continue; }
+      if (!cls.inferable) { ++not_inferable; continue; }
+      auto [it, inserted] = class_index.emplace(cls.key, static_cast<std::uint32_t>(out.class_keys.size()));
+      if (inserted)
+      {
+        out.class_keys.push_back(cls.key);
+        out.class_precursor.push_back(p);
+      }
+      Planned pl;
+      pl.precursor = p;
+      pl.window = best[p];
+      pl.isomer_class = it->second;
+      pl.peakgroup_pep = pg_pep[k];
+      pl.cls = std::move(cls);
+      planned.push_back(std::move(pl));
+    }
+    // One window per peak and class: the better-scored window wins.
+    std::stable_sort(planned.begin(), planned.end(), [&](const Planned& a, const Planned& b)
+    {
+      if (a.isomer_class != b.isomer_class) return a.isomer_class < b.isomer_class;
+      return result.windows[a.window].score > result.windows[b.window].score;
+    });
+    {
+      std::vector<Planned> kept;
+      for (auto& pl : planned)
+      {
+        const double apex = result.windows[pl.window].peak.rt_apex;
+        bool duplicate = false;
+        for (auto it = kept.rbegin(); it != kept.rend() && it->isomer_class == pl.isomer_class; ++it)
+        {
+          const auto& peak = result.windows[it->window].peak;
+          if (apex >= peak.rt_start && apex <= peak.rt_end) { duplicate = true; break; }
+        }
+        if (!duplicate) kept.push_back(std::move(pl));
+      }
+      planned = std::move(kept);
+    }
+
+    // 3. Extraction plan.
+    const CalibrationRT& cal = result.calibration;
+    const double factor = cal.has_ms2 ? 1.0 + cal.ms2_offset_ppm * 1e-6 : 1.0;
+    const double ppm = options.extraction_ppm > 0 ? options.extraction_ppm : (cal.has_ms2 && cal.ms2_tolerance_ppm > 0 ? cal.ms2_tolerance_ppm : 10.0);
+    std::vector<IonGridCollector::Window> grid_windows;
+    std::vector<double> ion_mz;
+    std::vector<std::pair<Role, std::uint32_t>> ion_role;  // per extracted ion: role, index in its list
+    for (auto& pl : planned)
+    {
+      const auto& prec = library.precursors[pl.precursor];
+      const auto& peak = result.windows[pl.window].peak;
+      std::vector<double> detection;
+      for (std::size_t f = 0; f < prec.scoring_count && f < prec.scoring_mz.size(); ++f)
+        if (prec.scoring_mz[f] > 0) detection.push_back(prec.scoring_mz[f]);
+      if (prec.decoy_partner != UINT32_MAX)
+      {
+        try
+        {
+          pl.null_mz = enumerator.nullIons(library.precursors[prec.decoy_partner].sequence, prec.sequence, prec.charge, detection);
+        }
+        catch (const Exception::BaseException&) { pl.null_mz.clear(); }
+        const std::size_t cap = std::max<std::size_t>(8, pl.cls.ions.size());
+        if (pl.null_mz.size() > cap)
+        {
+          // Evenly spaced over the m/z range (deterministic).
+          std::vector<double> thinned;
+          for (std::size_t i = 0; i < cap; ++i) thinned.push_back(pl.null_mz[i * pl.null_mz.size() / cap]);
+          pl.null_mz = std::move(thinned);
+        }
+      }
+      IonGridCollector::Window gw;
+      gw.precursor_mz = prec.mz;
+      gw.apex = peak.rt_apex;
+      gw.half = std::max(options.grid_half_width_s, 0.75 * (peak.rt_end - peak.rt_start));
+      gw.rt_start = peak.rt_start;
+      gw.rt_end = peak.rt_end;
+      gw.im = cal.has_im && prec.library_im > 0 ? cal.im_intercept + cal.im_slope * prec.library_im : 0.0;
+      gw.ion_begin = static_cast<std::uint32_t>(ion_mz.size());
+      std::vector<std::pair<double, std::pair<Role, std::uint32_t>>> ions;
+      for (std::uint32_t i = 0; i < detection.size(); ++i) ions.push_back({detection[i] * factor, {Role::DETECTION, i}});
+      for (std::uint32_t i = 0; i < pl.cls.ions.size(); ++i) ions.push_back({pl.cls.ions[i].mz * factor, {Role::SITE, i}});
+      for (std::uint32_t i = 0; i < pl.null_mz.size(); ++i) ions.push_back({pl.null_mz[i] * factor, {Role::NULL_ION, i}});
+      std::stable_sort(ions.begin(), ions.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+      for (const auto& [mz, role] : ions) ion_mz.push_back(mz), ion_role.push_back(role);
+      gw.ion_end = static_cast<std::uint32_t>(ion_mz.size());
+      grid_windows.push_back(gw);
+    }
+    if (planned.empty())
+    {
+      say("IPF: gated=" + std::to_string(gated) + " not_inferable=" + std::to_string(not_inferable) + " windows=0");
+      return out;
+    }
+    IonGridCollector grid(std::move(grid_windows), std::move(ion_mz), ppm,
+                          cal.has_im ? cal.im_tolerance : 0.0);
+    replay(grid, {2});
+
+    // 4. Features of site and null ions.
+    std::vector<float> features;
+    std::vector<std::uint8_t> labels, folds;
+    std::vector<std::uint32_t> row_window, row_ion;  // row -> planned index, class ion (site rows) or UINT32_MAX
+    for (std::uint32_t w = 0; w < planned.size(); ++w)
+    {
+      const auto& gw = grid.windows()[w];
+      const std::uint32_t mask = grid.sampled(w);
+      std::vector<std::size_t> bins;
+      for (std::size_t b = 0; b < IonGridCollector::BINS; ++b)
+        if (mask >> b & 1u) bins.push_back(b);
+      const std::size_t lo = grid.bin(w, gw.rt_start), hi = grid.bin(w, gw.rt_end);
+      std::size_t begin = SIZE_MAX, end = 0;
+      for (std::size_t k = 0; k < bins.size(); ++k)
+        if (bins[k] >= lo && bins[k] <= hi) begin = std::min(begin, k), end = k + 1;
+      if (bins.size() < 3 || begin == SIZE_MAX) continue;
+      const auto compact = [&](const IonGridCollector::Profile& p)
+      {
+        Profile c{};
+        for (std::size_t k = 0; k < bins.size(); ++k) c[k] = p[bins[k]];
+        return c;
+      };
+      Profile detection{};
+      std::vector<double> detection_area;
+      for (std::uint32_t i = gw.ion_begin; i < gw.ion_end; ++i)
+      {
+        if (ion_role[i].first != Role::DETECTION) continue;
+        const Profile c = compact(grid.profile(i));
+        double area = 0.0;
+        for (std::size_t k = 0; k < bins.size(); ++k) detection[k] += c[k];
+        for (std::size_t k = begin; k < end; ++k) area += c[k];
+        detection_area.push_back(area);
+      }
+      const double det_area = median(detection_area);
+      const std::uint8_t fold = static_cast<std::uint8_t>(fnv1a(out.class_keys[planned[w].isomer_class]) % options.folds);
+      for (std::uint32_t i = gw.ion_begin; i < gw.ion_end; ++i)
+      {
+        if (ion_role[i].first == Role::DETECTION) continue;
+        const IonFeatures f = ionFeatures(compact(grid.profile(i)), detection, begin, end, det_area, grid.ppmSum(i),
+                                          grid.ppmWeight(i), bins.size());
+        features.insert(features.end(), f.begin(), f.end());
+        const bool site = ion_role[i].first == Role::SITE;
+        labels.push_back(site ? 1 : 0);
+        folds.push_back(fold);
+        row_window.push_back(w);
+        row_ion.push_back(site ? ion_role[i].second : UINT32_MAX);
+      }
+    }
+    const std::vector<bool> train(labels.size(), true);
+    const std::vector<double> scores = labels.empty() ? std::vector<double>{} :
+      crossFitIonScores(features, labels, train, folds, options.folds, options.l2);
+    std::vector<double> site_scores, null_scores;
+    std::vector<std::size_t> site_rows;
+    for (std::size_t r = 0; r < labels.size(); ++r)
+    {
+      if (labels[r]) site_scores.push_back(scores[r]), site_rows.push_back(r);
+      else null_scores.push_back(scores[r]);
+    }
+    const std::vector<double> ion_pep = posteriorErrorProbabilities(site_scores, null_scores);
+    out.target_ions = site_scores.size();
+    out.null_ions = null_scores.size();
+
+    // 5. Posteriors.
+    double lib_lo = std::numeric_limits<double>::infinity(), lib_hi = -lib_lo;
+    for (const auto& p : library.precursors)
+      if (p.has_library_rt) lib_lo = std::min(lib_lo, p.library_rt), lib_hi = std::max(lib_hi, p.library_rt);
+    const double span = std::isfinite(lib_lo) ? lib_hi - lib_lo : 0.0;
+    out.windows.resize(planned.size());
+    for (std::uint32_t w = 0; w < planned.size(); ++w)
+    {
+      auto& wi = out.windows[w];
+      const auto& pl = planned[w];
+      wi.precursor = pl.precursor;
+      wi.window = pl.window;
+      wi.isomer_class = pl.isomer_class;
+      wi.peakgroup_pep = static_cast<float>(pl.peakgroup_pep);
+      wi.rt_apex = static_cast<float>(result.windows[pl.window].peak.rt_apex);
+      wi.library_rt = span > 0 ? static_cast<float>(libraryRT(cal.map, wi.rt_apex, lib_lo - 0.5 * span, lib_hi + 0.5 * span)) : 0.0f;
+      wi.ion_pep.assign(pl.cls.ions.size(), 1.0f);
+    }
+    for (std::size_t k = 0; k < site_rows.size(); ++k)
+    {
+      const std::size_t r = site_rows[k];
+      auto& pep = out.windows[row_window[r]].ion_pep[row_ion[r]];
+      pep = std::min(pep, static_cast<float>(ion_pep[k]));  // an ion listed twice keeps its best evidence
+    }
+    std::size_t confident = 0;
+    for (std::uint32_t w = 0; w < planned.size(); ++w)
+    {
+      auto& wi = out.windows[w];
+      wi.posterior = windowPosteriors(wi.peakgroup_pep, planned[w].cls, wi.ion_pep, options.max_ion_pep);
+      if (*std::max_element(wi.posterior.begin(), wi.posterior.end() - 1) >= 0.99f) ++confident;
+    }
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    say("IPF: gated=" + std::to_string(gated) + " not_inferable=" + std::to_string(not_inferable) + " windows=" +
+        std::to_string(out.windows.size()) + " classes=" + std::to_string(out.class_keys.size()) + " site_ions=" +
+        std::to_string(out.target_ions) + " null_ions=" + std::to_string(out.null_ions) + " posterior>=0.99=" +
+        std::to_string(confident) + " ppm=" + std::to_string(ppm) + " seconds=" + std::to_string(secs));
+    return out;
+  }
+}

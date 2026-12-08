@@ -16,6 +16,7 @@
 #include <results/Annotations.h>
 #include <results/QpxExport.h>
 #include <results/ReportExport.h>
+#include <ipf/Report.h>
 
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
@@ -246,6 +247,7 @@ protected:
     registerTOPPSubsection_("extraction", "Candidate extraction and spectrum-cache options");
     registerTOPPSubsection_("scoring", "Scoring and rescoring options");
     registerTOPPSubsection_("report", "Reporting and optional evidence-export options");
+    registerTOPPSubsection_("ipf", "Inference of peptidoforms (site localization of modifications)");
 
     registerInputFileList_("in", "<files>", {}, "DIA runs (Thermo raw, mzML, ...)");
     registerInputFile_("lib", "<file>", "", "Library (PQP or OpenDIA .parquet) with decoys named DECOY_<target TRAML_ID> (search fragments, "
@@ -344,6 +346,28 @@ protected:
     setMinFloat_("report:peakmaps_rt_padding", 0.0);
     registerFlag_("report:peakmaps_decoys", "Include decoys passing report:peakmaps_q in optional XIPM export");
     registerFlag_("report:features_out", "Also write <run>.features.tsv with every scored window and its features");
+    registerFlag_("ipf:enable", "Infer the site of the inferable modifications (IPF, Rosenberger et al. 2017) after scoring; writes "
+                  "peptidoforms.tsv and peptidoform_matrix.tsv. Hypotheses and site-determining ions are computed at analysis time, "
+                  "not stored in the library");
+    registerStringList_("ipf:modifications", "<mods>", {"Phospho (STY)"}, "Advanced: inferable modifications as 'Name (RESIDUES)'", false, true);
+    registerIntOption_("ipf:max_alternatives", "<n>", 64, "Advanced: isomer classes with more placements are not inferred", false, true);
+    setMinInt_("ipf:max_alternatives", 1);
+    setMaxInt_("ipf:max_alternatives", 64);
+    registerFlag_("ipf:no_neutral_losses", "Advanced: no neutral-loss site-determining ions", true);
+    registerDoubleOption_("ipf:max_peakgroup_pep", "<pep>", 0.7, "Advanced: only precursors with a peak-group PEP at or below this are inferred", false, true);
+    setMinFloat_("ipf:max_peakgroup_pep", 0.0);
+    setMaxFloat_("ipf:max_peakgroup_pep", 1.0);
+    registerDoubleOption_("ipf:max_ion_pep", "<pep>", 0.6, "Advanced: site-determining ions with a larger PEP are not evidence", false, true);
+    setMinFloat_("ipf:max_ion_pep", 0.0);
+    setMaxFloat_("ipf:max_ion_pep", 1.0);
+    registerFlag_("ipf:no_propagate", "Advanced: no cross-run transfer of ion evidence between aligned windows", true);
+    registerDoubleOption_("ipf:transfer_pep", "<pep>", 0.5, "Advanced: ions with a PEP at or below this are transferred to aligned windows of other runs", false, true);
+    setMinFloat_("ipf:transfer_pep", 0.0);
+    setMaxFloat_("ipf:transfer_pep", 1.0);
+    registerDoubleOption_("ipf:align_tolerance", "<library RT>", 0.0, "Advanced: cross-run alignment tolerance in library RT units (0 = estimated)", false, true);
+    setMinFloat_("ipf:align_tolerance", 0.0);
+    registerStringOption_("ipf:decoy_residues", "<residues>", "", "Advanced: residues that also get placements of each inferable "
+                          "modification, as decoy hypotheses for a false localization rate check (e.g. A)", false, true);
     registerIntOption_("scoring:seed", "<n>", 0, "Scorer seed", false);
     setMinInt_("scoring:seed", 0);
     registerFlag_("calibration:im_array_as_vssc", "Interpret a spectrum ion-mobility array whose unit is not CCS as 1/K0");
@@ -438,7 +462,7 @@ protected:
            startsWith_(line, "FASTA:") || startsWith_(line, "FASTA candidates:") || startsWith_(line, "FASTA RT:") ||
            startsWith_(line, "FASTA 1/K0:") || startsWith_(line, "FASTA survey library:") || startsWith_(line, "FASTA final library:") ||
            startsWith_(line, "Survey only:") || startsWith_(line, "Cross-run RT") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
-           startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") ||
+           startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") || startsWith_(line, "IPF") ||
            startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summary:") ||
            startsWith_(line, "Overall:") || startsWith_(line, "Parallel runs:");
   }
@@ -625,6 +649,29 @@ protected:
     }
     options.trace_tensor_gb = static_cast<std::size_t>(getIntOption_("scoring:trace_tensor_gb"));
     options.rt_refine = !getFlag_("calibration:no_rt_refine");
+    options.ipf.enabled = getFlag_("ipf:enable");
+    options.ipf.peptidoforms.modifications = getStringList_("ipf:modifications");
+    options.ipf.peptidoforms.max_alternatives = static_cast<std::size_t>(getIntOption_("ipf:max_alternatives"));
+    options.ipf.peptidoforms.neutral_losses = !getFlag_("ipf:no_neutral_losses");
+    options.ipf.peptidoforms.decoy_residues = getStringOption_("ipf:decoy_residues");
+    options.ipf.max_peakgroup_pep = getDoubleOption_("ipf:max_peakgroup_pep");
+    options.ipf.max_ion_pep = getDoubleOption_("ipf:max_ion_pep");
+    options.ipf.propagate = !getFlag_("ipf:no_propagate");
+    options.ipf.transfer_pep = getDoubleOption_("ipf:transfer_pep");
+    options.ipf.align_tolerance = getDoubleOption_("ipf:align_tolerance");
+    options.ipf.grid_half_width_s = options.grid_half_width_s;
+    if (options.ipf.enabled)
+    {
+      try
+      {
+        OpenDIA::IPF::PeptidoformEnumerator check(options.ipf.peptidoforms);
+      }
+      catch (const Exception::BaseException& e)
+      {
+        writeLogError_(std::string("-ipf:modifications: ") + e.what());
+        return ILLEGAL_PARAMETERS;
+      }
+    }
     options.rt_refine_min_ids = static_cast<std::size_t>(getIntOption_("calibration:rt_refine_min_ids"));
     options.cross_run_rt = !getFlag_("calibration:no_cross_run_rt");
     options.calibration.panel_targets = 40000;
@@ -928,6 +975,8 @@ protected:
         OpenDIA::RunOptions run_options = options;
         run_options.threads = threads;
         run_options.peakmaps_path = peakmaps_out && !cross_pass ? out_dir + "/" + name + ".xipm" : "";
+        // The final steps (IPF, peak maps) run on the final result: after the cross-run RT pass when there is one.
+        run_options.ipf.enabled = options.ipf.enabled && !cross_pass;
         run_options.peakmaps_run_id = r;
         const auto run_start = std::chrono::steady_clock::now();
         OpenDIA::RunAnalysis analysis(library, run_options, say);
@@ -1050,6 +1099,8 @@ protected:
     const std::string qpx_seconds = since(qpx_start);
     const auto reports_start = std::chrono::steady_clock::now();
     OpenDIA::writeReports(out_dir, library, results, quantification, genes, reporting, getStringOption_("report:output_format"));
+    if (options.ipf.enabled)
+      OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, [this](const std::string& line) { logInfo_(line); });
     logInfo_("QPX and reports: seconds=" + since(reporting_start) + " quantify_s=" + quantify_seconds + " qpx_s=" + qpx_seconds +
              " reports_s=" + since(reports_start));
 

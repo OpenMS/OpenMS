@@ -16,6 +16,7 @@
 #include <calibration/RTRefine.h>
 #include <features/PeakFeatures.h>
 #include <io/SpectrumCache.h>
+#include <ipf/RunInference.h>
 #include <io/PeakMapExport.h>
 #include <extraction/Traces.h>
 
@@ -980,7 +981,7 @@ namespace OpenMS::OpenDIA
     result.rt_tolerance_s = cal.tolerance_s;
     if (!options_.rt_refine)
     {
-      exportMaps_(path, result, say);
+      finishRun_(path, result, say);
       return result;
     }
 
@@ -1007,7 +1008,7 @@ namespace OpenMS::OpenDIA
     const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine", say);
     if (refined.first.empty())
     {
-      exportMaps_(path, result, say);
+      finishRun_(path, result, say);
       return result;
     }
     // Release the first pass before the second.
@@ -1018,8 +1019,20 @@ namespace OpenMS::OpenDIA
     searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
     result.rt_correction = refined.first;
     result.rt_tolerance_s = refined.second;
-    exportMaps_(path, result, say);
+    finishRun_(path, result, say);
     return result;
+  }
+
+  void RunAnalysis::finishRun_(const std::string& path, RunResult& result, const Log& say)
+  {
+    if (options_.ipf.enabled)
+    {
+      const IPF::PeptidoformEnumerator enumerator(options_.ipf.peptidoforms);
+      result.ipf = IPF::inferRun(library_, result, enumerator, options_.ipf,
+                                 [&](Interfaces::IMSDataConsumer& consumer, const std::vector<int>& levels)
+                                 { readSpectra(path, consumer, levels, cache_.get()); }, say);
+    }
+    exportMaps_(path, result, say);
   }
 
   void RunAnalysis::exportMaps_(const std::string& path, const RunResult& result, const Log& say)
@@ -1102,10 +1115,11 @@ namespace OpenMS::OpenDIA
     } cache_scope{cache_};
     if (cross.targets == 0)
     {
-      if (!options_.peakmaps_path.empty())
+      // The earlier result is kept: its final steps (deferred by the first pass) run on it now.
+      if (!options_.peakmaps_path.empty() || options_.ipf.enabled)
       {
         openCache_(say);
-        exportMaps_(path, result, say);
+        finishRun_(path, result, say);
       }
       return false;
     }
@@ -1158,7 +1172,7 @@ namespace OpenMS::OpenDIA
     say("Cross-run q: transferred pairs=" + std::to_string(pairs) + " targets at subset q <= 0.01: " + std::to_string(passed) +
         "; target windows at q <= 0.01 after the merge: " + std::to_string(at1));
     result.rt_correction = std::move(correction);
-    exportMaps_(path, result, say);
+    finishRun_(path, result, say);
     return true;
   }
 
