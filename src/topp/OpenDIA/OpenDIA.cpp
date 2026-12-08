@@ -169,7 +169,8 @@ namespace
     <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a panel of target-decoy pairs (with @p -fasta: the pairs with the
         best survey evidence) to
         estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
-        and peak-boundary limits. The fitted values are written to a per-run calibration JSON sidecar.</li>
+        and peak-boundary limits. The fitted values and the calibration panel are written to a per-run
+        `<run>.calibration.parquet` sidecar.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
         are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
         Candidate selection is performed using the calibrated RT, m/z and mobility coordinates.</li>
@@ -202,6 +203,26 @@ namespace
   </ul>
   The same library is used for all runs in one invocation. Library and prediction caches can be supplied through
   @p -fasta_library:library_cache and @p -library:decoy_cache so that repeated analyses do not repeat expensive preparation.
+
+  <h3>Several runs at the same time</h3>
+
+  OpenDIA can analyse several runs of one call at the same time; each run gets an equal share of @p -threads. The
+  results do not depend on the number of concurrent runs, and the cross-run reports get the runs in input order.
+  <ul>
+    <li>@p -parallel_runs 0 (default): automatic. The cores of the job (its CPU affinity and cgroup quota, at most
+        @p -threads) give one run for each 16 threads. The largest run (by input size) runs first and alone; its
+        measured peak memory sets how many runs fit in the available memory. A further run starts only when the
+        available memory holds one more peak, else it waits.</li>
+    <li>@p -parallel_runs &lt;n&gt;: at most @em n runs at the same time, without the memory measurement.</li>
+    <li>@p -memory_limit &lt;GB&gt;: the memory for the whole process, used by the automatic @p -parallel_runs. The
+        default 0 takes the smallest of the cgroup memory limit of the job, SLURM's memory request and the free
+        system memory. Set it when a container hides the limits of the job (for example Singularity with
+        `--cleanenv`); the `Parallel runs:` log line names the number of runs, the reason and the source of the
+        memory limit.</li>
+  </ul>
+  The spectrum cache holds one cache per concurrent run, so its directory (@p -extraction:spectrum_cache_dir, default:
+  the output directory) needs room for that many runs. A run that is analysed alone logs as before; runs beside
+  others print a start and a finish line as they happen, and the complete log block of each run in dispatch order.
 
   <h3>Outputs</h3>
 

@@ -4,7 +4,7 @@ File Formats
 OpenMS reads spectra from {term}`mzML` and stores its results in its own XML formats: featureXML for features,
 consensusXML for features linked across runs, and idXML for identifications. This page describes three additions of
 OpenMS 3.6: compressed input and output, Parquet versions of the result formats, and imaging data. For Thermo `.raw`
-files and Bruker `.d` directories, see [Vendor formats](vendor-formats.md).
+files, Bruker `.d` directories and SCIEX `.wiff` files, see [Vendor formats](vendor-formats.md).
 
 ## Compressed files
 

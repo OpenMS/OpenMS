@@ -32,6 +32,8 @@ your code needs:
   As in earlier releases, `find_package(OpenMS CONFIG)` without the `GUI` component also provides
   `OpenMS::OpenMS_GUI` of such an installation, but does not search Qt6: a project that links it then finds Qt6
   itself. Set `OpenMS_IGNORE_GUI_LAYER` to `TRUE` before `find_package(OpenMS)` to leave the GUI layer out.
+- `OpenMS::OpenMSTestSupport` and `OpenMS::OpenMSTestFramework`: the class-test framework of OpenMS, provided when
+  the `TestFramework` component is requested (see [Class tests of an external project](#class-tests-of-an-external-project))
 
 The installed package is layered. The core layer (the install components `library`, `OpenMS_headers`,
 `OpenSwathAlgo_headers`, `thirdparty_headers`, `share` and `cmake`) is always present; the TOPP tool framework
@@ -40,13 +42,15 @@ GUI library of OpenMS-TOPP-GUI is a further layer on top of that. `cmake --insta
 installs everything, `cmake --install <build> --component <name>` one component at a time; the pyOpenMS wheels, for
 instance, are built against a core-only installation. `OpenMSConfig.cmake` provides the targets of the layers an
 installation contains and reports them with `OpenMS_CLI_FOUND` and `OpenMS_WITH_GUI` and, when the `GUI`
-component is requested, `OpenMS_GUI_FOUND`.
+component is requested, `OpenMS_GUI_FOUND`. The class-test framework is not a layer the others build on
+(`OpenMS_TestFramework_FOUND`): a full `cmake --install` and the SDK include it, the installers do not.
 
 The un-namespaced names `OpenMS` and `OpenSwathAlgo` remain available as aliases for projects written against earlier
 releases, as do `OpenMS_CLI` and `OpenMS_GUI` when their layers are installed. The package also reports the version of the installation (`OpenMS_VERSION`, and `OpenMS_VERSION_FULLSTRING` as used
 in the package names), its layers
-(`OpenMS_CLI_FOUND`, `OpenMS_WITH_GUI`), its build options (`OpenMS_WITH_OPENTIMS`,
-`OpenMS_WITH_THERMO_RAW`, `OpenMS_WITH_ONNX`, `OpenMS_WITH_OPENMP`, `OpenMS_BUILD_TOPP_TOOLS`) and its directories (`OPENMS_DATA_DIR`,
+(`OpenMS_CLI_FOUND`, `OpenMS_TestFramework_FOUND`, `OpenMS_WITH_GUI`), its build options (`OpenMS_WITH_OPENTIMS`,
+`OpenMS_WITH_THERMO_RAW`, `OpenMS_WITH_SCIEX_WIFF`, `OpenMS_WITH_ONNX`, `OpenMS_WITH_OPENMP`, `OpenMS_WITH_WNETALIGN`,
+`OpenMS_BUILD_TOPP_TOOLS`) and its directories (`OPENMS_DATA_DIR`,
 `OPENMS_LIB_DIR`, `OPENMS_BIN_DIR`, `OPENMS_DOC_DIR`). Whether an installation is shared or static is not a
 separate variable: ask the imported target with `get_target_property(<var> OpenMS::OpenMS TYPE)`.
 Building OpenMS and consuming its CMake package both require CMake 3.24 or newer.
@@ -120,6 +124,59 @@ For more information visit the website of cmake at cmake.org and consult the doc
 ```{important}
 Have fun coding with OpenMS!
 ```
+
+## Compiling the way OpenMS does
+
+`find_package(OpenMS)` gives your targets what they need to use OpenMS, but not the compiler checks and warning flags
+OpenMS itself is built with. A project that wants them (an add-on such as OpenMS-TOPP-GUI or OpenMS-MetaProSIP)
+includes the build settings of the installation, `OpenMSBuildSettings.cmake`. The file is part of the core layer and
+named by `OPENMS_BUILD_SETTINGS_FILE`; `find_package()` does not include it, because it checks the compiler and
+defines options:
+
+```cmake
+find_package(OpenMS CONFIG REQUIRED)
+include("${OPENMS_BUILD_SETTINGS_FILE}")
+
+add_library(my_custom_lib STATIC ${my_sources})
+target_link_libraries(my_custom_lib PUBLIC OpenMS::OpenMS)
+openms_add_library_compiler_flags(my_custom_lib)   # for an executable: openms_add_executable_compiler_flags()
+```
+
+Including it
+
+- stops configuration with a readable message on a compiler older than OpenMS supports (the minimum versions are
+  available as `OPENMS_MIN_GCC`, `OPENMS_MIN_CLANG`, `OPENMS_MIN_APPLECLANG`, `OPENMS_MIN_MSVC_*`, ...),
+- defines the options `ENABLE_GCC_WERROR`, `CXX_WARN_CONVERSION` and `MY_CXX_FLAGS` and the functions
+  `openms_add_library_compiler_flags()` and `openms_add_executable_compiler_flags()`, which give a target the language
+  standard, the warning flags and the platform-specific flags of OpenMS,
+- provides `add_asan_to_target()`, active in Debug builds when the project sets `ADDRESS_SANITIZER`.
+
+## Class tests of an external project
+
+Requesting the `TestFramework` component provides the class-test framework OpenMS tests its own classes with
+(`START_TEST`, `TEST_EQUAL`, ... from `OpenMS/CONCEPT/ClassTest.h`), so that a project can write class tests of its
+own code in the same style:
+
+```cmake
+find_package(OpenMS CONFIG REQUIRED COMPONENTS TestFramework)
+
+enable_testing()
+add_executable(MyClass_test MyClass_test.cpp)
+target_link_libraries(MyClass_test PRIVATE OpenMS::OpenMSTestSupport my_custom_lib)
+add_test(NAME MyClass_test COMMAND MyClass_test)
+```
+
+- `OpenMS::OpenMSTestSupport` is what a class test of code that links the OpenMS library links: it carries the
+  framework library `OpenMS::OpenMSTestFramework` and `OpenMS::OpenMS`, and compiles the OpenMS test setup (a fixed
+  unique-ID seed, OpenMS exception names in failure reports) into the test executable. Link it into test executables
+  only.
+- `OpenMS::OpenMSTestFramework` is the framework alone (`ClassTest.h`, `ClassTestUtils.h`, `FuzzyStringComparator.h`,
+  `MacrosTest.h`).
+
+The framework is installed by a full `cmake --install` and is part of the SDK (install components
+`OpenMSTestFramework`, `OpenMSTestFramework_headers` and `cmake_testframework`); the installers do not contain it, and
+requesting the component fails on such an installation. `ExampleLibraryFile_test` in `src/tests/external` of the OpenMS
+sources is a complete example.
 
 ## TOPP tools of an external project
 
