@@ -364,7 +364,7 @@ protected:
     registerDoubleOption_("ipf:transfer_pep", "<pep>", 0.5, "Advanced: aligned windows of other runs with a peak-group PEP at or below this add their ion evidence", false, true);
     setMinFloat_("ipf:transfer_pep", 0.0);
     setMaxFloat_("ipf:transfer_pep", 1.0);
-    registerFlag_("ipf:no_keep_native", "Advanced: after the cross-run step, use only the combined ion evidence (not the smaller within-run PEP)", true);
+    registerFlag_("ipf:keep_native", "Advanced: after the cross-run step, keep the within-run ion PEP when it is smaller than the combined PEP (more identifications, higher false localization rate)", true);
     registerDoubleOption_("ipf:max_report_pep", "<pep>", 0.4, "Advanced: peptidoforms.tsv rows with a peptidoform PEP at or below this", false, true);
     setMinFloat_("ipf:max_report_pep", 0.0);
     setMaxFloat_("ipf:max_report_pep", 1.0);
@@ -664,7 +664,7 @@ protected:
     options.ipf.transfer_pep = getDoubleOption_("ipf:transfer_pep");
     options.ipf.align_tolerance = getDoubleOption_("ipf:align_tolerance");
     options.ipf.max_report_pep = getDoubleOption_("ipf:max_report_pep");
-    options.ipf.keep_native = !getFlag_("ipf:no_keep_native");
+    options.ipf.keep_native = getFlag_("ipf:keep_native");
     options.ipf.grid_half_width_s = options.grid_half_width_s;
     if (options.ipf.enabled)
     {
