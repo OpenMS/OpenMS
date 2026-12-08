@@ -55,6 +55,9 @@ namespace OpenMS::OpenDIA::IPF
     float library_rt = 0.0f;        ///< Apex mapped back to library RT (cross-run alignment).
     std::vector<float> ion_pep;     ///< Per class ion (IsomerClass::ions order); 1 = no evidence.
     bool measured = false;          ///< The ions were extracted and scored (false: too few sampled bins, or no ions).
+    /// z-scores of the site-determining ions and of the class null ions (PeptidoformEnumerator::classNullIons()) against
+    /// the run's null ion scores; empty when not measured.
+    std::vector<float> site_z, null_z;
     std::vector<float> posterior;   ///< Hypotheses 0..H-1, then h0 (within-run evidence).
     std::vector<float> posterior_xrun; ///< After cross-run transfer (empty when not computed).
   };
@@ -65,7 +68,5 @@ namespace OpenMS::OpenDIA::IPF
     std::vector<std::uint32_t> class_precursor; ///< Per class, a library precursor that builds it.
     std::vector<WindowInference> windows;
     std::size_t target_ions = 0, null_ions = 0;
-    /// Mean ion PEP of the run's site-determining ions: the estimated share of absent ions (the ion prior), 1 if none.
-    double ion_prior_absent = 1.0;
   };
 }

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 
 namespace OpenMS::OpenDIA::IPF
@@ -70,6 +71,15 @@ namespace OpenMS::OpenDIA::IPF
     }
     summary.tolerance = tolerance;
 
+    // Per window its evidence set: itself (if measured) and the linked measured windows of other runs with a
+    // peak-group PEP <= transfer_pep. Combined z per ion: Stouffer, sum of z over the set / sqrt(set size).
+    struct Combined
+    {
+      std::pair<std::size_t, std::size_t> rw;
+      const IsomerClass* cls = nullptr;
+      std::vector<float> site, null;
+    };
+    std::vector<Combined> combined;
     for (const auto& [key, members] : by_class)
     {
       const auto cls = classes.find(key);
@@ -77,19 +87,12 @@ namespace OpenMS::OpenDIA::IPF
       for (const auto& rw : members)
       {
         WindowInference& wi = window(rw);
-        // Log odds that each ion is present: the window's own evidence, then each linked measured window's
-        // likelihood ratio against its run's ion prior (naive Bayes over runs; PEPs clipped to [1e-3, 0.99]).
-        const auto clip = [](double p) { return std::clamp(p, 1e-3, 0.99); };
-        const auto logit_present = [&](double p) { p = clip(p); return std::log((1.0 - p) / p); };
-        const auto prior = [&](std::size_t run) { const double a = std::clamp(runs[run]->ion_prior_absent, 1e-3, 1.0 - 1e-3); return std::log((1.0 - a) / a); };
-        std::vector<double> log_odds(wi.ion_pep.size(), prior(rw.first));
-        if (wi.measured)
-          for (std::size_t i = 0; i < log_odds.size(); ++i) log_odds[i] = logit_present(wi.ion_pep[i]);
-        bool any = false;
-        if (tolerance > 0.0 && !wi.ion_pep.empty())
+        if (wi.ion_pep.empty()) continue;  // no site-determining ions: nothing to combine
+        std::vector<const WindowInference*> set;
+        if (wi.measured && !wi.site_z.empty()) set.push_back(&wi);
+        if (tolerance > 0.0)
         {
-          // Candidates per other run within the tolerance.
-          std::map<std::size_t, std::vector<std::size_t>> near;  // run -> member indices
+          std::map<std::size_t, std::vector<std::size_t>> near;  // run -> member indices within the tolerance
           for (std::size_t m = 0; m < members.size(); ++m)
             if (members[m].first != rw.first && std::abs(window(members[m]).library_rt - wi.library_rt) <= tolerance)
               near[members[m].first].push_back(m);
@@ -97,37 +100,92 @@ namespace OpenMS::OpenDIA::IPF
           {
             if (candidates.size() != 1) continue;  // ambiguous in that run
             const WindowInference& other = window(members[candidates[0]]);
-            // Mutual: this run has exactly one window of the class near the other window.
-            std::size_t back = 0;
+            std::size_t back = 0;  // mutual: one window of this run near the other window
             for (const auto& m : members)
               if (m.first == rw.first && std::abs(window(m).library_rt - other.library_rt) <= tolerance) ++back;
             if (back != 1) continue;
             if (rw.first < run) ++summary.links;
-            if (!other.measured || !(other.peakgroup_pep <= options.transfer_pep)) continue;
-            for (std::size_t i = 0; i < log_odds.size() && i < other.ion_pep.size(); ++i)
-              log_odds[i] += logit_present(other.ion_pep[i]) - prior(run);
-            any = true;
+            if (other.measured && other.site_z.size() == wi.ion_pep.size() && other.peakgroup_pep <= options.transfer_pep)
+              set.push_back(&other);
           }
         }
-        // Native evidence is always kept: the combined PEP only replaces a larger own PEP.
-        std::vector<float> pep = wi.ion_pep;
-        bool lowered = false;
-        if (any)
-          for (std::size_t i = 0; i < pep.size(); ++i)
+        if (set.empty()) continue;
+        if (set.size() > 1 || set.front() != &wi) ++summary.windows_with_transfer;
+        Combined c;
+        c.rw = rw;
+        c.cls = &cls->second;
+        const auto stouffer = [&](bool site, std::size_t n)
+        {
+          std::vector<float> z(n, 0.0f);
+          for (std::size_t i = 0; i < n; ++i)
           {
-            const float combined = static_cast<float>(1.0 / (1.0 + std::exp(log_odds[i])));
-            // Only a change that is evidence counts (ions above max_ion_pep are not used), not a rounding change.
-            if (combined <= options.max_ion_pep && combined < pep[i] - 1e-6f)
+            double sum = 0.0;
+            std::size_t k = 0;
+            for (const WindowInference* s : set)
             {
-              if (pep[i] > options.max_ion_pep && combined <= options.max_ion_pep) ++summary.transferred_ions;
-              pep[i] = combined;
-              lowered = true;
+              const auto& v = site ? s->site_z : s->null_z;
+              if (i < v.size() && std::isfinite(v[i])) sum += v[i], ++k;
             }
+            z[i] = k ? static_cast<float>(sum / std::sqrt(static_cast<double>(k))) : std::numeric_limits<float>::quiet_NaN();
           }
-        if (lowered) ++summary.windows_with_transfer;
-        wi.posterior_xrun = lowered ? windowPosteriors(wi.peakgroup_pep, cls->second, pep, options.max_ion_pep) : wi.posterior;
+          return z;
+        };
+        c.site = stouffer(true, wi.ion_pep.size());
+        std::size_t nulls = 0;
+        for (const WindowInference* s : set) nulls = std::max(nulls, s->null_z.size());
+        c.null = stouffer(false, nulls);
+        combined.push_back(std::move(c));
       }
     }
+
+    // One experiment-level PEP fit: combined site z against combined null z (both drawn from the same evidence sets,
+    // so reproducible interference across runs is in the null as well). Fitted on at most FIT values each (evenly
+    // spaced in sorted order), then read off for every ion by its z.
+    constexpr std::size_t FIT = 2000000;
+    std::vector<double> site_all, null_all;
+    for (const auto& c : combined)
+    {
+      for (float z : c.site) if (std::isfinite(z)) site_all.push_back(z);
+      for (float z : c.null) if (std::isfinite(z)) null_all.push_back(z);
+    }
+    std::sort(site_all.begin(), site_all.end());
+    std::sort(null_all.begin(), null_all.end());
+    const auto thin = [&](const std::vector<double>& v)
+    {
+      if (v.size() <= FIT) return v;
+      std::vector<double> t;
+      t.reserve(FIT);
+      for (std::size_t k = 0; k < FIT; ++k) t.push_back(v[k * v.size() / FIT]);
+      return t;
+    };
+    const std::vector<double> fit_site = thin(site_all), fit_null = thin(null_all);
+    std::vector<double>().swap(site_all);
+    std::vector<double>().swap(null_all);
+    const std::vector<double> fit_pep = posteriorErrorProbabilities(fit_site, fit_null);  // fit_site is sorted
+    summary.fit_site = fit_site.size();
+    summary.fit_null = fit_null.size();
+    const auto pep_of = [&](float z) -> float
+    {
+      if (!std::isfinite(z) || fit_site.empty()) return 1.0f;
+      const auto at = std::upper_bound(fit_site.begin(), fit_site.end(), static_cast<double>(z)) - fit_site.begin();
+      return static_cast<float>(fit_pep[at == 0 ? 0 : static_cast<std::size_t>(at) - 1]);
+    };
+
+    for (const auto& c : combined)
+    {
+      WindowInference& wi = window(c.rw);
+      std::vector<float> pep(c.site.size());
+      for (std::size_t i = 0; i < pep.size(); ++i)
+      {
+        pep[i] = pep_of(c.site[i]);
+        if (pep[i] <= options.max_ion_pep && !(wi.ion_pep[i] <= options.max_ion_pep)) ++summary.transferred_ions;
+      }
+      wi.posterior_xrun = windowPosteriors(wi.peakgroup_pep, *c.cls, pep, options.max_ion_pep);
+    }
+    // Windows without evidence (no site-determining ions, or nothing measured) keep their within-run posteriors.
+    for (auto* run : runs)
+      for (auto& wi : run->windows)
+        if (wi.posterior_xrun.empty()) wi.posterior_xrun = wi.posterior;
     return summary;
   }
 }

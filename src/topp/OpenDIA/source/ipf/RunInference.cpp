@@ -12,6 +12,8 @@
 #include <ipf/CrossRun.h>
 #include <ipf/Inference.h>
 
+#include <boost/math/special_functions/erf.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -158,21 +160,11 @@ namespace OpenMS::OpenDIA::IPF
       if (pl.cls.inferable)
         for (std::size_t f = 0; f < prec.scoring_count && f < prec.scoring_mz.size(); ++f)
           if (prec.scoring_mz[f] > 0) detection.push_back(prec.scoring_mz[f]);
-      if (pl.cls.inferable && prec.decoy_partner != UINT32_MAX)
+      if (pl.cls.inferable)
       {
-        try
-        {
-          pl.null_mz = enumerator.nullIons(library.precursors[prec.decoy_partner].sequence, prec.sequence, prec.charge, detection);
-        }
+        // The class's own null ions (the same in every run, so that the cross-run step can combine them too).
+        try { pl.null_mz = enumerator.classNullIons(pl.cls, prec.charge); }
         catch (const Exception::BaseException&) { pl.null_mz.clear(); }
-        const std::size_t cap = std::max<std::size_t>(8, pl.cls.ions.size());
-        if (pl.null_mz.size() > cap)
-        {
-          // Evenly spaced over the m/z range (deterministic).
-          std::vector<double> thinned;
-          for (std::size_t i = 0; i < cap; ++i) thinned.push_back(pl.null_mz[i * pl.null_mz.size() / cap]);
-          pl.null_mz = std::move(thinned);
-        }
       }
       IonGridCollector::Window gw;
       gw.precursor_mz = prec.mz;
@@ -245,7 +237,7 @@ namespace OpenMS::OpenDIA::IPF
         labels.push_back(site ? 1 : 0);
         folds.push_back(fold);
         row_window.push_back(w);
-        row_ion.push_back(site ? ion_role[i].second : UINT32_MAX);
+        row_ion.push_back(ion_role[i].second);
       }
     }
     const std::vector<bool> train(labels.size(), true);
@@ -261,8 +253,16 @@ namespace OpenMS::OpenDIA::IPF
     const std::vector<double> ion_pep = posteriorErrorProbabilities(site_scores, null_scores);
     out.target_ions = site_scores.size();
     out.null_ions = null_scores.size();
-    if (!ion_pep.empty())
-      out.ion_prior_absent = std::accumulate(ion_pep.begin(), ion_pep.end(), 0.0) / static_cast<double>(ion_pep.size());
+    // Per ion its z-score against this run's null ions (z of the empirical p-value): comparable across runs for the
+    // cross-run step, whatever the scale of this run's ion model.
+    std::vector<double> sorted_null = null_scores;
+    std::sort(sorted_null.begin(), sorted_null.end());
+    const auto z_of = [&](double score)
+    {
+      const auto above = static_cast<double>(sorted_null.end() - std::upper_bound(sorted_null.begin(), sorted_null.end(), score));
+      const double p = (above + 1.0) / (static_cast<double>(sorted_null.size()) + 1.0);
+      return static_cast<float>(std::sqrt(2.0) * boost::math::erfc_inv(2.0 * std::min(p, 1.0 - 1e-12)));
+    };
 
     // 5. Posteriors.
     double lib_lo = std::numeric_limits<double>::infinity(), lib_hi = -lib_lo;
@@ -281,6 +281,15 @@ namespace OpenMS::OpenDIA::IPF
       wi.rt_apex = static_cast<float>(result.windows[pl.window].peak.rt_apex);
       wi.library_rt = span > 0 ? static_cast<float>(libraryRT(cal.map, wi.rt_apex, lib_lo - 0.5 * span, lib_hi + 0.5 * span)) : 0.0f;
       wi.ion_pep.assign(pl.cls.ions.size(), 1.0f);
+    }
+    const float missing = std::numeric_limits<float>::quiet_NaN();
+    for (std::size_t r = 0; r < labels.size(); ++r)
+    {
+      auto& wi = out.windows[row_window[r]];
+      if (wi.site_z.empty()) wi.site_z.assign(planned[row_window[r]].cls.ions.size(), missing), wi.null_z.assign(planned[row_window[r]].null_mz.size(), missing);
+      auto& z = labels[r] ? wi.site_z[row_ion[r]] : wi.null_z[row_ion[r]];
+      const float v = z_of(scores[r]);
+      if (!(z >= v)) z = v;  // an ion listed twice keeps its best evidence
     }
     for (std::size_t k = 0; k < site_rows.size(); ++k)
     {

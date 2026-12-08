@@ -135,6 +135,12 @@ int main()
       require(std::abs(mz - target_b4) > target_b4 * 1e-5, "target ion removed");
     }
 
+    // Class null ions: deterministic, not target ions, capped.
+    const std::vector<double> class_null = phospho.classNullIons(c, 2);
+    require(!class_null.empty() && class_null.size() <= std::max<std::size_t>(8, c.ions.size()), "class null ions capped");
+    require(class_null == phospho.classNullIons(c2, 2), "class null ions do not depend on the library placement");
+    for (double mz : class_null) require(std::abs(mz - target_b4) > target_b4 * 1e-5, "class null ions avoid target ions");
+
     // Bad settings.
     bool threw = false;
     try { PeptidoformOptions o; o.modifications = {"NoSuchMod (S)"}; PeptidoformEnumerator e(o); }

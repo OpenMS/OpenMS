@@ -327,4 +327,59 @@ namespace OpenMS::OpenDIA::IPF
     }
     return out;
   }
+
+  std::vector<double> PeptidoformEnumerator::classNullIons(const IsomerClass& target, int charge) const
+  {
+    if (target.hypotheses.empty()) return {};
+    // Tokens of the first hypothesis: an optional N-terminal ".(...)", residues with their modifications, an optional
+    // C-terminal ".(...)".
+    const std::string& s = target.hypotheses.front().sequence;
+    std::string n_term, c_term;
+    std::vector<std::string> tokens;
+    std::size_t i = 0;
+    const auto group = [&](std::size_t from)
+    {
+      std::size_t j = from;
+      while (j < s.size() && (s[j] == '(' || s[j] == '['))
+      {
+        int depth = 0;
+        do
+        {
+          if (s[j] == '(' || s[j] == '[') ++depth;
+          else if (s[j] == ')' || s[j] == ']') --depth;
+          ++j;
+        } while (j < s.size() && depth > 0);
+      }
+      return j;
+    };
+    if (i < s.size() && s[i] == '.')
+    {
+      const std::size_t j = group(i + 1);
+      n_term = s.substr(i, j - i);
+      i = j;
+    }
+    while (i < s.size())
+    {
+      if (s[i] == '.')
+      {
+        c_term = s.substr(i);
+        break;
+      }
+      const std::size_t j = group(i + 1);
+      tokens.push_back(s.substr(i, j - i));
+      i = j;
+    }
+    if (tokens.size() < 2) return {};
+    std::reverse(tokens.begin(), tokens.end() - 1);
+    std::string reversed = n_term;
+    for (const auto& t : tokens) reversed += t;
+    reversed += c_term;
+    std::vector<double> all = nullIons(reversed, s, charge, {});
+    const std::size_t cap = std::max<std::size_t>(8, target.ions.size());
+    if (all.size() <= cap) return all;
+    std::vector<double> thinned;
+    thinned.reserve(cap);
+    for (std::size_t k = 0; k < cap; ++k) thinned.push_back(all[k * all.size() / cap]);
+    return thinned;
+  }
 }

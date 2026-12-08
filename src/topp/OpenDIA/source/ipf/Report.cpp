@@ -188,7 +188,8 @@ namespace OpenMS::OpenDIA::IPF
     say("IPF report: classes=" + std::to_string(classes.size()) + " transfer=" + (transfer ? "on" : "off") + " tolerance=" +
         number(summary.cross_run.tolerance) + " tolerance_values=" + std::to_string(summary.cross_run.tolerance_pairs) + " links=" +
         std::to_string(summary.cross_run.links) + " windows_with_transfer=" + std::to_string(summary.cross_run.windows_with_transfer) +
-        " transferred_ions=" + std::to_string(summary.cross_run.transferred_ions) + " rows=" + std::to_string(summary.rows) +
+        " transferred_ions=" + std::to_string(summary.cross_run.transferred_ions) + " fit_site=" +
+        std::to_string(summary.cross_run.fit_site) + " fit_null=" + std::to_string(summary.cross_run.fit_null) + " rows=" + std::to_string(summary.rows) +
         " run_ids=" + std::to_string(summary.run_ids) + " decoy_run_ids=" + std::to_string(summary.decoy_run_ids) +
         " global_ids=" + std::to_string(summary.global_ids) + " seconds=" + number(secs));
     return summary;

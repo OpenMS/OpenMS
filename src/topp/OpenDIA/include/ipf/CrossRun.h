@@ -28,8 +28,9 @@ namespace OpenMS::OpenDIA::IPF
     double tolerance = 0.0;        ///< Library-RT tolerance used (0 = no transfer).
     std::size_t tolerance_pairs = 0;  ///< Confident windows that measured it.
     std::size_t links = 0;         ///< Linked window pairs (each counted once).
-    std::size_t windows_with_transfer = 0;
-    std::size_t transferred_ions = 0;  ///< Ions whose PEP was lowered by transfer.
+    std::size_t windows_with_transfer = 0;  ///< Windows whose evidence set has another run's window.
+    std::size_t transferred_ions = 0;  ///< Ions at or below max_ion_pep after, but not before, the cross-run step.
+    std::size_t fit_site = 0, fit_null = 0;  ///< Values of the experiment-level PEP fit.
   };
 
   /**
@@ -42,13 +43,18 @@ namespace OpenMS::OpenDIA::IPF
     median of confident windows (peak-group PEP <= 0.01) of classes seen in at least two runs (at least 20 such values;
     else no transfer).
 
-    Evidence of an ion: its log odds of presence from the window's own PEP, plus, per linked window with ions measured
-    and a peak-group PEP <= Options::transfer_pep, that window's log likelihood ratio (log odds of its PEP minus the log
-    prior odds of its run, RunInference::ion_prior_absent). PEPs are clipped to [1e-3, 0.99]. This treats the runs as
-    independent measurements of the same ion: a chance low PEP in one run is outweighed by its absence in the others,
-    unlike taking the smallest PEP over runs (which inflated the false localization rate about four-fold on 20 U2OS
-    runs). The combined PEP replaces the window's own PEP only when it is smaller (native evidence is kept). The
-    posteriors are computed again (windowPosteriors()); the peak-group PEP stays the window's own.
+    Evidence set of a window: itself (if its ions were measured) and its linked measured windows with a peak-group PEP
+    <= Options::transfer_pep. Per site-determining ion and per class null ion, the z-scores of the set
+    (WindowInference::site_z, null_z) are combined by Stouffer's method (sum / sqrt(count)). One experiment-level fit
+    (posteriorErrorProbabilities() of all combined site z against all combined null z, on at most 2 million values of
+    each, evenly spaced in sorted order) gives the ion PEPs, and the posteriors are computed again
+    (windowPosteriors()); the peak-group PEP stays the window's own. Windows without an evidence set keep their
+    within-run posteriors.
+
+    Why: the null ions get the same combination as the site ions, so interference that repeats across runs is part of
+    the null. On 20 U2OS runs, taking the smallest ion PEP over aligned runs (STRIDE) gave a false localization rate of
+    2.2 % at a nominal 1 %, and adding log likelihood ratios over runs (independent runs) gave 11.6 %; within runs it
+    was 0.7 %.
 
     @param[in,out] runs Per run its inference (class keys index @p classes).
     @param[in] classes Isomer class per key (PeptidoformEnumerator::build()).

@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -22,14 +23,10 @@ namespace
   {
     if (!condition) throw std::runtime_error(message);
   }
-  WindowInference window(float library_rt, std::vector<float> ion_pep)
+  double normal(std::mt19937& rng)
   {
-    WindowInference w;
-    w.peakgroup_pep = 0.01f;
-    w.library_rt = library_rt;
-    w.ion_pep = std::move(ion_pep);
-    w.measured = true;
-    return w;
+    const double u = (rng() + 0.5) / 4294967296.0, v = (rng() + 0.5) / 4294967296.0;
+    return std::sqrt(-2.0 * std::log(u)) * std::cos(6.283185307179586 * v);
   }
 }
 
@@ -39,70 +36,94 @@ int main()
   {
     const PeptidoformEnumerator enumerator{PeptidoformOptions{}};
     const IsomerClass cls = enumerator.build("PEPS(UniMod:21)TIDEK", 2);
-    require(cls.ions.size() == 6, "six ions");
+    const std::size_t n_ions = cls.ions.size();
     std::size_t s_ion = 0;  // an ion that only hypothesis 0 (S4) produces
     while (cls.ions[s_ion].support != 1) ++s_ion;
-    std::vector<float> confident(cls.ions.size(), 1.0f), nothing(cls.ions.size(), 1.0f);
-    confident[s_ion] = 0.01f;
+    const std::size_t n_null = 8;
 
-    // Without ion evidence both hypotheses are equal; an ion with PEP above max_ion_pep is not evidence.
-    const auto flat = windowPosteriors(0.01f, cls, nothing, 0.6);
-    require(std::abs(flat[0] - flat[1]) < 1e-6f, "no evidence: equal posteriors");
-    const auto with = windowPosteriors(0.01f, cls, confident, 0.6);
-    require(with[0] > 0.98f, "a confident S4 ion localizes S4");
+    // The posterior helper: ions above max_ion_pep are not evidence.
+    std::vector<float> flat(n_ions, 1.0f), one(n_ions, 1.0f);
+    one[s_ion] = 0.01f;
+    require(std::abs(windowPosteriors(0.01f, cls, flat, 0.6)[0] - windowPosteriors(0.01f, cls, flat, 0.6)[1]) < 1e-6f, "no evidence");
+    require(windowPosteriors(0.01f, cls, one, 0.6)[0] > 0.98f, "a confident S4 ion localizes S4");
 
-    // Runs: A (confident, library RT 50), B (no evidence, 50.4: linked), C (no evidence, 60: not linked),
-    // D (two windows near 50: ambiguous, no link).
-    RunInference a, b, c, d;
-    for (RunInference* r : {&a, &b, &c, &d}) r->class_keys = {cls.key}, r->class_precursor = {0}, r->ion_prior_absent = 0.9;
-    a.windows = {window(50.0f, confident)};
-    // B measured every ion at the run's prior (no information either way).
-    b.windows = {window(50.4f, std::vector<float>(cls.ions.size(), 0.9f))};
-    c.windows = {window(60.0f, nothing)};
-    d.windows = {window(49.8f, nothing), window(50.2f, nothing)};
-    for (RunInference* r : {&a, &b, &c, &d})
-      for (auto& w : r->windows) w.posterior = windowPosteriors(w.peakgroup_pep, cls, w.ion_pep, 0.6);
-    std::vector<RunInference*> runs{&a, &b, &c, &d};
+    // Background: 6 runs x 200 windows of other classes (keys differ) with null-like site and null z, so that the
+    // experiment-level fit has data. Class of interest: one window per run at library RT 50.
+    std::mt19937 rng(11);
+    std::vector<RunInference> runs(6);
+    for (std::size_t r = 0; r < runs.size(); ++r)
+    {
+      RunInference& run = runs[r];
+      run.class_keys.push_back(cls.key);
+      run.class_precursor.push_back(0);
+      for (int k = 0; k < 200; ++k)
+      {
+        run.class_keys.push_back("background" + std::to_string(k));
+        run.class_precursor.push_back(0);
+        WindowInference w;
+        w.isomer_class = static_cast<std::uint32_t>(k + 1);
+        w.peakgroup_pep = 0.01f;
+        w.library_rt = static_cast<float>(10 + k);
+        w.ion_pep.assign(n_ions, 1.0f);
+        w.measured = true;
+        // Half the background site ions are present (z ~ 4), half absent (z ~ N(0, 1)); nulls N(0, 1).
+        for (std::size_t i = 0; i < n_ions; ++i) w.site_z.push_back(static_cast<float>(i % 2 ? normal(rng) : 4.0 + normal(rng)));
+        for (std::size_t i = 0; i < n_null; ++i) w.null_z.push_back(static_cast<float>(normal(rng)));
+        w.posterior = windowPosteriors(w.peakgroup_pep, cls, w.ion_pep, 0.6);
+        run.windows.push_back(w);
+      }
+      // The class of interest: the S4 ion is moderate (z 1.8) in every run, all other ions and nulls are at 0.
+      WindowInference w;
+      w.isomer_class = 0;
+      w.peakgroup_pep = 0.01f;
+      w.library_rt = 50.0f + 0.1f * static_cast<float>(r);
+      w.ion_pep.assign(n_ions, 1.0f);
+      w.measured = true;
+      w.site_z.assign(n_ions, 0.0f);
+      w.site_z[s_ion] = 1.8f;
+      w.null_z.assign(n_null, 0.0f);
+      w.posterior = windowPosteriors(w.peakgroup_pep, cls, w.ion_pep, 0.6);
+      run.windows.push_back(w);
+    }
+    std::unordered_map<std::string, IsomerClass> classes{{cls.key, cls}};
+    for (int k = 0; k < 200; ++k) classes.emplace("background" + std::to_string(k), cls);
+    std::vector<RunInference*> pointers;
+    for (auto& r : runs) pointers.push_back(&r);
     Options options;
     options.align_tolerance = 1.0;
-    const std::unordered_map<std::string, IsomerClass> classes{{cls.key, cls}};
-    const CrossRunSummary summary = transferAcrossRuns(runs, classes, options);
-    require(summary.tolerance == 1.0 && summary.links == 1, "one unambiguous link (A-B): " + std::to_string(summary.links));
-    require(b.windows[0].posterior_xrun[0] > 0.98f, "B receives the S4 ion from A");
-    require(b.windows[0].posterior[0] < 0.6f, "the within-run posterior of B is unchanged");
-    require(c.windows[0].posterior_xrun == c.windows[0].posterior, "C is too far: no transfer");
-    for (const auto& w : d.windows) require(w.posterior_xrun == w.posterior, "D is ambiguous: no transfer");
-    require(a.windows[0].posterior_xrun == a.windows[0].posterior, "A has nothing to receive");
-    require(summary.windows_with_transfer == 1 && summary.transferred_ions == 1, "one window, one ion");
-
-    // A chance low PEP in one run is outweighed when several linked runs measured the ion as absent.
+    const CrossRunSummary summary = transferAcrossRuns(pointers, classes, options);
+    require(summary.fit_site > 0 && summary.fit_null > 0, "experiment-level fit");
+    // Six runs at z 1.8 combine to 1.8 x sqrt(6) = 4.4: the S4 ion becomes evidence in every run.
+    for (auto& r : runs)
     {
-      RunInference x, y1, y2, y3;
-      for (RunInference* r : {&x, &y1, &y2, &y3}) r->class_keys = {cls.key}, r->class_precursor = {0}, r->ion_prior_absent = 0.9;
-      std::vector<float> weak(cls.ions.size(), 0.99f);
-      weak[s_ion] = 0.3f;  // below max_ion_pep in x only
-      x.windows = {window(50.0f, weak)};
-      for (RunInference* r : {&y1, &y2, &y3}) r->windows = {window(50.0f, std::vector<float>(cls.ions.size(), 0.99f))};
-      for (RunInference* r : {&x, &y1, &y2, &y3}) r->windows[0].posterior = windowPosteriors(0.01f, cls, r->windows[0].ion_pep, 0.6);
-      std::vector<RunInference*> group{&x, &y1, &y2, &y3};
-      Options o;
-      o.align_tolerance = 1.0;
-      transferAcrossRuns(group, classes, o);
-      for (RunInference* r : {&y1, &y2, &y3}) require(r->windows[0].posterior_xrun == r->windows[0].posterior, "a weak ion in one run is not transferred");
-      require(x.windows[0].posterior_xrun == x.windows[0].posterior, "native evidence is kept");
+      const auto& w = r.windows.back();
+      require(w.posterior_xrun[0] > 0.9f && w.posterior[0] < 0.6f, "replicated moderate evidence localizes S4: " + std::to_string(w.posterior_xrun[0]));
     }
+    require(summary.links >= 15 && summary.windows_with_transfer >= 6, "links among the six runs");
 
-    // Linked windows above transfer_pep (peak-group PEP) give nothing.
-    b.windows[0].posterior_xrun.clear();
-    options.transfer_pep = 0.005;
-    transferAcrossRuns(runs, classes, options);
-    require(b.windows[0].posterior_xrun == b.windows[0].posterior, "ions above transfer_pep stay");
+    // Without links (tolerance tiny) one run's z 1.8 alone is not enough.
+    for (auto& r : runs)
+      for (auto& w : r.windows) w.posterior_xrun.clear();
+    options.align_tolerance = 0.01;
+    transferAcrossRuns(pointers, classes, options);
+    for (auto& r : runs) require(r.windows.back().posterior_xrun[0] < 0.9f, "a single run's moderate evidence stays weak");
 
-    // Estimated tolerance needs 20 confident values: here there are too few, so no transfer.
+    // Sources above transfer_pep (peak-group PEP) are not used.
+    for (auto& r : runs)
+      for (auto& w : r.windows) w.posterior_xrun.clear();
+    options.align_tolerance = 1.0;
+    options.transfer_pep = 0.001;
+    transferAcrossRuns(pointers, classes, options);
+    for (auto& r : runs) require(r.windows.back().posterior_xrun[0] < 0.9f, "sources above transfer_pep are not used");
+
+    // An unmeasured window without links keeps its within-run posteriors.
+    runs[0].windows.back().measured = false;
+    runs[0].windows.back().library_rt = 500.0f;
+    for (auto& r : runs)
+      for (auto& w : r.windows) w.posterior_xrun.clear();
     options.transfer_pep = 0.5;
-    options.align_tolerance = 0.0;
-    const CrossRunSummary estimated = transferAcrossRuns(runs, classes, options);
-    require(estimated.tolerance == 0.0 && estimated.links == 0, "too few values to estimate the tolerance");
+    transferAcrossRuns(pointers, classes, options);
+    require(runs[0].windows.back().posterior_xrun == runs[0].windows.back().posterior, "no evidence set: within-run posteriors");
   }
   catch (const std::exception& e)
   {

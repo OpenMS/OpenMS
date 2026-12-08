@@ -101,6 +101,14 @@ namespace OpenMS::OpenDIA::IPF
     std::vector<double> nullIons(const std::string& null_sequence, const std::string& target_sequence, int charge,
                                  const std::vector<double>& exclude_mz) const;
 
+    /**
+      @brief The null ions of a class, the same in every run: nullIons() of the class's pseudo-reversed first hypothesis
+      (residues reversed except the C-terminal one, modifications kept on their residues), evenly thinned in m/z to at
+      most max(8, number of site-determining ions).
+      @return Empty for a class without hypotheses.
+    */
+    std::vector<double> classNullIons(const IsomerClass& target, int charge) const;
+
     const PeptidoformOptions& options() const { return options_; }
 
   private:
