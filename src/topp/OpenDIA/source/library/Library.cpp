@@ -25,9 +25,6 @@ namespace OpenMS::OpenDIA
 {
   namespace
   {
-    /// Libraries up to this many transitions are read in an explicit order (as the OpenMS PQP reader).
-    constexpr std::size_t STABLE_ORDER_LIMIT = PQP_STABLE_ORDER_LIMIT;
-
     /// The PQP @p file, opened read-only.
     std::unique_ptr<SqliteConnector> openPQP(const std::string& file)
     {
@@ -88,7 +85,7 @@ namespace OpenMS::OpenDIA
 
   std::string LibraryTransition::getAnnotation() const { return fragmentAnnotation(fragment_type, fragment_nr, fragment_charge); }
 
-  Library readLibrary(const std::string& pqp)
+  Library readLibrary(const std::string& pqp, std::size_t stable_order_limit)
   {
     const auto connection = openPQP(pqp);
     SqliteConnector& d = *connection;
@@ -113,7 +110,7 @@ namespace OpenMS::OpenDIA
       SqliteQuery count(d, detecting ? "SELECT COUNT(*) FROM TRANSITION WHERE DETECTING = 1;" : "SELECT COUNT(*) FROM TRANSITION;");
       if (count.next()) transitions = static_cast<std::size_t>(count.getInt64(0));
     }
-    // The query follows the joins of the OpenMS PQP reader. Only libraries with at most STABLE_ORDER_LIMIT transitions
+    // The query follows the joins of the OpenMS PQP reader. Only libraries with at most stable_order_limit transitions
     // get its explicit ORDER BY, so only for those the row order (and every downstream ordering) matches that reader.
     // Larger libraries are read in SQLite's join order. Unused columns are retained for a consistent query.
     const bool drift_time = d.columnExists("PRECURSOR", "LIBRARY_DRIFT_TIME");
@@ -177,7 +174,7 @@ namespace OpenMS::OpenDIA
              "INNER JOIN PRECURSOR_COMPOUND_MAPPING ON PRECURSOR.ID = PRECURSOR_COMPOUND_MAPPING.PRECURSOR_ID "
              "INNER JOIN COMPOUND ON PRECURSOR_COMPOUND_MAPPING.COMPOUND_ID = COMPOUND.ID " + only_detecting;
     }
-    if (transitions <= STABLE_ORDER_LIMIT) sql += "ORDER BY precursor, product, rt_calibrated, transition_name, group_id ";
+    if (transitions <= stable_order_limit) sql += "ORDER BY precursor, product, rt_calibrated, transition_name, group_id ";
     sql += "; ";
 
     Library lib;

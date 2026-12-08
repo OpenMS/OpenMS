@@ -21,14 +21,18 @@ namespace OpenMS::OpenDIA
 {
   /**
     @brief Read an OpenSWATH TSV library into the Library that readLibrary returns for the PQP which TargetedFileConverter
-    writes from the same TSV: canonical decimal IDs (source precursor IDs as TRAML IDs), detecting fragments only, the
-    decoy flag of the first transition of a precursor, the PQP reader's fragment order. Up to @p stable_order_limit
-    fragments that is its ORDER BY. Above it, readLibrary has no ORDER BY and SQLite returns a TargetedFileConverter PQP
-    in TRANSITION.ID order (the canonical transition ID), so that order is used.
+    writes from the same TSV, as that writer and reader do: canonical decimal IDs (source precursor IDs as TRAML IDs),
+    detecting fragments only, per precursor the precursor m/z of its first transition and the decoy flag of its first
+    detecting transition, the first character of the fragment type, the sorted proteins of the peptide (modified
+    sequence), no peptides without proteins. The fragment order is the PQP reader's: up to @p stable_order_limit
+    fragments its ORDER BY (library RT NULL first). Above it the reader has no ORDER BY, and SQLite returns a
+    TargetedFileConverter PQP by modified sequence, precursor ID and transition ID (non-peptide compounds last), so that
+    order is used. Gene names are not kept (readGeneAnnotations reads them from a PQP only).
     @param[in] tsv The OpenSWATH TSV library.
     @param[in] stable_order_limit The PQP reader's ORDER BY limit (a parameter for tests only).
+    @param[out] gene_precursors If not null, the number of precursors with a gene name other than NA (not kept).
   */
-  Library readTSVLibrary(const std::string& tsv, std::size_t stable_order_limit = PQP_STABLE_ORDER_LIMIT);
+  Library readTSVLibrary(const std::string& tsv, std::size_t stable_order_limit = PQP_STABLE_ORDER_LIMIT, std::size_t* gene_precursors = nullptr);
 
   /// Reader version stored with the Parquet copies of TSV libraries. Change it when readTSVLibrary returns something else.
   inline constexpr const char* TSV_READER_VERSION = "tsv-1";
@@ -48,8 +52,8 @@ namespace OpenMS::OpenDIA
   */
   std::string tsvParquetLibrary(const std::string& tsv, const std::string& fallback_dir, const std::function<void(const std::string&)>& log = {});
 
-  /// The target assays of a PQP and the counts of its target and decoy precursors (readPQPTargets).
-  struct PQPTargets
+  /// The target assays of a library and the counts of its target and decoy precursors (readLibraryTargets).
+  struct LibraryTargets
   {
     Preparation::Assays assays;
     std::size_t target_precursors = 0;
@@ -57,13 +61,15 @@ namespace OpenMS::OpenDIA
   };
 
   /**
-    @brief The targets of the PQP @p pqp (decoy precursors and their transitions dropped, only proteins of targets kept)
-    as OpenDIA assay records. The targets are written to @p scratch_pqp and read back, so they get the canonical IDs and
-    the numeric round trip of the PQP writer (the caller removes @p scratch_pqp).
-    @param[in] pqp The input PQP.
+    @brief The targets of the PQP or OpenSWATH TSV @p library as OpenDIA assay records (-library:decoys predict). A
+    precursor with a decoy detecting transition is a decoy and is dropped. Of the other precursors only target
+    transitions are kept (IPF libraries hold non-detecting decoy transitions on target precursors), and only proteins of
+    targets. The targets are written to @p scratch_pqp and read back, so they get the canonical IDs and the numeric round
+    trip of the PQP writer (a TSV gets the canonical IDs of TargetedFileConverter, the caller removes @p scratch_pqp).
+    @param[in] library The input PQP or TSV.
     @param[in] scratch_pqp A temporary PQP path.
   */
-  PQPTargets readPQPTargets(const std::string& pqp, const std::string& scratch_pqp);
+  LibraryTargets readLibraryTargets(const std::string& library, const std::string& scratch_pqp);
 
   /**
     @brief Write @p assays as the PQP @p pqp (TransitionPQPFile).

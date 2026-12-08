@@ -393,7 +393,7 @@ protected:
     } cleanup{{targets_pqp, partial, partial_key}};
     // The written library has canonical precursor IDs (the output's precursor_id refers to it); sequence, charge and
     // proteins are those of the input.
-    auto targets = OpenDIA::readPQPTargets(lib, targets_pqp);
+    auto targets = OpenDIA::readLibraryTargets(lib, targets_pqp);
     logInfo_("Predicting decoys for " + std::to_string(targets.target_precursors) + " target precursors (" +
              std::to_string(targets.decoys_dropped) + " library decoys dropped)");
     Preparation::PredictionOptions options;
@@ -510,7 +510,7 @@ protected:
       writeLogError_("-fasta_library:survey_only needs -fasta. The survey runs only on a FASTA library.");
       return ILLEGAL_PARAMETERS;
     }
-    if (FileHandler::getTypeByFileName(lib_path) == FileTypes::TSV)
+    if (FileHandler::getTypeByFileName(lib_path) == FileTypes::TSV && getStringOption_("library:decoys") != "predict")
     {
       // An OpenSWATH TSV is read into a Parquet copy, which is the library from then on (the PQP copy contract).
       lib_path = OpenDIA::tsvParquetLibrary(lib_path, out_dir, [this](const std::string& line) { logInfo_(line); });
@@ -609,7 +609,7 @@ protected:
       }
       if (OpenDIA::isParquetLibrary(lib_path))
       {
-        writeLogError_("-library:decoys predict needs a PQP -lib (the prediction format boundary uses the PQP reader/writer).");
+        writeLogError_("-library:decoys predict needs a PQP or OpenSWATH TSV -lib (the prediction format boundary uses the PQP reader/writer).");
         return ILLEGAL_PARAMETERS;
       }
       const std::string cache = getStringOption_("library:decoy_cache");

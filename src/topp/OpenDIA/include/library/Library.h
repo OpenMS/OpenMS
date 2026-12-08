@@ -78,10 +78,13 @@ namespace OpenMS::OpenDIA
 
   /**
     @brief Read a PQP library (read-only SQLite access, the same query and row order as the OpenMS PQP reader).
+    @param[in] pqp The PQP file.
+    @param[in] stable_order_limit Libraries with at most this many fragments get the reader's ORDER BY (a parameter for
+    tests only).
     @throws Exception::FileNotReadable If the file cannot be opened.
     @throws Exception::InvalidValue If required tables are missing.
   */
-  Library readLibrary(const std::string& pqp);
+  Library readLibrary(const std::string& pqp, std::size_t stable_order_limit = PQP_STABLE_ORDER_LIMIT);
 
   /// PRECURSOR.ID to PRECURSOR.TRAML_ID of a PQP file.
   std::unordered_map<std::string, std::string> readPrecursorTraMLIDs(const std::string& pqp);

@@ -12,13 +12,18 @@
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionTSVFile.h>
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <exception>
+#include <optional>
 #include <set>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -127,50 +132,115 @@ namespace OpenMS::OpenDIA
       }
       return result;
     }
+
+    /// A double as a sort key in SQLite's ascending order: NULL (NaN) first, then the numbers. A strict weak order also
+    /// with NaN.
+    std::pair<bool, double> sqliteKey(double value)
+    {
+      return std::isnan(value) ? std::pair<bool, double>{false, 0.0} : std::pair<bool, double>{true, value};
+    }
   } // namespace
 
-  Library readTSVLibrary(const std::string& tsv, std::size_t stable_order_limit)
+  Library readTSVLibrary(const std::string& tsv, std::size_t stable_order_limit, std::size_t* gene_precursors)
   {
     OpenSwath::LightTargetedExperiment exp;
     TransitionTSVFile().convertTSVToTargetedExperiment(tsv.c_str(), FileTypes::TSV, exp);
     const auto source = OpenSwathLibraryIDNormalizer::normalizeSourceIDs(exp);
+    if (gene_precursors != nullptr)
+    {
+      *gene_precursors = static_cast<std::size_t>(std::count_if(exp.compounds.begin(), exp.compounds.end(), [](const auto& c) {
+        return !c.gene_name.empty() && c.gene_name != "NA";
+      }));
+    }
     std::unordered_map<std::string, const OpenSwath::LightCompound*> compound_of;
     for (const auto& c : exp.compounds) compound_of.emplace(c.id, &c);
+    // As the PQP writer: per precursor the precursor m/z of its first transition and the decoy flag of its first
+    // detecting transition (IPF libraries hold non-detecting decoy transitions on target precursors).
+    std::unordered_map<std::string, double> precursor_mz_of;
     std::unordered_map<std::string, bool> decoy_of;
-    for (const auto& t : exp.transitions) decoy_of.emplace(t.peptide_ref, t.getDecoy());
+    for (const auto& t : exp.transitions)
+    {
+      precursor_mz_of.emplace(t.peptide_ref, t.precursor_mz);
+      if (t.isDetectingTransition()) decoy_of.emplace(t.peptide_ref, t.getDecoy());
+    }
+    // As the PQP writer and reader: the proteins of a peptide (modified sequence) are those of all its precursors that
+    // the library lists, sorted and unique. A peptide without proteins has no rows (the reader's protein INNER JOIN).
+    std::unordered_set<std::string> listed;
+    for (const auto& p : exp.proteins) listed.insert(p.id);
+    std::unordered_map<std::string, std::vector<std::string>> proteins_of;
+    for (const auto& c : exp.compounds)
+    {
+      if (!c.isPeptide()) continue;
+      auto& proteins = proteins_of[c.sequence];
+      for (const auto& p : c.protein_refs)
+      {
+        if (listed.contains(p)) proteins.push_back(p);
+      }
+    }
+    for (auto& [sequence, proteins] : proteins_of)
+    {
+      std::sort(proteins.begin(), proteins.end());
+      proteins.erase(std::unique(proteins.begin(), proteins.end()), proteins.end());
+    }
+    const auto included = [&](const OpenSwath::LightCompound& c) { return !c.isPeptide() || !proteins_of.at(c.sequence).empty(); };
     Library lib;
     for (const auto& t : exp.transitions)
     {
-      if (!t.isDetectingTransition()) continue;
+      if (!t.isDetectingTransition() || !included(*compound_of.at(t.peptide_ref))) continue;
       LibraryTransition out;
       out.transition_name = t.transition_name;
       out.peptide_ref = t.peptide_ref;
       out.library_intensity = t.library_intensity;
       out.product_mz = t.product_mz;
-      out.precursor_mz = t.precursor_mz;
+      out.precursor_mz = precursor_mz_of.at(t.peptide_ref);
       out.precursor_im = compound_of.at(t.peptide_ref)->drift_time;
       out.fragment_charge = t.fragment_charge;
       out.fragment_nr = t.fragment_nr;
-      out.fragment_type = normaliseFragmentType(t.getFragmentType());
+      // The PQP writer stores the first character of the type ("b-H2O" becomes "b").
+      const std::string type = t.getFragmentType();
+      out.fragment_type = normaliseFragmentType(type.substr(0, 1));
       out.decoy = decoy_of.at(t.peptide_ref);
       lib.transitions.push_back(std::move(out));
     }
-    // The PQP reader's order: up to the limit its ORDER BY (precursor m/z, product m/z, library RT, transition ID,
-    // precursor ID, integers in the PQP), above it TRANSITION.ID.
+    // The PQP reader's order. Up to the limit its ORDER BY: precursor m/z, product m/z, library RT (NULL first),
+    // transition ID, precursor ID (integers in the PQP). Above it the reader has no ORDER BY. On a TargetedFileConverter
+    // PQP (it always writes GENE rows) SQLite then returns the peptide rows by PEPTIDE.ID (the rank of the modified
+    // sequence), precursor ID and transition ID, and the rows of non-peptide compounds after them (UNION ALL) in
+    // TRANSITION_PRECURSOR_MAPPING order, which is the transition ID order.
     const bool stable = lib.transitions.size() <= stable_order_limit;
-    using Key = std::tuple<double, double, double, long long, long long>;
+    using Key = std::tuple<std::pair<bool, double>, std::pair<bool, double>, std::pair<bool, double>, long long, long long>;
+    using Grouped = std::tuple<bool, std::string_view, long long, long long>;
     std::vector<std::pair<Key, std::size_t>> order;
-    order.reserve(lib.transitions.size());
+    std::vector<std::pair<Grouped, std::size_t>> grouped;
+    if (stable)
+      order.reserve(lib.transitions.size());
+    else
+      grouped.reserve(lib.transitions.size());
     for (std::size_t i = 0; i < lib.transitions.size(); ++i)
     {
       const auto& t = lib.transitions[i];
+      const auto& c = *compound_of.at(t.peptide_ref);
       const long long id = std::stoll(t.transition_name);
-      order.emplace_back(stable ? Key{t.precursor_mz, t.product_mz, compound_of.at(t.peptide_ref)->rt, id, std::stoll(t.peptide_ref)} : Key{0.0, 0.0, 0.0, id, 0}, i);
+      if (stable)
+        order.emplace_back(Key{sqliteKey(t.precursor_mz), sqliteKey(t.product_mz), sqliteKey(c.rt), id, std::stoll(t.peptide_ref)}, i);
+      else
+      {
+        const bool peptide = c.isPeptide();
+        grouped.emplace_back(Grouped{!peptide, peptide ? std::string_view(c.sequence) : std::string_view(), peptide ? std::stoll(t.peptide_ref) : 0, id}, i);
+      }
     }
-    std::sort(order.begin(), order.end());
     std::vector<LibraryTransition> sorted;
-    sorted.reserve(order.size());
-    for (const auto& entry : order) sorted.push_back(std::move(lib.transitions[entry.second]));
+    sorted.reserve(lib.transitions.size());
+    if (stable)
+    {
+      std::sort(order.begin(), order.end());
+      for (const auto& entry : order) sorted.push_back(std::move(lib.transitions[entry.second]));
+    }
+    else
+    {
+      std::sort(grouped.begin(), grouped.end());
+      for (const auto& entry : grouped) sorted.push_back(std::move(lib.transitions[entry.second]));
+    }
     lib.transitions = std::move(sorted);
     // Compounds in the order of their first fragment, TRAML IDs in PRECURSOR (canonical ID) order, as the PQP reader gives them.
     std::unordered_set<std::string> seen;
@@ -184,7 +254,7 @@ namespace OpenMS::OpenDIA
       out.drift_time = c.drift_time;
       out.charge = c.charge;
       out.sequence = c.sequence;
-      out.protein_refs = c.protein_refs;
+      if (c.isPeptide()) out.protein_refs = proteins_of.at(c.sequence);
       lib.compounds.push_back(std::move(out));
     }
     for (const auto& c : exp.compounds) lib.traml_ids.emplace_back(c.id, source.precursor_canonical_to_source.at(c.id));
@@ -203,7 +273,14 @@ namespace OpenMS::OpenDIA
       say("Library: reading " + copy + " (Parquet copy of " + tsv + ")");
       return copy;
     }
-    const Library lib = readTSVLibrary(tsv);
+    std::size_t gene_precursors = 0;
+    const Library lib = readTSVLibrary(tsv, PQP_STABLE_ORDER_LIMIT, &gene_precursors);
+    if (gene_precursors > 0)
+    {
+      OPENMS_LOG_WARN << "Library: " << tsv << " has gene names (" << gene_precursors
+                      << " precursors). OpenDIA reads gene names from a PQP only: the reports have no genes. Convert the TSV with "
+                         "TargetedFileConverter for gene-level output.\n";
+    }
     for (const auto& copy : copies)
     {
       try
@@ -220,17 +297,30 @@ namespace OpenMS::OpenDIA
     throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, copies.back());
   }
 
-  PQPTargets readPQPTargets(const std::string& pqp, const std::string& scratch_pqp)
+  LibraryTargets readLibraryTargets(const std::string& library, const std::string& scratch_pqp)
   {
-    PQPTargets result;
+    LibraryTargets result;
     OpenSwath::LightTargetedExperiment targets;
+    const bool tsv = FileHandler::getTypeByFileName(library) == FileTypes::TSV;
+    // A TSV gets the canonical IDs that TargetedFileConverter gives it (the source precursor IDs become TRAML IDs).
+    std::optional<OpenSwathLibraryIDNormalizer::SourceIDMapping> source_ids;
     {
       OpenSwath::LightTargetedExperiment all;
-      TransitionPQPFile().convertPQPToTargetedExperiment(pqp.c_str(), all);
+      if (tsv)
+      {
+        TransitionTSVFile().convertTSVToTargetedExperiment(library.c_str(), FileTypes::TSV, all);
+        source_ids = OpenSwathLibraryIDNormalizer::normalizeSourceIDs(all);
+      }
+      else
+      {
+        TransitionPQPFile().convertPQPToTargetedExperiment(library.c_str(), all);
+      }
+      // A decoy precursor has a decoy detecting transition (IPF libraries hold non-detecting decoy transitions on target
+      // precursors). Only target transitions are kept.
       std::set<std::string> decoy_ids;
       for (const auto& t : all.transitions)
       {
-        if (t.getDecoy()) decoy_ids.insert(t.peptide_ref);
+        if (t.getDecoy() && t.isDetectingTransition()) decoy_ids.insert(t.peptide_ref);
       }
       for (auto& c : all.compounds)
       {
@@ -238,7 +328,7 @@ namespace OpenMS::OpenDIA
       }
       for (auto& t : all.transitions)
       {
-        if (!t.getDecoy()) targets.transitions.push_back(std::move(t));
+        if (!t.getDecoy() && !decoy_ids.contains(t.peptide_ref)) targets.transitions.push_back(std::move(t));
       }
       std::set<std::string> used;
       for (const auto& c : targets.compounds) used.insert(c.protein_refs.begin(), c.protein_refs.end());
@@ -249,7 +339,7 @@ namespace OpenMS::OpenDIA
       result.decoys_dropped = decoy_ids.size();
       result.target_precursors = targets.compounds.size();
     }
-    TransitionPQPFile().convertLightTargetedExperimentToPQP(scratch_pqp.c_str(), targets);
+    TransitionPQPFile().convertLightTargetedExperimentToPQP(scratch_pqp.c_str(), targets, source_ids ? &*source_ids : nullptr);
     targets = OpenSwath::LightTargetedExperiment();
     // Preserve the canonical-ID and numeric round trip of the previous preparation path.
     TransitionPQPFile().convertPQPToTargetedExperiment(scratch_pqp.c_str(), targets);
