@@ -367,9 +367,62 @@ int main(int argc, char** argv)
       }
       require(large.compounds.size() == from_text.compounds.size() && large.traml_ids == from_text.traml_ids, "TSV above the limit compounds");
     }
+    // The command line's Parquet copy: the copy contract of the PQP.
+    const fs::path out = dir / "out";
+    fs::create_directories(out);
     const std::string copy = tsv.string() + ".opendia.parquet";
-    writeParquetLibrary(from_text, copy);
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("wrote Parquet copy") != std::string::npos,
+            "TSV copy not written");
     requireEqual(expected, readParquetLibrary(copy), "Parquet copy of the TSV");
+    const auto written = fs::last_write_time(copy);
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("reading " + copy) != std::string::npos &&
+              fs::last_write_time(copy) == written,
+            "TSV copy not reused");
+    // A different TSV with an older modification time (cp -p, rsync -t): the copy is rewritten from it.
+    const fs::path other = dir / "other.tsv";
+    {
+      std::ifstream in(tsv);
+      std::ofstream half(other, std::ios::trunc);
+      std::vector<std::string> rows;
+      for (std::string row; std::getline(in, row);) rows.push_back(row);
+      for (std::size_t i = 0; i <= rows.size() / 2; ++i) half << rows[i] << '\n';
+    }
+    fs::rename(other, tsv);
+    fs::last_write_time(tsv, written - std::chrono::hours(1));
+    const Library smaller = readTSVLibrary(tsv.string());
+    require(smaller.transitions.size() < expected.transitions.size(), "different TSV");
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("wrote Parquet copy") != std::string::npos,
+            "older replaced TSV reused the copy");
+    requireEqual(smaller, readParquetLibrary(copy), "copy of the replaced TSV");
+    // A damaged copy is replaced.
+    std::ofstream(copy, std::ios::trunc) << "damaged";
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("wrote Parquet copy") != std::string::npos,
+            "damaged TSV copy not replaced");
+    requireEqual(smaller, readParquetLibrary(copy), "replaced TSV copy");
+    // A read-only directory: the copy goes to the fallback directory and is reused from there.
+    const fs::path locked = dir / "locked_tsv";
+    fs::create_directories(locked);
+    fs::copy_file(tsv, locked / "library.tsv");
+    fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
+    if (!std::ofstream((locked / "probe").string()).good())
+    {
+      const std::string fallback = (out / "library.tsv.opendia.parquet").string();
+      log.clear();
+      require(tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record) == fallback && fs::exists(fallback) &&
+                !fs::exists(locked / "library.tsv.opendia.parquet"),
+              "TSV copy not in the fallback directory");
+      require(log.size() == 2 && log[0].find("no Parquet copy written") != std::string::npos, "read-only TSV directory not reported");
+      requireEqual(smaller, readParquetLibrary(fallback), "fallback TSV copy");
+      log.clear();
+      require(tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record) == fallback && log.size() == 1 &&
+                log[0].find("reading " + fallback) != std::string::npos,
+              "fallback TSV copy not reused");
+    }
+    fs::permissions(locked, fs::perms::owner_all);
   }
 
   // An unwritable directory: the PQP is read, no copy is made.

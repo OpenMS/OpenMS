@@ -245,8 +245,9 @@ protected:
 
     registerInputFileList_("in", "<files>", {}, "DIA runs (Thermo raw, mzML, ...)");
     registerInputFile_("lib", "<file>", "", "Library (PQP, OpenSWATH TSV or OpenDIA .parquet) with decoys named DECOY_<target TRAML_ID> (search fragments, "
-                       "up to 6 per precursor). A PQP is converted once to <stem>.opendia.parquet next to it, a TSV to <file>.opendia.parquet. "
-                       "Later runs read the Parquet copy instead. Gene annotations are read from a PQP only. "
+                       "up to 6 per precursor). A PQP is converted once to <stem>.opendia.parquet next to it, a TSV to <file>.opendia.parquet "
+                       "(in out_dir if the directory of the TSV is not writable). Later runs read the Parquet copy while the source keeps its "
+                       "size and modification time. Gene annotations are read from a PQP only. "
                        "Either -lib or -fasta", false);
     setValidFormats_("lib", {"pqp", "tsv", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
@@ -643,15 +644,8 @@ protected:
     }
     if (FileHandler::getTypeByFileName(lib_path) == FileTypes::TSV)
     {
-      // An OpenSWATH TSV is read once into <file>.opendia.parquet next to it (again when the TSV is newer), which is the
-      // library from then on.
-      const std::string parquet = lib_path + ".opendia.parquet";
-      if (!std::filesystem::exists(parquet) || std::filesystem::last_write_time(parquet) < std::filesystem::last_write_time(lib_path))
-      {
-        logInfo_("Library: converting " + lib_path + " to " + parquet);
-        OpenDIA::writeParquetLibrary(OpenDIA::readTSVLibrary(lib_path), parquet);
-      }
-      lib_path = parquet;
+      // An OpenSWATH TSV is read into a Parquet copy, which is the library from then on (the PQP copy contract).
+      lib_path = OpenDIA::tsvParquetLibrary(lib_path, out_dir, [this](const std::string& line) { logInfo_(line); });
     }
     OpenDIA::FastaLibraryOptions fasta_options;
     OpenDIA::FastaLibraryPaths fasta_paths;

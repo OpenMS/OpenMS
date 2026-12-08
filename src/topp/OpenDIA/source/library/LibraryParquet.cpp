@@ -285,6 +285,30 @@ namespace OpenMS::OpenDIA
     return from_path(p.parent_path() / to_path(from_path(p.stem()) + ".opendia.parquet"));
   }
 
+  LibrarySourceKey librarySourceKey(const std::string& source)
+  {
+    return sourceKey(source);
+  }
+
+  bool isCurrentParquetCopy(const std::string& copy, const LibrarySourceKey& source_key, const std::string& reader_version)
+  {
+    const auto metadata = readParquetLibraryMetadata(copy);
+    const auto has = [&](const char* key, const std::string& value)
+    {
+      const auto it = metadata.find(key);
+      return it != metadata.end() && it->second == value;
+    };
+    return has(FORMAT_KEY, FORMAT_VALUE) && has(SCHEMA_KEY, SCHEMA_VALUE) && has(READER_KEY, reader_version) &&
+           has(SOURCE_SIZE_KEY, source_key.first) && has(SOURCE_MTIME_KEY, source_key.second);
+  }
+
+  void writeParquetCopy(const Library& library, const std::string& copy, const std::string& source, const LibrarySourceKey& source_key,
+                        const std::string& reader_version)
+  {
+    writeParquetLibrary(library, copy, {{SOURCE_SIZE_KEY, source_key.first}, {SOURCE_MTIME_KEY, source_key.second}, {READER_KEY, reader_version},
+                                        {"opendia.source.path", from_path(std::filesystem::absolute(to_path(source)))}});
+  }
+
   void writeParquetLibrary(const Library& library, const std::string& path, const std::vector<std::pair<std::string, std::string>>& metadata)
   {
     // Precursor index (first position in traml_ids) and compound of every precursor ID.
@@ -696,15 +720,8 @@ namespace OpenMS::OpenDIA
     if (isParquetLibrary(path)) return visitParquetLibrary(path, visitor);
 
     const std::string cache = parquetCachePath(path);
-    const auto [size, mtime] = sourceKey(path);
-    const auto metadata = readParquetLibraryMetadata(cache);
-    const auto has = [&](const char* key, const std::string& value)
-    {
-      const auto it = metadata.find(key);
-      return it != metadata.end() && it->second == value;
-    };
-    if (has(FORMAT_KEY, FORMAT_VALUE) && has(SCHEMA_KEY, SCHEMA_VALUE) && has(READER_KEY, READER_VALUE) && has(SOURCE_SIZE_KEY, size) &&
-        has(SOURCE_MTIME_KEY, mtime))
+    const auto key = sourceKey(path);
+    if (isCurrentParquetCopy(cache, key, READER_VALUE))
     {
       try
       {
@@ -725,8 +742,7 @@ namespace OpenMS::OpenDIA
       const auto start = std::chrono::steady_clock::now();
       try
       {
-        writeParquetLibrary(lib, cache, {{SOURCE_SIZE_KEY, size}, {SOURCE_MTIME_KEY, mtime}, {READER_KEY, READER_VALUE},
-                                         {"opendia.source.path", from_path(std::filesystem::absolute(to_path(path)))}});
+        writeParquetCopy(lib, cache, path, key, READER_VALUE);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         say("Library: wrote Parquet copy " + cache + " (" + std::to_string(std::filesystem::file_size(to_path(cache)) >> 20) + " MiB in " +
             std::to_string(static_cast<long>(seconds + 0.5)) + " s); later runs read it instead of the PQP");
@@ -746,15 +762,8 @@ namespace OpenMS::OpenDIA
     {
       // Without a usable Parquet copy the PQP is read into a Library anyway: return it instead of rebuilding it.
       const std::string cache = parquetCachePath(path);
-      const auto [size, mtime] = sourceKey(path);
-      const auto metadata = readParquetLibraryMetadata(cache);
-      const auto has = [&](const char* key, const std::string& value)
-      {
-        const auto it = metadata.find(key);
-        return it != metadata.end() && it->second == value;
-      };
-      if (!(has(FORMAT_KEY, FORMAT_VALUE) && has(SCHEMA_KEY, SCHEMA_VALUE) && has(READER_KEY, READER_VALUE) && has(SOURCE_SIZE_KEY, size) &&
-            has(SOURCE_MTIME_KEY, mtime)))
+      const auto key = sourceKey(path);
+      if (!isCurrentParquetCopy(cache, key, READER_VALUE))
       {
         const auto say = [&](const std::string& line) { if (log) log(line); };
         Library lib = readLibrary(path);
@@ -762,8 +771,7 @@ namespace OpenMS::OpenDIA
         const auto start = std::chrono::steady_clock::now();
         try
         {
-          writeParquetLibrary(lib, cache, {{SOURCE_SIZE_KEY, size}, {SOURCE_MTIME_KEY, mtime}, {READER_KEY, READER_VALUE},
-                                           {"opendia.source.path", from_path(std::filesystem::absolute(to_path(path)))}});
+          writeParquetCopy(lib, cache, path, key, READER_VALUE);
           const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
           say("Library: wrote Parquet copy " + cache + " (" + std::to_string(std::filesystem::file_size(to_path(cache)) >> 20) + " MiB in " +
               std::to_string(static_cast<long>(seconds + 0.5)) + " s); later runs read it instead of the PQP");

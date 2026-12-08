@@ -211,6 +211,26 @@ namespace OpenMS::OpenDIA
   /// The Parquet copy readAnyLibrary uses for the PQP @p pqp: \<directory\>/\<stem\>.opendia.parquet.
   std::string parquetCachePath(const std::string& pqp);
 
+  /// Size and modification time (ns) of a library source file: the key of its Parquet copy. Take it before the source is
+  /// read, so a change during the read makes the copy stale.
+  using LibrarySourceKey = std::pair<std::string, std::string>;
+  LibrarySourceKey librarySourceKey(const std::string& source);
+
+  /**
+    @brief True if @p copy is an OpenDIA Parquet library that writeParquetCopy wrote from a source with @p source_key
+    (size and modification time) by the reader @p reader_version, in the format and schema of this build. A missing or
+    damaged copy (no readable footer) is not current.
+  */
+  bool isCurrentParquetCopy(const std::string& copy, const LibrarySourceKey& source_key, const std::string& reader_version);
+
+  /**
+    @brief writeParquetLibrary of @p library (read from @p source with @p source_key by the reader @p reader_version) to
+    @p copy, with the source metadata that isCurrentParquetCopy checks.
+    @throws Exception::FileNotWritable If the file cannot be written.
+  */
+  void writeParquetCopy(const Library& library, const std::string& copy, const std::string& source, const LibrarySourceKey& source_key,
+                        const std::string& reader_version);
+
   /// One library fragment as streamed by visitParquetLibrary / visitAnyLibrary (the fields of LibraryTransition).
   struct FragmentView
   {

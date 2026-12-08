@@ -12,8 +12,13 @@
 
 #include <OpenMS/ANALYSIS/OPENSWATH/OpenSwathLibraryIDNormalizer.h>
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionTSVFile.h>
+#include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
+#include <array>
+#include <exception>
+#include <functional>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -92,5 +97,50 @@ namespace OpenMS::OpenDIA
     }
     for (const auto& c : exp.compounds) lib.traml_ids.emplace_back(c.id, source.precursor_canonical_to_source.at(c.id));
     return lib;
+  }
+
+  /// Reader version stored with the Parquet copies of TSV libraries. Change it when readTSVLibrary returns something else.
+  inline constexpr const char* TSV_READER_VERSION = "tsv-1";
+
+  /**
+    @brief The OpenDIA Parquet library for the OpenSWATH TSV @p tsv, with the copy contract of the PQP (readAnyLibrary).
+
+    The copy is \<tsv\>.opendia.parquet next to the TSV, or \<fallback_dir\>/\<file name\>.opendia.parquet if that
+    directory is not writable. A copy is used only while it is current (isCurrentParquetCopy: the size and modification
+    time of the TSV, TSV_READER_VERSION, a readable footer). Otherwise the TSV is read and the copy is written again
+    (atomically, as writeParquetLibrary). @p log receives one line per decision.
+    @param[in] tsv The OpenSWATH TSV library.
+    @param[in] fallback_dir A writable directory (the output directory).
+    @param[in] log Log callback.
+    @return The path of the current Parquet copy.
+    @throws Exception::FileNotWritable If no copy can be written.
+  */
+  inline std::string tsvParquetLibrary(const std::string& tsv, const std::string& fallback_dir, const std::function<void(const std::string&)>& log = {})
+  {
+    const auto say = [&](const std::string& line) { if (log) log(line); };
+    const std::array<std::string, 2> copies{tsv + ".opendia.parquet",
+                                            from_path(to_path(fallback_dir) / to_path(from_path(to_path(tsv).filename()) + ".opendia.parquet"))};
+    const LibrarySourceKey key = librarySourceKey(tsv);
+    for (const auto& copy : copies)
+    {
+      if (!isCurrentParquetCopy(copy, key, TSV_READER_VERSION)) continue;
+      say("Library: reading " + copy + " (Parquet copy of " + tsv + ")");
+      return copy;
+    }
+    const Library lib = readTSVLibrary(tsv);
+    for (const auto& copy : copies)
+    {
+      try
+      {
+        writeParquetCopy(lib, copy, tsv, key, TSV_READER_VERSION);
+        say("Library: wrote Parquet copy " + copy + " of " + tsv + "; later runs read it while the TSV keeps its size and modification time");
+        return copy;
+      }
+      catch (const std::exception& e)
+      {
+        say("Library: no Parquet copy written to " + copy + " (" + e.what() + ")");
+      }
+    }
+    throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, copies.back());
   }
 } // namespace OpenMS::OpenDIA
