@@ -40,10 +40,11 @@ namespace OpenMS::OpenDIA
   /**
     @brief The OpenDIA Parquet library for the OpenSWATH TSV @p tsv, with the copy contract of the PQP (readAnyLibrary).
 
-    The copy is \<tsv\>.opendia.parquet next to the TSV, or \<fallback_dir\>/\<file name\>.opendia.parquet if that
-    directory is not writable. A copy is used only while it is current (isCurrentParquetCopy: the size and modification
-    time of the TSV, TSV_READER_VERSION, a readable footer; for the fallback copy also the path of the TSV). Otherwise the
-    TSV is read and the copy is written again (atomically, as writeParquetLibrary). @p log receives one line per decision.
+    The copy is \<tsv\>.opendia.parquet next to the TSV, or \<fallback_dir\>/\<file name\>.\<hash of the TSV path\>.opendia.parquet
+    if that directory is not writable (TSVs with the same file name do not share it). A copy is used only while it is
+    current (isCurrentParquetCopy: the size and modification time of the TSV, TSV_READER_VERSION, a readable footer).
+    Otherwise the TSV is read and the copy is written again (atomically, as writeParquetLibrary). @p log receives one line
+    per decision.
     @param[in] tsv The OpenSWATH TSV library.
     @param[in] fallback_dir A writable directory (the output directory).
     @param[in] log Log callback.

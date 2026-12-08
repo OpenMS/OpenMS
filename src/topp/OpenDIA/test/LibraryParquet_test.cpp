@@ -474,10 +474,11 @@ int main(int argc, char** argv)
     fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
     if (!std::ofstream((locked / "probe").string()).good())
     {
-      const std::string fallback = (out / "library.tsv.opendia.parquet").string();
       log.clear();
-      require(tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record) == fallback && fs::exists(fallback) &&
-                !fs::exists(locked / "library.tsv.opendia.parquet"),
+      const std::string fallback = tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record);
+      const std::string name = fs::path(fallback).filename().string();
+      require(fs::path(fallback).parent_path() == out && name.starts_with("library.tsv.") && name.ends_with(".opendia.parquet") &&
+                fs::exists(fallback) && !fs::exists(locked / "library.tsv.opendia.parquet"),
               "TSV copy not in the fallback directory");
       require(log.size() == 2 && log[0].find("no Parquet copy written") != std::string::npos, "read-only TSV directory not reported");
       requireEqual(smaller, readParquetLibrary(fallback), "fallback TSV copy");
@@ -485,17 +486,22 @@ int main(int argc, char** argv)
       require(tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record) == fallback && log.size() == 1 &&
                 log[0].find("reading " + fallback) != std::string::npos,
               "fallback TSV copy not reused");
-      // A TSV with the same file name, size and modification time in another read-only directory: its fallback copy
-      // is not the copy of the first TSV.
+      // A TSV with the same file name, size and modification time in another read-only directory gets its own fallback
+      // copy. The copy of the first TSV stays and is reused.
       const fs::path locked2 = dir / "locked_tsv2";
       fs::create_directories(locked2);
       fs::copy_file(locked / "library.tsv", locked2 / "library.tsv");
       fs::last_write_time(locked2 / "library.tsv", fs::last_write_time(locked / "library.tsv"));
       fs::permissions(locked2, fs::perms::owner_read | fs::perms::owner_exec);
       log.clear();
-      require(tsvParquetLibrary((locked2 / "library.tsv").string(), out.string(), record) == fallback && log.size() == 2 &&
+      const std::string fallback2 = tsvParquetLibrary((locked2 / "library.tsv").string(), out.string(), record);
+      require(fallback2 != fallback && fs::path(fallback2).parent_path() == out && log.size() == 2 &&
                 log[1].find("wrote Parquet copy") != std::string::npos,
               "fallback copy of another TSV reused");
+      log.clear();
+      require(tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record) == fallback && log.size() == 1 &&
+                log[0].find("reading " + fallback) != std::string::npos,
+              "fallback copy replaced by the copy of another TSV");
       fs::permissions(locked2, fs::perms::owner_all);
     }
     fs::permissions(locked, fs::perms::owner_all);

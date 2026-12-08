@@ -226,12 +226,9 @@ namespace OpenMS::OpenDIA
   */
   bool isCurrentParquetCopy(const std::string& copy, const LibrarySourceKey& source_key, const std::string& reader_version);
 
-  /// Footer key of a Parquet copy that holds the absolute path of its source (writeParquetCopy).
-  inline constexpr const char* PARQUET_SOURCE_PATH_KEY = "opendia.source.path";
-
   /**
     @brief writeParquetLibrary of @p library (read from @p source with @p source_key by the reader @p reader_version) to
-    @p copy, with the source metadata that isCurrentParquetCopy checks and the absolute path of @p source.
+    @p copy, with the source metadata that isCurrentParquetCopy checks.
     @throws Exception::FileNotWritable If the file cannot be written.
   */
   void writeParquetCopy(const Library& library, const std::string& copy, const std::string& source, const LibrarySourceKey& source_key,

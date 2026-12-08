@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <library/openswath/OpenSwathFormats.h>
+#include <scoring/Scorer.h>
 
 #include <OpenMS/ANALYSIS/OPENSWATH/OpenSwathLibraryIDNormalizer.h>
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
@@ -268,16 +269,16 @@ namespace OpenMS::OpenDIA
   std::string tsvParquetLibrary(const std::string& tsv, const std::string& fallback_dir, const std::function<void(const std::string&)>& log, bool rebuild)
   {
     const auto say = [&](const std::string& line) { if (log) log(line); };
-    const std::array<std::string, 2> copies{tsv + ".opendia.parquet",
-                                            from_path(to_path(fallback_dir) / to_path(from_path(to_path(tsv).filename()) + ".opendia.parquet"))};
+    // The fallback copy name holds a hash of the TSV path, so TSVs with the same file name never share a fallback copy.
+    const std::string source_path = from_path(std::filesystem::absolute(to_path(tsv)).lexically_normal());
+    const std::array<std::string, 2> copies{
+      tsv + ".opendia.parquet",
+      from_path(to_path(fallback_dir) / to_path(from_path(to_path(tsv).filename()) + "." + std::to_string(CrossFitScorer::fnv1a(source_path)) +
+                                                ".opendia.parquet"))};
     const LibrarySourceKey key = librarySourceKey(tsv);
-    // The fallback copy is named after the file name only: it must also come from this TSV (path).
-    const std::string source_path = from_path(std::filesystem::absolute(to_path(tsv)));
-    for (std::size_t i = 0; i < copies.size() && !rebuild; ++i)
+    for (const auto& copy : copies)
     {
-      const std::string& copy = copies[i];
-      if (!isCurrentParquetCopy(copy, key, TSV_READER_VERSION)) continue;
-      if (i > 0 && readParquetLibraryMetadata(copy)[PARQUET_SOURCE_PATH_KEY] != source_path) continue;
+      if (rebuild || !isCurrentParquetCopy(copy, key, TSV_READER_VERSION)) continue;
       say("Library: reading " + copy + " (Parquet copy of " + tsv + ")");
       return copy;
     }
