@@ -8,6 +8,7 @@
 #include <OpenMS/CHEMISTRY/RNAProductShuffler.h>
 
 #include <OpenMS/CHEMISTRY/Ribonucleotide.h>
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
 #include <algorithm>
@@ -51,24 +52,25 @@ namespace
 RNAProductShuffler::RNAProductShuffler(const DigestionEnzymeRNA& enzyme, Size min_length, std::uint64_t seed) :
   min_length_(min_length), seed_(seed)
 {
+  if (enzyme.getName() == EnzymaticDigestion::UnspecificCleavage)
+  {
+    throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                     "Products of '" + enzyme.getName() + "' overlap and cannot be shuffled one by one");
+  }
   digestor_.setEnzyme(&enzyme);
   digestor_.setMissedCleavages(0);
-  StringList patterns, before;
-  StringUtils::split(enzyme.getCutsAfterRegEx(), ',', patterns);
-  StringUtils::split(enzyme.getCutsBeforeRegEx(), ',', before);
-  patterns.insert(patterns.end(), before.begin(), before.end());
-  for (const std::string& pattern : patterns)
-  {
-    if (pattern.empty()) continue;
-    std::regex regex(pattern);
-    // a pattern that matches every canonical nucleotide (e.g. ".*") does not single out cleavage residues
-    bool matches_all = true;
-    for (const char* code : {"A", "C", "G", "U"})
-    {
-      if (!std::regex_search(code, regex)) matches_all = false;
-    }
-    if (!matches_all) fixed_patterns_.push_back(regex);
-  }
+  // number of residues that a cleavage site reads on one side ('.*' reads nothing)
+  auto context = [](const std::string& regexes) -> Size {
+    StringList patterns;
+    StringUtils::split(regexes, ',', patterns);
+    const bool reads = std::any_of(patterns.begin(), patterns.end(), [](const std::string& p) { return !p.empty() && p != ".*"; });
+    return reads ? patterns.size() : 0;
+  };
+  const Size after = context(enzyme.getCutsAfterRegEx()), before = context(enzyme.getCutsBeforeRegEx());
+  // Fixing these keeps the cleavage sites at both ends of a product, and a new site that reads residues of a neighboring
+  // product cannot arise. New sites inside the product are rejected in shuffleProduct().
+  fixed_head_ = (after > 0 ? after - 1 : 0) + before;
+  fixed_tail_ = std::max<Size>(1, after + (before > 0 ? before - 1 : 0));
 }
 
 std::string RNAProductShuffler::key(const NASequence& oligo)
@@ -79,20 +81,27 @@ std::string RNAProductShuffler::key(const NASequence& oligo)
   return copy.toString();
 }
 
-bool RNAProductShuffler::isFixed(const Ribonucleotide& residue) const
-{
-  for (const auto& regex : fixed_patterns_)
-  {
-    if (std::regex_search(residue.getCode(), regex)) return true;
-  }
-  return false;
-}
-
 std::vector<NASequence> RNAProductShuffler::products_(const NASequence& sequence) const
 {
   std::vector<NASequence> products;
   digestor_.digest(sequence, products);
   return products;
+}
+
+std::vector<Size> RNAProductShuffler::movable_(const NASequence& product) const
+{
+  std::vector<bool> fixed(product.size(), false);
+  for (const auto& [start, length] : digestor_.getFragmentPositions(product))
+  {
+    std::fill_n(fixed.begin() + start, std::min(fixed_head_, length), true);
+    std::fill_n(fixed.begin() + start + length - std::min(fixed_tail_, length), std::min(fixed_tail_, length), true);
+  }
+  std::vector<Size> movable;
+  for (Size i = 0; i < product.size(); ++i)
+  {
+    if (!fixed[i] && (product[i]->getTermSpecificity() == Ribonucleotide::ANYWHERE)) movable.push_back(i);
+  }
+  return movable;
 }
 
 std::vector<std::string> RNAProductShuffler::productKeys(const std::string& sequence, Size missed_cleavages) const
@@ -117,12 +126,9 @@ std::optional<NASequence> RNAProductShuffler::shuffleProduct(const NASequence& p
                                                                 const std::function<bool(const std::string&)>& forbidden,
                                                                 Size max_tries, Size skip) const
 {
-  std::vector<Size> movable;
-  for (Size i = 0; i + 1 < product.size(); ++i)
-  {
-    if (!isFixed(*product[i])) movable.push_back(i);
-  }
+  const std::vector<Size> movable = movable_(product);
   if (movable.size() < 2) return std::nullopt;
+  const auto cleavage = digestor_.getFragmentPositions(product);
   const std::string original = key(product);
   SplitMix64_ rng{hash_(seed_, original)};
   std::set<std::string> seen; // a skipped shuffle does not count twice
@@ -138,6 +144,7 @@ std::optional<NASequence> RNAProductShuffler::shuffleProduct(const NASequence& p
     for (Size i = 0; i < movable.size(); ++i) shuffled[movable[i]] = residues[i];
     const std::string shuffled_key = key(shuffled);
     if ((shuffled_key == original) || forbidden(shuffled_key) || used_.count(shuffled_key) || !seen.insert(shuffled_key).second) continue;
+    if (digestor_.getFragmentPositions(shuffled) != cleavage) continue; // a new cleavage site
     if (skip == 0) return shuffled;
     --skip;
   }
@@ -152,23 +159,6 @@ std::vector<std::string> RNAProductShuffler::failedProducts() const
     if (choice.active && !choice.replacement && (choice.product.size() >= min_length_)) failed.push_back(product_key);
   }
   return failed;
-}
-
-void RNAProductShuffler::assign_(Choice_& choice, const std::function<bool(const std::string&)>& forbidden)
-{
-  const bool searched_alone = choice.product.size() >= min_length_;
-  if (searched_alone && choice.replacement) used_.erase(key(*choice.replacement));
-  std::optional<NASequence> shuffled =
-    shuffleProduct(choice.product, searched_alone ? forbidden : [](const std::string&) { return false; }, max_tries_, choice.skip);
-  if (shuffled)
-  {
-    choice.replacement = std::move(shuffled);
-  }
-  else
-  {
-    choice.exhausted = true; // keep the previous replacement (if any)
-  }
-  if (searched_alone && choice.replacement) used_.insert(key(*choice.replacement));
 }
 
 std::vector<std::string> RNAProductShuffler::rewrite(const std::vector<std::string>& sequences,
@@ -193,9 +183,7 @@ std::vector<std::string> RNAProductShuffler::rewrite(const std::vector<std::stri
       if (pos == choices_.end())
       {
         Choice_ choice;
-        Size movable = 0;
-        for (Size i = 0; i + 1 < product.size(); ++i) movable += !isFixed(*product[i]);
-        choice.movable = movable >= 2;
+        choice.movable = movable_(product).size() >= 2;
         choice.product = std::move(product);
         choices_.emplace(product_key, std::move(choice));
       }
@@ -205,6 +193,7 @@ std::vector<std::string> RNAProductShuffler::rewrite(const std::vector<std::stri
   }
 
   // first choice of every product, in the order of first appearance
+  auto none = [](const std::string&) { return false; };
   for (const Parsed& p : parsed)
   {
     for (const std::string& product_key : p.keys)
@@ -212,8 +201,12 @@ std::vector<std::string> RNAProductShuffler::rewrite(const std::vector<std::stri
       Choice_& choice = choices_[product_key];
       if (choice.decided) continue;
       choice.decided = true;
-      choice.active = (choice.product.size() >= min_length_) ? select(product_key) : shuffle_short;
-      if (choice.active) assign_(choice, forbidden);
+      const bool searched_alone = choice.product.size() >= min_length_;
+      choice.active = searched_alone ? select(product_key) : shuffle_short;
+      if (!choice.active) continue;
+      // a product that is not searched on its own is checked only as part of the combinations below
+      choice.replacement = shuffleProduct(choice.product, searched_alone ? forbidden : none, max_tries_);
+      if (searched_alone && choice.replacement) used_.insert(key(*choice.replacement));
     }
   }
 
@@ -325,7 +318,6 @@ std::vector<std::string> RNAProductShuffler::rewrite(const std::vector<std::stri
           best = candidate;
         }
       };
-      auto none = [](const std::string&) { return false; };
       for (Size skip = 0; skip < candidates_per_product; ++skip)
       {
         auto candidate = shuffleProduct(choice.product, searched_alone ? forbidden : none, max_tries_, skip);

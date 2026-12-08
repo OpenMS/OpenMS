@@ -1,4 +1,4 @@
-# Checks the output of DecoyDatabase -type RNA -method shuffle_products -enzyme RNase_T1 (oligos: cut after G).
+# Checks the output of DecoyDatabase -type RNA -method shuffle_products -rnase RNase_T1 (oligos: cut after G).
 # Usage: cmake -DIN=<target+decoy FASTA> -DMIN_LENGTH=<n> [-DMISSED=<n>] [-DBLACKLIST=<FASTA>] [-DEXPECT_DECOY_OLIGO=<oligo>] -P <this file>
 #  - every decoy has its target's length, G positions and terminal phosphates (cleavage sites in place)
 #  - balance: as many distinct decoy oligos (>= MIN_LENGTH) as distinct target oligos

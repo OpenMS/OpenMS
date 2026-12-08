@@ -46,8 +46,16 @@ Per run:
      windows. The scorer is a small network with a decoy-whitened readout and two self-training rounds, then one window
      per precursor, decoy-tail calibrated scores and pooled paired target-decoy q-values.
    - Sibling rescoring: the sibling features are computed from those out-of-fold scores and the network scores again.
-   - Hard-negative GBM rescoring: three cross-fitted histogram gradient boosting rounds on the final features, trained
-     on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors. Its scores and q-values are final.
+   - Hard-negative GBM rescoring: up to five cross-fitted histogram gradient boosting rounds on the final features,
+     trained on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors of each fold. Each fold has
+     its own model, so targets and decoys compete inside each fold (q = (D + 1) / T per fold), not across folds, and the
+     hard decoys are also selected inside each fold. The rounds form one chain with a fixed number of rounds: no round
+     is chosen by its target count, because that would select on the statistic that gives the q-values. Only a
+     degenerate round (no split, no training rows or one held-out score in a fold) stops the chain at the round
+     before. The chain is cross-fitted but not nested: from round 2 on, a fold's model depends on its own decoys
+     through the labels of the other folds.
+     The scores are on the per-fold decoy tail scale (comparable across folds), the q-values come from the competition
+     inside each fold. Both are final.
 7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed
    q ≤ 0.01. `-report:q` does not change this cut. Then steps 2-6 run again with corrected RTs and a narrower RT
    window (`-calibration:no_rt_refine` skips it, about half the wall time). The second pass adds four claim-competition
@@ -86,7 +94,9 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    rules of step 5. The survey library holds the top 6 fragments (the survey searches them), and
    `<survey library>.fragments.parquet` the next ones up to `-fasta_library:fragments`. Up to
    40,000 calibration panel pairs (charge 2, no variable modification or
-   missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate.
+   missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate. A survey run that
+   fails calibration on this panel is surveyed again with a panel of the same size from the other runs: the pairs with
+   the largest stage-1 co-elution of target or decoy.
 4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and a two-stage candidate
    search, with no extraction or scoring. Stage 1 searches the top 6 fragments of every precursor in the calibrated RT
    tolerance. The pairs of the run are ranked by the larger best stage-1 co-elution of target and decoy. For the top
@@ -103,8 +113,11 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    OpenDIA pools the statistic. A pair gets the largest statistic of its charge siblings (same target modified
    sequence). It also gets 0.5 × the protein evidence. The protein evidence is the largest mean of the top 3 pair
    statistics over the pair's proteins. The pooling uses only target attributes, so it is symmetric in target and
-   decoy. The K pairs with the largest pooled statistic > 0 are kept (ties by FNV-1a of the target TRAML_ID). The panel
-   pairs are always kept. `K = 0` runs no survey and predicts every pair.
+   decoy. The K pairs with the largest pooled statistic > 0 are kept (ties by FNV-1a of the target TRAML_ID). The
+   calibration panel of the final library is the top pairs of the raw statistic (as many as the survey panel pairs,
+   each member with a finite library RT and at least 5 final fragments, also statistic-0 pairs if too few have
+   evidence). These pairs are always kept. The fixed survey panel is not kept for its own sake.
+   `K = 0` runs no survey and predicts every pair.
 5. **Final library**: the survey library's PeptDeep MS2 (`-fasta_library:instrument` auto: timsTOF for Bruker `.d` and
    `.d.zip`, SciexTOF for `.wiff`, QE otherwise; `-fasta_library:nce` 30) for both members of each kept pair, with no
    second prediction (`K = 0` predicts here, as it has no survey library). b/y ions of ordinal >= 3, fragment charge <= max(1, min(2, z - 1)), m/z in

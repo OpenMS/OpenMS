@@ -7,7 +7,6 @@
 #include <OpenMS/CHEMISTRY/RNAProductShuffler.h>
 
 #include <OpenMS/CHEMISTRY/RNaseDB.h>
-#include <OpenMS/CHEMISTRY/RibonucleotideDB.h>
 #include <OpenMS/CONCEPT/ClassTest.h>
 
 #include <algorithm>
@@ -32,15 +31,13 @@ const auto nothing = [](const std::string&) { return false; };
 
 START_TEST(RNAProductShuffler, "$Id$")
 
-START_SECTION(isFixed: cleavage residues of the enzyme)
+START_SECTION(RNAProductShuffler(const DigestionEnzymeRNA& enzyme, Size min_length, std::uint64_t seed))
 {
-  RNAProductShuffler db(t1(), 5, 1);
-  auto* ribos = RibonucleotideDB::getInstance();
-  TEST_EQUAL(db.isFixed(*ribos->getRibonucleotide("G")), true)
-  TEST_EQUAL(db.isFixed(*ribos->getRibonucleotide("A")), false)
-  TEST_EQUAL(db.isFixed(*ribos->getRibonucleotide("C")), false)
-  TEST_EQUAL(db.isFixed(*ribos->getRibonucleotide("U")), false)
-  // RNase T1's 'cuts before' pattern ('.*') matches every nucleotide and fixes none
+  // the products of unspecific cleavage overlap
+  TEST_EXCEPTION(Exception::IllegalArgument, RNAProductShuffler(*RNaseDB::getInstance()->getEnzyme("unspecific cleavage"), 5, 1))
+  // cleavage patterns with look-behinds (mazF) are fine
+  RNAProductShuffler mazf(*RNaseDB::getInstance()->getEnzyme("mazF"), 5, 1);
+  TEST_EQUAL(mazf.productKeys("GGUACAUUCAGCUAG").size(), 1) // products GGU, ACAUUCAGCUAG
 }
 END_SECTION
 
@@ -60,11 +57,11 @@ START_SECTION(shuffleProduct: same composition with cleavage residues and the la
   RNAProductShuffler db(t1(), 5, 7);
   NASequence product = NASequence::fromString("UUCCAGCACCUG");
   auto shuffled = db.shuffleProduct(product, nothing);
-  TEST_EQUAL(bool(shuffled), true)
+  TEST_TRUE(bool(shuffled))
   const std::string s = RNAProductShuffler::key(*shuffled);
   TEST_EQUAL(s.size(), 12)
-  TEST_EQUAL(s != "UUCCAGCACCUG", true)
-  TEST_EQUAL(composition(s) == composition("UUCCAGCACCUG"), true)
+  TEST_TRUE(s != "UUCCAGCACCUG")
+  TEST_TRUE(composition(s) == composition("UUCCAGCACCUG"))
   TEST_EQUAL(s[5], 'G')
   TEST_EQUAL(s[11], 'G')
   // deterministic per seed and product
@@ -72,12 +69,59 @@ START_SECTION(shuffleProduct: same composition with cleavage residues and the la
   TEST_STRING_EQUAL(RNAProductShuffler::key(*same.shuffleProduct(product, nothing)), s)
   // forbidden shuffles are avoided
   auto other = db.shuffleProduct(product, [&](const std::string& k) { return k == s; });
-  TEST_EQUAL(bool(other), true)
-  TEST_EQUAL(RNAProductShuffler::key(*other) != s, true)
+  TEST_TRUE(bool(other))
+  TEST_TRUE(RNAProductShuffler::key(*other) != s)
   // no shuffle if fewer than two movable residues differ in position
-  TEST_EQUAL(bool(db.shuffleProduct(NASequence::fromString("AAAAG"), nothing)), false)
+  TEST_FALSE(bool(db.shuffleProduct(NASequence::fromString("AAAAG"), nothing)))
   // ... or if every shuffle is forbidden
-  TEST_EQUAL(bool(db.shuffleProduct(NASequence::fromString("ACAAG"), [](const std::string&) { return true; })), false)
+  TEST_FALSE(bool(db.shuffleProduct(NASequence::fromString("ACAAG"), [](const std::string&) { return true; })))
+}
+END_SECTION
+
+START_SECTION(shuffleProduct: enzymes whose cleavage reads several residues)
+{
+  // mazF cuts before ACA: the first three residues stay (they make the cleavage site at the 5' end), and so do the last
+  // two (an ACA that starts there would cut before the next product); shuffles that make a new ACA are rejected
+  RNAProductShuffler mazf(*RNaseDB::getInstance()->getEnzyme("mazF"), 5, 1);
+  const NASequence product = NASequence::fromString("ACAUCAGCUAG");
+  std::set<std::string> seen;
+  for (Size skip = 0; skip < 5; ++skip)
+  {
+    auto shuffled = mazf.shuffleProduct(product, nothing, 200, skip);
+    TEST_TRUE(bool(shuffled))
+    if (!shuffled) continue;
+    const std::string s = RNAProductShuffler::key(*shuffled);
+    TEST_STRING_EQUAL(s.substr(0, 3), "ACA")
+    TEST_STRING_EQUAL(s.substr(9), "AG")
+    TEST_EQUAL(s.find("ACA", 1), std::string::npos)
+    TEST_TRUE(composition(s) == composition("ACAUCAGCUAG"))
+    seen.insert(s);
+  }
+  TEST_EQUAL(seen.size(), 5)
+  // cusativin cuts between C and a following non-C: in UAGUACC the first and the last residue stay, and the C before
+  // the last one must stay as well (elsewhere it would be followed by a non-C)
+  RNAProductShuffler cusativin(*RNaseDB::getInstance()->getEnzyme("cusativin"), 5, 1);
+  auto shuffled = cusativin.shuffleProduct(NASequence::fromString("UAGUACC"), nothing);
+  TEST_TRUE(bool(shuffled))
+  if (shuffled)
+  {
+    const std::string s = RNAProductShuffler::key(*shuffled);
+    TEST_EQUAL(s.front(), 'U')
+    TEST_STRING_EQUAL(s.substr(5), "CC")
+    TEST_TRUE(s != "UAGUACC")
+  }
+  // rewritten sequences keep their cleavage sites and composition
+  const std::string trna = "GCCCGGAUAGCUCAGUCGGUAGAGCAUCAGACUUUUAAUCUGAGGGUCCAGGGUUCAAGUCCCUGUUCGGGCGCCA";
+  for (const std::string name : {"RNase_T1", "RNase_A", "RNase_U2", "RNase_MC1", "RNase_4", "cusativin", "mazF", "colicin_E5"})
+  {
+    RNaseDigestion digestion;
+    digestion.setEnzyme(name);
+    RNAProductShuffler db(*RNaseDB::getInstance()->getEnzyme(name), 5, 1);
+    const std::string rewritten = db.rewrite(trna, [](const std::string&) { return true; }, nothing, true, 1);
+    TEST_TRUE(rewritten != trna)
+    TEST_TRUE(composition(rewritten) == composition(trna))
+    TEST_TRUE(digestion.getFragmentPositions(NASequence::fromString(rewritten)) == digestion.getFragmentPositions(NASequence::fromString(trna)))
+  }
 }
 END_SECTION
 
@@ -90,26 +134,25 @@ START_SECTION(rewrite: selected products are replaced consistently across sequen
   TEST_EQUAL(a.substr(0, 12), "pGCAUCCAUGAG") // unselected products unchanged, 5' phosphate kept
   TEST_EQUAL(a.size(), std::string("pGCAUCCAUGAGUUCCACCUGCCA").size())
   const std::string replaced = a.substr(12, 9);
-  TEST_EQUAL(replaced != "UUCCACCUG", true)
+  TEST_TRUE(replaced != "UUCCACCUG")
   TEST_EQUAL(replaced.back(), 'G')
   TEST_STRING_EQUAL(b, "pG" + replaced + "CCA") // the same product gets the same replacement
   TEST_EQUAL(db.rewritten(), 1)
   TEST_EQUAL(db.failed(), 0)
-  TEST_EQUAL(db.replacements().count(replaced), 1)
   // a later replacement never repeats an earlier one
   auto all = [](const std::string&) { return true; };
   RNAProductShuffler db2(t1(), 5, 3);
   const std::string c = db2.rewrite("UUCCACCUG", all, nothing);
   const std::string d = db2.rewrite("CUUCACCUG", all, [&](const std::string& k) { return k == "CUUCACCUG"; });
-  TEST_EQUAL(c != d, true)
+  TEST_TRUE(c != d)
   // short products are never selected
   TEST_STRING_EQUAL(db2.rewrite("pGCAG", all, nothing), "pGCAG")
   // ... unless 'shuffle_short' is set: then they are shuffled too (here 'pAUCG')
   const std::string short_shuffled = db2.rewrite("pAUCGCUCCG", all, nothing, true);
-  TEST_EQUAL(short_shuffled != "pAUCGCUCCG", true)
+  TEST_TRUE(short_shuffled != "pAUCGCUCCG")
   TEST_EQUAL(short_shuffled.size(), 10)
   TEST_EQUAL(short_shuffled[4], 'G')
-  TEST_EQUAL(composition(short_shuffled) == composition("pAUCGCUCCG"), true)
+  TEST_TRUE(composition(short_shuffled) == composition("pAUCGCUCCG"))
 }
 END_SECTION
 
@@ -133,7 +176,7 @@ START_SECTION(failedProducts / setMaxTries)
   TEST_STRING_EQUAL(one_try.rewrite("UUCCACCUG", all, not_first), "UUCCACCUG")
   TEST_EQUAL(one_try.failed(), 1)
   RNAProductShuffler many_tries(t1(), 5, 11);
-  TEST_EQUAL(many_tries.rewrite("UUCCACCUG", all, not_first) != first, true)
+  TEST_TRUE(many_tries.rewrite("UUCCACCUG", all, not_first) != first)
   TEST_EQUAL(many_tries.failed(), 0)
 }
 END_SECTION
@@ -148,8 +191,8 @@ END_SECTION
 
 START_SECTION(rewrite: missed-cleavage combinations of short products are checked)
 {
-  // review case (OpenMS PR #10941): all products of these targets are shorter than 5, but with one missed cleavage
-  // each target is a searchable 6-mer; a naive shuffle maps each target to the other one
+  // all products of these targets are shorter than 5, but with one missed cleavage each target is a searchable 6-mer;
+  // a naive shuffle maps each target to the other one
   const std::vector<std::string> targets = {"ACGUAG", "CAGAUG"};
   RNAProductShuffler db(t1(), 5, 1);
   std::set<std::string> target_keys;
@@ -164,7 +207,7 @@ START_SECTION(rewrite: missed-cleavage combinations of short products are checke
   TEST_EQUAL(decoys.size(), 2)
   for (const auto& decoy : decoys)
   {
-    for (const auto& k : db.productKeys(decoy, 1)) TEST_EQUAL(is_target(k), false)
+    for (const auto& k : db.productKeys(decoy, 1)) TEST_FALSE(is_target(k))
     TEST_EQUAL(decoy[2], 'G') // cleavage residues stay
     TEST_EQUAL(decoy[5], 'G')
   }
@@ -179,7 +222,7 @@ START_SECTION(rewrite: missed-cleavage combinations of short products are checke
   // deterministic
   RNAProductShuffler same(t1(), 5, 1);
   const std::vector<std::string> again = same.rewrite(targets, all, is_target, true, 1);
-  TEST_EQUAL(again == decoys, true)
+  TEST_TRUE(again == decoys)
 }
 END_SECTION
 
@@ -241,7 +284,7 @@ START_SECTION(productKeys: missed-cleavage combinations)
   // products: ACG, UAG, CCCCCG, A
   std::vector<std::string> keys = db.productKeys("ACGUAGCCCCCGA", 1);
   std::set<std::string> expected = {"ACGUAG", "UAGCCCCCG", "CCCCCG", "CCCCCGA"};
-  TEST_EQUAL(std::set<std::string>(keys.begin(), keys.end()) == expected, true)
+  TEST_TRUE(std::set<std::string>(keys.begin(), keys.end()) == expected)
 }
 END_SECTION
 
