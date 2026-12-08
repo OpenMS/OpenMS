@@ -211,11 +211,12 @@ namespace OpenMS
         return nullptr;
       }
 
-      OPENMS_LOG_INFO << "TIMS calibration: rational (TimsCalibration table, "
-                      << calibrations.size() << " segment"
-                      << (calibrations.size() != 1 ? "s" : "")
-                      << " for " << (frame_to_cal.size() - 1) << " frames)"
-                      << std::endl;
+      // The usual case: show it only with -debug. The linear fallback is logged as a warning.
+      OPENMS_LOG_DEBUG << "TIMS calibration: rational (TimsCalibration table, "
+                       << calibrations.size() << " segment"
+                       << (calibrations.size() != 1 ? "s" : "")
+                       << " for " << (frame_to_cal.size() - 1) << " frames)"
+                       << std::endl;
 
       return std::make_unique<RationalScan2ImConverter>(
         std::move(calibrations), std::move(frame_to_cal));
