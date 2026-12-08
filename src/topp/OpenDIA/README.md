@@ -332,7 +332,8 @@ Run `ctest -R 'OpenDIA'` to include the TOPP INI/CTD checks as well as the core 
   PQP bytes against the legacy preparation path. Legacy dependencies occur only in these test oracles.
 - **`OpenDIAFastaLibrary_test`:** the shared pseudo-reverse rule (also through `decoySequences`), ion ladders against
   `AASequence`, the survey and predicted fragment rules, candidate pairs, proteins and modifications from a small
-  FASTA, the calibration panel stride, pair selection and the streaming Parquet writer. With ONNX, the survey and final
+  FASTA, the calibration panel stride, pair selection, the streaming Parquet writer and the merge of the survey
+  library's side-file fragments (`addSurveyExtraFragments`) against a per-precursor oracle. With ONNX, the survey and final
   library round trip with real models.
 - **`OpenDIAWorkflow_test`:** compact-table grouping, top-twelve scoring, identities, moves and partial-cache fallback
   against an independent materialized library oracle, including shuffled/interleaved fragments.

@@ -51,6 +51,23 @@ namespace OpenMS::OpenDIA
   std::size_t surveyRuns(const std::vector<std::string>& runs, std::size_t survey_runs, const std::function<void(std::size_t)>& survey,
                          const std::function<void(std::size_t, const RunDataError&)>& failed);
 
+  /**
+    @brief Add the fragments of the side file of the survey library @p survey (Preparation::surveyExtraPath, the
+    fragments past the SEARCH_FRAGMENTS the survey library holds) to @p lib: each precursor keeps its own fragments
+    first, then come its side-file fragments in file order.
+
+    The precursor IDs of @p lib are the precursor numbers of the side file (as in a survey library); side-file fragments
+    of other precursors are skipped. The added fragments get transition IDs from 2^50 on, in file order, and the
+    annotation of their type, ordinal and charge. The library's own fragments keep their annotation (UINT32_MAX if
+    the library has none).
+
+    The side file is read twice (count, then fill), so that the fragments are in one allocation of their final size.
+
+    @throws Exception::InvalidValue if a precursor ID is not a precursor number, or if the side file changes between
+            the two reads; std::invalid_argument if a precursor ID is not a number
+  */
+  void addSurveyExtraFragments(AnalysisLibrary& lib, const std::string& survey);
+
   struct FastaLibraryPaths
   {
     std::string candidates;   ///< Survey library: every pair, top surveyFragments() predicted fragments (may be absent with K = 0).

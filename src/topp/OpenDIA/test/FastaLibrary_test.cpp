@@ -598,6 +598,116 @@ namespace
             OpenDIA::surveyOrder({"/a/x2.d/", "/a/x1.d/"}) == OpenDIA::surveyOrder({"/a/x2.d", "/a/x1.d"}),
             "a trailing separator changes the survey order");
   }
+
+  /// A library of precursors with the IDs @p ids and @p own fragments each (m/z 100 * precursor + fragment, transition
+  /// IDs from 0 on), with the annotation "own" if @p annotated.
+  OpenDIA::AnalysisLibrary extraFragmentsLibrary(const std::vector<std::string>& ids, const std::vector<std::size_t>& own, bool annotated)
+  {
+    OpenDIA::AnalysisLibrary lib;
+    if (annotated) lib.annotation_names = {"own"};
+    lib.fragment_offset.push_back(0);
+    for (std::uint32_t i = 0; i < ids.size(); ++i)
+    {
+      OpenDIA::AnalysisLibrary::Precursor p;
+      p.id = lib.index.emplace(ids[i] + "#" + std::to_string(i), i).first->first;  // the index owns the IDs
+      p.id = p.id.substr(0, ids[i].size());
+      lib.precursors.push_back(p);
+      for (std::size_t f = 0; f < own[i]; ++f)
+      {
+        lib.fragments.push_back({100.0 * i + double(f), 1.0 + double(f), static_cast<std::int64_t>(lib.fragments.size())});
+        if (annotated) lib.fragment_annotation.push_back(0);
+      }
+      lib.fragment_offset.push_back(lib.fragments.size());
+    }
+    return lib;
+  }
+
+  void addSurveyExtraFragmentsTests(const fs::path& dir)
+  {
+    using OpenDIA::StoredFragment;
+    const std::int64_t first_transition = std::int64_t(1) << 50;
+    // Side-file rows of a precursor are not together and not in library order. Precursor 5 and 1000 are not in the
+    // library. Two library precursors have the ID 2: the later one gets the fragments.
+    const std::vector<StoredFragment> rows = {
+      {3, 301.0, 9.0, 'y', 7, 1}, {0, 1.0, 8.0, 'b', 3, 1},  {5, 501.0, 7.0, 'y', 4, 1}, {3, 302.0, 6.0, 'b', 3, 1},
+      {2, 201.0, 5.0, 'y', 7, 1}, {1000, 9.0, 4.0, 'y', 3, 1}, {0, 2.0, 3.0, 'y', 7, 1},  {3, 303.0, 2.0, 'y', 9, 2}};
+    const std::vector<std::string> ids = {"3", "2", "0", "7", "2"};  // precursor 7 has no side-file fragment
+    const std::vector<std::size_t> own = {2, 1, 0, 3, 0};
+    const auto survey = (dir / "extra_survey.parquet").string();
+    {
+      OpenDIA::FragmentStoreWriter w(P::surveyExtraPath(survey));
+      for (const auto& r : rows) w.add(r);
+      w.close();
+    }
+    for (const bool annotated : {true, false})
+    {
+      auto lib = extraFragmentsLibrary(ids, own, annotated);
+      const auto before = extraFragmentsLibrary(ids, own, annotated);
+      OpenDIA::addSurveyExtraFragments(lib, survey);
+      // Independent oracle: the fragments of each precursor from the rows, one precursor at a time.
+      std::map<std::uint64_t, std::uint32_t> last_of;
+      for (std::uint32_t i = 0; i < ids.size(); ++i) last_of[std::stoull(ids[i])] = i;
+      std::vector<std::string> names = before.annotation_names;
+      std::vector<std::int64_t> transition(rows.size(), -1);
+      std::vector<std::uint32_t> name_of(rows.size(), UINT32_MAX);
+      std::int64_t next = first_transition;
+      for (std::size_t r = 0; r < rows.size(); ++r)
+      {
+        if (!last_of.count(rows[r].precursor)) continue;
+        transition[r] = next++;
+        const auto name = OpenDIA::fragmentAnnotation(std::string_view(&rows[r].type, 1), rows[r].ordinal, rows[r].charge);
+        const auto at = std::find(names.begin(), names.end(), name);
+        name_of[r] = static_cast<std::uint32_t>(at - names.begin());
+        if (at == names.end()) names.push_back(name);
+      }
+      require(lib.annotation_names == names && names.size() == before.annotation_names.size() + 3, "added annotation names in file order, each once");
+      require(lib.fragment_offset.size() == ids.size() + 1 && lib.fragment_offset[0] == 0, "offsets of every precursor");
+      require(lib.fragment_annotation.size() == lib.fragments.size(), "annotations parallel to the fragments");
+      std::size_t at = 0;
+      for (std::uint32_t i = 0; i < ids.size(); ++i)
+      {
+        for (std::size_t f = before.fragment_offset[i]; f < before.fragment_offset[i + 1]; ++f, ++at)
+        {
+          require(at < lib.fragments.size() && lib.fragments[at].product_mz == before.fragments[f].product_mz &&
+                  lib.fragments[at].library_intensity == before.fragments[f].library_intensity &&
+                  lib.fragments[at].transition == before.fragments[f].transition, "own fragments first, unchanged");
+          require(lib.fragment_annotation[at] == (annotated ? 0u : UINT32_MAX), "own annotations kept, UINT32_MAX without");
+        }
+        for (std::size_t r = 0; r < rows.size(); ++r)
+        {
+          if (!last_of.count(rows[r].precursor) || last_of[rows[r].precursor] != i) continue;
+          require(at < lib.fragments.size() && lib.fragments[at].product_mz == rows[r].product_mz &&
+                  lib.fragments[at].library_intensity == rows[r].intensity && lib.fragments[at].transition == transition[r],
+                  "side-file fragments after the own ones, in file order, transition IDs from 2^50 in file order");
+          require(lib.fragment_annotation[at] == name_of[r], "side-file fragment annotation");
+          ++at;
+        }
+        require(lib.fragment_offset[i + 1] == at, "offset after each precursor");
+      }
+      require(at == lib.fragments.size() && at == before.fragments.size() + 6, "every fragment of a library precursor, no other");
+      require(lib.fragments.capacity() == lib.fragments.size(), "fragments in one allocation of the final size");
+    }
+    // No side-file fragment at all, and a library without precursors.
+    {
+      OpenDIA::FragmentStoreWriter w(P::surveyExtraPath((dir / "extra_none.parquet").string()));
+      w.close();
+    }
+    auto lib = extraFragmentsLibrary(ids, own, true);
+    OpenDIA::addSurveyExtraFragments(lib, (dir / "extra_none.parquet").string());
+    const auto same = extraFragmentsLibrary(ids, own, true);
+    require(lib.fragment_offset == same.fragment_offset && lib.fragment_annotation == same.fragment_annotation &&
+            lib.annotation_names == same.annotation_names && lib.fragments.size() == same.fragments.size(), "an empty side file changes nothing");
+    OpenDIA::AnalysisLibrary empty;
+    empty.fragment_offset = {0};
+    OpenDIA::addSurveyExtraFragments(empty, survey);
+    require(empty.fragments.empty() && empty.fragment_offset == std::vector<std::uint64_t>{0}, "a library without precursors");
+    // A precursor ID that is no precursor number.
+    bool thrown = false;
+    auto large = extraFragmentsLibrary({"4294967295"}, {1}, true);
+    try { OpenDIA::addSurveyExtraFragments(large, survey); }
+    catch (const Exception::InvalidValue&) { thrown = true; }
+    require(thrown && large.fragments.size() == 1, "a precursor ID of 2^32 - 1 or more is refused, the library unchanged");
+  }
 }
 
 int main(int argc, char** argv)
@@ -617,6 +727,7 @@ int main(int argc, char** argv)
     surveyOrderTests();
     surveyRunsTests();
     fragmentStoreTests(dir);
+    addSurveyExtraFragmentsTests(dir);
     writerTests(dir);
 #ifdef WITH_ONNX
     predictionTests(dir / "prediction");

@@ -35,50 +35,80 @@
 
 namespace OpenMS::OpenDIA
 {
-  namespace
+  void addSurveyExtraFragments(AnalysisLibrary& lib, const std::string& survey)
   {
-    /// Adds the survey library's side-file fragments (past the top 6) to @p lib, after its own fragments of each precursor.
-    void addSurveyExtraFragments(AnalysisLibrary& lib, const std::string& survey)
+    const std::size_t n = lib.precursors.size();
+    const std::string store = Preparation::surveyExtraPath(survey);
+    // Precursor ID -> index. The IDs of a survey library are its precursor numbers, so a table does it. Of two
+    // precursors with one ID the later one gets the fragments.
+    const auto number = [&](std::size_t i)
     {
-      std::unordered_map<std::uint64_t, std::uint32_t> by_id;
-      by_id.reserve(lib.precursors.size());
-      for (std::uint32_t i = 0; i < lib.precursors.size(); ++i) by_id[std::stoull(std::string(lib.precursors[i].id))] = i;
-      std::vector<std::vector<AnalysisLibrary::Fragment>> extra(lib.precursors.size());
-      std::vector<std::vector<std::uint32_t>> extra_annotation(lib.precursors.size());
-      std::unordered_map<std::string, std::uint32_t> annotation_id;
-      for (std::uint32_t a = 0; a < lib.annotation_names.size(); ++a) annotation_id.emplace(lib.annotation_names[a], a);
-      std::int64_t next = std::int64_t(1) << 50;  // Transition IDs past every library transition.
-      visitFragmentStore(Preparation::surveyExtraPath(survey), [&](const StoredFragment& f)
-      {
-        const auto it = by_id.find(f.precursor);
-        if (it == by_id.end()) return;
-        extra[it->second].push_back({f.product_mz, f.intensity, next++});
-        const auto name = fragmentAnnotation(std::string_view(&f.type, 1), f.ordinal, f.charge);
-        const auto [a, inserted] = annotation_id.emplace(name, static_cast<std::uint32_t>(lib.annotation_names.size()));
-        if (inserted) lib.annotation_names.push_back(name);
-        extra_annotation[it->second].push_back(a->second);
-      });
-      // Annotations stay parallel to the fragments (UINT32_MAX where the library had none).
-      const bool annotated = lib.fragment_annotation.size() == lib.fragments.size();
-      std::vector<AnalysisLibrary::Fragment> fragments;
-      std::vector<std::uint32_t> annotations;
-      std::vector<std::uint64_t> offset(lib.precursors.size() + 1, 0);
-      for (std::uint32_t i = 0; i < lib.precursors.size(); ++i)
-      {
-        fragments.insert(fragments.end(), lib.fragments.begin() + lib.fragment_offset[i], lib.fragments.begin() + lib.fragment_offset[i + 1]);
-        if (annotated)
-          annotations.insert(annotations.end(), lib.fragment_annotation.begin() + lib.fragment_offset[i], lib.fragment_annotation.begin() + lib.fragment_offset[i + 1]);
-        else
-          annotations.insert(annotations.end(), lib.fragment_offset[i + 1] - lib.fragment_offset[i], UINT32_MAX);
-        fragments.insert(fragments.end(), extra[i].begin(), extra[i].end());
-        annotations.insert(annotations.end(), extra_annotation[i].begin(), extra_annotation[i].end());
-        offset[i + 1] = fragments.size();
-      }
-      lib.fragments = std::move(fragments);
-      lib.fragment_annotation = std::move(annotations);
-      lib.fragment_offset = std::move(offset);
+      const std::uint64_t id = std::stoull(std::string(lib.precursors[i].id));
+      if (id >= UINT32_MAX)
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, survey + ": not a survey library precursor ID", std::to_string(id));
+      return id;
+    };
+    std::uint64_t table = 0;
+    for (std::size_t i = 0; i < n; ++i) table = std::max(table, number(i) + 1);
+    std::vector<std::uint32_t> index_of(table, UINT32_MAX);
+    for (std::uint32_t i = 0; i < n; ++i) index_of[number(i)] = i;
+    const auto find = [&](std::uint64_t id) { return id < index_of.size() ? index_of[id] : UINT32_MAX; };
+
+    // First read: the number of side-file fragments of each precursor, which gives the final offsets. So the fragments
+    // need one allocation of their final size, and no vector per precursor (two per precursor, each growing on its
+    // own, and a copy into a vector growing without a reserve cost several GB more on a library of millions of pairs).
+    std::vector<std::uint64_t> offset(n + 1, 0);
+    visitFragmentStore(store, [&](const StoredFragment& f)
+    {
+      const std::uint32_t i = find(f.precursor);
+      if (i != UINT32_MAX) ++offset[i + 1];
+    });
+    for (std::size_t i = 0; i < n; ++i) offset[i + 1] += offset[i] + (lib.fragment_offset[i + 1] - lib.fragment_offset[i]);
+
+    // The library's own fragments go first. Annotations stay parallel to the fragments (UINT32_MAX where the library
+    // had none).
+    const bool annotated = lib.fragment_annotation.size() == lib.fragments.size();
+    std::vector<AnalysisLibrary::Fragment> fragments(offset[n]);
+    std::vector<std::uint32_t> annotations(offset[n], UINT32_MAX);
+    std::vector<std::uint64_t> next_slot(n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      const auto first = lib.fragment_offset[i], last = lib.fragment_offset[i + 1];
+      std::copy(lib.fragments.begin() + first, lib.fragments.begin() + last, fragments.begin() + offset[i]);
+      if (annotated) std::copy(lib.fragment_annotation.begin() + first, lib.fragment_annotation.begin() + last, annotations.begin() + offset[i]);
+      next_slot[i] = offset[i] + (last - first);
     }
 
+    // Second read: every side-file fragment goes to the next free slot of its precursor.
+    std::unordered_map<std::string, std::uint32_t> annotation_id;
+    for (std::uint32_t a = 0; a < lib.annotation_names.size(); ++a) annotation_id.emplace(lib.annotation_names[a], a);
+    std::int64_t next = std::int64_t(1) << 50;  // Transition IDs past every library transition.
+    std::uint64_t free_slots = offset[n] - lib.fragments.size();
+    const auto changed = [&](const std::string& what)
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, store + ": changed while it was read", what);
+    };
+    visitFragmentStore(store, [&](const StoredFragment& f)
+    {
+      const std::uint32_t i = find(f.precursor);
+      if (i == UINT32_MAX) return;
+      if (next_slot[i] == offset[i + 1]) changed("more fragments of precursor " + std::to_string(f.precursor));
+      const std::uint64_t slot = next_slot[i]++;
+      --free_slots;
+      fragments[slot] = {f.product_mz, f.intensity, next++};
+      const auto name = fragmentAnnotation(std::string_view(&f.type, 1), f.ordinal, f.charge);
+      const auto [a, inserted] = annotation_id.emplace(name, static_cast<std::uint32_t>(lib.annotation_names.size()));
+      if (inserted) lib.annotation_names.push_back(name);
+      annotations[slot] = a->second;
+    });
+    if (free_slots != 0) changed(std::to_string(free_slots) + " fragments fewer");
+    lib.fragments = std::move(fragments);
+    lib.fragment_annotation = std::move(annotations);
+    lib.fragment_offset = std::move(offset);
+  }
+
+  namespace
+  {
     using Log = std::function<void(const std::string&)>;
     namespace fs = std::filesystem;
 
