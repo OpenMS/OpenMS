@@ -25,6 +25,8 @@
 #include <OpenMS/SYSTEM/File.h>
 
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <limits>
 
 using namespace OpenMS;
@@ -64,6 +66,25 @@ void compareSpectra(const PeakMap& expected, const PeakMap& got)
     TEST_EQUAL(g.getDriftTime(), e.getDriftTime())
     if (e.getDriftTime() != IMTypes::DRIFTTIME_NOT_SET) { TEST_EQUAL(static_cast<int>(g.getDriftTimeUnit()), static_cast<int>(e.getDriftTimeUnit())) }
   }
+}
+
+/// The bytes of the mzPeak archive @p path as text (its members are stored uncompressed, so the index JSON is in it as written)
+std::string archiveText(const std::string& path)
+{
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+/// The part of @p text from the last @p from to the next @p to after it (empty if either is missing). The index is the
+/// last member of an archive, so the last occurrence of one of its keys is in the index (the Parquet members before it
+/// may carry a copy of the run metadata).
+std::string between(const std::string& text, const std::string& from, const std::string& to)
+{
+  const std::string::size_type begin = text.rfind(from);
+  if (begin == std::string::npos) { return ""; }
+  const std::string::size_type end = text.find(to, begin + from.size());
+  if (end == std::string::npos) { return ""; }
+  return text.substr(begin, end - begin);
 }
 
 START_TEST(MzPeakFile, "$Id$")
@@ -340,6 +361,49 @@ START_SECTION((void store(const std::string& filename, const PeakMap& exp) const
   FileHandler().storeExperiment(tmp, reference, {FileTypes::MZPEAK});
   FileHandler().loadExperiment(tmp, exp, {FileTypes::MZPEAK});
   compareSpectra(reference, exp);
+}
+END_SECTION
+
+START_SECTION([EXTRA] store(): the file content and the software as CV terms)
+{
+  // file_description/contents holds the data file content (MS:1000524) terms and each software_list entry a software
+  // (MS:1000531) term, as the CV mapping of mzPeak requires
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  MzPeakFile file;
+  file.store(tmp, reference); // MS1 and MSn spectra (the scan modes of MzMLFile_1.mzML)
+  std::string text = archiveText(tmp);
+  std::string contents = between(text, "\"contents\"", "\"source_files\"");
+  TEST_TRUE(contents.find("\"accession\":\"MS:1000579\"") != std::string::npos) // MS1 spectrum
+  TEST_TRUE(contents.find("\"accession\":\"MS:1000580\"") != std::string::npos) // MSn spectrum
+  TEST_EQUAL(contents.find("\"MS:1000294\""), std::string::npos)
+  TEST_EQUAL(contents.find("\"MS:1000524\""), std::string::npos) // (a child is required, not the term itself)
+  TEST_TRUE(between(text, "\"software_list\"", "]").find("\"accession\":\"MS:1003430\"") != std::string::npos) // OpenMS
+  // the terms are not read back as meta values of the run (as MzMLHandler ignores fileContent)
+  PeakMap exp;
+  file.load(tmp, exp);
+  TEST_FALSE(exp.metaValueExists("MS1 spectrum"))
+  TEST_FALSE(exp.metaValueExists("MSn spectrum"))
+  // a SIM spectrum and one of unknown scan mode ("mass spectrum", as MzMLHandler writes it); a run without source
+  // files has a file description too
+  PeakMap modes;
+  {
+    MSSpectrum s;
+    s.setRT(1.0);
+    s.setNativeID("scan=1");
+    s.emplace_back(100.0, 1.0f);
+    TEST_EQUAL(static_cast<int>(s.getInstrumentSettings().getScanMode()), static_cast<int>(InstrumentSettings::ScanMode::UNKNOWN))
+    modes.addSpectrum(s);
+    s.setNativeID("scan=2");
+    s.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SIM);
+    modes.addSpectrum(s);
+  }
+  file.store(tmp, modes);
+  text = archiveText(tmp);
+  contents = between(text, "\"contents\"", "\"source_files\"");
+  TEST_TRUE(contents.find("\"accession\":\"MS:1000294\"") != std::string::npos) // mass spectrum
+  TEST_TRUE(contents.find("\"accession\":\"MS:1000582\"") != std::string::npos) // SIM spectrum
+  TEST_EQUAL(contents.find("\"MS:1000579\""), std::string::npos)
 }
 END_SECTION
 

@@ -29,6 +29,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 
 #ifdef WITH_MZPEAK
 #include <mzpeak/chromatograms.h>
@@ -219,8 +220,8 @@ namespace OpenMS
       return true;
     }
 
-    /// The scan mode of a spectrum type CV accession (as MzMLHandler maps them); false if unknown
-    bool scanMode(const std::string& accession, InstrumentSettings::ScanMode& mode)
+    /// The spectrum type CV accessions and their scan modes (as MzMLHandler maps them)
+    const std::map<std::string, InstrumentSettings::ScanMode>& scanModeTerms()
     {
       using SM = InstrumentSettings::ScanMode;
       static const std::map<std::string, SM> modes = {
@@ -230,8 +231,14 @@ namespace OpenMS
         {"MS:1000325", SM::CNG},          {"MS:1000326", SM::CNL},         {"MS:1000341", SM::PRECURSOR},
         {"MS:1000789", SM::EMC},          {"MS:1000790", SM::TDF},
       };
-      const auto it = modes.find(accession);
-      if (it == modes.end()) { return false; }
+      return modes;
+    }
+
+    /// The scan mode of a spectrum type CV accession (as MzMLHandler maps them); false if unknown
+    bool scanMode(const std::string& accession, InstrumentSettings::ScanMode& mode)
+    {
+      const auto it = scanModeTerms().find(accession);
+      if (it == scanModeTerms().end()) { return false; }
       mode = it->second;
       return true;
     }
@@ -956,10 +963,38 @@ namespace OpenMS
       return found;
     }
 
-    /// The run-level metadata of the archive: run id, source files, software
+    /// The data file content (MS:1000524) terms of @p exp: the spectrum type of each scan mode of its spectra, "mass
+    /// spectrum" for an unknown one and for a run without spectra (as MzMLHandler writes fileContent)
+    std::set<std::string> fileContent(const PeakMap& exp)
+    {
+      std::set<InstrumentSettings::ScanMode> modes;
+      for (const MSSpectrum& s : exp) { modes.insert(s.getInstrumentSettings().getScanMode()); }
+      std::set<std::string> content;
+      for (const InstrumentSettings::ScanMode mode : modes)
+      {
+        std::string accession = "MS:1000294"; // mass spectrum
+        for (const auto& [term, m] : scanModeTerms())
+        {
+          if (m == mode) { accession = term; break; }
+        }
+        content.insert(accession);
+      }
+      if (content.empty()) { content.insert("MS:1000294"); }
+      return content;
+    }
+
+    /// The run-level metadata of the archive: run id, file content, source files, software
     MzPeak::RunMetadata toRunMetadata(const PeakMap& exp)
     {
       namespace json = boost::json;
+      // a CV parameter without a value, named as in the PSI-MS CV
+      const auto cv_param = [](const std::string& accession)
+      {
+        json::object p;
+        p["accession"] = accession;
+        p["name"] = ControlledVocabulary::getPSIMSCV().getTerm(accession).name;
+        return p;
+      };
       json::object root;
       json::object run;
       if (!exp.getIdentifier().empty()) { run["id"] = exp.getIdentifier(); }
@@ -1002,17 +1037,18 @@ namespace OpenMS
         if (!parameters.empty()) { o["parameters"] = parameters; }
         source_files.push_back(o);
       }
-      if (!source_files.empty())
-      {
-        json::object fd;
-        fd["source_files"] = source_files;
-        root["file_description"] = fd;
-      }
+      json::array contents;
+      for (const std::string& accession : fileContent(exp)) { contents.push_back(cv_param(accession)); }
+      json::object fd;
+      fd["contents"] = contents;
+      fd["source_files"] = source_files;
+      root["file_description"] = fd;
       json::array software;
       {
         json::object o;
         o["id"] = "OpenMS";
         o["version"] = VersionInfo::getVersion();
+        o["parameters"] = json::array{cv_param("MS:1003430")}; // OpenMS (a child of software, MS:1000531)
         software.push_back(o);
       }
       root["software_list"] = software;
