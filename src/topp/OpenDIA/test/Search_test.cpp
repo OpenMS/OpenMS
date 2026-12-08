@@ -25,6 +25,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -316,6 +317,39 @@ int main()
       }
       require(thrown, "an invalid precursor RT window is rejected");
     }
+  }
+
+  // Per-precursor RT windows across chunks (CANDIDATES_PER_CHUNK = 256) of one lane, ordered by window end: chunk 1
+  // (RT 50 +- 40) and chunk 3 (RT 60 +- 40) contain the peak at 50 s, chunk 2 (own window 95 +- 1) does not. The
+  // chunk lookup must not stop at chunk 2.
+  {
+    OpenDIA::SearchOptions options = defaults();
+    options.rt_window_seconds = 40.0;
+    std::vector<OpenDIA::TransitionQuery> queries;
+    std::vector<std::string> ids;  // TransitionQuery::precursor_id is a view: the IDs must outlive the search.
+    ids.reserve(3 * 256);
+    for (const auto& [prefix, rt, own] : {std::tuple{"a", 50.0, 0.0}, std::tuple{"b", 95.0, 1.0}, std::tuple{"c", 60.0, 0.0}})
+    {
+      for (int i = 0; i < 256; ++i)
+      {
+        ids.push_back(std::string(prefix) + std::to_string(i));
+        queries.push_back({ids.back(), 500.0, 100.0, rt, true});
+        queries.back().rt_window_seconds = own;
+      }
+    }
+    std::vector<MSSpectrum> spectra;
+    for (int i = 0; i < 100; ++i)
+    {
+      const double rt = 1.0 + i;
+      spectra.push_back(spectrum(rt, 500.0, {Peak1D(100.0, bell(rt, 50.0, 3000.0))}));
+    }
+    const auto rows = run(queries, options, spectra);
+    std::size_t a = 0, b = 0, c = 0;
+    for (const Row& row : rows)
+    {
+      (row.id[0] == 'a' ? a : row.id[0] == 'b' ? b : c) += row.apex == 50.0;
+    }
+    require(a == 256 && b == 0 && c == 256, "chunks after a chunk without the scan RT were skipped");
   }
 
   // Ion mobility: applied only when both the library and the spectrum provide 1/K0.
