@@ -337,7 +337,7 @@ protected:
     registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
                        "chosen by the target count; a degenerate round stops early)", false, true);
     setMinInt_("scoring:gbm_rounds", 1);
-    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold)", false, true);
+    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold)", false, true);
     setMinFloat_("scoring:gbm_positive_q", 0.0001);
     setMaxFloat_("scoring:gbm_positive_q", 1.0);
     registerIntOption_("scoring:trace_tensor_gb", "<GiB>", 64, "Advanced: hard cap on the 6-fragment trace tensor in GiB (about 6.1 KiB per candidate window with ion mobility); "

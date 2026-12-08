@@ -277,6 +277,13 @@ def _import_submodules():
 # Import bindings
 _import_submodules()
 
+# Shut down OpenMS' S3 support (set up by the first s3:// URI that is read) while Python exits, as pyarrow does for its
+# own: on Windows, OpenMS cannot do it in its own exit handler (see S3InputSource::finalize() in the C++ API).
+if "S3InputSource" in globals():
+    import atexit as _atexit
+    _atexit.register(globals()["S3InputSource"].finalize)
+    del _atexit
+
 # Import pure Python modules
 from ._dataframes import DataFrameMixin
 from ._python_extras import *  # pylint: disable=wildcard-import; lgtm(py/polluting-import)
