@@ -26,6 +26,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/DATASTRUCTURES/StringListUtils.h>
 
+#include <OpenMS/FORMAT/DATAACCESS/S3InputSource.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/FileNameUtils.h>
 #include <OpenMS/FORMAT/FileTypes.h>
@@ -303,6 +304,20 @@ namespace OpenMS
   TOPPBase::ExitCodes TOPPBase::main(int argc, const char** argv)
   {
     limitOpenBLASThreads(); // as early as possible: its threads spin from the start of the process
+#ifdef _WIN32
+    // Shut down S3 (if the tool read an s3:// URI) when the tool is done, however it ends: on Windows, OpenMS cannot do
+    // it at exit (see S3InputSource::finalize()). Elsewhere, OpenMS does it at exit. S3 that was set up before the tool
+    // ran belongs to the caller and is left alone. S3 cannot be set up again: on Windows, once a tool that read S3 URIs
+    // has ended, later tools in the same process cannot (a TOPP executable runs one tool).
+    struct S3Finalizer
+    {
+      bool owned = !S3InputSource::isInitialized();
+      ~S3Finalizer()
+      {
+        if (owned) { S3InputSource::finalize(); }
+      }
+    } s3_finalizer;
+#endif
     //----------------------------------------------------------
     //parse command line
     //----------------------------------------------------------

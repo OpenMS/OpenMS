@@ -481,6 +481,24 @@ if(ARROW_USE_STATIC AND NOT MSVC AND NOT APPLE)
   target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libarrow_bundled_dependencies.a")
 endif()
 
+# When Arrow and its AWS SDK (S3) are statically linked on macOS, keep the AWS SDK's
+# symbols out of libOpenMS.dylib's exports. The AWS SDK is never part of the OpenMS API.
+# dyld merges weak definitions (inline functions, template instances, their static
+# locals) of the same name across all loaded images, whatever library they came from.
+# So with another AWS SDK in the process, e.g. pyarrow's in the pyOpenMS wheel, one
+# copy's S3 client would run the other version's code and data, and the S3 setup aborted
+# with "mutex lock failed: Invalid argument" (#11033). Unexported, the copy linked here
+# is bound to itself. ELF needs none of this: Python loads extension modules
+# RTLD_LOCAL. The patterns match the C++ namespaces Aws and smithy and the aws-c-*
+# libraries' C functions and globals.
+if(APPLE AND OPENMS_ARROW_TARGET STREQUAL "Arrow::arrow_static")
+  set(_openms_unexported "${CMAKE_CURRENT_BINARY_DIR}/OpenMS_unexported_symbols.txt")
+  file(WRITE "${_openms_unexported}" "*3Aws*\n*6smithy*\n_aws_*\n_g_aws_*\n")
+  target_link_options(OpenMS PRIVATE "LINKER:-unexported_symbols_list,${_openms_unexported}")
+  set_property(TARGET OpenMS APPEND PROPERTY LINK_DEPENDS "${_openms_unexported}")
+  unset(_openms_unexported)
+endif()
+
 # Keep a statically linked libxml2 private on ELF, so another XML library loaded
 # by the application cannot interpose parser functions or global state. This
 # option has no effect when LibXml2::LibXml2 resolves to a shared library.

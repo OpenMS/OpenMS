@@ -19,6 +19,7 @@
 #include <OpenMS/FORMAT/SciexWiffFile.h>
 #endif
 #include <OpenMS/FORMAT/CVMappingFile.h>
+#include <OpenMS/FORMAT/DATAACCESS/S3InputSource.h>
 #include <OpenMS/FORMAT/ControlledVocabulary.h>
 #include <OpenMS/FORMAT/CachedMzML.h>
 #include <OpenMS/FORMAT/ChromeleonFile.h>
@@ -251,6 +252,19 @@ Example::
              "The run metadata (a copy)")
         ;
 #endif
+
+    // -----------------------------------------------------------------------
+    // S3InputSource (only its static functions: S3 URIs are read by the file classes, e.g. MzMLFile().load("s3://..."))
+    // -----------------------------------------------------------------------
+    nb::class_<OpenMS::S3InputSource>(m, "S3InputSource",
+        "Reading of Amazon S3 objects (s3://bucket/key) with Arrow's S3 filesystem; the file classes, e.g. "
+        "MzMLFile().load(), accept S3 URIs")
+        .def_static("isS3URI", &OpenMS::S3InputSource::isS3URI, "uri"_a, "Whether uri is an S3 URI (starts with 's3://')")
+        .def_static("isAvailable", &OpenMS::S3InputSource::isAvailable,
+             "Whether OpenMS can read S3 URIs: it was built with an Arrow library that has S3 support")
+        .def_static("finalize", &OpenMS::S3InputSource::finalize, nb::call_guard<nb::gil_scoped_release>(),
+             "Shuts down Arrow's S3 APIs, which OpenMS sets up when it opens its first S3 URI; no S3 URI can be opened "
+             "afterwards. pyOpenMS calls it when Python exits, so there is no need to call it");
 
 #ifdef WITH_SCIEX_WIFF
     // -----------------------------------------------------------------------

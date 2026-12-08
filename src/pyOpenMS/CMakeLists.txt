@@ -601,6 +601,14 @@ else()
   # arrow_zerocopy.cpp uses Arrow C++ API (ExportSchema, ImportRecordBatch, etc.)
   # for zero-copy Table conversion between C++ and PyArrow.
   target_link_libraries(_arrow_zerocopy PRIVATE ${OPENMS_ARROW_TARGET})
+  # A static Arrow on macOS: export only the module's init function. Otherwise the
+  # weak definitions of the Arrow copy linked here (inline functions, template
+  # instances) would be exported, and dyld merges those by name with pyarrow's Arrow,
+  # another version, in the same process (see the AWS SDK note in
+  # src/openms/CMakeLists.txt, #11033). Nothing links against an extension module.
+  if(APPLE AND OPENMS_ARROW_TARGET STREQUAL "Arrow::arrow_static")
+    target_link_options(_arrow_zerocopy PRIVATE "LINKER:-exported_symbol,_PyInit__arrow_zerocopy")
+  endif()
 
   # --------------------------------------------------------------------------
   # Aggregate compile target
