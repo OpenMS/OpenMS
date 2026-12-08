@@ -86,27 +86,6 @@ namespace OpenMS::OpenDIA
   };
 
   /**
-    @brief Run-to-run RT alignment from the confident hits of all runs: per precursor an expected apex RT in each run.
-
-    Confident hits of a run: each precursor's best-scored window at run q <= CrossRunOptions::q, targets and decoys by
-    the same rule. For each ordered run pair (s, r) with at least min_shared targets confident in both, an IsotonicMap
-    from run s apex RT to run r apex RT is fitted on those targets, cross-fitted: the map that predicts a precursor is
-    fitted without its fold (AnalysisLibrary::Precursor::rt_fold). The run's own apex never enters its own centre.
-
-    A pair whose shared targets' areas have a Spearman correlation below min_correlation gives no map: the runs differ
-    in content (a dilution keeps the ranks, another sample does not), so a precursor confident there need not be here.
-
-    The centre of a precursor (target or decoy) confident in at least one other run is the weighted median of its mapped
-    apex RTs, with weight 1 / max(MAD_sr, 0.1 s)^2 (MAD_sr: cross-fitted residual MAD of the map, a run similarity).
-    A pair member without its own centre gets its partner's centre and window, so the pair competes in one RT range.
-    Decoys are transferred like targets: a false target hit often comes from a signal that is in every run, and a
-    confident decoy hit is the same kind of chance match.
-
-    Window: per source-count bin (CrossRunRT::BIN_LOW), the CrossRunOptions::quantile of |apex - centre| over the targets
-    confident in this run, plus the median FWHM of the run's confident targets (the peak must fit). A bin with fewer than
-    min_bin residuals uses the quantile over all residuals. A run with fewer than min_shared residuals gets no centres.
-  */
-  /**
     @brief Separate q-values for the hits that depend on the cross-run RT: q = max(q, transferred-subset q).
 
     Transferred pairs: each target marked in @p transferred (a cross-run centre, not confident in the pass before) and
@@ -140,6 +119,27 @@ namespace OpenMS::OpenDIA
                         const std::vector<RunWindow>& old_windows, const std::vector<float>& old_features,
                         const std::vector<std::string>& old_names, const std::vector<char>& take);
 
+  /**
+    @brief Run-to-run RT alignment from the confident hits of all runs: per precursor an expected apex RT in each run.
+
+    Confident hits of a run: each precursor's best-scored window at run q <= CrossRunOptions::q, targets and decoys by
+    the same rule. For each ordered run pair (s, r) with at least min_shared targets confident in both, an IsotonicMap
+    from run s apex RT to run r apex RT is fitted on those targets, cross-fitted: the map that predicts a precursor is
+    fitted without its fold (AnalysisLibrary::Precursor::rt_fold). The run's own apex never enters its own centre.
+
+    A pair whose shared targets' areas have a Spearman correlation below min_correlation gives no map: the runs differ
+    in content (a dilution keeps the ranks, another sample does not), so a precursor confident there need not be here.
+
+    The centre of a precursor (target or decoy) confident in at least one other run is the weighted median of its mapped
+    apex RTs, with weight 1 / max(MAD_sr, 0.1 s)^2 (MAD_sr: cross-fitted residual MAD of the map, a run similarity).
+    A pair member without its own centre gets its partner's centre and window, so the pair competes in one RT range.
+    Decoys are transferred like targets: a false target hit often comes from a signal that is in every run, and a
+    confident decoy hit is the same kind of chance match.
+
+    Window: per source-count bin (CrossRunRT::BIN_LOW), the CrossRunOptions::quantile of |apex - centre| over the targets
+    confident in this run, plus the median FWHM of the run's confident targets (the peak must fit). A bin with fewer than
+    min_bin residuals uses the quantile over all residuals. A run with fewer than min_shared residuals gets no centres.
+  */
   class CrossRunAligner
   {
   public:
