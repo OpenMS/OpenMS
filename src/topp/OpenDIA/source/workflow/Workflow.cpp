@@ -765,7 +765,7 @@ namespace OpenMS::OpenDIA
         CalibrationCollector collector(lib.calibration_pairs, describe, copt, window);
         collector.setThreads(options_.threads);
         collector.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
-        const std::string io = readSpectra(path, collector, {2}, cache_.get(), [&](const std::string& line) { say(line); });
+        const std::string io = readSpectra(path, collector, {1, 2}, cache_.get(), [&](const std::string& line) { say(line); });
         ++passes;
         say("Calibration: pass " + std::to_string(passes) + " collected panel=" + std::to_string(collector.panelSize()) + io);
         std::optional<CalibrationWindow> retry_window;
@@ -817,7 +817,8 @@ namespace OpenMS::OpenDIA
     if (!cal.has_ms2) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Calibration has no fragment mass model", path);
     say("Calibration fit: anchors=" + std::to_string(anchors.size()) + " rt_r2=" + std::to_string(rt_r2) +
         " rt_tolerance_s=" + std::to_string(cal.tolerance_s) + " ms2_offset_ppm=" + std::to_string(cal.ms2_offset_ppm) +
-        " ms2_tolerance_ppm=" + std::to_string(cal.ms2_tolerance_ppm) + " im_tolerance=" +
+        " ms2_tolerance_ppm=" + std::to_string(cal.ms2_tolerance_ppm) + " ms1_offset_ppm=" + std::to_string(cal.ms1_offset_ppm) +
+        " ms1_tolerance_ppm=" + std::to_string(cal.ms1_tolerance_ppm) + " ms1_points=" + std::to_string(cal.ms1_points) + " im_tolerance=" +
         (cal.has_im ? std::to_string(cal.im_tolerance) : "NA") + " boundary_half_widths=" + std::to_string(cal.boundary_half_widths) +
         " seconds=" + std::to_string(seconds(t_run)));
     return anchors;
@@ -847,6 +848,8 @@ namespace OpenMS::OpenDIA
       so.picker.normalized_coelution = normalized_coelution;
       so.min_transitions = options_.min_transitions;
       so.ms1_evidence = ms1;
+      so.ms1_tolerance_ppm = cal.has_ms1 ? cal.ms1_tolerance_ppm : 0.0;
+      so.ms1_offset_ppm = cal.has_ms1 ? cal.ms1_offset_ppm : 0.0;
       // Candidates are kept in memory.
       const auto t_q = std::chrono::steady_clock::now();
       SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt, options_.threads);
@@ -933,7 +936,7 @@ namespace OpenMS::OpenDIA
       return survey;
     }
     const auto [second, second_to_library] =
-      search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, false, "survey2", SIZE_MAX, &apex, true);
+      search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, false, "survey2", SIZE_MAX, &apex, result.calibration.has_ms1);
     for (const auto& c : second)
     {
       const auto i = second_to_library[c.precursor];
@@ -1466,7 +1469,7 @@ namespace OpenMS::OpenDIA
       traces.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
       traces.setFragmentTolerancePpm(options_.trace_tolerance_ppm);
       traces.setThreads(group_threads);
-      traces.enableEvidence(20.0, options_.core_half_width_s);
+      traces.enableEvidence(cal.has_ms1 ? cal.ms1_tolerance_ppm : 0.0, options_.core_half_width_s, cal.ms1_offset_ppm);
       {
         // Sequence parsing reaches the shared residue and modification databases; set up one group at a time.
         std::lock_guard<std::mutex> lock(byion_setup);

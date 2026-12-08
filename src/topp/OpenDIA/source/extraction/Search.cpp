@@ -520,7 +520,8 @@ namespace OpenMS::OpenDIA
           const std::uint32_t fragments = static_cast<std::uint32_t>(end - begin);
           for (std::uint32_t k2 = 0; k2 < MS1_ISOTOPES; ++k2)
           {
-            const double mz = candidate.precursor_mz + k2 * 1.0033548 / candidate.charge, half = mz * options_.ms1_tolerance_ppm * 1e-6;
+            const double mz = (candidate.precursor_mz * (1.0 + options_.ms1_offset_ppm * 1e-6)) + k2 * 1.0033548 / candidate.charge,
+                             half = mz * options_.ms1_tolerance_ppm * 1e-6;
             lane_query.low_mz = mz - half;
             lane_query.high_mz = mz + half;
             lane_query.slot = fragments + k2;

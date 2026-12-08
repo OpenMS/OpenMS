@@ -44,7 +44,7 @@ namespace
   /// A synthetic run: @p pairs target-decoy pairs (80 % of the targets present), run RT = trueRT + N(0, rt_scatter_s),
   /// Gaussian peaks of sigma 4 s, fragment intensities x @p signal_scale over @p interference random peaks per spectrum
   /// (intensity up to 50). Spectra every second from 250 to 1050 s.
-  OpenDIA::CalibrationResult simulate(std::size_t pairs, double rt_scatter_s, double signal_scale, int interference, unsigned seed)
+  OpenDIA::CalibrationResult simulate(std::size_t pairs, double rt_scatter_s, double signal_scale, int interference, unsigned seed, bool with_ms1 = false)
   {
     std::mt19937 rng(seed);
     std::uniform_real_distribution<double> uniform(0.0, 1.0);
@@ -119,6 +119,20 @@ namespace
       for (int k = 0; k < interference; ++k) spectrum.emplace_back(200.0 + 710.0 * uniform(rng), static_cast<float>(50.0 * uniform(rng)));
       spectrum.sortByPosition();
       collector.consumeSpectrum(spectrum);
+      if (with_ms1)
+      {
+        MSSpectrum ms1;
+        ms1.setMSLevel(1);
+        ms1.setRT(rt);
+        for (const auto& t : targets)
+        {
+          if (!t.present) continue;
+          const double shape = std::exp(-0.5 * std::pow((rt - t.run_rt) / 4.0, 2));
+          if (shape >= 1e-3) ms1.emplace_back(t.precursor_mz * (1.0 + (3.0 + 1.5 * noise(rng)) * 1e-6), static_cast<float>(1000.0 * shape));
+        }
+        ms1.sortByPosition();
+        collector.consumeSpectrum(ms1);
+      }
     }
     return collector.calibrate();
   }
@@ -135,6 +149,14 @@ int main()
       require(std::fabs(r.runRT(library_rt) - trueRT(library_rt)) < 10.0, "low signal: RT map at " + std::to_string(library_rt));
     require(r.anchor_targets >= 100 && r.anchor_decoys * 10 <= r.anchor_targets,
             "low signal: anchors " + std::to_string(r.anchor_targets) + " decoys " + std::to_string(r.anchor_decoys));
+  }
+  {
+    const auto r = simulate(400, 5.0, 1.0, 400, 2, true);
+    require(r.has_ms1, "synthetic MS1 model is available");
+    require(std::fabs(r.ms1_offset_ppm - 3.0) < 0.5, "synthetic MS1 offset " + std::to_string(r.ms1_offset_ppm));
+    require(r.ms1_tolerance_ppm > 4.5 && r.ms1_tolerance_ppm < 15.0, "synthetic MS1 tolerance " + std::to_string(r.ms1_tolerance_ppm));
+    require(r.ms1_points == [&] { std::size_t n = 0; for (const auto& m : r.members) n += m.ms1_ppm.size(); return n; }(), "synthetic MS1 point count");
+    std::cout << "Synthetic MS1 fit: offset=" << r.ms1_offset_ppm << " sigma=" << r.ms1_sigma_ppm << " tolerance=" << r.ms1_tolerance_ppm << " points=" << r.ms1_points << '\n';
   }
   // Wide RT scatter: run RT = trueRT + N(0, sigma). The pooled map's excess width and the final RT spread recover sigma
   // (before, the stage-3 window came from a spread truncated by the stage-1 window).
@@ -488,6 +510,7 @@ int main()
     std::istringstream one(file("[59.5]", "[99.4]"));
     const OpenDIA::CalibrationRT read = OpenDIA::readCalibrationRT(one, "single knot");
     require(read.map.library_rt.size() == 1 && std::fabs(read.map(10.0) - 99.4) < 1e-9, "single-knot RT map reads back");
+    require(!read.has_ms1, "a file without a precursor mass model reads without one");
     const std::vector<std::pair<std::string, std::string>> bad_knots{{"[]", "[]"}, {"[1.0]", "[1.0,2.0]"}};
     for (const auto& [kx, ky] : bad_knots)
     {

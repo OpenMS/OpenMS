@@ -113,6 +113,7 @@ namespace OpenMS::OpenDIA
     /// The isotopes use 3 of the 65535 trace slots of a precursor, so a precursor then has at most 65532 fragments.
     bool ms1_evidence = false;
     double ms1_tolerance_ppm = 20.0;
+    double ms1_offset_ppm = 0.0;
     /// Peak picker settings.
     XicPickerOptions picker;
   };

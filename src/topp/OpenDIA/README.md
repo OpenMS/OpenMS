@@ -44,7 +44,7 @@ writing. Use `-debug 1` through
 and scorer diagnostics.
 
 Per run:
-1. **Calibration**, identification-free: library RT to run RT map and tolerance, fragment m/z offset and fitted ppm
+1. **Calibration**, identification-free: library RT to run RT map and tolerance, fragment and precursor m/z offsets and fitted ppm
    tolerance, 1/K0 line, peak-boundary cap. A windowed second pass runs when the whole-run pass finds too few anchors.
    The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
