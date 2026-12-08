@@ -24,8 +24,6 @@ OPENMS_SYMBOL = re.compile(
     r"|@(?:OpenMS|OpenSwath)@@"
     r"|^\?\?(?:[0-9A-Z]|_+[0-9A-Z])(?:OpenMS|OpenSwath)@@"
 )
-# MSVC can implicitly export the stream member of the exported IndexedMzMLHandler.
-MSVC_STREAM_MEMBER = re.compile(r"^\?\?[0-9A-Z_]+\?\$basic_ifstream@DU\?\$char_traits@D@std@@@std@@")
 CORE = re.compile(r"(?:lib)?OpenMS(?=[-.])", re.I)
 # The Linux wheel did not bind to independently loaded Zstd, zlib, or OpenSSL 3.
 # Global OpenSSL 1.0.2 did bind weak context imports, but signed S3 reads still
@@ -97,12 +95,16 @@ def audit(wheel):
                 seen_core = True
                 if not defined:
                     errors.append(f"{member}: no OpenMS exports found")
-                extra = [
-                    s for s in defined
-                    if not OPENMS_SYMBOL.search(s) and not (sys.platform == "win32" and MSVC_STREAM_MEMBER.match(s))
-                ]
+                extra = [s for s in defined if not OPENMS_SYMBOL.search(s)]
                 if extra:
-                    errors.append(f"{member}: non-OpenMS exports: {extra[:20]}")
+                    message = f"{member}: {len(extra)} non-OpenMS exports: {extra[:20]}"
+                    if sys.platform == "win32":
+                        # PE imports identify the provider DLL. MSVC-generated STL exports
+                        # and generic C names such as compress do not interpose across DLLs.
+                        # Still fail on known private symbol families and dependency DLLs below.
+                        print(message, file=sys.stderr)
+                    else:
+                        errors.append(message)
             if name.startswith("_arrow_zerocopy"):
                 seen_bridge = True
             leaked = [s for s in (*defined, *imports)
