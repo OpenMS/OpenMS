@@ -152,6 +152,14 @@ int main()
     require(class_null == phospho.classNullIons(c2, 2), "class null ions do not depend on the library placement");
     for (double mz : class_null) require(std::abs(mz - target_b4) > target_b4 * 1e-5, "class null ions avoid target ions");
 
+    // A residue-specific N-terminal modification (pyro-glu on Q) does not parse after a full reversal: the N-terminal
+    // residue stays in place and the class keeps its null ions (both notations).
+    for (const std::string sequence : {".(UniMod:28)QS(UniMod:21)TPEK", "Q(UniMod:28)S(UniMod:21)TPEK"})
+    {
+      const IsomerClass pyro = phospho.build(sequence, 2);
+      require(pyro.inferable && !phospho.classNullIons(pyro, 2).empty(), "null ions with an N-terminal pyro-glu: " + sequence);
+    }
+
     // Bad settings.
     bool threw = false;
     try { PeptidoformOptions o; o.modifications = {"NoSuchMod (S)"}; PeptidoformEnumerator e(o); }

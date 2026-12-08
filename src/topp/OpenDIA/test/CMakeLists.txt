@@ -69,6 +69,14 @@ add_executable(OpenDIACrossRun_test CrossRun_test.cpp)
 target_link_libraries(OpenDIACrossRun_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIACrossRun_test COMMAND OpenDIACrossRun_test)
 
+add_executable(OpenDIAIPFReport_test IPFReport_test.cpp)
+target_link_libraries(OpenDIAIPFReport_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAIPFReport_test COMMAND OpenDIAIPFReport_test ${CMAKE_CURRENT_BINARY_DIR})
+
+add_executable(OpenDIARunInference_test RunInference_test.cpp)
+target_link_libraries(OpenDIARunInference_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIARunInference_test COMMAND OpenDIARunInference_test)
+
 add_executable(OpenDIASurveyModel_test SurveyModel_test.cpp)
 target_link_libraries(OpenDIASurveyModel_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIASurveyModel_test COMMAND OpenDIASurveyModel_test)

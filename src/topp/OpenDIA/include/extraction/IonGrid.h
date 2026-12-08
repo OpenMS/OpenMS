@@ -64,6 +64,8 @@ namespace OpenMS::OpenDIA
     const std::vector<Window>& windows() const { return windows_; }
     /// Profile of ion @p ion (index in the ion m/z list).
     const Profile& profile(std::size_t ion) const { return profiles_[ion]; }
+    /// Calibrated m/z of ion @p ion (index in the ion m/z list).
+    double mz(std::size_t ion) const { return mz_[ion]; }
     /// Intensity-weighted ppm error sum and the intensity sum of the ion inside the boundaries.
     double ppmSum(std::size_t ion) const { return ppm_sum_[ion]; }
     double ppmWeight(std::size_t ion) const { return ppm_weight_[ion]; }

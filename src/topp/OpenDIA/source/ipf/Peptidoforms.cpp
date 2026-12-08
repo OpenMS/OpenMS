@@ -373,11 +373,26 @@ namespace OpenMS::OpenDIA::IPF
       i = j;
     }
     if (tokens.size() < 2) return {};
-    std::reverse(tokens.begin(), tokens.end() - 1);
-    std::string reversed = n_term;
-    for (const auto& t : tokens) reversed += t;
-    reversed += c_term;
-    std::vector<double> all = nullIons(reversed, s, charge, {});
+    const auto reversal = [&](std::size_t keep_front)
+    {
+      std::vector<std::string> r = tokens;
+      std::reverse(r.begin() + keep_front, r.end() - 1);
+      std::string out = n_term;
+      for (const auto& t : r) out += t;
+      return out + c_term;
+    };
+    std::vector<double> all;
+    try
+    {
+      all = nullIons(reversal(0), s, charge, {});
+    }
+    catch (const Exception::BaseException&)
+    {
+      // A residue-specific N-terminal modification (e.g. UniMod:28 on Q, as ".(UniMod:28)Q" or "Q(UniMod:28)") does not
+      // parse on another residue or position: keep the N-terminal residue in place.
+      if (tokens.size() < 3) throw;
+      all = nullIons(reversal(1), s, charge, {});
+    }
     const std::size_t cap = std::max<std::size_t>(8, target.ions.size());
     if (all.size() <= cap) return all;
     std::vector<double> thinned;

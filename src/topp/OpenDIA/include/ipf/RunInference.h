@@ -32,7 +32,8 @@ namespace OpenMS::OpenDIA::IPF
        target sequence that no hypothesis of the class produces; the library decoy is not used). At most
        max(8, number of site-determining ions) are requested; fewer can remain after the exclusion.
     4. Ion features (ionFeatures() on the sampled bins), the cross-fitted ion model (site ions against null ions,
-       folds by class key) and the ion PEPs against the null ions.
+       folds by class key) and the ion PEPs against the null ions. An ion that is also a detection fragment (the library
+       placement's own site ions) is scored against the detection profile and median area without that fragment.
     5. Per window the posteriors of its hypotheses and of h0 (posteriors()).
 
     @param[in] library The analysis library (precursors, sequences, decoy partners)

@@ -21,6 +21,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <variant>
 
@@ -188,11 +189,13 @@ namespace OpenMS::OpenDIA::IPF
       const auto run_q = qValuesFromPEP(pep);
       for (std::size_t i = first; i < rows.size(); ++i) rows[i].run_q = run_q[i - first];
     }
+    std::set<std::pair<std::string, int>> decoy_keys;
     for (const Row& row : rows)
     {
       const auto& wi = results[row.run].ipf.windows[row.window];
       const auto& cls = classes.at(results[row.run].ipf.class_keys[wi.isomer_class]);
       row_key.emplace_back(cls.hypotheses[row.hypothesis].sequence, library.precursors[wi.precursor].charge);
+      if (cls.hypotheses[row.hypothesis].decoy) decoy_keys.insert(row_key.back());
       auto [it, inserted] = best_pep.emplace(row_key.back(), row.pep);
       if (!inserted) it->second = std::min(it->second, row.pep);
     }
@@ -202,6 +205,10 @@ namespace OpenMS::OpenDIA::IPF
       const auto global_q = qValuesFromPEP(pep);
       std::size_t k = 0;
       for (auto& [key, p] : best_pep) p = global_q[k++];  // now holds the global q
+    }
+    for (const auto& [key, global_q] : best_pep)
+    {
+      if (global_q <= q) ++(decoy_keys.contains(key) ? summary.global_decoy_ids : summary.global_ids);
     }
     for (std::size_t i = 0; i < rows.size(); ++i) rows[i].global_q = best_pep.at(row_key[i]);
 
@@ -268,7 +275,6 @@ namespace OpenMS::OpenDIA::IPF
     {
       const double global_q = best_pep.at(key);
       if (!(global_q <= q)) continue;
-      ++summary.global_ids;
       std::vector<Cell> row{std::string(key.first), static_cast<std::int64_t>(key.second), global_q};
       for (std::size_t r = 0; r < results.size(); ++r)
         row.push_back(r < cells.size() && cells[r].first <= 1.0 ? Cell(double(cells[r].second)) : Cell{});
@@ -283,7 +289,8 @@ namespace OpenMS::OpenDIA::IPF
         " transferred_ions=" + std::to_string(summary.cross_run.transferred_ions) + " fit_site=" +
         std::to_string(summary.cross_run.fit_site) + " fit_null=" + std::to_string(summary.cross_run.fit_null) + " rows=" + std::to_string(summary.rows) +
         " run_ids=" + std::to_string(summary.run_ids) + " decoy_run_ids=" + std::to_string(summary.decoy_run_ids) +
-        " global_ids=" + std::to_string(summary.global_ids) + " seconds=" + number(secs));
+        " global_ids=" + std::to_string(summary.global_ids) + " global_decoy_ids=" + std::to_string(summary.global_decoy_ids) +
+        " seconds=" + number(secs));
     return summary;
   }
 }

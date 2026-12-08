@@ -191,6 +191,7 @@ namespace OpenMS::OpenDIA::IPF
     std::vector<IonGridCollector::Window> grid_windows;
     std::vector<double> ion_mz;
     std::vector<std::pair<Role, std::uint32_t>> ion_role;  // per extracted ion: role, index in its list
+    std::size_t without_null = 0;  // inferable windows whose class has no null ions (parse failure or none left)
     for (auto& pl : planned)
     {
       const auto& prec = library.precursors[pl.precursor];
@@ -204,6 +205,7 @@ namespace OpenMS::OpenDIA::IPF
         // The class's own null ions (the same in every run, so that the cross-run step can combine them too).
         try { pl.null_mz = enumerator.classNullIons(pl.cls, prec.charge); }
         catch (const Exception::BaseException&) { pl.null_mz.clear(); }
+        if (pl.null_mz.empty()) ++without_null;
       }
       IonGridCollector::Window gw;
       gw.precursor_mz = prec.mz;
@@ -257,6 +259,7 @@ namespace OpenMS::OpenDIA::IPF
       };
       Profile detection{};
       std::vector<double> detection_area;
+      std::vector<std::uint32_t> detection_ion;  // extracted ion of each detection area
       for (std::uint32_t i = gw.ion_begin; i < gw.ion_end; ++i)
       {
         if (ion_role[i].first != Role::DETECTION) continue;
@@ -265,14 +268,32 @@ namespace OpenMS::OpenDIA::IPF
         for (std::size_t k = 0; k < bins.size(); ++k) detection[k] += c[k];
         for (std::size_t k = begin; k < end; ++k) area += c[k];
         detection_area.push_back(area);
+        detection_ion.push_back(i);
       }
       const double det_area = median(detection_area);
       const std::uint8_t fold = static_cast<std::uint8_t>(fnv1a(out.class_keys[planned[w].isomer_class]) % options.folds);
       for (std::uint32_t i = gw.ion_begin; i < gw.ion_end; ++i)
       {
         if (ion_role[i].first == Role::DETECTION) continue;
-        const IonFeatures f = ionFeatures(compact(grid.profile(i)), detection, begin, end, det_area, grid.ppmSum(i),
-                                          grid.ppmWeight(i), bins.size());
+        // A site or null ion that is also a detection fragment (the library placement's own site ions) is scored
+        // against the detection profile without that fragment, so no ion is part of its own reference.
+        Profile reference = detection;
+        std::vector<double> reference_area;
+        for (std::size_t d = 0; d < detection_ion.size(); ++d)
+        {
+          if (std::fabs(grid.mz(detection_ion[d]) - grid.mz(i)) <= std::max(grid.mz(detection_ion[d]), grid.mz(i)) * ppm * 1e-6)
+          {
+            const Profile c = compact(grid.profile(detection_ion[d]));
+            for (std::size_t k = 0; k < bins.size(); ++k) reference[k] -= c[k];
+          }
+          else
+          {
+            reference_area.push_back(detection_area[d]);
+          }
+        }
+        const bool own = reference_area.size() < detection_area.size();
+        const IonFeatures f = ionFeatures(compact(grid.profile(i)), own ? reference : detection, begin, end,
+                                          own ? median(reference_area) : det_area, grid.ppmSum(i), grid.ppmWeight(i), bins.size());
         features.insert(features.end(), f.begin(), f.end());
         const bool site = ion_role[i].first == Role::SITE;
         labels.push_back(site ? 1 : 0);
@@ -351,7 +372,8 @@ namespace OpenMS::OpenDIA::IPF
         std::to_string(not_inferable) + " above_cap=" + std::to_string(above_cap) + " unambiguous=" +
         std::to_string(unambiguous) + " windows=" +
         std::to_string(out.windows.size()) + " classes=" + std::to_string(out.class_keys.size()) + " site_ions=" +
-        std::to_string(out.target_ions) + " null_ions=" + std::to_string(out.null_ions) + " posterior>=0.99=" +
+        std::to_string(out.target_ions) + " null_ions=" + std::to_string(out.null_ions) + " windows_without_null_ions=" +
+        std::to_string(without_null) + " posterior>=0.99=" +
         std::to_string(confident) + " ppm=" + std::to_string(ppm) + " seconds=" + std::to_string(secs));
     return out;
   }

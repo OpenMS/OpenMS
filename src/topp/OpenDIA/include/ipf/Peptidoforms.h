@@ -103,7 +103,8 @@ namespace OpenMS::OpenDIA::IPF
 
     /**
       @brief The null ions of a class, the same in every run: nullIons() of the pseudo-reversed first non-decoy hypothesis
-      (residues reversed except the C-terminal one, modifications kept on their residues), evenly thinned in m/z to at
+      (residues reversed except the C-terminal one, modifications kept on their residues; also the N-terminal residue
+      is kept when the full reversal does not parse, e.g. UniMod:28 on Q), evenly thinned in m/z to at
       most max(8, number of site-determining ions). The exclusion covers every placement of the class, decoy placements
       included. A decoy label is never parsed.
       @return Empty for a class without a non-decoy hypothesis.
