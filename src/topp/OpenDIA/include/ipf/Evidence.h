@@ -39,6 +39,8 @@ namespace OpenMS::OpenDIA::IPF
     bool propagate = true;
     /// Only aligned windows with a peak-group PEP at or below this share their ion evidence.
     double transfer_pep = 0.5;
+    /// After the cross-run step an ion keeps its within-run PEP when that is smaller (STRIDE: native evidence is kept).
+    bool keep_native = true;
     /// Reported rows: peptidoforms with a PEP at or below this (PyProphet export default 0.4: one row per window at most).
     double max_report_pep = 0.4;
     double align_tolerance = 0.0;     ///< Library-RT units; 0 = auto (median across-run spread x 3, at least 1 unit).

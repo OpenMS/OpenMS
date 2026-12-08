@@ -178,6 +178,7 @@ namespace OpenMS::OpenDIA::IPF
       for (std::size_t i = 0; i < pep.size(); ++i)
       {
         pep[i] = pep_of(c.site[i]);
+        if (options.keep_native && wi.measured) pep[i] = std::min(pep[i], wi.ion_pep[i]);  // native evidence is kept
         if (pep[i] <= options.max_ion_pep && !(wi.ion_pep[i] <= options.max_ion_pep)) ++summary.transferred_ions;
       }
       wi.posterior_xrun = windowPosteriors(wi.peakgroup_pep, *c.cls, pep, options.max_ion_pep);
