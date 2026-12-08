@@ -1758,21 +1758,14 @@ namespace OpenMS::OpenDIA
       }
       if (!member.is_decoy && !member.ms1_ppm.empty())
       {
-        // The three MS1 spectra nearest the anchor apex in RT (the apex spectrum and its neighbours when the spacing
-        // is even; at a trace end the next two inward).
+        // The MS1 spectrum nearest the anchor apex in RT and its two neighbours (one at a trace end).
         const auto rt_of = [&](std::size_t k) { return ms1_rt_[member.ms1_first + k]; };
         const std::size_t n = member.ms1_ppm.size();
         std::size_t apex = 0;
         for (std::size_t k = 1; k < n; ++k)
           if (std::fabs(rt_of(k) - candidate.rt) < std::fabs(rt_of(apex) - candidate.rt)) apex = k;
-        std::size_t first = apex, last = apex;
-        while (last - first < 2 && (first > 0 || last + 1 < n))
-        {
-          if (first == 0) ++last;
-          else if (last + 1 == n) --first;
-          else if (std::fabs(rt_of(first - 1) - candidate.rt) <= std::fabs(rt_of(last + 1) - candidate.rt)) --first;
-          else ++last;
-        }
+        const std::size_t first = apex > 0 ? apex - 1 : 0;
+        const std::size_t last = std::min(n - 1, apex + 1);
         for (std::size_t scan = first; scan <= last; ++scan)
         {
           if (member.ms1_intensity[scan] > 0.0f)
