@@ -827,7 +827,7 @@ namespace OpenMS::OpenDIA
     else if (cal.ms1_window_limited)
       say("Calibration: the precursor m/z offset (" + std::to_string(cal.ms1_offset_ppm) + " ppm) and half width (" +
           std::to_string(cal.ms1_tolerance_ppm) + " ppm) reach the edge of the measurement window (" +
-          std::to_string(CalibrationOptions{}.search_ppm) + " ppm around the library m/z): the edge sets the half width.");
+          std::to_string(options_.calibration.search_ppm) + " ppm around the library m/z): the edge sets the half width.");
     return anchors;
   }
 

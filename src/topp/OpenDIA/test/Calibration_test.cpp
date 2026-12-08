@@ -36,6 +36,22 @@ namespace
     }
   }
 
+  /// Uniform and normal draws from the raw std::mt19937 output, which the C++ standard fixes. The standard library
+  /// distributions are implementation-defined (libc++ and libstdc++ give other values), and std::normal_distribution
+  /// keeps a cached variate that a second engine would read. With this source, simulate() gives the same run on every
+  /// platform, and the MS1 stream does not change the MS2 stream.
+  struct PortableRandom
+  {
+    explicit PortableRandom(unsigned seed) : engine(seed) {}
+    double uniform() { return (static_cast<double>(engine()) + 0.5) / 4294967296.0; }
+    double normal()
+    {
+      const double u1 = uniform(), u2 = uniform();
+      return std::sqrt(-2.0 * std::log(u1)) * std::cos(6.283185307179586 * u2);
+    }
+    std::mt19937 engine;
+  };
+
   // Known truth: run RT = 300 + 5 x library RT + 0.02 x library RT^2 (s), fragments +4 ppm, 1/K0 +0.02.
   double trueRT(double library_rt) { return 300.0 + 5.0 * library_rt + 0.02 * library_rt * library_rt; }
   constexpr double PPM_SHIFT = 4.0;
@@ -55,10 +71,8 @@ namespace
   OpenDIA::CalibrationResult simulate(std::size_t pairs, double rt_scatter_s, double signal_scale, int interference, unsigned seed,
                                       bool with_ms1 = false, Ms1Simulation ms1_sim = {})
   {
-    std::mt19937 rng(seed);
-    std::uniform_real_distribution<double> uniform(0.0, 1.0);
-    std::normal_distribution<double> noise(0.0, 1.0);
-    std::mt19937 ms1_rng(seed + 1000); // MS1 draws: the MS2 values stay those of the run without MS1
+    PortableRandom rng(seed);
+    PortableRandom ms1_rng(seed + 1000); // MS1 draws: the MS2 values stay those of the run without MS1
     struct Target
     {
       double library_rt, run_rt, precursor_mz, ms1_scale;
@@ -72,13 +86,13 @@ namespace
     {
       Target t;
       t.library_rt = 100.0 * static_cast<double>(p) / pairs;
-      t.run_rt = trueRT(t.library_rt) + rt_scatter_s * noise(rng);
-      t.precursor_mz = 450.0 + 100.0 * uniform(rng);
+      t.run_rt = trueRT(t.library_rt) + rt_scatter_s * rng.normal();
+      t.precursor_mz = 450.0 + 100.0 * rng.uniform();
       t.present = p % 5 != 0;
-      t.ms1_scale = std::exp(1.2 * noise(ms1_rng));
+      t.ms1_scale = std::exp(1.2 * ms1_rng.normal());
       for (std::size_t f = 0; f < 6; ++f)
       {
-        t.fragments[f] = 200.0 + 700.0 * uniform(rng);
+        t.fragments[f] = 200.0 + 700.0 * rng.uniform();
         t.intensities[f] = 100.0 * (6.0 - static_cast<double>(f));
       }
       targets.push_back(t);
@@ -123,11 +137,11 @@ namespace
         if (shape < 1e-3) continue;
         for (std::size_t f = 0; f < 6; ++f)
         {
-          spectrum.emplace_back(t.fragments[f] * (1.0 + (PPM_SHIFT + noise(rng)) * 1e-6),
-                                static_cast<float>(signal_scale * t.intensities[f] * shape * (1.0 + 0.05 * noise(rng))));
+          spectrum.emplace_back(t.fragments[f] * (1.0 + (PPM_SHIFT + rng.normal()) * 1e-6),
+                                static_cast<float>(signal_scale * t.intensities[f] * shape * (1.0 + 0.05 * rng.normal())));
         }
       }
-      for (int k = 0; k < interference; ++k) spectrum.emplace_back(200.0 + 710.0 * uniform(rng), static_cast<float>(50.0 * uniform(rng)));
+      for (int k = 0; k < interference; ++k) spectrum.emplace_back(200.0 + 710.0 * rng.uniform(), static_cast<float>(50.0 * rng.uniform()));
       spectrum.sortByPosition();
       collector.consumeSpectrum(spectrum);
       if (with_ms1)
@@ -140,11 +154,11 @@ namespace
           if (!t.present) continue;
           const double shape = std::exp(-0.5 * std::pow((rt - t.run_rt) / 4.0, 2));
           if (shape >= 1e-3)
-            ms1.emplace_back(t.precursor_mz * (1.0 + (ms1_sim.offset + ms1_sim.sigma * noise(ms1_rng)) * 1e-6), static_cast<float>(1000.0 * t.ms1_scale * shape));
+            ms1.emplace_back(t.precursor_mz * (1.0 + (ms1_sim.offset + ms1_sim.sigma * ms1_rng.normal()) * 1e-6), static_cast<float>(1000.0 * t.ms1_scale * shape));
         }
         for (const auto& t : targets)
           for (int k = 0; k < ms1_sim.background; ++k)
-            ms1.emplace_back(t.precursor_mz * (1.0 + 60.0 * (uniform(ms1_rng) - 0.5) * 1e-6), static_cast<float>(300.0 * uniform(ms1_rng)));
+            ms1.emplace_back(t.precursor_mz * (1.0 + 60.0 * (ms1_rng.uniform() - 0.5) * 1e-6), static_cast<float>(300.0 * ms1_rng.uniform()));
         ms1.sortByPosition();
         collector.consumeSpectrum(ms1);
       }
