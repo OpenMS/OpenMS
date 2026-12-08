@@ -191,7 +191,7 @@ namespace OpenMS::OpenDIA::IPF
         place(next, 0, next < groups.size() ? counts[next] : 0);
         return;
       }
-      for (std::size_t k = start; k < allowed[g].size(); ++k)
+      for (std::size_t k = start; k + left <= allowed[g].size(); ++k)  // only positions that leave room for the other picks
       {
         const std::uint16_t pos = allowed[g][k];
         if (used[pos]) continue;
@@ -330,10 +330,13 @@ namespace OpenMS::OpenDIA::IPF
 
   std::vector<double> PeptidoformEnumerator::classNullIons(const IsomerClass& target, int charge) const
   {
-    if (target.hypotheses.empty()) return {};
-    // Tokens of the first hypothesis: an optional N-terminal ".(...)", residues with their modifications, an optional
+    // A real (non-decoy) hypothesis is the template: a decoy label may not parse. Its class has the same placements, so
+    // the exclusion (every ion of every placement, decoy placements included) is the same.
+    const auto real = std::find_if(target.hypotheses.begin(), target.hypotheses.end(), [](const Hypothesis& h) { return !h.decoy; });
+    if (real == target.hypotheses.end()) return {};
+    // Tokens of that hypothesis: an optional N-terminal ".(...)", residues with their modifications, an optional
     // C-terminal ".(...)".
-    const std::string& s = target.hypotheses.front().sequence;
+    const std::string& s = real->sequence;
     std::string n_term, c_term;
     std::vector<std::string> tokens;
     std::size_t i = 0;

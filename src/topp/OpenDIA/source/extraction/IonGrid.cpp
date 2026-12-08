@@ -62,7 +62,7 @@ namespace OpenMS::OpenDIA
       const std::uint32_t w = by_start_[next_++];
       if (windows_[w].apex + windows_[w].half >= rt) active_.push_back(w);
     }
-    if (active_.empty() || spectrum.empty()) return;
+    if (active_.empty()) return;
     if (!spectrum.isSorted()) spectrum.sortByPosition();
 
     const DataArrays::FloatDataArray* mobility = nullptr;

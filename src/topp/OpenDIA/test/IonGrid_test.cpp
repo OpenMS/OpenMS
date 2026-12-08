@@ -74,6 +74,14 @@ int main()
     // Window 1 only sees its own isolation window.
     require(grid.profile(2)[16] == 7.0f && grid.sampled(1) == ((1u << 6) | (1u << 16) | (1u << 20)), "window 1");
 
+    // An isolating MS2 scan without peaks is sampled (its bin is a measured zero).
+    {
+      IonGridCollector empty_scan({w0}, {300.0, 400.0}, 10.0);
+      MSSpectrum s = ms2(100.2, 500.0, 12.5, {});
+      empty_scan.consumeSpectrum(s);
+      require(empty_scan.sampled(0) == (1u << 16) && empty_scan.profile(0)[16] == 0.0f, "an empty scan marks its bin sampled");
+    }
+
     MSSpectrum late = ms2(50.0, 500.0, 12.5, {});
     bool threw = false;
     try { grid.consumeSpectrum(late); }

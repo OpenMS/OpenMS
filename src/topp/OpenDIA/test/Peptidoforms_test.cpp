@@ -117,6 +117,17 @@ int main()
     const IsomerClass d = PeptidoformEnumerator(decoy).build("PAS(UniMod:21)GK", 2);
     require(d.hypotheses.size() == 2 && d.hypotheses[0].decoy && !d.hypotheses[1].decoy, "one decoy placement on A");
     require(d.library_hypothesis == 1 && d.inferable, "decoy class");
+    // Its first hypothesis is a decoy label (UniMod:21 on A does not parse): the class null ions come from the real one,
+    // PAS(UniMod:21)GK pseudo-reversed.
+    const std::vector<double> decoy_null = PeptidoformEnumerator(decoy).classNullIons(d, 2);
+    const std::vector<double> reversed_null = PeptidoformEnumerator(decoy).nullIons("GS(UniMod:21)APK", "PAS(UniMod:21)GK", 2, {});
+    require(!decoy_null.empty(), "null ions of a class whose first hypothesis is a decoy");
+    require(reversed_null.size() > std::max<std::size_t>(8, d.ions.size()) || decoy_null == reversed_null,
+            "decoy class null ions from the reversed real hypothesis");
+
+    // Placements with no room left: 6 phosphates on 6 sites have one placement (the search stops dead branches).
+    const IsomerClass full = phospho.build("S(UniMod:21)S(UniMod:21)S(UniMod:21)S(UniMod:21)S(UniMod:21)S(UniMod:21)GK", 2);
+    require(full.placements == 1 && full.hypotheses.size() == 1, "one placement when every site is taken");
 
     // Merge: a very wide merge window makes every ion shared.
     PeptidoformOptions wide;

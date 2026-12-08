@@ -31,7 +31,7 @@ namespace OpenMS::OpenDIA::IPF
     double max_peakgroup_pep = 0.7;
     /// Ions with a larger PEP are not evidence (for or against) in the hypothesis posteriors (PyProphet IPF default).
     double max_ion_pep = 0.6;
-    double grid_half_width_s = 15.0;  ///< At least; wider peaks get 0.75 x their width.
+    double grid_half_width_s = 15.0;  ///< At least; wider peaks get 0.75 x their width (and at least both apex-to-boundary distances).
     double extraction_ppm = 0.0;      ///< 0 = the run's calibrated fragment tolerance (10 ppm without one).
     std::size_t folds = 3;            ///< Cross-fit folds of the ion model (by isomer class).
     double l2 = 1.0;                  ///< Ridge weight of the ion model.
@@ -45,6 +45,8 @@ namespace OpenMS::OpenDIA::IPF
     /// Reported rows: peptidoforms with a PEP at or below this (PyProphet export default 0.4: one row per window at most).
     double max_report_pep = 0.4;
     double align_tolerance = 0.0;     ///< Library-RT units; 0 = auto (99th percentile of the across-run deviation).
+    /// Treat a mobility array whose unit is not CCS as 1/K0 (RunOptions::im_array_as_vssc, set by the workflow).
+    bool im_array_as_vssc = false;
   };
 
   /// One inferred window of a run.
@@ -63,6 +65,7 @@ namespace OpenMS::OpenDIA::IPF
     std::vector<float> site_z, null_z;
     std::vector<float> posterior;   ///< Hypotheses 0..H-1, then h0 (within-run evidence).
     std::vector<float> posterior_xrun; ///< After cross-run transfer (empty when not computed).
+    std::uint32_t ions_used_xrun = 0;  ///< Ions that are evidence in posterior_xrun (set with it).
   };
 
   struct RunInference

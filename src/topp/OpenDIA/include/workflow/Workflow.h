@@ -245,6 +245,9 @@ namespace OpenMS::OpenDIA
     /// none), and the RT window half width of the precursors without their own window.
     std::vector<double> rt_correction;
     double rt_tolerance_s = 0.0;
+    /// Per precursor 1 for a target whose windows come from the cross-run RT pass (a transfer, with its decoy partner
+    /// scored in the same pass); empty without that pass. IPF fits their peak-group PEPs apart from the other windows.
+    std::vector<char> transferred;
     IPF::RunInference ipf;        ///< Empty unless RunOptions::ipf.enabled.
   };
 

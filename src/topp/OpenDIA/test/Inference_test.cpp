@@ -72,6 +72,9 @@ int main()
     require(sites.size() == 3 && sites[0].first == 1 && near(sites[0].second, 0.5 / 0.6, 1e-12), "site 1");
     require(sites[1].first == 2 && near(sites[1].second, 0.3 / 0.6, 1e-12), "site 2");
     require(sites[2].first == 3 && near(sites[2].second, 0.1 / 0.6, 1e-12), "site 3");
+    // The denominator is the stored hypothesis mass, not 1 - h0 (float posteriors need not sum to 1).
+    const auto unnormalised = siteProbabilities({0.2, 0.2, 0.5}, {{1}, {2}});
+    require(near(unnormalised[0].second, 0.5, 1e-12) && near(unnormalised[1].second, 0.5, 1e-12), "site probabilities sum to 1");
 
     // Ion features.
     Profile det{};
@@ -85,6 +88,10 @@ int main()
     for (std::size_t i = 2; i < PROFILE_BINS; ++i) lagged[i] = det[i - 2];
     const auto lag = ionFeatures(lagged, det, 10, 21, 500.0, 0.0, 0.0);
     require(lag[1] > 0.99 && lag[0] < lag[1] && lag[2] == 2.0f, "a 2-bin lag is found by shape");
+    // Anti-correlated at every lag: shape keeps -1.
+    Profile rising{}, falling{};
+    for (std::size_t i = 0; i < 4; ++i) rising[i] = static_cast<float>(i + 1), falling[i] = static_cast<float>(4 - i);
+    require(near(ionFeatures(rising, falling, 0, 4, 0.0, 0.0, 0.0, 4)[1], -1.0, 1e-6), "negative shape");
     Profile padded_ion = det, padded_det = det;
     for (std::size_t i = 25; i < PROFILE_BINS; ++i) padded_ion[i] = padded_det[i] = 1e6f;
     require(ionFeatures(padded_ion, padded_det, 10, 21, 500.0, 0.0, 0.0, 25) == ionFeatures(det, det, 10, 21, 500.0, 0.0, 0.0, 25),

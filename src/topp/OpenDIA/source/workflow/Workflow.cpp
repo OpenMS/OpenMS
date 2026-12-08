@@ -1028,7 +1028,9 @@ namespace OpenMS::OpenDIA
     if (options_.ipf.enabled)
     {
       const IPF::PeptidoformEnumerator enumerator(options_.ipf.peptidoforms);
-      result.ipf = IPF::inferRun(library_, result, enumerator, options_.ipf,
+      IPF::Options ipf_options = options_.ipf;
+      ipf_options.im_array_as_vssc = options_.im_array_as_vssc;
+      result.ipf = IPF::inferRun(library_, result, enumerator, ipf_options,
                                  [&](Interfaces::IMSDataConsumer& consumer, const std::vector<int>& levels)
                                  { readSpectra(path, consumer, levels, cache_.get()); }, say);
     }
@@ -1172,6 +1174,7 @@ namespace OpenMS::OpenDIA
     say("Cross-run q: transferred pairs=" + std::to_string(pairs) + " targets at subset q <= 0.01: " + std::to_string(passed) +
         "; target windows at q <= 0.01 after the merge: " + std::to_string(at1));
     result.rt_correction = std::move(correction);
+    result.transferred = std::move(transferred);
     finishRun_(path, result, say);
     return true;
   }

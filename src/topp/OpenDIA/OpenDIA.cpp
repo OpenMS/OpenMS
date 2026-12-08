@@ -668,6 +668,20 @@ protected:
     options.ipf.grid_half_width_s = options.grid_half_width_s;
     if (options.ipf.enabled)
     {
+      for (const double v : {options.ipf.max_peakgroup_pep, options.ipf.max_ion_pep, options.ipf.transfer_pep, options.ipf.align_tolerance,
+                             options.ipf.max_report_pep})
+        if (!std::isfinite(v))
+        {
+          writeLogError_("-ipf: PEP thresholds and -ipf:align_tolerance must be finite.");
+          return ILLEGAL_PARAMETERS;
+        }
+      // Columns of the peptidoform matrix besides the run columns.
+      for (const auto& in : inputs)
+        if (stem_(in) == "peptidoform" || stem_(in) == "charge" || stem_(in) == "global_q")
+        {
+          writeLogError_("The run name " + stem_(in) + " is a column of the peptidoform matrix. Rename the input file.");
+          return ILLEGAL_PARAMETERS;
+        }
       try
       {
         OpenDIA::IPF::PeptidoformEnumerator check(options.ipf.peptidoforms);

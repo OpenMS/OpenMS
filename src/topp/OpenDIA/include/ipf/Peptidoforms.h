@@ -62,7 +62,7 @@ namespace OpenMS::OpenDIA::IPF
   struct IsomerClass
   {
     std::string key;                       ///< Base sequence (inferable modifications removed), their counts and the charge.
-    std::vector<Hypothesis> hypotheses;    ///< Empty if not inferable.
+    std::vector<Hypothesis> hypotheses;    ///< Empty above the placement cap. A class that is not inferable can still have hypotheses (e.g. one).
     std::vector<SiteIon> ions;             ///< Sorted by m/z.
     std::size_t library_hypothesis = SIZE_MAX;  ///< Hypothesis of the input sequence.
     /// True if the class has at least two hypotheses, at most max_alternatives, and at least one site-determining ion.
@@ -102,10 +102,11 @@ namespace OpenMS::OpenDIA::IPF
                                  const std::vector<double>& exclude_mz) const;
 
     /**
-      @brief The null ions of a class, the same in every run: nullIons() of the class's pseudo-reversed first hypothesis
+      @brief The null ions of a class, the same in every run: nullIons() of the pseudo-reversed first non-decoy hypothesis
       (residues reversed except the C-terminal one, modifications kept on their residues), evenly thinned in m/z to at
-      most max(8, number of site-determining ions).
-      @return Empty for a class without hypotheses.
+      most max(8, number of site-determining ions). The exclusion covers every placement of the class, decoy placements
+      included. A decoy label is never parsed.
+      @return Empty for a class without a non-decoy hypothesis.
     */
     std::vector<double> classNullIons(const IsomerClass& target, int charge) const;
 

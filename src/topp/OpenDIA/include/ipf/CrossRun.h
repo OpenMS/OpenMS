@@ -18,10 +18,13 @@
 namespace OpenMS::OpenDIA::IPF
 {
   /**
-    @brief Posteriors of one window from its ion PEPs: only ions with PEP <= @p max_ion_pep are evidence (as PyProphet
-    IPF, an unobserved ion is not evidence against its hypotheses).
+    @brief Posteriors of one window from its ion PEPs: only ions with PEP <= @p max_ion_pep and below 1 (1 = not
+    measured) are evidence (as PyProphet IPF, an unobserved ion is not evidence against its hypotheses).
   */
   std::vector<float> windowPosteriors(float peakgroup_pep, const IsomerClass& cls, const std::vector<float>& ion_pep, double max_ion_pep);
+
+  /// Number of ions that windowPosteriors() uses as evidence.
+  std::uint32_t evidenceCount(const std::vector<float>& ion_pep, double max_ion_pep);
 
   struct CrossRunSummary
   {
@@ -41,7 +44,10 @@ namespace OpenMS::OpenDIA::IPF
     and that window has exactly one window of the class within the tolerance in this run. The tolerance is
     Options::align_tolerance when positive, else the 99th percentile of the absolute library-RT deviation from the class
     median of confident windows (peak-group PEP <= 0.01) of classes seen in at least two runs (at least 20 such values;
-    else no transfer).
+    else no transfer). The automatic tolerance is a distance from the class median, and a link needs the distance
+    between two windows. With two runs a deviation is half the distance between the runs, so pairs further apart than
+    about the 99th percentile of half that distance do not link. Library RT is the apex mapped back through each run's own
+    calibration, so a constant run-to-run offset is not part of the distance. Set Options::align_tolerance to link wider.
 
     Evidence set of a window: itself (if its ions were measured) and its linked measured windows with a peak-group PEP
     <= Options::transfer_pep. Per site-determining ion and per class null ion, the z-scores of the set
@@ -60,6 +66,7 @@ namespace OpenMS::OpenDIA::IPF
 
     @param[in,out] runs Per run its inference (class keys index @p classes).
     @param[in] classes Isomer class per key (PeptidoformEnumerator::build()).
+    @param[in] options IPF options (propagate, align_tolerance, transfer_pep, max_ion_pep, keep_native).
   */
   CrossRunSummary transferAcrossRuns(std::vector<RunInference*>& runs, const std::unordered_map<std::string, IsomerClass>& classes,
                                      const Options& options);

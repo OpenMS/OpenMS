@@ -115,7 +115,7 @@ namespace OpenMS::OpenDIA::IPF
 
   /**
     @brief Site probabilities: for each residue position present in @p sites of any hypothesis, the sum of the
-    posteriors of the hypotheses that modify it, divided by 1 - posterior(h0) (0 if that is 0).
+    posteriors of the hypotheses that modify it, divided by the sum of the hypothesis posteriors (0 if that is 0).
 
     @param[in] post Output of posteriors() (H + 1 values).
     @param[in] sites Per hypothesis the modified residue positions (0-based).

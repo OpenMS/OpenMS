@@ -17,19 +17,33 @@
 
 namespace OpenMS::OpenDIA::IPF
 {
+  namespace
+  {
+    /// An ion is evidence when measured (PEP below 1, the missing value) and at or below the PEP threshold.
+    bool isEvidence(float pep, double max_ion_pep) { return pep < 1.0f && pep <= max_ion_pep; }
+  }
   std::vector<float> windowPosteriors(float peakgroup_pep, const IsomerClass& cls, const std::vector<float>& ion_pep, double max_ion_pep)
   {
     std::vector<IonEvidence> evidence;
     for (std::size_t i = 0; i < ion_pep.size() && i < cls.ions.size(); ++i)
-      if (ion_pep[i] <= max_ion_pep) evidence.push_back({cls.ions[i].support, ion_pep[i]});
+      if (isEvidence(ion_pep[i], max_ion_pep)) evidence.push_back({cls.ions[i].support, ion_pep[i]});
     const auto post = posteriors(peakgroup_pep, cls.hypotheses.size(), evidence);
     return {post.begin(), post.end()};
+  }
+
+  std::uint32_t evidenceCount(const std::vector<float>& ion_pep, double max_ion_pep)
+  {
+    std::uint32_t n = 0;
+    for (float p : ion_pep) n += isEvidence(p, max_ion_pep);
+    return n;
   }
 
   CrossRunSummary transferAcrossRuns(std::vector<RunInference*>& runs, const std::unordered_map<std::string, IsomerClass>& classes,
                                      const Options& options)
   {
     CrossRunSummary summary;
+    for (auto* run : runs)
+      for (auto& wi : run->windows) wi.posterior_xrun.clear();  // filled again below (no result of an earlier call stays)
     // Windows per class key: (run, window).
     std::map<std::string, std::vector<std::pair<std::size_t, std::size_t>>> by_class;
     for (std::size_t r = 0; r < runs.size(); ++r)
@@ -85,6 +99,9 @@ namespace OpenMS::OpenDIA::IPF
     {
       const auto cls = classes.find(key);
       if (cls == classes.end()) continue;
+      std::map<std::size_t, std::vector<std::size_t>> of_run;  // run -> member indices
+      if (tolerance > 0.0)
+        for (std::size_t m = 0; m < members.size(); ++m) of_run[members[m].first].push_back(m);
       for (const auto& rw : members)
       {
         WindowInference& wi = window(rw);
@@ -102,8 +119,8 @@ namespace OpenMS::OpenDIA::IPF
             if (candidates.size() != 1) continue;  // ambiguous in that run
             const WindowInference& other = window(members[candidates[0]]);
             std::size_t back = 0;  // mutual: one window of this run near the other window
-            for (const auto& m : members)
-              if (m.first == rw.first && std::abs(window(m).library_rt - other.library_rt) <= tolerance) ++back;
+            for (const std::size_t m : of_run[rw.first])
+              if (std::abs(window(members[m]).library_rt - other.library_rt) <= tolerance) ++back;
             if (back != 1) continue;
             if (rw.first < run) ++summary.links;
             if (other.measured && other.site_z.size() == wi.ion_pep.size() && other.peakgroup_pep <= options.transfer_pep)
@@ -183,11 +200,12 @@ namespace OpenMS::OpenDIA::IPF
         if (pep[i] <= options.max_ion_pep && !(wi.ion_pep[i] <= options.max_ion_pep)) ++summary.transferred_ions;
       }
       wi.posterior_xrun = windowPosteriors(wi.peakgroup_pep, *c.cls, pep, options.max_ion_pep);
+      wi.ions_used_xrun = evidenceCount(pep, options.max_ion_pep);
     }
     // Windows without evidence (no site-determining ions, or nothing measured) keep their within-run posteriors.
     for (auto* run : runs)
       for (auto& wi : run->windows)
-        if (wi.posterior_xrun.empty()) wi.posterior_xrun = wi.posterior;
+        if (wi.posterior_xrun.empty()) wi.posterior_xrun = wi.posterior, wi.ions_used_xrun = evidenceCount(wi.ion_pep, options.max_ion_pep);
     return summary;
   }
 }

@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <ipf/CrossRun.h>
+#include <ipf/RunInference.h>
 
 #include <cmath>
 #include <iostream>
@@ -46,6 +47,9 @@ int main()
     one[s_ion] = 0.01f;
     require(std::abs(windowPosteriors(0.01f, cls, flat, 0.6)[0] - windowPosteriors(0.01f, cls, flat, 0.6)[1]) < 1e-6f, "no evidence");
     require(windowPosteriors(0.01f, cls, one, 0.6)[0] > 0.98f, "a confident S4 ion localizes S4");
+    // PEP 1 is the missing value: not evidence, also when max_ion_pep is 1.
+    require(windowPosteriors(0.01f, cls, flat, 1.0) == windowPosteriors(0.01f, cls, flat, 0.6), "a missing ion is not evidence");
+    require(evidenceCount(flat, 1.0) == 0 && evidenceCount(one, 0.6) == 1, "evidence count");
 
     // Background: 6 runs x 200 windows of other classes (keys differ) with null-like site and null z, so that the
     // experiment-level fit has data. Class of interest: one window per run at library RT 50.
@@ -98,6 +102,7 @@ int main()
     {
       const auto& w = r.windows.back();
       require(w.posterior_xrun[0] > 0.9f && w.posterior[0] < 0.6f, "replicated moderate evidence localizes S4: " + std::to_string(w.posterior_xrun[0]));
+      require(w.ions_used_xrun >= 1 && evidenceCount(w.ion_pep, options.max_ion_pep) == 0, "ions used: those of the reported posterior");
     }
     require(summary.links >= 15 && summary.windows_with_transfer >= 6, "links among the six runs");
 
@@ -134,6 +139,62 @@ int main()
     options.transfer_pep = 0.5;
     transferAcrossRuns(pointers, classes, options);
     require(runs[0].windows.back().posterior_xrun == runs[0].windows.back().posterior, "no evidence set: within-run posteriors");
+
+    // A second call replaces every earlier result: a linked transfer, then (without clearing) run 0's window loses its
+    // evidence set and must not keep the transferred posteriors.
+    runs[0].windows.back().measured = true;
+    runs[0].windows.back().library_rt = 50.0f;
+    transferAcrossRuns(pointers, classes, options);
+    require(runs[0].windows.back().posterior_xrun[0] > 0.9f, "linked again");
+    runs[0].windows.back().measured = false;
+    runs[0].windows.back().library_rt = 500.0f;
+    transferAcrossRuns(pointers, classes, options);
+    require(runs[0].windows.back().posterior_xrun == runs[0].windows.back().posterior, "no stale transferred posteriors");
+
+    // Peak-group PEPs with cross-run RT transfers (the transfer TDC boundary). 300 native pairs and 300 transferred
+    // pairs; transfers score on another scale (their own pass). Transfer 0 scores high but its decoy partner higher: the
+    // transfer TDC rejects it, so it gets no PEP (not inferred, no donor). Transfer 1 beats its decoy: a PEP of its own fit.
+    {
+      OpenMS::OpenDIA::AnalysisLibrary lib;
+      OpenMS::OpenDIA::RunResult result;
+      const std::size_t pairs = 300;
+      lib.precursors.resize(4 * pairs);
+      result.transferred.assign(4 * pairs, 0);
+      std::mt19937 g(5);
+      for (std::size_t k = 0; k < 2 * pairs; ++k)
+      {
+        const bool transfer = k >= pairs;
+        const auto t = static_cast<std::uint32_t>(2 * k), d = static_cast<std::uint32_t>(2 * k + 1);
+        lib.precursors[t].decoy_partner = d;
+        lib.precursors[d].decoy = true;
+        result.transferred[t] = transfer;
+        OpenMS::OpenDIA::RunWindow wt, wd;
+        wt.precursor = t, wd.precursor = d;
+        const double shift = transfer ? 20.0 : 0.0;
+        wt.score = static_cast<float>(shift + (k % 2 ? 4.0 : 0.0) + normal(g));
+        wd.score = static_cast<float>(shift + normal(g));
+        result.windows.push_back(wt);
+        result.windows.push_back(wd);
+      }
+      const std::size_t rejected_t = 2 * pairs, valid_t = 2 * (pairs + 1);
+      result.windows[rejected_t].score = 26.0f, result.windows[rejected_t + 1].score = 27.0f;  // the decoy wins
+      result.windows[valid_t].score = 26.0f, result.windows[valid_t + 1].score = 19.0f;
+      std::size_t rejected = 0;
+      const std::vector<double> pep = peakGroupPEPs(lib, result, &rejected);
+      require(std::isnan(pep[rejected_t]) && rejected >= 1, "a transfer rejected by its decoy is not inferred");
+      require(pep[valid_t] < 0.05, "a valid transfer gets a PEP of its own fit: " + std::to_string(pep[valid_t]));
+      require(std::isnan(pep[1]) && std::isfinite(pep[2]), "decoys get none, native targets one");
+      // Native PEPs do not see the transfers (scored on another scale): the same as without them.
+      OpenMS::OpenDIA::RunResult native = result;
+      native.windows.resize(2 * pairs);
+      native.transferred.clear();
+      const std::vector<double> alone = peakGroupPEPs(lib, native);
+      for (std::size_t p = 0; p < 2 * pairs; p += 2) require(pep[p] == alone[p], "native PEPs unchanged by transfers");
+      // Pooled with the transfers (the earlier behaviour) the rejected transfer passes the default gate (0.7).
+      OpenMS::OpenDIA::RunResult pooled = result;
+      pooled.transferred.clear();
+      require(peakGroupPEPs(lib, pooled)[rejected_t] <= 0.7, "pooled: the rejected transfer passes the gate");
+    }
   }
   catch (const std::exception& e)
   {

@@ -68,8 +68,9 @@ namespace OpenMS::OpenDIA::IPF
     const auto b = static_cast<std::ptrdiff_t>(begin), e = static_cast<std::ptrdiff_t>(end), n = static_cast<std::ptrdiff_t>(bins);
     IonFeatures f{};
     f[0] = static_cast<float>(pearson(ion, detection, b, e, 0));
-    // shape: ion bins i in [b, e) against detection bins i + lag, both inside the boundaries and the valid bins.
-    double shape = 0.0;
+    // shape: ion bins i in [b, e) against detection bins i + lag, both inside the boundaries and the valid bins. The
+    // largest correlation over the lags, so -1 when every lag is anti-correlated (lag 0 is one of them).
+    double shape = -1.0;
     for (std::ptrdiff_t lag = -2; lag <= 2; ++lag)
       shape = std::max(shape, pearson(ion, detection, std::max(b, b - lag), std::min({e, e - lag, n - lag}), lag));
     f[1] = static_cast<float>(shape);
@@ -272,7 +273,9 @@ namespace OpenMS::OpenDIA::IPF
                                                                   const std::vector<std::vector<std::uint16_t>>& sites)
   {
     std::map<std::uint16_t, double> probability;
-    const double denom = post.empty() ? 0.0 : 1.0 - post.back();
+    // The non-null mass as the sum of the stored hypothesis posteriors (not 1 - h0: the posteriors are float).
+    double denom = 0.0;
+    for (std::size_t h = 0; h + 1 < post.size(); ++h) denom += post[h];
     for (std::size_t h = 0; h < sites.size() && h + 1 < post.size(); ++h)
       for (std::uint16_t position : sites[h]) probability[position] += denom > 0.0 ? post[h] / denom : 0.0;
     return {probability.begin(), probability.end()};

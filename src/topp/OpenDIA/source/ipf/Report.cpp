@@ -71,6 +71,7 @@ namespace OpenMS::OpenDIA::IPF
         {
           tsv_path_ = base + ".tsv";
           text_.open(tsv_path_, std::ios::binary);
+          if (!text_) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, tsv_path_);
           for (std::size_t i = 0; i < columns_.size(); ++i) text_ << (i ? "\t" : "") << columns_[i].name;
           text_ << '\n';
         }
@@ -98,14 +99,14 @@ namespace OpenMS::OpenDIA::IPF
           if (!stream_) continue;
           auto& c = columns_[i];
           const bool null = std::holds_alternative<std::monostate>(cell);
-          if (null && c.null_rows.empty()) c.null_rows.assign(buffered_, false);
-          if (!c.null_rows.empty()) c.null_rows.push_back(null);
+          if (null && c.null_rows.empty()) c.null_rows.assign(buffered_, false);  // the rows before the first missing value
+          if (null || !c.null_rows.empty()) c.null_rows.push_back(null);
           if (c.type == ParquetColumn::Type::UTF8) c.utf8_values.push_back(null ? std::string() : std::get<std::string>(cell));
           else if (c.type == ParquetColumn::Type::FLOAT) c.double_values.push_back(null ? 0.0 : std::get<double>(cell));
           else c.int64_values.push_back(null ? 0 : std::get<std::int64_t>(cell));
         }
         if (text_.is_open()) text_ << '\n';
-        if (++buffered_ >= BATCH) flush();
+        if (stream_ && ++buffered_ >= BATCH) flush();  // only Parquet rows are buffered
       }
 
       void close()
@@ -236,8 +237,7 @@ namespace OpenMS::OpenDIA::IPF
       }
       const auto& post = posterior(wi);
       if (!(row.pep <= options.max_report_pep)) continue;
-      std::size_t used = 0;
-      for (float p : wi.ion_pep) used += p <= options.max_ion_pep;
+      const std::size_t used = &post == &wi.posterior_xrun ? wi.ions_used_xrun : evidenceCount(wi.ion_pep, options.max_ion_pep);
       std::string sites;
       const std::string letters = residues(hyp.sequence);
       std::vector<std::vector<std::uint16_t>> all_sites;

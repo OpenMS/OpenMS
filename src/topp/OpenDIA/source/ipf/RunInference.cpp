@@ -65,14 +65,9 @@ namespace OpenMS::OpenDIA::IPF
     return 0.5 * (lo + hi);
   }
 
-  RunInference inferRun(const AnalysisLibrary& library, const RunResult& result, const PeptidoformEnumerator& enumerator,
-                        const Options& options, const SpectrumReplay& replay, const std::function<void(const std::string&)>& say)
+  std::vector<double> peakGroupPEPs(const AnalysisLibrary& library, const RunResult& result, std::size_t* rejected_transfers)
   {
-    const auto t0 = std::chrono::steady_clock::now();
-    RunInference out;
     const std::size_t np = library.precursors.size();
-
-    // 1. Peak-group PEP of the best window per target precursor.
     std::vector<std::uint32_t> best(np, UINT32_MAX);
     for (std::uint32_t i = 0; i < result.windows.size(); ++i)
     {
@@ -81,24 +76,68 @@ namespace OpenMS::OpenDIA::IPF
       auto& b = best[w.precursor];
       if (b == UINT32_MAX || w.score > result.windows[b].score) b = i;
     }
-    std::vector<double> target_scores, decoy_scores;
-    std::vector<std::uint32_t> target_precursors;
+    // Targets of the cross-run RT pass (transfers) and their decoy partners were scored in that pass: a fit of their own.
+    std::vector<std::uint8_t> group(np, 0);  // 1: a transfer or its decoy partner
+    for (std::uint32_t t = 0; t < np && t < result.transferred.size(); ++t)
+      if (result.transferred[t])
+      {
+        group[t] = 1;
+        if (library.precursors[t].decoy_partner < np) group[library.precursors[t].decoy_partner] = 1;
+      }
+    std::vector<double> target_scores[2], decoy_scores[2];
+    std::vector<std::uint32_t> group_targets[2];
     for (std::uint32_t p = 0; p < np; ++p)
     {
       if (best[p] == UINT32_MAX) continue;
-      if (library.precursors[p].decoy) decoy_scores.push_back(result.windows[best[p]].score);
-      else target_scores.push_back(result.windows[best[p]].score), target_precursors.push_back(p);
+      const std::size_t g = group[p];
+      if (library.precursors[p].decoy) decoy_scores[g].push_back(result.windows[best[p]].score);
+      else target_scores[g].push_back(result.windows[best[p]].score), group_targets[g].push_back(p);
     }
-    const std::vector<double> pg_pep = posteriorErrorProbabilities(target_scores, decoy_scores);
+    std::vector<double> pep_of(np, std::numeric_limits<double>::quiet_NaN());
+    for (std::size_t g = 0; g < 2; ++g)
+    {
+      const std::vector<double> pep = posteriorErrorProbabilities(target_scores[g], decoy_scores[g]);
+      for (std::size_t k = 0; k < pep.size(); ++k) pep_of[group_targets[g][k]] = pep[k];
+    }
+    // A transfer whose decoy partner scores at least as high (the transfer TDC rejects it) is not inferred.
+    std::size_t rejected = 0;
+    for (const std::uint32_t p : group_targets[1])
+    {
+      const std::uint32_t d = library.precursors[p].decoy_partner;
+      if (d < np && best[d] != UINT32_MAX && result.windows[best[d]].score >= result.windows[best[p]].score)
+        pep_of[p] = std::numeric_limits<double>::quiet_NaN(), ++rejected;
+    }
+    if (rejected_transfers) *rejected_transfers = rejected;
+    return pep_of;
+  }
+
+  RunInference inferRun(const AnalysisLibrary& library, const RunResult& result, const PeptidoformEnumerator& enumerator,
+                        const Options& options, const SpectrumReplay& replay, const std::function<void(const std::string&)>& say)
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    RunInference out;
+    const std::size_t np = library.precursors.size();
+
+    // 1. Peak-group PEP of the best window per target precursor (peakGroupPEPs(): transfers apart, rejected transfers
+    // not inferred, so they cannot give a peptidoform or donate ion evidence to other runs).
+    std::size_t rejected_transfers = 0;
+    const std::vector<double> pg_pep_of = peakGroupPEPs(library, result, &rejected_transfers);
+    std::vector<std::uint32_t> best(np, UINT32_MAX);
+    for (std::uint32_t i = 0; i < result.windows.size(); ++i)
+    {
+      const RunWindow& w = result.windows[i];
+      if (w.score == CrossFitScorer::NOT_KEPT || !std::isfinite(w.score)) continue;
+      auto& b = best[w.precursor];
+      if (b == UINT32_MAX || w.score > result.windows[b].score) b = i;
+    }
 
     // 2. Gate and isomer classes.
     std::unordered_map<std::string, std::uint32_t> class_index;
     std::vector<Planned> planned;
     std::size_t gated = 0, not_inferable = 0, unambiguous = 0, above_cap = 0;
-    for (std::size_t k = 0; k < target_precursors.size(); ++k)
+    for (std::uint32_t p = 0; p < np; ++p)
     {
-      if (!(pg_pep[k] <= options.max_peakgroup_pep)) continue;
-      const std::uint32_t p = target_precursors[k];
+      if (library.precursors[p].decoy || !(pg_pep_of[p] <= options.max_peakgroup_pep)) continue;
       const auto& prec = library.precursors[p];
       ++gated;
       IsomerClass cls;
@@ -119,7 +158,7 @@ namespace OpenMS::OpenDIA::IPF
       pl.precursor = p;
       pl.window = best[p];
       pl.isomer_class = it->second;
-      pl.peakgroup_pep = pg_pep[k];
+      pl.peakgroup_pep = pg_pep_of[p];
       pl.cls = std::move(cls);
       planned.push_back(std::move(pl));
     }
@@ -169,7 +208,8 @@ namespace OpenMS::OpenDIA::IPF
       IonGridCollector::Window gw;
       gw.precursor_mz = prec.mz;
       gw.apex = peak.rt_apex;
-      gw.half = std::max(options.grid_half_width_s, 0.75 * (peak.rt_end - peak.rt_start));
+      // Centred on the apex: wide enough for both boundaries of an asymmetric peak.
+      gw.half = std::max({options.grid_half_width_s, 0.75 * (peak.rt_end - peak.rt_start), peak.rt_apex - peak.rt_start, peak.rt_end - peak.rt_apex});
       gw.rt_start = peak.rt_start;
       gw.rt_end = peak.rt_end;
       gw.im = cal.has_im && prec.library_im > 0 ? cal.im_intercept + cal.im_slope * prec.library_im : 0.0;
@@ -190,6 +230,7 @@ namespace OpenMS::OpenDIA::IPF
     }
     IonGridCollector grid(std::move(grid_windows), std::move(ion_mz), ppm,
                           cal.has_im ? cal.im_tolerance : 0.0);
+    grid.setImArrayAsVssc(options.im_array_as_vssc);
     replay(grid, {2});
 
     // 4. Features of site and null ions.
@@ -306,7 +347,8 @@ namespace OpenMS::OpenDIA::IPF
       if (*std::max_element(wi.posterior.begin(), wi.posterior.end() - 1) >= 0.99f) ++confident;
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    say("IPF: gated=" + std::to_string(gated) + " unmodified=" + std::to_string(not_inferable) + " above_cap=" + std::to_string(above_cap) + " unambiguous=" +
+    say("IPF: gated=" + std::to_string(gated) + " rejected_transfers=" + std::to_string(rejected_transfers) + " unmodified=" +
+        std::to_string(not_inferable) + " above_cap=" + std::to_string(above_cap) + " unambiguous=" +
         std::to_string(unambiguous) + " windows=" +
         std::to_string(out.windows.size()) + " classes=" + std::to_string(out.class_keys.size()) + " site_ions=" +
         std::to_string(out.target_ions) + " null_ions=" + std::to_string(out.null_ions) + " posterior>=0.99=" +
