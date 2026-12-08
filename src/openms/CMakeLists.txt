@@ -512,6 +512,9 @@ if(OPENMS_PYTHON_WHEEL)
     # PE symbols are reached by DLL name; only explicit dllexport declarations
     # may enter OpenMS.dll's export table.
     set_property(TARGET OpenMS PROPERTY WINDOWS_EXPORT_ALL_SYMBOLS OFF)
+    if(NOT USE_EXTERNAL_ISOSPEC)
+      target_compile_definitions(OpenMS PRIVATE OPENMS_WHEEL_PRIVATE_ISOSPEC)
+    endif()
   else()
     message(FATAL_ERROR "No native dependency isolation for this pyOpenMS wheel platform.")
   endif()

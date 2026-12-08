@@ -22,7 +22,10 @@ PRIVATE_SYMBOL = re.compile(
 OPENMS_SYMBOL = re.compile(
     r"^_?_Z(?:(?:GVZ?|Z)?N[KRVO]*|T[VISCT]N|T[hvc].*_N[KRVO]*)(?:6OpenMS|9OpenSwath)"
     r"|@(?:OpenMS|OpenSwath)@@"
+    r"|^\?\?(?:[0-9A-Z]|_+[0-9A-Z])(?:OpenMS|OpenSwath)@@"
 )
+# MSVC can implicitly export the stream member of the exported IndexedMzMLHandler.
+MSVC_STREAM_MEMBER = re.compile(r"^\?\?[0-9A-Z_]+\?\$basic_ifstream@DU\?\$char_traits@D@std@@@std@@")
 CORE = re.compile(r"(?:lib)?OpenMS(?=[-.])", re.I)
 # The Linux wheel did not bind to independently loaded Zstd, zlib, or OpenSSL 3.
 # Global OpenSSL 1.0.2 did bind weak context imports, but signed S3 reads still
@@ -94,7 +97,10 @@ def audit(wheel):
                 seen_core = True
                 if not defined:
                     errors.append(f"{member}: no OpenMS exports found")
-                extra = [s for s in defined if not OPENMS_SYMBOL.search(s)]
+                extra = [
+                    s for s in defined
+                    if not OPENMS_SYMBOL.search(s) and not (sys.platform == "win32" and MSVC_STREAM_MEMBER.match(s))
+                ]
                 if extra:
                     errors.append(f"{member}: non-OpenMS exports: {extra[:20]}")
             if name.startswith("_arrow_zerocopy"):

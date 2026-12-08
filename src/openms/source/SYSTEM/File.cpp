@@ -34,9 +34,9 @@
 #include <sys/types.h>
 
 #ifdef OPENMS_WINDOWSPLATFORM
-#include <Windows.h> // for GetCurrentProcessId() && GetModuleFileName() && GetComputerNameA()
-#include <Shlwapi.h> // for PathMatchSpecA
-#include <io.h>      // for _access_s(), _sopen_s() and _close()
+#include <Windows.h> // for GetCurrentProcessId() && GetModuleFileNameW() && GetComputerNameW()
+#include <Shlwapi.h> // for PathMatchSpecW
+#include <io.h>      // for _waccess_s(), _wsopen_s() and _close()
 #include <share.h>   // for _SH_DENYNO
 #pragma comment(lib, "Shlwapi.lib")
 #else
@@ -68,15 +68,19 @@ namespace OpenMS{
     static const std::string spath = [&]() -> std::string {
         std::string rpath;
 
-        char path[1024]; // maximum path length
-
 #ifdef OPENMS_WINDOWSPLATFORM
-        int size = sizeof(path);
-        if (GetModuleFileNameA(NULL, path, size))
+        // wide API + UTF-8 conversion: GetModuleFileNameA would return the ANSI code page
+        wchar_t wpath[1024]; // maximum path length
+        const DWORD wlen = GetModuleFileNameW(NULL, wpath, sizeof(wpath) / sizeof(wpath[0]));
+        const std::string utf8_path = wlen ? from_path(fs::path(std::wstring(wpath, wlen))) : std::string();
+        const char* path = utf8_path.c_str();
+        if (wlen)
 #elif  defined(__APPLE__)
+        char path[1024]; // maximum path length
         uint size = sizeof(path);
         if (_NSGetExecutablePath(path, &size) == 0)
 #else // LINUX
+        char path[1024]; // maximum path length
         // note: implementation as suggested by readlink man page
         ssize_t len = ::readlink("/proc/self/exe", path, sizeof(path)-1);
         if (len != -1) //add 0 terminator at end
@@ -263,7 +267,7 @@ namespace OpenMS{
 
       if (entry.is_directory())
       {
-        if (!copyDirRecursively(entry.path().generic_string(), target_file.generic_string(), option))
+        if (!copyDirRecursively(from_path_generic(entry.path()), from_path_generic(target_file), option))
         {
           return false;
         }
@@ -277,7 +281,7 @@ namespace OpenMS{
             case CopyOptions::CANCEL:
               return false;
             case CopyOptions::SKIP:
-              OPENMS_LOG_WARN << "The file " << entry.path().filename().string() << " was skipped.\n";
+              OPENMS_LOG_WARN << "The file " << from_path(entry.path().filename()) << " was skipped.\n";
               continue;
             case CopyOptions::OVERWRITE:
               fs::remove(target_file, ec);
@@ -307,11 +311,8 @@ namespace OpenMS{
     {
       return true;
     }
-    if (std::remove(file.c_str()) != 0)
-    {
-      return false;
-    }
-    return true;
+    std::error_code ec;
+    return fs::remove(to_path(file), ec); // false on error (ec set) or if the file vanished meanwhile
   }
 
   bool File::removeDir(const std::string& dir_name)
@@ -348,13 +349,13 @@ namespace OpenMS{
 
   std::string File::absolutePath(const std::string& file)
   {
-    if (file.empty()) return fs::current_path().generic_string();
+    if (file.empty()) return from_path_generic(fs::current_path());
 #ifdef OPENMS_WINDOWSPLATFORM
     // On Windows, paths starting with '/' are treated as absolute by Qt
     // but fs::absolute() prepends the current drive letter. Preserve Qt behavior.
     if (file[0] == '/') return file;
 #endif
-    return fs::absolute(to_path(file)).generic_string();
+    return from_path_generic(fs::absolute(to_path(file)));
   }
 
   std::string File::toFileURI(const std::string& file)
@@ -404,7 +405,7 @@ namespace OpenMS{
     {
       if (it->is_directory(ec))
       {
-        result.push_back(fs::absolute(it->path(), ec).generic_string());
+        result.push_back(from_path_generic(fs::absolute(it->path(), ec)));
       }
     }
     if (ec) return {};
@@ -437,7 +438,7 @@ namespace OpenMS{
     {
       errno = 0;
 #ifdef OPENMS_WINDOWSPLATFORM
-      if (_access_s(file.c_str(), mode) == 0) return 0;
+      if (_waccess_s(to_path(file).c_str(), mode) == 0) return 0;
 #else
       if (access(file.c_str(), mode) == 0) return 0;
 #endif
@@ -457,7 +458,7 @@ namespace OpenMS{
       errno = 0;
 #ifdef OPENMS_WINDOWSPLATFORM
       int fd = -1;
-      const int err = _sopen_s(&fd, file.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY, _SH_DENYNO, _S_IREAD | _S_IWRITE);
+      const int err = _wsopen_s(&fd, to_path(file).c_str(), _O_CREAT | _O_EXCL | _O_WRONLY, _SH_DENYNO, _S_IREAD | _S_IWRITE);
       if (err != 0) return errno != 0 ? errno : err;
       _close(fd);
 #else
@@ -530,7 +531,8 @@ namespace OpenMS{
       const int create_err = createExclusive_(probe);
       if (create_err == 0)
       {
-        std::remove(probe.c_str());
+        std::error_code ec;
+        fs::remove(to_path(probe), ec);
         return true;
       }
       if (create_err == EEXIST) continue; // somebody holds that name -- retry with a fresh one
@@ -594,7 +596,7 @@ namespace OpenMS{
       std::error_code ec;
       if (fs::exists(to_path(loc), ec) && !ec)
       {
-        return to_path(loc).lexically_normal().generic_string();
+        return from_path_generic(to_path(loc).lexically_normal());
       }
     }
 
@@ -618,13 +620,13 @@ namespace OpenMS{
     for (const auto& entry : fs::directory_iterator(dir_path, ec))
     {
       if (!entry.is_regular_file()) continue;
-      std::string fname = entry.path().filename().string();
+      std::string fname = from_path(entry.path().filename());
 #ifdef OPENMS_WINDOWSPLATFORM
-      if (!PathMatchSpecA(fname.c_str(), file_pattern.c_str())) continue;
+      if (!PathMatchSpecW(entry.path().filename().c_str(), to_path(file_pattern).c_str())) continue;
 #else
       if (fnmatch(file_pattern.c_str(), fname.c_str(), 0) != 0) continue;
 #endif
-      output.push_back(full_path ? entry.path().generic_string() : fname);
+      output.push_back(full_path ? from_path_generic(entry.path()) : fname);
     }
     std::sort(output.begin(), output.end());
     return !output.empty();
@@ -665,15 +667,21 @@ namespace OpenMS{
     std::string hostname_str;
     if (include_hostname)
     {
-      char hbuf[256] = {};
 #ifdef OPENMS_WINDOWSPLATFORM
-      DWORD sz = sizeof(hbuf);
-      if (!GetComputerNameA(hbuf, &sz))
+      // wide API: GetComputerNameA would give '?' (invalid in file names) for characters outside the ANSI code page
+      wchar_t whbuf[256] = {};
+      DWORD sz = sizeof(whbuf) / sizeof(whbuf[0]);
+      std::string hbuf;
+      if (GetComputerNameW(whbuf, &sz))
       {
-        OPENMS_LOG_WARN << "Warning: GetComputerNameA failed (error " << GetLastError() << ")" << std::endl;
-        hbuf[0] = '\0';
+        hbuf = from_path(fs::path(std::wstring(whbuf, sz)));
+      }
+      else
+      {
+        OPENMS_LOG_WARN << "Warning: GetComputerNameW failed (error " << GetLastError() << ")" << std::endl;
       }
 #else
+      char hbuf[256] = {};
       if (gethostname(hbuf, sizeof(hbuf)) != 0)
       {
         OPENMS_LOG_WARN << "Warning: gethostname failed (errno " << errno << ")" << std::endl;
@@ -753,9 +761,10 @@ namespace OpenMS{
       // stale/leftover OPENMS_DATA_PATH cannot override it. pyOpenMS still relies on this: there
       // the executable is python.exe, the exe-relative probe fails, and resolution falls through
       // to the env var pyOpenMS sets itself in __init__.py.
-      if (!path_checked && getenv("OPENMS_DATA_PATH") != nullptr)
+      const std::optional<std::string> env_data_path = PathUtils::getEnv("OPENMS_DATA_PATH");
+      if (!path_checked && env_data_path)
       {
-        path = getenv("OPENMS_DATA_PATH");
+        path = *env_data_path;
         from_env = true;
         path_checked = isOpenMSDataPath_(path);
         if (path_checked)
@@ -772,7 +781,7 @@ namespace OpenMS{
         std::string message = "Cannot find the OpenMS shared data directory. OpenMS cannot function without it!";
         if (from_env)
         {
-          std::string p = getenv("OPENMS_DATA_PATH");
+          std::string p = env_data_path.value_or("");
           message += " The environment variable 'OPENMS_DATA_PATH' currently points to '" + p + "', which is incorrect!";
         }
   #ifdef OPENMS_WINDOWSPLATFORM
@@ -845,8 +854,7 @@ namespace OpenMS{
 
   StringList File::getPathLocations()
   {
-    const char* env_path = std::getenv("PATH");
-    return getPathLocations(env_path == nullptr ? "" : std::string(env_path));
+    return getPathLocations(PathUtils::getEnv("PATH").value_or(""));
   }
 
   StringList File::getPathLocations(const std::string& path)

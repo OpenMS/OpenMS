@@ -14,6 +14,7 @@
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/METADATA/SpectrumSettings.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/CONCEPT/Constants.h>
 
 #include <vector>
@@ -88,7 +89,7 @@ public:
 
       exp.reset();
 
-      std::ifstream is(filename.c_str());
+      std::ifstream is(to_path(filename));
       // get size of file
       is.seekg(0, std::ios::end);
       startProgress(0, is.tellg(), "loading MGF");

@@ -18,6 +18,7 @@
 #include <OpenMS/CHEMISTRY/ModificationDataProvider.h>
 #include <OpenMS/CHEMISTRY/UnimodXMLDataProvider.h>
 #include <OpenMS/CHEMISTRY/OBODataProvider.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <cmath>
 #include <fstream>
@@ -721,7 +722,7 @@ namespace OpenMS
 
   void ModificationsDB::writeTSV(std::string const& filename) const
   {
-    std::ofstream ofs(filename, std::ofstream::out);
+    std::ofstream ofs(to_path(filename), std::ofstream::out);
     ofs << "FullId\tFullName\tUnimodAccession\tOrigin/AA\tTerminusSpecificity\tDiffMonoMass\n";
     ResidueModification tmp;
     for (const auto& mod : mods_)

@@ -10,6 +10,7 @@
 #include "ProSEImpl.h"
 
 #include <OpenMS/SYSTEM/SysInfo.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
@@ -90,7 +91,7 @@ namespace OpenMS
 #ifdef _OPENMP
       if (!omp_in_parallel() && omp_get_max_threads() > 1)
       {
-        std::ifstream in(filename, std::ios::binary);
+        std::ifstream in(to_path(filename), std::ios::binary);
         in.seekg(0, std::ios::end);
         const std::streamoff size = in.tellg();
         // several pieces per thread: the threads do not read equally fast
@@ -214,7 +215,7 @@ namespace OpenMS
                          ChunkHelp* help = nullptr, int chunk_threads = 0,
                          const std::function<bool(const MSSpectrum&)>& keep = {})
     {
-      std::ifstream in(filename, std::ios::binary);
+      std::ifstream in(to_path(filename), std::ios::binary);
       if (!in) { return false; }
       in.seekg(0, std::ios::end);
       const Size size = static_cast<Size>(in.tellg());
@@ -248,7 +249,7 @@ namespace OpenMS
           bool read = false;
           try // exceptions (e.g. std::bad_alloc of the buffers) must not leave the parallel region
           {
-            if (!file.is_open()) { file.open(filename, std::ios::binary); }
+            if (!file.is_open()) { file.open(to_path(filename), std::ios::binary); }
             const Size b = static_cast<Size>(sb);
             const Size from = b * block;
             const Size end = std::min(block, size - from); // marks starting before end belong to this block
@@ -387,7 +388,7 @@ namespace OpenMS
           bool parsed = false;
           try // exceptions (a parse error, std::bad_alloc of the chunk text, ...) must not leave the parallel region
           {
-            if (!file.is_open()) { file.open(filename, std::ios::binary); }
+            if (!file.is_open()) { file.open(to_path(filename), std::ios::binary); }
             const bool last = c + 1 == n_chunks_used;
             const Size from = starts[first[c]];
             const Size to = last ? run_end : starts[first[c + 1]];

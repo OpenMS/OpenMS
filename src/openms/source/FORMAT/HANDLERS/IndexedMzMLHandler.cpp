@@ -13,6 +13,7 @@
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/HANDLERS/IndexedMzMLDecoder.h>
 #include <OpenMS/FORMAT/HANDLERS/MzMLSpectrumDecoder.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <cstdint>
 #include <iostream>
@@ -95,7 +96,7 @@ namespace OpenMS::Internal
     // Each local reader needs its own file position for parallel access.
     if (source.filestream_.is_open())
     {
-      filestream_.open(filename_, std::ios::binary);
+      filestream_.open(to_path(filename_), std::ios::binary);
     }
   }
 
@@ -110,7 +111,7 @@ namespace OpenMS::Internal
     filename_ = filename;
     if (!IndexedMzMLRemote::isRemote(filename_))
     {
-      filestream_.open(filename_, std::ios::binary);
+      filestream_.open(to_path(filename_), std::ios::binary);
     }
     parseFooter_();
   }

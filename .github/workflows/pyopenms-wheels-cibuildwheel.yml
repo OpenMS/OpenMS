@@ -859,6 +859,7 @@ jobs:
             tools/ci/fetch_thermo_assets.sh
             cmake/cmake_findExternalLibs.cmake
             src/pyOpenMS/tests
+            src/pyOpenMS/check_bindings.py
             src/pyOpenMS/pyproject.toml
             src/pyOpenMS/fix_stubs.py
             src/tests/class_tests/openms/data

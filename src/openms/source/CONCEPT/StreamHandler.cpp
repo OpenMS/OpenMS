@@ -12,6 +12,7 @@
 
 #include <OpenMS/CONCEPT/StreamHandler.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 
 using std::ostream;
@@ -78,7 +79,7 @@ namespace OpenMS
 
     case FILE:
     default:
-      stream_pointer = new ofstream(File::absolutePath(stream_name).c_str(), ios_base::app);
+      stream_pointer = new ofstream(to_path(File::absolutePath(stream_name)), ios_base::app);
       break;
     }
 

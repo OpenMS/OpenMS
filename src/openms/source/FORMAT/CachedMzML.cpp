@@ -16,6 +16,7 @@
 #include <OpenMS/CONCEPT/Macros.h>
 
 #include <OpenMS/FORMAT/HANDLERS/CachedMzMLHandler.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 namespace OpenMS
 {
@@ -34,7 +35,7 @@ namespace OpenMS
 
   CachedmzML::CachedmzML(const CachedmzML & rhs) :
     meta_ms_experiment_(rhs.meta_ms_experiment_),
-    ifs_(rhs.filename_cached_.c_str(), std::ios::binary),
+    ifs_(to_path(rhs.filename_cached_), std::ios::binary),
     filename_(rhs.filename_),
     spectra_index_(rhs.spectra_index_),
     chrom_index_(rhs.chrom_index_)
@@ -53,7 +54,7 @@ namespace OpenMS
     chrom_index_ = cache.getChromatogramIndex();;
 
     // open the filestream
-    ifs_.open(filename_cached_.c_str(), std::ios::binary);
+    ifs_.open(to_path(filename_cached_), std::ios::binary);
 
     // load the meta data from disk
     FileHandler().loadExperiment(filename, meta_ms_experiment_, {OpenMS::FileTypes::MZML});

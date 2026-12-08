@@ -13,6 +13,7 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/AnnotatedMSRun.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <regex>
@@ -77,7 +78,7 @@ namespace OpenMS
     exp.setLoadedFilePath(filename);
 
     std::string line;
-    ifstream is(filename.c_str());
+    ifstream is(to_path(filename));
 
     std::map<std::string, std::string> modname_to_unimod;
     modname_to_unimod["Pyro-glu"] = "Gln->pyro-Glu";
@@ -378,7 +379,7 @@ namespace OpenMS
       throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
 
-    ofstream out(filename.c_str());
+    ofstream out(to_path(filename));
 
     for (auto [spectrum, peptide_id] : exp)
     {

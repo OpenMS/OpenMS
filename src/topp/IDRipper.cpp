@@ -144,14 +144,14 @@ protected:
       {
         std::string s_ident_run_idx = split_ident_runs ? '_' + StringUtils::toStr(rfi.ident_run_idx) : "";
         std::string s_file_origin_idx = '_' + StringUtils::toStr(rfi.file_origin_idx);
-        out_fname = to_path(file_name).stem().string() + s_ident_run_idx + s_file_origin_idx + out_ext;
+        out_fname = from_path(to_path(file_name).stem()) + s_ident_run_idx + s_file_origin_idx + out_ext;
       }
       else
       {
-        out_fname = to_path(rfi.out_basename).stem().string() + out_ext;
+        out_fname = from_path(to_path(rfi.out_basename).stem()) + out_ext;
       }
 
-      std::string out = (to_path(output_directory) / to_path(out_fname)).make_preferred().string();
+      std::string out = from_path((to_path(output_directory) / to_path(out_fname)).make_preferred());
       OPENMS_LOG_INFO << "Storing file: '" << out << "'." << std::endl;
 
       FileHandler().storeIdentifications(out, rfc.prot_idents, rfc.pep_idents, {out_type});

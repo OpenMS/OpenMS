@@ -11,6 +11,27 @@ OpenDIA -in run1.raw run2.raw ... -lib library.pqp [-library:scoring_lib library
 
 The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `calibration`, `extraction`, `scoring`, and `report` TOPP sections. Shared OpenMS options such as `-debug`, `-threads`, `-log`, and `-no_progress` remain at the top level. Resource-heavy and experimental controls are marked advanced and stay out of the normal parameter view, while remaining available in the generated INI and extended help.
 
+### Several runs at the same time
+
+OpenDIA can analyse several runs of one call at the same time. Each run gets an equal share of `-threads`. The results
+do not depend on the number of runs at the same time: each run has its own data and options, and the cross-run reports
+get the runs in input order.
+
+- `-parallel_runs 0` (default): automatic. The cores of the job (its CPU affinity and cgroup quota, at most `-threads`)
+  give one run for each 16 threads. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
+  threads busy, 53 % of 48 and of 96 threads). The largest run (by input size) then runs first and alone. OpenDIA
+  measures its peak memory and the memory that it keeps, and starts only as many runs as the available memory holds.
+  Before each run starts, the available memory must hold one more peak, else the run waits.
+- `-parallel_runs <n>`: at most `n` runs at the same time, without the measurement.
+- The spectrum cache uses one cache for each concurrent run. Make sure that the cache directory has room for the selected number of runs.
+- `-memory_limit <GB>`: the memory for the whole process. Default 0: the smallest of the cgroup memory limit of the job
+  (also on a cgroup above the task), SLURM's memory request and the free system memory. A container can hide the job
+  limits (for example Singularity `--cleanenv`): then only the free memory of the machine is left. Set
+  `-memory_limit` in that case. The `Parallel runs:` log line gives the number, the reason and the source of the
+  memory limit.
+
+A run alone logs as before. Runs beside others print a live start and finish line, while each complete block is printed in dispatch order. OpenMS log lines emitted by the run thread are included in that run's block; messages from unrelated threads remain live console output.
+
 ### Logging
 
 The default `-debug 0` output is a concise run summary. It reports library construction or loading, run progress,
@@ -56,6 +77,9 @@ Per run:
      through the labels of the other folds.
      The scores are on the per-fold decoy tail scale (comparable across folds), the q-values come from the competition
      inside each fold. Both are final.
+     The per-fold q-value has a floor: every q of a fold is at least 1 / T, with T the fold's target pair winners.
+     Thus a fold needs at least 100 target winners before its own targets can reach q ≤ 0.01. Each fold has its own
+     floor. A warning is logged for each fold that has target winners but none at q ≤ 0.01.
 7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed
    q ≤ 0.01. `-report:q` does not change this cut. Then steps 2-6 run again with corrected RTs and a narrower RT
    window (`-calibration:no_rt_refine` skips it, about half the wall time). The second pass adds four claim-competition

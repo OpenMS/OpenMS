@@ -27,6 +27,7 @@
 #include <OpenMS/METADATA/ScanWindow.h>
 #include <OpenMS/METADATA/SourceFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -88,7 +89,7 @@ namespace OpenMS
         throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, run.scan_path,
                                       "The spectra of a SCIEX .wiff file are stored in the paired .wiff.scan file next to it");
       }
-      run.scan.open(run.scan_path, std::ios::binary);
+      run.scan.open(to_path(run.scan_path), std::ios::binary);
       if (!run.scan)
       {
         throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, run.scan_path);

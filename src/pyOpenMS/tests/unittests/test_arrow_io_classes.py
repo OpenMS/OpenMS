@@ -294,6 +294,13 @@ class TestFeatureMapArrowZerocopy:
         assert not featuremap_import_features_from_arrow(table.drop(["rt"]), feature_map)
         assert feature_map.size() == 2
 
+    def test_empty_psm_round_trip(self, feature_map):
+        table = featuremap_psms_to_arrow(oms.FeatureMap())
+        assert table.num_rows == 0
+        assert featuremap_import_psms_from_arrow(table, feature_map)
+        assert len(feature_map[0].getPeptideIdentifications()) == 1
+        assert not featuremap_import_psms_from_arrow(table.drop(["feature_unique_id"]), feature_map)
+
 
 # ---------------------------------------------------------------------------
 # ConsensusMapArrowIO — Parquet round-trip
@@ -357,6 +364,13 @@ class TestConsensusMapArrowZerocopy:
         table = consensusmap_features_to_arrow(cmap)
         assert isinstance(table, pa.Table)
         assert table.num_rows == 0
+
+    def test_empty_psm_round_trip(self, consensus_map):
+        table = consensusmap_psms_to_arrow(oms.ConsensusMap())
+        assert table.num_rows == 0
+        assert consensusmap_import_psms_from_arrow(table, consensus_map)
+        assert len(consensus_map[0].getPeptideIdentifications()) == 1
+        assert not consensusmap_import_psms_from_arrow(table.drop(["consensus_feature_unique_id"]), consensus_map)
 
 
 # ---------------------------------------------------------------------------

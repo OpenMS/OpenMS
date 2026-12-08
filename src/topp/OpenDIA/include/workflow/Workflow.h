@@ -155,7 +155,7 @@ namespace OpenMS::OpenDIA
     /// resolver (default 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
     double im_tolerance_scale = 0.6;
     double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (default 10). Must be positive.
-    int gbm_rounds = 5;                 ///< Most GBM rescore rounds (default 5, a round is kept only if it adds targets).
+    int gbm_rounds = 5;                 ///< GBM rescore rounds (default 5, fixed; only a degenerate round stops the chain early).
     double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this per-fold q (default 0.01).
     std::size_t min_transitions = 1;
     std::size_t population_min_support = 3;     ///< Pairs whose best candidate has fewer supporting fragments are dropped.
@@ -208,7 +208,8 @@ namespace OpenMS::OpenDIA
   /// that is by the leading fragment of each precursor. Fragments: product m/z, then (without @p fixed_rt) transition
   /// ID, then library order.
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
-                                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr);
+                                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr,
+                                  int threads = 0);
 
   /// One scored candidate window of the run (the population), with its features and result.
   struct RunWindow
@@ -254,7 +255,7 @@ namespace OpenMS::OpenDIA
   {
   public:
     using Log = std::function<void(const std::string&)>;
-    RunAnalysis(AnalysisLibrary& library, RunOptions options, Log log = {});
+    RunAnalysis(const AnalysisLibrary& library, RunOptions options, Log log = {});
 
     /// Analyse one run (raw, mzML, ...). The library is calibrated for each run on the fly (it is not changed).
     RunResult run(const std::string& path);
@@ -309,7 +310,7 @@ namespace OpenMS::OpenDIA
                                                      const std::vector<std::uint32_t>& folds, double tolerance_s,
                                                      const std::string& label, const Log& say);
 
-    AnalysisLibrary& library_;
+    const AnalysisLibrary& library_;
     RunOptions options_;
     Log log_;
     std::unique_ptr<SpectrumCache> cache_; ///< Only during run().
@@ -318,14 +319,4 @@ namespace OpenMS::OpenDIA
   /// Feature names of RunAnalysis before the sibling block, in column order.
   std::vector<std::string> runFeatureNames();
 
-  /// A run that analyzeEach skipped: its index and the RunDataError message.
-  struct RunFailure
-  {
-    std::size_t run = 0;
-    std::string reason;
-  };
-
-  /// Calls @p analyze(r) for r = 0 .. @p runs - 1 in order. A RunDataError skips run r and is returned with its reason.
-  /// Any other exception stops the loop and propagates.
-  std::vector<RunFailure> analyzeEach(std::size_t runs, const std::function<void(std::size_t)>& analyze);
 }

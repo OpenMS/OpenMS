@@ -11,6 +11,7 @@
 #include <OpenMS/MATH/STATISTICS/BasicStatistics.h>
 #include <OpenMS/DATASTRUCTURES/ConstRefVector.h>
 #include <OpenMS/ML/INTERPOLATION/LinearInterpolation.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 // #define Debug_PoseClusteringShiftSuperimposer
 #ifdef Debug_PoseClusteringShiftSuperimposer
@@ -236,7 +237,7 @@ namespace OpenMS
       if (do_dump_pairs)
       {
         dump_pairs_filename = dump_pairs_basename + StringUtils::toStr(dump_buckets_serial);
-        dump_pairs_file.open(dump_pairs_filename.c_str());
+        dump_pairs_file.open(to_path(dump_pairs_filename));
         dump_pairs_file << "#" << ' ' << "i" << ' ' << "k" << std::endl;
       }
       setProgress(++actual_progress);
@@ -321,7 +322,7 @@ namespace OpenMS
       if (do_dump_buckets)
       {
         dump_buckets_filename = dump_buckets_basename + "_" + StringUtils::toStr(dump_buckets_serial);
-        dump_buckets_file.open(dump_buckets_filename.c_str());
+        dump_buckets_file.open(to_path(dump_buckets_filename));
         VV_(dump_buckets_filename);
 
         dump_buckets_file << "# shift hash table buckets dump ( scale, height ) : " << dump_buckets_filename << std::endl;

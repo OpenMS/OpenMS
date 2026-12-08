@@ -66,10 +66,10 @@ namespace OpenMS
       return validation.valid;
     }
 
-    std::shared_ptr<arrow::Schema> consensusPSMSchema()
+    std::shared_ptr<arrow::Schema> mapPSMSchema(const char* id_column)
     {
-      auto fields = QPXPSMSchema::schema()->fields();
-      fields.insert(fields.begin(), arrow::field("consensus_feature_unique_id", arrow::int64()));
+      auto fields = PSMSchema::schema()->fields();
+      fields.insert(fields.begin(), arrow::field(id_column, arrow::int64()));
       return arrow::schema(std::move(fields));
     }
   }
@@ -147,7 +147,8 @@ namespace OpenMS
 
   bool ArrowTableStream::importPSMs(::ArrowArrayStream* stream, FeatureMap& map)
   {
-    return importRows(stream, map, FeatureMapArrowIO::importPSMsFromArrow, PSMSchema::schema);
+    return importRows(stream, map, FeatureMapArrowIO::importPSMsFromArrow,
+                      [] { return mapPSMSchema("feature_unique_id"); });
   }
 
   bool ArrowTableStream::importFeatures(::ArrowArrayStream* stream, ConsensusMap& map)
@@ -157,7 +158,8 @@ namespace OpenMS
 
   bool ArrowTableStream::importPSMs(::ArrowArrayStream* stream, ConsensusMap& map)
   {
-    return importRows(stream, map, ConsensusMapArrowIO::importPSMsFromArrow, consensusPSMSchema);
+    return importRows(stream, map, ConsensusMapArrowIO::importPSMsFromArrow,
+                      [] { return mapPSMSchema("consensus_feature_unique_id"); });
   }
 
   bool ArrowTableStream::importProteins(::ArrowArrayStream* stream, std::vector<ProteinIdentification>& ids)

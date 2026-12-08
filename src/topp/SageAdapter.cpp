@@ -28,6 +28,7 @@
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SystemSettings.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
@@ -620,7 +621,7 @@ protected:
     OPENMS_LOG_INFO << "Creating temp file name..." << std::endl;
     std::string config_file = SystemSettings::getTempDirectory() + "/" + File::getUniqueName() + ".json";
     OPENMS_LOG_INFO << "Creating Sage config file..." << config_file << std::endl;
-    ofstream config_stream(config_file.c_str());
+    ofstream config_stream(to_path(config_file));
     config_stream << config;
     config_stream.close();
 
@@ -628,7 +629,7 @@ protected:
     if (getIntOption_("debug") > 1)
     {
       std::string debug_config_file = output_folder + "/" + File::getUniqueName() + ".json";
-      ofstream debug_config_stream(debug_config_file.c_str());
+      ofstream debug_config_stream(to_path(debug_config_file));
       debug_config_stream << config;
       debug_config_stream.close();     
     }
