@@ -125,9 +125,13 @@ namespace OpenMS::OpenDIA
       double lambda = 1e-2;
       std::size_t batch_positive = 256;
       std::size_t batch_negative = 1024;
-      int max_epochs = 30;
+      // Limits that let the fits come closer to convergence. With 30 epochs and patience 5, the sibling-feature fits of
+      // low-load runs often stopped at the epoch limit, and the result then depended strongly on the seed. A fit stops
+      // after 20 epochs without improvement of the validation objective, or at 200 epochs. Neither stop guarantees
+      // convergence; on the benchmark runs, 1 of 1836 fits reached 200 epochs.
+      int max_epochs = 200;
       int steps_per_epoch = 100;
-      int patience = 5;
+      int patience = 20;
       double learning_rate = 1e-3;
       unsigned validation_percent = 15; ///< Rows whose group hash % 100 is below this validate.
       std::vector<double> self_q = {0.15, 0.05}; ///< One self-training round per entry.

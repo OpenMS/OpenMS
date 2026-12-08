@@ -7,6 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <scoring/GBM.h>
+
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <workflow/RunDataError.h>
 
 #include <algorithm>
@@ -488,6 +490,57 @@ namespace OpenMS::OpenDIA
     CrossFitScorer::tailCompetition(in, kept, &res.score);
     const auto final_comp = CrossFitScorer::perFoldCompetition(in, kept);
     for (std::size_t i = 0; i < final_comp.ranked.size(); ++i) res.q_value[final_comp.ranked[i]] = final_comp.q[i];
+    for (const auto& f : foldsWithoutPassingTargets(in, final_comp, 0.01))
+    {
+      const std::string fold = "Warning: GBM fold " + std::to_string(f.fold);
+      if (!f.competed)
+        OPENMS_LOG_WARN << fold << " has target winners but no decoy winner. No q-value is estimated for its targets: their "
+                        << "q-value stays 1." << std::endl;
+      else if (f.target_pair_winners < 100)
+        OPENMS_LOG_WARN << fold << " has " << f.target_pair_winners << " target pair winners and none at q <= 0.01. The "
+                        << "q-value of a fold is at least 1 / (its target pair winners), so a fold needs at least 100." << std::endl;
+      else
+        OPENMS_LOG_WARN << fold << " has " << f.target_pair_winners << " target pair winners but none at q <= 0.01: its "
+                        << "targets do not separate from its decoys." << std::endl;
+    }
     return res;
   }
+
+  std::vector<FoldWithoutPassingTargets> foldsWithoutPassingTargets(const CrossFitScorer::Input& in,
+                                                                    const CrossFitScorer::Competition& comp, double q)
+  {
+    std::vector<std::uint8_t> has_target, competed, passes;
+    std::vector<std::size_t> pair_targets;
+    const auto grow = [&](std::size_t f)
+    {
+      if (f >= has_target.size())
+      {
+        has_target.resize(f + 1, 0);
+        competed.resize(f + 1, 0);
+        passes.resize(f + 1, 0);
+        pair_targets.resize(f + 1, 0);
+      }
+    };
+    // Target winners per fold, from all precursor winners: a fold without decoy winners is not in `ranked`.
+    for (std::uint32_t r : comp.winners)
+    {
+      if (in.decoy[r] || (!in.unpaired.empty() && in.unpaired[r])) continue;
+      grow(in.fold[r]);
+      has_target[in.fold[r]] = 1;
+    }
+    for (std::size_t i = 0; i < comp.ranked.size(); ++i)
+    {
+      const std::uint32_t r = comp.ranked[i];
+      grow(in.fold[r]);
+      competed[in.fold[r]] = 1;
+      if (in.decoy[r]) continue;
+      ++pair_targets[in.fold[r]];
+      if (comp.q[i] <= q) passes[in.fold[r]] = 1;
+    }
+    std::vector<FoldWithoutPassingTargets> out;
+    for (std::size_t f = 0; f < has_target.size(); ++f)
+      if (has_target[f] && !passes[f]) out.push_back({static_cast<std::uint8_t>(f), competed[f] != 0, pair_targets[f]});
+    return out;
+  }
+
 }
