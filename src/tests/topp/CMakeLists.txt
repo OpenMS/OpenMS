@@ -1148,6 +1148,17 @@ set_tests_properties("TOPP_FileInfo_7_out1" PROPERTIES DEPENDS "TOPP_FileInfo_7"
 add_test("TOPP_FileInfo_9" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_9_input.mzML -m -p -s -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_9.tmp.txt)
 add_test("TOPP_FileInfo_9_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_9.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_9_output.txt )
 set_tests_properties("TOPP_FileInfo_9_out1" PROPERTIES DEPENDS "TOPP_FileInfo_9")
+# Non-ASCII (CJK, Latin-1) characters and a space in the input and output file names (issue #11043):
+# FileInfo must read the input and write the output under their UTF-8 names (on Windows, argv and the
+# file APIs would otherwise go through the ANSI code page). Same input and reference as FileInfo_9.
+set(_fileinfo_unicode_in "${TESTS_TEMP_DIR}/FileInfo_unicode_六一个试 äöü.mzML")
+set(_fileinfo_unicode_out "${TESTS_TEMP_DIR}/FileInfo_unicode_输出 äöü.tmp.txt")
+add_test(NAME "TOPP_FileInfo_unicode_prepare" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_9_input.mzML" "${_fileinfo_unicode_in}")
+set_tests_properties("TOPP_FileInfo_unicode_prepare" PROPERTIES FIXTURES_SETUP "FileInfo_unicode_prepare")
+add_test("TOPP_FileInfo_unicode" ${TOPP_BIN_PATH}/FileInfo -test -in "${_fileinfo_unicode_in}" -m -p -s -no_progress -out "${_fileinfo_unicode_out}")
+set_tests_properties("TOPP_FileInfo_unicode" PROPERTIES FIXTURES_REQUIRED "FileInfo_unicode_prepare" FIXTURES_SETUP "FileInfo_unicode")
+add_test("TOPP_FileInfo_unicode_out1" ${DIFF} -whitelist "File name" -in1 "${_fileinfo_unicode_out}" -in2 ${DATA_DIR_TOPP}/FileInfo_9_output.txt )
+set_tests_properties("TOPP_FileInfo_unicode_out1" PROPERTIES FIXTURES_REQUIRED "FileInfo_unicode")
 add_test("TOPP_FileInfo_10" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_10_input.idXML -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_10.tmp.txt)
 add_test("TOPP_FileInfo_10_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_10.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_10_output.txt )
 set_tests_properties("TOPP_FileInfo_10_out1" PROPERTIES DEPENDS "TOPP_FileInfo_10")
@@ -6189,6 +6200,34 @@ set_tests_properties("TOPP_EntrapmentEvaluator_1_out" PROPERTIES DEPENDS "TOPP_E
 add_test("TOPP_EntrapmentEvaluator_2" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_input.idXML -database ${DATA_DIR_TOPP}/DecoyDatabase_10_out.fasta -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -q_value 0.005 0.01)
 add_test("TOPP_EntrapmentEvaluator_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_output.tsv )
 set_tests_properties("TOPP_EntrapmentEvaluator_2_out" PROPERTIES DEPENDS "TOPP_EntrapmentEvaluator_2")
+
+# ... RNA reverse with keep_terminal_nucleotides
+add_test("TOPP_DecoyDatabase_rna_terminal" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_terminal.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method reverse -seed 42 -keep_terminal_nucleotides)
+add_test("TOPP_DecoyDatabase_rna_terminal_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_terminal.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_terminal_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_terminal_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_terminal")
+# ... RNA reverse with RNase_T1 digestion
+add_test("TOPP_DecoyDatabase_rna_rnase_reverse" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_reverse.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method reverse -seed 42 -rnase RNase_T1)
+add_test("TOPP_DecoyDatabase_rna_rnase_reverse_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_reverse.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_rnase_reverse_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_rnase_reverse_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_rnase_reverse")
+# ... RNA shuffle with RNase_T1 digestion and fixed terminal nucleotides
+add_test("TOPP_DecoyDatabase_rna_rnase_shuffle" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_shuffle.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method shuffle -seed 42 -rnase RNase_T1 -keep_terminal_nucleotides)
+add_test("TOPP_DecoyDatabase_rna_rnase_shuffle_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_shuffle.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_rnase_shuffle_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_rnase_shuffle_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_rnase_shuffle")
+# ... overlapping RNase products must fail cleanly before an output is created.
+foreach(method reverse shuffle)
+  add_test(NAME "TOPP_DecoyDatabase_rna_reject_overlaps_${method}" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-in;${DATA_DIR_TOPP}/DecoyDatabase_4.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_rna_reject_overlaps_${method}.tmp.fasta;-rnase;unspecific cleavage;-method;${method}"
+    -DEXPECTED_CODE=6
+    "-DEXPECTED_OUTPUT_REGEX=Invalid string parameter value 'unspecific cleavage' for parameter 'rnase'"
+    "-DABSENT_FILE=${TESTS_TEMP_DIR}/DecoyDatabase_rna_reject_overlaps_${method}.tmp.fasta"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  # ... an RNase that cuts at every site must report that its decoy is unchanged.
+  add_test(NAME "TOPP_DecoyDatabase_rna_single_residue_${method}" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-in;${DATA_DIR_TOPP}/DecoyDatabase_4.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_rna_single_residue_${method}.tmp.fasta;-rnase;RNase_H;-method;${method}"
+    -DEXPECTED_CODE=0
+    "-DEXPECTED_OUTPUT_REGEX=single-nucleotide fragments.*the decoy is identical to the target"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endforeach()
 
 
 # SimpleSearchEngine:

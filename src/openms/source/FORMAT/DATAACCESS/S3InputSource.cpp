@@ -13,15 +13,18 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/DecompressingInputStream.h>
+#include <OpenMS/SYSTEM/CurlInit.h>
 
 #ifdef OPENMS_WITH_ARROW_S3
 #include <arrow/buffer.h>
+#include <arrow/filesystem/filesystem.h>
 #include <arrow/filesystem/s3fs.h>
 #include <arrow/io/buffered.h>
 #include <arrow/io/interfaces.h>
 #include <arrow/memory_pool.h>
 #endif
 
+#include <atomic>
 #include <cstdlib>
 #include <mutex>
 #include <string_view>
@@ -44,25 +47,53 @@ namespace OpenMS
     // Each read of an S3 object is a request: the streams read the object in blocks of this size
     constexpr int64_t READ_BLOCK_SIZE = 8 * 1024 * 1024;
 
-    // Arrow's S3 APIs are initialized before their first use and finalized at exit. Without the finalization, the
-    // process can crash at exit (e.g. on macOS), also when S3 was initialized but no object was opened (an invalid URI).
-    // The finalization uses statics that Arrow creates with its first S3 client, and exit handlers and static
-    // destructors run in the reverse order of their registration. So a first client is made right away (it does not
-    // connect), and the exit handler is registered after it, to run before those statics are destroyed.
+    // Whether Arrow's S3 APIs were set up by ensureS3Initialized(), and not shut down by S3InputSource::finalize() since
+    std::atomic<bool> s3_initialized{false};
+
+    // Arrow's S3 APIs are initialized before their first use and finalized at the end of the program (finalize()).
+    // Without the finalization, the process can crash at exit (e.g. on macOS), also when S3 was initialized but no object
+    // was opened (an invalid URI). The finalization uses statics that Arrow creates with its first S3 client, and exit
+    // handlers and static destructors run in the reverse order of their registration. So a first client is made right
+    // away (it does not connect), and the exit handler is registered after it, to run before those statics are destroyed.
+    // On Windows, there is no exit handler: the exit handlers of a DLL run after the other threads of the process were
+    // ended, and the shutdown of the AWS SDK waits for its threads forever. TOPPBase (on Windows) and pyOpenMS call
+    // finalize() instead.
     void ensureS3Initialized()
     {
       static std::once_flag once;
       static arrow::Status status;
       std::call_once(once, [] {
+        // The AWS SDK makes its own libcurl handles, with libcurl's built-in CA bundle, which may not exist here (e.g.
+        // in the Linux wheels, see CurlInit::setUpCACertificates()): give its clients the same CA certificates. Arrow
+        // reads them when it makes a client, so before the first one. Arrow cannot be told to clear the built-in bundle:
+        // without a CA bundle file to replace it (SSL_CERT_FILE or a common bundle, see CurlInit::chooseCALocations()),
+        // S3 keeps the missing built-in bundle, also when a CA directory was found (a known limitation).
+        const CurlInit::CALocations& ca = CurlInit::caLocations();
+        if (!ca.use_builtin && (!ca.file.empty() || !ca.directory.empty()))
+        {
+          arrow::fs::FileSystemGlobalOptions global_options;
+          global_options.tls_ca_file_path = ca.file;
+          global_options.tls_ca_dir_path = ca.directory;
+          status = arrow::fs::Initialize(global_options);
+          if (!status.ok()) { return; }
+        }
         status = arrow::fs::EnsureS3Initialized();
         if (!status.ok()) { return; }
+        s3_initialized = true;
         status = arrow::fs::S3FileSystem::Make(arrow::fs::S3Options::Anonymous()).status();
-        std::atexit([] { (void)arrow::fs::EnsureS3Finalized(); });
+#ifndef _WIN32
+        std::atexit([] { S3InputSource::finalize(); });
+#endif
       });
       if (!status.ok())
       {
         OPENMS_LOG_ERROR << "Cannot initialize S3: " << HTTPInputSource::redactURLs(status.ToString()) << std::endl;
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot initialize S3: " + HTTPInputSource::redactURLs(status.ToString()));
+      }
+      if (!s3_initialized)
+      {
+        OPENMS_LOG_ERROR << "Cannot initialize S3: it was shut down (S3InputSource::finalize())" << std::endl;
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot initialize S3: it was shut down (S3InputSource::finalize())");
       }
     }
 
@@ -231,6 +262,25 @@ private:
     (void)offset;
     (void)length;
     return {}; // the constructor threw
+#endif
+  }
+
+  void S3InputSource::finalize()
+  {
+#ifdef OPENMS_WITH_ARROW_S3
+    if (s3_initialized.exchange(false))
+    {
+      (void)arrow::fs::EnsureS3Finalized(); // nothing is logged: at exit, the log streams may be gone
+    }
+#endif
+  }
+
+  bool S3InputSource::isInitialized()
+  {
+#ifdef OPENMS_WITH_ARROW_S3
+    return s3_initialized;
+#else
+    return false;
 #endif
   }
 

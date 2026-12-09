@@ -104,7 +104,7 @@ namespace OpenMS
     vector< std::string > ext_n_ids;
     std::string ext_n_id;
     const std::string sirius_spectrum_ms = path_to_sirius_workspace + "/spectrum.ms";
-    ifstream spectrum_ms_file(sirius_spectrum_ms);
+    ifstream spectrum_ms_file(to_path(sirius_spectrum_ms));
     if (spectrum_ms_file)
     {
       const std::string n_id_prefix = "##n_id ";
@@ -134,7 +134,7 @@ namespace OpenMS
   {
     std::string fid;
     const std::string sirius_spectrum_ms = path_to_sirius_workspace + "/spectrum.ms";
-    ifstream spectrum_ms_file(sirius_spectrum_ms);
+    ifstream spectrum_ms_file(to_path(sirius_spectrum_ms));
     if (spectrum_ms_file)
     {
       const std::string fid_prefix = "##fid ";
@@ -163,7 +163,7 @@ namespace OpenMS
     vector< std::string > ext_m_ids;
     std::string ext_m_id;
     const std::string sirius_spectrum_ms = path_to_sirius_workspace + "/spectrum.ms";
-    ifstream spectrum_ms_file(sirius_spectrum_ms);
+    ifstream spectrum_ms_file(to_path(sirius_spectrum_ms));
     if (spectrum_ms_file)
     {
       const std::string m_id_prefix = "##m_id ";
@@ -208,7 +208,7 @@ namespace OpenMS
     std::string line;
 
     const std::string sirius_formula_candidates = path_to_sirius_workspace + "/formula_candidates.tsv"; // based on SIRIUS annotation
-    ifstream fcandidates(sirius_formula_candidates);
+    ifstream fcandidates(to_path(sirius_formula_candidates));
     if (fcandidates)
     {
       CsvFile candidates(sirius_formula_candidates, '\t');
@@ -241,7 +241,7 @@ namespace OpenMS
     std::string line;
 
     const std::string sirius_formula_candidates = path_to_sirius_workspace + "/formula_candidates.tsv"; // based on SIRIUS annotation
-    ifstream fcandidates(sirius_formula_candidates);
+    ifstream fcandidates(to_path(sirius_formula_candidates));
     if (fcandidates)
     {
       CsvFile candidates(sirius_formula_candidates, '\t');

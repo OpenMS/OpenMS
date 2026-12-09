@@ -40,6 +40,8 @@ namespace OpenMS::OpenDIA
     bool has_precursor_im = false;
     bool is_decoy = false;
     int charge = 0;  ///< Precursor charge for the MS1 isotope queries (0 = no MS1 queries).
+    /// Half width of this precursor's RT window around library_rt (seconds). 0: SearchOptions::rt_window_seconds.
+    double rt_window_seconds = 0.0;
   };
 
   /// One precursor of a SearchLibrary.
@@ -54,6 +56,8 @@ namespace OpenMS::OpenDIA
     bool is_decoy = false;
     int charge = 0;  ///< Precursor charge for the MS1 isotope queries (0 = no MS1 queries).
     std::uint32_t key = 0;  ///< Caller value, returned by StreamSearch::precursorKey (for example a library index).
+    /// Half width of this precursor's RT window around library_rt (seconds). 0: SearchOptions::rt_window_seconds.
+    double rt_window_seconds = 0.0;
   };
 
   /// Search input grouped by precursor: the fragments of precursor p are fragment_mz[fragment_offsets[p],
@@ -113,6 +117,7 @@ namespace OpenMS::OpenDIA
     /// The isotopes use 3 of the 65535 trace slots of a precursor, so a precursor then has at most 65532 fragments.
     bool ms1_evidence = false;
     double ms1_tolerance_ppm = 20.0;
+    double ms1_offset_ppm = 0.0;
     /// Peak picker settings.
     XicPickerOptions picker;
   };
@@ -167,6 +172,7 @@ namespace OpenMS::OpenDIA
       double precursor_mz = 0.0;
       double library_rt = 0.0;
       bool has_library_rt = false;
+      double rt_window = 0.0;  ///< RT window half width (seconds).
       double precursor_im = 0.0;
       bool has_precursor_im = false;
       bool is_decoy = false;
@@ -179,6 +185,7 @@ namespace OpenMS::OpenDIA
       double low_mz = 0.0;
       double high_mz = 0.0;
       double library_rt = 0.0;
+      double rt_window = 0.0;
       double precursor_im = 0.0;
       std::uint32_t candidate = 0;
       std::uint32_t slot = 0;
@@ -207,6 +214,9 @@ namespace OpenMS::OpenDIA
     {
       double first_rt = 0.0;  ///< Earliest RT at which a candidate of the chunk is open (conservative).
       double last_rt = 0.0;   ///< Latest such RT.
+      /// Timed chunks: max of last_rt over this and all earlier timed chunks, min of first_rt over this and all later
+      /// timed chunks. Both are nondecreasing in chunk order, also when the members' RT windows differ.
+      double reach_last_rt = 0.0, reach_first_rt = 0.0;
       std::vector<LaneQuery> queries; ///< low_mz ascending.
     };
 
@@ -244,7 +254,7 @@ namespace OpenMS::OpenDIA
     struct GridLane
     {
       std::vector<std::pair<double, double>> isolation_windows;
-      /// Chunks of candidates with a library RT (by RT, so both open-range ends are nondecreasing), then the others.
+      /// Chunks of candidates with a library RT (by RT), then the others.
       std::vector<Chunk> chunks;
       std::size_t timed_chunks = 0;
       std::vector<double> cell_rts;          ///< RT of every cell of the lane, acquisition order.

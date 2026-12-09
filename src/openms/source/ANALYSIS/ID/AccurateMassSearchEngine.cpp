@@ -19,6 +19,7 @@
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1277,7 +1278,7 @@ namespace OpenMS
 
       // OPENMS_LOG_DEBUG << "parsing " << fname << " file..." << std::endl;
 
-      std::ifstream ifs(filename.c_str());
+      std::ifstream ifs(to_path(filename));
       while (getline(ifs, line))
       {
         StringUtils::trim(line);
@@ -1376,7 +1377,7 @@ namespace OpenMS
         filename = File::find(filename);
       }
 
-      std::ifstream ifs(filename.c_str());
+      std::ifstream ifs(to_path(filename));
       std::string line;
       // OPENMS_LOG_DEBUG << "parsing " << fname << " file..." << std::endl;
 

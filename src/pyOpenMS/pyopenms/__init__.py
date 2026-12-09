@@ -277,6 +277,13 @@ def _import_submodules():
 # Import bindings
 _import_submodules()
 
+# Shut down OpenMS' S3 support (set up by the first s3:// URI that is read) while Python exits, as pyarrow does for its
+# own: on Windows, OpenMS cannot do it in its own exit handler (see S3InputSource::finalize() in the C++ API).
+if "S3InputSource" in globals():
+    import atexit as _atexit
+    _atexit.register(globals()["S3InputSource"].finalize)
+    del _atexit
+
 # Import pure Python modules
 from ._dataframes import DataFrameMixin
 from ._python_extras import *  # pylint: disable=wildcard-import; lgtm(py/polluting-import)
@@ -285,6 +292,18 @@ from ._python_extras import *  # pylint: disable=wildcard-import; lgtm(py/pollut
 from .addons import apply_addons
 
 apply_addons(globals())
+
+# PeptDeep (ONNX) prediction: the models are downloaded on first use (see _peptdeep_models.py). In a
+# build without ONNX Runtime the predictors are placeholders that say so, rather than missing names.
+from ._peptdeep_models import peptdeep_model_path, download_peptdeep_models, peptdeep_model_cache_dir
+
+if not globals().get("HAS_ONNX", False):
+    HAS_ONNX = False
+    from ._peptdeep_models import _unavailable_predictor
+
+    for _name in ("PeptDeepMS2Inference", "PeptDeepRTInference", "PeptDeepCCSInference"):
+        globals()[_name] = _unavailable_predictor(_name)
+    del _name, _unavailable_predictor
 
 # Add nested enum aliases for backwards compatibility
 # These enums are defined inside C++ classes but exposed at module level in nanobind

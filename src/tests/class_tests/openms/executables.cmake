@@ -136,6 +136,7 @@ set(metadata_executables_list
 
 set(system_executables_list
   BuildInfo_test
+  CurlInit_test
   ExternalProcess_test
   File_test
   Network_test
@@ -148,6 +149,7 @@ set(system_executables_list
   SysInfo_test
   SystemSettings_test
   TempFiles_test
+  UnicodeFileNames_test
   UpdateCheck_test
 )
 

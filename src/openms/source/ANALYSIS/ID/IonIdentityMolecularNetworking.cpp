@@ -9,6 +9,7 @@
 #include <OpenMS/ANALYSIS/ID/IonIdentityMolecularNetworking.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/FORMAT/SVOutStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <iostream>
@@ -157,7 +158,7 @@ namespace OpenMS
     }
 
     // initialize SVOutStream with tab separation
-    std::ofstream outstr(output_file.c_str());
+    std::ofstream outstr(to_path(output_file));
     SVOutStream out(outstr, ",", "_", OpenMS::QuotingMethod::NONE);
     
     // write table header

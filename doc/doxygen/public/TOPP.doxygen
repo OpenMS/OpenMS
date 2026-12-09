@@ -22,8 +22,9 @@
 
   The graphical tools TOPPView (viewer for mass spectrometry data), TOPPAS (GUI-driven workflow
   design), INIFileEditor (editor for %OpenMS configuration files) and the GUI-based tools
-  ExecutePipeline (runs TOPPAS workflows) and ImageCreator are developed, documented and
-  distributed separately in <a href="https://github.com/OpenMS/OpenMS-TOPP-GUI">OpenMS-TOPP-GUI</a>.
+  ExecutePipeline (runs TOPPAS workflows) and ImageCreator are developed and distributed
+  separately in <a href="https://github.com/OpenMS/OpenMS-TOPP-GUI">OpenMS-TOPP-GUI</a>, with
+  <a href="../html-gui/index.html">their own documentation</a> next to this one.
   They are installed on top of an %OpenMS installation of the same version.
 
   <b>File Converter</b>
@@ -96,7 +97,7 @@
   - @subpage TOPP_IsobaricWorkflow - Complete workflow for quantification with isobaric labeling (TMT, iTRAQ) combining several OpenMS tools.
   - @subpage TOPP_MassTraceExtractor - Annotates mass traces in centroided LC-MS maps.
   - @subpage TOPP_MetaboliteAdductDecharger - Decharges and merges different feature charge variants of the same small molecule; optionally detects multimers (dimers, trimers, etc.).
-  - <a href="https://github.com/OpenMS/OpenMS-MetaProSIP">MetaProSIP</a> - Detect labeled peptides from protein-SIP experiments (add-on in the separate repository OpenMS-MetaProSIP).
+  - <a href="../html-metaprosip/TOPP_MetaProSIP.html">MetaProSIP</a> - Detect labeled peptides from protein-SIP experiments (add-on in the separate repository <a href="https://github.com/OpenMS/OpenMS-MetaProSIP">OpenMS-MetaProSIP</a>, documented next to this documentation).
   - @subpage TOPP_MS1LabeledWorkflow - Complete workflow for quantification with MS1 labeling (SILAC, Dimethyl) combining several OpenMS tools.
   - @subpage TOPP_MultiplexResolver - Resolves conflicts between identifications and quantifications in multiplex data.
   - @subpage TOPP_ProteinQuantifier - Computes protein abundances from annotated feature/consensus maps.

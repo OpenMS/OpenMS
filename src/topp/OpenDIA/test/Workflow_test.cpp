@@ -6,18 +6,29 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 #include <workflow/Workflow.h>
+#include <workflow/CrossRunRT.h>
+#include <workflow/RunPool.h>
+#include <workflow/RunLog.h>
+#include <workflow/RunDataError.h>
 
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/METADATA/Precursor.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #include <charconv>
 #include <cstdint>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -370,46 +381,623 @@ void searchLibraryTests()
   require(stage2.precursors.size() == 2 && stage2.precursors[0].key == 1 && stage2.precursors[1].key == 3 &&
           stage2.precursors[0].library_rt == 30.0 && stage2.precursors[1].has_library_rt, "fixed_rt");
 }
+
+void crossRunTests()
+{
+  {
+    // IsotonicMap: pooled violators, pooled ties, linear interpolation, clipped outside.
+    const IsotonicMap map({{1.0, 1.0}, {2.0, 3.0}, {3.0, 2.0}, {4.0, 4.0}});
+    require(map(0.0) == 1.0 && map(5.0) == 4.0 && map(2.0) == 2.5 && map(3.0) == 2.5 && std::fabs(map(3.5) - 3.25) < 1e-12,
+            "isotonic map: violators pooled, interpolated, clipped");
+    const IsotonicMap ties({{1.0, 0.0}, {1.0, 2.0}, {2.0, 5.0}, {std::numeric_limits<double>::quiet_NaN(), 9.0}});
+    require(ties(1.0) == 1.0 && ties(2.0) == 5.0, "isotonic map: equal x pooled, non-finite points ignored");
+    require(IsotonicMap().empty() && std::isnan(IsotonicMap()(1.0)) && std::isnan(map(std::numeric_limits<double>::infinity())),
+            "isotonic map: empty map and non-finite x give NaN");
+  }
+  {
+    // CrossRunAligner: 600 pairs, four runs. A centre is one source's mapped apex (its jitter plus the map error), so
+    // the bounds allow 7.5 s (over 5,000 seeds the largest error inside the RT range was 5.8 s). Run RT of target k:
+    // base_k in run 0, base + 30 in run 1, a
+    // monotone nonlinear warp of it in run 2, base + 10 in run 3, plus +-2 s jitter (+-30 s in run 3, a poor run that
+    // the map MAD down-weights). Targets 0-499 are confident (run q 0.001) in all runs. Targets 500-549 only in run 0
+    // (no centre in run 0: its own apex never makes its centre). Targets 550-599 only in runs 1 and 2. Decoys of pairs
+    // 0-99 are confident hits at the RT of target k + 40 in every run: they get their own centre. Other decoys of pairs
+    // with a target centre get it as partners.
+    AnalysisLibrary lib;
+    const std::size_t pairs = 600;
+    lib.precursors.resize(2 * pairs);
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      lib.precursors[2 * k].decoy = false;
+      lib.precursors[2 * k].decoy_partner = static_cast<std::uint32_t>(2 * k + 1);
+      lib.precursors[2 * k + 1].decoy = true;
+      lib.precursors[2 * k].rt_fold = lib.precursors[2 * k + 1].rt_fold = static_cast<std::uint8_t>(k % 5);
+    }
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> jitter(-2.0, 2.0), noisy(-30.0, 30.0);
+    // Targets 500-599 lie between targets 0-499 (inside the range the maps are fitted on; outside it a map is clipped).
+    const auto rt = [](std::size_t run, std::size_t k)
+    {
+      const double base = k < 500 ? 100.0 + 5.0 * static_cast<double>(k) : 102.5 + 25.0 * static_cast<double>(k - 500);
+      if (run == 0) return base;
+      if (run == 1) return base + 30.0;
+      if (run == 2) return 1.1 * base + 15.0 * std::sin(base / 400.0);
+      return base + 10.0;
+    };
+    std::vector<RunResult> runs(4);
+    for (std::size_t r = 0; r < runs.size(); ++r)
+    {
+      for (std::size_t k = 0; k < pairs; ++k)
+      {
+        const bool confident = k < 500 || (k < 550 ? r == 0 : (r == 1 || r == 2));
+        RunWindow w;
+        w.precursor = static_cast<std::uint32_t>(2 * k);
+        w.peak.rt_apex = rt(r, k) + (r == 3 ? noisy(rng) : jitter(rng));
+        w.peak.fwhm_seconds = 6.0;
+        w.peak.area = 1000.0 + static_cast<double>(k);  // same area ranks in every run
+        w.score = 5.0f;
+        w.q_value = confident ? 0.001 : 0.5;
+        runs[r].windows.push_back(w);
+        // A weaker window of the same target elsewhere does not count.
+        RunWindow weak = w;
+        weak.peak.rt_apex += 400.0;
+        weak.score = 1.0f;
+        runs[r].windows.push_back(weak);
+        RunWindow decoy = w;
+        decoy.precursor = static_cast<std::uint32_t>(2 * k + 1);
+        if (k < 100) decoy.peak.rt_apex = rt(r, k + 40) + (r == 3 ? noisy(rng) : jitter(rng));
+        decoy.q_value = k < 100 ? 0.001 : 0.5;
+        runs[r].windows.push_back(decoy);
+      }
+    }
+    const CrossRunAligner aligner(lib, {&runs[0], &runs[1], &runs[2], &runs[3]});
+    const CrossRunRT cross = aligner.forRun(0);
+    require(cross.sources == 3 && cross.targets == 500 + 50 && cross.decoys == 100 && cross.partners == 450,
+            "cross-run RT: sources " + std::to_string(cross.sources) + " targets " + std::to_string(cross.targets) + " decoys " +
+              std::to_string(cross.decoys) + " partners " + std::to_string(cross.partners));
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      const double c = cross.centre_s[2 * k];
+      if (k >= 500 && k < 550)
+      {
+        require(std::isnan(c) && std::isnan(cross.centre_s[2 * k + 1]) && cross.window_s[2 * k] == 0.0f,
+                "cross-run RT: a run's own apex never makes its centre");
+        continue;
+      }
+      // At both ends of the RT range the map is clipped to its outermost fitted point (one fold is held out): looser.
+      const double bound = (k < 5 || (k >= 495 && k < 500)) ? 15.0 : 7.5;
+      require(std::fabs(c - rt(0, k)) < bound, "cross-run RT: centre of target " + std::to_string(k) + " " + std::to_string(c));
+      if (k < 100)
+        require(std::fabs(cross.centre_s[2 * k + 1] - rt(0, k + 40)) < 7.5, "cross-run RT: a confident decoy gets its own centre");
+      else
+        require(cross.centre_s[2 * k + 1] == c && cross.window_s[2 * k + 1] == cross.window_s[2 * k],
+                "cross-run RT: the paired decoy gets the target's centre and window");
+    }
+    // Targets 0-499 have three sources (bin 2-3), targets 550-599 two (same bin, not confident here: no residual).
+    require(cross.residual_points == 500 && cross.bins[1].residuals == 500 && !cross.bins[1].pooled && cross.bins[0].pooled &&
+              cross.bins[0].residuals == 0, "cross-run RT: residuals by source-count bin");
+    require(cross.fwhm_s == 6.0 && cross.bins[1].window_s > 6.0 && cross.bins[1].window_s < 6.0 + 7.0 &&
+              cross.window_s[0] == static_cast<float>(cross.bins[1].window_s),
+            "cross-run RT: window " + std::to_string(cross.bins[1].window_s));
+    // An empty bin uses the pooled quantile also when any non-empty bin may stand alone (min_bin 0).
+    {
+      CrossRunOptions any_bin;
+      any_bin.min_bin = 0;
+      const CrossRunRT zero = CrossRunAligner(lib, {&runs[0], &runs[1], &runs[2], &runs[3]}, any_bin).forRun(0);
+      require(zero.bins[0].pooled && !zero.bins[1].pooled && std::isfinite(zero.bins[0].window_s) &&
+                std::all_of(zero.window_s.begin(), zero.window_s.end(), [](float v) { return std::isfinite(v); }),
+              "cross-run RT: an empty bin is pooled with min_bin 0");
+    }
+    require(cross.map_mad_s > 0.5 && cross.map_mad_s < 5.0, "cross-run RT: median map MAD " + std::to_string(cross.map_mad_s));
+    // A failed run (nullptr) is skipped. With no other run there is no centre.
+    const CrossRunRT alone = CrossRunAligner(lib, {&runs[0], nullptr}).forRun(0);
+    require(alone.targets == 0 && alone.sources == 0 &&
+              std::all_of(alone.centre_s.begin(), alone.centre_s.end(), [](double v) { return std::isnan(v); }),
+            "cross-run RT: no centre without another run");
+    require(cross.rejected == 0 && cross.min_correlation > 0.99, "cross-run RT: equal area ranks pass the pair gate");
+    // A run of different content (reversed area ranks) gives no map.
+    std::vector<RunResult> other = runs;
+    for (auto& w : other[1].windows) w.peak.area = 5000.0 - w.peak.area;
+    const CrossRunRT gated = CrossRunAligner(lib, {&other[0], &other[1], &other[2], &other[3]}).forRun(0);
+    require(gated.sources == 2 && gated.rejected == 1 && gated.min_correlation < -0.99,
+            "cross-run RT: an anti-correlated run is rejected, sources " + std::to_string(gated.sources));
+    // A quantile outside [0, 1] would index past the residuals.
+    for (const double quantile : {-0.1, 1.5, std::numeric_limits<double>::quiet_NaN()})
+    {
+      CrossRunOptions bad;
+      bad.quantile = quantile;
+      bool thrown = false;
+      try
+      {
+        (void)CrossRunAligner(lib, {&runs[0], &runs[1]}, bad);
+      }
+      catch (const std::invalid_argument&)
+      {
+        thrown = true;
+      }
+      require(thrown, "cross-run RT: quantile " + std::to_string(quantile) + " is rejected");
+    }
+  }
+  {
+    // Held-out fit: two runs, the identity map at 10 s steps. Target 100 has its apex 4 s late in run 1, between its
+    // neighbours. A map fitted with target 100 would reproduce 1004 s (isotonic, in sample). Its fold is held out, so
+    // its centre in run 1 follows its neighbours (990 and 1010 s): 1000 s.
+    AnalysisLibrary lib;
+    const std::size_t pairs = 200;
+    lib.precursors.resize(2 * pairs);
+    std::vector<RunResult> runs(2);
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      lib.precursors[2 * k].decoy_partner = static_cast<std::uint32_t>(2 * k + 1);
+      lib.precursors[2 * k + 1].decoy = true;
+      lib.precursors[2 * k].rt_fold = lib.precursors[2 * k + 1].rt_fold = static_cast<std::uint8_t>(k % 5);
+      for (std::size_t r = 0; r < 2; ++r)
+      {
+        RunWindow w;
+        w.precursor = static_cast<std::uint32_t>(2 * k);
+        w.peak.rt_apex = 10.0 * static_cast<double>(k) + (r == 1 && k == 100 ? 4.0 : 0.0);
+        w.peak.fwhm_seconds = 6.0;
+        w.peak.area = 1000.0 + static_cast<double>(k);
+        w.score = 5.0f;
+        w.q_value = 0.001;
+        runs[r].windows.push_back(w);
+      }
+    }
+    const CrossRunRT cross = CrossRunAligner(lib, {&runs[0], &runs[1]}).forRun(1);
+    require(std::fabs(cross.centre_s[2 * 100] - 1000.0) < 1e-9 && std::fabs(cross.centre_s[2 * 50] - 500.0) < 1e-9,
+            "cross-run RT: the map that predicts a target is fitted without its fold, centre " + std::to_string(cross.centre_s[2 * 100]));
+  }
+  {
+    // selectTransfers: pair 0 has a centre and was not confident (transferred), pair 1 was confident (kept), pair 2 has
+    // no centre, pair 3 has a centre but its decoy has no library RT, pair 4 has a centre but its target no library RT.
+    AnalysisLibrary lib;
+    lib.precursors.resize(10);
+    CrossRunRT cross;
+    cross.centre_s.assign(10, std::numeric_limits<double>::quiet_NaN());
+    std::vector<RunWindow> windows;
+    for (std::uint32_t k = 0; k < 5; ++k)
+    {
+      auto& t = lib.precursors[2 * k];
+      auto& d = lib.precursors[2 * k + 1];
+      t.decoy_partner = 2 * k + 1;
+      d.decoy = true;
+      t.has_library_rt = d.has_library_rt = true;
+      t.library_rt = d.library_rt = 100.0 * k;
+      if (k != 2) cross.centre_s[2 * k] = cross.centre_s[2 * k + 1] = 100.0 * k;
+      RunWindow w;
+      w.precursor = 2 * k;
+      w.q_value = k == 1 ? 0.001 : 0.5;
+      windows.push_back(w);
+    }
+    lib.precursors[7].has_library_rt = false;
+    lib.precursors[8].library_rt = std::numeric_limits<double>::quiet_NaN();
+    const TransferSelection s = selectTransfers(lib, windows, cross);
+    require(s.pairs == 1 && s.transferred == std::vector<char>{1, 0, 0, 0, 0, 0, 0, 0, 0, 0} &&
+              s.take == std::vector<char>{1, 1, 0, 0, 0, 0, 0, 0, 0, 0},
+            "select transfers: only a pair with a centre, not confident before, and library RTs on both members");
+  }
+  {
+    // applyTransferQ: 302 pairs. Pairs 0 and 301 are not transferred: they keep their q. Pairs 1-199:
+    // target wins (pooled q <= 0.002); 200-209: decoy wins; 210-300: target wins at pooled q 0.05. Subset q of the first
+    // 199 = (0 + 1) / 199 (made monotone), of the last 91 = (10 + 1) / 290.
+    AnalysisLibrary lib;
+    const std::size_t pairs = 302;
+    lib.precursors.resize(2 * pairs);
+    std::vector<char> transferred(2 * pairs, 0);
+    for (std::size_t k = 1; k < 301; ++k) transferred[2 * k] = 1;
+    std::vector<RunWindow> windows;
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      lib.precursors[2 * k].decoy_partner = static_cast<std::uint32_t>(2 * k + 1);
+      lib.precursors[2 * k + 1].decoy = true;
+      const bool decoy_wins = k >= 200 && k < 210;
+      RunWindow t, d;
+      t.precursor = static_cast<std::uint32_t>(2 * k), d.precursor = static_cast<std::uint32_t>(2 * k + 1);
+      t.score = 5.0f, d.score = 1.0f;
+      t.q_value = decoy_wins ? 1.0 : (k < 200 || k == 301 ? 0.00001 * static_cast<double>(k) : 0.05);
+      d.q_value = decoy_wins ? 0.03 : 1.0;
+      windows.push_back(t);
+      windows.push_back(d);
+    }
+    const std::size_t passed = applyTransferQ(lib, windows, transferred);
+    require(passed == 199, "transfer q: subset targets passing " + std::to_string(passed));
+    require(windows[0].q_value == 0.0 && std::fabs(windows[2 * 301].q_value - 0.00301) < 1e-12, "transfer q: untransferred pairs keep their q");
+    require(windows[2 * 1].q_value == 1.0 / 199.0 && windows[2 * 199].q_value == 1.0 / 199.0, "transfer q: subset q of early targets");
+    require(windows[2 * 205].q_value == 1.0, "transfer q: a target whose decoy won gets q 1");
+    require(std::fabs(windows[2 * 250].q_value - 0.05) < 1e-12, "transfer q: the larger of pooled and subset q");
+  }
+  {
+    // applyTransferQ: 99 transferred targets win without a decoy window (best subset q 1 / 99). A 100th transferred
+    // target with only a window the scorer did not keep (NOT_KEPT, q 1) is no pair winner, so it cannot lower the subset
+    // q of the others to 1 / 100 and let them pass q 0.01.
+    AnalysisLibrary lib;
+    const std::size_t pairs = 100;
+    lib.precursors.resize(2 * pairs);
+    std::vector<char> transferred(2 * pairs, 0);
+    std::vector<RunWindow> windows;
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      lib.precursors[2 * k].decoy_partner = static_cast<std::uint32_t>(2 * k + 1);
+      lib.precursors[2 * k + 1].decoy = true;
+      transferred[2 * k] = 1;
+      RunWindow t;
+      t.precursor = static_cast<std::uint32_t>(2 * k);
+      if (k < 99) t.score = 5.0f, t.q_value = 0.001;
+      windows.push_back(t);  // k == 99: NOT_KEPT, q 1
+    }
+    const std::size_t passed = applyTransferQ(lib, windows, transferred);
+    require(passed == 0 && windows[0].q_value == 1.0 / 99.0, "transfer q: an unscored window is no pair winner");
+  }
+  {
+    // mergeTransferred: precursor 0 takes the new pass, precursor 1 keeps its old window; old rows map by feature name.
+    std::vector<RunWindow> now(2), old(2);
+    now[0].precursor = old[0].precursor = 0;
+    now[1].precursor = old[1].precursor = 1;
+    now[0].score = 10.0f, now[1].score = 11.0f, old[0].score = 20.0f, old[1].score = 21.0f;
+    std::vector<float> f_now{1, 2, 3, 4}, f_old{7, 8, 9, 10, 11, 12};
+    std::vector<RunWindow> superseded;
+    mergeTransferred(now, f_now, {"a", "b"}, old, f_old, {"c", "b", "x"}, {1, 0}, &superseded);
+    require(superseded.size() == 1 && superseded[0].score == 20.0f, "merge: the earlier window of a taken precursor is kept as superseded");
+    require(now.size() == 2 && now[0].score == 10.0f && now[1].score == 21.0f, "merge: new window of a taken precursor, old of the other");
+    require(now[0].transferred && !now[1].transferred, "merge: the windows of the cross-run pass are marked transferred");
+    require(f_now.size() == 4 && f_now[0] == 1 && f_now[1] == 2 && std::isnan(f_now[2]) && f_now[3] == 11,
+            "merge: old feature rows mapped by name");
+  }
+}
+
+void runPoolTests()
+{
+  // One run at a time: input order. A RunDataError skips its run and the loop goes on. Any other error stops it.
+  RunPool::Options one;
+  one.threads = 4;
+  one.parallel_runs = 1;
+  {
+    std::vector<std::size_t> done;
+    std::vector<int> threads;
+    const auto failures = RunPool::run({1, 3, 2}, one, [&](std::size_t r, int t, bool alone)
+    {
+      require(alone, "RunPool: one run at a time runs alone");
+      if (r == 1) throw RunDataError("too few anchors");
+      done.push_back(r);
+      threads.push_back(t);
+    });
+    require(done == std::vector<std::size_t>{0, 2}, "RunPool analyzes the runs after a failed run, in input order");
+    require(threads == std::vector<int>{4, 4}, "RunPool gives one run at a time all threads");
+    require(failures.size() == 1 && failures[0].run == 1 && failures[0].reason == "too few anchors",
+            "RunPool returns the failed run and its reason");
+  }
+  for (const bool program_error : {false, true})
+  {
+    std::vector<std::size_t> done;
+    bool stopped = false;
+    try
+    {
+      RunPool::run({1, 1, 1}, one, [&](std::size_t r, int, bool)
+      {
+        if (r == 1)
+        {
+          if (program_error) throw std::out_of_range("bug");
+          throw std::runtime_error("unreadable input");
+        }
+        done.push_back(r);
+      });
+    }
+    catch (const std::exception&)
+    {
+      stopped = true;
+    }
+    require(stopped && done == std::vector<std::size_t>{0}, "RunPool stops on an error that is not a RunDataError");
+  }
+  {
+    RunPool::Options no_openmp = one;
+    no_openmp.parallel_runs = 3;
+    no_openmp.openmp_synchronization = false;
+    std::atomic<int> active{0};
+    std::atomic<int> most{0};
+    std::vector<std::size_t> order;
+    RunPool::run({1, 3, 2}, no_openmp, [&](std::size_t r, int, bool alone)
+    {
+      require(alone, "RunPool disables concurrent runs without OpenMP synchronization");
+      order.push_back(r);
+      const int count = ++active;
+      most = std::max(most.load(), count);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      --active;
+    });
+    require(most == 1, "RunPool runs one run without OpenMP synchronization");
+    require(order == std::vector<std::size_t>{0, 1, 2}, "RunPool keeps input order without OpenMP synchronization");
+  }
+  {
+    constexpr std::size_t GB = 1024 * 1024;
+    std::atomic<int> running{0}, most{0};
+    std::atomic<std::size_t> memory{4 * GB};
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.openmp_synchronization = true;
+    // The first query sizes the pool (25 GB: more than one run). Every later query is a worker gate (5 GB: less than
+    // one 10 GB peak). The answer does not depend on when a callback starts.
+    std::atomic<int> queries{0};
+    std::atomic<bool> low_seen{false};
+    automatic.available_memory_kb = [&](std::size_t& kb, std::string& source)
+    {
+      const bool sizing = queries++ == 0;
+      kb = sizing ? 25 * GB : 5 * GB;
+      if (!sizing) low_seen = true;
+      source = "test";
+      return true;
+    };
+    // The measured (first) run holds its 10 GB peak until the sampler has read it, so the test does not depend on the
+    // sampler interval. Later runs are not sampled.
+    std::atomic<int> reads{0};
+    automatic.process_memory_kb = [&] { ++reads; return memory.load(); };
+    std::atomic<bool> first{true}, held{false};
+    RunPool::run({10, 30, 20}, automatic, [&](std::size_t, int, bool)
+    {
+      const int now = ++running;
+      most = std::max(most.load(), now);
+      memory = 14 * GB;
+      if (first.exchange(false))
+      {
+        const int seen = reads.load();
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (reads.load() < seen + 2 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      else if (!held.exchange(true))
+      {
+        // The first run after the measured run stays active until the other worker has asked the gate for memory, so
+        // the gate must decide while a run is active. A gate that does not ask ends the wait after 10 s and fails.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!low_seen.load() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      memory = 4 * GB;
+      --running;
+    });
+    require(low_seen, "RunPool asks the gate for memory before a second run starts");
+    require(most == 1, "RunPool waits when memory cannot hold another peak");
+  }
+  {
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.openmp_synchronization = true;
+    automatic.process_memory_kb = [] { return std::size_t{4} * 1024 * 1024; };
+    automatic.available_memory_kb = [](std::size_t& kb, std::string& source)
+    {
+      kb = 100 * 1024 * 1024;
+      source = "test";
+      return true;
+    };
+    std::atomic<int> most{0}, running{0};
+    RunPool::run({1, 2, 3}, automatic, [&](std::size_t, int, bool)
+    {
+      most = std::max(most.load(), ++running);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      --running;
+    });
+    require(most == 1, "RunPool uses one run when sizing samples no peak");
+  }
+  {
+    // No sampled peak, but the measured run keeps memory, and the memory cannot hold the kept part of the other runs.
+    // Only the calling thread (the measured run and its reads before and after) sees the kept memory, so the sampler
+    // thread never sees a peak.
+    constexpr std::size_t GB = 1024 * 1024;
+    const auto caller = std::this_thread::get_id();
+    std::atomic<bool> measured{false};
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.openmp_synchronization = true;
+    automatic.process_memory_kb = [&]
+    {
+      return std::this_thread::get_id() == caller && measured.load() ? 5 * GB : 4 * GB;
+    };
+    automatic.available_memory_kb = [](std::size_t& kb, std::string& source)
+    {
+      kb = 1 * GB;
+      source = "test";
+      return true;
+    };
+    std::atomic<int> most{0}, running{0};
+    std::vector<int> threads_of_run(3, 0);
+    RunPool::run({1, 2, 3}, automatic, [&](std::size_t r, int threads, bool)
+    {
+      most = std::max(most.load(), ++running);
+      threads_of_run[r] = threads;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      --running;
+      measured = true;
+    });
+    require(most == 1, "RunPool uses one run when sizing samples no peak and memory is tight");
+    require(threads_of_run[0] == 64 && threads_of_run[1] == 64,
+            "RunPool gives all threads to the runs after the measured run when they run one at a time");
+  }
+  {
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.process_memory_kb = [] { return std::size_t{4} * 1024 * 1024; };
+    automatic.available_memory_kb = [](std::size_t& kb, std::string& source) { kb = 100 * 1024 * 1024; source = "test"; return true; };
+    std::vector<std::size_t> order;
+    std::mutex order_mutex;
+    const auto failures = RunPool::run({5, 9, 7, 1}, automatic, [&](std::size_t r, int, bool)
+    {
+      std::lock_guard<std::mutex> lock(order_mutex);
+      order.push_back(r);
+      if (r == 1) throw RunDataError("too few anchors");
+    });
+    require(failures.size() == 1 && failures[0].run == 1 && order[0] == 1 && order[1] == 2,
+            "RunPool measures the next largest run after a failed measured run");
+  }
+  {
+    RunPool::Options automatic;
+    automatic.threads = 8;
+    automatic.cores = [] { return 8; };
+    automatic.openmp_synchronization = true;
+    std::vector<std::size_t> order;
+    RunPool::run({1, 3, 2}, automatic, [&](std::size_t r, int, bool) { order.push_back(r); });
+    require(order == std::vector<std::size_t>{0, 1, 2}, "RunPool automatic one-run mode keeps input order");
+  }
+
+  // Three runs at a time: every run once, each with a third of the threads, never more than three at the same time.
+  {
+    RunPool::Options three;
+    three.threads = 12;
+    three.parallel_runs = 3;
+    three.openmp_synchronization = true;
+    std::mutex mutex;
+    std::vector<int> count(7, 0);
+    std::atomic<int> now{0}, most{0};
+    bool shares = true, never_alone = true;
+    const auto failures = RunPool::run({5, 1, 7, 3, 2, 6, 4}, three, [&](std::size_t r, int t, bool alone)
+    {
+      const int running = ++now;
+      int seen = most.load();
+      while (running > seen && !most.compare_exchange_weak(seen, running)) {}
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      --now;
+      std::lock_guard<std::mutex> lock(mutex);
+      ++count[r];
+      shares = shares && t == 4;
+      never_alone = never_alone && !alone;
+    });
+    require(failures.empty() && count == std::vector<int>(7, 1), "RunPool analyzes every run once");
+    require(most.load() > 1 && most.load() <= 3, "RunPool runs at most -parallel_runs runs at the same time");
+    require(shares && never_alone, "RunPool gives each of three runs a third of the threads");
+  }
+  {
+    // An error that is not a RunDataError propagates, also from a worker.
+    RunPool::Options three;
+    three.threads = 3;
+    three.parallel_runs = 3;
+    bool stopped = false;
+    try
+    {
+      RunPool::run({1, 1, 1, 1, 1, 1}, three, [&](std::size_t r, int, bool) { if (r == 2) throw std::runtime_error("bad"); });
+    }
+    catch (const std::runtime_error&)
+    {
+      stopped = true;
+    }
+    require(stopped, "RunPool propagates an error of a worker");
+  }
+
+  // Automatic: 64 cores / 16 threads per run = 4 runs by the cores. The largest run runs first and alone. It peaks
+  // 10 GB above the memory before it and keeps 1 GB. With 25 GB available, the 5 other runs keep 5 GB, and 20 GB hold
+  // 2 transient peaks: 2 runs at the same time.
+  {
+    constexpr std::size_t GB = 1024 * 1024; // in KB
+    std::atomic<std::size_t> memory{4 * GB};
+    RunPool::Options automatic;
+    automatic.threads = 64;
+    automatic.cores = [] { return 64; };
+    automatic.openmp_synchronization = true;
+    automatic.process_memory_kb = [&] { return memory.load(); };
+    automatic.available_memory_kb = [](std::size_t& kb, std::string& source)
+    {
+      kb = 25 * GB;
+      source = "test";
+      return true;
+    };
+    std::vector<std::size_t> order;
+    std::vector<int> threads;
+    std::vector<bool> alone_flags;
+    std::mutex mutex;
+    std::vector<std::string> log;
+    RunPool::run({10, 30, 20, 10, 10, 10}, automatic, [&](std::size_t r, int t, bool alone)
+    {
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        order.push_back(r);
+        threads.push_back(t);
+        alone_flags.push_back(alone);
+      }
+      bool first = false;
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        first = order.size() == 1;
+      }
+      if (first)
+      {
+        memory = 14 * GB;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        memory = 5 * GB;
+      }
+    }, [&](const std::string& line) { log.push_back(line); });
+    require(!order.empty() && order[0] == 1 && alone_flags[0] && threads[0] == 16,
+            "RunPool measures the largest run first, alone, with the share of the cores");
+    const bool two = std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.rfind("Parallel runs: 2 (", 0) == 0; });
+    require(two, "RunPool sets 2 runs from the cores (4) and the measured memory (2)");
+    require(order.size() == 6 && std::all_of(threads.begin() + 1, threads.end(), [](int t) { return t == 16; }),
+            "RunPool gives each run the measured thread share");
+  }
+  require(RunPool::inputSize("/nonexistent/opendia/run.d") == 0, "RunPool::inputSize of a missing input is 0");
+}
 } // namespace
+
+void runLogTests()
+{
+  const auto count = [](const std::string& text, const std::string& part)
+  {
+    std::size_t n = 0;
+    for (std::size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) ++n;
+    return n;
+  };
+  std::ostringstream out, err;
+  OpenMS::getGlobalLogInfo().insert(out);
+  OpenMS::getGlobalLogWarn().insert(err);
+  {
+    RunLogCapture capture(out, err);
+    std::vector<RunLogLine> block;
+    {
+      RunLogCaptureScope scope(block);
+      OPENMS_LOG_INFO << "runlog test info" << std::endl;
+      OPENMS_LOG_WARN << "runlog test warning" << std::endl;
+      {
+        // A progress line of a captured run: printed now, once, and not in the block.
+        const SuspendRunLogCapture live;
+        OPENMS_LOG_INFO << "runlog test started" << std::endl;
+      }
+      require(count(out.str(), "runlog test started") == 1, "a live line reaches the console before the run ends, once");
+      require(count(out.str(), "runlog test info") == 0 && count(err.str(), "runlog test warning") == 0,
+              "captured lines wait for the block");
+      // A thread without a capture scope writes to the console at once.
+      std::thread([] { OPENMS_LOG_WARN << "runlog test other thread" << std::endl; }).join();
+      require(count(err.str(), "runlog test other thread") == 1, "lines of other threads are not captured");
+    }
+    require(block.size() == 2, "the block holds the captured lines only");
+    if (block.size() == 2)
+    {
+      require(block[0].level == RunLogLine::Level::INFO && block[0].text.find("runlog test info") != std::string::npos,
+              "captured info line with its level");
+      require(block[1].level == RunLogLine::Level::WARN && block[1].text.find("runlog test warning") != std::string::npos,
+              "captured warning keeps its level");
+    }
+  }
+  OPENMS_LOG_INFO << "runlog test after capture" << std::endl;
+  require(count(out.str(), "runlog test after capture") == 1, "the console sink is back after the capture");
+  OpenMS::getGlobalLogInfo().remove(out);
+  OpenMS::getGlobalLogWarn().remove(err);
+
+  // Blocks print in start order: a later-started run that ends first waits for the earlier one.
+  OrderedRunBlocks ordered;
+  const std::size_t first = ordered.start(), second = ordered.start();
+  std::vector<std::string> printed;
+  const auto print = [&](const std::vector<RunLogLine>& lines) { for (const auto& line : lines) printed.push_back(line.text); };
+  ordered.finish(second, {{RunLogLine::Level::INFO, "second"}}, print);
+  require(printed.empty(), "a block waits for the blocks of runs that started earlier");
+  ordered.finish(first, {{RunLogLine::Level::INFO, "first"}}, print);
+  require(printed == std::vector<std::string>{"first", "second"}, "blocks print in start order");
+}
 
 int main(int argc, char** argv)
 {
   if (argc < 2) return 2;
   searchLibraryTests();
-  {
-    // analyzeEach: a RunDataError skips its run and the loop goes on. Any other error stops the loop.
-    std::vector<std::size_t> done;
-    const auto failures = analyzeEach(3, [&](std::size_t r)
-    {
-      if (r == 1) throw RunDataError("too few anchors");
-      done.push_back(r);
-    });
-    require(done == std::vector<std::size_t>{0, 2}, "analyzeEach analyzes the runs after a failed run");
-    require(failures.size() == 1 && failures[0].run == 1 && failures[0].reason == "too few anchors",
-            "analyzeEach returns the failed run and its reason");
-    for (const bool program_error : {false, true})
-    {
-      done.clear();
-      bool stopped = false;
-      try
-      {
-        analyzeEach(3, [&](std::size_t r)
-        {
-          if (r == 1)
-          {
-            if (program_error) throw std::out_of_range("bug");
-            throw std::runtime_error("unreadable input");
-          }
-          done.push_back(r);
-        });
-      }
-      catch (const std::exception&)
-      {
-        stopped = true;
-      }
-      require(stopped && done == std::vector<std::size_t>{0}, "analyzeEach stops on an error that is not a RunDataError");
-    }
-  }
+  crossRunTests();
+  runPoolTests();
+  runLogTests();
   const fs::path dir = fs::path(argv[1]) / "OpenDIAWorkflow_test";
   fs::remove_all(dir);
   fs::create_directories(dir);

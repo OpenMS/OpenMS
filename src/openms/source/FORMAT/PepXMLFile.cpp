@@ -22,6 +22,7 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/METADATA/ProteinRunReferences.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <fstream>
@@ -407,7 +408,7 @@ namespace OpenMS
     // every peptide identification needs its protein identification run: fail before the file is opened
     ProteinRunReferences::check(protein_ids, peptide_ids);
 
-    ofstream f(filename.c_str());
+    ofstream f(to_path(filename));
     if (!f)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

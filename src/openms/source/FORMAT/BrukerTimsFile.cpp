@@ -1770,7 +1770,7 @@ namespace OpenMS
         const std::filesystem::path entry_path = to_path(entry);
         if (entry_path.parent_path().extension() != ".d") continue;
         if (std::find(entry_path.begin(), entry_path.end(), std::filesystem::path("__MACOSX")) != entry_path.end()) continue;
-        note(entry_path.filename().string());
+        note(from_path(entry_path.filename()));
       }
     }
     // TDF takes precedence over TSF, as in tryCreateMzCalibrationConverter() (keep the two in sync)
@@ -2034,7 +2034,7 @@ namespace OpenMS
       }
       std::error_code ec;
       if (dir.extension() == ".d"
-          && (std::filesystem::exists(dir / db_name, ec) || std::filesystem::exists(dir / (db_name + "_bin"), ec)))
+          && (std::filesystem::exists(dir / to_path(db_name), ec) || std::filesystem::exists(dir / to_path(db_name + "_bin"), ec)))
       {
         it.disable_recursion_pending();
         if (it.depth() < found_depth || (it.depth() == found_depth && dir < found))
@@ -2049,7 +2049,7 @@ namespace OpenMS
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         path, "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf");
     }
-    unpacked->d_path = found.string();
+    unpacked->d_path = from_path(found);
     return unpacked;
   }
 
@@ -2355,8 +2355,8 @@ namespace OpenMS
       std::string sdk_path = config.bruker_sdk_path;
       if (sdk_path.empty())
       {
-        const char* env = std::getenv("OPENMS_BRUKER_SDK_PATH");
-        if (env) sdk_path = env;
+        // as UTF-8: std::getenv() returns the ANSI code page on Windows
+        if (const std::optional<std::string> env = PathUtils::getEnv("OPENMS_BRUKER_SDK_PATH")) sdk_path = *env;
       }
 
       if (!sdk_path.empty() && !state.sdk_gives_it)
@@ -2468,8 +2468,17 @@ namespace OpenMS
       }
     }
 
-    // 4. Linear fallback (already set from step 1)
-    OPENMS_LOG_INFO << "TIMS calibration: linear (GlobalMetadata)" << std::endl;
+    // 4. 1/K0 keeps the linear model of the handle (m/z was decided in step 1)
+    if (strategy == Strategy::LINEAR)
+    {
+      OPENMS_LOG_INFO << "TIMS calibration: linear m/z and 1/K0 (GlobalMetadata)" << std::endl;
+    }
+    else
+    {
+      // The m/z axis logs its own fallback (step 1). With the usual calibration lines at debug level, name the axis.
+      OPENMS_LOG_WARN << "TIMS 1/K0 calibration: TimsCalibration table not usable, using the linear model of "
+                         "GlobalMetadata" << std::endl;
+    }
     record();
     return handle;
   }
@@ -3838,8 +3847,8 @@ namespace OpenMS
       std::string sdk_path = config.bruker_sdk_path;
       if (sdk_path.empty())
       {
-        const char* env = std::getenv("OPENMS_BRUKER_SDK_PATH");
-        if (env) sdk_path = env;
+        // as UTF-8: std::getenv() returns the ANSI code page on Windows
+        if (const std::optional<std::string> env = PathUtils::getEnv("OPENMS_BRUKER_SDK_PATH")) sdk_path = *env;
       }
       if (!sdk_path.empty() && !state.sdk_gives_it)
       {

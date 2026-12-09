@@ -142,10 +142,10 @@ int main()
       t.library_intensity = 10.0 - k;
       lib.transitions.push_back(t);
     }
-    const auto run = [&](bool evidence)
+    const auto run = [&](bool evidence, double ms1_ppm = 20.0, double ms1_offset_ppm = 0.0)
     {
       TraceCollector collector({{"s1", "1", "g1", -1, 100.0}}, lib);
-      if (evidence) collector.enableEvidence(20.0, 4.0);
+      if (evidence) collector.enableEvidence(ms1_ppm, 4.0, ms1_offset_ppm);
       for (double rt = 90.0; rt <= 110.0; rt += 1.0)
       {
         MSSpectrum ms1;
@@ -176,6 +176,16 @@ int main()
     require(std::abs(e.ms1_ppm_sum / e.ms1_weight - 2.0) < 1e-3, "MS1 error +2 ppm");
     require(std::abs(e.ms2_ppm_sum / e.ms2_weight + 0.5) < 1e-3, "fragment error is the intensity mean of 0 and -1 ppm");
     require(e.ms1_isotope > 0.0f, "first isotope recorded");
+    // The precursor m/z offset moves the MS1 window: a +2 ppm peak is outside +-1 ppm of the library m/z and inside
+    // +-1 ppm of the calibrated m/z, where its error is about 0.
+    const auto narrow = run(true, 1.0, 0.0);
+    require(narrow.evidence(0).ms1_weight == 0.0, "+2 ppm peak outside a 1 ppm window without offset");
+    const auto shifted = run(true, 1.0, 2.0);
+    const auto& s = shifted.evidence(0);
+    require(s.ms1_weight > 0.0 && std::abs(s.ms1_ppm_sum / s.ms1_weight) < 1e-3, "+2 ppm peak at the calibrated m/z");
+    // No precursor mass model: no MS1 evidence, the fragment evidence stays.
+    const auto off = run(true, 0.0, 0.0);
+    require(off.evidence(0).ms1_mask == 0 && off.evidence(0).ms2_weight > 0.0, "MS1 evidence off, fragment evidence on");
   }
 
   // 9. Boundary features: picked on scan bins only; a narrow co-eluting peak in library ratios scores high, and a

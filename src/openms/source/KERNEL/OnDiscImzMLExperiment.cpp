@@ -15,6 +15,7 @@
 #include <OpenMS/IMAGING/IonImageExtraction.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <cmath>
 #include <cstdio>
@@ -243,7 +244,7 @@ void OnDiscImzMLExperiment::open(const std::string& imzml_path, const std::strin
                             : imzml_path + ".ibd";
     }
 
-    pimpl_->ibd_ = fopen(pimpl_->ibd_path_.c_str(), "rb");
+    pimpl_->ibd_ = PathUtils::fopen(pimpl_->ibd_path_, "rb");
     if (!pimpl_->ibd_)
       throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, pimpl_->ibd_path_);
 

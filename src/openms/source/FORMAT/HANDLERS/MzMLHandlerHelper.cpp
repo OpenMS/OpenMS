@@ -310,7 +310,7 @@ namespace OpenMS::Internal
         os << "\t<index name=\"spectrum\">\n";
         for (Size i = 0; i < spectra_offsets.size(); i++)
         {
-          os << "\t\t<offset idRef=\"" << XMLHandler::writeXMLEscape(spectra_offsets[i].first) << "\">" << spectra_offsets[i].second << "</offset>\n";
+          os << "\t\t<offset idRef=\"" << XMLHandler::writeXMLEscapeASCII(spectra_offsets[i].first) << "\">" << spectra_offsets[i].second << "</offset>\n";
         }
         os << "\t</index>\n";
       }
@@ -319,7 +319,7 @@ namespace OpenMS::Internal
         os << "\t<index name=\"chromatogram\">\n";
         for (Size i = 0; i < chromatograms_offsets.size(); i++)
         {
-          os << "\t\t<offset idRef=\"" << XMLHandler::writeXMLEscape(chromatograms_offsets[i].first) << "\">" << chromatograms_offsets[i].second << "</offset>\n";
+          os << "\t\t<offset idRef=\"" << XMLHandler::writeXMLEscapeASCII(chromatograms_offsets[i].first) << "\">" << chromatograms_offsets[i].second << "</offset>\n";
         }
         os << "\t</index>\n";
       }

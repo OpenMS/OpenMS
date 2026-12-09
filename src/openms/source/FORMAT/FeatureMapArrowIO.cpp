@@ -23,6 +23,7 @@
 #include <OpenMS/METADATA/PeptideEvidence.h>
 #include <OpenMS/CHEMISTRY/ProForma.h>
 #include <OpenMS/METADATA/ProteinRunReferences.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <arrow/api.h>
 #include <arrow/builder.h>
@@ -443,7 +444,7 @@ bool FeatureMapArrowIO::exportToParquet(
   // 1. Create output directory
   try
   {
-    std::filesystem::create_directories(std::string(directory));
+    std::filesystem::create_directories(to_path(directory));
   }
   catch (const std::filesystem::filesystem_error& e)
   {

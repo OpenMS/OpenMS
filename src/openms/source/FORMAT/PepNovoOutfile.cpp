@@ -12,6 +12,7 @@
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 
@@ -58,7 +59,7 @@ namespace OpenMS
     protein_identification = ProteinIdentification();
 
     // open the result
-    ifstream result_file(result_filename.c_str());
+    ifstream result_file(to_path(result_filename));
     if (!result_file)
     {
       if (!File::exists(result_filename))
@@ -319,7 +320,7 @@ namespace OpenMS
     const std::string & pepnovo_output_without_parameters_filename,
     ProteinIdentification & protein_identification)
   {
-    ifstream pepnovo_output_without_parameters(pepnovo_output_without_parameters_filename.c_str());
+    ifstream pepnovo_output_without_parameters(to_path(pepnovo_output_without_parameters_filename));
     if (!pepnovo_output_without_parameters)
     {
       if (!File::exists(pepnovo_output_without_parameters_filename))

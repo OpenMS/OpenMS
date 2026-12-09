@@ -9,7 +9,6 @@
 #include <OpenMS/ANALYSIS/ID/PROSE/ProSEAlgorithm.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/CHEMISTRY/EnzymaticDigestion.h>
-#include <OpenMS/CHEMISTRY/TheoreticalSpectrumGenerator.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/PROCESSING/DEISOTOPING/Deisotoper.h>
@@ -39,6 +38,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 #include <OpenMS/SYSTEM/StopWatch.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
@@ -323,7 +323,7 @@ namespace
 
 @note Currently mzIdentML (mzid) is not directly supported as an input/output format of this tool. Convert mzid files to/from idXML using @ref TOPP_IDFileConverter if necessary.
 @note Open-search mode is automatically determined by the precursor mass tolerance: enabled when tolerance exceeds 1 Da or 1000 ppm. No explicit open-search parameter is needed. This is logged at runtime and recorded in the output search parameters as UserParam 'open_search'.
-@note Mass tolerances are measured by default ('-Search:calibration:enabled', on in this tool; the library's ProSEAlgorithm default is off). A calibration pass over the 10 % most intense spectra, searched with at least 20 ppm precursor and fragment windows (in Da twice the configured window, up to 0.5 Da; the configured ones if wider), takes the offset (median) and the spread (robust standard deviation, 1.4826 * MAD) of the signed mass errors of its confident PSMs. The main search then uses the fragment tolerance |median| + 4 sigma ('-Search:calibration:sigma_factor'), never wider than '-Search:fragment:mass_tolerance' and never below 10 ppm (0.02 Da; 5 ppm or 0.01 Da with the m/z correction below); the precursor window stays as configured by default ('-Search:calibration:precursor_sigma_factor' 0: the precursor errors are measured and reported; a value such as 4 tightens the window to median +/- 4 sigma, asymmetric about zero when the run has an offset, within 2.5 ppm per side and the configured window). The configured tolerances are therefore the widest windows searched, and a stated window stays an upper bound. The pass takes its spectra per tenth of the run, and a fragment tolerance that covers less than 95 % of the matched peaks of the calibration PSMs (or a precursor window less than 98 % of the PSMs) is not trusted: the configured tolerance is kept, with a warning. On the 20-run benchmark at equal entrapment-estimated FDP the fragment window gains on Astral (+6 %) and ion-trap CID data (+1 %) and is neutral elsewhere, while a tightened precursor window cost 2-3 % on every Orbitrap HCD set, which is why it is off. The measured errors are also corrected: '-Search:calibration:recalibrate offset' with '-Search:calibration:recalibrate_rt_chunks 10' (the tool's defaults; the library's: none) subtracts the median error of each tenth of the run (interpolated between them; a tenth whose calibration PSMs are mostly false matches, more than a quarter of them decoy hits, takes the precursor offset of its neighbours) from the precursor and fragment m/z the search uses, before the windows are set around zero; 'linear' subtracts a line in m/z per chunk instead, and 'none' only measures. The windows then follow the residual errors, with the fragment floor of 5 ppm (0.01 Da). The PSMs report the observed precursor m/z and the residual precursor error, their fragment annotations the observed peak m/z, and the models and the errors before and after the correction are recorded in the search parameters and the run summary. At equal entrapment FDP the correction adds +0.6 % on the 20 DDA runs, +6.5 % on HeLa diaPASEF (the fragment window can tighten once the offset is gone) and +1.6 % on the Astral runs; 'linear' adds nothing over 'offset'. Set '-Search:calibration:enabled false' to search with the configured tolerances as given. The measured errors (offset, sigma and |offset| + 4 sigma, before and after the correction) are logged and recorded in the search parameters ('calibration:*') and the run summary, with a warning when a configured window is tighter than them ('calibration:precursor_measurement_trusted' / 'calibration:fragment_measurement_trusted' are false when the measured error covers less than 98 % of the calibration PSMs or 95 % of their fragment peaks, e.g. two error modes or too few peaks, or reaches the window of the calibration pass, where the errors beyond it were cut off and the value is a lower bound: such a value should not be taken as a tolerance); the errors of the final PSMs, of the m/z as observed, are reported in the run summary and the QPX provenance ('precursor_error_*', 'fragment_error_*'). '-Search:precursor:isotope_error_min' is -2 in this tool (the library: -1): a precursor may have been picked on the first or second 13C peak of its peptide, which holds for 2-4 % of the identifications of DIA pseudo-spectra and for some of DDA.
+@note Mass tolerances are measured by default ('-Search:calibration:enabled', on in this tool; the library's ProSEAlgorithm default is off). A calibration pass over the 10 % most intense spectra, searched with at least 20 ppm precursor and fragment windows (in Da twice the configured window, up to 0.5 Da; the configured ones if wider), takes the offset (median) and the spread (robust standard deviation, 1.4826 * MAD) of the signed mass errors of its confident PSMs. The main search then uses the fragment tolerance |median| + 4 sigma ('-Search:calibration:sigma_factor'), never wider than '-Search:fragment:mass_tolerance' and never below 10 ppm (0.02 Da; 5 ppm or 0.01 Da with the m/z correction below); the precursor window stays as configured by default ('-Search:calibration:precursor_sigma_factor' 0: the precursor errors are measured and reported; a value such as 4 tightens the window to median +/- 4 sigma, asymmetric about zero when the run has an offset, within 2.5 ppm per side and the configured window). The configured tolerances are therefore the widest windows searched, and a stated window stays an upper bound. The pass takes its spectra per tenth of the run, and a fragment tolerance that covers less than 95 % of the matched peaks of the calibration PSMs (or a precursor window less than 98 % of the PSMs) is not trusted: the configured tolerance is kept, with a warning. On the 20-run benchmark at equal entrapment-estimated FDP the fragment window gains on Astral (+6 %) and ion-trap CID data (+1 %) and is neutral elsewhere, while a tightened precursor window cost 2-3 % on every Orbitrap HCD set, which is why it is off. The measured errors are also corrected: '-Search:calibration:recalibrate offset' with '-Search:calibration:recalibrate_rt_chunks 10' (the tool's defaults; the library's: none) subtracts the median error of each tenth of the run (interpolated between them; a tenth whose calibration PSMs are mostly false matches, more than a quarter of them decoy hits, takes the precursor offset of its neighbours) from the precursor and fragment m/z the search uses, before the windows are set around zero; 'linear' subtracts a line in m/z per chunk instead, 'curve' one cubic polynomial per run in the square root of the fragment m/z, measured in calibration passes until it is stable (for a fragment error that varies with m/z by more than the tolerance, e.g. timsTOF data converted with a two-point time-of-flight calibration; with a ppm fragment tolerance and the peaks as measured only, '-Search:fragment:query_spectrum' raw or, for high-resolution fragments, auto, otherwise the line), and 'none' only measures. The windows then follow the residual errors, with the fragment floor of 5 ppm (0.01 Da). The PSMs report the observed precursor m/z and the residual precursor error, their fragment annotations the observed peak m/z (with 'curve' the corrected one), and the models and the errors before and after the correction are recorded in the search parameters and the run summary. At equal entrapment FDP the correction adds +0.6 % on the 20 DDA runs, +6.5 % on HeLa diaPASEF (the fragment window can tighten once the offset is gone) and +1.6 % on the Astral runs; 'linear' adds nothing over 'offset'. Set '-Search:calibration:enabled false' to search with the configured tolerances as given. The measured errors (offset, sigma and |offset| + 4 sigma, before and after the correction) are logged and recorded in the search parameters ('calibration:*') and the run summary, with a warning when a configured window is tighter than them ('calibration:precursor_measurement_trusted' / 'calibration:fragment_measurement_trusted' are false when the measured error covers less than 98 % of the calibration PSMs or 95 % of their fragment peaks, e.g. two error modes or too few peaks, or reaches the window of the calibration pass, where the errors beyond it were cut off and the value is a lower bound: such a value should not be taken as a tolerance); the errors of the final PSMs, of the m/z as observed, are reported in the run summary and the QPX provenance ('precursor_error_*', 'fragment_error_*'); with 'curve' the fragment errors there are those of the corrected peaks, labelled "after the curve" in the run summary and without a recommended fragment tolerance (the errors as measured are 'calibration:fragment_error_offset' / 'calibration:fragment_error_sigma' and the model 'calibration:fragment_model'). '-Search:precursor:isotope_error_min' is -2 in this tool (the library: -1): a precursor may have been picked on the first or second 13C peak of its peptide, which holds for 2-4 % of the identifications of DIA pseudo-spectra and for some of DDA.
 @note Tolerances in '-out_merged': the run of each input reports the tolerances it was searched with, which the calibration may have narrowed differently for each input. The pooled run then reports the configured tolerances, and its search parameters list those of each input as 'input_precursor_mass_tolerances' and 'input_fragment_mass_tolerances' (one entry per input, in the order of the inputs; -1 for an input that was not pooled).
 @note Remote input: an mzML file (also .mzML.gz or .mzML.bz2) can be read from Amazon S3 or an S3-compatible server ('-in s3://bucket/run.mzML') or from an HTTP(S) or FTP server ('-in https://host/run.mzML'). It is read as one stream, without a copy on disk, so more slowly than a local file (whose parts are parsed in parallel); '-qpx_extended' reads it again. S3 needs OpenMS built with an Arrow library that has S3 support (as in the vcpkg build); the credentials and the region are those of the AWS default credential chain (e.g. the environment variables AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_DEFAULT_REGION, or ~/.aws), and the query of the URI can set the region or the endpoint, e.g. 's3://bucket/run.mzML?region=eu-central-1' or 's3://bucket/run.mzML?endpoint_override=localhost:9000&scheme=http'. The outputs and the log name such an input without its user info and query (e.g. 's3://bucket/run.mzML'), as these can hold credentials; prefer the environment to credentials in the URI all the same, as the command line and an INI file hold the URI as given. The database ('-database'), Bruker .d, Thermo .raw and mzPeak inputs and all outputs are local files.
 @note Search settings from a run: prose-auto (https://github.com/okohlbacher/prose-auto) proposes ProSE settings from an mzML file (label, protease, modifications, organism and mass tolerances measured from the spectra, optionally with the dataset's records and methods text), each with its source and evidence.
@@ -485,7 +485,8 @@ fewer than 10 PSMs): the mass errors of the best hits of the run's target PSMs a
 without a target/decoy annotation, left out), signed, observed minus theoretical m/z in ppm: of the precursor, its m/z
 corrected by the hit's isotope error (the 13C peak the search matched), in an open search of the PSMs without a delta
 mass (within 0.05 Da of zero) only; of the fragments, every annotated b and y peak (without neutral losses) of these
-PSMs. The median is that of the signed errors (the bias of the run), the MAD their median absolute deviation from the
+PSMs (with '-Search:calibration:recalibrate curve' of the corrected peaks, and 'fragment_tolerance_recommended_ppm'
+null: such errors hold only for a search that subtracts the same curve). The median is that of the signed errors (the bias of the run), the MAD their median absolute deviation from the
 median (unscaled), and the recommended tolerance the symmetric one that covers the bias and three standard deviations of
 a normal distribution estimated robustly: ceil(|median| + 3 * 1.4826 * MAD). The fragment errors are those of the
 matched peaks, so within the searched fragment tolerance: a recommended fragment tolerance near it says that the
@@ -1018,48 +1019,25 @@ class ProSE :
       return result;
     }
 #ifdef WITH_ONNX
-    /// The predicted ions of the PeptDeep prediction @p flat of @p peptide at precursor charge @p z: its b and y ions of
-    /// charge 1 (and 2 for precursors of charge 2 or more), relative to the most intense of them, without those of 0.01
-    /// or less, with their m/z (of @p generator), by m/z. None (no prediction) if @p flat is empty (not predicted), has
-    /// another layout (@p layout false) or no intensity.
-    static PSMPrediction_ predictedIons_(const TheoreticalSpectrumGenerator& generator, const std::string& peptide, int z,
-                                         const std::vector<float>& flat, bool& layout)
+    /// The predicted ions of the PeptDeep prediction @p flat of @p peptide at precursor charge @p z, as
+    /// PeptDeepMS2Inference::toSpectrum() decodes it (with its defaults): its b and y ions of charge 1 (and 2 for
+    /// precursors of charge 2 or more), relative to the most intense of them, without those of 0.01 or less, with
+    /// TheoreticalSpectrumGenerator's m/z, by m/z. None (no prediction) if @p flat is empty (not predicted) or has no
+    /// intensity.
+    static PSMPrediction_ predictedIons_(const std::string& peptide, int z, const std::vector<float>& flat)
     {
       PSMPrediction_ ions;
       if (flat.empty()) { return ions; } // not predicted (counted by the caller)
-      const AASequence sequence = AASequence::fromString(peptide);
-      const Size length = sequence.size();
-      if (flat.size() != PeptDeepMS2Inference::ION_CHANNELS * (length - 1)) { layout = false; return ions; }
-      const int max_charge = z > 1 ? 2 : 1;
-      double base_peak = 0.0;
-      for (Size ordinal = 1; ordinal < length; ++ordinal)
+      const MSSpectrum spectrum = PeptDeepMS2Inference::toSpectrum(AASequence::fromString(peptide), z, flat);
+      ions.has_prediction = !spectrum.empty();
+      const auto& names = spectrum.getStringDataArrays().at(0);
+      ions.ion_type.assign(names.begin(), names.end());
+      ions.mz.reserve(spectrum.size());
+      ions.intensity.reserve(spectrum.size());
+      for (const Peak1D& peak : spectrum)
       {
-        for (int charge = 1; charge <= max_charge; ++charge)
-        {
-          base_peak = std::max({base_peak, static_cast<double>(flat[PeptDeepMS2Inference::ionIndex(length, 'b', ordinal, charge)]),
-                                static_cast<double>(flat[PeptDeepMS2Inference::ionIndex(length, 'y', ordinal, charge)])});
-        }
-      }
-      if (!(base_peak > 0.0)) { return ions; }
-
-      PeakSpectrum theoretical;
-      generator.getSpectrum(theoretical, sequence, 1, max_charge);
-      const auto& names = theoretical.getStringDataArrays().at(0);
-      const auto& ion_charges = theoretical.getIntegerDataArrays().at(0);
-      ions.has_prediction = true;
-      for (Size t = 0; t < theoretical.size(); ++t)
-      {
-        const std::string& name = names[t]; // e.g. "b3+", "y12++"
-        Size ordinal = 0;
-        for (Size i = 1; i < name.size() && name[i] >= '0' && name[i] <= '9'; ++i) { ordinal = ordinal * 10 + static_cast<Size>(name[i] - '0'); }
-        if (ion_charges[t] > max_charge) { continue; }
-        const Size index = PeptDeepMS2Inference::ionIndex(length, name[0], ordinal, ion_charges[t]);
-        if (index == PeptDeepMS2Inference::NO_ION) { continue; }
-        const double relative = static_cast<double>(flat[index]) / base_peak;
-        if (!(relative > 0.01)) { continue; }
-        ions.ion_type.push_back(name);
-        ions.mz.push_back(static_cast<float>(theoretical[t].getMZ()));
-        ions.intensity.push_back(static_cast<float>(relative));
+        ions.mz.push_back(static_cast<float>(peak.getMZ()));
+        ions.intensity.push_back(peak.getIntensity());
       }
       return ions;
     }
@@ -1163,6 +1141,15 @@ class ProSE :
         predicted = ms2.predictMS2(peptides, charges, std::vector<float>(peptides.size(), static_cast<float>(nce)),
                                    std::vector<int64_t>(peptides.size(), instrument_index));
       }
+      catch (const Exception::InvalidValue& e)
+      {
+        // The model's output cannot be decoded (its channels, rank or element type): the same for every peptide, so
+        // no peptide is predicted again one by one. Reported once, with the reason. (A peptide the model predicts
+        // too few cleavage positions for is an IllegalArgument, handled below.)
+        predicted.assign(peptides.size(), {});
+        OPENMS_LOG_WARN << "-qpx_extended: the PeptDeep MS2 model's output cannot be used (" << e.getMessage()
+                        << "); the predicted_* columns of " << in_file << " are null." << endl;
+      }
       catch (const Exception::BaseException&)
       {
         // A peptide the model cannot take fails the whole call: predict one by one, and leave out those that fail.
@@ -1180,44 +1167,25 @@ class ProSE :
                         << " peptides of " << in_file << "; their predicted_* columns are null." << endl;
       }
 
-      // The b and y ions of each pair, independently of each other: in parallel, with a generator per thread
-      // (exceptions must not leave the parallel region).
-      Param tsg = TheoreticalSpectrumGenerator().getParameters();
-      tsg.setValue("add_b_ions", "true");
-      tsg.setValue("add_y_ions", "true");
-      tsg.setValue("add_first_prefix_ion", "true");
-      tsg.setValue("add_metainfo", "true");
+      // The b and y ions of each pair, independently of each other: in parallel (exceptions must not leave the
+      // parallel region). predictMS2() refuses a model with another output layout, so every prediction is decodable.
       std::vector<PSMPrediction_> ions_of_key(peptides.size());
-      Size other_layout = 0;
       std::exception_ptr failure;
-#pragma omp parallel reduction(+ : other_layout)
+#pragma omp parallel for schedule(dynamic, 64)
+      for (SignedSize k = 0; k < static_cast<SignedSize>(peptides.size()); ++k)
       {
-        TheoreticalSpectrumGenerator generator;
-        generator.setParameters(tsg);
-#pragma omp for schedule(dynamic, 64)
-        for (SignedSize k = 0; k < static_cast<SignedSize>(peptides.size()); ++k)
+        try
         {
-          try
-          {
-            bool layout = true;
-            const Size key = static_cast<Size>(k);
-            ions_of_key[key] = predictedIons_(generator, peptides[key], static_cast<int>(charges[key]), predicted[key], layout);
-            if (!layout) { ++other_layout; }
-          }
-          catch (...)
-          {
+          const Size key = static_cast<Size>(k);
+          ions_of_key[key] = predictedIons_(peptides[key], static_cast<int>(charges[key]), predicted[key]);
+        }
+        catch (...)
+        {
 #pragma omp critical (ProSE_predictPSMSpectra)
-            if (!failure) { failure = std::current_exception(); }
-          }
+          if (!failure) { failure = std::current_exception(); }
         }
       }
       if (failure) { std::rethrow_exception(failure); }
-      if (other_layout > 0)
-      {
-        OPENMS_LOG_WARN << "-qpx_extended: the MS2 model gave " << other_layout << " of " << peptides.size()
-                        << " peptides of " << in_file << " another number of values than " << PeptDeepMS2Inference::ION_CHANNELS
-                        << " per cleavage (an unexpected model layout); their predicted_* columns are null." << endl;
-      }
       for (Size i = 0; i < peptide_ids.size(); ++i)
       {
         if (row_key[i] == std::numeric_limits<Size>::max()) { continue; }
@@ -1393,7 +1361,7 @@ class ProSE :
         optional_number(errors[2], st.prec_tol_valid, st.prec_err_recommended);
         optional_number(errors[3], st.frag_tol_valid, st.frag_err_median);
         optional_number(errors[4], st.frag_tol_valid, st.frag_err_mad);
-        optional_number(errors[5], st.frag_tol_valid, st.frag_err_recommended);
+        optional_number(errors[5], st.frag_tol_valid && !st.frag_err_after_curve, st.frag_err_recommended);
       }
       std::vector<Column> columns = {status, ms2, profile, charge_out_of_range, identified, decoys, rows, psm_fdr_applied, applied, skipped, warning, nce};
       columns.insert(columns.end(), errors.begin(), errors.end());
@@ -3086,7 +3054,7 @@ class ProSE :
         {
           try
           {
-            std::ofstream ofs(summary_out);
+            std::ofstream ofs(to_path(summary_out));
             ofs << ProSEAlgorithm::renderRunSummaryYaml(mfres, manifest, failed_count, in_list.size()) << std::endl;
             if (!ofs.good())
             {
