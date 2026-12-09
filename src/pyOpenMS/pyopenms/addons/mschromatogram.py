@@ -33,6 +33,10 @@ def df_columns(self, columns='default', export_meta_values=True):
 @addon("MSChromatogram")
 def get_data_dict(self, columns=None, export_meta_values=True):
     """Returns a dictionary of NumPy arrays with RT, intensities, and metadata."""
+    return _chromatogram_data_dict(self, columns, export_meta_values)
+
+
+def _chromatogram_data_dict(self, columns, export_meta_values, meta_columns=None):
     rts, intensities = self.get_peaks()
     cnt = len(rts)
 
@@ -82,7 +86,11 @@ def get_data_dict(self, columns=None, export_meta_values=True):
     if requested is not None or export_meta_values:
         mvs = []
         self.getKeys(mvs)
-        for key, col in zip(mvs, meta_value_columns(_CHROMATOGRAM_COLUMNS, mvs)):
+        if meta_columns is None:
+            names = meta_value_columns(_CHROMATOGRAM_COLUMNS, mvs)
+        else:
+            names = [meta_columns[key] for key in mvs]
+        for key, col in zip(mvs, names):
             if want(col) and self.metaValueExists(key):
                 data_dict[col] = meta_value_array(self.getMetaValue(key), cnt)
 

@@ -1573,6 +1573,33 @@ class TestMRMTransitionGroupCPColumnSelection:
         assert 'intensity' in cols
         assert 'native_id' in cols
 
+    def test_chromatogram_metadata_names_are_shared_across_group(self):
+        group = pyopenms.MRMTransitionGroupCP()
+        for i, metadata_intensity in enumerate([7, 8]):
+            chrom = pyopenms.MSChromatogram()
+            native_id = f"trans_{i}"
+            chrom.setNativeID(native_id)
+            chrom.set_peaks([np.array([1.0]), np.array([10.0 + i], dtype=np.float32)])
+            chrom.setMetaValue("intensity", metadata_intensity)
+            if i == 1:
+                chrom.setMetaValue("meta_intensity", 99)
+            group.addChromatogram(chrom, native_id)
+
+        frame = group.to_chromatogram_df()
+        np.testing.assert_array_equal(frame["intensity"], [10, 11])
+        np.testing.assert_array_equal(frame["meta_intensity"], [np.nan, 99])
+        np.testing.assert_array_equal(frame["meta_intensity_2"], [7, 8])
+        assert list(frame.columns) == group.chromatogram_df_columns()
+
+        selected = group.to_chromatogram_df(columns=["meta_intensity"], export_meta_values=False)
+        assert list(selected.columns) == ["meta_intensity"]
+        np.testing.assert_array_equal(selected["meta_intensity"], [np.nan, 99])
+
+        without_meta = group.to_chromatogram_df(export_meta_values=False)
+        assert list(without_meta.columns) == group.chromatogram_df_columns(export_meta_values=False)
+        assert "meta_intensity" not in without_meta.columns
+        assert "meta_intensity_2" not in without_meta.columns
+
     def test_feature_df_columns(self, mrm_group_with_data):
         """Test feature_df_columns() returns expected columns."""
         cols = mrm_group_with_data.feature_df_columns()
