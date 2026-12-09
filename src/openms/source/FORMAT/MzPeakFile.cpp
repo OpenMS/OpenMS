@@ -1003,22 +1003,32 @@ namespace OpenMS
 
     /// The start time of @p exp as an RFC 3339 date-time, or empty. DateTime has no zone, so only the timestamp the
     /// reader kept (meta value "mzml_start_time_stamp") is written, and only if it carries a zone ('Z' or an offset) and
-    /// agrees with the start time: a time without a zone may be hours off, and start_time is optional.
+    /// agrees with the start time: a time without a zone may be hours off, and start_time is optional. A malformed
+    /// stamp (anything after the time other than an optional fraction and the zone, or an offset out of range) is
+    /// left out as well: MzMLHandler keeps the stamp as it was written and checks only its first 19 characters.
     std::string startTime(const PeakMap& exp)
     {
       if (!exp.getDateTime().isValid() || !exp.metaValueExists("mzml_start_time_stamp")) { return {}; }
       const std::string stamp = exp.getMetaValue("mzml_start_time_stamp").toString();
       // the date and time (the first 19 characters) must be those of the start time (not a stale meta value)
       if (stamp.size() < 20 || stamp.compare(0, 19, exp.getDateTime().toString("yyyy-MM-ddThh:mm:ss")) != 0) { return {}; }
-      const char last = stamp.back();
-      if (last == 'Z' || last == 'z') { return stamp; }
-      // an offset: +hh:mm or -hh:mm at the end
-      const Size n = stamp.size();
-      const auto digit = [&stamp](Size i) { return stamp[i] >= '0' && stamp[i] <= '9'; };
-      if (n >= 25 && (stamp[n - 6] == '+' || stamp[n - 6] == '-') && digit(n - 5) && digit(n - 4) && stamp[n - 3] == ':' &&
-          digit(n - 2) && digit(n - 1))
+      const auto digit = [&stamp](Size i) { return i < stamp.size() && stamp[i] >= '0' && stamp[i] <= '9'; };
+      // an optional fraction of a second: '.' and at least one digit
+      Size i = 19;
+      if (stamp[i] == '.')
       {
-        return stamp;
+        ++i;
+        if (!digit(i)) { return {}; }
+        while (digit(i)) { ++i; }
+      }
+      // the zone: 'Z', or +hh:mm / -hh:mm with hh up to 23 and mm up to 59, and nothing after it
+      if (i + 1 == stamp.size() && (stamp[i] == 'Z' || stamp[i] == 'z')) { return stamp; }
+      if (i + 6 == stamp.size() && (stamp[i] == '+' || stamp[i] == '-') && digit(i + 1) && digit(i + 2) && stamp[i + 3] == ':' &&
+          digit(i + 4) && digit(i + 5))
+      {
+        const int hours = (stamp[i + 1] - '0') * 10 + (stamp[i + 2] - '0');
+        const int minutes = (stamp[i + 4] - '0') * 10 + (stamp[i + 5] - '0');
+        if (hours <= 23 && minutes <= 59) { return stamp; }
       }
       return {};
     }

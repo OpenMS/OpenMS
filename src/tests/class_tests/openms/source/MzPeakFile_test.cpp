@@ -506,6 +506,19 @@ START_SECTION([EXTRA] store(): the run with the id and default references the mz
   timed.setMetaValue("mzml_start_time_stamp", "2020-01-01T00:00:00Z");
   file.store(tmp, timed);
   TEST_EQUAL(member(archiveText(tmp), "run").find("\"start_time\""), std::string::npos)
+  // a malformed stamp is not written: an offset out of range, text before the zone, an empty fraction, text after it
+  for (const std::string bad : {"2021-10-08T16:01:31+99:99", "2021-10-08T16:01:31+24:00", "2021-10-08T16:01:31-07:60",
+                                "2021-10-08T16:01:31garbageZ", "2021-10-08T16:01:31.Z", "2021-10-08T16:01:31Zx",
+                                "2021-10-08T16:01:31+07:00x"})
+  {
+    timed.setMetaValue("mzml_start_time_stamp", bad);
+    file.store(tmp, timed);
+    TEST_EQUAL(member(archiveText(tmp), "run").find("\"start_time\""), std::string::npos)
+  }
+  // the bounds themselves are valid
+  timed.setMetaValue("mzml_start_time_stamp", "2021-10-08T16:01:31+23:59");
+  file.store(tmp, timed);
+  TEST_TRUE(member(archiveText(tmp), "run").find("\"start_time\":\"2021-10-08T16:01:31+23:59\"") != std::string::npos)
 }
 END_SECTION
 
