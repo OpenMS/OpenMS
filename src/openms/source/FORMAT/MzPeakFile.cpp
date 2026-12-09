@@ -642,6 +642,8 @@ namespace OpenMS
             DateTime start;
             start.set(*md.run()->start_time);
             settings.setDateTime(start);
+            // the original timestamp with its zone, which DateTime drops (as MzMLHandler keeps it; the writers use it)
+            if (md.run()->start_time->size() > 19) { settings.setMetaValue("mzml_start_time_stamp", *md.run()->start_time); }
           }
           catch (...)
           {
@@ -984,7 +986,45 @@ namespace OpenMS
       return content;
     }
 
-    /// The run-level metadata of the archive: run id, file content, source files, software
+    /// The id of the run: the identifier of @p exp, else the base name of its first source file without the extension,
+    /// else "run" (the schema requires one; MzMLHandler does not keep the id of the mzML run)
+    std::string runId(const PeakMap& exp)
+    {
+      if (!exp.getIdentifier().empty()) { return exp.getIdentifier(); }
+      if (!exp.getSourceFiles().empty())
+      {
+        std::string name = File::basename(exp.getSourceFiles()[0].getNameOfFile());
+        const Size dot = name.rfind('.');
+        if (dot != std::string::npos && dot > 0) { name.resize(dot); }
+        if (!name.empty()) { return name; }
+      }
+      return "run";
+    }
+
+    /// The start time of @p exp as an RFC 3339 date-time, or empty. DateTime has no zone, so only the timestamp the
+    /// reader kept (meta value "mzml_start_time_stamp") is written, and only if it carries a zone ('Z' or an offset) and
+    /// agrees with the start time: a time without a zone may be hours off, and start_time is optional.
+    std::string startTime(const PeakMap& exp)
+    {
+      if (!exp.getDateTime().isValid() || !exp.metaValueExists("mzml_start_time_stamp")) { return {}; }
+      const std::string stamp = exp.getMetaValue("mzml_start_time_stamp").toString();
+      // the date and time (the first 19 characters) must be those of the start time (not a stale meta value)
+      if (stamp.size() < 20 || stamp.compare(0, 19, exp.getDateTime().toString("yyyy-MM-ddThh:mm:ss")) != 0) { return {}; }
+      const char last = stamp.back();
+      if (last == 'Z' || last == 'z') { return stamp; }
+      // an offset: +hh:mm or -hh:mm at the end
+      const Size n = stamp.size();
+      const auto digit = [&stamp](Size i) { return stamp[i] >= '0' && stamp[i] <= '9'; };
+      if (n >= 25 && (stamp[n - 6] == '+' || stamp[n - 6] == '-') && digit(n - 5) && digit(n - 4) && stamp[n - 3] == ':' &&
+          digit(n - 2) && digit(n - 1))
+      {
+        return stamp;
+      }
+      return {};
+    }
+
+    /// The run-level metadata of the archive: run, file content, source files, software, instrument configuration and
+    /// data processing
     MzPeak::RunMetadata toRunMetadata(const PeakMap& exp)
     {
       namespace json = boost::json;
@@ -997,16 +1037,17 @@ namespace OpenMS
         return p;
       };
       json::object root;
+      // The run block. The mzPeak 0.9.0 schema requires its id and the default instrument configuration, data
+      // processing and source file references, which point into the lists written below.
       json::object run;
-      if (!exp.getIdentifier().empty()) { run["id"] = exp.getIdentifier(); }
-      if (exp.getDateTime().isValid())
-      {
-        // ISO 8601, with the milliseconds if there are any
-        std::string start = exp.getDateTime().toString("yyyy-MM-ddThh:mm:ss.zzz");
-        if (start.size() > 4 && start.compare(start.size() - 4, 4, ".000") == 0) { start.resize(start.size() - 4); }
-        run["start_time"] = start;
-      }
-      if (!run.empty()) { root["run"] = run; }
+      run["id"] = runId(exp);
+      run["default_instrument_id"] = 0;
+      run["default_data_processing_id"] = "OpenMS_conversion";
+      // (a run without a source file has nothing to point at, and the schema has no value for that case yet)
+      if (!exp.getSourceFiles().empty()) { run["default_source_file_id"] = "sf0"; }
+      const std::string start = startTime(exp);
+      if (!start.empty()) { run["start_time"] = start; }
+      root["run"] = run;
       json::array source_files;
       Size k = 0;
       for (const SourceFile& sf : exp.getSourceFiles())
@@ -1052,7 +1093,55 @@ namespace OpenMS
         o["parameters"] = json::array{cv_param("MS:1003430")}; // OpenMS (a child of software, MS:1000531)
         software.push_back(o);
       }
+      // the acquisition software of the instrument, which the instrument configuration references (named by its
+      // software term, or as a custom unreleased tool, as MzMLHandler writes it)
+      const Software& instrument_software = exp.getInstrument().getSoftware();
+      {
+        json::object o;
+        o["id"] = "so_in_0";
+        if (!instrument_software.getVersion().empty()) { o["version"] = instrument_software.getVersion(); }
+        json::object p;
+        if (const ControlledVocabulary::CVTerm* term = childWithName("MS:1000531", instrument_software.getName()))
+        {
+          p = cv_param(term->id);
+        }
+        else
+        {
+          p = cv_param("MS:1000799"); // custom unreleased software tool
+          if (!instrument_software.getName().empty()) { p["value"] = instrument_software.getName(); }
+        }
+        o["parameters"] = json::array{p};
+        software.push_back(o);
+      }
       root["software_list"] = software;
+      // the default instrument configuration (id 0): the instrument model term where the name is one (an unknown model is
+      // left out: the reader takes a term without a value as the instrument name)
+      {
+        json::object ic;
+        ic["id"] = 0;
+        json::array parameters;
+        const Instrument& instrument = exp.getInstrument();
+        if (const ControlledVocabulary::CVTerm* term =
+              childWithName("MS:1000031", instrument.getName().empty() ? instrument.getModel() : instrument.getName()))
+        {
+          parameters.push_back(cv_param(term->id));
+        }
+        ic["parameters"] = parameters;
+        ic["components"] = json::array();
+        ic["software_reference"] = "so_in_0";
+        root["instrument_configuration_list"] = json::array{ic};
+      }
+      // the default data processing: the conversion by OpenMS that wrote this archive
+      {
+        json::object method;
+        method["order"] = 0;
+        method["software_reference"] = "OpenMS";
+        method["parameters"] = json::array{cv_param("MS:1000530")}; // file format conversion
+        json::object dp;
+        dp["id"] = "OpenMS_conversion";
+        dp["methods"] = json::array{method};
+        root["data_processing_method_list"] = json::array{dp};
+      }
       return MzPeak::RunMetadata(root);
     }
   } // namespace

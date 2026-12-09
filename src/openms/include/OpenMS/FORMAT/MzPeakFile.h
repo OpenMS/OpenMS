@@ -38,9 +38,13 @@ namespace OpenMS
     the OpenMP threads of the calling thread (one reader per thread, as the library's thread-safety model requires).
 
     Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, precursors (isolation window,
-    selected ion, charge, intensity) and the spectrum's ion mobility; run-level metadata (run start time, source files
-    with their checksum, file format and native ID format, the file content as spectrum type CV terms, and OpenMS as
-    the software with its CV term). Not written (yet), with a warning: other data arrays,
+    selected ion, charge, intensity) and the spectrum's ion mobility; run-level metadata (the run id, its default
+    instrument configuration, data processing and source file, source files with their checksum, file format and
+    native ID format, the file content as spectrum type CV terms, OpenMS and the instrument's software with their CV
+    terms, the instrument model and the conversion by OpenMS as the data processing). The run id is the experiment's
+    identifier, else the base name of the first source file. The run start time is written only if its time zone is
+    known (the original timestamp kept as meta value "mzml_start_time_stamp", with 'Z' or an offset), as DateTime
+    has none. Not written (yet), with a warning: other data arrays,
     activation methods and energies, and chromatograms; without one: scan windows and instrument metadata. An
     experiment with a per-peak ion mobility array is refused (Exception::IllegalArgument), as storing it without one
     would change what its peaks are.
