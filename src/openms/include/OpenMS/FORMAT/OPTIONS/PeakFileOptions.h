@@ -136,6 +136,29 @@ public:
     //@}
 
     /**
+        @name Skipping the peaks of MS levels
+
+        The spectra of these MS levels are read with their metadata but without their peaks and data arrays, as with
+        setFillData(false) for these levels only (e.g. {1}: MS1 spectra without peaks, MS2 spectra with them). Unlike
+        setMSLevels(), which leaves the spectra of other levels out, the spectra stay in the experiment and in file
+        order. A spectrum without an MS level counts as MS1. Empty (the default): no level.
+
+        MzMLFile and MzPeakFile do not decode the skipped peaks; FileHandler::loadExperiment() and
+        FileHandler::transformExperiment() honour the option for all formats (for the others by removing the peaks
+        after reading).
+    */
+    //@{
+    ///sets the MS levels whose spectra are read without peaks
+    void setSkipPeaksMSLevels(const std::vector<Int> & levels);
+    ///returns @c true, if the peaks of at least one MS level are skipped
+    bool hasSkipPeaksMSLevels() const;
+    ///returns @c true, if the spectra of MS level @p level are read without peaks
+    bool containsSkipPeaksMSLevel(int level) const;
+    ///returns the MS levels whose spectra are read without peaks
+    const std::vector<Int> & getSkipPeaksMSLevels() const;
+    //@}
+
+    /**
         @name Compression options
 
         @note This option is ignored if the format does not support compression
@@ -268,6 +291,7 @@ private:
     DRange<1> precursor_mz_range_{};
     DRange<1> im_range_{};
     std::vector<Int> ms_levels_{};
+    std::vector<Int> skip_peaks_ms_levels_{};  ///< MS levels whose spectra are read without peaks
     bool zlib_compression_ = false;
     bool zstd_compression_ = false;
     bool always_append_data_ = false;

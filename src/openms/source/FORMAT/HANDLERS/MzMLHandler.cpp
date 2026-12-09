@@ -172,6 +172,12 @@ namespace OpenMS::Internal
       consumer_ = consumer;
     }
 
+    bool MzMLHandler::skipSpectrumPeaks_() const
+    {
+      // (the MS level of a spectrum precedes its binary data arrays in mzML)
+      return in_spectrum_list_ && options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spec_.getMSLevel());
+    }
+
     void MzMLHandler::populateSpectraWithData_()
     {
 
@@ -183,6 +189,8 @@ namespace OpenMS::Internal
         #pragma omp parallel for
         for (SignedSize i = 0; i < (SignedSize)spectrum_data_.size(); i++)
         {
+          // a spectrum of an MS level read without peaks has no data to decode
+          if (options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spectrum_data_[i].spectrum.getMSLevel())) { continue; }
           // parallel exception catching and re-throwing business
           if (!errCount) // no need to parse further if already an error was encountered
           {
@@ -785,7 +793,7 @@ namespace OpenMS::Internal
       if (typeid(*this) != typeid(MzMLHandler)) { return false; }
       // onCharacters only keeps <binary> content of spectra and chromatograms
       // that are loaded. Drop everything else without inspecting it.
-      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || open_tags_.empty() || open_tags_.back() != "binary"sv)
+      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || skipSpectrumPeaks_() || open_tags_.empty() || open_tags_.back() != "binary"sv)
       {
         return true;
       }
@@ -803,7 +811,7 @@ namespace OpenMS::Internal
     {
       // Metadata reads discard binary arrays on closing the spectrum. Avoid
       // constructing their encoded payloads in the first place.
-      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData())
+      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || skipSpectrumPeaks_())
       {
         return;
       }
@@ -1453,10 +1461,11 @@ namespace OpenMS::Internal
           */
 
           // Move current data to (temporary) spectral data object
+          const bool fill = options_.getFillData() && !skipSpectrumPeaks_(); // (before spec_ is moved)
           SpectrumData tmp;
           tmp.spectrum = std::move(spec_);
           tmp.default_array_length = default_array_length_;
-          if (options_.getFillData())
+          if (fill)
           {
             tmp.data = std::move(bin_data_);
           }

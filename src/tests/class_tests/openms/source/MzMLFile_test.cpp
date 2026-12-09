@@ -916,6 +916,49 @@ START_SECTION([EXTRA] load with restricted MS levels)
 }
 END_SECTION
 
+START_SECTION([EXTRA] load with the peaks of chosen MS levels skipped)
+{
+  // the spectra of a skipped level as with fill data off, the others as in a full load; all in file order
+  const std::string file_name = OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML");
+  PeakMap full, no_peaks;
+  MzMLFile file;
+  file.load(file_name, full);
+  file.getOptions().setFillData(false);
+  file.load(file_name, no_peaks);
+  Size ms1_with_peaks = 0, ms2 = 0;
+  for (const MSSpectrum& s : full)
+  {
+    ms1_with_peaks += s.getMSLevel() == 1 && !s.empty();
+    ms2 += s.getMSLevel() == 2;
+  }
+  TEST_EQUAL(ms1_with_peaks > 0 && ms2 > 0, true)
+  for (const Int skipped : {1, 2})
+  {
+    MzMLFile skipping;
+    skipping.getOptions().setSkipPeaksMSLevels({skipped});
+    PeakMap exp;
+    skipping.load(file_name, exp);
+    // ... and streamed
+    PeakMap streamed;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&streamed](MSSpectrum& s) { streamed.addSpectrum(s); });
+    skipping.transform(file_name, &consumer);
+    TEST_EQUAL(exp.size(), full.size())
+    TEST_EQUAL(streamed.size(), full.size())
+    ABORT_IF(exp.size() != full.size() || streamed.size() != full.size())
+    for (Size i = 0; i < full.size(); ++i)
+    {
+      const MSSpectrum& expected = Int(full[i].getMSLevel()) == skipped ? no_peaks[i] : full[i];
+      TEST_EQUAL(exp[i] == expected, true)
+      TEST_EQUAL(streamed[i] == expected, true)
+    }
+    TEST_EQUAL(exp.getNrChromatograms(), full.getNrChromatograms()) // chromatograms are not affected
+    ABORT_IF(exp.getNrChromatograms() != full.getNrChromatograms())
+    for (Size i = 0; i < full.getNrChromatograms(); ++i) { TEST_EQUAL(exp.getChromatogram(i) == full.getChromatogram(i), true) }
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] load with restricted RT range)
 {
   MzMLFile file;

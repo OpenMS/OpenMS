@@ -168,6 +168,28 @@ START_SECTION((void load(const std::string& filename, PeakMap& exp)))
   TEST_EQUAL(exp.getNrSpectra(), reference.getNrSpectra())
   TEST_EQUAL(exp[0].size(), 0)
   TEST_EQUAL(exp[0].getRT(), reference[0].getRT())
+  // ... and the peaks of chosen MS levels: those spectra as with fill data off, the others as in a full load, all
+  // in file order
+  PeakMap full, no_peaks;
+  file.getOptions() = PeakFileOptions();
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), full);
+  file.getOptions().setFillData(false);
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), no_peaks);
+  Size ms1_with_peaks = 0;
+  for (const MSSpectrum& s : full) { ms1_with_peaks += s.getMSLevel() == 1 && !s.empty(); }
+  TEST_EQUAL(ms1_with_peaks > 0 && ms2 > 0, true)
+  for (const Int skipped : {1, 2})
+  {
+    file.getOptions() = PeakFileOptions();
+    file.getOptions().setSkipPeaksMSLevels({skipped});
+    file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), exp);
+    TEST_EQUAL(exp.getNrSpectra(), full.getNrSpectra())
+    ABORT_IF(exp.getNrSpectra() != full.getNrSpectra())
+    for (Size i = 0; i < full.size(); ++i)
+    {
+      TEST_EQUAL(exp[i] == (Int(full[i].getMSLevel()) == skipped ? no_peaks[i] : full[i]), true)
+    }
+  }
 
   // errors
   TEST_EXCEPTION(Exception::FileNotFound, file.load(OPENMS_GET_TEST_DATA_PATH("does_not_exist.mzpeak"), exp))
@@ -423,6 +445,18 @@ START_SECTION((void transform(const std::string& filename, Interfaces::IMSDataCo
   Size ms1 = 0;
   for (const MSSpectrum& s : reference) { ms1 += s.getMSLevel() == 1; }
   TEST_EQUAL(exp.getNrSpectra(), ms1)
+  // the peaks of a skipped MS level are not read, the spectra stay
+  exp.clear(true);
+  fh.getOptions() = PeakFileOptions();
+  fh.getOptions().setSkipPeaksMSLevels({2});
+  fh.transformExperiment(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), &consumer, {FileTypes::MZPEAK});
+  TEST_EQUAL(exp.getNrSpectra(), reference.getNrSpectra())
+  ABORT_IF(exp.getNrSpectra() != reference.getNrSpectra())
+  for (Size i = 0; i < exp.size(); ++i)
+  {
+    TEST_EQUAL(exp[i].getMSLevel(), reference[i].getMSLevel())
+    TEST_EQUAL(exp[i].size(), reference[i].getMSLevel() == 2 ? 0 : reference[i].size())
+  }
   TEST_EXCEPTION(Exception::NullPointer, file.transform(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), nullptr))
 }
 END_SECTION

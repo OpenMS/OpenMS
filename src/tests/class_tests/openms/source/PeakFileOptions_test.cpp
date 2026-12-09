@@ -202,6 +202,38 @@ START_SECTION((void setMSLevels(const vector<Int>& levels)))
 	TEST_EQUAL(tmp.getMSLevels()==levels,true);
 END_SECTION
 
+START_SECTION((void setSkipPeaksMSLevels(const std::vector<Int>& levels)))
+	PeakFileOptions tmp;
+	TEST_EQUAL(tmp.hasSkipPeaksMSLevels(), false)
+	TEST_EQUAL(tmp.getSkipPeaksMSLevels().empty(), true)
+	TEST_EQUAL(tmp.containsSkipPeaksMSLevel(1), false)
+	tmp.setSkipPeaksMSLevels({1, 3});
+	TEST_EQUAL(tmp.hasSkipPeaksMSLevels(), true)
+	TEST_EQUAL(tmp.getSkipPeaksMSLevels() == std::vector<Int>({1, 3}), true)
+	TEST_EQUAL(tmp.containsSkipPeaksMSLevel(1), true)
+	TEST_EQUAL(tmp.containsSkipPeaksMSLevel(2), false)
+	TEST_EQUAL(tmp.containsSkipPeaksMSLevel(3), true)
+	// independent of the spectra selected by MS level, and not a filter of spectra
+	TEST_EQUAL(tmp.hasMSLevels(), false)
+	TEST_EQUAL(tmp.hasFilters(), false)
+	PeakFileOptions copy(tmp);
+	TEST_EQUAL(copy.getSkipPeaksMSLevels() == tmp.getSkipPeaksMSLevels(), true)
+	tmp.setSkipPeaksMSLevels({});
+	TEST_EQUAL(tmp.hasSkipPeaksMSLevels(), false)
+END_SECTION
+
+START_SECTION((bool hasSkipPeaksMSLevels() const))
+	NOT_TESTABLE // tested above
+END_SECTION
+
+START_SECTION((bool containsSkipPeaksMSLevel(int level) const))
+	NOT_TESTABLE // tested above
+END_SECTION
+
+START_SECTION((const std::vector<Int>& getSkipPeaksMSLevels() const))
+	NOT_TESTABLE // tested above
+END_SECTION
+
 START_SECTION((void addMSLevel(int level)))
 	PeakFileOptions tmp;
 	tmp.addMSLevel(1);
