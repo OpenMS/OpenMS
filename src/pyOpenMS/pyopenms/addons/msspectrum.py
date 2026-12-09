@@ -12,15 +12,25 @@ from typing import TYPE_CHECKING, Tuple
 
 import numpy as np
 
-from . import addon, register_element_views, string_dtype
+from . import addon, meta_value_array, meta_value_columns, register_element_views, string_dtype
 
 if TYPE_CHECKING:
     import pandas as pd
 
 
+# every column get_data_dict() fills itself: a meta value named like one of them is exported as
+# 'meta_<name>' (see meta_value_columns), whether or not the column is filled for this spectrum
+_SPECTRUM_COLUMNS = ('mz', 'intensity', 'rt', 'ms_level', 'native_id', 'ion_mobility', 'ion_mobility_unit',
+                     'precursor_mz', 'precursor_charge', 'ion_annotation')
+
+
 @addon("MSSpectrum")
 def df_columns(self, columns='default', export_meta_values=True):
-    """Returns a list of column names that to_df() would produce."""
+    """Returns a list of column names that to_df() would produce.
+
+    Metadata names that collide with built-in column names are prefixed
+    with ``meta_`` and numbered if needed.
+    """
     cols = ['mz', 'intensity', 'rt', 'ms_level', 'native_id']
 
     if self.containsIMData():
@@ -49,7 +59,7 @@ def df_columns(self, columns='default', export_meta_values=True):
     if export_meta_values:
         mvs = []
         self.getKeys(mvs)
-        cols.extend(key for key in mvs if key not in cols)
+        cols.extend(meta_value_columns(_SPECTRUM_COLUMNS, mvs))
 
     return cols
 
@@ -136,44 +146,13 @@ def get_data_dict(self, columns=None, export_meta_values=True):
         if requested is not None or any(ion_annotations != ''):
             data_dict['ion_annotation'] = ion_annotations
 
-    # Meta values
-    if requested is None and export_meta_values:
+    # Meta values, all of them by default, the requested ones otherwise
+    if requested is not None or export_meta_values:
         mvs = []
         self.getKeys(mvs)
-        for k in mvs:
-            if k in data_dict or not self.metaValueExists(k):
-                continue
-            v = self.getMetaValue(k)
-            try:
-                if type(v) is type(True):
-                    data_dict[k] = np.full(cnt, v, dtype=np.bool_)
-                elif isinstance(v, int):
-                    data_dict[k] = np.full(cnt, v, dtype=np.int64)
-                elif isinstance(v, float):
-                    data_dict[k] = np.full(cnt, v, dtype=np.float64)
-                else:
-                    data_dict[k] = np.full(cnt, v if isinstance(v, str) else str(v), dtype=string_dtype(cnt))
-            except Exception:
-                data_dict[k] = np.full(cnt, str(v), dtype='object')
-    elif requested is not None:
-        mvs = []
-        self.getKeys(mvs)
-        mv_names = set(mvs)
-        for col in requested:
-            if col in mv_names and col not in data_dict:
-                if self.metaValueExists(col):
-                    v = self.getMetaValue(col)
-                    try:
-                        if type(v) is type(True):
-                            data_dict[col] = np.full(cnt, v, dtype=np.bool_)
-                        elif isinstance(v, int):
-                            data_dict[col] = np.full(cnt, v, dtype=np.int64)
-                        elif isinstance(v, float):
-                            data_dict[col] = np.full(cnt, v, dtype=np.float64)
-                        else:
-                            data_dict[col] = np.full(cnt, v if isinstance(v, str) else str(v), dtype=string_dtype(cnt))
-                    except Exception:
-                        data_dict[col] = np.full(cnt, str(v), dtype='object')
+        for key, col in zip(mvs, meta_value_columns(_SPECTRUM_COLUMNS, mvs)):
+            if want(col) and self.metaValueExists(key):
+                data_dict[col] = meta_value_array(self.getMetaValue(key), cnt)
 
     # Custom data arrays - only when explicitly requested
     if requested is not None:
@@ -206,7 +185,12 @@ def get_data_dict(self, columns=None, export_meta_values=True):
 
 @addon("MSSpectrum")
 def to_df(self, columns=None, export_meta_values=True):
-    """Returns a pandas DataFrame representation of the MSSpectrum."""
+    """Returns a pandas DataFrame representation of the MSSpectrum.
+
+    Metadata names that collide with built-in column names are prefixed
+    with ``meta_`` and numbered if needed. Use the renamed column in
+    ``columns`` to select that metadata.
+    """
     import pandas as pd
     data_dict = self.get_data_dict(columns=columns, export_meta_values=export_meta_values)
     return pd.DataFrame(data_dict)

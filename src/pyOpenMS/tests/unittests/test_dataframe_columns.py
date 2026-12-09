@@ -683,16 +683,63 @@ def test_metadata_does_not_replace_measurement_columns(container, coordinate, se
     series.set_peaks([coordinates, intensities])
     series.setMetaValue(coordinate, -1)
     series.setMetaValue("intensity", -1)
+    series.setMetaValue("meta_intensity", 99)
     series.setMetaValue("quality", 5)
 
-    columns = [coordinate, "intensity", "quality"] if select_columns else None
+    columns = None
+    if select_columns:
+        columns = [coordinate, "intensity", "quality", f"meta_{coordinate}",
+                   "meta_intensity", "meta_intensity_2"]
     frame = series.to_df(columns=columns)
 
     np.testing.assert_array_equal(frame[coordinate], coordinates)
     np.testing.assert_array_equal(frame["intensity"], intensities)
     np.testing.assert_array_equal(frame["quality"], [5, 5])
-    assert series.df_columns().count(coordinate) == 1
-    assert series.df_columns().count("intensity") == 1
+    # the meta values are kept, under a name of their own
+    np.testing.assert_array_equal(frame[f"meta_{coordinate}"], [-1, -1])
+    np.testing.assert_array_equal(frame["meta_intensity"], [99, 99])
+    np.testing.assert_array_equal(frame["meta_intensity_2"], [-1, -1])
+    cols = series.df_columns()
+    assert cols.count(coordinate) == 1
+    assert cols.count("intensity") == 1
+    assert f"meta_{coordinate}" in cols and "meta_intensity" in cols
+    if not select_columns:
+        assert list(frame.columns) == cols
+
+
+@pytest.mark.parametrize("select_columns", [False, True])
+def test_metadata_named_like_unfilled_column(select_columns):
+    """A meta value named like a column the spectrum leaves unfilled (no precursor here) gets the
+    same name with and without `columns`, and never replaces the placeholder of that column."""
+    spec = pyopenms.MSSpectrum()
+    spec.set_peaks([np.array([100.0, 200.0]), np.array([10.0, 20.0], dtype=np.float32)])
+    spec.setMetaValue("precursor_mz", 500.0)
+
+    frame = spec.to_df(columns=["mz", "precursor_mz", "meta_precursor_mz"] if select_columns else None)
+
+    np.testing.assert_array_equal(frame["meta_precursor_mz"], [500.0, 500.0])
+    if select_columns:
+        assert np.isnan(frame["precursor_mz"]).all()
+    else:
+        assert "precursor_mz" not in frame.columns
+        assert list(frame.columns) == spec.df_columns()
+
+
+def test_chromatogram_metadata_named_like_precursor_and_product():
+    """MRMTransitionGroupPicker and MRMFeatureFinderScoring store the transition m/z as meta values
+    'precursor_mz' and 'product_mz'; they stay in the export next to the Precursor/Product columns."""
+    chrom = pyopenms.MSChromatogram()
+    chrom.set_peaks([np.array([1.0, 2.0]), np.array([5.0, 6.0], dtype=np.float32)])
+    chrom.setMetaValue("precursor_mz", 500.0)
+    chrom.setMetaValue("product_mz", 600.0)
+
+    frame = chrom.to_df()
+
+    np.testing.assert_array_equal(frame["precursor_mz"], [0.0, 0.0])
+    np.testing.assert_array_equal(frame["product_mz"], [0.0, 0.0])
+    np.testing.assert_array_equal(frame["meta_precursor_mz"], [500.0, 500.0])
+    np.testing.assert_array_equal(frame["meta_product_mz"], [600.0, 600.0])
+    assert list(frame.columns) == chrom.df_columns()
 
 
 class TestBackwardCompatibility:
