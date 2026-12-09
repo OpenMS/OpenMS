@@ -821,6 +821,13 @@ namespace OpenMS::OpenDIA
         " ms1_tolerance_ppm=" + std::to_string(cal.ms1_tolerance_ppm) + " ms1_points=" + std::to_string(cal.ms1_points) + " im_tolerance=" +
         (cal.has_im ? std::to_string(cal.im_tolerance) : "NA") + " boundary_half_widths=" + std::to_string(cal.boundary_half_widths) +
         " seconds=" + std::to_string(seconds(t_run)));
+    if (!cal.has_ms1)
+      say("Calibration: no precursor mass model (ms1_points=" + std::to_string(cal.ms1_points) + ", 50 needed). The MS1 evidence uses " +
+          "the library precursor m/z and " + std::to_string(CalibrationRT::FALLBACK_MS1_PPM) + " ppm.");
+    else if (cal.ms1_window_limited)
+      say("Calibration: the precursor m/z offset (" + std::to_string(cal.ms1_offset_ppm) + " ppm) and half width (" +
+          std::to_string(cal.ms1_tolerance_ppm) + " ppm) reach the edge of the measurement window (" +
+          std::to_string(options_.calibration.search_ppm) + " ppm around the library m/z): the edge sets the half width.");
     return anchors;
   }
 
@@ -848,8 +855,8 @@ namespace OpenMS::OpenDIA
       so.picker.normalized_coelution = normalized_coelution;
       so.min_transitions = options_.min_transitions;
       so.ms1_evidence = ms1;
-      so.ms1_tolerance_ppm = cal.has_ms1 ? cal.ms1_tolerance_ppm : 0.0;
-      so.ms1_offset_ppm = cal.has_ms1 ? cal.ms1_offset_ppm : 0.0;
+      so.ms1_tolerance_ppm = cal.ms1Tolerance();
+      so.ms1_offset_ppm = cal.ms1Offset();
       // Candidates are kept in memory.
       const auto t_q = std::chrono::steady_clock::now();
       SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt, options_.threads);
@@ -936,7 +943,7 @@ namespace OpenMS::OpenDIA
       return survey;
     }
     const auto [second, second_to_library] =
-      search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, false, "survey2", SIZE_MAX, &apex, result.calibration.has_ms1);
+      search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, false, "survey2", SIZE_MAX, &apex, true);
     for (const auto& c : second)
     {
       const auto i = second_to_library[c.precursor];
@@ -1469,7 +1476,7 @@ namespace OpenMS::OpenDIA
       traces.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
       traces.setFragmentTolerancePpm(options_.trace_tolerance_ppm);
       traces.setThreads(group_threads);
-      traces.enableEvidence(cal.has_ms1 ? cal.ms1_tolerance_ppm : 0.0, options_.core_half_width_s, cal.ms1_offset_ppm);
+      traces.enableEvidence(cal.ms1Tolerance(), options_.core_half_width_s, cal.ms1Offset());
       {
         // Sequence parsing reaches the shared residue and modification databases; set up one group at a time.
         std::lock_guard<std::mutex> lock(byion_setup);

@@ -63,6 +63,9 @@ namespace OpenMS::OpenDIA
   {
     std::size_t panel_targets = 10000; ///< Targets sampled evenly over library RT; each brings its DECOY_ partner.
     double search_ppm = 15.0; ///< Uncalibrated fragment search half width.
+    /// The precursor window is marked as limited (CalibrationResult::ms1_window_limited) when |offset| + half width is
+    /// within this of search_ppm: the edge of the measurement window then sets the half width.
+    static constexpr double MS1_EDGE_MARGIN_PPM = 0.5;
     double search_im = 0.05; ///< Uncalibrated 1/K0 search half width around the library mobility.
     std::size_t candidates = 10; ///< Local maxima of the summed trace evaluated per precursor.
     std::size_t seed_half_window = 4; ///< Co-elution half window (spectra) before the peak width is measured.
@@ -213,6 +216,9 @@ namespace OpenMS::OpenDIA
     MassToleranceFit ms1_fit;
     std::size_t ms1_points = 0;
     bool has_ms1 = false;
+    /// |offset| + half width reaches the edge of the +-search_ppm measurement window around the library m/z: the edge,
+    /// not the data, sets the half width (a precursor offset cuts one side of the signal).
+    bool ms1_window_limited = false;
     double ms2_offset_ppm = 0.0, ms2_sigma_ppm = 0.0, ms2_tolerance_ppm = 0.0;
     MassToleranceFit ms2_fit; ///< Model behind ms2_tolerance_ppm.
     std::size_t ms2_points = 0;
@@ -340,9 +346,9 @@ namespace OpenMS::OpenDIA
       // One entry per isolating spectrum, in RT order. im is empty when the member has no library 1/K0.
       std::vector<double> rt;
       std::vector<std::array<float, FRAGMENTS>> intensity, ppm, im; ///< ppm: error of the strongest centroid.
-      // Targets only: one entry per MS1 spectrum in RT order, summed precursor intensity and the error of the
-      // strongest centroid.
-      std::vector<double> ms1_rt;
+      // Targets only: one entry per MS1 spectrum inside the collection range, in RT order (the RT of entry k is
+      // ms1_rt_[ms1_first + k]): summed precursor intensity and the error of the strongest centroid.
+      std::size_t ms1_first = 0;
       std::vector<float> ms1_intensity, ms1_ppm;
       bool closed = false; ///< Past window_high: traces complete and trimmed.
     };
@@ -394,6 +400,15 @@ namespace OpenMS::OpenDIA
       bool closed;
     };
     std::vector<Slot> slots_;
+    /// The targets for the MS1 spectra: precursor m/z, library 1/K0, collection range and member, so an MS1 spectrum
+    /// skips members outside their range without touching the Member (the windowed pass has up to 300,000 targets).
+    struct Ms1Slot
+    {
+      double mz, im, low, high;
+      std::size_t member;
+    };
+    std::vector<Ms1Slot> ms1_slots_;
+    std::vector<double> ms1_rt_; ///< Distinct RTs of the MS1 spectra, in order (shared by the members).
     /// Last collected RT per member (NaN while empty), so the per-spectrum order check needs no load from the trace vector.
     std::vector<double> member_last_rt_;
     std::vector<std::size_t> active_; ///< Scratch: members of the current isolation window inside their range.
@@ -423,9 +438,14 @@ namespace OpenMS::OpenDIA
     RTMap map; ///< Library RT to run RT (s).
     double tolerance_s = 0.0; ///< Half width of the RT window.
     double ms1_offset_ppm = 0.0; ///< Run precursor m/z = library m/z x (1 + offset x 1e-6).
-    bool has_ms1 = false; ///< False without MS1 spectra or when too few precursor errors were measured (no MS1 evidence).
+    bool has_ms1 = false; ///< False without MS1 spectra or when too few precursor errors were measured.
     double ms1_tolerance_ppm = 0.0; ///< Half width around the calibrated precursor m/z.
-    std::size_t ms1_points = 0; ///< Precursor mass errors behind the model.
+    std::size_t ms1_points = 0; ///< Precursor mass errors measured.
+    bool ms1_window_limited = false; ///< |offset| + half width reached the edge of the measurement window.
+    /// Without a precursor mass model the MS1 evidence uses the library precursor m/z and this half width.
+    static constexpr double FALLBACK_MS1_PPM = 20.0;
+    double ms1Tolerance() const { return has_ms1 ? ms1_tolerance_ppm : FALLBACK_MS1_PPM; }
+    double ms1Offset() const { return has_ms1 ? ms1_offset_ppm : 0.0; }
     double ms2_offset_ppm = 0.0; ///< Run fragment m/z = library m/z x (1 + offset x 1e-6).
     bool has_ms2 = false; ///< False when too few fragment errors were measured.
     double ms2_tolerance_ppm = 0.0; ///< Half width around the calibrated fragment m/z.
