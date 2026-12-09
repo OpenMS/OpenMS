@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
+#include <workflow/CrossRunRT.h>
 #include <workflow/RunPool.h>
 #include <workflow/RunLog.h>
 #include <scoring/Scorer.h>
@@ -182,6 +183,13 @@ namespace
         sequence-composition RT
         correction is fitted from the run's own results. Search, evidence extraction and scoring are then repeated with
         corrected RTs and a narrower RT window. Use @p -calibration:no_rt_refine to skip this optional second pass.</li>
+    <li><b>Align runs (two or more runs).</b> After every run is analysed, run-to-run RT maps are fitted on the
+        precursors confident (run q <= 0.01) in both runs. A precursor (target or decoy) confident in another run is
+        searched again in this run around its mapped apex RT, in a window sized from the runs and the number of runs
+        that identified it; its pair partner gets the same window. Search, evidence extraction and scoring are then
+        repeated for each run that has a fitted map and precursors to transfer; the other runs keep their result. A
+        transferred target is accepted at a fixed q <= 0.01, independent of @p -report:q. Use
+        @p -calibration:no_cross_run_rt to skip this pass.</li>
     <li><b>Infer peptides and proteins.</b> Precursor winners are mapped to modified peptide sequences and supplied
         proteins. Peptide and protein-group statistics are calculated in run-specific, experiment-wide and global
         contexts, subject to their configured q-value thresholds.</li>
@@ -364,6 +372,12 @@ protected:
                        "raise it for very large libraries, memory permitting", false, true);
     setMinInt_("scoring:trace_tensor_gb", 1);
     registerFlag_("calibration:no_rt_refine", "Advanced: skip the per-run RT refinement: by default a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed q <= 0.01 (independent of -report:q) after a first pass, then search, extraction and scoring run again with corrected RTs and a narrower RT window (about 1.8-1.9x wall time)", true);
+    registerFlag_("calibration:no_cross_run_rt", "Advanced: skip the cross-run RT pass: by default, with two or more runs, each run can be "
+                  "searched, extracted and scored once more after all runs. A precursor (target or decoy) confident (run q <= 0.01) in "
+                  "another run is searched around its apex RT there, mapped to this run by run-to-run RT maps, in a narrow window "
+                  "fitted from the runs. A run is searched again only if a map to it could be fitted (enough precursors confident in "
+                  "both runs) and it has precursors to transfer (not confident in this run); otherwise it keeps its earlier result. "
+                  "A transferred target is accepted at a fixed q <= 0.01 (independent of -report:q) (about 1.3-1.6x run time)", true);
     registerIntOption_("calibration:rt_refine_min_ids", "<n>", 500, "Advanced: skip the RT refinement with fewer training IDs", false, true);
     setMinInt_("calibration:rt_refine_min_ids", 1);
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
@@ -427,7 +441,7 @@ protected:
     return startsWith_(line, "Decoy prediction:") || startsWith_(line, "Predicting decoys") || startsWith_(line, "FASTA library:") ||
            startsWith_(line, "FASTA:") || startsWith_(line, "FASTA candidates:") || startsWith_(line, "FASTA RT:") ||
            startsWith_(line, "FASTA 1/K0:") || startsWith_(line, "FASTA survey library:") || startsWith_(line, "FASTA final library:") ||
-           startsWith_(line, "Survey only:") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
+           startsWith_(line, "Survey only:") || startsWith_(line, "Cross-run RT") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
            startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") ||
            startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summary:") ||
            startsWith_(line, "Overall:") || startsWith_(line, "Parallel runs:");
@@ -616,6 +630,7 @@ protected:
     options.trace_tensor_gb = static_cast<std::size_t>(getIntOption_("scoring:trace_tensor_gb"));
     options.rt_refine = !getFlag_("calibration:no_rt_refine");
     options.rt_refine_min_ids = static_cast<std::size_t>(getIntOption_("calibration:rt_refine_min_ids"));
+    options.cross_run_rt = !getFlag_("calibration:no_cross_run_rt");
     options.calibration.panel_targets = 40000;
     if (!getFlag_("extraction:no_spectrum_cache"))
     {
@@ -777,6 +792,9 @@ protected:
     options.peakmaps_q = getDoubleOption_("report:peakmaps_q");
     options.peakmaps_rt_padding_s = getDoubleOption_("report:peakmaps_rt_padding");
     options.peakmaps_include_decoys = getFlag_("report:peakmaps_decoys");
+    // With two or more runs the cross-run RT pass gives the final result of every run. Its outputs (and peak maps) are
+    // written after that pass.
+    const bool cross_pass = options.cross_run_rt && run_count >= 2;
     std::mutex log_mutex;
     // A captured line is replayed at the level it was logged at. The -debug 0 filter (logInfo_) applies to info lines
     // only; warnings and errors were visible before the capture and stay visible.
@@ -810,110 +828,135 @@ protected:
     pool.threads = options.threads;
     pool.parallel_runs = getIntOption_("parallel_runs");
     pool.memory_limit_gb = getDoubleOption_("memory_limit");
+    using Say = std::function<void(const std::string&)>;
+    // Per-run outputs of a final result: optional features and the candidate evidence.
+    const auto writeRun = [&](const std::string& name, OpenDIA::RunResult& result, double seconds, int threads, const Say& say)
+    {
+      const std::string features_path = out_dir + "/" + name + ".features.tsv";
+      if (features_out && !writeFeatures_(features_path, library, result))
+      {
+        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
+      }
+      const auto evidence_start = std::chrono::steady_clock::now();
+      OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
+      say("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
+          std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
+      say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
+          " threads=" + std::to_string(threads));
+      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting. The search RTs and anchors
+      // only serve a later pass of this run: free them.
+      std::vector<float>().swap(result.features);
+      std::vector<double>().swap(result.rt_correction);
+      std::vector<std::pair<std::string, double>>().swap(result.anchors);
+    };
+    // One job of a run pool (the first passes, then the cross-run pass): the log block of the job (see above) around
+    // @p work(r, threads, say), which returns the job's seconds. @p title(r) heads the block.
+    const auto pooled = [&](const std::function<std::string(std::size_t)>& title,
+                            const std::function<double(std::size_t, int, const Say&)>& work)
+    {
+      return [&, title, work](std::size_t r, int threads, bool alone)
+      {
+        const std::string header = title(r);
+        // With other runs at the same time, the log lines of this run (its own and those of libOpenMS on this thread)
+        // form a block that is printed whole, in the order in which the runs started.
+        const std::size_t sequence = alone ? 0 : ordered_blocks.start();
+        std::vector<OpenDIA::RunLogLine> block{{OpenDIA::RunLogLine::Level::INFO, ""}, {OpenDIA::RunLogLine::Level::INFO, header}};
+        std::shared_ptr<OpenDIA::RunLogCapture> capture_scope;
+        std::unique_ptr<OpenDIA::RunLogCaptureScope> run_log_scope;
+        if (!alone)
+        {
+          capture_scope = acquire_capture();
+          run_log_scope = std::make_unique<OpenDIA::RunLogCaptureScope>(block);
+        }
+        const Say say = [&](const std::string& line)
+        {
+          if (alone) logLine(line);
+          else block.push_back({OpenDIA::RunLogLine::Level::INFO, line});
+        };
+        // Progress lines (started, finished, failed) are printed now, once, not in the block.
+        const auto liveLine = [&](const std::string& line)
+        {
+          const OpenDIA::SuspendRunLogCapture live;
+          logLine(line);
+        };
+        // Ends the capture first: the block (and the blocks it releases) are printed through the console sinks.
+        const auto publish = [&]()
+        {
+          if (alone) return;
+          run_log_scope.reset();
+          ordered_blocks.finish(sequence, std::move(block), logLines);
+        };
+        if (alone)
+        {
+          // A blank line separates the library steps and each run.
+          logLines(block);
+        }
+        else
+        {
+          liveLine(header + " started (threads=" + std::to_string(threads) + ")");
+        }
+        try
+        {
+          const double seconds = work(r, threads, say);
+          if (!alone) liveLine(header + " finished (seconds=" + std::to_string(seconds) + ")");
+        }
+        catch (const OpenDIA::RunDataError& e)
+        {
+          if (!alone)
+          {
+            say("Run failed: " + std::string(e.what()));
+            liveLine(header + " failed");
+          }
+          publish();
+          throw;
+        }
+        catch (...)
+        {
+          // The job stops. Print what the run logged, but a failure to print must not replace the original error.
+          try
+          {
+            publish();
+          }
+          catch (...)
+          {
+          }
+          throw;
+        }
+        publish();
+      };
+    };
     // A run whose data cannot support the analysis (OpenDIA::RunDataError, for example too few calibration anchors) is
     // skipped. Every other error stops the job.
-    const auto failures = OpenDIA::RunPool::run(sizes, pool, [&](std::size_t r, int threads, bool alone)
-    {
-      const std::string name = stem_(inputs[r]);
-      const std::string header = "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r);
-      // With other runs at the same time, the log lines of this run (its own and those of libOpenMS on this thread)
-      // form a block that is printed whole, in the order in which the runs started.
-      const std::size_t sequence = alone ? 0 : ordered_blocks.start();
-      std::vector<OpenDIA::RunLogLine> block{{OpenDIA::RunLogLine::Level::INFO, ""}, {OpenDIA::RunLogLine::Level::INFO, header}};
-      std::shared_ptr<OpenDIA::RunLogCapture> capture_scope;
-      std::unique_ptr<OpenDIA::RunLogCaptureScope> run_log_scope;
-      if (!alone)
+    const auto failures = OpenDIA::RunPool::run(sizes, pool, pooled(
+      [&](std::size_t r) { return "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r); },
+      [&](std::size_t r, int threads, const Say& say)
       {
-        capture_scope = acquire_capture();
-        run_log_scope = std::make_unique<OpenDIA::RunLogCaptureScope>(block);
-      }
-      const auto say = [&](const std::string& line)
-      {
-        if (alone) logLine(line);
-        else block.push_back({OpenDIA::RunLogLine::Level::INFO, line});
-      };
-      // Progress lines (started, finished, failed) are printed now, once, not in the block.
-      const auto liveLine = [&](const std::string& line)
-      {
-        const OpenDIA::SuspendRunLogCapture live;
-        logLine(line);
-      };
-      // Ends the capture first: the block (and the blocks it releases) are printed through the console sinks.
-      const auto publish = [&]()
-      {
-        if (alone) return;
-        run_log_scope.reset();
-        ordered_blocks.finish(sequence, std::move(block), logLines);
-      };
-      if (alone)
-      {
-        // A blank line separates the library steps and each run.
-        logLines(block);
-      }
-      else
-      {
-        liveLine(header + " started (threads=" + std::to_string(threads) + ")");
-      }
-      OpenDIA::RunOptions run_options = options;
-      run_options.threads = threads;
-      run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
-      run_options.peakmaps_run_id = r;
-      const auto run_start = std::chrono::steady_clock::now();
-      try
-      {
+        const std::string name = stem_(inputs[r]);
+        OpenDIA::RunOptions run_options = options;
+        run_options.threads = threads;
+        run_options.peakmaps_path = peakmaps_out && !cross_pass ? out_dir + "/" + name + ".xipm" : "";
+        run_options.peakmaps_run_id = r;
+        const auto run_start = std::chrono::steady_clock::now();
         OpenDIA::RunAnalysis analysis(library, run_options, say);
         OpenDIA::RunResult result = analysis.run(inputs[r]);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count();
         OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
                                          out_dir + "/" + name + ".calibration.parquet");
         result.calibration_result = {};  // The rows are written: free them.
-        const std::string features_path = out_dir + "/" + name + ".features.tsv";
-        if (features_out && !writeFeatures_(features_path, library, result))
-        {
-          throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
-        }
-        const auto evidence_start = std::chrono::steady_clock::now();
-        OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
-        say("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
-            std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
-        say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
-            " threads=" + std::to_string(threads));
-        // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
-        std::vector<float>().swap(result.features);
+        // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
+        if (!cross_pass) writeRun(name, result, seconds, threads, say);
         slots[r] = std::move(result);
         slot_seconds[r] = seconds;
-        if (!alone) liveLine(header + " finished (seconds=" + std::to_string(seconds) + ")");
-      }
-      catch (const OpenDIA::RunDataError& e)
-      {
-        if (!alone)
-        {
-          say("Run failed: " + std::string(e.what()));
-          liveLine(header + " failed");
-        }
-        publish();
-        throw;
-      }
-      catch (...)
-      {
-        // The job stops. Print what the run logged, but a failure to print must not replace the original error.
-        try
-        {
-          publish();
-        }
-        catch (...)
-        {
-        }
-        throw;
-      }
-      publish();
-    }, logLine);
+        return seconds;
+      }), logLine);
     capture.reset(); // The console sinks are back for the cross-run steps.
     // The cross-run steps get the analysed runs in input order, whatever order they ran in.
+    std::vector<std::size_t> analyzed_index;
     for (std::size_t r = 0; r < run_count; ++r)
     {
       if (!slots[r]) continue;
       analyzed.push_back(inputs[r]);
+      analyzed_index.push_back(r);
       run_seconds.push_back(slot_seconds[r]);
       results.push_back(std::move(*slots[r]));
     }
@@ -937,6 +980,68 @@ protected:
     {
       writeLogError_("No run could be analyzed. See the warnings above.");
       return UNKNOWN_ERROR;
+    }
+    if (cross_pass)
+    {
+      // Cross-run RT pass: every centre comes from the earlier results of all runs, so all are computed before any run
+      // is searched again. With one analysed run there is no other run: its result is kept. The runs of this pass run
+      // in a run pool as the first passes did.
+      std::vector<const OpenDIA::RunResult*> view;
+      for (const auto& result : results) view.push_back(&result);
+      const auto align_start = std::chrono::steady_clock::now();
+      const OpenDIA::CrossRunAligner aligner(library, view);
+      logInfo_("");
+      logInfo_("Cross-run RT: runs=" + std::to_string(results.size()) + " hits_s=" +
+               std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - align_start).count()));
+      std::vector<std::uint64_t> cross_sizes;
+      for (const std::size_t r : analyzed_index) cross_sizes.push_back(sizes[r]);
+      const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
+        [&](std::size_t k)
+        { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
+                 std::filesystem::path(analyzed[k]).filename().string(); },
+        [&](std::size_t k, int threads, const Say& say)
+        {
+          const std::string name = stem_(analyzed[k]);
+          const auto start = std::chrono::steady_clock::now();
+          const OpenDIA::CrossRunRT cross = aligner.forRun(k);
+          std::string bins;
+          for (std::size_t b = 0; b < cross.bins.size(); ++b)
+          {
+            const auto& bin = cross.bins[b];
+            bins += " bin" + std::to_string(OpenDIA::CrossRunRT::BIN_LOW[b]) + "=" + std::to_string(bin.residuals) + "/" +
+                    std::to_string(bin.p50_s) + "/" + std::to_string(bin.quantile_s) + "/" + std::to_string(bin.window_s) +
+                    (bin.pooled ? "p" : "");
+          }
+          say("Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
+              std::filesystem::path(analyzed[k]).filename().string() + " sources=" + std::to_string(cross.sources) +
+              " rejected=" + std::to_string(cross.rejected) + " min_rho=" + std::to_string(cross.min_correlation) +
+              " targets=" + std::to_string(cross.targets) + " decoys=" + std::to_string(cross.decoys) + " partners=" +
+              std::to_string(cross.partners) + " map_mad_s=" + std::to_string(cross.map_mad_s) + " residual_points=" +
+              std::to_string(cross.residual_points) + " residual_p50_s=" + std::to_string(cross.residual_p50_s) +
+              " residual_q_s=" + std::to_string(cross.residual_quantile_s) + " fwhm_s=" + std::to_string(cross.fwhm_s) +
+              " align_s=" + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()) +
+              " bins(n/p50/q/window)=" + bins);
+          OpenDIA::RunOptions run_options = options;
+          run_options.threads = threads;
+          run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
+          run_options.peakmaps_run_id = analyzed_index[k];
+          OpenDIA::RunAnalysis analysis(library, run_options, say);
+          if (!analysis.crossRunPass(analyzed[k], results[k], cross))
+            say("Cross-run RT pass " + std::to_string(k + 1) + ": skipped, the earlier result is kept");
+          const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+          run_seconds[k] += seconds;
+          writeRun(name, results[k], run_seconds[k], threads, say);
+          return seconds;
+        }), logLine);
+      capture.reset();
+      if (!cross_failures.empty())
+      {
+        // crossRunPass keeps the earlier result when its data fail (RunDataError), so a run cannot get here with an
+        // incomplete result. Stop rather than report one.
+        writeLogError_("Cross-run RT pass failed for " + std::filesystem::path(analyzed[cross_failures.front().run]).filename().string() +
+                       ": " + cross_failures.front().reason);
+        return UNKNOWN_ERROR;
+      }
     }
     const auto since = [](std::chrono::steady_clock::time_point start)
     { return std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()); };

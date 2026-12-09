@@ -29,6 +29,7 @@ add_library(OpenDIA_impl STATIC
   source/workflow/Workflow.cpp
   source/workflow/RunPool.cpp
   source/workflow/RunLog.cpp
+  source/workflow/CrossRunRT.cpp
   source/workflow/FastaWorkflow.cpp
   source/workflow/SurveyModel.cpp
   source/calibration/RTRefine.cpp
@@ -71,6 +72,7 @@ add_library(OpenDIA_impl STATIC
   include/extraction/FragmentGrid.h
   include/calibration/RTRefine.h
   include/workflow/Workflow.h
+  include/workflow/CrossRunRT.h
   include/workflow/RunDataError.h
   include/workflow/RunPool.h
   include/workflow/RunLog.h
