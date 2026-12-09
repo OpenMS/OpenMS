@@ -48,11 +48,10 @@ namespace
   }
 
   /// Row of an entity for run r. evidence() appends rows in increasing run order, so binary search applies.
-  EntityRun& runRow(QuantifiedEntity& entity, std::size_t run)
+  EntityRun* findRow(QuantifiedEntity& entity, std::size_t run)
   {
     auto it = std::lower_bound(entity.runs.begin(), entity.runs.end(), run, [](const EntityRun& x, std::size_t r) { return x.run < r; });
-    if (it == entity.runs.end() || it->run != run) throw std::logic_error("Entity run row missing for an evidence window");
-    return *it;
+    return it == entity.runs.end() || it->run != run ? nullptr : &*it;
   }
 } // namespace
 
@@ -141,30 +140,44 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
 
   std::vector<double> best(n, absent);
   std::vector<std::map<std::uint32_t, const RunWindow*>> winners(runs.size());
+  // Area windows: per run and precursor the best window of RunResult::windows, the window the precursor report writes.
+  std::vector<std::map<std::uint32_t, const RunWindow*>> area_windows(runs.size());
   std::vector<char> accepted;
   {
-    const auto add = [&](std::size_t r, const RunWindow& w)
+    const auto keep = [](std::map<std::uint32_t, const RunWindow*>& into, const RunWindow& w)
+    {
+      auto [it, added] = into.emplace(w.precursor, &w);
+      // A repeated candidate never contributes area twice. Equal scores retain the first input row.
+      if (! added && w.score > it->second->score) it->second = &w;
+    };
+    const auto valid = [&](const RunWindow& w)
     {
       if (w.precursor >= n || ! std::isfinite(w.score) || ! std::isfinite(w.q_value) || w.q_value < 0 || w.q_value > 1 || ! std::isfinite(w.peak.area)
           || w.peak.area < 0)
         throw std::invalid_argument("Invalid quantification window index, score, q-value or area");
-      if (w.score <= CrossFitScorer::NOT_KEPT) return;
+      return w.score > CrossFitScorer::NOT_KEPT;
+    };
+    const auto add = [&](std::size_t r, const RunWindow& w)
+    {
+      if (! valid(w)) return;
       best[w.precursor] = std::max(best[w.precursor], static_cast<double>(w.score));
-      auto [it, added] = winners[r].emplace(w.precursor, &w);
-      // A repeated candidate never contributes area twice. Equal scores retain the first input row.
-      if (! added && w.score > it->second->score) it->second = &w;
+      keep(winners[r], w);
     };
     // A transferred pair (cross-run RT pass) passed its own subset q, not the population's. For the statistics below,
     // both members keep their earlier-pass windows (RunResult::superseded), so the target-decoy population is the one
     // of that pass. Only an accepted transferred target replaces its earlier windows by its cross-run windows. Acceptance
-    // uses the fixed TRANSFER_Q, not the reporting cut: the estimates must not change with -report:q.
+    // uses the fixed TRANSFER_Q, not the reporting cut: the estimates must not change with -report:q. The areas below use
+    // the reported windows instead (area_windows), so they match the precursor report at any cut.
     const auto accepts = [&](const RunWindow& w)
     { return w.precursor < n && ! library.precursors[w.precursor].decoy && w.q_value <= TRANSFER_Q; };
     for (std::size_t r = 0; r < runs.size(); ++r)
     {
       accepted.assign(n, 0);
       for (const auto& w : runs[r].windows)
+      {
+        if (valid(w)) keep(area_windows[r], w);
         if (w.transferred && accepts(w)) accepted[w.precursor] = 1;
+      }
       for (const auto& w : runs[r].windows)
         if (! w.transferred || (w.precursor < n && accepted[w.precursor])) add(r, w);
       for (const auto& w : runs[r].superseded)
@@ -213,24 +226,28 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     }
   EntityInference::estimate(out.peptides, runs.size(), "peptide", out.inference_warnings);
   EntityInference::estimate(out.protein_groups, runs.size(), "protein", out.inference_warnings);
+  // Areas of the reported windows (area_windows), at the reporting cut. A reported window that is not evidence (a
+  // transferred target below TRANSFER_Q without an earlier window) has no entity row in its run, so no entity area.
   for (std::size_t r = 0; r < runs.size(); ++r)
-    for (const auto& [p, w] : winners[r])
+    for (const auto& [p, w] : area_windows[r])
     {
       if (w->q_value > options.peakgroup_fdr || out.global_precursor_q[p] > options.peakgroup_fdr) continue;
       const auto e = out.precursor_peptide[p], g = out.precursor_protein_group[p];
       if (e == missing) continue;
-      auto& peptide = out.peptides[e];
-      auto& pr = runRow(peptide, r);
-      pr.area += w->peak.area;
-      if (! std::isfinite(pr.area)) throw std::invalid_argument("Peptide area overflow");
-      pr.has_area = true;
+      if (auto* pr = findRow(out.peptides[e], r))
+      {
+        pr->area += w->peak.area;
+        if (! std::isfinite(pr->area)) throw std::invalid_argument("Peptide area overflow");
+        pr->has_area = true;
+      }
       // Protein and peptide reporting cuts are independent. Writers apply each entity's own q cuts.
       if (g == missing) continue;
-      auto& group = out.protein_groups[g];
-      auto& gr = runRow(group, r);
-      gr.area += w->peak.area;
-      if (! std::isfinite(gr.area)) throw std::invalid_argument("Protein area overflow");
-      gr.has_area = true;
+      if (auto* gr = findRow(out.protein_groups[g], r))
+      {
+        gr->area += w->peak.area;
+        if (! std::isfinite(gr->area)) throw std::invalid_argument("Protein area overflow");
+        gr->has_area = true;
+      }
     }
   return out;
 }
