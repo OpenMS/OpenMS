@@ -12,6 +12,7 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <nlohmann/json.hpp>
 
@@ -473,9 +474,9 @@ namespace OpenMS::OpenDIA
       }
       eligible.emplace_back(std::move(target), std::move(decoy_member));
     }
-    if (eligible.size() < 50)
+    if (eligible.size() < MIN_PAIRS)
     {
-      throw std::invalid_argument("Calibration needs at least 50 target-decoy pairs with library RT and five fragments");
+      throw std::invalid_argument("Calibration needs at least " + std::to_string(MIN_PAIRS) + " target-decoy pairs with library RT and five fragments");
     }
     std::sort(eligible.begin(), eligible.end(), [](const auto& a, const auto& b)
     {
@@ -531,6 +532,11 @@ namespace OpenMS::OpenDIA
     {
       const Member& member = panel_[by_mz_[s]];
       slots_[s] = {member.precursor_mz, member.window_low, member.window_high, member.closed};
+    }
+    for (std::size_t m = 0; m < panel_.size(); ++m)
+    {
+      const Member& member = panel_[m];
+      if (!member.is_decoy) ms1_slots_.push_back({member.precursor_mz, member.library_im, member.window_low, member.window_high, m});
     }
     member_last_rt_.resize(panel_.size());
     for (std::size_t m = 0; m < panel_.size(); ++m)
@@ -623,11 +629,79 @@ namespace OpenMS::OpenDIA
 
   void CalibrationCollector::consumeSpectrum(MSSpectrum& spectrum)
   {
-    if (spectrum.getMSLevel() != 2 || spectrum.getPrecursors().empty() || !std::isfinite(spectrum.getRT()))
+    if ((spectrum.getMSLevel() != 1 && spectrum.getMSLevel() != 2) || !std::isfinite(spectrum.getRT())) return;
+    const double rt = spectrum.getRT();
+    if (!spectrum.isSorted()) spectrum.sortByPosition();
+    mz_index_.build(spectrum);
+    if (spectrum.getMSLevel() == 1)
     {
+      const DataArrays::FloatDataArray* mobilities = nullptr;
+      if (spectrum.containsIMData())
+      {
+        const auto [index, unit] = spectrum.getIMData();
+        if (spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
+            (unit == DriftTimeUnit::VSSC || (ion_mobility_array_as_vssc_ && unit != DriftTimeUnit::CCS))) mobilities = &spectrum.getFloatDataArrays()[index];
+      }
+      const double scalar_im = spectrum.getDriftTime();
+      const bool scalar_valid = spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC && std::isfinite(scalar_im) && scalar_im > 0.0;
+      if (!ms1_rt_.empty() && rt < ms1_rt_.back()) throw std::runtime_error("Calibration requires MS1 spectra in nondecreasing RT order");
+      if (ms1_rt_.empty() || ms1_rt_.back() != rt) ms1_rt_.push_back(rt);
+      const std::size_t current = ms1_rt_.size() - 1;
+      const double search_ppm = options_.search_ppm;
+      std::exception_ptr error = nullptr;
+#pragma omp parallel for schedule(dynamic, 32) num_threads(threads_) if (threads_ > 1 && ms1_slots_.size() >= 256)
+      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(ms1_slots_.size()); ++i)
+      {
+        try
+        {
+          const Ms1Slot& slot = ms1_slots_[static_cast<std::size_t>(i)];
+          if (rt < slot.low || rt > slot.high) continue;
+          double total = 0.0, strongest = 0.0, ppm = 0.0;
+          const double target = slot.mz, half = target * search_ppm * 1e-6;
+          for (auto point = mz_index_.lowerBound(target - half); point != spectrum.end() && point->getMZ() <= target + half; ++point)
+          {
+            const double intensity = point->getIntensity();
+            if (!std::isfinite(intensity) || intensity <= 0.0) continue;
+            if (slot.im > 0.0 && (mobilities != nullptr || scalar_valid))
+            {
+              const double point_im = mobilities != nullptr ? (*mobilities)[point - spectrum.begin()] : scalar_im;
+              if (!std::isfinite(point_im) || std::fabs(point_im - slot.im) > options_.search_im) continue;
+            }
+            total += intensity;
+            if (intensity > strongest)
+            {
+              strongest = intensity;
+              ppm = (point->getMZ() - target) / target * 1e6;
+            }
+          }
+          // Each member is written by its own iteration only. A member gets an entry for every MS1 RT inside its
+          // range, so its entries are the contiguous range ms1_rt_[ms1_first ...].
+          Member& member = panel_[slot.member];
+          if (member.ms1_ppm.empty()) member.ms1_first = current;
+          if (member.ms1_first + member.ms1_ppm.size() == current + 1)
+          {
+            if (total > member.ms1_intensity.back())  // a second spectrum at the same RT
+            {
+              member.ms1_intensity.back() = static_cast<float>(total);
+              member.ms1_ppm.back() = static_cast<float>(ppm);
+            }
+          }
+          else
+          {
+            member.ms1_intensity.push_back(static_cast<float>(total));
+            member.ms1_ppm.push_back(static_cast<float>(ppm));
+          }
+        }
+        catch (...)
+        {
+#pragma omp critical(OpenDIA_CalibrationCollector_error)
+          { if (!error) error = std::current_exception(); }
+        }
+      }
+      if (error) std::rethrow_exception(error);
       return;
     }
-    const double rt = spectrum.getRT();
+    if (spectrum.getPrecursors().empty()) return;
     if (!saw_spectrum_)
     {
       first_rt_ = rt;
@@ -635,11 +709,6 @@ namespace OpenMS::OpenDIA
     }
     first_rt_ = std::min(first_rt_, rt);
     last_rt_ = std::max(last_rt_, rt);
-    if (!spectrum.isSorted())
-    {
-      spectrum.sortByPosition();
-    }
-    mz_index_.build(spectrum);
     const DataArrays::FloatDataArray* mobilities = nullptr;
     if (spectrum.containsIMData())
     {
@@ -683,6 +752,8 @@ namespace OpenMS::OpenDIA
             member.intensity.shrink_to_fit();
             member.ppm.shrink_to_fit();
             member.im.shrink_to_fit();
+            member.ms1_intensity.shrink_to_fit();
+            member.ms1_ppm.shrink_to_fit();
             member.closed = true;
             slot->closed = true;
             // Windowed pass: the member's traces are final; its stage 3 runs in the next settle batch.
@@ -1652,7 +1723,7 @@ namespace OpenMS::OpenDIA
     {
       member_of.emplace(panel_[m].id, m);
     }
-    std::vector<double> ppm_values;
+    std::vector<double> ppm_values, ms1_values;
     std::vector<std::pair<double, double>> im_pairs;
     for (auto& anchor : result.anchors)
     {
@@ -1682,6 +1753,27 @@ namespace OpenMS::OpenDIA
             result.members[member_index].ms2_intensity.push_back(member.intensity[scan][f]);
             result.members[member_index].ms2_fragment.push_back(static_cast<std::int32_t>(f));
             result.members[member_index].ms2_scan_offset.push_back(static_cast<std::int32_t>(scan) - static_cast<std::int32_t>(candidate.apex));
+          }
+        }
+      }
+      if (!member.is_decoy && !member.ms1_ppm.empty())
+      {
+        // The MS1 spectrum nearest the anchor apex in RT and its two neighbours (one at a trace end).
+        const auto rt_of = [&](std::size_t k) { return ms1_rt_[member.ms1_first + k]; };
+        const std::size_t n = member.ms1_ppm.size();
+        std::size_t apex = 0;
+        for (std::size_t k = 1; k < n; ++k)
+          if (std::fabs(rt_of(k) - candidate.rt) < std::fabs(rt_of(apex) - candidate.rt)) apex = k;
+        const std::size_t first = apex > 0 ? apex - 1 : 0;
+        const std::size_t last = std::min(n - 1, apex + 1);
+        for (std::size_t scan = first; scan <= last; ++scan)
+        {
+          if (member.ms1_intensity[scan] > 0.0f)
+          {
+            ms1_values.push_back(member.ms1_ppm[scan]);
+            result.members[member_index].ms1_ppm.push_back(member.ms1_ppm[scan]);
+            result.members[member_index].ms1_intensity.push_back(member.ms1_intensity[scan]);
+            result.members[member_index].ms1_scan_offset.push_back(static_cast<std::int32_t>(scan) - static_cast<std::int32_t>(apex));
           }
         }
       }
@@ -1745,6 +1837,22 @@ namespace OpenMS::OpenDIA
     result.rt_tolerance_s = options_.rt_sigma_multiple * result.rt_spread_s;
     result.run_span_s = last_rt_ - first_rt_;
     result.rt_tolerance_run_share = result.run_span_s > 0.0 ? result.rt_tolerance_s / result.run_span_s : 0.0;
+    result.ms1_points = ms1_values.size();
+    if (ms1_values.size() >= 50)
+    {
+      // Measured and fitted within +-search_ppm of the library m/z. A wider measurement window with a fit re-centred
+      // on the median (PLAN_MS1_REVIEW) widened the half width on every timsTOF run and lost IDs at low load: the
+      // background near the precursor is not uniform, so the fitted width depends on the window. A large offset
+      // instead marks the window as limited.
+      result.ms1_offset_ppm = median_(ms1_values);
+      result.ms1_sigma_ppm = robustSigma_(ms1_values, result.ms1_offset_ppm);
+      result.ms1_fit = fitMassTolerance_(ms1_values, options_.search_ppm, result.ms1_offset_ppm, result.ms1_sigma_ppm);
+      result.ms1_offset_ppm = result.ms1_fit.centre;
+      result.ms1_tolerance_ppm = std::max(result.ms1_fit.half_width, 0.1);
+      result.ms1_window_limited =
+        std::fabs(result.ms1_offset_ppm) + result.ms1_tolerance_ppm >= options_.search_ppm - CalibrationOptions::MS1_EDGE_MARGIN_PPM;
+      result.has_ms1 = true;
+    }
     result.ms2_points = ppm_values.size();
     if (ppm_values.size() >= 50)
     {
@@ -1936,6 +2044,10 @@ namespace OpenMS::OpenDIA
       }
     }
     out << "]},\n"
+        << "  \"ms1_mz\": {\"available\": " << (r.has_ms1 ? "true" : "false") << ", \"offset_ppm\": " << r.ms1_offset_ppm
+        << ", \"sigma_ppm\": " << r.ms1_sigma_ppm << ", \"tolerance_half_width_ppm\": " << r.ms1_tolerance_ppm << ", \"points\": " << r.ms1_points
+        << ", \"window_limited\": " << (r.ms1_window_limited ? "true" : "false") << ", \"tolerance_model\": \"signal_background_crossing\", \"signal_weights\": [" << r.ms1_fit.weights[0] << ", " << r.ms1_fit.weights[1]
+        << "], \"signal_sigmas_ppm\": [" << r.ms1_fit.sigmas[0] << ", " << r.ms1_fit.sigmas[1] << "], \"background_share\": " << r.ms1_fit.background_share << "},\n"
         << "  \"im\": {\"available\": " << (r.has_im ? "true" : "false") << ", \"intercept_vssc\": " << r.im_intercept
         << ", \"slope\": " << r.im_slope << ", \"sigma_vssc\": " << r.im_sigma << ", \"tolerance_half_width_vssc\": " << r.im_tolerance
         << ", \"points\": " << r.im_points << "}\n}\n";
@@ -1956,8 +2068,8 @@ namespace OpenMS::OpenDIA
     std::vector<Column> columns{text("precursor_id"), text("partner_precursor_id"), real("precursor_mz"), real("library_rt"),
                                 real("library_im_vssc"), boolean("is_decoy"), boolean("present"), real("candidate_rt_s"), real("candidate_im_vssc"),
                                 real("candidate_score"), real("candidate_correlation"), real("candidate_cosine"), integer("candidate_fragments"),
-                                real("anchor_q"), boolean("is_anchor"), boolean("anchor_used"), real("rt_residual_s"), floats("ms2_ppm"),
-                                floats("ms2_intensity"), ints("ms2_fragment"), ints("ms2_scan_offset")};
+                                real("anchor_q"), boolean("is_anchor"), boolean("anchor_used"), real("rt_residual_s"), floats("ms1_ppm"),
+                                floats("ms1_intensity"), ints("ms1_scan_offset"), floats("ms2_ppm"), floats("ms2_intensity"), ints("ms2_fragment"), ints("ms2_scan_offset")};
     for (std::size_t i = 0; i < rows; ++i)
     {
       const auto& m = r.members[i];
@@ -1978,10 +2090,13 @@ namespace OpenMS::OpenDIA
       columns[14].int64_values[i] = m.is_anchor;
       columns[15].int64_values[i] = m.anchor_used;
       columns[16].double_values[i] = m.rt_residual_s;
-      columns[17].float_lists[i] = m.ms2_ppm;
-      columns[18].float_lists[i] = m.ms2_intensity;
-      columns[19].int32_lists[i] = m.ms2_fragment;
-      columns[20].int32_lists[i] = m.ms2_scan_offset;
+      columns[17].float_lists[i] = m.ms1_ppm;
+      columns[18].float_lists[i] = m.ms1_intensity;
+      columns[19].int32_lists[i] = m.ms1_scan_offset;
+      columns[20].float_lists[i] = m.ms2_ppm;
+      columns[21].float_lists[i] = m.ms2_intensity;
+      columns[22].int32_lists[i] = m.ms2_fragment;
+      columns[23].int32_lists[i] = m.ms2_scan_offset;
     }
     const auto table = ArrowIOHelpers::tableOfColumns(columns, rows, 1);
     if (!table) throw std::runtime_error("Could not build the calibration table for " + path);
@@ -1995,11 +2110,11 @@ namespace OpenMS::OpenDIA
     }
     // rename() replaces an existing file in one step (also on Windows), so a failure keeps the previous sidecar.
     std::error_code error;
-    std::filesystem::rename(temporary, path, error);
+    std::filesystem::rename(to_path(temporary), to_path(path), error);
     if (error)
     {
       std::error_code ignored;
-      std::filesystem::remove(temporary, ignored);
+      std::filesystem::remove(to_path(temporary), ignored);
       throw std::runtime_error("Could not replace calibration Parquet " + path + ": " + error.message());
     }
   }
@@ -2039,6 +2154,16 @@ namespace OpenMS::OpenDIA
     if (!valid)
     {
       throw std::invalid_argument("Calibration file " + path + " has an invalid RT map or tolerance");
+    }
+    if (json.contains("ms1_mz"))
+    {
+      const auto& ms1 = json.at("ms1_mz");
+      result.ms1_offset_ppm = ms1.at("offset_ppm").get<double>();
+      result.ms1_tolerance_ppm = ms1.at("tolerance_half_width_ppm").get<double>();
+      result.ms1_points = ms1.at("points").get<std::size_t>();
+      result.ms1_window_limited = ms1.contains("window_limited") && ms1.at("window_limited").get<bool>();
+      result.has_ms1 = ms1.at("available").get<bool>() && std::isfinite(result.ms1_offset_ppm) &&
+                       std::isfinite(result.ms1_tolerance_ppm) && result.ms1_tolerance_ppm > 0.0;
     }
     const auto& ms2 = json.at("ms2_mz");
     result.ms2_offset_ppm = ms2.at("offset_ppm").get<double>();

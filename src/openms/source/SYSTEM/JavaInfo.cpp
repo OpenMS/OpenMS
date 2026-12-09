@@ -46,7 +46,7 @@ namespace OpenMS
       bp::ipstream pipe_out;
       bp::ipstream pipe_err;
       bp::child child(
-        bp::search_path(static_cast<std::string>(java_executable)),
+        bp::search_path(to_path(java_executable).native()),
         bp::args({"-version"}),
         bp::std_out > pipe_out,
         bp::std_err > pipe_err
@@ -93,7 +93,7 @@ namespace OpenMS
           static std::string path;
           if (path.empty())
           {
-            path = getenv("PATH");
+            path = PathUtils::getEnv("PATH").value_or("");
           }
           OPENMS_LOG_ERROR << "  You might need to add the Java binary to your PATH variable\n"
             << "  or use an absolute path+filename pointing to Java.\n"
@@ -112,6 +112,11 @@ namespace OpenMS
       }
       return false;
     }
+  }
+
+  std::string JavaInfo::utf8Option()
+  {
+    return "-Dfile.encoding=UTF-8";
   }
 
 } // namespace OpenMS

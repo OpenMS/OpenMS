@@ -174,10 +174,11 @@ namespace OpenMS::OpenDIA
       @brief Also collect TraceEvidence (MS1 traces and m/z errors). Off by default; the tensor is unchanged.
 
       MS1 spectra must then be passed to consumeSpectrum(); without this call they are ignored.
-      @param[in] ms1_ppm Half width of the MS1 m/z windows in ppm.
+      @param[in] ms1_ppm Half width of the MS1 m/z windows in ppm (0: no MS1 evidence, e.g. no precursor mass model).
       @param[in] core_half_width_s Half width around the apex used for the mass errors and the isotope.
+      @param[in] ms1_offset_ppm Run precursor m/z = library m/z x (1 + offset x 1e-6).
     */
-    void enableEvidence(double ms1_ppm, double core_half_width_s);
+    void enableEvidence(double ms1_ppm, double core_half_width_s, double ms1_offset_ppm = 0.0);
     /**
       @brief Also count matched b and y ions (fragment charge 1) in the isolating MS2 spectrum nearest each window apex.
 
@@ -240,7 +241,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::uint32_t> evidence_slot_of_;
     std::vector<std::uint32_t> evidence_free_;
     std::vector<std::array<std::uint16_t, 2>> byion_closed_; ///< Streaming: b/y counts kept when a window closes.
-    double ms1_ppm_ = 0.0;
+    double ms1_ppm_ = 0.0, ms1_offset_ppm_ = 0.0;
     double core_half_width_ = 0.0;
     std::vector<float> byion_mz_;                           ///< Pooled ion m/z: per sample, b ions then y ions.
     std::vector<std::array<std::uint32_t, 3>> byion_range_; ///< Per sample: first b, first y, end in byion_mz_.

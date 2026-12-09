@@ -1,0 +1,119 @@
+"""
+libcurl must find CA certificates on the system the wheel runs on.
+
+The Linux wheels are built on manylinux (AlmaLinux), whose CA bundle path is compiled
+into libcurl; on Debian/Ubuntu that file does not exist (OpenMS::CurlInit::setUpCACertificates()).
+Network-free: a local TCP server records whether a TLS ClientHello arrives, then closes
+the connection, so every request fails. A missing trust store fails with
+CURLE_SSL_CACERT_BADFILE (77): "error adding trust anchors ..." (older libcurl: "error
+setting certificate verify locations"), which the tests reject. The ClientHello shows that
+the request reached the TLS stage, i.e. it did not fail earlier for another reason (libcurl
+with OpenSSL loads the CA certificates after sending it, so it is not a proof of them). On
+systems where libcurl's built-in bundle exists, the tests pass trivially.
+"""
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+
+import pytest
+import pyopenms as oms
+
+CA_LOAD_ERROR = re.compile(r"trust anchors|Problem with the SSL CA cert|error setting certificate")
+NO_S3 = "built without S3 support"
+TLS_HANDSHAKE_RECORD = 0x16  # the content type of the first TLS record, which carries the ClientHello
+
+
+class ClosingTLSServer:
+    """Accepts connections on 127.0.0.1, records whether a TLS ClientHello arrives, and closes them."""
+
+    def __init__(self):
+        self.client_hello = threading.Event()
+        self._stop = threading.Event()
+        self._socket = socket.socket()
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen(16)
+        self._socket.settimeout(0.2)
+        self.port = self._socket.getsockname()[1]
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        while not self._stop.is_set():
+            try:
+                connection, _ = self._socket.accept()
+            except OSError:
+                continue
+            try:
+                connection.settimeout(2.0)
+                first = connection.recv(1)
+                if first and first[0] == TLS_HANDSHAKE_RECORD:
+                    self.client_hello.set()
+            except OSError:
+                pass
+            finally:
+                connection.close()
+
+    def close(self):
+        self._stop.set()
+        self._thread.join()
+        self._socket.close()
+
+
+@pytest.fixture
+def closing_server(monkeypatch):
+    # connect directly to 127.0.0.1, never through a proxy of the environment
+    for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    server = ClosingTLSServer()
+    yield server
+    server.close()
+
+
+def _load_and_check(uri, server, capfd):
+    capfd.readouterr()
+    with pytest.raises(Exception) as error:  # the server never sends a file
+        oms.MzMLFile().load(uri, oms.MSExperiment())
+    log = capfd.readouterr().err + str(error.value)
+    if NO_S3 in log:
+        pytest.skip("OpenMS was built without S3 support")
+    assert not CA_LOAD_ERROR.search(log), log
+    # the request reached the TLS stage, where libcurl loads the CA certificates (a failure there is the error above)
+    assert server.client_hello.wait(timeout=5), "no TLS ClientHello reached the server:\n" + log
+
+
+def test_https_finds_ca_certificates(closing_server, capfd):
+    _load_and_check(f"https://127.0.0.1:{closing_server.port}/run.mzML", closing_server, capfd)
+
+
+# The S3 load runs in a child process: the AWS SDK can abort the process (in the macOS wheel it currently does, see
+# OpenMS issue #11033), which would end the whole test session without its messages; the child's output shows them
+S3_LOAD = """
+import sys
+import pyopenms as oms
+try:
+    oms.MzMLFile().load(sys.argv[1], oms.MSExperiment())
+    print("LOADED", flush=True)
+except Exception as error:
+    print("EXCEPTION:", error, flush=True)
+"""
+
+
+def test_s3_finds_ca_certificates(closing_server):
+    env = dict(os.environ)
+    # dummy credentials, so that the AWS SDK does not look for any elsewhere
+    env.update(AWS_EC2_METADATA_DISABLED="true", AWS_ACCESS_KEY_ID="test", AWS_SECRET_ACCESS_KEY="test")
+    uri = f"s3://bucket/run.mzML?endpoint_override=127.0.0.1:{closing_server.port}&scheme=https&region=us-east-1"
+    result = subprocess.run([sys.executable, "-c", S3_LOAD, uri], env=env, capture_output=True, text=True, timeout=180)
+    log = result.stdout + result.stderr
+    if NO_S3 in log:
+        pytest.skip("OpenMS was built without S3 support")
+    assert result.returncode == 0, f"the S3 load ended the process (exit code {result.returncode}):\n{log}"
+    assert "EXCEPTION:" in log, log  # the server never sends a file
+    assert not CA_LOAD_ERROR.search(log), log
+    # the request reached the TLS stage, where libcurl loads the CA certificates (a failure there is the error above)
+    assert closing_server.client_hello.wait(timeout=5), "no TLS ClientHello reached the server:\n" + log

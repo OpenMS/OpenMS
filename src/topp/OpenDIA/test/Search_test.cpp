@@ -22,8 +22,10 @@
 #include <functional>
 #include <random>
 #include <initializer_list>
+#include <limits>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -274,6 +276,82 @@ int main()
     require(rows.front().id == "early", "candidates must be kept in order of RT-window end, untimed precursors last");
   }
 
+  // Per-precursor RT window: a precursor with its own narrow window sees only its peak. Neighbours in the same lane and
+  // chunk keep the search window, also when the narrow window sits between wide ones (chunk ranges not monotone).
+  {
+    OpenDIA::SearchOptions options = defaults();
+    options.rt_window_seconds = 40.0;
+    std::vector<OpenDIA::TransitionQuery> queries = {{"wide_a", 500.0, 100.0, 45.0, true}, {"narrow", 500.0, 100.0, 50.0, true},
+                                                     {"wide_b", 500.0, 100.0, 55.0, true}};
+    queries[1].rt_window_seconds = 8.0;
+    std::vector<MSSpectrum> spectra;
+    for (int i = 0; i < 100; ++i)
+    {
+      const double rt = 1.0 + i;
+      spectra.push_back(spectrum(rt, 500.0, {Peak1D(100.0, bell(rt, 30.0) + bell(rt, 50.0, 3000.0) + bell(rt, 75.0))}));
+    }
+    const auto rows = run(queries, options, spectra);
+    require(count(rows, "narrow") == 1, "the narrow window holds one peak");
+    for (const Row& row : rows)
+    {
+      if (row.id == "narrow") require(row.apex == 50.0 && row.start >= 42.0 && row.end <= 58.0, "scan outside the narrow window entered a trace");
+    }
+    require(count(rows, "wide_a") == 3 && count(rows, "wide_b") == 3, "the search window of the other precursors changed");
+    // Equal own windows give the same candidates as the search window.
+    std::vector<OpenDIA::TransitionQuery> same = queries;
+    for (auto& q : same) q.rt_window_seconds = 40.0;
+    queries[1].rt_window_seconds = 0.0;
+    require(run(same, options, spectra) == run(queries, options, spectra), "an own window equal to the search window changed the candidates");
+    // A non-finite or negative own window is rejected.
+    for (const double bad : {std::numeric_limits<double>::infinity(), -1.0})
+    {
+      queries[1].rt_window_seconds = bad;
+      bool thrown = false;
+      try
+      {
+        run(queries, options, spectra);
+      }
+      catch (const Exception::InvalidParameter&)
+      {
+        thrown = true;
+      }
+      require(thrown, "an invalid precursor RT window is rejected");
+    }
+  }
+
+  // Per-precursor RT windows across chunks (CANDIDATES_PER_CHUNK = 256) of one lane, ordered by library RT: chunk 1
+  // (RT 50 +- 40) and chunk 3 (RT 60 +- 40) contain the peak at 50 s, chunk 2 between them (own window 55 +- 1) does
+  // not. The chunk lookup must not stop at chunk 2.
+  {
+    OpenDIA::SearchOptions options = defaults();
+    options.rt_window_seconds = 40.0;
+    std::vector<OpenDIA::TransitionQuery> queries;
+    std::vector<std::string> ids;  // TransitionQuery::precursor_id is a view: the IDs must outlive the search.
+    ids.reserve(3 * 256);
+    for (const auto& [prefix, rt, own] : {std::tuple{"a", 50.0, 0.0}, std::tuple{"b", 55.0, 1.0}, std::tuple{"c", 60.0, 0.0}})
+    {
+      for (int i = 0; i < 256; ++i)
+      {
+        ids.push_back(std::string(prefix) + std::to_string(i));
+        queries.push_back({ids.back(), 500.0, 100.0, rt, true});
+        queries.back().rt_window_seconds = own;
+      }
+    }
+    std::vector<MSSpectrum> spectra;
+    for (int i = 0; i < 100; ++i)
+    {
+      const double rt = 1.0 + i;
+      spectra.push_back(spectrum(rt, 500.0, {Peak1D(100.0, bell(rt, 50.0, 3000.0))}));
+    }
+    const auto rows = run(queries, options, spectra);
+    std::size_t a = 0, b = 0, c = 0;
+    for (const Row& row : rows)
+    {
+      (row.id[0] == 'a' ? a : row.id[0] == 'b' ? b : c) += row.apex == 50.0;
+    }
+    require(a == 256 && b == 0 && c == 256, "chunks after a chunk without the scan RT were skipped");
+  }
+
   // Ion mobility: applied only when both the library and the spectrum provide 1/K0.
   {
     const std::vector<OpenDIA::TransitionQuery> queries = {{"target", 500.0, 100.0, 0.0, false, 0.80, true}, {"interferer", 500.0, 100.0, 0.0, false, 0.95, true}};
@@ -451,6 +529,30 @@ int main()
     OpenDIA::StreamSearch no_ms1(library, options);
     consume(no_ms1, spectra, [](std::uint32_t p) { return double(p); });
     for (const auto& c : no_ms1.candidates()) require(c.ms1_scans == 0 && c.ms1_area[0] == 0.0f, "MS1 evidence without ms1_evidence");
+
+    // The precursor m/z offset moves the MS1 windows: with the MS1 peaks at +10 ppm, a 2 ppm window finds them with
+    // an offset of 10 ppm and not with 0.
+    {
+      std::vector<MSSpectrum> shifted = spectra;
+      for (auto& s : shifted)
+        if (s.getMSLevel() == 1)
+          for (auto& peak : s) peak.setMZ(peak.getMZ() * (1.0 + 10e-6));
+      const auto ms1_found = [&](double offset_ppm)
+      {
+        OpenDIA::SearchOptions o = defaults();
+        o.rt_window_seconds = 15.0;
+        o.ms1_evidence = true;
+        o.ms1_tolerance_ppm = 2.0;
+        o.ms1_offset_ppm = offset_ppm;
+        OpenDIA::StreamSearch search(library, o);
+        consume(search, shifted, [](std::uint32_t p) { return double(p); });
+        bool found = false;
+        for (const auto& c : search.candidates()) found = found || (c.ms1_area[0] > 0.0f && c.ms1_scans > 0);
+        return found;
+      };
+      require(ms1_found(10.0), "MS1 peaks at +10 ppm found with an offset of 10 ppm");
+      require(!ms1_found(0.0), "MS1 peaks at +10 ppm outside a 2 ppm window without offset");
+    }
 
     // Invalid SearchLibrary input.
     OpenDIA::SearchLibrary unsorted = library;

@@ -318,11 +318,18 @@ namespace OpenMS
         return nullptr;
       }
 
-      OPENMS_LOG_INFO << (cal_db ? state_label + " (rational model, " : std::string("TIMS calibration: rational (TimsCalibration table, "))
-                      << calibrations.size() << " segment"
-                      << (calibrations.size() != 1 ? "s" : "")
-                      << " for " << (frame_to_cal.size() - 1) << " frames)"
-                      << std::endl;
+      const std::string segments = std::to_string(calibrations.size()) + " segment" + (calibrations.size() != 1 ? "s" : "")
+                                   + " for " + std::to_string(frame_to_cal.size() - 1) + " frames)";
+      if (cal_db)
+      {
+        // a calibration state of calibration.sqlite: shown like the m/z state (MzCalibrationTof2MzConverter)
+        OPENMS_LOG_INFO << state_label << " (rational model, " << segments << std::endl;
+      }
+      else
+      {
+        // The usual case: show it only with -debug. The linear fallback is logged as a warning.
+        OPENMS_LOG_DEBUG << "TIMS calibration: rational (TimsCalibration table, " << segments << std::endl;
+      }
 
       return std::make_unique<RationalScan2ImConverter>(
         std::move(calibrations), std::move(frame_to_cal));

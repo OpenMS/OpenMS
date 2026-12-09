@@ -15,6 +15,7 @@
 #include <OpenMS/CHEMISTRY/Element.h>
 #include <OpenMS/CHEMISTRY/ProteaseDB.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <map>
 
@@ -162,7 +163,7 @@ protected:
     // writing output
     //-------------------------------------------------------------
 
-    ofstream fp_out(outputfile_name.c_str());
+    ofstream fp_out(to_path(outputfile_name));
     if (out_opt == 2)
     {
       fp_out << "mass_error" << SEP << "#proteins in database" << SEP << "# tryptic peptides" << SEP << "# unique peptide weights" << SEP << "# identifiable proteins" << SEP << "average window_size" << "\n";

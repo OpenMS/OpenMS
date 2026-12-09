@@ -806,6 +806,12 @@ if(WITH_ONNX AND NOT OPENMS_USE_INSTALLED_LIBRARY)
   # 1. Tell CMake to look for the package ONLY if the switch is ON.
   if(OPENMS_USE_VCPKG)
     find_package(onnxruntime CONFIG REQUIRED)
+    # vcpkg's onnxruntimeConfig.cmake find_dependency()s nlohmann_json, which imports the target the
+    # vendored copy would otherwise add_library() again (a configure error). cmake_findExternalLibs.cmake
+    # switches to the imported target when it exists, but runs before this lookup, so check again here.
+    if(TARGET nlohmann_json::nlohmann_json AND NOT USE_EXTERNAL_JSON)
+      set(USE_EXTERNAL_JSON ON CACHE BOOL "Use an external nlohmann::json library" FORCE)
+    endif()
   else()
     find_package(ONNXRuntime REQUIRED)
   endif() 

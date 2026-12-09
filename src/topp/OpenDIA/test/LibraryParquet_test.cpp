@@ -8,17 +8,25 @@
 // OpenDIA Parquet library: PQP round trip, the automatic Parquet copy of a PQP (reuse, staleness, size threshold),
 // precursors without fragments, repeated precursor IDs and rejected inputs. Writes only below argv[1].
 #include <library/Library.h>
+#include <library/openswath/OpenSwathFormats.h>
 
+#include <OpenMS/ANALYSIS/OPENSWATH/OpenSwathLibraryIDNormalizer.h>
+#include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
+#include <OpenMS/ANALYSIS/OPENSWATH/TransitionTSVFile.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <random>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 
 using namespace OpenMS;
 using namespace OpenMS::OpenDIA;
@@ -28,7 +36,11 @@ namespace
 {
   void require(bool value, const std::string& message)
   {
-    if (!value) throw std::runtime_error(message);
+    if (!value)
+    {
+      std::cerr << "OpenDIALibraryParquet_test failed: " << message << '\n';
+      throw std::runtime_error(message);
+    }
   }
 
   bool same(double a, double b) { return std::memcmp(&a, &b, sizeof(double)) == 0; }
@@ -128,13 +140,112 @@ namespace
     lib.traml_ids = {{"1", "pep_1"}, {"3", "pep_without_fragments"}, {"2", "DECOY_pep_1"}, {"1", "pep_1_again"}};
     return lib;
   }
+
+  /**
+    Write @p tsv from the PQP @p fixture with the cases where a TSV and its PQP differ, check that readTSVLibrary gives
+    readLibrary of the PQP that TargetedFileConverter writes from @p tsv (below and above the ORDER BY limit), and
+    return that Library. The cases: shuffled rows, an IPF decoy identifying row (non-detecting) as the first row of a
+    target precursor, another precursor m/z and neutral-loss types on later rows, a precursor without library RT. With
+    peptides also: one peptide (modified sequence) on two precursors with other proteins, a peptide without proteins.
+  */
+  Library tsvParity(const fs::path& fixture, const fs::path& tsv)
+  {
+    std::size_t fixture_precursors = 0;
+    bool peptides = false;
+    {
+      OpenSwath::LightTargetedExperiment exp;
+      TransitionPQPFile().convertPQPToTargetedExperiment(fixture.string().c_str(), exp, true);
+      auto& c = exp.compounds;
+      require(c.size() >= 4, "fixture too small for the TSV cases");
+      fixture_precursors = c.size();
+      peptides = c.front().isPeptide();
+      std::mt19937 random(11079);
+      std::shuffle(exp.transitions.begin(), exp.transitions.end(), random);
+      const auto rows = [&](const std::string& id) {
+        std::vector<OpenSwath::LightTransition*> out;
+        for (auto& t : exp.transitions)
+        {
+          if (t.peptide_ref == id) out.push_back(&t);
+        }
+        return out;
+      };
+      // Later detecting rows of a precursor: another precursor m/z, neutral-loss types.
+      const auto detecting = [&](const std::string& id) {
+        auto out = rows(id);
+        std::erase_if(out, [](const auto* t) { return !t->isDetectingTransition(); });
+        return out;
+      };
+      const auto changed = std::find_if(c.begin(), c.end(), [&](const auto& x) { return detecting(x.id).size() >= 3; });
+      require(changed != c.end(), "fixture precursor with fewer than three detecting rows");
+      const auto later = detecting(changed->id);
+      later[1]->precursor_mz += 0.001;
+      later[1]->setFragmentType("b-H2O");
+      later[2]->setFragmentType("y-NH3");
+      // Missing values the PQP stores as NULL: a library intensity and a drift time.
+      later[0]->library_intensity = std::numeric_limits<double>::quiet_NaN();
+      changed->drift_time = std::numeric_limits<double>::quiet_NaN();
+      // IPF: a non-detecting decoy row as the first row of a target precursor.
+      auto ipf = *rows(c[0].id).front();
+      ipf.transition_name = "ipf_decoy_row";
+      ipf.product_mz += 1.0;
+      ipf.setDecoy(true);
+      ipf.setDetectingTransition(false);
+      ipf.setIdentifyingTransition(true);
+      exp.transitions.insert(exp.transitions.begin(), ipf);
+      c[1].rt = std::numeric_limits<double>::quiet_NaN();
+      if (peptides)
+      {
+        require(exp.proteins.size() >= 2, "peptide fixture with fewer than two proteins");
+        const auto count = [&](const std::string& sequence) {
+          return std::count_if(c.begin(), c.end(), [&](const auto& x) { return x.sequence == sequence; });
+        };
+        // Precursor 2 joins the peptide of precursor 3, with another protein.
+        require(c[2].sequence != c[3].sequence, "fixture precursors 2 and 3 share the peptide");
+        c[2].sequence = c[3].sequence;
+        c[2].protein_refs = {exp.proteins[1].id};
+        c[3].protein_refs = {exp.proteins[0].id};
+        // A peptide on one precursor without proteins: it is dropped.
+        const auto lone = std::find_if(c.begin() + 4, c.end(), [&](const auto& x) { return count(x.sequence) == 1; });
+        require(lone != c.end(), "fixture without a peptide on one precursor");
+        lone->protein_refs.clear();
+      }
+      TransitionTSVFile().convertLightTargetedExperimentToTSV(tsv.string().c_str(), exp);
+    }
+    const fs::path from_tsv = tsv.string() + ".pqp";
+    std::size_t detecting = 0;
+    {
+      OpenSwath::LightTargetedExperiment exp;
+      TransitionTSVFile().convertTSVToTargetedExperiment(tsv.string().c_str(), FileTypes::TSV, exp);
+      require(std::any_of(exp.transitions.begin(), exp.transitions.end(), [](const auto& t) { return t.getFragmentType().size() > 1; }),
+              "neutral-loss type not in the TSV");
+      require(std::any_of(exp.transitions.begin(), exp.transitions.end(), [](const auto& t) { return std::isnan(t.library_intensity); }) &&
+                std::any_of(exp.compounds.begin(), exp.compounds.end(), [](const auto& c) { return std::isnan(c.drift_time); }),
+              "NaN library intensity or drift time not in the TSV");
+      detecting = static_cast<std::size_t>(std::count_if(exp.transitions.begin(), exp.transitions.end(), [](const auto& t) { return t.isDetectingTransition(); }));
+      const auto source_ids = OpenSwathLibraryIDNormalizer::normalizeSourceIDs(exp);
+      TransitionPQPFile().convertLightTargetedExperimentToPQP(from_tsv.string().c_str(), exp, &source_ids);
+    }
+    const Library expected = readLibrary(from_tsv.string());
+    require(expected.compounds.size() + (peptides ? 1 : 0) == fixture_precursors, tsv.string() + ": precursor count");
+    require(std::none_of(expected.transitions.begin(), expected.transitions.end(), [](const auto& t) { return t.decoy; }),
+            tsv.string() + ": IPF decoy row makes a target a decoy");
+    require(std::any_of(expected.compounds.begin(), expected.compounds.end(), [](const auto& x) { return std::isnan(x.rt); }),
+            tsv.string() + ": no precursor without library RT");
+    requireEqual(expected, readTSVLibrary(tsv.string()), tsv.string());
+    requireEqual(readLibrary(from_tsv.string(), 0), readTSVLibrary(tsv.string(), 0), tsv.string() + " above the limit");
+    // The limit counts every detecting transition, also those of the peptide without proteins (dropped from the rows).
+    requireEqual(readLibrary(from_tsv.string(), detecting - 1), readTSVLibrary(tsv.string(), detecting - 1),
+                 tsv.string() + " just above the limit");
+    if (peptides) require(expected.transitions.size() < detecting, tsv.string() + ": no detecting rows dropped");
+    return expected;
+  }
 }
 
 int main(int argc, char** argv)
 {
-  if (argc < 3)
+  if (argc < 4)
   {
-    std::cerr << "usage: OpenDIALibraryParquet_test <scratch dir> <PQP fixture>\n";
+    std::cerr << "usage: OpenDIALibraryParquet_test <scratch dir> <PQP fixture> <IPF peptide PQP fixture>\n";
     return 2;
   }
   const fs::path dir = fs::path(argv[1]) / "OpenDIALibraryParquet_test";
@@ -319,6 +430,187 @@ int main(int argc, char** argv)
   requireEqual(reference, readAnyLibrary(pqp.string(), record, 0), "damaged copy");
   require(log.size() == 1 && log[0].find("wrote Parquet copy") != std::string::npos, "damaged copy not replaced");
   requireEqual(reference, readParquetLibrary(cache), "replaced copy");
+
+  // An OpenSWATH TSV reads into the Library of the PQP that TargetedFileConverter writes from that TSV, below and above
+  // the ORDER BY limit (compound fixture and IPF peptide fixture), and survives the Parquet copy the command line writes.
+  tsvParity(pqp, dir / "compounds.tsv");
+  {
+    const fs::path tsv = dir / "library_tsv.tsv";
+    const Library expected = tsvParity(argv[3], tsv);
+    // The command line's Parquet copy: the copy contract of the PQP.
+    const fs::path out = dir / "out";
+    fs::create_directories(out);
+    const std::string copy = tsv.string() + ".opendia.parquet";
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("wrote Parquet copy") != std::string::npos,
+            "TSV copy not written");
+    requireEqual(expected, readParquetLibrary(copy), "Parquet copy of the TSV");
+    const auto written = fs::last_write_time(copy);
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("reading " + copy) != std::string::npos &&
+              fs::last_write_time(copy) == written,
+            "TSV copy not reused");
+    // A different TSV with an older modification time (cp -p, rsync -t): the copy is rewritten from it.
+    const fs::path other = dir / "other.tsv";
+    {
+      std::ifstream in(tsv);
+      std::ofstream half(other, std::ios::trunc);
+      std::vector<std::string> rows;
+      for (std::string row; std::getline(in, row);) rows.push_back(row);
+      for (std::size_t i = 0; i <= rows.size() / 2; ++i) half << rows[i] << '\n';
+    }
+    fs::rename(other, tsv);
+    fs::last_write_time(tsv, written - std::chrono::hours(1));
+    const Library smaller = readTSVLibrary(tsv.string());
+    require(smaller.transitions.size() < expected.transitions.size(), "different TSV");
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("wrote Parquet copy") != std::string::npos,
+            "older replaced TSV reused the copy");
+    requireEqual(smaller, readParquetLibrary(copy), "copy of the replaced TSV");
+    // A damaged copy is replaced.
+    std::ofstream(copy, std::ios::trunc) << "damaged";
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("wrote Parquet copy") != std::string::npos,
+            "damaged TSV copy not replaced");
+    requireEqual(smaller, readParquetLibrary(copy), "replaced TSV copy");
+    // A read-only directory: the copy goes to the fallback directory and is reused from there.
+    const fs::path locked = dir / "locked_tsv";
+    fs::create_directories(locked);
+    fs::copy_file(tsv, locked / "library.tsv");
+    fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
+    if (!std::ofstream((locked / "probe").string()).good())
+    {
+      log.clear();
+      const std::string fallback = tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record);
+      const std::string name = fs::path(fallback).filename().string();
+      require(fs::path(fallback).parent_path() == out && name.starts_with("tsv.") && name.ends_with(".opendia.parquet") &&
+                fs::exists(fallback) && !fs::exists(locked / "library.tsv.opendia.parquet"),
+              "TSV copy not in the fallback directory");
+      require(log.size() == 2 && log[0].find("no Parquet copy written") != std::string::npos, "read-only TSV directory not reported");
+      requireEqual(smaller, readParquetLibrary(fallback), "fallback TSV copy");
+      log.clear();
+      require(tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record) == fallback && log.size() == 1 &&
+                log[0].find("reading " + fallback) != std::string::npos,
+              "fallback TSV copy not reused");
+      // A TSV with the same file name, size and modification time in another read-only directory gets its own fallback
+      // copy. The copy of the first TSV stays and is reused.
+      const fs::path locked2 = dir / "locked_tsv2";
+      fs::create_directories(locked2);
+      fs::copy_file(locked / "library.tsv", locked2 / "library.tsv");
+      fs::last_write_time(locked2 / "library.tsv", fs::last_write_time(locked / "library.tsv"));
+      fs::permissions(locked2, fs::perms::owner_read | fs::perms::owner_exec);
+      log.clear();
+      const std::string fallback2 = tsvParquetLibrary((locked2 / "library.tsv").string(), out.string(), record);
+      require(fallback2 != fallback && fs::path(fallback2).parent_path() == out && log.size() == 2 &&
+                log[1].find("wrote Parquet copy") != std::string::npos,
+              "fallback copy of another TSV reused");
+      log.clear();
+      require(tsvParquetLibrary((locked / "library.tsv").string(), out.string(), record) == fallback && log.size() == 1 &&
+                log[0].find("reading " + fallback) != std::string::npos,
+              "fallback copy replaced by the copy of another TSV");
+      // The same TSV through a symlinked directory: the same fallback copy (the hash takes the resolved path).
+      std::error_code link_error;
+      fs::create_directory_symlink(locked, dir / "alias", link_error);
+      if (!link_error)
+      {
+        log.clear();
+        require(tsvParquetLibrary((dir / "alias" / "library.tsv").string(), out.string(), record) == fallback &&
+                  log.size() == 1 && log[0].find("reading " + fallback) != std::string::npos,
+                "fallback copy not reused through a symlink");
+      }
+      // A TSV name of 240 bytes: the fallback name stays short, so the fallback copy is written.
+      const std::string long_name = std::string(236, 'n') + ".tsv";
+      fs::permissions(locked2, fs::perms::owner_all);
+      fs::copy_file(locked2 / "library.tsv", locked2 / long_name);
+      fs::permissions(locked2, fs::perms::owner_read | fs::perms::owner_exec);
+      log.clear();
+      const std::string long_copy = tsvParquetLibrary((locked2 / long_name).string(), out.string(), record);
+      require(fs::path(long_copy).parent_path() == out && fs::exists(long_copy), "no fallback copy for a long TSV name");
+      fs::permissions(locked2, fs::perms::owner_all);
+    }
+    fs::permissions(locked, fs::perms::owner_all);
+    // rebuild (the caller could not read the copy): a current copy is written again.
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record) == copy && log.size() == 1 && log[0].find("reading " + copy) != std::string::npos,
+            "TSV copy not current before the rebuild");
+    log.clear();
+    require(tsvParquetLibrary(tsv.string(), out.string(), record, true) == copy && log.size() == 1 &&
+              log[0].find("wrote Parquet copy") != std::string::npos,
+            "current TSV copy not rebuilt");
+    requireEqual(smaller, readParquetLibrary(copy), "rebuilt TSV copy");
+  }
+
+  // The boundary of -library:decoys predict: targets only (canonical IDs), the same from a PQP and from its TSV, and a
+  // round trip through writePQPAssays.
+  {
+    // The fixture has no decoys: mark the transitions of the first precursor as decoy. The second precursor gets an IPF
+    // decoy identifying row (non-detecting) as its first row: it stays a target without that row.
+    const fs::path with_decoys = dir / "with_decoys.pqp";
+    const fs::path with_decoys_tsv = dir / "with_decoys.tsv";
+    std::string ipf_target;
+    {
+      OpenSwath::LightTargetedExperiment exp;
+      TransitionPQPFile().convertPQPToTargetedExperiment(argv[3], exp, true);
+      for (auto& t : exp.transitions)
+      {
+        if (t.peptide_ref == exp.compounds.front().id) t.setDecoy(true);
+      }
+      ipf_target = exp.compounds[1].id;
+      auto ipf = *std::find_if(exp.transitions.begin(), exp.transitions.end(), [&](const auto& t) { return t.peptide_ref == ipf_target; });
+      ipf.transition_name = "ipf_decoy_row";
+      ipf.product_mz += 1.0;
+      ipf.setDecoy(true);
+      ipf.setDetectingTransition(false);
+      ipf.setIdentifyingTransition(true);
+      exp.transitions.insert(exp.transitions.begin(), ipf);
+      TransitionTSVFile().convertLightTargetedExperimentToTSV(with_decoys_tsv.string().c_str(), exp);
+      // The PQP that TargetedFileConverter writes from the TSV.
+      OpenSwath::LightTargetedExperiment from_tsv;
+      TransitionTSVFile().convertTSVToTargetedExperiment(with_decoys_tsv.string().c_str(), FileTypes::TSV, from_tsv);
+      const auto source_ids = OpenSwathLibraryIDNormalizer::normalizeSourceIDs(from_tsv);
+      TransitionPQPFile().convertLightTargetedExperimentToPQP(with_decoys.string().c_str(), from_tsv, &source_ids);
+    }
+    const auto targets = readLibraryTargets(with_decoys.string(), (dir / "targets_scratch.pqp").string());
+    OpenSwath::LightTargetedExperiment oracle;
+    TransitionPQPFile().convertPQPToTargetedExperiment(with_decoys.string().c_str(), oracle);
+    require(targets.decoys_dropped == 1 && targets.target_precursors + 1 == oracle.compounds.size() &&
+              targets.assays.compounds.size() == targets.target_precursors,
+            "PQP targets");
+    require(std::none_of(targets.assays.transitions.begin(), targets.assays.transitions.end(), [](const auto& t) { return t.decoy; }),
+            "PQP targets hold decoys");
+    const auto oracle_target_transitions = static_cast<std::size_t>(std::count_if(oracle.transitions.begin(), oracle.transitions.end(), [&](const auto& t) {
+      return !t.getDecoy() && t.peptide_ref != oracle.compounds.front().id;
+    }));
+    require(targets.assays.transitions.size() == oracle_target_transitions, "PQP target transitions");
+    // The TSV gives the same targets with the same IDs.
+    const auto from_text = readLibraryTargets(with_decoys_tsv.string(), (dir / "targets_scratch_tsv.pqp").string());
+    require(from_text.decoys_dropped == targets.decoys_dropped && from_text.target_precursors == targets.target_precursors &&
+              from_text.assays.compounds.size() == targets.assays.compounds.size() &&
+              from_text.assays.transitions.size() == targets.assays.transitions.size() &&
+              from_text.assays.proteins.size() == targets.assays.proteins.size(),
+            "TSV targets");
+    for (std::size_t i = 0; i < targets.assays.compounds.size(); ++i)
+    {
+      const auto& a = targets.assays.compounds[i];
+      const auto& b = from_text.assays.compounds[i];
+      require(a.id == b.id && a.sequence == b.sequence && a.charge == b.charge && a.protein_refs == b.protein_refs, "TSV target compound " + std::to_string(i));
+    }
+    for (std::size_t i = 0; i < targets.assays.transitions.size(); ++i)
+    {
+      const auto& a = targets.assays.transitions[i];
+      const auto& b = from_text.assays.transitions[i];
+      require(a.transition_name == b.transition_name && a.peptide_ref == b.peptide_ref && same(a.product_mz, b.product_mz) &&
+                same(a.library_intensity, b.library_intensity) && a.detecting == b.detecting,
+              "TSV target transition " + std::to_string(i));
+    }
+    const std::size_t transitions = targets.assays.transitions.size();
+    const std::size_t compounds = targets.assays.compounds.size();
+    auto assays = targets.assays;
+    writePQPAssays(std::move(assays), (dir / "targets_written.pqp").string());
+    const auto again = readLibraryTargets((dir / "targets_written.pqp").string(), (dir / "targets_scratch2.pqp").string());
+    require(again.decoys_dropped == 0 && again.assays.compounds.size() == compounds && again.assays.transitions.size() == transitions,
+            "writePQPAssays round trip");
+  }
 
   // An unwritable directory: the PQP is read, no copy is made.
   {

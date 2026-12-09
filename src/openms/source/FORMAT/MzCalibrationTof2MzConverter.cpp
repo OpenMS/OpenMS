@@ -555,8 +555,9 @@ namespace OpenMS
       std::string description = "MzCalibrationTof2MzConverter (MzCalibration ModelType " + types
                                 + ", per-frame temperature correction)";
       const char* label = tsf ? "TSF m/z calibration: " : "TIMS m/z calibration: ";
-      OPENMS_LOG_INFO << label << "MzCalibration table (ModelType " << types << ", "
-                      << n_frames << " frames, per-frame temperature correction)" << std::endl;
+      // The usual case: show it only with -debug. Fallbacks and missing data are logged as warnings.
+      OPENMS_LOG_DEBUG << label << "MzCalibration table (ModelType " << types << ", "
+                       << n_frames << " frames, per-frame temperature correction)" << std::endl;
       if (n_without_correction > 0 && model_types.count(2))
       {
         OPENMS_LOG_WARN << label << n_without_correction << " ModelType 2 calibration(s) "

@@ -132,6 +132,30 @@ namespace OpenMS
     return NASequence({it, it + length}, five_prime, three_prime);
   }
 
+  float NASequence::getSequenceIdentity(const NASequence& other) const
+  {
+    if (seq_.size() != other.seq_.size())
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "Cannot compare two NASequences of unequal length");
+    }
+
+    if (seq_.empty())
+    {
+      return 1.0f;
+    }
+
+    int matching = 0;
+    for (size_t i = 0; i < seq_.size(); ++i)
+    {
+      if (seq_[i] == other.seq_[i])
+      {
+        ++matching;
+      }
+    }
+    return static_cast<float>(matching) / static_cast<float>(seq_.size());
+  }
+
   EmpiricalFormula NASequence::getFormula(NASFragmentType type, Int charge) const
   {
     static const EmpiricalFormula H_form = EmpiricalFormula::hydrogen();

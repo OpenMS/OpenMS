@@ -17,6 +17,7 @@
 #include <OpenMS/FORMAT/TextFile.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 
@@ -2975,7 +2976,7 @@ namespace OpenMS
 
     // open the file only after the stream checked the identifications, so a failed check leaves no truncated file
     ofstream tab_file;
-    tab_file.open(filename, ios::out | ios::trunc);
+    tab_file.open(to_path(filename), ios::out | ios::trunc);
 
     // generate full meta data section and write to file
     MzTabMetaData meta_data = s.getMetaData();
@@ -3073,7 +3074,7 @@ namespace OpenMS
 
     // open the file only after the stream checked the identifications, so a failed check leaves no truncated file
     ofstream tab_file;
-    tab_file.open(filename, ios::out | ios::trunc);
+    tab_file.open(to_path(filename), ios::out | ios::trunc);
 
     // generate full meta data section and write to file
     MzTabMetaData meta_data = s.getMetaData();

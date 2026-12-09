@@ -65,20 +65,24 @@ SetCompressor /SOLID lzma
 ###   SCRIPT   ###
 ##################
 
-## The GUI applications (TOPPView, TOPPAS, INIFileEditor) come with the separate installer of
-## OpenMS-TOPP-GUI. It installs into the folder of this installation, which it reads, with the
+## Add-ons come with installers of their own: the GUI applications (TOPPView, TOPPAS,
+## INIFileEditor) with that of OpenMS-TOPP-GUI, MetaProSIP with that of OpenMS-MetaProSIP.
+## An add-on installer installs into the folder of this installation, which it reads, with the
 ## version, from the values InstallLocation and DisplayVersion that NsisMultiUser writes to
 ## the uninstall key below (PRODUCT_UNINST_KEY; DisplayVersion of a current-user installation
-## in "<key> (current user)"), so keep APPNAME and that key stable. It has its own uninstaller,
-## uninstall-gui.exe, which the uninstall section below runs first.
+## in "<key> (current user)"), so keep APPNAME and that key stable. It puts its own uninstaller
+## into that folder as uninstall-<add-on>.exe (uninstall-gui.exe, uninstall-metaprosip.exe),
+## which the uninstall section below runs first (ADDON_UNINSTALL_PATTERN), silently, with
+## /allusers or /currentuser and _?=<folder>: it must remove its files and nothing else.
 
 # Defines
 !define APPNAME "OpenMS"
 !define PRODUCT_NAME "${APPNAME}"
 # For the icon used by MultiUser plugin, relative to INSTDIR (installed by SEC_License)
 !define PROGEXE "OpenMS.ico"
-# The uninstaller of the GUI add-on installer, relative to INSTDIR
-!define GUI_UNINSTALL_FILENAME "uninstall-gui.exe"
+# The uninstallers of the add-on installers, relative to INSTDIR (see above); this
+# installation's own uninstaller is uninstall.exe
+!define ADDON_UNINSTALL_PATTERN "uninstall-*.exe"
 # For our own additional regkeys
 !define REGKEY "SOFTWARE\$(^Name)"
 # For AdvUninstallLog (matches default of MultiUser)
@@ -571,28 +575,41 @@ Section "-Uninstall"
     !insertmacro MUI_STARTMENU_GETFOLDER Application $StartMenuGroup
     !insertmacro MUI_UNGETLANGUAGE
 
-    ## The GUI add-on (OpenMS-TOPP-GUI) installed into this folder: remove it first, with its
-    ## own uninstaller, silently and in the mode of this installation. _?= keeps the
-    ## uninstaller in place (so ExecWait waits for it), so it is deleted afterwards.
-    ## An interactive uninstall asks first (a silent one goes ahead), and nothing is
-    ## removed here if the add-on could not be removed.
-    ${If} ${FileExists} "$INSTDIR\${GUI_UNINSTALL_FILENAME}"
-        MessageBox MB_OKCANCEL|MB_ICONINFORMATION "The OpenMS GUI add-on (TOPPView, TOPPAS, ...) installed in $INSTDIR is removed as well." /SD IDOK IDOK gui_uninstall
+    ## The add-ons installed into this folder (see the top of this script): remove them first,
+    ## each with its own uninstaller, silently and in the mode of this installation. _?= keeps
+    ## an uninstaller in place (so ExecWait waits for it), so it is deleted afterwards. An
+    ## interactive uninstall asks first (a silent one goes ahead), and nothing is removed here
+    ## if an add-on could not be removed. The folder is searched again after each add-on, so
+    ## the search never runs over files that are being deleted.
+    FindFirst $1 $2 "$INSTDIR\${ADDON_UNINSTALL_PATTERN}"
+    FindClose $1
+    ${If} $2 != ""
+        MessageBox MB_OKCANCEL|MB_ICONINFORMATION "The OpenMS add-ons installed in $INSTDIR (e.g. the GUI applications TOPPView, TOPPAS, ...) are removed as well." /SD IDOK IDOK addons_uninstall
             Abort "Uninstallation cancelled."
-        gui_uninstall:
+        addons_uninstall:
+    ${EndIf}
+    addon_next:
+        FindFirst $1 $2 "$INSTDIR\${ADDON_UNINSTALL_PATTERN}"
+        FindClose $1
+        StrCmp $2 "" addons_done
         ClearErrors
         ${If} $MultiUser.InstallMode == "AllUsers"
-            ExecWait '"$INSTDIR\${GUI_UNINSTALL_FILENAME}" /S /allusers _?=$INSTDIR' $0
+            ExecWait '"$INSTDIR\$2" /S /allusers _?=$INSTDIR' $0
         ${Else}
-            ExecWait '"$INSTDIR\${GUI_UNINSTALL_FILENAME}" /S /currentuser _?=$INSTDIR' $0
+            ExecWait '"$INSTDIR\$2" /S /currentuser _?=$INSTDIR' $0
         ${EndIf}
         ${If} ${Errors}
         ${OrIf} $0 != 0
-            MessageBox MB_OK|MB_ICONSTOP "The OpenMS GUI add-on in $INSTDIR could not be removed (${GUI_UNINSTALL_FILENAME}, exit code $0). OpenMS was not uninstalled; remove the add-on first, then uninstall OpenMS again." /SD IDOK
-            Abort "Uninstalling the OpenMS GUI add-on failed."
+            MessageBox MB_OK|MB_ICONSTOP "The OpenMS add-on in $INSTDIR with the uninstaller $2 could not be removed (exit code $0). OpenMS was not uninstalled; remove the add-on first, then uninstall OpenMS again." /SD IDOK
+            Abort "Uninstalling an OpenMS add-on ($2) failed."
         ${EndIf}
-        Delete "$INSTDIR\${GUI_UNINSTALL_FILENAME}"
-    ${EndIf}
+        Delete "$INSTDIR\$2"
+        ${If} ${FileExists} "$INSTDIR\$2"
+            MessageBox MB_OK|MB_ICONSTOP "$INSTDIR\$2 could not be deleted after removing its add-on. OpenMS was not uninstalled; delete it, then uninstall OpenMS again." /SD IDOK
+            Abort "Deleting $2 failed."
+        ${EndIf}
+        Goto addon_next
+    addons_done:
 
     ## undo changes to PATH
     ${If} $MultiUser.InstallMode == "AllUsers"

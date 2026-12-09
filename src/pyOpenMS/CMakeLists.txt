@@ -601,6 +601,14 @@ else()
   # arrow_zerocopy.cpp uses Arrow C++ API (ExportSchema, ImportRecordBatch, etc.)
   # for zero-copy Table conversion between C++ and PyArrow.
   target_link_libraries(_arrow_zerocopy PRIVATE ${OPENMS_ARROW_TARGET})
+  # A static Arrow on macOS: export only the module's init function. Otherwise the
+  # weak definitions of the Arrow copy linked here (inline functions, template
+  # instances) would be exported, and dyld merges those by name with pyarrow's Arrow,
+  # another version, in the same process (see the AWS SDK note in
+  # src/openms/CMakeLists.txt, #11033). Nothing links against an extension module.
+  if(APPLE AND OPENMS_ARROW_TARGET STREQUAL "Arrow::arrow_static")
+    target_link_options(_arrow_zerocopy PRIVATE "LINKER:-exported_symbol,_PyInit__arrow_zerocopy")
+  endif()
 
   # --------------------------------------------------------------------------
   # Aggregate compile target
@@ -638,11 +646,14 @@ else()
   # Addon files
   _copy_assets("${PROJECT_SOURCE_DIR}/pyopenms/addons/" "*.py" "${PYOPENMS_BUILD_DIR}/pyopenms/addons/")
 
-  # Copy share data if requested and directory exists
+  # Copy share data if requested and directory exists. The PeptDeep ONNX models (~22 MB) are left
+  # out: pyopenms/_peptdeep_models.py downloads them on first use into a per-user cache, checked
+  # against the SHA256s of models/peptdeep_models.tsv, which is copied.
   if(NOT NO_SHARE AND DEFINED OPENMS_SHARE_DIR AND EXISTS "${OPENMS_SHARE_DIR}")
     file(MAKE_DIRECTORY ${PYOPENMS_BUILD_DIR}/pyopenms/share)
     file(COPY ${OPENMS_SHARE_DIR} DESTINATION ${PYOPENMS_BUILD_DIR}/pyopenms/share
-        PATTERN "examples" EXCLUDE)
+        PATTERN "examples" EXCLUDE
+        PATTERN "*.onnx" EXCLUDE)
   endif()
 
   # --------------------------------------------------------------------------

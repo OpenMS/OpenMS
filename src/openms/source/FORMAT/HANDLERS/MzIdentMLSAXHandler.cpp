@@ -13,6 +13,7 @@
 #include <OpenMS/FORMAT/HANDLERS/MzIdentMLProteinDetection.h>
 #include <OpenMS/FORMAT/HANDLERS/XMLHandler.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
@@ -853,7 +854,12 @@ namespace OpenMS::Internal
           xmlCtxtReadFile(parser.get(), file.c_str(), nullptr, XML_PARSE_NONET | XML_PARSE_NO_XXE | XML_PARSE_NOENT | XML_PARSE_HUGE), xmlFreeDoc);
         if (exception)
         {
-          std::rethrow_exception(exception);
+          try { std::rethrow_exception(exception); }
+          catch (const Exception::InvalidMetaValueName& e)
+          {
+            // a meta value name of the document (of a userParam) that OpenMS does not accept: name the file
+            throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, file, e.what());
+          }
         }
         if (!parser->wellFormed)
         {
@@ -877,13 +883,19 @@ namespace OpenMS::Internal
      */
     void MzIdentMLSAXHandler::readMzIdentMLFile(const std::string& mzid_file)
     {
-      // Test to see if the file is ok.
-      struct stat fileStatus;
-
       xml_handler_ = make_unique<XMLHandler>(mzid_file, schema_version_);
 
+      // Test to see if the file is ok.
       errno = 0;
-      if (stat(mzid_file.c_str(), &fileStatus) == -1) // ==0 ok; ==-1 error
+#ifdef OPENMS_WINDOWSPLATFORM
+      // by its UTF-16 name: stat() would read the UTF-8 name in the ANSI code page
+      struct _stat64 file_status;
+      const int stat_result = _wstat64(to_path(mzid_file).c_str(), &file_status);
+#else
+      struct stat file_status;
+      const int stat_result = stat(mzid_file.c_str(), &file_status);
+#endif
+      if (stat_result == -1) // ==0 ok; ==-1 error
       {
         if (errno == ENOENT) // errno declared by include file errno.h
         {

@@ -265,7 +265,10 @@ repair-wheel-command = [
 # Build for Apple Silicon (ARM64) only - x86_64 would need separate OpenMS build
 archs = ["arm64"]
 
-# Install dependencies via Homebrew
+# Install dependencies via Homebrew, for a local cibuildwheel run. The wheel workflow
+# replaces this (CIBW_BEFORE_ALL_MACOS) and takes static dependencies from vcpkg instead,
+# as for Linux and Windows: the Homebrew dylibs that delocate bundles break S3 when pyarrow
+# is loaded too (#11033).
 before-all = [
     "brew install cmake ninja boost eigen libxml2 sqlite apache-arrow libomp",
 ]
@@ -280,14 +283,11 @@ repair-wheel-command = [
 CMAKE_PREFIX_PATH = "$(brew --prefix):$(brew --prefix libomp):$(brew --prefix libxml2)"
 # Must match CIBW_ENVIRONMENT in the wheel workflow, which overrides this whole table.
 # Lowering it alone ships a wheel that installs on an older macOS and then fails in dyld:
-# the dependencies bundled into the wheel come from Homebrew, whose bottles are built for
-# the runner's macOS. Lowering the floor means building those dependencies for the lower
-# target too -- either on a runner of that macOS, or by building them from source with
-# vcpkg, as the desktop builds do, under a triplet that sets VCPKG_OSX_DEPLOYMENT_TARGET;
-# the runner stops mattering once one does. None of the macOS triplets in
-# vcpkg-overlays/triplets set it today, so that route needs a new triplet rather than an
-# edit to arm64-osx-dynamic-sysroot, which the desktop preset already builds against.
-# tools/ci/check_macos_wheel_target.py enforces that the tag and the binaries agree.
+# the dependencies must be built for the lower target too. In the wheel workflow they come
+# from vcpkg's overlay triplet arm64-osx-static-release, whose VCPKG_OSX_DEPLOYMENT_TARGET
+# has to move with this value; libomp still comes from Homebrew, whose bottles are built
+# for the runner's macOS. tools/ci/check_macos_wheel_target.py enforces that the tag and
+# the binaries agree.
 MACOSX_DEPLOYMENT_TARGET = "15.0"
 
 [tool.cibuildwheel.windows]

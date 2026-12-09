@@ -66,6 +66,7 @@
 #include <OpenMS/FORMAT/GzipIfstream.h>
 #include <OpenMS/FORMAT/Bzip2Ifstream.h>
 #include <OpenMS/FORMAT/ZipIfstream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #ifdef WITH_OPENTIMS
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
@@ -513,7 +514,7 @@ namespace OpenMS
     std::string decompressed_preview;
 
     // test whether the file is compressed (bzip2, gzip, or zip)
-    ifstream compressed_file(filename.c_str());
+    ifstream compressed_file(to_path(filename));
     char bz[4] = {};
     compressed_file.read(bz, 4);
     char g1 = 0x1f;

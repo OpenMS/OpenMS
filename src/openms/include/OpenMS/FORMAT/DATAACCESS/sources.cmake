@@ -13,6 +13,7 @@ set(sources_list_h
   MSDataWritingConsumer.h
   MobilogramParquetConsumer.h
   NoopMSDataConsumer.h
+  S3InputSource.h
   SiriusFragmentAnnotation.h
   SwathFileConsumer.h
   XIPMParquetConsumer.h
@@ -29,7 +30,8 @@ source_group("Header Files\\OpenMS\\FORMAT\\DATAACCESS" FILES ${sources_h})
 
 set(OpenMS_sources_h ${OpenMS_sources_h} ${sources_h})
 
-### HTTPInputSource.h and S3InputSource.h are internal byte sources (like FORMAT/CompressedInputSource.h): private
-### headers, for XMLFile and IndexedMzMLDecoder in libOpenMS.
-source_group("Header Files\\OpenMS\\FORMAT\\DATAACCESS" FILES ${directory}/HTTPInputSource.h ${directory}/S3InputSource.h)
-set(OpenMS_private_headers ${OpenMS_private_headers} ${directory}/HTTPInputSource.h ${directory}/S3InputSource.h)
+### HTTPInputSource.h is an internal byte source (like FORMAT/CompressedInputSource.h): a private header, for XMLFile
+### and IndexedMzMLDecoder in libOpenMS. S3InputSource.h is public for S3InputSource::finalize(), which programs that read
+### S3 URIs call on Windows (TOPPBase, pyOpenMS).
+source_group("Header Files\\OpenMS\\FORMAT\\DATAACCESS" FILES ${directory}/HTTPInputSource.h)
+set(OpenMS_private_headers ${OpenMS_private_headers} ${directory}/HTTPInputSource.h)

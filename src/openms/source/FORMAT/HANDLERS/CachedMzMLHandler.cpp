@@ -11,6 +11,7 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 namespace OpenMS::Internal
 {
@@ -50,7 +51,7 @@ namespace OpenMS::Internal
 
   void CachedMzMLHandler::writeMemdump(const MapType& exp, const std::string& out) const
   {
-    std::ofstream ofs(out.c_str(), std::ios::binary);
+    std::ofstream ofs(to_path(out), std::ios::binary);
     Size exp_size = exp.size();
     Size chrom_size = exp.getChromatograms().size();
     int file_identifier = CACHED_MZML_FILE_IDENTIFIER;
@@ -77,7 +78,7 @@ namespace OpenMS::Internal
 
   void CachedMzMLHandler::readMemdump(MapType& exp_reading, const std::string& filename) const
   {
-    std::ifstream ifs(filename.c_str(), std::ios::binary);
+    std::ifstream ifs(to_path(filename), std::ios::binary);
     if (ifs.fail())
     {
       if (!File::exists(filename))
@@ -146,7 +147,7 @@ namespace OpenMS::Internal
 
   void CachedMzMLHandler::createMemdumpIndex(const std::string& filename)
   {
-    std::ifstream ifs(filename.c_str(), std::ios::binary);
+    std::ifstream ifs(to_path(filename), std::ios::binary);
     if (ifs.fail())
     {
       if (!File::exists(filename))

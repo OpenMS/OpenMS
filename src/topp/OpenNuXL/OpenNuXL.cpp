@@ -87,6 +87,7 @@
 
 #include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <boost/regex.hpp>
 #include <boost/math/distributions/binomial.hpp>
@@ -2622,7 +2623,7 @@ protected:
     {
       // output ambiguous masses
       ofstream of;
-      of.open(debug_file);
+      of.open(to_path(debug_file));
       of << "Ambiguous residues (+adduct) masses that exactly match to other masses." << endl;
       of << "Total\tResidue\tAdduct" << endl;
       for (auto& m : aa_plus_adduct_mass)
@@ -3375,7 +3376,7 @@ protected:
 
 #ifdef DEBUG_OpenNuXL
     ofstream dist_file;
-    dist_file.open(inputPath_() + ".fragment_dist.csv");
+    dist_file.open(to_path(inputPath_() + ".fragment_dist.csv"));
     dist_file << "m/z\tfragments" << "\n";
     for (double mz = 0; mz < 2500.0; mz+=0.03)
     {

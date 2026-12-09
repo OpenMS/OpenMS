@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/OMSFile.h>
 #include <OpenMS/FORMAT/OMSFileLoad.h>
 #include <OpenMS/FORMAT/OMSFileStore.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 
@@ -57,7 +58,7 @@ namespace OpenMS
   void OMSFile::exportToJSON(const std::string& filename_in, const std::string& filename_out)
   {
     OpenMS::Internal::OMSFileLoad helper(filename_in, log_type_);
-    ofstream output(filename_out.c_str());
+    ofstream output(to_path(filename_out));
     if (output.is_open())
     {
       helper.exportToJSON(output);

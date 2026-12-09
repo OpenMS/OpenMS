@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
 #include <OpenMS/FORMAT/QPXIdentity.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
@@ -383,12 +384,12 @@ namespace OpenMS::OpenDIA
       collector.finish();
       flush(true);
       if (!stream.close()) throw std::runtime_error("XIPM export: cannot write " + temporary);
-      std::filesystem::rename(temporary, options.path);
+      std::filesystem::rename(to_path(temporary), to_path(options.path));
     }
     catch (...)
     {
       std::error_code ignored;
-      std::filesystem::remove(temporary, ignored);
+      std::filesystem::remove(to_path(temporary), ignored);
       throw;
     }
   }

@@ -11,6 +11,7 @@
 
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/DATASTRUCTURES/DateTime.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
@@ -345,7 +346,7 @@ bool ConsensusMapArrowIO::exportToParquet(
   // 1. Create output directory
   try
   {
-    std::filesystem::create_directories(std::string(directory));
+    std::filesystem::create_directories(to_path(directory));
   }
   catch (const std::filesystem::filesystem_error& e)
   {
