@@ -42,9 +42,11 @@ namespace OpenMS
     instrument configuration, data processing and source file, source files with their checksum, file format and
     native ID format, the file content as spectrum type CV terms, OpenMS and the instrument's software with their CV
     terms, the instrument model and the conversion by OpenMS as the data processing). The run id is the experiment's
-    identifier, else the base name of the first source file. The run start time is written only if its time zone is
-    known (the original timestamp kept as meta value "mzml_start_time_stamp", with 'Z' or an offset), as DateTime
-    has none. Not written (yet), with a warning: other data arrays,
+    identifier, else the base name of the first source file. The run (with its id and start time) is written only for
+    an experiment with a source file: the schema requires the run to reference one, and the run is optional. The run
+    start time is written only if its time zone is known (the original timestamp kept as meta value
+    "mzml_start_time_stamp", with 'Z' or an offset), as DateTime has none. Not written (yet), with a warning: other
+    data arrays,
     activation methods and energies, and chromatograms; without one: scan windows and instrument metadata. An
     experiment with a per-peak ion mobility array is refused (Exception::IllegalArgument), as storing it without one
     would change what its peaks are.

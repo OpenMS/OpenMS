@@ -113,6 +113,19 @@ std::string member(const std::string& text, const std::string& key)
   return "";
 }
 
+/// Whether the run of the archive text @p text meets the required properties of the mzPeak 0.9.0 schema (ms_run.json):
+/// the run is optional, and if it is written it has its id and the three default references
+bool runMeetsSchema(const std::string& text)
+{
+  const std::string run = member(text, "run");
+  if (run.empty()) { return text.rfind("\"run\":") == std::string::npos; } // (absent, not unparsable)
+  for (const std::string key : {"id", "default_instrument_id", "default_data_processing_id", "default_source_file_id"})
+  {
+    if (run.find("\"" + key + "\":") == std::string::npos) { return false; }
+  }
+  return true;
+}
+
 START_TEST(MzPeakFile, "$Id$")
 
 /////////////////////////////////////////////////////////////
@@ -455,6 +468,7 @@ START_SECTION([EXTRA] store(): the run with the id and default references the mz
   with_source.getSourceFiles() = {source};
   file.store(tmp, with_source);
   std::string text = archiveText(tmp);
+  TEST_TRUE(runMeetsSchema(text))
   std::string run = member(text, "run");
   TEST_TRUE(run.find("\"id\":\"sample_01\"") != std::string::npos)
   TEST_TRUE(run.find("\"default_instrument_id\":0") != std::string::npos)
@@ -478,20 +492,38 @@ START_SECTION([EXTRA] store(): the run with the id and default references the mz
   // an identifier is the id
   with_source.setIdentifier("my_run");
   file.store(tmp, with_source);
+  TEST_TRUE(runMeetsSchema(archiveText(tmp)))
   TEST_TRUE(member(archiveText(tmp), "run").find("\"id\":\"my_run\"") != std::string::npos)
-  // a run without a source file: a fixed id, and no default source file (there is none to point at)
+  // a run without a source file: the run is left out (default_source_file_id would have nothing to point at, and the
+  // run is optional), the lists are still written. A populated experiment, as an in-memory PeakMap would be, with and
+  // without an identifier and a start time.
   PeakMap no_source = reference;
   no_source.setIdentifier("");
   no_source.getSourceFiles().clear();
+  no_source.setDateTime(DateTime());
+  TEST_TRUE(no_source.getNrSpectra() > 0)
   file.store(tmp, no_source);
-  run = member(archiveText(tmp), "run");
-  TEST_TRUE(run.find("\"id\":\"run\"") != std::string::npos)
-  TEST_TRUE(run.find("\"default_instrument_id\":0") != std::string::npos)
-  TEST_EQUAL(run.find("\"default_source_file_id\""), std::string::npos)
+  text = archiveText(tmp);
+  TEST_TRUE(runMeetsSchema(text))
+  TEST_EQUAL(text.rfind("\"run\":"), std::string::npos)
+  TEST_TRUE(member(text, "instrument_configuration_list").find("\"id\":0") != std::string::npos)
+  TEST_TRUE(member(text, "data_processing_method_list").find("\"id\":\"OpenMS_conversion\"") != std::string::npos)
+  file.load(tmp, exp);
+  TEST_EQUAL(exp.getNrSpectra(), no_source.getNrSpectra())
+  no_source.setIdentifier("my_run");
+  DateTime zoned;
+  zoned.set("2021-10-08T16:01:31");
+  no_source.setDateTime(zoned);
+  no_source.setMetaValue("mzml_start_time_stamp", "2021-10-08T16:01:31Z");
+  file.store(tmp, no_source);
+  text = archiveText(tmp);
+  TEST_TRUE(runMeetsSchema(text))
+  TEST_EQUAL(text.rfind("\"run\":"), std::string::npos)
   // the instrument model as its CV term, read back as the instrument name
   PeakMap with_model = reference;
   with_model.getInstrument().setName("LTQ Orbitrap");
   file.store(tmp, with_model);
+  TEST_TRUE(runMeetsSchema(archiveText(tmp)))
   TEST_TRUE(member(archiveText(tmp), "instrument_configuration_list").find("\"accession\":\"MS:1000449\"") != std::string::npos)
   file.load(tmp, exp);
   TEST_STRING_EQUAL(exp.getInstrument().getName(), "LTQ Orbitrap")
@@ -502,6 +534,7 @@ START_SECTION([EXTRA] store(): the run with the id and default references the mz
   timed.setDateTime(start);
   timed.setMetaValue("mzml_start_time_stamp", "2021-10-08T16:01:31.867-07:00");
   file.store(tmp, timed);
+  TEST_TRUE(runMeetsSchema(archiveText(tmp)))
   TEST_TRUE(member(archiveText(tmp), "run").find("\"start_time\":\"2021-10-08T16:01:31.867-07:00\"") != std::string::npos)
   timed.setMetaValue("mzml_start_time_stamp", "2020-01-01T00:00:00Z");
   file.store(tmp, timed);

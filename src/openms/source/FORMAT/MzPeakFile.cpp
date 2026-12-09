@@ -987,7 +987,8 @@ namespace OpenMS
     }
 
     /// The id of the run: the identifier of @p exp, else the base name of its first source file without the extension,
-    /// else "run" (the schema requires one; MzMLHandler does not keep the id of the mzML run)
+    /// else "run" (for a source file without a name; the schema requires an id, and MzMLHandler does not keep the id of
+    /// the mzML run)
     std::string runId(const PeakMap& exp)
     {
       if (!exp.getIdentifier().empty()) { return exp.getIdentifier(); }
@@ -1048,16 +1049,20 @@ namespace OpenMS
       };
       json::object root;
       // The run block. The mzPeak 0.9.0 schema requires its id and the default instrument configuration, data
-      // processing and source file references, which point into the lists written below.
-      json::object run;
-      run["id"] = runId(exp);
-      run["default_instrument_id"] = 0;
-      run["default_data_processing_id"] = "OpenMS_conversion";
-      // (a run without a source file has nothing to point at, and the schema has no value for that case yet)
-      if (!exp.getSourceFiles().empty()) { run["default_source_file_id"] = "sf0"; }
-      const std::string start = startTime(exp);
-      if (!start.empty()) { run["start_time"] = start; }
-      root["run"] = run;
+      // processing and source file references, which point into the lists written below. Without a source file there
+      // is nothing for default_source_file_id to point at (the spec has no value for that case yet), so the run block,
+      // which is optional in 0.9.0, is left out rather than written in a form that fails validation.
+      if (!exp.getSourceFiles().empty())
+      {
+        json::object run;
+        run["id"] = runId(exp);
+        run["default_instrument_id"] = 0;
+        run["default_data_processing_id"] = "OpenMS_conversion";
+        run["default_source_file_id"] = "sf0";
+        const std::string start = startTime(exp);
+        if (!start.empty()) { run["start_time"] = start; }
+        root["run"] = run;
+      }
       json::array source_files;
       Size k = 0;
       for (const SourceFile& sf : exp.getSourceFiles())
