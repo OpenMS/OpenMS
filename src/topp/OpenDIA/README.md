@@ -9,7 +9,7 @@ or external identifications are used.
 OpenDIA -in run1.raw run2.raw ... -lib library.pqp [-library:scoring_lib library12.pqp] -out_dir results -threads 8
 ```
 
-The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `calibration`, `extraction`, `scoring`, and `report` TOPP sections. Shared OpenMS options such as `-debug`, `-threads`, `-log`, and `-no_progress` remain at the top level. Resource-heavy and experimental controls are marked advanced and stay out of the normal parameter view, while remaining available in the generated INI and extended help.
+The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `calibration`, `extraction`, `scoring`, `report`, and `ipf` TOPP sections. Shared OpenMS options such as `-debug`, `-threads`, `-log`, and `-no_progress` remain at the top level. Resource-heavy and experimental controls are marked advanced and stay out of the normal parameter view, while remaining available in the generated INI and extended help.
 
 ### Several runs at the same time
 
@@ -156,14 +156,15 @@ for prediction once (`-fasta_library:library_cache`, default `out_dir`). `-fasta
 Caveat: the survey uses the same runs as the analysis. Selection by max(target, decoy) keeps a null pair's target and
 decoy exchangeable, and this behavior is checked on entrapment data.
 
-**Library format.** `-lib` and `-library:scoring_lib` take a PQP or an OpenDIA Parquet library (`.parquet`). A PQP of at least
+**Library format.** `-lib` and `-library:scoring_lib` take a PQP or an OpenDIA Parquet library (`.parquet`); `-lib` also
+takes an OpenSWATH TSV library, which is read into a Parquet copy that is the library from then on. A PQP of at least
 100,000 fragments is converted once, without any option: `<stem>.opendia.parquet` is written next to it (temporary name,
 then rename) and later runs read it instead while the PQP keeps its size and modification time. If the directory is
 not writable the PQP is read each run. Both formats give the same in-memory library, so results are byte-identical.
 The Parquet file (schema version 1, zstd) has one row per fragment in library order: precursor index, ID, TRAML_ID,
 decoy, m/z, charge, library RT and 1/K0, sequence, proteins, transition ID, product m/z, intensity, ion type, ordinal,
 charge and intensity rank within the precursor; precursors without fragments are one row without a fragment.
-`-library:decoys predict` still needs a PQP.
+`-library:decoys predict` still needs a PQP or an OpenSWATH TSV.
 
 **Library memory.** Parquet inputs and valid automatic caches are decoded one row group at a time into a compact
 analysis table. Search fragments retain only m/z, intensity and the numeric transition ID. Precursor IDs and protein
@@ -192,6 +193,8 @@ areas are unchanged by the export layer.
 | `precursor_matrix.tsv` | Target precursor raw MS2 areas passing both run and global peak-group cuts |
 | `peptides.tsv`, `peptide_matrix.tsv` | Modified-sequence evidence and target peptide quantities, with charge states collapsed |
 | `protein_groups.tsv`, `protein_group_matrix.tsv` | Protein-group evidence and target protein-group quantities |
+| `peptidoforms.tsv`, `peptidoform_matrix.tsv`, with `-ipf:enable` | Inferred peptidoforms (site localization of the `-ipf:modifications`) and their quantities |
+| `failed_runs.tsv` | One line per run that was skipped, with the reason (only the header when every run was analysed) |
 | `<run>.calibration.parquet` | Full calibration sidecar with model metadata and one row per calibration panel member |
 | `parameters.ini` | Effective CLI parameters, including libraries, seed, threads and reporting cuts |
 | `<run>.xipm`, with `-report:peakmaps_out` | Optional measured MS1/MS2 peak maps for visualization |
@@ -295,16 +298,17 @@ the same module directories, with no `OpenDIA` prefix on header or implementatio
 
 | Module | Files |
 | --- | --- |
-| `workflow/` | `Workflow`, `FastaWorkflow` |
+| `workflow/` | `Workflow`, `FastaWorkflow`, `CrossRunRT`, `RunPool`, `RunLog`, `RunDataError`, `SurveyModel` |
 | `library/` | `Library`, `LibraryParquet` |
 | `library/openswath/` | `OpenSwathFormats` (the OpenSWATH file-format boundary: TSV and PQP reader/writer) |
 | `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `Preparation`, `FastaLibrary` |
 | `io/` | `SpectrumCache`, `PeakMapExport` |
-| `results/` | `Annotations`, `Quantification`, `QpxExport`, `ReportExport` |
+| `results/` | `Annotations`, `EntityInference`, `Quantification`, `QpxExport`, `ReportExport` |
 | `calibration/` | `Calibration`, `RTMap`, `RTRefine` |
-| `extraction/` | `Search`, `Traces`, `FragmentGrid`, `PeakPicker`, `MzIndex` |
+| `extraction/` | `Search`, `Traces`, `FragmentGrid`, `IonGrid`, `PeakPicker`, `MzIndex`, `ParallelSort` |
 | `features/` | `PeakFeatures`, `Interference` |
 | `scoring/` | `Scorer`, `GBM` |
+| `ipf/` | `Peptidoforms`, `Evidence`, `Inference`, `RunInference`, `CrossRun`, `Report` |
 
 Includes are qualified relative to `include/`, for example `#include <extraction/Search.h>` and
 `#include <library/Library.h>`. Header-only components and implementations without a separate header remain in
