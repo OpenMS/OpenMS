@@ -916,6 +916,49 @@ START_SECTION([EXTRA] load with restricted MS levels)
 }
 END_SECTION
 
+START_SECTION([EXTRA] load with the peaks of chosen MS levels skipped)
+{
+  // the spectra of a skipped level as with fill data off, the others as in a full load; all in file order
+  const std::string file_name = OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML");
+  PeakMap full, no_peaks;
+  MzMLFile file;
+  file.load(file_name, full);
+  file.getOptions().setFillData(false);
+  file.load(file_name, no_peaks);
+  Size ms1_with_peaks = 0, ms2 = 0;
+  for (const MSSpectrum& s : full)
+  {
+    ms1_with_peaks += s.getMSLevel() == 1 && !s.empty();
+    ms2 += s.getMSLevel() == 2;
+  }
+  TEST_EQUAL(ms1_with_peaks > 0 && ms2 > 0, true)
+  for (const Int skipped : {1, 2})
+  {
+    MzMLFile skipping;
+    skipping.getOptions().setSkipPeaksMSLevels({skipped});
+    PeakMap exp;
+    skipping.load(file_name, exp);
+    // ... and streamed
+    PeakMap streamed;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&streamed](MSSpectrum& s) { streamed.addSpectrum(s); });
+    skipping.transform(file_name, &consumer);
+    TEST_EQUAL(exp.size(), full.size())
+    TEST_EQUAL(streamed.size(), full.size())
+    ABORT_IF(exp.size() != full.size() || streamed.size() != full.size())
+    for (Size i = 0; i < full.size(); ++i)
+    {
+      const MSSpectrum& expected = Int(full[i].getMSLevel()) == skipped ? no_peaks[i] : full[i];
+      TEST_EQUAL(exp[i] == expected, true)
+      TEST_EQUAL(streamed[i] == expected, true)
+    }
+    TEST_EQUAL(exp.getNrChromatograms(), full.getNrChromatograms()) // chromatograms are not affected
+    ABORT_IF(exp.getNrChromatograms() != full.getNrChromatograms())
+    for (Size i = 0; i < full.getNrChromatograms(); ++i) { TEST_EQUAL(exp.getChromatogram(i) == full.getChromatogram(i), true) }
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] load with restricted RT range)
 {
   MzMLFile file;
@@ -2429,7 +2472,7 @@ START_SECTION(([EXTRA] load() of an indexed file in parallel, with and without f
   TEST_EQUAL(MzMLFile().hasIndex(indexed_file), true)
   TEST_EQUAL(File::fileSize(indexed_file) > 4 * (1 << 20), true) // enough for several parallel parts
 
-  std::vector<std::pair<std::string, PeakFileOptions>> cases(6);
+  std::vector<std::pair<std::string, PeakFileOptions>> cases(7);
   cases[0].first = "no filter";
   cases[1].first = "MS1";
   cases[1].second.addMSLevel(1);
@@ -2443,6 +2486,8 @@ START_SECTION(([EXTRA] load() of an indexed file in parallel, with and without f
   cases[5].second.addMSLevel(2);
   cases[5].second.setRTRange(DRange<1>(DPosition<1>(150.0), DPosition<1>(450.0)));
   cases[5].second.setMZRange(DRange<1>(DPosition<1>(300.0), DPosition<1>(600.0)));
+  cases[6].first = "MS1 peaks skipped";
+  cases[6].second.setSkipPeaksMSLevels({1});
 
   auto load = [&](const PeakFileOptions& options, [[maybe_unused]] int threads)
   {
@@ -2473,6 +2518,11 @@ START_SECTION(([EXTRA] load() of an indexed file in parallel, with and without f
   // the filters do filter
   TEST_EQUAL(load(cases[1].second, 4).size(), 60)
   TEST_EQUAL(load(cases[2].second, 4).size(), 180)
+  const MSExperiment skipped = load(cases[6].second, 4);
+  TEST_EQUAL(skipped.size(), 240)
+  Size with_peaks = 0;
+  for (const MSSpectrum& s : skipped) { with_peaks += !s.empty(); }
+  TEST_EQUAL(with_peaks, 180)
 }
 END_SECTION
 

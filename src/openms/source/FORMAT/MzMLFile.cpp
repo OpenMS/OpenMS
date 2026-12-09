@@ -432,8 +432,10 @@ namespace OpenMS
 
   std::map<UInt, MzMLFile::SpecInfo> MzMLFile::getCentroidInfo(const std::string& filename, const Size first_n_spectra_only)
   {
-    bool oldoption = options_.getFillData();
+    // restore the options on every exit, including exceptions
+    struct Restore { PeakFileOptions& options; const PeakFileOptions saved; ~Restore() { options = saved; } } restore{options_, options_};
     options_.setFillData(true); // we want the data as well (to allow estimation from data if metadata is missing)
+    options_.setSkipPeaksMSLevels({});
     std::map<UInt, SpecInfo> ret;
     Size first_n_spectra_only_remaining = first_n_spectra_only;
     auto f = [&ret, &first_n_spectra_only_remaining](const MSSpectrum& s)
@@ -466,10 +468,6 @@ namespace OpenMS
     MSDataTransformingConsumer c;
     c.setSpectraProcessingFunc(f);
     transform(filename, &c, true, true); // no first pass
-
-    // restore old state
-    options_.setFillData(oldoption);
-
     return ret;
   }
 
