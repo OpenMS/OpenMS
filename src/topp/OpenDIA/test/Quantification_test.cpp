@@ -372,6 +372,42 @@ int main()
           "report cut: area eligibility still follows the cut");
   }
 
+  // Areas follow the reported windows. A transferred target above TRANSFER_Q (run q 0.02, not accepted) whose earlier
+  // window (q 0.5) still wins its pair in the statistics: at -report:q 0.05 the precursor report writes the transferred
+  // window, so its area is also the peptide and protein-group area. At 0.01 neither has an area.
+  {
+    AnalysisLibrary lib;
+    std::vector<RunResult> runs(1);
+    for (std::uint32_t i = 0; i < 200; ++i)
+    {
+      pair(lib, sequence(i), "T" + std::to_string(i), sequence(i + 10000), "rev_T" + std::to_string(i));
+      if (i == 199) continue;
+      hit(runs[0], 2 * i, 10, 1, 0.001);
+      hit(runs[0], 2 * i + 1, 0, 1, 1.0);
+    }
+    hit(runs[0], 398, 20, 7, 0.02);  // transferred target, not accepted
+    hit(runs[0], 399, 1, 1, 1.0);    // transferred decoy
+    for (std::size_t k = runs[0].windows.size() - 2; k < runs[0].windows.size(); ++k) runs[0].windows[k].transferred = true;
+    const std::pair<std::uint32_t, float> earlier_scores[] = {{398, 5.0f}, {399, 1.0f}};
+    for (const auto& [p, score] : earlier_scores)
+    {
+      RunWindow earlier;
+      earlier.precursor = p;
+      earlier.score = score;
+      earlier.q_value = 0.5;
+      earlier.peak.area = 3;
+      runs[0].superseded.push_back(earlier);
+    }
+    const auto loose = quantify(lib, runs, ReportingOptions {0.05, 0.05, 0.05});
+    const auto standard = quantify(lib, runs, ReportingOptions {0.01, 0.01, 0.01});
+    near(loose.global_precursor_q[398], 0.005, "area window: the earlier target wins its pair in the statistics");
+    check(peptide(loose, 398).runs[0].has_area && peptide(loose, 398).runs[0].area == 7 && protein(loose, 398).runs[0].area == 7,
+          "area window: the reported transferred window gives the entity area");
+    check(std::memcmp(&peptide(loose, 398).runs[0].q_value, &peptide(standard, 398).runs[0].q_value, sizeof(double)) == 0,
+          "area window: entity q unchanged by the cut");
+    check(! peptide(standard, 398).runs[0].has_area, "area window: no area above the cut");
+  }
+
   // Missing decoy distribution is explicitly unavailable, never a tuned fallback.
   std::vector<RunResult> tiny(1);
   hit(tiny[0], 0, 10, 0);
