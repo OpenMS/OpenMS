@@ -131,7 +131,8 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
   add_executable(OpenDIALibraryParquet_test LibraryParquet_test.cpp)
   target_link_libraries(OpenDIALibraryParquet_test PRIVATE OpenDIA_impl)
   add_test(NAME OpenDIALibraryParquet_test COMMAND OpenDIALibraryParquet_test ${CMAKE_CURRENT_BINARY_DIR}
-    ${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp)
+    ${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
+    ${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathAssayGenerator_output_4.pqp)
 endif()
 # Design rule: no OpenSWATH code in the OpenDIA core library.
 add_test(NAME OpenDIA_no_openswath
