@@ -14,6 +14,7 @@
 
 #include <library/Library.h>
 #include <io/SpectrumCache.h>
+#include <ipf/Evidence.h>
 #include <workflow/RunDataError.h>
 
 #include <array>
@@ -200,6 +201,8 @@ namespace OpenMS::OpenDIA
     double survey_stage2_window_s = 10.0;
     /// Stage 2 only for the top pairs of the run's stage-1 ranking (max of target and decoy best co-elution), 0 = all.
     std::size_t survey_stage2_pairs = 0;
+    /// Inference of peptidoforms after the final scoring pass (IPF::inferRun); off unless ipf.enabled.
+    IPF::Options ipf;
   };
 
   /// StreamSearch input from the library calibrated by @p cal (RTs shifted by @p rt_correction when given). The key of
@@ -253,6 +256,10 @@ namespace OpenMS::OpenDIA
     /// none), and the RT window half width of the precursors without their own window.
     std::vector<double> rt_correction;
     double rt_tolerance_s = 0.0;
+    /// Per precursor 1 for a target whose windows come from the cross-run RT pass (a transfer, with its decoy partner
+    /// scored in the same pass); empty without that pass. IPF fits their peak-group PEPs apart from the other windows.
+    std::vector<char> transferred;
+    IPF::RunInference ipf;        ///< Empty unless RunOptions::ipf.enabled.
   };
 
   struct CrossRunRT;
@@ -287,13 +294,15 @@ namespace OpenMS::OpenDIA
 
       Precursors with a finite centre in @p cross are searched within their own window around it (capped at the RT
       window of the pass that gave @p result). The others keep the RTs and window of that pass. Claim competition comes
-      from @p result's windows, as in the RT refinement pass. Without centres (CrossRunRT::targets == 0) @p result is
-      kept and only the optional peak maps are written.
+      from @p result's windows, as in the RT refinement pass. The pass keeps @p result (no new search, or its result
+      discarded) without centres (CrossRunRT::targets == 0), without a transferable pair, or when the new search cannot
+      be scored (RunDataError). In these cases the deferred final steps (IPF, peak maps) still run on @p result.
 
       @param[in] path Run file of @p result
       @param[in,out] result The run's final result before this pass, replaced by the result of this pass
       @param[in] cross Centres and windows of this run (CrossRunAligner::forRun)
-      @return true if the run was searched and scored again
+      @return true if the result of the new search replaced @p result's windows. false: @p result keeps its windows,
+              but its final steps can still have changed it (RunResult::ipf).
     */
     bool crossRunPass(const std::string& path, RunResult& result, const CrossRunRT& cross);
 
@@ -346,6 +355,9 @@ namespace OpenMS::OpenDIA
     std::vector<double> claimRanks_(const RunResult& result, const Log& say) const;
     /// Optional peak-map export (RunOptions::peakmaps_path) of the final @p result, while the cache is open.
     void exportMaps_(const std::string& path, const RunResult& result, const Log& say);
+    /// Steps on the final @p result of a run, while the cache is open: the inference of peptidoforms
+    /// (RunOptions::ipf.enabled, one more replay), then exportMaps_.
+    void finishRun_(const std::string& path, RunResult& result, const Log& say);
     /// Fit the ridge RT correction on @p train (library precursor indices, targets @p y in seconds, CV folds @p folds).
     /// Returns the per-precursor correction and the narrowed RT tolerance, or an empty correction when there are fewer
     /// than rt_refine_min_ids training rows.

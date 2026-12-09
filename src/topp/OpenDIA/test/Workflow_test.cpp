@@ -607,6 +607,28 @@ void crossRunTests()
     require(std::fabs(windows[2 * 250].q_value - 0.05) < 1e-12, "transfer q: the larger of pooled and subset q");
   }
   {
+    // applyTransferQ: 99 transferred targets win without a decoy window (best subset q 1 / 99). A 100th transferred
+    // target with only a window the scorer did not keep (NOT_KEPT, q 1) is no pair winner, so it cannot lower the subset
+    // q of the others to 1 / 100 and let them pass q 0.01.
+    AnalysisLibrary lib;
+    const std::size_t pairs = 100;
+    lib.precursors.resize(2 * pairs);
+    std::vector<char> transferred(2 * pairs, 0);
+    std::vector<RunWindow> windows;
+    for (std::size_t k = 0; k < pairs; ++k)
+    {
+      lib.precursors[2 * k].decoy_partner = static_cast<std::uint32_t>(2 * k + 1);
+      lib.precursors[2 * k + 1].decoy = true;
+      transferred[2 * k] = 1;
+      RunWindow t;
+      t.precursor = static_cast<std::uint32_t>(2 * k);
+      if (k < 99) t.score = 5.0f, t.q_value = 0.001;
+      windows.push_back(t);  // k == 99: NOT_KEPT, q 1
+    }
+    const std::size_t passed = applyTransferQ(lib, windows, transferred);
+    require(passed == 0 && windows[0].q_value == 1.0 / 99.0, "transfer q: an unscored window is no pair winner");
+  }
+  {
     // mergeTransferred: precursor 0 takes the new pass, precursor 1 keeps its old window; old rows map by feature name.
     std::vector<RunWindow> now(2), old(2);
     now[0].precursor = old[0].precursor = 0;

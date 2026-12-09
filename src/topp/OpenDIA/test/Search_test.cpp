@@ -319,6 +319,26 @@ int main()
     }
   }
 
+  // RT window endpoints are inclusive in matching as in the trace range: scans at exactly library RT -+ window (100.0
+  // -+ 0.2, where |100.2 - 100.0| rounds above 0.2) count, so the candidate equals that of a slightly wider window.
+  {
+    OpenDIA::SearchOptions options = defaults();
+    options.rt_window_seconds = 40.0;
+    std::vector<OpenDIA::TransitionQuery> queries = {{"edge", 500.0, 100.0, 100.0, true}, {"edge", 500.0, 200.0, 100.0, true}};
+    std::vector<MSSpectrum> spectra;
+    for (const double rt : {99.8, 99.9, 100.0, 100.1, 100.2})
+    {
+      const double h = 10.0 - std::abs(rt - 100.0) * 20.0;
+      spectra.push_back(spectrum(rt, 500.0, {Peak1D(100.0, h), Peak1D(200.0, h)}));
+    }
+    for (auto& q : queries) q.rt_window_seconds = 0.2;
+    const auto exact = run(queries, options, spectra);
+    for (auto& q : queries) q.rt_window_seconds = 0.25;
+    const auto wider = run(queries, options, spectra);
+    require(!exact.empty() && exact == wider && exact.front().start == 99.8 && exact.front().end == 100.2,
+            "scans at the RT window endpoints are matched");
+  }
+
   // Per-precursor RT windows across chunks (CANDIDATES_PER_CHUNK = 256) of one lane, ordered by library RT: chunk 1
   // (RT 50 +- 40) and chunk 3 (RT 60 +- 40) contain the peak at 50 s, chunk 2 between them (own window 55 +- 1) does
   // not. The chunk lookup must not stop at chunk 2.
