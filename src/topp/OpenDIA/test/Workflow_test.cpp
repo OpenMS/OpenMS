@@ -479,6 +479,15 @@ void crossRunTests()
     require(cross.fwhm_s == 6.0 && cross.bins[1].window_s > 6.0 && cross.bins[1].window_s < 6.0 + 7.0 &&
               cross.window_s[0] == static_cast<float>(cross.bins[1].window_s),
             "cross-run RT: window " + std::to_string(cross.bins[1].window_s));
+    // An empty bin uses the pooled quantile also when any non-empty bin may stand alone (min_bin 0).
+    {
+      CrossRunOptions any_bin;
+      any_bin.min_bin = 0;
+      const CrossRunRT zero = CrossRunAligner(lib, {&runs[0], &runs[1], &runs[2], &runs[3]}, any_bin).forRun(0);
+      require(zero.bins[0].pooled && !zero.bins[1].pooled && std::isfinite(zero.bins[0].window_s) &&
+                std::all_of(zero.window_s.begin(), zero.window_s.end(), [](float v) { return std::isfinite(v); }),
+              "cross-run RT: an empty bin is pooled with min_bin 0");
+    }
     require(cross.map_mad_s > 0.5 && cross.map_mad_s < 5.0, "cross-run RT: median map MAD " + std::to_string(cross.map_mad_s));
     // A failed run (nullptr) is skipped. With no other run there is no centre.
     const CrossRunRT alone = CrossRunAligner(lib, {&runs[0], nullptr}).forRun(0);

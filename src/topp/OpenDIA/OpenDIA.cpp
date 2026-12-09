@@ -187,7 +187,9 @@ namespace
         precursors confident (run q <= 0.01) in both runs. A precursor (target or decoy) confident in another run is
         searched again in this run around its mapped apex RT, in a window sized from the runs and the number of runs
         that identified it; its pair partner gets the same window. Search, evidence extraction and scoring are then
-        repeated for each run. Use @p -calibration:no_cross_run_rt to skip this pass.</li>
+        repeated for each run that has a fitted map and precursors to transfer; the other runs keep their result. A
+        transferred target is accepted at a fixed q <= 0.01, independent of @p -report:q. Use
+        @p -calibration:no_cross_run_rt to skip this pass.</li>
     <li><b>Infer peptides and proteins.</b> Precursor winners are mapped to modified peptide sequences and supplied
         proteins. Peptide and protein-group statistics are calculated in run-specific, experiment-wide and global
         contexts, subject to their configured q-value thresholds.</li>
@@ -370,10 +372,12 @@ protected:
                        "raise it for very large libraries, memory permitting", false, true);
     setMinInt_("scoring:trace_tensor_gb", 1);
     registerFlag_("calibration:no_rt_refine", "Advanced: skip the per-run RT refinement: by default a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed q <= 0.01 (independent of -report:q) after a first pass, then search, extraction and scoring run again with corrected RTs and a narrower RT window (about 1.8-1.9x wall time)", true);
-    registerFlag_("calibration:no_cross_run_rt", "Advanced: skip the cross-run RT pass: by default, with two or more runs, each run is "
+    registerFlag_("calibration:no_cross_run_rt", "Advanced: skip the cross-run RT pass: by default, with two or more runs, each run can be "
                   "searched, extracted and scored once more after all runs. A precursor (target or decoy) confident (run q <= 0.01) in "
                   "another run is searched around its apex RT there, mapped to this run by run-to-run RT maps, in a narrow window "
-                  "fitted from the runs (about 1.3-1.6x run time)", true);
+                  "fitted from the runs. A run is searched again only if a map to it could be fitted (enough precursors confident in "
+                  "both runs) and it has precursors to transfer (not confident in this run); otherwise it keeps its earlier result. "
+                  "A transferred target is accepted at a fixed q <= 0.01 (independent of -report:q) (about 1.3-1.6x run time)", true);
     registerIntOption_("calibration:rt_refine_min_ids", "<n>", 500, "Advanced: skip the RT refinement with fewer training IDs", false, true);
     setMinInt_("calibration:rt_refine_min_ids", 1);
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "

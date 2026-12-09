@@ -301,7 +301,7 @@ namespace OpenMS::OpenDIA
       std::sort(v.begin(), v.end());
       auto& bin = out.bins[b];
       bin.residuals = v.size();
-      bin.pooled = v.size() < options_.min_bin;
+      bin.pooled = v.empty() || v.size() < options_.min_bin;
       bin.p50_s = v.empty() ? NaN : sortedQuantile(v, 0.5);
       bin.quantile_s = bin.pooled ? out.residual_quantile_s : sortedQuantile(v, options_.quantile);
       bin.window_s = bin.quantile_s + out.fwhm_s;
