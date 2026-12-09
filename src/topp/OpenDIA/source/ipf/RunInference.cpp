@@ -268,6 +268,7 @@ namespace OpenMS::OpenDIA::IPF
         return c;
       };
       Profile detection{};
+      std::vector<Profile> detection_profile;
       std::vector<double> detection_area;
       std::vector<std::uint32_t> detection_ion;  // extracted ion of each detection area
       for (std::uint32_t i = gw.ion_begin; i < gw.ion_end; ++i)
@@ -277,6 +278,7 @@ namespace OpenMS::OpenDIA::IPF
         double area = 0.0;
         for (std::size_t k = 0; k < bins.size(); ++k) detection[k] += c[k];
         for (std::size_t k = begin; k < end; ++k) area += c[k];
+        detection_profile.push_back(c);
         detection_area.push_back(area);
         detection_ion.push_back(i);
       }
@@ -286,22 +288,19 @@ namespace OpenMS::OpenDIA::IPF
       {
         if (ion_role[i].first == Role::DETECTION) continue;
         // A site or null ion that overlaps a detection fragment's extraction interval is scored against the
-        // detection profile without that fragment, so no ion contributes its own signal to its reference.
-        Profile reference = detection;
+        // detection profile without that fragment, so no ion contributes its own signal to its reference. That
+        // profile is the sum of the other detection profiles (not the full sum minus the excluded ones, which can
+        // cancel in float).
+        Profile reference{};
         std::vector<double> reference_area;
+        std::vector<char> kept(detection_ion.size(), 0);
         for (std::size_t d = 0; d < detection_ion.size(); ++d)
-        {
-          if (extractionIntervalsOverlap(grid.mz(detection_ion[d]), grid.mz(i), ppm))
-          {
-            const Profile c = compact(grid.profile(detection_ion[d]));
-            for (std::size_t k = 0; k < bins.size(); ++k) reference[k] -= c[k];
-          }
-          else
-          {
-            reference_area.push_back(detection_area[d]);
-          }
-        }
+          if (!extractionIntervalsOverlap(grid.mz(detection_ion[d]), grid.mz(i), ppm)) kept[d] = 1, reference_area.push_back(detection_area[d]);
         const bool own = reference_area.size() < detection_area.size();
+        if (own)
+          for (std::size_t d = 0; d < detection_ion.size(); ++d)
+            if (kept[d])
+              for (std::size_t k = 0; k < bins.size(); ++k) reference[k] += detection_profile[d][k];
         const IonFeatures f = ionFeatures(compact(grid.profile(i)), own ? reference : detection, begin, end,
                                           own ? median(reference_area) : det_area, grid.ppmSum(i), grid.ppmWeight(i), bins.size());
         features.insert(features.end(), f.begin(), f.end());
