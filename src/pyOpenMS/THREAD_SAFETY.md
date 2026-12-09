@@ -33,7 +33,7 @@ The current bindings contain 94 GIL-releasing sites: 88 `nb::gil_scoped_release`
 
 When adding a GIL-releasing binding, document any API-specific concurrency guarantee in the binding's docstring and update this inventory. Do not infer a thread-safety guarantee merely because the GIL is released.
 
-`S3InputSource.finalize()` shuts down S3 access for the whole process: no S3 URI can be opened afterwards, by any thread or object. pyOpenMS calls it when Python exits, so there is normally no need to call it.
+`S3InputSource.finalize()` shuts down S3 access for the whole process: once it has shut down the S3 access that OpenMS set up with its first S3 URI, no S3 URI can be opened anymore, by any thread or object (it does nothing if no S3 URI was opened yet). pyOpenMS calls it when Python exits, so there is normally no need to call it.
 
 ## Avoiding OpenMP oversubscription
 - Many OpenMS algorithms are internally OpenMP-parallelized, invisible from Python.
