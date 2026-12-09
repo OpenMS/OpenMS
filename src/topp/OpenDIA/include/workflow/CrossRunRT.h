@@ -123,7 +123,7 @@ namespace OpenMS::OpenDIA
     @return Transferred targets at pooled and subset q <= @p q
   */
   std::size_t applyTransferQ(const AnalysisLibrary& lib, std::vector<RunWindow>& windows, const std::vector<char>& transferred,
-                             double q = 0.01);
+                             double q = TRANSFER_Q);
 
   /**
     @brief Result of the cross-run pass: its windows of the precursors in @p take, the earlier windows of all others.
