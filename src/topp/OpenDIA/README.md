@@ -297,6 +297,7 @@ the same module directories, with no `OpenDIA` prefix on header or implementatio
 | --- | --- |
 | `workflow/` | `Workflow`, `FastaWorkflow` |
 | `library/` | `Library`, `LibraryParquet` |
+| `library/openswath/` | `OpenSwathFormats` (the OpenSWATH file-format boundary: TSV and PQP reader/writer) |
 | `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `Preparation`, `FastaLibrary` |
 | `io/` | `SpectrumCache`, `PeakMapExport` |
 | `results/` | `Annotations`, `Quantification`, `QpxExport`, `ReportExport` |
@@ -311,7 +312,9 @@ their module directory, so the mirrored layout does not require artificial heade
 
 Library preparation owns separate assay records, pseudo-reverse sequence generation and direct PeptDeep inference.
 `Preparation` composes these into the existing predicted-decoy workflow. It has no analysis-state or file-format
-ownership. The CLI alone adapts PQP records through `TransitionPQPFile`. `FastaLibrary` composes the shared decoy rule
+ownership. `library/openswath/OpenSwathFormats` adapts PQP records through `TransitionPQPFile` and reads OpenSWATH TSV
+libraries. It is the only OpenDIA code that uses OpenSWATH classes (`TransitionTSVFile`, `TransitionPQPFile`,
+`OpenSwathLibraryIDNormalizer`), and its header exposes OpenDIA types only (`no_openswath.cmake`). `FastaLibrary` composes the shared decoy rule
 and direct PeptDeep inference into FASTA candidates and the survey and final Parquet libraries (streamed with
 `ParquetLibraryWriter`); `FastaWorkflow` adds the survey (`RunAnalysis::survey`) and the cache.
 

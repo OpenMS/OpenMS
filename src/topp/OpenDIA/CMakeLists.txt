@@ -35,6 +35,7 @@ add_library(OpenDIA_impl STATIC
   source/calibration/RTRefine.cpp
   source/library/Library.cpp
   source/library/LibraryParquet.cpp
+  source/library/openswath/OpenSwathFormats.cpp
   source/library/preparation/DecoySequences.cpp
   source/library/preparation/AssayPrediction.cpp
   source/library/preparation/Preparation.cpp
@@ -57,6 +58,7 @@ add_library(OpenDIA_impl STATIC
   include/library/preparation/Preparation.h
   include/library/preparation/FastaLibrary.h
   include/library/Library.h
+  include/library/openswath/OpenSwathFormats.h
   include/extraction/MzIndex.h
   include/extraction/Search.h
   include/extraction/ParallelSort.h

@@ -73,12 +73,18 @@ namespace OpenMS::OpenDIA
   /// Normalise a PQP ion type ("b-H20" is read as "b-H2O"; an unrecognised type becomes "unknown").
   std::string normaliseFragmentType(const std::string& type);
 
+  /// readLibrary applies the OpenMS PQP reader's ORDER BY only to libraries with at most this many (detecting) fragments.
+  inline constexpr std::size_t PQP_STABLE_ORDER_LIMIT = 100000;
+
   /**
     @brief Read a PQP library (read-only SQLite access, the same query and row order as the OpenMS PQP reader).
+    @param[in] pqp The PQP file.
+    @param[in] stable_order_limit Libraries with at most this many fragments get the reader's ORDER BY (a parameter for
+    tests only).
     @throws Exception::FileNotReadable If the file cannot be opened.
     @throws Exception::InvalidValue If required tables are missing.
   */
-  Library readLibrary(const std::string& pqp);
+  Library readLibrary(const std::string& pqp, std::size_t stable_order_limit = PQP_STABLE_ORDER_LIMIT);
 
   /// PRECURSOR.ID to PRECURSOR.TRAML_ID of a PQP file.
   std::unordered_map<std::string, std::string> readPrecursorTraMLIDs(const std::string& pqp);
@@ -207,6 +213,26 @@ namespace OpenMS::OpenDIA
 
   /// The Parquet copy readAnyLibrary uses for the PQP @p pqp: \<directory\>/\<stem\>.opendia.parquet.
   std::string parquetCachePath(const std::string& pqp);
+
+  /// Size and modification time (ns) of a library source file: the key of its Parquet copy. Take it before the source is
+  /// read, so a change during the read makes the copy stale.
+  using LibrarySourceKey = std::pair<std::string, std::string>;
+  LibrarySourceKey librarySourceKey(const std::string& source);
+
+  /**
+    @brief True if @p copy is an OpenDIA Parquet library that writeParquetCopy wrote from a source with @p source_key
+    (size and modification time) by the reader @p reader_version, in the format and schema of this build. A missing or
+    damaged copy (no readable footer) is not current.
+  */
+  bool isCurrentParquetCopy(const std::string& copy, const LibrarySourceKey& source_key, const std::string& reader_version);
+
+  /**
+    @brief writeParquetLibrary of @p library (read from @p source with @p source_key by the reader @p reader_version) to
+    @p copy, with the source metadata that isCurrentParquetCopy checks.
+    @throws Exception::FileNotWritable If the file cannot be written.
+  */
+  void writeParquetCopy(const Library& library, const std::string& copy, const std::string& source, const LibrarySourceKey& source_key,
+                        const std::string& reader_version);
 
   /// One library fragment as streamed by visitParquetLibrary / visitAnyLibrary (the fields of LibraryTransition).
   struct FragmentView
