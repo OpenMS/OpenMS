@@ -2413,7 +2413,7 @@ namespace OpenMS
           }
           // the SDK is optional: say so visibly, then continue without it
           OPENMS_LOG_WARN << "Bruker SDK '" << sdk_path << "' could not be used (" << e.what()
-                          << "); continuing without it (m/z and 1/K0 from the analysis.tdf calibration tables)"
+                          << "); continuing without it (m/z and 1/K0 from OpenMS's calibration models)"
                           << std::endl;
         }
       }
@@ -3239,14 +3239,16 @@ namespace OpenMS
     spec.setMetaValue("ion mobility upper limit", win.im_upper);
   }
 
-  // Per scan of a decoded frame: whether it lies within the ion mobility limits of @p win. The limits are
-  // inclusive, so a scan on the boundary of two windows belongs to both.
+  // Per scan of a decoded frame: whether it lies within the scans of @p win, as in the aggregated path. The scan index
+  // decides, not the 1/K0 limits of the window, which are converted with frame 1's calibration: frames with another
+  // TimsCalibration row give the same scan another 1/K0. The limits are inclusive, so a scan on the boundary of two
+  // windows belongs to both.
   static void markScansInWindow(const DecodedFrame& decoded, const DIAWindow& win, std::vector<char>& in_window)
   {
     in_window.resize(decoded.scan_im.size());
     for (size_t scan = 0; scan < decoded.scan_im.size(); ++scan)
     {
-      in_window[scan] = decoded.scan_im[scan] >= win.im_lower && decoded.scan_im[scan] <= win.im_upper;
+      in_window[scan] = scan >= win.scan_begin && scan <= win.scan_end;
     }
   }
 
@@ -3871,7 +3873,7 @@ namespace OpenMS
           }
           // the SDK is optional: say so visibly, then continue without it
           OPENMS_LOG_WARN << "Bruker SDK '" << sdk_path << "' could not be used (" << e.what()
-                          << "); continuing without it (m/z from the analysis.tsf calibration tables)" << std::endl;
+                          << "); continuing without it (m/z from OpenMS's calibration models)" << std::endl;
         }
       }
       else if (strategy == Strategy::BRUKER_SDK)

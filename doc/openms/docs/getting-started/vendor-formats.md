@@ -85,8 +85,9 @@ or an older state, OpenMS uses its own calibration models instead, and the log s
 If the run was recalibrated, by timsControl during acquisition (online lock mass calibration)
 or later by DataAnalysis, MetaboScape or TASQ, the recalibration is stored as a calibration
 state in `calibration.sqlite` in the `.d` directory. By default the latest state is applied, as
-by Bruker's SDK. m/z and ion mobility each fall back to the calibration of the acquisition, with
-a warning, if the latest state cannot be used for them, and without Bruker's SDK both do if
+by Bruker's SDK. If the SDK is used, it applies that state to both m/z and ion mobility. Without
+it (or if it cannot be loaded), m/z and ion mobility each fall back to the calibration of the
+acquisition, with a warning, if the latest state cannot be used for them, and both do if
 `calibration.sqlite-wal` holds changes not yet merged into `calibration.sqlite` (opening and
 closing the run in Bruker software merges them). FileConverter, CometAdapter and PeakPickerIM
 select another state with `-bruker:calibration_state <Id>` (an error if it cannot be applied),

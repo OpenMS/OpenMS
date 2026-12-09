@@ -15,7 +15,10 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <iomanip>
+#include <optional>
 #include <set>
+#include <sstream>
 #include <unordered_map>
 
 namespace OpenMS
@@ -281,9 +284,8 @@ namespace OpenMS
       try
       {
         // 1. Digitizer timebase and delay of the MzCalibration rows. calibration.sqlite also stores them per state
-        //    (DigitizerConstants), which the Bruker SDK reads; in every run checked they equal the acquisition values,
-        //    and some states have no DigitizerConstants row. Only delay - C0 enters the model, so a state that kept the
-        //    delay has its offset in C0.
+        //    (DigitizerConstants), which the Bruker SDK reads: a state whose values differ is not used (step 3). In every
+        //    run checked they are equal, and some states have no DigitizerConstants row (then the acquisition values).
         SQLite::Database db(tims_dir_path + (tsf ? "/analysis.tsf" : "/analysis.tdf"), SQLite::OPEN_READONLY);
         std::unordered_map<uint32_t, std::pair<double, double>> digitizer;
         {
@@ -297,6 +299,16 @@ namespace OpenMS
 
         // 2. The frame calibrations of the state, and which frame uses which. Rows that no frame uses are not checked.
         SQLite::Database cal_db(calibrationSqliteUri(tims_dir_path), SQLite::OPEN_READONLY | SQLite::OPEN_URI);
+        std::optional<std::pair<double, double>> state_digitizer; // DigitizerTimebase, DigitizerDelay of the state
+        if (cal_db.tableExists("DigitizerConstants"))
+        {
+          SQLite::Statement q(cal_db, "SELECT DigitizerTimebase, DigitizerDelay FROM DigitizerConstants WHERE CalibrationState = ?");
+          q.bind(1, static_cast<int64_t>(state));
+          if (q.executeStep() && !q.getColumn(0).isNull() && !q.getColumn(1).isNull())
+          {
+            state_digitizer = std::make_pair(q.getColumn(0).getDouble(), q.getColumn(1).getDouble());
+          }
+        }
         std::unordered_map<uint32_t, Calibration> calibrations;
         std::unordered_map<uint32_t, std::string> unusable; // calibration id -> reason
         {
@@ -321,17 +333,22 @@ namespace OpenMS
             c.c0 = q.getColumn("C0").getDouble();
             c.c1 = q.getColumn("C1").getDouble();
             c.c2 = q.getColumn("C2").getDouble();
-            if (!(c.c1 > 0.0))
-            {
-              unusable[id] = "C1 must be positive";
-              continue;
-            }
             if (model_type == 1)
             {
               c.c3 = q.getColumn("C3").isNull() ? 0.0 : q.getColumn("C3").getDouble();
               c.c4 = q.getColumn("C4").isNull() ? 0.0 : q.getColumn("C4").getDouble();
             }
-            else if (!readCorrection(q, c.correction))
+            if (!std::isfinite(c.c0) || !std::isfinite(c.c1) || !std::isfinite(c.c2) || !std::isfinite(c.c3) || !std::isfinite(c.c4))
+            {
+              unusable[id] = "non-finite coefficients";
+              continue;
+            }
+            if (!(c.c1 > 0.0))
+            {
+              unusable[id] = "C1 must be positive";
+              continue;
+            }
+            if (model_type == 2 && !readCorrection(q, c.correction))
             {
               unusable[id] = "no usable correction columns (C5 and C6, the calibrant range; C7 = n; the n coefficients in C8..C(7+n))";
               continue;
@@ -374,6 +391,16 @@ namespace OpenMS
             const auto bad = unusable.find(mapped->second);
             return not_usable("frame " + std::to_string(frame_id) + " uses FrameMzCalibration Id=" + std::to_string(mapped->second)
                               + ": " + (bad != unusable.end() ? bad->second : std::string("unknown Id")));
+          }
+          // equal up to rounding: both tables hold the same digitizer settings in every run checked
+          const auto differs = [](double a, double b) { return std::abs(a - b) > 1e-9 * std::max(std::abs(a), std::abs(b)); };
+          if (state_digitizer && (differs(state_digitizer->first, dig->second.first) || differs(state_digitizer->second, dig->second.second)))
+          {
+            std::ostringstream reason;
+            reason << std::setprecision(17) << "its digitizer timebase and delay (DigitizerConstants: " << state_digitizer->first
+                   << " ns, " << state_digitizer->second << " ns) differ from those of frame " << frame_id
+                   << "'s MzCalibration row (" << dig->second.first << " ns, " << dig->second.second << " ns)";
+            return not_usable(reason.str());
           }
           Calibration cal = it->second;
           cal.digitizer_timebase = dig->second.first;

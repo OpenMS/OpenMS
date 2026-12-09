@@ -356,8 +356,9 @@ namespace OpenMS
 
         m/z and 1/K0 of a frame come from its rows of the state (FrameMzCalibration, TimsCalibration) with
         the models of the calibration tables above, without temperature correction (the state is fitted per
-        frame); the digitizer timebase and delay come from the frame's MzCalibration row. If the state cannot be
-        used for m/z or 1/K0 (e.g. another ModelType, or a frame without a row), a warning gives the reason; with
+        frame); the digitizer timebase and delay come from the frame's MzCalibration row (a state whose own values,
+        DigitizerConstants, differ cannot be used for m/z). If the state cannot be used for m/z or 1/K0 (e.g. another
+        ModelType, a frame without a row, or non-finite coefficients), a warning gives the reason; with
         -1 that axis falls back to the acquisition calibration on its own, an explicitly requested state (N > 0)
         throws Exception::InvalidParameter. The log names the source of each, and the experiment (load(), and
         the ExperimentalSettings that transform() and readDIAMetadata() give) records it in the meta values

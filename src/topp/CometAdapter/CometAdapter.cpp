@@ -293,7 +293,8 @@ protected:
       "Calibration state of calibration.sqlite in the .d directory, a recalibration by timsControl (online lock mass) "
       "or later by DataAnalysis, MetaboScape or TASQ, to apply instead of the acquisition calibration: -1 = the latest "
       "(as the Bruker SDK), 0 = the acquisition calibration, N > 0 = the state with CalibrationState Id N (the log lists "
-      "the states of a run). Applies to m/z and 1/K0, and to TSF data.", false, true);
+      "the states of a run). Applies to the m/z and 1/K0 of the peaks, also of TSF data; the m/z of DDA precursors keeps "
+      "the acquisition calibration (OpenMS issue #11050).", false, true);
     setMinInt_("bruker:calibration_state", -1);
 #endif
 

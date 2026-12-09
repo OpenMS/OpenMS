@@ -135,7 +135,8 @@ namespace OpenMS
   /// calibration.sqlite of the .d directory instead (see BrukerTimsFile::Config::calibration_state): the
   /// frame's FrameMzCalibration row (ModelType 1 or 2, C0..C4 and the correction terms) with the digitizer
   /// timebase and delay of its MzCalibration row, without temperature correction. Returns nullptr (and logs a
-  /// warning why) if any frame cannot be modelled from it, or if calibration.sqlite-wal is not empty
+  /// warning why) if any frame cannot be modelled from it (also if the state's own digitizer timebase and delay,
+  /// DigitizerConstants, differ from those of a frame's MzCalibration row), or if calibration.sqlite-wal is not empty
   /// (calibrationSqliteWalNotEmpty()). What happens then is up to the caller: BrukerTimsFile uses the acquisition
   /// calibration for the default calibration_state -1 and throws for an explicitly requested state.
   OPENMS_DLLAPI std::unique_ptr<Tof2MzConverter> tryCreateMzCalibrationConverter(

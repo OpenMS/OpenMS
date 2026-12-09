@@ -120,10 +120,11 @@ Bruker's SDK is not needed: m/z and ion mobility are computed from the calibrati
 file. If the run was recalibrated, by timsControl during acquisition (online lock mass calibration) or
 later by DataAnalysis, MetaboScape or TASQ, the recalibration is stored as a calibration state in
 ``calibration.sqlite`` in the ``.d`` directory. By default the latest state is applied, as by Bruker's
-SDK, if it can be used: m/z and ion mobility each fall back to the calibration of the acquisition, with a
-warning, if the latest state cannot be used for them (for example a calibration model that OpenMS does not
-support), and without Bruker's SDK both do if ``calibration.sqlite-wal`` holds changes not yet merged
-into ``calibration.sqlite`` (opening and closing the run in Bruker software merges them).
+SDK. If the SDK is used, it applies that state to both m/z and ion mobility. Without it (or if it cannot
+be loaded), m/z and ion mobility each fall back to the calibration of the acquisition, with a warning, if
+the latest state cannot be used for them (for example a calibration model that OpenMS does not support),
+and both do if ``calibration.sqlite-wal`` holds changes not yet merged into ``calibration.sqlite``
+(opening and closing the run in Bruker software merges them).
 ``config.calibration_state`` selects another state by its Id (an error if it cannot be applied), or ``0``
 the calibration of the acquisition; the log lists the states of a run. The m/z of DDA precursors keeps the
 calibration of the acquisition. The calibration of each axis is recorded in the meta values

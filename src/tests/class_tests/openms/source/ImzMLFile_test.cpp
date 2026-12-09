@@ -1451,6 +1451,35 @@ START_SECTION(void store metadata round-trip)
 }
 END_SECTION
 
+START_SECTION([EXTRA] store writes the other meta values of the experiment as userParams of the run)
+{
+  // e.g. the calibration record of a Bruker run (BrukerTimsFile), which mzML keeps the same way. The imzml:* values are
+  // cvParams of the file, not userParams.
+  MSExperiment original = loadImzMLExperiment_(imzml_path);
+  original.setMetaValue("bruker_mz_calibration", "calibration state 2 (DataAnalysis)");
+  original.setMetaValue("an integer", 7);
+  original.setMetaValue("a double", 0.25);
+  original.setMetaValue("imzml:scan_pattern", "top down");
+
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, original);
+
+  MSExperiment reloaded = loadImzMLExperiment_(tmp_imzml);
+  TEST_STRING_EQUAL(reloaded.getMetaValue("bruker_mz_calibration").toString(), "calibration state 2 (DataAnalysis)")
+  TEST_EQUAL(static_cast<Int>(reloaded.getMetaValue("an integer")), 7)
+  TEST_REAL_SIMILAR(static_cast<double>(reloaded.getMetaValue("a double")), 0.25)
+  TEST_STRING_EQUAL(reloaded.getMetaValue("imzml:scan_pattern").toString(), "top down")
+
+  std::ifstream in(tmp_imzml.c_str());
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  TEST_TRUE(text.find("<userParam name=\"bruker_mz_calibration\" type=\"xsd:string\" "
+                      "value=\"calibration state 2 (DataAnalysis)\"/>") != std::string::npos)
+  TEST_EQUAL(text.find("<userParam name=\"imzml:"), std::string::npos)
+  TEST_TRUE(ImzMLFile().isValid(tmp_imzml, std::cerr))
+}
+END_SECTION
+
 
 START_SECTION(IonImage extractIonImage(double mz, double tolerance_ppm, Size region_id) const)
 {

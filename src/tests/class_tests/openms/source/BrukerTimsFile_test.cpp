@@ -3358,6 +3358,75 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
     TEST_TRUE(hasText(warnings, "1/K0 uses the acquisition calibration"))
     TEST_EXCEPTION(Exception::InvalidParameter, peak(bad_im, with_state(2)))
   }
+  // and for m/z: a FrameMzCalibration row with a non-finite coefficient (here C0), which would give NaN m/z
+  {
+    const std::string nulls = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
+    const std::string mz_inf = make_run("mz_inf", {{2, "1, 9e999, 153883.9, -0.09, 0.0, 0.0, " + nulls, run.state_tims_calibration}});
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(mz_inf, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_TRUE(hasText(warnings, "non-finite coefficients"))
+    TEST_TRUE(hasText(warnings, "m/z uses the acquisition calibration"))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(mz_inf, with_state(2)))
+  }
+  // the digitizer timebase and delay of a state (DigitizerConstants), which the Bruker SDK uses: OpenMS applies the state
+  // with those of the MzCalibration row, so it uses the state only if they are the same
+  {
+    const std::string digitizer = make_run("digitizer");
+    {
+      SqliteConnector conn(digitizer + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeBindStatement("ATTACH DATABASE ?1 AS tdf;", {digitizer + "/analysis.tdf"});
+      conn.executeStatement("CREATE TABLE DigitizerConstants (CalibrationState INTEGER PRIMARY KEY, DigitizerTimebase REAL NOT NULL, "
+                            "DigitizerDelay REAL NOT NULL);");
+      conn.executeStatement("INSERT INTO DigitizerConstants SELECT 1, DigitizerTimebase, DigitizerDelay FROM tdf.MzCalibration;");
+      conn.executeStatement("DETACH DATABASE tdf;");
+    }
+    std::tie(mz, im) = peak(digitizer, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+    {
+      // a difference by rounding only still counts as the same
+      SqliteConnector conn(digitizer + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE DigitizerConstants SET DigitizerDelay = DigitizerDelay * (1 + 1e-12);");
+    }
+    std::tie(mz, im) = peak(digitizer, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+    {
+      SqliteConnector conn(digitizer + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE DigitizerConstants SET DigitizerDelay = DigitizerDelay + 10;");
+    }
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(digitizer, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, state_im)
+    TEST_TRUE(hasText(warnings, "its digitizer timebase and delay (DigitizerConstants"))
+    TEST_TRUE(hasText(warnings, "m/z uses the acquisition calibration"))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(digitizer, with_state(1)))
+  }
+
+  // DIA windows take their scans by scan index. Their 1/K0 limits are converted with frame 1's TimsCalibration row, so with
+  // a state that maps another frame to another row, comparing that frame's 1/K0 with them drops or adds scans at the
+  // window edges. Here frame 2 has the other row, and its window 1 (scans 100 to 200) has a peak in each of its scans
+  // 100, 150, 199 and 200; window 2 (scans 201 to 300) has the peak of scan 201.
+  {
+    const std::string dia = makeSyntheticTdf(tmp.getPath() + "/dia_rows.d", {{1, 0, '+', 0}, {2, 9, '+', 0}},
+      {{1, {{300, 200000, 1000}}},
+       {2, {{100, 200000, 1000}, {150, 200400, 1000}, {199, 200800, 1000}, {200, 201200, 1000}, {201, 201600, 1000}}}});
+    addSyntheticDIAWindows(dia, {2}, {{100, 200}, {201, 300}});
+    addCalibrationState(dia, run);
+    {
+      SqliteConnector conn(dia + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("INSERT INTO TimsCalibration VALUES (1, 2, 2, 1, 1190, 200.55998304285063, 4.719576147395983, "
+                            "42.857142857142854, 1, 0.12, 114.55273118683127, 6.276940510515656, 317.5599294920587);");
+      conn.executeStatement("UPDATE TimsCalibrationMapping SET TimsCalibrationId = 2 WHERE FrameId = 2;");
+    }
+    BrukerTimsFile::Config cfg;
+    cfg.bruker_sdk_path = no_sdk;
+    MSExperiment exp;
+    BrukerTimsFile().load(dia, exp, cfg);
+    const auto ms2 = spectrumPointers(exp, 2);
+    TEST_EQUAL(ms2.size(), 2)
+    ABORT_IF(ms2.size() != 2)
+    TEST_EQUAL(ms2[0]->size(), 4)
+    TEST_EQUAL(ms2[1]->size(), 1)
+  }
 
   // pressure compensation, which only the SDK applies, is not applied when the SDK is not used (with a warning); only an
   // online lock mass state (Source timsTOF) is said to contain it
