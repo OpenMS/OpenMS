@@ -671,6 +671,30 @@ class TestBackwardsCompatibleFunctions:
         assert result[0].getHits()[0].getScore() == 100.0
 
 
+@pytest.mark.parametrize(
+    ("container", "coordinate"),
+    [(pyopenms.MSSpectrum, "mz"), (pyopenms.MSChromatogram, "rt")],
+)
+@pytest.mark.parametrize("select_columns", [False, True])
+def test_metadata_does_not_replace_measurement_columns(container, coordinate, select_columns):
+    series = container()
+    coordinates = np.array([100.0, 200.0], dtype=np.float64)
+    intensities = np.array([10.0, 20.0], dtype=np.float32)
+    series.set_peaks([coordinates, intensities])
+    series.setMetaValue(coordinate, -1)
+    series.setMetaValue("intensity", -1)
+    series.setMetaValue("quality", 5)
+
+    columns = [coordinate, "intensity", "quality"] if select_columns else None
+    frame = series.to_df(columns=columns)
+
+    np.testing.assert_array_equal(frame[coordinate], coordinates)
+    np.testing.assert_array_equal(frame["intensity"], intensities)
+    np.testing.assert_array_equal(frame["quality"], [5, 5])
+    assert series.df_columns().count(coordinate) == 1
+    assert series.df_columns().count("intensity") == 1
+
+
 class TestBackwardCompatibility:
     """Tests to ensure backward compatibility with existing code."""
 

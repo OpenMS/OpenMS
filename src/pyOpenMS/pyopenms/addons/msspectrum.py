@@ -49,7 +49,7 @@ def df_columns(self, columns='default', export_meta_values=True):
     if export_meta_values:
         mvs = []
         self.getKeys(mvs)
-        cols.extend(mvs)
+        cols.extend(key for key in mvs if key not in cols)
 
     return cols
 
@@ -141,7 +141,7 @@ def get_data_dict(self, columns=None, export_meta_values=True):
         mvs = []
         self.getKeys(mvs)
         for k in mvs:
-            if not self.metaValueExists(k):
+            if k in data_dict or not self.metaValueExists(k):
                 continue
             v = self.getMetaValue(k)
             try:
@@ -160,7 +160,7 @@ def get_data_dict(self, columns=None, export_meta_values=True):
         self.getKeys(mvs)
         mv_names = set(mvs)
         for col in requested:
-            if col in mv_names:
+            if col in mv_names and col not in data_dict:
                 if self.metaValueExists(col):
                     v = self.getMetaValue(col)
                     try:
