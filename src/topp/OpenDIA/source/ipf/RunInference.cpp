@@ -170,10 +170,12 @@ namespace OpenMS::OpenDIA::IPF
       pl.cls = std::move(cls);
       planned.push_back(std::move(pl));
     }
-    // One window per peak and class: the better-scored window wins.
+    // One window per peak and class: the window with the lower peak-group PEP wins (comparable across the passes, which
+    // have their own scorers; within a pass the PEP is monotone in the score), then the better score.
     std::stable_sort(planned.begin(), planned.end(), [&](const Planned& a, const Planned& b)
     {
       if (a.isomer_class != b.isomer_class) return a.isomer_class < b.isomer_class;
+      if (a.peakgroup_pep != b.peakgroup_pep) return a.peakgroup_pep < b.peakgroup_pep;
       return result.windows[a.window].score > result.windows[b.window].score;
     });
     {
