@@ -130,10 +130,12 @@ namespace OpenMS
       return true;
     }
 
-    /// Whether @p options read the spectra of the MS level of @p spectrum without peaks
+    /// Whether @p options read the spectra of the MS level of @p spectrum without peaks (SRM spectra keep theirs: they
+    /// become chromatograms)
     bool skipsPeaks(const PeakFileOptions& options, const MSSpectrum& spectrum)
     {
-      return options.hasSkipPeaksMSLevels() && options.containsSkipPeaksMSLevel(spectrum.getMSLevel());
+      return options.hasSkipPeaksMSLevels() && options.containsSkipPeaksMSLevel(spectrum.getMSLevel())
+             && spectrum.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM;
     }
 
     /// Apply the peak-level filters of @p options to @p spectrum: the m/z and intensity ranges, and

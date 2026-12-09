@@ -2374,7 +2374,7 @@ Attributes:
         .def("hasMSLevels", [](const OpenMS::PeakFileOptions& self) { return self.hasMSLevels(); }, "Returns true, if MS levels have been set")
         .def("containsMSLevel", [](const OpenMS::PeakFileOptions& self, int level) { return self.containsMSLevel(level); }, "level"_a, "Returns true, if MS level `level` has been set")
         .def("getMSLevels", [](const OpenMS::PeakFileOptions& self) -> const std::vector<int> & { return self.getMSLevels(); }, "Returns the set MS levels")
-        .def("setSkipPeaksMSLevels", [](OpenMS::PeakFileOptions& self, const std::vector<int>& levels) { return self.setSkipPeaksMSLevels(levels); }, "levels"_a, "Sets the MS levels whose spectra are read without peaks (metadata only)")
+        .def("setSkipPeaksMSLevels", [](OpenMS::PeakFileOptions& self, const std::vector<int>& levels) { return self.setSkipPeaksMSLevels(levels); }, "levels"_a, "Sets the MS levels whose spectra are read with their metadata but without peaks (SRM spectra keep theirs)")
         .def("hasSkipPeaksMSLevels", [](const OpenMS::PeakFileOptions& self) { return self.hasSkipPeaksMSLevels(); }, "Returns true, if the peaks of at least one MS level are skipped")
         .def("containsSkipPeaksMSLevel", [](const OpenMS::PeakFileOptions& self, int level) { return self.containsSkipPeaksMSLevel(level); }, "level"_a, "Returns true, if the spectra of MS level `level` are read without peaks")
         .def("getSkipPeaksMSLevels", [](const OpenMS::PeakFileOptions& self) -> const std::vector<int> & { return self.getSkipPeaksMSLevels(); }, "Returns the MS levels whose spectra are read without peaks")

@@ -558,6 +558,7 @@ void ImzMLFile::loadImpl_(const std::string& filename,
   // It copies the binaryDataArray MetaValues and creates the (empty) aux arrays, so all paths
   // return the same metadata.
   handler_opts.setFillData(true);
+  handler_opts.setSkipPeaksMSLevels({}); // (not supported: the .ibd reads do not know about it)
   handler.setOptions(handler_opts);
 
   // Spectra go into meta_exp for an in-memory load and for index-only (the spectrum metadata

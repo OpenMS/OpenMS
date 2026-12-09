@@ -457,6 +457,17 @@ START_SECTION((void transform(const std::string& filename, Interfaces::IMSDataCo
     TEST_EQUAL(exp[i].getMSLevel(), reference[i].getMSLevel())
     TEST_EQUAL(exp[i].size(), reference[i].getMSLevel() == 2 ? 0 : reference[i].size())
   }
+  // ... and by MzPeakFile itself (FileHandler would clear them as well)
+  exp.clear(true);
+  file.getOptions().setSkipPeaksMSLevels({2});
+  file.transform(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), &consumer);
+  file.getOptions() = PeakFileOptions();
+  TEST_EQUAL(exp.getNrSpectra(), reference.getNrSpectra())
+  ABORT_IF(exp.getNrSpectra() != reference.getNrSpectra())
+  for (Size i = 0; i < exp.size(); ++i)
+  {
+    TEST_EQUAL(exp[i].size(), reference[i].getMSLevel() == 2 ? 0 : reference[i].size())
+  }
   TEST_EXCEPTION(Exception::NullPointer, file.transform(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), nullptr))
 }
 END_SECTION

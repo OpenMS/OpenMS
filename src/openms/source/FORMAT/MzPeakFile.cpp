@@ -830,9 +830,11 @@ namespace OpenMS
             {
               MSSpectrum& s = out[k];
               const MzPeak::Spectrum in = (*local)[kept_[first + k]];
-              // without peaks: metadata only, or a skipped MS level (a spectrum without a level is MS1, as an MSSpectrum)
+              // without peaks: metadata only, or a skipped MS level (a spectrum without a level is MS1, as an MSSpectrum;
+              // SRM spectra keep their peaks, as they become chromatograms)
               const bool no_peaks = metadata_only
-                                    || (options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(in.metadata().ms_level.value_or(1)));
+                                    || (options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(in.metadata().ms_level.value_or(1))
+                                        && in.metadata().spectrum_type != "MS:1000583");
               // (the peaks are still decoded if an ion mobility range has to see per-peak mobilities, as FileHandler
               // applies that range before it clears the peaks)
               toSpectrum(in, s, options_, no_peaks && !options_.hasIMRange());

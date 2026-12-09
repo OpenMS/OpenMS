@@ -174,8 +174,10 @@ namespace OpenMS::Internal
 
     bool MzMLHandler::skipSpectrumPeaks_() const
     {
-      // (the MS level of a spectrum precedes its binary data arrays in mzML)
-      return in_spectrum_list_ && options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spec_.getMSLevel());
+      // (the MS level and spectrum type precede the binary data arrays in mzML; SRM spectra keep their peaks, as they
+      // become chromatograms)
+      return in_spectrum_list_ && options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spec_.getMSLevel())
+             && spec_.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM;
     }
 
     void MzMLHandler::populateSpectraWithData_()

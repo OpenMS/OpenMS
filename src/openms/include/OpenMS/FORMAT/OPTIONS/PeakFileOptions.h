@@ -141,11 +141,14 @@ public:
         The spectra of these MS levels are read with their metadata but without their peaks and data arrays, as with
         setFillData(false) for these levels only (e.g. {1}: MS1 spectra without peaks, MS2 spectra with them). Unlike
         setMSLevels(), which leaves the spectra of other levels out, the spectra stay in the experiment and in file
-        order. A spectrum without an MS level counts as MS1. Empty (the default): no level.
+        order. A spectrum without an MS level counts as MS1. SRM spectra keep their peaks, as they become
+        chromatograms. Empty (the default): no level.
 
-        MzMLFile and MzPeakFile do not decode the skipped peaks; FileHandler::loadExperiment() and
-        FileHandler::transformExperiment() honour the option for all formats (for the others by removing the peaks
-        after reading).
+        MzMLFile and MzPeakFile do not decode the skipped peaks. FileHandler::loadExperiment() honours the option for
+        all formats it loads, FileHandler::transformExperiment() for all formats it streams; for the other formats it
+        removes the peaks after reading, so metadata derived from the peaks (e.g. the lowest and highest observed
+        m/z) may remain. With an ion mobility range, the skipped peaks are decoded for the range and removed after it.
+        ImzMLFile ignores the option.
     */
     //@{
     ///sets the MS levels whose spectra are read without peaks
