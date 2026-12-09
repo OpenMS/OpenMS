@@ -16,7 +16,6 @@
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataStoringConsumer.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
-#include <OpenMS/FORMAT/MzPeakFile.h>
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/FeatureMapArrowIO.h>
@@ -1346,6 +1345,7 @@ END_SECTION
 START_SECTION(([EXTRA] skipping the peaks of an MS level keeps the chromatograms of its SRM spectra))
 {
   // SRM spectra (MS2) become chromatograms; skipping the peaks of MS2 must not empty them. One MS1 spectrum besides.
+  // (mzML only: the mzPeak writer does not store the spectrum type, so an mzPeak file of SRM spectra cannot be written)
   PeakMap srm;
   MSSpectrum survey;
   survey.setRT(0.5);
@@ -1366,12 +1366,10 @@ START_SECTION(([EXTRA] skipping the peaks of an MS level keeps the chromatograms
     scan.push_back(Peak1D(400.0, 100.0f * static_cast<float>(rt)));
     srm.addSpectrum(scan);
   }
-  std::string base;
-  NEW_TMP_FILE(base);
-  const std::string mzml = base + ".mzML", mzpeak = base + ".mzpeak";
-  MzMLFile().store(mzml, srm);
-  MzPeakFile().store(mzpeak, srm);
-  for (const std::string& file : {mzml, mzpeak})
+  std::string file;
+  NEW_TMP_FILE(file);
+  file += ".mzML";
+  MzMLFile().store(file, srm);
   {
     PeakMap full;
     FileHandler().loadExperiment(file, full);

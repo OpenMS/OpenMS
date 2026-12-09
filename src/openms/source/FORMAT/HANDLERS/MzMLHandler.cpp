@@ -191,8 +191,10 @@ namespace OpenMS::Internal
         #pragma omp parallel for
         for (SignedSize i = 0; i < (SignedSize)spectrum_data_.size(); i++)
         {
-          // a spectrum of an MS level read without peaks has no data to decode
-          if (options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spectrum_data_[i].spectrum.getMSLevel())) { continue; }
+          // a spectrum of an MS level read without peaks has no data to decode (as in skipSpectrumPeaks_())
+          const MSSpectrum& spectrum = spectrum_data_[i].spectrum;
+          if (options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spectrum.getMSLevel())
+              && spectrum.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM) { continue; }
           // parallel exception catching and re-throwing business
           if (!errCount) // no need to parse further if already an error was encountered
           {

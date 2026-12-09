@@ -138,17 +138,19 @@ public:
     /**
         @name Skipping the peaks of MS levels
 
-        The spectra of these MS levels are read with their metadata but without their peaks and data arrays, as with
-        setFillData(false) for these levels only (e.g. {1}: MS1 spectra without peaks, MS2 spectra with them). Unlike
+        The spectra of these MS levels are read with their metadata but without their peaks and data arrays, much as
+        with setFillData(false) for these levels only (e.g. {1}: MS1 spectra without peaks, MS2 spectra with them). Unlike
         setMSLevels(), which leaves the spectra of other levels out, the spectra stay in the experiment and in file
         order. A spectrum without an MS level counts as MS1. SRM spectra keep their peaks, as they become
         chromatograms. Empty (the default): no level.
 
-        MzMLFile and MzPeakFile do not decode the skipped peaks. FileHandler::loadExperiment() honours the option for
-        all formats it loads, FileHandler::transformExperiment() for all formats it streams; for the other formats it
-        removes the peaks after reading, so metadata derived from the peaks (e.g. the lowest and highest observed
-        m/z) may remain. With an ion mobility range, the skipped peaks are decoded for the range and removed after it.
-        ImzMLFile ignores the option.
+        MzMLFile does not decode the skipped peaks. MzPeakFile does not decode or copy them per spectrum, but still
+        reads the Parquet row groups that hold them together with peaks it reads (e.g. MS1 and MS2 centroids in one
+        table). FileHandler::loadExperiment() honours the option for all formats it loads,
+        FileHandler::transformExperiment() for all formats it streams; for the other formats it removes the peaks after
+        reading, so metadata derived from the peaks (e.g. the lowest and highest observed m/z) may remain. With an ion
+        mobility range, the skipped peaks are decoded for the range and removed after it (so a spectrum is kept or left
+        out by its per-peak mobilities, as in a full load). ImzMLFile ignores the option.
     */
     //@{
     ///sets the MS levels whose spectra are read without peaks
