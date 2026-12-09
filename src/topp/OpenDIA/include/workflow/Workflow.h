@@ -294,13 +294,15 @@ namespace OpenMS::OpenDIA
 
       Precursors with a finite centre in @p cross are searched within their own window around it (capped at the RT
       window of the pass that gave @p result). The others keep the RTs and window of that pass. Claim competition comes
-      from @p result's windows, as in the RT refinement pass. Without centres (CrossRunRT::targets == 0) @p result is
-      kept and only the optional peak maps are written.
+      from @p result's windows, as in the RT refinement pass. The pass keeps @p result (no new search, or its result
+      discarded) without centres (CrossRunRT::targets == 0), without a transferable pair, or when the new search cannot
+      be scored (RunDataError). In these cases the deferred final steps (IPF, peak maps) still run on @p result.
 
       @param[in] path Run file of @p result
       @param[in,out] result The run's final result before this pass, replaced by the result of this pass
       @param[in] cross Centres and windows of this run (CrossRunAligner::forRun)
-      @return true if the run was searched and scored again
+      @return true if the result of the new search replaced @p result's windows. false: @p result keeps its windows,
+              but its final steps can still have changed it (RunResult::ipf).
     */
     bool crossRunPass(const std::string& path, RunResult& result, const CrossRunRT& cross);
 

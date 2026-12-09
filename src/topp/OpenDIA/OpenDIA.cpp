@@ -88,8 +88,9 @@ namespace
     <li><b>Align runs (two or more runs).</b> After every run is analysed, run-to-run RT maps are fitted on the
         precursors confident (run q <= 0.01) in both runs. A precursor (target or decoy) confident in another run is
         searched again in this run around its mapped apex RT, in a window sized from the runs and the number of runs
-        that identified it; its pair partner gets the same window. Search, evidence extraction and scoring are then
-        repeated for each run that has a fitted map and precursors to transfer; the other runs keep their result. A
+        that identified it. A pair member without a mapped apex of its own is searched in its partner's window. Search,
+        evidence extraction and scoring are then repeated for each run that has a fitted map and precursors to transfer;
+        the other runs keep their result, as does a run whose new search cannot be scored. A
         transferred target is accepted at a fixed q <= 0.01, independent of @p -report:q. Use
         @p -calibration:no_cross_run_rt to skip this pass.</li>
     <li><b>Infer peptides and proteins.</b> Precursor winners are mapped to modified peptide sequences and supplied
