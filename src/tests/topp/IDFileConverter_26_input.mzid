@@ -70,13 +70,13 @@
   <Peptide id="Pep_PAGGDRRR">
     <PeptideSequence>PAGGDRRR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
   </Peptide>
   <Peptide id="Pep_NINLCCDLAIR">
     <PeptideSequence>NINLCCDLAIR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
     <Modification location="5" monoisotopicMassDelta="57.021464">
       <cvParam cvRef="UNIMOD" accession="UNIMOD:4" name="Carbamidomethyl"/>
@@ -88,7 +88,7 @@
   <Peptide id="Pep_CTAMTQLR">
     <PeptideSequence>CTAMTQLR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
     <Modification location="1" monoisotopicMassDelta="57.021464">
       <cvParam cvRef="UNIMOD" accession="UNIMOD:4" name="Carbamidomethyl"/>
@@ -97,19 +97,19 @@
   <Peptide id="Pep_NFESLF">
     <PeptideSequence>NFESLF</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
   </Peptide>
   <Peptide id="Pep_SHGQQHR">
     <PeptideSequence>SHGQQHR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
   </Peptide>
   <Peptide id="Pep_CQAGPDR">
     <PeptideSequence>CQAGPDR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
     <Modification location="1" monoisotopicMassDelta="57.021464">
       <cvParam cvRef="UNIMOD" accession="UNIMOD:4" name="Carbamidomethyl"/>
@@ -118,19 +118,19 @@
   <Peptide id="Pep_YGQAMTVR">
     <PeptideSequence>YGQAMTVR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
   </Peptide>
   <Peptide id="Pep_SYSPRSSPPR">
     <PeptideSequence>SYSPRSSPPR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
   </Peptide>
   <Peptide id="Pep_DVCEKGAQR">
     <PeptideSequence>DVCEKGAQR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
     <Modification location="3" monoisotopicMassDelta="57.021464">
       <cvParam cvRef="UNIMOD" accession="UNIMOD:4" name="Carbamidomethyl"/>
@@ -142,25 +142,25 @@
   <Peptide id="Pep_VANEAEFILNR">
     <PeptideSequence>VANEAEFILNR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
   </Peptide>
   <Peptide id="Pep_EQEAEHQR">
     <PeptideSequence>EQEAEHQR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
   </Peptide>
   <Peptide id="Pep_RQVQRGPAR">
     <PeptideSequence>RQVQRGPAR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
   </Peptide>
   <Peptide id="Pep_DEYGCPR">
     <PeptideSequence>DEYGCPR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
     <Modification location="5" monoisotopicMassDelta="57.021464">
       <cvParam cvRef="UNIMOD" accession="UNIMOD:4" name="Carbamidomethyl"/>
@@ -169,7 +169,7 @@
   <Peptide id="Pep_LMCDESGSR">
     <PeptideSequence>LMCDESGSR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
     <Modification location="3" monoisotopicMassDelta="57.021464">
       <cvParam cvRef="UNIMOD" accession="UNIMOD:4" name="Carbamidomethyl"/>
@@ -178,7 +178,7 @@
   <Peptide id="Pep_ACCFDCGRSER">
     <PeptideSequence>ACCFDCGRSER</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
     <Modification location="2" monoisotopicMassDelta="57.021464">
       <cvParam cvRef="UNIMOD" accession="UNIMOD:4" name="Carbamidomethyl"/>
@@ -193,7 +193,7 @@
   <Peptide id="Pep_RDCGNHR">
     <PeptideSequence>RDCGNHR</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
     <Modification location="3" monoisotopicMassDelta="57.021464">
       <cvParam cvRef="UNIMOD" accession="UNIMOD:4" name="Carbamidomethyl"/>
@@ -202,7 +202,7 @@
   <Peptide id="Pep_RYCMER">
     <PeptideSequence>RYCMER</PeptideSequence>
     <Modification location="0" monoisotopicMassDelta="17.031558">
-      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+      <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
     </Modification>
     <Modification location="3" monoisotopicMassDelta="57.021464">
       <cvParam cvRef="UNIMOD" accession="UNIMOD:4" name="Carbamidomethyl"/>
@@ -267,7 +267,7 @@
         <SpecificityRules>
           <cvParam cvRef="PSI-MS" accession="MS:1001189" name="modification specificity N-term"/>
         </SpecificityRules>
-        <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+        <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
       </SearchModification>
     </ModificationParams>
     <Enzymes>

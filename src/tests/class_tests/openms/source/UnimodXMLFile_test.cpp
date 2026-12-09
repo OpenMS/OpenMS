@@ -122,6 +122,55 @@ START_SECTION([EXTRA] diff formula and diff mono mass agree for every entry)
 }
 END_SECTION
 
+START_SECTION([EXTRA] terminal sites with position "Anywhere" are read as terminal modifications)
+{
+  // Some Unimod entries list a terminal site with position "Anywhere", e.g. Methyl:2H(3)
+  // (site="C-term") or Methyl:13C(1)2H(2) (site="N-term"). These used to be read as
+  // modifications of any residue ('X', ANYWHERE), which made them match every residue in
+  // mass-based lookups and impossible to use as terminal modifications.
+  UnimodXMLFile file;
+  vector<ResidueModification*> modifications;
+  file.load("CHEMISTRY/unimod.xml", modifications);
+
+  Size any_residue_anywhere = 0;
+  bool methyl_2h3_cterm = false, methyl_13c2h2_nterm = false, methyl_13c2h2_k = false;
+  for (const ResidueModification* mod : modifications)
+  {
+    // every terminal site is a terminal (or protein-terminal) modification
+    if (mod->getOrigin() == 'X' && mod->getTermSpecificity() == ResidueModification::ANYWHERE)
+    {
+      ++any_residue_anywhere;
+      STATUS(mod->getUniModAccession() << " (" << mod->getId() << ") is an any-residue modification");
+    }
+    if (mod->getId() == "Methyl:2H(3)" && mod->getOrigin() == 'X')
+    {
+      methyl_2h3_cterm = (mod->getTermSpecificity() == ResidueModification::C_TERM);
+    }
+    if (mod->getId() == "Methyl:13C(1)2H(2)")
+    {
+      if (mod->getOrigin() == 'X')
+      {
+        methyl_13c2h2_nterm = (mod->getTermSpecificity() == ResidueModification::N_TERM);
+      }
+      else if (mod->getOrigin() == 'K')
+      {
+        methyl_13c2h2_k = (mod->getTermSpecificity() == ResidueModification::ANYWHERE);
+      }
+    }
+  }
+  TEST_EQUAL(any_residue_anywhere, 0)
+  TEST_EQUAL(methyl_2h3_cterm, true)
+  TEST_EQUAL(methyl_13c2h2_nterm, true)
+  TEST_EQUAL(methyl_13c2h2_k, true)
+
+  // cleanup
+  for (Size k = 0; k < modifications.size(); k++)
+  {
+    delete modifications[k];
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] neutral loss formulas and neutral loss masses agree for every entry)
 {
   // A <NeutralLoss> carries its own mono_mass/avge_mass. Those attributes were never read - the

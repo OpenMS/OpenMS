@@ -3954,7 +3954,7 @@ namespace OpenMS::Internal
                   {
                     // Case 1: unknown (to e.g., third-party tool) modification known to OpenMS (see value)
                     //  <Modification location="0" monoisotopicMassDelta="17.031558">
-                    //  <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:2H(2)13C"/>
+                    //  <cvParam cvRef="PSI-MS" accession="MS:1001460" name="unknown modification" value="Methyl:13C(1)2H(2)"/>
                     const std::string & mname = cvvalue;
                     if (index == 0)
                     {

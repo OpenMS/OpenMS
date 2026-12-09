@@ -94,6 +94,22 @@ namespace OpenMS::Internal
           warning(LOAD,std::string("Don't know allowed position called: '") + pos  + "' - setting to anywhere");
         }
 
+        // Some Unimod entries combine a terminal site with position "Anywhere"
+        // (e.g. Methyl:2H(3), Methyl:13C(1)2H(2)). A terminus cannot be "anywhere",
+        // so treat these as "Any N-term"/"Any C-term" instead of as a modification
+        // of any residue.
+        if (position == ResidueModification::ANYWHERE)
+        {
+          if (site == "N-term")
+          {
+            position = ResidueModification::N_TERM;
+          }
+          else if (site == "C-term")
+          {
+            position = ResidueModification::C_TERM;
+          }
+        }
+
         was_valid_peptide_modification_ = true;
         term_specs_.push_back(position);
         if (site.size() > 1)
