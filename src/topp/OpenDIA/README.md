@@ -157,7 +157,8 @@ Caveat: the survey uses the same runs as the analysis. Selection by max(target, 
 decoy exchangeable, and this behavior is checked on entrapment data.
 
 **Library format.** `-lib` and `-library:scoring_lib` take a PQP or an OpenDIA Parquet library (`.parquet`); `-lib` also
-takes an OpenSWATH TSV library, which is read into a Parquet copy that is the library from then on. A PQP of at least
+takes an OpenSWATH TSV library, which is read into a Parquet copy that is the library from then on (not with
+`-library:decoys predict`, which reads the TSV itself). A PQP of at least
 100,000 fragments is converted once, without any option: `<stem>.opendia.parquet` is written next to it (temporary name,
 then rename) and later runs read it instead while the PQP keeps its size and modification time. If the directory is
 not writable the PQP is read each run. Both formats give the same in-memory library, so results are byte-identical.
