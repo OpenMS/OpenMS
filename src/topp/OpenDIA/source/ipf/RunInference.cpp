@@ -25,7 +25,10 @@ namespace OpenMS::OpenDIA::IPF
 {
   bool extractionIntervalsOverlap(const double a, const double b, const double ppm)
   {
-    return std::fabs(a - b) <= (a + b) * ppm * 1e-6;
+    // The same endpoints as IonGridCollector (centre -+ centre * ppm * 1e-6, both inclusive), so that a rounded endpoint
+    // that the collector shares is also an overlap here.
+    const double ta = a * ppm * 1e-6, tb = b * ppm * 1e-6;
+    return a - ta <= b + tb && b - tb <= a + ta;
   }
 
   namespace

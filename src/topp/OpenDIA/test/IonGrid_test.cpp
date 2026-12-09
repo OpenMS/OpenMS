@@ -139,6 +139,24 @@ int main()
     }
     require(disjoint_a == 0.0f && disjoint_c == 0.0f && !OpenMS::OpenDIA::IPF::extractionIntervalsOverlap(a, c, 10.0),
             "disjoint extraction intervals do not extract their midpoint");
+
+    // Facing endpoints that round to the same value (400.004): the collector extracts a centroid there into both
+    // profiles, so the guard has to report an overlap (|a - b| <= (a + b) ppm rounds the other way).
+    const double e = 400.0, f = 400.00800008000084;
+    IonGridCollector edge_grid({overlap_window}, {e, f}, 10.0);
+    for (double rt : {99.0, 100.0, 101.0})
+    {
+      MSSpectrum s = ms2(rt, 500.0, 12.5, {{e + e * 10.0 * 1e-6, 1.0f}});
+      edge_grid.consumeSpectrum(s);
+    }
+    float edge_e = 0.0f, edge_f = 0.0f;
+    for (std::size_t bin = 0; bin < IonGridCollector::BINS; ++bin)
+    {
+      edge_e += edge_grid.profile(0)[bin];
+      edge_f += edge_grid.profile(1)[bin];
+    }
+    require(edge_e > 0.0f && edge_f > 0.0f && OpenMS::OpenDIA::IPF::extractionIntervalsOverlap(e, f, 10.0),
+            "a shared rounded endpoint counts as an overlap");
   }
   catch (const std::exception& e)
   {
