@@ -1911,6 +1911,10 @@ namespace OpenMS::OpenDIA
       }
     }
     say("Seeds: positives=" + std::to_string(positives) + " negatives=" + std::to_string(input.seeds.size() - positives));
+    // The scorer needs a second fold. A small population (for example of the narrow cross-run windows) can lack one: this
+    // is a property of the run's data, not an invalid call, so the run fails (or keeps its earlier result) alone.
+    if (std::none_of(input.fold.begin(), input.fold.end(), [](std::uint8_t f) { return f > 0; }))
+      throw RunDataError("Scoring: the population of pass " + std::string(pass) + " has candidates in fewer than 2 scoring folds.");
     CrossFitScorer::Options so;
     so.seed = options_.seed;
     so.threads = options_.threads;

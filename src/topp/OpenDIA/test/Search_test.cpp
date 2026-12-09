@@ -319,16 +319,16 @@ int main()
     }
   }
 
-  // Per-precursor RT windows across chunks (CANDIDATES_PER_CHUNK = 256) of one lane, ordered by window end: chunk 1
-  // (RT 50 +- 40) and chunk 3 (RT 60 +- 40) contain the peak at 50 s, chunk 2 (own window 95 +- 1) does not. The
-  // chunk lookup must not stop at chunk 2.
+  // Per-precursor RT windows across chunks (CANDIDATES_PER_CHUNK = 256) of one lane, ordered by library RT: chunk 1
+  // (RT 50 +- 40) and chunk 3 (RT 60 +- 40) contain the peak at 50 s, chunk 2 between them (own window 55 +- 1) does
+  // not. The chunk lookup must not stop at chunk 2.
   {
     OpenDIA::SearchOptions options = defaults();
     options.rt_window_seconds = 40.0;
     std::vector<OpenDIA::TransitionQuery> queries;
     std::vector<std::string> ids;  // TransitionQuery::precursor_id is a view: the IDs must outlive the search.
     ids.reserve(3 * 256);
-    for (const auto& [prefix, rt, own] : {std::tuple{"a", 50.0, 0.0}, std::tuple{"b", 95.0, 1.0}, std::tuple{"c", 60.0, 0.0}})
+    for (const auto& [prefix, rt, own] : {std::tuple{"a", 50.0, 0.0}, std::tuple{"b", 55.0, 1.0}, std::tuple{"c", 60.0, 0.0}})
     {
       for (int i = 0; i < 256; ++i)
       {
