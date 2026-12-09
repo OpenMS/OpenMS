@@ -218,6 +218,10 @@ namespace OpenMS::OpenDIA
                                   std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr,
                                   int threads = 0, const std::vector<double>& rt_window = {});
 
+  /// q-value (run q including the transferred-subset q) at which the cross-run RT pass accepts a transferred target.
+  /// Fixed, so the peptide and protein statistics (quantify) do not depend on the reporting cuts (ReportingOptions).
+  inline constexpr double TRANSFER_Q = 0.01;
+
   /// One scored candidate window of the run (the population), with its features and result.
   struct RunWindow
   {
@@ -227,7 +231,7 @@ namespace OpenMS::OpenDIA
     float score = CrossFitScorer::NOT_KEPT;
     /// Result of the cross-run RT pass for a transferred pair (target or decoy, mergeTransferred). Its q_value includes
     /// the transferred-subset q (applyTransferQ). The peptide and protein statistics use such a window only for an
-    /// accepted target; otherwise they use the pair's earlier windows (RunResult::superseded, quantify).
+    /// accepted target (q <= TRANSFER_Q); otherwise they use the pair's earlier windows (RunResult::superseded, quantify).
     bool transferred = false;
     double q_value = 1.0;
     float network_score = CrossFitScorer::NOT_KEPT;  ///< Calibrated network score before the GBM rescore (diagnostic).

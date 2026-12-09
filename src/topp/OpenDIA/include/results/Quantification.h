@@ -16,7 +16,7 @@
 
 namespace OpenMS::OpenDIA
 {
-/// Reporting cuts only. They never change calibration, extraction or precursor scoring.
+/// Reporting cuts only. They never change calibration, extraction, precursor scoring or the estimated q-values (quantify).
 struct ReportingOptions
 {
   double peakgroup_fdr {0.01};

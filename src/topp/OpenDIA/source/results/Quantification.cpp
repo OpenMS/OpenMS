@@ -156,9 +156,10 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     };
     // A transferred pair (cross-run RT pass) passed its own subset q, not the population's. For the statistics below,
     // both members keep their earlier-pass windows (RunResult::superseded), so the target-decoy population is the one
-    // of that pass. Only an accepted transferred target replaces its earlier windows by its cross-run windows.
+    // of that pass. Only an accepted transferred target replaces its earlier windows by its cross-run windows. Acceptance
+    // uses the fixed TRANSFER_Q, not the reporting cut: the estimates must not change with -report:q.
     const auto accepts = [&](const RunWindow& w)
-    { return w.precursor < n && ! library.precursors[w.precursor].decoy && w.q_value <= options.peakgroup_fdr; };
+    { return w.precursor < n && ! library.precursors[w.precursor].decoy && w.q_value <= TRANSFER_Q; };
     for (std::size_t r = 0; r < runs.size(); ++r)
     {
       accepted.assign(n, 0);

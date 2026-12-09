@@ -323,6 +323,55 @@ int main()
     }
   }
 
+  // The estimates do not depend on the reporting cut. 199 ordinary pairs (target 10, decoy 0) and one transferred pair
+  // whose earlier decoy outscores its earlier target, while its transferred target (run q 0.008) outscores both. A
+  // report cut that decided acceptance would let the target win at 0.01 and the decoy at 0.005, and so change the
+  // global q of the 199 unchanged targets.
+  {
+    AnalysisLibrary lib;
+    std::vector<RunResult> runs(1);
+    for (std::uint32_t i = 0; i < 200; ++i)
+    {
+      pair(lib, sequence(i), "T" + std::to_string(i), sequence(i + 10000), "rev_T" + std::to_string(i));
+      if (i == 199) continue;
+      hit(runs[0], 2 * i, 10, 1, 0.001);
+      hit(runs[0], 2 * i + 1, 0, 1, 1.0);
+    }
+    hit(runs[0], 398, 20, 1, 0.008);  // transferred target
+    hit(runs[0], 399, 1, 1, 1.0);     // transferred decoy
+    for (std::size_t k = runs[0].windows.size() - 2; k < runs[0].windows.size(); ++k) runs[0].windows[k].transferred = true;
+    const std::pair<std::uint32_t, float> earlier_scores[] = {{398, 0.0f}, {399, 15.0f}};
+    for (const auto& [p, score] : earlier_scores)
+    {
+      RunWindow earlier;
+      earlier.precursor = p;
+      earlier.score = score;
+      earlier.q_value = 1.0;
+      earlier.peak.area = 1;
+      runs[0].superseded.push_back(earlier);
+    }
+    const auto at = [&](double cut) { return quantify(lib, runs, ReportingOptions {cut, cut, cut}); };
+    const auto strict = at(0.005), standard = at(0.01), loose = at(0.05);
+    for (const auto* other : {&strict, &loose})
+    {
+      check(std::memcmp(other->global_precursor_q.data(), standard.global_precursor_q.data(), standard.global_precursor_q.size() * sizeof(double)) == 0,
+            "report cut: global precursor q unchanged");
+      for (const std::uint32_t p : {0u, 2u, 398u})
+      {
+        const auto& a = peptide(*other, p);
+        const auto& b = peptide(standard, p);
+        check(std::memcmp(&a.global_q_value, &b.global_q_value, sizeof(double)) == 0 && a.runs.size() == b.runs.size() &&
+                std::memcmp(&a.runs[0].q_value, &b.runs[0].q_value, sizeof(double)) == 0,
+              "report cut: peptide q unchanged");
+        check(std::memcmp(&protein(*other, p).global_q_value, &protein(standard, p).global_q_value, sizeof(double)) == 0,
+              "report cut: protein-group q unchanged");
+      }
+    }
+    near(standard.global_precursor_q[0], 0.005, "report cut: the accepted transferred target wins its pair");
+    check(peptide(standard, 398).runs[0].has_area && ! peptide(strict, 398).runs[0].has_area,
+          "report cut: area eligibility still follows the cut");
+  }
+
   // Missing decoy distribution is explicitly unavailable, never a tuned fallback.
   std::vector<RunResult> tiny(1);
   hit(tiny[0], 0, 10, 0);
