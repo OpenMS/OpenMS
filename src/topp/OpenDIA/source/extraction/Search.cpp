@@ -586,7 +586,8 @@ namespace OpenMS::OpenDIA
       {
         break;
       }
-      if (query.has_library_rt && std::abs(cell.rt - query.library_rt) > query.rt_window)
+      // The same inclusive bounds as the candidate's trace range (library RT -+ RT window).
+      if (query.has_library_rt && (cell.rt < query.library_rt - query.rt_window || cell.rt > query.library_rt + query.rt_window))
       {
         continue;
       }
