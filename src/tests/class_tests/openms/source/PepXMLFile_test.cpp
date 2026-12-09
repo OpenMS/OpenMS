@@ -1009,14 +1009,11 @@ START_SECTION(([EXTRA] store and load - declarations and lookup of terminal, pro
   }
 
   // a terminal modification that fits no declaration or database entry of its terminal residue keeps its mass: the
-  // declaration with that mass for another residue is used (here 'Gln->pyro-Glu (N-term Q)' on APEPK, after removing
-  // the other declaration with that mass, 'Ammonia-loss (N-term C)'):
+  // declaration with that mass for another residue is used (here 'Met-loss (Protein N-term M)' on APEPK; the mass of
+  // 'Gln->pyro-Glu (N-term Q)' cannot be used for this, as UniMod's 'z-type-ion (N-term)' fits any N-terminal residue):
   {
     std::string other_residue = content;
-    const auto [begin, length] = declaration(other_residue, "Ammonia-loss (N-term C)");
-    ABORT_IF(length == 0)
-    other_residue.erase(begin, length);
-    for (Size pos = other_residue.find("QPEPK"); pos != std::string::npos; pos = other_residue.find("QPEPK", pos))
+    for (Size pos = other_residue.find("MPEPK"); pos != std::string::npos; pos = other_residue.find("MPEPK", pos))
     {
       other_residue[pos] = 'A';
     }
@@ -1025,8 +1022,8 @@ START_SECTION(([EXTRA] store and load - declarations and lookup of terminal, pro
     std::ofstream(file_other_residue) << other_residue;
     hits_new = readHits(file_other_residue);
     ABORT_IF(hits_new.size() != expected.size())
-    TEST_EQUAL(hits_new[1].toUnmodifiedString(), "APEPK")
-    TEST_EQUAL(hits_new[1].hasNTerminalModification() ? hits_new[1].getNTerminalModification()->getFullId() : "", "Gln->pyro-Glu (N-term Q)")
+    TEST_EQUAL(hits_new[2].toUnmodifiedString(), "APEPK")
+    TEST_EQUAL(hits_new[2].hasNTerminalModification() ? hits_new[2].getNTerminalModification()->getFullId() : "", "Met-loss (Protein N-term M)")
   }
 
   // fixed terminal modifications (as declared by other software): one of a particular N-terminal residue is only put
