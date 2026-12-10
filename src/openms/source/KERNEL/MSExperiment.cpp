@@ -62,36 +62,41 @@ namespace
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// Builds the begin iterator of an area of an experiment from the bounds of each dimension
+    template <typename AreaIteratorType, typename SpectrumIteratorType>
+    AreaIteratorType makeAreaBegin(SpectrumIteratorType first, SpectrumIteratorType rt_begin, SpectrumIteratorType rt_end, UInt ms_level,
+                                   double min_mz, double max_mz, double min_im, double max_im)
+    {
+      auto area = typename AreaIteratorType::Param(first, rt_begin, rt_end, ms_level);
+      area.lowMZ(min_mz).highMZ(max_mz).lowIM(min_im).highIM(max_im);
+      return AreaIteratorType(area);
+    }
+
+    /// Compares a spectrum by retention time against a key (as SpectrumType::RTLess compares two spectra)
+    struct RTKeyLess
+    {
+      bool operator()(const MSSpectrum& s, double rt) const { return s.getRT() < rt; }
+      bool operator()(double rt, const MSSpectrum& s) const { return rt < s.getRT(); }
+    };
+
+    /// Compares a spectrum by drift time against a key (as SpectrumType::IMLess compares two spectra)
+    struct IMKeyLess
+    {
+      bool operator()(const MSSpectrum& s, double im) const { return s.getDriftTime() < im; }
+      bool operator()(double im, const MSSpectrum& s) const { return im < s.getDriftTime(); }
+    };
+  } // namespace
+
   /// Constructor
-  MSExperiment::MSExperiment() :
-    ExperimentalSettings(),
-    spectrum_ranges_(),
-    chromatogram_ranges_(),
-    combined_ranges_()
-  {}
+  MSExperiment::MSExperiment() = default;
 
   /// Copy constructor
   MSExperiment::MSExperiment(const MSExperiment & source) = default;
 
   /// Assignment operator
-  MSExperiment & MSExperiment::operator=(const MSExperiment & source)
-  {
-    if (&source == this)
-    {
-      return *this;
-    }
-    ExperimentalSettings::operator=(source);
-
-    chromatograms_ = source.chromatograms_;
-    spectra_ = source.spectra_;
-    
-    // Copy the range managers
-    spectrum_ranges_ = source.spectrum_ranges_;
-    chromatogram_ranges_ = source.chromatogram_ranges_;
-    combined_ranges_ = source.combined_ranges_;
-
-    return *this;
-  }
+  MSExperiment & MSExperiment::operator=(const MSExperiment & source) = default;
 
   /// Assignment operator
   MSExperiment& MSExperiment::operator=(const ExperimentalSettings & source)
@@ -270,15 +275,16 @@ namespace OpenMS
       std::vector<float>& intensity,
       std::vector<float>& ion_mobility) const
     {
+      DriftTimeUnit unit = DriftTimeUnit::NONE;
+      std::vector<float> im;
+      const SpectrumType* current_spectrum = nullptr;
       for (auto it = areaBeginConst(min_rt, max_rt, min_mz, max_mz, ms_level); it != areaEndConst(); ++it)
       {
-        DriftTimeUnit unit = DriftTimeUnit::NONE;
-        std::vector<float> im;
-        float t = -1.0;
-        if (it.getRT() != t)
+        // fetch the ion mobility data once per spectrum, not once per peak
+        if (&it.getSpectrum() != current_spectrum)
         {
-          t = (float)it.getRT();
-          std::tie(unit, im) = it.getSpectrum().maybeGetIMData();
+          current_spectrum = &it.getSpectrum();
+          std::tie(unit, im) = current_spectrum->maybeGetIMData();
         }
         rt.push_back((float)it.getRT());
         mz.push_back((float)it->getMZ());
@@ -387,59 +393,52 @@ namespace OpenMS
     }
     #endif
 
+    // Bins the peaks of one spectrum into @p buffer (the output, or a thread-local buffer)
+    const Int64 rt_bins_minus_one = static_cast<Int64>(rt_bins) - 1;
+    const Int64 mz_bins_minus_one = static_cast<Int64>(mz_bins) - 1;
+    const auto rasterize_spectrum = [&](const MSSpectrum& spec, float* buffer)
+    {
+      // Clamp to valid range: values exactly at max_rt should go in last bin
+      const Int64 rt_bin = std::min(static_cast<Int64>((spec.getRT() - min_rt) * rt_scale), rt_bins_minus_one);
+      if (rt_bin < 0)
+      {
+        return;
+      }
+      // Use binary search to find peaks in m/z range (leveraging sortedness of peaks)
+      const auto mz_end_it = spec.MZEnd(max_mz);
+      // Note: No SIMD here - scatter-add can have multiple peaks mapping to same bin
+      for (auto peak_it = spec.MZBegin(min_mz); peak_it != mz_end_it; ++peak_it)
+      {
+        const Int64 mz_bin = static_cast<Int64>((peak_it->getMZ() - min_mz) * mz_scale);
+        if (mz_bin < 0)
+        {
+          continue;
+        }
+        // Clamp to valid range: values exactly at max_mz should go in last bin
+        float& pixel = buffer[static_cast<Size>(std::min(mz_bin, mz_bins_minus_one)) * rt_bins + static_cast<Size>(rt_bin)];
+        if (aggregation == RasterAggregation::SUM)
+        {
+          pixel += peak_it->getIntensity();
+        }
+        else if (peak_it->getIntensity() > pixel) // MAX aggregation
+        {
+          pixel = peak_it->getIntensity();
+        }
+      }
+    };
+
     // For single-threaded case, write directly to output (skip buffer allocation + merge)
     if (num_threads <= 1)
     {
-      for (Size spec_idx = 0; spec_idx < spectra_view.size(); ++spec_idx)
+      for (const MSSpectrum& spec : spectra_view)
       {
-        const MSSpectrum& spec = spectra_view[spec_idx].get();
-        const double rt = spec.getRT();
-        Int64 rt_bin = static_cast<Int64>((rt - min_rt) * rt_scale);
-        if (rt_bin < 0) continue;
-        if (rt_bin >= static_cast<Int64>(rt_bins)) rt_bin = static_cast<Int64>(rt_bins) - 1;
-
-        auto mz_begin_it = spec.MZBegin(min_mz);
-        auto mz_end_it = spec.MZEnd(max_mz);
-        const Size peak_start = static_cast<Size>(mz_begin_it - spec.begin());
-        const Size peak_end = static_cast<Size>(mz_end_it - spec.begin());
-        const Int64 mz_bins_minus_one = static_cast<Int64>(mz_bins) - 1;
-
-        if (aggregation == RasterAggregation::SUM)
-        {
-          for (Size peak_idx = peak_start; peak_idx < peak_end; ++peak_idx)
-          {
-            Int64 mz_bin = static_cast<Int64>((spec[peak_idx].getMZ() - min_mz) * mz_scale);
-            if (mz_bin >= 0)
-            {
-              if (mz_bin > mz_bins_minus_one) mz_bin = mz_bins_minus_one;
-              output[static_cast<Size>(mz_bin) * rt_bins + static_cast<Size>(rt_bin)] += spec[peak_idx].getIntensity();
-            }
-          }
-        }
-        else
-        {
-          for (Size peak_idx = peak_start; peak_idx < peak_end; ++peak_idx)
-          {
-            Int64 mz_bin = static_cast<Int64>((spec[peak_idx].getMZ() - min_mz) * mz_scale);
-            if (mz_bin >= 0)
-            {
-              if (mz_bin > mz_bins_minus_one) mz_bin = mz_bins_minus_one;
-              const Size pixel_idx = static_cast<Size>(mz_bin) * rt_bins + static_cast<Size>(rt_bin);
-              const float intensity = spec[peak_idx].getIntensity();
-              if (intensity > output[pixel_idx]) output[pixel_idx] = intensity;
-            }
-          }
-        }
+        rasterize_spectrum(spec, output);
       }
       return;
     }
 
     // Multi-threaded: allocate thread-local accumulation buffers to avoid contention
-    std::vector<std::vector<float>> thread_buffers(num_threads);
-    for (auto& buf : thread_buffers)
-    {
-      buf.resize(total_pixels, 0.0f);
-    }
+    std::vector<std::vector<float>> thread_buffers(num_threads, std::vector<float>(total_pixels, 0.0f));
 
     // Process spectra in parallel using thread-local buffers
     #pragma omp parallel for schedule(dynamic) num_threads(num_threads)
@@ -449,77 +448,7 @@ namespace OpenMS
       #ifdef _OPENMP
       thread_id = omp_get_thread_num();
       #endif
-      
-      float* local_buffer = thread_buffers[thread_id].data();
-      const MSSpectrum& spec = spectra_view[spec_idx].get();
-      
-      // Compute RT bin for this spectrum
-      const double rt = spec.getRT();
-      Int64 rt_bin = static_cast<Int64>((rt - min_rt) * rt_scale);
-
-      // Clamp to valid range: values exactly at max_rt should go in last bin
-      if (rt_bin < 0)
-      {
-        continue;
-      }
-      if (rt_bin >= static_cast<Int64>(rt_bins))
-      {
-        rt_bin = static_cast<Int64>(rt_bins) - 1;
-      }
-
-      // Use binary search to find peaks in m/z range (leveraging sortedness of peaks)
-      auto mz_begin_it = spec.MZBegin(min_mz);
-      auto mz_end_it = spec.MZEnd(max_mz);
-
-      // Convert to index-based loop for consistent processing
-      const Size peak_start = static_cast<Size>(mz_begin_it - spec.begin());
-      const Size peak_end = static_cast<Size>(mz_end_it - spec.begin());
-
-      // Process peaks within m/z range
-      const Int64 mz_bins_minus_one = static_cast<Int64>(mz_bins) - 1;
-      if (aggregation == RasterAggregation::SUM)
-      {
-        // Note: No SIMD here - scatter-add can have multiple peaks mapping to same bin
-        for (Size peak_idx = peak_start; peak_idx < peak_end; ++peak_idx)
-        {
-          const double mz = spec[peak_idx].getMZ();
-          Int64 mz_bin = static_cast<Int64>((mz - min_mz) * mz_scale);
-
-          // Clamp to valid range: values exactly at max_mz should go in last bin
-          if (mz_bin >= 0)
-          {
-            if (mz_bin > mz_bins_minus_one)
-            {
-              mz_bin = mz_bins_minus_one;
-            }
-            const Size pixel_idx = static_cast<Size>(mz_bin) * rt_bins + static_cast<Size>(rt_bin);
-            local_buffer[pixel_idx] += spec[peak_idx].getIntensity();
-          }
-        }
-      }
-      else // MAX aggregation
-      {
-        for (Size peak_idx = peak_start; peak_idx < peak_end; ++peak_idx)
-        {
-          const double mz = spec[peak_idx].getMZ();
-          Int64 mz_bin = static_cast<Int64>((mz - min_mz) * mz_scale);
-
-          // Clamp to valid range: values exactly at max_mz should go in last bin
-          if (mz_bin >= 0)
-          {
-            if (mz_bin > mz_bins_minus_one)
-            {
-              mz_bin = mz_bins_minus_one;
-            }
-            const Size pixel_idx = static_cast<Size>(mz_bin) * rt_bins + static_cast<Size>(rt_bin);
-            const float intensity = spec[peak_idx].getIntensity();
-            if (intensity > local_buffer[pixel_idx])
-            {
-              local_buffer[pixel_idx] = intensity;
-            }
-          }
-        }
-      }
+      rasterize_spectrum(spectra_view[spec_idx].get(), thread_buffers[thread_id].data());
     }
 
     // Merge thread-local buffers into output
@@ -572,9 +501,7 @@ namespace OpenMS
     OPENMS_PRECONDITION(min_mz <= max_mz, "Swapped MZ range boundaries!")
     OPENMS_PRECONDITION(this->isSorted(true), "Experiment is not sorted by RT and m/z! Using AreaIterator will give invalid results!")
     auto [min_im, max_im] = RangeMobility{}.getNonEmptyRange(); // a full range
-    auto area = AreaIterator::Param(spectra_.begin(), RTBegin(min_rt), RTEnd(max_rt), ms_level);
-    area.lowMZ(min_mz).highMZ(max_mz).lowIM(min_im).highIM(max_im);
-    return AreaIterator(area);
+    return makeAreaBegin<AreaIterator>(spectra_.begin(), RTBegin(min_rt), RTEnd(max_rt), ms_level, min_mz, max_mz, min_im, max_im);
   }
 
   MSExperiment::AreaIterator MSExperiment::areaBegin(const RangeManagerType& range, UInt ms_level)
@@ -583,9 +510,7 @@ namespace OpenMS
     auto [min_rt, max_rt] = range.RangeRT::getNonEmptyRange();
     auto [min_mz, max_mz] = range.RangeMZ::getNonEmptyRange();
     auto [min_im, max_im] = range.RangeMobility::getNonEmptyRange();
-    auto area = AreaIterator::Param(spectra_.begin(), RTBegin(min_rt), RTEnd(max_rt), ms_level);
-    area.lowMZ(min_mz).highMZ(max_mz).lowIM(min_im).highIM(max_im);
-    return AreaIterator(area);
+    return makeAreaBegin<AreaIterator>(spectra_.begin(), RTBegin(min_rt), RTEnd(max_rt), ms_level, min_mz, max_mz, min_im, max_im);
   }
 
   /// Returns an invalid area iterator marking the end of an area
@@ -601,9 +526,7 @@ namespace OpenMS
     OPENMS_PRECONDITION(min_mz <= max_mz, "Swapped MZ range boundaries!")
     OPENMS_PRECONDITION(this->isSorted(true), "Experiment is not sorted by RT and m/z! Using ConstAreaIterator will give invalid results!")
     auto [min_im, max_im] = RangeMobility{}.getNonEmptyRange(); // a full range
-    auto area = ConstAreaIterator::Param(spectra_.begin(), RTBegin(min_rt), RTEnd(max_rt), ms_level);
-    area.lowMZ(min_mz).highMZ(max_mz).lowIM(min_im).highIM(max_im);
-    return ConstAreaIterator(area);
+    return makeAreaBegin<ConstAreaIterator>(spectra_.begin(), RTBegin(min_rt), RTEnd(max_rt), ms_level, min_mz, max_mz, min_im, max_im);
   }
 
   MSExperiment::ConstAreaIterator MSExperiment::areaBeginConst(const RangeManagerType& range, UInt ms_level) const
@@ -612,9 +535,7 @@ namespace OpenMS
     auto [min_rt, max_rt] = range.RangeRT::getNonEmptyRange();
     auto [min_mz, max_mz] = range.RangeMZ::getNonEmptyRange();
     auto [min_im, max_im] = range.RangeMobility::getNonEmptyRange();
-    auto area = ConstAreaIterator::Param(spectra_.begin(), RTBegin(min_rt), RTEnd(max_rt), ms_level);
-    area.lowMZ(min_mz).highMZ(max_mz).lowIM(min_im).highIM(max_im);
-    return ConstAreaIterator(area);
+    return makeAreaBegin<ConstAreaIterator>(spectra_.begin(), RTBegin(min_rt), RTEnd(max_rt), ms_level, min_mz, max_mz, min_im, max_im);
   }
 
   /// Returns an non-mutable invalid area iterator marking the end of an area
@@ -632,9 +553,7 @@ namespace OpenMS
   */
   MSExperiment::ConstIterator MSExperiment::RTBegin(CoordinateType rt) const
   {
-    SpectrumType s;
-    s.setRT(rt);
-    return lower_bound(spectra_.begin(), spectra_.end(), s, SpectrumType::RTLess());
+    return std::lower_bound(spectra_.begin(), spectra_.end(), rt, RTKeyLess());
   }
 
   /**
@@ -646,9 +565,7 @@ namespace OpenMS
   */
   MSExperiment::ConstIterator MSExperiment::RTEnd(CoordinateType rt) const
   {
-    SpectrumType s;
-    s.setRT(rt);
-    return upper_bound(spectra_.begin(), spectra_.end(), s, SpectrumType::RTLess());
+    return std::upper_bound(spectra_.begin(), spectra_.end(), rt, RTKeyLess());
   }
 
   /**
@@ -658,9 +575,7 @@ namespace OpenMS
   */
   MSExperiment::Iterator MSExperiment::RTBegin(CoordinateType rt)
   {
-    SpectrumType s;
-    s.setRT(rt);
-    return lower_bound(spectra_.begin(), spectra_.end(), s, SpectrumType::RTLess());
+    return std::lower_bound(spectra_.begin(), spectra_.end(), rt, RTKeyLess());
   }
 
   /**
@@ -670,23 +585,17 @@ namespace OpenMS
   */
   MSExperiment::Iterator MSExperiment::RTEnd(CoordinateType rt)
   {
-    SpectrumType s;
-    s.setRT(rt);
-    return upper_bound(spectra_.begin(), spectra_.end(), s, SpectrumType::RTLess());
+    return std::upper_bound(spectra_.begin(), spectra_.end(), rt, RTKeyLess());
   }
 
   MSExperiment::ConstIterator MSExperiment::IMBegin(CoordinateType im) const
   {
-    SpectrumType s;
-    s.setDriftTime(im);
-    return lower_bound(spectra_.begin(), spectra_.end(), s, SpectrumType::IMLess());
+    return std::lower_bound(spectra_.begin(), spectra_.end(), im, IMKeyLess());
   }
 
   MSExperiment::ConstIterator MSExperiment::IMEnd(CoordinateType im) const
   {
-    SpectrumType s;
-    s.setDriftTime(im);
-    return upper_bound(spectra_.begin(), spectra_.end(), s, SpectrumType::IMLess());
+    return std::upper_bound(spectra_.begin(), spectra_.end(), im, IMKeyLess());
   }
 
   //@}
@@ -795,26 +704,23 @@ namespace OpenMS
 #endif
     if (!updated_in_parallel)
     {
-      for (Base::iterator it = spectra_.begin(); it != spectra_.end(); ++it)
+      for (SpectrumType& spectrum : spectra_)
       {
         // Update ranges for the spectrum itself
-        it->updateRanges();
-        add_spectrum(*it);
+        spectrum.updateRanges();
+        add_spectrum(spectrum);
       }
     }
 
     // Update chromatogram ranges
-    if (!chromatograms_.empty())
+    for (ChromatogramType& cp : chromatograms_)
     {
-      for (ChromatogramType& cp : chromatograms_)
-      {
-        // Update range of EACH chromatogram
-        cp.updateRanges();
-        
-        // Add RT and intensity ranges to the chromatogram manager
-        chromatogram_ranges_.extend(cp.getRange());
-        chromatogram_ranges_.extendMZ(cp.getMZ()); // MZ is not part of the range of an individual chromatogram
-      }
+      // Update range of EACH chromatogram
+      cp.updateRanges();
+
+      // Add RT and intensity ranges to the chromatogram manager
+      chromatogram_ranges_.extend(cp.getRange());
+      chromatogram_ranges_.extendMZ(cp.getMZ()); // MZ is not part of the range of an individual chromatogram
     }
 
     // Update the combined range manager with both spectrum and chromatogram ranges
@@ -918,9 +824,9 @@ namespace OpenMS
     if (sort_mz)
     {
       // sort each spectrum by m/z
-      for (Iterator iter = spectra_.begin(); iter != spectra_.end(); ++iter)
+      for (SpectrumType& spectrum : spectra_)
       {
-        iter->sortByPosition();
+        spectrum.sortByPosition();
       }
     }
   }
@@ -952,26 +858,13 @@ namespace OpenMS
   bool MSExperiment::isSorted(bool check_mz) const
   {
     // check RT positions
-    for (Size i = 1; i < spectra_.size(); ++i)
+    if (!std::is_sorted(spectra_.begin(), spectra_.end(), SpectrumType::RTLess()))
     {
-      if (spectra_[i - 1].getRT() > spectra_[i].getRT())
-      {
-        return false;
-      }
+      return false;
     }
     // check spectra
-    if (check_mz)
-    {
-      for (Size i = 0; i < spectra_.size(); ++i)
-      {
-        if (!spectra_[i].isSorted())
-        {
-          return false;
-        }
-      }
-    }
     // TODO CHROM
-    return true;
+    return !check_mz || std::all_of(spectra_.begin(), spectra_.end(), [](const SpectrumType& spectrum) { return spectrum.isSorted(); });
   }
 
   //@}
@@ -979,10 +872,7 @@ namespace OpenMS
   /// Resets all internal values
   void MSExperiment::reset()
   {
-    spectra_.clear();           //remove data
-    chromatograms_.clear();     //remove chromatograms
-    clearRanges(); // reset all ranges
-    ExperimentalSettings::operator=(ExperimentalSettings());           //reset meta info
+    clear(true);
   }
 
   /**
@@ -993,20 +883,21 @@ namespace OpenMS
   bool MSExperiment::clearMetaDataArrays()
   {
     bool meta_present = false;
-    for (Size i = 0; i < spectra_.size(); ++i)
+    for (SpectrumType& spectrum : spectra_)
     {
-      if (!spectra_[i].getFloatDataArrays().empty() 
-        || !spectra_[i].getIntegerDataArrays().empty() 
-        || !spectra_[i].getStringDataArrays().empty())
+      auto& string_arrays = spectrum.getStringDataArrays();
+      auto& integer_arrays = spectrum.getIntegerDataArrays();
+      auto& float_arrays = spectrum.getFloatDataArrays();
+      if (!float_arrays.empty() || !integer_arrays.empty() || !string_arrays.empty())
       {
         meta_present = true;
       }
-      spectra_[i].getStringDataArrays().clear();
-      spectra_[i].getStringDataArrays().shrink_to_fit();
-      spectra_[i].getIntegerDataArrays().clear();
-      spectra_[i].getIntegerDataArrays().shrink_to_fit();
-      spectra_[i].getFloatDataArrays().clear();
-      spectra_[i].getFloatDataArrays().shrink_to_fit();
+      string_arrays.clear();
+      string_arrays.shrink_to_fit();
+      integer_arrays.clear();
+      integer_arrays.shrink_to_fit();
+      float_arrays.clear();
+      float_arrays.shrink_to_fit();
     }
     return meta_present;
   }
@@ -1026,12 +917,11 @@ namespace OpenMS
   /// get the file path to the first MS run
   void MSExperiment::getPrimaryMSRunPath(StringList& toFill) const
   {
-    std::vector<SourceFile> sfs(this->getSourceFiles());
-    for (const SourceFile& ss : sfs)
+    for (const SourceFile& ss : getSourceFiles())
     {
       // assemble a single location string from the URI (path to file) and file name
-      std::string path = ss.getPathToFile();
-      std::string filename = ss.getNameOfFile();
+      const std::string& path = ss.getPathToFile();
+      const std::string& filename = ss.getNameOfFile();
 
       if (path.empty() || filename.empty())
       {
@@ -1077,7 +967,7 @@ namespace OpenMS
       //TODO warn about taking first with the blocking LOG_WARN in such a central class?
       //if (iterator->getPrecursors().size() > 1) ...
 
-      const auto precursor = iterator->getPrecursors()[0];
+      const auto& precursor = iterator->getPrecursors()[0];
       if (precursor.metaValueExists("spectrum_ref"))
       {
         std::string ref = StringUtils::toStr(precursor.getMetaValue("spectrum_ref"));
@@ -1166,7 +1056,7 @@ namespace OpenMS
         }
 
         // check if it has the parent a precursor
-        const auto precursor = it->getPrecursors()[0];
+        const auto& precursor = it->getPrecursors()[0];
         std::string ref = StringUtils::toStr(precursor.getMetaValue("spectrum_ref", ""));  
         if (!ref.empty() && ref == parent_native_id)
         {
@@ -1204,16 +1094,11 @@ namespace OpenMS
     std::swap(combined_ranges_, from.combined_ranges_);
 
     // Swap experimental settings
-    ExperimentalSettings tmp;
-    tmp.ExperimentalSettings::operator=(*this);
-    this->ExperimentalSettings::operator=(from);
-    from.ExperimentalSettings::operator=(tmp);
+    std::swap(static_cast<ExperimentalSettings&>(*this), static_cast<ExperimentalSettings&>(from));
 
-    // Swap chromatograms
+    // Swap chromatograms and spectra
     std::swap(chromatograms_, from.chromatograms_);
-
-    // Swap spectra
-    spectra_.swap(from.getSpectra());
+    std::swap(spectra_, from.spectra_);
   }
 
   /// sets the spectrum list
@@ -1414,7 +1299,6 @@ namespace OpenMS
     }
   }
 
-  // static
   bool MSExperiment::containsScanOfLevel(size_t ms_level) const
   {
     // Check if any spectrum with the specified MS level exists
@@ -1434,20 +1318,6 @@ namespace OpenMS
                                           [](const auto& peak) { return peak.getIntensity() == 0.0; });
                       });
   }
-
-  /*
-  bool MSExperiment::hasPeptideIdentifications() const
-  {
-    for (const auto& spec : getSpectra())
-    {
-      if (!spec.getPeptideIdentifications().empty())
-      {
-        return true;
-      }
-    }
-    return false;
-  }
-   */
 
   bool MSExperiment::isIMFrame() const
   {
@@ -1483,10 +1353,9 @@ namespace OpenMS
     SpectrumType* spectrum = createSpec_(rt);
     // create metadata arrays
     spectrum->getFloatDataArrays().reserve(metadata_names.size());
-    for (StringList::const_iterator itm = metadata_names.begin(); itm != metadata_names.end(); ++itm)
+    for (const auto& name : metadata_names)
     {
-      spectrum->getFloatDataArrays().emplace_back();
-      spectrum->getFloatDataArrays().back().setName(*itm);
+      spectrum->getFloatDataArrays().emplace_back().setName(name);
     }
     return spectrum;
   }
