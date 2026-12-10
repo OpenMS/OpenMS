@@ -8,7 +8,6 @@
 
 #include <OpenMS/DATASTRUCTURES/DataValue.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
-#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
 #include <OpenMS/DATASTRUCTURES/ListUtilsIO.h>
 #include <OpenMS/DATASTRUCTURES/ParamValue.h>
@@ -23,12 +22,7 @@ namespace OpenMS
   const DataValue DataValue::EMPTY;
 
   // default ctor
-  DataValue::DataValue() :
-    value_type_(EMPTY_VALUE),
-    unit_type_(OTHER),
-    unit_(-1)
-  {
-  }
+  DataValue::DataValue() = default;
 
   // destructor
   DataValue::~DataValue()
@@ -50,103 +44,102 @@ namespace OpenMS
   //    ctor for all supported types a DataValue object can hold
   //--------------------------------------------------------------------
   DataValue::DataValue(long double p) :
-    value_type_(DOUBLE_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(DOUBLE_VALUE)
   {
     data_.dou_ = p;
   }
 
   DataValue::DataValue(double p) :
-    value_type_(DOUBLE_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(DOUBLE_VALUE)
   {
     data_.dou_ = p;
   }
 
   DataValue::DataValue(float p) :
-    value_type_(DOUBLE_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(DOUBLE_VALUE)
   {
     data_.dou_ = p;
   }
 
   DataValue::DataValue(short int p) :
-    value_type_(INT_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(INT_VALUE)
   {
     data_.ssize_ = p;
   }
 
   DataValue::DataValue(unsigned short int p) :
-    value_type_(INT_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(INT_VALUE)
   {
     data_.ssize_ = p;
   }
 
   DataValue::DataValue(int p) :
-    value_type_(INT_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(INT_VALUE)
   {
     data_.ssize_ = p;
   }
 
   DataValue::DataValue(unsigned int p) :
-    value_type_(INT_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(INT_VALUE)
   {
     data_.ssize_ = p;
   }
 
   DataValue::DataValue(long int p) :
-    value_type_(INT_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(INT_VALUE)
   {
     data_.ssize_ = p;
   }
 
   DataValue::DataValue(unsigned long int p) :
-    value_type_(INT_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(INT_VALUE)
   {
     data_.ssize_ = p;
   }
 
   DataValue::DataValue(long long p) :
-    value_type_(INT_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(INT_VALUE)
   {
     data_.ssize_ = p;
   }
 
   DataValue::DataValue(unsigned long long p) :
-    value_type_(INT_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(INT_VALUE)
   {
     data_.ssize_ = p;
   }
 
   DataValue::DataValue(const char* p) :
-    value_type_(STRING_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(STRING_VALUE)
   {
     data_.str_ = new std::string(p);
   }
 
   DataValue::DataValue(const std::string& p) :
-    value_type_(STRING_VALUE), unit_type_(OTHER), unit_(-1)
+    value_type_(STRING_VALUE)
   {
     data_.str_ = new std::string(p);
   }
 
   DataValue::DataValue(const StringList& p) :
-    value_type_(STRING_LIST), unit_type_(OTHER), unit_(-1)
+    value_type_(STRING_LIST)
   {
     data_.str_list_ = new StringList(p);
   }
 
   DataValue::DataValue(const IntList& p) :
-    value_type_(INT_LIST), unit_type_(OTHER), unit_(-1)
+    value_type_(INT_LIST)
   {
     data_.int_list_ = new IntList(p);
   }
 
   DataValue::DataValue(const DoubleList& p) :
-    value_type_(DOUBLE_LIST), unit_type_(OTHER), unit_(-1)
+    value_type_(DOUBLE_LIST)
   {
     data_.dou_list_ = new DoubleList(p);
   }
 
-  DataValue::DataValue(const ParamValue& p) :
-    unit_type_(OTHER), unit_(-1)
+  DataValue::DataValue(const ParamValue& p)
   {
     switch (p.valueType()) 
     {
@@ -175,7 +168,7 @@ namespace OpenMS
     break;
     case ParamValue::STRING_LIST:
         value_type_ = STRING_LIST;
-        data_.str_list_ = new StringList(ListUtils::toStringList<std::string>(p));
+        data_.str_list_ = new StringList(p.toStringVector());
     break;
     }
   }
@@ -208,10 +201,10 @@ namespace OpenMS
   }
 
   DataValue::DataValue(DataValue&& rhs) noexcept :
-    value_type_(std::move(rhs.value_type_)),
-    unit_type_(std::move(rhs.unit_type_)),
-    unit_(std::move(rhs.unit_)),
-    data_(std::move(rhs.data_))
+    value_type_(rhs.value_type_),
+    unit_type_(rhs.unit_type_),
+    unit_(rhs.unit_),
+    data_(rhs.data_)
   {
     // clean up rhs, take ownership of data_
     // NOTE: value_type_ == EMPTY_VALUE implies data_ is empty and can be reset
@@ -249,42 +242,10 @@ namespace OpenMS
   //--------------------------------------------------------------------
   DataValue& DataValue::operator=(const DataValue& p)
   {
-    // Check for self-assignment
-    if (this == &p)
+    if (this != &p)
     {
-      return *this;
+      *this = DataValue(p);
     }
-
-    // clean up
-    clear_();
-
-    // assign
-    if (p.value_type_ == STRING_LIST)
-    {
-      data_.str_list_ = new StringList(*(p.data_.str_list_));
-    }
-    else if (p.value_type_ == STRING_VALUE)
-    {
-      data_.str_ = new std::string(*(p.data_.str_));
-    }
-    else if (p.value_type_ == INT_LIST)
-    {
-      data_.int_list_ = new IntList(*(p.data_.int_list_));
-    }
-    else if (p.value_type_ == DOUBLE_LIST)
-    {
-      data_.dou_list_ = new DoubleList(*(p.data_.dou_list_));
-    }
-    else
-    {
-      data_ = p.data_;
-    }
-
-    // copy type
-    value_type_ = p.value_type_;
-    unit_type_ = p.unit_type_;
-    unit_ = p.unit_;
-
     return *this;
   }
 
@@ -320,130 +281,82 @@ namespace OpenMS
 
   DataValue& DataValue::operator=(const char* arg)
   {
-    clear_();
-    data_.str_ = new std::string(arg);
-    value_type_ = STRING_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const std::string& arg)
   {
-    clear_();
-    data_.str_ = new std::string(arg);
-    value_type_ = STRING_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const StringList& arg)
   {
-    clear_();
-    data_.str_list_ = new StringList(arg);
-    value_type_ = STRING_LIST;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const IntList& arg)
   {
-    clear_();
-    data_.int_list_ = new IntList(arg);
-    value_type_ = INT_LIST;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const DoubleList& arg)
   {
-    clear_();
-    data_.dou_list_ = new DoubleList(arg);
-    value_type_ = DOUBLE_LIST;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const long double arg)
   {
-    clear_();
-    data_.dou_ = arg;
-    value_type_ = DOUBLE_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const double arg)
   {
-    clear_();
-    data_.dou_ = arg;
-    value_type_ = DOUBLE_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const float arg)
   {
-    clear_();
-    data_.dou_ = arg;
-    value_type_ = DOUBLE_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const short int arg)
   {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const unsigned short int arg)
   {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const int arg)
   {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const unsigned arg)
   {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const long int arg)
   {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const unsigned long arg)
   {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const long long arg)
   {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   DataValue& DataValue::operator=(const unsigned long long arg)
   {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
+    return *this = DataValue(arg);
   }
 
   //---------------------------------------------------------------------------
@@ -508,7 +421,7 @@ namespace OpenMS
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
         "Could not convert non-integer DataValue of type '" + NamesOfDataType[value_type_] + "' and value '" + this->toString(true) + "' to unsigned short int");
     }
-    if (data_.ssize_ < 0.0)
+    if (data_.ssize_ < 0)
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
         "Could not convert negative integer DataValue with value '" + StringUtils::toStr(data_.ssize_) + "' to unsigned short int");
@@ -533,7 +446,7 @@ namespace OpenMS
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
         "Could not convert non-integer DataValue of type '" + NamesOfDataType[value_type_] + "' and value '" + this->toString(true) + "' to unsigned int");
     }
-    if (data_.ssize_ < 0.0)
+    if (data_.ssize_ < 0)
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
         "Could not convert negative integer DataValue with value '" + StringUtils::toStr(data_.ssize_) + "' to unsigned int");
@@ -558,7 +471,7 @@ namespace OpenMS
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
         "Could not convert non-integer DataValue of type '" + NamesOfDataType[value_type_] + "' and value '" + this->toString(true) + "' to unsigned long int");
     }
-    if (data_.ssize_ < 0.0)
+    if (data_.ssize_ < 0)
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
         "Could not convert negative integer DataValue with value '" + StringUtils::toStr(data_.ssize_) + "' to unsigned long int");
@@ -583,7 +496,7 @@ namespace OpenMS
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
         "Could not convert non-integer DataValue of type '" + NamesOfDataType[value_type_] + "' and value '" + this->toString(true) + "' to unsigned long");
     }
-    if (data_.ssize_ < 0.0)
+    if (data_.ssize_ < 0)
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
         "Could not convert negative integer DataValue with value '" + StringUtils::toStr(data_.ssize_) + "' to unsigned long long");
@@ -598,30 +511,20 @@ namespace OpenMS
       case EMPTY_VALUE:
         return ParamValue();
       case INT_VALUE:
-        return ParamValue(int(*this));
+        return ParamValue(static_cast<int>(data_.ssize_));
       case DOUBLE_VALUE:
-        return ParamValue(double(*this));
+        return ParamValue(data_.dou_);
       case STRING_VALUE:
-        return ParamValue(std::string(*this));
+        return ParamValue(*data_.str_);
       case INT_LIST:
-        return ParamValue(this->toIntList());
+        return ParamValue(*data_.int_list_);
       case DOUBLE_LIST:
-        return ParamValue(this->toDoubleList());
+        return ParamValue(*data_.dou_list_);
       case STRING_LIST:
-        {
-          // DataValue uses std::string while ParamValue uses std:string.
-          // Therefore the StringList isn't castable.
-          vector<std::string> v;
-          for (const std::string& s : this->toStringList())
-          {
-            v.push_back(s);
-          }
-          return ParamValue(v);
-        }
+        return ParamValue(*data_.str_list_);
       default:
         throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Type of DataValue is unknown!");
     }
-    throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Type of DataValue is unknown!");
   }
 
   DataValue::operator std::string() const
@@ -658,7 +561,7 @@ namespace OpenMS
     switch (value_type_)
     {
     case DataValue::STRING_VALUE: 
-      return const_cast<const char*>(data_.str_->c_str());
+      return data_.str_->c_str();
 
     case DataValue::EMPTY_VALUE: 
       return nullptr;
@@ -766,7 +669,7 @@ namespace OpenMS
     {
       switch (a.value_type_)
       {
-      case DataValue::EMPTY_VALUE: return b.value_type_ == DataValue::EMPTY_VALUE;
+      case DataValue::EMPTY_VALUE: return true;
 
       case DataValue::STRING_VALUE: return *(a.data_.str_) == *(b.data_.str_);
 
@@ -814,29 +717,7 @@ namespace OpenMS
 
   bool operator>(const DataValue& a, const  DataValue& b)
   {
-    if (a.value_type_ == b.value_type_)
-    {
-      switch (a.value_type_)
-      {
-      case DataValue::EMPTY_VALUE: return false;
-
-      case DataValue::STRING_VALUE: return *(a.data_.str_) > *(b.data_.str_);
-
-      case DataValue::STRING_LIST: return a.data_.str_list_->size() > b.data_.str_list_->size();
-
-      case DataValue::INT_LIST: return a.data_.int_list_->size() > b.data_.int_list_->size();
-
-      case DataValue::DOUBLE_LIST: return a.data_.dou_list_->size() > b.data_.dou_list_->size();
-
-      case DataValue::INT_VALUE: return a.data_.ssize_ > b.data_.ssize_;
-
-      case DataValue::DOUBLE_VALUE: return a.data_.dou_ > b.data_.dou_;
-
-      default: throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Type of DataValue is unkown!");    
-
-      }
-    }
-    return false;
+    return b < a;
   }
 
   bool operator!=(const DataValue& a, const DataValue& b)
@@ -849,25 +730,7 @@ namespace OpenMS
   /// for doubles or lists of doubles, you get full precision. Use DataValue::toString(false) if you only need low precision
   std::ostream& operator<<(std::ostream& os, const DataValue& p)
   {
-    switch (p.value_type_)
-    {
-    case DataValue::STRING_VALUE: os << *(p.data_.str_); break;
-
-    case DataValue::STRING_LIST: os << *(p.data_.str_list_); break;
-
-    case DataValue::INT_LIST: os << *(p.data_.int_list_); break;
-
-    case DataValue::DOUBLE_LIST: os << *(p.data_.dou_list_); break;
-
-    case DataValue::INT_VALUE: os << StringUtils::toStr(p.data_.ssize_); break;
-
-    case DataValue::DOUBLE_VALUE: os << StringUtils::toStr(p.data_.dou_); break;
-
-    case DataValue::EMPTY_VALUE: break;
-
-    default: throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Type of DataValue is unkown!");
-    }
-    return os;
+    return os << p.toString(true);
   }
 
   // ----------------- Unit methods ----------------------
