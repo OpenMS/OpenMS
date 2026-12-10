@@ -12,6 +12,7 @@
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
 #include <cmath>
+#include <memory>
 
 // forward decl
 namespace Eigen
@@ -40,12 +41,12 @@ namespace OpenMS
     Many operations are provided by the underlying SparseVector implementation:
     - bin-wise addition (e.g.: c = a.getBins() + b.getBins())
     - bin-wise scaling  (e.g.: c = a.getBins() * 5f)
-    - to get the number of filled bins, call: getBins().nonZeros()
+    - to get the number of filled bins, call: getBins()->nonZeros()
     - many more...
     See the Eigen SparseVector implementation for details.
 
-    Implementation detail: Eigen SparseVectors need to have the same dimensionality. EmptySparseVector provides an empty SparseVector
-                           with compatible dimension to perform all supported operations.
+    Implementation detail: Eigen SparseVectors need to have the same dimensionality. All bin containers are created
+                           with the maximal dimension, so all supported operations can be performed between them.
 
     @ingroup SpectraComparison
   */
@@ -85,12 +86,8 @@ public:
     /// typedef for the underlying sparse vector
     using SparseVectorType = Eigen::SparseVector<float, 0, int>;
 
-    /// the empty SparseVector
-    // static const SparseVectorType EmptySparseVector;
-
     /// default constructor
-    // BinnedSpectrum() = delete;
-    BinnedSpectrum() {};
+    BinnedSpectrum() = default;
 
     /// detailed constructor
     BinnedSpectrum(const PeakSpectrum& ps, float size, bool unit_ppm, UInt spread, float offset);
@@ -169,7 +166,7 @@ private:
     float offset_ {0};
 
     /// bins
-    SparseVectorType* bins_ {nullptr};
+    std::unique_ptr<SparseVectorType> bins_;
 
     /// calculate binning of peak spectrum
     void binSpectrum_(const PeakSpectrum& ps);
