@@ -11,6 +11,8 @@
 #include <OpenMS/CONCEPT/Macros.h>
 #include <OpenMS/KERNEL/MRMFeature.h>
 
+#include <algorithm>
+
 namespace OpenMS
 {
 
@@ -56,44 +58,21 @@ public:
     */
     //@{
     /// Default constructor
-    MRMTransitionGroup()
-    {
-    }
+    MRMTransitionGroup() = default;
 
     /// Copy Constructor
-    MRMTransitionGroup(const MRMTransitionGroup & rhs) :
-      tr_gr_id_(rhs.tr_gr_id_),
-      transitions_(rhs.transitions_),
-      chromatograms_(rhs.chromatograms_),
-      precursor_chromatograms_(rhs.precursor_chromatograms_),
-      mrm_features_(rhs.mrm_features_),
-      chromatogram_map_(rhs.chromatogram_map_),
-      precursor_chromatogram_map_(rhs.precursor_chromatogram_map_),
-      transition_map_(rhs.transition_map_)
-    {
-    }
+    MRMTransitionGroup(const MRMTransitionGroup & rhs) = default;
+
+    /// Move Constructor
+    MRMTransitionGroup(MRMTransitionGroup && rhs) = default;
 
     /// Destructor
-    virtual ~MRMTransitionGroup()
-    {
-    }
+    virtual ~MRMTransitionGroup() = default;
     //@}
 
-    MRMTransitionGroup & operator=(const MRMTransitionGroup & rhs)
-    {
-      if (&rhs != this)
-      {
-        tr_gr_id_ = rhs.tr_gr_id_;
-        transitions_ = rhs.transitions_;
-        chromatograms_ = rhs.chromatograms_;
-        precursor_chromatograms_ = rhs.precursor_chromatograms_;
-        mrm_features_ = rhs.mrm_features_;
-        transition_map_ = rhs.transition_map_;
-        chromatogram_map_ = rhs.chromatogram_map_;
-        precursor_chromatogram_map_ = rhs.precursor_chromatogram_map_;
-      }
-      return *this;
-    }
+    MRMTransitionGroup & operator=(const MRMTransitionGroup & rhs) = default;
+
+    MRMTransitionGroup & operator=(MRMTransitionGroup && rhs) = default;
 
     inline Size size() const
     {
@@ -175,13 +154,7 @@ public:
      */
     inline void addChromatogram(const ChromatogramType& chromatogram, const std::string& key)
     {
-      // store the index where to find the chromatogram, using the key for lookup
-      auto result = chromatogram_map_.emplace(key, int(chromatograms_.size()));
-      if (!result.second) // ouch: key was already used
-      {
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Internal error: Chromatogram with nativeID was already present!", key);
-      }
-      chromatograms_.push_back(chromatogram);
+      addChromatogram(ChromatogramType(chromatogram), key);
     }
 
     /// Add a chromatogram (see above) by moving it into the transition group
@@ -307,36 +280,22 @@ public:
     /// Ensure that chromatogram native ids match their keys in the map
     inline bool chromatogramIdsMatch() const
     {
-      for (std::map<std::string, int>::const_iterator it = chromatogram_map_.begin(); it != chromatogram_map_.end(); it++)
-      {
-        if (getChromatogram(it->first).getNativeID() != it->first)
-        {
-          return false;
-        }
-      }
-      for (std::map<std::string, int>::const_iterator it = precursor_chromatogram_map_.begin(); it != precursor_chromatogram_map_.end(); it++)
-      {
-        if (getPrecursorChromatogram(it->first).getNativeID() != it->first)
-        {
-          return false;
-        }
-      }
-      return true;
+      return std::ranges::all_of(chromatogram_map_, [this](const auto& entry)
+               { return chromatograms_[entry.second].getNativeID() == entry.first; })
+          && std::ranges::all_of(precursor_chromatogram_map_, [this](const auto& entry)
+               { return precursor_chromatograms_[entry.second].getNativeID() == entry.first; });
     }
 
     void getLibraryIntensity(std::vector<double> & result) const
     {
-      for (typename TransitionsType::const_iterator it = transitions_.begin(); it != transitions_.end(); ++it)
+      for (const auto& tr : transitions_)
       {
-        result.push_back(it->getLibraryIntensity());
+        result.push_back(tr.getLibraryIntensity());
       }
-      for (Size i = 0; i < result.size(); i++)
+      // the library intensity should never be below zero
+      for (double& intensity : result)
       {
-        // the library intensity should never be below zero
-        if (result[i] < 0.0)
-        {
-          result[i] = 0.0;
-        }
+        intensity = std::max(intensity, 0.0);
       }
     }
 
@@ -345,18 +304,25 @@ public:
       MRMTransitionGroup transition_group_subset;
       transition_group_subset.setTransitionGroupID(tr_gr_id_);
 
+      // transitions of this group that are selected by tr_ids
+      std::vector<const TransitionType*> selected;
       for (const auto& tr : transitions_)
       {
         if (std::find(tr_ids.begin(), tr_ids.end(), tr.getNativeID()) != tr_ids.end())
         {
-          if (this->hasTransition(tr.getNativeID()))
-          {
-            transition_group_subset.addTransition(tr, tr.getNativeID());
-          }
-          if (this->hasChromatogram(tr.getNativeID()))
-          {
-            transition_group_subset.addChromatogram(chromatograms_[chromatogram_map_.at(tr.getNativeID())], tr.getNativeID());
-          }
+          selected.push_back(&tr);
+        }
+      }
+
+      for (const auto* tr : selected)
+      {
+        if (hasTransition(tr->getNativeID()))
+        {
+          transition_group_subset.addTransition(*tr, tr->getNativeID());
+        }
+        if (hasChromatogram(tr->getNativeID()))
+        {
+          transition_group_subset.addChromatogram(getChromatogram(tr->getNativeID()), tr->getNativeID());
         }
       }
 
@@ -373,12 +339,9 @@ public:
         mf.setRT(tgf.getRT());
         mf.MetaInfoInterface::operator=(tgf);
 
-        for (const auto& tr : transitions_)
+        for (const auto* tr : selected)
         {
-          if (std::find(tr_ids.begin(), tr_ids.end(), tr.getNativeID()) != tr_ids.end())
-          {
-            mf.addFeature(tgf.getFeature(tr.getNativeID()),tr.getNativeID());
-          }
+          mf.addFeature(tgf.getFeature(tr->getNativeID()), tr->getNativeID());
         }
         std::vector<std::string> pf_ids;
         tgf.getPrecursorFeatureIDs(pf_ids);
@@ -386,7 +349,7 @@ public:
         {
           mf.addPrecursorFeature(tgf.getPrecursorFeature(pf_id), pf_id);
         }
-        transition_group_subset.addFeature(mf);
+        transition_group_subset.addFeature(std::move(mf));
       }
 
       return transition_group_subset;
@@ -397,19 +360,15 @@ public:
       MRMTransitionGroup transition_group_subset;
       transition_group_subset.setTransitionGroupID(tr_gr_id_);
 
-      for (typename TransitionsType::const_iterator tr_it = transitions_.begin(); tr_it != transitions_.end(); ++tr_it)
+      for (const auto& tr : transitions_)
       {
-        if (std::find(tr_ids.begin(), tr_ids.end(), tr_it->getNativeID()) != tr_ids.end())
+        if (std::find(tr_ids.begin(), tr_ids.end(), tr.getNativeID()) != tr_ids.end())
         {
-          transition_group_subset.addTransition(*tr_it, tr_it->getNativeID());
-          transition_group_subset.addChromatogram(chromatograms_[chromatogram_map_.at(tr_it->getNativeID())], tr_it->getNativeID());
+          transition_group_subset.addTransition(tr, tr.getNativeID());
+          transition_group_subset.addChromatogram(getChromatogram(tr.getNativeID()), tr.getNativeID());
         }
       }
-
-      for (std::vector< MRMFeature >::const_iterator tgf_it = mrm_features_.begin(); tgf_it != mrm_features_.end(); ++tgf_it)
-      {
-        transition_group_subset.addFeature(*tgf_it);
-      }
+      transition_group_subset.mrm_features_ = mrm_features_;
 
       return transition_group_subset;
     }
@@ -426,18 +385,8 @@ public:
     {
       OPENMS_PRECONDITION(!getFeatures().empty(), "Cannot get best feature for empty transition group")
 
-      // Find the feature with the highest score
-      Size bestf = 0;
-      double highest_score = getFeatures()[0].getOverallQuality();
-      for (Size it = 0; it < getFeatures().size(); it++)
-      {
-        if (getFeatures()[it].getOverallQuality() > highest_score)
-        {
-          bestf = it;
-          highest_score = getFeatures()[it].getOverallQuality();
-        }
-      }
-      return getFeatures()[bestf];
+      // Find the (first) feature with the highest score
+      return *std::ranges::max_element(mrm_features_, {}, &MRMFeature::getOverallQuality);
     }
 
 protected:
@@ -449,14 +398,7 @@ protected:
       {
         return false;
       }
-      for (std::map<std::string, int>::const_iterator it = chromatogram_map_.begin(); it != chromatogram_map_.end(); it++)
-      {
-        if (!hasTransition(it->first)) 
-        {
-          return false;
-        }
-      }
-      return true;
+      return std::ranges::all_of(chromatogram_map_, [this](const auto& entry) { return hasTransition(entry.first); });
     }
 
     /// transition group id (peak group id)
