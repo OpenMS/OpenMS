@@ -88,6 +88,19 @@ the OpenMS interface.
   `Transformer::Secondary::Decoder` (no transform, zero-intensity transforms) offer `raw_step()`; Numpress, grid rows,
   and chunks with nulls under null marking (whose decoder maps the decoded chunk) keep the Arrow path. Same values,
   in the same order, with the same null decoder calls.
+- `Spectra::metadata_map()` (`include/mzpeak/spectra.h`): the shared metadata map, so that a caller reads a
+  spectrum's metadata without making a `Spectrum` (and without a reader per thread for a metadata-only pass).
+- `MetadataDetail::Deferred` and `SpectrumExtras` (`include/mzpeak/spectrum_metadata.h`, `include/mzpeak/index.h`,
+  `include/mzpeak/util/{metadata_model,manager}.h`, `include/mzpeak/metadata/table.h`, `src/index.cpp`,
+  `src/util/{metadata_model,manager}.cpp`, `src/metadata/table.cpp`): a map with Lean's fields plus the scan windows
+  and the auxiliary arrays, whose records name the rows of their Full-only fields (`deferred_row`,
+  `deferred_scan_row`); `Index::spectrum_extras()` reads those columns once per archive (only those) and
+  `SpectrumExtras::fill()` gives a record what Full gives it, with the Full path's readers. A facet nested in the
+  primary table is read as at Full.
+- `SpectraParts` and `Index::spectra(detail, parts, source)` (`include/mzpeak/spectrum_metadata.h`,
+  `include/mzpeak/index.h`, `src/index.cpp`): a reader that keeps only the peak members open, for per-thread readers
+  that read the shared map; `Spectrum` no longer holds the metadata `Table` it never read (`include/mzpeak/spectrum.h`,
+  `src/spectrum.cpp`, `src/spectra.cpp`).
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
 - `sources.cmake`, `CMakeLists.txt`, this file.

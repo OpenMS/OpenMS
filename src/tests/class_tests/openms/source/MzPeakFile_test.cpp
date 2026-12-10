@@ -203,6 +203,45 @@ START_SECTION((void load(const std::string& filename, PeakMap& exp)))
 }
 END_SECTION
 
+START_SECTION([EXTRA] the scan-level options keep the spectra the mzML reader keeps)
+{
+  // MzPeakFile_1.mzpeak was written from MzMLFile_1.mzML: with the same MS level, RT and precursor m/z options, both
+  // readers keep the same spectra (selected from the metadata map, before any peaks are read)
+  const auto ids = [](const PeakMap& exp)
+  {
+    std::vector<std::string> out;
+    for (const MSSpectrum& s : exp) { out.push_back(s.getNativeID()); }
+    return out;
+  };
+  double precursor_mz = 0;
+  for (const MSSpectrum& s : reference)
+  {
+    if (!s.getPrecursors().empty()) { precursor_mz = s.getPrecursors()[0].getMZ(); break; }
+  }
+  TEST_EQUAL(precursor_mz > 0, true)
+  std::vector<PeakFileOptions> cases(6);
+  cases[1].addMSLevel(2);
+  cases[2].setRTRange(DRange<1>(reference[1].getRT(), reference[3].getRT()));
+  cases[3].setPrecursorMZRange(DRange<1>(precursor_mz - 0.5, precursor_mz + 0.5));
+  cases[4] = cases[3];
+  cases[4].addMSLevel(2);
+  cases[4].setRTRange(DRange<1>(reference[0].getRT(), reference[reference.size() - 1].getRT()));
+  cases[5].addMSLevel(3); // (none)
+  for (Size c = 0; c < cases.size(); ++c)
+  {
+    PeakMap from_mzml, from_mzpeak;
+    MzMLFile mzml;
+    mzml.getOptions() = cases[c];
+    mzml.load(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML"), from_mzml);
+    MzPeakFile mzpeak;
+    mzpeak.getOptions() = cases[c];
+    mzpeak.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), from_mzpeak);
+    TEST_EQUAL(from_mzpeak.getNrSpectra(), from_mzml.getNrSpectra())
+    TEST_EQUAL(ids(from_mzpeak) == ids(from_mzml), true)
+  }
+}
+END_SECTION
+
 START_SECTION((void store(const std::string& filename, const PeakMap& exp) const))
 {
   std::string tmp;
@@ -485,6 +524,59 @@ START_SECTION([EXTRA] a run of more than 1024 spectra: scans and precursors read
   TEST_EQUAL(wrong_drift, 0)
   TEST_EQUAL(wrong_precursor, 0)
   TEST_STRING_EQUAL(exp[n - 1].getMetaValue("filter string").toString(), "FTMS + p NSI Full ms [100.00-2500.00]")
+}
+END_SECTION
+
+START_SECTION([EXTRA] transform() over several batches: the readers kept from one batch to the next)
+{
+  // More spectra than one batch of transform() (2048): the per-thread readers made for the first batch read the later
+  // ones; a metadata-only pass makes none. Each spectrum has its own peaks, so a reader that read the wrong spectrum
+  // would show.
+  std::string tmp;
+  NEW_TMP_FILE(tmp);
+  tmp += ".mzpeak";
+  const Size n = 5000;
+  PeakMap many;
+  for (Size i = 0; i < n; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(1.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i));
+    s.setMSLevel(i % 4 == 0 ? 1 : 2);
+    if (s.getMSLevel() == 2)
+    {
+      Precursor prec;
+      prec.setMZ(400.0 + static_cast<double>(i));
+      s.getPrecursors().push_back(prec);
+    }
+    for (Size k = 0; k <= i % 5; ++k) { s.emplace_back(100.0 + static_cast<double>(i) + static_cast<double>(k), static_cast<float>(i + k + 1)); }
+    many.addSpectrum(s);
+  }
+  MzPeakFile file;
+  file.store(tmp, many);
+  for (const int mode : {0, 1, 2}) // all peaks, no MS1 peaks, metadata only
+  {
+    PeakMap exp;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&exp](MSSpectrum& s) { exp.addSpectrum(s); });
+    file.getOptions() = PeakFileOptions();
+    if (mode == 1) { file.getOptions().setSkipPeaksMSLevels({1}); }
+    if (mode == 2) { file.getOptions().setFillData(false); }
+    file.transform(tmp, &consumer);
+    TEST_EQUAL(exp.getNrSpectra(), n)
+    ABORT_IF(exp.getNrSpectra() != n)
+    Size wrong = 0;
+    for (Size i = 0; i < n; ++i)
+    {
+      const bool peaks = mode == 0 || (mode == 1 && many[i].getMSLevel() == 2);
+      // (the RT within rounding: some stored minutes give the seconds one bit off, e.g. 31.000000000000004 for 31)
+      bool same = exp[i].getNativeID() == many[i].getNativeID() && std::abs(exp[i].getRT() - many[i].getRT()) < 1e-9 * many[i].getRT()
+                  && exp[i].getPrecursors().size() == many[i].getPrecursors().size() && exp[i].size() == (peaks ? many[i].size() : 0);
+      for (Size k = 0; same && k < exp[i].size(); ++k) { same = exp[i][k].getMZ() == many[i][k].getMZ() && exp[i][k].getIntensity() == many[i][k].getIntensity(); }
+      wrong += !same;
+    }
+    TEST_EQUAL(wrong, 0)
+  }
 }
 END_SECTION
 

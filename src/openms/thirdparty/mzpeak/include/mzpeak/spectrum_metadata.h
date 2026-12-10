@@ -9,6 +9,7 @@ directory of this repository.
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -60,6 +61,28 @@ enum class MetadataDetail {
   Lean,
   /// What a peak reader needs, compactly; falls back to Lean.  See above.
   Minimal,
+  /// (OpenMS change) Lean plus the scan windows and the auxiliary arrays, and
+  /// for each record the rows its Full-only fields come from: the spectrum's
+  /// `parameters`, the representative scan's `parameters` and
+  /// `filter_string`, each precursor's activation and isolation-window
+  /// `parameters`, and each selected ion's `parameters`.  @ref SpectrumExtras
+  /// fills them, giving the record Full has.  Only for a facet in a member of
+  /// its own (the split layout); a facet nested in the primary table is read
+  /// as at Full.
+  Deferred,
+};
+
+/**
+ * (OpenMS change) What a Spectra from Index::spectra() keeps open.
+ */
+enum class SpectraParts {
+  /// The peak members and the metadata members (the default).
+  All,
+  /// The peak members only.  The metadata map is shared through the archive
+  /// as before (and built from the metadata members if it is not yet, which
+  /// are then closed); for the per-thread readers of a caller that reads the
+  /// map itself, so that each thread does not open four more members.
+  NoMetadataHandles,
 };
 
 /**
@@ -123,6 +146,11 @@ struct SelectedIonInfo {
 
   /// Additional CV parameters on this selected-ion entry.
   std::vector<CvParam> parameters;
+
+  /// (OpenMS change) MetadataDetail::Deferred: this ion's row in the
+  /// selected-ion member, from which SpectrumExtras fills `parameters`; -1
+  /// at every other detail level.
+  int64_t deferred_row = -1;
 };
 
 /**
@@ -153,6 +181,12 @@ struct PrecursorInfo {
   /// Selected ions belonging to this precursor, attached by (source_index,
   /// precursor_index) matching.  For DDA/DIA, multiple ions are valid.
   std::vector<SelectedIonInfo> selected_ions;
+
+  /// (OpenMS change) MetadataDetail::Deferred: this precursor's row in the
+  /// precursor member, from which SpectrumExtras fills the activation and the
+  /// isolation window's `parameters`; -1 at every other detail level and for
+  /// a precursor made to hold an ion without a precursor row.
+  int64_t deferred_row = -1;
 };
 
 /**
@@ -382,6 +416,37 @@ struct SpectrumMetadata final {
   /// per-spectrum metadata query (that query relied on a `spectrum` struct
   /// group, which the flat layout does not have).  Empty when absent.
   std::vector<double> mz_delta_model;
+
+  /// (OpenMS change) MetadataDetail::Deferred: the spectrum's row in the
+  /// primary member (for `parameters`) and its representative scan's row in
+  /// the scan member (for `scan_parameters` and `filter_string`), from which
+  /// SpectrumExtras fills them; -1 at every other detail level, and for a
+  /// spectrum without a scan.
+  int64_t deferred_row = -1;
+  int64_t deferred_scan_row = -1;
+};
+
+/**
+ * (OpenMS change) The Full-only fields of a MetadataDetail::Deferred map:
+ * read from the four metadata members once (only those columns), held as
+ * Arrow arrays, and copied into a record on request.  Immutable once built,
+ * so any number of threads may fill records at once.  Holds no file handle.
+ */
+class SpectrumExtras final {
+public:
+  struct Impl;
+  explicit SpectrumExtras(std::unique_ptr<Impl>);
+  ~SpectrumExtras();
+  SpectrumExtras(const SpectrumExtras&) = delete;
+  SpectrumExtras& operator=(const SpectrumExtras&) = delete;
+
+  /// Fill the Full-only fields of @p md, a record of the Deferred map (or a
+  /// copy of one), from the rows it names: afterwards it is the record Full
+  /// gives.  A record from another detail level is left as it is.
+  void fill(SpectrumMetadata& md) const;
+
+private:
+  std::unique_ptr<Impl> impl_;
 };
 
 /**
