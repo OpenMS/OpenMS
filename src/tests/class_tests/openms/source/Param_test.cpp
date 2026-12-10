@@ -1576,6 +1576,46 @@ START_SECTION((void merge(const Param& toMerge)))
 }
 END_SECTION
 
+START_SECTION((void updateExisting(const Param& source)))
+{
+  Param target;
+  target.setValue("report:top_hits", 1, "target description", {"advanced"});
+  target.setMinInt("report:top_hits", 1);
+  target.setValue("decoys", "false", "target decoys");
+  target.setValidStrings("decoys", {"true", "false"});
+  target.setValue("only_in_target", 5.0, "kept");
+
+  Param source;
+  source.setValue("report:top_hits", 4, "source description");
+  source.setValue("decoys", "auto"); // not one of the target's valid strings: taken all the same (not checked here)
+  source.setValue("only_in_source", "x");
+  // same name without the sections as 'report:top_hits': update() would take these values, updateExisting() must not
+  source.setValue("rescoring:top_hits", 2);
+  source.setValue("chimeric:top_hits", 3);
+
+  target.updateExisting(source);
+
+  // values of the parameters with the same full name are taken
+  TEST_EQUAL(static_cast<int>(target.getValue("report:top_hits")), 4)
+  TEST_EQUAL(target.getValue("decoys").toString(), "auto")
+  // parameters only in the target keep their value, those only in the source are not added
+  TEST_REAL_SIMILAR(static_cast<double>(target.getValue("only_in_target")), 5.0)
+  TEST_FALSE(target.exists("only_in_source"))
+  TEST_FALSE(target.exists("rescoring:top_hits"))
+  TEST_FALSE(target.exists("chimeric:top_hits"))
+  // description, tags and restrictions of the target are kept
+  TEST_EQUAL(target.getDescription("report:top_hits"), "target description")
+  TEST_TRUE(target.hasTag("report:top_hits", "advanced"))
+  TEST_EQUAL(target.getEntry("report:top_hits").min_int, 1)
+  TEST_EQUAL(target.getValidStrings("decoys").size(), 2)
+
+  // an empty source changes nothing
+  Param unchanged = target;
+  target.updateExisting(Param());
+  TEST_EQUAL(target, unchanged)
+}
+END_SECTION
+
 START_SECTION((ParamIterator findFirst(const std::string &leaf) const ))
 {
   Param p;

@@ -66,16 +66,8 @@ namespace OpenMS
     // PeptDeep, ...) are its own: passed on, each FragmentIndex::setParameters() warned about every one of
     // them as unknown, for every index built (several per spectrum file).
     static const Param fragment_index_defaults = FragmentIndex().getDefaults();
-    const Param& prose_param = getParameters();
-    Param p;
-    for (Param::ParamIterator it = fragment_index_defaults.begin(); it != fragment_index_defaults.end(); ++it)
-    {
-      const std::string name = it.getName();
-      if (prose_param.exists(name))
-      {
-        p.setValue(name, prose_param.getValue(name));
-      }
-    }
+    Param p = fragment_index_defaults;
+    p.updateExisting(getParameters());
     // FragmentIndex has its own boolean 'decoys' flag {true,false}; ProSE's enum
     // value (auto/generate/ignore) would fail its validation. ProSE builds the
     // decoy-augmented database itself, so the FragmentIndex must never generate.
