@@ -141,11 +141,92 @@ public:
       // more than 75% of the inspected peaks are profile
       return evidence_ratio > 0.75 ? SpectrumSettings::SpectrumType::PROFILE : SpectrumSettings::SpectrumType::CENTROID;
     }
+    /**
+    Below code is left for reference, for things which do not work across instrument classes, resolutions and m/z ranges
+    (in case someone wants to try and improve it)
 
-    // Note: an earlier approach compared the first and third quartile of inter-peak m/z distances (profile data has
-    // unimodal spacing around the sampling interval, centroided data multimodal spacing). It was dropped because it does not
-    // work reliably across instrument classes, resolutions and m/z ranges (e.g. nearly-empty spectra, high m/z).
-    // See the git history of this file if you want to revisit it.
+    // this code does not work reliably, mainly on nearly-empty spectra.
+    // one could just use the median of minimal distances, but that requires a magical cutoff parameter, which is hard to find
+    // and will fail for extreme cases, e.g. very high m/z (where resolution is decreased and thus inter-peak spacing is large for profile data)
+    // Looking at quartiles of the distribution of inter-peak spacing also does not work reliable, due to variable sampling distances over the m/z range.
+
+    Profile distances are unimodal (with very few outliers),
+    aggregating around the sampling-interval of the instrument, e.g. 0.002 Th.
+    We restrict the search to the first 100 peaks, since sampling intervals can increase drastically over m/z, thus
+    distorting the unimodal model, e.g. for Orbitrap 0.0006@200 Th to 0.1@4000 Th.
+
+    Centroided distances are multimodal, aggregating at 1, 1/2, 1/3 etc and surprisingly often near 0 as well.
+
+    Comparing the distance between the first and third quantile of the distance distribution gives an indication
+    on the type of data. The Q1 vs. Q3 only differs by a few percent [(Q1-Q3)/Q1*100 ~ 4%] we are surely looking at profile data.
+    On the other hand, observing large differences (~ factor 10-100) indicates centroided data.
+    We set the threshold to factor of 5, i.e. if (Q3-Q1)/Q1 < 5, it's profile data.
+
+    template <typename PeakConstIterator>
+    static SpectrumSettings::SpectrumType estimateType(const PeakConstIterator& begin, const PeakConstIterator& end)
+    {
+      const int MAX_SAMPLED_DISTANCES = 100;
+      const double MAX_MZ_WINDOW = 300; // inspect only a small window, otherwise sampling distance between raw peaks will change too much
+                                        // abort if there are less than 5 peak in the iterator range
+      if (end - begin < 5)
+      {
+        return SpectrumSettings::SpectrumType::UNKNOWN;
+      }
+
+      int count(0);
+
+      std::vector<double> distances;
+
+      PeakConstIterator peak(begin);
+
+      while (peak->getIntensity() <= 0 && peak != end)
+      { // 1st positive intensity
+        ++peak;
+      }
+
+      if (peak == end)
+      { // only zeros
+        return SpectrumSettings::SpectrumType::UNKNOWN;
+      }
+
+      double last_mz = peak->getMZ();
+      double last_dist = std::numeric_limits<double>::max();
+
+      for (++peak; peak != end
+        && count < MAX_SAMPLED_DISTANCES
+        && peak->getMZ() - begin->getMZ() < MAX_MZ_WINDOW
+        ; ++peak)
+      {
+        if (peak->getIntensity() <= 0) continue;
+
+        double dist = peak->getMZ() - last_mz;
+        distances.push_back(std::min(last_dist, dist)); // min distances to either side
+        ++count;
+        last_mz = peak->getMZ();
+        last_dist = dist;
+      }
+
+      if (count < 4) // at least 4 distances for non-zero(!) intensity peaks
+      {
+        if (peak != end) return estimateType(peak, end); // try further to the right
+        else return SpectrumSettings::SpectrumType::UNKNOWN;
+      }
+
+      double q1 = Math::quantile1st(distances.begin(), distances.end(), false);
+      double q3 = Math::quantile3rd(distances.begin(), distances.end(), true);
+      for (const auto& i : distances) std::cerr << i << ";";
+      std::cerr <<"\t";
+
+      if ((q3-q1) < q1*5) // q1 and q3 are roughly equal
+      {
+        return SpectrumSettings::SpectrumType::PROFILE;
+      }
+      else
+      {
+        return SpectrumSettings::SpectrumType::CENTROID;
+      }
+    }*/
+
   };
 
 } // namespace OpenMS
