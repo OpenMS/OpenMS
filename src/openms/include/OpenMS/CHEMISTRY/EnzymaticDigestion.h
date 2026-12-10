@@ -205,7 +205,7 @@ namespace OpenMS
       @param[in] end Past-the-end index into @p sequence
       @return Cleavage positions (this includes @p start, but not @p end)
      */
-    std::vector<int> tokenize_(const std::string& sequence, int start = 0, int end = -1) const;
+    std::vector<int> tokenize_(std::string_view sequence, int start = 0, int end = -1) const;
 
     /**
       @brief Generates semi-specific digestion products
@@ -231,10 +231,10 @@ namespace OpenMS
 
        This function implements digestUnmodified() starting from the result of tokenize_().
        The separation enables derived classes to modify the result of tokenize_() during the in-silico digestion.
+       Products are reported as (start, length) pairs.
 
        @return number of digestion products NOT matching the length restrictions
     */
-    Size digestAfterTokenize_(const std::vector<int>& fragment_positions, const std::string_view& sequence, std::vector<std::string_view>& output, Size min_length = 0, Size max_length = -1) const;
     Size digestAfterTokenize_(const std::vector<int>& fragment_positions, const std::string_view& sequence, std::vector<std::pair<Size, Size>>& output, Size min_length = 0, Size max_length = -1) const;
 
     /**

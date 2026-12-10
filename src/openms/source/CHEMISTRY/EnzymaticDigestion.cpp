@@ -10,8 +10,7 @@
 #include <OpenMS/CHEMISTRY/EnzymaticDigestion.h>
 #include <OpenMS/CHEMISTRY/ProteaseDB.h>
 #include <OpenMS/CONCEPT/LogStream.h>
-#include <string_view>
-#include <OpenMS/SYSTEM/File.h>
+#include <algorithm>
 #include <boost/regex.hpp>
 
 using namespace std;
@@ -77,12 +76,8 @@ namespace OpenMS
 
   EnzymaticDigestion::Specificity EnzymaticDigestion::getSpecificityByName(const std::string& name)
   {
-    for (Size i = 0; i < SIZE_OF_SPECIFICITY; ++i)
-    {
-      if (name == NamesOfSpecificity[i])
-        return Specificity(i);
-    }
-    return SPEC_UNKNOWN;
+    const auto it = std::find(std::begin(NamesOfSpecificity), std::end(NamesOfSpecificity), name);
+    return it == std::end(NamesOfSpecificity) ? SPEC_UNKNOWN : Specificity(it - std::begin(NamesOfSpecificity));
   }
 
   EnzymaticDigestion::Specificity EnzymaticDigestion::getSpecificity() const
@@ -95,7 +90,7 @@ namespace OpenMS
     specificity_ = spec;
   }
 
-  std::vector<int> EnzymaticDigestion::tokenize_(const std::string& sequence, int start, int end) const
+  std::vector<int> EnzymaticDigestion::tokenize_(std::string_view sequence, int start, int end) const
   {
     std::vector<int> positions;
     // set proper boundaries
@@ -115,20 +110,16 @@ namespace OpenMS
       }
       return positions;
     }
-    if (re_.str() != "()") // if it's not "no cleavage"
-    {
-      boost::sregex_token_iterator i(sequence.begin() + start, sequence.begin() + end, RegularExpressionAccess::get(re_), -1);
-      boost::sregex_token_iterator j;
-      while (i != j)
-      {
-        positions.push_back(start); // first push 'start' (usually 0), then all the real cleavage sites
-        start += (int)i->length();
-        ++i;
-      }
-    }
-    else
+    if (enzyme_->getRegEx() == "()") // "no cleavage"
     {
       positions.push_back(start);
+      return positions;
+    }
+    // first push 'start' (usually 0), then all the real cleavage sites
+    for (boost::cregex_token_iterator i(sequence.data() + start, sequence.data() + end, RegularExpressionAccess::get(re_), -1), j; i != j; ++i)
+    {
+      positions.push_back(start);
+      start += (int)i->length();
     }
     return positions;
   }
@@ -146,12 +137,11 @@ namespace OpenMS
     // cleavage_positions has to be sorted
     if (! is_sorted(cleavage_positions.begin(), cleavage_positions.end()))
     {
-      std::string value(cleavage_positions.begin(), cleavage_positions.end());
       throw Exception::Precondition(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         std::string("Vector of cleavage positions (cleavage_positions) is not sorted, but it should be."));
     }
 
-    int mc = missed_cleavages_;
+    const int mc = missed_cleavages_;
     Size wrong = 0;
 
     // For every position, add an "extension" of it until next cleavage, in both directions.
@@ -185,9 +175,7 @@ namespace OpenMS
       if (first_c+shift != *fwd)
       {
         // For every cleavage site ahead try to add variant extented until it.
-        for (int i=0;
-            i < (mc + 1); // 1 cleavage is always included
-            ++i)
+        for (int i = 0; i <= mc; ++i) // 1 cleavage is always included
         {
           variant(first_c + shift, *(fwd+i)); // Extend until current cleavage
           if (*(fwd+i) == last_c) break; // This was the last cleavage
@@ -197,9 +185,7 @@ namespace OpenMS
       // Backwards position
       if (last_c - shift != *bwd)
       {
-        for (int i=0;
-            i < (mc + 1);
-            ++i)
+        for (int i = 0; i <= mc; ++i)
         {
           variant(*(bwd+i), last_c - shift); // Reverse iterator!
           if (*(bwd+i) == first_c) break;
@@ -222,8 +208,7 @@ namespace OpenMS
 
   bool EnzymaticDigestion::filterByMissedCleavages(const std::string& sequence, const std::function<bool(Int)>& filter) const
   {
-    const int mc = countInternalCleavageSites(sequence);
-    return filter(mc);
+    return filter(countInternalCleavageSites(sequence));
   }
 
   bool EnzymaticDigestion::isValidProduct_(const std::string& sequence, int pos, int length, bool ignore_missed_cleavages, bool allow_nterm_protein_cleavage, bool allow_random_asp_pro_cleavage) const
@@ -275,37 +260,18 @@ namespace OpenMS
     }
 
     // either SPEC_SEMI or SPEC_FULL
-    bool spec_c = false, spec_n = false;
     // tokenize_ is really slow, so reduce work by working on substring with +-2 chars margin:
     const std::vector<int> cleavage_positions = tokenize_(sequence, pos - 2, end + 2); // has max(0,pos-2) as first site
 
-    //
-    // test each terminal end of the fragment
-    //
-    // left end (N-term for peptides):
-    if (std::find(cleavage_positions.begin(), cleavage_positions.end(), pos) != cleavage_positions.end())
-    { // '0' is included in cleavage_positions, so starting fragments will be found as well
-      spec_n = true;
-    }
-    // pos is > 0 at this point, so [pos-1] is valid
-    else if (allow_random_asp_pro_cleavage && (sequence[pos - 1] == 'D') && (sequence[pos] == 'P'))
-    {
-      spec_n = true;
-    }
-
-    // right end (C-term for peptides):
-    if (end == seq_size)
-    { // full length match (end of sequence is not in cleavage_positions)
-      spec_c = true;
-    }
-    else if (std::find(cleavage_positions.rbegin(), cleavage_positions.rend(), end) != cleavage_positions.rend())
-    { // use rbegin() since we expect this to be the correct hit
-      spec_c = true;
-    }
-    else if (allow_random_asp_pro_cleavage && (sequence[end - 1] == 'D') && (sequence[end] == 'P'))
-    {
-      spec_c = true;
-    }
+    // left end (N-term for peptides): '0' is included in cleavage_positions, so starting fragments will be found as well;
+    // otherwise pos > 0, so [pos-1] is valid
+    const bool spec_n = std::find(cleavage_positions.begin(), cleavage_positions.end(), pos) != cleavage_positions.end()
+                        || (allow_random_asp_pro_cleavage && sequence[pos - 1] == 'D' && sequence[pos] == 'P');
+    // right end (C-term for peptides): a full length match (end of sequence is not in cleavage_positions), or a
+    // cleavage site (search from rbegin() since we expect this to be the correct hit)
+    const bool spec_c = end == seq_size
+                        || std::find(cleavage_positions.rbegin(), cleavage_positions.rend(), end) != cleavage_positions.rend()
+                        || (allow_random_asp_pro_cleavage && sequence[end - 1] == 'D' && sequence[end] == 'P');
 
     if ((spec_n && spec_c) ||                                // full spec
         ((specificity_ == SPEC_SEMI) && (spec_n || spec_c))) // semi spec
@@ -322,215 +288,63 @@ namespace OpenMS
 
   Size EnzymaticDigestion::countMissedCleavages_(const std::vector<int>& cleavage_positions, Size seq_start, Size seq_end) const
   {
-    Size count(0);
-    for (int pos : cleavage_positions)
-    { // count MCs within fragment borders
-      if (((int)seq_start < pos) && (pos < (int)seq_end))
-      {
-        ++count;
-      }
-    }
-    return count;
+    // count MCs within fragment borders
+    return std::count_if(cleavage_positions.begin(), cleavage_positions.end(),
+                         [seq_start, seq_end](int pos) { return (int)seq_start < pos && pos < (int)seq_end; });
   }
 
   Size EnzymaticDigestion::digestAfterTokenize_(const std::vector<int>& fragment_positions, const std::string_view& sequence, std::vector<std::pair<Size, Size>>& output, Size min_length,
                                                 Size max_length) const
   {
-    Size count = fragment_positions.size();
+    const Size count = fragment_positions.size();
     Size wrong_size(0);
-    Size l(0); // length
+    // adds the product (start, length) if it matches the length restrictions
+    auto add = [&](Size start, Size length)
+    {
+      if (length >= min_length && length <= max_length)
+      {
+        output.emplace_back(start, length);
+      }
+      else
+      {
+        ++wrong_size;
+      }
+    };
 
     // no cleavage sites? return full string
     if (count == 0)
     {
       if (sequence.size() >= min_length && sequence.size() <= max_length)
       {
-        // (start, length) convention, as in the loop below — NOT (start, end). sequence.size() - 1
-        // would underflow to SIZE_MAX for an empty sequence (count == 0 is only reachable at all
-        // when 'sequence' is empty; see the string_view overload's "no cleavage sites" case, which
-        // correctly pushes the (zero-length) sequence itself rather than size() - 1).
         output.emplace_back(0, sequence.size());
       }
       return wrong_size;
     }
 
-    for (Size i = 1; i != count; ++i)
-    {
-      // add if cleavage product larger than min length
-      l = fragment_positions[i] - fragment_positions[i - 1];
-      if (l >= min_length && l <= max_length)
-      {
-        output.emplace_back(fragment_positions[i - 1], l);
-      }
-      else
-        ++wrong_size;
-    }
-
-    // add last cleavage product (need to add because end is not a cleavage site) if larger than min length
-    l = sequence.size() - fragment_positions[count - 1];
-    if (l >= min_length && l <= max_length)
-    {
-      output.emplace_back(fragment_positions[count - 1], l);
-    }
-    else
-    {
-      ++wrong_size;
-    }
-    // generate fragments with missed cleavages
-    for (Size i = 1; ((i <= missed_cleavages_) && (i < count)); ++i)
+    // products with 0, 1, ... missed cleavages
+    for (Size i = 0; i <= missed_cleavages_ && i < count; ++i)
     {
       for (Size j = 1; j < count - i; ++j)
       {
-        l = fragment_positions[j + i] - fragment_positions[j - 1];
-        if (l >= min_length && l <= max_length)
-        {
-          output.emplace_back(fragment_positions[j - 1], l);
-        }
-        else
-          ++wrong_size;
+        add(fragment_positions[j - 1], fragment_positions[j + i] - fragment_positions[j - 1]);
       }
-
       // add last cleavage product (need to add because end is not a cleavage site)
-      l = sequence.size() - fragment_positions[count - i - 1];
-      if (l >= min_length && l <= max_length)
-      {
-        output.emplace_back(fragment_positions[count - i - 1], l);
-      }
-      else
-        ++wrong_size;
-    }
-    return wrong_size;
-  }
-
-  Size EnzymaticDigestion::digestAfterTokenize_(const std::vector<int>& fragment_positions, const std::string_view& sequence, std::vector<std::string_view>& output, Size min_length, Size max_length) const
-  {
-    Size count = fragment_positions.size();
-    Size wrong_size(0);
-
-    // no cleavage sites? return full string
-    if (count == 0)
-    {
-      if (sequence.size() >= min_length && sequence.size() <= max_length)
-      {
-        output.push_back(sequence);
-      }
-      return wrong_size;
-    }
-
-    for (Size i = 1; i != count; ++i)
-    {
-      // add if cleavage product larger than min length
-      Size l = fragment_positions[i] - fragment_positions[i - 1];
-      if (l >= min_length && l <= max_length)
-      {
-        output.push_back(sequence.substr(fragment_positions[i - 1], l));
-      }
-      else
-        ++wrong_size;
-    }
-
-    // add last cleavage product (need to add because end is not a cleavage site) if larger than min length
-    Size l = sequence.size() - fragment_positions[count - 1];
-    if (l >= min_length && l <= max_length)
-    {
-      output.push_back(sequence.substr(fragment_positions[count - 1], l));
-    }
-    else
-      ++wrong_size;
-
-    // generate fragments with missed cleavages
-    for (Size i = 1; ((i <= missed_cleavages_) && (i < count)); ++i)
-    {
-      for (Size j = 1; j < count - i; ++j)
-      {
-        Size m = fragment_positions[j + i] - fragment_positions[j - 1];
-        if (m >= min_length && m <= max_length)
-        {
-          output.push_back(sequence.substr(fragment_positions[j - 1], m));
-        }
-        else
-          ++wrong_size;
-      }
-
-      // add last cleavage product (need to add because end is not a cleavage site)
-      Size n = sequence.size() - fragment_positions[count - i - 1];
-      if (n >= min_length && n <= max_length)
-      {
-        output.push_back(sequence.substr(fragment_positions[count - i - 1], n));
-      }
-      else
-      {
-        ++wrong_size;
-      }
+      add(fragment_positions[count - i - 1], sequence.size() - fragment_positions[count - i - 1]);
     }
     return wrong_size;
   }
 
   Size EnzymaticDigestion::digestUnmodified(const std::string_view& sequence, std::vector<std::string_view>& output, Size min_length, Size max_length) const
   {
-    // initialization
     output.clear();
-
-    // disable max length filter by setting to maximum length
-    if (max_length == 0 || max_length > sequence.size())
+    // the (start, length) products of the other overload as sub-views of 'sequence'
+    std::vector<std::pair<Size, Size>> products;
+    const Size wrong_size = digestUnmodified(sequence, products, min_length, max_length);
+    output.reserve(products.size());
+    for (const auto& [start, length] : products)
     {
-      max_length = sequence.size();
+      output.push_back(sequence.substr(start, length));
     }
-
-    // Sequence too short to yield any peptides — also guards against unsigned underflow below.
-    // An empty sequence needs an explicit check of its own: tokenize_() returns zero cleavage
-    // positions only for an empty input, and without this check that would only be caught by
-    // "sequence.size() < min_length" above when min_length >= 1. For min_length == 0 (a valid,
-    // user-settable value: FragmentIndex's 'peptide:min_size' only enforces >= 0) that guard does not
-    // fire (0 < 0 is false), and the special-cased "no cleavage site" branches further down are not
-    // safe with zero positions: digestAfterTokenize_()'s count==0 case computes sequence.size() - 1,
-    // which underflows to SIZE_MAX for an empty sequence (callers such as FragmentIndex then build an
-    // unbounded std::string_view straight from that length), and SPEC_SEMI's call into
-    // semiSpecificDigestion_() throws "Too few cleavage positions" once it is reached with an empty
-    // sequence, which is UB if it happens inside an OpenMP parallel region.
-    if (sequence.empty() || sequence.size() < min_length)
-    {
-      return 0;
-    }
-
-    // Non-specific / unspecific cleavage:
-    // Every site is a cutting position. All substrings of length min_length..max_length are generated.
-    // This is the canonical immunopeptidomics path (e.g. HLA-I 8..12mers).
-    // Two equivalent ways to enable it:
-    //   - enzyme set to "unspecific cleavage" (any specificity), or
-    //   - any enzyme with specificity_ == SPEC_NONE.
-    if (enzyme_->getName() == UnspecificCleavage || specificity_ == SPEC_NONE)
-    {
-      output.reserve(sequence.size() * (max_length - min_length + 1));
-      for (Size i = 0; i <= sequence.size() - min_length; ++i)
-      {
-        const Size right = std::min(i + max_length, sequence.size());
-        for (Size j = i + min_length; j <= right; ++j)
-        {
-          output.emplace_back(sequence.substr(i, j - i));
-        }
-      }
-      return 0;
-    }
-
-    // naive cleavage sites — fully-specific products + missed cleavages
-    std::vector<int> fragment_positions = tokenize_(std::string(sequence));
-    Size wrong_size = digestAfterTokenize_(fragment_positions, sequence, output, min_length, max_length);
-
-    // Semi-specific: in addition to the fully-specific products above, generate variants
-    // where one terminus is a non-cleavage site. semiSpecificDigestion_() returns pair<Size,Size>
-    // as (start, end) which we convert to substr(start, length) for std::string_view sub-views.
-    if (specificity_ == SPEC_SEMI)
-    {
-      fragment_positions.push_back(static_cast<int>(sequence.size()));
-      std::vector<std::pair<Size, Size>> semi_pairs;
-      wrong_size += semiSpecificDigestion_(fragment_positions, semi_pairs, min_length, max_length);
-      for (const auto& p : semi_pairs)
-      {
-        output.emplace_back(sequence.substr(p.first, p.second - p.first));
-      }
-    }
-
     return wrong_size;
   }
 
@@ -548,12 +362,10 @@ namespace OpenMS
     // Sequence too short to yield any peptides — also guards against unsigned underflow below.
     // Important for immunopeptidomics-style non-specific digestion of FASTA files that contain
     // very short entries (signal peptides, fragments, ORF stubs).
-    // An empty sequence needs an explicit check of its own (see the std::string_view overload above
-    // for the full explanation): for min_length == 0, "sequence.size() < min_length" does not fire,
-    // and the count==0 branch of digestAfterTokenize_() below then underflows sequence.size() - 1 to
-    // SIZE_MAX (callers such as FragmentIndex build an unbounded std::string_view straight from that
-    // length), while SPEC_SEMI's call into semiSpecificDigestion_() throws "Too few cleavage
-    // positions" for the empty sequence, which is UB if it happens inside an OpenMP parallel region.
+    // An empty sequence needs an explicit check of its own: for min_length == 0 (a valid value, e.g. FragmentIndex's
+    // 'peptide:min_size'), "sequence.size() < min_length" does not fire, the SPEC_NONE loop below would emit empty
+    // products, and SPEC_SEMI's call into semiSpecificDigestion_() would throw "Too few cleavage positions", which is
+    // UB inside an OpenMP parallel region.
     if (sequence.empty() || sequence.size() < min_length)
     {
       return 0;
@@ -580,7 +392,7 @@ namespace OpenMS
     }
 
     // naive cleavage sites — fully-specific products + missed cleavages
-    std::vector<int> fragment_positions = tokenize_(std::string(sequence));
+    std::vector<int> fragment_positions = tokenize_(sequence);
     Size wrong_size = digestAfterTokenize_(fragment_positions, sequence, output, min_length, max_length);
 
     // Semi-specific: in addition to the fully-specific products above, generate variants
@@ -592,6 +404,7 @@ namespace OpenMS
       fragment_positions.push_back(static_cast<int>(sequence.size()));
       std::vector<std::pair<Size, Size>> semi_pairs;
       wrong_size += semiSpecificDigestion_(fragment_positions, semi_pairs, min_length, max_length);
+      output.reserve(output.size() + semi_pairs.size());
       for (const auto& p : semi_pairs)
       {
         output.emplace_back(p.first, p.second - p.first);
