@@ -18,6 +18,36 @@ using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// Does the enzyme cut @p seq between positions @p pos - 1 and @p pos (0 < @p pos < size)? Each regex matches one nucleotide code.
+    bool isCleavageSite(const NASequence& seq, Size pos,
+                        const vector<RegularExpression>& cuts_after,
+                        const vector<RegularExpression>& cuts_before)
+    {
+      // can't match if we don't have enough bases before or after
+      if (pos < cuts_after.size() || seq.size() - pos < cuts_before.size())
+      {
+        return false;
+      }
+      for (Size i = 0; i < cuts_after.size(); ++i)
+      {
+        if (!cuts_after[i].search(seq[pos - cuts_after.size() + i]->getCode()))
+        {
+          return false;
+        }
+      }
+      for (Size i = 0; i < cuts_before.size(); ++i)
+      {
+        if (!cuts_before[i].search(seq[pos + i]->getCode()))
+        {
+          return false;
+        }
+      }
+      return true;
+    }
+  }
+
   void RNaseDigestion::setEnzyme(const DigestionEnzyme* enzyme)
   {
     EnzymaticDigestion::setEnzyme(enzyme);
@@ -52,19 +82,18 @@ namespace OpenMS
                             nullptr :
                             ribo_db->getRibonucleotide(three_prime_code);
 
-    cuts_after_regexes_.clear();
-    cuts_before_regexes_.clear();
-
     StringList CAregexes, CBregexes;
     StringUtils::split(rnase->getCutsAfterRegEx(), ',', CAregexes);
     StringUtils::split(rnase->getCutsBeforeRegEx(), ',', CBregexes);
-    for (auto it = std::begin(CAregexes); it != std::end(CAregexes); ++it)
+    cuts_after_regexes_.clear();
+    cuts_before_regexes_.clear();
+    for (const auto& regex : CAregexes)
     {
-      cuts_after_regexes_.emplace_back(*it);
+      cuts_after_regexes_.emplace_back(regex);
     }
-    for (auto it = std::begin(CBregexes); it != std::end(CBregexes); ++it)
+    for (const auto& regex : CBregexes)
     {
-      cuts_before_regexes_.emplace_back(*it);
+      cuts_before_regexes_.emplace_back(regex);
     }
   }
 
@@ -123,27 +152,7 @@ namespace OpenMS
       vector<Size> fragment_pos(1, 0);
       for (Size i = 1; i < rna.size(); ++i)
       {
-        bool is_match = true;
-        // can't match if we don't have enough bases before or after
-        if (i < cuts_after_regexes_.size() || rna.size() - i < cuts_before_regexes_.size())
-        {
-          is_match = false;
-        }
-        for (auto it = cuts_after_regexes_.begin(); it != cuts_after_regexes_.end() && is_match; ++it) // Check if the cuts_after_regexes all match
-        {
-          if (!it->search(rna[i - cuts_after_regexes_.size() + (it - cuts_after_regexes_.begin())]->getCode()))
-          {
-            is_match = false;
-          }
-        }
-        for (auto it = cuts_before_regexes_.begin(); it != cuts_before_regexes_.end() && is_match; ++it) // Check if the cuts_before_regexes all match
-        {
-          if (!it->search(rna[i + (it - cuts_before_regexes_.begin())]->getCode()))
-          {
-            is_match = false;
-          }
-        }
-        if (is_match)
+        if (isCleavageSite(rna, i, cuts_after_regexes_, cuts_before_regexes_))
         {
           fragment_pos.push_back(i);
         }
@@ -182,9 +191,9 @@ namespace OpenMS
     vector<DigestionProduct> products;
     digest(rna, products, min_length, max_length);
     output.reserve(products.size());
-    for (const auto& product : products)
+    for (auto& product : products)
     {
-      output.push_back(product.fragment);
+      output.push_back(std::move(product.fragment));
     }
   }
 
@@ -206,7 +215,7 @@ namespace OpenMS
     {
       NASequence fragment = rna.getSubsequence(pos.first, pos.second);
       applyTerminalGains_(fragment, pos, rna.size());
-      output.push_back({fragment, pos});
+      output.push_back({std::move(fragment), pos});
     }
   }
 
@@ -234,26 +243,21 @@ namespace OpenMS
       std::string origin_code(1, mod->getOrigin());
       const std::string& modified_code = mod->getCode();
 
-      for (const auto& pattern : cuts_after_regexes_)
+      // does the modification turn a matching origin residue into a non-matching one?
+      const auto blocks = [&](const vector<RegularExpression>& patterns)
       {
-        bool origin_matches = pattern.search(origin_code);
-        bool modified_matches = pattern.search(modified_code);
-        if (origin_matches && !modified_matches)
+        return std::any_of(patterns.begin(), patterns.end(), [&](const RegularExpression& pattern)
         {
-          groups.cuts_after_sensitive.insert(mod);
-          break;
-        }
+          return pattern.search(origin_code) && !pattern.search(modified_code);
+        });
+      };
+      if (blocks(cuts_after_regexes_))
+      {
+        groups.cuts_after_sensitive.insert(mod);
       }
-
-      for (const auto& pattern : cuts_before_regexes_)
+      if (blocks(cuts_before_regexes_))
       {
-        bool origin_matches = pattern.search(origin_code);
-        bool modified_matches = pattern.search(modified_code);
-        if (origin_matches && !modified_matches)
-        {
-          groups.cuts_before_sensitive.insert(mod);
-          break;
-        }
+        groups.cuts_before_sensitive.insert(mod);
       }
     }
 
@@ -274,7 +278,8 @@ namespace OpenMS
     {
       return;
     }
-    if (cleavage_sensitive_mods.combined().empty())
+    const auto sensitive = cleavage_sensitive_mods.combined();
+    if (sensitive.empty())
     {
       digest(rna, output, min_length, max_length);
       return;
@@ -290,7 +295,6 @@ namespace OpenMS
     }
 
     vector<vector<ConstRibonucleotidePtr>> mods_by_pos(rna.size());
-    const auto sensitive = cleavage_sensitive_mods.combined();
     for (Size i = 0; i < rna.size(); ++i)
     {
       if (rna[i]->isModified())
@@ -313,27 +317,8 @@ namespace OpenMS
     // modifications can remove cuts, but cannot create new cuts by definition.
     const auto is_cut = [&](Size position)
     {
-      if (position == 0 || position == parent.size())
-      {
-        return true;
-      }
-      if (position < cuts_after_regexes_.size() ||
-          parent.size() - position < cuts_before_regexes_.size()) return false;
-      for (Size i = 0; i < cuts_after_regexes_.size(); ++i)
-      {
-        if (!cuts_after_regexes_[i].search(parent[position - cuts_after_regexes_.size() + i]->getCode()))
-        {
-          return false;
-        }
-      }
-      for (Size i = 0; i < cuts_before_regexes_.size(); ++i)
-      {
-        if (!cuts_before_regexes_[i].search(parent[position + i]->getCode()))
-        {
-          return false;
-        }
-      }
-      return true;
+      return position == 0 || position == parent.size() ||
+             isCleavageSite(parent, position, cuts_after_regexes_, cuts_before_regexes_);
     };
     // A single substituted residue can block at most this many original cuts.
     const Size pattern_width = std::max<Size>(1, cuts_after_regexes_.size() + cuts_before_regexes_.size());
@@ -372,7 +357,7 @@ namespace OpenMS
           {
             NASequence fragment = parent.getSubsequence(start, length);
             applyTerminalGains_(fragment, {start, length}, rna.size());
-            output.push_back({fragment, {start, length}});
+            output.push_back({std::move(fragment), {start, length}});
           }
           if (used >= max_sensitive_mods_per_fragment)
           {
@@ -423,13 +408,11 @@ namespace OpenMS
       }
 
       NASequence rna = NASequence::fromString(parent_ref->sequence);
-      vector<pair<Size, Size>> positions =
-          getFragmentPositions_(rna, min_length, max_length);
+      vector<DigestionProduct> products;
+      digest(rna, products, min_length, max_length);
 
-      for (const auto& pos : positions)
+      for (const auto& [fragment, pos] : products)
       {
-        NASequence fragment = rna.getSubsequence(pos.first, pos.second);
-        applyTerminalGains_(fragment, pos, rna.size());
         IdentificationData::IdentifiedOligo oligo(fragment);
         Size end_pos = pos.first + pos.second; // past-the-end position!
         IdentificationData::ParentMatch match(pos.first, end_pos - 1);
