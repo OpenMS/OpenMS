@@ -8,6 +8,9 @@
 
 #include <OpenMS/KERNEL/IMSExperimentRandomAccess.h>
 
+#include <algorithm>
+#include <ranges>
+
 namespace OpenMS
 {
   IMSExperimentRandomAccess::~IMSExperimentRandomAccess() = default;
@@ -19,22 +22,9 @@ namespace OpenMS
 
   Size IMSExperimentRandomAccess::findFirstRT(double rt) const
   {
-    const Size n = getNrSpectra();
-    if (isSortedByRT())
-    {
-      Size lo = 0, hi = n;
-      while (lo < hi)
-      {
-        const Size mid = lo + (hi - lo) / 2;
-        if (getSpectrumRT(mid) < rt) { lo = mid + 1; }
-        else { hi = mid; }
-      }
-      return lo;
-    }
-    for (Size i = 0; i < n; ++i)
-    {
-      if (getSpectrumRT(i) >= rt) { return i; }
-    }
-    return n;
+    const auto indices = std::views::iota(Size{0}, getNrSpectra());
+    const auto before_rt = [&](Size i) { return getSpectrumRT(i) < rt; };
+    return isSortedByRT() ? *std::ranges::partition_point(indices, before_rt)
+                          : *std::ranges::find_if_not(indices, before_rt);
   }
 } // namespace OpenMS
