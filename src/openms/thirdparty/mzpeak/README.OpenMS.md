@@ -73,6 +73,15 @@ the OpenMS interface.
   declaration over a 32-bit column read past the buffer, the reverse gave wrong values). `src/util/numpress.cpp`
   rejects SLOF data whose length is not 8 + 2n bytes (OpenMS' `MSNumpress::decodeSlof` wrote one value past its
   output for an odd length).
+- Chunked-layout decode without Arrow objects per chunk: `Decoders::Flattened` (`include/mzpeak/util/decoders.h`) reads
+  a chunk straight from the list's child array (values buffer and validity bitmap) when its transformer describes the
+  chunk with `raw_step()` (`Decoders::RawStep`: as is, start value prepended, or delta decoded as
+  `Algorithm::null_delta_decode` does), instead of a `value_slice()`, a builder on the default pool and a new array
+  per chunk; `Decoders::visit_rows()` visits the list without slicing it, and `guess_array_length()`
+  (`src/util/decoders.cpp`) takes `value_length()`. `Transformer::Primary::Decoder` (no compression, delta) and
+  `Transformer::Secondary::Decoder` (no transform, zero-intensity transforms) offer `raw_step()`; Numpress, grid rows,
+  and chunks with nulls under null marking (whose decoder maps the decoded chunk) keep the Arrow path. Same values,
+  in the same order, with the same null decoder calls.
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
 - `sources.cmake`, `CMakeLists.txt`, this file.
