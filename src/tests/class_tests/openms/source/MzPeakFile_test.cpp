@@ -197,6 +197,45 @@ START_SECTION((void load(const std::string& filename, PeakMap& exp)))
 }
 END_SECTION
 
+START_SECTION([EXTRA] the scan-level options keep the spectra the mzML reader keeps)
+{
+  // MzPeakFile_1.mzpeak was written from MzMLFile_1.mzML: with the same MS level, RT and precursor m/z options, both
+  // readers keep the same spectra (selected from the metadata map, before any peaks are read)
+  const auto ids = [](const PeakMap& exp)
+  {
+    std::vector<std::string> out;
+    for (const MSSpectrum& s : exp) { out.push_back(s.getNativeID()); }
+    return out;
+  };
+  double precursor_mz = 0;
+  for (const MSSpectrum& s : reference)
+  {
+    if (!s.getPrecursors().empty()) { precursor_mz = s.getPrecursors()[0].getMZ(); break; }
+  }
+  TEST_EQUAL(precursor_mz > 0, true)
+  std::vector<PeakFileOptions> cases(6);
+  cases[1].addMSLevel(2);
+  cases[2].setRTRange(DRange<1>(reference[1].getRT(), reference[3].getRT()));
+  cases[3].setPrecursorMZRange(DRange<1>(precursor_mz - 0.5, precursor_mz + 0.5));
+  cases[4] = cases[3];
+  cases[4].addMSLevel(2);
+  cases[4].setRTRange(DRange<1>(reference[0].getRT(), reference[reference.size() - 1].getRT()));
+  cases[5].addMSLevel(3); // (none)
+  for (Size c = 0; c < cases.size(); ++c)
+  {
+    PeakMap from_mzml, from_mzpeak;
+    MzMLFile mzml;
+    mzml.getOptions() = cases[c];
+    mzml.load(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML"), from_mzml);
+    MzPeakFile mzpeak;
+    mzpeak.getOptions() = cases[c];
+    mzpeak.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), from_mzpeak);
+    TEST_EQUAL(from_mzpeak.getNrSpectra(), from_mzml.getNrSpectra())
+    TEST_EQUAL(ids(from_mzpeak) == ids(from_mzml), true)
+  }
+}
+END_SECTION
+
 START_SECTION((void store(const std::string& filename, const PeakMap& exp) const))
 {
   std::string tmp;

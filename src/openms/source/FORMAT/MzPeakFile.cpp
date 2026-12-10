@@ -30,6 +30,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 
 #ifdef WITH_MZPEAK
@@ -765,12 +766,18 @@ namespace OpenMS
       SpectraReader(const MzPeak::Index& index, const PeakFileOptions& options) :
         index_(index), options_(options), spectra_(index.spectra()), map_(spectra_.metadata_map())
       {
-        // the spectra the scan-level options keep, from the metadata alone
+        // the spectra the scan-level options keep, from the metadata map alone (without one, all of them)
         const Size n = spectra_.size();
+        if (!options_.hasMSLevels() && !options_.hasRTRange() && !options_.hasPrecursorMZRange())
+        {
+          kept_.resize(n);
+          std::iota(kept_.begin(), kept_.end(), Size(0));
+          return;
+        }
         kept_.reserve(n);
         for (Size i = 0; i < n; ++i)
         {
-          if (keepByMetadata(spectra_[i].metadata(), options_)) { kept_.push_back(i); }
+          if (keepByMetadata(metadata(i), options_)) { kept_.push_back(i); }
         }
       }
 
