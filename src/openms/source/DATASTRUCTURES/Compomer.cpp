@@ -11,7 +11,6 @@
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 
 #include <iostream>
-#include <tuple>
 
 namespace OpenMS
 {
@@ -259,7 +258,13 @@ namespace OpenMS
   OPENMS_DLLAPI bool operator<(const Compomer& c1, const Compomer& c2)
   {
     // by net-charge, then mass, then log probability (most probable compomers first!)
-    return std::tie(c1.net_charge_, c1.mass_, c2.log_p_) < std::tie(c2.net_charge_, c2.mass_, c1.log_p_);
+    // Explicit '<'/'>' comparisons on purpose: a std::tie comparison would go through operator<=> in C++20,
+    // which stops at an unordered (NaN) mass instead of falling through to the log probability.
+    if (c1.net_charge_ < c2.net_charge_) return true;
+    if (c1.net_charge_ > c2.net_charge_) return false;
+    if (c1.mass_ < c2.mass_) return true;
+    if (c1.mass_ > c2.mass_) return false;
+    return c1.log_p_ > c2.log_p_;
   }
 
   /// Print the contents of a Compomer to a stream.
