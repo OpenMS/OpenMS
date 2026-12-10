@@ -110,7 +110,8 @@ namespace OpenMS
       }
       return positions;
     }
-    if (enzyme_->getRegEx() == "()") // "no cleavage"
+    // test the pattern the regex path below compiles, i.e. re_, not enzyme_->getRegEx() (#10807)
+    if (re_.str() == "()") // "no cleavage"
     {
       positions.push_back(start);
       return positions;
