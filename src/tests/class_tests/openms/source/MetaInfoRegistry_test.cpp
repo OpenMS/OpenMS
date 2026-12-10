@@ -17,6 +17,12 @@
 
 #include <OpenMS/METADATA/MetaInfoRegistry.h>
 
+#include <atomic>
+#include <new>
+#include <string>
+#include <thread>
+#include <vector>
+
 ///////////////////////////
 
 START_TEST(MetaInfoRegistry, "$Id$")
@@ -219,6 +225,109 @@ START_SECTION([EXTRA] multithreaded example)
     test += index;
   }
   TEST_EQUAL(test, 1027 * nr_iterations)
+}
+END_SECTION
+
+START_SECTION([EXTRA] lookups served from the per-thread cache stay correct)
+{
+  // a name looked up before it is registered
+  MetaInfoRegistry r;
+  TEST_EQUAL(r.getIndex("later"), UInt(-1))
+  TEST_EQUAL(r.getIndex("later"), UInt(-1)) // (cached as unregistered)
+  const UInt later = r.registerName("later");
+  TEST_EQUAL(r.getIndex("later"), later)
+  TEST_EQUAL(r.registerName("later"), later)
+  // ... and registered by another thread
+  TEST_EQUAL(r.getIndex("elsewhere"), UInt(-1))
+  UInt elsewhere = 0;
+  std::thread other([&r, &elsewhere] { elsewhere = r.registerName("elsewhere"); });
+  other.join();
+  TEST_EQUAL(r.getIndex("elsewhere"), elsewhere)
+  TEST_STRING_EQUAL(r.getName(elsewhere), "elsewhere")
+
+  // operator= numbers the names anew
+  MetaInfoRegistry a, b;
+  const UInt a1 = a.registerName("first");
+  const UInt a2 = a.registerName("second");
+  b.registerName("second");
+  b.registerName("third");
+  const UInt b1 = b.registerName("first");
+  TEST_EQUAL(a.getIndex("first"), a1)
+  TEST_EQUAL(a.getIndex("second"), a2)
+  TEST_EQUAL(a.getIndex("third"), UInt(-1))
+  a = b;
+  TEST_EQUAL(a.getIndex("first"), b1)
+  TEST_EQUAL(a.registerName("first"), b1)
+  TEST_EQUAL(a.getIndex("third"), b.getIndex("third"))
+  TEST_NOT_EQUAL(a.getIndex("third"), UInt(-1))
+
+  // two registries in turn
+  MetaInfoRegistry c;
+  c.registerName("only in c");
+  for (int k = 0; k < 3; ++k)
+  {
+    TEST_EQUAL(c.getIndex("only in c"), 1024)
+    TEST_EQUAL(r.getIndex("only in c"), UInt(-1))
+    TEST_EQUAL(r.getIndex("later"), later)
+    TEST_EQUAL(c.getIndex("later"), UInt(-1))
+  }
+
+  // a registry made where a destroyed one was
+  alignas(MetaInfoRegistry) unsigned char storage[sizeof(MetaInfoRegistry)];
+  MetaInfoRegistry* first = new (storage) MetaInfoRegistry();
+  TEST_EQUAL(first->registerName("gone"), 1024)
+  TEST_EQUAL(first->getIndex("gone"), 1024)
+  first->~MetaInfoRegistry();
+  MetaInfoRegistry* second = new (storage) MetaInfoRegistry();
+  TEST_EQUAL(second->getIndex("gone"), UInt(-1))
+  TEST_EQUAL(second->registerName("new"), 1024)
+  TEST_EQUAL(second->getIndex("gone"), UInt(-1))
+  second->~MetaInfoRegistry();
+}
+END_SECTION
+
+START_SECTION([EXTRA] concurrent registration and lookup)
+{
+  // Threads register and look up overlapping names (some shared by all threads, some their own), while names are
+  // added all the time: every index maps back to its name, and every thread sees the same index for a name.
+  MetaInfoRegistry r;
+  const int threads = 8, names = 300, rounds = 20;
+  std::vector<std::vector<UInt>> seen(threads, std::vector<UInt>(names, UInt(-1)));
+  std::atomic<int> bad{0};
+  std::vector<std::thread> pool;
+  for (int t = 0; t < threads; ++t)
+  {
+    pool.emplace_back([&r, &seen, &bad, t]
+    {
+      for (int round = 0; round < rounds; ++round)
+      {
+        for (int k = 0; k < names; ++k)
+        {
+          const std::string shared = "shared " + std::to_string((k * 7 + t) % names);
+          const std::string own = "own " + std::to_string(t) + " " + std::to_string(k);
+          const UInt i = r.registerName(shared);
+          if (r.getIndex(shared) != i || r.getName(i) != shared) { ++bad; }
+          const int slot = (k * 7 + t) % names;
+          if (seen[t][slot] != UInt(-1) && seen[t][slot] != i) { ++bad; }
+          seen[t][slot] = i;
+          if (round == 0)
+          {
+            if (r.getIndex(own) != UInt(-1)) { ++bad; }
+            const UInt j = r.registerName(own);
+            if (r.getIndex(own) != j || r.getName(j) != own) { ++bad; }
+          }
+          else if (r.getName(r.getIndex(own)) != own) { ++bad; }
+        }
+      }
+    });
+  }
+  for (std::thread& t : pool) { t.join(); }
+  TEST_EQUAL(bad.load(), 0)
+  for (int t = 1; t < threads; ++t)
+  {
+    TEST_EQUAL(seen[t] == seen[0], true)
+  }
+  TEST_EQUAL(r.getIndex("shared 0"), seen[0][0])
 }
 END_SECTION
 
