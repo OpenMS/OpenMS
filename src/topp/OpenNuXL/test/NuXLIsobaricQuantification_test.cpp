@@ -1,0 +1,224 @@
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
+// $Maintainer: Timo Sachsenberg $
+// $Authors: Timo Sachsenberg $
+// --------------------------------------------------------------------------
+
+#include <OpenMS/CONCEPT/ClassTest.h>
+
+///////////////////////////
+#include "NuXLIsobaricQuantification.h"
+///////////////////////////
+
+#include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/METADATA/PeptideIdentification.h>
+
+using namespace OpenMS;
+using namespace std;
+
+namespace
+{
+  // TMT 6-plex reporter ions
+  const vector<double> TMT6_MZ{126.127726, 127.124761, 128.134436, 129.131471, 130.141145, 131.138180};
+
+  MSSpectrum spectrum(UInt level, double rt, const string& native_id)
+  {
+    MSSpectrum s;
+    s.setMSLevel(level);
+    s.setRT(rt);
+    s.setNativeID(native_id);
+    return s;
+  }
+
+  // MS1 with the precursor at 500 and an interfering peak of the same intensity in the isolation window
+  MSSpectrum ms1(double rt, const string& native_id)
+  {
+    MSSpectrum s = spectrum(1, rt, native_id);
+    s.push_back(Peak1D(500.0, 1000.0));
+    s.push_back(Peak1D(500.7, 1000.0));
+    return s;
+  }
+
+  Precursor precursor(double mz)
+  {
+    Precursor p;
+    p.setMZ(mz);
+    p.setCharge(2);
+    p.setIsolationWindowLowerOffset(1.0);
+    p.setIsolationWindowUpperOffset(1.0);
+    return p;
+  }
+
+  // reporter ions with intensities 100, 200, ..., 600 (times @p factor)
+  void addReporters(MSSpectrum& s, double factor = 1.0)
+  {
+    for (Size c = 0; c < TMT6_MZ.size(); ++c)
+    {
+      s.push_back(Peak1D(TMT6_MZ[c], 100.0 * (c + 1) * factor));
+    }
+    s.sortByPosition();
+  }
+
+  PeptideHit hit(double score)
+  {
+    PeptideHit h;
+    h.setScore(score);
+    return h;
+  }
+}
+
+START_TEST(NuXLIsobaricQuantification, "$Id$")
+
+NuXLIsobaricQuantification::Settings no_correction;
+no_correction.type = "tmt6plex";
+no_correction.isotope_correction = false;
+
+START_SECTION((static StringList types()))
+{
+  const StringList t = NuXLIsobaricQuantification::types();
+  TEST_EQUAL(t.front(), "none")
+  // the valid strings of OpenNuXL's 'isobaric:type' (which nuxl-gui reads from its source as a literal list): keep them in step
+  const StringList opennuxl{"none", "tmt6plex", "tmt10plex", "tmt11plex", "tmt16plex", "tmt18plex", "tmt32plex", "tmt35plex", "itraq4plex", "itraq8plex"};
+  TEST_EQUAL(t.size(), opennuxl.size())
+  TEST_EQUAL(ListUtils::concatenate(t, ","), ListUtils::concatenate(opennuxl, ","))
+}
+END_SECTION
+
+START_SECTION((static std::vector<std::string> channelNames(const std::string& type)))
+{
+  TEST_EQUAL(NuXLIsobaricQuantification::channelNames("none").size(), 0)
+  const vector<string> tmt6 = NuXLIsobaricQuantification::channelNames("tmt6plex");
+  TEST_EQUAL(tmt6.size(), 6)
+  TEST_EQUAL(tmt6.front(), "126")
+  TEST_EQUAL(tmt6.back(), "131")
+  const vector<string> tmt10 = NuXLIsobaricQuantification::channelNames("tmt10plex");
+  TEST_EQUAL(tmt10.size(), 10)
+  TEST_EQUAL(tmt10[1], "127N")
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::channelNames("tmt7plex"))
+}
+END_SECTION
+
+START_SECTION((static StringList metaValueNames(const std::string& type)))
+{
+  TEST_EQUAL(NuXLIsobaricQuantification::metaValueNames("none").size(), 0)
+  const StringList names = NuXLIsobaricQuantification::metaValueNames("tmt6plex");
+  TEST_EQUAL(names.size(), 7)
+  TEST_EQUAL(names.front(), "isobaric_intensity_126")
+  TEST_EQUAL(names[5], "isobaric_intensity_131")
+  TEST_EQUAL(names.back(), "isobaric_purity")
+}
+END_SECTION
+
+START_SECTION((static Quantifications quantify(const MSExperiment& exp, const Settings& settings)))
+{
+  // MS2: MS1, MS2 (reporters), MS2 (no precursor), MS1
+  MSExperiment exp;
+  exp.addSpectrum(ms1(1.0, "scan=1"));
+  MSSpectrum quantified = spectrum(2, 2.0, "scan=2");
+  quantified.setPrecursors({precursor(500.0)});
+  addReporters(quantified);
+  exp.addSpectrum(quantified);
+  MSSpectrum no_precursor = spectrum(2, 3.0, "scan=3");
+  addReporters(no_precursor, 2.0);
+  exp.addSpectrum(no_precursor);
+  exp.addSpectrum(ms1(4.0, "scan=4"));
+
+  NuXLIsobaricQuantification::Quantifications q = NuXLIsobaricQuantification::quantify(exp, no_correction);
+  TEST_EQUAL(q.size(), 2)
+  ABORT_IF(q.count("scan=2") == 0)
+  const auto& q2 = q.at("scan=2");
+  TEST_EQUAL(q2.intensities.size(), 6)
+  for (Size c = 0; c < 6; ++c)
+  {
+    TEST_REAL_SIMILAR(q2.intensities[c], 100.0 * (c + 1))
+  }
+  TEST_REAL_SIMILAR(q2.purity, 0.5) // half of the isolation window's intensity is the precursor's
+  TEST_EQUAL(q2.quant_spectrum, "")
+  ABORT_IF(q.count("scan=3") == 0)
+  TEST_REAL_SIMILAR(q.at("scan=3").intensities[5], 1200.0)
+  TEST_EQUAL(q.at("scan=3").purity, -1.0) // no precursor: unknown
+
+  // isotope correction (the default): the intensities change, but stay positive
+  NuXLIsobaricQuantification::Settings correction = no_correction;
+  correction.isotope_correction = true;
+  const auto corrected = NuXLIsobaricQuantification::quantify(exp, correction).at("scan=2").intensities;
+  TEST_EQUAL(corrected.size(), 6)
+  TEST_EQUAL(corrected != q2.intensities, true)
+  for (double i : corrected) { TEST_EQUAL(i > 0.0, true) }
+
+  // SPS-MS3: MS1, MS2, MS3 (reporters), MS2 without MS3
+  MSExperiment sps;
+  sps.addSpectrum(ms1(1.0, "scan=1"));
+  MSSpectrum ms2 = spectrum(2, 2.0, "scan=2");
+  ms2.setPrecursors({precursor(500.0)});
+  sps.addSpectrum(ms2);
+  MSSpectrum ms3 = spectrum(3, 2.1, "scan=3");
+  Precursor sps_precursor = precursor(700.0);
+  sps_precursor.setMetaValue("spectrum_ref", "scan=2");
+  ms3.setPrecursors({sps_precursor});
+  addReporters(ms3);
+  sps.addSpectrum(ms3);
+  MSSpectrum lonely = spectrum(2, 3.0, "scan=4");
+  lonely.setPrecursors({precursor(500.0)});
+  sps.addSpectrum(lonely);
+
+  q = NuXLIsobaricQuantification::quantify(sps, no_correction);
+  TEST_EQUAL(q.size(), 1) // scan=4 has no MS3 spectrum
+  ABORT_IF(q.count("scan=2") == 0)
+  TEST_EQUAL(q.at("scan=2").quant_spectrum, "scan=3")
+  TEST_REAL_SIMILAR(q.at("scan=2").intensities[0], 100.0)
+  TEST_REAL_SIMILAR(q.at("scan=2").purity, 0.5) // the MS2 spectrum's (MS1) purity, not that of the MS3 spectrum
+
+  NuXLIsobaricQuantification::Settings none;
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::quantify(exp, none))
+  // TMT 10-plex channels are too close for a large tolerance
+  NuXLIsobaricQuantification::Settings wide;
+  wide.type = "tmt10plex";
+  wide.reporter_mass_shift = 0.01;
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::quantify(exp, wide))
+}
+END_SECTION
+
+START_SECTION((static Size annotate(PeptideIdentificationList& peptide_ids, const Quantifications& quantifications, const std::vector<std::string>& channel_names)))
+{
+  const vector<string> channels = NuXLIsobaricQuantification::channelNames("tmt6plex");
+  NuXLIsobaricQuantification::Quantifications q;
+  q["scan=2"] = {{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, 0.75, ""};
+  q["scan=5"] = {{0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, -1.0, "scan=6"};
+
+  PeptideIdentificationList ids(4);
+  ids[0].setMetaValue("spectrum_reference", "scan=2");
+  ids[0].setHits({hit(2.0), hit(1.0)});
+  ids[1].setMetaValue("spectrum_reference", "scan=3"); // not quantified
+  ids[1].setHits({hit(2.0)});
+  ids[2].setHits({hit(2.0)}); // no spectrum reference
+  ids[3].setMetaValue("spectrum_reference", "scan=5");
+  ids[3].setHits({hit(2.0)});
+
+  TEST_EQUAL(NuXLIsobaricQuantification::annotate(ids, q, channels), 2)
+  for (const PeptideHit& h : ids[0].getHits())
+  {
+    TEST_REAL_SIMILAR(h.getMetaValue("isobaric_intensity_126"), 1.0)
+    TEST_REAL_SIMILAR(h.getMetaValue("isobaric_intensity_131"), 6.0)
+    TEST_REAL_SIMILAR(h.getMetaValue("isobaric_purity"), 0.75)
+    TEST_EQUAL(h.metaValueExists("isobaric_quant_spectrum"), false)
+  }
+  TEST_EQUAL(ids[1].getHits()[0].metaValueExists("isobaric_intensity_126"), false)
+  TEST_EQUAL(ids[2].getHits()[0].metaValueExists("isobaric_intensity_126"), false)
+  const PeptideHit& h3 = ids[3].getHits()[0];
+  TEST_REAL_SIMILAR(h3.getMetaValue("isobaric_intensity_126"), 0.0)
+  TEST_EQUAL(h3.metaValueExists("isobaric_purity"), false) // unknown
+  TEST_EQUAL(h3.getMetaValue("isobaric_quant_spectrum"), "scan=6")
+
+  // annotating again changes nothing
+  TEST_EQUAL(NuXLIsobaricQuantification::annotate(ids, q, channels), 2)
+  TEST_REAL_SIMILAR(ids[0].getHits()[1].getMetaValue("isobaric_intensity_129"), 4.0)
+
+  // the channels of another method
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::annotate(ids, q, NuXLIsobaricQuantification::channelNames("tmt10plex")))
+}
+END_SECTION
+
+END_TEST

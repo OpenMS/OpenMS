@@ -1,0 +1,93 @@
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
+// $Maintainer: Timo Sachsenberg $
+// $Authors: Timo Sachsenberg $
+// --------------------------------------------------------------------------
+
+#pragma once
+
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/METADATA/PeptideIdentificationList.h>
+
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace OpenMS
+{
+  class MSExperiment;
+
+  /**
+    @brief Isobaric (TMT, iTRAQ) quantification of the spectra searched by OpenNuXL (the 'isobaric:' options).
+
+    The reporter ion intensities are read from each MS2 spectrum, or from its MS3 spectrum for SPS-MS3 data, by
+    IsobaricSpectrumQuantifier, and annotated to every hit of the spectrum's identification as the meta values
+    "isobaric_intensity_<channel>" (one per channel of the method, isotope corrected if asked for) and
+    "isobaric_purity" (the precursor purity of the MS2 spectrum's isolation window; not annotated if unknown). For
+    SPS-MS3 data, "isobaric_quant_spectrum" is the native ID of the MS3 spectrum. Spectra that could not be quantified
+    (no MS3 spectrum, a scan window that does not reach all reporter ions) get none of them.
+
+    The intensities are neither normalized nor filtered: that needs all spectra of a run (or of several runs) and is
+    left to the downstream analysis.
+  */
+  struct NuXLIsobaricQuantification
+  {
+    /// The options of the quantification
+    struct Settings
+    {
+      std::string type = "none";           ///< the canonical name of the method (IsobaricQuantitationMethod::methodTypeName()); "none": no quantification
+      bool isotope_correction = true;      ///< correct the intensities for isotope impurities (with the method's default correction matrix)
+      double reporter_mass_shift = 0.002;  ///< maximal m/z deviation of a reporter ion from its theoretical m/z, in Th
+      double min_reporter_intensity = 0.0; ///< reporter ions below this intensity are ignored
+    };
+
+    /// The quantification of one MS2 spectrum
+    struct SpectrumQuantification
+    {
+      std::vector<double> intensities; ///< per channel, in the order of channelNames()
+      double purity = -1.0;            ///< precursor purity of the MS2 spectrum; -1: unknown
+      std::string quant_spectrum;      ///< native ID of the MS3 spectrum the reporter ions were read from (SPS-MS3); empty for MS2
+    };
+
+    /// MS2 native ID -> its quantification
+    using Quantifications = std::unordered_map<std::string, SpectrumQuantification>;
+
+    /// meta value prefix of the reporter ion intensities (followed by the channel name)
+    static constexpr const char* INTENSITY_PREFIX = "isobaric_intensity_";
+    /// meta value of the precursor purity
+    static constexpr const char* PURITY = "isobaric_purity";
+    /// meta value of the native ID of the MS3 spectrum
+    static constexpr const char* QUANT_SPECTRUM = "isobaric_quant_spectrum";
+
+    /// The valid values of the 'isobaric:type' option: "none" and the canonical names of all methods
+    static StringList types();
+
+    /// The channel names of method @p type, in the order of its channels (empty for "none")
+    /// @throws Exception::InvalidParameter if @p type is not one of types()
+    static std::vector<std::string> channelNames(const std::string& type);
+
+    /// The meta values annotated for method @p type, for the TSV export (empty for "none")
+    static StringList metaValueNames(const std::string& type);
+
+    /**
+      @brief Quantifies every MS2 spectrum of @p exp.
+
+      @param[in] exp the experiment, with its MS1 (for the purity) and MS3 spectra (centroided)
+      @param[in] settings the options; type must not be "none"
+      @return the quantified spectra (status QUANTIFIED), by native ID of the MS2 spectrum
+
+      @throws Exception::InvalidParameter if the type is unknown or "none"
+    */
+    static Quantifications quantify(const MSExperiment& exp, const Settings& settings);
+
+    /**
+      @brief Annotates the quantification of its spectrum ("spectrum_reference") to every hit of each identification.
+
+      @return the number of identifications annotated
+    */
+    static Size annotate(PeptideIdentificationList& peptide_ids, const Quantifications& quantifications,
+                         const std::vector<std::string>& channel_names);
+  };
+} // namespace OpenMS

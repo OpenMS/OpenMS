@@ -43,6 +43,7 @@
 #include "NuXLFragmentAnnotationHelper.h"
 #include "NuXLFragmentIonGenerator.h"
 #include "NuXLIonLikelihood.h"
+#include "NuXLIsobaricQuantification.h"
 #include "NuXLRescoring.h"
 
 #include "NuXLMarkerIonExtractor.h"
@@ -1178,6 +1179,25 @@ protected:
       "cross-links, enough to estimate their own FDR. 'on': whenever the short and the other cross-links both have decoys. 'off': one FDR over all cross-links.", false, false);
     setValidStrings_("report:xl_fdr_groups", {"auto", "on", "off"});
 
+    registerTOPPSubsection_("isobaric", "Isobaric (TMT, iTRAQ) quantification of the PSMs");
+    registerStringOption_("isobaric:type", "<method>", "none",
+      "Isobaric labeling method of the samples. The reporter ion intensities of each spectrum (of its MS3 spectrum for SPS-MS3 data) "
+      "are annotated to its PSMs as 'isobaric_intensity_<channel>', the precursor purity as 'isobaric_purity' (and the MS3 spectrum "
+      "as 'isobaric_quant_spectrum'). They are read from the input before any spectrum preprocessing, and are neither normalized nor "
+      "filtered. The labels have to be set as fixed modifications (e.g. 'TMT6plex (K)' and 'TMT6plex (N-term)' for TMT 6/10/11-plex). "
+      "'none': no quantification.", false, false);
+    setValidStrings_("isobaric:type", {"none", "tmt6plex", "tmt10plex", "tmt11plex", "tmt16plex", "tmt18plex", "tmt32plex", "tmt35plex", "itraq4plex", "itraq8plex"});
+    registerStringOption_("isobaric:isotope_correction", "<bool>", "true",
+      "Correct the reporter ion intensities for the isotopic impurities of the labels, with the default correction matrix of the method.", false, false);
+    setValidStrings_("isobaric:isotope_correction", {"true", "false"});
+    registerDoubleOption_("isobaric:reporter_mass_shift", "<Th>", 0.002,
+      "Maximal m/z deviation of a reporter ion from its theoretical m/z (at most 0.003 for TMT 10-plex and 11-plex).", false, true);
+    setMinFloat_("isobaric:reporter_mass_shift", 0.0001);
+    setMaxFloat_("isobaric:reporter_mass_shift", 0.5);
+    registerDoubleOption_("isobaric:min_reporter_intensity", "<num>", 0.0,
+      "Reporter ions below this intensity are ignored.", false, true);
+    setMinFloat_("isobaric:min_reporter_intensity", 0.0);
+
     registerInputFile_("percolator_executable", "<executable>", 
  // choose the default value according to the platform where it will be executed
         #ifdef OPENMS_WINDOWSPLATFORM
@@ -1601,11 +1621,18 @@ protected:
     }
   }
 
-  unordered_map<std::string, PrecursorPurity::PurityScores> calculatePrecursorPurities_(const std::string& in_spectra, double precursor_mass_tolerance, bool precursor_mass_tolerance_unit_ppm) const
+  /**
+    @brief The precursor purities of the MS2 spectra of @p in_spectra, by native ID (empty without MS1 spectra)
+
+    Unless the type of @p isobaric_settings is "none", also the isobaric quantification of the MS2 spectra, into
+    @p isobaric (from the same spectra, so that the input is read only once).
+  */
+  unordered_map<std::string, PrecursorPurity::PurityScores> calculatePrecursorPurities_(const std::string& in_spectra, double precursor_mass_tolerance, bool precursor_mass_tolerance_unit_ppm,
+    const NuXLIsobaricQuantification::Settings& isobaric_settings, NuXLIsobaricQuantification::Quantifications& isobaric) const
   {
     unordered_map<std::string, PrecursorPurity::PurityScores> purities;
     PeakMap tmp_spectra;
-    // Important: load both MS1 and MS2 for precursor purity annotation
+    // Important: load both MS1 and MS2 for precursor purity annotation (and MS3 for SPS-MS3 isobaric quantification)
     loadSpectra_(in_spectra, tmp_spectra);
     int nMS1 = std::count_if(tmp_spectra.begin(), tmp_spectra.end(), [](MSSpectrum& s){ return s.getMSLevel() == 1; });
     OPENMS_LOG_INFO << "Using " << nMS1 << " spectra for precursor purity calculation." << endl;
@@ -1614,6 +1641,10 @@ protected:
       // if isolation windows are properly annotated and correct if necessary
       checkAndCorrectIsolationWindows_(tmp_spectra);
       purities = PrecursorPurity::computePrecursorPurities(tmp_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm, true); // true = ignore missing PCs
+    }
+    if (isobaric_settings.type != "none")
+    {
+      isobaric = NuXLIsobaricQuantification::quantify(tmp_spectra, isobaric_settings); // in the order of acquisition: an MS3 spectrum follows its MS2
     }
     return purities;    
   }
@@ -5001,6 +5032,13 @@ protected:
     bool fragment_mass_tolerance_unit_ppm = (getStringOption_("fragment:mass_tolerance_unit") == "ppm");
     bool generate_decoys = getStringOption_("NuXL:decoys") == "true";
     // with unspecific cleavage, the digest contains the peptides without the initial methionine already
+    NuXLIsobaricQuantification::Settings isobaric_settings;
+    isobaric_settings.type = getStringOption_("isobaric:type");
+    isobaric_settings.isotope_correction = getStringOption_("isobaric:isotope_correction") == "true";
+    isobaric_settings.reporter_mass_shift = getDoubleOption_("isobaric:reporter_mass_shift");
+    isobaric_settings.min_reporter_intensity = getDoubleOption_("isobaric:min_reporter_intensity");
+    const std::vector<std::string> isobaric_channels = NuXLIsobaricQuantification::channelNames(isobaric_settings.type);
+
     const bool clip_nterm_methionine = getStringOption_("peptide:clip_nterm_methionine") == "true"
       && getStringOption_("peptide:enzyme") != EnzymaticDigestion::UnspecificCleavage;
     Size decoy_factor = static_cast<Size>(getIntOption_("NuXL:decoy_factor"));
@@ -5584,13 +5622,23 @@ protected:
     // and removed from the MS2 by filterPeakInterference_), and holding all of them in memory would take tens of GB for a
     // full run. Without purities, there is neither the 'precursor_purity' feature nor the interference filtering.
     unordered_map<std::string, PrecursorPurity::PurityScores> purities;
+    NuXLIsobaricQuantification::Quantifications isobaric_quant; // MS2 native ID -> reporter ion intensities (isobaric:type)
     if (FileHandler::getType(in) == FileTypes::BRUKER_TDF)
     {
       OPENMS_LOG_INFO << "Bruker timsTOF input: no precursor purity calculation (MS1 not collapsed over ion mobility)." << endl;
+      if (isobaric_settings.type != "none")
+      {
+        // only the MS2 (and MS3) spectra, for the reason above: no isobaric purity either
+        PeakMap tmp_spectra;
+        PeakFileOptions quant_options;
+        quant_options.setMSLevels({2, 3});
+        loadSpectra_(in_spectra, tmp_spectra, quant_options);
+        isobaric_quant = NuXLIsobaricQuantification::quantify(tmp_spectra, isobaric_settings);
+      }
     }
     else
     {
-      purities = calculatePrecursorPurities_(in_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm);
+      purities = calculatePrecursorPurities_(in_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm, isobaric_settings, isobaric_quant);
     }
 
     // define percolator feature set
@@ -6594,6 +6642,14 @@ protected:
     if (ion_likelihood_) { annotateIonLikelihood_(peptide_ids); }
     if (native_rescoring_) { NuXLRescoring::rescoreHits(peptide_ids); }
 
+    // isobaric quantification: annotated to all hits (the filtered outputs and the reports below carry it)
+    if (!isobaric_channels.empty())
+    {
+      const Size annotated = NuXLIsobaricQuantification::annotate(peptide_ids, isobaric_quant, isobaric_channels);
+      OPENMS_LOG_INFO << "Isobaric quantification annotated to the PSMs of " << annotated << " of " << peptide_ids.size() << " spectra." << endl;
+      for (const std::string& mv : NuXLIsobaricQuantification::metaValueNames(isobaric_settings.type)) meta_values_to_export.push_back(mv);
+    }
+
     // annotate NuXL related information to hits and create report
     vector<NuXLReportRow> csv_rows = NuXLReport::annotate(spectra, peptide_ids, meta_values_to_export, marker_ions_tolerance);
 
@@ -6982,6 +7038,9 @@ protected:
           // generate filtered results
           IDFilter::keepNBestHits(peptide_ids, 1);
           IDFilter::removeUnreferencedProteins(protein_ids, peptide_ids);
+
+          // the isobaric quantification again, in case the rescoring did not keep the meta values of the hits
+          if (!isobaric_channels.empty()) { NuXLIsobaricQuantification::annotate(peptide_ids, isobaric_quant, isobaric_channels); }
 
 	        // annotate NuXL related information to hits and create report
           vector<NuXLReportRow> csv_rows_percolator = NuXLReport::annotate(spectra, peptide_ids, meta_values_to_export, marker_ions_tolerance);
