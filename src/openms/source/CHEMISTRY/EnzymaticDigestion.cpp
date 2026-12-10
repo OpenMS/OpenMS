@@ -90,6 +90,11 @@ namespace OpenMS
     specificity_ = spec;
   }
 
+  std::vector<int> EnzymaticDigestion::tokenize_(const std::string& sequence, int start, int end) const
+  {
+    return tokenize_(std::string_view(sequence), start, end);
+  }
+
   std::vector<int> EnzymaticDigestion::tokenize_(std::string_view sequence, int start, int end) const
   {
     std::vector<int> positions;
@@ -294,62 +299,66 @@ namespace OpenMS
                          [seq_start, seq_end](int pos) { return (int)seq_start < pos && pos < (int)seq_end; });
   }
 
-  Size EnzymaticDigestion::digestAfterTokenize_(const std::vector<int>& fragment_positions, const std::string_view& sequence, std::vector<std::pair<Size, Size>>& output, Size min_length,
-                                                Size max_length) const
+  namespace
   {
-    const Size count = fragment_positions.size();
-    Size wrong_size(0);
-    // adds the product (start, length) if it matches the length restrictions
-    auto add = [&](Size start, Size length)
+    /// The products of digestAfterTokenize_(): calls emit(start, length) for every product within the length
+    /// restrictions, with 0, 1, ... @p missed_cleavages missed cleavages, and returns the number of the others
+    template <typename Emit>
+    Size digestPositions(const std::vector<int>& fragment_positions, Size sequence_size, Size missed_cleavages, Size min_length, Size max_length, Emit emit)
     {
-      if (length >= min_length && length <= max_length)
+      const Size count = fragment_positions.size();
+      Size wrong_size(0);
+      // adds the product (start, length) if it matches the length restrictions
+      auto add = [&](Size start, Size length)
       {
-        output.emplace_back(start, length);
-      }
-      else
-      {
-        ++wrong_size;
-      }
-    };
+        if (length >= min_length && length <= max_length)
+        {
+          emit(start, length);
+        }
+        else
+        {
+          ++wrong_size;
+        }
+      };
 
-    // no cleavage sites? return full string
-    if (count == 0)
-    {
-      if (sequence.size() >= min_length && sequence.size() <= max_length)
+      // no cleavage sites? return full string
+      if (count == 0)
       {
-        output.emplace_back(0, sequence.size());
+        if (sequence_size >= min_length && sequence_size <= max_length)
+        {
+          emit(0, sequence_size);
+        }
+        return wrong_size;
+      }
+
+      for (Size i = 0; i <= missed_cleavages && i < count; ++i)
+      {
+        for (Size j = 1; j < count - i; ++j)
+        {
+          add(fragment_positions[j - 1], fragment_positions[j + i] - fragment_positions[j - 1]);
+        }
+        // add last cleavage product (need to add because end is not a cleavage site)
+        add(fragment_positions[count - i - 1], sequence_size - fragment_positions[count - i - 1]);
       }
       return wrong_size;
     }
+  } // namespace
 
-    // products with 0, 1, ... missed cleavages
-    for (Size i = 0; i <= missed_cleavages_ && i < count; ++i)
-    {
-      for (Size j = 1; j < count - i; ++j)
-      {
-        add(fragment_positions[j - 1], fragment_positions[j + i] - fragment_positions[j - 1]);
-      }
-      // add last cleavage product (need to add because end is not a cleavage site)
-      add(fragment_positions[count - i - 1], sequence.size() - fragment_positions[count - i - 1]);
-    }
-    return wrong_size;
-  }
-
-  Size EnzymaticDigestion::digestUnmodified(const std::string_view& sequence, std::vector<std::string_view>& output, Size min_length, Size max_length) const
+  Size EnzymaticDigestion::digestAfterTokenize_(const std::vector<int>& fragment_positions, const std::string_view& sequence, std::vector<std::pair<Size, Size>>& output, Size min_length,
+                                                Size max_length) const
   {
-    output.clear();
-    // the (start, length) products of the other overload as sub-views of 'sequence'
-    std::vector<std::pair<Size, Size>> products;
-    const Size wrong_size = digestUnmodified(sequence, products, min_length, max_length);
-    output.reserve(products.size());
-    for (const auto& [start, length] : products)
-    {
-      output.push_back(sequence.substr(start, length));
-    }
-    return wrong_size;
+    return digestPositions(fragment_positions, sequence.size(), missed_cleavages_, min_length, max_length,
+                           [&output](Size start, Size length) { output.emplace_back(start, length); });
   }
 
-  Size EnzymaticDigestion::digestUnmodified(const std::string_view& sequence, std::vector<std::pair<Size, Size>>& output, Size min_length, Size max_length) const
+  Size EnzymaticDigestion::digestAfterTokenize_(const std::vector<int>& fragment_positions, const std::string_view& sequence, std::vector<std::string_view>& output, Size min_length, Size max_length) const
+  {
+    return digestPositions(fragment_positions, sequence.size(), missed_cleavages_, min_length, max_length,
+                           [&output, &sequence](Size start, Size length) { output.push_back(sequence.substr(start, length)); });
+  }
+
+  template <typename T, typename Make>
+  Size EnzymaticDigestion::digestUnmodified_(std::string_view sequence, std::vector<T>& output, Size min_length, Size max_length, Make make) const
   {
     // initialization
     output.clear();
@@ -386,7 +395,7 @@ namespace OpenMS
         const Size right = std::min(i + max_length, sequence.size());
         for (Size j = i + min_length; j <= right; ++j)
         {
-          output.emplace_back(i, j - i);
+          output.push_back(make(i, j - i));
         }
       }
       return 0;
@@ -394,25 +403,36 @@ namespace OpenMS
 
     // naive cleavage sites — fully-specific products + missed cleavages
     std::vector<int> fragment_positions = tokenize_(sequence);
-    Size wrong_size = digestAfterTokenize_(fragment_positions, sequence, output, min_length, max_length);
+    Size wrong_size = digestPositions(fragment_positions, sequence.size(), missed_cleavages_, min_length, max_length,
+                                      [&](Size start, Size length) { output.push_back(make(start, length)); });
 
     // Semi-specific: in addition to the fully-specific products above, generate variants
     // where one terminus is a non-cleavage site. semiSpecificDigestion_() returns (start, end)
-    // pairs (matching ProteaseDigestion convention), so convert to (start, length) to match
-    // digestAfterTokenize_'s convention used in this overload.
+    // pairs (matching ProteaseDigestion convention), converted here to (start, length).
     if (specificity_ == SPEC_SEMI)
     {
       fragment_positions.push_back(static_cast<int>(sequence.size()));
       std::vector<std::pair<Size, Size>> semi_pairs;
       wrong_size += semiSpecificDigestion_(fragment_positions, semi_pairs, min_length, max_length);
-      output.reserve(output.size() + semi_pairs.size());
       for (const auto& p : semi_pairs)
       {
-        output.emplace_back(p.first, p.second - p.first);
+        output.push_back(make(p.first, p.second - p.first));
       }
     }
 
     return wrong_size;
+  }
+
+  Size EnzymaticDigestion::digestUnmodified(const std::string_view& sequence, std::vector<std::string_view>& output, Size min_length, Size max_length) const
+  {
+    return digestUnmodified_(sequence, output, min_length, max_length,
+                             [&sequence](Size start, Size length) { return sequence.substr(start, length); });
+  }
+
+  Size EnzymaticDigestion::digestUnmodified(const std::string_view& sequence, std::vector<std::pair<Size, Size>>& output, Size min_length, Size max_length) const
+  {
+    return digestUnmodified_(sequence, output, min_length, max_length,
+                             [](Size start, Size length) { return std::pair<Size, Size>(start, length); });
   }
 
 } // namespace OpenMS
