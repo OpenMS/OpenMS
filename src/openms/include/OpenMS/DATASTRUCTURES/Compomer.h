@@ -101,6 +101,12 @@ public:
     */
     Compomer& operator=(const Compomer& source);
 
+    /// Move constructor
+    Compomer(Compomer&&) noexcept = default;
+
+    /// Move assignment operator
+    Compomer& operator=(Compomer&&) noexcept = default;
+
     /**
       @brief Add an adduct to a specific side of the compomer
 
@@ -292,14 +298,14 @@ public:
 
 private:
 
-    CompomerComponents cmp_;   ///< Adducts of left and right side
-    Int net_charge_;           ///< Net charge (right - left)
-    double mass_;              ///< Net mass (right - left)
-    Int pos_charges_;          ///< Sum of positive charges
-    Int neg_charges_;          ///< Sum of negative charges
-    double log_p_;             ///< Log probability of this adduct combination
-    double rt_shift_;          ///< Expected net RT shift (-shift_leftside + shift_rightside)
-    Size id_;                  ///< Unique identifier for this compomer
+    CompomerComponents cmp_ = CompomerComponents(2); ///< Adducts of left and right side
+    Int net_charge_ = 0;       ///< Net charge (right - left)
+    double mass_ = 0;          ///< Net mass (right - left)
+    Int pos_charges_ = 0;      ///< Sum of positive charges
+    Int neg_charges_ = 0;      ///< Sum of negative charges
+    double log_p_ = 0;         ///< Log probability of this adduct combination
+    double rt_shift_ = 0;      ///< Expected net RT shift (-shift_leftside + shift_rightside)
+    Size id_ = 0;              ///< Unique identifier for this compomer
 
   }; // \Compomer
 
