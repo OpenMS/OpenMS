@@ -730,7 +730,27 @@ namespace OpenMS
   /// for doubles or lists of doubles, you get full precision. Use DataValue::toString(false) if you only need low precision
   std::ostream& operator<<(std::ostream& os, const DataValue& p)
   {
-    return os << p.toString(true);
+    // insert directly (not via toString()) so stream state such as std::setw applies per element
+    // and an empty value writes nothing
+    switch (p.value_type_)
+    {
+    case DataValue::STRING_VALUE: os << *(p.data_.str_); break;
+
+    case DataValue::STRING_LIST: os << *(p.data_.str_list_); break;
+
+    case DataValue::INT_LIST: os << *(p.data_.int_list_); break;
+
+    case DataValue::DOUBLE_LIST: os << *(p.data_.dou_list_); break;
+
+    case DataValue::INT_VALUE: os << StringUtils::toStr(p.data_.ssize_); break;
+
+    case DataValue::DOUBLE_VALUE: os << StringUtils::toStr(p.data_.dou_); break;
+
+    case DataValue::EMPTY_VALUE: break;
+
+    default: throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Type of DataValue is unkown!");
+    }
+    return os;
   }
 
   // ----------------- Unit methods ----------------------
