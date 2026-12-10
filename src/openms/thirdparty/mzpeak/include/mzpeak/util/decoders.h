@@ -9,6 +9,7 @@ top-level directory of this repository.
 #pragma once
 
 #include <arrow/array.h>
+#include <concepts>
 #include <functional>
 #include <memory>
 #include <ranges>
@@ -346,6 +347,19 @@ template <typename V> struct RawStep {
 
 /******************************************************************************/
 /**
+ * Whether a Flattened transformer for values of type `V` offers
+ * `raw_step()` (OpenMS local change).  Flattened falls back to the Arrow
+ * path without a word when it does not, so the transformers it is meant
+ * for assert this concept: a changed signature then fails to compile
+ * instead of silently making the chunked layout slow again.
+ */
+template <typename T, typename V>
+concept has_raw_step = requires(const T& t, int64_t index) {
+  { t.raw_step(index) } -> std::same_as<std::optional<RawStep<V>>>;
+};
+
+/******************************************************************************/
+/**
  * A decoder that handles array elements that are lists, and the
  * destination object is a list of scalar values.
  *
@@ -448,7 +462,7 @@ private:
   template <typename L> bool decode_raw(const L& list, int64_t i, Container& dst)
   {
     if constexpr (!std::is_arithmetic_v<Value> ||
-                  !requires(const Transformer& t) { t.raw_step(int64_t{}); }) {
+                  !has_raw_step<Transformer, Value>) {
       return false;
     } else {
       using array_type = type_traits<enum_type_v<Value>>::array_type;
@@ -472,11 +486,15 @@ private:
 
       const auto& values = static_cast<const array_type&>(child);
 
+      // null_count() is computed once per child array and then cached, so a
+      // child without nulls (the common case) skips the scan of every chunk.
       if constexpr (requires(NullDecoder& n, const std::shared_ptr<array_type>& a) {
                       n.chunk(a);
                     }) {
-        for (int64_t k = 0; k < length; ++k) {
-          if (values.IsNull(offset + k)) return false;
+        if (child.null_count() != 0) {
+          for (int64_t k = 0; k < length; ++k) {
+            if (values.IsNull(offset + k)) return false;
+          }
         }
       }
 

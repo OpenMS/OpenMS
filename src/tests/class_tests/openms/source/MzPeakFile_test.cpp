@@ -559,8 +559,9 @@ START_SECTION([EXTRA] the chunked layout of the reference implementation)
 {
   // MzPeakFile_small_chunked.mzpeak: test/files/small.chunked.mzpeak of https://github.com/okohlbacher/mzpeak-openms,
   // the chunked twin of MzPeakFile_small.mzpeak: m/z delta encoded in chunks with null marking, intensities with nulls
-  // read as zero. Chunks with and without nulls take different decoder paths (the ones without are read from the
-  // Arrow buffers directly), and both must give the peaks of the point layout: exactly, except the m/z the null
+  // read as zero. m/z chunks with nulls take the decoder's Arrow path (null marking maps the decoded chunk first); all
+  // other chunks, intensity chunks with nulls included, are read from the Arrow buffers directly. Both paths must give
+  // the peaks of the point layout: exactly, except the m/z the null
   // marking reconstructs for a zero-intensity point, which depends on where the chunks end (16 points of the file,
   // up to 4e-6 off).
   PeakMap point, chunked;
