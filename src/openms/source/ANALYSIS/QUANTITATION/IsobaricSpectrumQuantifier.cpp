@@ -94,14 +94,15 @@ namespace OpenMS
   {
     double quant_purity = -1.0;
     double id_purity = -1.0;
-    if (has_ms3)
+    if (has_ms3 && !exp[quant_index].getPrecursors().empty())
     {
       // TODO double-check that this is the correct way to compute the purity for MS3. Currently purities are very low.
       std::vector<double> quant_purities = PrecursorPurity::computeSingleScanPrecursorPurities(quant_index, id_index, exp, precursor_isotope_deviation_);
       // average over all precursors
       quant_purity = std::accumulate(quant_purities.begin(), quant_purities.end(), 0.0) / quant_purities.size();
     }
-    if (calculate_id_purity_ || !has_ms3)
+    // without a precursor, there is no isolation window to measure the purity of
+    if ((calculate_id_purity_ || !has_ms3) && !exp[id_index].getPrecursors().empty())
     {
       double ms1_purity = -1.;
       // FAIMS: the precursor spectrum must have the CV of the identified scan. Without a precursor spectrum reference,

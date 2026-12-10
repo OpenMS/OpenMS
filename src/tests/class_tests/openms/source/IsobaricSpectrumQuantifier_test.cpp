@@ -314,6 +314,27 @@ START_SECTION(std::vector<Result> quantifyAll(const MSExperiment& exp, Summary* 
   TEST_EQUAL(results[0].id_index, 1)
   TEST_EQUAL(results[1].id_index, 2)
   TEST_EQUAL(summary.quantified, 2)
+
+  // an MS2 spectrum without precursor (as can be passed before identification): quantified, with unknown purity
+  MSExperiment no_precursor;
+  no_precursor.addSpectrum(ms1("scan=1", 1.0));
+  MSSpectrum fragments = ms2("scan=2", 2.0, REPORTERS, &tmt6);
+  fragments.getPrecursors().clear();
+  no_precursor.addSpectrum(fragments);
+  no_precursor.addSpectrum(ms1("scan=3", 3.0));
+  for (const std::string interpolation : {"true", "false"})
+  {
+    IsobaricSpectrumQuantifier q2(tmt6);
+    Param p = withoutCorrection(q2);
+    p.setValue("purity_interpolation", interpolation);
+    q2.setParameters(p);
+    const auto no_precursor_results = q2.quantifyAll(no_precursor);
+    TEST_EQUAL(no_precursor_results.size(), 1)
+    TEST_TRUE(no_precursor_results[0].status == Status::QUANTIFIED)
+    TEST_REAL_SIMILAR(no_precursor_results[0].intensities[5], 6000.0)
+    TEST_REAL_SIMILAR(no_precursor_results[0].quant_purity, -1.0)
+    TEST_REAL_SIMILAR(no_precursor_results[0].id_purity, -1.0)
+  }
 }
 END_SECTION
 
