@@ -261,6 +261,15 @@ namespace OpenMS
 #endif
     }
 
+    // StringUtils::skipWhitespace() is exported (default visibility), so with -fPIC GCC calls it through
+    // the PLT and never inlines it; the tokens parsed below are short, so a plain scalar loop is faster.
+    // Same whitespace set as skipWhitespace().
+    inline const char* skipWS(const char* p, const char* end)
+    {
+      while (p != end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
+      return p;
+    }
+
     /// Strict parse of the whole of @p s (surrounding whitespace allowed, a leading '+' accepted).
     /// Floating-point types also accept "nan"/"nan(...)". @p what and @p what_prefix name the
     /// target type in the two error messages (they differ for Int32 for historical reasons).
@@ -268,7 +277,7 @@ namespace OpenMS
     T parseStrict(const std::string& s, const char* what, const char* what_prefix)
     {
       const char* const l = s.data() + s.size();
-      const char* f = StringUtils::skipWhitespace(s.data(), l);
+      const char* f = skipWS(s.data(), l);
       if (f == l)
       {
         throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -279,7 +288,7 @@ namespace OpenMS
       {
         const char* p = f;
         T nan_val{};
-        if (tryParseNaN(p, l, nan_val) && StringUtils::skipWhitespace(p, l) == l) return nan_val;
+        if (tryParseNaN(p, l, nan_val) && skipWS(p, l) == l) return nan_val;
       }
 
       if (*f == '+') ++f;
@@ -295,7 +304,7 @@ namespace OpenMS
         throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
           "Could not convert string '" + s + "' to " + what + " value");
       }
-      const char* after = StringUtils::skipWhitespace(fc.ptr, l);
+      const char* after = skipWS(fc.ptr, l);
       if (after != l)
       {
         throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
