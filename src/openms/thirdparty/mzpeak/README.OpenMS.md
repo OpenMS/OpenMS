@@ -73,6 +73,12 @@ the OpenMS interface.
   declaration over a 32-bit column read past the buffer, the reverse gave wrong values). `src/util/numpress.cpp`
   rejects SLOF data whose length is not 8 + 2n bytes (OpenMS' `MSNumpress::decodeSlof` wrote one value past its
   output for an odd length).
+- Reader speed, same output (`src/util/metadata_model.cpp`): the columns of a CV-parameter list, its items and value
+  arms, the term markers and the promoted activation columns are resolved once per facet (`CvParamList`,
+  `CvParamItems`, `TermMarkers`, `ActivationColumns`), not per row or per item, and so are the scan windows' columns;
+  `format_double_canonical` formats finite values with `std::to_chars(general, 17)` (the characters of the former
+  `std::ostringstream` at precision 17 in the classic locale); the scan pass runs in the four index ranges of the
+  precursor pass, on four threads of its own.
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
 - `sources.cmake`, `CMakeLists.txt`, this file.

@@ -110,8 +110,10 @@ read_minimal_spectra_metadata(const SpectraMetadataFiles&);
 /**
  * From this many spectra on, the spectrum metadata readers above attach
  * precursors and selected ions in four contiguous index ranges, three of them
- * on threads of their own; below it, in one range on the calling thread.  The
- * result is the same either way.
+ * on threads of their own, and the scans in the same four ranges on four more
+ * threads; below it, the precursors and ions in one range on the calling
+ * thread and the scans on one thread beside it.  The result is the same
+ * either way.
  */
 inline constexpr std::size_t kParallelAttachMinSpectra = 1024;
 

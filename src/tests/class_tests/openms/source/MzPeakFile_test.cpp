@@ -429,6 +429,59 @@ START_SECTION([EXTRA] store(): the file content and the software as CV terms)
 }
 END_SECTION
 
+START_SECTION([EXTRA] a run of more than 1024 spectra: scans and precursors read in index ranges)
+{
+  // From 1024 spectra on, the reader joins the scans, precursors and selected ions of four index ranges on threads of
+  // their own (mzPeak's kParallelAttachMinSpectra): every spectrum still gets its own filter string, scan ion mobility
+  // and precursor, the spectra at the range boundaries included.
+  std::string tmp;
+  NEW_TMP_FILE(tmp);
+  tmp += ".mzpeak";
+  const Size n = 1501;
+  PeakMap many;
+  for (Size i = 0; i < n; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(1.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i));
+    s.setMSLevel(i % 3 == 0 ? 1 : 2);
+    s.setMetaValue("filter string", "FTMS + p NSI Full ms [100.00-" + std::to_string(1000 + i) + ".00]");
+    s.setDriftTime(0.5 + 0.001 * static_cast<double>(i));
+    s.setDriftTimeUnit(DriftTimeUnit::VSSC);
+    if (s.getMSLevel() == 2)
+    {
+      Precursor prec;
+      prec.setMZ(400.0 + static_cast<double>(i));
+      prec.setCharge(2 + static_cast<Int>(i % 3));
+      s.getPrecursors().push_back(prec);
+    }
+    s.emplace_back(100.0 + static_cast<double>(i), 1.0f);
+    many.addSpectrum(s);
+  }
+  MzPeakFile file;
+  file.store(tmp, many);
+  PeakMap exp;
+  file.load(tmp, exp);
+  TEST_EQUAL(exp.getNrSpectra(), n)
+  ABORT_IF(exp.getNrSpectra() != n)
+  Size wrong_filter = 0, wrong_drift = 0, wrong_precursor = 0;
+  for (Size i = 0; i < n; ++i)
+  {
+    wrong_filter += exp[i].getMetaValue("filter string").toString() != many[i].getMetaValue("filter string").toString();
+    wrong_drift += exp[i].getDriftTime() != many[i].getDriftTime();
+    const bool same_precursor = exp[i].getPrecursors().size() == many[i].getPrecursors().size()
+      && (many[i].getPrecursors().empty()
+          || (exp[i].getPrecursors()[0].getMZ() == many[i].getPrecursors()[0].getMZ()
+              && exp[i].getPrecursors()[0].getCharge() == many[i].getPrecursors()[0].getCharge()));
+    wrong_precursor += !same_precursor;
+  }
+  TEST_EQUAL(wrong_filter, 0)
+  TEST_EQUAL(wrong_drift, 0)
+  TEST_EQUAL(wrong_precursor, 0)
+  TEST_STRING_EQUAL(exp[n - 1].getMetaValue("filter string").toString(), "FTMS + p NSI Full ms [100.00-2500.00]")
+}
+END_SECTION
+
 START_SECTION((void transform(const std::string& filename, Interfaces::IMSDataConsumer* consumer)))
 {
   PeakMap exp;
