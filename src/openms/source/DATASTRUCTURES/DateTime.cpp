@@ -29,12 +29,25 @@ namespace OpenMS
     return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second >= 0 && second <= 59;
   }
 
-  // helper: convert fields to a time_point, add seconds, convert back
-  // Uses std::chrono year_month_day and hh_mm_ss (C++20)
+  // helper: convert a time_t to broken-down UTC or local time
+  static struct tm toTm_(time_t tt, bool utc)
+  {
+    struct tm result{};
+#ifdef _WIN32
+    if (utc) _gmtime64_s(&result, &tt);
+    else localtime_s(&result, &tt);
+#else
+    if (utc) gmtime_r(&tt, &result);
+    else localtime_r(&tt, &result);
+#endif
+    return result;
+  }
+
+  // helper: add seconds to the (naive, timezone-less) date and time fields.
+  // timegm (POSIX) / _mkgmtime (MSVC) treat the fields as UTC, so no timezone or DST rules apply.
   static void addSecsToFields_(int& year, int& month, int& day,
                                int& hour, int& minute, int& second, int secs)
   {
-    // Build a tm struct and use mktime/gmtime approach via chrono
     struct tm t{};
     t.tm_year = year - 1900;
     t.tm_mon = month - 1;
@@ -42,31 +55,30 @@ namespace OpenMS
     t.tm_hour = hour;
     t.tm_min = minute;
     t.tm_sec = second;
-    t.tm_isdst = -1; // let mktime figure it out -- actually we want naive arithmetic
 
-    // Use timegm (POSIX) or _mkgmtime (MSVC) to avoid timezone issues
-    // since our DateTime is naive (no timezone state)
 #ifdef _WIN32
     time_t tt = _mkgmtime(&t);
 #else
     time_t tt = timegm(&t);
 #endif
 
-    tt += secs;
-
-    struct tm result{};
-#ifdef _WIN32
-    _gmtime64_s(&result, &tt);
-#else
-    gmtime_r(&tt, &result);
-#endif
-
+    const struct tm result = toTm_(tt + secs, true);
     year = result.tm_year + 1900;
     month = result.tm_mon + 1;
     day = result.tm_mday;
     hour = result.tm_hour;
     minute = result.tm_min;
     second = result.tm_sec;
+  }
+
+  // helper: scale the parsed fractional seconds to milliseconds by the number of digits after the
+  // first '.' in @p s, e.g. ".4" -> 400, ".46" -> 460, ".468" -> 468 (extra digits wrap modulo 1000)
+  static int normalizeMillis_(const std::string& s, int millisecond)
+  {
+    int frac_digits = 0;
+    for (size_t i = s.find('.') + 1; i < s.size() && std::isdigit(static_cast<unsigned char>(s[i])); ++i) ++frac_digits;
+    for (int i = frac_digits; i < 3; ++i) millisecond *= 10;
+    return millisecond % 1000;
   }
 
   // helper: parse 3-letter month abbreviation to month number (1-12), returns 0 on failure
@@ -179,108 +191,43 @@ namespace OpenMS
     if (StringUtils::has(date, '.') && !StringUtils::has(date, 'T'))
     {
       // German format: dd.MM.yyyy hh:mm:ss
-      if (sscanf(date.c_str(), "%d.%d.%d %d:%d:%d", &day, &month, &year, &hour, &minute, &second) == 6)
-      {
-        parsed = true;
-      }
+      parsed = sscanf(date.c_str(), "%d.%d.%d %d:%d:%d", &day, &month, &year, &hour, &minute, &second) == 6;
     }
     else if (StringUtils::has(date, '/'))
     {
       // US format: MM/dd/yyyy hh:mm:ss
-      if (sscanf(date.c_str(), "%d/%d/%d %d:%d:%d", &month, &day, &year, &hour, &minute, &second) == 6)
-      {
-        parsed = true;
-      }
+      parsed = sscanf(date.c_str(), "%d/%d/%d %d:%d:%d", &month, &day, &year, &hour, &minute, &second) == 6;
     }
     else if (StringUtils::has(date, '-'))
     {
       if (StringUtils::has(date, 'T'))
       {
-        if (StringUtils::has(date, '+'))
+        // ISO 8601: yyyy-MM-ddThh:mm:ss[.zzz], a timezone suffix starting with '+' is discarded
+        const std::string iso = StringUtils::has(date, '+') ? StringUtils::prefix(date, '+') : date;
+        if (StringUtils::has(iso, '.'))
         {
-          // ISO with timezone suffix -- strip at '+'
-          std::string stripped = StringUtils::prefix(date, '+');
-          if (StringUtils::has(stripped, '.'))
-          {
-            // with milliseconds
-            if (sscanf(stripped.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7)
-            {
-              // Normalize fractional seconds: e.g. ".4" -> 400, ".46" -> 460, ".468" -> 468
-              auto dot_pos = stripped.find('.');
-              if (dot_pos != std::string::npos)
-              {
-                int frac_digits = 0;
-                for (size_t i = dot_pos + 1; i < stripped.size() && std::isdigit(static_cast<unsigned char>(stripped[i])); ++i) ++frac_digits;
-                for (int i = frac_digits; i < 3; ++i) millisecond *= 10;
-                millisecond %= 1000;
-              }
-              parsed = true;
-            }
-          }
-          else
-          {
-            if (sscanf(stripped.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) == 6)
-            {
-              parsed = true;
-            }
-          }
-        }
-        else if (StringUtils::has(date, '.'))
-        {
-          // ISO 8601 with milliseconds, no timezone: yyyy-MM-ddThh:mm:ss.zzz
-          if (sscanf(date.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7)
-          {
-            // Normalize fractional seconds: e.g. ".4" -> 400, ".46" -> 460, ".468" -> 468
-            auto dot_pos = date.find('.');
-            if (dot_pos != std::string::npos)
-            {
-              int frac_digits = 0;
-              for (size_t i = dot_pos + 1; i < date.size() && std::isdigit(static_cast<unsigned char>(date[i])); ++i) ++frac_digits;
-              for (int i = frac_digits; i < 3; ++i) millisecond *= 10;
-              millisecond %= 1000;
-            }
-            parsed = true;
-          }
+          parsed = sscanf(iso.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7;
+          if (parsed) millisecond = normalizeMillis_(iso, millisecond);
         }
         else
         {
-          // ISO 8601: yyyy-MM-ddThh:mm:ss
-          if (sscanf(date.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) == 6)
-          {
-            parsed = true;
-          }
+          parsed = sscanf(iso.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) == 6;
         }
       }
       else if (StringUtils::has(date, 'Z'))
       {
-        // Legacy literal: yyyy-MM-ddZ  (Z is discarded, NOT UTC)
-        if (sscanf(date.c_str(), "%d-%d-%dZ", &year, &month, &day) == 3)
-        {
-          // Verify there's nothing unexpected after Z
-          // Check: the format is exactly "yyyy-MM-ddZ" -- if there's more after Z, it's invalid
-          // Find Z position
-          auto zpos = date.find('Z');
-          if (zpos != std::string::npos && zpos + 1 == date.size())
-          {
-            parsed = true;
-          }
-        }
+        // Legacy literal: yyyy-MM-ddZ  (Z is discarded, NOT UTC), nothing may follow the Z
+        parsed = sscanf(date.c_str(), "%d-%d-%dZ", &year, &month, &day) == 3 && date.find('Z') + 1 == date.size();
       }
       else if (StringUtils::has(date, '+'))
       {
         // Legacy literal: yyyy-MM-dd+hh:mm  (+ is separator, NOT timezone)
-        if (sscanf(date.c_str(), "%d-%d-%d+%d:%d", &year, &month, &day, &hour, &minute) == 5)
-        {
-          parsed = true;
-        }
+        parsed = sscanf(date.c_str(), "%d-%d-%d+%d:%d", &year, &month, &day, &hour, &minute) == 5;
       }
       else
       {
         // ISO with space: yyyy-MM-dd hh:mm:ss
-        if (sscanf(date.c_str(), "%d-%d-%d %d:%d:%d", &year, &month, &day, &hour, &minute, &second) == 6)
-        {
-          parsed = true;
-        }
+        parsed = sscanf(date.c_str(), "%d-%d-%d %d:%d:%d", &year, &month, &day, &hour, &minute, &second) == 6;
       }
     }
 
@@ -288,26 +235,20 @@ namespace OpenMS
     // or "ddd MMM dd hh:mm:ss yyyy" e.g. "Thu Dec 14 11:45:26 2006"
     if (!parsed)
     {
-      // Try: "Xxx Xxx dd hh:mm:ss yyyy"
+      // separate variables: a failed attempt must not leave partial values in the output fields
       char day_name[4] = {};
       char month_name[4] = {};
       int d2 = 0, h2 = 0, m2 = 0, s2 = 0, y2 = 0;
-      if (sscanf(date.c_str(), "%3s %3s %d %d:%d:%d %d", day_name, month_name, &d2, &h2, &m2, &s2, &y2) == 7)
+      const bool with_time = sscanf(date.c_str(), "%3s %3s %d %d:%d:%d %d", day_name, month_name, &d2, &h2, &m2, &s2, &y2) == 7;
+      if (with_time || sscanf(date.c_str(), "%3s %3s %d %d", day_name, month_name, &d2, &y2) == 4)
       {
-        int mon = parseMonthAbbrev_(month_name);
-        if (mon > 0)
+        if (int mon = parseMonthAbbrev_(month_name); mon > 0)
         {
           year = y2; month = mon; day = d2;
-          hour = h2; minute = m2; second = s2;
-          parsed = true;
-        }
-      }
-      else if (sscanf(date.c_str(), "%3s %3s %d %d", day_name, month_name, &d2, &y2) == 4)
-      {
-        int mon = parseMonthAbbrev_(month_name);
-        if (mon > 0)
-        {
-          year = y2; month = mon; day = d2;
+          if (with_time)
+          {
+            hour = h2; minute = m2; second = s2;
+          }
           parsed = true;
         }
       }
@@ -318,14 +259,7 @@ namespace OpenMS
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, date, "Invalid date time string");
     }
 
-    fields_.year = year;
-    fields_.month = month;
-    fields_.day = day;
-    fields_.hour = hour;
-    fields_.minute = minute;
-    fields_.second = second;
-    fields_.millisecond = millisecond;
-    fields_.valid = true;
+    fields_ = Fields{year, month, day, hour, minute, second, millisecond, true};
   }
 
   void DateTime::set(UInt month, UInt day, UInt year, UInt hour, UInt minute, UInt second)
@@ -337,61 +271,33 @@ namespace OpenMS
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, date_time, "Invalid date time");
     }
 
-    fields_.year = (int)year;
-    fields_.month = (int)month;
-    fields_.day = (int)day;
-    fields_.hour = (int)hour;
-    fields_.minute = (int)minute;
-    fields_.second = (int)second;
-    fields_.millisecond = 0;
-    fields_.valid = true;
+    fields_ = Fields{(int)year, (int)month, (int)day, (int)hour, (int)minute, (int)second, 0, true};
+  }
+
+  // helper: the current date and time (UTC or local) with its millisecond part
+  static struct tm currentTm_(bool utc, int& millisecond)
+  {
+    const auto tp = chrono::system_clock::now();
+    const auto whole_seconds = chrono::floor<chrono::seconds>(tp);
+    millisecond = static_cast<int>(chrono::duration_cast<chrono::milliseconds>(tp - whole_seconds).count());
+    return toTm_(chrono::system_clock::to_time_t(whole_seconds), utc);
   }
 
   DateTime DateTime::now()
   {
-    auto tp = chrono::system_clock::now();
-    const auto whole_seconds = chrono::floor<chrono::seconds>(tp);
-    time_t tt = chrono::system_clock::to_time_t(whole_seconds);
-    struct tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &tt);
-#else
-    localtime_r(&tt, &local);
-#endif
-
+    int ms = 0;
+    const struct tm t = currentTm_(false, ms);
     DateTime d;
-    d.fields_.year = local.tm_year + 1900;
-    d.fields_.month = local.tm_mon + 1;
-    d.fields_.day = local.tm_mday;
-    d.fields_.hour = local.tm_hour;
-    d.fields_.minute = local.tm_min;
-    d.fields_.second = local.tm_sec;
-    d.fields_.millisecond = static_cast<int>(chrono::duration_cast<chrono::milliseconds>(tp - whole_seconds).count());
-    d.fields_.valid = true;
+    d.fields_ = Fields{t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, ms, true};
     return d;
   }
 
   DateTime DateTime::nowUTC()
   {
-    auto tp = chrono::system_clock::now();
-    const auto whole_seconds = chrono::floor<chrono::seconds>(tp);
-    time_t tt = chrono::system_clock::to_time_t(whole_seconds);
-    struct tm utc{};
-#ifdef _WIN32
-    _gmtime64_s(&utc, &tt);
-#else
-    gmtime_r(&tt, &utc);
-#endif
-
+    int ms = 0;
+    const struct tm t = currentTm_(true, ms);
     DateTime d;
-    d.fields_.year = utc.tm_year + 1900;
-    d.fields_.month = utc.tm_mon + 1;
-    d.fields_.day = utc.tm_mday;
-    d.fields_.hour = utc.tm_hour;
-    d.fields_.minute = utc.tm_min;
-    d.fields_.second = utc.tm_sec;
-    d.fields_.millisecond = static_cast<int>(chrono::duration_cast<chrono::milliseconds>(tp - whole_seconds).count());
-    d.fields_.valid = true;
+    d.fields_ = Fields{t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, ms, true};
     return d;
   }
 
@@ -427,24 +333,15 @@ namespace OpenMS
 
     if (StringUtils::has(date, '-'))
     {
-      if (sscanf(date.c_str(), "%d-%d-%d", &year, &month, &day) == 3)
-      {
-        parsed = true;
-      }
+      parsed = sscanf(date.c_str(), "%d-%d-%d", &year, &month, &day) == 3;
     }
     else if (StringUtils::has(date, '.'))
     {
-      if (sscanf(date.c_str(), "%d.%d.%d", &day, &month, &year) == 3)
-      {
-        parsed = true;
-      }
+      parsed = sscanf(date.c_str(), "%d.%d.%d", &day, &month, &year) == 3;
     }
     else if (StringUtils::has(date, '/'))
     {
-      if (sscanf(date.c_str(), "%d/%d/%d", &month, &day, &year) == 3)
-      {
-        parsed = true;
-      }
+      parsed = sscanf(date.c_str(), "%d/%d/%d", &month, &day, &year) == 3;
     }
 
     if (!parsed || !Date::isValidDate(year, month, day))
@@ -552,74 +449,46 @@ namespace OpenMS
   {
     DateTime d;
     int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, millisecond = 0;
-    int n = 0;
+    bool parsed = false; // stays false for an unknown format
+    bool time_only = false;
 
     if (format == "yyyy-MM-ddThh:mm:ss")
     {
-      n = sscanf(date.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second);
-      if (n != 6) return d; // return invalid
+      parsed = sscanf(date.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) == 6;
     }
     else if (format == "yyyy-MM-ddThh:mm:ss.zzz")
     {
-      n = sscanf(date.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millisecond);
-      if (n != 7) return d;
-      // Normalize fractional seconds: e.g. ".4" -> 400, ".46" -> 460, ".468" -> 468
-      auto dot_pos = date.find('.');
-      if (dot_pos != std::string::npos)
-      {
-        int frac_digits = 0;
-        for (size_t i = dot_pos + 1; i < date.size() && std::isdigit(static_cast<unsigned char>(date[i])); ++i) ++frac_digits;
-        for (int i = frac_digits; i < 3; ++i) millisecond *= 10;
-        millisecond %= 1000;
-      }
+      parsed = sscanf(date.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7;
+      if (parsed) millisecond = normalizeMillis_(date, millisecond);
     }
     else if (format == "yyyy-MM-dd hh:mm:ss")
     {
-      n = sscanf(date.c_str(), "%d-%d-%d %d:%d:%d", &year, &month, &day, &hour, &minute, &second);
-      if (n != 6) return d;
+      parsed = sscanf(date.c_str(), "%d-%d-%d %d:%d:%d", &year, &month, &day, &hour, &minute, &second) == 6;
     }
     else if (format == "yyyy-MM-dd+hh:mm")
     {
-      n = sscanf(date.c_str(), "%d-%d-%d+%d:%d", &year, &month, &day, &hour, &minute);
-      if (n != 5) return d;
+      parsed = sscanf(date.c_str(), "%d-%d-%d+%d:%d", &year, &month, &day, &hour, &minute) == 5;
     }
     else if (format == "yyyy-MM-ddThh:mm:ssZ")
     {
-      n = sscanf(date.c_str(), "%d-%d-%dT%d:%d:%dZ", &year, &month, &day, &hour, &minute, &second);
-      if (n != 6) return d;
+      parsed = sscanf(date.c_str(), "%d-%d-%dT%d:%d:%dZ", &year, &month, &day, &hour, &minute, &second) == 6;
     }
     else if (format == "yyyy-MM-dd")
     {
-      n = sscanf(date.c_str(), "%d-%d-%d", &year, &month, &day);
-      if (n != 3) return d;
+      parsed = sscanf(date.c_str(), "%d-%d-%d", &year, &month, &day) == 3;
     }
     else if (format == "hh:mm:ss")
     {
-      n = sscanf(date.c_str(), "%d:%d:%d", &hour, &minute, &second);
-      if (n != 3) return d;
-    }
-    else
-    {
-      return d; // return invalid for unknown format
+      parsed = sscanf(date.c_str(), "%d:%d:%d", &hour, &minute, &second) == 3;
+      time_only = true;
     }
 
-    if (!Date::isValidDate(year, month, day) && format != "hh:mm:ss")
+    if (!parsed || (!time_only && !Date::isValidDate(year, month, day)) || !isValidTime_(hour, minute, second))
     {
-      return d;
-    }
-    if (!isValidTime_(hour, minute, second))
-    {
-      return d;
+      return d; // invalid
     }
 
-    d.fields_.year = year;
-    d.fields_.month = month;
-    d.fields_.day = day;
-    d.fields_.hour = hour;
-    d.fields_.minute = minute;
-    d.fields_.second = second;
-    d.fields_.millisecond = millisecond;
-    d.fields_.valid = true;
+    d.fields_ = Fields{year, month, day, hour, minute, second, millisecond, true};
     return d;
   }
 

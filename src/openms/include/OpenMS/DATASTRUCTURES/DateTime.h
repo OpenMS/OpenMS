@@ -135,7 +135,7 @@ public:
     */
     void getTime(UInt& hour, UInt& minute, UInt& second) const;
 
-    // add @param[in] s seconds to date time
+    /// add @p s seconds to date time
     DateTime& addSecs(int s);
 
     /**
@@ -160,15 +160,19 @@ public:
     /// Sets the undefined date: 00/00/0000 00:00:00
     void clear();
 
-    /* @brief Returns a string representation of the DateTime object.
+    /**
+       @brief Returns a string representation of the DateTime object (empty if it is not valid).
        @param[in] format "yyyy-MM-ddThh:mm:ss" corresponds to ISO 8601 and should be preferred.
-	  */
-	  std::string toString(const std::string& format = "yyyy-MM-ddThh:mm:ss") const;
 
-    /* @brief Creates a DateTime object from string representation.
+       @exception Exception::InvalidValue if @p format is not one of the supported formats
+    */
+    std::string toString(const std::string& format = "yyyy-MM-ddThh:mm:ss") const;
+
+    /**
+       @brief Creates a DateTime object from string representation (an invalid one if parsing fails).
        @param[in] format "yyyy-MM-ddThh:mm:ss" corresponds to ISO 8601 and should be preferred.
-	  */
-      static DateTime fromString(const std::string& date, const std::string& format = "yyyy-MM-ddThh:mm:ss");
+    */
+    static DateTime fromString(const std::string& date, const std::string& format = "yyyy-MM-ddThh:mm:ss");
 
       /**
           @brief Returns a string representation of the date and time
