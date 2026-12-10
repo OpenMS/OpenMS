@@ -10,6 +10,7 @@ directory of this repository.
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <arrow/array/array_binary.h>
 #include <arrow/array/array_nested.h>
 #include <arrow/array/array_primitive.h>
@@ -466,11 +467,28 @@ std::string get_string(const Facet& s, const char* name, int64_t row)
 ///
 /// std::to_string(double) is FORBIDDEN for value-union floats — it produces
 /// "35.000000" for 35.0, making string assertions fragile.
+///
+/// std::to_chars(general, 17), not an ostringstream: the stream cost 44 % of
+/// reading a CV parameter (a locale, a buffer and a string per value), and the
+/// characters are the same.  A stream in the classic locale formats a double
+/// at precision 17 in defaultfloat as printf's `%.17g` in the C locale, and
+/// that is what to_chars with an explicit precision is specified to produce.
+/// NOT the shortest form to_chars gives without a precision: 0.1 is
+/// "0.10000000000000001" here.  NaN and infinity still go through the stream,
+/// whose spelling of them is the C library's.
 std::string format_double_canonical(double v)
 {
-  std::ostringstream oss;
-  oss << std::defaultfloat << std::setprecision(17) << v;
-  std::string s = oss.str();
+  std::string s;
+  if (std::isfinite(v)) {
+    char buffer[32]; // %.17g needs at most 24: "-1.2345678901234567e-308"
+    const auto [end, ec] = std::to_chars(buffer, buffer + sizeof(buffer), v,
+                                         std::chars_format::general, 17);
+    s.assign(buffer, ec == std::errc() ? end : buffer);
+  } else {
+    std::ostringstream oss;
+    oss << std::defaultfloat << std::setprecision(17) << v;
+    s = oss.str();
+  }
   // Strip trailing zeros after a decimal point.
   if (s.find('.') != std::string::npos) {
     auto last = s.find_last_not_of('0');
@@ -531,108 +549,119 @@ struct IndexColumn {
   }
 };
 
-/// Read a `string` or `large_string` child @p name of @p items at row @p k,
-/// treating the two widths identically (R3).  Empty when absent or null.
-std::optional<std::string>
-string_at(const arrow::StructArray& items, const char* name, int64_t k)
-{
-  auto field = items.GetFieldByName(name);
-  if (!field || field->IsNull(k)) return std::nullopt;
-  if (auto f = std::dynamic_pointer_cast<arrow::LargeStringArray>(field)) {
-    return f->GetString(k);
-  }
-  if (auto f = std::dynamic_pointer_cast<arrow::StringArray>(field)) {
-    return f->GetString(k);
-  }
-  return std::nullopt;
-}
-
-/// Extract one CvParam from list item @p k of an items StructArray.
+/// The columns of one CV-parameter item, resolved ONCE.
 ///
-/// @param items  the flat values() array of a large_list<struct<value,
-///               accession, name, unit>> column.
-/// @param k      absolute offset into items (i.e. after adding
-///               value_offset(row)).
+/// An item is struct<accession, name, unit, value>: accession (string), name
+/// (large_string), unit (string), and the value union struct whose arms are
+/// named "integer" (Int64), "float" (Double), "string" (LargeString),
+/// "boolean" (Bool); the first non-null arm is serialised to CvParam.value as
+/// an optional<string>.  All-null value struct -> CvParam.value stays nullopt.
 ///
-/// Reads accession (string), name (large_string), unit (string), and
-/// the value union struct whose arms are named "integer" (Int64),
-/// "float" (Double), "string" (LargeString), "boolean" (Bool); the first
-/// non-null arm is serialised to CvParam.value as an optional<string>.
-/// All-null value struct -> CvParam.value stays nullopt.
-///
-/// This is the SINGLE-ITEM body factored out of read_cv_params_from_list
-/// so plans 01-02/01-03 can reuse it for the aux-array name struct (a lone
-/// CvParam, not a list).
+/// WHY resolved once: the items of a list column are the list's one values()
+/// array, so their children are the same columns for every item of every row.
+/// Looking them up per item -- three GetFieldByName for the strings, a fresh
+/// Facet whose memo resolved `value` with a malloc, up to four more for its
+/// arms -- was most of reading a CV parameter.  The row loops below build
+/// this once per facet (see @ref CvParamList); @ref read is then lookups-free.
 ///
 /// Security note (T-01-01): GetFieldByName returns nullptr for an unknown
-/// name — every arm is null-checked before use, so a wrong child name
+/// name -- every arm is null-checked before use, so a wrong child name
 /// silently skips that arm rather than producing UB.
-CvParam extract_one_cv_param(const Facet& items, int64_t k)
-{
-  CvParam p;
+class CvParamItems {
+public:
+  explicit CvParamItems(const Facet& items)
+  {
+    if (!items) return;
+    // accession / name / unit: `string` and `large_string` are equivalent (R3).
+    // A per-field single-width cast silently emptied whichever field the writer
+    // happened to store in the other width -- and since CV parameters resolve by
+    // accession, an empty accession makes the whole term unmatchable.
+    accession_ = StringColumn(keep(items->GetFieldByName("accession")));
+    name_ = StringColumn(keep(items->GetFieldByName("name")));
+    unit_ = StringColumn(keep(items->GetFieldByName("unit")));
 
-  // accession / name / unit: `string` and `large_string` are equivalent (R3).
-  // A per-field single-width cast silently emptied whichever field the writer
-  // happened to store in the other width -- and since CV parameters resolve by
-  // accession, an empty accession makes the whole term unmatchable.
-  if (auto a = string_at(*items, "accession", k)) p.accession = *a;
-  if (auto n = string_at(*items, "name", k)) p.name = *n;
-  if (auto u = string_at(*items, "unit", k)) p.unit = *u;
-
-  // value: struct<integer:int64, float:double, string:large_string, boolean:bool>
-  // Exact child names are lowercase and come from the Parquet schema (Pitfall 1).
-  auto val_field = resolve_field(items, "value");
-  if (val_field && !val_field->IsNull(k)) {
-    auto val_struct = std::dynamic_pointer_cast<arrow::StructArray>(val_field);
-    if (val_struct) {
-      const Facet value{val_struct, items.file};
-      // "string" arm — either width (R3); check first (most common in fixtures).
-      if (auto str = string_at(*val_struct, "string", k)) {
-        p.value = *str;
-        return p;
-      }
-      // The numeric arms by their type id, not by dynamic_pointer_cast: Int64Array and DoubleArray are template
-      // instances, whose type_info can differ between the images of a process (macOS), and then the cast fails
-      // silently (OpenMS change, see README.OpenMS.md).
-      // "integer" arm — Int64.
-      if (auto f = val_struct->GetFieldByName("integer");
-          f && f->type_id() == arrow::Type::INT64) {
-        if (!f->IsNull(k)) {
-          p.value = std::to_string(std::static_pointer_cast<arrow::Int64Array>(f)->Value(k));
-          return p;
-        }
-      }
-      // "float" arm — Double (stored as float64 in Arrow; use canonical
-      // format per M2 to avoid trailing zeros, e.g. 35.0 -> "35").
-      if (auto f = val_struct->GetFieldByName("float");
-          f && f->type_id() == arrow::Type::DOUBLE) {
-        if (!f->IsNull(k)) {
-          p.value = format_double_canonical(std::static_pointer_cast<arrow::DoubleArray>(f)->Value(k));
-          return p;
-        }
-      }
-      // "boolean" arm — Bool.
-      if (auto f = std::dynamic_pointer_cast<arrow::BooleanArray>(
-              val_struct->GetFieldByName("boolean"))) {
-        if (!f->IsNull(k)) {
-          p.value = f->Value(k) ? std::string("true") : std::string("false");
-          return p;
-        }
-      }
+    // value: struct<integer:int64, float:double, string:large_string, boolean:bool>
+    // Exact child names are lowercase and come from the Parquet schema (Pitfall 1).
+    value_ = keep(resolve_field(items, "value"));
+    value_struct_ = dynamic_cast<const arrow::StructArray*>(value_);
+    if (!value_struct_) return;
+    // "string" arm -- either width (R3).
+    string_ = StringColumn(keep(value_struct_->GetFieldByName("string")));
+    // The numeric arms by their type id, not by dynamic_cast: Int64Array and DoubleArray are template instances,
+    // whose type_info can differ between the images of a process (macOS), and then the cast fails silently (OpenMS
+    // change, see README.OpenMS.md).
+    if (const arrow::Array* f = keep(value_struct_->GetFieldByName("integer"));
+        f && f->type_id() == arrow::Type::INT64) {
+      integer_ = static_cast<const arrow::Int64Array*>(f);
     }
+    if (const arrow::Array* f = keep(value_struct_->GetFieldByName("float"));
+        f && f->type_id() == arrow::Type::DOUBLE) {
+      float_ = static_cast<const arrow::DoubleArray*>(f);
+    }
+    boolean_ = dynamic_cast<const arrow::BooleanArray*>(
+        keep(value_struct_->GetFieldByName("boolean")));
   }
 
-  return p;
+  /// The CV parameter of item @p k, an absolute offset into the items array
+  /// (i.e. after adding value_offset(row)).
+  CvParam read(int64_t k) const
+  {
+    CvParam p;
+    if (auto a = opt_string(accession_, k)) p.accession = std::move(*a);
+    if (auto n = opt_string(name_, k)) p.name = std::move(*n);
+    if (auto u = opt_string(unit_, k)) p.unit = std::move(*u);
+
+    if (!value_struct_ || value_->IsNull(k)) return p;
+    // "string" arm first (most common in fixtures).
+    if (auto str = opt_string(string_, k)) {
+      p.value = std::move(*str);
+      return p;
+    }
+    if (integer_ && !integer_->IsNull(k)) {
+      p.value = std::to_string(integer_->Value(k));
+      return p;
+    }
+    // "float" arm: canonical format per M2 to avoid trailing zeros, e.g.
+    // 35.0 -> "35".
+    if (float_ && !float_->IsNull(k)) {
+      p.value = format_double_canonical(float_->Value(k));
+      return p;
+    }
+    if (boolean_ && !boolean_->IsNull(k)) {
+      p.value = boolean_->Value(k) ? std::string("true") : std::string("false");
+    }
+    return p;
+  }
+
+private:
+  /// Holds @p column for as long as this object, so the raw pointers kept
+  /// for the row loop stay valid.
+  const arrow::Array* keep(std::shared_ptr<arrow::Array> column)
+  {
+    keep_.push_back(column);
+    return column.get();
+  }
+
+  std::vector<std::shared_ptr<arrow::Array>> keep_;
+  StringColumn accession_{nullptr};
+  StringColumn name_{nullptr};
+  StringColumn unit_{nullptr};
+  const arrow::Array* value_ = nullptr;
+  const arrow::StructArray* value_struct_ = nullptr;
+  StringColumn string_{nullptr};
+  const arrow::Int64Array* integer_ = nullptr;
+  const arrow::DoubleArray* float_ = nullptr;
+  const arrow::BooleanArray* boolean_ = nullptr;
+};
+
+/// Extract one CvParam from item @p k of @p items (a lone CvParam struct,
+/// such as an auxiliary array's name).  Resolves the item's columns on every
+/// call: a row loop over a list builds a @ref CvParamList instead.
+CvParam extract_one_cv_param(const Facet& items, int64_t k)
+{
+  return CvParamItems(items).read(k);
 }
 
-/// Decode all CvParam items from a large_list<struct<...>> field of @p parent
-/// at row @p row.  Returns an empty vector when the field is absent or the
-/// row is null (matching the "empty-means-decoded" API contract on
-/// SpectrumMetadata::parameters).
-///
-/// Mirrors the offset/length idiom already used by read_mz_delta_models.
-/// Each item body is handled by extract_one_cv_param so plans 01-02/01-03
-/// can reuse that helper for lone-CvParam structs (not lists).
 /// Terms this reader already surfaces through a typed field.
 ///
 /// A writer MAY set `term_marker` on a standardised column -- the
@@ -650,7 +679,7 @@ constexpr std::string_view kTypedTermMarkers[] = {
     "MS:1000626", // chromatogram type       -> ChromatogramMetadata::type
 };
 
-/// Append the terms carried by this facet's `term_marker` columns.
+/// The terms carried by a facet's `term_marker` columns, resolved ONCE.
 ///
 /// A term marker states a term's PRESENCE rather than carrying its value, in
 /// one of the two shapes the specification defines:
@@ -671,55 +700,79 @@ constexpr std::string_view kTypedTermMarkers[] = {
 /// turning a CURIE into a name needs a loaded controlled vocabulary, which this
 /// library does not carry, and inventing one would be worse than omitting it.
 /// The accession is what dispatch uses and it is preserved exactly.
-void append_term_markers(const Facet& facet, int64_t row, std::vector<CvParam>& out)
-{
-  if (facet.file == nullptr || !facet) return;
+///
+/// The marker columns, their types and their terms are found here once per
+/// facet; @ref append then reads only the row's values, in the order of the
+/// file's column mapping.
+class TermMarkers {
+public:
+  explicit TermMarkers(const Facet& facet)
+  {
+    if (facet.file == nullptr || !facet) return;
 
-  for (const auto& column : facet.file->columns()) {
-    if (!column.term_marker || !column.accession) continue;
+    for (const auto& column : facet.file->columns()) {
+      if (!column.term_marker || !column.accession) continue;
 
-    bool typed = false;
-    for (const auto& known : kTypedTermMarkers) {
-      if (known == *column.accession) typed = true;
-    }
-    if (typed) continue;
-
-    // The mapping's path is file-absolute (`activation.dissociation_method`)
-    // while this facet IS the struct owning the leaf, so match the last
-    // component.  A leaf name repeated across two facets of one file would
-    // attach the term to both; no fixture or reference writer does that.
-    std::string_view leaf(column.path);
-    if (auto dot = leaf.rfind('.'); dot != std::string_view::npos) {
-      leaf.remove_prefix(dot + 1);
-    }
-
-    auto field = facet->GetFieldByName(std::string(leaf));
-    if (!field || row >= field->length() || field->IsNull(row)) continue;
-
-    std::optional<std::string> name;
-    if (!column.name.empty()) name = column.name;
-
-    if (auto flag = std::dynamic_pointer_cast<arrow::BooleanArray>(field)) {
-      // Presence marker: false and null alike mean the term is absent.
-      if (flag->Value(row)) {
-        out.push_back(CvParam{.accession = column.accession, .name = name});
+      bool typed = false;
+      for (const auto& known : kTypedTermMarkers) {
+        if (known == *column.accession) typed = true;
       }
-      continue;
-    }
+      if (typed) continue;
 
-    std::optional<std::string> child;
-    if (auto large = std::dynamic_pointer_cast<arrow::LargeStringArray>(field)) {
-      child = large->GetString(row);
-    } else if (auto str = std::dynamic_pointer_cast<arrow::StringArray>(field)) {
-      child = str->GetString(row);
-    }
-    // Anything that is neither boolean nor string is not a term marker,
-    // whatever the mapping claims; skip it rather than guess at a meaning.
-    if (child && !child->empty()) {
-      out.push_back(CvParam{.accession = std::move(child)});
+      // The mapping's path is file-absolute (`activation.dissociation_method`)
+      // while this facet IS the struct owning the leaf, so match the last
+      // component.  A leaf name repeated across two facets of one file would
+      // attach the term to both; no fixture or reference writer does that.
+      std::string_view leaf(column.path);
+      if (auto dot = leaf.rfind('.'); dot != std::string_view::npos) {
+        leaf.remove_prefix(dot + 1);
+      }
+
+      Marker marker{.field = facet->GetFieldByName(std::string(leaf))};
+      if (!marker.field) continue;
+      marker.flag = dynamic_cast<const arrow::BooleanArray*>(marker.field.get());
+      marker.child = StringColumn(marker.field.get());
+      // Anything that is neither boolean nor string is not a term marker,
+      // whatever the mapping claims; skip it rather than guess at a meaning.
+      if (!marker.flag && !marker.child.large && !marker.child.narrow) continue;
+      marker.accession = column.accession;
+      if (!column.name.empty()) marker.name = column.name;
+      markers_.push_back(std::move(marker));
     }
   }
-}
+
+  /// Append the terms row @p row carries to @p out.
+  void append(int64_t row, std::vector<CvParam>& out) const
+  {
+    for (const auto& marker : markers_) {
+      if (row >= marker.field->length() || marker.field->IsNull(row)) continue;
+
+      if (marker.flag) {
+        // Presence marker: false and null alike mean the term is absent.
+        if (marker.flag->Value(row)) {
+          out.push_back(CvParam{.accession = marker.accession, .name = marker.name});
+        }
+        continue;
+      }
+
+      std::string child = marker.child.large ? marker.child.large->GetString(row)
+                                             : marker.child.narrow->GetString(row);
+      if (!child.empty()) {
+        out.push_back(CvParam{.accession = std::move(child)});
+      }
+    }
+  }
+
+private:
+  struct Marker {
+    std::shared_ptr<arrow::Array> field;
+    const arrow::BooleanArray* flag = nullptr;
+    StringColumn child{nullptr};
+    std::optional<std::string> accession;
+    std::optional<std::string> name;
+  };
+  std::vector<Marker> markers_;
+};
 
 /// Does @p text have the shape of a CURIE ("MS:1000422")?
 ///
@@ -741,7 +794,7 @@ bool looks_like_curie(std::string_view text)
   return true;
 }
 
-/// Append the ACTIVATION facet's promoted columns as CV parameters.
+/// The ACTIVATION facet's promoted columns, read as CV parameters.
 ///
 /// Activation is the one facet this reader gives no typed fields at all, so
 /// everything a writer promotes out of `parameters` and into a column of its
@@ -754,84 +807,170 @@ bool looks_like_curie(std::string_view text)
 /// version would need a complete list of the accessions already typed, and a
 /// single omission from that list would silently report a term twice.  The
 /// narrow version cannot do that.
-void append_activation_columns(const Facet& facet,
-                               int64_t row,
-                               std::vector<CvParam>& out)
-{
-  if (facet.file == nullptr || !facet) return;
+///
+/// The columns, their types and their terms are found once per facet, not per
+/// row: a scan of every column of the file with a name lookup, a string built
+/// and a dynamic_cast per row was 16 % of the metadata read's instructions
+/// on a 32,513-spectrum run.
+class ActivationColumns {
+public:
+  explicit ActivationColumns(const Facet& facet)
+  {
+    if (facet.file == nullptr || !facet) return;
 
-  constexpr std::string_view kPrefix = "activation.";
-  for (const auto& column : facet.file->columns()) {
-    if (!std::string_view(column.path).starts_with(kPrefix)) continue;
+    constexpr std::string_view kPrefix = "activation.";
+    for (const auto& column : facet.file->columns()) {
+      if (!std::string_view(column.path).starts_with(kPrefix)) continue;
 
-    const std::string_view leaf(
-        std::string_view(column.path).substr(kPrefix.size()));
-    if (leaf.empty() || leaf == "parameters") continue; // already read as a list
+      const std::string_view leaf(
+          std::string_view(column.path).substr(kPrefix.size()));
+      if (leaf.empty() || leaf == "parameters") continue; // already read as a list
 
-    auto field = facet->GetFieldByName(std::string(leaf));
-    if (!field || row >= field->length() || field->IsNull(row)) continue;
-
-    CvParam param;
-    param.accession = column.accession;
-    if (!column.name.empty()) param.name = column.name;
-    if (column.unit.has_value() && !column.unit->empty()) param.unit = column.unit;
-
-    if (auto large = std::dynamic_pointer_cast<arrow::LargeStringArray>(field)) {
-      param.value = large->GetString(row);
-    } else if (auto str = std::dynamic_pointer_cast<arrow::StringArray>(field)) {
-      param.value = str->GetString(row);
-    } else if (field->type_id() == arrow::Type::DOUBLE) {
-      // (numeric arrays by their type id, see extract_one_cv_param)
-      // std::format, not std::to_string: the latter is %f with six decimals,
-      // which silently truncates anything with more resolution than that.
-      param.value = std::format("{}", std::static_pointer_cast<arrow::DoubleArray>(field)->Value(row));
-    } else if (field->type_id() == arrow::Type::FLOAT) {
-      param.value = std::format("{}", std::static_pointer_cast<arrow::FloatArray>(field)->Value(row));
-    } else if (field->type_id() == arrow::Type::INT64) {
-      param.value = std::format("{}", std::static_pointer_cast<arrow::Int64Array>(field)->Value(row));
-    } else if (field->type_id() == arrow::Type::INT32) {
-      param.value = std::format("{}", std::static_pointer_cast<arrow::Int32Array>(field)->Value(row));
-    } else {
-      continue; // a shape this reader has no honest representation for
+      Promoted promoted{.field = facet->GetFieldByName(std::string(leaf))};
+      if (!promoted.field) continue;
+      promoted.text = StringColumn(promoted.field.get());
+      if (!promoted.text.large && !promoted.text.narrow) {
+        switch (promoted.field->type_id()) {
+        case arrow::Type::DOUBLE:
+        case arrow::Type::FLOAT:
+        case arrow::Type::INT64:
+        case arrow::Type::INT32:
+          break;
+        default:
+          continue; // a shape this reader has no honest representation for
+        }
+      }
+      promoted.accession = column.accession;
+      if (!column.name.empty()) promoted.name = column.name;
+      if (column.unit.has_value() && !column.unit->empty()) promoted.unit = column.unit;
+      columns_.push_back(std::move(promoted));
     }
-
-    // A string column mapped to a parent term carries the CURIE of a CHILD --
-    // `dissociation_method` for MS:1000044 holds MS:1000422.  The term that
-    // applies to the row is the child, so report that, not the parent with the
-    // child's name sitting in `value` where nothing would look for it.  The
-    // specification asks for `term_marker` on such columns, but lets the
-    // standardised ones omit it, and this one does.
-    if (param.value.has_value() && looks_like_curie(*param.value)) {
-      param.accession = param.value;
-      param.value.reset();
-      param.unit.reset();
-    }
-
-    out.push_back(std::move(param));
   }
-}
 
+  /// Append the promoted columns row @p row carries to @p out.
+  void append(int64_t row, std::vector<CvParam>& out) const
+  {
+    for (const auto& column : columns_) {
+      const arrow::Array* field = column.field.get();
+      if (row >= field->length() || field->IsNull(row)) continue;
+
+      CvParam param;
+      param.accession = column.accession;
+      param.name = column.name;
+      param.unit = column.unit;
+
+      if (column.text.large) {
+        param.value = column.text.large->GetString(row);
+      } else if (column.text.narrow) {
+        param.value = column.text.narrow->GetString(row);
+      } else {
+        // (numeric arrays by their type id, see CvParamItems)
+        // std::format, not std::to_string: the latter is %f with six decimals,
+        // which silently truncates anything with more resolution than that.
+        switch (field->type_id()) {
+        case arrow::Type::DOUBLE:
+          param.value = std::format("{}", static_cast<const arrow::DoubleArray*>(field)->Value(row));
+          break;
+        case arrow::Type::FLOAT:
+          param.value = std::format("{}", static_cast<const arrow::FloatArray*>(field)->Value(row));
+          break;
+        case arrow::Type::INT64:
+          param.value = std::format("{}", static_cast<const arrow::Int64Array*>(field)->Value(row));
+          break;
+        default: // INT32, the only other type the constructor keeps
+          param.value = std::format("{}", static_cast<const arrow::Int32Array*>(field)->Value(row));
+          break;
+        }
+      }
+
+      // A string column mapped to a parent term carries the CURIE of a CHILD --
+      // `dissociation_method` for MS:1000044 holds MS:1000422.  The term that
+      // applies to the row is the child, so report that, not the parent with the
+      // child's name sitting in `value` where nothing would look for it.  The
+      // specification asks for `term_marker` on such columns, but lets the
+      // standardised ones omit it, and this one does.
+      if (param.value.has_value() && looks_like_curie(*param.value)) {
+        param.accession = param.value;
+        param.value.reset();
+        param.unit.reset();
+      }
+
+      out.push_back(std::move(param));
+    }
+  }
+
+private:
+  struct Promoted {
+    std::shared_ptr<arrow::Array> field;
+    StringColumn text{nullptr};
+    std::optional<std::string> accession;
+    std::optional<std::string> name;
+    std::optional<std::string> unit;
+  };
+  std::vector<Promoted> columns_;
+};
+
+/// A facet's CV-parameter list column -- a large_list or list of the items
+/// @ref CvParamItems reads -- together with the facet's term markers, all
+/// resolved ONCE per facet.
+///
+/// @ref read decodes all CvParam items of a row, then appends the row's term
+/// markers.  The items are an empty vector when the list column is absent or
+/// the row is null (matching the "empty-means-decoded" API contract on
+/// SpectrumMetadata::parameters); term markers are columns in their own
+/// right, so they are collected whether or not the facet carries the list.
+///
+/// Built from the facet's own memo, so it is not to be built concurrently
+/// from one Facet; once built, @ref read only reads.
+class CvParamList {
+public:
+  CvParamList(const Facet& parent, const char* list_field_name) : markers_(parent)
+  {
+    if (!parent) return;
+    list_ = resolve_field(parent, list_field_name);
+    // `list` and `large_list` alike (see ListSlice); a column's width does not
+    // change between rows, and neither does the one values() array its items
+    // live in.
+    large_ = dynamic_cast<const arrow::LargeListArray*>(list_.get());
+    narrow_ = dynamic_cast<const arrow::ListArray*>(list_.get());
+    const std::shared_ptr<arrow::Array> values =
+        large_ ? large_->values() : narrow_ ? narrow_->values() : nullptr;
+    if (auto items = std::dynamic_pointer_cast<arrow::StructArray>(values)) {
+      items_.emplace(Facet{items, parent.file});
+    }
+  }
+
+  std::vector<CvParam> read(int64_t row) const
+  {
+    std::vector<CvParam> out;
+    if (items_ && !list_->IsNull(row)) {
+      const int64_t begin = large_ ? large_->value_offset(row) : narrow_->value_offset(row);
+      const int64_t length = large_ ? large_->value_length(row) : narrow_->value_length(row);
+      out.reserve(static_cast<std::size_t>(length));
+      for (int64_t k = 0; k < length; ++k) {
+        out.push_back(items_->read(begin + k));
+      }
+    }
+    markers_.append(row, out);
+    return out;
+  }
+
+private:
+  std::shared_ptr<arrow::Array> list_;
+  const arrow::LargeListArray* large_ = nullptr;
+  const arrow::ListArray* narrow_ = nullptr;
+  std::optional<CvParamItems> items_;
+  TermMarkers markers_;
+};
+
+/// The CV parameters of @p parent's list @p list_field_name at row @p row,
+/// resolving the columns on every call: for the paths off the row loops,
+/// which build a @ref CvParamList once instead.
 std::vector<CvParam> read_cv_params_from_list(const Facet& parent,
                                               const char* list_field_name,
                                               int64_t row)
 {
-  std::vector<CvParam> out;
-
-  // The list is optional, but term markers are columns in their own right, so
-  // they are collected whether or not this facet carries a `parameters` list.
-  if (auto slice = list_slice(resolve_field(parent, list_field_name), row)) {
-    if (auto items = std::dynamic_pointer_cast<arrow::StructArray>(slice->values)) {
-      const int64_t begin = slice->begin;
-      const int64_t length = slice->length;
-      out.reserve(static_cast<std::size_t>(length));
-      for (int64_t k = 0; k < length; ++k) {
-        out.push_back(extract_one_cv_param(Facet{items, parent.file}, begin + k));
-      }
-    }
-  }
-
-  append_term_markers(parent, row, out);
-  return out;
+  return CvParamList(parent, list_field_name).read(row);
 }
 
 /// Normalise a facet to a list of StructArrays, whichever layout it uses.
@@ -914,6 +1053,10 @@ void attach_precursors(Map& out,
         iw_column("MS_1000828_isolation_window_lower_offset");
     const arrow::Array* iw_upper =
         iw_column("MS_1000829_isolation_window_upper_offset");
+    // The CV-parameter lists and the promoted activation columns, likewise.
+    const CvParamList iw_parameters(iw, "parameters");
+    const CvParamList act_parameters(act, "parameters");
+    const ActivationColumns act_columns(act);
 
     for (int64_t r = 0; r < prec->length(); ++r) {
       // F7: outer struct null => row carries no precursor data, skip.
@@ -942,14 +1085,13 @@ void attach_precursors(Map& out,
         pi.isolation_window.lower_offset = opt_float(iw_lower, r);
         pi.isolation_window.upper_offset = opt_float(iw_upper, r);
         if (detail == MetadataDetail::Full) {
-          pi.isolation_window.parameters =
-              read_cv_params_from_list(iw, "parameters", r);
+          pi.isolation_window.parameters = iw_parameters.read(r);
         }
       }
 
       if (act && !act->IsNull(r)) {
-        pi.activation_parameters = read_cv_params_from_list(act, "parameters", r);
-        append_activation_columns(act, r, pi.activation_parameters);
+        pi.activation_parameters = act_parameters.read(r);
+        act_columns.append(r, pi.activation_parameters);
       }
 
       it->second.precursors.push_back(std::move(pi));
@@ -1016,6 +1158,7 @@ void attach_selected_ions(Map& out,
     const StringColumn im_type(column("ion_mobility_type"));
     const arrow::Array* im_lower = column("ion_mobility_lower_limit");
     const arrow::Array* im_upper = column("ion_mobility_upper_limit");
+    const CvParamList parameters(si, "parameters");
 
     for (int64_t r = 0; r < si->length(); ++r) {
       // F7: outer struct null => row carries no selected-ion data, skip.
@@ -1050,7 +1193,7 @@ void attach_selected_ions(Map& out,
       ion.ion_mobility_lower_limit = opt_double(im_lower, r);
       ion.ion_mobility_upper_limit = opt_double(im_upper, r);
       if (detail == MetadataDetail::Full)
-        ion.parameters = read_cv_params_from_list(si, "parameters", r);
+        ion.parameters = parameters.read(r);
 
       auto& precs = it->second.precursors;
       PrecursorInfo* target = nullptr;
@@ -1426,6 +1569,7 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
       dm_large = nullptr;
       dm_list = nullptr;
     }
+    const CvParamList parameters(spectrum, "parameters");
 
     for (int64_t r = 0; r < spectrum->length(); ++r) {
       // F7: outer struct null => children are unreliable, skip the row.
@@ -1464,7 +1608,7 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
 
         // RDR-10b CvParam list.
         if (detail == MetadataDetail::Full)
-          m.parameters = read_cv_params_from_list(spectrum, "parameters", r);
+          m.parameters = parameters.read(r);
       }
 
       // Delta model for null-marking reconstruction (large_list<double>).
@@ -1667,22 +1811,44 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
   const auto selected_ions_table = selected_ions_read.get();
 
   // -------------------------------------------------------------------
+  // PASS 2, 3 and 4 are split by spectrum into contiguous index ranges,
+  // each run on a thread of its own: a spectrum's rows all land on one
+  // thread, in file order, so the result is the serial one.  Every thread
+  // walks every row and keeps its own; that walk is a few ms.  Each thread
+  // gets its own copy of the facets, whose column memo is not shared.
+  // ponytail: four ranges, fixed, whatever the caller's thread count; eight
+  // measured no faster for the attaching, since the page faults of all those
+  // new allocations do not spread across threads.
+  // -------------------------------------------------------------------
+  const auto n = static_cast<std::size_t>(std::ranges::distance(out));
+  // n >= 4 whatever the threshold: bound() reads the entry at t*n/4, which
+  // is end() for n == 0, and four ranges of n >= 4 each hold a spectrum.
+  const std::size_t parts = (n >= kParallelAttachMinSpectra && n >= 4) ? 4 : 1;
+  // First index of range t; the last range runs to the end of uint64.
+  const auto bound = [&](std::size_t t) -> uint64_t {
+    return t == 0 || t == parts ? 0 : (out.begin() + static_cast<std::ptrdiff_t>(t * n / parts))->first;
+  };
+
+  // -------------------------------------------------------------------
   // PASS 4: scan column — scan_parameters + scan_windows (accepted add-on).
   // Same H1 source_index VALUE join.  scan ion_mobility is NULL in all
   // fixtures and is DEFERRED (same as selected_ion IM above).
   // -------------------------------------------------------------------
-  auto scan_pass = [&] {
-    // Earliest scan seen per spectrum, so a multi-scan spectrum reports the
-    // representative (earliest) scan rather than the last row read.  The outer
-    // optional is "seen at all".
-    //
-    // Indexed by the spectrum's slot in `out`, which is one-to-one with its
-    // source_index, rather than a std::map keyed by source_index: the map paid
-    // a node allocation and two tree walks per scan row, most of this pass.
-    std::vector<std::optional<std::optional<double>>> earliest_scan(
-        static_cast<std::size_t>(std::ranges::distance(out)));
+  // Earliest scan seen per spectrum, so a multi-scan spectrum reports the
+  // representative (earliest) scan rather than the last row read.  The outer
+  // optional is "seen at all".
+  //
+  // Indexed by the spectrum's slot in `out`, which is one-to-one with its
+  // source_index, rather than a std::map keyed by source_index: the map paid
+  // a node allocation and two tree walks per scan row, most of this pass.
+  // Shared by the ranges, each of which only touches its own spectra's slots.
+  std::vector<std::optional<std::optional<double>>> earliest_scan(n);
+  const std::vector<Facet> scan_facets = facets_for("scan", scans_table, files.scans);
 
-    for (const auto& scan : facets_for("scan", scans_table, files.scans)) {
+  // The scans of the spectra with an index in [first, last].
+  const auto scan_pass = [&](uint64_t first, uint64_t last) {
+    const std::vector<Facet> scans = scan_facets;
+    for (const auto& scan : scans) {
       {
         // Columns resolved once per facet, not per row: see PASS 1.
         const arrow::Array* source_index = resolve_field(scan, "source_index").get();
@@ -1692,12 +1858,38 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
             resolve_field(scan, "ion_mobility_value").get();
         const StringColumn im_type(resolve_field(scan, "ion_mobility_type").get());
         const StringColumn filter_string(resolve_field(scan, "filter_string").get());
+        const CvParamList parameters(scan, "parameters");
+
+        // scan_windows: large_list<struct<lower_limit, upper_limit, parameters>>.
+        // The window items are the list's one values() array, the same for
+        // every row, so they are resolved here as well.  A Facet built per
+        // ROW started with an empty memo and resolved the two long limit names
+        // from scratch for every scan: 17 % of the metadata read's
+        // instructions on a 32,513-spectrum run.
+        const arrow::Array* windows = detail == MetadataDetail::Full
+                                          ? resolve_field(scan, "scan_windows").get()
+                                          : nullptr;
+        const auto* windows_large = dynamic_cast<const arrow::LargeListArray*>(windows);
+        const auto* windows_list = dynamic_cast<const arrow::ListArray*>(windows);
+        const Facet window{std::dynamic_pointer_cast<arrow::StructArray>(
+                               windows_large  ? windows_large->values()
+                               : windows_list ? windows_list->values()
+                                              : nullptr),
+                           scan.file};
+        const auto window_column = [&window](const char* name) {
+          return window ? resolve_field(window, name).get() : nullptr;
+        };
+        const arrow::Array* window_lower =
+            window_column("MS_1000501_scan_window_lower_limit_unit_MS_1000040");
+        const arrow::Array* window_upper =
+            window_column("MS_1000500_scan_window_upper_limit_unit_MS_1000040");
+        const CvParamList window_parameters(window, "parameters");
 
         for (int64_t r = 0; r < scan->length(); ++r) {
           // F7: outer struct null => row carries no scan data, skip.
           if (scan->IsNull(r)) continue;
           auto src_idx = opt_int<uint64_t>(source_index, r);
-          if (!src_idx) continue;
+          if (!src_idx || *src_idx < first || *src_idx > last) continue;
 
           auto it = out.find(*src_idx);
           if (it == out.end()) {
@@ -1731,8 +1923,7 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
             seen.emplace(sst);
 
             if constexpr (full_record) if (detail == MetadataDetail::Full) {
-              it->second.scan_parameters =
-                  read_cv_params_from_list(scan, "parameters", r);
+              it->second.scan_parameters = parameters.read(r);
               it->second.filter_string = opt_string(filter_string, r);
             }
 
@@ -1766,32 +1957,18 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
             }
           }
 
-          // scan_windows: large_list<struct<lower_limit, upper_limit, parameters>>
-          auto sw_slice = detail == MetadataDetail::Full
-                              ? list_slice(resolve_field(scan, "scan_windows"), r)
-                              : std::nullopt;
-          if constexpr (full_record) if (sw_slice) {
-            {
-              auto sw_items =
-                  std::dynamic_pointer_cast<arrow::StructArray>(sw_slice->values);
-              if (sw_items) {
-                int64_t begin = sw_slice->begin;
-                int64_t length = sw_slice->length;
-                it->second.scan_windows.reserve(static_cast<std::size_t>(length));
-                const Facet window{sw_items, scan.file};
-                for (int64_t k = 0; k < length; ++k) {
-                  ScanWindow sw;
-                  sw.lower_limit = opt_float(
-                      window, "MS_1000501_scan_window_lower_limit_unit_MS_1000040",
-                      begin + k);
-                  sw.upper_limit = opt_float(
-                      window, "MS_1000500_scan_window_upper_limit_unit_MS_1000040",
-                      begin + k);
-                  sw.parameters =
-                      read_cv_params_from_list(window, "parameters", begin + k);
-                  it->second.scan_windows.push_back(std::move(sw));
-                }
-              }
+          if constexpr (full_record) if (window && !windows->IsNull(r)) {
+            const int64_t begin = windows_large ? windows_large->value_offset(r)
+                                                : windows_list->value_offset(r);
+            const int64_t length = windows_large ? windows_large->value_length(r)
+                                                 : windows_list->value_length(r);
+            it->second.scan_windows.reserve(static_cast<std::size_t>(length));
+            for (int64_t k = 0; k < length; ++k) {
+              ScanWindow sw;
+              sw.lower_limit = opt_float(window_lower, begin + k);
+              sw.upper_limit = opt_float(window_upper, begin + k);
+              sw.parameters = window_parameters.read(begin + k);
+              it->second.scan_windows.push_back(std::move(sw));
             }
           }
         }
@@ -1802,37 +1979,26 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
   // they build `precursors`, it sets the scan fields.  Both only look entries
   // up; nothing is inserted, so `out` itself does not move.  0.04 s off
   // opening a 717,924-spectrum run.  Unmatched-row notes may now interleave.
-  auto scans_done = std::async(std::launch::async, scan_pass);
+  // Its ranges are threads of their own beside those of PASS 2 and 3, so
+  // opening runs at most 2 x 4 threads here, the caller's included.
+  std::vector<std::future<void>> scans_done;
+  for (std::size_t t = 0; t < parts; ++t)
+    scans_done.push_back(std::async(std::launch::async, scan_pass, bound(t), bound(t + 1) - 1));
   // -------------------------------------------------------------------
   // PASS 2 and 3: precursor, then selected_ion.  Both are shared with the
   // chromatogram reader -- see attach_precursors / attach_selected_ions.
   // Order matters: ions attach to the precursors pass 2 created.
   //
-  // Split by spectrum into contiguous index ranges, each attached on a
-  // thread of its own: a spectrum's rows all land on one thread, in file
-  // order, so the result is the serial one.  Every thread walks every row
-  // and keeps its own; that walk is a few ms, the attaching (an allocation
-  // per precursor and per ion) 0.19 s on a 717,924-spectrum run, 0.12 s in
-  // four.  Each thread gets its own copy of the facets, whose column memo is
-  // not shared.  Minimal attaches into its inline record instead, 0.10 s
-  // serially for no allocation at all, and an archive it cannot hold is read
-  // as Lean by the caller (the scan pass is joined by its future on the way).
-  // ponytail: four ranges, fixed, whatever the caller's thread count; eight
-  // measured no faster, since the page faults of all those new allocations
-  // do not spread across threads.
+  // In the ranges above: the attaching (an allocation per precursor and per
+  // ion) is 0.19 s on a 717,924-spectrum run, 0.12 s in four.  Minimal
+  // attaches into its inline record instead, 0.10 s serially for no
+  // allocation at all, and an archive it cannot hold is read as Lean by the
+  // caller (the scan pass is joined by its futures on the way).
   // -------------------------------------------------------------------
   std::atomic<bool> fits{true};
   {
     const auto precursor_facets = facets_for("precursor", precursors_table, files.precursors);
     const auto ion_facets = facets_for("selected_ion", selected_ions_table, files.selected_ions);
-    const auto n = static_cast<std::size_t>(std::ranges::distance(out));
-    // n >= 4 whatever the threshold: bound() reads the entry at t*n/4, which
-    // is end() for n == 0, and four ranges of n >= 4 each hold a spectrum.
-    const std::size_t parts = (n >= kParallelAttachMinSpectra && n >= 4) ? 4 : 1;
-    // First index of range t; the last range runs to the end of uint64.
-    const auto bound = [&](std::size_t t) -> uint64_t {
-      return t == 0 || t == parts ? 0 : (out.begin() + static_cast<std::ptrdiff_t>(t * n / parts))->first;
-    };
     const auto attach = [&](std::size_t t) {
       const std::vector<Facet> precursors = precursor_facets, ions = ion_facets;
       if constexpr (full_record) {
@@ -1849,7 +2015,7 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
     for (auto& f : others) f.get();
   }
   if (!fits) return std::nullopt;
-  scans_done.get();
+  for (auto& f : scans_done) f.get();
 
   return out;
 }
