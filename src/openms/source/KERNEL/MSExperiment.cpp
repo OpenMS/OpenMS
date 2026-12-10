@@ -393,10 +393,12 @@ namespace OpenMS
     }
     #endif
 
-    // Bins the peaks of one spectrum into @p buffer (the output, or a thread-local buffer)
+    // Bins the peaks of one spectrum into @p buffer (the output, or a thread-local buffer), merging each intensity
+    // into its pixel with @p combine. The SUM/MAX choice is a template argument rather than a test in the per-peak loop,
+    // so the inner loop stays branch-free on every compiler (this function was tuned for speed, see #8739, #8699).
     const Int64 rt_bins_minus_one = static_cast<Int64>(rt_bins) - 1;
     const Int64 mz_bins_minus_one = static_cast<Int64>(mz_bins) - 1;
-    const auto rasterize_spectrum = [&](const MSSpectrum& spec, float* buffer)
+    const auto bin_spectrum = [&](const MSSpectrum& spec, float* buffer, auto combine)
     {
       // Clamp to valid range: values exactly at max_rt should go in last bin
       const Int64 rt_bin = std::min(static_cast<Int64>((spec.getRT() - min_rt) * rt_scale), rt_bins_minus_one);
@@ -415,15 +417,19 @@ namespace OpenMS
           continue;
         }
         // Clamp to valid range: values exactly at max_mz should go in last bin
-        float& pixel = buffer[static_cast<Size>(std::min(mz_bin, mz_bins_minus_one)) * rt_bins + static_cast<Size>(rt_bin)];
-        if (aggregation == RasterAggregation::SUM)
-        {
-          pixel += peak_it->getIntensity();
-        }
-        else if (peak_it->getIntensity() > pixel) // MAX aggregation
-        {
-          pixel = peak_it->getIntensity();
-        }
+        combine(buffer[static_cast<Size>(std::min(mz_bin, mz_bins_minus_one)) * rt_bins + static_cast<Size>(rt_bin)],
+                peak_it->getIntensity());
+      }
+    };
+    const auto rasterize_spectrum = [&](const MSSpectrum& spec, float* buffer)
+    {
+      if (aggregation == RasterAggregation::SUM)
+      {
+        bin_spectrum(spec, buffer, [](float& pixel, float intensity) { pixel += intensity; });
+      }
+      else // MAX aggregation
+      {
+        bin_spectrum(spec, buffer, [](float& pixel, float intensity) { if (intensity > pixel) pixel = intensity; });
       }
     };
 
