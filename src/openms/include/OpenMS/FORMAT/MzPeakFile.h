@@ -38,8 +38,8 @@ namespace OpenMS
     the OpenMP threads of the calling thread (one reader per thread, as the library's thread-safety model requires).
     An archive file that is read again while an earlier load() or transform() of it is still running (on another thread,
     or from that transform's consumer) is not opened a second time: the reads share the open archive, so its spectrum
-    metadata is read once. Nothing stays open once the reads end, and a file that changed in between (store(), or any
-    other writer) is opened anew.
+    metadata is read once. Nothing stays open once the reads end. A file replaced in between (store(), or a rename over
+    it) or whose size or modification time changed is opened anew; an archive stored as a directory is never shared.
 
     Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, precursors (isolation window,
     selected ion, charge, intensity) and the spectrum's ion mobility; run-level metadata (run start time, source files
