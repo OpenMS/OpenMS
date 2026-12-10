@@ -814,11 +814,14 @@ namespace OpenMS
           if (std::shared_ptr<const MzPeak::Index> index = it->second.index.lock()) { return index; }
         }
       }
-      // opened outside the lock (it reads the archive's index member), so that other archives open meanwhile
+      // opened outside the lock (it reads the archive's index member), so that other archives open meanwhile; a shared
+      // Index opens the stamped (canonical) path: it re-opens its members by the path it was opened with, and a later
+      // read of the same file that shares it must not get another file's members through a symlink retargeted or a
+      // relative path resolved against another working directory meanwhile
       std::shared_ptr<const MzPeak::Index> index;
       try
       {
-        index = std::make_shared<const MzPeak::Index>(MzPeak::open(to_path(filename)));
+        index = std::make_shared<const MzPeak::Index>(MzPeak::open(shared ? key : to_path(filename)));
       }
       catch (const std::exception& e)
       {

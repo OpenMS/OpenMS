@@ -563,6 +563,53 @@ START_SECTION([EXTRA] reads of one archive at the same time share it; a store() 
     for (Size t = 0; t < threads; ++t) { TEST_STRING_EQUAL(errors[t], "") }
   }
 
+#ifndef _WIN32 // (symbolic links need privileges there)
+  // a read through a symbolic link that is pointed elsewhere while the read runs: a read of the file it pointed to
+  // shares that read's archive, and must still get this file's spectra (not those of the link's new target)
+  {
+    std::string other_path, link;
+    NEW_TMP_FILE(other_path)
+    other_path += ".mzpeak";
+    NEW_TMP_FILE(link)
+    link += ".mzpeak";
+    PeakMap two;
+    two.addSpectrum(reference[0]);
+    two.addSpectrum(reference[1]);
+    file.store(other_path, two);
+    const auto point = [&link](const std::string& target)
+    {
+      const std::string tmp_link = link + ".new";
+      std::filesystem::remove(tmp_link);
+      std::filesystem::create_symlink(std::filesystem::absolute(target), tmp_link);
+      std::filesystem::rename(tmp_link, link); // (as ln -sfn)
+    };
+    point(path);
+    PeakMap outer, inner;
+    std::string error;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&](MSSpectrum& s)
+    {
+      if (outer.empty())
+      {
+        point(other_path);
+        try { file.load(path, inner); }
+        catch (const Exception::BaseException& e) { error = e.what(); }
+        catch (const std::exception& e) { error = e.what(); }
+        point(path); // (back, for the chromatograms the transform reads after the spectra)
+      }
+      outer.addSpectrum(s);
+    });
+    consumer.setChromatogramProcessingFunc([&outer](MSChromatogram& c) { outer.addChromatogram(c); });
+    file.transform(link, &consumer);
+    TEST_STRING_EQUAL(error, "")
+    TEST_EQUAL(inner.getNrSpectra(), 48)
+    TEST_EQUAL(same(inner, full), true)
+    TEST_EQUAL(same(outer, full), true)
+    std::filesystem::remove(link);
+    std::filesystem::remove(other_path);
+  }
+#endif
+
   // a store() to the archive between two loads is seen by the second, also while a read of the archive that started
   // before the store() still runs (it holds the old archive, which the second load must not share)
   PeakMap two;
