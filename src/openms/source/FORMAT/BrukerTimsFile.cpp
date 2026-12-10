@@ -1635,8 +1635,8 @@ namespace OpenMS
 
     // Moves the m/z the acquisition software measured for each DDA precursor (MonoisotopicMz, LargestPeakMz) from the
     // acquisition calibration @p acquisition into the calibration @p state of the peaks (Config::calibration_state_precursors):
-    // m/z * state(t) / acquisition(t) at its TOF index t in its Parent frame (else the first PASEF frame of the precursor,
-    // for all its rows; a precursor whose frames the handle does not have is left alone, as the loader drops it). The
+    // m/z * state(t) / acquisition(t) at its TOF index t in its Parent frame (else the first PASEF frame of the precursor
+    // that the handle has, for all its rows; a precursor without any is left alone, as the loader drops it). The
     // ratio changes slowly with t, so the integer index of inverse_convert() is enough (rounding error about 1e-3 ppm at
     // most up to m/z 2500, also where a state extrapolates steeply, and 0.02 ppm at m/z 100 with a state that moves
     // m/z 100 by 1,200 ppm); converting the index back
@@ -1645,19 +1645,28 @@ namespace OpenMS
     void moveIntoCalibrationState(std::vector<DDAPrecursorInfo>& precursors, Tof2MzConverter& acquisition, TimsDataHandle& handle)
     {
       Tof2MzConverter& state = *handle.tof2mz_converter;
-      int precursor_id = 0;       // the precursor of the rows so far (readDDAPrecursors(): ordered by precursor, then frame)
-      uint32_t first_frame = 0;   // its first PASEF frame
+      // the first PASEF frame of each precursor that the handle has (readDDAPrecursors() orders the rows by frame)
+      std::map<int, uint32_t> first_frame;
+      for (const DDAPrecursorInfo& precursor : precursors)
+      {
+        if (precursor.has_precursor && handle.has_frame(precursor.frame_id)) first_frame.emplace(precursor.precursor_id, precursor.frame_id);
+      }
       for (DDAPrecursorInfo& precursor : precursors)
       {
         if (!precursor.has_precursor) continue;
-        if (precursor.precursor_id != precursor_id)
+        uint32_t frame = 0;
+        if (precursor.parent_frame > 0 && handle.has_frame(static_cast<uint32_t>(precursor.parent_frame)))
         {
-          precursor_id = precursor.precursor_id;
-          first_frame = precursor.frame_id;
+          frame = static_cast<uint32_t>(precursor.parent_frame);
         }
-        const uint32_t frame = (precursor.parent_frame > 0 && handle.has_frame(static_cast<uint32_t>(precursor.parent_frame)))
-                                 ? static_cast<uint32_t>(precursor.parent_frame) : first_frame;
-        if (!handle.has_frame(frame)) continue;
+        else if (const auto first = first_frame.find(precursor.precursor_id); first != first_frame.end())
+        {
+          frame = first->second;
+        }
+        else
+        {
+          continue;
+        }
         for (double* mz : {&precursor.monoisotopic_mz, &precursor.largest_peak_mz})
         {
           if (!(std::isfinite(*mz) && *mz > 0.0)) continue;

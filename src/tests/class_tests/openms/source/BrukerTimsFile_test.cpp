@@ -3758,6 +3758,35 @@ START_SECTION([EXTRA] Config::calibration_state_precursors: the DDA precursor m/
   TEST_STRING_EQUAL(load(frames).precursor_calibration, "")
   testTransformAgainstLoad(d, ms1_only);
 
+  // without Parent, the first PASEF frame of the precursor that the run has: here frame 3 (precursor 1 also names frame 2,
+  // which the Frames table lacks)
+  {
+    const std::string gap = makeSyntheticTdf(tmp.getPath() + "/gap.d", {{1, 0, '+', 0}, {3, 8, '+', 0}},
+      {{1, {{300, run.tofs[3], 1000}}}, {3, {{150, 20000, 100}}}});
+    addCalibrationState(gap, run);
+    SqliteConnector conn(gap + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE Precursors (Id INTEGER PRIMARY KEY, LargestPeakMz REAL, AverageMz REAL, MonoisotopicMz REAL, "
+                          "Charge INTEGER, ScanNumber REAL, Intensity REAL, Parent INTEGER);");
+    conn.executeStatement("INSERT INTO Precursors VALUES (1, " + num(mono) + ", " + num(mono) + ", " + num(mono) + ", 2, 150.0, "
+                          "1000.0, NULL);");
+    conn.executeStatement("CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER NOT NULL, ScanNumBegin INTEGER NOT NULL, "
+                          "ScanNumEnd INTEGER NOT NULL, IsolationMz REAL NOT NULL, IsolationWidth REAL NOT NULL, "
+                          "CollisionEnergy REAL NOT NULL, Precursor INTEGER, PRIMARY KEY(Frame, ScanNumBegin)) WITHOUT ROWID;");
+    conn.executeStatement("INSERT INTO PasefFrameMsMsInfo VALUES (2, 100, 201, 661.0, 3.0, 30.0, 1), (3, 100, 201, 661.0, 3.0, 30.0, 1);");
+  }
+  {
+    MSExperiment exp;
+    BrukerTimsFile().load(tmp.getPath() + "/gap.d", exp, config(-1, true));
+    std::vector<Precursor> gap_precursors;
+    for (const MSSpectrum& spec : exp)
+    {
+      if (spec.getMSLevel() == 2 && spec.getPrecursors().size() == 1) gap_precursors.push_back(spec.getPrecursors()[0]);
+    }
+    TEST_EQUAL(gap_precursors.size(), 1)
+    ABORT_IF(gap_precursors.size() != 1)
+    TEST_REAL_SIMILAR(gap_precursors[0].getMZ(), run.sdk_mz[3] * (1.0 + 2e-6))
+  }
+
   // an online lock mass state of timsControl (Source timsTOF): the peaks follow it, the precursor m/z keep their stored
   // values (whether timsControl stored them in the state is not known)
   {
