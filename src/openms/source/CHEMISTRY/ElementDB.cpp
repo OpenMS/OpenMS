@@ -13,7 +13,6 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CHEMISTRY/Element.h>
 
-#include <iostream>
 #include <cmath>
 #include <memory>
 
@@ -58,12 +57,9 @@ namespace OpenMS
     {
       return entry->second;
     }
-    else
+    if (auto entry = names_.find(name); entry != names_.end())
     {
-      if (auto entry = names_.find(name); entry != names_.end())
-      {
-        return entry->second;
-      }
+      return entry->second;
     }
     return nullptr;
   }
@@ -91,9 +87,9 @@ namespace OpenMS
   {
     double avg = 0;
     // calculate weighted average
-    for (const auto& it : abundance)
+    for (const auto& [mass_number, isotope_abundance] : abundance)
     {
-      avg += mass.at(it.first) * abundance.at(it.first);
+      avg += mass.at(mass_number) * isotope_abundance;
     }
     return avg;
   }
@@ -121,12 +117,10 @@ namespace OpenMS
   template<class CONT, class KEY>
   void addIfUniqueOrThrow(CONT& container, const KEY& key, unique_ptr<const Element>& replacement)
   {
-    auto elem = container.find(key);
-    if (elem != container.end())
+    if (!container.try_emplace(key, replacement.get()).second)
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,StringUtils::toStr(key), "Already exists!");
     }
-    container[key] = replacement.get();
   }
 
   void ElementDB::storeElements_()
@@ -587,48 +581,13 @@ namespace OpenMS
     storeIsotopes_(name, symbol, an, mass, isotopes);
   }
 
-  // Build-time helper: overwrite an element in place so existing pointers stay valid.
-  // Only ever runs while the singleton is being constructed (storeElements_/storeIsotopes_),
-  // before getInstance() hands out the immutable instance.
-  void overwrite(const Element* old, unique_ptr<const Element>& new_e)
-  {
-    if (old->getSymbol() != new_e->getSymbol())
-    { // -- this would invalidate the lookup, since e_ptr->getSymbols().at("O")->getSymbol() == 'P'
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, new_e->getSymbol(),
-                                    "Replacing element with name " + old->getName() + " and symbol " + old->getSymbol() + " has different new symbol: " + new_e->getSymbol());
-    }
-    if (old->getName() != new_e->getName())
-    { // -- this would invalidate the lookup, since e_ptr->getName().at("Oxygen")->getName() == 'Something'
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, new_e->getSymbol(), "Replacing element with name " + old->getName() + " has different new name: " + new_e->getName());
-    }
-    if (old->getAtomicNumber() != new_e->getAtomicNumber())
-    { // -- this would invalidate the lookup, since e_ptr->getAtomicNumbers().at(12)->getAtomicNumber() == 14
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, new_e->getSymbol(),
-                                    "Replacing element with atomic number " + StringUtils::toStr(old->getAtomicNumber()) + " has different new atomic number: " + StringUtils::toStr(new_e->getAtomicNumber()));
-    }
-    // ... overwrite
-    *(const_cast<Element*>(old)) = *new_e;
-  }
-
   void ElementDB::addElementToMaps_(const string& name, const string& symbol, const unsigned int an, unique_ptr<const Element> e)
   {
-    // overwrite existing element if it already exists
-    // find() has to be protected here in a parallel context
-    if (atomic_numbers_.contains(an))
-    {
-      // in order to ensure that existing elements are still valid and memory
-      // addresses do not change, we have to modify the Element in place
-      // instead of replacing it.
-      overwrite(atomic_numbers_[an], e);
-      // do not release 'e' here; it needs to be deleted when it goes out if scope
-    }
-    else
-    {
-      addIfUniqueOrThrow(names_, name, e);
-      addIfUniqueOrThrow(symbols_, symbol, e);
-      addIfUniqueOrThrow(atomic_numbers_, an, e);
-      e.release(); // allocation will be cleaned up by ~ElementDB now
-    }
+    // every element is added exactly once (storeElements_ is the only caller); duplicates throw
+    addIfUniqueOrThrow(names_, name, e);
+    addIfUniqueOrThrow(symbols_, symbol, e);
+    addIfUniqueOrThrow(atomic_numbers_, an, e);
+    e.release(); // owned by names_ from now on, see clear_()
   }
 
   void ElementDB::storeIsotopes_(const string& name, const string& symbol, const unsigned int an, const map<unsigned int, double>& mass, const IsotopeDistribution& isotopes)
@@ -641,25 +600,14 @@ namespace OpenMS
       string iso_symbol = "(" + std::to_string(mass_number) + ")" + symbol;
 
       // set avg and mono to same value for isotopes (old hack...)
-      double iso_avg_weight = mass.at(mass_number);
-      double iso_mono_weight = iso_avg_weight;
+      double iso_weight = mass.at(mass_number);
       IsotopeDistribution iso_isotopes;
-      IsotopeDistribution::ContainerType iso_container;
-      iso_container.emplace_back(atomic_mass, 1.0);
-      iso_isotopes.set(iso_container);  
+      iso_isotopes.set(IsotopeDistribution::ContainerType{{atomic_mass, 1.0}});
 
-      auto iso_element = make_unique<const Element>(iso_name, iso_symbol, an, iso_avg_weight, iso_mono_weight, iso_isotopes);
-      if (auto has_elem = names_.find(iso_name); has_elem != names_.end())
-      { // already exists: overwrite (affects all maps, since they all point to the same thing)
-        overwrite(has_elem->second, iso_element);
-        // do not release 'iso_element' here; it needs to be deleted when it goes out if scope
-      }
-      else
-      {
-        addIfUniqueOrThrow(names_, iso_name, iso_element);
-        addIfUniqueOrThrow(symbols_, iso_symbol, iso_element);
-        iso_element.release(); // allocation will be cleaned up by ~ElementDB now
-      }
+      auto iso_element = make_unique<const Element>(iso_name, iso_symbol, an, iso_weight, iso_weight, iso_isotopes);
+      addIfUniqueOrThrow(names_, iso_name, iso_element);
+      addIfUniqueOrThrow(symbols_, iso_symbol, iso_element);
+      iso_element.release(); // owned by names_ from now on, see clear_()
     } 
   }
 
@@ -667,13 +615,13 @@ namespace OpenMS
   {
     IsotopeDistribution::ContainerType dist;
     
-    for (map<unsigned int, double>::const_iterator it = abundance.begin(); it != abundance.end(); ++it)
-    { 
-      dist.emplace_back(mass.at(it->first) , abundance.at(it->first));
+    for (const auto& [mass_number, isotope_abundance] : abundance)
+    {
+      dist.emplace_back(mass.at(mass_number), isotope_abundance);
     }
 
     IsotopeDistribution iso_dist;
-    iso_dist.set(dist);
+    iso_dist.set(std::move(dist));
     
     return iso_dist;
   }
@@ -681,9 +629,9 @@ namespace OpenMS
   void ElementDB::clear_()
   {
     // names_ has the union of all Element*, deleting this is sufficient to avoid mem leaks
-    for (auto it = names_.begin(); it != names_.end(); ++it)
+    for (const auto& [name, element] : names_)
     {
-      delete it->second;
+      delete element;
     }
     names_.clear();
     symbols_.clear();
