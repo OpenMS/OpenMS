@@ -54,6 +54,12 @@ public:
     /// Assignment operator
     ChargePair& operator=(const ChargePair& rhs);
 
+    /// Move constructor
+    ChargePair(ChargePair&&) noexcept = default;
+
+    /// Move assignment operator
+    ChargePair& operator=(ChargePair&&) noexcept = default;
+
     /// Destructor
     virtual ~ChargePair() = default;
 
@@ -113,25 +119,25 @@ public:
 protected:
 
     /// Int of the first element within the FeatureMap
-    Size feature0_index_;
+    Size feature0_index_ = 0;
     /// Int of the second element within the FeatureMap
-    Size feature1_index_;
+    Size feature1_index_ = 0;
     /// Assumed charge of the first feature
-    Int feature0_charge_;
+    Int feature0_charge_ = 0;
     /// Assumed charge of the second feature
-    Int feature1_charge_;
+    Int feature1_charge_ = 0;
     /// Compomer that explains the mass difference
     Compomer compomer_;
     /// mass difference (after explanation by compomer)
-    double mass_diff_;
+    double mass_diff_ = 0;
     /// Score of this edge used in ILP
-    double score_;
+    double score_ = 1;
     /// was this pair realized by ILP?
-    bool is_active_;
+    bool is_active_ = false;
     /// Molecular multiplier for first feature (1=monomer, 2=dimer, etc.)
-    Int feature0_mol_multiplier_;
+    Int feature0_mol_multiplier_ = 1;
     /// Molecular multiplier for second feature
-    Int feature1_mol_multiplier_;
+    Int feature1_mol_multiplier_ = 1;
   };
 
   ///Print the contents of a ChargePair to a stream.
