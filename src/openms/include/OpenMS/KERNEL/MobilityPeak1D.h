@@ -79,38 +79,38 @@ namespace OpenMS
     */
     ///@{
     /// Non-mutable access to the data point intensity (height)
-    IntensityType getIntensity() const { return intensity_; }
+    IntensityType getIntensity() const;
     /// Mutable access to the data point intensity (height)
-    void setIntensity(IntensityType intensity) { intensity_ = intensity; }
+    void setIntensity(IntensityType intensity);
 
     /// Non-mutable access to m/z
-    CoordinateType getMobility() const { return position_[0]; }
+    CoordinateType getMobility() const;
 
     /// Mutable access to mobility
-    void setMobility(CoordinateType mobility) { position_[0] = mobility; }
+    void setMobility(CoordinateType mobility);
 
     /// Alias for getMobility()
-    CoordinateType getPos() const { return getMobility(); }
+    CoordinateType getPos() const;
 
     /// Alias for setMobility()
-    void setPos(CoordinateType pos) { setMobility(pos); }
+    void setPos(CoordinateType pos);
 
     /// Non-mutable access to the position
-    PositionType const& getPosition() const { return position_; }
+    PositionType const& getPosition() const;
 
     /// Mutable access to the position
-    PositionType& getPosition() { return position_; }
+    PositionType& getPosition();
 
     /// Mutable access to the position
-    void setPosition(PositionType const& position) { position_ = position; }
+    void setPosition(PositionType const& position);
 
     ///@}
 
     /// Equality operator
-    bool operator==(const MobilityPeak1D& rhs) const = default;
+    bool operator==(const MobilityPeak1D& rhs) const;
 
     /// Equality operator
-    bool operator!=(const MobilityPeak1D& rhs) const { return !(operator==(rhs)); }
+    bool operator!=(const MobilityPeak1D& rhs) const;
 
     /**
       @name Comparator classes. These classes implement binary predicates that can be used to

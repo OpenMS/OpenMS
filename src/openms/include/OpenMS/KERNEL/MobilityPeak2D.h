@@ -14,6 +14,7 @@
 
 #include <iosfwd>
 #include <functional>
+#include <tuple>
 
 namespace OpenMS
 {
@@ -192,7 +193,11 @@ namespace OpenMS
     ///@}
 
     /// Equality operator
-    bool operator==(const MobilityPeak2D & rhs) const = default;
+    /// (std::tie rather than `= default`, which would trigger -Wfloat-equal in client code; see #8045)
+    bool operator==(const MobilityPeak2D & rhs) const
+    {
+      return std::tie(intensity_, position_) == std::tie(rhs.intensity_, rhs.position_);
+    }
 
     /// Equality operator
     bool operator!=(const MobilityPeak2D& rhs) const
