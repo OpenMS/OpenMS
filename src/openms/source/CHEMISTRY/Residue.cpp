@@ -15,6 +15,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 
 #include <iostream>
+#include <string_view>
 
 using namespace std;
 
@@ -127,25 +128,15 @@ namespace OpenMS
 
   double Residue::getPiValue() const
   {
-    double pi = 0;
-    double temp1 = getPka();
-    double temp2 = getPkb();
-    double temp3 = getPkc();
-
-    if (temp3 >= 0 && temp3 < temp1)
+    if (pkc_ >= 0 && pkc_ < pka_)
     {
-      pi = (temp3 + temp2) / 2;
+      return (pkc_ + pkb_) / 2;
     }
-    else if (temp3 >= temp2)
+    if (pkc_ >= pkb_)
     {
-      pi = (temp1 + temp3) / 2;
+      return (pka_ + pkc_) / 2;
     }
-    else
-    {
-      pi = (temp1 + temp2) / 2;
-    }
-
-    return pi;
+    return (pka_ + pkb_) / 2;
   }
 
   void Residue::setPka(double value)
@@ -283,7 +274,7 @@ namespace OpenMS
       return internal_formula_ + getInternalToZp2Ion();
 
     case DIon:
-      return internal_formula_ + getInternalToAIon() + EmpiricalFormula("H") - getSatelliteLossFormula();
+      return internal_formula_ + getInternalToAIon() + getInternalToNTerm() - getSatelliteLossFormula();
 
     case VIon:
       return internal_formula_ + getInternalToYIon() - getVLossFormula();
@@ -300,12 +291,17 @@ namespace OpenMS
   void Residue::setAverageWeight(double weight)
   {
     average_weight_ = weight;
-    return;
   }
 
   double Residue::getAverageWeight(ResidueType res_type) const
   {
     validateSatelliteIon_(res_type);
+
+    // full weight plus the difference between the internal-to-<type> and internal-to-full formulas
+    auto withDelta = [this](const EmpiricalFormula& internal_to_type)
+    {
+      return average_weight_ + (internal_to_type - getInternalToFull()).getAverageWeight();
+    };
 
     switch (res_type)
     {
@@ -316,37 +312,37 @@ namespace OpenMS
       return average_weight_ - getInternalToFull().getAverageWeight();
 
     case NTerminal:
-      return average_weight_ + (getInternalToNTerm() - getInternalToFull()).getAverageWeight();
+      return withDelta(getInternalToNTerm());
 
     case CTerminal:
-      return average_weight_ + (getInternalToCTerm() - getInternalToFull()).getAverageWeight();
+      return withDelta(getInternalToCTerm());
 
     case BIon:
-      return average_weight_ + (getInternalToBIon() - getInternalToFull()).getAverageWeight();
+      return withDelta(getInternalToBIon());
 
     case AIon:
-      return average_weight_ + (getInternalToAIon() - getInternalToFull()).getAverageWeight();
+      return withDelta(getInternalToAIon());
 
     case CIon:
-      return average_weight_ + (getInternalToCIon() - getInternalToFull()).getAverageWeight();
+      return withDelta(getInternalToCIon());
 
     case XIon:
-      return average_weight_ + (getInternalToXIon() - getInternalToFull()).getAverageWeight();
+      return withDelta(getInternalToXIon());
 
     case YIon:
-      return average_weight_ + (getInternalToYIon() - getInternalToFull()).getAverageWeight();
+      return withDelta(getInternalToYIon());
 
     case ZIon:
-      return average_weight_ + (getInternalToZIon() - getInternalToFull()).getAverageWeight();
+      return withDelta(getInternalToZIon());
 
     case DIon:
-      return average_weight_ + (getInternalToAIon() + EmpiricalFormula("H") - getInternalToFull()).getAverageWeight() - getSatelliteLossFormula().getAverageWeight();
+      return withDelta(getInternalToAIon() + getInternalToNTerm()) - getSatelliteLossFormula().getAverageWeight();
 
     case VIon:
-      return average_weight_ + (getInternalToYIon() - getInternalToFull()).getAverageWeight() - getVLossFormula().getAverageWeight();
+      return withDelta(getInternalToYIon()) - getVLossFormula().getAverageWeight();
 
     case WIon:
-      return average_weight_ + (getInternalToZp1Ion() - getInternalToFull()).getAverageWeight() - getSatelliteLossFormula().getAverageWeight();
+      return withDelta(getInternalToZp1Ion()) - getSatelliteLossFormula().getAverageWeight();
 
     default:
       cerr << "Residue::getAverageWeight: unknown ResidueType" << endl;
@@ -357,58 +353,60 @@ namespace OpenMS
   void Residue::setMonoWeight(double weight)
   {
     mono_weight_ = weight;
-    return;
   }
 
   double Residue::getMonoWeight(ResidueType res_type) const
   {
     validateSatelliteIon_(res_type);
+    if (res_type == Full)
+    {
+      return mono_weight_;
+    }
+
+    const double internal = mono_weight_ - internal_to_full_monoweight_;
     switch (res_type)
     {
-    case Full:
-      return mono_weight_;
-
     case Internal:
-      return mono_weight_ - internal_to_full_monoweight_;
+      return internal;
 
     case NTerminal:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_nterm_monoweight_;
+      return internal + internal_to_nterm_monoweight_;
 
     case CTerminal:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_cterm_monoweight_;
+      return internal + internal_to_cterm_monoweight_;
 
     case BIon:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_b_monoweight_;
+      return internal + internal_to_b_monoweight_;
 
     case AIon:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_a_monoweight_;
+      return internal + internal_to_a_monoweight_;
 
     case CIon:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_c_monoweight_;
+      return internal + internal_to_c_monoweight_;
 
     case XIon:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_x_monoweight_;
+      return internal + internal_to_x_monoweight_;
 
     case YIon:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_y_monoweight_;
+      return internal + internal_to_y_monoweight_;
 
     case ZIon:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_z_monoweight_;
+      return internal + internal_to_z_monoweight_;
 
     case Zp1Ion:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_zp1_monoweight_;
+      return internal + internal_to_zp1_monoweight_;
 
     case Zp2Ion:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_zp2_monoweight_;
+      return internal + internal_to_zp2_monoweight_;
 
     case DIon:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_a_monoweight_ + EmpiricalFormula("H").getMonoWeight() - getSatelliteLossFormula().getMonoWeight();
+      return internal + internal_to_a_monoweight_ + internal_to_nterm_monoweight_ - getSatelliteLossFormula().getMonoWeight();
 
     case VIon:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_y_monoweight_ - getVLossFormula().getMonoWeight();
+      return internal + internal_to_y_monoweight_ - getVLossFormula().getMonoWeight();
 
     case WIon:
-      return mono_weight_ - internal_to_full_monoweight_ + internal_to_zp1_monoweight_ - getSatelliteLossFormula().getMonoWeight();
+      return internal + internal_to_zp1_monoweight_ - getSatelliteLossFormula().getMonoWeight();
 
     default:
       cerr << "Residue::getMonoWeight: unknown ResidueType" << endl;
@@ -443,14 +441,14 @@ namespace OpenMS
       }
       // update mono_weight_ by DiffMonoMass, if MonoMass is not known, but DiffMonoMass is
       // as in the case of XLMOD.obo modifications
-      if ( (mod->getMonoMass() == 0) && (mod->getDiffMonoMass() != 0) )
+      else if (mod->getDiffMonoMass() != 0)
       {
         mono_weight_ += mod->getDiffMonoMass();
       }
 
       if (!mod->getDiffFormula().isEmpty())
       {
-        setFormula(getFormula() + mod->getDiffFormula());
+        setFormula(formula_ + mod->getDiffFormula());
       }
       else if (!mod->getFormula().empty())
       {
@@ -466,7 +464,6 @@ namespace OpenMS
     if (mod->hasNeutralLoss())
     {
       loss_formulas_.insert(loss_formulas_.end(), mod->getNeutralLossDiffFormulas().begin(), mod->getNeutralLossDiffFormulas().end());
-      loss_names_.insert(loss_names_.end(), loss_names_.begin(), loss_names_.end());
     }
   }
 
@@ -663,27 +660,8 @@ namespace OpenMS
   {
     if (isModified() || one_letter_code_.empty()) { return false; }
     if (subtype != '\0' && subtype != 'a' && subtype != 'b') { return false; }
-    char olc = one_letter_code_[0];
-    switch (olc)
-    {
-      case 'V':
-      case 'L':
-      case 'D':
-      case 'E':
-      case 'N':
-      case 'Q':
-      case 'M':
-      case 'C':
-      case 'S':
-      case 'K':
-      case 'R':
-      case 'U':
-      case 'I':
-      case 'T':
-        return true;
-      default:
-        return false;
-    }
+    // residues handled by getSatelliteLossFormula()
+    return std::string_view("VLDENQMCSKRUIT").find(one_letter_code_[0]) != std::string_view::npos;
   }
 
   EmpiricalFormula Residue::getSatelliteLossFormula(char subtype) const
@@ -756,10 +734,8 @@ namespace OpenMS
     {
       return one_letter_code_;
     }
-    else
-    { // this already contains the origin!
-      return modification_->toString();
-    }
+    // this already contains the origin!
+    return modification_->toString();
   }
 
   ostream& operator<<(ostream& os, const Residue& residue)
@@ -773,15 +749,11 @@ namespace OpenMS
 
   double Residue::getHydrophobicity(const HydrophobicityScaleMethod scale) const
   {     
-    char amino_acid;
-    if (one_letter_code_.size() == 1)
-    {
-      amino_acid = one_letter_code_[0];
-    }
-    else 
+    if (one_letter_code_.size() != 1)
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "One letter code for this residue is empty", "");
     }
+    const char amino_acid = one_letter_code_[0];
     if (amino_acid < 'A' || amino_acid > 'Z') 
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No hydrophobicity value known for this residue", one_letter_code_);
