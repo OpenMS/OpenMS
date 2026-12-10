@@ -102,8 +102,11 @@ public:
     /**
       @brief Streams the spectra (and chromatograms) of an mzPeak archive or directory into @p consumer
 
-      The consumer gets the experimental settings and the expected sizes first, then the spectra in file order,
-      decoded in batches with the OpenMP threads of the calling thread, then the chromatograms.
+      The consumer gets the experimental settings and the expected sizes first, then the spectra in file order, then
+      the chromatograms, all on the calling thread. The spectra are decoded in batches, in parallel with as many OpenMP
+      threads as the calling thread has when a batch starts. A run of more than one batch is decoded on a thread of its
+      own, the next batch while the consumer takes the spectra of one, so the consumer gets them sooner; inside an
+      active parallel region the calling thread decodes them itself, between the batches it hands on.
 
       @exception Exception::FileNotFound is thrown if the file could not be opened
       @exception Exception::ParseError is thrown if an error occurs during parsing

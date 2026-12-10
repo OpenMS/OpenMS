@@ -47,7 +47,10 @@
 
 #include <boost/json.hpp>
 
+#include <condition_variable>
+#include <exception>
 #include <mutex>
+#include <thread>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -981,12 +984,16 @@ namespace OpenMS
       const std::vector<Size>& kept() const { return kept_; }
 
       /// The spectra kept[first..last) as MSSpectra, decoded in parallel: out[k] is the spectrum of kept[first + k];
-      /// excluded[k] is set for a spectrum the peak-level options exclude (left empty).
+      /// excluded[k] is set for a spectrum the peak-level options exclude (left empty). What @p out held before (the
+      /// previous batch of transform()) is destroyed by the decoding threads, each slot before it is decoded again.
       void decode(Size first, Size last, std::vector<MSSpectrum>& out, std::vector<char>& excluded, const std::string& filename)
       {
-        out.clear();
-        out.resize(last - first);
-        excluded.assign(last - first, 0);
+        const Size n = last - first;
+        // the slots that hold a spectrum of an earlier batch: reset in the parallel region below (the rest is made or
+        // destroyed here: the slots of a first batch are new, those of a last, shorter batch go)
+        const Size reused = std::min(out.size(), n);
+        out.resize(n);
+        excluded.assign(n, 0);
         // whether this batch opened members by the archive's path (the extras, or a reader): then the archive file must
         // still be the one opened (set before the parallel region, or under its reader lock; read after it)
         bool opened = false;
@@ -1022,8 +1029,13 @@ namespace OpenMS
           }
           failed.store(true, std::memory_order_release);
         };
+        const int team = readerThreads();
+        // Spectra per chunk of the worksharing loop: 64 (the batch in 32 chunks) with up to 8 threads, fewer with more,
+        // so that every thread of a large team gets about four chunks of a batch (and the batch's last chunk, which the
+        // others wait for at the barrier, stays short)
+        const int chunk = static_cast<int>(std::clamp<Size>(n / (4 * static_cast<Size>(std::max(team, 1))), 1, 64));
 #ifdef _OPENMP
-#pragma omp parallel num_threads(readerThreads())
+#pragma omp parallel num_threads(team)
 #endif
         {
           // this thread's reader (the library's concurrency model: one per thread), if the pass decodes peaks. The
@@ -1060,10 +1072,11 @@ namespace OpenMS
           }
           // every thread takes part in the worksharing loop (a thread without a reader skips its iterations)
 #ifdef _OPENMP
-#pragma omp for schedule(dynamic, 64)
+#pragma omp for schedule(dynamic, chunk)
 #endif
-          for (SignedSize k = 0; k < static_cast<SignedSize>(last - first); ++k)
+          for (SignedSize k = 0; k < static_cast<SignedSize>(n); ++k)
           {
+            if (static_cast<Size>(k) < reused) { out[k] = MSSpectrum(); } // (the previous batch's spectrum)
             if ((any_peaks && local == nullptr) || failed.load(std::memory_order_acquire)) { continue; }
             try
             {
@@ -1142,6 +1155,111 @@ namespace OpenMS
       std::shared_ptr<const MzPeak::SpectrumExtras> extras_; ///< the rest of the metadata (read with the first batch)
       bool extras_read_ = false;
     };
+
+    /// A thread that decodes the batches of transform() one at a time (SpectraReader::decode()), so that the calling
+    /// thread hands the previous batch to the consumer meanwhile. Only this thread decodes, one batch at a time, so the
+    /// reader's per-thread readers are used as without it. Destroying it waits for a decode in flight.
+    class DecodeAhead
+    {
+    public:
+      DecodeAhead(SpectraReader& reader, const std::string& filename) : reader_(reader), filename_(filename), thread_([this] { run_(); }) {}
+
+      ~DecodeAhead()
+      {
+        {
+          std::lock_guard<std::mutex> guard(mutex_);
+          stop_ = true;
+        }
+        job_cv_.notify_all();
+        thread_.join();
+      }
+
+      DecodeAhead(const DecodeAhead&) = delete;
+      DecodeAhead& operator=(const DecodeAhead&) = delete;
+
+      /// Starts decoding kept[first..last) into @p out and @p excluded, with @p threads OpenMP threads (those of the
+      /// calling thread now: a caller that changes its thread count between batches changes the team of the next one)
+      void start(Size first, Size last, std::vector<MSSpectrum>* out, std::vector<char>* excluded, int threads)
+      {
+        {
+          std::lock_guard<std::mutex> guard(mutex_);
+          job_ = Job{first, last, out, excluded, threads};
+          has_job_ = true;
+          done_ = false;
+          error_ = nullptr;
+        }
+        job_cv_.notify_all();
+      }
+
+      /// Waits for the decode started last; rethrows its error
+      void wait()
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        done_cv_.wait(lock, [this] { return done_; });
+        if (error_) { std::rethrow_exception(error_); }
+      }
+
+    private:
+      struct Job
+      {
+        Size first = 0, last = 0;
+        std::vector<MSSpectrum>* out = nullptr;
+        std::vector<char>* excluded = nullptr;
+        int threads = 1;
+      };
+
+      void run_()
+      {
+        for (;;)
+        {
+          Job job;
+          {
+            std::unique_lock<std::mutex> lock(mutex_);
+            job_cv_.wait(lock, [this] { return has_job_ || stop_; });
+            if (stop_) { return; }
+            job = job_;
+            has_job_ = false;
+          }
+          std::exception_ptr error;
+          try
+          {
+#ifdef _OPENMP
+            omp_set_num_threads(std::max(1, job.threads));
+#endif
+            reader_.decode(job.first, job.last, *job.out, *job.excluded, filename_);
+          }
+          catch (...)
+          {
+            error = std::current_exception();
+          }
+          {
+            std::lock_guard<std::mutex> guard(mutex_);
+            error_ = error;
+            done_ = true;
+          }
+          done_cv_.notify_all();
+        }
+      }
+
+      SpectraReader& reader_;
+      const std::string& filename_;
+      std::mutex mutex_;
+      std::condition_variable job_cv_, done_cv_;
+      Job job_;
+      bool has_job_ = false, done_ = true, stop_ = false;
+      std::exception_ptr error_;
+      std::thread thread_; ///< (last: started once the members above exist)
+    };
+
+    /// The OpenMP threads of the calling thread (1 without OpenMP)
+    int callerThreads()
+    {
+#ifdef _OPENMP
+      return omp_get_max_threads();
+#else
+      return 1;
+#endif
+    }
 
     /// The chromatograms of an archive
     std::vector<MSChromatogram> readChromatograms(const MzPeak::Index& index, const PeakFileOptions& options, const std::string& filename)
@@ -1374,18 +1492,49 @@ namespace OpenMS
     consumer->setExperimentalSettings(settings);
     consumer->setExpectedSize(kept.size(), chromatograms.size());
     startProgress(0, kept.size(), "Reading mzPeak file");
-    std::vector<MSSpectrum> batch;
-    std::vector<char> excluded;
-    for (Size first = 0; first < kept.size(); first += BATCH_SIZE)
+    // Two batches: while the consumer gets the spectra of one, a DecodeAhead thread decodes the next into the other
+    // (declared before it, so that they outlive a decode in flight when the consumer throws). A run of one batch has
+    // nothing to overlap; a transform() inside an active parallel region decodes on its calling thread as before (a
+    // thread of its own would start a team of its own, where the region's nested ones are its threads only).
+    const Size n = kept.size();
+    std::vector<MSSpectrum> batches[2];
+    std::vector<char> excluded[2];
+    const auto consume = [&](Size b, Size last)
     {
-      const Size last = std::min(first + BATCH_SIZE, kept.size());
-      reader.decode(first, last, batch, excluded, filename);
+      std::vector<MSSpectrum>& batch = batches[b];
       for (Size k = 0; k < batch.size(); ++k)
       {
-        if (excluded[k]) { continue; } // by the peak-level options
+        if (excluded[b][k]) { continue; } // by the peak-level options
         consumer->consumeSpectrum(batch[k]);
       }
       setProgress(last);
+    };
+    bool ahead = n > BATCH_SIZE;
+#ifdef _OPENMP
+    ahead = ahead && !omp_in_parallel();
+#endif
+    if (!ahead)
+    {
+      for (Size first = 0; first < n; first += BATCH_SIZE)
+      {
+        const Size last = std::min(first + BATCH_SIZE, n);
+        reader.decode(first, last, batches[0], excluded[0], filename);
+        consume(0, last);
+      }
+    }
+    else
+    {
+      DecodeAhead decoder(reader, filename);
+      decoder.start(0, BATCH_SIZE, &batches[0], &excluded[0], callerThreads());
+      Size b = 0;
+      for (Size first = 0; first < n; first += BATCH_SIZE)
+      {
+        const Size last = std::min(first + BATCH_SIZE, n);
+        decoder.wait();
+        if (last < n) { decoder.start(last, std::min(last + BATCH_SIZE, n), &batches[1 - b], &excluded[1 - b], callerThreads()); }
+        consume(b, last);
+        b = 1 - b;
+      }
     }
     endProgress();
     for (MSChromatogram& c : chromatograms) { consumer->consumeChromatogram(c); }

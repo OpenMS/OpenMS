@@ -579,6 +579,38 @@ START_SECTION([EXTRA] transform() over several batches: the readers kept from on
     }
     TEST_EQUAL(wrong, 0)
   }
+  // The next batch is decoded while the consumer takes the spectra of one: a consumer that throws stops the read
+  // (after the decode in flight), and the spectra it got are those up to there, in order. A consumer that changes the
+  // calling thread's OpenMP threads between batches gets the same spectra.
+  {
+    file.getOptions() = PeakFileOptions();
+    struct Throwing : MSDataTransformingConsumer
+    {
+      Size seen = 0;
+      Size wrong = 0;
+      const PeakMap* expected = nullptr;
+      void consumeSpectrum(SpectrumType& s) override
+      {
+        if (seen == 3000) { throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "stop here", "3000"); }
+        wrong += s.getNativeID() != (*expected)[seen].getNativeID();
+        ++seen;
+#ifdef _OPENMP
+        if (seen % 1000 == 0) { omp_set_num_threads(static_cast<int>(1 + seen / 1000)); }
+#endif
+      }
+    };
+#ifdef _OPENMP
+    const int threads_before = omp_get_max_threads();
+#endif
+    Throwing consumer;
+    consumer.expected = &many;
+    TEST_EXCEPTION(Exception::InvalidValue, file.transform(tmp, &consumer))
+    TEST_EQUAL(consumer.seen, 3000)
+    TEST_EQUAL(consumer.wrong, 0)
+#ifdef _OPENMP
+    omp_set_num_threads(threads_before);
+#endif
+  }
 }
 END_SECTION
 
