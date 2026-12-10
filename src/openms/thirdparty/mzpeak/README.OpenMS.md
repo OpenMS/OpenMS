@@ -88,6 +88,10 @@ the OpenMS interface.
   `deferred_scan_row`); `Index::spectrum_extras()` reads those columns once per archive (only those) and
   `SpectrumExtras::fill()` gives a record what Full gives it, with the Full path's readers. A facet nested in the
   primary table is read as at Full.
+- `SpectraParts` and `Index::spectra(detail, parts, source)` (`include/mzpeak/spectrum_metadata.h`,
+  `include/mzpeak/index.h`, `src/index.cpp`): a reader that keeps only the peak members open, for per-thread readers
+  that read the shared map; `Spectrum` no longer holds the metadata `Table` it never read (`include/mzpeak/spectrum.h`,
+  `src/spectrum.cpp`, `src/spectra.cpp`).
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
 - `sources.cmake`, `CMakeLists.txt`, this file.

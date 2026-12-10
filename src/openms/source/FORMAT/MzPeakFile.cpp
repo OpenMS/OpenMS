@@ -866,7 +866,8 @@ namespace OpenMS
                 const Size t = 0;
 #endif
                 if (readers_.size() <= t) { readers_.resize(t + 1); }
-                if (!readers_[t]) { readers_[t].reset(new MzPeak::Spectra(index_.spectra(MzPeak::MetadataDetail::Deferred))); } // (Spectra is not movable)
+                // (peaks only: the metadata comes from the shared map; Spectra is not movable)
+                if (!readers_[t]) { readers_[t].reset(new MzPeak::Spectra(index_.spectra(MzPeak::MetadataDetail::Deferred, MzPeak::SpectraParts::NoMetadataHandles))); }
                 local = readers_[t].get();
               }
               catch (...)

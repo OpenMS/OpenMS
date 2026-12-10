@@ -111,6 +111,12 @@ bool Index::has_spectra(SpectraSource source) const
 /******************************************************************************/
 Spectra Index::spectra(MetadataDetail detail, SpectraSource source) const
 {
+  return spectra(detail, SpectraParts::All, source);
+}
+
+/******************************************************************************/
+Spectra Index::spectra(MetadataDetail detail, SpectraParts parts, SpectraSource source) const
+{
   using enum Schema::DataKind::Type;
 
   if (source == SpectraSource::Peaks && !has_spectra(SpectraSource::Peaks)) {
@@ -184,6 +190,11 @@ Spectra Index::spectra(MetadataDetail detail, SpectraSource source) const
           d, [table, d] { return table->read_spectrum_metadata(d); });
     }
   }
+
+  // (OpenMS change) Nothing reads the Table after the map is built but a
+  // Spectra without a map (none here); a reader that only decodes peaks
+  // closes the metadata members now.
+  if (parts == SpectraParts::NoMetadataHandles) meta.reset();
 
   std::unique_ptr<Data::Signals> data =
       std::make_unique<Data::Signals>(manager_->parquet(*data_file));

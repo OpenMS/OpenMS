@@ -73,6 +73,19 @@ enum class MetadataDetail {
 };
 
 /**
+ * (OpenMS change) What a Spectra from Index::spectra() keeps open.
+ */
+enum class SpectraParts {
+  /// The peak members and the metadata members (the default).
+  All,
+  /// The peak members only.  The metadata map is shared through the archive
+  /// as before (and built from the metadata members if it is not yet, which
+  /// are then closed); for the per-thread readers of a caller that reads the
+  /// map itself, so that each thread does not open four more members.
+  NoMetadataHandles,
+};
+
+/**
  * Isolation window for a precursor, stored as the target m/z and half-width
  * offsets that the file carries.  The conversion from offsets to absolute
  * lower/upper bounds is Phase 2's responsibility (CONTEXT.md); this struct
