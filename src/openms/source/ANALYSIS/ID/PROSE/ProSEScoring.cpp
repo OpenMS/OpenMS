@@ -61,23 +61,29 @@ namespace OpenMS
   // =====================================================================
   Param ProSEAlgorithm::fragmentIndexParameters_(bool electron_ions) const
   {
-    Param p = getParameters();
+    // Only the parameters the FragmentIndex defines, with ProSE's values (ProSE shares them under the same
+    // names, see FragmentIndex::restrictSearchParameters()). ProSE's other parameters (calibration, rescoring,
+    // PeptDeep, ...) are its own: passed on, each FragmentIndex::setParameters() warned about every one of
+    // them as unknown, for every index built (several per spectrum file).
+    static const Param fragment_index_defaults = FragmentIndex().getDefaults();
+    const Param& prose_param = getParameters();
+    Param p;
+    for (Param::ParamIterator it = fragment_index_defaults.begin(); it != fragment_index_defaults.end(); ++it)
+    {
+      const std::string name = it.getName();
+      if (prose_param.exists(name))
+      {
+        p.setValue(name, prose_param.getValue(name));
+      }
+    }
     // FragmentIndex has its own boolean 'decoys' flag {true,false}; ProSE's enum
     // value (auto/generate/ignore) would fail its validation. ProSE builds the
     // decoy-augmented database itself, so the FragmentIndex must never generate.
-    p.remove("decoys");
     p.setValue("decoys", "false");
-    p.remove("decoy_method"); // ProSE's own (the decoys of the database it builds)
-    p.remove("decoy_parity_report");
-    // ions:by_activation is resolved by the caller, which knows the spectra. The c and z+1 ions
+    // ProSE's ions:by_activation is resolved by the caller, which knows the spectra. The c and z+1 ions
     // for electron-activated spectra go into a set of their own, which the other spectra are not
     // matched against (see scoreSpectraAgainstIndex_).
-    p.remove("ions:by_activation");
     p.setValue("ions:electron_ions", electron_ions ? "true" : "false");
-    // annotation-only parameters of ProSE (see annotateIonPriors_)
-    p.remove("annotate:self_trained_ion_priors");
-    p.removeAll("annotate:ion_prior_");
-    p.remove("peptide:protein_mapping"); // ProSE's own (FragmentIndex::getProteinOccurrences() serves it)
     return p;
   }
 
