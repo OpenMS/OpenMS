@@ -17,6 +17,8 @@ using namespace std;
 
 namespace OpenMS
 {
+  BinnedSpectrum::BinnedSpectrum() = default;
+
 
   BinnedSpectrum::BinnedSpectrum(const PeakSpectrum& ps, float size, bool unit_ppm, UInt spread, float offset) :
     bin_spread_(spread), 

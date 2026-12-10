@@ -86,8 +86,8 @@ public:
     /// typedef for the underlying sparse vector
     using SparseVectorType = Eigen::SparseVector<float, 0, int>;
 
-    /// default constructor
-    BinnedSpectrum() = default;
+    /// default constructor (defined out of line: bins_ holds a forward-declared Eigen type)
+    BinnedSpectrum();
 
     /// detailed constructor
     BinnedSpectrum(const PeakSpectrum& ps, float size, bool unit_ppm, UInt spread, float offset);
