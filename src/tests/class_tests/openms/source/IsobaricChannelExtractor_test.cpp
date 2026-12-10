@@ -956,6 +956,42 @@ END_SECTION
 // The highest MS level present (MS3) must always be used for quantification. If the user selects an
 // activation method that only matches the MS2 scans (e.g. CID), the tool must fail loudly instead of
 // silently quantifying the MS2 scan (which would yield nonsense for SPS-MS3).
+START_SECTION(([EXTRA] spectra without reporter ions))
+{
+  // not a single reporter ion: the channels have no statistics (regression: printing them must not fail)
+  TMTTenPlexQuantitationMethod tmt10plex;
+  PeakMap exp;
+  MSSpectrum survey;
+  survey.setMSLevel(1);
+  survey.setRT(1.0);
+  survey.push_back(Peak1D(500.0, 100.0));
+  exp.addSpectrum(survey);
+  for (double rt : {2.0, 3.0})
+  {
+    MSSpectrum fragments;
+    fragments.setMSLevel(2);
+    fragments.setRT(rt);
+    Precursor prec;
+    prec.setMZ(500.0);
+    prec.setCharge(2);
+    prec.setActivationMethods({Precursor::ActivationMethod::HCD});
+    fragments.setPrecursors({prec});
+    fragments.push_back(Peak1D(300.0, 50.0));
+    exp.addSpectrum(fragments);
+  }
+  IsobaricChannelExtractor extractor(&tmt10plex);
+  ConsensusMap cm;
+  extractor.extractChannels(exp, cm);
+  TEST_EQUAL(cm.size(), 2)
+  for (const auto& cf : cm)
+  {
+    TEST_EQUAL(cf.getMetaValue("all_empty"), "true")
+    TEST_REAL_SIMILAR(cf.getIntensity(), 0.0)
+  }
+  TEST_EQUAL(extractor.getStats().empty(), true)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] SPS-MS3 activation/MS-level handling (issue #7165)))
 {
   TMTTenPlexQuantitationMethod tmt10plex;

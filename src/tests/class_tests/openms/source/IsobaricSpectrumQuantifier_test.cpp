@@ -297,6 +297,29 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     results = q.quantify(exp, {1});
     TEST_REAL_SIMILAR(results[0].id_purity, 0.5)
   }
+
+  // SPS-MS3: an MS3 spectrum without a precursor spectrum reference belongs to the preceding MS2 spectrum. The MS1
+  // purity is interpolated with the next MS1 spectrum after the MS2 spectrum, also if that comes before the MS3 spectrum.
+  {
+    MSExperiment exp;
+    exp.addSpectrum(ms1("scan=1", 1.0));        // purity 1
+    exp.addSpectrum(ms2("scan=2", 2.0));
+    exp.addSpectrum(ms1("scan=3", 3.0, 100.0)); // purity 0.5
+    MSSpectrum unreferenced = ms3("scan=4", "", 3.5, REPORTERS, tmt6);
+    unreferenced.getPrecursors()[0].removeMetaValue("spectrum_ref");
+    exp.addSpectrum(unreferenced);
+    exp.addSpectrum(ms1("scan=5", 5.0));        // purity 1
+    IsobaricSpectrumQuantifier q(tmt6);
+    Param p = withoutCorrection(q);
+    p.setValue("calculate_id_purity", "true");
+    p.setValue("purity_interpolation", "true");
+    q.setParameters(p);
+    const auto results = q.quantify(exp, {1});
+    TEST_TRUE(results[0].status == Status::QUANTIFIED)
+    TEST_EQUAL(results[0].quant_index, 3)
+    TEST_REAL_SIMILAR(results[0].intensities[5], 6000.0)
+    TEST_REAL_SIMILAR(results[0].id_purity, 0.75) // halfway between scan 1 and scan 3, not scan 5
+  }
 }
 END_SECTION
 

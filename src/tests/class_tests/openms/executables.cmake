@@ -580,6 +580,7 @@ set(analysis_executables_list
   FIAMSDataProcessor_test
   FIAMSScheduler_test
   FLASHDeconvAlgorithm_test
+  TopDownIsobaricQuantification_test
   FLASHDeconvHelperStructs_test
   OpenSearchModificationAnalysis_test
   IDBoostGraph_test
