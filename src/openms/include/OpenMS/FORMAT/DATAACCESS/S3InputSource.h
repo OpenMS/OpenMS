@@ -28,7 +28,8 @@ namespace OpenMS
     query parameters of the URI, e.g. s3://bucket/key?region=eu-central-1, or
     s3://bucket/key?endpoint_override=localhost:9000&scheme=http for an S3-compatible server.
 
-    Set @c tls_ca_file_path or @c tls_ca_dir_path in the URI to override the corresponding TLS trust location.
+    Where supported, @c tls_ca_file_path and @c tls_ca_dir_path in the URI override the corresponding TLS trust locations.
+    On Windows and macOS, Arrow 24 may ignore either option, so supplying a path may not change which CAs are trusted.
     Outside isolated pyOpenMS wheels, unspecified locations use Arrow's global or default settings.
 
     Needs Arrow with S3 support (as in OpenMS' vcpkg build, arrow[s3]); see isAvailable().
