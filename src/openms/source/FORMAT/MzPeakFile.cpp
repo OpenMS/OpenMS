@@ -980,16 +980,6 @@ namespace OpenMS
         }
       }
 
-      /// Closes the per-thread readers at the same time, as they were made
-      ~SpectraReader()
-      {
-        const SignedSize n = static_cast<SignedSize>(readers_.size());
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(static_cast<int>(std::max<SignedSize>(n, 1))) schedule(static, 1) if (n > 1)
-#endif
-        for (SignedSize t = 0; t < n; ++t) { readers_[t].reset(); }
-      }
-
       /// The number of spectra in the file
       Size total() const { return spectra_.size(); }
 
@@ -1008,8 +998,8 @@ namespace OpenMS
         out.resize(n);
         excluded.assign(n, 0);
         // whether this batch opened members by the archive's path (the extras, or a reader): then the archive file must
-        // still be the one opened (set before the parallel region, or by the threads that make a reader; read after it)
-        std::atomic<bool> opened{false};
+        // still be the one opened (set before the parallel region, or under its reader lock; read after it)
+        bool opened = false;
         if (!extras_read_)
         {
           try
@@ -1025,7 +1015,7 @@ namespace OpenMS
             throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("error reading mzPeak spectrum metadata: ") + e.what());
           }
           extras_read_ = true;
-          opened.store(true, std::memory_order_relaxed);
+          opened = true;
         }
         std::exception_ptr error;      // the first error (written under the critical section below)
         std::atomic<bool> failed{false}; // whether one happened (read by every thread without a lock)
@@ -1044,9 +1034,6 @@ namespace OpenMS
           failed.store(true, std::memory_order_release);
         };
         const int team = readerThreads();
-        // a slot for the reader of every thread of the team (grown here, as the team may be larger than in an earlier
-        // batch; a reader made earlier stays where it is)
-        if (any_peaks && readers_.size() < static_cast<Size>(team)) { readers_.resize(static_cast<Size>(team)); }
         // Spectra per chunk of the worksharing loop: 64 (the batch in 32 chunks) with up to 8 threads, fewer with more,
         // so that every thread of a large team gets about four chunks of a batch (and the batch's last chunk, which the
         // others wait for at the barrier, stays short)
@@ -1055,30 +1042,36 @@ namespace OpenMS
 #pragma omp parallel num_threads(team)
 #endif
         {
-          // this thread's reader (the library's concurrency model: one per thread), if the pass decodes peaks, made by
-          // this thread in its own slot when it first needs one: the threads make theirs at the same time (each opens
-          // its own member handles; the Index shares the map and the Parquet footers under its locks)
+          // this thread's reader (the library's concurrency model: one per thread), if the pass decodes peaks. The
+          // vector is grown under the lock, as the team may be larger than in an earlier batch; the reader itself
+          // stays where it is, so the pointer taken here stays valid.
           MzPeak::Spectra* local = nullptr;
           if (any_peaks)
           {
-            try
-            {
 #ifdef _OPENMP
-              const Size t = static_cast<Size>(omp_get_thread_num());
-#else
-              const Size t = 0;
+#pragma omp critical(MzPeakFile_reader)
 #endif
-              // (peaks only: the metadata comes from the shared map; Spectra is not movable)
-              if (!readers_[t])
-              {
-                opened.store(true, std::memory_order_relaxed);
-                readers_[t].reset(new MzPeak::Spectra(index_.spectra(MzPeak::MetadataDetail::Deferred, MzPeak::SpectraParts::NoMetadataHandles)));
-              }
-              local = readers_[t].get();
-            }
-            catch (...)
             {
-              fail();
+              try
+              {
+#ifdef _OPENMP
+                const Size t = static_cast<Size>(omp_get_thread_num());
+#else
+                const Size t = 0;
+#endif
+                if (readers_.size() <= t) { readers_.resize(t + 1); }
+                // (peaks only: the metadata comes from the shared map; Spectra is not movable)
+                if (!readers_[t])
+                {
+                  opened = true;
+                  readers_[t].reset(new MzPeak::Spectra(index_.spectra(MzPeak::MetadataDetail::Deferred, MzPeak::SpectraParts::NoMetadataHandles)));
+                }
+                local = readers_[t].get();
+              }
+              catch (...)
+              {
+                fail();
+              }
             }
           }
           // every thread takes part in the worksharing loop (a thread without a reader skips its iterations)
@@ -1127,7 +1120,7 @@ namespace OpenMS
           }
         }
         // (before an error: a file changed meanwhile explains it better)
-        if (opened.load(std::memory_order_relaxed)) { checkUnchanged(archive_, filename); }
+        if (opened) { checkUnchanged(archive_, filename); }
         if (error)
         {
           try
