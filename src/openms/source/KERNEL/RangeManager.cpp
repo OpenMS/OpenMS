@@ -28,10 +28,11 @@ namespace OpenMS
   
   namespace
   {
-    /// print a single dimension, prefixed by its @p label
-    std::ostream& printDim(std::ostream& out, const char* label, const RangeBase& range)
+    /// print a single dimension, preceded by its @p prefix (e.g. "rt: ").
+    /// The prefix is inserted as a single value, so a caller-set field width applies to all of it.
+    std::ostream& printDim(std::ostream& out, const char* prefix, const RangeBase& range)
     {
-      return out << label << ": " << range << "\n";
+      return out << prefix << range << "\n";
     }
 
     /// convert a RangeBase into one of its derived dimension types
@@ -46,22 +47,22 @@ namespace OpenMS
 
   std::ostream& operator<<(std::ostream& out, const RangeRT& range)
   {
-    return printDim(out, "rt", range);
+    return printDim(out, "rt: ", range);
   }
 
   std::ostream& operator<<(std::ostream& out, const RangeMZ& range)
   {
-    return printDim(out, "mz", range);
+    return printDim(out, "mz: ", range);
   }
 
   std::ostream& operator<<(std::ostream& out, const RangeIntensity& range)
   {
-    return printDim(out, "intensity", range);
+    return printDim(out, "intensity: ", range);
   }
 
   std::ostream& operator<<(std::ostream& out, const RangeMobility& range)
   {
-    return printDim(out, "mobility", range);
+    return printDim(out, "mobility: ", range);
   }
 
   RangeBase::operator RangeRT() const
