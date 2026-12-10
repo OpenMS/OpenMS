@@ -757,10 +757,11 @@ namespace OpenMS
     }
 
     /// The archives open in this process, by canonical path: an archive read again while an earlier load() or
-    /// transform() of it still runs (e.g. a metadata pass beside a streamed read) shares that read's MzPeak::Index, whose
-    /// Manager builds the per-spectrum metadata map (MetadataDetail::Deferred) and its SpectrumExtras once each (under
-    /// its own locks; see SpectraReader) and shares the Parquet footers and the decoded row groups. Only weak references are kept, so an archive is closed with its last reader and nothing stays
-    /// cached after the reads end; an entry whose file changed (FileStamp) is not used.
+    /// transform() of it still runs (e.g. a metadata pass beside a streamed read) shares that read's MzPeak::Index,
+    /// whose Manager builds the per-spectrum metadata map (MetadataDetail::Deferred) and its SpectrumExtras once each
+    /// (under its own locks; see SpectraReader) and shares the Parquet footers and the decoded row groups. Only weak
+    /// references are kept, so an archive is closed with its last reader and nothing stays cached after the reads end;
+    /// an entry whose file changed (FileStamp) is not used.
     struct IndexCache
     {
       struct Entry
