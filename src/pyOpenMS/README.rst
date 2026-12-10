@@ -25,6 +25,12 @@ does not finalize a runtime it borrowed. If OpenMS initialized the shared
 runtime, leave finalization to process exit: shutting it down explicitly
 also ends S3 access for other consumers of that runtime.
 
+For S3 TLS, an explicit ``tls_ca_file_path`` or ``tls_ca_dir_path`` in the URI
+overrides the corresponding Arrow setting. Shared-Arrow builds otherwise use
+Arrow's global or default CA locations. If those do not provide a usable CA
+bundle, configure one in Arrow or in the URI. Isolated wheels can supply their
+own fallback for unspecified locations.
+
 Empty Arrow table exports preserve the schema and may have no chunks.
 Importing an empty table is a no-op if its schema has the required columns and
 compatible types and nullability. Columns may be reordered, and optional

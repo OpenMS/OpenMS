@@ -14,7 +14,10 @@
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/DecompressingInputStream.h>
 #include <OpenMS/FORMAT/InputStream.h>
+
+#ifdef OPENMS_WHEEL_PRIVATE_S3
 #include <OpenMS/SYSTEM/CurlInit.h>
+#endif
 
 #ifdef OPENMS_WITH_ARROW_S3
 #include <arrow/buffer.h>
@@ -99,8 +102,10 @@ namespace OpenMS
     // Opens the S3 object @p uri
     std::shared_ptr<arrow::io::RandomAccessFile> openObject(const std::string& uri)
     {
+#ifdef OPENMS_WHEEL_PRIVATE_S3
       // Initialize OpenMS's curl before registering our S3 shutdown handler.
       const auto& ca = CurlInit::caLocations();
+#endif
       ensureS3Initialized();
       const std::string name = HTTPInputSource::redactURL(uri); // the URI may hold an access key and secret
       std::string path;
@@ -112,13 +117,15 @@ namespace OpenMS
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                          "Invalid S3 URI '" + name + "': " + HTTPInputSource::redactURLs(options.status().ToString(), uri));
       }
-      // AWS creates its own libcurl handles. Supply OpenMS's CA fallback to this
-      // client only, even when Arrow's S3 runtime belongs to another library.
+#ifdef OPENMS_WHEEL_PRIVATE_S3
+      // A client CA setting overrides Arrow's global setting, so only provide
+      // this fallback when the wheel's Arrow runtime is private.
       if (!ca.use_builtin)
       {
         if (options->tls_ca_file_path.empty()) { options->tls_ca_file_path = ca.file; }
         if (options->tls_ca_dir_path.empty()) { options->tls_ca_dir_path = ca.directory; }
       }
+#endif
       auto filesystem = arrow::fs::S3FileSystem::Make(*options);
       if (!filesystem.ok())
       {

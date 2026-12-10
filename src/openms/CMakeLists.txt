@@ -592,6 +592,10 @@ if (WITH_ARROW_S3)
     # only S3InputSource.cpp uses Arrow's S3 filesystem
     set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/source/FORMAT/DATAACCESS/S3InputSource.cpp
                  APPEND PROPERTY COMPILE_DEFINITIONS OPENMS_WITH_ARROW_S3)
+    if (OPENMS_PYTHON_WHEEL)
+        set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/source/FORMAT/DATAACCESS/S3InputSource.cpp
+                     APPEND PROPERTY COMPILE_DEFINITIONS OPENMS_WHEEL_PRIVATE_S3)
+    endif()
 endif()
 
 if (WITH_THERMO_RAW)
