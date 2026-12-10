@@ -40,6 +40,9 @@ namespace OpenMS
     or from that transform's consumer) is not opened a second time: the reads share the open archive, so its spectrum
     metadata is read once. Nothing stays open once the reads end. A file replaced in between (store(), or a rename over
     it) or whose size or modification time changed is opened anew; an archive stored as a directory is never shared.
+    A read opens parts of the archive again by its path after it started (the metadata read with the first spectra,
+    the readers of the decoding threads, the chromatograms): if the file was replaced or written to by then, the read
+    fails with Exception::ParseError rather than combine two files.
 
     Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, precursors (isolation window,
     selected ion, charge, intensity) and the spectrum's ion mobility; run-level metadata (run start time, source files

@@ -797,9 +797,35 @@ namespace OpenMS
       cache.entries.erase(key);
     }
 
+    /// The archive a load() or transform() reads: its Index (see openIndex()) and the stamp of the file it was opened
+    /// from, which checkUnchanged() compares with the file that is there now
+    struct OpenArchive
+    {
+      std::shared_ptr<const MzPeak::Index> index;
+      std::filesystem::path stamped; ///< the (canonical) path of the stamped file; empty without a stamp (a directory)
+      FileStamp stamp;
+    };
+
+    /// Throws a ParseError if the file @p archive was opened from has been replaced or written to since. The Index
+    /// opens a member again by its path whenever a reader needs it (the per-thread readers' peak members, the members
+    /// SpectrumExtras reads with the first batch, the chromatograms), and it would combine what it holds of the file it
+    /// opened (the index entries, the metadata map, the Parquet footers, the decoded row groups) with the members of
+    /// another file. Called after a read opened members, before it hands on what it read. (Members open already stay
+    /// those of the file opened where the system keeps a replaced file for the handles open on it, as POSIX does.) A
+    /// directory archive has no stamp and is not checked.
+    void checkUnchanged(const OpenArchive& archive, const std::string& filename)
+    {
+      if (archive.stamped.empty()) { return; }
+      FileStamp now;
+      if (fileStamp(archive.stamped, now) && now == archive.stamp) { return; }
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                  "the mzPeak archive changed while it was being read (replaced or written to)");
+    }
+
     /// Opens the archive, or shares the Index of a read of it that is still running (see IndexCache), with the
-    /// library's errors as OpenMS exceptions
-    std::shared_ptr<const MzPeak::Index> openIndex(const std::string& filename)
+    /// library's errors as OpenMS exceptions. An archive file that changes while it is opened is not shared, and the
+    /// read fails at its first checkUnchanged().
+    OpenArchive openIndex(const std::string& filename)
     {
       if (!File::exists(filename)) { throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename); }
       const std::filesystem::path key = cacheKey(filename);
@@ -812,7 +838,7 @@ namespace OpenMS
         const auto it = cache.entries.find(key);
         if (it != cache.entries.end() && it->second.stamp == stamp)
         {
-          if (std::shared_ptr<const MzPeak::Index> index = it->second.index.lock()) { return index; }
+          if (std::shared_ptr<const MzPeak::Index> index = it->second.index.lock()) { return {index, key, stamp}; }
         }
       }
       // opened outside the lock (it reads the archive's index member), so that other archives open meanwhile; a shared
@@ -828,19 +854,20 @@ namespace OpenMS
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("cannot open mzPeak run: ") + e.what());
       }
+      if (!shared) { return {index, {}, {}}; }
       FileStamp after;
-      if (!shared || !fileStamp(key, after) || !(after == stamp)) { return index; } // (changed while being opened: not shared)
+      if (!fileStamp(key, after) || !(after == stamp)) { return {index, key, stamp}; } // (changed while being opened: not shared)
       std::lock_guard<std::mutex> guard(cache.mutex);
       IndexCache::Entry& entry = cache.entries[key];
       if (entry.stamp == stamp)
       {
         // opened by another thread meanwhile: share the first one (this one closes again)
-        if (std::shared_ptr<const MzPeak::Index> other = entry.index.lock()) { return other; }
+        if (std::shared_ptr<const MzPeak::Index> other = entry.index.lock()) { return {other, key, stamp}; }
       }
       entry.index = index;
       entry.stamp = stamp;
       std::erase_if(cache.entries, [](const auto& e) { return e.second.index.expired(); }); // (closed archives)
-      return index;
+      return {index, key, stamp};
     }
 
     /// The number of threads that decode spectra in parallel: the OpenMP threads of the calling thread, but no more
@@ -884,11 +911,15 @@ namespace OpenMS
     /// (its own lock for each, so the extras of one read do not wait for the map of another); a read that asks
     /// meanwhile waits for that build and takes the result. Both are immutable once built, so the threads of every
     /// read fill their records from them at once. The per-thread readers are each read's own.
+    ///
+    /// The extras and the readers open their members by the archive's path, after the map was read: a batch that
+    /// opened any checks that the archive file is still the one opened (checkUnchanged()) before it returns a spectrum.
     class SpectraReader
     {
     public:
-      SpectraReader(const MzPeak::Index& index, const PeakFileOptions& options) :
-        index_(index), options_(options), spectra_(index.spectra(MzPeak::MetadataDetail::Deferred)), map_(spectra_.metadata_map())
+      SpectraReader(const OpenArchive& archive, const PeakFileOptions& options) :
+        archive_(archive), index_(*archive.index), options_(options), spectra_(index_.spectra(MzPeak::MetadataDetail::Deferred)),
+        map_(spectra_.metadata_map())
       {
         // the spectra the scan-level options keep, from the metadata map alone (without one, all of them)
         const Size n = spectra_.size();
@@ -918,6 +949,9 @@ namespace OpenMS
         out.clear();
         out.resize(last - first);
         excluded.assign(last - first, 0);
+        // whether this batch opened members by the archive's path (the extras, or a reader): then the archive file must
+        // still be the one opened (set before the parallel region, or under its reader lock; read after it)
+        bool opened = false;
         if (!extras_read_)
         {
           try
@@ -928,9 +962,11 @@ namespace OpenMS
           }
           catch (const std::exception& e)
           {
+            checkUnchanged(archive_, filename); // (a file changed meanwhile is the better explanation)
             throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("error reading mzPeak spectrum metadata: ") + e.what());
           }
           extras_read_ = true;
+          opened = true;
         }
         std::exception_ptr error;      // the first error (written under the critical section below)
         std::atomic<bool> failed{false}; // whether one happened (read by every thread without a lock)
@@ -971,7 +1007,11 @@ namespace OpenMS
 #endif
                 if (readers_.size() <= t) { readers_.resize(t + 1); }
                 // (peaks only: the metadata comes from the shared map; Spectra is not movable)
-                if (!readers_[t]) { readers_[t].reset(new MzPeak::Spectra(index_.spectra(MzPeak::MetadataDetail::Deferred, MzPeak::SpectraParts::NoMetadataHandles))); }
+                if (!readers_[t])
+                {
+                  opened = true;
+                  readers_[t].reset(new MzPeak::Spectra(index_.spectra(MzPeak::MetadataDetail::Deferred, MzPeak::SpectraParts::NoMetadataHandles)));
+                }
                 local = readers_[t].get();
               }
               catch (...)
@@ -1024,6 +1064,8 @@ namespace OpenMS
             }
           }
         }
+        // (before an error: a file changed meanwhile explains it better)
+        if (opened) { checkUnchanged(archive_, filename); }
         if (error)
         {
           try
@@ -1052,6 +1094,7 @@ namespace OpenMS
         return it == map_->end() ? empty : it->second;
       }
 
+      const OpenArchive& archive_;
       const MzPeak::Index& index_;
       const PeakFileOptions& options_;
       MzPeak::Spectra spectra_;
@@ -1251,9 +1294,10 @@ namespace OpenMS
   {
     ReleaseDecodeBuffers release; // (first: destroyed after the index and the reader)
     exp.reset();
-    const std::shared_ptr<const MzPeak::Index> index = openIndex(filename);
-    toSettings(*index, filename, exp);
-    SpectraReader reader(*index, options_);
+    const OpenArchive archive = openIndex(filename);
+    const MzPeak::Index& index = *archive.index;
+    toSettings(index, filename, exp);
+    SpectraReader reader(archive, options_);
     const std::vector<Size>& kept = reader.kept();
     startProgress(0, kept.size(), "Loading mzPeak file");
     std::vector<MSSpectrum> spectra;
@@ -1270,7 +1314,8 @@ namespace OpenMS
     }
     spectra.resize(n);
     exp.setSpectra(std::move(spectra));
-    exp.setChromatograms(readChromatograms(*index, options_, filename));
+    exp.setChromatograms(readChromatograms(index, options_, filename));
+    checkUnchanged(archive, filename); // (the chromatograms opened their member after the spectra)
     exp.setLoadedFileType(FileTypes::MZPEAK); // (not by content: DocumentIdentifier would open the ZIP as a compressed single file)
     exp.setLoadedFilePath(filename);
     exp.updateRanges();
@@ -1280,12 +1325,14 @@ namespace OpenMS
   {
     ReleaseDecodeBuffers release; // (first: destroyed after the index and the reader)
     if (consumer == nullptr) { throw Exception::NullPointer(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
-    const std::shared_ptr<const MzPeak::Index> index = openIndex(filename);
+    const OpenArchive archive = openIndex(filename);
+    const MzPeak::Index& index = *archive.index;
     ExperimentalSettings settings;
-    toSettings(*index, filename, settings);
-    SpectraReader reader(*index, options_);
+    toSettings(index, filename, settings);
+    SpectraReader reader(archive, options_);
     const std::vector<Size>& kept = reader.kept();
-    std::vector<MSChromatogram> chromatograms = readChromatograms(*index, options_, filename);
+    std::vector<MSChromatogram> chromatograms = readChromatograms(index, options_, filename);
+    checkUnchanged(archive, filename); // (before the consumer gets anything; each batch that opens members checks again)
     consumer->setExperimentalSettings(settings);
     consumer->setExpectedSize(kept.size(), chromatograms.size());
     startProgress(0, kept.size(), "Reading mzPeak file");

@@ -27,6 +27,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <thread>
@@ -787,6 +788,78 @@ START_SECTION([EXTRA] reads of one archive at the same time share it; a store() 
   }
 #endif
   std::filesystem::remove(path);
+}
+END_SECTION
+
+START_SECTION([EXTRA] an archive replaced while a transform() of it runs: the read fails instead of mixing two files)
+{
+  // The metadata map is read before the consumer gets the experiment's size; the rest of each spectrum's metadata and
+  // the peaks are read with the first batch, from members opened again by the archive's path. An archive replaced in
+  // between (here by the consumer, as by any other writer) must fail the read. Without the check, a new file laid out
+  // like the old one (the same lengths: here only the filter strings' first letter differs) gave the old file's spectra
+  // with the new file's filter strings, without an error; another one, a Parquet error about the page headers.
+#ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
+  std::string path;
+  NEW_TMP_FILE(path)
+  path += ".mzpeak";
+  const auto run = [](const std::string& id, const std::string& filter, double rt, double mz)
+  {
+    PeakMap exp;
+    for (Size i = 0; i < 40; ++i)
+    {
+      MSSpectrum s;
+      s.setRT(rt + static_cast<double>(i));
+      s.setNativeID(id + std::to_string(i));
+      s.setMSLevel(1);
+      s.setMetaValue("filter string", filter + std::to_string(i));
+      s.emplace_back(mz + static_cast<double>(i), 1.0f);
+      exp.addSpectrum(s);
+    }
+    return exp;
+  };
+  const PeakMap first = run("scan=", "FTMS + p NSI Full ms ", 10.0, 100.0);
+  const PeakMap same_layout = run("scan=", "ITMS + p NSI Full ms ", 10.0, 100.0);
+  const PeakMap other_layout = run("other=", "ITMS + c NSI Full ms ", 5000.0, 900.0);
+  struct Replacing : MSDataTransformingConsumer
+  {
+    std::function<void()> replace;
+    void setExpectedSize(Size spectra, Size chromatograms) override
+    {
+      MSDataTransformingConsumer::setExpectedSize(spectra, chromatograms);
+      replace();
+    }
+  };
+  MzPeakFile file;
+  for (const PeakMap* second : {&same_layout, &other_layout})
+  {
+    for (const bool peaks : {true, false})
+    {
+      file.store(path, first);
+      PeakMap got;
+      Replacing consumer;
+      consumer.replace = [&path, second]() { MzPeakFile().store(path, *second); };
+      consumer.setSpectraProcessingFunc([&got](MSSpectrum& s) { got.addSpectrum(s); });
+      file.getOptions().setFillData(peaks);
+      std::string error;
+      try { file.transform(path, &consumer); }
+      catch (const Exception::BaseException& e) { error = e.what(); }
+      Size mixed = 0; // (spectra of the first file with the filter string of the second)
+      for (const MSSpectrum& s : got) { mixed += s.getMetaValue("filter string").toString().rfind("ITMS", 0) == 0; }
+      TEST_EQUAL(mixed, 0)
+      TEST_EQUAL(got.getNrSpectra(), 0)
+      TEST_EQUAL(error.find("changed while it was being read") != std::string::npos, true)
+    }
+  }
+  file.getOptions() = PeakFileOptions();
+  // a read that is not disturbed reads the archive that is there now
+  PeakMap now;
+  file.load(path, now);
+  TEST_EQUAL(now.getNrSpectra(), 40)
+  ABORT_IF(now.getNrSpectra() != 40)
+  TEST_STRING_EQUAL(now[0].getNativeID(), "other=0")
+  TEST_STRING_EQUAL(now[0].getMetaValue("filter string").toString(), "ITMS + c NSI Full ms 0")
+  std::filesystem::remove(path);
+#endif
 }
 END_SECTION
 
