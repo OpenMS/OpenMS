@@ -408,6 +408,10 @@ namespace OpenMS
         PASEF frame) under the acquisition calibration. Precursor and MS1 peaks then agree as with the acquisition
         calibration. The isolation window (PasefFrameMsMsInfo.IsolationMz and IsolationWidth) keeps its stored limits,
         a setting of the quadrupole; so do the windows of PASEF rows without a precursor and of DIA-PASEF and TSF data.
+        Not moved for an online lock mass state of timsControl (Source "timsTOF"), written during the acquisition:
+        whether timsControl stored the precursor m/z in the acquisition calibration or already in that state is not
+        known (the log says so). With the Bruker SDK and states that cannot be read (see calibration_state), the source
+        of the state the SDK applies is not known, and the precursor m/z are moved.
         The experiment records the choice in the meta value bruker_precursor_mz_calibration (mzML: a userParam of the
         run): the calibration of the precursor m/z, or "acquisition (Precursors table)". false keeps the stored values.
       */

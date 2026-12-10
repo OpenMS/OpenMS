@@ -3659,8 +3659,10 @@ START_SECTION([EXTRA] Config::calibration_state_precursors: the DDA precursor m/
   TempDir tmp;
   const CalibrationStateRun& run = calibrationStateRuns()[0]; // ModelType 1 (MSV000095216)
   // MS1 frame 1 and PASEF frame 2, with calibration state 1 of run. Precursor 1 has the m/z of TOF index run.tofs[3] in
-  // the acquisition calibration as MonoisotopicMz, precursor 2 that of run.tofs[4] as LargestPeakMz only (no charge),
-  // both selected in frame 1 (Parent); the third PASEF row is a window without a precursor.
+  // the acquisition calibration, 2 ppm higher (a third of a TOF step off the TOF grid: the ratio of the state and the
+  // acquisition calibration keeps the offset, converting the rounded TOF index back would lose it), as MonoisotopicMz,
+  // precursor 2 that of run.tofs[4] as LargestPeakMz only (no charge), both selected in frame 1 (Parent); the third
+  // PASEF row is a window without a precursor.
   const std::string d = makeSyntheticTdf(tmp.getPath() + "/dda.d", {{1, 0, '+', 0}, {2, 8, '+', 0}},
     {{1, {{300, run.tofs[3], 1000}}}, {2, {{150, 20000, 100}, {450, 40000, 80}, {650, 60000, 90}}}});
   addCalibrationState(d, run);
@@ -3671,7 +3673,7 @@ START_SECTION([EXTRA] Config::calibration_state_precursors: the DDA precursor m/
     out << x;
     return out.str();
   };
-  const double mono = run.sdk_mz_acquisition[3], largest = run.sdk_mz_acquisition[4];
+  const double mono = run.sdk_mz_acquisition[3] * (1.0 + 2e-6), largest = run.sdk_mz_acquisition[4];
   {
     SqliteConnector conn(d + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
     conn.executeStatement("CREATE TABLE Precursors (Id INTEGER PRIMARY KEY, LargestPeakMz REAL, AverageMz REAL, MonoisotopicMz REAL, "
@@ -3723,7 +3725,7 @@ START_SECTION([EXTRA] Config::calibration_state_precursors: the DDA precursor m/
   ABORT_IF(loaded.precursors.size() != 3)
   TEST_STRING_EQUAL(loaded.mz_calibration, "calibration state 1 (DataAnalysis)")
   TEST_STRING_EQUAL(loaded.precursor_calibration, "calibration state 1 (DataAnalysis)")
-  TEST_REAL_SIMILAR(loaded.precursors.at(first).getMZ(), run.sdk_mz[3])
+  TEST_REAL_SIMILAR(loaded.precursors.at(first).getMZ(), run.sdk_mz[3] * (1.0 + 2e-6))
   TEST_REAL_SIMILAR(loaded.precursors.at(second).getMZ(), run.sdk_mz[4])
   // the isolation windows keep their stored limits, as does the window without a precursor
   const Precursor& p = loaded.precursors.at(first);
@@ -3755,6 +3757,20 @@ START_SECTION([EXTRA] Config::calibration_state_precursors: the DDA precursor m/
   frames.export_mode = BrukerTimsFile::Config::FRAME;
   TEST_STRING_EQUAL(load(frames).precursor_calibration, "")
   testTransformAgainstLoad(d, ms1_only);
+
+  // an online lock mass state of timsControl (Source timsTOF): the peaks follow it, the precursor m/z keep their stored
+  // values (whether timsControl stored them in the state is not known)
+  {
+    SqliteConnector conn(d + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("UPDATE CalibrationState SET Source = 'timsTOF';");
+  }
+  loaded = load(config(-1, true));
+  TEST_EQUAL(loaded.precursors.size(), 3)
+  ABORT_IF(loaded.precursors.size() != 3)
+  TEST_STRING_EQUAL(loaded.mz_calibration, "calibration state 1 (timsTOF)")
+  TEST_STRING_EQUAL(loaded.precursor_calibration, "acquisition (Precursors table)")
+  TEST_REAL_SIMILAR(loaded.precursors.at(first).getMZ(), mono)
+  TEST_REAL_SIMILAR(loaded.precursors.at(second).getMZ(), largest)
   TOLERANCE_RELATIVE(1.0 + 1e-5)
 }
 END_SECTION
