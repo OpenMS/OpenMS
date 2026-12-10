@@ -125,6 +125,7 @@ protected:
     BrukerTimsFile::Config c;
     c.calibration_tolerance = getDoubleOption_("bruker:calibration_tolerance");
     c.calibrate = (getStringOption_("bruker:calibrate") == "true");
+    c.calibration_state = getIntOption_("bruker:calibration_state");
     std::string mode = getStringOption_("bruker:export_mode");
     if (mode == "spectrum") c.export_mode = BrukerTimsFile::Config::SPECTRUM;
     else c.export_mode = BrukerTimsFile::Config::AUTO;
@@ -289,6 +290,13 @@ protected:
     setMinFloat_("bruker:calibration_tolerance", 0.0);
     registerStringOption_("bruker:calibrate", "<toggle>", "false", "Enable m/z recalibration (may fail on some datasets)", false, true);
     setValidStrings_("bruker:calibrate", {"true", "false"});
+    registerIntOption_("bruker:calibration_state", "<id>", -1,
+      "Calibration state of calibration.sqlite in the .d directory, a recalibration by timsControl (online lock mass) "
+      "or later by DataAnalysis, MetaboScape or TASQ, to apply instead of the acquisition calibration: -1 = the latest "
+      "(as the Bruker SDK), 0 = the acquisition calibration, N > 0 = the state with CalibrationState Id N (the log lists "
+      "the states of a run). Applies to the m/z and 1/K0 of the peaks, also of TSF data; the m/z of DDA precursors keeps "
+      "the acquisition calibration (OpenMS issue #11050).", false, true);
+    setMinInt_("bruker:calibration_state", -1);
 #endif
 
     // register peptide indexing parameter (with defaults for this search engine) TODO: check if search engine defaults are needed
