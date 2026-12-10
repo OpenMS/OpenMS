@@ -923,6 +923,7 @@ if(PYOPENMS_USE_PREBUILT)
     PATTERN "*.py"
     PATTERN "*.pyi"
     PATTERN "py.typed"
+    PATTERN "_binding_domains.txt"
     PATTERN "*.so"
     PATTERN "*.dylib"
     PATTERN "*.pyd"

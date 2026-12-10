@@ -214,11 +214,16 @@ def main() -> int:
     opt = parser.parse_args()
 
     if opt.installed:
+        if opt.domains is not None:
+            parser.error("--domains cannot be combined with --installed")
         spec = find_spec("pyopenms")
         if spec is None or spec.origin is None:
             parser.error("pyopenms is not installed")
         package_dir = Path(spec.origin).resolve().parent
-        domains = (package_dir / "_binding_domains.txt").read_text(encoding="ascii").split()
+        inventory = package_dir / "_binding_domains.txt"
+        if not inventory.is_file():
+            parser.error(f"the installed pyopenms domain inventory is missing: {inventory}")
+        domains = inventory.read_text(encoding="ascii").split()
         if not domains:
             parser.error("the installed pyopenms domain inventory is empty")
     else:

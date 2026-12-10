@@ -26,8 +26,11 @@ OPENMS_SYMBOL = re.compile(
 )
 CORE = re.compile(r"(?:lib)?OpenMS(?=[-.])", re.I)
 # The Linux wheel did not bind to independently loaded Zstd, zlib, or OpenSSL 3.
-# Global OpenSSL 1.0.2 did bind weak context imports, but signed S3 reads still
-# used the linked modern API. Report these weak imports by family, not by name.
+# Global OpenSSL 1.0.2 resolved HMAC_CTX_init/cleanup to foreign addresses, but
+# breakpoints on both stayed unhit during signed HTTPS S3 reads: AWS C CAL
+# selected the linked OpenSSL 3 API before trying its legacy fallback.
+# Report weak context imports by family, not by name. Revisit if an AWS C CAL
+# update or a linkage change makes the legacy path selectable in the wheel.
 # Keep rejecting private exports, required imports, and Zstd tracing hooks:
 # a foreign provider of those hooks can actually be called.
 OPTIONAL_ELF_CONTEXT_IMPORT = re.compile(r"^(?:EVP_MD_CTX_|HMAC_CTX_)")

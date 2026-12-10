@@ -15,7 +15,9 @@ Official pip wheels isolate their own native Arrow and S3 dependencies. PyArrow
 is optional and can be installed independently for Python Arrow table conversion;
 it need not match the Arrow C++ version bundled in the wheel. This guarantee
 does not apply to locally built wheels using shared dependencies (such as
-the local macOS Homebrew recipe).
+the local macOS Homebrew recipe) or to source builds that expose their own
+static Arrow symbols. Use an isolated wheel or one ABI-compatible shared Arrow
+runtime when combining pyOpenMS and PyArrow.
 
 In an ABI-compatible shared-Arrow build, such as a Conda environment using
 one Arrow library, pyOpenMS and PyArrow can use the same S3 runtime. OpenMS
@@ -24,7 +26,9 @@ runtime, leave finalization to process exit: shutting it down explicitly
 also ends S3 access for other consumers of that runtime.
 
 Empty Arrow table exports preserve the schema and may have no chunks.
-Importing an empty table with the corresponding export schema is a no-op.
+Importing an empty table is a no-op if its schema has the required columns and
+compatible types and nullability. Columns may be reordered, and optional
+columns may be omitted.
 
 Please see https://pyopenms.readthedocs.io/en/latest/index.html for more information.
 

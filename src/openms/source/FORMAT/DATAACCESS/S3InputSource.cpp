@@ -18,7 +18,6 @@
 
 #ifdef OPENMS_WITH_ARROW_S3
 #include <arrow/buffer.h>
-#include <arrow/filesystem/filesystem.h>
 #include <arrow/filesystem/s3fs.h>
 #include <arrow/io/buffered.h>
 #include <arrow/io/interfaces.h>
@@ -69,20 +68,6 @@ namespace OpenMS
           status = arrow::fs::EnsureS3Initialized();
           return;
         }
-        // The AWS SDK makes its own libcurl handles, with libcurl's built-in CA bundle, which may not exist here (e.g.
-        // in the Linux wheels, see CurlInit::setUpCACertificates()): give its clients the same CA certificates. Arrow
-        // reads them when it makes a client, so before the first one. Arrow cannot be told to clear the built-in bundle:
-        // without a CA bundle file to replace it (SSL_CERT_FILE or a common bundle, see CurlInit::chooseCALocations()),
-        // S3 keeps the missing built-in bundle, also when a CA directory was found (a known limitation).
-        const CurlInit::CALocations& ca = CurlInit::caLocations();
-        if (!ca.use_builtin && (!ca.file.empty() || !ca.directory.empty()))
-        {
-          arrow::fs::FileSystemGlobalOptions global_options;
-          global_options.tls_ca_file_path = ca.file;
-          global_options.tls_ca_dir_path = ca.directory;
-          status = arrow::fs::Initialize(global_options);
-          if (!status.ok()) { return; }
-        }
         status = arrow::fs::InitializeS3(arrow::fs::S3GlobalOptions::Defaults());
         if (!status.ok())
         {
@@ -114,6 +99,8 @@ namespace OpenMS
     // Opens the S3 object @p uri
     std::shared_ptr<arrow::io::RandomAccessFile> openObject(const std::string& uri)
     {
+      // Initialize OpenMS's curl before registering our S3 shutdown handler.
+      const auto& ca = CurlInit::caLocations();
       ensureS3Initialized();
       const std::string name = HTTPInputSource::redactURL(uri); // the URI may hold an access key and secret
       std::string path;
@@ -124,6 +111,13 @@ namespace OpenMS
         OPENMS_LOG_ERROR << "Invalid S3 URI " << name << ": " << HTTPInputSource::redactURLs(options.status().ToString(), uri) << std::endl;
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                          "Invalid S3 URI '" + name + "': " + HTTPInputSource::redactURLs(options.status().ToString(), uri));
+      }
+      // AWS creates its own libcurl handles. Supply OpenMS's CA fallback to this
+      // client only, even when Arrow's S3 runtime belongs to another library.
+      if (!ca.use_builtin)
+      {
+        if (options->tls_ca_file_path.empty()) { options->tls_ca_file_path = ca.file; }
+        if (options->tls_ca_dir_path.empty()) { options->tls_ca_dir_path = ca.directory; }
       }
       auto filesystem = arrow::fs::S3FileSystem::Make(*options);
       if (!filesystem.ok())

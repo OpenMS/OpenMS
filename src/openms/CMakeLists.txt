@@ -479,8 +479,16 @@ if(OPENMS_PYTHON_WHEEL)
   foreach(_arrow_lib IN ITEMS "${OPENMS_ARROW_TARGET}" "${OPENMS_PARQUET_TARGET}"
                               "${OPENMS_ARROW_COMPUTE_TARGET}" "${OPENMS_ARROW_DATASET_TARGET}"
                               "${OPENMS_ARROW_S3_TARGET}")
-    if(_arrow_lib AND NOT _arrow_lib MATCHES "(_static|\\.a)$")
-      message(FATAL_ERROR "The pyOpenMS wheel requires static Arrow libraries, not ${_arrow_lib}.")
+    if(NOT _arrow_lib)
+      continue()
+    endif()
+    if(TARGET "${_arrow_lib}")
+      get_target_property(_arrow_lib_type "${_arrow_lib}" TYPE)
+      if(NOT _arrow_lib_type STREQUAL "STATIC_LIBRARY")
+        message(FATAL_ERROR "The pyOpenMS wheel requires static Arrow libraries, but ${_arrow_lib} has type ${_arrow_lib_type}.")
+      endif()
+    elseif(WIN32 OR NOT _arrow_lib MATCHES "\\.a$")
+      message(FATAL_ERROR "Cannot verify that ${_arrow_lib} is static. Use an Arrow CMake package with a STATIC_LIBRARY target; Windows .lib files may be import libraries.")
     endif()
   endforeach()
 

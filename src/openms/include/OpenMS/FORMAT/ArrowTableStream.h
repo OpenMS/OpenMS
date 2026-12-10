@@ -38,9 +38,9 @@ namespace OpenMS
     reuse the consumed stream. Buffers remain owned by the producer's release
     callbacks.
 
-    Imports add or update data in the destination. An empty table with the
-    corresponding export schema (optionally followed by extra columns) succeeds
-    without modifying the destination.
+    Imports add or update data in the destination. Empty tables succeed without
+    modifying the destination if required columns are present and recognized
+    columns have compatible types and nullability. Columns are matched by name.
 
     @throws Exception::ConversionError if a stream is already consumed or cannot be read,
       or if an export cannot be produced

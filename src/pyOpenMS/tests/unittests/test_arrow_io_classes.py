@@ -289,9 +289,13 @@ class TestFeatureMapArrowZerocopy:
         assert isinstance(table, pa.Table)
         assert table.num_rows == 0
         assert table["rt"].to_pylist() == []
+        table = table.select([name for name in reversed(table.column_names) if name != "width"])
         assert featuremap_import_features_from_arrow(table, feature_map)
         assert feature_map.size() == 2
         assert not featuremap_import_features_from_arrow(table.drop(["rt"]), feature_map)
+        rt = table.schema.field("rt").with_type(pa.string())
+        bad_rt = table.set_column(table.schema.get_field_index("rt"), rt, pa.array([], type=rt.type))
+        assert not featuremap_import_features_from_arrow(bad_rt, feature_map)
         assert feature_map.size() == 2
 
     def test_empty_psm_round_trip(self, feature_map):
@@ -368,9 +372,12 @@ class TestConsensusMapArrowZerocopy:
     def test_empty_psm_round_trip(self, consensus_map):
         table = consensusmap_psms_to_arrow(oms.ConsensusMap())
         assert table.num_rows == 0
+        table = table.select(["score_type", "consensus_feature_unique_id", "peptide_identification_index",
+                              "precursor_charge", "score"])
         assert consensusmap_import_psms_from_arrow(table, consensus_map)
         assert len(consensus_map[0].getPeptideIdentifications()) == 1
         assert not consensusmap_import_psms_from_arrow(table.drop(["consensus_feature_unique_id"]), consensus_map)
+        assert not consensusmap_import_psms_from_arrow(table.drop(["score"]), consensus_map)
 
 
 # ---------------------------------------------------------------------------
