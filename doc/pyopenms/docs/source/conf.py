@@ -51,7 +51,7 @@ nitpick_ignore = []
 nitpick_ignore_regex = [
     (
         "py:class",
-        r"(collections\.abc|typing|enum|os|ctypes|numpy|pandas|pyarrow|matplotlib)\..*",
+        r"(collections\.abc|typing|enum|os|pathlib|ctypes|numpy|pandas|pyarrow|matplotlib)\..*",
     ),
 ]
 
