@@ -736,9 +736,11 @@ namespace OpenMS
     }
 
     /// The number of threads that decode spectra in parallel: the OpenMP threads of the calling thread, but no more
-    /// than the limit on open files allows. Every reader keeps the archive and its Parquet members open (about five
-    /// descriptors each), so on a machine with hundreds of cores a reader per thread exceeds the usual soft limit of
-    /// 1,024 descriptors; the readers are bounded by that limit, with room for the files the process has open already.
+    /// than the limit on open files allows. Every per-thread reader keeps its peak members open (a descriptor each:
+    /// the data member and, for a profile archive, the centroid one; the metadata members it does not keep), so on a
+    /// machine with hundreds of cores a reader per thread can still exceed a low soft limit (macOS: 256); the readers
+    /// are bounded by that limit, with room for the files the process has open already (including the shared
+    /// reader's metadata members).
     int readerThreads()
     {
       int n = 1;
@@ -749,7 +751,7 @@ namespace OpenMS
       struct rlimit limit;
       if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY)
       {
-        const rlim_t per_reader = 8, reserved = 128;
+        const rlim_t per_reader = 4, reserved = 128; // (2 held, 2 to spare)
         const rlim_t budget = limit.rlim_cur > reserved + per_reader ? (limit.rlim_cur - reserved) / per_reader : 1;
         if (budget < static_cast<rlim_t>(n)) { n = static_cast<int>(budget); }
       }

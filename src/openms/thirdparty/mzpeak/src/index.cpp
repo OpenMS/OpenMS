@@ -151,21 +151,29 @@ Spectra Index::spectra(MetadataDetail detail, SpectraParts parts, SpectraSource 
     }
   }
 
+  // The metadata members, opened on first use: a reader with all its parts
+  // opens them now; one that keeps only the peak members (OpenMS change) opens
+  // them only to build a map the archive does not hold yet, and closes them
+  // after.
   std::unique_ptr<Metadata::Table> meta = nullptr;
-  if (meta_file) {
-    meta = std::make_unique<Metadata::Table>(manager_->parquet(*meta_file));
+  const auto table = [&]() -> Metadata::Table* {
+    if (!meta && meta_file) {
+      meta = std::make_unique<Metadata::Table>(manager_->parquet(*meta_file));
 
-    // Newer writers put each metadata facet in its own file; attach them so the
-    // reader can join them by source_index.  Older writers have none of these.
-    for (const auto& file : manager_->files()) {
-      if (file.entity_type().type() != Schema::EntityType::Spectrum) continue;
-      if (file.data_kind().type() == Scans ||
-          file.data_kind().type() == Precursors ||
-          file.data_kind().type() == SelectedIons) {
-        meta->add_facet(file.data_kind().type().value(), manager_->parquet(file));
+      // Newer writers put each metadata facet in its own file; attach them so
+      // the reader can join them by source_index.  Older writers have none.
+      for (const auto& file : manager_->files()) {
+        if (file.entity_type().type() != Schema::EntityType::Spectrum) continue;
+        if (file.data_kind().type() == Scans ||
+            file.data_kind().type() == Precursors ||
+            file.data_kind().type() == SelectedIons) {
+          meta->add_facet(file.data_kind().type().value(), manager_->parquet(file));
+        }
       }
     }
-  }
+    return meta.get();
+  };
+  if (parts == SpectraParts::All) table();
 
   // Read the descriptive metadata through the archive's cache, so a second
   // Spectra over this Index -- the per-thread reader the library's own thread
@@ -174,26 +182,26 @@ Spectra Index::spectra(MetadataDetail detail, SpectraParts parts, SpectraSource 
   // that go past the cached map.
   //
   // Minimal falls back to Lean, shared under Lean, for an archive it cannot
-  // hold (Manager caches that verdict too).
+  // hold (Manager caches that verdict too).  The builds run here, under the
+  // Manager's lock, so they may take the table by reference.
   std::shared_ptr<const Spectra::MetadataMap> md;
   std::shared_ptr<const Spectra::MinimalMetadataMap> minimal;
-  if (meta) {
-    Metadata::Table* table = meta.get();
+  if (meta_file) {
     if (detail == MetadataDetail::Minimal) {
       minimal = manager_->minimal_spectrum_metadata(
-          [table] { return table->read_minimal_spectrum_metadata(); });
+          [&table] { return table()->read_minimal_spectrum_metadata(); });
     }
     if (!minimal) {
       const MetadataDetail d =
           detail == MetadataDetail::Minimal ? MetadataDetail::Lean : detail;
       md = manager_->spectrum_metadata(
-          d, [table, d] { return table->read_spectrum_metadata(d); });
+          d, [&table, d] { return table()->read_spectrum_metadata(d); });
     }
   }
 
   // (OpenMS change) Nothing reads the Table after the map is built but a
   // Spectra without a map (none here); a reader that only decodes peaks
-  // closes the metadata members now.
+  // closes the metadata members now, if the build above opened them.
   if (parts == SpectraParts::NoMetadataHandles) meta.reset();
 
   std::unique_ptr<Data::Signals> data =
