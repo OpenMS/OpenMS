@@ -8,6 +8,7 @@ directory of this repository.
 
 #pragma once
 
+#include <future>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -146,6 +147,10 @@ public:
    * has no spectrum metadata.
    */
   std::shared_ptr<const SpectrumExtras> spectrum_extras() const;
+
+  /// (OpenMS change) The same, read on a thread of its own: the first call
+  /// starts the read, get() waits for it (and throws its error).
+  std::shared_future<std::shared_ptr<const SpectrumExtras>> spectrum_extras_async() const;
 
   /**
    * TOF -> m/z calibration declared by this archive, for the Bruker TDF

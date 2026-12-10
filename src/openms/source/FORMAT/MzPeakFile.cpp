@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -51,6 +52,9 @@
 #endif
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/resource.h>
+#endif
+#if defined(__GLIBC__)
+#include <malloc.h>
 #endif
 #endif
 
@@ -191,10 +195,17 @@ namespace OpenMS
 
     /// Hands the decoded Parquet buffers back to the system when the index and the readers declared after it are gone.
     /// The library's process-wide decode pool otherwise keeps the buffers of its recent peak (up to the row group
-    /// cache's budget of 1 GiB) until a later read.
+    /// cache's budget of 1 GiB) until a later read. On glibc, the heap freed by the metadata (many small records and
+    /// strings, which glibc keeps in its arenas) is returned as well.
     struct ReleaseDecodeBuffers
     {
-      ~ReleaseDecodeBuffers() { MzPeak::Util::decode_pool().ReleaseUnused(); }
+      ~ReleaseDecodeBuffers()
+      {
+        MzPeak::Util::decode_pool().ReleaseUnused();
+#if defined(__GLIBC__)
+        malloc_trim(0);
+#endif
+      }
     };
 
     /// How often the progress is updated (spectra)
@@ -763,15 +774,19 @@ namespace OpenMS
     ///
     /// The map is the library's MetadataDetail::Deferred one: what selecting and decoding spectra needs, read before
     /// the first spectrum. The rest of each spectrum's metadata (its CV parameters, the scan's filter string, the
-    /// precursors' activation) is read with the first batch, for all spectra at once (MzPeak::SpectrumExtras), and
-    /// copied into each spectrum's record by the thread that decodes it: the record is then the one
-    /// MetadataDetail::Full gives.
+    /// precursors' activation) is read for all spectra at once (MzPeak::SpectrumExtras) on a thread of the library's,
+    /// started when the map is built and waited for by the first batch, and copied into each spectrum's record by
+    /// the thread that decodes it: the record is then the one MetadataDetail::Full gives.
     class SpectraReader
     {
     public:
       SpectraReader(const MzPeak::Index& index, const PeakFileOptions& options) :
         index_(index), options_(options), spectra_(index.spectra(MzPeak::MetadataDetail::Deferred)), map_(spectra_.metadata_map())
       {
+        // the rest of the metadata, read beside whatever comes before the first batch; the buffers of the map's
+        // read go back to the system now, not with the next one
+        extras_future_ = index_.spectrum_extras_async();
+        MzPeak::Util::decode_pool().ReleaseUnused();
         // the spectra the scan-level options keep, from the metadata map alone (without one, all of them)
         const Size n = spectra_.size();
         if (!options_.hasMSLevels() && !options_.hasRTRange() && !options_.hasPrecursorMZRange())
@@ -804,13 +819,14 @@ namespace OpenMS
         {
           try
           {
-            extras_ = index_.spectrum_extras();
+            extras_ = extras_future_.get();
           }
           catch (const std::exception& e)
           {
             throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("error reading mzPeak spectrum metadata: ") + e.what());
           }
           extras_read_ = true;
+          MzPeak::Util::decode_pool().ReleaseUnused(); // (the buffers of that read)
         }
         std::exception_ptr error;      // the first error (written under the critical section below)
         std::atomic<bool> failed{false}; // whether one happened (read by every thread without a lock)
@@ -937,7 +953,8 @@ namespace OpenMS
       std::shared_ptr<const MzPeak::Spectra::MetadataMap> map_; ///< the archive's metadata map (immutable, shared)
       std::vector<Size> kept_;
       std::vector<std::unique_ptr<MzPeak::Spectra>> readers_; ///< by OpenMP thread number; made on first use
-      std::shared_ptr<const MzPeak::SpectrumExtras> extras_; ///< the rest of the metadata (read with the first batch)
+      std::shared_future<std::shared_ptr<const MzPeak::SpectrumExtras>> extras_future_; ///< its read (started by the constructor)
+      std::shared_ptr<const MzPeak::SpectrumExtras> extras_; ///< the rest of the metadata (waited for by the first batch)
       bool extras_read_ = false;
     };
 

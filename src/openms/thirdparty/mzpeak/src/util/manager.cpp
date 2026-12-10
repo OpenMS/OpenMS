@@ -214,12 +214,21 @@ Manager::minimal_spectrum_metadata(
 }
 
 /******************************************************************************/
-std::shared_ptr<const SpectrumExtras> Manager::spectrum_extras(
-    const std::function<std::shared_ptr<const SpectrumExtras>()>& build) const
+Manager::~Manager()
 {
-  // Locked across the build for the reason spectrum_metadata() gives.
+  if (spectrum_extras_.valid()) spectrum_extras_.wait();
+}
+
+/******************************************************************************/
+std::shared_future<std::shared_ptr<const SpectrumExtras>>
+Manager::spectrum_extras(std::function<std::shared_ptr<const SpectrumExtras>()> build) const
+{
+  // Made under the lock, so that one read serves every caller; waited for by
+  // the callers, outside it.  A plain thread (std::async), not an OpenMP task
+  // or Arrow's pool: the callers' OpenMP teams may be busy, or waiting for it.
   std::lock_guard<std::mutex> guard(spectrum_extras_mutex_);
-  if (!spectrum_extras_) spectrum_extras_ = build();
+  if (!spectrum_extras_.valid())
+    spectrum_extras_ = std::async(std::launch::async, std::move(build)).share();
   return spectrum_extras_;
 }
 

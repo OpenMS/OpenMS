@@ -202,6 +202,13 @@ Spectra Index::spectra(MetadataDetail detail, SpectraSource source) const
 /******************************************************************************/
 std::shared_ptr<const SpectrumExtras> Index::spectrum_extras() const
 {
+  return spectrum_extras_async().get();
+}
+
+/******************************************************************************/
+std::shared_future<std::shared_ptr<const SpectrumExtras>>
+Index::spectrum_extras_async() const
+{
   using enum Schema::DataKind::Type;
   // The members spectra() reads the metadata map from: the first metadata
   // member and the facet members.
@@ -213,14 +220,21 @@ std::shared_ptr<const SpectrumExtras> Index::spectrum_extras() const
       break;
     }
   }
-  if (!meta_file) return nullptr;
-  return manager_->spectrum_extras([this, meta_file] {
-    Metadata::Table meta(manager_->parquet(*meta_file));
-    for (const auto& file : manager_->files()) {
+  if (!meta_file) {
+    std::promise<std::shared_ptr<const SpectrumExtras>> none;
+    none.set_value(nullptr);
+    return none.get_future().share();
+  }
+  // Through the Manager alone (not this Index, which may go first): the
+  // Manager waits for the read when it goes, and meta_file is one of its files.
+  const Util::Manager* manager = manager_.get();
+  return manager_->spectrum_extras([manager, meta_file] {
+    Metadata::Table meta(manager->parquet(*meta_file));
+    for (const auto& file : manager->files()) {
       if (file.entity_type().type() != Schema::EntityType::Spectrum) continue;
       if (file.data_kind().type() == Scans || file.data_kind().type() == Precursors ||
           file.data_kind().type() == SelectedIons) {
-        meta.add_facet(file.data_kind().type().value(), manager_->parquet(file));
+        meta.add_facet(file.data_kind().type().value(), manager->parquet(file));
       }
     }
     return meta.read_spectrum_extras();

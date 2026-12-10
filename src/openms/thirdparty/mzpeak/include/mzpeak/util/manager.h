@@ -9,6 +9,7 @@ directory of this repository.
 #pragma once
 
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -39,6 +40,10 @@ class Manager final {
 public:
   /// Constructor.
   Manager(std::unique_ptr<MzPeak::IO::Archive>);
+
+  /// Waits for a SpectrumExtras read still running (see spectrum_extras()),
+  /// which reads through this Manager.
+  ~Manager();
 
   /**
    * Return a vector of files that are located in the mzPeak archive.
@@ -130,11 +135,14 @@ public:
       const std::function<std::optional<MinimalSpectrumMetadataMap>()>& build) const;
 
   /// (OpenMS change) The Full-only columns of the MetadataDetail::Deferred
-  /// map (SpectrumExtras), read with @p build on first request and shared from
-  /// there on.  Thread-safe, as spectrum_metadata(); its own lock, so a build
-  /// of the one does not wait for the other.
-  std::shared_ptr<const SpectrumExtras>
-  spectrum_extras(const std::function<std::shared_ptr<const SpectrumExtras>()>& build) const;
+  /// map (SpectrumExtras), read with @p build on a thread of its own, started
+  /// by the first request and shared from there on: a caller starts the read
+  /// early and waits for it (get()) only when it needs the result.  @p build
+  /// must read through this Manager only (the Manager outlives the read: its
+  /// destructor waits for it).  Thread-safe: the future is made under a lock
+  /// of its own, and waited for outside it.
+  std::shared_future<std::shared_ptr<const SpectrumExtras>>
+  spectrum_extras(std::function<std::shared_ptr<const SpectrumExtras>()> build) const;
 
 private:
   std::shared_ptr<MzPeak::IO::Archive> archive_;
@@ -158,13 +166,16 @@ private:
   mutable std::optional<std::shared_ptr<const MinimalSpectrumMetadataMap>>
       minimal_spectrum_metadata_;
   mutable std::mutex spectrum_metadata_mutex_;
-  mutable std::shared_ptr<const SpectrumExtras> spectrum_extras_;
   mutable std::mutex spectrum_extras_mutex_;
 
   // Each member's parsed Parquet footer, by file name, from the first Parquet
   // opened over it; see parquet().  Mutable for the same reason as above.
   mutable std::map<std::string, Parquet::file_metadata_t, std::less<>> footers_;
   mutable std::mutex footers_mutex_;
+
+  // Declared LAST, so that it goes first: the read reads through the members
+  // above (see ~Manager()).
+  mutable std::shared_future<std::shared_ptr<const SpectrumExtras>> spectrum_extras_;
 };
 
 } // namespace MzPeak::Util
