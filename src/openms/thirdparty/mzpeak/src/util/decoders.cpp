@@ -17,21 +17,28 @@ std::size_t guess_array_length(const Schema::Column& column,
 {
   std::optional<Numpress::Type> numpress = column.second->possibly_numpress();
 
-  auto count =
-      [&numpress](const std::shared_ptr<arrow::Array>& nums) -> std::size_t {
+  auto count = [&numpress](int64_t length) -> std::size_t {
     if (numpress.has_value()) {
-      return Numpress::decoding_space_needed(nums->length(), numpress.value());
+      return Numpress::decoding_space_needed(length, numpress.value());
     } else {
-      return static_cast<std::size_t>(nums->length());
+      return static_cast<std::size_t>(length);
     }
   };
 
+  // The length value_slice() would give each element, without building the
+  // slice (OpenMS local change: an ArrayData and an Array per chunk).
   auto for_list = [&]<typename T>(const std::shared_ptr<T>& list) -> std::size_t {
     std::size_t size = {};
+    const int64_t values = list->values()->length();
 
     for (int64_t index : std::views::iota(0, list->length())) {
       if (list->IsValid(index)) {
-        size += count(list->value_slice(index));
+        const int64_t offset = list->value_offset(index);
+        if (offset >= 0 && offset <= values) {
+          size += count(std::min<int64_t>(values - offset, list->value_length(index)));
+        } else {
+          size += count(list->value_slice(index)->length());
+        }
       }
     }
 
@@ -51,7 +58,7 @@ std::size_t guess_array_length(const Schema::Column& column,
   } else if (type == arrow::Type::LARGE_LIST_VIEW) {
     return for_list(std::static_pointer_cast<arrow::LargeListViewArray>(ary));
   } else {
-    return count(ary);
+    return count(ary->length());
   }
 }
 

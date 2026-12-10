@@ -793,6 +793,48 @@ START_SECTION([EXTRA] a file of the reference implementation)
 }
 END_SECTION
 
+START_SECTION([EXTRA] the chunked layout of the reference implementation)
+{
+  // MzPeakFile_small_chunked.mzpeak: test/files/small.chunked.mzpeak of https://github.com/okohlbacher/mzpeak-openms,
+  // the chunked twin of MzPeakFile_small.mzpeak: m/z delta encoded in chunks with null marking, intensities with nulls
+  // read as zero. m/z chunks with nulls take the decoder's Arrow path (null marking maps the decoded chunk first); all
+  // other chunks, intensity chunks with nulls included, are read from the Arrow buffers directly. Both paths must give
+  // the peaks of the point layout: exactly, except the m/z the null
+  // marking reconstructs for a zero-intensity point, which depends on where the chunks end (16 points of the file,
+  // up to 4e-6 off).
+  PeakMap point, chunked;
+  MzPeakFile file;
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_small.mzpeak"), point);
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_small_chunked.mzpeak"), chunked);
+  TEST_EQUAL(chunked.getNrSpectra(), 48)
+  ABORT_IF(chunked.getNrSpectra() != point.getNrSpectra())
+  Size peaks = 0, differ = 0, reconstructed = 0;
+  for (Size i = 0; i < point.getNrSpectra(); ++i)
+  {
+    TEST_EQUAL(chunked[i].size(), point[i].size())
+    if (chunked[i].size() != point[i].size()) { continue; }
+    for (Size k = 0; k < point[i].size(); ++k)
+    {
+      const Peak1D& c = chunked[i][k];
+      const Peak1D& p = point[i][k];
+      ++peaks;
+      if (c.getIntensity() != p.getIntensity() || (p.getIntensity() != 0 && c.getMZ() != p.getMZ()))
+      {
+        ++differ;
+      }
+      else if (c.getMZ() != p.getMZ())
+      {
+        ++reconstructed;
+        TEST_REAL_SIMILAR(c.getMZ(), p.getMZ())
+      }
+    }
+  }
+  TEST_EQUAL(peaks, 243054)
+  TEST_EQUAL(differ, 0)
+  TEST_EQUAL(reconstructed, 16)
+}
+END_SECTION
+
 #endif // WITH_MZPEAK
 
 /////////////////////////////////////////////////////////////

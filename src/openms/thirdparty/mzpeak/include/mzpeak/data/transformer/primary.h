@@ -44,6 +44,14 @@ public:
    */
   result_type operator()(int64_t, const std::shared_ptr<arrow::Array>&) const;
 
+  /**
+   * What operator() does to the `index`-th chunk, for the decoder to do
+   * on the raw values (OpenMS local change): no compression and delta
+   * encoding.  `std::nullopt` for Numpress, which needs the chunk as an
+   * Arrow array, and for the chunks operator() rejects.
+   */
+  std::optional<Util::Decoders::RawStep<T>> raw_step(int64_t index) const;
+
 private:
   std::string dim_name_;
   std::vector<Schema::PSI::ChunkEncoding> chunk_encoding_;
@@ -182,6 +190,27 @@ Decoder<T>::operator()(int64_t index, const std::shared_ptr<arrow::Array>& src) 
   }
 
   std::unreachable();
+}
+
+/******************************************************************************/
+template <Util::supported_type T>
+std::optional<Util::Decoders::RawStep<T>> Decoder<T>::raw_step(int64_t index) const
+{
+  using Step = Util::Decoders::RawStep<T>;
+
+  if (index < 0 || static_cast<std::size_t>(index) >= chunk_encoding_.size()) {
+    return std::nullopt;
+  }
+
+  const std::optional<Schema::PSI::ChunkEncoding::Type> type =
+      chunk_encoding_[index].type();
+  if (type == Schema::PSI::ChunkEncoding::Type::NoCompression) {
+    return Step{Step::Kind::Prepend, chunk_start_[index]};
+  } else if (type == Schema::PSI::ChunkEncoding::Type::Delta) {
+    return Step{Step::Kind::Delta, chunk_start_[index]};
+  } else {
+    return std::nullopt;
+  }
 }
 
 } // namespace MzPeak::Data::Transformer::Primary
