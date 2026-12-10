@@ -61,13 +61,15 @@ namespace OpenMS
   // =====================================================================
   Param ProSEAlgorithm::fragmentIndexParameters_(bool electron_ions) const
   {
-    // Only the parameters the FragmentIndex defines, with ProSE's values (ProSE shares them under the same
-    // names, see FragmentIndex::restrictSearchParameters()). ProSE's other parameters (calibration, rescoring,
-    // PeptDeep, ...) are its own: passed on, each FragmentIndex::setParameters() warned about every one of
-    // them as unknown, for every index built (several per spectrum file).
+    // Only the parameters the FragmentIndex defines, with ProSE's values: ProSE defines every one of them in the
+    // same way, except fragmentIndexParametersNotShared(), which are set below (checked in the constructor,
+    // FragmentIndex::checkSharedParameters()). ProSE's other parameters (calibration, rescoring, PeptDeep, ...)
+    // are its own: passed on, each FragmentIndex::setParameters() warned about every one of them as unknown, for
+    // every index built (several per spectrum file).
     static const Param fragment_index_defaults = FragmentIndex().getDefaults();
     Param p = fragment_index_defaults;
     p.updateExisting(getParameters());
+    // The parameters of fragmentIndexParametersNotShared():
     // FragmentIndex has its own boolean 'decoys' flag {true,false}; ProSE's enum
     // value (auto/generate/ignore) would fail its validation. ProSE builds the
     // decoy-augmented database itself, so the FragmentIndex must never generate.
