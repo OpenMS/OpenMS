@@ -492,6 +492,8 @@ namespace OpenMS
         y = simde_mm_or_si128(y, simde_mm_cmpeq_epi8(s, w3));
         x = simde_mm_or_si128(x, y);
         const int ws_mask = simde_mm_movemask_epi8(x);
+        // invert the int mask before truncating it to 16 bits (truncating first and then inverting is
+        // not the same: the upper bits would become set)
         const auto hits = static_cast<uint16_t>(find_ws ? ws_mask : ~ws_mask);
         if (hits != 0)
         {
