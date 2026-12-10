@@ -192,10 +192,7 @@ namespace OpenMS
     ///@}
 
     /// Equality operator
-    bool operator==(const MobilityPeak2D & rhs) const
-    {
-      return std::tie(intensity_, position_) == std::tie(rhs.intensity_, rhs.position_);
-    }
+    bool operator==(const MobilityPeak2D & rhs) const = default;
 
     /// Equality operator
     bool operator!=(const MobilityPeak2D& rhs) const
@@ -305,8 +302,6 @@ namespace OpenMS
       }
     };
     ///@}
-
-    friend OPENMS_DLLAPI std::ostream & operator<<(std::ostream & os, const MobilityPeak2D & point);
 
 protected:
     /// The data point position
