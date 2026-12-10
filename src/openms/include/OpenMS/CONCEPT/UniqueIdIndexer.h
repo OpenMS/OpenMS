@@ -11,17 +11,8 @@
 #include <OpenMS/CONCEPT/UniqueIdInterface.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
-#ifdef _MSC_VER // disable some BOOST warnings that distract from ours
-#   pragma warning( push ) // save warning state
-#   pragma warning( disable : 4396 )
-#endif
-
 #include <unordered_map>
 #include <sstream>
-
-#ifdef _MSC_VER
-#   pragma warning( pop )  // restore old warning state
-#endif
 
 
 namespace OpenMS
@@ -30,8 +21,8 @@ namespace OpenMS
 /**@brief A base class for containers with elements derived from UniqueIdInterface.
  * This adds functionality to convert a unique id into an index into the container.
  * 
- * The derived class needs a data member called @p data_ which holds the actual elements derived from UniqueIdInterface.
- * This is classical CRTP with the additional requirement that the derived class needs to declare a .getData() member function.
+ * This is classical CRTP with the additional requirement that the derived class needs to declare a .getData() member function,
+ * which returns the container holding the actual elements derived from UniqueIdInterface.
  *
  * See FeatureMap and ConsensusMap for living examples.
  * The RandomAccessContainer returned by .getData() must support operator[], at(), and size().
@@ -60,28 +51,15 @@ public:
     Size
     uniqueIdToIndex(UInt64 unique_id) const
     {
-      Size index;
-      try
+      const auto& base = getBase_();
+      auto it = uniqueid_to_index_.find(unique_id);
+      if (it != uniqueid_to_index_.end() && it->second < base.size() && base[it->second].getUniqueId() == unique_id)
       {
-        index = uniqueid_to_index_.at(unique_id);
-        if (getBase_().at(index).getUniqueId() != unique_id)
-        {
-          throw std::out_of_range("unique_id_to_index_");
-        }
+        return it->second;
       }
-      catch (std::out_of_range &)
-      {
-        try
-        {
-          this->updateUniqueIdToIndex();
-          index = uniqueid_to_index_.at(unique_id);
-        }
-        catch (std::out_of_range &)
-        {
-          index = -1;   // which means: invalid
-        }
-      }
-      return index;
+      updateUniqueIdToIndex();
+      it = uniqueid_to_index_.find(unique_id);
+      return it == uniqueid_to_index_.end() ? Size(-1) : it->second; // Size(-1) means: invalid
     }
 
     /**@brief Updates the hash map from unique id to index.
@@ -91,39 +69,27 @@ public:
     void
     updateUniqueIdToIndex() const
     {
+      const auto& base = getBase_();
       Size num_valid_unique_id = 0;
-      // add or update unique id of existing features
-      for (Size index = 0; index < getBase_().size(); ++index)
+      // rebuild from scratch; for duplicate unique ids the last index wins
+      uniqueid_to_index_.clear();
+      for (Size index = 0; index < base.size(); ++index)
       {
-        UInt64 unique_id = getBase_()[index].getUniqueId();
+        UInt64 unique_id = base[index].getUniqueId();
         if (UniqueIdInterface::isValid(unique_id))
         {
           uniqueid_to_index_[unique_id] = index;
           ++num_valid_unique_id;
         }
       }
-      // remove invalid or outdated entries
-      uniqueid_to_index_.erase(UniqueIdInterface::INVALID);
-      for (UniqueIdMap::iterator iter = uniqueid_to_index_.begin(); iter != uniqueid_to_index_.end(); /* see loop */)
-      {
-        if (iter->second >= getBase_().size() || getBase_()[iter->second].getUniqueId() != iter->first)
-        {
-          iter = uniqueid_to_index_.erase(iter);
-        }
-        else
-        {
-          ++iter;
-        }
-      }
       if (uniqueid_to_index_.size() != num_valid_unique_id)
       {
         std::stringstream ss;
-        ss << "Duplicate valid unique ids detected!   RandomAccessContainer has size()==" << getBase_().size();
+        ss << "Duplicate valid unique ids detected!   RandomAccessContainer has size()==" << base.size();
         ss << ", num_valid_unique_id==" << num_valid_unique_id;
         ss << ", uniqueid_to_index_.size()==" << uniqueid_to_index_.size();
         throw Exception::Postcondition(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, ss.str());
       }
-      return;
     }
 
     /**
@@ -142,30 +108,21 @@ public:
     Size
     resolveUniqueIdConflicts()
     {
+      auto& base = getBase_();
       Size invalid_uids(0);
       uniqueid_to_index_.clear();
       // add unique id of existing features
-      for (Size index = 0; index < getBase_().size(); ++index)
+      for (Size index = 0; index < base.size(); ++index)
       {
-        UInt64 unique_id = getBase_()[index].getUniqueId();
-        if (!UniqueIdInterface::isValid(unique_id))
+        auto& element = base[index];
+        element.ensureUniqueId();
+        // on a double entry, assign a new UID until it is unique
+        while (!uniqueid_to_index_.try_emplace(element.getUniqueId(), index).second)
         {
-          getBase_()[index].ensureUniqueId();
-          unique_id = getBase_()[index].getUniqueId();
-        }
-
-        // see if UID already present
-        while (uniqueid_to_index_.contains(unique_id)) // double entry!
-        {
-          getBase_()[index].setUniqueId();
-          unique_id = getBase_()[index].getUniqueId();
+          element.setUniqueId();
           ++invalid_uids;
         }
-
-        uniqueid_to_index_[unique_id] = index;
-
       }
-
       return invalid_uids;
     }
 
@@ -176,13 +133,12 @@ public:
     void
     swap(UniqueIdIndexer & rhs)
     {
-      std::swap(uniqueid_to_index_, rhs.uniqueid_to_index_);
-      return;
+      uniqueid_to_index_.swap(rhs.uniqueid_to_index_);
     }
 
 protected:
 
-    /**@brief A little helper to get access to the base (!) class RandomAccessContainer.
+    /**@brief A little helper to get access to the RandomAccessContainer of the derived class (via getData()).
      */
     const auto& getBase_() const
     {
@@ -190,7 +146,7 @@ protected:
       return derived.getData();
     }
 
-    /**@brief A little helper to get access to the base (!) class RandomAccessContainer.
+    /**@brief A little helper to get access to the RandomAccessContainer of the derived class (via getData()).
      */
     auto& getBase_()
     {
