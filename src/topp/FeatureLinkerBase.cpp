@@ -18,6 +18,7 @@
 
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 
+#include <exception>
 #include <iomanip>     // setw
 
 using namespace OpenMS;
@@ -131,16 +132,55 @@ protected:
       param.setLoadConvexHull(false);
       f.setFeatOptions(param);
 
-      Size progress = 0;
       setLogType(ProgressLogger::CMD);
       startProgress(0, ins.size(), "reading input");
+      vector<std::exception_ptr> errors(ins.size());
+#pragma omp parallel for schedule(dynamic, 1)
+      for (SignedSize i = 0; i < SignedSize(ins.size()); ++i)
+      {
+        try
+        {
+          f.loadFeatures(ins[i], maps[i], {FileTypes::FEATUREXML, FileTypes::FEATUREPARQUET});
+          // to save memory, remove convex hulls, subordinates:
+          for (Feature& ft : maps[i])
+          {
+            std::string adduct;
+            std::string group;
+            //exception: addduct information
+            if (ft.metaValueExists(Constants::UserParam::DC_CHARGE_ADDUCTS))
+            {
+              adduct = ft.getMetaValue(Constants::UserParam::DC_CHARGE_ADDUCTS).toString();
+            }
+            if (ft.metaValueExists(Constants::UserParam::ADDUCT_GROUP))
+            {
+              group = ft.getMetaValue(Constants::UserParam::ADDUCT_GROUP).toString();
+            }
+            ft.getSubordinates().clear();
+            ft.getConvexHulls().clear();
+            ft.clearMetaInfo();
+            if (!adduct.empty())
+            {
+              ft.setMetaValue(Constants::UserParam::DC_CHARGE_ADDUCTS, adduct);
+            }
+            if (!group.empty())
+            {
+              ft.setMetaValue("Group", group);
+            }
+          }
+          maps[i].shrink_to_fit();
+          maps[i].updateRanges();
+        }
+        catch (...) { errors[i] = std::current_exception(); }
+#pragma omp critical (FeatureLinkerBase_progress)
+        nextProgress();
+      }
+      endProgress();
+      for (const std::exception_ptr& error : errors) { if (error) { std::rethrow_exception(error); } }
+
       for (Size i = 0; i < ins.size(); ++i)
       {
-        FeatureMap tmp;
-        f.loadFeatures(ins[i], tmp, {FileTypes::FEATUREXML, FileTypes::FEATUREPARQUET});
-
         StringList ms_runs;
-        tmp.getPrimaryMSRunPath(ms_runs);
+        maps[i].getPrimaryMSRunPath(ms_runs);
 
         // associate mzML file with map i in consensusXML
         if (ms_runs.size() > 1 || ms_runs.empty())
@@ -153,46 +193,12 @@ protected:
         {
           out_map.getColumnHeaders()[i].filename = ms_runs.front();
         }
-        out_map.getColumnHeaders()[i].size = tmp.size();
-        out_map.getColumnHeaders()[i].unique_id = tmp.getUniqueId();
+        out_map.getColumnHeaders()[i].size = maps[i].size();
+        out_map.getColumnHeaders()[i].unique_id = maps[i].getUniqueId();
 
         // copy over information on the primary MS run
         ms_run_locations.insert(ms_run_locations.end(), ms_runs.begin(), ms_runs.end());
-
-        // to save memory, remove convex hulls, subordinates:
-        for (Feature& ft : tmp)
-        {
-          std::string adduct;
-          std::string group;
-          //exception: addduct information
-          if (ft.metaValueExists(Constants::UserParam::DC_CHARGE_ADDUCTS))
-          {
-            adduct = ft.getMetaValue(Constants::UserParam::DC_CHARGE_ADDUCTS).toString();
-          }
-          if (ft.metaValueExists(Constants::UserParam::ADDUCT_GROUP))
-          {
-            group = ft.getMetaValue(Constants::UserParam::ADDUCT_GROUP).toString();
-          }
-          ft.getSubordinates().clear();
-          ft.getConvexHulls().clear();
-          ft.clearMetaInfo();
-          if (!adduct.empty())
-          {
-            ft.setMetaValue(Constants::UserParam::DC_CHARGE_ADDUCTS, adduct);
-          }
-          if (!group.empty())
-          {
-            ft.setMetaValue("Group", group);
-          }
-
-        }
-
-        maps[i] = tmp;
-        maps[i].updateRanges();
-
-        setProgress(progress++);
       }
-      endProgress();
 
       // exception for "labeled" algorithms: copy file descriptions
       if (labeled)
