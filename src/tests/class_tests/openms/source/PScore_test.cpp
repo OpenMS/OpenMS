@@ -8,7 +8,6 @@
 
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
-#include <OpenMS/FORMAT/DTAFile.h>
 
 ///////////////////////////
 #include <OpenMS/ANALYSIS/ID/PScore.h>
@@ -21,6 +20,38 @@
 
 using namespace OpenMS;
 using namespace std;
+
+// MS2 spectrum (m/z, intensity) used by the peak level and PScore tests
+PeakSpectrum createTestSpectrum()
+{
+  return PeakSpectrum{
+    {139.42, 318.52},
+    {149.93, 61870.99},
+    {169.65, 62074.22},
+    {189.30, 53737.85},
+    {202.28, 49410.25},
+    {207.82, 17038.71},
+    {219.72, 73629.98},
+    {230.02, 47218.89},
+    {231.51, 89935.22},
+    {263.88, 81685.67},
+    {318.38, 11876.49},
+    {362.22, 91984.30},
+    {389.84, 35049.17},
+    {489.86, 55259.42},
+    {508.47, 63411.68},
+    {521.44, 42096.49},
+    {546.98, 7133.92},
+    {562.72, 47540.11},
+    {579.61, 63350.29},
+    {600.60, 29075.85},
+    {628.64, 41030.62},
+    {629.66, 51153.79},
+    {630.37, 31411.63},
+    {652.64, 26967.56},
+    {712.18, 29235.72}
+  };
+}
 
 START_TEST(PScore, "$Id$")
 
@@ -81,9 +112,7 @@ END_SECTION
 
 START_SECTION((static std::map<Size, PeakSpectrum> calculatePeakLevelSpectra(const PeakSpectrum &spec, const std::vector< Size > &ranks, Size min_level=2, Size max_level=10)))
 {
-  DTAFile dta_file;
-  PeakSpectrum spec;
-  dta_file.load(OPENMS_GET_TEST_DATA_PATH("PScore_test.dta"), spec);
+  PeakSpectrum spec = createTestSpectrum();
   vector<double> mz, intensities;
   for (Size i = 0; i != spec.size(); ++i)
   {
@@ -131,9 +160,7 @@ END_SECTION
 
 START_SECTION((static double computePScore(double fragment_mass_tolerance, bool fragment_mass_tolerance_unit_ppm, const std::map< Size, PeakSpectrum > &peak_level_spectra, const PeakSpectrum &theo_spectrum, double mz_window=100.0)))
 {
-  DTAFile dta_file;
-  PeakSpectrum spec;
-  dta_file.load(OPENMS_GET_TEST_DATA_PATH("PScore_test.dta"), spec);
+  PeakSpectrum spec = createTestSpectrum();
   vector<double> mz, intensities;
   for (Size i = 0; i != spec.size(); ++i)
   {

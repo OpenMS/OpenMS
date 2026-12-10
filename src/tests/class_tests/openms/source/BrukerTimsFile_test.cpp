@@ -3861,16 +3861,17 @@ START_SECTION([EXTRA] the helpers of the parity sections report every kind of di
   // The sections that compare load(), transform() and loadDIAStreaming() rely on sameSpectrum(),
   // spectrumDifference() and spectraDifference(). A comparison that overlooks a member would let a reader
   // change pass, so every kind of change is tried here on a spectrum shaped like a DIA-PASEF MS2 spectrum.
-  MSSpectrum ref;
+  MSSpectrum ref{
+    {500.25, 10.0f},
+    {500.25, 20.0f}, // the same m/z as the peak before, from another ion mobility scan
+    {600.5, 30.0f}
+  };
   ref.setNativeID("frame=7 windowGroup=1 scan=34");
   ref.setMSLevel(2);
   ref.setRT(12.5);
   ref.setDriftTimeUnit(DriftTimeUnit::VSSC);
   ref.setType(SpectrumSettings::SpectrumType::CENTROID);
   ref.setIMPeakType(IMPeakType::IM_PROFILE);
-  ref.emplace_back(500.25, 10.0f);
-  ref.emplace_back(500.25, 20.0f); // the same m/z as the peak before, from another ion mobility scan
-  ref.emplace_back(600.5, 30.0f);
   DataArrays::FloatDataArray im;
   im.push_back(0.9f);
   im.push_back(1.1f);

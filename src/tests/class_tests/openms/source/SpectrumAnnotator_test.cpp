@@ -201,15 +201,12 @@ START_SECTION((void SpectrumAnnotator::addPeakAnnotationsToPeptideHit(PeptideHit
 
   // Test with include_unmatched_peaks = true
   // Add some unmatched peaks to the spectrum
-  PeakSpectrum test_spec_with_unmatched;
+  PeakSpectrum test_spec_with_unmatched{
+    // Add some peaks that will NOT match
+    {100.0, 0.5f}, // This m/z won't match any theoretical ion
+    {1000.0, 0.5f} // This m/z also won't match
+  };
   test_spec_with_unmatched.setMSLevel(2);
-  // Add some peaks that will NOT match
-  Peak1D unmatched_p;
-  unmatched_p.setIntensity(0.5f);
-  unmatched_p.setMZ(100.0); // This m/z won't match any theoretical ion
-  test_spec_with_unmatched.push_back(unmatched_p);
-  unmatched_p.setMZ(1000.0); // This m/z also won't match
-  test_spec_with_unmatched.push_back(unmatched_p);
   // Add the original matched peaks
   for (Size i = 0; i != pls; ++i)
   {
