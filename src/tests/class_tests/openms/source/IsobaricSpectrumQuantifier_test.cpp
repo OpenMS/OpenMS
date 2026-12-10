@@ -320,6 +320,89 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     TEST_REAL_SIMILAR(results[0].intensities[5], 6000.0)
     TEST_REAL_SIMILAR(results[0].id_purity, 0.75) // halfway between scan 1 and scan 3, not scan 5
   }
+
+  // SPS-MS3: the first usable MS3 spectrum of an MS2 spectrum, not an empty one or one whose scan window does not
+  // reach the reporter ions; if none is usable, the first one
+  {
+    MSExperiment exp;
+    exp.addSpectrum(ms1("scan=1", 1.0));
+    exp.addSpectrum(ms2("scan=2", 2.0));
+    exp.addSpectrum(ms3("scan=3", "scan=2", 2.1, {}, tmt6));                                     // empty
+    MSSpectrum narrow = ms3("scan=4", "scan=2", 2.2, {1.0, 1.0, 1.0, 1.0, 1.0, 1.0}, tmt6);
+    ScanWindow w;
+    w.begin = 200.0;
+    w.end = 2000.0;
+    narrow.getInstrumentSettings().getScanWindows().push_back(w);
+    exp.addSpectrum(narrow);                                                                     // scan window
+    exp.addSpectrum(ms3("scan=5", "scan=2", 2.3, REPORTERS, tmt6));
+    exp.addSpectrum(ms2("scan=6", 3.0));
+    narrow.getPrecursors()[0].setMetaValue("spectrum_ref", "scan=6");
+    narrow.setNativeID("scan=7");
+    exp.addSpectrum(narrow);                                                                     // of scan=6, unusable
+    IsobaricSpectrumQuantifier q(tmt6);
+    q.setParameters(withoutCorrection(q));
+    const auto results = q.quantify(exp, {1, 5});
+    TEST_TRUE(results[0].status == Status::QUANTIFIED)
+    TEST_EQUAL(results[0].quant_index, 4)
+    TEST_REAL_SIMILAR(results[0].intensities[0], 1000.0)
+    TEST_TRUE(results[1].status == Status::SCAN_WINDOW_INCOMPLETE)
+    TEST_EQUAL(results[1].quant_index, 6)
+  }
+}
+END_SECTION
+
+START_SECTION(std::vector<Result> quantifyPairs(const MSExperiment& exp, const std::vector<std::pair<Size, Size>>& spectrum_pairs, Summary* summary = nullptr))
+{
+  // the caller chooses the quantification spectra: here not the first MS3 spectrum (CID) of the MS2 spectrum, but
+  // the second one (HCD); and each of them, as IsobaricChannelExtractor does with select_activation "any"
+  MSExperiment exp;
+  exp.addSpectrum(ms1("scan=1", 1.0));
+  exp.addSpectrum(ms2("scan=2", 2.0, REPORTERS, &tmt6));
+  MSSpectrum cid = ms3("scan=3", "scan=2", 2.1, {600.0, 500.0, 400.0, 300.0, 200.0, 100.0}, tmt6);
+  cid.getPrecursors()[0].setActivationMethods({Precursor::ActivationMethod::CID});
+  exp.addSpectrum(cid);
+  MSSpectrum hcd = ms3("scan=4", "scan=2", 2.2, REPORTERS, tmt6);
+  hcd.getPrecursors()[0].setActivationMethods({Precursor::ActivationMethod::HCD});
+  exp.addSpectrum(hcd);
+  exp.addSpectrum(ms2("scan=5", 3.0));
+  exp.addSpectrum(ms3("scan=6", "scan=5", 3.1, REPORTERS, tmt6));
+
+  IsobaricSpectrumQuantifier q(tmt6);
+  Param p = withoutCorrection(q);
+  p.setValue("calculate_id_purity", "true");
+  q.setParameters(p);
+  IsobaricSpectrumQuantifier::Summary summary;
+  const auto results = q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 3}, {1, 2}, {0, 0}}, &summary);
+  TEST_EQUAL(results.size(), 3)
+  TEST_TRUE(results[0].status == Status::QUANTIFIED)
+  TEST_EQUAL(results[0].id_index, 1)
+  TEST_EQUAL(results[0].quant_index, 3)
+  TEST_EQUAL(exp[results[0].quant_index].getNativeID(), "scan=4")
+  for (Size i = 0; i < REPORTERS.size(); ++i)
+  {
+    TEST_REAL_SIMILAR(results[0].intensities[i], REPORTERS[i])
+  }
+  TEST_REAL_SIMILAR(results[0].id_purity, 1.0) // the MS1 purity of the MS2 precursor
+  TEST_TRUE(results[1].status == Status::QUANTIFIED)
+  TEST_EQUAL(results[1].quant_index, 2)
+  TEST_REAL_SIMILAR(results[1].intensities[0], 600.0)
+  TEST_TRUE(results[2].status == Status::NOT_MS2)
+  TEST_TRUE(summary.has_ms3)
+  TEST_EQUAL(summary.quantified, 2)
+  TEST_EQUAL(summary.not_ms2, 1)
+  TEST_EQUAL(summary.channel_qc[0].mz_deltas.size(), 3)
+
+  // the MS2 spectrum itself: quantified from its own reporter ions, with the MS1 purity as quantification purity
+  const auto own = q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 1}});
+  TEST_TRUE(own[0].status == Status::QUANTIFIED)
+  TEST_EQUAL(own[0].quant_index, 1)
+  TEST_REAL_SIMILAR(own[0].intensities[5], 6000.0)
+  TEST_REAL_SIMILAR(own[0].quant_purity, 1.0)
+
+  // a quantification spectrum that is neither the MS2 spectrum nor one of its MS3 spectra
+  TEST_EXCEPTION(Exception::InvalidValue, q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 5}}))
+  TEST_EXCEPTION(Exception::InvalidValue, q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 0}}))
+  TEST_EXCEPTION(Exception::InvalidValue, q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 99}}))
 }
 END_SECTION
 

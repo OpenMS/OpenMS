@@ -300,9 +300,11 @@ namespace OpenMS
 
     // Select the scans of the quantification level that pass the activation and precursor filters. The quantification
     // (IsobaricSpectrumQuantifier) starts from the MS2 spectrum whose precursor was isolated from MS1, also if the
-    // reporter ions are read from its MS3 spectrum: collect the MS2 spectrum of each selected scan.
+    // reporter ions are read from its MS3 spectrum: pair each selected scan with its MS2 spectrum. Each selected
+    // scan is quantified, also an MS3 scan whose MS2 scan has another MS3 scan that is not selected (e.g. of
+    // another activation method) or selected as well.
     std::vector<Size> quant_indices; // the selected scans, in the order of the experiment
-    std::vector<Size> ms2_indices;   // their MS2 spectra (the same, unless MS3)
+    std::vector<std::pair<Size, Size>> spectrum_pairs; // (MS2 spectrum, selected scan): the same, unless MS3
     for (Size i = 0; i < ms_exp_data.size(); ++i)
     {
       const MSSpectrum& spec = ms_exp_data[i];
@@ -337,7 +339,7 @@ namespace OpenMS
         }
       }
       quant_indices.push_back(i);
-      ms2_indices.push_back(ms2_index);
+      spectrum_pairs.emplace_back(ms2_index, i);
     }
 
     // Extraction and precursor purity. The isotope correction is left to IsobaricQuantifier, so the reporter intensity
@@ -353,25 +355,17 @@ namespace OpenMS
     quant_param.setValue("calculate_id_purity", "true");
     quantifier.setParameters(quant_param);
     IsobaricSpectrumQuantifier::Summary summary;
-    const std::vector<IsobaricSpectrumQuantifier::Result> results = quantifier.quantify(ms_exp_data, ms2_indices, &summary);
+    const std::vector<IsobaricSpectrumQuantifier::Result> results = quantifier.quantifyPairs(ms_exp_data, spectrum_pairs, &summary);
 
     const auto& channels = quant_method_->getChannelInformation();
     UInt64 element_index(0);
     Size skipped_scan_window = 0;
-    Size skipped_second_ms3 = 0;
     for (Size r = 0; r < results.size(); ++r)
     {
       const IsobaricSpectrumQuantifier::Result& result = results[r];
       const MSSpectrum& quant_spec = ms_exp_data[quant_indices[r]];
       const MSSpectrum& ms2_spec = ms_exp_data[result.id_index];
 
-      // an MS2 spectrum is quantified from its first MS3 spectrum: a second MS3 spectrum of the same MS2 is not
-      if (result.quant_index != static_cast<int>(quant_indices[r]))
-      {
-        OPENMS_LOG_DEBUG << "Skip spectrum " << quant_spec.getNativeID() << ": it is not the first MS3 spectrum of MS2 spectrum " << ms2_spec.getNativeID() << ".\n";
-        ++skipped_second_ms3;
-        continue;
-      }
       // a reporter scan that does not reach every reporter m/z would report zeros for the channels it misses
       if (result.status == IsobaricSpectrumQuantifier::Status::SCAN_WINDOW_INCOMPLETE)
       {
@@ -472,11 +466,6 @@ namespace OpenMS
     {
       OPENMS_LOG_WARN << "Skipped " << skipped_scan_window << " MS" << quant_ms_level
                       << " scans whose scan window does not cover all reporter ions (they would report zero for the channels outside it).\n";
-    }
-    if (skipped_second_ms3 > 0)
-    {
-      OPENMS_LOG_WARN << "Skipped " << skipped_second_ms3
-                      << " MS3 scans of MS2 scans that have another (earlier) MS3 scan: each MS2 scan is quantified from its first MS3 scan.\n";
     }
     printStats();
     /// add meta information to the map

@@ -6066,6 +6066,10 @@ ConsensusMap are needed.
                 return self.quantify(exp, ms2_indices, summary);
             }, "exp"_a, "ms2_indices"_a, "summary"_a.none() = nb::none(),
             "Quantifies the MS2 spectra ms2_indices of exp; returns one Result per index, in the same order. If summary is given, the counts are added to it and its channel statistics replaced.")
+        .def("quantifyPairs", [](OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::MSExperiment& exp, const std::vector<std::pair<OpenMS::Size, OpenMS::Size>>& spectrum_pairs, OpenMS::IsobaricSpectrumQuantifier::Summary* summary) {
+                return self.quantifyPairs(exp, spectrum_pairs, summary);
+            }, "exp"_a, "spectrum_pairs"_a, "summary"_a.none() = nb::none(),
+            "Quantifies MS2 spectra of exp from the given quantification spectra: spectrum_pairs holds (MS2 index, quantification index) tuples, the quantification spectrum being the MS2 spectrum itself or one of its MS3 product spectra; returns one Result per pair, in the same order. Raises if a quantification spectrum is neither.")
         .def("quantifyAll", [](OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::MSExperiment& exp, OpenMS::IsobaricSpectrumQuantifier::Summary* summary) {
                 return self.quantifyAll(exp, summary);
             }, "exp"_a, "summary"_a.none() = nb::none(),

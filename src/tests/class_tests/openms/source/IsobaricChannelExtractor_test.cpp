@@ -15,6 +15,7 @@
 
 #include <OpenMS/ANALYSIS/ID/PrecursorPurity.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/ItraqFourPlexQuantitationMethod.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/TMTSixPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTTenPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTThirtyTwoPlexQuantitationMethod.h>
 #include <OpenMS/CONCEPT/Constants.h>
@@ -950,12 +951,6 @@ START_SECTION(([EXTRA] TMT 32plex support)){
 }
 END_SECTION
 
-// SPS-MS3 MS-level / activation handling (see OpenMS issue #7165):
-// Build a synthetic SPS-MS3 TMT10 experiment where the reporter ions reside in the MS3 scan.
-//   MS1 -> MS2 (CID, no reporter ions) -> MS3 (HCD/beam-type CID, with TMT10 reporter ions)
-// The highest MS level present (MS3) must always be used for quantification. If the user selects an
-// activation method that only matches the MS2 scans (e.g. CID), the tool must fail loudly instead of
-// silently quantifying the MS2 scan (which would yield nonsense for SPS-MS3).
 START_SECTION(([EXTRA] spectra without reporter ions))
 {
   // not a single reporter ion: the channels have no statistics (regression: printing them must not fail)
@@ -992,6 +987,12 @@ START_SECTION(([EXTRA] spectra without reporter ions))
 }
 END_SECTION
 
+// SPS-MS3 MS-level / activation handling (see OpenMS issue #7165):
+// Build a synthetic SPS-MS3 TMT10 experiment where the reporter ions reside in the MS3 scan.
+//   MS1 -> MS2 (CID, no reporter ions) -> MS3 (HCD/beam-type CID, with TMT10 reporter ions)
+// The highest MS level present (MS3) must always be used for quantification. If the user selects an
+// activation method that only matches the MS2 scans (e.g. CID), the tool must fail loudly instead of
+// silently quantifying the MS2 scan (which would yield nonsense for SPS-MS3).
 START_SECTION(([EXTRA] SPS-MS3 activation/MS-level handling (issue #7165)))
 {
   TMTTenPlexQuantitationMethod tmt10plex;
@@ -1099,6 +1100,85 @@ START_SECTION(([EXTRA] SPS-MS3 activation/MS-level handling (issue #7165)))
     ABORT_IF(cm_out.size() != 1)
     TEST_EQUAL(cm_out[0].getMetaValue("scan_id"), "scan=3")
   }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] SPS-MS3: an MS2 scan whose first MS3 scan does not pass the activation filter))
+{
+  // MS1 -> MS2 -> MS3 (CID) -> MS3 (HCD), both MS3 scans of the same MS2 scan: the HCD scan is quantified
+  // (regression: only the first MS3 scan of an MS2 scan was considered, so nothing was quantified)
+  TMTSixPlexQuantitationMethod tmt6;
+  PeakMap exp;
+  MSSpectrum survey;
+  survey.setMSLevel(1);
+  survey.setRT(1.0);
+  survey.setNativeID("scan=1");
+  survey.push_back(Peak1D(500.0, 1.0e6));
+  exp.addSpectrum(survey);
+
+  MSSpectrum fragments;
+  fragments.setMSLevel(2);
+  fragments.setRT(2.0);
+  fragments.setNativeID("scan=2");
+  Precursor ms2_prec;
+  ms2_prec.setMZ(500.0);
+  ms2_prec.setCharge(2);
+  ms2_prec.setActivationMethods({Precursor::ActivationMethod::CID});
+  fragments.setPrecursors({ms2_prec});
+  fragments.push_back(Peak1D(650.0, 5000.0));
+  exp.addSpectrum(fragments);
+
+  const auto ms3 = [&tmt6](const std::string& native_id, double rt, Precursor::ActivationMethod activation, double factor)
+  {
+    MSSpectrum s;
+    s.setMSLevel(3);
+    s.setRT(rt);
+    s.setNativeID(native_id);
+    Precursor prec;
+    prec.setMZ(650.0);
+    prec.setMetaValue("spectrum_ref", "scan=2");
+    prec.setActivationMethods({activation});
+    s.setPrecursors({prec});
+    double intensity = 0.0;
+    for (const auto& channel : tmt6.getChannelInformation())
+    {
+      intensity += factor;
+      s.push_back(Peak1D(channel.center, intensity));
+    }
+    return s;
+  };
+  exp.addSpectrum(ms3("scan=3", 2.1, Precursor::ActivationMethod::CID, 100.0));
+  exp.addSpectrum(ms3("scan=4", 2.2, Precursor::ActivationMethod::HCD, 1000.0));
+
+  IsobaricChannelExtractor extractor(&tmt6); // select_activation: auto (HCD)
+  ConsensusMap cm;
+  extractor.extractChannels(exp, cm);
+  TEST_EQUAL(cm.size(), 1)
+  ABORT_IF(cm.size() != 1)
+  TEST_EQUAL(cm[0].getMetaValue("scan_id"), "scan=4")
+  TEST_EQUAL(cm[0].getMetaValue("id_scan_id"), "scan=2")
+  TEST_REAL_SIMILAR(cm[0].getRT(), 2.0)
+  Size channel = 0;
+  for (const auto& handle : cm[0].getFeatures())
+  {
+    TEST_EQUAL(handle.getMapIndex(), channel)
+    TEST_REAL_SIMILAR(handle.getIntensity(), 1000.0 * (channel + 1))
+    TEST_REAL_SIMILAR(handle.getRT(), 2.2)
+    ++channel;
+  }
+  TEST_EQUAL(channel, 6)
+
+  // with any activation, each MS3 scan is quantified
+  Param p = extractor.getParameters();
+  p.setValue("select_activation", "any");
+  extractor.setParameters(p);
+  ConsensusMap cm_any;
+  extractor.extractChannels(exp, cm_any);
+  TEST_EQUAL(cm_any.size(), 2)
+  ABORT_IF(cm_any.size() != 2)
+  TEST_EQUAL(cm_any[0].getMetaValue("scan_id"), "scan=3")
+  TEST_EQUAL(cm_any[1].getMetaValue("scan_id"), "scan=4")
+  TEST_REAL_SIMILAR(cm_any[0].getFeatures().begin()->getIntensity(), 100.0)
 }
 END_SECTION
 

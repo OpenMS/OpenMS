@@ -121,6 +121,24 @@ class TestIsobaricSpectrumQuantifier(unittest.TestCase):
         self.assertEqual(len(all_results), 1)
         self.assertEqual(all_results[0].id_index, 1)
 
+    def test_quantify_pairs(self):
+        tmt = pyopenms.TMTSixPlexQuantitationMethod()
+        quantifier = pyopenms.IsobaricSpectrumQuantifier(tmt)
+        params = quantifier.getParameters()
+        params.setValue("isotope_correction", "false")
+        quantifier.setParameters(params)
+
+        exp = self._experiment()
+        # (MS2 spectrum, quantification spectrum): here the MS2 spectrum itself
+        results = quantifier.quantifyPairs(exp, [(1, 1)])
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].status, pyopenms.IsobaricSpectrumQuantifier.Status.QUANTIFIED)
+        self.assertEqual(results[0].quant_index, 1)
+        self.assertAlmostEqual(results[0].intensities[5], 600.0)
+        # a quantification spectrum that is neither the MS2 spectrum nor one of its MS3 spectra
+        with self.assertRaises(Exception):
+            quantifier.quantifyPairs(exp, [(1, 2)])
+
     def test_lifetime(self):
         # the quantifier keeps its quantitation method alive
         quantifier = pyopenms.IsobaricSpectrumQuantifier(pyopenms.TMTSixPlexQuantitationMethod())

@@ -87,21 +87,24 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
       return scan_number < 0 ? static_cast<int>(index) + 1 : scan_number;
     };
 
-    // quantify the non-empty MS2 spectra whose reporter ions are in an HCD spectrum (the MS2 spectrum, or its MS3
-    // spectrum in SPS-MS3 data)
+    // quantify the MS2 spectra from their non-empty HCD spectra with reporter ions: the MS2 spectrum itself, or in
+    // SPS-MS3 data each of its MS3 spectra (an MS3 spectrum of another activation method is skipped, not the MS2
+    // spectrum; of several, the last one with reporter ions counts)
     const bool has_ms3 = IsobaricSpectrumQuantifier::hasMS3(exp);
     HasActivationMethod<MSSpectrum> is_hcd({Precursor::NamesOfActivationMethod[static_cast<size_t>(Precursor::ActivationMethod::HCID)],
                                             Precursor::NamesOfActivationMethod[static_cast<size_t>(Precursor::ActivationMethod::HCD)]});
-    std::vector<Size> ms2_indices;
+    std::vector<std::pair<Size, Size>> spectrum_pairs; // (MS2 spectrum, quantification spectrum)
     for (Size i = 0; i < exp.size(); ++i)
     {
-      if (exp[i].getMSLevel() == 2 && (has_ms3 || (!exp[i].empty() && is_hcd(exp[i])))) ms2_indices.push_back(i);
+      if (exp[i].getMSLevel() != (has_ms3 ? 3u : 2u) || exp[i].empty() || !is_hcd(exp[i])) continue;
+      const int ms2_index = has_ms3 ? exp.getPrecursorSpectrum(static_cast<int>(i)) : static_cast<int>(i);
+      if (ms2_index < 0 || exp[ms2_index].getMSLevel() != 2) continue;
+      spectrum_pairs.emplace_back(static_cast<Size>(ms2_index), i);
     }
     std::map<int, std::vector<double>> ms2_ints; // from ms2 scan to intensities
-    for (const IsobaricSpectrumQuantifier::Result& result : quantifier.quantify(exp, ms2_indices))
+    for (const IsobaricSpectrumQuantifier::Result& result : quantifier.quantifyPairs(exp, spectrum_pairs))
     {
       if (result.status != IsobaricSpectrumQuantifier::Status::QUANTIFIED) continue;
-      if (has_ms3 && (exp[result.quant_index].empty() || !is_hcd(exp[result.quant_index]))) continue;
       if (*std::max_element(result.intensities.begin(), result.intensities.end()) <= 0) continue;
       ms2_ints[scanNumber(result.id_index)] = result.intensities;
     }

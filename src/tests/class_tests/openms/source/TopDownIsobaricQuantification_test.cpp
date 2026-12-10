@@ -60,6 +60,27 @@ namespace
     return s;
   }
 
+  // an SPS-MS3 spectrum of the MS2 spectrum @p parent, with reporter ions
+  MSSpectrum ms3(const std::string& native_id, const std::string& parent, double rt, const std::vector<double>& reporters,
+                 Precursor::ActivationMethod activation)
+  {
+    MSSpectrum s;
+    s.setMSLevel(3);
+    s.setNativeID(native_id);
+    s.setRT(rt);
+    Precursor p;
+    p.setMZ(500.0);
+    p.setMetaValue("spectrum_ref", parent);
+    p.getActivationMethods().insert(activation);
+    s.getPrecursors().push_back(p);
+    for (Size i = 0; i < reporters.size(); ++i)
+    {
+      s.push_back(Peak1D(TMT6.getChannelInformation()[i].center, reporters[i]));
+    }
+    s.sortByPosition();
+    return s;
+  }
+
   // the deconvolved spectrum of exp[index] (scan number index + 1), with a precursor of mass @p mass from scan @p precursor_scan
   DeconvolvedSpectrum deconvolved(const MSExperiment& exp, Size index, double mass, int precursor_scan)
   {
@@ -227,6 +248,24 @@ START_SECTION(void quantify(const MSExperiment& exp, std::vector<DeconvolvedSpec
     q.setParameters(p);
     std::vector<DeconvolvedSpectrum> spectra = {deconvolved(same_rt, 1, 7990.0, 1)};
     q.quantify(same_rt, spectra, no_features);
+    testVector(spectra[0].getQuantities().quantities, R1);
+  }
+
+  // SPS-MS3: an MS2 spectrum whose first MS3 spectrum is not HCD is quantified from its next (HCD) MS3 spectrum
+  // (regression: only the first MS3 spectrum was considered, and the MS2 spectrum was not quantified)
+  {
+    MSExperiment sps;
+    sps.addSpectrum(ms1("scan=1", 10.0));
+    sps.addSpectrum(ms2("scan=2", 11.0, 800.0, {}));
+    sps.addSpectrum(ms3("scan=3", "scan=2", 11.5, R2, Precursor::ActivationMethod::CID));
+    sps.addSpectrum(ms3("scan=4", "scan=2", 12.0, R1, Precursor::ActivationMethod::HCD));
+    TopDownIsobaricQuantification q;
+    Param p = q.getParameters();
+    p.setValue("type", "tmt6plex");
+    p.setValue("isotope_correction", "false");
+    q.setParameters(p);
+    std::vector<DeconvolvedSpectrum> spectra = {deconvolved(sps, 1, 7990.0, 1)};
+    q.quantify(sps, spectra, no_features);
     testVector(spectra[0].getQuantities().quantities, R1);
   }
 }
