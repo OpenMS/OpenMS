@@ -168,6 +168,12 @@ public:
   std::vector<Spectrum>
   get_spectra_batch(const std::vector<std::size_t>& indices) const;
 
+  /// The metadata map this reader shares (immutable): what metadata() of each
+  /// Spectrum it hands out reads, without making a Spectrum.  Null at
+  /// MetadataDetail::Minimal (unless the archive fell back to Lean) and for an
+  /// archive without a metadata table.  (OpenMS change)
+  const std::shared_ptr<const MetadataMap>& metadata_map() const { return md_map_; }
+
 private:
   // Internal data access.
   std::shared_ptr<Data::Signals> data_;

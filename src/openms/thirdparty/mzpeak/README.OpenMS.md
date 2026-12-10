@@ -79,6 +79,8 @@ the OpenMS interface.
   `format_double_canonical` formats finite values with `std::to_chars(general, 17)` (the characters of the former
   `std::ostringstream` at precision 17 in the classic locale); the scan pass runs in the four index ranges of the
   precursor pass, on four threads of its own.
+- `Spectra::metadata_map()` (`include/mzpeak/spectra.h`): the shared metadata map, so that a caller reads a
+  spectrum's metadata without making a `Spectrum` (and without a reader per thread for a metadata-only pass).
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
 - `sources.cmake`, `CMakeLists.txt`, this file.
