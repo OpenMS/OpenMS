@@ -2111,6 +2111,11 @@ namespace MzPeak {
 /// one thread (the readers resolve their columns through a Facet's memo);
 /// afterwards only read, through raw pointers and the readers' const read().
 struct SpectrumExtras::Impl {
+  // The index entries of the members read, owned here: every Facet below (and
+  // those inside the parameter lists) points at one of them, and the Parquet
+  // objects that held the originals are gone once the read returns.
+  std::optional<Schema::File> primary_file, scans_file, precursors_file, ions_file;
+
   // The facets own the arrays everything below points into.
   Util::Facet primary;
   Util::Facet scans;
@@ -2203,20 +2208,42 @@ read_spectrum_extras(const SpectraMetadataFiles& files)
     return keep;
   };
   // A member's facet: its table as one struct whose rows are the member's
-  // rows, as read_spectra_metadata_ builds it from the table it reads.
-  const auto facet = [&columns](Parquet* member, std::initializer_list<const char*> wanted) {
+  // rows, as read_spectra_metadata_ builds it from the table it reads.  Its
+  // index entry is copied into @p own, which outlives the member's Parquet.
+  const auto facet = [&columns](Parquet* member, std::optional<Schema::File>& own,
+                                std::initializer_list<const char*> wanted) {
     if (!member) return Facet{};
     const auto keep = columns(*member, wanted);
     auto table = read_metadata_columns(*member, keep);
-    return Facet{table ? struct_from_table(table) : nullptr, &member->index_file()};
+    if (!table) return Facet{};
+    own.emplace(member->index_file());
+    return Facet{struct_from_table(table), &*own};
   };
 
-  // Each member only for the records that name its rows: a facet nested in the
-  // primary table is read at Full by Deferred, and its records name no row.
-  x->primary = facet(files.primary, {"parameters"});
-  x->scans = facet(files.scans, {"parameters", "filter_string"});
-  x->precursors = facet(files.precursors, {"isolation_window", "activation"});
-  x->ions = facet(files.selected_ions, {"parameters"});
+  // Each member only when the Deferred map names its rows, under the
+  // conditions read_spectra_metadata_ defers it on (defer_primary, defer_scans,
+  // defer_precursors, defer_ions): the primary member only in the flat layout,
+  // a facet member only when the primary table has no nested column of that
+  // facet (which the map reads at Full instead).  Decided from the primary
+  // member's schema, without reading it.
+  const auto primary_has = [&files](std::string_view root) {
+    const parquet::SchemaDescriptor* schema =
+        files.primary->reader().parquet_reader()->metadata()->schema();
+    if (!schema) return false;
+    const parquet::schema::GroupNode* group = schema->group_node();
+    for (int i = 0; i < group->field_count(); ++i)
+      if (group->field(i)->name() == root) return true;
+    return false;
+  };
+  if (!files.primary) return std::make_shared<const SpectrumExtras>(std::move(x));
+  const bool flat = !primary_has("spectrum") && primary_has("index");
+  if (flat) x->primary = facet(files.primary, x->primary_file, {"parameters"});
+  if (!primary_has("scan"))
+    x->scans = facet(files.scans, x->scans_file, {"parameters", "filter_string"});
+  if (!primary_has("precursor"))
+    x->precursors = facet(files.precursors, x->precursors_file, {"isolation_window", "activation"});
+  if (!primary_has("selected_ion"))
+    x->ions = facet(files.selected_ions, x->ions_file, {"parameters"});
 
   if (x->primary) x->primary_parameters.emplace(x->primary, "parameters");
   if (x->scans) {
