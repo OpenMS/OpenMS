@@ -12,7 +12,6 @@
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
-#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
 #include <cstddef>
 #include <cstdint>
