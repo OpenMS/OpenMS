@@ -289,7 +289,9 @@ namespace OpenMS
 
         void addTransition(OSWTransition&& tr)
         {
-          transitions_.emplace(tr.getID(), std::move(tr));
+          // read the ID before std::move(tr): using and moving 'tr' in the same call is unsequenced (bugprone-use-after-move)
+          UInt32 id = tr.getID();
+          transitions_.emplace(id, std::move(tr));
         }
 
         /// Adds a protein, which has all its subcomponents already populated
