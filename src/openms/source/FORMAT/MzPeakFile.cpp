@@ -1497,9 +1497,26 @@ namespace OpenMS
     if (consumer == nullptr) { throw Exception::NullPointer(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
     const OpenArchive archive = openIndex(filename);
     const MzPeak::Index& index = *archive.index;
-    ExperimentalSettings settings;
-    toSettings(index, filename, settings);
-    SpectraReader reader(archive, options_, has_spectrum_indices_ ? &spectrum_indices_ : nullptr);
+    // The run's settings are made on a thread of their own while the reader reads the metadata map (the first ones
+    // of a process load the PSI-MS CV). An error of theirs comes first, as when they were made before the reader.
+    std::future<ExperimentalSettings> settings_ahead = std::async(std::launch::async, [&index, &filename]
+    {
+      ExperimentalSettings s;
+      toSettings(index, filename, s);
+      return s;
+    });
+    std::unique_ptr<SpectraReader> made;
+    try
+    {
+      made = std::make_unique<SpectraReader>(archive, options_, has_spectrum_indices_ ? &spectrum_indices_ : nullptr);
+    }
+    catch (...)
+    {
+      settings_ahead.get();
+      throw;
+    }
+    const ExperimentalSettings settings = settings_ahead.get();
+    SpectraReader& reader = *made;
     const std::vector<Size>& kept = reader.kept();
     std::vector<MSChromatogram> chromatograms = readChromatograms(index, options_, filename);
     checkUnchanged(archive, filename); // (before the consumer gets anything; each batch that opens members checks again)
