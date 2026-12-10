@@ -22,14 +22,7 @@ using namespace std;
 std::shared_ptr<PeakMap > getData()
 {
   std::shared_ptr<PeakMap > exp2(new PeakMap);
-  MSSpectrum spec;
-  Peak1D p;
-  p.setMZ(100);
-  p.setIntensity(50);
-  spec.push_back(p);
-  p.setMZ(500);
-  p.setIntensity(150);
-  spec.push_back(p);
+  MSSpectrum spec{{100, 50}, {500, 150}};
   exp2->addSpectrum(spec);
   return exp2;
 }
