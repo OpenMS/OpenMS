@@ -21,7 +21,8 @@ namespace OpenMS
     @brief mzPeak file reader and writer (HUPO-PSI mzPeak: Parquet tables in a ZIP archive or a directory).
 
     Reads an mzPeak run into an MSExperiment or streams it into an Interfaces::IMSDataConsumer (as MzMLFile::transform()
-    does), and writes an MSExperiment as an mzPeak archive. The format is implemented by the vendored mzPeak C++ library
+    does), and writes an MSExperiment as an mzPeak archive. OnDiscMzPeakExperiment reads the same spectra by index, on
+    request, with a reader per thread. The format is implemented by the vendored mzPeak C++ library
     (src/openms/thirdparty/mzpeak, see its README.OpenMS.md for the library commit and the format version), which is
     available when OpenMS is built with OPENMS_ENABLE_MZPEAK (the WITH_MZPEAK define); without it, load(), transform()
     and store() throw Exception::NotImplemented.

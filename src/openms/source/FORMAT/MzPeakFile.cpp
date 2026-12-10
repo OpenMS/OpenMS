@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/FORMAT/MzPeakFile.h>
+#include <OpenMS/FORMAT/OnDiscMzPeakExperiment.h>
 
 #include <OpenMS/FORMAT/ControlledVocabulary.h>
 #include <OpenMS/FORMAT/FileTypes.h>
@@ -576,6 +577,41 @@ namespace OpenMS
       }
     }
 
+    /// Whether the spectrum of record @p md is read without its peaks: a read without peaks (@p metadata_only), or a
+    /// skipped MS level (a spectrum without a level is MS1, as an MSSpectrum; SRM spectra keep their peaks, as they
+    /// become chromatograms)
+    bool withoutPeaks(const MzPeak::SpectrumMetadata& md, const PeakFileOptions& options, bool metadata_only)
+    {
+      return metadata_only
+             || (options.hasSkipPeaksMSLevels() && options.containsSkipPeaksMSLevel(md.ms_level.value_or(1))
+                 && md.spectrum_type != "MS:1000583");
+    }
+
+    /// The MSSpectrum of spectrum @p i, whose record is @p md, in @p s: what load() and transform() give for it. The
+    /// peaks are decoded with @p reader, unless @p no_peaks (withoutPeaks()) and no ion mobility range has to see the
+    /// peaks' mobilities (as FileHandler applies that range before it clears the peaks); @p reader may be null if they
+    /// are not. False, and @p s empty, if the peak-level options exclude the spectrum.
+    bool decodeSpectrum(const MzPeak::SpectrumMetadata& md, MzPeak::Spectra* reader, Size i, bool no_peaks, const PeakFileOptions& options,
+                        MSSpectrum& s)
+    {
+      if (no_peaks && !options.hasIMRange())
+      {
+        toSpectrum(md, nullptr, s, options);
+      }
+      else
+      {
+        const MzPeak::Spectrum in = (*reader)[i];
+        toSpectrum(md, &in, s, options);
+      }
+      if (!filterPeaks(options, s))
+      {
+        s = MSSpectrum();
+        return false;
+      }
+      if (no_peaks) { s.clear(false); }
+      return true;
+    }
+
     /// The chromatogram type of the mzPeak chromatogram type accession (as MzMLHandler maps them); false if unknown
     bool chromatogramType(const std::string& accession, ChromatogramSettings::ChromatogramType& type)
     {
@@ -1034,29 +1070,7 @@ namespace OpenMS
               // the spectrum's record, completed (a copy of its own: the map is shared)
               MzPeak::SpectrumMetadata md = metadata(i);
               if (extras_) { extras_->fill(md); }
-              // without peaks: metadata only, or a skipped MS level (a spectrum without a level is MS1, as an MSSpectrum;
-              // SRM spectra keep their peaks, as they become chromatograms)
-              const bool no_peaks = metadata_only
-                                    || (options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(md.ms_level.value_or(1))
-                                        && md.spectrum_type != "MS:1000583");
-              if (no_peaks && !options_.hasIMRange())
-              {
-                toSpectrum(md, nullptr, s, options_);
-              }
-              else
-              {
-                const MzPeak::Spectrum in = (*local)[i];
-                toSpectrum(md, &in, s, options_);
-              }
-              if (!filterPeaks(options_, s))
-              {
-                s = MSSpectrum();
-                excluded[k] = 1;
-              }
-              else if (no_peaks)
-              {
-                s.clear(false);
-              }
+              if (!decodeSpectrum(md, local, i, withoutPeaks(md, options_, metadata_only), options_, s)) { excluded[k] = 1; }
             }
             catch (...)
             {
@@ -1419,5 +1433,374 @@ namespace OpenMS
   }
 
 #endif // WITH_MZPEAK
+
+  // -----------------------------------------------------------------------------------------------------------------
+  // OnDiscMzPeakExperiment (here, as it reads with the helpers above)
+  // -----------------------------------------------------------------------------------------------------------------
+
+  /// What all copies of an OnDiscMzPeakExperiment share: the open archive and its metadata map, the selected spectra,
+  /// the run-level metadata; and, read by the first copy that needs them (under a lock each), the rest of the spectrum
+  /// metadata and the chromatograms. Everything else is immutable after openFile().
+  struct OnDiscMzPeakExperiment::Shared
+  {
+#ifdef WITH_MZPEAK
+    ReleaseDecodeBuffers release; ///< (first: destroyed last, after the archive and the readers of every copy)
+#endif
+    std::string filename;
+    PeakFileOptions options;
+    std::vector<Size> kept;     ///< the archive index of each selected spectrum
+    std::vector<double> rt;     ///< of each selected spectrum, as its MSSpectrum has it
+    std::vector<UInt> ms_level; ///< of each selected spectrum, as its MSSpectrum has it
+    bool sorted_by_rt = true;
+    std::shared_ptr<const ExperimentalSettings> settings;
+#ifdef WITH_MZPEAK
+    OpenArchive archive;
+    std::shared_ptr<const MzPeak::Spectra::MetadataMap> map; ///< the archive's MetadataDetail::Deferred map
+
+    std::mutex extras_mutex;
+    std::atomic<bool> extras_read{false};
+    std::shared_ptr<const MzPeak::SpectrumExtras> extras;
+
+    std::mutex chromatograms_mutex;
+    bool chromatograms_read = false;
+    std::vector<MSChromatogram> chromatograms;
+
+    /// The record of spectrum @p i (archive index) in the map (an empty one for an index the map lacks, as SpectraReader)
+    const MzPeak::SpectrumMetadata& metadata(Size i) const
+    {
+      static const MzPeak::SpectrumMetadata empty{};
+      if (!map) { return empty; }
+      const auto it = map->find(i);
+      return it == map->end() ? empty : it->second;
+    }
+
+    /// The rest of the spectrum metadata (null for an archive without spectrum metadata), read on first use
+    const MzPeak::SpectrumExtras* spectrumExtras()
+    {
+      if (extras_read.load(std::memory_order_acquire)) { return extras.get(); }
+      std::lock_guard<std::mutex> guard(extras_mutex);
+      if (!extras_read.load(std::memory_order_relaxed))
+      {
+        try
+        {
+          extras = archive.index->spectrum_extras(); // (built once per archive by its Manager, shared with MzPeakFile's reads)
+        }
+        catch (const std::exception& e)
+        {
+          checkUnchanged(archive, filename); // (a file changed meanwhile is the better explanation)
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("error reading mzPeak spectrum metadata: ") + e.what());
+        }
+        checkUnchanged(archive, filename); // (it opened members by the archive's path)
+        extras_read.store(true, std::memory_order_release);
+      }
+      return extras.get();
+    }
+
+    /// The chromatograms, read on first use
+    const std::vector<MSChromatogram>& allChromatograms()
+    {
+      std::lock_guard<std::mutex> guard(chromatograms_mutex);
+      if (!chromatograms_read)
+      {
+        chromatograms = readChromatograms(*archive.index, options, filename);
+        checkUnchanged(archive, filename);
+        chromatograms_read = true;
+      }
+      return chromatograms;
+    }
+#endif
+  };
+
+  /// What a copy of an OnDiscMzPeakExperiment owns: the reader that decodes its peaks (the library's concurrency model:
+  /// one per thread), made when the copy first decodes peaks
+  struct OnDiscMzPeakExperiment::Reader
+  {
+#ifdef WITH_MZPEAK
+    std::unique_ptr<MzPeak::Spectra> spectra;
+    const MzPeak::SpectrumExtras* extras = nullptr; ///< the shared extras, once read
+    bool extras_read = false;
+
+    enum class Part
+    {
+      ALL,      ///< getSpectrum()
+      METADATA, ///< getSpectrumMetadata()
+      PEAKS     ///< getSpectrumPeaks()
+    };
+
+    /// Selected spectrum @p index as @p part says
+    MSSpectrum read(Shared& shared, Size index, Part part)
+    {
+      const PeakFileOptions& options = shared.options;
+      const Size i = shared.kept[index];
+      MSSpectrum s;
+      try
+      {
+        // the spectrum's record, completed (a copy of its own: the map is shared)
+        MzPeak::SpectrumMetadata md = shared.metadata(i);
+        if (part != Part::PEAKS)
+        {
+          if (!extras_read)
+          {
+            extras = shared.spectrumExtras();
+            extras_read = true;
+          }
+          if (extras != nullptr) { extras->fill(md); }
+        }
+        const bool metadata_only = part == Part::METADATA || options.getMetadataOnly() || !options.getFillData();
+        const bool no_peaks = withoutPeaks(md, options, metadata_only);
+        if (!no_peaks && !spectra) // (no ion mobility range: openFile() refuses one)
+        {
+          // peaks only: the metadata comes from the shared map (Spectra is not movable); kept only once the archive file
+          // is known to be the one opened (it opened its members by the archive's path)
+          std::unique_ptr<MzPeak::Spectra> made(new MzPeak::Spectra(shared.archive.index->spectra(MzPeak::MetadataDetail::Deferred, MzPeak::SpectraParts::NoMetadataHandles)));
+          checkUnchanged(shared.archive, shared.filename);
+          spectra = std::move(made);
+        }
+        decodeSpectrum(md, spectra.get(), i, no_peaks, options, s); // (excludes no spectrum without an ion mobility range)
+      }
+      catch (Exception::BaseException&)
+      {
+        throw;
+      }
+      catch (const std::exception& e)
+      {
+        checkUnchanged(shared.archive, shared.filename); // (a file changed meanwhile is the better explanation)
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, shared.filename, std::string("error reading mzPeak spectrum: ") + e.what());
+      }
+      return s;
+    }
+#endif
+  };
+
+  OnDiscMzPeakExperiment::OnDiscMzPeakExperiment() = default;
+
+  OnDiscMzPeakExperiment::OnDiscMzPeakExperiment(const OnDiscMzPeakExperiment& source) :
+    IMSExperimentRandomAccess(source),
+    shared_(source.shared_)
+  {
+  }
+
+  OnDiscMzPeakExperiment::OnDiscMzPeakExperiment(OnDiscMzPeakExperiment&& source) noexcept = default;
+
+  OnDiscMzPeakExperiment& OnDiscMzPeakExperiment::operator=(const OnDiscMzPeakExperiment& source)
+  {
+    if (this != &source)
+    {
+      OnDiscMzPeakExperiment copy(source);
+      *this = std::move(copy);
+    }
+    return *this;
+  }
+
+  OnDiscMzPeakExperiment& OnDiscMzPeakExperiment::operator=(OnDiscMzPeakExperiment&& source) noexcept
+  {
+    if (this != &source)
+    {
+      reader_.reset(); // (before the archive it reads, which this copy may hold last)
+      shared_ = std::move(source.shared_);
+      reader_ = std::move(source.reader_);
+    }
+    return *this;
+  }
+
+  OnDiscMzPeakExperiment::~OnDiscMzPeakExperiment()
+  {
+    reader_.reset(); // (before the archive it reads)
+  }
+
+  void OnDiscMzPeakExperiment::openFile(const std::string& filename, const PeakFileOptions& options)
+  {
+#ifndef WITH_MZPEAK
+    (void)filename;
+    (void)options;
+    throw Exception::NotImplemented(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
+#else
+    if (options.hasIMRange())
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                       "OnDiscMzPeakExperiment: an ion mobility range is not supported (it can exclude a spectrum as a whole, which only "
+                                       "its decoded peaks tell)");
+    }
+    auto shared = std::make_shared<Shared>();
+    shared->filename = filename;
+    shared->options = options;
+    shared->archive = openIndex(filename);
+    const MzPeak::Index& index = *shared->archive.index;
+    auto settings = std::make_shared<ExperimentalSettings>();
+    toSettings(index, filename, *settings);
+    shared->settings = std::move(settings);
+    Size n = 0;
+    try
+    {
+      // the metadata map, as SpectraReader reads it (shared with every read of the archive); the reader that gives it
+      // opens the peak members only, and is closed again
+      MzPeak::Spectra spectra = index.spectra(MzPeak::MetadataDetail::Deferred, MzPeak::SpectraParts::NoMetadataHandles);
+      n = spectra.size();
+      shared->map = spectra.metadata_map();
+    }
+    catch (const std::exception& e)
+    {
+      checkUnchanged(shared->archive, filename);
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("cannot read mzPeak spectrum metadata: ") + e.what());
+    }
+    // the spectra the scan-level options keep, from the metadata map alone (without one, all of them), as SpectraReader
+    std::vector<Size>& kept = shared->kept;
+    if (!options.hasMSLevels() && !options.hasRTRange() && !options.hasPrecursorMZRange())
+    {
+      kept.resize(n);
+      std::iota(kept.begin(), kept.end(), Size(0));
+    }
+    else
+    {
+      for (Size i = 0; i < n; ++i)
+      {
+        if (keepByMetadata(shared->metadata(i), options)) { kept.push_back(i); }
+      }
+    }
+    shared->rt.resize(kept.size());
+    shared->ms_level.resize(kept.size());
+    const MSSpectrum unset; // (the values of a spectrum without an RT or an MS level)
+    for (Size k = 0; k < kept.size(); ++k)
+    {
+      // (the values toSpectrum() sets)
+      const MzPeak::SpectrumMetadata& md = shared->metadata(kept[k]);
+      shared->rt[k] = md.retention_time ? *md.retention_time : unset.getRT();
+      shared->ms_level[k] = md.ms_level ? static_cast<UInt>(*md.ms_level) : unset.getMSLevel();
+      if (k > 0 && shared->rt[k] < shared->rt[k - 1]) { shared->sorted_by_rt = false; }
+    }
+    checkUnchanged(shared->archive, filename); // (the map was read from members opened by the archive's path)
+    reader_.reset();
+    shared_ = std::move(shared);
+#endif
+  }
+
+  bool OnDiscMzPeakExperiment::isOpen() const
+  {
+    return shared_ != nullptr;
+  }
+
+  const std::string& OnDiscMzPeakExperiment::getFilename() const
+  {
+    static const std::string none;
+    return shared_ ? shared_->filename : none;
+  }
+
+  const PeakFileOptions& OnDiscMzPeakExperiment::getOptions() const
+  {
+    static const PeakFileOptions none;
+    return shared_ ? shared_->options : none;
+  }
+
+  Size OnDiscMzPeakExperiment::getNrSpectra() const
+  {
+    return shared_ ? shared_->kept.size() : 0;
+  }
+
+  Size OnDiscMzPeakExperiment::getNrChromatograms() const
+  {
+#ifdef WITH_MZPEAK
+    if (shared_) { return shared_->allChromatograms().size(); }
+#endif
+    return 0;
+  }
+
+  void OnDiscMzPeakExperiment::checkIndex_(Size index) const
+  {
+    if (index >= getNrSpectra())
+    {
+      throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(index), getNrSpectra());
+    }
+  }
+
+  MSSpectrum OnDiscMzPeakExperiment::getSpectrum(Size index)
+  {
+    checkIndex_(index);
+#ifdef WITH_MZPEAK
+    if (!reader_) { reader_ = std::make_unique<Reader>(); }
+    return reader_->read(*shared_, index, Reader::Part::ALL);
+#else
+    return MSSpectrum();
+#endif
+  }
+
+  MSSpectrum OnDiscMzPeakExperiment::getSpectrumMetadata(Size index)
+  {
+    checkIndex_(index);
+#ifdef WITH_MZPEAK
+    if (!reader_) { reader_ = std::make_unique<Reader>(); }
+    return reader_->read(*shared_, index, Reader::Part::METADATA);
+#else
+    return MSSpectrum();
+#endif
+  }
+
+  MSSpectrum OnDiscMzPeakExperiment::getSpectrumPeaks(Size index)
+  {
+    checkIndex_(index);
+#ifdef WITH_MZPEAK
+    if (!reader_) { reader_ = std::make_unique<Reader>(); }
+    return reader_->read(*shared_, index, Reader::Part::PEAKS);
+#else
+    return MSSpectrum();
+#endif
+  }
+
+  double OnDiscMzPeakExperiment::getSpectrumRT(Size index) const
+  {
+    checkIndex_(index);
+    return shared_->rt[index];
+  }
+
+  UInt OnDiscMzPeakExperiment::getSpectrumMSLevel(Size index) const
+  {
+    checkIndex_(index);
+    return shared_->ms_level[index];
+  }
+
+  const std::string& OnDiscMzPeakExperiment::getSpectrumNativeID(Size index) const
+  {
+    checkIndex_(index);
+#ifdef WITH_MZPEAK
+    return shared_->metadata(shared_->kept[index]).id;
+#else
+    static const std::string none;
+    return none;
+#endif
+  }
+
+  Size OnDiscMzPeakExperiment::getSpectrumArchiveIndex(Size index) const
+  {
+    checkIndex_(index);
+    return shared_->kept[index];
+  }
+
+  bool OnDiscMzPeakExperiment::isSortedByRT() const
+  {
+    return shared_ ? shared_->sorted_by_rt : true;
+  }
+
+  MSChromatogram OnDiscMzPeakExperiment::getChromatogram(Size index)
+  {
+    if (index >= getNrChromatograms())
+    {
+      throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(index), getNrChromatograms());
+    }
+#ifdef WITH_MZPEAK
+    return shared_->allChromatograms()[index];
+#else
+    return MSChromatogram();
+#endif
+  }
+
+  std::shared_ptr<const ExperimentalSettings> OnDiscMzPeakExperiment::getExperimentalSettings() const
+  {
+    if (!shared_) { return std::make_shared<const ExperimentalSettings>(); }
+    return shared_->settings;
+  }
+
+  std::unique_ptr<IMSExperimentRandomAccess> OnDiscMzPeakExperiment::clone() const
+  {
+    return std::make_unique<OnDiscMzPeakExperiment>(*this);
+  }
 
 } // namespace OpenMS
