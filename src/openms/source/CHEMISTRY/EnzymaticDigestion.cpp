@@ -92,10 +92,10 @@ namespace OpenMS
 
   std::vector<int> EnzymaticDigestion::tokenize_(const std::string& sequence, int start, int end) const
   {
-    return tokenize_(std::string_view(sequence), start, end);
+    return tokenizeView_(sequence, start, end);
   }
 
-  std::vector<int> EnzymaticDigestion::tokenize_(std::string_view sequence, int start, int end) const
+  std::vector<int> EnzymaticDigestion::tokenizeView_(std::string_view sequence, int start, int end) const
   {
     std::vector<int> positions;
     // set proper boundaries
@@ -402,7 +402,7 @@ namespace OpenMS
     }
 
     // naive cleavage sites — fully-specific products + missed cleavages
-    std::vector<int> fragment_positions = tokenize_(sequence);
+    std::vector<int> fragment_positions = tokenizeView_(sequence, 0, -1);
     Size wrong_size = digestPositions(fragment_positions, sequence.size(), missed_cleavages_, min_length, max_length,
                                       [&](Size start, Size length) { output.push_back(make(start, length)); });
 

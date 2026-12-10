@@ -760,7 +760,7 @@ START_SECTION(([EXTRA] every enzyme with a simple cleavage rule: the hand-counte
 }
 END_SECTION
 
-START_SECTION(([EXTRA] protected API: tokenize_(const std::string&) and both digestAfterTokenize_() overloads give the same products))
+START_SECTION(([EXTRA] protected API: tokenize_() with a std::string, a string literal or a const char*, and both digestAfterTokenize_() overloads give the same products))
 {
   struct Access : EnzymaticDigestion
   {
@@ -771,8 +771,13 @@ START_SECTION(([EXTRA] protected API: tokenize_(const std::string&) and both dig
   digest.setMissedCleavages(2);
   const std::string seq = "MKPEPTIDERAAKCDEFRGHIKLLK";
   const std::vector<int> positions = digest.tokenize_(seq);
-  TEST_TRUE(positions == digest.tokenize_(std::string_view(seq)))
-  TEST_TRUE(digest.tokenize_(seq, 3, 20) == digest.tokenize_(std::string_view(seq), 3, 20))
+  // a derived class calls tokenize_() with a literal or a const char* as well (a second tokenize_() overload taking a
+  // std::string_view would make these calls ambiguous)
+  const char* c_seq = seq.c_str();
+  TEST_TRUE(positions == digest.tokenize_(c_seq))
+  TEST_TRUE(positions == digest.tokenize_("MKPEPTIDERAAKCDEFRGHIKLLK"))
+  TEST_TRUE(digest.tokenize_(seq, 3, 20) == digest.tokenize_(c_seq, 3, 20))
+  TEST_TRUE((positions == std::vector<int>{0, 10, 13, 18, 22})) // Trypsin: not after the K of "KP"
   for (Size min_length : {0, 1, 4})
   {
     for (Size max_length : {Size(3), Size(8), seq.size()})
