@@ -126,13 +126,13 @@ namespace OpenMS
   void ConsensusFeature::insert(UInt64 map_index, const BaseFeature& element)
   {
     insert(FeatureHandle(map_index, element));
-    // append the peptide identifications and annotate them with the map index
-    const Size old_size = peptides_.size();
-    peptides_.insert(peptides_.end(), element.getPeptideIdentifications().begin(), element.getPeptideIdentifications().end());
-    for (auto it = peptides_.begin() + old_size; it != peptides_.end(); ++it)
+    // annotate map index to peptide identification; copy first so that @p element may be *this
+    PeptideIdentificationList ids(element.getPeptideIdentifications());
+    for (PeptideIdentification& id : ids)
     {
-      it->setMetaValue("map_index", map_index);
+      id.setMetaValue("map_index", map_index);
     }
+    peptides_.insert(peptides_.end(), std::make_move_iterator(ids.begin()), std::make_move_iterator(ids.end()));
   }
 
   void ConsensusFeature::setFeatures(HandleSetType h)
