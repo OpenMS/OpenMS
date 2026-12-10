@@ -759,12 +759,18 @@ namespace OpenMS
 
     /// The spectra of an archive, read with the OpenMP threads of the calling thread (bounded by readerThreads()):
     /// the metadata from the archive's map, shared by every thread; the peaks with one Spectra (the library's reader)
-    /// per thread, made when a thread first needs one and kept for the later batches
+    /// per thread, made when a thread first needs one and kept for the later batches.
+    ///
+    /// The map is the library's MetadataDetail::Deferred one: what selecting and decoding spectra needs, read before
+    /// the first spectrum. The rest of each spectrum's metadata (its CV parameters, the scan's filter string, the
+    /// precursors' activation) is read with the first batch, for all spectra at once (MzPeak::SpectrumExtras), and
+    /// copied into each spectrum's record by the thread that decodes it: the record is then the one
+    /// MetadataDetail::Full gives.
     class SpectraReader
     {
     public:
       SpectraReader(const MzPeak::Index& index, const PeakFileOptions& options) :
-        index_(index), options_(options), spectra_(index.spectra()), map_(spectra_.metadata_map())
+        index_(index), options_(options), spectra_(index.spectra(MzPeak::MetadataDetail::Deferred)), map_(spectra_.metadata_map())
       {
         // the spectra the scan-level options keep, from the metadata map alone (without one, all of them)
         const Size n = spectra_.size();
@@ -794,6 +800,18 @@ namespace OpenMS
         out.clear();
         out.resize(last - first);
         excluded.assign(last - first, 0);
+        if (!extras_read_)
+        {
+          try
+          {
+            extras_ = index_.spectrum_extras();
+          }
+          catch (const std::exception& e)
+          {
+            throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("error reading mzPeak spectrum metadata: ") + e.what());
+          }
+          extras_read_ = true;
+        }
         std::exception_ptr error;      // the first error (written under the critical section below)
         std::atomic<bool> failed{false}; // whether one happened (read by every thread without a lock)
         const bool metadata_only = options_.getMetadataOnly() || !options_.getFillData();
@@ -832,7 +850,7 @@ namespace OpenMS
                 const Size t = 0;
 #endif
                 if (readers_.size() <= t) { readers_.resize(t + 1); }
-                if (!readers_[t]) { readers_[t].reset(new MzPeak::Spectra(index_.spectra())); } // (Spectra is not movable)
+                if (!readers_[t]) { readers_[t].reset(new MzPeak::Spectra(index_.spectra(MzPeak::MetadataDetail::Deferred))); } // (Spectra is not movable)
                 local = readers_[t].get();
               }
               catch (...)
@@ -852,7 +870,9 @@ namespace OpenMS
             {
               MSSpectrum& s = out[k];
               const Size i = kept_[first + k];
-              const MzPeak::SpectrumMetadata& md = metadata(i);
+              // the spectrum's record, completed (a copy of its own: the map is shared)
+              MzPeak::SpectrumMetadata md = metadata(i);
+              if (extras_) { extras_->fill(md); }
               // without peaks: metadata only, or a skipped MS level (a spectrum without a level is MS1, as an MSSpectrum;
               // SRM spectra keep their peaks, as they become chromatograms)
               const bool no_peaks = metadata_only
@@ -917,6 +937,8 @@ namespace OpenMS
       std::shared_ptr<const MzPeak::Spectra::MetadataMap> map_; ///< the archive's metadata map (immutable, shared)
       std::vector<Size> kept_;
       std::vector<std::unique_ptr<MzPeak::Spectra>> readers_; ///< by OpenMP thread number; made on first use
+      std::shared_ptr<const MzPeak::SpectrumExtras> extras_; ///< the rest of the metadata (read with the first batch)
+      bool extras_read_ = false;
     };
 
     /// The chromatograms of an archive
