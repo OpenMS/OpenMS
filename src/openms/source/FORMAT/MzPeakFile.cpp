@@ -45,11 +45,14 @@
 
 #include <boost/json.hpp>
 
+#include <mutex>
+
 #ifdef _OPENMP
 #include <omp.h>
 #endif
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/resource.h>
+#include <sys/stat.h>
 #endif
 #endif
 
@@ -190,7 +193,9 @@ namespace OpenMS
 
     /// Hands the decoded Parquet buffers back to the system when the index and the readers declared after it are gone.
     /// The library's process-wide decode pool otherwise keeps the buffers of its recent peak (up to the row group
-    /// cache's budget of 1 GiB) until a later read.
+    /// cache's budget of 1 GiB) until a later read. It unmaps only freed buffers, so a read that runs at the same time
+    /// keeps its own; of reads that share an index (openIndex()), the last one frees the index's row groups and then
+    /// hands them back.
     struct ReleaseDecodeBuffers
     {
       ~ReleaseDecodeBuffers() { MzPeak::Util::decode_pool().ReleaseUnused(); }
@@ -721,18 +726,117 @@ namespace OpenMS
       std::filesystem::remove(to_path(backup), ec);
     }
 
-    /// Opens the archive, with the library's errors as OpenMS exceptions
-    MzPeak::Index openIndex(const std::string& filename)
+    /// What tells one version of an archive file from another: store() writes a new file and renames it over the old one
+    /// (a new inode), and any other writer changes the size or the modification time
+    struct FileStamp
+    {
+      std::uintmax_t size = 0;
+      std::filesystem::file_time_type mtime{};
+      std::uint64_t device = 0; // (POSIX only; 0 elsewhere)
+      std::uint64_t inode = 0;
+      bool operator==(const FileStamp&) const = default;
+    };
+
+    /// The stamp of the regular file @p path; false for anything else (a directory archive is not shared: writing its
+    /// members does not change the directory's own stamp)
+    bool fileStamp(const std::filesystem::path& path, FileStamp& stamp)
+    {
+      std::error_code ec;
+      if (!std::filesystem::is_regular_file(path, ec)) { return false; }
+      stamp.size = std::filesystem::file_size(path, ec);
+      if (ec) { return false; }
+      stamp.mtime = std::filesystem::last_write_time(path, ec);
+      if (ec) { return false; }
+#if defined(__unix__) || defined(__APPLE__)
+      struct stat st;
+      if (::stat(path.c_str(), &st) != 0) { return false; }
+      stamp.device = static_cast<std::uint64_t>(st.st_dev);
+      stamp.inode = static_cast<std::uint64_t>(st.st_ino);
+#endif
+      return true;
+    }
+
+    /// The archives open in this process, by canonical path: an archive read again while an earlier load() or
+    /// transform() of it still runs (e.g. a metadata pass beside a streamed read) shares that read's MzPeak::Index, whose
+    /// Manager builds the per-spectrum metadata map once (under its own lock) and shares the Parquet footers and the
+    /// decoded row groups. Only weak references are kept, so an archive is closed with its last reader and nothing stays
+    /// cached after the reads end; an entry whose file changed (FileStamp) is not used.
+    struct IndexCache
+    {
+      struct Entry
+      {
+        std::weak_ptr<const MzPeak::Index> index;
+        FileStamp stamp;
+      };
+      std::mutex mutex;
+      std::map<std::filesystem::path, Entry> entries;
+    };
+
+    IndexCache& indexCache()
+    {
+      static IndexCache cache;
+      return cache;
+    }
+
+    /// The canonical path of @p filename (the key of the IndexCache); empty if it cannot be resolved
+    std::filesystem::path cacheKey(const std::string& filename)
+    {
+      std::error_code ec;
+      std::filesystem::path key = std::filesystem::canonical(to_path(filename), ec);
+      return ec ? std::filesystem::path() : key;
+    }
+
+    /// Drops the IndexCache entry of @p filename (after it was written; readers that hold its Index keep it)
+    void forgetIndex(const std::string& filename)
+    {
+      const std::filesystem::path key = cacheKey(filename);
+      if (key.empty()) { return; }
+      IndexCache& cache = indexCache();
+      std::lock_guard<std::mutex> guard(cache.mutex);
+      cache.entries.erase(key);
+    }
+
+    /// Opens the archive, or shares the Index of a read of it that is still running (see IndexCache), with the
+    /// library's errors as OpenMS exceptions
+    std::shared_ptr<const MzPeak::Index> openIndex(const std::string& filename)
     {
       if (!File::exists(filename)) { throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename); }
+      const std::filesystem::path key = cacheKey(filename);
+      FileStamp stamp;
+      const bool shared = !key.empty() && fileStamp(key, stamp);
+      IndexCache& cache = indexCache();
+      if (shared)
+      {
+        std::lock_guard<std::mutex> guard(cache.mutex);
+        const auto it = cache.entries.find(key);
+        if (it != cache.entries.end() && it->second.stamp == stamp)
+        {
+          if (std::shared_ptr<const MzPeak::Index> index = it->second.index.lock()) { return index; }
+        }
+      }
+      // opened outside the lock (it reads the archive's index member), so that other archives open meanwhile
+      std::shared_ptr<const MzPeak::Index> index;
       try
       {
-        return MzPeak::open(to_path(filename));
+        index = std::make_shared<const MzPeak::Index>(MzPeak::open(to_path(filename)));
       }
       catch (const std::exception& e)
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("cannot open mzPeak run: ") + e.what());
       }
+      FileStamp after;
+      if (!shared || !fileStamp(key, after) || !(after == stamp)) { return index; } // (changed while being opened: not shared)
+      std::lock_guard<std::mutex> guard(cache.mutex);
+      IndexCache::Entry& entry = cache.entries[key];
+      if (entry.stamp == stamp)
+      {
+        // opened by another thread meanwhile: share the first one (this one closes again)
+        if (std::shared_ptr<const MzPeak::Index> other = entry.index.lock()) { return other; }
+      }
+      entry.index = index;
+      entry.stamp = stamp;
+      std::erase_if(cache.entries, [](const auto& e) { return e.second.index.expired(); }); // (closed archives)
+      return index;
     }
 
     /// The number of threads that decode spectra in parallel: the OpenMP threads of the calling thread, but no more
@@ -1067,9 +1171,9 @@ namespace OpenMS
   {
     ReleaseDecodeBuffers release; // (first: destroyed after the index and the reader)
     exp.reset();
-    const MzPeak::Index index = openIndex(filename);
-    toSettings(index, filename, exp);
-    SpectraReader reader(index, options_);
+    const std::shared_ptr<const MzPeak::Index> index = openIndex(filename);
+    toSettings(*index, filename, exp);
+    SpectraReader reader(*index, options_);
     const std::vector<Size>& kept = reader.kept();
     startProgress(0, kept.size(), "Loading mzPeak file");
     std::vector<MSSpectrum> spectra;
@@ -1086,7 +1190,7 @@ namespace OpenMS
     }
     spectra.resize(n);
     exp.setSpectra(std::move(spectra));
-    exp.setChromatograms(readChromatograms(index, options_, filename));
+    exp.setChromatograms(readChromatograms(*index, options_, filename));
     exp.setLoadedFileType(FileTypes::MZPEAK); // (not by content: DocumentIdentifier would open the ZIP as a compressed single file)
     exp.setLoadedFilePath(filename);
     exp.updateRanges();
@@ -1096,12 +1200,12 @@ namespace OpenMS
   {
     ReleaseDecodeBuffers release; // (first: destroyed after the index and the reader)
     if (consumer == nullptr) { throw Exception::NullPointer(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
-    const MzPeak::Index index = openIndex(filename);
+    const std::shared_ptr<const MzPeak::Index> index = openIndex(filename);
     ExperimentalSettings settings;
-    toSettings(index, filename, settings);
-    SpectraReader reader(index, options_);
+    toSettings(*index, filename, settings);
+    SpectraReader reader(*index, options_);
     const std::vector<Size>& kept = reader.kept();
-    std::vector<MSChromatogram> chromatograms = readChromatograms(index, options_, filename);
+    std::vector<MSChromatogram> chromatograms = readChromatograms(*index, options_, filename);
     consumer->setExperimentalSettings(settings);
     consumer->setExpectedSize(kept.size(), chromatograms.size());
     startProgress(0, kept.size(), "Reading mzPeak file");
@@ -1169,6 +1273,7 @@ namespace OpenMS
       }
       finished = true;
       replaceFile(tmp, filename);
+      forgetIndex(filename); // (a later read opens the new archive; the stamp check would tell it too)
     }
     catch (Exception::BaseException&)
     {
