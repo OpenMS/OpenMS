@@ -49,6 +49,7 @@
 
 #include <condition_variable>
 #include <exception>
+#include <future>
 #include <mutex>
 #include <thread>
 
@@ -930,9 +931,9 @@ namespace OpenMS
     ///
     /// The map is the library's MetadataDetail::Deferred one: what selecting and decoding spectra needs, read before
     /// the first spectrum. The rest of each spectrum's metadata (its CV parameters, the scan's filter string, the
-    /// precursors' activation) is read with the first batch, for all spectra at once (MzPeak::SpectrumExtras), and
-    /// copied into each spectrum's record by the thread that decodes it: the record is then the one
-    /// MetadataDetail::Full gives.
+    /// precursors' activation) is read for all spectra at once (MzPeak::SpectrumExtras), on a thread of its own while
+    /// the map is read, taken by the first batch and copied into each spectrum's record by the thread that decodes
+    /// it: the record is then the one MetadataDetail::Full gives.
     ///
     /// Reads of one archive at the same time share its MzPeak::Index (openIndex()) and so its Manager, which holds the
     /// map and the SpectrumExtras: each is built once, by the first read that asks for it, under the Manager's lock
@@ -940,15 +941,17 @@ namespace OpenMS
     /// meanwhile waits for that build and takes the result. Both are immutable once built, so the threads of every
     /// read fill their records from them at once. The per-thread readers are each read's own.
     ///
-    /// The extras and the readers open their members by the archive's path, after the map was read: a batch that
-    /// opened any checks that the archive file is still the one opened (checkUnchanged()) before it returns a spectrum.
+    /// The extras and the readers open their members by the archive's path, after the index was read: the first batch
+    /// (which takes the extras) and a batch that made a reader check that the archive file is still the one opened
+    /// (checkUnchanged()) before it returns a spectrum.
     class SpectraReader
     {
     public:
       /// @p indices: the positions to read (MzPeakFile::setSpectrumIndices(): ascending, unique), or nullptr for all
       SpectraReader(const OpenArchive& archive, const PeakFileOptions& options, const std::vector<Size>* indices = nullptr) :
-        archive_(archive), index_(*archive.index), options_(options), spectra_(index_.spectra(MzPeak::MetadataDetail::Deferred)),
-        map_(spectra_.metadata_map())
+        archive_(archive), index_(*archive.index), options_(options),
+        extras_ahead_(std::async(std::launch::async, [&index = index_] { return index.spectrum_extras(); })),
+        spectra_(index_.spectra(MzPeak::MetadataDetail::Deferred)), map_(spectra_.metadata_map())
       {
         // the spectra the scan-level options keep, from the metadata map alone (without one, all of them), of those
         // at the positions asked for
@@ -1011,9 +1014,10 @@ namespace OpenMS
         {
           try
           {
-            // (built once per archive, under the Manager's lock: a read that shares the Index and gets here at the
-            // same time waits for this build, or this one for its, and both hold the same immutable extras)
-            extras_ = index_.spectrum_extras();
+            // (read on a thread of its own since the reader was made, while it read the map; built once per archive,
+            // under the Manager's lock: a read that shares the Index and asks at the same time waits for this build,
+            // or this one for its, and both hold the same immutable extras)
+            extras_ = extras_ahead_.get();
           }
           catch (const std::exception& e)
           {
@@ -1155,6 +1159,9 @@ namespace OpenMS
       const OpenArchive& archive_;
       const MzPeak::Index& index_;
       const PeakFileOptions& options_;
+      /// The extras (MzPeak::Index::spectrum_extras()), read on a thread of their own from the start, beside the map
+      /// (taken by the first batch; a reader that decodes none waits for the read when it is destroyed, and drops it)
+      std::future<std::shared_ptr<const MzPeak::SpectrumExtras>> extras_ahead_;
       MzPeak::Spectra spectra_;
       std::shared_ptr<const MzPeak::Spectra::MetadataMap> map_; ///< the archive's metadata map (immutable, shared)
       std::vector<Size> kept_;
