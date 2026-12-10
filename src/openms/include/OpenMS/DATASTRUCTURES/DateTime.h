@@ -170,6 +170,7 @@ public:
 
     /**
        @brief Creates a DateTime object from string representation (an invalid one if parsing fails).
+       @param[in] date The date (and time) string to parse
        @param[in] format "yyyy-MM-ddThh:mm:ss" corresponds to ISO 8601 and should be preferred.
     */
     static DateTime fromString(const std::string& date, const std::string& format = "yyyy-MM-ddThh:mm:ss");
