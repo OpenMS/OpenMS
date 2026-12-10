@@ -24,6 +24,7 @@
 #include <OpenMS/METADATA/SourceFile.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -578,6 +579,129 @@ START_SECTION([EXTRA] transform() over several batches: the readers kept from on
     }
     TEST_EQUAL(wrong, 0)
   }
+}
+END_SECTION
+
+START_SECTION((void setSpectrumIndices(const std::vector<Size>& indices)))
+{
+  // A run of more than one batch of transform(), with MS1 and MS2 spectra that differ in peaks and metadata: a read of
+  // some positions gives the spectra a read of the whole run gives there, in file order, and only those.
+  std::string tmp;
+  NEW_TMP_FILE(tmp);
+  tmp += ".mzpeak";
+  const Size n = 3000;
+  PeakMap run;
+  for (Size i = 0; i < n; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(10.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i + 1));
+    s.setMSLevel(i % 3 == 0 ? 1 : 2);
+    if (s.getMSLevel() == 2)
+    {
+      Precursor prec;
+      prec.setMZ(300.0 + static_cast<double>(i));
+      prec.setCharge(static_cast<Int>(1 + i % 4));
+      s.getPrecursors().push_back(prec);
+    }
+    for (Size k = 0; k <= i % 7; ++k) { s.emplace_back(150.0 + static_cast<double>(i) + static_cast<double>(k), static_cast<float>(2 * i + k + 1)); }
+    run.addSpectrum(s);
+  }
+  MzPeakFile writer;
+  writer.store(tmp, run);
+
+  /// a consumer that keeps the spectra and the size it was told
+  struct Keep : Interfaces::IMSDataConsumer
+  {
+    std::vector<MSSpectrum> spectra;
+    Size expected = 0;
+    Size chromatograms = 0;
+    void consumeSpectrum(SpectrumType& s) override { spectra.push_back(s); }
+    void consumeChromatogram(ChromatogramType&) override { ++chromatograms; }
+    void setExpectedSize(Size n_spectra, Size) override { expected = n_spectra; }
+    void setExperimentalSettings(const ExperimentalSettings&) override {}
+  };
+  const auto read = [&tmp](const PeakFileOptions& options, const std::vector<Size>* indices)
+  {
+    MzPeakFile file;
+    file.setOptions(options);
+    if (indices != nullptr) { file.setSpectrumIndices(*indices); }
+    Keep keep;
+    file.transform(tmp, &keep);
+    return keep;
+  };
+  // the positions of the spectra of a full read with the same options: the spectra a read of @p indices must give
+  const auto expected = [](const std::vector<Size>& all_positions, const std::vector<Size>& indices)
+  {
+    std::vector<Size> out;
+    for (Size k = 0; k < all_positions.size(); ++k)
+    {
+      if (std::find(indices.begin(), indices.end(), all_positions[k]) != indices.end()) { out.push_back(k); }
+    }
+    return out;
+  };
+  std::vector<std::vector<Size>> sets = {
+    {},
+    {0},
+    {n - 1},
+    {2999, 5, 5, 2048, 2047, 2046, 100000, 7}, // unsorted, a duplicate, a position past the last spectrum
+  };
+  sets.emplace_back();
+  for (Size i = 0; i < n; i += 7) { sets.back().push_back(i); }
+  sets.emplace_back();
+  for (Size i = 0; i < n; ++i) { sets.back().push_back(i); }
+  for (const int mode : {0, 1, 2, 3}) // all, no MS1 peaks, metadata only, MS2 only
+  {
+    PeakFileOptions options;
+    if (mode == 1) { options.setSkipPeaksMSLevels({1}); }
+    if (mode == 2) { options.setFillData(false); }
+    if (mode == 3) { options.addMSLevel(2); }
+    const Keep full = read(options, nullptr);
+    // the position of each spectrum of the full read (MS2 only: two of every three)
+    std::vector<Size> positions;
+    for (Size i = 0; i < n; ++i)
+    {
+      if (mode != 3 || i % 3 != 0) { positions.push_back(i); }
+    }
+    TEST_EQUAL(full.spectra.size(), positions.size())
+    ABORT_IF(full.spectra.size() != positions.size())
+    for (const std::vector<Size>& indices : sets)
+    {
+      const Keep part = read(options, &indices);
+      const std::vector<Size> want = expected(positions, indices);
+      TEST_EQUAL(part.spectra.size(), want.size())
+      TEST_EQUAL(part.expected, want.size())
+      TEST_EQUAL(part.chromatograms, full.chromatograms)
+      ABORT_IF(part.spectra.size() != want.size())
+      Size wrong = 0;
+      for (Size k = 0; k < want.size(); ++k) { wrong += !(part.spectra[k] == full.spectra[want[k]]); }
+      TEST_EQUAL(wrong, 0)
+    }
+  }
+  // load() as well; and clearSpectrumIndices() reads all again
+  MzPeakFile file;
+  TEST_EQUAL(file.hasSpectrumIndices(), false)
+  file.setSpectrumIndices({40, 3, 3, 2500});
+  TEST_EQUAL(file.hasSpectrumIndices(), true)
+  TEST_EQUAL(file.getSpectrumIndices().size(), 3)
+  TEST_EQUAL(file.getSpectrumIndices()[0], 3)
+  TEST_EQUAL(file.getSpectrumIndices()[2], 2500)
+  PeakMap all, some;
+  MzPeakFile().load(tmp, all);
+  file.load(tmp, some);
+  TEST_EQUAL(some.getNrSpectra(), 3)
+  ABORT_IF(some.getNrSpectra() != 3)
+  TEST_EQUAL(some[0] == all[3], true)
+  TEST_EQUAL(some[1] == all[40], true)
+  TEST_EQUAL(some[2] == all[2500], true)
+  file.setSpectrumIndices({});
+  TEST_EQUAL(file.hasSpectrumIndices(), true)
+  file.load(tmp, some);
+  TEST_EQUAL(some.getNrSpectra(), 0)
+  file.clearSpectrumIndices();
+  TEST_EQUAL(file.hasSpectrumIndices(), false)
+  file.load(tmp, some);
+  TEST_EQUAL(some.getNrSpectra(), n)
 }
 END_SECTION
 

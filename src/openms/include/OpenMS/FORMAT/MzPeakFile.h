@@ -14,6 +14,7 @@
 #include <OpenMS/KERNEL/StandardTypes.h>
 
 #include <string>
+#include <vector>
 
 namespace OpenMS
 {
@@ -69,6 +70,27 @@ public:
     void setOptions(const PeakFileOptions&);
 
     /**
+      @brief Restricts load() and transform() to the spectra at the positions @p indices
+
+      A position is the 0-based number of a spectrum in the run, in file order (the position at which a read without
+      options gives it). A read then gives only the spectra at these positions that the options keep as well, in file
+      order whatever the order of @p indices; a position given more than once is read once, and positions past the
+      last spectrum are ignored. Each spectrum is the one a read of the whole run gives at its position, and the
+      consumer of transform() is told their number (setExpectedSize()). The chromatograms are read as before. Only the
+      spectra selected are decoded, so this reads a sample of a large run at a fraction of the cost of reading all of it.
+    */
+    void setSpectrumIndices(const std::vector<Size>& indices);
+
+    /// Reads all spectra again (the default): undoes setSpectrumIndices()
+    void clearSpectrumIndices();
+
+    /// Whether the reads are restricted by setSpectrumIndices()
+    bool hasSpectrumIndices() const;
+
+    /// The positions set with setSpectrumIndices(), ascending and without duplicates (empty if none are set)
+    const std::vector<Size>& getSpectrumIndices() const;
+
+    /**
       @brief Loads a run from an mzPeak archive or directory into @p exp
 
       @exception Exception::FileNotFound is thrown if the file could not be opened
@@ -108,6 +130,8 @@ public:
 
 private:
     PeakFileOptions options_;
+    std::vector<Size> spectrum_indices_;   ///< setSpectrumIndices(): ascending, unique
+    bool has_spectrum_indices_ = false;
   };
 
 } // namespace OpenMS

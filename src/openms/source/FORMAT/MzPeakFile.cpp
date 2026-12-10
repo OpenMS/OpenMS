@@ -23,6 +23,7 @@
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -133,6 +134,30 @@ namespace OpenMS
   void MzPeakFile::setOptions(const PeakFileOptions& options)
   {
     options_ = options;
+  }
+
+  void MzPeakFile::setSpectrumIndices(const std::vector<Size>& indices)
+  {
+    spectrum_indices_ = indices;
+    std::sort(spectrum_indices_.begin(), spectrum_indices_.end());
+    spectrum_indices_.erase(std::unique(spectrum_indices_.begin(), spectrum_indices_.end()), spectrum_indices_.end());
+    has_spectrum_indices_ = true;
+  }
+
+  void MzPeakFile::clearSpectrumIndices()
+  {
+    spectrum_indices_.clear();
+    has_spectrum_indices_ = false;
+  }
+
+  bool MzPeakFile::hasSpectrumIndices() const
+  {
+    return has_spectrum_indices_;
+  }
+
+  const std::vector<Size>& MzPeakFile::getSpectrumIndices() const
+  {
+    return spectrum_indices_;
   }
 
   bool MzPeakFile::isMzPeak(const std::string& path)
@@ -917,13 +942,26 @@ namespace OpenMS
     class SpectraReader
     {
     public:
-      SpectraReader(const OpenArchive& archive, const PeakFileOptions& options) :
+      /// @p indices: the positions to read (MzPeakFile::setSpectrumIndices(): ascending, unique), or nullptr for all
+      SpectraReader(const OpenArchive& archive, const PeakFileOptions& options, const std::vector<Size>* indices = nullptr) :
         archive_(archive), index_(*archive.index), options_(options), spectra_(index_.spectra(MzPeak::MetadataDetail::Deferred)),
         map_(spectra_.metadata_map())
       {
-        // the spectra the scan-level options keep, from the metadata map alone (without one, all of them)
+        // the spectra the scan-level options keep, from the metadata map alone (without one, all of them), of those
+        // at the positions asked for
         const Size n = spectra_.size();
-        if (!options_.hasMSLevels() && !options_.hasRTRange() && !options_.hasPrecursorMZRange())
+        const bool by_scan = options_.hasMSLevels() || options_.hasRTRange() || options_.hasPrecursorMZRange();
+        if (indices != nullptr)
+        {
+          kept_.reserve(std::min(indices->size(), n));
+          for (const Size i : *indices)
+          {
+            if (i >= n) { break; } // (ascending: the rest are past the last spectrum as well)
+            if (!by_scan || keepByMetadata(metadata(i), options_)) { kept_.push_back(i); }
+          }
+          return;
+        }
+        if (!by_scan)
         {
           kept_.resize(n);
           std::iota(kept_.begin(), kept_.end(), Size(0));
@@ -1297,7 +1335,7 @@ namespace OpenMS
     const OpenArchive archive = openIndex(filename);
     const MzPeak::Index& index = *archive.index;
     toSettings(index, filename, exp);
-    SpectraReader reader(archive, options_);
+    SpectraReader reader(archive, options_, has_spectrum_indices_ ? &spectrum_indices_ : nullptr);
     const std::vector<Size>& kept = reader.kept();
     startProgress(0, kept.size(), "Loading mzPeak file");
     std::vector<MSSpectrum> spectra;
@@ -1329,7 +1367,7 @@ namespace OpenMS
     const MzPeak::Index& index = *archive.index;
     ExperimentalSettings settings;
     toSettings(index, filename, settings);
-    SpectraReader reader(archive, options_);
+    SpectraReader reader(archive, options_, has_spectrum_indices_ ? &spectrum_indices_ : nullptr);
     const std::vector<Size>& kept = reader.kept();
     std::vector<MSChromatogram> chromatograms = readChromatograms(index, options_, filename);
     checkUnchanged(archive, filename); // (before the consumer gets anything; each batch that opens members checks again)
