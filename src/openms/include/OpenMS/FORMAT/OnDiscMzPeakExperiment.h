@@ -89,6 +89,9 @@ namespace OpenMS
     /**
       @brief Opens the mzPeak archive or directory @p filename and indexes the spectra @p options select.
 
+      While it reads the metadata map, a thread of its own reads the rest of the spectrum metadata, which the first
+      spectrum with metadata then takes.
+
       @param[in] filename mzPeak archive (.mzpeak) or directory
       @param[in] options Selection and decoding options (as for MzPeakFile)
 

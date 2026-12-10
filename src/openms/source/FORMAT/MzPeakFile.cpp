@@ -47,6 +47,7 @@
 
 #include <boost/json.hpp>
 
+#include <future>
 #include <mutex>
 
 #ifdef _OPENMP
@@ -1439,8 +1440,9 @@ namespace OpenMS
   // -----------------------------------------------------------------------------------------------------------------
 
   /// What all copies of an OnDiscMzPeakExperiment share: the open archive and its metadata map, the selected spectra,
-  /// the run-level metadata; and, read by the first copy that needs them (under a lock each), the rest of the spectrum
-  /// metadata and the chromatograms. Everything else is immutable after openFile().
+  /// the run-level metadata; the rest of the spectrum metadata (read ahead from openFile() on, taken by the first copy
+  /// that needs it) and the chromatograms (read by the first copy that needs them), under a lock each. Everything else
+  /// is immutable after openFile().
   struct OnDiscMzPeakExperiment::Shared
   {
 #ifdef WITH_MZPEAK
@@ -1460,6 +1462,9 @@ namespace OpenMS
     std::mutex extras_mutex;
     std::atomic<bool> extras_read{false};
     std::shared_ptr<const MzPeak::SpectrumExtras> extras;
+    /// the extras, read from openFile() on in a thread of their own, alongside the map (taken by spectrumExtras(); its
+    /// destructor waits for the read, before the archive goes)
+    std::future<std::shared_ptr<const MzPeak::SpectrumExtras>> extras_ahead;
 
     std::mutex chromatograms_mutex;
     bool chromatograms_read = false;
@@ -1483,7 +1488,8 @@ namespace OpenMS
       {
         try
         {
-          extras = archive.index->spectrum_extras(); // (built once per archive by its Manager, shared with MzPeakFile's reads)
+          // (built once per archive by its Manager, shared with MzPeakFile's reads)
+          extras = extras_ahead.valid() ? extras_ahead.get() : archive.index->spectrum_extras();
         }
         catch (const std::exception& e)
         {
@@ -1626,6 +1632,10 @@ namespace OpenMS
     shared->options = options;
     shared->archive = openIndex(filename);
     const MzPeak::Index& index = *shared->archive.index;
+    // the rest of the spectrum metadata, read while the map is (the Manager builds each under a lock of its own): the
+    // first spectrum then waits for neither. (The default policy: a thread of its own, or, where none can be had, the
+    // read on first use as before.)
+    shared->extras_ahead = std::async([archive = shared->archive.index] { return archive->spectrum_extras(); });
     auto settings = std::make_shared<ExperimentalSettings>();
     toSettings(index, filename, *settings);
     shared->settings = std::move(settings);
