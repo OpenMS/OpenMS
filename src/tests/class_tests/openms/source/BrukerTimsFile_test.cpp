@@ -3654,6 +3654,111 @@ START_SECTION([EXTRA] Config::calibration_state selects the calibration state of
 }
 END_SECTION
 
+START_SECTION([EXTRA] Config::calibration_state_precursors: the DDA precursor m/z follow the calibration state)
+{
+  TempDir tmp;
+  const CalibrationStateRun& run = calibrationStateRuns()[0]; // ModelType 1 (MSV000095216)
+  // MS1 frame 1 and PASEF frame 2, with calibration state 1 of run. Precursor 1 has the m/z of TOF index run.tofs[3] in
+  // the acquisition calibration as MonoisotopicMz, precursor 2 that of run.tofs[4] as LargestPeakMz only (no charge),
+  // both selected in frame 1 (Parent); the third PASEF row is a window without a precursor.
+  const std::string d = makeSyntheticTdf(tmp.getPath() + "/dda.d", {{1, 0, '+', 0}, {2, 8, '+', 0}},
+    {{1, {{300, run.tofs[3], 1000}}}, {2, {{150, 20000, 100}, {450, 40000, 80}, {650, 60000, 90}}}});
+  addCalibrationState(d, run);
+  const auto num = [](double x)
+  {
+    std::ostringstream out;
+    out.precision(17);
+    out << x;
+    return out.str();
+  };
+  const double mono = run.sdk_mz_acquisition[3], largest = run.sdk_mz_acquisition[4];
+  {
+    SqliteConnector conn(d + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE Precursors (Id INTEGER PRIMARY KEY, LargestPeakMz REAL, AverageMz REAL, MonoisotopicMz REAL, "
+                          "Charge INTEGER, ScanNumber REAL, Intensity REAL, Parent INTEGER);");
+    conn.executeStatement("INSERT INTO Precursors VALUES (1, " + num(mono) + ", " + num(mono) + ", " + num(mono) + ", 2, 150.0, "
+                          "1000.0, 1), (2, " + num(largest) + ", " + num(largest) + ", NULL, NULL, 450.0, 1000.0, 1);");
+    conn.executeStatement("CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER NOT NULL, ScanNumBegin INTEGER NOT NULL, "
+                          "ScanNumEnd INTEGER NOT NULL, IsolationMz REAL NOT NULL, IsolationWidth REAL NOT NULL, "
+                          "CollisionEnergy REAL NOT NULL, Precursor INTEGER, PRIMARY KEY(Frame, ScanNumBegin)) WITHOUT ROWID;");
+    conn.executeStatement("INSERT INTO PasefFrameMsMsInfo VALUES (2, 100, 201, 661.0, 3.0, 30.0, 1), "
+                          "(2, 400, 501, 1023.5, 3.0, 35.0, 2), (2, 600, 701, 800.0, 2.0, 40.0, NULL);");
+  }
+  // An SDK path that cannot be loaded keeps an SDK given by OPENMS_BRUKER_SDK_PATH out of the results
+  const auto config = [&tmp](int state, bool precursors)
+  {
+    BrukerTimsFile::Config cfg;
+    cfg.bruker_sdk_path = tmp.getPath() + "/no_such_sdk.so";
+    cfg.calibration_state = state;
+    cfg.calibration_state_precursors = precursors;
+    return cfg;
+  };
+  // the precursors of the MS2 spectra by native ID (precursor m/z, absolute isolation window), and the precursor m/z
+  // calibration recorded
+  struct Loaded
+  {
+    std::map<std::string, Precursor> precursors;
+    std::string precursor_calibration, mz_calibration;
+  };
+  const auto load = [&d](const BrukerTimsFile::Config& cfg)
+  {
+    MSExperiment exp;
+    BrukerTimsFile().load(d, exp, cfg);
+    Loaded loaded;
+    for (const MSSpectrum& spec : exp)
+    {
+      if (spec.getMSLevel() == 2 && spec.getPrecursors().size() == 1) loaded.precursors[spec.getNativeID()] = spec.getPrecursors()[0];
+    }
+    loaded.precursor_calibration = exp.getMetaValue("bruker_precursor_mz_calibration", "").toString();
+    loaded.mz_calibration = exp.getMetaValue("bruker_mz_calibration", "").toString();
+    return loaded;
+  };
+  const std::string first = "frame=2 scan=100 precursor=1", second = "frame=2 scan=400 precursor=2", window = "frame=2 scan=600";
+  TOLERANCE_RELATIVE(1.0 + 1e-9) // 1e-3 ppm: the model of OpenMS gives the SDK's m/z within 1e-4 ppm
+
+  // default: the precursor m/z of the state (the SDK's m/z of the same TOF indices with the state)
+  TEST_EQUAL(BrukerTimsFile::Config().calibration_state_precursors, true)
+  Loaded loaded = load(config(-1, true));
+  TEST_EQUAL(loaded.precursors.size(), 3)
+  ABORT_IF(loaded.precursors.size() != 3)
+  TEST_STRING_EQUAL(loaded.mz_calibration, "calibration state 1 (DataAnalysis)")
+  TEST_STRING_EQUAL(loaded.precursor_calibration, "calibration state 1 (DataAnalysis)")
+  TEST_REAL_SIMILAR(loaded.precursors.at(first).getMZ(), run.sdk_mz[3])
+  TEST_REAL_SIMILAR(loaded.precursors.at(second).getMZ(), run.sdk_mz[4])
+  // the isolation windows keep their stored limits, as does the window without a precursor
+  const Precursor& p = loaded.precursors.at(first);
+  TEST_REAL_SIMILAR(p.getMZ() - p.getIsolationWindowLowerOffset(), 659.5)
+  TEST_REAL_SIMILAR(p.getMZ() + p.getIsolationWindowUpperOffset(), 662.5)
+  TEST_REAL_SIMILAR(loaded.precursors.at(window).getMZ(), 800.0)
+  // transform() gives the same spectra and settings
+  testTransformAgainstLoad(d, config(-1, true));
+
+  // calibration_state_precursors false, and the acquisition calibration: the stored m/z
+  for (const BrukerTimsFile::Config& cfg : {config(-1, false), config(0, true)})
+  {
+    loaded = load(cfg);
+    TEST_EQUAL(loaded.precursors.size(), 3)
+    ABORT_IF(loaded.precursors.size() != 3)
+    TEST_STRING_EQUAL(loaded.precursor_calibration, "acquisition (Precursors table)")
+    TEST_REAL_SIMILAR(loaded.precursors.at(first).getMZ(), mono)
+    TEST_REAL_SIMILAR(loaded.precursors.at(second).getMZ(), largest)
+    testTransformAgainstLoad(d, cfg);
+  }
+  // without MS2 spectra, the record of the precursor calibration stays (it describes the run, whatever MS levels are
+  // read); in FRAME mode, which has no precursors, there is none
+  BrukerTimsFile::Config ms1_only = config(-1, true);
+  ms1_only.load_ms2 = false;
+  loaded = load(ms1_only);
+  TEST_EQUAL(loaded.precursors.size(), 0)
+  TEST_STRING_EQUAL(loaded.precursor_calibration, "calibration state 1 (DataAnalysis)")
+  BrukerTimsFile::Config frames = config(-1, true);
+  frames.export_mode = BrukerTimsFile::Config::FRAME;
+  TEST_STRING_EQUAL(load(frames).precursor_calibration, "")
+  testTransformAgainstLoad(d, ms1_only);
+  TOLERANCE_RELATIVE(1.0 + 1e-5)
+}
+END_SECTION
+
 START_SECTION([EXTRA] the calibration of each axis is recorded in the experiment and kept by mzML)
 {
   TempDir tmp;

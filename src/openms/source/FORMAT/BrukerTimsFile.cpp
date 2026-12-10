@@ -1633,6 +1633,36 @@ namespace OpenMS
       return precursors;
     }
 
+    // Moves the m/z the acquisition software measured for each DDA precursor (MonoisotopicMz, LargestPeakMz) from the
+    // acquisition calibration @p acquisition into the calibration @p state of the peaks (Config::calibration_state_precursors):
+    // m/z * state(t) / acquisition(t) at its TOF index t in its Parent frame (else its first PASEF frame; a precursor
+    // whose frames the handle does not have is left alone, as the loader drops it). The ratio
+    // changes slowly with t, so the integer index of inverse_convert() is enough (rounding error below 4e-4 ppm at
+    // m/z 500 to 2500 and 0.02 ppm at m/z 100, with a state that moves m/z 100 by 1,200 ppm); converting the index back
+    // instead would round the m/z to the TOF grid (several ppm). The isolation m/z, a setting of the quadrupole, and
+    // the windows without a precursor keep their stored values.
+    void moveIntoCalibrationState(std::vector<DDAPrecursorInfo>& precursors, Tof2MzConverter& acquisition, TimsDataHandle& handle)
+    {
+      Tof2MzConverter& state = *handle.tof2mz_converter;
+      for (DDAPrecursorInfo& precursor : precursors)
+      {
+        if (!precursor.has_precursor) continue;
+        const uint32_t frame = (precursor.parent_frame > 0 && handle.has_frame(static_cast<uint32_t>(precursor.parent_frame)))
+                                 ? static_cast<uint32_t>(precursor.parent_frame) : precursor.frame_id;
+        if (!handle.has_frame(frame)) continue;
+        for (double* mz : {&precursor.monoisotopic_mz, &precursor.largest_peak_mz})
+        {
+          if (!(std::isfinite(*mz) && *mz > 0.0)) continue;
+          uint32_t tof = 0;
+          acquisition.inverse_convert(frame, &tof, mz, 1);
+          double acquisition_mz = 0.0, state_mz = 0.0;
+          acquisition.convert(frame, &acquisition_mz, &tof, 1);
+          state.convert(frame, &state_mz, &tof, 1);
+          *mz *= state_mz / acquisition_mz;
+        }
+      }
+    }
+
     // Frame count info for progress reporting
     struct FrameCounts
     {
@@ -2259,9 +2289,11 @@ namespace OpenMS
   }
 
   /// Opens the TDF data in @p path with the converters @p config selects, and records the calibration of each axis in
-  /// @p settings, if given (recordCalibration())
+  /// @p settings, if given (recordCalibration()). @p mz_in_state, if given: set to whether m/z uses a calibration state,
+  /// through OpenMS's model or the Bruker SDK (see precursorAcquisitionMz())
   static std::unique_ptr<TimsDataHandle> openTimsDataHandle(
-    const std::string& path, const Config& config = Config(), ExperimentalSettings* settings = nullptr)
+    const std::string& path, const Config& config = Config(), ExperimentalSettings* settings = nullptr,
+    bool* mz_in_state = nullptr)
   {
     BrukerTimsFile::checkDataFormat(path);
     // load() and transform() read TSF data without opentims; the functions that get here for it read DIA-PASEF data
@@ -2317,6 +2349,7 @@ namespace OpenMS
     {
       if (settings) recordCalibration(*settings, mz_calibration, im_calibration);
     };
+    if (mz_in_state) *mz_in_state = false;
 
     // m/z: use the MzCalibration table with per-frame temperature correction unless the
     // linear GlobalMetadata model was requested. An optional Bruker SDK (below) replaces it.
@@ -2332,6 +2365,7 @@ namespace OpenMS
       if (mz_converter)
       {
         mz_calibration = state.label;
+        if (mz_in_state) *mz_in_state = true;
       }
       else if ((mz_converter = tryCreateMzCalibrationConverter(path_string)))
       {
@@ -2401,6 +2435,8 @@ namespace OpenMS
                           << " [" << sdk_path << "]" << std::endl;
           OPENMS_LOG_INFO << BRUKER_SDK_ATTRIBUTION << std::endl;
           mz_calibration = im_calibration = state.sdk_label;
+          // the SDK applies the latest calibration state of a run that has (or may have) one
+          if (mz_in_state) *mz_in_state = state.sdk_label != CalibrationStateChoice().sdk_label;
           record();
           return handle;
         }
@@ -2481,6 +2517,22 @@ namespace OpenMS
     }
     record();
     return handle;
+  }
+
+  /// The m/z converter of the acquisition calibration of @p d_path, with which loadDDA_() moves the DDA precursor m/z into
+  /// the calibration of the peaks (Config::calibration_state_precursors), if m/z uses a calibration state (@p mz_in_state,
+  /// see openTimsDataHandle()) and the run is read by loadDDA_() (@p dda); else nullptr. Also without MS2 spectra
+  /// (load_ms2): the meta value bruker_precursor_mz_calibration describes the run, whatever MS levels are read.
+  static std::unique_ptr<Tof2MzConverter> precursorAcquisitionMz(const std::string& d_path, const Config& config, bool mz_in_state, bool dda)
+  {
+    if (!mz_in_state || !dda || !config.calibration_state_precursors) return nullptr;
+    std::unique_ptr<Tof2MzConverter> converter = tryCreateMzCalibrationConverter(d_path);
+    if (!converter)
+    {
+      OPENMS_LOG_WARN << "DDA precursor m/z keep the acquisition calibration: its MzCalibration table is not usable "
+                         "(the warning above gives the reason)" << std::endl;
+    }
+    return converter;
   }
 
   // =====================================================================
@@ -4140,7 +4192,8 @@ namespace OpenMS
       exp.updateRanges();
       return;
     }
-    auto handle = openTimsDataHandle(d_path, config, &exp);
+    bool mz_in_state = false;
+    auto handle = openTimsDataHandle(d_path, config, &exp, &mz_in_state);
 
     std::string tdf_path = d_path + "/analysis.tdf";
 
@@ -4175,7 +4228,10 @@ namespace OpenMS
     else if (mode == Config::SPECTRUM || (mode == Config::AUTO && !is_dia))
     {
       bool ols_applied = false;
-      loadDDA_(*handle, to_experiment, eff, &ols_applied);
+      const std::unique_ptr<Tof2MzConverter> acquisition_mz = precursorAcquisitionMz(d_path, eff, mz_in_state, true);
+      loadDDA_(*handle, to_experiment, eff, &ols_applied, acquisition_mz.get());
+      exp.setMetaValue("bruker_precursor_mz_calibration", acquisition_mz ? exp.getMetaValue("bruker_mz_calibration").toString()
+                                                                         : std::string("acquisition (Precursors table)"));
       if (ols_applied) // the m/z of the MS2 spectra come from the OLS fit
       {
         exp.setMetaValue("bruker_mz_calibration", exp.getMetaValue("bruker_mz_calibration").toString()
@@ -4230,7 +4286,8 @@ namespace OpenMS
       return;
     }
     ExperimentalSettings settings;
-    auto handle = openTimsDataHandle(d_path, config, &settings);
+    bool mz_in_state = false;
+    auto handle = openTimsDataHandle(d_path, config, &settings, &mz_in_state);
 
     std::string tdf_path = d_path + "/analysis.tdf";
     SQLite::Database db(std::string(tdf_path), SQLite::OPEN_READONLY);
@@ -4256,6 +4313,14 @@ namespace OpenMS
       settings.setMetaValue("bruker_mz_calibration", settings.getMetaValue("bruker_mz_calibration").toString()
                             + "; OLS recalibration of the MS2 spectra from DDA precursors requested");
     }
+    // loadDDA_() reads the run below, as in load()
+    const bool dda = mode != Config::FRAME && !(is_dia && mode != Config::SPECTRUM);
+    const std::unique_ptr<Tof2MzConverter> acquisition_mz = precursorAcquisitionMz(d_path, eff, mz_in_state, dda);
+    if (dda)
+    {
+      settings.setMetaValue("bruker_precursor_mz_calibration", acquisition_mz ? settings.getMetaValue("bruker_mz_calibration").toString()
+                                                                              : std::string("acquisition (Precursors table)"));
+    }
     callConsumer([&] { consumer->setExperimentalSettings(settings); });
 
     const FramePolarity polarity(tdf_path);
@@ -4273,7 +4338,7 @@ namespace OpenMS
       else if (is_dia && mode != Config::SPECTRUM)
         loadDIA_(*handle, sink, eff);
       else
-        loadDDA_(*handle, sink, eff);
+        loadDDA_(*handle, sink, eff, nullptr, acquisition_mz.get());
     };
 
     // Checked before the first spectrum goes to the consumer: a writer that has started cannot take it back
@@ -4311,7 +4376,8 @@ namespace OpenMS
   // =====================================================================
   // loadDDA_: MS1 frames (IM_PEAK) + MS2 spectra (scalar IM)
   // =====================================================================
-  void BrukerTimsFile::loadDDA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config, bool* ols_applied)
+  void BrukerTimsFile::loadDDA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config, bool* ols_applied,
+                                Tof2MzConverter* acquisition_mz)
   {
     if (ols_applied) *ols_applied = false;
     std::string tdf_path = handle.get_tims_dir_path() + "/analysis.tdf";
@@ -4343,6 +4409,7 @@ namespace OpenMS
     if (config.load_ms2)
     {
       precursor_entries = readDDAPrecursors(db);
+      if (acquisition_mz != nullptr) moveIntoCalibrationState(precursor_entries, *acquisition_mz, handle);
       fragmentation_mode = readFragmentationMode(db);
       // Without PASEF precursors or windows, the MS1 frames are all there is to read as DDA data
       if (ms2_frame_count > 0 && precursor_entries.empty())

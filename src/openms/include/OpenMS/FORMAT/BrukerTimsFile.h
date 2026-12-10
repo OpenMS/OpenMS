@@ -18,6 +18,7 @@
 #include <string>
 
 class TimsDataHandle;
+class Tof2MzConverter;
 
 namespace OpenMS
 {
@@ -393,9 +394,24 @@ namespace OpenMS
         LINEAR reads no calibration state and does not use the SDK: -1 and 0 give the linear models, N > 0
         throws Exception::InvalidParameter.
 
-        The m/z of DDA precursors (Precursors table) keeps the acquisition calibration, as with the Bruker SDK.
+        The m/z of DDA precursors follow the state as well: see calibration_state_precursors.
       */
       int calibration_state = -1;
+
+      /**
+        @brief Whether the m/z of DDA-PASEF precursors follow the calibration state applied to m/z (calibration_state).
+
+        The acquisition software stores the precursor m/z (Precursors table: MonoisotopicMz, else LargestPeakMz) in
+        the acquisition calibration, and the Bruker SDK leaves them so. With true (default), each one is moved into the
+        calibration of the peaks whenever m/z uses a calibration state (also through the Bruker SDK): its m/z times
+        state(t) / acquisition(t), where t is its TOF index in its parent MS1 frame (Precursors.Parent; else its first
+        PASEF frame) under the acquisition calibration. Precursor and MS1 peaks then agree as with the acquisition
+        calibration. The isolation window (PasefFrameMsMsInfo.IsolationMz and IsolationWidth) keeps its stored limits,
+        a setting of the quadrupole; so do the windows of PASEF rows without a precursor and of DIA-PASEF and TSF data.
+        The experiment records the choice in the meta value bruker_precursor_mz_calibration (mzML: a userParam of the
+        run): the calibration of the precursor m/z, or "acquisition (Precursors table)". false keeps the stored values.
+      */
+      bool calibration_state_precursors = true;
     };
 
     /// The Bruker data format of a .d directory, as told by the names of its files
@@ -503,8 +519,11 @@ namespace OpenMS
     // first, unless the configuration is one of the two that transform() names.
 
     /// Load DDA-PASEF data: MS1 frames (IM_PEAK) + MS2 spectra (scalar IM). @p ols_applied, if given: set to whether the
-    /// OLS recalibration (Config::calibrate) was applied to the MS2 spectra
-    void loadDDA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config, bool* ols_applied = nullptr);
+    /// OLS recalibration (Config::calibrate) was applied to the MS2 spectra. @p acquisition_mz, if given: the m/z
+    /// converter of the acquisition calibration, with which the precursor m/z are moved into the calibration of the
+    /// handle (Config::calibration_state_precursors)
+    void loadDDA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config, bool* ols_applied = nullptr,
+                  Tof2MzConverter* acquisition_mz = nullptr);
 
     /// Load DIA-PASEF data: MS1 frames (IM_PEAK) + MS2 frames split by SWATH window
     void loadDIA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config);
