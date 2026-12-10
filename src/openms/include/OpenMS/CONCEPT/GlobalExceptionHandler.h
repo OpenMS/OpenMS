@@ -37,11 +37,9 @@ private:
       /**	@brief Default constructor.
 
           This constructor installs the OPENMS specific handlers for
-          <tt>terminate</tt>, <tt>unexpected</tt>, and <tt>new_handler</tt>.
-          <tt>terminate</tt> or <tt>unexpected</tt> are called to abort a
-          program if an exception was not caught or a function exits via an
-          exception that is not allowed by its exception specification. Both
-          functions are replaced by a function of GlobalExceptionHandler that
+          <tt>terminate</tt> and <tt>new_handler</tt>.
+          <tt>terminate</tt> is called to abort a program if an exception was
+          not caught. It is replaced by a function of GlobalExceptionHandler that
           tries to determine the last exception thrown. This mechanism only
           works, if all exceptions are derived from Base.
 
@@ -50,15 +48,15 @@ private:
           <tt>bad_alloc</tt> (the default behaviour defined in the ANSI C++
           standard).
       */
-      GlobalExceptionHandler()
-      throw();
+      GlobalExceptionHandler() noexcept;
 
       //@}
 
-      /// private version of c'tor to avoid initialization
-      GlobalExceptionHandler(const GlobalExceptionHandler &) {}
+      /// singleton: not copyable
+      GlobalExceptionHandler(const GlobalExceptionHandler &) = delete;
+      GlobalExceptionHandler & operator=(const GlobalExceptionHandler &) = delete;
 
-      ~GlobalExceptionHandler() {}
+      ~GlobalExceptionHandler() = default;
 public:
 
       /// The accessor for the singleton. It also serves as a replacement for the constructor.
@@ -68,42 +66,23 @@ public:
       */
       //@{
 
-      /**
-      */
-      static void setName(const std::string & name)
-      throw();
+      static void setName(const std::string & name) noexcept;
 
-      /**
-      */
-      static void setMessage(const std::string & message)
-      throw();
+      static void setMessage(const std::string & message) noexcept;
 
-      /**
-      */
-      static void setLine(int line)
-      throw();
+      static void setLine(int line) noexcept;
 
-      /**
-      */
-      static void setFile(const std::string & file)
-      throw();
+      static void setFile(const std::string & file) noexcept;
 
-      /**
-      */
-      static void setFunction(const std::string & function)
-      throw();
+      static void setFunction(const std::string & function) noexcept;
 
-      /**
-      */
       static void set(const std::string & file, int line, const std::string & function,
-                      const std::string & name, const std::string & message)
-      throw();
+                      const std::string & name, const std::string & message) noexcept;
       //@}
 protected:
 
       /// The OPENMS replacement for terminate
-      static void terminate()
-      throw();
+      static void terminate() noexcept;
 
       /// The OPENMS new handler
       static void newHandler();
