@@ -49,7 +49,7 @@ namespace OpenMS
                    char origin = '.',
                    double mono_mass = 0.0,
                    double avg_mass = 0.0,
-                   enum TermSpecificityNuc term_spec = ANYWHERE,
+                   TermSpecificityNuc term_spec = ANYWHERE,
                    const EmpiricalFormula& baseloss_formula =
                    default_baseloss_);
 
@@ -72,7 +72,7 @@ namespace OpenMS
      */
     //@{
     /// Equality operator
-    bool operator==(const Ribonucleotide& ribonucleotide) const;
+    bool operator==(const Ribonucleotide& ribonucleotide) const = default;
     //@}
 
     /** Accessors
@@ -80,19 +80,19 @@ namespace OpenMS
     //@{
 
     /// Return the short name
-    const std::string getCode() const;
+    const std::string& getCode() const;
 
     /// Set the short name
     void setCode(const std::string& code);
 
     /// Get the name of the ribonucleotide
-    const std::string getName() const;
+    const std::string& getName() const;
 
     /// Set the name of the ribonucleotide
     void setName(const std::string& name);
 
     /// Get formula for the ribonucleotide
-    const EmpiricalFormula getFormula() const;
+    const EmpiricalFormula& getFormula() const;
 
     /// Set the empirical formula for the ribonucleotide
     void setFormula(const EmpiricalFormula& formula);
@@ -103,14 +103,14 @@ namespace OpenMS
     /// Set the monoisotopic mass of the ribonucleotide
     void setMonoMass(double mono_mass);
 
-    /// Set the average mass of the ribonucleotide
+    /// Get the average mass of the ribonucleotide
     double getAvgMass() const;
 
-    /// Get the average mass of the ribonucleotide
+    /// Set the average mass of the ribonucleotide
     void setAvgMass(double avg_mass);
 
     /// Get the "new" (Modomics) code
-    const std::string getNewCode() const;
+    const std::string& getNewCode() const;
 
     /// Set the "new" (Modomics) code
     void setNewCode(const std::string &new_code);
@@ -124,20 +124,20 @@ namespace OpenMS
     /// Set the code of the unmodified base (e.g., "A", "C", ...)
     void setOrigin(char origin);
 
-    /// Set the HTML (RNAMods) code
-    std::string getHTMLCode() const;
-
     /// Get the HTML (RNAMods) code
+    const std::string& getHTMLCode() const;
+
+    /// Set the HTML (RNAMods) code
     void setHTMLCode(const std::string& html_code);
 
     /// Get the terminal specificity
-    enum TermSpecificityNuc getTermSpecificity() const;
+    TermSpecificityNuc getTermSpecificity() const;
 
     /// Set the terminal specificity
-    void setTermSpecificity(enum TermSpecificityNuc term_spec);
+    void setTermSpecificity(TermSpecificityNuc term_spec);
 
     /// Get sum formula after loss of the nucleobase
-    const EmpiricalFormula getBaselossFormula() const;
+    const EmpiricalFormula& getBaselossFormula() const;
 
     /// Set the sum formula after loss of the nucleobase
     void setBaselossFormula(const EmpiricalFormula& formula);
@@ -162,7 +162,7 @@ namespace OpenMS
     char origin_; ///< character of unmodified version of ribonucleotide
     double mono_mass_; ///< monoisotopic mass
     double avg_mass_; ///< average mass
-    enum TermSpecificityNuc term_spec_; ///< terminal specificity
+    TermSpecificityNuc term_spec_; ///< terminal specificity
     EmpiricalFormula baseloss_formula_; ///< sum formula after loss of the nucleobase
   };
 
