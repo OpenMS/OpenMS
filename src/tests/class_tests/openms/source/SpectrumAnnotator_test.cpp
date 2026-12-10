@@ -153,6 +153,47 @@ START_SECTION((void SpectrumAnnotator::addIonMatchStatistics(PeptideIdentificati
   }
 END_SECTION
 
+START_SECTION([EXTRA] addIonMatchStatistics: fragment error statistics for small and even numbers of matches)
+{
+  TOLERANCE_ABSOLUTE(1e-12)
+  for (Size n : {Size(2), Size(3), Size(4), Size(10)})
+  {
+    PeakSpectrum s;
+    s.setMSLevel(2);
+    for (Size i = 0; i < n; ++i)
+    {
+      s.push_back(Peak1D(peaklist[i], float(1 + i))); // distinct intensities -> well-defined topN
+    }
+    PeptideIdentification pid;
+    pid.setHits(std::vector<PeptideHit>(1, hit));
+    annot.addIonMatchStatistics(pid, s, tg, sa);
+    // no precursors -> s stays sorted by ascending intensity
+    const auto& names = s.getStringDataArrays()[0];  // IonNames
+    const auto& errors = s.getFloatDataArrays()[0];  // IonMatchError
+    std::vector<double> fe, topn;
+    for (Size i = s.size(); i-- > 0;)
+    {
+      if (names[i].empty()) continue;
+      fe.push_back(errors[i]);
+      if (topn.size() < 7) topn.push_back(errors[i]);
+    }
+    TEST_EQUAL(fe.size(), n)
+    ABORT_IF(fe.empty())
+    topn.resize(7, 0.0); // topNmatch_fragmenterrors defaults to 7, missing entries count as 0
+    std::sort(fe.begin(), fe.end());
+    const Size m = fe.size();
+    double sum = 0, sq = 0;
+    for (double e : topn) { sum += e; sq += e * e; }
+    const PeptideHit& h = pid.getHits()[0];
+    TEST_REAL_SIMILAR(h.getMetaValue("median_fragment_error"), m % 2 ? fe[m / 2] : (fe[m / 2 - 1] + fe[m / 2]) / 2.0)
+    TEST_REAL_SIMILAR(h.getMetaValue("IQR_fragment_error"), fe[m / 4 + m / 2] - fe[m / 4])
+    TEST_REAL_SIMILAR(h.getMetaValue("topN_meanfragmenterror"), sum / 7)
+    TEST_REAL_SIMILAR(h.getMetaValue("topN_MSEfragmenterror"), sq / 7)
+  }
+  TOLERANCE_ABSOLUTE(1e-5)
+}
+END_SECTION
+
 START_SECTION((void SpectrumAnnotator::addPeakAnnotationsToPeptideHit(PeptideHit& ph, const PeakSpectrum& spec, const TheoreticalSpectrumGenerator& tg, const SpectrumAlignment& sa, bool include_unmatched_peaks) const))
   // Create a fresh PeptideHit for testing
   PeptideHit test_hit;
