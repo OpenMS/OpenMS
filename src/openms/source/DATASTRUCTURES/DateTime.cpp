@@ -72,7 +72,8 @@ namespace OpenMS
   }
 
   // helper: scale the parsed fractional seconds to milliseconds by the number of digits after the
-  // first '.' in @p s, e.g. ".4" -> 400, ".46" -> 460, ".468" -> 468 (extra digits wrap modulo 1000)
+  // first '.' in @p s, e.g. ".4" -> 400, ".46" -> 460, ".468" -> 468.
+  // Known limitation: more than 3 digits are not truncated but wrap modulo 1000 (".1234567" -> 567).
   static int normalizeMillis_(const std::string& s, int millisecond)
   {
     int frac_digits = 0;
