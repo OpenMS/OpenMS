@@ -81,6 +81,13 @@ the OpenMS interface.
   precursor pass, on four threads of its own.
 - `Spectra::metadata_map()` (`include/mzpeak/spectra.h`): the shared metadata map, so that a caller reads a
   spectrum's metadata without making a `Spectrum` (and without a reader per thread for a metadata-only pass).
+- `MetadataDetail::Deferred` and `SpectrumExtras` (`include/mzpeak/spectrum_metadata.h`, `include/mzpeak/index.h`,
+  `include/mzpeak/util/{metadata_model,manager}.h`, `include/mzpeak/metadata/table.h`, `src/index.cpp`,
+  `src/util/{metadata_model,manager}.cpp`, `src/metadata/table.cpp`): a map with Lean's fields plus the scan windows
+  and the auxiliary arrays, whose records name the rows of their Full-only fields (`deferred_row`,
+  `deferred_scan_row`); `Index::spectrum_extras()` reads those columns once per archive (only those) and
+  `SpectrumExtras::fill()` gives a record what Full gives it, with the Full path's readers. A facet nested in the
+  primary table is read as at Full.
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
 - `sources.cmake`, `CMakeLists.txt`, this file.

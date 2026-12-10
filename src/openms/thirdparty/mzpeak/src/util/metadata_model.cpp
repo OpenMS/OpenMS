@@ -96,6 +96,30 @@ read_metadata_table(Parquet& metadata, std::span<const std::string_view> skip = 
   return std::move(result).ValueOrDie();
 }
 
+/// Read only the TOP-LEVEL columns of @p metadata named in @p keep (the
+/// complement of @ref read_metadata_table's skip list); null when the file has
+/// none of them.  For SpectrumExtras, which reads the few columns Deferred
+/// leaves out, whatever else a writer adds.
+std::shared_ptr<arrow::Table>
+read_metadata_columns(Parquet& metadata, std::span<const std::string> keep)
+{
+  const parquet::SchemaDescriptor* schema =
+      metadata.reader().parquet_reader()->metadata()->schema();
+  if (!schema) throw ParquetError("read metadata table: no schema");
+  std::vector<int> leaves;
+  for (int i = 0; i < schema->num_columns(); ++i) {
+    const parquet::schema::Node* root = schema->GetColumnRoot(i);
+    if (root && std::ranges::find(keep, root->name()) != keep.end()) leaves.push_back(i);
+  }
+  if (leaves.empty()) return nullptr;
+  arrow::Result<std::shared_ptr<arrow::Table>> result =
+      read_table(metadata.reader(), &leaves);
+  if (!result.ok()) {
+    throw ParquetError("read metadata table: " + result.status().ToString());
+  }
+  return std::move(result).ValueOrDie();
+}
+
 /// Read the `spectrum` struct column from an already-read table.  Returns null
 /// if the column is absent or not a struct.
 std::shared_ptr<arrow::ChunkedArray>
@@ -1015,13 +1039,21 @@ std::vector<Facet> facets_of(const std::shared_ptr<arrow::Table>& table,
 /// Only rows whose source_index lies in [@p first, @p last] are attached, so
 /// disjoint ranges can be attached on threads of their own: every entity's
 /// rows then stay on one thread, in file order.
+///
+/// @p defer (MetadataDetail::Deferred, a precursor member of its own): the
+/// activation and the isolation window's parameters are left to
+/// SpectrumExtras, and each precursor records its row instead.
 template <typename Map>
 void attach_precursors(Map& out,
                        const std::vector<Facet>& facets,
                        MetadataDetail detail = MetadataDetail::Full,
                        uint64_t first = 0,
-                       uint64_t last = std::numeric_limits<uint64_t>::max())
+                       uint64_t last = std::numeric_limits<uint64_t>::max(),
+                       bool defer = false)
 {
+  // the Full-only fields now: at Full, and at Deferred for a facet not deferred
+  const bool eager = detail == MetadataDetail::Full ||
+                     (detail == MetadataDetail::Deferred && !defer);
   for (const auto& prec : facets) {
     // Columns resolved once per facet, not per row: see PASS 1 of
     // read_spectra_metadata.
@@ -1039,7 +1071,7 @@ void attach_precursors(Map& out,
     const Facet iw{std::dynamic_pointer_cast<arrow::StructArray>(
                        resolve_field(prec, "isolation_window")),
                    prec.file};
-    const Facet act{detail == MetadataDetail::Full
+    const Facet act{eager
                         ? std::dynamic_pointer_cast<arrow::StructArray>(
                               resolve_field(prec, "activation"))
                         : nullptr,
@@ -1084,10 +1116,11 @@ void attach_precursors(Map& out,
         pi.isolation_window.target_mz = opt_float(iw_target, r);
         pi.isolation_window.lower_offset = opt_float(iw_lower, r);
         pi.isolation_window.upper_offset = opt_float(iw_upper, r);
-        if (detail == MetadataDetail::Full) {
+        if (eager) {
           pi.isolation_window.parameters = iw_parameters.read(r);
         }
       }
+      if (defer) pi.deferred_row = r;
 
       if (act && !act->IsNull(r)) {
         pi.activation_parameters = act_parameters.read(r);
@@ -1135,13 +1168,18 @@ std::optional<double> selected_ion_mz(const arrow::Array* column, int64_t row)
 /// `precursors.back()` silently mis-assigns the transition.
 ///
 /// [@p first, @p last] as in @ref attach_precursors.
+///
+/// @p defer as in @ref attach_precursors, for the ions' parameters.
 template <typename Map>
 void attach_selected_ions(Map& out,
                           const std::vector<Facet>& facets,
                           MetadataDetail detail = MetadataDetail::Full,
                           uint64_t first = 0,
-                          uint64_t last = std::numeric_limits<uint64_t>::max())
+                          uint64_t last = std::numeric_limits<uint64_t>::max(),
+                          bool defer = false)
 {
+  const bool eager = detail == MetadataDetail::Full ||
+                     (detail == MetadataDetail::Deferred && !defer);
   for (const auto& si : facets) {
     // Columns resolved once per facet, not per row: see PASS 1 of
     // read_spectra_metadata.
@@ -1192,8 +1230,10 @@ void attach_selected_ions(Map& out,
       // separates one isolation window from the next.
       ion.ion_mobility_lower_limit = opt_double(im_lower, r);
       ion.ion_mobility_upper_limit = opt_double(im_upper, r);
-      if (detail == MetadataDetail::Full)
+      if (eager)
         ion.parameters = parameters.read(r);
+      else if (defer)
+        ion.deferred_row = r;
 
       auto& precs = it->second.precursors;
       PrecursorInfo* target = nullptr;
@@ -1408,6 +1448,10 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
   // that is 1.9 MB of 4.7 MB decoded, `activation` alone being 1.0 MB of a
   // 1.5 MB precursor table for a CV-parameter list Lean does not keep.
   const bool lean = detail != MetadataDetail::Full;
+  // (OpenMS change) Deferred reads what Lean reads plus the scan windows and
+  // the auxiliary arrays; the Full-only columns of a facet in a member of its
+  // own are left to SpectrumExtras (see the defer_* flags below).
+  const bool deferred = detail == MetadataDetail::Deferred;
 
   // Columns this reader NEVER extracts, in either mode.  Skipping them changes
   // nothing observable -- no field of SpectrumMetadata is sourced from any of
@@ -1431,12 +1475,14 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
   if (detail != MetadataDetail::Full) skip_scan.push_back("filter_string");
   // Named once: adding one of the above to SpectrumMetadata means deleting it
   // from this list, and Lean's extras are appended rather than re-typed.
-  if (lean) skip_scan.insert(skip_scan.end(), {"parameters", "scan_windows"});
+  if (lean) skip_scan.push_back("parameters");
+  if (lean && !deferred) skip_scan.push_back("scan_windows");
 
   // Minimal decodes none of the columns it does not keep either, under the
   // reference writer's names and the long CV forms alike.  Only ever a SKIP:
   // a name no archive uses skips nothing.
   std::vector<std::string_view> skip_primary = {"parameters", "auxiliary_arrays"};
+  if (deferred) skip_primary.pop_back(); // (the auxiliary arrays, kept)
   std::vector<std::string_view> skip_precursors = {"activation"};
   std::vector<std::string_view> skip_ions = {"parameters"};
   if constexpr (!full_record) {
@@ -1502,6 +1548,9 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
   };
 
   std::vector<Facet> spectrum_facets;
+  // (OpenMS change) Deferred leaves the spectrum's parameters to SpectrumExtras
+  // only for the flat layout, whose rows are those of the primary member.
+  bool defer_primary = false;
   if (auto col = spectrum_column_from_table(table)) {
     for (const auto& chunk : col->chunks()) {
       if (chunk->type_id() != arrow::Type::STRUCT) continue;
@@ -1512,6 +1561,7 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
     // Flat layout: the primary table IS the spectrum facet.
     if (auto st = struct_from_table(table))
       spectrum_facets.push_back(Facet{st, primary_file});
+    defer_primary = deferred;
   } else {
     return out; // not a spectrum metadata table
   }
@@ -1607,8 +1657,10 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
         m.data_processing_ref = get_string(data_processing, r);
 
         // RDR-10b CvParam list.
-        if (detail == MetadataDetail::Full)
+        if (detail == MetadataDetail::Full || (deferred && !defer_primary))
           m.parameters = parameters.read(r);
+        else if (defer_primary)
+          m.deferred_row = r;
       }
 
       // Delta model for null-marking reconstruction (large_list<double>).
@@ -1637,7 +1689,7 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
       // below: that check is a CONFORMANCE assertion about the file, not
       // something any decode depends on, so a caller that opted out of
       // auxiliary arrays is not owed it.  Full still performs it.
-      if constexpr (full_record) if (detail == MetadataDetail::Full) {
+      if constexpr (full_record) if (detail == MetadataDetail::Full || deferred) {
         // Read number_of_auxiliary_arrays (uint32) for the count-consistency
         // assert (T-03-02 mitigation).  Absent/null counts as 0.
         uint64_t declared_count = 0;
@@ -1844,6 +1896,14 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
   // Shared by the ranges, each of which only touches its own spectra's slots.
   std::vector<std::optional<std::optional<double>>> earliest_scan(n);
   const std::vector<Facet> scan_facets = facets_for("scan", scans_table, files.scans);
+  // (OpenMS change) Deferred: the facets that come from a member of their own
+  // (facets_of() prefers a nested struct column of the primary table) leave
+  // their Full-only fields to SpectrumExtras.
+  const bool defer_scans = deferred && !table->GetColumnByName("scan") && scans_table;
+  const bool defer_precursors =
+      deferred && !table->GetColumnByName("precursor") && precursors_table;
+  const bool defer_ions =
+      deferred && !table->GetColumnByName("selected_ion") && selected_ions_table;
 
   // The scans of the spectra with an index in [first, last].
   const auto scan_pass = [&](uint64_t first, uint64_t last) {
@@ -1866,7 +1926,7 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
         // ROW started with an empty memo and resolved the two long limit names
         // from scratch for every scan: 17 % of the metadata read's
         // instructions on a 32,513-spectrum run.
-        const arrow::Array* windows = detail == MetadataDetail::Full
+        const arrow::Array* windows = detail == MetadataDetail::Full || deferred
                                           ? resolve_field(scan, "scan_windows").get()
                                           : nullptr;
         const auto* windows_large = dynamic_cast<const arrow::LargeListArray*>(windows);
@@ -1922,9 +1982,13 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
           if (representative) {
             seen.emplace(sst);
 
-            if constexpr (full_record) if (detail == MetadataDetail::Full) {
-              it->second.scan_parameters = parameters.read(r);
-              it->second.filter_string = opt_string(filter_string, r);
+            if constexpr (full_record) {
+              if (detail == MetadataDetail::Full || (deferred && !defer_scans)) {
+                it->second.scan_parameters = parameters.read(r);
+                it->second.filter_string = opt_string(filter_string, r);
+              } else if (defer_scans) {
+                it->second.deferred_scan_row = r;
+              }
             }
 
             // RT (seconds): scan.MS_1000016_scan_start_time is the authoritative,
@@ -2002,8 +2066,9 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
     const auto attach = [&](std::size_t t) {
       const std::vector<Facet> precursors = precursor_facets, ions = ion_facets;
       if constexpr (full_record) {
-        attach_precursors(out, precursors, detail, bound(t), bound(t + 1) - 1);
-        attach_selected_ions(out, ions, detail, bound(t), bound(t + 1) - 1);
+        attach_precursors(out, precursors, detail, bound(t), bound(t + 1) - 1,
+                          defer_precursors);
+        attach_selected_ions(out, ions, detail, bound(t), bound(t + 1) - 1, defer_ions);
       } else if (!attach_minimal(out, precursors, ions, bound(t), bound(t + 1) - 1)) {
         fits = false;
       }
@@ -2034,6 +2099,144 @@ std::optional<IndexMap<MinimalSpectrumMetadata>>
 read_minimal_spectra_metadata(const SpectraMetadataFiles& files)
 {
   return read_spectra_metadata_<MinimalSpectrumMetadata>(files, MetadataDetail::Minimal);
+}
+
+} // namespace MzPeak::Util
+
+namespace MzPeak {
+
+/******************************************************************************/
+/// (OpenMS change) The columns MetadataDetail::Deferred leaves out, as Arrow
+/// arrays, with the readers of the Full path built over them once.  Built on
+/// one thread (the readers resolve their columns through a Facet's memo);
+/// afterwards only read, through raw pointers and the readers' const read().
+struct SpectrumExtras::Impl {
+  // The facets own the arrays everything below points into.
+  Util::Facet primary;
+  Util::Facet scans;
+  Util::Facet precursors;
+  Util::Facet ions;
+  Util::Facet isolation_window;
+  Util::Facet activation;
+
+  std::optional<Util::CvParamList> primary_parameters;
+  std::optional<Util::CvParamList> scan_parameters;
+  Util::StringColumn filter_string{nullptr};
+  std::optional<Util::CvParamList> isolation_window_parameters;
+  std::optional<Util::CvParamList> activation_parameters;
+  std::optional<Util::ActivationColumns> activation_columns;
+  std::optional<Util::CvParamList> ion_parameters;
+
+  /// @p row of @p facet, checked against its length (a row from another
+  /// read of the member would be a mismatch, not a value).
+  static int64_t row(const Util::Facet& facet, int64_t row)
+  {
+    if (row >= facet->length()) {
+      throw ParquetError("deferred spectrum metadata: row " + std::to_string(row) +
+                         " is past the " + std::to_string(facet->length()) +
+                         " rows of the member it was read from");
+    }
+    return row;
+  }
+};
+
+SpectrumExtras::SpectrumExtras(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+SpectrumExtras::~SpectrumExtras() = default;
+
+/******************************************************************************/
+void SpectrumExtras::fill(SpectrumMetadata& md) const
+{
+  // As the Full path assigns them (read_spectra_metadata_, attach_precursors,
+  // attach_selected_ions), with the same readers: the values, their text and
+  // their order are those of Full.
+  const Impl& x = *impl_;
+  if (md.deferred_row >= 0 && x.primary_parameters) {
+    md.parameters = x.primary_parameters->read(Impl::row(x.primary, md.deferred_row));
+  }
+  if (md.deferred_scan_row >= 0 && x.scans) {
+    const int64_t r = Impl::row(x.scans, md.deferred_scan_row);
+    md.scan_parameters = x.scan_parameters->read(r);
+    md.filter_string = Util::opt_string(x.filter_string, r);
+  }
+  for (PrecursorInfo& p : md.precursors) {
+    if (p.deferred_row >= 0 && x.precursors) {
+      const int64_t r = Impl::row(x.precursors, p.deferred_row);
+      if (x.isolation_window && !x.isolation_window->IsNull(r)) {
+        p.isolation_window.parameters = x.isolation_window_parameters->read(r);
+      }
+      if (x.activation && !x.activation->IsNull(r)) {
+        p.activation_parameters = x.activation_parameters->read(r);
+        x.activation_columns->append(r, p.activation_parameters);
+      }
+    }
+    for (SelectedIonInfo& ion : p.selected_ions) {
+      if (ion.deferred_row >= 0 && x.ions) {
+        ion.parameters = x.ion_parameters->read(Impl::row(x.ions, ion.deferred_row));
+      }
+    }
+  }
+}
+
+} // namespace MzPeak
+
+namespace MzPeak::Util {
+
+/******************************************************************************/
+std::shared_ptr<const SpectrumExtras>
+read_spectrum_extras(const SpectraMetadataFiles& files)
+{
+  auto x = std::make_unique<SpectrumExtras::Impl>();
+
+  // The columns to read from one member: @p wanted, and those of the term
+  // markers its column mapping declares (read with the parameter lists, see
+  // TermMarkers), by the root and by the leaf of their path.
+  const auto columns = [](const Parquet& member, std::initializer_list<const char*> wanted) {
+    std::vector<std::string> keep(wanted.begin(), wanted.end());
+    for (const auto& column : member.index_file().columns()) {
+      if (!column.term_marker) continue;
+      const std::string_view path(column.path);
+      keep.emplace_back(path.substr(0, path.find('.')));
+      if (const auto dot = path.rfind('.'); dot != std::string_view::npos)
+        keep.emplace_back(path.substr(dot + 1));
+    }
+    return keep;
+  };
+  // A member's facet: its table as one struct whose rows are the member's
+  // rows, as read_spectra_metadata_ builds it from the table it reads.
+  const auto facet = [&columns](Parquet* member, std::initializer_list<const char*> wanted) {
+    if (!member) return Facet{};
+    const auto keep = columns(*member, wanted);
+    auto table = read_metadata_columns(*member, keep);
+    return Facet{table ? struct_from_table(table) : nullptr, &member->index_file()};
+  };
+
+  // Each member only for the records that name its rows: a facet nested in the
+  // primary table is read at Full by Deferred, and its records name no row.
+  x->primary = facet(files.primary, {"parameters"});
+  x->scans = facet(files.scans, {"parameters", "filter_string"});
+  x->precursors = facet(files.precursors, {"isolation_window", "activation"});
+  x->ions = facet(files.selected_ions, {"parameters"});
+
+  if (x->primary) x->primary_parameters.emplace(x->primary, "parameters");
+  if (x->scans) {
+    x->scan_parameters.emplace(x->scans, "parameters");
+    x->filter_string = StringColumn(resolve_field(x->scans, "filter_string").get());
+  }
+  if (x->precursors) {
+    x->isolation_window = Facet{std::dynamic_pointer_cast<arrow::StructArray>(
+                                    resolve_field(x->precursors, "isolation_window")),
+                                x->precursors.file};
+    x->activation = Facet{std::dynamic_pointer_cast<arrow::StructArray>(
+                              resolve_field(x->precursors, "activation")),
+                          x->precursors.file};
+    x->isolation_window_parameters.emplace(x->isolation_window, "parameters");
+    x->activation_parameters.emplace(x->activation, "parameters");
+    x->activation_columns.emplace(x->activation);
+  }
+  if (x->ions) x->ion_parameters.emplace(x->ions, "parameters");
+
+  return std::make_shared<const SpectrumExtras>(std::move(x));
 }
 
 /******************************************************************************/

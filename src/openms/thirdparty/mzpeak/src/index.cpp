@@ -200,6 +200,34 @@ Spectra Index::spectra(MetadataDetail detail, SpectraSource source) const
 }
 
 /******************************************************************************/
+std::shared_ptr<const SpectrumExtras> Index::spectrum_extras() const
+{
+  using enum Schema::DataKind::Type;
+  // The members spectra() reads the metadata map from: the first metadata
+  // member and the facet members.
+  const Schema::File* meta_file = nullptr;
+  for (const auto& file : manager_->files()) {
+    if (file.entity_type().type() == Schema::EntityType::Spectrum &&
+        file.data_kind().type() == Metadata) {
+      meta_file = &file;
+      break;
+    }
+  }
+  if (!meta_file) return nullptr;
+  return manager_->spectrum_extras([this, meta_file] {
+    Metadata::Table meta(manager_->parquet(*meta_file));
+    for (const auto& file : manager_->files()) {
+      if (file.entity_type().type() != Schema::EntityType::Spectrum) continue;
+      if (file.data_kind().type() == Scans || file.data_kind().type() == Precursors ||
+          file.data_kind().type() == SelectedIons) {
+        meta.add_facet(file.data_kind().type().value(), manager_->parquet(file));
+      }
+    }
+    return meta.read_spectrum_extras();
+  });
+}
+
+/******************************************************************************/
 WavelengthSpectra Index::wavelength_spectra() const
 {
   using enum Schema::DataKind::Type;
