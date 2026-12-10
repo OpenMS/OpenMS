@@ -14,7 +14,6 @@ CVMappingRule.cpp
 CVReference.cpp
 CVMappings.cpp
 DBoundingBox.cpp
-DIntervalBase.cpp
 DPosition.cpp
 DRange.cpp
 DataValue.cpp
