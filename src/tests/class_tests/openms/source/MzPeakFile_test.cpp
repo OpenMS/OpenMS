@@ -583,6 +583,18 @@ START_SECTION([EXTRA] a file of the reference implementation)
   TEST_EQUAL(exp[2].getPrecursors()[0].metaValueExists("collision energy"), true)
   TEST_REAL_SIMILAR(double(exp[2].getPrecursors()[0].getMetaValue("collision energy")), 35.0)
   TEST_REAL_SIMILAR(exp[2].getPrecursors()[0].getActivationEnergy(), 0.0)
+  // the scan windows and the scan's CV and user parameters (as meta values named after the term). The OpenMS writer
+  // stores none of these, so only a file of the reference writer reaches the readers of the scans facet's lists.
+  TEST_EQUAL(exp[0].getInstrumentSettings().getScanWindows().size(), 1)
+  TEST_EQUAL(exp[2].getInstrumentSettings().getScanWindows().size(), 1)
+  ABORT_IF(exp[0].getInstrumentSettings().getScanWindows().empty() || exp[2].getInstrumentSettings().getScanWindows().empty())
+  TEST_REAL_SIMILAR(exp[0].getInstrumentSettings().getScanWindows()[0].begin, 200.0)
+  TEST_REAL_SIMILAR(exp[0].getInstrumentSettings().getScanWindows()[0].end, 2000.0)
+  TEST_REAL_SIMILAR(exp[2].getInstrumentSettings().getScanWindows()[0].begin, 210.0)
+  TEST_REAL_SIMILAR(exp[2].getInstrumentSettings().getScanWindows()[0].end, 1635.0)
+  TEST_STRING_EQUAL(exp[0].getMetaValue("mass resolving power").toString(), "100000") // MS:1000800
+  TEST_EQUAL(exp[2].metaValueExists("mass resolving power"), false)
+  TEST_STRING_EQUAL(exp[2].getMetaValue("[Thermo Trailer Extra]Monoisotopic M/Z:").toString(), "0")
   TEST_EQUAL(exp.getChromatograms().size(), 1)
   ABORT_IF(exp.getChromatograms().empty())
   TEST_STRING_EQUAL(exp.getChromatograms()[0].getNativeID(), "TIC")
