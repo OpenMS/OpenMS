@@ -10,7 +10,7 @@
 #include <OpenMS/CHEMISTRY/DigestionEnzyme.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
-#include <iostream>
+#include <ostream>
 #include <utility>
 
 using namespace std;
@@ -18,10 +18,7 @@ using namespace std;
 namespace OpenMS
 {
   DigestionEnzyme::DigestionEnzyme() :
-    name_("unknown_enzyme"),
-    cleavage_regex_(""),
-    synonyms_(),
-    regex_description_("")
+    name_("unknown_enzyme")
   {
   }
 
@@ -56,13 +53,13 @@ namespace OpenMS
           OPENMS_PRETTY_FUNCTION,
           "No cleavage position given when trying to construct a DigestionEnzyme.");
     }
-    else if (!StringUtils::hasSuffix(cut_before, "X"))
+    if (!StringUtils::hasSuffix(cut_before, "X"))
     {
       //TODO think about this
-      cut_before = cut_before + "X";
+      cut_before += 'X';
     }
-    cleavage_regex_ = "";
-    if (StringUtils::toLower(sense) == "c")
+    StringUtils::toLower(sense);
+    if (sense == "c")
     {
       cleavage_regex_ += "(?<=[" + cut_before + "])";
       if (nocut_after.size() == 1)
@@ -74,7 +71,7 @@ namespace OpenMS
         cleavage_regex_ += "(?![" + nocut_after + "])";
       }
     }
-    else if (StringUtils::toLower(sense) == "n")
+    else if (sense == "n")
     {
       if (!nocut_after.empty())
       {
@@ -154,7 +151,7 @@ namespace OpenMS
 
   bool DigestionEnzyme::operator!=(const std::string& cleavage_regex) const
   {
-    return cleavage_regex_ != cleavage_regex;
+    return !(*this == cleavage_regex);
   }
 
   bool DigestionEnzyme::operator!=(const DigestionEnzyme& enzyme) const
