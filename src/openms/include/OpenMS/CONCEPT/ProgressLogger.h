@@ -10,6 +10,7 @@
 
 #include <OpenMS/CONCEPT/Types.h>
 #include <atomic>
+#include <memory>
 #include <string>
 
 namespace OpenMS
@@ -61,10 +62,6 @@ public:
       virtual void endProgress(const int current_recursion_depth, UInt64 bytes_processed = 0) const = 0;
 
       virtual ~ProgressLoggerImpl() {}
-
-      /// Factory requirements
-  
-
     };
 
     /// Sets the progress log that should be used. The default type is NONE!
@@ -107,8 +104,7 @@ protected:
     /// (e.g. ProSE's background idXML writer during the next search) start and end displays at the same time
     static std::atomic<int> recursion_depth_;
 
-    mutable ProgressLoggerImpl* current_logger_;
-
+    mutable std::unique_ptr<ProgressLoggerImpl> current_logger_;
   };
 
   /**

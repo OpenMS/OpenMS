@@ -10,10 +10,10 @@
 
 #include <OpenMS/CONCEPT/Macros.h>
 
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/SYSTEM/StopWatch.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
-#include <cstdio>
 #include <iostream>
 
 using namespace std;
@@ -25,14 +25,6 @@ namespace OpenMS
     public ProgressLogger::ProgressLoggerImpl
   {
 public:
-    CMDProgressLoggerImpl() = default;
-
-    /// create new object (needed by Factory)
-    static ProgressLogger::ProgressLoggerImpl* create()
-    {
-      return new CMDProgressLoggerImpl();
-    }
-
     void startProgress(const SignedSize begin, const SignedSize end, const std::string& label, const int current_recursion_depth) const override
     {
       begin_ = begin;
@@ -56,10 +48,8 @@ public:
       }
       else
       {
-        char pct_buf[16];
-        std::snprintf(pct_buf, sizeof(pct_buf), "%.2f", static_cast<float>(value - begin_) / static_cast<float>(end_ - begin_) * 100.0f);
-        cout << '\r' << string(2 * current_recursion_depth, ' ') << pct_buf << " %               ";
-        cout << flush;
+        const float pct = static_cast<float>(value - begin_) / static_cast<float>(end_ - begin_) * 100.0f;
+        cout << '\r' << string(2 * current_recursion_depth, ' ') << StringUtils::number(pct, 2) << " %               " << flush;
       }
     }
     SignedSize nextProgress() const override
@@ -91,12 +81,6 @@ private:
     public ProgressLogger::ProgressLoggerImpl
   {
 public:
-    /// create new object (needed by Factory)
-    static ProgressLogger::ProgressLoggerImpl* create()
-    {
-      return new NoProgressLoggerImpl();
-    }
-
     void startProgress(const SignedSize /* begin */, const SignedSize /* end */, const std::string& /* label */, const int /* current_recursion_depth */) const override
     {
     }
@@ -118,40 +102,42 @@ public:
 
   // Simple runtime plugin system for GUI progress logger.
   // An external library (e.g., OpenMS_GUI) can set this function to provide a GUI logger.
-  // As default, it just uses the NonProgressLoggerImpl.
+  // As default, it just uses the NoProgressLoggerImpl.
   MakeGUIProgressLoggerFunc make_gui_progress_logger = 
     []() -> ProgressLogger::ProgressLoggerImpl* { return new NoProgressLoggerImpl(); };
 
   std::atomic<int> ProgressLogger::recursion_depth_{0};
 
+  namespace
+  {
+    /// creates the logger implementation for @p type
+    ProgressLogger::ProgressLoggerImpl* makeLogger(ProgressLogger::LogType type)
+    {
+      switch (type)
+      {
+        case ProgressLogger::CMD:
+          return new CMDProgressLoggerImpl();
+        case ProgressLogger::GUI:
+          return make_gui_progress_logger();
+        case ProgressLogger::NONE:
+          break;
+      }
+      return new NoProgressLoggerImpl();
+    }
+  }
+
   ProgressLogger::ProgressLogger() :
     type_(NONE),
-    last_invoke_()
+    last_invoke_(),
+    current_logger_(new NoProgressLoggerImpl())
   {
-    current_logger_ = new NoProgressLoggerImpl();
   }
 
   ProgressLogger::ProgressLogger(const ProgressLogger& other) :
     type_(other.type_),
-    last_invoke_(other.last_invoke_)
+    last_invoke_(other.last_invoke_),
+    current_logger_(makeLogger(other.type_))
   {
-    switch (type_)
-    {
-      case NONE:
-      {
-        current_logger_ = new NoProgressLoggerImpl();
-        break;
-      }
-      case CMD:
-      {
-        current_logger_ = new CMDProgressLoggerImpl();
-        break;
-      }
-      case GUI:
-      {
-        current_logger_ = make_gui_progress_logger();
-      }
-    }
   }
 
   ProgressLogger& ProgressLogger::operator=(const ProgressLogger& other)
@@ -160,69 +146,23 @@ public:
     {
       return *this;
     }
-
-    this->last_invoke_ = other.last_invoke_;
-    this->type_ = other.type_;
-
-    // we clean our old logger
-    delete current_logger_;
-
-    // .. and get a new one
-    switch (type_)
-    {
-      case NONE:
-      {
-        current_logger_ = new NoProgressLoggerImpl();
-        break;
-      }
-      case CMD:
-      {
-        current_logger_ = new CMDProgressLoggerImpl();
-        break;
-      }
-      case GUI:
-      {
-        current_logger_ = make_gui_progress_logger();
-      }
-    }
-
+    last_invoke_ = other.last_invoke_;
+    setLogType(other.type_);
     return *this;
   }
 
-  ProgressLogger::~ProgressLogger()
-  {
-    delete current_logger_;
-  }
+  ProgressLogger::~ProgressLogger() = default;
 
   void ProgressLogger::setLogType(LogType type) const
   {
     type_ = type;
-    // remove the old logger
-    delete current_logger_;
-
-    switch (type)
-    {
-      case NONE:
-      {
-        current_logger_ = new NoProgressLoggerImpl();
-        break;
-      }
-      case CMD:
-      {
-        current_logger_ = new CMDProgressLoggerImpl();
-        break;
-      }
-      case GUI:
-      {
-        current_logger_ = make_gui_progress_logger();
-      }
-    }
+    current_logger_.reset(); // destroy the old logger before creating the new one
+    current_logger_.reset(makeLogger(type));
   }
 
   void ProgressLogger::setLogger(ProgressLoggerImpl* logger)
   {
-    delete current_logger_;
-    current_logger_ = logger;
+    current_logger_.reset(logger);
   }
 
   ProgressLogger::LogType ProgressLogger::getLogType() const
@@ -242,24 +182,18 @@ public:
   void ProgressLogger::setProgress(SignedSize value) const
   {
     // update only if at least 1 second has passed
-    if (last_invoke_ == time(nullptr))
+    const time_t now = time(nullptr);
+    if (last_invoke_ == now)
     {
       return;
     }
-    last_invoke_ = time(nullptr);
+    last_invoke_ = now;
     current_logger_->setProgress(value, recursion_depth_.load());
   }
+
   void ProgressLogger::nextProgress() const
   {
-    auto p = current_logger_->nextProgress();
-    // update only if at least 1 second has passed
-    if (last_invoke_ == time(nullptr))
-    {
-      return;
-    }
-
-    last_invoke_ = time(nullptr);
-    current_logger_->setProgress(p, recursion_depth_.load());
+    setProgress(current_logger_->nextProgress());
   }
 
   void ProgressLogger::endProgress(UInt64 bytes_processed) const
