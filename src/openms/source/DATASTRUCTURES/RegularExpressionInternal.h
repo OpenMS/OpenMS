@@ -16,7 +16,6 @@ namespace OpenMS
 struct RegularExpression::Impl
 {
   boost::regex expression;
-  Impl() = default;
   explicit Impl(const std::string& pattern): expression(pattern)
   {
   }
