@@ -454,10 +454,9 @@ namespace OpenMS
       return true;
     }
 
-    /// The MSSpectrum of an mzPeak spectrum: metadata, and the peaks unless @p metadata_only
-    void toSpectrum(const MzPeak::Spectrum& in, MSSpectrum& out, const PeakFileOptions& options, bool metadata_only)
+    /// The metadata of an MSSpectrum (everything but the peaks) from an mzPeak spectrum's metadata
+    void toSpectrumMetadata(const MzPeak::SpectrumMetadata& md, MSSpectrum& out, const PeakFileOptions& options)
     {
-      const MzPeak::SpectrumMetadata& md = in.metadata();
       out.setNativeID(md.id);
       if (md.ms_level) { out.setMSLevel(static_cast<UInt>(*md.ms_level)); }
       if (md.retention_time) { out.setRT(*md.retention_time); } // seconds (the library converts from the minutes stored)
@@ -534,6 +533,13 @@ namespace OpenMS
           out.setDriftTimeUnit(first.getDriftTimeUnit()); // (a scan-level value without a type: the selected ion's)
         }
       }
+    }
+
+    /// The MSSpectrum of an mzPeak spectrum: metadata, and the peaks unless @p metadata_only
+    void toSpectrum(const MzPeak::Spectrum& in, MSSpectrum& out, const PeakFileOptions& options, bool metadata_only)
+    {
+      const MzPeak::SpectrumMetadata& md = in.metadata();
+      toSpectrumMetadata(md, out, options);
       if (metadata_only) { return; }
 
       const std::vector<double>& mz = in.mz();
@@ -865,19 +871,27 @@ namespace OpenMS
     }
 
     /// The spectra of an archive, read with the OpenMP threads of the calling thread (bounded by readerThreads()):
-    /// one Spectra (the library's reader) per thread, the metadata shared through the archive
+    /// one Spectra (the library's reader) per thread, the metadata shared through the archive. A read without peaks
+    /// (metadata only, and no ion mobility range that has to see the peaks' mobilities) builds no readers: it takes
+    /// each spectrum's metadata from the archive's metadata map, which is immutable and read by every thread at once.
     class SpectraReader
     {
     public:
       SpectraReader(const MzPeak::Index& index, const PeakFileOptions& options) :
-        index_(index), options_(options), spectra_(index.spectra())
+        index_(index), options_(options), spectra_(index.spectra()),
+        without_readers_((options.getMetadataOnly() || !options.getFillData()) && !options.hasIMRange())
       {
         // the spectra the scan-level options keep, from the metadata alone
         const Size n = spectra_.size();
         kept_.reserve(n);
         for (Size i = 0; i < n; ++i)
         {
-          if (keepByMetadata(spectra_[i].metadata(), options_)) { kept_.push_back(i); }
+          const MzPeak::SpectrumMetadata& md = spectra_[i].metadata();
+          if (!keepByMetadata(md, options_)) { continue; }
+          kept_.push_back(i);
+          // (an entry of the metadata map spectra_ holds, or the library's static empty metadata: it outlives the
+          // Spectrum returned here, as spectra_ is read at MetadataDetail::Full, whose Spectrum owns no metadata)
+          if (without_readers_) { kept_metadata_.push_back(&md); }
         }
       }
 
@@ -913,17 +927,20 @@ namespace OpenMS
         {
           // one reader per thread (the library's concurrency model); the archive's metadata map is shared
           std::unique_ptr<MzPeak::Spectra> local;
+          if (!without_readers_)
+          {
 #ifdef _OPENMP
 #pragma omp critical(MzPeakFile_reader)
 #endif
-          {
-            try
             {
-              local.reset(new MzPeak::Spectra(index_.spectra())); // (Spectra is not movable: direct-initialized from the prvalue)
-            }
-            catch (...)
-            {
-              fail();
+              try
+              {
+                local.reset(new MzPeak::Spectra(index_.spectra())); // (Spectra is not movable: direct-initialized from the prvalue)
+              }
+              catch (...)
+              {
+                fail();
+              }
             }
           }
           // every thread takes part in the worksharing loop (a thread without a reader skips its iterations)
@@ -932,10 +949,24 @@ namespace OpenMS
 #endif
           for (SignedSize k = 0; k < static_cast<SignedSize>(last - first); ++k)
           {
-            if (!local || failed.load(std::memory_order_acquire)) { continue; }
+            if ((!local && !without_readers_) || failed.load(std::memory_order_acquire)) { continue; }
             try
             {
               MSSpectrum& s = out[k];
+              if (without_readers_)
+              {
+                toSpectrumMetadata(*kept_metadata_[first + k], s, options_); // (as toSpectrum() without peaks, below)
+                if (!filterPeaks(options_, s))
+                {
+                  s = MSSpectrum();
+                  excluded[k] = 1;
+                }
+                else
+                {
+                  s.clear(false);
+                }
+                continue;
+              }
               const MzPeak::Spectrum in = (*local)[kept_[first + k]];
               // without peaks: metadata only, or a skipped MS level (a spectrum without a level is MS1, as an MSSpectrum;
               // SRM spectra keep their peaks, as they become chromatograms)
@@ -982,7 +1013,9 @@ namespace OpenMS
       const MzPeak::Index& index_;
       const PeakFileOptions& options_;
       MzPeak::Spectra spectra_;
+      const bool without_readers_; ///< no peaks to read: no reader per thread (see the class comment)
       std::vector<Size> kept_;
+      std::vector<const MzPeak::SpectrumMetadata*> kept_metadata_; ///< the metadata of kept_, without_readers_ only
     };
 
     /// The chromatograms of an archive
