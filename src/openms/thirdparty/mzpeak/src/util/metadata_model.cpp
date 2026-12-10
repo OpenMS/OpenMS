@@ -19,7 +19,10 @@ directory of this repository.
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
+#include <functional>
 #include <future>
+#include <optional>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -2196,7 +2199,7 @@ read_spectrum_extras(const SpectraMetadataFiles& files)
   // The columns to read from one member: @p wanted, and those of the term
   // markers its column mapping declares (read with the parameter lists, see
   // TermMarkers), by the root and by the leaf of their path.
-  const auto columns = [](const Parquet& member, std::initializer_list<const char*> wanted) {
+  const auto columns = [](const Parquet& member, const std::vector<const char*>& wanted) {
     std::vector<std::string> keep(wanted.begin(), wanted.end());
     for (const auto& column : member.index_file().columns()) {
       if (!column.term_marker) continue;
@@ -2211,7 +2214,7 @@ read_spectrum_extras(const SpectraMetadataFiles& files)
   // rows, as read_spectra_metadata_ builds it from the table it reads.  Its
   // index entry is copied into @p own, which outlives the member's Parquet.
   const auto facet = [&columns](Parquet* member, std::optional<Schema::File>& own,
-                                std::initializer_list<const char*> wanted) {
+                                const std::vector<const char*>& wanted) {
     if (!member) return Facet{};
     const auto keep = columns(*member, wanted);
     auto table = read_metadata_columns(*member, keep);
@@ -2237,13 +2240,56 @@ read_spectrum_extras(const SpectraMetadataFiles& files)
   };
   if (!files.primary) return std::make_shared<const SpectrumExtras>(std::move(x));
   const bool flat = !primary_has("spectrum") && primary_has("index");
-  if (flat) x->primary = facet(files.primary, x->primary_file, {"parameters"});
+  // (OpenMS change) The members are read at the same time, each on a thread of
+  // its own (the first on this one): each is an archive member with its own
+  // handle and Parquet reader, as for the facet tables of the map, and each
+  // read fills only its own facet and index entry.  Members that are not
+  // distinct Parquet readers are read one after another (an absent member
+  // reads nothing).
+  struct Read {
+    Parquet* member;
+    Facet* out;
+    std::optional<Schema::File>* own;
+    std::vector<const char*> wanted;
+  };
+  std::vector<Read> reads;
+  if (flat) reads.push_back({files.primary, &x->primary, &x->primary_file, {"parameters"}});
   if (!primary_has("scan"))
-    x->scans = facet(files.scans, x->scans_file, {"parameters", "filter_string"});
+    reads.push_back({files.scans, &x->scans, &x->scans_file, {"parameters", "filter_string"}});
   if (!primary_has("precursor"))
-    x->precursors = facet(files.precursors, x->precursors_file, {"isolation_window", "activation"});
+    reads.push_back({files.precursors, &x->precursors, &x->precursors_file, {"isolation_window", "activation"}});
   if (!primary_has("selected_ion"))
-    x->ions = facet(files.selected_ions, x->ions_file, {"parameters"});
+    reads.push_back({files.selected_ions, &x->ions, &x->ions_file, {"parameters"}});
+  {
+    const auto run = [&facet](const Read& r) { *r.out = facet(r.member, *r.own, r.wanted); };
+    bool distinct = true;
+    for (std::size_t i = 0; i < reads.size(); ++i)
+      for (std::size_t k = 0; k < i; ++k)
+        if (reads[i].member && reads[i].member == reads[k].member) distinct = false;
+    if (!distinct || reads.size() < 2) {
+      for (const Read& r : reads) run(r);
+    } else {
+      std::vector<std::future<void>> others;
+      for (std::size_t i = 1; i < reads.size(); ++i)
+        others.push_back(std::async(std::launch::async, run, std::cref(reads[i])));
+      // (every read is waited for before an error leaves: they write into x,
+      // which the error destroys)
+      std::exception_ptr error;
+      try {
+        run(reads[0]);
+      } catch (...) {
+        error = std::current_exception();
+      }
+      for (auto& f : others) {
+        try {
+          f.get();
+        } catch (...) {
+          if (!error) error = std::current_exception();
+        }
+      }
+      if (error) std::rethrow_exception(error);
+    }
+  }
 
   if (x->primary) x->primary_parameters.emplace(x->primary, "parameters");
   if (x->scans) {

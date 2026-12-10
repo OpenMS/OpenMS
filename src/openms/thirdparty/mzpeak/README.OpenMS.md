@@ -101,6 +101,9 @@ the OpenMS interface.
   `include/mzpeak/index.h`, `src/index.cpp`): a reader that keeps only the peak members open, for per-thread readers
   that read the shared map; `Spectrum` no longer holds the metadata `Table` it never read (`include/mzpeak/spectrum.h`,
   `src/spectrum.cpp`, `src/spectra.cpp`).
+- `read_spectrum_extras()` (`src/util/metadata_model.cpp`) reads the extras' members (primary parameters, scans,
+  precursors, selected ions) at the same time, each on a thread of its own; members that are the same Parquet reader
+  are read one after another. Same extras.
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
 - `sources.cmake`, `CMakeLists.txt`, this file.
