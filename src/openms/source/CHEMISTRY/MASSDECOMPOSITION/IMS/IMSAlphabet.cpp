@@ -16,12 +16,18 @@ namespace OpenMS::ims
 {
     namespace
     {
-      // first element named @p name (const or mutable iterator, depending on @p elements)
+      // first element named @p name (const or mutable iterator, depending on @p elements).
+      // Plain loop on purpose: std::find_if (libstdc++'s unrolled version) measured
+      // ~30% slower for these short string compares (getElement/setElement, PR #11142).
       template <typename Container>
       auto findByName(Container & elements, const IMSAlphabet::name_type & name)
       {
-        return std::find_if(elements.begin(), elements.end(),
-                            [&name](const IMSElement & e) { return e.getName() == name; });
+        auto it = elements.begin();
+        while (it != elements.end() && it->getName() != name)
+        {
+          ++it;
+        }
+        return it;
       }
     }
 
