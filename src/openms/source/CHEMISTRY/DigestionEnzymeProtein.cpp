@@ -15,27 +15,10 @@ using namespace std;
 
 namespace OpenMS
 {
-  DigestionEnzymeProtein::DigestionEnzymeProtein() :
-    DigestionEnzyme(),
-    n_term_gain_(""),
-    c_term_gain_(""),
-    psi_id_(""),
-    xtandem_id_(""),
-    comet_id_(-1),
-    msgf_id_(-1),
-    omssa_id_(-1)
-  {
-  }
+  DigestionEnzymeProtein::DigestionEnzymeProtein() = default;
 
   DigestionEnzymeProtein::DigestionEnzymeProtein(const DigestionEnzyme& d) :
-      DigestionEnzyme(d),
-      n_term_gain_(""),
-      c_term_gain_(""),
-      psi_id_(""),
-      xtandem_id_(""),
-      comet_id_(-1),
-      msgf_id_(-1),
-      omssa_id_(-1)
+    DigestionEnzyme(d)
   {
   }
 
@@ -145,15 +128,15 @@ namespace OpenMS
            omssa_id_ == enzyme.omssa_id_;
   }
 
-  // Note: comparison operators are not inherited. TODO rename it and make virtual
+  // Note: the overloads above hide the base class ones, so forward explicitly
   bool DigestionEnzymeProtein::operator==(const std::string& cleavage_regex) const
   {
-    return cleavage_regex_ == cleavage_regex;
+    return DigestionEnzyme::operator==(cleavage_regex);
   }
 
   bool DigestionEnzymeProtein::operator!=(const std::string& cleavage_regex) const
   {
-    return cleavage_regex_ != cleavage_regex;
+    return DigestionEnzyme::operator!=(cleavage_regex);
   }
 
   bool DigestionEnzymeProtein::operator!=(const DigestionEnzymeProtein& enzyme) const
@@ -163,7 +146,7 @@ namespace OpenMS
 
   bool DigestionEnzymeProtein::operator<(const DigestionEnzymeProtein& enzyme) const
   {
-    return this->getName() < enzyme.getName();
+    return DigestionEnzyme::operator<(enzyme);
   }
 
   bool DigestionEnzymeProtein::setValueFromFile(const std::string& key, const std::string& value)
