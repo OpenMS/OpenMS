@@ -233,6 +233,12 @@ START_SECTION(([EXTRA] std::hash<ModificationDefinition>))
   std::size_t hash1 = std::hash<ModificationDefinition>{}(m1);
   std::size_t hash2 = std::hash<ModificationDefinition>{}(m1);
   TEST_EQUAL(hash1, hash2)
+
+  // Test 6: a default-constructed definition (no modification set) can be hashed (#11159)
+  ModificationDefinition empty1, empty2;
+  TEST_EQUAL(empty1 == empty2, true)
+  TEST_EQUAL(std::hash<ModificationDefinition>{}(empty1), std::hash<ModificationDefinition>{}(empty2))
+  TEST_NOT_EQUAL(std::hash<ModificationDefinition>{}(empty1), std::hash<ModificationDefinition>{}(m1))
 }
 END_SECTION
 
