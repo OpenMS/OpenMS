@@ -20,6 +20,7 @@
 #include <OpenMS/CHEMISTRY/OBODataProvider.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <future>
@@ -72,6 +73,42 @@ namespace OpenMS
     {
       return (mod->getDiffMonoMass() != 0.0) || (mass == 0.0);
     }
+
+    /// First character of @p residue, or '?' (any residue) if it is empty
+    inline char residueChar_(const std::string& residue)
+    {
+      return residue.empty() ? '?' : residue[0];
+    }
+
+    using NameMap = std::unordered_map<std::string, std::set<const ResidueModification*>>;
+
+    /// Looks up @p mod_name; on a miss, retries with a "unimod" prefix normalized to "UniMod"
+    /// (Skyline e.g. writes unimod:10 instead of UniMod:10) and stores that spelling in @p mod_name.
+    NameMap::const_iterator findByName_(const NameMap& names, std::string& mod_name)
+    {
+      auto it = names.find(mod_name);
+      if (it == names.end() && mod_name.size() > 6 && StringUtils::toLowered(StringUtils::prefix(mod_name, 6)) == "unimod")
+      {
+        mod_name = "UniMod" + StringUtils::substr(mod_name, 6, mod_name.size() - 6);
+        it = names.find(mod_name);
+      }
+      return it;
+    }
+
+    /// Registers @p mod under its FullId, Id, FullName and UniMod accession
+    void registerNames_(NameMap& names, const ResidueModification* mod)
+    {
+      names[mod->getFullId()].insert(mod);
+      names[mod->getId()].insert(mod);
+      names[mod->getFullName()].insert(mod);
+      names[mod->getUniModAccession()].insert(mod);
+    }
+  }
+
+  bool ModificationsDB::siteMatches_(const char residue, ResidueModification::TermSpecificity term_spec, const ResidueModification* mod) const
+  {
+    return residuesMatch_(residue, mod) &&
+           (term_spec == ResidueModification::NUMBER_OF_TERM_SPECIFICITY || term_spec == mod->getTermSpecificity());
   }
 
   bool ModificationsDB::is_instantiated_ = false;
@@ -114,10 +151,9 @@ namespace OpenMS
 
   ModificationsDB::~ModificationsDB()
   {
-    modification_names_.clear();
-    for (auto it = mods_.begin(); it != mods_.end(); ++it)
+    for (ResidueModification* mod : mods_)
     {
-      delete *it;
+      delete mod;
     }
   }
 
@@ -143,49 +179,30 @@ namespace OpenMS
                                                                       ) const
   {
     const ResidueModification* mod(nullptr);
-
     std::string mod_name = mod_name_;
-    multiple_matches = false;
-
-    char res = '?'; // empty
-    if (!residue.empty()) res = residue[0];
+    const char res = residueChar_(residue);
+    int nr_mods = 0;
 
     #pragma omp critical(OpenMS_ModificationsDB)
     {
-      bool found = true;
-      auto modifications = modification_names_.find(mod_name);
+      auto modifications = findByName_(modification_names_, mod_name);
       if (modifications == modification_names_.end())
       {
-        // Try to fix things, Skyline for example uses unimod:10 and not UniMod:10 syntax
-        if (mod_name.size() > 6 && StringUtils::toLowered(StringUtils::prefix(mod_name, 6)) == "unimod")
-        {
-          mod_name = "UniMod" + StringUtils::substr(mod_name, 6, mod_name.size() - 6);
-        }
-
-        modifications = modification_names_.find(mod_name);
-        if (modifications == modification_names_.end())
-        {
-          OPENMS_LOG_WARN << OPENMS_PRETTY_FUNCTION << "Modification not found: " << mod_name << endl;
-          found = false; 
-        }
+        OPENMS_LOG_WARN << OPENMS_PRETTY_FUNCTION << "Modification not found: " << mod_name << endl;
       }
-
-      int nr_mods = 0;
-      if (found)
+      else
       {
-        for (const auto& it : modifications->second)
+        for (const ResidueModification* m : modifications->second)
         {
-          if ( residuesMatch_(res, it) &&
-               (term_spec == ResidueModification::NUMBER_OF_TERM_SPECIFICITY ||
-               (term_spec == it->getTermSpecificity())))
+          if (siteMatches_(res, term_spec, m))
           {
-            mod = it;
-            nr_mods++;
+            mod = m;
+            ++nr_mods;
           }
         }
       }
-      if (nr_mods > 1) multiple_matches = true;
     }
+    multiple_matches = (nr_mods > 1);
     return mod;
   }
 
@@ -197,16 +214,12 @@ namespace OpenMS
 
     #pragma omp critical(OpenMS_ModificationsDB)
     {
-      bool found = true;
       auto modifications = modification_names_.find(mod_name);
-
       if (modifications == modification_names_.end())
       {
         OPENMS_LOG_WARN << OPENMS_PRETTY_FUNCTION << "Modification not found: " << mod_name << endl;
-        found = false; 
       }
-
-      if (found)
+      else
       {
         for (const auto& mod_indb : modifications->second)
         {
@@ -241,43 +254,26 @@ namespace OpenMS
     mods.clear();
 
     std::string mod_name = mod_name_;
-
-    char res = '?'; // empty
-    if (!residue.empty()) res = residue[0];
+    const char res = residueChar_(residue);
 
     #pragma omp critical(OpenMS_ModificationsDB)
     {
-      bool found = true;
-      auto modifications = modification_names_.find(mod_name);
+      auto modifications = findByName_(modification_names_, mod_name);
       if (modifications == modification_names_.end())
       {
-        // Try to fix things, Skyline for example uses unimod:10 and not UniMod:10 syntax
-        if (mod_name.size() > 6 && StringUtils::toLowered(StringUtils::prefix(mod_name, 6)) == "unimod")
-        {
-          mod_name = "UniMod" + StringUtils::substr(mod_name, 6, mod_name.size() - 6);
-        }
-
-        modifications = modification_names_.find(mod_name);
-        if (modifications == modification_names_.end())
-        {
-          OPENMS_LOG_WARN << OPENMS_PRETTY_FUNCTION << "Modification not found: " << mod_name << endl;
-          found = false; 
-        }
+        OPENMS_LOG_WARN << OPENMS_PRETTY_FUNCTION << "Modification not found: " << mod_name << endl;
       }
-
-      if (found)
+      else
       {
-        for (const auto& it : modifications->second)
+        for (const ResidueModification* m : modifications->second)
         {
-          if ( residuesMatch_(res, it) &&
-               (term_spec == ResidueModification::NUMBER_OF_TERM_SPECIFICITY ||
-               (term_spec == it->getTermSpecificity())))
+          if (siteMatches_(res, term_spec, m))
           {
-            mods.insert(it);
+            mods.insert(m);
           }
         }
       }
-    } 
+    }
   }
 
   const ResidueModification* ModificationsDB::getModification(const std::string& mod_name, const std::string& residue, ResidueModification::TermSpecificity term_spec) const
@@ -301,12 +297,8 @@ namespace OpenMS
     }
     if (multiple_matches)
     {
-      OPENMS_LOG_WARN << "Warning (ModificationsDB::getModification): more than one modification with name '" + mod_name + "', residue '" + residue + "', specificity '" + StringUtils::toStr(Int(term_spec)) << "' found, picking the first one only.";
-      // for (auto it = mods.begin(); it != mods.end(); ++it)
-      // {
-      //   OPENMS_LOG_WARN << " " << (*it)->getFullId();
-      // }
-      OPENMS_LOG_WARN << "\n";
+      OPENMS_LOG_WARN << "Warning (ModificationsDB::getModification): more than one modification with name '" << mod_name << "', residue '" << residue
+                      << "', specificity '" << Int(term_spec) << "' found, picking the first one only.\n";
     }
     return mod;
   }
@@ -324,38 +316,30 @@ namespace OpenMS
 
   Size ModificationsDB::findModificationIndex(const std::string & mod_name) const
   {
-    if (!has(mod_name))
-    {
-      throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Modification not found: " + mod_name);
-    }
-
-    bool one_mod(true);
-    #pragma omp critical(OpenMS_ModificationsDB)
-    {
-      if (modification_names_.find(mod_name)->second.size() > 1)
-      {
-        one_mod = false;
-      }
-    }
-    if (!one_mod) 
-    {
-      throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "More than one modification with name: " + mod_name);
-    }
-
+    Size n_named = 0;
     Size index(numeric_limits<Size>::max());
     #pragma omp critical(OpenMS_ModificationsDB)
     {
-      const ResidueModification* mod = *(modification_names_.find(mod_name)->second.begin());
-      for (Size i = 0; i != mods_.size(); ++i)
+      auto named = modification_names_.find(mod_name);
+      if (named != modification_names_.end())
       {
-        if (mods_[i] == mod)
+        n_named = named->second.size();
+        auto pos = std::find(mods_.begin(), mods_.end(), *named->second.begin());
+        if (pos != mods_.end())
         {
-          index = i;
-          break;
+          index = pos - mods_.begin();
         }
       }
     }
 
+    if (n_named == 0)
+    {
+      throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Modification not found: " + mod_name);
+    }
+    if (n_named > 1)
+    {
+      throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "More than one modification with name: " + mod_name);
+    }
     if (index == numeric_limits<Size>::max())
     {
       throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Modification name found but modification not found: " + mod_name);
@@ -363,116 +347,73 @@ namespace OpenMS
     return index;
   }
 
-  void ModificationsDB::searchModificationsByDiffMonoMass(vector<std::string>& mods, double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec) const
+  std::vector<const ResidueModification*> ModificationsDB::collectByDiffMonoMass_(double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec, bool sort_by_error) const
   {
-    mods.clear();
-    char res = '?'; // empty
-    if (!residue.empty()) res = residue[0];
+    std::vector<std::pair<double, const ResidueModification*>> hits; // (mass error, mod) in DB order
+    const char res = residueChar_(residue);
     #pragma omp critical(OpenMS_ModificationsDB)
     {
-      for (auto const & m : mods_)
+      for (const ResidueModification* m : mods_)
       {
-        if ((fabs(m->getDiffMonoMass() - mass) <= max_error) &&
-            explainsMassDiff_(m, mass) &&
-            residuesMatch_(res, m) &&
-            ((term_spec == ResidueModification::NUMBER_OF_TERM_SPECIFICITY) ||
-             (term_spec == m->getTermSpecificity())))
+        const double diff = fabs(m->getDiffMonoMass() - mass);
+        if ((diff <= max_error) && explainsMassDiff_(m, mass) && siteMatches_(res, term_spec, m))
         {
-          mods.push_back(m->getFullId());
+          hits.emplace_back(diff, m);
         }
       }
     }
+    if (sort_by_error)
+    {
+      // stable: equal mass errors keep their DB order
+      std::stable_sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+    std::vector<const ResidueModification*> result;
+    result.reserve(hits.size());
+    for (const auto& hit : hits)
+    {
+      result.push_back(hit.second);
+    }
+    return result;
+  }
+
+  namespace
+  {
+    void toFullIds_(const std::vector<const ResidueModification*>& mods, std::vector<std::string>& ids)
+    {
+      ids.clear();
+      ids.reserve(mods.size());
+      for (const ResidueModification* m : mods)
+      {
+        ids.push_back(m->getFullId());
+      }
+    }
+  }
+
+  void ModificationsDB::searchModificationsByDiffMonoMass(vector<std::string>& mods, double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec) const
+  {
+    toFullIds_(collectByDiffMonoMass_(mass, max_error, residue, term_spec, false), mods);
   }
 
   void ModificationsDB::searchModificationsByDiffMonoMass(vector<const ResidueModification*>& mods, double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec) const
   {
-    mods.clear();
-    char res = '?'; // empty
-    if (!residue.empty()) res = residue[0];
-    #pragma omp critical(OpenMS_ModificationsDB)
-    {
-      for (auto const & m : mods_)
-      {
-        if ((fabs(m->getDiffMonoMass() - mass) <= max_error) &&
-            explainsMassDiff_(m, mass) &&
-            residuesMatch_(res, m) &&
-            ((term_spec == ResidueModification::NUMBER_OF_TERM_SPECIFICITY) ||
-             (term_spec == m->getTermSpecificity())))
-        {
-          mods.push_back(m);
-        }
-      }
-    }
+    mods = collectByDiffMonoMass_(mass, max_error, residue, term_spec, false);
   }
 
   void ModificationsDB::searchModificationsByDiffMonoMassSorted(vector<std::string>& mods, double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec) const
   {
-    mods.clear();
-    std::map<std::pair<double,Size>, const std::string&> diff_idx2mods;
-    char res = '?'; // empty
-    if (!residue.empty()) res = residue[0];
-    double diff = 0;
-    Size cnt = 0;
-    #pragma omp critical(OpenMS_ModificationsDB)
-    {
-      for (auto const & m : mods_)
-      {
-        diff = fabs(m->getDiffMonoMass() - mass);
-        if ((diff <= max_error) &&
-            explainsMassDiff_(m, mass) &&
-            residuesMatch_(res, m) &&
-            ((term_spec == ResidueModification::NUMBER_OF_TERM_SPECIFICITY) ||
-             (term_spec == m->getTermSpecificity())))
-        {
-          diff_idx2mods.emplace(make_pair(diff, cnt++), m->getFullId());
-        }
-      }
-    }
-    for (const auto& foo_mod : diff_idx2mods)
-    {
-      mods.push_back(foo_mod.second);
-    }
+    toFullIds_(collectByDiffMonoMass_(mass, max_error, residue, term_spec, true), mods);
   }
 
   void ModificationsDB::searchModificationsByDiffMonoMassSorted(vector<const ResidueModification*>& mods, double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec) const
   {
-    mods.clear();
-    std::map<std::pair<double,Size>, const ResidueModification*> diff_idx2mods;
-    char res = '?'; // empty
-    if (!residue.empty()) res = residue[0];
-    double diff = 0;
-    Size cnt = 0;
-    #pragma omp critical(OpenMS_ModificationsDB)
-    {
-      for (auto const & m : mods_)
-      {
-        diff = fabs(m->getDiffMonoMass() - mass);
-        if ((diff <= max_error) &&
-            explainsMassDiff_(m, mass) &&
-            residuesMatch_(res, m) &&
-            ((term_spec == ResidueModification::NUMBER_OF_TERM_SPECIFICITY) ||
-             (term_spec == m->getTermSpecificity())))
-        {
-          diff_idx2mods.emplace(make_pair(diff, cnt++), m);
-        }
-      }
-    }
-    for (const auto& foo_mod : diff_idx2mods)
-    {
-      mods.push_back(foo_mod.second);
-    }
+    mods = collectByDiffMonoMass_(mass, max_error, residue, term_spec, true);
   }
-
 
   const ResidueModification* ModificationsDB::getBestModificationByDiffMonoMass(double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec) const
   {
     double min_error = max_error;
     const ResidueModification* mod = nullptr;
-    char res = '?'; // empty
-    if (!residue.empty())
-    {
-      res = residue[0];
-    }
+    const char res = residueChar_(residue);
     #pragma omp critical(OpenMS_ModificationsDB)
     {
       for (auto const & m : mods_)
@@ -481,11 +422,7 @@ namespace OpenMS
         // modification of equally heavy modifications (in our case this is the
         // first matching UniMod entry)
         double mass_error = fabs(m->getDiffMonoMass() - mass);
-        if ((mass_error < min_error) &&
-            explainsMassDiff_(m, mass) &&
-            residuesMatch_(res, m) &&
-            ((term_spec == ResidueModification::NUMBER_OF_TERM_SPECIFICITY) ||
-             (term_spec == m->getTermSpecificity())))
+        if ((mass_error < min_error) && explainsMassDiff_(m, mass) && siteMatches_(res, term_spec, m))
         {
           min_error = mass_error;
           mod = m;
@@ -508,12 +445,8 @@ namespace OpenMS
       }
       else
       {
-        modification_names_[new_mod->getFullId()].insert(new_mod.get());
-        modification_names_[new_mod->getId()].insert(new_mod.get());
-        modification_names_[new_mod->getFullName()].insert(new_mod.get());
-        modification_names_[new_mod->getUniModAccession()].insert(new_mod.get());
-        mods_.push_back(new_mod.get());
-        new_mod.release(); // do not delete the object;
+        registerNames_(modification_names_, new_mod.get());
+        mods_.push_back(new_mod.release()); // owned by mods_ from now on
         ret = mods_.back();
       }
     }
@@ -522,28 +455,7 @@ namespace OpenMS
 
   const ResidueModification* ModificationsDB::addModification(const ResidueModification& new_mod) const
   {
-    // owned until stored; the duplicate path below must not leak the copy
-    std::unique_ptr<ResidueModification> owned(new ResidueModification(new_mod));
-    const ResidueModification* ret = owned.get();
-    #pragma omp critical(OpenMS_ModificationsDB)
-    {
-      auto it = modification_names_.find(new_mod.getFullId());
-      if (it != modification_names_.end())
-      {
-        OPENMS_LOG_WARN << "Modification already exists in ModificationsDB. Skipping." << new_mod.getFullId() << endl;
-        ret = *(it->second.begin()); // returning from omp critical is not allowed
-      }
-      else
-      {
-        modification_names_[ret->getFullId()].insert(ret);
-        modification_names_[ret->getId()].insert(ret);
-        modification_names_[ret->getFullName()].insert(ret);
-        modification_names_[ret->getUniModAccession()].insert(ret);
-        mods_.push_back(owned.release());
-        ret = mods_.back();
-      }
-    }
-    return ret;
+    return addModification(std::make_unique<ResidueModification>(new_mod));
   }
 
   namespace
@@ -608,15 +520,11 @@ namespace OpenMS
   }
   const ResidueModification* ModificationsDB::addNewModification_(const ResidueModification& new_mod) const
   {
-    const ResidueModification* ret = new ResidueModification(new_mod);
+    ResidueModification* ret = new ResidueModification(new_mod);
     #pragma omp critical(OpenMS_ModificationsDB)
     {
-      modification_names_[ret->getFullId()].insert(ret);
-      modification_names_[ret->getId()].insert(ret);
-      modification_names_[ret->getFullName()].insert(ret);
-      modification_names_[ret->getUniModAccession()].insert(ret);
-      mods_.push_back(const_cast<ResidueModification*>(ret));
-      ret = mods_.back();
+      registerNames_(modification_names_, ret);
+      mods_.push_back(ret);
     }
     return ret;
   }
@@ -703,20 +611,9 @@ namespace OpenMS
     }
 
     // sort by name (case INsensitive)
-    sort(modifications.begin(), modifications.end(), [&](const std::string& a, const std::string& b) {
-      size_t i(0);
-      while (i < a.size() && i < b.size())
-      {
-        if (tolower(a[i]) == tolower(b[i]))
-        {
-          ++i;
-        }
-        else
-        {
-          return tolower(a[i]) < tolower(b[i]);
-        }
-      }
-      return a.size() < b.size();
+    sort(modifications.begin(), modifications.end(), [](const std::string& a, const std::string& b) {
+      return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
+                                          [](char x, char y) { return tolower(x) < tolower(y); });
     });
   }
 

@@ -398,6 +398,37 @@ START_SECTION([EXTRA] locale- and timezone-independent parsing and formatting)
 }
 END_SECTION
 
+START_SECTION(([EXTRA] fractional seconds, timezone suffixes, fallbacks, addSecs))
+{
+  DateTime dt;
+  dt.set("2011-08-05T15:32:07.4+02:00");
+  TEST_EQUAL(dt.toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.400")
+  dt.set("2011-08-05T15:32:07.46");
+  TEST_EQUAL(dt.toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.460")
+  dt.set("2011-08-05T15:32:07.468-05:00"); // '-' offset is ignored like '+'
+  TEST_EQUAL(dt.toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.468")
+  dt.set("2011-08-05T15:32:07Z");
+  TEST_EQUAL(dt.toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.000")
+  TEST_EXCEPTION(Exception::ParseError, dt.set("2011-08-05T24:00:00+02:00"))
+  TEST_EQUAL(dt.isValid(), false)
+  TEST_EQUAL(DateTime::fromString("2011-08-05T15:32:07.05", "yyyy-MM-ddThh:mm:ss.zzz").toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.050")
+  TEST_EQUAL(DateTime::fromString("2011-08-05T15:32:07", "yyyy-MM-ddThh:mm:ss.zzz").isValid(), false)
+  TEST_EQUAL(DateTime::fromString("11:59:58", "hh:mm:ss").getTime(), "11:59:58")
+  TEST_EQUAL(DateTime::fromString("25:00:00", "hh:mm:ss").isValid(), false)
+  TEST_EQUAL(DateTime::fromString("2011-02-30", "yyyy-MM-dd").isValid(), false)
+  TEST_EQUAL(DateTime::fromString("2011-08-05", "dd.MM.yyyy").isValid(), false) // unknown format
+  dt.set("Tue Jul 13 2004"); // protXML date-only form
+  TEST_EQUAL(dt.get(), "2004-07-13 00:00:00")
+  TEST_EXCEPTION(Exception::ParseError, dt.set("Thu Xyz 14 11:45:26 2006"))
+  dt.set("2006-12-31 23:59:59");
+  dt.addSecs(2);
+  TEST_EQUAL(dt.get(), "2007-01-01 00:00:01")
+  dt.addSecs(-2);
+  TEST_EQUAL(dt.get(), "2006-12-31 23:59:59")
+  TEST_EQUAL(DateTime::nowUTC().isValid(), true)
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

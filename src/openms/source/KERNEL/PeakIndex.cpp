@@ -6,7 +6,4 @@
 // $Authors: Marc Sturm $
 // --------------------------------------------------------------------------
 
-namespace OpenMS
-{
-
-}
+#include <OpenMS/KERNEL/PeakIndex.h>

@@ -11,13 +11,14 @@
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/MATH/MathFunctions.h>
 
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace OpenMS
 {
   class AASequence;
   class NASequence;
-  class DigestionEnzymeProtein;
 
   /**
      @brief Methods to generate isobaric decoy sequences for DDA target-decoy searches.
@@ -121,6 +122,10 @@ namespace OpenMS
                                 bool keep_five_prime = false, bool keep_three_prime = false);
     
     private:
+      // digest @p protein with @p protease (fully specific, no missed cleavages) into consecutive peptides;
+      // 'unspecific cleavage' yields the whole protein as a single sequence
+      static std::vector<AASequence> digestForDecoy_(const AASequence& protein, const std::string& protease);
+
       // sequence identity by matching AAs
       static double SequenceIdentity_(const std::string& decoy, const std::string& target);
 
