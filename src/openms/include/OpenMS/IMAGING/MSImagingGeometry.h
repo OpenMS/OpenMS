@@ -11,8 +11,11 @@
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/IMAGING/MSImagingRegion.h>
+#include <OpenMS/IMAGING/MSImagingTypes.h>
 
 #include <limits>
+#include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -39,6 +42,83 @@ public:
     UInt y = 0;              ///< Row index (zero-based).
     Size spectrum_index = 0; ///< Index into the bound MSExperiment.
   };
+
+  /**
+    @brief Builds a geometry from the file coordinates of the spectra.
+
+    The only place where file coordinates become raster coordinates. The lowest z plane
+    present is mapped, with one warning when the records span more than one plane. Pixel
+    (0, 0) is the minimum x and y in that plane, width and height are the bounding box of
+    the coordinates in that plane, and y keeps the file's direction. A record flagged
+    @p filtered counts for the raster extent but owns no pixel. A second spectrum at an
+    occupied coordinate is left out, with one warning. The pixels are stored in ascending
+    spectrum index.
+
+    @param[in] records One record per spectrum that has a coordinate.
+    @param[in] options The pixel size to record.
+    @return The geometry.
+    @throws Exception::InvalidValue if the records are not in strictly ascending spectrum index.
+  */
+  static MSImagingGeometry fromCoordinates(std::span<const CoordinateRecord> records, const BuildOptions& options);
+
+  /**
+    @brief Builds a geometry from pixels given in raster coordinates.
+
+    The pixels are stored in ascending spectrum index.
+
+    @param[in] pixels      The pixels, in any order.
+    @param[in] pixel_size  The pixel size to record.
+    @param[in] raster_size Width (x) and height (y) of the raster; without it, the bounding box of the pixels from (0, 0).
+    @param[in] file_origin File coordinate of pixel (0, 0); its z is the z plane.
+    @return The geometry.
+    @throws Exception::InvalidValue on a duplicate pixel, a pixel outside the raster, or two pixels with one spectrum.
+  */
+  static MSImagingGeometry fromPixels(std::span<const Pixel> pixels, const PixelSize& pixel_size,
+                                      std::optional<PixelCoord> raster_size = std::nullopt,
+                                      FileCoord file_origin = {1, 1, 1});
+
+  /**
+    @brief A copy of this geometry with another pixel size.
+    @param[in] x    Pixel size along x.
+    @param[in] y    Pixel size along y.
+    @param[in] unit Length unit, e.g. "micrometer".
+    @return The copy.
+  */
+  MSImagingGeometry withPixelSize(double x, double y, const std::string& unit) const;
+
+  /**
+    @brief The spectrum acquired at a raster cell.
+    @param[in] pixel Raster cell.
+    @return The spectrum index, or nothing for a cell without a pixel or outside the raster.
+  */
+  std::optional<SpectrumIndex> find(PixelCoord pixel) const noexcept;
+
+  /**
+    @brief The raster cell of a spectrum.
+    @param[in] spectrum_index Spectrum index.
+    @return The cell, or nothing if the spectrum has no pixel.
+  */
+  std::optional<PixelCoord> getPixelOfSpectrum(SpectrumIndex spectrum_index) const noexcept;
+
+  /**
+    @brief The raster cell of a file coordinate.
+    @param[in] coord File coordinate.
+    @return The cell, or nothing if the coordinate is not in the z plane or outside the raster.
+  */
+  std::optional<PixelCoord> toPixel(FileCoord coord) const noexcept;
+
+  /**
+    @brief The file coordinate of a raster cell, for writing imzML back.
+    @param[in] pixel Raster cell.
+    @return The file coordinate, with the z plane of the geometry.
+  */
+  FileCoord toFile(PixelCoord pixel) const noexcept;
+
+  /**
+    @brief The raster this geometry describes: width, height, file origin and z plane.
+    @return The stamp.
+  */
+  RasterStamp getRasterStamp() const noexcept;
 
   /**
     @brief Sets the image dimensions.
@@ -189,6 +269,9 @@ public:
     std::string pixel_size_unit_ = "unknown";
     std::vector<Pixel> pixels_;
     std::unordered_map<UInt64, Size> lookup_;
+    Int file_origin_x_ = 1; ///< file x coordinate of pixel column 0
+    Int file_origin_y_ = 1; ///< file y coordinate of pixel row 0
+    Int z_plane_ = 1;       ///< the file's z plane that the raster maps
 
   static UInt64 packKey_(UInt x, UInt y);
   std::vector<MSImagingRegion> regions_;
