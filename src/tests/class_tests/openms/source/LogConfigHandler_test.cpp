@@ -355,4 +355,19 @@ END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+START_SECTION(([EXTRA] std::ostream& operator<<(std::ostream& os, LogConfigHandler const& lch)))
+{
+  // #11155: cout/cerr are not in the stream type map; printing them dereferenced map::end()
+  Param p;
+  p.setValue(LogConfigHandler::PARAM_NAME, std::vector<std::string>{"INFO add cout", "INFO add operator_out_stream STRING"}, "");
+  LogConfigHandler::getInstance()->configure(p);
+  std::ostringstream os;
+  os << *LogConfigHandler::getInstance();
+  const std::string out = os.str();
+  TEST_EQUAL(out.find("->\tcout\n") != std::string::npos, true)
+  TEST_EQUAL(out.find("->\toperator_out_stream (STRINGSTREAM)\n") != std::string::npos, true)
+  TEST_EQUAL(out.find("cout ("), std::string::npos)
+}
+END_SECTION
+
 END_TEST

@@ -395,10 +395,16 @@ namespace OpenMS
     for (std::set<std::string>::const_iterator it = stream_names.begin(); it != stream_names.end(); ++it)
     {
       os << "->" << "\t" << *it;
-      // append stream type
+      // append stream type; cout and cerr are not managed by the StreamHandler, hence have no type
+      const auto type_it = stream_type_map.find(*it);
+      if (type_it == stream_type_map.end())
+      {
+        os << std::endl;
+        continue;
+      }
       os << " (";
 
-      switch ((stream_type_map.find(*it))->second)
+      switch (type_it->second)
       {
       case StreamHandler::STRING:
         os << "STRINGSTREAM";
