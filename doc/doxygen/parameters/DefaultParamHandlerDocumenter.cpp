@@ -51,6 +51,7 @@
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionTSVFile.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricChannelExtractor.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantifier.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/ItraqEightPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/ItraqFourPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/PeptideAndProteinQuant.h>
@@ -444,6 +445,7 @@ int main()
   ItraqFourPlexQuantitationMethod itraq4;
   DOCME2(IsobaricChannelExtractor, (IsobaricChannelExtractor(&itraq4)))
   DOCME2(IsobaricQuantifier, (IsobaricQuantifier(&itraq4)))
+  DOCME2(IsobaricSpectrumQuantifier, (IsobaricSpectrumQuantifier(itraq4)))
   DOCME2(PosteriorErrorProbabilityModel, Math::PosteriorErrorProbabilityModel());
 
   return 0;

@@ -78,6 +78,38 @@ START_SECTION((bool operator==(const BinnedSpectrum &rhs) const ))
 }
 END_SECTION
 
+START_SECTION(([EXTRA] operator== negative cases and default-constructed objects))
+{
+  BinnedSpectrum def1, def2;
+  TEST_EQUAL(def1.getBins() == nullptr, true)
+  TEST_EQUAL(def1 == def2, true)
+  BinnedSpectrum filled(s1, 1.5, false, 2, 0.0);
+  TEST_EQUAL(def1 == filled, false)
+  TEST_EQUAL(filled == def1, false)
+  BinnedSpectrum def_copy(def1);
+  TEST_EQUAL(def_copy.getBins() == nullptr, true)
+
+  // self-assignment keeps the bins
+  const Size nnz = filled.getBins()->nonZeros();
+  BinnedSpectrum& self = filled;
+  filled = self;
+  TEST_EQUAL(filled.getBins()->nonZeros(), nnz)
+
+  // deep copy: same layout and nonZeros(), one value differs
+  BinnedSpectrum changed(filled);
+  TEST_EQUAL(changed.getBins() != filled.getBins(), true)
+  changed.getBins()->valuePtr()[0] += 1.0f;
+  TEST_EQUAL(filled == changed, false)
+
+  // differing layout or precursors
+  TEST_EQUAL(filled == BinnedSpectrum(s1, 1.5, false, 1, 0.0), false) // spread
+  TEST_EQUAL(filled == BinnedSpectrum(s1, 1.5, false, 2, 0.4), false) // offset
+  PeakSpectrum s_noprec = s1;
+  s_noprec.getPrecursors().clear();
+  TEST_EQUAL(filled == BinnedSpectrum(s_noprec, 1.5, false, 2, 0.0), false) // precursors
+}
+END_SECTION
+
 START_SECTION((bool operator!=(const BinnedSpectrum &rhs) const ))
 {
   BinnedSpectrum copy = *bs1;

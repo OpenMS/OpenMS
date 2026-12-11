@@ -67,11 +67,12 @@ namespace OpenMS
       return false;
     }
 
-    inline const char* skipWS(const char* p, const char* end)
+    template <typename I>
+    inline void appendInt(I i, std::string& target)
     {
-      while (p != end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
-        ++p;
-      return p;
+      char buf[32];
+      auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), i);
+      if (ec == std::errc{}) target.append(buf, p);
     }
 
     /// Append a double/float/long double via std::to_chars.
@@ -90,12 +91,10 @@ namespace OpenMS
       char buf[64];
       std::to_chars_result fc;
 
-      // Determine format: use scientific for extreme values or when fixed_format is requested
-      // but the value is too small/large for fixed notation
+      // Use scientific notation for values too small/large for fixed notation
+      // (fixed_format only selects the scientific precision below)
       T abs_val = (value < 0) ? -value : value;
-      bool use_scientific = fixed_format
-        ? (abs_val != T(0) && (abs_val >= T(1e4) || abs_val < T(1e-2)))
-        : (abs_val != T(0) && (abs_val >= T(1e4) || abs_val < T(1e-2)));
+      bool use_scientific = abs_val != T(0) && (abs_val >= T(1e4) || abs_val < T(1e-2));
 
       if (use_scientific)
       {
@@ -112,10 +111,6 @@ namespace OpenMS
           // reproduces the existing reference-file values without updates.
           fc = std::to_chars(buf, buf + sizeof(buf), value, std::chars_format::scientific);
         }
-      }
-      else if (fixed_format)
-      {
-        fc = std::to_chars(buf, buf + sizeof(buf), value, std::chars_format::fixed, precision);
       }
       else
       {
@@ -265,149 +260,81 @@ namespace OpenMS
       return std::from_chars(first, last, value);
 #endif
     }
+
+    // StringUtils::skipWhitespace() is exported (default visibility), so with -fPIC GCC calls it through
+    // the PLT and never inlines it; the tokens parsed below are short, so a plain scalar loop is faster.
+    // Same whitespace set as skipWhitespace().
+    inline const char* skipWS(const char* p, const char* end)
+    {
+      while (p != end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
+      return p;
+    }
+
+    /// Strict parse of the whole of @p s (surrounding whitespace allowed, a leading '+' accepted).
+    /// Floating-point types also accept "nan"/"nan(...)". @p what and @p what_prefix name the
+    /// target type in the two error messages (they differ for Int32 for historical reasons).
+    template <typename T>
+    T parseStrict(const std::string& s, const char* what, const char* what_prefix)
+    {
+      const char* const l = s.data() + s.size();
+      const char* f = skipWS(s.data(), l);
+      if (f == l)
+      {
+        throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "Could not convert string '" + s + "' to " + what + " value");
+      }
+
+      if constexpr (std::is_floating_point_v<T>)
+      {
+        const char* p = f;
+        T nan_val{};
+        if (tryParseNaN(p, l, nan_val) && skipWS(p, l) == l) return nan_val;
+      }
+
+      if (*f == '+') ++f;
+
+      T ret{};
+      std::from_chars_result fc;
+      if constexpr (std::is_floating_point_v<T>)
+        fc = parseFloat(f, l, ret);
+      else
+        fc = std::from_chars(f, l, ret);
+      if (fc.ec != std::errc{})
+      {
+        throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "Could not convert string '" + s + "' to " + what + " value");
+      }
+      const char* after = skipWS(fc.ptr, l);
+      if (after != l)
+      {
+        throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "Prefix of string '" + s + "' successfully converted to " + what_prefix + " value. "
+          "Additional characters found at position " +
+          std::to_string(static_cast<int>(std::distance(s.data(), after) + 1)));
+      }
+      return ret;
+    }
   } // anonymous namespace
 
 
   Int32 StringUtilsHelper::toInt32(const std::string& s)
   {
-    const char* f = s.data();
-    const char* l = s.data() + s.size();
-
-    f = skipWS(f, l);
-    if (f == l)
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Could not convert string '" + s + "' to an integer value");
-    }
-
-    if (f != l && *f == '+') ++f;
-
-    Int32 ret{};
-    auto fc = std::from_chars(f, l, ret);
-    if (fc.ec != std::errc{})
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Could not convert string '" + s + "' to an integer value");
-    }
-    const char* after = skipWS(fc.ptr, l);
-    if (after != l)
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Prefix of string '" + s + "' successfully converted to an int32 value. "
-        "Additional characters found at position " +
-        std::to_string(static_cast<int>(std::distance(s.data(), after) + 1)));
-    }
-    return ret;
+    return parseStrict<Int32>(s, "an integer", "an int32");
   }
 
   Int64 StringUtilsHelper::toInt64(const std::string& s)
   {
-    const char* f = s.data();
-    const char* l = s.data() + s.size();
-
-    f = skipWS(f, l);
-    if (f == l)
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Could not convert string '" + s + "' to an integer value");
-    }
-
-    if (f != l && *f == '+') ++f;
-
-    Int64 ret{};
-    auto fc = std::from_chars(f, l, ret);
-    if (fc.ec != std::errc{})
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Could not convert string '" + s + "' to an integer value");
-    }
-    const char* after = skipWS(fc.ptr, l);
-    if (after != l)
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Prefix of string '" + s + "' successfully converted to an integer value. "
-        "Additional characters found at position " +
-        std::to_string(static_cast<int>(std::distance(s.data(), after) + 1)));
-    }
-    return ret;
+    return parseStrict<Int64>(s, "an integer", "an integer");
   }
 
   float StringUtilsHelper::toFloat(const std::string& s)
   {
-    const char* f = s.data();
-    const char* l = s.data() + s.size();
-
-    f = skipWS(f, l);
-    if (f == l)
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Could not convert string '" + s + "' to a float value");
-    }
-
-    float nan_val{};
-    if (tryParseNaN(f, l, nan_val))
-    {
-      const char* after = skipWS(f, l);
-      if (after == l) return nan_val;
-    }
-
-    float ret{};
-    const char* start = skipWS(s.data(), l);
-    if (start != l && *start == '+') ++start;
-    auto fc = parseFloat(start, l, ret);
-    if (fc.ec != std::errc{})
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Could not convert string '" + s + "' to a float value");
-    }
-    const char* after = skipWS(fc.ptr, l);
-    if (after != l)
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Prefix of string '" + s + "' successfully converted to a float value. "
-        "Additional characters found at position " +
-        std::to_string(static_cast<int>(std::distance(s.data(), after) + 1)));
-    }
-    return ret;
+    return parseStrict<float>(s, "a float", "a float");
   }
 
   double StringUtilsHelper::toDouble(const std::string& s)
   {
-    const char* f = s.data();
-    const char* l = s.data() + s.size();
-
-    f = skipWS(f, l);
-    if (f == l)
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Could not convert string '" + s + "' to a double value");
-    }
-
-    double nan_val{};
-    if (tryParseNaN(f, l, nan_val))
-    {
-      const char* after = skipWS(f, l);
-      if (after == l) return nan_val;
-    }
-
-    double ret{};
-    const char* start = skipWS(s.data(), l);
-    if (start != l && *start == '+') ++start;
-    auto fc = parseFloat(start, l, ret);
-    if (fc.ec != std::errc{})
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Could not convert string '" + s + "' to a double value");
-    }
-    const char* after = skipWS(fc.ptr, l);
-    if (after != l)
-    {
-      throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Prefix of string '" + s + "' successfully converted to a double value. "
-        "Additional characters found at position " +
-        std::to_string(static_cast<int>(std::distance(s.data(), after) + 1)));
-    }
-    return ret;
+    return parseStrict<double>(s, "a double", "a double");
   }
 
   bool StringUtilsHelper::extractDouble(const char*& begin, const char* end, double& target)
@@ -456,54 +383,14 @@ namespace OpenMS
   namespace StringUtils
   {
     // Integer overloads
-    void appendToStr(int i, std::string& target)
-    {
-      char buf[32];
-      auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), i);
-      if (ec == std::errc{}) target.append(buf, p);
-    }
-    void appendToStr(unsigned int i, std::string& target)
-    {
-      char buf[32];
-      auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), i);
-      if (ec == std::errc{}) target.append(buf, p);
-    }
-    void appendToStr(short int i, std::string& target)
-    {
-      char buf[32];
-      auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), i);
-      if (ec == std::errc{}) target.append(buf, p);
-    }
-    void appendToStr(short unsigned int i, std::string& target)
-    {
-      char buf[32];
-      auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), i);
-      if (ec == std::errc{}) target.append(buf, p);
-    }
-    void appendToStr(long int i, std::string& target)
-    {
-      char buf[32];
-      auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), i);
-      if (ec == std::errc{}) target.append(buf, p);
-    }
-    void appendToStr(long unsigned int i, std::string& target)
-    {
-      char buf[32];
-      auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), i);
-      if (ec == std::errc{}) target.append(buf, p);
-    }
-    void appendToStr(long long unsigned int i, std::string& target)
-    {
-      char buf[32];
-      auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), i);
-      if (ec == std::errc{}) target.append(buf, p);
-    }
-    void appendToStr(long long signed int i, std::string& target)
-    {
-      char buf[32];
-      auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), i);
-      if (ec == std::errc{}) target.append(buf, p);
-    }
+    void appendToStr(int i, std::string& target) { appendInt(i, target); }
+    void appendToStr(unsigned int i, std::string& target) { appendInt(i, target); }
+    void appendToStr(short int i, std::string& target) { appendInt(i, target); }
+    void appendToStr(short unsigned int i, std::string& target) { appendInt(i, target); }
+    void appendToStr(long int i, std::string& target) { appendInt(i, target); }
+    void appendToStr(long unsigned int i, std::string& target) { appendInt(i, target); }
+    void appendToStr(long long unsigned int i, std::string& target) { appendInt(i, target); }
+    void appendToStr(long long signed int i, std::string& target) { appendInt(i, target); }
 
     // Float overloads — 6 significant digits (general) / 3 fractional digits (fixed)
     void appendToStr(float f, std::string& target)
@@ -549,26 +436,19 @@ namespace OpenMS
       target += d.toString(full_precision);
     }
 
-    std::string toStr(float f, bool full_precision)
+    template <typename T>
+    std::string toStrFP(T value, bool full_precision)
     {
       std::string s;
-      full_precision ? appendToStr(f, s) : appendToStrLowP(f, s);
+      full_precision ? appendToStr(value, s) : appendToStrLowP(value, s);
       return s;
     }
 
-    std::string toStr(double d, bool full_precision)
-    {
-      std::string s;
-      full_precision ? appendToStr(d, s) : appendToStrLowP(d, s);
-      return s;
-    }
+    std::string toStr(float f, bool full_precision) { return toStrFP(f, full_precision); }
 
-    std::string toStr(long double ld, bool full_precision)
-    {
-      std::string s;
-      full_precision ? appendToStr(ld, s) : appendToStrLowP(ld, s);
-      return s;
-    }
+    std::string toStr(double d, bool full_precision) { return toStrFP(d, full_precision); }
+
+    std::string toStr(long double ld, bool full_precision) { return toStrFP(ld, full_precision); }
 
     std::string toStr(const DataValue& d, bool full_precision)
     {
@@ -586,76 +466,61 @@ namespace OpenMS
   // SIMD-accelerated whitespace scanners
   // -------------------------------------------------------------------------
 
+  namespace
+  {
+    inline bool isWhitespace(char c)
+    {
+      return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+    }
+
+    /// Returns a pointer to the first character in [p, p_end) that is whitespace (@p find_ws == true)
+    /// or that is not whitespace (@p find_ws == false), or p_end if there is none.
+    template <bool find_ws>
+    const char* scanWhitespace(const char* p, const char* p_end)
+    {
+      const simde__m128i w0 = simde_mm_set1_epi8(' ');
+      const simde__m128i w1 = simde_mm_set1_epi8('\t');
+      const simde__m128i w2 = simde_mm_set1_epi8('\n');
+      const simde__m128i w3 = simde_mm_set1_epi8('\r');
+
+      for (; p_end - p >= 16; p += 16)
+      {
+        const simde__m128i s = simde_mm_loadu_si128(reinterpret_cast<const simde__m128i*>(p));
+        simde__m128i x = simde_mm_cmpeq_epi8(s, w0);
+        x = simde_mm_or_si128(x, simde_mm_cmpeq_epi8(s, w1));
+        simde__m128i y = simde_mm_cmpeq_epi8(s, w2);
+        y = simde_mm_or_si128(y, simde_mm_cmpeq_epi8(s, w3));
+        x = simde_mm_or_si128(x, y);
+        const int ws_mask = simde_mm_movemask_epi8(x);
+        // invert the int mask before truncating it to 16 bits (truncating first and then inverting is
+        // not the same: the upper bits would become set)
+        const auto hits = static_cast<uint16_t>(find_ws ? ws_mask : ~ws_mask);
+        if (hits != 0)
+        {
+#ifdef _MSC_VER
+          unsigned long offset;
+          _BitScanForward(&offset, hits);
+          return p + offset;
+#else
+          return p + __builtin_ffs(hits) - 1;
+#endif
+        }
+      }
+      while (p != p_end && isWhitespace(*p) != find_ws) ++p;
+      return p;
+    }
+  } // anonymous namespace
+
   namespace StringUtils
   {
     const char* skipWhitespace(const char* p, const char* p_end)
     {
-      const simde__m128i w0 = simde_mm_set1_epi8(' ');
-      const simde__m128i w1 = simde_mm_set1_epi8('\t');
-      const simde__m128i w2 = simde_mm_set1_epi8('\n');
-      const simde__m128i w3 = simde_mm_set1_epi8('\r');
-
-      for (; p_end - p >= 16; p += 16)
-      {
-        const simde__m128i s = simde_mm_loadu_si128(reinterpret_cast<const simde__m128i*>(p));
-        simde__m128i x = simde_mm_cmpeq_epi8(s, w0);
-        x = simde_mm_or_si128(x, simde_mm_cmpeq_epi8(s, w1));
-        simde__m128i y = simde_mm_cmpeq_epi8(s, w2);
-        y = simde_mm_or_si128(y, simde_mm_cmpeq_epi8(s, w3));
-        x = simde_mm_or_si128(x, y);
-        auto non_space = static_cast<uint16_t>(~simde_mm_movemask_epi8(x));
-        if (non_space != 0)
-        {
-#ifdef _MSC_VER
-          unsigned long offset;
-          _BitScanForward(&offset, non_space);
-          return p + offset;
-#else
-          return p + __builtin_ffs(non_space) - 1;
-#endif
-        }
-      }
-      while (p != p_end)
-      {
-        if (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') ++p;
-        else return p;
-      }
-      return p_end;
+      return scanWhitespace<false>(p, p_end);
     }
 
     const char* skipNonWhitespace(const char* p, const char* p_end)
     {
-      const simde__m128i w0 = simde_mm_set1_epi8(' ');
-      const simde__m128i w1 = simde_mm_set1_epi8('\t');
-      const simde__m128i w2 = simde_mm_set1_epi8('\n');
-      const simde__m128i w3 = simde_mm_set1_epi8('\r');
-
-      for (; p_end - p >= 16; p += 16)
-      {
-        const simde__m128i s = simde_mm_loadu_si128(reinterpret_cast<const simde__m128i*>(p));
-        simde__m128i x = simde_mm_cmpeq_epi8(s, w0);
-        x = simde_mm_or_si128(x, simde_mm_cmpeq_epi8(s, w1));
-        simde__m128i y = simde_mm_cmpeq_epi8(s, w2);
-        y = simde_mm_or_si128(y, simde_mm_cmpeq_epi8(s, w3));
-        x = simde_mm_or_si128(x, y);
-        auto spaces = static_cast<uint16_t>(simde_mm_movemask_epi8(x));
-        if (spaces != 0)
-        {
-#ifdef _MSC_VER
-          unsigned long offset;
-          _BitScanForward(&offset, spaces);
-          return p + offset;
-#else
-          return p + __builtin_ffs(spaces) - 1;
-#endif
-        }
-      }
-      while (p != p_end)
-      {
-        if (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') return p;
-        else ++p;
-      }
-      return p_end;
+      return scanWhitespace<true>(p, p_end);
     }
   } // namespace StringUtils
 
@@ -678,23 +543,23 @@ namespace OpenMS
       std::stringstream s;
       Int sign = (d < 0) ? 1 : 0;
       d = std::fabs(d);
+      if (sign == 1) s << '-';
       if (d < std::pow(10.0, Int(n - sign - 2)))
       {
         s.precision(writtenDigits(d));
-        if (sign == 1) s << '-';
         s << d;
       }
       else
       {
         UInt exp = 0;
-        while (d > std::pow(10.0, Int(n - sign - 4)))
+        const double limit = std::pow(10.0, Int(n - sign - 4));
+        while (d > limit)
         {
           d /= 10;
           ++exp;
         }
         d = static_cast<int>(d) / 10.0;
         exp += 1;
-        if (sign == 1) s << '-';
         s << d << 'e';
         if (exp < 10) s << '0';
         s << exp;
@@ -710,9 +575,9 @@ namespace OpenMS
       {
         size_t r = static_cast<size_t>(
           std::floor((static_cast<double>(rand()) / (double(RAND_MAX) + 1)) * 62.0));
-        if      (r < 10) tmp[i] = static_cast<char>(r + 48);
-        else if (r < 36) tmp[i] = static_cast<char>(r + 55);
-        else             tmp[i] = static_cast<char>(r + 61);
+        if      (r < 10) tmp[i] = static_cast<char>('0' + r);
+        else if (r < 36) tmp[i] = static_cast<char>('A' + r - 10);
+        else             tmp[i] = static_cast<char>('a' + r - 36);
       }
       return tmp;
     }

@@ -40,6 +40,10 @@ namespace Internal
     same interface as MSExperiment, if this is desired, please use
     IndexedMzMLFileLoader and OnDiscMSExperiment.
 
+    Local files are read by byte offset. S3, HTTP, HTTPS and FTP URLs use
+    range reads for both the index and the requested spectra or chromatograms.
+    Short reads fail with Exception::IOException instead of being passed to the XML parser.
+
     Internally, it uses the IndexedMzMLDecoder for initial parsing and
     extracting all the offsets of the &lt;chromatogram&gt; and &lt;spectrum&gt; tags. These
     offsets are stored as members of this class as well as the offset to the &lt;indexList&gt; element
@@ -82,6 +86,8 @@ namespace Internal
       @note You *need* to check getParsingSuccess after calling this!
     */
     void parseFooter_();
+
+    std::string readFragment_(std::streampos start, std::streampos end);
 
     std::string getChromatogramById_helper_(int id);
 

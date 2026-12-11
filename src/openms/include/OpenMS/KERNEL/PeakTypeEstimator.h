@@ -11,7 +11,6 @@
 #include <OpenMS/METADATA/SpectrumSettings.h>
 
 #include <limits>
-#include <cmath>
 #include <numeric>
 #include <vector>
 
@@ -70,21 +69,20 @@ public:
         double int_max = 0;
         Size idx = std::numeric_limits<Size>::max();
         // find highest peak position
-        for (Size i = 0; i < data.size(); ++i)
+        for (Size j = 0; j < data.size(); ++j)
         {
-          if (data[i].getIntensity() > int_max)
+          if (data[j].getIntensity() > int_max)
           {
-            int_max = data[i].getIntensity();
-            idx = i;
+            int_max = data[j].getIntensity();
+            idx = j;
           }
         }
         // no more peaks
         if (idx == std::numeric_limits<Size>::max()) break;
 
         // check left and right peak shoulders and count number of sample points
-        typedef typename std::vector<PeakT>::iterator PeakIterator; // non-const version, since we need to modify the peaks
-        PeakIterator it_max = data.begin() + idx;
-        PeakIterator it = it_max;
+        auto it_max = data.begin() + idx; // non-const, since we need to modify the peaks
+        auto it = it_max;
         double int_last = int_max;
         while (it != data.begin()
                && it->getIntensity() <= int_last        // at most 100% of last sample point
@@ -102,11 +100,9 @@ public:
         // e.g. imagine intensities: 1-2-3-2-1-2-4-2-1. We do not want to destroy the middle '1'
         if (it->getIntensity() > int_last) (it+1)->setIntensity(int_last);
 
-        //std::cerr << "  Peak candidate: " << it_max->getMZ() << " ...";
         bool break_left = false;
         if (it_max - it < 2+1)  // 'it' does not fulfill the conditions, i.e. does not count
         { // fewer than two sampling points on left shoulder
-          //std::cerr << " break left " << it_max - it << " points\n";
           break_left = true;
           // do not end loop here.. we still need to clean up the right side
         }
@@ -133,29 +129,17 @@ public:
 
         if (break_left || it - it_max < 2+1)  // 'it' does not fulfill the conditions, i.e. does not count
         { // fewer than two sampling points on right shoulder
-          //std::cerr << " break right " << it - it_max << " points\n";
           ++centroid_evidence;
           continue;
         }
         // peak has at least two sampling points on either side within 1 Th
         ++profile_evidence;
-        //std::cerr << " PROFILE " << it - it_max << " points right\n";
 
       }
 
       float evidence_ratio = profile_evidence / float(profile_evidence + centroid_evidence);
-      //std::cerr << "--> Evidence ratio: " << evidence_ratio;
-
-      if (evidence_ratio > 0.75) // 80% are profile
-      {
-        //std::cerr << "  PROFILE\n";
-        return SpectrumSettings::SpectrumType::PROFILE;
-      }
-      else
-      {
-        //std::cerr << "  CENTROID\n";
-        return SpectrumSettings::SpectrumType::CENTROID;
-      }
+      // more than 75% of the inspected peaks are profile
+      return evidence_ratio > 0.75 ? SpectrumSettings::SpectrumType::PROFILE : SpectrumSettings::SpectrumType::CENTROID;
     }
     /**
     Below code is left for reference, for things which do not work across instrument classes, resolutions and m/z ranges
