@@ -87,6 +87,20 @@ START_SECTION(([EXTRA] parse() with a line that has a name but no mass))
 }
 END_SECTION
 
+START_SECTION(([EXTRA] parse() skips whitespace-only lines, incl. CRLF line endings))
+{
+  IMSAlphabetTextParser p;
+  std::istringstream crlf("C 12\r\n\r\n \t\r\n\v\f\nH 1\r\n");
+  p.parse(crlf);
+  TEST_EQUAL(p.getElements().size(), 2)
+  TEST_REAL_SIMILAR(p.getElements()["C"], 12.0)
+  TEST_REAL_SIMILAR(p.getElements()["H"], 1.0)
+  std::istringstream crlf_comment("\r\n  # comment\r\nC 12\r\n");
+  p.parse(crlf_comment);
+  TEST_EQUAL(p.getElements().size(), 1)
+}
+END_SECTION
+
 delete parser;
 
 /////////////////////////////////////////////////////////////

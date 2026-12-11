@@ -29,7 +29,7 @@ void OpenMS::ims::IMSAlphabetTextParser::parse(std::istream & is)
   // first make sure the store is empty
   elements_.clear();
   std::string line;
-  const std::string delimits(" \t"), comments("#");
+  const std::string delimits(" \t\r\v\f"), comments("#"); // all whitespace, incl. \r of CRLF line endings
   while (std::getline(is, line))
   {
     std::string::size_type i = line.find_first_not_of(delimits);
