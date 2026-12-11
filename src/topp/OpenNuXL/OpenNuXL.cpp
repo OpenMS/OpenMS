@@ -1627,7 +1627,8 @@ protected:
     Unless the type of @p isobaric_settings is "none", also the isobaric quantification of the MS2 spectra of
     @p quant_spectra, into @p isobaric: from the same spectra if @p quant_spectra is @p in_spectra (so that the input is
     read only once). With 'pcrecalibration', @p in_spectra is the recalibrated file, whose MS2 peaks (the reporter ions
-    included) are shifted by the global fragment error: the reporter ions are read from the original spectra.
+    included) are shifted by the global fragment error: the reporter ions are read from the original peaks (see
+    useOriginalPeaks_()).
   */
   unordered_map<std::string, PrecursorPurity::PurityScores> calculatePrecursorPurities_(const std::string& in_spectra, double precursor_mass_tolerance, bool precursor_mass_tolerance_unit_ppm,
     const NuXLIsobaricQuantification::Settings& isobaric_settings, const std::string& quant_spectra, NuXLIsobaricQuantification::Quantifications& isobaric) const
@@ -1646,14 +1647,23 @@ protected:
     }
     if (isobaric_settings.type != "none")
     {
-      if (quant_spectra != in_spectra)
-      {
-        tmp_spectra.clear(true);
-        loadSpectra_(quant_spectra, tmp_spectra);
-      }
+      if (quant_spectra != in_spectra) { useOriginalPeaks_(tmp_spectra, quant_spectra); }
       isobaric = NuXLIsobaricQuantification::quantify(tmp_spectra, isobaric_settings); // in the order of acquisition: an MS3 spectrum follows its MS2
     }
     return purities;    
+  }
+
+  /// With 'pcrecalibration': the reporter ions from the peaks of @p original_file, the original of the recalibrated
+  /// spectra @p searched (see NuXLIsobaricQuantification::useOriginalPeaks())
+  static void useOriginalPeaks_(PeakMap& searched, const std::string& original_file, const PeakFileOptions& options = PeakFileOptions())
+  {
+    PeakMap original;
+    loadSpectra_(original_file, original, options);
+    if (!NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(original)))
+    {
+      OPENMS_LOG_WARN << "Warning: the spectra of '" << original_file << "' do not match the recalibrated ones; "
+                      << "the reporter ions are read from the recalibrated spectra." << endl;
+    }
   }
 
   static double matchOddsScore_(const size_t N, const size_t matches, const double p)
@@ -5635,12 +5645,13 @@ protected:
       OPENMS_LOG_INFO << "Bruker timsTOF input: no precursor purity calculation (MS1 not collapsed over ion mobility)." << endl;
       if (isobaric_settings.type != "none")
       {
-        // only the MS2 (and MS3) spectra, for the reason above: no isobaric purity either. From the original spectra:
-        // with 'pcrecalibration', those of in_spectra are shifted by the global fragment error, the reporter ions included
+        // only the MS2 (and MS3) spectra, for the reason above: no isobaric purity either. With 'pcrecalibration', the
+        // peaks of in_spectra are shifted by the global fragment error, the reporter ions included: the original peaks
         PeakMap tmp_spectra;
         PeakFileOptions quant_options;
         quant_options.setMSLevels({2, 3});
-        loadSpectra_(qpx_spectra_file, tmp_spectra, quant_options);
+        loadSpectra_(in_spectra, tmp_spectra, quant_options);
+        if (qpx_spectra_file != in_spectra) { useOriginalPeaks_(tmp_spectra, qpx_spectra_file, quant_options); }
         isobaric_quant = NuXLIsobaricQuantification::quantify(tmp_spectra, isobaric_settings);
       }
     }

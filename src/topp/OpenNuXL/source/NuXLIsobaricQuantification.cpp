@@ -135,4 +135,23 @@ namespace OpenMS
     }
     return annotated;
   }
+
+  bool NuXLIsobaricQuantification::useOriginalPeaks(MSExperiment& searched, MSExperiment&& original)
+  {
+    if (original.size() != searched.size()) return false;
+    for (Size i = 0; i < searched.size(); ++i)
+    {
+      if (original[i].getMSLevel() != searched[i].getMSLevel()) return false;
+    }
+    for (Size i = 0; i < searched.size(); ++i)
+    {
+      if (searched[i].getMSLevel() < 2) continue;
+      MSSpectrum spectrum = std::move(original[i]);
+      spectrum.setNativeID(searched[i].getNativeID());
+      spectrum.setPrecursors(searched[i].getPrecursors());
+      searched[i] = std::move(spectrum);
+    }
+    return true;
+  }
+
 } // namespace OpenMS

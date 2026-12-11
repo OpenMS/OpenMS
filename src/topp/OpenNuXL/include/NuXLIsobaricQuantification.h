@@ -84,6 +84,19 @@ namespace OpenMS
     static Quantifications quantify(const MSExperiment& exp, const Settings& settings);
 
     /**
+      @brief Puts the peaks of the MS2 and MS3 spectra of @p original back into @p searched, for the reporter ions.
+
+      With 'pcrecalibration', the searched spectra are read from the recalibrated file, which holds the spectra of the
+      original file in the same order: with corrected precursors, the MS2 peaks shifted by the global fragment error
+      (the reporter ions included), and native IDs that the mzML writer renews if one of them has no '='. The spectra
+      of @p searched keep their native IDs (those of the PSMs) and precursors (with their corrected isolation windows);
+      their peaks and data arrays become those of @p original, which is consumed.
+
+      @return false (and @p searched is left as it is) if the two do not match spectrum by spectrum (number, MS levels)
+    */
+    static bool useOriginalPeaks(MSExperiment& searched, MSExperiment&& original);
+
+    /**
       @brief Annotates the quantification of its spectrum ("spectrum_reference") to every hit of each identification.
 
       @return the number of identifications annotated

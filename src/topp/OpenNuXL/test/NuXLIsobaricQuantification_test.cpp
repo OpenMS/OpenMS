@@ -182,6 +182,56 @@ START_SECTION((static Quantifications quantify(const MSExperiment& exp, const Se
 }
 END_SECTION
 
+START_SECTION((static bool useOriginalPeaks(MSExperiment& searched, MSExperiment&& original)))
+{
+  // the original run, and as 'pcrecalibration' writes it: renewed native IDs (one had no '='), a corrected precursor,
+  // the MS2 peaks shifted by the global fragment error (+10 ppm)
+  auto original_run = []()
+  {
+    MSExperiment exp;
+    exp.addSpectrum(ms1(1.0, "1"));
+    MSSpectrum s = spectrum(2, 2.0, "2");
+    s.getPrecursors().push_back(precursor(500.0));
+    addReporters(s);
+    s.getFloatDataArrays().resize(1);
+    s.getFloatDataArrays()[0].setName("ion mobility");
+    s.getFloatDataArrays()[0].assign(s.size(), 0.8f);
+    exp.addSpectrum(s);
+    return exp;
+  };
+  MSExperiment searched = original_run();
+  searched[0].setNativeID("spectrum=0");
+  searched[1].setNativeID("spectrum=1");
+  searched[1].getPrecursors()[0].setMZ(500.005);
+  for (Peak1D& p : searched[1]) { p.setMZ(p.getMZ() * (1.0 + 10e-6)); }
+
+  TEST_TRUE(NuXLIsobaricQuantification::useOriginalPeaks(searched, original_run()))
+  TEST_EQUAL(searched[1].getNativeID(), "spectrum=1")              // that of the PSMs
+  TEST_REAL_SIMILAR(searched[1].getPrecursors()[0].getMZ(), 500.005) // corrected
+  TEST_REAL_SIMILAR(searched[1][0].getMZ(), TMT6_MZ[0])              // the original peaks
+  TEST_EQUAL(searched[1].getFloatDataArrays().size(), 1)             // with their data arrays
+  TEST_EQUAL(searched[1].getFloatDataArrays()[0].size(), searched[1].size())
+  TEST_EQUAL(searched[0].getNativeID(), "spectrum=0")              // MS1 spectra are not touched
+
+  // with a reporter window narrower than the shift, the original peaks are found, under the searched native ID
+  NuXLIsobaricQuantification::Settings narrow = no_correction;
+  narrow.reporter_mass_shift = 0.0005;
+  const auto quant = NuXLIsobaricQuantification::quantify(searched, narrow);
+  TEST_EQUAL(quant.count("spectrum=1"), 1)
+  TEST_REAL_SIMILAR(quant.at("spectrum=1").intensities[5], 600.0)
+
+  // runs that do not match spectrum by spectrum: left as they are
+  MSExperiment fewer = original_run();
+  fewer.getSpectra().pop_back();
+  MSExperiment other_levels = original_run();
+  other_levels[1].setMSLevel(3);
+  const MSExperiment searched_copy = searched;
+  TEST_FALSE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(fewer)))
+  TEST_FALSE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(other_levels)))
+  TEST_TRUE(searched == searched_copy)
+}
+END_SECTION
+
 START_SECTION((static Size annotate(PeptideIdentificationList& peptide_ids, const Quantifications& quantifications, const std::vector<std::string>& channel_names)))
 {
   const vector<string> channels = NuXLIsobaricQuantification::channelNames("tmt6plex");
