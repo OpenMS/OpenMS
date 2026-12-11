@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <optional>
 
 using namespace OpenMS;
 
@@ -158,11 +159,15 @@ int main(int argc, const char** argv)
   loader.load(path, imaging);
   std::cout << "geometry: " << imaging.getGeometry().getWidth()
             << " x " << imaging.getGeometry().getHeight()
-            << ", pixels: " << imaging.getNumberOfPixels() << "\n";
-  if (imaging.hasPixel(0, 0))
+            << ", pixels: " << imaging.getGeometry().getNumberOfPixels() << "\n";
+  if (imaging.getGeometry().find(PixelCoord{0, 0}))
   {
-    std::cout << "geometry pixel (0,0) peaks:\n";
-    printPeaks(imaging.getSpectrum(0, 0));
+    // getSpectrum by position returns a copy, or nothing where no spectrum was acquired
+    if (const std::optional<MSSpectrum> pixel_spectrum = imaging.getSpectrum(PixelCoord{0, 0}))
+    {
+      std::cout << "geometry pixel (0,0) peaks:\n";
+      printPeaks(*pixel_spectrum);
+    }
   }
 
   // ------------------------------------------------------------------

@@ -404,6 +404,27 @@ START_SECTION(IonImage extractIonImage(double mz, double tolerance_ppm) const)
   IonImage mem = img.extractIonImage(mz, tol_ppm);
   TEST_EQUAL(mem.getWidth(), img.getGeometry().getRasterStamp().width)
   TEST_EQUAL(mem.getHeight(), img.getGeometry().getRasterStamp().height)
+
+  // every cell equals the sum computed by hand from the loaded spectra; cells without a pixel are 0 and unmasked
+  const double dm = mz * tol_ppm * 1e-6;
+  for (UInt y = 0; y < mem.getHeight(); ++y)
+  {
+    for (UInt x = 0; x < mem.getWidth(); ++x)
+    {
+      const std::optional<SpectrumIndex> k = img.getGeometry().find(PixelCoord{x, y});
+      TEST_EQUAL(mem.hasPixel(x, y), k.has_value())
+      double expected = 0.0;
+      if (k)
+      {
+        for (const Peak1D& p : img.getMSExperiment()[k->value()])
+        {
+          if (p.getMZ() >= mz - dm && p.getMZ() <= mz + dm) expected += p.getIntensity();
+        }
+      }
+      TEST_REAL_SIMILAR(mem.getIntensity(x, y), expected)
+    }
+  }
+  TEST_EQUAL(mem.getIntensity(0, 0) > 0.0, true)
 }
 END_SECTION
 
@@ -548,18 +569,18 @@ START_SECTION(void load(const std::string& filename, MSImagingExperiment& exp))
   ImzMLFile f;
   f.load(imzml_path, imaging);
 
-  TEST_EQUAL(imaging.getNumberOfSpectra() > 0, true)
+  TEST_EQUAL(imaging.getNrSpectra() > 0, true)
   TEST_EQUAL(imaging.getGeometry().getWidth(), 3)
   TEST_EQUAL(imaging.getGeometry().getHeight(), 3)
-  TEST_EQUAL(imaging.hasPixel(0, 0), true)
-  if (imaging.hasPixel(0, 0))
+  TEST_EQUAL(imaging.getGeometry().find(PixelCoord{0, 0}).has_value(), true)
+  if (const std::optional<MSSpectrum> s = imaging.getSpectrum(PixelCoord{0, 0}))
   {
-    TEST_EQUAL(imaging.getSpectrum(0, 0).size() > 0, true)
+    TEST_EQUAL(s->size() > 0, true)
   }
-  TEST_EQUAL(imaging.hasPixel(2, 2), true)
-  if (imaging.hasPixel(2, 2))
+  TEST_EQUAL(imaging.getGeometry().find(PixelCoord{2, 2}).has_value(), true)
+  if (const std::optional<MSSpectrum> s = imaging.getSpectrum(PixelCoord{2, 2}))
   {
-    TEST_EQUAL(imaging.getSpectrum(2, 2).size() > 0, true)
+    TEST_EQUAL(s->size() > 0, true)
   }
 }
 END_SECTION
@@ -608,17 +629,10 @@ START_SECTION(void store(const std::string& filename, const MSImagingExperiment&
   }
   TEST_EQUAL(ms[0].metaValueExists("coordinate_x"), false) // no per-spectrum coordinates anywhere
 
-  MSImagingGeometry geom;
-  geom.setDimensions(2, 2);
-  geom.setPixelSize(25.0, 30.0, "nanometer"); // non-default unit must round-trip via unitAccession
-  geom.addPixel(0, 0, 0);
-  geom.addPixel(1, 0, 1);
-  geom.addPixel(0, 1, 2);
-  geom.addPixel(1, 1, 3);
-
-  MSImagingExperiment img;
-  img.setMSExperiment(ms);
-  img.setGeometry(geom);
+  const std::vector<MSImagingGeometry::Pixel> pixels {{0, 0, SpectrumIndex(0)}, {1, 0, SpectrumIndex(1)},
+                                                      {0, 1, SpectrumIndex(2)}, {1, 1, SpectrumIndex(3)}};
+  // non-default unit must round-trip via unitAccession
+  MSImagingExperiment img(ms, MSImagingGeometry::fromPixels(pixels, PixelSize{25.0, 30.0, "nanometer"}, PixelCoord{2, 2}));
 
   std::string tmp_imzml;
   NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
@@ -649,8 +663,8 @@ START_SECTION(void store(const std::string& filename, const MSImagingExperiment&
   TEST_EQUAL(reloaded.getGeometry().getNumberOfPixels(), 4)
   TEST_EQUAL(reloaded.getGeometry().getWidth(), 2)
   TEST_EQUAL(reloaded.getGeometry().getHeight(), 2)
-  TEST_EQUAL(reloaded.getGeometry().hasPixel(0, 0), true)
-  TEST_EQUAL(reloaded.getGeometry().hasPixel(1, 1), true)
+  TEST_EQUAL(reloaded.getGeometry().find(PixelCoord{0, 0}).has_value(), true)
+  TEST_EQUAL(reloaded.getGeometry().find(PixelCoord{1, 1}).has_value(), true)
   TEST_REAL_SIMILAR(reloaded.getGeometry().getPixelSizeX(), 25.0)
   TEST_REAL_SIMILAR(reloaded.getGeometry().getPixelSizeY(), 30000.0) // 30 micrometer
   TEST_EQUAL(reloaded.getGeometry().getPixelSizeUnit(), "nanometer")
@@ -686,9 +700,7 @@ START_SECTION(void store(const std::string& filename, const MSImagingExperiment&
   TEST_REAL_SIMILAR(reloaded_x_only.getGeometry().getPixelSizeY(), 25.0)
 
   // unknown geometry pixel size: pixel size MetaValues copied from the previous load are not written
-  MSImagingGeometry geom_unknown = reloaded.getGeometry();
-  geom_unknown.setPixelSize(-1, -1, "unknown");
-  reloaded.setGeometry(geom_unknown);
+  reloaded.setGeometry(reloaded.getGeometry().withPixelSize(-1, -1, "unknown"));
   std::string tmp_stale;
   NEW_TMP_FILE_EXT(tmp_stale, ".imzML");
   ImzMLFile().store(tmp_stale, reloaded);
@@ -964,7 +976,7 @@ START_SECTION(void store tolerates duplicate pixel coordinates by default)
   f.load(tmp_imzml, img);
   TEST_EQUAL(img.getMSExperiment().getNrSpectra(), 2u)
   TEST_EQUAL(img.getGeometry().getNumberOfPixels(), 1u)
-  TEST_EQUAL(img.getGeometry().getSpectrumIndex(0, 0), 0u)
+  TEST_TRUE(img.getGeometry().find(PixelCoord{0, 0}) == SpectrumIndex(0))
 
   // The imaging overload must round-trip the same dataset: the duplicate spectrum is not
   // in the geometry, but it is still written out with its coordinates.
@@ -1147,7 +1159,7 @@ START_SECTION(void load tolerates duplicate pixel coordinates by default)
   // the first of them only.
   TEST_EQUAL(img.getMSExperiment().getNrSpectra(), 2u)
   TEST_EQUAL(img.getGeometry().getNumberOfPixels(), 1u)
-  TEST_EQUAL(img.getGeometry().getSpectrumIndex(0, 0), 0u)
+  TEST_TRUE(img.getGeometry().find(PixelCoord{0, 0}) == SpectrumIndex(0))
 
   std::string ibd_path = tmp_imzml;
   std::string lower = tmp_imzml;
@@ -1783,7 +1795,7 @@ START_SECTION([EXTRA] in-memory and metadata-only loads give the same spectrum m
   md_file.setOptions(opts);
   MSImagingExperiment md;
   md_file.load(tmp_imzml, md);
-  TEST_EQUAL(md.getNumberOfSpectra(), ram.getNrSpectra())
+  TEST_EQUAL(md.getNrSpectra(), ram.getNrSpectra())
   TEST_EQUAL(md.getGeometry().getNumberOfPixels(), 4)
   for (Size i = 0; i < ram.getNrSpectra(); ++i)
   {
@@ -1812,7 +1824,7 @@ START_SECTION([EXTRA] in-memory and metadata-only loads give the same spectrum m
   no_fill_file.setOptions(no_fill_opts);
   MSImagingExperiment no_fill;
   no_fill_file.load(tmp_imzml, no_fill);
-  TEST_EQUAL(no_fill.getNumberOfSpectra(), 4)
+  TEST_EQUAL(no_fill.getNrSpectra(), 4)
   TEST_TRUE(no_fill.getMSExperiment()[0].empty())
 
   // loadSpectraIndex ignores a metadata-only setting instead of returning nothing; its
@@ -1958,7 +1970,7 @@ START_SECTION([EXTRA] load: bounding-box raster with the minimum coordinate as o
   for (const MSImagingGeometry::Pixel& p : geom.getPixels())
   {
     const FileCoord c = geom.toFile(PixelCoord{p.x, p.y});
-    const MSSpectrum& spec = img.getMSExperiment()[p.spectrum_index];
+    const MSSpectrum& spec = img.getMSExperiment()[p.spectrum_index.value()];
     TEST_EQUAL(c.x, static_cast<Int>(spec.getMetaValue("coordinate_x")))
     TEST_EQUAL(c.y, static_cast<Int>(spec.getMetaValue("coordinate_y")))
     TEST_EQUAL(c.z, static_cast<Int>(spec.getMetaValue("coordinate_z")))
@@ -1973,7 +1985,7 @@ START_SECTION([EXTRA] load: bounding-box raster with the minimum coordinate as o
   for (const MSImagingGeometry::Pixel& p : example_geom.getPixels())
   {
     const FileCoord c = example_geom.toFile(PixelCoord{p.x, p.y});
-    const MSSpectrum& spec = example.getMSExperiment()[p.spectrum_index];
+    const MSSpectrum& spec = example.getMSExperiment()[p.spectrum_index.value()];
     TEST_EQUAL(c.x, static_cast<Int>(spec.getMetaValue("coordinate_x")))
     TEST_EQUAL(c.y, static_cast<Int>(spec.getMetaValue("coordinate_y")))
     TEST_EQUAL(c.z, static_cast<Int>(spec.getMetaValue("coordinate_z")))

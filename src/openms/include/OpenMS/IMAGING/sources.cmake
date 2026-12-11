@@ -3,13 +3,17 @@ set(directory include/OpenMS/IMAGING)
 
 ### list all header files of the directory here
 set(sources_list_h
+IMSImagingExperiment.h
 IonImage.h
 IonImageExtraction.h
+IonImageStack.h
 MSImagingGeometry.h
 MSImagingExperiment.h
 MSImagingKeys.h
 MSImagingRegion.h
 MSImagingTypes.h
+SpectrumCursor.h
+SumWindows.h
 )
 
 ### add path to the filenames

@@ -149,7 +149,7 @@ namespace OpenMS
       range is switched off in the handler so that every spectrum is parsed), while the
       streaming load still trims them.
 
-      Use @p MSImagingExperiment::getSpectrum(x, y) to fetch spectra by pixel
+      Use @p MSImagingExperiment::getSpectrum(PixelCoord) to fetch spectra by pixel
       without re-reading the @c .ibd file.
 
       @param[in] filename Path to the @c .imzML file.

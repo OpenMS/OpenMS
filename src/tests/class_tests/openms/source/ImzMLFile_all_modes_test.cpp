@@ -188,19 +188,19 @@ START_SECTION(mode 6: MSImagingExperiment in-memory pixel lookup)
   MSImagingExperiment imaging;
   ImzMLFile().load(continuous_path, imaging);
 
-  TEST_EQUAL(imaging.getNumberOfSpectra(), k_continuous_spectra)
-  TEST_EQUAL(imaging.getNumberOfPixels(), k_continuous_spectra)
+  TEST_EQUAL(imaging.getNrSpectra(), k_continuous_spectra)
+  TEST_EQUAL(imaging.getGeometry().getNumberOfPixels(), k_continuous_spectra)
   TEST_EQUAL(imaging.getGeometry().getWidth(), k_grid)
   TEST_EQUAL(imaging.getGeometry().getHeight(), k_grid)
-  TEST_EQUAL(imaging.hasPixel(0, 0), true)
-  TEST_EQUAL(imaging.hasPixel(2, 2), true)
-  if (imaging.hasPixel(0, 0))
+  TEST_EQUAL(imaging.getGeometry().find(PixelCoord{0, 0}).has_value(), true)
+  TEST_EQUAL(imaging.getGeometry().find(PixelCoord{2, 2}).has_value(), true)
+  if (const std::optional<MSSpectrum> s = imaging.getSpectrum(PixelCoord{0, 0}))
   {
-    TEST_EQUAL(imaging.getSpectrum(0, 0).size() > 0, true)
+    TEST_EQUAL(s->size() > 0, true)
   }
-  if (imaging.hasPixel(2, 2))
+  if (const std::optional<MSSpectrum> s = imaging.getSpectrum(PixelCoord{2, 2}))
   {
-    TEST_EQUAL(imaging.getSpectrum(2, 2).size() > 0, true)
+    TEST_EQUAL(s->size() > 0, true)
   }
 }
 END_SECTION
@@ -222,7 +222,7 @@ START_SECTION(cross-mode consistency: full load vs decoder vs RAM lookup)
   const Size idx = findSpectrumIndexByImzMLCoord_(exp, px, py); // the decoder's index is in file order, as exp
   const MSSpectrum& ref = exp[idx];
   const Size full_size = ref.size();
-  const Size ram_size = imaging.getSpectrum(static_cast<UInt>(px - 1), static_cast<UInt>(py - 1)).size();
+  const Size ram_size = imaging.getSpectrum(PixelCoord{static_cast<UInt>(px - 1), static_cast<UInt>(py - 1)}).value().size();
   MSSpectrum disc = decoder.decode(ibd, idx);
   disc.sortByPosition(); // the old on-disc class sorted
   std::fclose(ibd);

@@ -16,24 +16,11 @@
 namespace OpenMS
 {
 
-void MSImagingGeometry::setDimensions(UInt width, UInt height)
-{
-  width_ = width;
-  height_ = height;
-}
-
 UInt MSImagingGeometry::getWidth() const
 { return width_; }
 
 UInt MSImagingGeometry::getHeight() const
 { return height_; }
-
-  void MSImagingGeometry::setPixelSize(double x, double y, const std::string& unit)
-  {
-    pixel_size_x_ = x;
-    pixel_size_y_ = y;
-    pixel_size_unit_ = unit;
-  }
 
 double MSImagingGeometry::getPixelSizeX() const
 { return pixel_size_x_; }
@@ -41,150 +28,19 @@ double MSImagingGeometry::getPixelSizeX() const
 double MSImagingGeometry::getPixelSizeY() const
 { return pixel_size_y_; }
 
-  const std::string& MSImagingGeometry::getPixelSizeUnit() const
-  {
-    return pixel_size_unit_;
-  }
+const std::string& MSImagingGeometry::getPixelSizeUnit() const
+{ return pixel_size_unit_; }
 
-  void MSImagingGeometry::addPixel(UInt x, UInt y, Size spectrum_index)
-  {
-    if (width_ > 0 && height_ > 0 && (x >= width_ || y >= height_))
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                    "Pixel coordinate outside configured geometry bounds",
-                                    StringUtils::toStr(x) + "," + StringUtils::toStr(y));
-    }
-
-    const UInt64 key = packKey_(x, y);
-    if (lookup_.contains(key))
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                    "Duplicate pixel coordinate",
-                                    StringUtils::toStr(x) + "," + StringUtils::toStr(y));
-    }
-
-  lookup_.emplace(key, pixels_.size());
-  pixels_.push_back(Pixel {x, y, spectrum_index});
-}
-
-bool MSImagingGeometry::hasPixel(UInt x, UInt y) const
-{ return lookup_.contains(packKey_(x, y)); }
-
-  Size MSImagingGeometry::getSpectrumIndex(UInt x, UInt y) const
-  {
-    auto it = lookup_.find(packKey_(x, y));
-    if (it == lookup_.end())
-    {
-      throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                       StringUtils::toStr(x) + "," + StringUtils::toStr(y));
-    }
-    return pixels_[it->second].spectrum_index;
-  }
-
-const std::vector<MSImagingGeometry::Pixel>& MSImagingGeometry::getPixels() const
+std::span<const MSImagingGeometry::Pixel> MSImagingGeometry::getPixels() const noexcept
 { return pixels_; }
 
 Size MSImagingGeometry::getNumberOfPixels() const
 { return pixels_.size(); }
 
-Size MSImagingGeometry::getNumberOfRegions() const
-{ return regions_.size(); }
-
-Size MSImagingGeometry::regionOf(UInt x, UInt y) const
+void MSImagingGeometry::allocateRaster_()
 {
-  if (! hasPixel(x, y)) return NO_REGION;
-  const auto& regions = getRegions();
-  for (const auto& region : regions)
-  {
-    if (region.contains(x, y)) return region.getId();
-  }
-  return NO_REGION;
-}
-
-std::vector<Size> MSImagingGeometry::getRegionPixels(Size id) const
-{
-  std::vector<Size> result;
-  const auto& region = getRegion(id);
-  const auto& pixels = getPixels();
-  for (Size i = 0; i < pixels.size(); ++i)
-  {
-    if (region.contains(pixels[i].x, pixels[i].y)) { result.push_back(i); }
-  }
-  return result;
-}
-
-std::vector<Size> MSImagingGeometry::getRegionSpectrumIndices(Size id) const
-{
-  std::vector<Size> result;
-  const auto& region = getRegion(id);
-  const auto& pixels = getPixels();
-  for (const auto& pixel : pixels)
-  {
-    if (region.contains(pixel.x, pixel.y)) { result.push_back(pixel.spectrum_index); }
-  }
-  return result;
-}
-
-const std::vector<MSImagingRegion>& MSImagingGeometry::getRegions() const
-{ return regions_; }
-
-const MSImagingRegion& MSImagingGeometry::getRegion(Size id) const
-{
-  auto it = region_id_to_index_.find(id);
-  if (it == region_id_to_index_.end()) { throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, StringUtils::toStr(id)); }
-  return regions_[it->second];
-}
-
-void MSImagingGeometry::clearRegions()
-{
-  regions_.clear();
-  region_id_to_index_.clear();
-}
-
-void MSImagingGeometry::clear()
-{
-  width_ = 0;
-  height_ = 0;
-  pixel_size_x_ = -1.0;
-  pixel_size_y_ = -1.0;
-  pixel_size_unit_ = "unknown";
-  pixels_.clear();
-  lookup_.clear();
-  file_origin_x_ = 1;
-  file_origin_y_ = 1;
-  z_plane_ = 1;
-  clearRegions();
-}
-
-void MSImagingGeometry::addRegion(const MSImagingRegion& region)
-{
-  if (region.getId() == NO_REGION)
-  {
-    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "NO_REGION sentinel is not a valid region id", StringUtils::toStr(NO_REGION));
-  }
-  if (region_id_to_index_.contains(region.getId()))
-  {
-    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Duplicate region ID", StringUtils::toStr(region.getId()));
-  }
-  if (std::any_of(regions_.begin(), regions_.end(), [&region](const MSImagingRegion& existing) -> bool {return existing.intersects(region);}))
-  {
-    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Regions must be disjoint", StringUtils::toStr(region.getId()));
-  }
-  region_id_to_index_[region.getId()] = regions_.size();
-  regions_.push_back(region);
-}
-
-void MSImagingGeometry::removeRegion(Size id)
-{
-  auto it = region_id_to_index_.find(id);
-  if (it == region_id_to_index_.end()) { throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, StringUtils::toStr(id)); }
-  const Size region_index = it->second;
-  regions_.erase(std::next(regions_.begin(), static_cast<ptrdiff_t>(region_index)));
-  region_id_to_index_.clear();
-  for (Size i = 0; i < regions_.size(); ++i)
-  {
-    region_id_to_index_[regions_[i].getId()] = i;
-  }
+  // in Size (64 bits), so that width * height cannot wrap
+  raster_.assign(static_cast<Size>(width_) * static_cast<Size>(height_), NO_PIXEL_);
 }
 
 MSImagingGeometry MSImagingGeometry::fromCoordinates(std::span<const CoordinateRecord> records, const BuildOptions& options)
@@ -247,18 +103,21 @@ MSImagingGeometry MSImagingGeometry::fromCoordinates(std::span<const CoordinateR
   geometry.file_origin_y_ = min_y;
   geometry.z_plane_ = z;
 
+  geometry.allocateRaster_();
   bool duplicates = false;
   for (const auto& r : records)
   {
     if (r.filtered || r.coord.z != z) continue;
     const UInt x = static_cast<UInt>(static_cast<Int64>(r.coord.x) - min_x);
     const UInt y = static_cast<UInt>(static_cast<Int64>(r.coord.y) - min_y);
-    if (! geometry.lookup_.emplace(packKey_(x, y), geometry.pixels_.size()).second)
+    Size& cell = geometry.raster_[static_cast<Size>(y) * geometry.width_ + x];
+    if (cell != NO_PIXEL_)
     {
       duplicates = true; // the first spectrum at a coordinate keeps the pixel
       continue;
     }
-    geometry.pixels_.push_back(Pixel {x, y, r.spectrum_index.value()});
+    cell = r.spectrum_index.value();
+    geometry.pixels_.push_back(Pixel {x, y, r.spectrum_index}); // records are in ascending spectrum index
   }
   if (duplicates)
   {
@@ -316,6 +175,7 @@ MSImagingGeometry MSImagingGeometry::fromPixels(std::span<const Pixel> pixels, c
 
   std::vector<Pixel> sorted(pixels.begin(), pixels.end());
   std::ranges::sort(sorted, {}, &Pixel::spectrum_index);
+  geometry.allocateRaster_();
   for (Size i = 0; i < sorted.size(); ++i)
   {
     const Pixel& p = sorted[i];
@@ -327,12 +187,14 @@ MSImagingGeometry MSImagingGeometry::fromPixels(std::span<const Pixel> pixels, c
     if (i > 0 && p.spectrum_index == sorted[i - 1].spectrum_index)
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Two pixels with one spectrum",
-                                    StringUtils::toStr(p.spectrum_index));
+                                    StringUtils::toStr(p.spectrum_index.value()));
     }
-    if (! geometry.lookup_.emplace(packKey_(p.x, p.y), i).second)
+    Size& cell = geometry.raster_[static_cast<Size>(p.y) * geometry.width_ + p.x];
+    if (cell != NO_PIXEL_)
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Duplicate pixel coordinate", position);
     }
+    cell = p.spectrum_index.value();
   }
   geometry.pixels_ = std::move(sorted);
   return geometry;
@@ -349,16 +211,17 @@ MSImagingGeometry MSImagingGeometry::withPixelSize(double x, double y, const std
 
 std::optional<SpectrumIndex> MSImagingGeometry::find(PixelCoord pixel) const noexcept
 {
-  const auto it = lookup_.find(packKey_(pixel.x, pixel.y));
-  if (it == lookup_.end()) return std::nullopt;
-  return SpectrumIndex(pixels_[it->second].spectrum_index);
+  if (pixel.x >= width_ || pixel.y >= height_) return std::nullopt;
+  const Size cell = raster_[static_cast<Size>(pixel.y) * width_ + pixel.x];
+  if (cell == NO_PIXEL_) return std::nullopt;
+  return SpectrumIndex(cell);
 }
 
 std::optional<PixelCoord> MSImagingGeometry::getPixelOfSpectrum(SpectrumIndex spectrum_index) const noexcept
 {
-  // ponytail: linear scan, since a geometry made with addPixel() is in insertion order; the dense raster of step 3 replaces it
-  const auto it = std::ranges::find(pixels_, spectrum_index.value(), &Pixel::spectrum_index);
-  if (it == pixels_.end()) return std::nullopt;
+  // the pixels are in ascending spectrum index
+  const auto it = std::ranges::lower_bound(pixels_, spectrum_index, {}, &Pixel::spectrum_index);
+  if (it == pixels_.end() || it->spectrum_index != spectrum_index) return std::nullopt;
   return PixelCoord {it->x, it->y};
 }
 
@@ -382,9 +245,37 @@ RasterStamp MSImagingGeometry::getRasterStamp() const noexcept
   return RasterStamp {width_, height_, file_origin_x_, file_origin_y_, z_plane_};
 }
 
-UInt64 MSImagingGeometry::packKey_(UInt x, UInt y)
-{ return (static_cast<UInt64>(y) << 32) | static_cast<UInt64>(x); }
-
-constexpr Size MSImagingGeometry::NO_REGION; // define const out of line for nanobind compat
+MSImagingRegion MSImagingGeometry::makeRegion(std::span<const SpectrumIndex> spectra, Size id, const std::string& name) const
+{
+  std::vector<PixelCoord> cells;
+  for (const SpectrumIndex k : spectra)
+  {
+    if (const auto p = getPixelOfSpectrum(k)) cells.push_back(*p); // a spectrum without a pixel is ignored
+  }
+  if (cells.empty())
+  {
+    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "None of the listed spectra has a pixel",
+                                  StringUtils::toStr(spectra.size()) + " spectra listed");
+  }
+  UInt min_x = std::numeric_limits<UInt>::max();
+  UInt min_y = std::numeric_limits<UInt>::max();
+  UInt max_x = 0;
+  UInt max_y = 0;
+  for (const PixelCoord& c : cells)
+  {
+    min_x = std::min(min_x, c.x);
+    min_y = std::min(min_y, c.y);
+    max_x = std::max(max_x, c.x);
+    max_y = std::max(max_y, c.y);
+  }
+  const UInt box_width = max_x - min_x + 1; // inside the raster, whose extent is a UInt
+  const UInt box_height = max_y - min_y + 1;
+  std::vector<bool> mask(static_cast<Size>(box_width) * box_height, false);
+  for (const PixelCoord& c : cells)
+  {
+    mask[static_cast<Size>(c.y - min_y) * box_width + (c.x - min_x)] = true;
+  }
+  return MSImagingRegion::fromMask(id, name, min_x, min_y, box_width, box_height, std::move(mask), getRasterStamp());
+}
 
 } // namespace OpenMS
