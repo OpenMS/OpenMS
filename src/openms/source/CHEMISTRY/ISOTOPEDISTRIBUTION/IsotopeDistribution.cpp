@@ -26,6 +26,11 @@ namespace OpenMS
     distribution_.emplace_back(0, 1);
   }
 
+  // defined out of line so that the symbols stay exported from the library
+  IsotopeDistribution& IsotopeDistribution::operator=(const IsotopeDistribution&) = default;
+
+  IsotopeDistribution& IsotopeDistribution::operator=(IsotopeDistribution&&) noexcept = default;
+
   void IsotopeDistribution::set(const ContainerType & distribution)
   {
     distribution_ = distribution;

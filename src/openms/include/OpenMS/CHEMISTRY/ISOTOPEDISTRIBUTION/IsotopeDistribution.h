@@ -156,10 +156,10 @@ public:
     /// @name Operators
     //@{
     /// Assignment operator
-    IsotopeDistribution & operator=(const IsotopeDistribution & isotope_distribution) = default;
+    IsotopeDistribution & operator=(const IsotopeDistribution & isotope_distribution);
 
     /// Move assignment operator
-    IsotopeDistribution & operator=(IsotopeDistribution && isotope_distribution) noexcept = default;
+    IsotopeDistribution & operator=(IsotopeDistribution && isotope_distribution) noexcept;
 
     /// equality operator, returns true if the @p isotope_distribution is identical to this, false else
     bool operator==(const IsotopeDistribution & isotope_distribution) const;
