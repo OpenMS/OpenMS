@@ -77,6 +77,7 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
     Param quant_param = quantifier.getParameters();
     quant_param.setValue("reporter_mass_shift", getParameters().getValue("reporter_mz_tol"));
     quant_param.setValue("isotope_correction", getParameters().getValue("isotope_correction"));
+    quant_param.setValue("calculate_ms3_purity", "false"); // only the reporter intensities are used here
     quantifier.setParameters(quant_param);
 
     // the scan number of a spectrum: from its native ID, else its index + 1

@@ -47,6 +47,9 @@ namespace OpenMS
     defaults_.setValue("calculate_id_purity", "false", "SPS-MS3 only: also compute the MS1 precursor purity of the MS2 spectrum "
                        "(without MS3 spectra it is computed anyway: it is the purity of the quantification spectrum).");
     defaults_.setValidStrings("calculate_id_purity", {"true", "false"});
+    defaults_.setValue("calculate_ms3_purity", "true", "SPS-MS3 only: compute the purity of the MS3 precursors (the SPS ions) "
+                       "in their MS2 spectrum, the purity of the quantification spectrum ('false': unknown, -1).");
+    defaults_.setValidStrings("calculate_ms3_purity", {"true", "false"});
 
     defaultsToParam_();
   }
@@ -72,6 +75,7 @@ namespace OpenMS
     purity_interpolation_ = param_.getValue("purity_interpolation").toBool();
     isotope_correction_ = param_.getValue("isotope_correction").toBool();
     calculate_id_purity_ = param_.getValue("calculate_id_purity").toBool();
+    calculate_ms3_purity_ = param_.getValue("calculate_ms3_purity").toBool();
 
     // the correction matrix is parsed (and validated) by the next quantify(), and only if it is used: the
     // constructor sets the default parameters, with the isotope correction on, before the caller can turn it off
@@ -95,6 +99,11 @@ namespace OpenMS
       if (exp[i].getMSLevel() != 3) continue;
       const int ms2_index = exp.getPrecursorSpectrum(static_cast<int>(i));
       if (ms2_index < 0) continue;
+      // getPrecursorSpectrum() also falls back to the preceding MS2 spectrum when the reference names no spectrum
+      // (e.g. its MS2 spectrum was filtered out): such an MS3 spectrum belongs to none of the MS2 spectra here
+      const std::string ref = exp[i].getPrecursors().empty() ? std::string()
+                              : exp[i].getPrecursors()[0].getMetaValue("spectrum_ref", "").toString();
+      if (!ref.empty() && ref != exp[ms2_index].getNativeID()) continue;
       if (first[ms2_index] == -1) { first[ms2_index] = static_cast<int>(i); }
       if (usable[ms2_index] == -1 && !exp[i].empty()
           && IsobaricChannelExtractor::scanWindowCoversChannels(exp[i], *method_, reporter_mass_shift_))
@@ -114,7 +123,7 @@ namespace OpenMS
   {
     double quant_purity = -1.0;
     double id_purity = -1.0;
-    if (has_ms3 && !exp[quant_index].getPrecursors().empty())
+    if (has_ms3 && calculate_ms3_purity_ && !exp[quant_index].getPrecursors().empty())
     {
       // TODO double-check that this is the correct way to compute the purity for MS3. Currently purities are very low.
       std::vector<double> quant_purities = PrecursorPurity::computeSingleScanPrecursorPurities(quant_index, id_index, exp, precursor_isotope_deviation_);
@@ -125,22 +134,22 @@ namespace OpenMS
     if ((calculate_id_purity_ || !has_ms3) && !exp[id_index].getPrecursors().empty())
     {
       double ms1_purity = -1.;
-      // FAIMS: the precursor spectrum must have the CV of the identified scan. Without a precursor spectrum reference,
+      // FAIMS: the survey scans must have the CV of the identified scan. Without a precursor spectrum reference,
       // getPrecursorSpectrum() returns the preceding MS1 spectrum, which can be of another CV: then take the last MS1
       // spectrum of the scan's CV before it (none: no purity). This applies only when that precursor MS1 spectrum
       // carries a CV itself: files where only MS2 spectra carry the CV keep the plain preceding MS1, as in
-      // IsobaricChannelExtractor.
+      // IsobaricChannelExtractor. An MS2 spectrum without a CV takes that of its survey scan (for the next survey
+      // scan of the interpolation).
       const MSSpectrum& id_spec = exp[id_index];
-      const bool faims = id_spec.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE
-                         && ms1_index >= 0
-                         && exp[ms1_index].getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE;
-      const auto same_cv = [&id_spec, faims](const MSSpectrum& s)
+      const bool id_faims = id_spec.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE;
+      const bool faims = ms1_index >= 0 && exp[ms1_index].getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE;
+      const double cv = id_faims ? id_spec.getDriftTime() : (faims ? exp[ms1_index].getDriftTime() : 0.0);
+      const auto same_cv = [faims, cv](const MSSpectrum& s)
       {
         if (!faims) return true;
-        return s.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE
-               && std::fabs(s.getDriftTime() - id_spec.getDriftTime()) < 0.01;
+        return s.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE && std::fabs(s.getDriftTime() - cv) < 0.01;
       };
-      if (faims && ms1_index >= 0 && !same_cv(exp[ms1_index]))
+      if (faims && !same_cv(exp[ms1_index]))
       {
         int idx = id_index - 1;
         while (idx >= 0 && !(exp[idx].getMSLevel() == 1 && same_cv(exp[idx]))) { --idx; }

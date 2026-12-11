@@ -30,18 +30,20 @@ namespace OpenMS
 
     - chooses the quantification spectrum by MS level alone: if the experiment has any MS3 spectra (SPS-MS3), the
       first usable MS3 spectrum (not empty, with a scan window that reaches every reporter ion; if there is none,
-      the first one) whose precursor spectrum (MSExperiment::getPrecursorSpectrum(): the MS2 spectrum its precursor
-      references, else the preceding MS2 spectrum) is the MS2 spectrum; else the MS2 spectrum itself. Spectra are
+      the first one) whose precursor spectrum is the MS2 spectrum (MSExperiment::getPrecursorSpectrum(): the MS2
+      spectrum its precursor references; without a reference, the preceding MS2 spectrum; an MS3 spectrum whose
+      reference names no spectrum of the experiment is not assigned); else the MS2 spectrum itself. Spectra are
       not filtered by activation method, since SPS-MS3 reporter scans are frequently labelled as CID rather than
       HCD. A caller that filters the quantification spectra (e.g. by activation method, as IsobaricChannelExtractor
       does) passes them explicitly, as pairs of MS2 and quantification spectrum (quantifyPairs());
     - checks that the scan window(s) of the quantification spectrum reach every reporter ion
       (IsobaricChannelExtractor::scanWindowCoversChannels());
     - computes the precursor purity from the MS1 survey scan (interpolated with the next MS1 scan after the MS2
-      spectrum with @p purity_interpolation; with FAIMS, from the MS1 scans of the same compensation voltage; see
-      PrecursorPurity, which assumes charge 1 for a precursor without charge). For SPS-MS3, the
-      purity of the SPS precursors in the MS2 spectrum is the quantification purity, and the MS1 purity of the
-      MS2 precursor is computed only with @p calculate_id_purity;
+      spectrum with @p purity_interpolation; with FAIMS, from the MS1 scans of the same compensation voltage: that of
+      the MS2 spectrum, else, if it has none, that of its survey scan; see PrecursorPurity, which assumes charge 1 for
+      a precursor without charge). For SPS-MS3, the purity of the SPS precursors in the MS2 spectrum is the
+      quantification purity (only with @p calculate_ms3_purity), and the MS1 purity of the MS2 precursor is computed
+      only with @p calculate_id_purity;
     - extracts the reporter intensities (the non-zero peak closest to each reporter m/z within
       @p reporter_mass_shift, IsobaricChannelExtractor::extractSingleSpec()), corrects them for isotopic impurities
       by non-negative least squares with the correction matrix of the quantitation method (with
@@ -182,6 +184,7 @@ private:
     Matrix<double> correction_matrix_; ///< parsed by quantify(); empty until then
     bool isotope_correction_ = true;
     bool calculate_id_purity_ = false;
+    bool calculate_ms3_purity_ = true;
     bool purity_interpolation_ = true;
     double reporter_mass_shift_ = 0.002;
     double min_reporter_intensity_ = 0.0;

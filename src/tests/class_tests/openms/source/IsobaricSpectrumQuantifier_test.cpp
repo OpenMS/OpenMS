@@ -113,10 +113,11 @@ START_SECTION(explicit IsobaricSpectrumQuantifier(const IsobaricQuantitationMeth
   ptr = new IsobaricSpectrumQuantifier(tmt6);
   TEST_NOT_EQUAL(ptr, null_ptr)
   const Param& p = ptr->getParameters();
-  TEST_EQUAL(p.size(), 6)
+  TEST_EQUAL(p.size(), 7)
   TEST_REAL_SIMILAR(double(p.getValue("reporter_mass_shift")), 0.002)
   TEST_EQUAL(p.getValue("isotope_correction").toString(), "true")
   TEST_EQUAL(p.getValue("calculate_id_purity").toString(), "false")
+  TEST_EQUAL(p.getValue("calculate_ms3_purity").toString(), "true")
   TEST_EQUAL(&ptr->getMethod(), &tmt6)
 }
 END_SECTION
@@ -272,6 +273,31 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     TEST_REAL_SIMILAR(results[0].quant_purity, 1.0)
   }
 
+  // FAIMS, MS2 spectrum without a CV: the next survey scan for the interpolation has the CV of its survey scan
+  // (not the -60 V one in between: interpolated with it, the purity would be 0.75)
+  {
+    MSExperiment exp;
+    MSSpectrum survey_40 = ms1("scan=1", 1.0);        // CV -40: the precursor alone
+    MSSpectrum fragments = ms2("scan=2", 2.0, REPORTERS, &tmt6);
+    MSSpectrum survey_60 = ms1("scan=3", 3.0, 100.0); // CV -60: with another ion (purity 0.5)
+    MSSpectrum next_40 = ms1("scan=4", 4.0);          // CV -40: the precursor alone
+    for (auto [s, cv] : std::vector<std::pair<MSSpectrum*, double>>{{&survey_40, -40.0}, {&survey_60, -60.0}, {&next_40, -40.0}})
+    {
+      s->setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
+      s->setDriftTime(cv);
+    }
+    exp.addSpectrum(survey_40);
+    exp.addSpectrum(fragments);
+    exp.addSpectrum(survey_60);
+    exp.addSpectrum(next_40);
+    IsobaricSpectrumQuantifier q(tmt6);
+    Param p = withoutCorrection(q);
+    p.setValue("purity_interpolation", "true");
+    q.setParameters(p);
+    const auto results = q.quantify(exp, {1});
+    TEST_REAL_SIMILAR(results[0].quant_purity, 1.0)
+  }
+
   // SPS-MS3: the reporter ions of the MS3 spectrum; an MS2 spectrum without one is not quantified
   {
     MSExperiment exp;
@@ -293,6 +319,18 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     TEST_TRUE(results[1].status == Status::NO_MS3)
     TEST_EQUAL(results[1].quant_index, -1)
     TEST_EQUAL(summary.no_ms3, 1)
+
+    // the purity of the SPS precursors only with calculate_ms3_purity
+    {
+      IsobaricSpectrumQuantifier without_ms3_purity(tmt6);
+      Param p = withoutCorrection(without_ms3_purity);
+      p.setValue("calculate_ms3_purity", "false");
+      without_ms3_purity.setParameters(p);
+      const auto r = without_ms3_purity.quantify(exp, {1});
+      TEST_TRUE(r[0].status == Status::QUANTIFIED)
+      TEST_REAL_SIMILAR(r[0].intensities[5], 6000.0)
+      TEST_REAL_SIMILAR(r[0].quant_purity, -1.0)
+    }
 
     Param p = q.getParameters();
     p.setValue("calculate_id_purity", "true");
@@ -543,6 +581,27 @@ START_SECTION(void printStats(const Summary& summary) const)
   IsobaricSpectrumQuantifier::Summary empty;
   q.printStats(empty);
   TEST_TRUE(empty.channel_qc.empty())
+}
+END_SECTION
+
+START_SECTION(([EXTRA] SPS-MS3: an MS3 spectrum whose precursor references a spectrum that is not there))
+{
+  // e.g. an mzML filtered to a subset of spectra: the MS2 spectrum scan=5 was removed. Its MS3 spectrum is not
+  // quantified for the preceding MS2 spectrum scan=2 (MSExperiment::getPrecursorSpectrum() falls back to it).
+  // An MS3 spectrum without a reference belongs to the preceding MS2 spectrum.
+  MSExperiment exp;
+  exp.addSpectrum(ms1("scan=1", 1.0));
+  exp.addSpectrum(ms2("scan=2", 2.0));
+  exp.addSpectrum(ms3("scan=6", "scan=5", 2.1, REPORTERS, tmt6));
+  exp.addSpectrum(ms2("scan=7", 3.0));
+  exp.addSpectrum(ms3("scan=8", "", 3.1, REPORTERS, tmt6));
+  IsobaricSpectrumQuantifier q(tmt6);
+  q.setParameters(withoutCorrection(q));
+  const auto results = q.quantify(exp, {1, 3});
+  TEST_TRUE(results[0].status == Status::NO_MS3)
+  TEST_EQUAL(results[0].quant_index, -1)
+  TEST_TRUE(results[1].status == Status::QUANTIFIED)
+  TEST_EQUAL(results[1].quant_index, 4)
 }
 END_SECTION
 

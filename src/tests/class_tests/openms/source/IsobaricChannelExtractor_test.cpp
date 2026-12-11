@@ -1182,6 +1182,185 @@ START_SECTION(([EXTRA] SPS-MS3: an MS2 scan whose first MS3 scan does not pass t
 }
 END_SECTION
 
+START_SECTION(([EXTRA] FAIMS: an MS2 scan without a compensation voltage))
+{
+  // the survey scans carry the CV, the MS2 scan does not: the next survey scan for the interpolation is the next one of
+  // the CV of its survey scan (-45 V, clean), not the -65 V one in between (purity 0.5: interpolated, 0.75)
+  auto ms1 = [](double rt, double cv, bool interference)
+  {
+    MSSpectrum s;
+    s.setMSLevel(1);
+    s.setRT(rt);
+    s.setDriftTime(cv);
+    s.setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
+    s.emplace_back(500.25, 1000.0f);
+    if (interference) s.emplace_back(500.77, 1000.0f);
+    return s;
+  };
+  MSSpectrum ms2;
+  ms2.setMSLevel(2);
+  ms2.setRT(2.0);
+  ms2.setNativeID("scan=2");
+  Precursor precursor;
+  precursor.setMZ(500.25);
+  precursor.setCharge(2);
+  precursor.setIsolationWindowLowerOffset(1.0);
+  precursor.setIsolationWindowUpperOffset(1.0);
+  ms2.setPrecursors({precursor});
+  for (const auto& channel : q_method->getChannelInformation())
+  {
+    ms2.emplace_back(channel.center, 10000.0f);
+  }
+  PeakMap exp;
+  exp.addSpectrum(ms1(1.0, -45.0, false));
+  exp.addSpectrum(ms2);
+  exp.addSpectrum(ms1(3.0, -65.0, true));
+  exp.addSpectrum(ms1(4.0, -45.0, false));
+
+  IsobaricChannelExtractor ice(q_method);
+  Param p = ice.getParameters();
+  p.setValue("select_activation", "any");
+  p.setValue("purity_interpolation", "true");
+  p.setValue("min_precursor_purity", 0.9);
+  ice.setParameters(p);
+  ConsensusMap cm_out;
+  ice.extractChannels(exp, cm_out);
+  TEST_EQUAL(cm_out.size(), 1)
+  ABORT_IF(cm_out.size() != 1)
+  TEST_REAL_SIMILAR(cm_out[0].getMetaValue("precursor_purity"), 1.0)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] precursor without charge, reporter ion statistics of the scans that pass the purity filter))
+{
+  // Two MS2 scans of the same survey scan: one of a precursor without charge (its purity cannot be measured: it passes,
+  // with purity 1), one of a doubly charged precursor with an interfering ion of the same intensity in the window
+  // (purity 0.5: below the threshold). The second one has two peaks within the reporter_mass_shift of each channel;
+  // only the scans that pass count in the reporter ion statistics.
+  TMTSixPlexQuantitationMethod tmt6;
+  PeakMap exp;
+  MSSpectrum survey;
+  survey.setMSLevel(1);
+  survey.setRT(1.0);
+  survey.setNativeID("scan=1");
+  survey.push_back(Peak1D(500.0, 1000.0));
+  survey.push_back(Peak1D(500.7, 1000.0));
+  survey.push_back(Peak1D(600.0, 1000.0));
+  survey.push_back(Peak1D(600.7, 1000.0));
+  exp.addSpectrum(survey);
+  const auto ms2 = [&tmt6](const std::string& native_id, double rt, double mz, int charge, bool doublets)
+  {
+    MSSpectrum s;
+    s.setMSLevel(2);
+    s.setRT(rt);
+    s.setNativeID(native_id);
+    Precursor prec;
+    prec.setMZ(mz);
+    prec.setCharge(charge);
+    prec.setIsolationWindowLowerOffset(1.0);
+    prec.setIsolationWindowUpperOffset(1.0);
+    s.setPrecursors({prec});
+    for (const auto& channel : tmt6.getChannelInformation())
+    {
+      s.push_back(Peak1D(channel.center, 1000.0));
+      if (doublets) s.push_back(Peak1D(channel.center + 0.001, 500.0));
+    }
+    return s;
+  };
+  exp.addSpectrum(ms2("scan=2", 2.0, 500.0, 0, false));
+  exp.addSpectrum(ms2("scan=3", 3.0, 600.0, 2, true));
+
+  IsobaricChannelExtractor extractor(&tmt6);
+  Param p = extractor.getParameters();
+  p.setValue("select_activation", "any");
+  p.setValue("min_precursor_purity", 0.75);
+  extractor.setParameters(p);
+  ConsensusMap cm;
+  extractor.extractChannels(exp, cm);
+  TEST_EQUAL(cm.size(), 1)
+  ABORT_IF(cm.size() != 1)
+  TEST_EQUAL(cm[0].getMetaValue("scan_id"), "scan=2")
+  TEST_REAL_SIMILAR(cm[0].getMetaValue("precursor_purity"), 1.0)
+  const auto& stats = extractor.getStats();
+  TEST_EQUAL(stats.size(), 6)
+  for (const auto& channel : stats)
+  {
+    TEST_EQUAL(channel.second.mz_deltas.size(), 1)
+    TEST_EQUAL(channel.second.signal_not_unique, 0)
+  }
+
+  // an explicit charge 1 is measured: the precursor at m/z 500 has an interfering ion as well (purity 0.5)
+  exp[1].getPrecursors()[0].setCharge(1);
+  IsobaricChannelExtractor extractor_charge_1(&tmt6);
+  extractor_charge_1.setParameters(p);
+  ConsensusMap cm_charge_1;
+  extractor_charge_1.extractChannels(exp, cm_charge_1);
+  TEST_EQUAL(cm_charge_1.size(), 0)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] SPS-MS3: a scan with an incomplete scan window is skipped before its precursor is looked up))
+{
+  // an MS3 scan without a preceding MS2 scan (e.g. the acquisition starts mid-cycle) whose scan window misses the
+  // reporter ions is skipped; with a complete scan window, its missing MS2 scan is an error
+  TMTSixPlexQuantitationMethod tmt6;
+  const auto ms3 = [&tmt6](const std::string& native_id, double rt, const std::string& parent, double window_begin)
+  {
+    MSSpectrum s;
+    s.setMSLevel(3);
+    s.setRT(rt);
+    s.setNativeID(native_id);
+    Precursor prec;
+    prec.setMZ(650.0);
+    if (!parent.empty()) prec.setMetaValue("spectrum_ref", parent);
+    s.setPrecursors({prec});
+    ScanWindow window;
+    window.begin = window_begin;
+    window.end = 2000.0;
+    s.getInstrumentSettings().setScanWindows({window});
+    for (const auto& channel : tmt6.getChannelInformation())
+    {
+      s.push_back(Peak1D(channel.center, 1000.0));
+    }
+    s.push_back(Peak1D(700.0, 100.0));
+    return s;
+  };
+  PeakMap exp;
+  exp.addSpectrum(ms3("scan=1", 0.5, "", 400.0)); // the scan window starts above the reporter ions
+  MSSpectrum survey;
+  survey.setMSLevel(1);
+  survey.setRT(1.0);
+  survey.setNativeID("scan=2");
+  survey.push_back(Peak1D(500.0, 1000.0));
+  exp.addSpectrum(survey);
+  MSSpectrum fragments;
+  fragments.setMSLevel(2);
+  fragments.setRT(2.0);
+  fragments.setNativeID("scan=3");
+  Precursor prec;
+  prec.setMZ(500.0);
+  prec.setCharge(2);
+  fragments.setPrecursors({prec});
+  fragments.push_back(Peak1D(650.0, 5000.0));
+  exp.addSpectrum(fragments);
+  exp.addSpectrum(ms3("scan=4", 2.1, "scan=3", 100.0));
+
+  IsobaricChannelExtractor extractor(&tmt6);
+  Param p = extractor.getParameters();
+  p.setValue("select_activation", "any");
+  extractor.setParameters(p);
+  ConsensusMap cm;
+  extractor.extractChannels(exp, cm);
+  TEST_EQUAL(cm.size(), 1)
+  ABORT_IF(cm.size() != 1)
+  TEST_EQUAL(cm[0].getMetaValue("scan_id"), "scan=4")
+
+  exp[0].getInstrumentSettings().getScanWindows()[0].begin = 100.0;
+  ConsensusMap cm_error;
+  TEST_EXCEPTION(Exception::MissingInformation, extractor.extractChannels(exp, cm_error))
+}
+END_SECTION
+
 delete q_method;
 
 /////////////////////////////////////////////////////////////

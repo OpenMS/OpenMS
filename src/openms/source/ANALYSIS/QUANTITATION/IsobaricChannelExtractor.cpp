@@ -305,12 +305,22 @@ namespace OpenMS
     // another activation method) or selected as well.
     std::vector<Size> quant_indices; // the selected scans, in the order of the experiment
     std::vector<std::pair<Size, Size>> spectrum_pairs; // (MS2 spectrum, selected scan): the same, unless MS3
+    Size skipped_scan_window = 0;
     for (Size i = 0; i < ms_exp_data.size(); ++i)
     {
       const MSSpectrum& spec = ms_exp_data[i];
       if (spec.getMSLevel() != quant_ms_level) continue;
       if (spec.empty()) continue; // skip empty spectra
       if (!(selected_activation_ == "any" || isValidActivation(spec))) continue;
+
+      // a reporter scan that does not reach every reporter m/z would report zeros for the channels it misses; it is
+      // skipped before its precursor information is checked
+      if (!scanWindowCoversChannels(spec, *quant_method_, reporter_mass_shift_))
+      {
+        OPENMS_LOG_DEBUG << "Skip spectrum " << spec.getNativeID() << ": its scan window does not cover all reporter ions.\n";
+        ++skipped_scan_window;
+        continue;
+      }
 
       if (spec.getPrecursors().empty())
       {
@@ -353,29 +363,25 @@ namespace OpenMS
     quant_param.setValue("purity_interpolation", interpolate_precursor_purity_ ? "true" : "false");
     quant_param.setValue("isotope_correction", "false");
     quant_param.setValue("calculate_id_purity", "true");
+    quant_param.setValue("calculate_ms3_purity", "false"); // the purity of the SPS ions in the MS2 is not used here
     quantifier.setParameters(quant_param);
-    IsobaricSpectrumQuantifier::Summary summary;
-    const std::vector<IsobaricSpectrumQuantifier::Result> results = quantifier.quantifyPairs(ms_exp_data, spectrum_pairs, &summary);
+    const std::vector<IsobaricSpectrumQuantifier::Result> results = quantifier.quantifyPairs(ms_exp_data, spectrum_pairs);
 
     const auto& channels = quant_method_->getChannelInformation();
     UInt64 element_index(0);
-    Size skipped_scan_window = 0;
     for (Size r = 0; r < results.size(); ++r)
     {
       const IsobaricSpectrumQuantifier::Result& result = results[r];
       const MSSpectrum& quant_spec = ms_exp_data[quant_indices[r]];
       const MSSpectrum& ms2_spec = ms_exp_data[result.id_index];
 
-      // a reporter scan that does not reach every reporter m/z would report zeros for the channels it misses
-      if (result.status == IsobaricSpectrumQuantifier::Status::SCAN_WINDOW_INCOMPLETE)
-      {
-        OPENMS_LOG_DEBUG << "Skip spectrum " << quant_spec.getNativeID() << ": its scan window does not cover all reporter ions.\n";
-        ++skipped_scan_window;
-        continue;
-      }
-
       // check precursor purity if we have a valid precursor ..
-      const double precursor_purity = ms3 ? result.id_purity : result.quant_purity;
+      double precursor_purity = ms3 ? result.id_purity : result.quant_purity;
+      // the purity of a precursor without charge cannot be measured (its isotope spacing is unknown): it passes
+      if (precursor_purity >= 0.0 && ms2_spec.getPrecursors()[0].getCharge() == 0)
+      {
+        precursor_purity = 1.0;
+      }
       if (precursor_purity >= 0.0)
       {
         // check if purity is high enough
@@ -391,10 +397,15 @@ namespace OpenMS
       }
 
       // reporter ion statistics of the scans that pass the precursor filters
+      std::vector<std::pair<double, unsigned>> channel_qc(channels.size(), std::make_pair(std::numeric_limits<double>::quiet_NaN(), 0u));
+      extractSingleSpec(quant_indices[r], ms_exp_data, channel_qc);
       for (Size ch = 0; ch < channels.size(); ++ch)
       {
-        const double mz_delta = summary.channel_qc[ch].mz_deltas[r];
-        if (!std::isnan(mz_delta)) channel_mz_delta[channels[ch].name].mz_deltas.push_back(mz_delta);
+        if (std::isnan(channel_qc[ch].first)) continue;
+        ChannelQC& qc = channel_mz_delta[channels[ch].name];
+        qc.mz_deltas.push_back(channel_qc[ch].first);
+        // more than one reporter ion in the search window
+        if (channel_qc[ch].second > 1) ++qc.signal_not_unique;
       }
 
       // store RT of MS2 scan and MZ of MS1 precursor ion as centroid of ConsensusFeature
@@ -451,16 +462,6 @@ namespace OpenMS
       // the tandem-scan in the order they appear in the experiment
       ++element_index;
     } // ! selected scans
-    // more than one reporter ion in the search window: counted over all selected scans with a complete scan window.
-    // Only for channels with reporter ions: printStats() reports a channel without an entry as having no data.
-    for (Size ch = 0; ch < channels.size(); ++ch)
-    {
-      const auto qc_it = channel_mz_delta.find(channels[ch].name);
-      if (qc_it != channel_mz_delta.end())
-      {
-        qc_it->second.signal_not_unique += summary.channel_qc[ch].signal_not_unique;
-      }
-    }
 
     if (skipped_scan_window > 0)
     {

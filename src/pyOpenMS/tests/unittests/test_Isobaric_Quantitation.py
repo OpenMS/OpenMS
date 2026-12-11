@@ -136,7 +136,8 @@ class TestIsobaricSpectrumQuantifier(unittest.TestCase):
         self.assertEqual(results[0].quant_index, 1)
         self.assertAlmostEqual(results[0].intensities[5], 600.0)
         # a quantification spectrum that is neither the MS2 spectrum nor one of its MS3 spectra
-        with self.assertRaises(Exception):
+        # (Exception::InvalidValue, which pyOpenMS raises as a RuntimeError with its message)
+        with self.assertRaisesRegex(RuntimeError, "must be that spectrum or one of its MS3 product spectra"):
             quantifier.quantifyPairs(exp, [(1, 2)])
 
     def test_copy(self):
