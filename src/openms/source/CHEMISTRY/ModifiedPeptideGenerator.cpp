@@ -27,11 +27,10 @@ namespace OpenMS
   ModifiedPeptideGenerator::MapToResidueType ModifiedPeptideGenerator::getModifications(const StringList& modNames)
   {   
     vector<const ResidueModification*> modifications;
-    
+    modifications.reserve(modNames.size());
     for (const std::string& modification : modNames)
     {
-      const ResidueModification* rm = ModificationsDB::getInstance()->getModification(modification);
-      modifications.push_back(rm);
+      modifications.push_back(ModificationsDB::getInstance()->getModification(modification));
     }
     std::sort(modifications.begin(), modifications.end());
     return createResidueModificationToResidueMap_(modifications);
@@ -45,25 +44,17 @@ namespace OpenMS
     ModifiedPeptideGenerator::MapToResidueType m;
     for (auto const & r : mods)
     {
-      const std::string& name = r->getFullId();
-      bool is_terminal = r->getTermSpecificity() == ResidueModification::N_TERM || r->getTermSpecificity() == ResidueModification::C_TERM || r->getTermSpecificity() == ResidueModification::PROTEIN_N_TERM || r->getTermSpecificity() == ResidueModification::PROTEIN_C_TERM;
-      if (!is_terminal)
-      {
-        auto residue = ResidueDB::getInstance()->getResidue(r->getOrigin());
-        m.val[r] = ResidueDB::getInstance()->getModifiedResidue(residue, name);
+      const ResidueModification::TermSpecificity term_spec = r->getTermSpecificity();
+      const bool is_terminal = term_spec == ResidueModification::N_TERM || term_spec == ResidueModification::C_TERM || term_spec == ResidueModification::PROTEIN_N_TERM || term_spec == ResidueModification::PROTEIN_C_TERM;
+      if (is_terminal && r->getOrigin() == 'X')
+      { // no residue associated with strictly terminal modification
+        m.val[r] = nullptr;
       }
-      else  // terminal modification
-      {
-        if (r->getOrigin() == 'X')
-        { // no residue associated with strictly terminal modification
-          m.val[r] = nullptr; 
-        }
-        else
-        { // specific residue associated with strictly terminal modification
-          auto residue = ResidueDB::getInstance()->getResidue(r->getOrigin());
-          m.val[r] = ResidueDB::getInstance()->getModifiedResidue(residue, name);          
-        }                
-      }      
+      else
+      { // modification (terminal or not) associated with a specific residue
+        auto residue = ResidueDB::getInstance()->getResidue(r->getOrigin());
+        m.val[r] = ResidueDB::getInstance()->getModifiedResidue(residue, r->getFullId());
+      }
     }
     return m;
   }
@@ -94,21 +85,22 @@ namespace OpenMS
     }
 
     //iterate over each residue
-    for (auto residue_it = peptide.begin(); residue_it != peptide.end(); ++residue_it)
+    for (Size residue_index = 0; residue_index < peptide.size(); ++residue_index)
     {
+      const Residue& residue = peptide[residue_index];
       // skip already modified residue
-      if (residue_it->isModified())
+      if (residue.isModified())
       {
         continue;
       }
-      Size residue_index = residue_it - peptide.begin();
+      const char olc = residue.getOneLetterCode()[0];
       //set fixed modifications
       for (auto const& mr : fixed_mods.val)
       {
         const ResidueModification* f = mr.first;
 
         // check if amino acid match between modification and current residue
-        if (residue_it->getOneLetterCode()[0] != f->getOrigin()) { continue; }
+        if (olc != f->getOrigin()) { continue; }
 
         // Term specificity is ANYWHERE on the peptide, C_TERM or N_TERM (currently no explicit support in OpenMS for protein C-term and protein N-term)
         const ResidueModification::TermSpecificity& term_spec = f->getTermSpecificity();
@@ -182,15 +174,16 @@ namespace OpenMS
     }
 
     
-    for (auto residue_it = peptide.begin(); residue_it != peptide.end(); ++residue_it)
+    for (Size residue_index = 0; residue_index < peptide.size(); ++residue_index)
     {
+      const Residue& residue = peptide[residue_index];
       // skip already modified residues
-      if (residue_it->isModified())
+      if (residue.isModified())
       {
         continue;
       }
 
-      Size residue_index = residue_it - peptide.begin();
+      const char olc = residue.getOneLetterCode()[0];
 
       //determine compatibility of variable modifications
       for (auto const& mr : var_mods.val)
@@ -198,7 +191,7 @@ namespace OpenMS
         const ResidueModification* v = mr.first;
 
         // check if amino acid match between modification and current residue
-        if (residue_it->getOneLetterCode()[0] != v->getOrigin())
+        if (olc != v->getOrigin())
         {
           continue;
         }
@@ -234,20 +227,21 @@ namespace OpenMS
       num_res += boost::math::binomial_coefficient<double>(mod_compatibility.size(), s);
     }
     mod_peps_w_depth.reserve(num_res);
-    auto rit = mod_compatibility.rbegin();
-    for (; rit != mod_compatibility.rend(); ++rit)
+    for (auto rit = mod_compatibility.rbegin(); rit != mod_compatibility.rend(); ++rit)
     {
       const auto& idx = rit->first;
       const auto& mods = rit->second;
-      // copy the complete sequences from last iteration
-      auto tmp = mod_peps_w_depth;
-      for (auto& [old_depth, old_variants] : tmp)
+      // extend mod_peps_w_depth by variants of the entries from previous iterations carrying the next mod,
+      // if max_placements is not reached. Only copy those entries that are extended (index-based, as the vector grows).
+      const Size n_previous = mod_peps_w_depth.size();
+      for (Size i = 0; i < n_previous; ++i)
       {
-        // extends mod_peps_w_depth by adding variants with the next mod, if max_placements is not reached
+        const size_t old_depth = mod_peps_w_depth[i].first;
         if (old_depth < max_placements)
         {
-          applyAllModsAtIdxAndExtend_(old_variants, idx, mods, var_mods);
-          mod_peps_w_depth.emplace_back(old_depth + 1, std::move(old_variants));
+          vector<AASequence> new_variants = mod_peps_w_depth[i].second;
+          applyAllModsAtIdxAndExtend_(new_variants, idx, mods, var_mods);
+          mod_peps_w_depth.emplace_back(old_depth + 1, std::move(new_variants));
         }
       }
     }
@@ -277,43 +271,33 @@ namespace OpenMS
       all_modified_peptides.push_back(peptide);
     }
 
-    // we want the same behavior as for the slower function... we would need a reverse iterator here that AASequence doesn't provide
-    for (auto residue_it = peptide.end() - 1; residue_it != peptide.begin() - 1; --residue_it)
+    // iterate from C- to N-terminus to produce the same order as the combinatorial function
+    for (Size residue_index = peptide.size(); residue_index-- > 0; )
     {
+      const Residue& residue = peptide[residue_index];
       // skip already modified residues
-      if (residue_it->isModified())
+      if (residue.isModified())
       {
         continue;
       }
 
-      Size residue_index = residue_it - peptide.begin();
+      const char r = residue.getOneLetterCode()[0];
 
       // determine compatibility of variable modifications
       for (auto const & mr : var_mods.val)
       {
         const ResidueModification* v = mr.first;
 
-        const char r = residue_it->getOneLetterCode()[0];
         // check if amino acid match between modification and current residue
         if (r != v->getOrigin()) { continue; }
 
         // Term specificity is ANYWHERE on the peptide, C_TERM or N_TERM (currently no explicit support in OpenMS for protein C-term and protein N-term)
-        const ResidueModification::TermSpecificity& term_spec = v->getTermSpecificity();
-        bool is_compatible(false);
-        if (term_spec == ResidueModification::ANYWHERE)
-        {
-          is_compatible = true;
-        }
-        else if (term_spec == ResidueModification::C_TERM && residue_index == (peptide.size() - 1))
-        {
-          is_compatible = true;
-        }
-        else if (term_spec == ResidueModification::N_TERM && residue_index == 0)
-        {
-          is_compatible = true;
-        }
+        const ResidueModification::TermSpecificity term_spec = v->getTermSpecificity();
+        const bool is_compatible = term_spec == ResidueModification::ANYWHERE
+          || (term_spec == ResidueModification::C_TERM && residue_index == (peptide.size() - 1))
+          || (term_spec == ResidueModification::N_TERM && residue_index == 0);
 
-        // residue modification an be placed at current position? Then generate modified peptide.
+        // residue modification can be placed at current position? Then generate modified peptide.
         if (is_compatible)
         {
           AASequence new_peptide = peptide;
@@ -333,7 +317,7 @@ namespace OpenMS
     {
       original_sequences.insert(original_sequences.end(),original_sequences.begin(), original_sequences.begin()+end);
     }
-    for (Size cnt(0); cnt < mods.size(); ++cnt) // apply first mod later
+    for (Size cnt(0); cnt < mods.size(); ++cnt)
     {
       for (Size i(0); i < end; i++)
       {
