@@ -242,10 +242,42 @@ namespace OpenMS
   //--------------------------------------------------------------------
   DataValue& DataValue::operator=(const DataValue& p)
   {
-    if (this != &p)
+    // Check for self-assignment
+    if (this == &p)
     {
-      *this = DataValue(p);
+      return *this;
     }
+
+    // clean up
+    clear_();
+
+    // assign
+    if (p.value_type_ == STRING_LIST)
+    {
+      data_.str_list_ = new StringList(*(p.data_.str_list_));
+    }
+    else if (p.value_type_ == STRING_VALUE)
+    {
+      data_.str_ = new std::string(*(p.data_.str_));
+    }
+    else if (p.value_type_ == INT_LIST)
+    {
+      data_.int_list_ = new IntList(*(p.data_.int_list_));
+    }
+    else if (p.value_type_ == DOUBLE_LIST)
+    {
+      data_.dou_list_ = new DoubleList(*(p.data_.dou_list_));
+    }
+    else
+    {
+      data_ = p.data_;
+    }
+
+    // copy type
+    value_type_ = p.value_type_;
+    unit_type_ = p.unit_type_;
+    unit_ = p.unit_;
+
     return *this;
   }
 
@@ -306,57 +338,90 @@ namespace OpenMS
 
   DataValue& DataValue::operator=(const long double arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.dou_ = arg;
+    value_type_ = DOUBLE_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const double arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.dou_ = arg;
+    value_type_ = DOUBLE_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const float arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.dou_ = arg;
+    value_type_ = DOUBLE_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const short int arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.ssize_ = arg;
+    value_type_ = INT_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const unsigned short int arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.ssize_ = arg;
+    value_type_ = INT_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const int arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.ssize_ = arg;
+    value_type_ = INT_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const unsigned arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.ssize_ = arg;
+    value_type_ = INT_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const long int arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.ssize_ = arg;
+    value_type_ = INT_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const unsigned long arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.ssize_ = arg;
+    value_type_ = INT_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const long long arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.ssize_ = arg;
+    value_type_ = INT_VALUE;
+    return *this;
   }
 
   DataValue& DataValue::operator=(const unsigned long long arg)
   {
-    return *this = DataValue(arg);
+    clear_();
+    data_.ssize_ = arg;
+    value_type_ = INT_VALUE;
+    return *this;
   }
 
   //---------------------------------------------------------------------------

@@ -197,7 +197,11 @@ public:
   /// Spatially (geometrically) greater or equal operator. All coordinates must be ">=".
   bool spatiallyGreaterEqual(const DPosition& point) const
   {
-    return point.spatiallyLessEqual(*this);
+    for (Size i = 0; i < D; i++)
+    {
+      if (coordinate_[i] < point.coordinate_[i]) return false;
+    }
+    return true;
   }
 
   /// Lexicographical greater than operator.
