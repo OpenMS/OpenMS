@@ -2109,6 +2109,9 @@ set_tests_properties("TOPP_IDFilter_best_n_peptides_out" PROPERTIES DEPENDS "TOP
 add_test("TOPP_IDFilter_random" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_subset_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_random_output.tmp.idXML -best:spectrum_per_peptide sequence -random:n_spectra 10 -random:seed 42)
 add_test("TOPP_IDFilter_random_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_random_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_random_output.idXML )
 set_tests_properties("TOPP_IDFilter_random_out" PROPERTIES DEPENDS "TOPP_IDFilter_random")
+add_test("TOPP_IDFilter_random_metavalue" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_random_metavalue_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_random_metavalue_output.tmp.idXML -random:n_spectra 1 -random:seed 1 -remove_peptide_hits_by_metavalue quality gt 1)
+add_test("TOPP_IDFilter_random_metavalue_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_random_metavalue_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_random_metavalue_output.idXML )
+set_tests_properties("TOPP_IDFilter_random_metavalue_out" PROPERTIES DEPENDS "TOPP_IDFilter_random_metavalue")
 
 #-----------------------------------------------------------------------------
 # MapAlignerPoseClustering tests

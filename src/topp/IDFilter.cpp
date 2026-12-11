@@ -227,7 +227,7 @@ protected:
 
 
     registerTOPPSubsection_("random", "Random subsampling of spectra");
-    registerIntOption_("random:n_spectra", "<integer>", 0, "Keep only 'n' spectra (i.e., PeptideIdentifications) with peptide hits, drawn at random (for n > 0). Applied after the other peptide filters, but before 'remove_decoys' and 'delete_unreferenced_peptide_hits', which can remove some of the drawn spectra. Combine with 'best:spectrum_per_peptide' to draw spectra of different peptides.", false);
+    registerIntOption_("random:n_spectra", "<integer>", 0, "Keep only 'n' spectra (i.e., PeptideIdentifications) with peptide hits, drawn at random (for n > 0). Applied after all filters on peptide hits (including 'remove_decoys' and 'remove_peptide_hits_by_metavalue'); only 'delete_unreferenced_peptide_hits' can remove some of the drawn spectra afterwards. Combine with 'best:spectrum_per_peptide' to draw spectra of different peptides.", false);
     setMinInt_("random:n_spectra", 0);
     registerIntOption_("random:seed", "<integer>", 0, "Seed for 'random:n_spectra'. The same seed and input give the same selection on every platform.", false);
 
@@ -675,28 +675,6 @@ protected:
       IDFilter::filterPeptidesByMZError(peptides, mz_error, unit_ppm);
     }
 
-    // after the peptide filters (but before the protein-dependent ones): draw from the spectra that pass them
-    const Size random_n_spectra = getIntOption_("random:n_spectra");
-    if (random_n_spectra > 0)
-    {
-      OPENMS_LOG_INFO << "Keeping " << random_n_spectra << " random spectra..." << endl;
-      std::vector<Size> chosen; // indices of spectra with hits
-      for (Size i = 0; i < peptides.size(); ++i)
-      {
-        if (!peptides[i].getHits().empty()) chosen.push_back(i);
-      }
-      if (chosen.size() > random_n_spectra)
-      {
-        Math::RandomShuffler shuffler(getIntOption_("random:seed"));
-        shuffler.portable_random_shuffle(chosen.begin(), chosen.end());
-        chosen.resize(random_n_spectra);
-        std::sort(chosen.begin(), chosen.end()); // keep the input order
-      }
-      PeptideIdentificationList kept;
-      kept.reserve(chosen.size());
-      for (Size i : chosen) kept.push_back(std::move(peptides[i]));
-      std::swap(peptides, kept);
-    }
 
 
     // Filtering protein identifications according to set criteria
@@ -809,6 +787,29 @@ protected:
       OPENMS_LOG_INFO << "Removing decoy hits..." << endl;
       IDFilter::removeDecoyHits(peptides);
       IDFilter::removeDecoyHits(proteins);
+    }
+
+    // after all filters on peptide hits: draw only from spectra that pass them
+    const Size random_n_spectra = getIntOption_("random:n_spectra");
+    if (random_n_spectra > 0)
+    {
+      OPENMS_LOG_INFO << "Keeping " << random_n_spectra << " random spectra..." << endl;
+      std::vector<Size> chosen; // indices of spectra with hits
+      for (Size i = 0; i < peptides.size(); ++i)
+      {
+        if (!peptides[i].getHits().empty()) chosen.push_back(i);
+      }
+      if (chosen.size() > random_n_spectra)
+      {
+        Math::RandomShuffler shuffler(getIntOption_("random:seed"));
+        shuffler.portable_random_shuffle(chosen.begin(), chosen.end());
+        chosen.resize(random_n_spectra);
+        std::sort(chosen.begin(), chosen.end()); // keep the input order
+      }
+      PeptideIdentificationList kept;
+      kept.reserve(chosen.size());
+      for (Size i : chosen) kept.push_back(std::move(peptides[i]));
+      std::swap(peptides, kept);
     }
 
     // Clean-up:
