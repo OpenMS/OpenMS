@@ -289,9 +289,9 @@ public:
     inline bool chromatogramIdsMatch() const
     {
       return std::ranges::all_of(chromatogram_map_, [this](const auto& entry)
-               { return chromatograms_[entry.second].getNativeID() == entry.first; })
+               { return getChromatogram(entry.first).getNativeID() == entry.first; })
           && std::ranges::all_of(precursor_chromatogram_map_, [this](const auto& entry)
-               { return precursor_chromatograms_[entry.second].getNativeID() == entry.first; });
+               { return getPrecursorChromatogram(entry.first).getNativeID() == entry.first; });
     }
 
     void getLibraryIntensity(std::vector<double> & result) const
