@@ -18,6 +18,8 @@
 #include <unsupported/Eigen/FFT>
 
 #include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/CONCEPT/Macros.h>
 #include <OpenMS/MATH/MISC/CubicSpline2d.h>
 #include <OpenMS/MATH/STATISTICS/KernelDensityEstimation.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
@@ -239,6 +241,7 @@ namespace OpenMS
 
       // multiply by Silverman kernel FFT (both have length M)
       const std::vector<double> K = KernelDensityEstimation::silvermanKernelFFT(bw, M, RANGE);
+      OPENMS_PRECONDITION(K.size() == Y.size(), "gridKdeFFT: internal size mismatch")
       for (std::size_t i = 0; i < M; ++i) Y[i] *= K[i];
 
       // inverse

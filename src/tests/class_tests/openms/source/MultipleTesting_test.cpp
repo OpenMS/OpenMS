@@ -350,7 +350,7 @@ START_SECTION("edge cases: ties, single lambda, integral PEPs, NaN and ties in l
   TEST_REAL_SIMILAR(single.pi0, 0.9375)
   TEST_EQUAL(single.pi0_lambda.size(), 1)
   TEST_REAL_SIMILAR(single.pi0_lambda[0], 0.9375)
-  TEST_EQUAL(single.pi0_smooth, false)
+  TEST_FALSE(single.pi0_smooth)
   auto single_clamped = MultipleTesting::pi0Est(std::vector<double>{0.1, 0.6, 0.7, 0.9}, std::vector<double>{0.5});
   TEST_EQUAL(single_clamped.pi0, 1.0)
   TEST_EQUAL(single_clamped.pi0_lambda[0], 1.0)
@@ -363,13 +363,13 @@ START_SECTION("edge cases: ties, single lambda, integral PEPs, NaN and ties in l
   {
     auto lf = MultipleTesting::lfdr(pv, 0.8, true, true, transf);
     TEST_EQUAL(lf.size(), pv.size())
-    TEST_EQUAL(std::isnan(lf[2]), true)
+    TEST_TRUE(std::isnan(lf[2]))
     TEST_EQUAL(lf[0], lf[3])
     TEST_EQUAL(lf[1], lf[6])
     std::vector<std::size_t> idx;
     for (std::size_t i = 0; i < pv.size(); ++i) if (i != 2) idx.push_back(i);
     std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) { return pv[a] < pv[b]; });
-    for (std::size_t k = 1; k < idx.size(); ++k) { TEST_EQUAL(lf[idx[k - 1]] <= lf[idx[k]], true) }
+    for (std::size_t k = 1; k < idx.size(); ++k) { TEST_TRUE(lf[idx[k - 1]] <= lf[idx[k]]) }
   }
 }
 END_SECTION

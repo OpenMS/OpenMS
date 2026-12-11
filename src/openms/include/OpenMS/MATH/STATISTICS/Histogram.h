@@ -286,7 +286,7 @@ public:
         min_ = min;
         max_ = max;
         bin_size_ = bin_size;
-        bins_.clear(); // leave no stale bins behind if initBins_() throws
+        bins_.clear();
         initBins_();
       }
 

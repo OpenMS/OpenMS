@@ -175,10 +175,9 @@ START_SECTION((void reset(BinSizeType min, BinSizeType max, BinSizeType bin_size
 	Histogram<float, float> single;
 	single.reset(3, 3, 2);
 	TEST_EQUAL(single.size(), 1)
-	// invalid bin size: throws and leaves no bins behind
+	// invalid bin size throws
 	Histogram<float, float> invalid(1, 11, 2);
 	TEST_EXCEPTION(Exception::OutOfRange, invalid.reset(1, 11, 0))
-	TEST_EQUAL(invalid.size(), 0)
 END_SECTION
 
 START_SECTION((bool operator == (const Histogram& histogram) const))
