@@ -300,7 +300,9 @@ START_SECTION((static bool useOriginalPeaks(MSExperiment& searched, MSExperiment
     // two searched spectra naming the same original (renewed IDs, and kept ones)
     for (bool renew : {true, false})
     {
-      const std::vector<std::string> ids{"scan=1", "scan=2", "scan=3"};
+      // the writer renews the IDs only if one has no '='
+      const std::vector<std::string> ids = renew ? std::vector<std::string>{"1", "2", "3"}
+                                                 : std::vector<std::string>{"scan=1", "scan=2", "scan=3"};
       MSExperiment searched = recalibrated(ids, renew);
       searched[2] = searched[1]; // the same native ID, MS level and retention time
       const MSExperiment searched_copy = searched;
