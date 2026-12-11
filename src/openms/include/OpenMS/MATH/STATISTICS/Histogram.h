@@ -326,7 +326,7 @@ public:
       /// Transforms the bin values with f(x)=multiplier*log(x+1)
       void applyLogTransformation(BinSizeType multiplier)
       {
-        for (ValueType& bin : bins_)
+        for (auto&& bin : bins_) // auto&& also binds std::vector<bool> proxies
         {
           bin = (ValueType)(multiplier * log((BinSizeType)(bin + 1.0f)));
         }
