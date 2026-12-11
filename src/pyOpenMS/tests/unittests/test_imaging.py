@@ -360,6 +360,10 @@ def test_ms_imaging_geometry_positions_are_named_tuples():
     assert (f.x, f.y, f.z) == (7, 7, 1)
     assert geom.toPixel(x=f.x, y=f.y, z=f.z) == p
     assert geom.getPixelOfSpectrum(0) is None
+    with pytest.raises(IndexError, match=r"pixel \(3, 1\) is outside the raster of size 3 x 2"):
+        geom.toFile(x=3, y=1)
+    with pytest.raises(IndexError, match=r"pixel \(2, 2\) is outside the raster of size 3 x 2"):
+        geom.toFile(x=2, y=2)
 
 
 def test_ms_imaging_geometry_positional_position_raises():
