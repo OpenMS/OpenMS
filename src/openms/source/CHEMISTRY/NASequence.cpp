@@ -202,9 +202,10 @@ namespace OpenMS
     }
 
     const EmpiricalFormula charged_form = our_form + (H_form * charge);
-    // phosphorothioate correction for c/d ions (thiolated linkage after the last nucleotide) and w/x ions (thiolated 5' end)
-    const EmpiricalFormula five_prime_thio = hasThiolLinkage(seq_.back()) ? thio_correction : EmpiricalFormula();
-    const EmpiricalFormula three_prime_thio = (local_five_prime == thiophosphate_form) ? thio_correction : EmpiricalFormula();
+    // phosphorothioate corrections, evaluated only for the ion types that need them:
+    // c/d ions: thiolated linkage after the last nucleotide; w/x ions: thiolated 5' end
+    const auto five_prime_thio = [&]() { return hasThiolLinkage(seq_.back()) ? thio_correction : EmpiricalFormula(); };
+    const auto three_prime_thio = [&]() { return (local_five_prime == thiophosphate_form) ? thio_correction : EmpiricalFormula(); };
 
     switch (type)
     {
@@ -221,16 +222,16 @@ namespace OpenMS
         return charged_form + local_five_prime + b_ion_to_full;
 
       case CIon:
-        return charged_form + local_five_prime + c_ion_to_full + five_prime_thio;
+        return charged_form + local_five_prime + c_ion_to_full + five_prime_thio();
 
       case DIon:
-        return charged_form + local_five_prime + d_ion_to_full + five_prime_thio;
+        return charged_form + local_five_prime + d_ion_to_full + five_prime_thio();
 
       case WIon:
-        return charged_form + local_three_prime + d_ion_to_full + three_prime_thio;
+        return charged_form + local_three_prime + d_ion_to_full + three_prime_thio();
 
       case XIon:
-        return charged_form + local_three_prime + c_ion_to_full + three_prime_thio;
+        return charged_form + local_three_prime + c_ion_to_full + three_prime_thio();
 
       case YIon:
         return charged_form + local_three_prime + b_ion_to_full;

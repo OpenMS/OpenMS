@@ -408,11 +408,15 @@ namespace OpenMS
       }
 
       NASequence rna = NASequence::fromString(parent_ref->sequence);
-      vector<DigestionProduct> products;
-      digest(rna, products, min_length, max_length);
+      // build and register one fragment at a time: collecting all products first
+      // (e.g. via digest(rna, products, ...)) needs memory cubic in the sequence length for unspecific cleavage
+      vector<pair<Size, Size>> positions =
+          getFragmentPositions_(rna, min_length, max_length);
 
-      for (const auto& [fragment, pos] : products)
+      for (const auto& pos : positions)
       {
+        NASequence fragment = rna.getSubsequence(pos.first, pos.second);
+        applyTerminalGains_(fragment, pos, rna.size());
         IdentificationData::IdentifiedOligo oligo(fragment);
         Size end_pos = pos.first + pos.second; // past-the-end position!
         IdentificationData::ParentMatch match(pos.first, end_pos - 1);
