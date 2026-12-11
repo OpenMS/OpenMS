@@ -61,7 +61,7 @@ namespace Internal
       std::vector<typename PeakContainerT::PeakType> resampled_peak_container;
       populateRaster(resampled_peak_container, start_pos, end_pos, number_resampled_points);
 
-      raster(container.begin(), container.end(), resampled_peak_container.begin(), resampled_peak_container.end());
+      raster(first, last, resampled_peak_container.begin(), resampled_peak_container.end());
 
       container.swap(resampled_peak_container);
     }
@@ -105,12 +105,15 @@ namespace Internal
         // if we have the last datapoint we break
         if ((resampled_begin + 1) == resampled_end) { break; }
 
-        double dist_left = fabs(raw_it->getPos() - resampled_begin->getPos());
-        double dist_right = fabs(raw_it->getPos() - (resampled_begin + 1)->getPos());
+        const double raw_pos = raw_it->getPos();
+        const double raw_intensity = raw_it->getIntensity();
+        const double dist_left = fabs(raw_pos - resampled_begin->getPos());
+        const double dist_right = fabs(raw_pos - (resampled_begin + 1)->getPos());
+        const double dist_sum = dist_left + dist_right;
 
         // distribute the intensity of the raw point according to the distance to resample_it and resample_it+1
-        resampled_begin->setIntensity(resampled_begin->getIntensity() + raw_it->getIntensity() * dist_right / (dist_left + dist_right));
-        (resampled_begin + 1)->setIntensity((resampled_begin + 1)->getIntensity() + raw_it->getIntensity() * dist_left / (dist_left + dist_right));
+        resampled_begin->setIntensity(resampled_begin->getIntensity() + raw_intensity * dist_right / dist_sum);
+        (resampled_begin + 1)->setIntensity((resampled_begin + 1)->getIntensity() + raw_intensity * dist_left / dist_sum);
 
         raw_it++;
       }
@@ -137,11 +140,9 @@ namespace Internal
       {
         // generate the resampled peaks at positions origin+i*spacing_
         resampled_peak_container.resize(number_resampled_points);
-        typename std::vector<PeakType>::iterator it = resampled_peak_container.begin();
         for (int i = 0; i < number_resampled_points; ++i)
         {
-          it->setPos(start_pos + i * spacing_);
-          ++it;
+          resampled_peak_container[i].setPos(start_pos + i * spacing_);
         }
       }
       else
@@ -172,19 +173,19 @@ namespace Internal
     {
       // ppm_ spacing is relative (parts-per-million) and cannot be compared
       // directly against the absolute neighbour distance computed below.
-      if (ppm_) return;
+      // The scan below only feeds the warning, so skip it entirely when suppressed.
+      if (ppm_ || suppress_resampling_spacing_warning.load()) return;
       if (it == end || std::next(it) == end) return;
       double min_dist = std::numeric_limits<double>::infinity();
-      double current_dist {};
 
       while (std::next(it) != end)
       {
-        current_dist = (access(std::next(it)) - access(it));
+        const double current_dist = access(std::next(it)) - access(it);
         if (min_dist > current_dist) min_dist = current_dist;
         ++it;
       }
 
-      if (spacing_ < min_dist && ! suppress_resampling_spacing_warning.load())
+      if (spacing_ < min_dist)
       {
         OPENMS_LOG_WARN << "Resampling spacing (" << spacing_ << ") is smaller than the smallest distance between data points (" << min_dist
                         << "). This approximates the detector dead time and may produce spurious peaks.\n";
