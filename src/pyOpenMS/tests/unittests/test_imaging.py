@@ -317,3 +317,58 @@ def test_ms_imaging_experiment_extract_region():
 
     with pytest.raises(Exception):
         mie.extractIonImage(500.0, 200.0, 99)   # unknown region id
+
+def test_ms_imaging_geometry_from_pixels_find_round_trip():
+    from pyopenms import MSImagingGeometry
+
+    x = np.array([2, 0, 1])
+    y = np.array([0, 1, 1])
+    k = np.array([7, 3, 5])
+    geom = MSImagingGeometry.fromPixels(x, y, k, pixel_size=(10.0, 10.0, "micrometer"))
+    for xi, yi, ki in zip(x, y, k):
+        assert geom.find(x=int(xi), y=int(yi)) == ki
+    assert geom.find(x=1, y=0) is None  # empty cell
+    assert geom.find(x=9, y=9) is None  # outside the raster
+    assert geom.find(x=-1, y=0) is None  # outside the raster, negative
+    assert geom.find(x=0, y=-1) is None
+
+    sized = MSImagingGeometry.fromPixels(x, y, k, width=5, height=4)
+    assert (sized.getWidth(), sized.getHeight()) == (5, 4)
+    assert sized.find(x=1, y=1) == 5
+    with pytest.raises(ValueError):
+        MSImagingGeometry.fromPixels(x, y, k, width=5)
+    with pytest.raises(ValueError):
+        MSImagingGeometry.fromPixels(x, y, k, height=4)
+    with pytest.raises(TypeError):
+        MSImagingGeometry.fromPixels(np.array([1.9, 0.0, 1.0]), y, k)
+
+    stamp = sized.getRasterStamp()
+    same = MSImagingGeometry.fromPixels(x, y, k, width=5, height=4).getRasterStamp()
+    assert stamp == same
+    assert hash(stamp) == hash(same)
+    assert (stamp == None) is False
+
+
+def test_ms_imaging_geometry_positions_are_named_tuples():
+    from pyopenms import MSImagingGeometry
+
+    geom = MSImagingGeometry.fromPixels(np.array([2]), np.array([1]), np.array([4]), file_origin=(5, 6, 1))
+    p = geom.getPixelOfSpectrum(4)
+    assert (p.x, p.y) == (2, 1)
+    assert p == (2, 1)
+    f = geom.toFile(x=2, y=1)
+    assert (f.x, f.y, f.z) == (7, 7, 1)
+    assert geom.toPixel(x=f.x, y=f.y, z=f.z) == p
+    assert geom.getPixelOfSpectrum(0) is None
+
+
+def test_ms_imaging_geometry_positional_position_raises():
+    from pyopenms import MSImagingGeometry
+
+    geom = MSImagingGeometry.fromPixels(np.array([0]), np.array([0]), np.array([0]))
+    with pytest.raises(TypeError):
+        geom.find(0, 0)
+    with pytest.raises(TypeError):
+        geom.toFile(0, 0)
+    with pytest.raises(TypeError):
+        geom.toPixel(1, 1, 1)
