@@ -14,7 +14,6 @@
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
-#include <OpenMS/KERNEL/OnDiscImzMLExperiment.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/Peak1D.h>
@@ -307,7 +306,7 @@ namespace
   }
 
   /// Mark the binaryDataArray that carries @p accession as zlib-compressed with
-  /// IMS:1000103 length 0, so OnDisc must reject it even though there is no payload.
+  /// IMS:1000103 length 0, so the decoder must reject it even though there is no payload.
   bool makeNamedAuxCompressedAndEmpty_(const std::string& imzml_path, const std::string& accession)
   {
     std::ifstream in(imzml_path.c_str());
@@ -389,153 +388,21 @@ START_SECTION(void load(const std::string& filename, MSExperiment& exp))
 END_SECTION
 
 
-START_SECTION(OnDiscImzMLExperiment random access)
-{
-  OnDiscImzMLExperiment od;
-  od.open(imzml_path);
-
-  TEST_EQUAL(od.getNrSpectra() > 0, true)
-
-  if (od.getNrSpectra() > 0)
-  {
-    MSSpectrum s = od.getSpectrum(0);
-    TEST_EQUAL(s.size() > 0, true)
-
-    const auto& e0 = od.getIndex(0);
-    MSSpectrum sc = od.getSpectrumAtCoord(e0.x, e0.y, e0.z);
-    TEST_EQUAL(sc.size() > 0, true)
-  }
-}
-END_SECTION
-
-
-START_SECTION(const MSImagingGeometry& getGeometry() const)
-{
-  OnDiscImzMLExperiment od;
-  od.open(imzml_path);
-
-  const MSImagingGeometry& geom = od.getGeometry();
-  // The on-disc geometry must match the dataset grid and (for an all-z==1 fixture)
-  // map every spectrum to a pixel.
-  TEST_EQUAL(geom.getWidth(), od.gridWidth())
-  TEST_EQUAL(geom.getHeight(), od.gridHeight())
-  TEST_EQUAL(geom.getNumberOfPixels(), od.getNrSpectra())
-
-  // The 0-based geometry lookup must agree with the 1-based getSpectrumAtCoord().
-  const auto& e0 = od.getIndex(0);
-  TEST_EQUAL(geom.hasPixel(e0.x - 1, e0.y - 1), true)
-  TEST_EQUAL(geom.getSpectrumIndex(e0.x - 1, e0.y - 1), 0)
-}
-END_SECTION
-
-
-START_SECTION([EXTRA] OnDiscImzMLExperiment::open resets the geometry in place)
-{
-  // A geometry reference taken before a re-open must stay valid and describe the re-opened dataset.
-  OnDiscImzMLExperiment od;
-  od.open(imzml_path);
-  MSImagingGeometry& geom = od.getGeometry();
-  const Size n_pixels = geom.getNumberOfPixels();
-  geom.addRegion(MSImagingRegion::rectangle(1, "roi", 0, 0, 0, 0));
-  TEST_EQUAL(od.getGeometry().getNumberOfRegions(), 1)
-
-  od.open(imzml_path);
-  TEST_EQUAL(&od.getGeometry() == &geom, true)
-  TEST_EQUAL(geom.getNumberOfPixels(), n_pixels)
-  TEST_EQUAL(geom.getNumberOfRegions(), 0) // user regions belong to the previous open()
-
-  od.close();
-  TEST_EQUAL(&od.getGeometry() == &geom, true)
-  TEST_EQUAL(geom.getNumberOfPixels(), 0)
-}
-END_SECTION
-
-
-START_SECTION([EXTRA] OnDiscImzMLExperiment::open leaves the object closed and empty when it fails)
-{
-  OnDiscImzMLExperiment od;
-  od.open(imzml_path);
-  const MSImagingGeometry& geom = od.getGeometry();
-  TEST_EQUAL(od.getNrSpectra() > 0, true)
-
-  TEST_EXCEPTION(Exception::FileNotFound, od.open(imzml_path, "/nonexistent/missing.ibd"))
-  TEST_EQUAL(od.isOpen(), false)
-  TEST_EQUAL(od.getNrSpectra(), 0)
-  TEST_EQUAL(&od.getGeometry() == &geom, true)
-  TEST_EQUAL(geom.getNumberOfPixels(), 0)
-}
-END_SECTION
-
-
 START_SECTION(IonImage extractIonImage(double mz, double tolerance_ppm) const)
 {
-  // The on-disc extraction must match the in-memory MSImagingExperiment path bit-for-bit:
-  // both walk the same shared geometry and sum the same decoded peaks, the on-disc path just
-  // reads each pixel's spectrum from the .ibd lazily instead of holding the dataset in memory.
+  // In-memory half; the comparison with the on-disc extraction returns with the on-disc class (step 4).
   MSImagingExperiment img;
   ImzMLFile().load(imzml_path, img);
 
-  OnDiscImzMLExperiment od;
-  od.open(imzml_path);
-
-  // Pick a real m/z present in the data (first peak of pixel 0) and a wide tolerance window.
-  const MSSpectrum first = od.getSpectrum(0);
+  // Pick a real m/z present in the data (first peak of spectrum 0) and a wide tolerance window.
+  const MSSpectrum& first = img.getMSExperiment()[0];
   TEST_EQUAL(first.empty(), false)
   const double mz = first[0].getMZ();
   const double tol_ppm = 1000.0;
 
   IonImage mem = img.extractIonImage(mz, tol_ppm);
-  IonImage disc = od.extractIonImage(mz, tol_ppm);
-
-  TEST_EQUAL(disc.getWidth(), mem.getWidth())
-  TEST_EQUAL(disc.getHeight(), mem.getHeight())
-
-  bool masks_match = true;
-  for (UInt y = 0; y < mem.getHeight(); ++y)
-  {
-    for (UInt x = 0; x < mem.getWidth(); ++x)
-    {
-      if (mem.hasPixel(x, y) != disc.hasPixel(x, y))
-      {
-        masks_match = false;
-      }
-      if (mem.hasPixel(x, y) && disc.hasPixel(x, y))
-      {
-        TEST_REAL_SIMILAR(disc.getIntensity(x, y), mem.getIntensity(x, y))
-      }
-    }
-  }
-  TEST_EQUAL(masks_match, true)
-
-  // Invalid arguments must throw.
-  TEST_EXCEPTION(Exception::InvalidValue, od.extractIonImage(-1.0, tol_ppm))
-  TEST_EXCEPTION(Exception::InvalidValue, od.extractIonImage(mz, -1.0))
-}
-END_SECTION
-
-
-START_SECTION([EXTRA] OnDiscImzMLExperiment::open honours an explicit .ibd path override)
-{
-  // Copy the processed .imzML to a temp path whose *inferred* .ibd does NOT exist, then
-  // open() pointing at the real .ibd via the override. This fails unless the override is
-  // threaded through to the index load + UUID check (regression guard for the case where
-  // the inferred sibling is missing/stale and the override is the file actually read).
-  std::string tmp_imzml;
-  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML")
-  {
-    std::ifstream src(imzml_processed_path.c_str(), std::ios::binary);
-    std::ofstream dst(tmp_imzml.c_str(), std::ios::binary);
-    dst << src.rdbuf();
-  }
-  const std::string real_ibd = imzml_processed_path.substr(0, imzml_processed_path.size() - 6) + ".ibd";
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml, real_ibd);
-  TEST_EQUAL(od.getNrSpectra() > 0, true)
-  if (od.getNrSpectra() > 0)
-  {
-    TEST_EQUAL(od.getSpectrum(0).size() > 0, true)
-  }
+  TEST_EQUAL(mem.getWidth(), img.getGeometry().getRasterStamp().width)
+  TEST_EQUAL(mem.getHeight(), img.getGeometry().getRasterStamp().height)
 }
 END_SECTION
 
@@ -693,58 +560,6 @@ START_SECTION(void load(const std::string& filename, MSImagingExperiment& exp))
   {
     TEST_EQUAL(imaging.getSpectrum(2, 2).size() > 0, true)
   }
-}
-END_SECTION
-
-
-START_SECTION(void buildImagingGeometry(const MSExperiment& exp, MSImagingGeometry& geom))
-{
-  MSExperiment exp = loadImzMLExperiment_(imzml_path);
-
-  MSImagingGeometry geom;
-  ImzMLFile::buildImagingGeometry(exp, geom);
-  TEST_EQUAL(geom.getNumberOfPixels(), exp.getNrSpectra())
-  if (geom.getNumberOfPixels() > 0)
-  {
-    TEST_EQUAL(geom.getSpectrumIndex(0, 0), 0)
-  }
-
-  // only pixel size x known: x is kept, y stays unknown
-  exp.removeMetaValue("imzml:pixel_size_y");
-  ImzMLFile::buildImagingGeometry(exp, geom);
-  TEST_REAL_SIMILAR(geom.getPixelSizeX(), 100.0)
-  TEST_REAL_SIMILAR(geom.getPixelSizeY(), -1.0)
-}
-END_SECTION
-
-
-START_SECTION(static void buildImagingGeometry(const std::vector<ImzMLSpectrumIndex>& index, const ImzMLMeta& meta, MSImagingGeometry& geom))
-{
-  // Source-of-truth builder: geometry is derived straight from a parsed index with NO
-  // MSExperiment and NO imzml:* MetaValues anywhere (as the loaders now use it).
-  std::vector<ImzMLSpectrumIndex> index(4);
-  index[0].x = 1; index[0].y = 1; // 1-based imzML coords
-  index[1].x = 2; index[1].y = 1;
-  index[2].x = 1; index[2].y = 2;
-  index[3].x = 2; index[3].y = 2;
-
-  ImzMLMeta meta;
-  meta.max_count_x = 2;
-  meta.max_count_y = 2;
-  meta.pixel_size_x = 25.0;
-  meta.pixel_size_y = 25.0;
-
-  MSImagingGeometry geom;
-  ImzMLFile::buildImagingGeometry(index, meta, geom);
-
-  TEST_EQUAL(geom.getNumberOfPixels(), 4)
-  TEST_EQUAL(geom.getWidth(), 2)
-  TEST_EQUAL(geom.getHeight(), 2)
-  TEST_REAL_SIMILAR(geom.getPixelSizeX(), 25.0)
-  TEST_EQUAL(geom.hasPixel(0, 0), true) // (1,1) -> (0,0)
-  TEST_EQUAL(geom.getSpectrumIndex(0, 0), 0)
-  TEST_EQUAL(geom.hasPixel(1, 1), true) // (2,2) -> (1,1)
-  TEST_EQUAL(geom.getSpectrumIndex(1, 1), 3)
 }
 END_SECTION
 
@@ -1016,52 +831,6 @@ START_SECTION(void store round-trip FloatDataArray ion mobility and non-standard
   TEST_TRUE(im_unit == DriftTimeUnit::VSSC)
   TEST_TRUE(fda[im_idx].metaValueExists("unit_accession"))
   TEST_EQUAL(OpenMS::StringConversions::toString(fda[im_idx].getMetaValue("unit_accession")), std::string("MS:1002814"))
-
-  // On-disc path must expose the same IM + custom FloatDataArrays (index + lazy decode).
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_EQUAL(od.getNrSpectra(), 1)
-  TEST_EQUAL(od.getIndex(0).aux.size(), 2)
-  TEST_FALSE(od.getIndex(0).mz_compressed)
-  TEST_FALSE(od.getIndex(0).int_compressed)
-  MSSpectrum od_spec = od.getSpectrum(0);
-  TEST_TRUE(od_spec.containsIMData())
-  TEST_TRUE(od_spec.getIMPeakType() == IMPeakType::IM_PROFILE)
-  TEST_EQUAL(od_spec.getFloatDataArrays().size(), 2)
-  const auto& od_fda = od_spec.getFloatDataArrays();
-  Size od_im_idx = od_fda.size();
-  Size od_custom_idx = od_fda.size();
-  for (Size i = 0; i < od_fda.size(); ++i)
-  {
-    if (od_fda[i].getName() == "mean inverse reduced ion mobility array")
-    {
-      od_im_idx = i;
-    }
-    if (od_fda[i].getName() == "my custom SNR")
-    {
-      od_custom_idx = i;
-    }
-  }
-  TEST_NOT_EQUAL(od_im_idx, od_fda.size())
-  TEST_NOT_EQUAL(od_custom_idx, od_fda.size())
-  TEST_EQUAL(od_fda[od_im_idx].size(), 2)
-  TEST_REAL_SIMILAR(od_fda[od_im_idx][0], 0.85)
-  TEST_REAL_SIMILAR(od_fda[od_im_idx][1], 1.15)
-  TEST_EQUAL(od_fda[od_custom_idx].size(), 2)
-  TEST_REAL_SIMILAR(od_fda[od_custom_idx][0], 3.0)
-  TEST_REAL_SIMILAR(od_fda[od_custom_idx][1], 4.5)
-  TEST_TRUE(od_fda[od_im_idx].metaValueExists("unit_accession"))
-  TEST_EQUAL(OpenMS::StringConversions::toString(od_fda[od_im_idx].getMetaValue("unit_accession")), std::string("MS:1002814"))
-  bool found_im_unit = false;
-  for (const auto& a : od.getIndex(0).aux)
-  {
-    if (a.name == "mean inverse reduced ion mobility array")
-    {
-      TEST_EQUAL(a.unit_accession, std::string("MS:1002814"))
-      found_im_unit = true;
-    }
-  }
-  TEST_TRUE(found_im_unit)
 }
 END_SECTION
 
@@ -1166,24 +935,7 @@ START_SECTION(void store rejects incompatible continuous mode)
 END_SECTION
 
 
-START_SECTION(void buildImagingGeometry tolerates duplicate pixels by default)
-{
-  // Must agree with the loaders: an experiment that loaded fine cannot fail here.
-  MSExperiment exp;
-  exp.addSpectrum(makePixelSpectrum_(1, 1, 100.0, 1000.0));
-  exp.addSpectrum(makePixelSpectrum_(1, 1, 101.0, 900.0));
-  exp.addSpectrum(makePixelSpectrum_(2, 1, 102.0, 800.0));
-
-  MSImagingGeometry geom;
-  ImzMLFile::buildImagingGeometry(exp, geom);
-  TEST_EQUAL(geom.getNumberOfPixels(), 2u)
-  TEST_EQUAL(geom.getSpectrumIndex(0, 0), 0u) // first spectrum keeps the shared pixel
-  TEST_EQUAL(geom.getSpectrumIndex(1, 0), 2u)
-}
-END_SECTION
-
-
-START_SECTION(void load and OnDisc reject zlib-compressed external m/z and intensity)
+START_SECTION(void load rejects zlib-compressed external m/z and intensity)
 {
   MSExperiment exp;
   exp.addSpectrum(makePixelSpectrum_(1, 1, 100.0, 1000.0));
@@ -1196,13 +948,6 @@ START_SECTION(void load and OnDisc reject zlib-compressed external m/z and inten
 
   MSImagingExperiment img;
   TEST_EXCEPTION(Exception::ParseError, f.load(tmp_imzml, img))
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_TRUE(od.getIndex(0).mz_compressed)
-  TEST_TRUE(od.getIndex(0).int_compressed)
-  TEST_EXCEPTION(Exception::ParseError, od.getSpectrum(0))
-  od.close();
 
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
@@ -1252,34 +997,6 @@ START_SECTION(void store writes a single allowed unit for PSI-MS aux arrays)
 END_SECTION
 
 
-START_SECTION(OnDiscImzMLExperiment rejects compressed zero-length aux arrays)
-{
-  MSExperiment exp;
-  MSSpectrum s = makePixelSpectrum_(1, 1, 100.0, 10.0f);
-  MSSpectrum::FloatDataArray im;
-  im.setName("mean inverse reduced ion mobility array");
-  im.push_back(0.85f);
-  s.getFloatDataArrays().push_back(im);
-  exp.addSpectrum(s);
-
-  ImzMLFile f;
-  std::string tmp_imzml;
-  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
-  f.store(tmp_imzml, exp);
-  TEST_TRUE(makeNamedAuxCompressedAndEmpty_(tmp_imzml, "MS:1003006"))
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_EQUAL(od.getIndex(0).aux.size(), 1)
-  TEST_TRUE(od.getIndex(0).aux[0].compressed)
-  TEST_EQUAL(od.getIndex(0).aux[0].length, 0)
-  TEST_EXCEPTION(Exception::ParseError, od.getSpectrum(0))
-  od.close();
-  remove(ibdPathFor_(tmp_imzml).c_str());
-}
-END_SECTION
-
-
 START_SECTION(void load rejects spectrum missing pixel coordinates)
 {
   std::string tmp_imzml;
@@ -1298,6 +1015,26 @@ START_SECTION(void load rejects spectrum missing pixel coordinates)
     ibd_path = tmp_imzml.substr(0, tmp_imzml.size() - 6) + ".ibd";
   }
   remove(ibd_path.c_str());
+
+  // a coordinate above INT_MAX (valid as unsigned 32-bit) is rejected instead of wrapping to a negative pixel
+  std::string big_imzml;
+  NEW_TMP_FILE_EXT(big_imzml, ".imzML");
+  writeDuplicatePixelImzML_(big_imzml);
+  {
+    std::ifstream in(big_imzml.c_str());
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const std::string from = "name=\"position x\" value=\"1\"";
+    const std::string::size_type at = content.find(from);
+    TEST_NOT_EQUAL(at, std::string::npos)
+    content.replace(at, from.size(), "name=\"position x\" value=\"3000000000\"");
+    std::ofstream out(big_imzml.c_str(), std::ios::trunc);
+    out << content;
+  }
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f.load(big_imzml, img),
+    "pixel coordinate 3000000000 of spectrum 0 (3000000000,1,1) exceeds the largest supported coordinate 2147483647 in: "
+    + big_imzml)
+  remove(ibdPathFor_(big_imzml).c_str());
 }
 END_SECTION
 
@@ -1317,31 +1054,6 @@ START_SECTION(void load tolerates duplicate pixel coordinates by default)
   TEST_EQUAL(img.getMSExperiment().getNrSpectra(), 2u)
   TEST_EQUAL(img.getGeometry().getNumberOfPixels(), 1u)
   TEST_EQUAL(img.getGeometry().getSpectrumIndex(0, 0), 0u)
-
-  std::string ibd_path = tmp_imzml;
-  std::string lower = tmp_imzml;
-  StringUtils::toLower(lower);
-  if (StringUtils::hasSuffix(lower, ".imzml"))
-  {
-    ibd_path = tmp_imzml.substr(0, tmp_imzml.size() - 6) + ".ibd";
-  }
-  remove(ibd_path.c_str());
-}
-END_SECTION
-
-
-START_SECTION(OnDiscImzMLExperiment tolerates duplicate pixel coordinates by default)
-{
-  std::string tmp_imzml;
-  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
-  writeDuplicatePixelImzML_(tmp_imzml);
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-
-  TEST_EQUAL(od.size(), 2u)
-  TEST_EQUAL(od.getGeometry().getNumberOfPixels(), 1u)
-  TEST_EQUAL(od.getGeometry().getSpectrumIndex(0, 0), 0u)
 
   std::string ibd_path = tmp_imzml;
   std::string lower = tmp_imzml;
@@ -1481,56 +1193,6 @@ START_SECTION([EXTRA] store writes the other meta values of the experiment as us
 END_SECTION
 
 
-START_SECTION(IonImage extractIonImage(double mz, double tolerance_ppm, Size region_id) const)
-{
-  // On-disc region extraction must produce the same result as in-memory for the same region.
-  // This covers the 3-arg overload of OnDiscImzMLExperiment which was previously untested.
-  MSImagingExperiment img;
-  ImzMLFile().load(imzml_path, img);
-
-  OnDiscImzMLExperiment od;
-  od.open(imzml_path);
-
-  const MSSpectrum first = od.getSpectrum(0);
-  TEST_EQUAL(first.empty(), false)
-  const double mz      = first[0].getMZ();
-  const double tol_ppm = 1000.0;
-
-  // Add the same region (single-pixel rectangle at origin) to both geometries,
-  // then compare the extracted images pixel-for-pixel.
-  const MSImagingRegion region = MSImagingRegion::rectangle(1, "roi", 0, 0, 0, 0);
-  img.getGeometry().addRegion(region);
-  od.getGeometry().addRegion(region);
-
-  IonImage mem  = img.extractIonImage(mz, tol_ppm, 1);
-  IonImage disc = od.extractIonImage(mz, tol_ppm, 1);
-
-  TEST_EQUAL(disc.getWidth(),  mem.getWidth())
-  TEST_EQUAL(disc.getHeight(), mem.getHeight())
-
-  bool masks_match = true;
-  bool compared_region_pixel = false;
-  for (UInt y = 0; y < mem.getHeight(); ++y)
-  {
-    for (UInt x = 0; x < mem.getWidth(); ++x)
-    {
-      if (mem.hasPixel(x, y) != disc.hasPixel(x, y)) { masks_match = false; }
-      if (mem.hasPixel(x, y) && disc.hasPixel(x, y))
-      {
-        compared_region_pixel = true;
-        TEST_REAL_SIMILAR(disc.getIntensity(x, y), mem.getIntensity(x, y))
-      }
-    }
-  }
-  TEST_EQUAL(masks_match, true)
-  TEST_TRUE(compared_region_pixel)
-
-  // Unknown region id must throw.
-  TEST_EXCEPTION(Exception::ElementNotFound, od.extractIonImage(mz, tol_ppm, 99))
-}
-END_SECTION
-
-
 START_SECTION(void load sorts external peaks when getSortSpectraByMZ is true)
 {
   MSSpectrum s{{131.0, 1310.0f}, {121.0, 1210.0f}};
@@ -1565,24 +1227,14 @@ START_SECTION(void load sorts external peaks when getSortSpectraByMZ is true)
   TEST_REAL_SIMILAR(mem.getFloatDataArrays()[0][0], 1.21)
   TEST_REAL_SIMILAR(mem.getFloatDataArrays()[0][1], 1.31)
 
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  const MSSpectrum disc = od.getSpectrum(0);
-  TEST_TRUE(disc.isSorted())
-  TEST_REAL_SIMILAR(disc[0].getMZ(), 121.0)
-  TEST_REAL_SIMILAR(disc[1].getMZ(), 131.0)
-
   const IonImage mem_img = img.extractIonImage(131.0, 10.0);
-  const IonImage disc_img = od.extractIonImage(131.0, 10.0);
   TEST_REAL_SIMILAR(mem_img.getIntensity(0, 0), 1310.0)
-  TEST_REAL_SIMILAR(disc_img.getIntensity(0, 0), 1310.0)
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
 
 
-START_SECTION(void load and OnDisc reject numpress-compressed external m/z)
+START_SECTION(void load rejects numpress-compressed external m/z)
 {
   MSExperiment exp;
   exp.addSpectrum(makePixelSpectrum_(1, 1, 100.0, 1000.0f));
@@ -1594,12 +1246,6 @@ START_SECTION(void load and OnDisc reject numpress-compressed external m/z)
 
   MSImagingExperiment img;
   TEST_EXCEPTION(Exception::ParseError, f.load(tmp_imzml, img))
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_TRUE(od.getIndex(0).mz_compressed)
-  TEST_EXCEPTION(Exception::ParseError, od.getSpectrum(0))
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
@@ -1632,19 +1278,12 @@ START_SECTION(void load skips one bad aux length and still returns all spectra)
   TEST_TRUE(mem[1].containsIMData())
   TEST_TRUE(mem[2].containsIMData())
   TEST_TRUE(mem[3].containsIMData())
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_EQUAL(od.getNrSpectra(), 4)
-  TEST_FALSE(od.getSpectrum(0).containsIMData())
-  TEST_TRUE(od.getSpectrum(1).containsIMData())
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
 
 
-START_SECTION(void load and OnDisc drop zero-length aux without a ghost IM array)
+START_SECTION(void load drops zero-length aux without a ghost IM array)
 {
   MSExperiment original;
   MSSpectrum s = makePixelSpectrum_(1, 1, 100.0, 10.0f);
@@ -1665,14 +1304,6 @@ START_SECTION(void load and OnDisc drop zero-length aux without a ghost IM array
   TEST_EQUAL(mem[0].getFloatDataArrays().size(), 0)
   TEST_FALSE(mem[0].containsIMData())
   TEST_TRUE(mem[0].getIMPeakType() == IMPeakType::UNKNOWN)
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  const MSSpectrum disc = od.getSpectrum(0);
-  TEST_EQUAL(disc.getFloatDataArrays().size(), 0)
-  TEST_FALSE(disc.containsIMData())
-  TEST_TRUE(disc.getIMPeakType() == IMPeakType::UNKNOWN)
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
@@ -1699,10 +1330,6 @@ START_SECTION(void store skips unnamed FloatDataArray)
 
   MSExperiment mem = loadImzMLExperiment_(tmp_imzml);
   TEST_EQUAL(mem[0].getFloatDataArrays().size(), 0)
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_EQUAL(od.getIndex(0).aux.size(), 0)
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
@@ -1730,17 +1357,12 @@ START_SECTION(void load drops phantom IntegerDataArray for integer-typed aux)
   MSExperiment mem = loadImzMLExperiment_(tmp_imzml);
   TEST_EQUAL(mem[0].getIntegerDataArrays().size(), 0)
   TEST_EQUAL(mem[0].getFloatDataArrays().size(), 1)
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_EQUAL(od.getSpectrum(0).getIntegerDataArrays().size(), 0)
-  TEST_EQUAL(od.getSpectrum(0).getFloatDataArrays().size(), 1)
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
 
 
-START_SECTION(void load and OnDisc drop inline aux when peaks are external)
+START_SECTION(void load drops inline aux when peaks are external)
 {
   MSExperiment original;
   MSSpectrum s = makePixelSpectrum_(1, 1, 100.0, 10.0f);
@@ -1762,11 +1384,6 @@ START_SECTION(void load and OnDisc drop inline aux when peaks are external)
   MSExperiment mem = loadImzMLExperiment_(tmp_imzml);
   TEST_EQUAL(mem[0].getFloatDataArrays().size(), 0)
   TEST_FALSE(mem[0].containsIMData())
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_EQUAL(od.getIndex(0).aux.size(), 0)
-  TEST_EQUAL(od.getSpectrum(0).getFloatDataArrays().size(), 0)
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
@@ -1841,15 +1458,6 @@ START_SECTION(void store skips FloatDataArrays named after the peak arrays)
   TEST_REAL_SIMILAR(mem[0][0].getIntensity(), 10.0)
   TEST_REAL_SIMILAR(mem[0][1].getIntensity(), 20.0)
   TEST_EQUAL(mem[0].getFloatDataArrays().size(), 0)
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_EQUAL(od.getIndex(0).aux.size(), 0)
-  const MSSpectrum disc = od.getSpectrum(0);
-  TEST_EQUAL(disc.size(), 2)
-  TEST_REAL_SIMILAR(disc[0].getMZ(), 100.0)
-  TEST_REAL_SIMILAR(disc[1].getMZ(), 200.0)
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
@@ -1890,20 +1498,12 @@ START_SECTION(void store drops integer and string data arrays)
   TEST_EQUAL(mem[0].getFloatDataArrays().size(), 1)
   TEST_EQUAL(mem[0].getFloatDataArrays()[0].getName(), "mean inverse reduced ion mobility array")
   TEST_REAL_SIMILAR(mem[0].getFloatDataArrays()[0][0], 0.85)
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  const MSSpectrum disc = od.getSpectrum(0);
-  TEST_EQUAL(disc.getIntegerDataArrays().size(), 0)
-  TEST_EQUAL(disc.getStringDataArrays().size(), 0)
-  TEST_EQUAL(disc.getFloatDataArrays().size(), 1)
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
 
 
-START_SECTION(void load and OnDisc skip aux array without a supported binary data type)
+START_SECTION(void load skips aux array without a supported binary data type)
 {
   MSExperiment original;
   MSSpectrum s = makePixelSpectrum_(1, 1, 100.0, 10.0f);
@@ -1930,16 +1530,6 @@ START_SECTION(void load and OnDisc skip aux array without a supported binary dat
   TEST_REAL_SIMILAR(mem[0][0].getMZ(), 100.0)
   TEST_EQUAL(mem[0].getFloatDataArrays().size(), 0)
   TEST_FALSE(mem[0].containsIMData())
-
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_EQUAL(od.getIndex(0).aux.size(), 1)
-  TEST_TRUE(od.getIndex(0).aux[0].type == ImzMLSpectrumIndex::DataType::UNKNOWN)
-  const MSSpectrum disc = od.getSpectrum(0);
-  TEST_EQUAL(disc.size(), 1)
-  TEST_EQUAL(disc.getFloatDataArrays().size(), 0)
-  TEST_FALSE(disc.containsIMData())
-  od.close();
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
@@ -2003,7 +1593,7 @@ START_SECTION(Namespace-invalid imzML is rejected on full and index-only reads)
   remove(ibdPathFor_(filename).c_str());
 }
 END_SECTION
-START_SECTION([EXTRA] in-memory and on-disc and metadata-only loads give the same spectrum metadata with RT -1)
+START_SECTION([EXTRA] in-memory and metadata-only loads give the same spectrum metadata with RT -1)
 {
   // four pixels: scan start times 12.34 s / 13.5 s / none / -1 s, MS level 1, ion mobility
   // on the second (declared centroided below) and the fourth (profile, nothing declared)
@@ -2090,41 +1680,6 @@ START_SECTION([EXTRA] in-memory and on-disc and metadata-only loads give the sam
   TEST_EQUAL(ram[3].getFloatDataArrays().size(), 1)
   TEST_EQUAL(ram[3].getFloatDataArrays()[0].getMetaValue("im_array_note"), "tims")
   TEST_TRUE(ram[0].getIMPeakType() == IMPeakType::UNKNOWN)
-
-  // on-disc: every spectrum and the dataset settings equal the in-memory load
-  OnDiscImzMLExperiment od;
-  od.open(tmp_imzml);
-  TEST_EQUAL(od.getNrSpectra(), ram.getNrSpectra())
-  for (Size i = 0; i < ram.getNrSpectra(); ++i)
-  {
-    // MSSpectrum::operator== ignores the IM peak type and IM format: compare them explicitly
-    const MSSpectrum od_spec = od.getSpectrum(i);
-    TEST_TRUE(od_spec == ram[i])
-    TEST_TRUE(od_spec.getIMPeakType() == ram[i].getIMPeakType())
-    TEST_TRUE(od_spec.getIMFormat() == ram[i].getIMFormat())
-    TEST_TRUE(od_spec.getFloatDataArrays() == ram[i].getFloatDataArrays()) // incl. the array metadata
-  }
-  TEST_TRUE(od.getExperimentalSettings() == static_cast<const ExperimentalSettings&>(ram))
-  od.close(); // releases the .ibd (and all parsed state) before the files are removed
-  TEST_EQUAL(od.getNrSpectra(), 0)
-
-  // skip_metadata keeps no spectrum metadata: peaks, arrays and coordinates only
-  OnDiscImzMLExperiment od_skip;
-  od_skip.open(tmp_imzml, "", true);
-  TEST_EQUAL(od_skip.getNrSpectra(), ram.getNrSpectra())
-  const MSSpectrum skip0 = od_skip.getSpectrum(0);
-  TEST_EQUAL(skip0.size(), ram[0].size())
-  TEST_REAL_SIMILAR(skip0[0].getMZ(), ram[0][0].getMZ())
-  TEST_EQUAL(static_cast<Int>(skip0.getMetaValue("imzml:x")), 1)
-  TEST_FALSE(skip0.metaValueExists("mz_array_note"))
-  TEST_TRUE(od_skip.getSpectrum(3).containsIMData())
-  // the declared IM peak type is metadata: UNKNOWN, not a guessed IM_PROFILE, for the
-  // IM-centroided pixel
-  const MSSpectrum skip1 = od_skip.getSpectrum(1);
-  TEST_TRUE(skip1.containsIMData())
-  TEST_TRUE(skip1.getIMPeakType() == IMPeakType::UNKNOWN)
-  TEST_TRUE(od_skip.getExperimentalSettings() == ExperimentalSettings())
-  od_skip.close();
 
   // metadata only: same spectra and settings, without peaks or .ibd reads; data arrays are
   // empty but keep their metadata
@@ -2248,14 +1803,402 @@ START_SECTION([EXTRA] in-memory and on-disc and metadata-only loads give the sam
   }
   remove(tmp_mzml.c_str());
 
-  // metadata only does not need the .ibd
+  // metadata only needs the .ibd as well: an imzML without it is malformed
   remove(ibdPathFor_(tmp_imzml).c_str());
   MSImagingExperiment md_no_ibd;
-  md_file.load(tmp_imzml, md_no_ibd);
-  TEST_EQUAL(md_no_ibd.getNumberOfSpectra(), 4)
-  TEST_TRUE(md_no_ibd.getMSExperiment()[0] == md.getMSExperiment()[0])
+  TEST_EXCEPTION(Exception::FileNotFound, md_file.load(tmp_imzml, md_no_ibd))
 
   remove(tmp_imzml.c_str());
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] load: bounding-box raster with the minimum coordinate as origin on the lowest z plane)
+{
+  // pixels at x 5..6, y 7..8 on plane z = 2, and one spectrum on plane z = 3
+  MSExperiment exp;
+  auto add = [&exp](Int x, Int y, Int z, double mz)
+  {
+    MSSpectrum s = makePixelSpectrum_(x, y, mz, 100.0f);
+    s.setMetaValue("coordinate_z", z);
+    exp.addSpectrum(s);
+  };
+  add(5, 7, 2, 100.0);
+  add(6, 7, 2, 101.0);
+  add(6, 8, 2, 102.0);
+  add(5, 7, 3, 103.0);
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, exp);
+
+  MSImagingExperiment img;
+  ImzMLFile().load(tmp_imzml, img);
+  TEST_EQUAL(img.getMSExperiment().getNrSpectra(), 4)
+  const MSImagingGeometry& geom = img.getGeometry();
+  const RasterStamp stamp = geom.getRasterStamp();
+  TEST_EQUAL(stamp.width, 2)
+  TEST_EQUAL(stamp.height, 2)
+  TEST_EQUAL(stamp.origin_x, 5)
+  TEST_EQUAL(stamp.origin_y, 7)
+  TEST_EQUAL(stamp.z, 2)
+  TEST_EQUAL(geom.getPixels().size(), 3)
+  TEST_TRUE(geom.find(PixelCoord{0, 0}) == SpectrumIndex(0))
+  TEST_TRUE(geom.find(PixelCoord{1, 0}) == SpectrumIndex(1))
+  TEST_TRUE(geom.find(PixelCoord{1, 1}) == SpectrumIndex(2))
+  TEST_FALSE(geom.find(PixelCoord{0, 1}).has_value())
+  TEST_FALSE(geom.getPixelOfSpectrum(SpectrumIndex(3)).has_value()) // the other plane
+  // the geometry reports the file coordinates of every pixel
+  for (const MSImagingGeometry::Pixel& p : geom.getPixels())
+  {
+    const FileCoord c = geom.toFile(PixelCoord{p.x, p.y});
+    const MSSpectrum& spec = img.getMSExperiment()[p.spectrum_index];
+    TEST_EQUAL(c.x, static_cast<Int>(spec.getMetaValue("coordinate_x")))
+    TEST_EQUAL(c.y, static_cast<Int>(spec.getMetaValue("coordinate_y")))
+    TEST_EQUAL(c.z, static_cast<Int>(spec.getMetaValue("coordinate_z")))
+  }
+
+  // the bundled example: 1-based coordinates on plane 1
+  MSImagingExperiment example;
+  ImzMLFile().load(imzml_path, example);
+  const MSImagingGeometry& example_geom = example.getGeometry();
+  TEST_TRUE(example_geom.getRasterStamp() == (RasterStamp{3, 3, 1, 1, 1}))
+  TEST_EQUAL(example_geom.getPixels().size(), 9)
+  for (const MSImagingGeometry::Pixel& p : example_geom.getPixels())
+  {
+    const FileCoord c = example_geom.toFile(PixelCoord{p.x, p.y});
+    const MSSpectrum& spec = example.getMSExperiment()[p.spectrum_index];
+    TEST_EQUAL(c.x, static_cast<Int>(spec.getMetaValue("coordinate_x")))
+    TEST_EQUAL(c.y, static_cast<Int>(spec.getMetaValue("coordinate_y")))
+    TEST_EQUAL(c.z, static_cast<Int>(spec.getMetaValue("coordinate_z")))
+  }
+  remove(ibdPathFor_(tmp_imzml).c_str());
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] load: a pixel outside the declared grid becomes a pixel)
+{
+  MSExperiment exp;
+  exp.addSpectrum(makePixelSpectrum_(1, 1, 100.0, 10.0f));
+  exp.addSpectrum(makePixelSpectrum_(4, 1, 101.0, 20.0f));
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, exp);
+
+  // declare a grid of 2 x 1 pixels, smaller than the coordinate x = 4 the file contains
+  {
+    std::ifstream in(tmp_imzml.c_str());
+    std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const std::string::size_type acc = xml.find("accession=\"IMS:1000042\"");
+    TEST_NOT_EQUAL(acc, std::string::npos)
+    const std::string::size_type value = xml.find("value=\"4\"", acc);
+    TEST_NOT_EQUAL(value, std::string::npos)
+    xml.replace(value, 9, "value=\"2\"");
+    std::ofstream out(tmp_imzml.c_str(), std::ios::trunc);
+    out << xml;
+  }
+
+  MSImagingExperiment img;
+  ImzMLFile().load(tmp_imzml, img);
+  TEST_EQUAL(static_cast<UInt>(img.getMSExperiment().getMetaValue("imzml:max_count_x")), 4) // the bounding box of the file
+  const MSImagingGeometry& geom = img.getGeometry();
+  TEST_EQUAL(geom.getRasterStamp().width, 4)
+  TEST_EQUAL(geom.getRasterStamp().height, 1)
+  TEST_EQUAL(geom.getPixels().size(), 2)
+  TEST_TRUE(geom.find(PixelCoord{3, 0}) == SpectrumIndex(1))
+  remove(ibdPathFor_(tmp_imzml).c_str());
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] load: an MS-level filter and a retention-time range keep every spectrum)
+{
+  // four pixels: MS1 at 10 s, MS2 at 20 s with an ion mobility array, MS1 without a time, MS1 at 30 s
+  MSExperiment original;
+  for (Int i = 0; i < 4; ++i)
+  {
+    MSSpectrum s = makePixelSpectrum_(1 + i % 2, 1 + i / 2, 100.0 + i, 10.0f * (i + 1));
+    s.setMSLevel(i == 1 ? 2 : 1);
+    s.setNativeID("spectrum=" + StringUtils::toStr(i + 1));
+    MSSpectrum::FloatDataArray im;
+    im.setName("mean inverse reduced ion mobility array");
+    im.push_back(0.8f);
+    s.getFloatDataArrays().push_back(im);
+    original.addSpectrum(s);
+  }
+  original[0].setMetaValue("scan_start_time", 10.0);
+  original[1].setMetaValue("scan_start_time", 20.0);
+  original[3].setMetaValue("scan_start_time", 30.0);
+  original.setMetaValue("imzml:imaging_mode", "processed");
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, original);
+
+  MSImagingExperiment all;
+  ImzMLFile().load(tmp_imzml, all);
+  TEST_EQUAL(all.getMSExperiment().getNrSpectra(), 4)
+
+  // the filtered spectrum equals the unfiltered one without peaks and data arrays, plus the flag
+  auto emptied = [&all](Size i)
+  {
+    MSSpectrum ref = all.getMSExperiment()[i];
+    ref.clear(false);
+    ref.setMetaValue("filtered_by_load_option", true);
+    return ref;
+  };
+
+  // MS-level filter: the MS2 spectrum is kept empty and owns no pixel; the raster does not change
+  {
+    PeakFileOptions opts;
+    opts.setMSLevels({1});
+    ImzMLFile f;
+    f.setOptions(opts);
+    MSImagingExperiment img;
+    f.load(tmp_imzml, img);
+    const MSExperiment& exp = img.getMSExperiment();
+    TEST_EQUAL(exp.getNrSpectra(), 4)
+    TEST_TRUE(exp[1].empty())
+    TEST_TRUE(exp[1].getFloatDataArrays().empty())
+    TEST_TRUE(exp[1].metaValueExists("filtered_by_load_option"))
+    TEST_TRUE(exp[1] == emptied(1))
+    TEST_EQUAL(exp[1].getNativeID(), "spectrum=2")
+    TEST_EQUAL(exp[1].getMSLevel(), 2)
+    TEST_REAL_SIMILAR(static_cast<double>(exp[1].getMetaValue("scan_start_time")), 20.0)
+    for (Size i : {0, 2, 3})
+    {
+      TEST_FALSE(exp[i].metaValueExists("filtered_by_load_option"))
+      TEST_TRUE(exp[i] == all.getMSExperiment()[i])
+    }
+    TEST_TRUE(img.getGeometry().getRasterStamp() == all.getGeometry().getRasterStamp())
+    TEST_EQUAL(img.getGeometry().getPixels().size(), 3)
+    TEST_FALSE(img.getGeometry().find(PixelCoord{1, 0}).has_value())
+    TEST_FALSE(img.getGeometry().getPixelOfSpectrum(SpectrumIndex(1)).has_value())
+  }
+
+  // retention-time range: the spectra outside are kept empty, the one without a time is kept as it is
+  {
+    PeakFileOptions opts;
+    opts.setRTRange(DRange<1>(DPosition<1>(5.0), DPosition<1>(15.0)));
+    ImzMLFile f;
+    f.setOptions(opts);
+    MSImagingExperiment img;
+    f.load(tmp_imzml, img);
+    const MSExperiment& exp = img.getMSExperiment();
+    TEST_EQUAL(exp.getNrSpectra(), 4)
+    TEST_TRUE(exp[0] == all.getMSExperiment()[0])
+    TEST_TRUE(exp[1] == emptied(1))
+    TEST_TRUE(exp[2] == all.getMSExperiment()[2]) // no scan time: kept
+    TEST_FALSE(exp[2].empty())
+    TEST_TRUE(exp[3] == emptied(3))
+    TEST_TRUE(img.getGeometry().getRasterStamp() == all.getGeometry().getRasterStamp())
+    TEST_EQUAL(img.getGeometry().getPixels().size(), 2)
+  }
+
+  // the streaming load still drops the filtered spectra
+  {
+    struct CountConsumer : public Interfaces::IMSDataConsumer
+    {
+      Size count {0};
+      void setExpectedSize(Size, Size) override {}
+      void setExperimentalSettings(const ExperimentalSettings&) override {}
+      void consumeChromatogram(MSChromatogram&) override {}
+      void consumeSpectrum(MSSpectrum& s) override
+      {
+        TEST_FALSE(s.metaValueExists("filtered_by_load_option"))
+        ++count;
+      }
+    } consumer;
+    PeakFileOptions opts;
+    opts.setMSLevels({1});
+    ImzMLFile f;
+    f.setOptions(opts);
+    f.load(tmp_imzml, consumer);
+    TEST_EQUAL(consumer.count, 3)
+  }
+
+  // loading a file with fewer spectra into an experiment that holds more
+  {
+    MSImagingExperiment img;
+    ImzMLFile().load(imzml_path, img);
+    TEST_EQUAL(img.getMSExperiment().getNrSpectra(), 9)
+    ImzMLFile().load(tmp_imzml, img);
+    TEST_EQUAL(img.getMSExperiment().getNrSpectra(), 4)
+    TEST_EQUAL(img.getGeometry().getPixels().size(), 4)
+  }
+  remove(ibdPathFor_(tmp_imzml).c_str());
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] load: with two spectra at one pixel an MS-level filter that empties the first gives the pixel to the second)
+{
+  MSExperiment original;
+  MSSpectrum first = makePixelSpectrum_(1, 1, 100.0, 10.0f);
+  first.setMSLevel(2);
+  original.addSpectrum(first);
+  MSSpectrum second = makePixelSpectrum_(1, 1, 101.0, 20.0f);
+  second.setMSLevel(1);
+  original.addSpectrum(second);
+  MSSpectrum third = makePixelSpectrum_(2, 1, 102.0, 30.0f);
+  third.setMSLevel(1);
+  original.addSpectrum(third);
+  original.setMetaValue("imzml:imaging_mode", "processed");
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, original);
+
+  MSImagingExperiment all;
+  ImzMLFile().load(tmp_imzml, all);
+  TEST_TRUE(all.getGeometry().find(PixelCoord{0, 0}) == SpectrumIndex(0))
+
+  PeakFileOptions opts;
+  opts.setMSLevels({1});
+  ImzMLFile f;
+  f.setOptions(opts);
+  MSImagingExperiment img;
+  f.load(tmp_imzml, img);
+  TEST_EQUAL(img.getMSExperiment().getNrSpectra(), 3)
+  TEST_TRUE(img.getGeometry().find(PixelCoord{0, 0}) == SpectrumIndex(1))
+  TEST_TRUE(img.getGeometry().find(PixelCoord{1, 0}) == SpectrumIndex(2))
+  TEST_TRUE(img.getGeometry().getRasterStamp() == all.getGeometry().getRasterStamp())
+  remove(ibdPathFor_(tmp_imzml).c_str());
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] load: an MS-level filter on a file that names no MS level empties every spectrum)
+{
+  // the bundled continuous example names no MS level: its spectra count as level 1
+  PeakFileOptions opts;
+  opts.setMSLevels({2});
+  ImzMLFile f;
+  f.setOptions(opts);
+  MSImagingExperiment img;
+  f.load(imzml_path, img);
+  const MSExperiment& exp = img.getMSExperiment();
+  TEST_EQUAL(exp.getNrSpectra(), 9)
+  for (Size i = 0; i < exp.getNrSpectra(); ++i)
+  {
+    TEST_TRUE(exp[i].empty())
+    TEST_TRUE(exp[i].metaValueExists("filtered_by_load_option"))
+    TEST_TRUE(exp[i].metaValueExists("coordinate_x"))
+  }
+  TEST_TRUE(img.getGeometry().getRasterStamp() == (RasterStamp{3, 3, 1, 1, 1}))
+  TEST_EQUAL(img.getGeometry().getPixels().size(), 0)
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] load: a precursor range keeps every spectrum in both precursor modes)
+{
+  // spectrum 0: MS1 without a precursor; spectrum 1: MS2 with isolation window target 400 and selected
+  // ion 401; spectrum 2: MS2 with the selected ion 500 only
+  const std::string precursors_path = OPENMS_GET_TEST_DATA_PATH("ImzMLFile_3_Precursors.imzML");
+  auto filteredOf = [&precursors_path](bool selected_ion, double lo, double hi)
+  {
+    PeakFileOptions opts;
+    opts.setPrecursorMZSelectedIon(selected_ion);
+    opts.setPrecursorMZRange(DRange<1>(DPosition<1>(lo), DPosition<1>(hi)));
+    ImzMLFile f;
+    f.setOptions(opts);
+    MSImagingExperiment img;
+    f.load(precursors_path, img);
+    std::vector<bool> filtered;
+    for (const MSSpectrum& s : img.getMSExperiment())
+    {
+      filtered.push_back(s.metaValueExists("filtered_by_load_option"));
+      TEST_EQUAL(s.empty(), filtered.back())
+      TEST_EQUAL(s.getPrecursors().size(), s.getMSLevel() == 2 ? 1u : 0u) // the metadata stays
+    }
+    return filtered;
+  };
+
+  // target mode: the isolation window target is tested; spectrum 2 has none and is never filtered
+  TEST_TRUE(filteredOf(false, 399.0, 400.5) == std::vector<bool>({false, false, false}))
+  TEST_TRUE(filteredOf(false, 450.0, 600.0) == std::vector<bool>({false, true, false}))
+  TEST_TRUE(filteredOf(false, 0.0, 10.0) == std::vector<bool>({false, true, false}))
+  // selected-ion mode: the selected ion is tested
+  TEST_TRUE(filteredOf(true, 450.0, 600.0) == std::vector<bool>({false, true, false}))
+  TEST_TRUE(filteredOf(true, 400.5, 401.5) == std::vector<bool>({false, false, true}))
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] store writes the original file coordinates)
+{
+  // a file whose coordinates start at 50 is written back with coordinates starting at 50
+  MSExperiment exp;
+  exp.addSpectrum(makePixelSpectrum_(50, 60, 100.0, 10.0f));
+  exp.addSpectrum(makePixelSpectrum_(51, 60, 101.0, 20.0f));
+  exp.addSpectrum(makePixelSpectrum_(50, 61, 102.0, 30.0f));
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, exp);
+
+  MSImagingExperiment img;
+  ImzMLFile().load(tmp_imzml, img);
+  std::string tmp_again;
+  NEW_TMP_FILE_EXT(tmp_again, ".imzML");
+  ImzMLFile().store(tmp_again, img);
+  MSImagingExperiment again;
+  ImzMLFile().load(tmp_again, again);
+  TEST_EQUAL(again.getMSExperiment().getNrSpectra(), 3)
+  TEST_EQUAL(static_cast<Int>(again.getMSExperiment()[0].getMetaValue("coordinate_x")), 50)
+  TEST_EQUAL(static_cast<Int>(again.getMSExperiment()[0].getMetaValue("coordinate_y")), 60)
+  TEST_EQUAL(static_cast<Int>(again.getMSExperiment()[1].getMetaValue("coordinate_x")), 51)
+  TEST_EQUAL(again.getGeometry().getRasterStamp().origin_x, 50)
+  TEST_EQUAL(again.getGeometry().getRasterStamp().origin_y, 60)
+  TEST_TRUE(again.getGeometry().getRasterStamp() == img.getGeometry().getRasterStamp())
+
+  remove(ibdPathFor_(tmp_imzml).c_str());
+  remove(ibdPathFor_(tmp_again).c_str());
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] store leaves out the spectra a load option emptied)
+{
+  // a continuous file (one shared m/z axis) with MS1 and MS2 spectra
+  MSExperiment original;
+  original.setMetaValue("imzml:imaging_mode", "continuous");
+  for (Int i = 0; i < 4; ++i)
+  {
+    MSSpectrum s = makePixelSpectrum_(1 + i, 1, 100.0, 10.0f * (i + 1));
+    s.push_back(Peak1D(200.0, 5.0f));
+    s.setMSLevel(i % 2 == 0 ? 1 : 2);
+    original.addSpectrum(s);
+  }
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, original);
+
+  PeakFileOptions opts;
+  opts.setMSLevels({1});
+  ImzMLFile f;
+  f.setOptions(opts);
+  MSImagingExperiment img;
+  f.load(tmp_imzml, img);
+  TEST_EQUAL(img.getMSExperiment().getNrSpectra(), 4)
+
+  std::string tmp_stored;
+  NEW_TMP_FILE_EXT(tmp_stored, ".imzML");
+  ImzMLFile().store(tmp_stored, img); // the emptied spectra would not fit the shared m/z axis
+  MSImagingExperiment reloaded;
+  ImzMLFile().load(tmp_stored, reloaded);
+  const MSExperiment& exp = reloaded.getMSExperiment();
+  TEST_EQUAL(exp.getMetaValue("imzml:imaging_mode"), "continuous")
+  TEST_EQUAL(exp.getNrSpectra(), 2)
+  for (Size i = 0; i < exp.getNrSpectra(); ++i)
+  {
+    TEST_EQUAL(exp[i].getMSLevel(), 1)
+    TEST_EQUAL(exp[i].size(), 2)
+    TEST_FALSE(exp[i].metaValueExists("filtered_by_load_option"))
+  }
+  TEST_EQUAL(static_cast<Int>(exp[1].getMetaValue("coordinate_x")), 3)
+
+  remove(ibdPathFor_(tmp_imzml).c_str());
+  remove(ibdPathFor_(tmp_stored).c_str());
 }
 END_SECTION
 

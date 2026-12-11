@@ -224,23 +224,6 @@ namespace OpenMS
     return maldiFrameInfo(resolveTdfPath_(d_folder, temp_dir));
   }
 
-  void BrukerTimsImagingFile::computeBoundingBox_(const std::vector<MaldiPixel>& rows,
-                                                  Int& x_min, Int& y_min,
-                                                  UInt& width, UInt& height)
-  {
-    Int x_max = std::numeric_limits<Int>::min();
-    Int y_max = std::numeric_limits<Int>::min();
-    x_min = y_min = std::numeric_limits<Int>::max();
-
-    for (const MaldiPixel& p : rows)
-    {
-      x_min = std::min(x_min, p.x); x_max = std::max(x_max, p.x);
-      y_min = std::min(y_min, p.y); y_max = std::max(y_max, p.y);
-    }
-    width  = static_cast<UInt>(x_max - x_min + 1);
-    height = static_cast<UInt>(y_max - y_min + 1);
-  }
-
   void BrukerTimsImagingFile::load(const std::string& path, MSImagingExperiment& exp)
   {
     load(path, exp, Config{});
@@ -269,27 +252,6 @@ namespace OpenMS
                                     "Not a MALDI imaging dataset (MaldiApplicationType != 'Imaging')", path);
     }
 
-    // Reject multi-section datasets — geometry is strictly 2D, callers should
-    // split sections into separate MSImagingExperiment objects.
-    {
-      SqliteConnector conn(tdf, SqliteConnector::SqlOpenMode::READ_ONLY);
-      if (conn.columnExists("MaldiFrameInfo", "ZIndexPos"))
-      {
-        sqlite3_stmt* stmt = nullptr;
-        Internal::SqliteHelper::prepareStatement(conn, &stmt, "SELECT COUNT(DISTINCT ZIndexPos) FROM MaldiFrameInfo;");
-        int distinct_z = 0;
-        if (sqlite3_step(stmt) == SQLITE_ROW) { distinct_z = sqlite3_column_int(stmt, 0); }
-        sqlite3_finalize(stmt);
-        if (distinct_z > 1)
-        {
-          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                        "Multi-section MALDI imaging (>1 distinct ZIndexPos) is out of scope "
-                                        "for the 2D MSImagingGeometry; split into per-section .d folders or "
-                                        "filter MaldiFrameInfo before loading", path);
-        }
-      }
-    }
-
     const std::vector<MaldiPixel> rows = maldiFrameInfo(tdf);
 
     BrukerTimsFile::Config inner_config = config.inner_config;
@@ -312,23 +274,62 @@ namespace OpenMS
       }
       spec.setRT(-1.0);
     }
-    ms_exp.updateRanges(); // BrukerTimsFile computed the RT range from the frame times
 
-    std::unordered_map<Int, Size> frame_to_index;
-    frame_to_index.reserve(ms_exp.size());
-    for (Size i = 0; i < ms_exp.size(); ++i)
+    // Stable-index rule: one spectrum per row of the Frames table, in frame-id order
+    struct FrameRow
     {
-      const Int frame_id = parseFrameId(ms_exp[i].getNativeID());
-      if (frame_id < 0) { continue; }
-      frame_to_index[frame_id] = i;
+      Int id;
+      double time;
+      Int msms_type;
+    };
+    std::vector<FrameRow> frames;
+    {
+      SqliteConnector conn(tdf, SqliteConnector::SqlOpenMode::READ_ONLY);
+      sqlite3_stmt* stmt = nullptr;
+      Internal::SqliteHelper::prepareStatement(conn, &stmt, "SELECT Id, Time, MsMsType FROM Frames ORDER BY Id;");
+      while (sqlite3_step(stmt) == SQLITE_ROW)
+      {
+        frames.push_back({sqlite3_column_int(stmt, 0), sqlite3_column_double(stmt, 1), sqlite3_column_int(stmt, 2)});
+      }
+      sqlite3_finalize(stmt);
+    }
+    std::unordered_map<Int, Size> frame_to_index;
+    frame_to_index.reserve(frames.size());
+    for (Size i = 0; i < frames.size(); ++i)
+    {
+      frame_to_index[frames[i].id] = i;
     }
 
-    Int x_min = 0, y_min = 0;
-    UInt width = 0, height = 0;
-    computeBoundingBox_(rows, x_min, y_min, width, height);
-
-    MSImagingGeometry geometry;
-    geometry.setDimensions(width, height);
+    // The inner loader returns its spectra sorted by time: place them by the frame id of their native ID
+    std::vector<MSSpectrum> spectra(frames.size());
+    std::vector<bool> delivered(frames.size(), false);
+    for (MSSpectrum& spec : ms_exp)
+    {
+      const auto it = frame_to_index.find(parseFrameId(spec.getNativeID()));
+      // no test: a consistent file cannot deliver a frame that its Frames table lacks
+      if (it == frame_to_index.end())
+      {
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+                                    "delivered spectrum '" + spec.getNativeID() + "' has no row in the Frames table");
+      }
+      spectra[it->second] = std::move(spec);
+      delivered[it->second] = true;
+    }
+    // A frame excluded by the configured frame or retention-time range is kept empty, without being decoded
+    for (Size i = 0; i < frames.size(); ++i)
+    {
+      if (delivered[i]) { continue; }
+      MSSpectrum& spec = spectra[i];
+      spec.setNativeID("frame=" + StringUtils::toStr(frames[i].id));
+      spec.setMSLevel(frames[i].msms_type == 0 ? 1 : 2);
+      spec.setType(SpectrumSettings::SpectrumType::CENTROID);
+      spec.setRT(-1.0);
+      if (frames[i].time >= 0.0)
+      {
+        spec.setMetaValue(MSImagingKeys::SCAN_START_TIME, frames[i].time);
+      }
+      spec.setMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION, true);
+    }
 
     std::string spot_size_str = globalMetadataValue(tdf, "MaldiSpotSize_um");
     if (spot_size_str.empty()) { spot_size_str = globalMetadataValue(tdf, "ImagingAreaSpotSize_um"); }
@@ -347,31 +348,33 @@ namespace OpenMS
       }
       catch (...) {}
     }
-    geometry.setPixelSize(spot_size, spot_size, spot_unit);
 
-    Size dropped = 0;
+    // The raster comes from every MaldiFrameInfo row whose frame exists; an emptied frame owns no pixel
+    std::vector<CoordinateRecord> records;
+    records.reserve(rows.size());
+    Size missing = 0;
     for (const MaldiPixel& row : rows)
     {
       const auto it = frame_to_index.find(row.frame_id);
-      if (it == frame_to_index.end()) { ++dropped; continue; }
+      if (it == frame_to_index.end()) { ++missing; continue; }
       // The spectrum carries the coordinates of its MaldiFrameInfo row as the file states them
-      MSSpectrum& spec = ms_exp[it->second];
+      MSSpectrum& spec = spectra[it->second];
       spec.setMetaValue(MSImagingKeys::COORDINATE_X, row.x);
       spec.setMetaValue(MSImagingKeys::COORDINATE_Y, row.y);
       spec.setMetaValue(MSImagingKeys::COORDINATE_Z, row.z);
-      geometry.addPixel(static_cast<UInt>(row.x - x_min),
-                        static_cast<UInt>(row.y - y_min),
-                        it->second);
+      records.push_back({FileCoord{row.x, row.y, row.z}, SpectrumIndex(it->second), !delivered[it->second]});
     }
-    if (dropped > 0)
+    if (missing > 0)
     {
-      OPENMS_LOG_WARN << "BrukerTimsImagingFile: dropped " << dropped
-                      << " pixel(s) whose Frame ID was not present in the loaded spectra." << std::endl;
+      OPENMS_LOG_WARN << "BrukerTimsImagingFile: left out " << missing
+                      << " MaldiFrameInfo row(s) whose frame is not in the Frames table." << std::endl;
     }
 
-    exp.setMSExperiment(std::move(ms_exp));
-    exp.setGeometry(std::move(geometry));
-    exp.validate();
+    ms_exp.getSpectra() = std::move(spectra);
+    ms_exp.updateRanges(); // BrukerTimsFile computed the RT range from the frame times
+
+    MSImagingGeometry geometry = MSImagingGeometry::fromCoordinates(records, BuildOptions{PixelSize{spot_size, spot_size, spot_unit}});
+    exp = MSImagingExperiment(std::move(ms_exp), std::move(geometry));
   }
 
 } // namespace OpenMS

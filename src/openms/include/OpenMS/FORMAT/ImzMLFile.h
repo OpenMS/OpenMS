@@ -25,7 +25,6 @@ namespace OpenMS
 {
 
   class MSImagingExperiment;
-  class MSImagingGeometry;
 
   /**
     @brief File adapter for imzML 1.1.0 mass spectrometry imaging data.
@@ -52,29 +51,32 @@ namespace OpenMS
     @b Loading modes
     - In-memory: @p load(filename, MSImagingExperiment&) decodes the spectra,
       derives @p MSImagingGeometry directly from the parsed per-spectrum coordinate
-      index, and provides zero-based (x, y) random access in RAM (imzML file
-      coordinates are 1-based). Use @p MSImagingExperiment::getMSExperiment()
-      for the flat spectra.
+      index with @p MSImagingGeometry::fromCoordinates, and provides zero-based (x, y)
+      random access in RAM. Every spectrum of the file is kept, so the spectrum index is
+      the position in the file: a spectrum that an MS-level, retention-time or precursor
+      filter of the options rejects is kept without peaks and data arrays, with its other
+      metadata and the MetaValue @p filtered_by_load_option, and owns no pixel. Use
+      @p MSImagingExperiment::getMSExperiment() for the flat spectra.
     - Streaming: @p load(filename, IMSDataConsumer&) forwards decoded spectra to
       the consumer without retaining them in @p ImzMLFile. Delivery is batched
       after the @c spectrumList XML section is parsed (same as @p MzMLHandler),
-      not on a per-startElement basis.
+      not on a per-startElement basis. Spectra that the options filter are not delivered.
     - Index only: @p loadSpectraIndex() builds a byte-offset index for
-      @p OnDiscImzMLExperiment together with every spectrum's metadata (without peaks;
-      data arrays empty, with their metadata), so on-disc spectra carry the same metadata
+      @p Internal::ImzMLSpectrumDecoder together with every spectrum's metadata (without peaks;
+      data arrays empty, with their metadata), so decoded spectra carry the same metadata
       as in-memory ones.
     - Metadata only (@p PeakFileOptions::setMetadataOnly, or @p setFillData(false)): every
       spectrum is returned with its metadata and pixel coordinates but without peaks; its
-      data arrays are empty and keep their metadata. The @c .ibd is not opened, so it need not exist (and its UUID is not
-      checked). (For mzML, metadata-only skips the spectra entirely; an imaging dataset
-      needs them for its geometry.)
+      data arrays are empty and keep their metadata. The @c .ibd must exist as on every
+      other path, and its UUID is checked. (For mzML, metadata-only skips the spectra
+      entirely; an imaging dataset needs them for its geometry.)
 
     @b Retention time
     imzML spectra are pixels, not chromatographic scans. A @c scan start time
     (@c MS:1000016) is kept, in seconds, as the spectrum MetaValue
     @p scan_start_time (not set when the file has none or a negative placeholder
     such as -1), and RT is set to -1 on
-    every load path (in-memory, streaming, metadata-only and on-disc). @p store() writes
+    every load path (in-memory, streaming, metadata-only and index-only). @p store() writes
     @c scan start time from RT when the caller set it (>= 0), otherwise from a numeric
     @p scan_start_time, and omits it when neither exists; an RT range in the store
     options filters on that same value and, as on load, keeps spectra without a time.
@@ -97,7 +99,7 @@ namespace OpenMS
 
     @ingroup FileIO
 
-    @see MzMLFile, OnDiscImzMLExperiment, MSImagingExperiment, ImzMLMeta, ImzMLSpectrumIndex
+    @see MzMLFile, MSImagingExperiment, ImzMLMeta, ImzMLSpectrumIndex
   */
   class OPENMS_DLLAPI ImzMLFile :
     public Internal::XMLFile,
@@ -128,13 +130,24 @@ namespace OpenMS
     /**
       @brief Load an imzML file into an MSImagingExperiment for in-memory random access.
 
-      Performs a full load and derives @p MSImagingGeometry directly from the
-      parsed per-spectrum coordinate index — the same path used by
-      @p loadSpectraIndex and @p OnDiscImzMLExperiment. Coordinates are converted
-      from imzML's 1-based convention to zero-based pixel indices; only spectra
-      with z = 1 are indexed (2-D datasets). Out-of-grid or &lt; 1 coordinates
-      are skipped with a warning, and so are duplicate coordinates (only the first
-      spectrum per pixel enters the geometry).
+      Performs a full load and builds @p MSImagingGeometry with
+      @p MSImagingGeometry::fromCoordinates from the parsed per-spectrum coordinates and
+      the pixel size of the file. The lowest z plane present is mapped, with a warning
+      when the file has several; pixel (0, 0) is the minimum x and y in that plane; the
+      raster is the bounding box of the coordinates, whatever the declared
+      @c max count of pixels, so a coordinate outside the declared grid or below 1 is a
+      pixel as well. A second spectrum at an occupied coordinate is left out of the
+      geometry with a warning. The raster is built from all spectra, whatever the options.
+
+      Every spectrum of the file is kept, at its position in the file. A spectrum that an
+      MS-level, retention-time or precursor filter of the options rejects (see
+      @p ImzMLSpectrumRules::isFiltered) comes without peaks and data arrays, with its other
+      metadata and the MetaValue @p filtered_by_load_option, and owns no pixel; its
+      coordinate keys stay. The m/z and intensity ranges of the options are not applied to
+      peaks read from the @c .ibd; peaks stored inline in the XML are filtered by the base
+      mzML handler. With a retention-time range, chromatogram peaks are not trimmed (the
+      range is switched off in the handler so that every spectrum is parsed), while the
+      streaming load still trims them.
 
       Use @p MSImagingExperiment::getSpectrum(x, y) to fetch spectra by pixel
       without re-reading the @c .ibd file.
@@ -143,50 +156,10 @@ namespace OpenMS
       @param[out] exp       Target imaging experiment (replaced on success).
 
       @throws Exception::FileNotFound if the @c .imzML or @c .ibd cannot be opened.
-      @throws Exception::ParseError   if the XML is malformed.
+      @throws Exception::ParseError   if the XML is malformed, or if a pixel coordinate is
+              above the largest 32-bit signed integer.
     */
     void load(const std::string& filename, MSImagingExperiment& exp);
-
-    /**
-      @brief Build @p MSImagingGeometry from a loaded imzML @p MSExperiment.
-
-      Reads dataset dimensions from @p imzml:max_count_x/y MetaValues when
-      present and registers each spectrum that carries @p coordinate_x/y (and
-      @p coordinate_z = 1). Coordinates are converted from imzML's 1-based convention
-      to zero-based geometry indices. Out-of-grid or &lt; 1 coordinates are
-      warned and skipped. Duplicate coordinates are likewise warned and dropped
-      from the geometry (only the first spectrum per pixel is mapped; every
-      spectrum stays reachable by index), matching what the loaders accept for
-      the same dataset.
-
-      Prefer the index-based overload when a spectrum index is available (used
-      by the loaders). This MetaValue-based path is for experiments already
-      loaded into an @p MSExperiment (e.g. via @p FileHandler).
-
-      @param[in] exp  Experiment previously loaded from imzML (e.g. via @p load or @p FileHandler).
-      @param[out] geom Geometry to populate (cleared first).
-    */
-    static void buildImagingGeometry(const MSExperiment& exp, MSImagingGeometry& geom);
-
-    /**
-      @brief Build @p MSImagingGeometry directly from a parsed imzML spectrum index.
-
-      This is the source-of-truth path used by the loaders: it derives the pixel grid
-      straight from the per-spectrum coordinates captured during parsing (no reliance on
-      @p coordinate_x/y MetaValues), mirroring how BrukerTimsImagingFile populates its geometry.
-      Each index entry's 1-based (x, y) with z = 1 is registered as a zero-based pixel bound
-      to that spectrum; dimensions and pixel size come from @p meta. Out-of-grid or < 1
-      coordinates are warned and skipped.
-
-      @param[in]  index Per-spectrum index entries (e.g. from @p loadSpectraIndex or the loader).
-      @param[in]  meta  Dataset metadata (grid dimensions, pixel size).
-      @param[out] geom  Geometry to populate (cleared first). Duplicate pixel coordinates are
-                        warned about; only the first spectrum per pixel enters the geometry, and
-                        all spectra stay reachable by linear index.
-    */
-    static void buildImagingGeometry(const std::vector<ImzMLSpectrumIndex>& index,
-                                     const ImzMLMeta& meta,
-                                     MSImagingGeometry& geom);
 
     /**
       @brief Stream-load an imzML file into a consumer.
@@ -207,12 +180,12 @@ namespace OpenMS
       @brief Parse the XML into a per-spectrum @c .ibd index and the spectrum metadata,
       without loading peaks.
 
-      Populates @p meta, @p index and @p spectra for use with @p OnDiscImzMLExperiment.
+      Populates @p meta, @p index and @p spectra for use with @p Internal::ImzMLSpectrumDecoder.
       @p spectra receives one spectrum per index entry, in the same order, with all
       metadata the in-memory @p load() gives it (native ID, MS level, polarity, scan and
       instrument settings, MetaValues incl. @p coordinate_x/y/z and @p scan_start_time)
       but no peaks. Its data arrays are present but empty, keeping their metadata (they
-      receive the .ibd values in @p OnDiscImzMLExperiment::getSpectrum()). @p spectra also
+      receive the .ibd values in @p Internal::ImzMLSpectrumDecoder::decode()). @p spectra also
       receives the dataset-level ExperimentalSettings and @p imzml:* MetaValues. Opens the
       companion @c .ibd and records its path in @p meta.ibd_file_path.
 
@@ -222,6 +195,10 @@ namespace OpenMS
       @param[out] spectra  Spectrum metadata without peaks (replaced).
       @param[in] ibd_path  Optional explicit path to the companion @c .ibd; inferred from
                            @p filename when empty.
+      @param[in] keep_filtered If true, @p index and @p spectra hold every spectrum of the file
+                           whatever the filters of the options; the metadata of a spectrum that
+                           they filter has no data arrays and carries @p filtered_by_load_option.
+                           If false, filtered spectra are left out.
 
       @throws Exception::FileNotFound if the @c .imzML or @c .ibd cannot be opened.
       @throws Exception::ParseError   if the XML is malformed.
@@ -230,7 +207,8 @@ namespace OpenMS
                           ImzMLMeta& meta,
                           std::vector<ImzMLSpectrumIndex>& index,
                           MSExperiment& spectra,
-                          const std::string& ibd_path = "");
+                          const std::string& ibd_path = "",
+                          bool keep_filtered = false);
     //@}
 
     /** @name Validation and storage */
@@ -277,9 +255,14 @@ namespace OpenMS
              dimensions from its MSImagingGeometry (the source of truth).
 
       Unlike the @p MSExperiment overload, this does not require @p coordinate_x/y MetaValues on
-      the spectra: the spatial information is read from @p exp.getGeometry(), so any
-      MSImagingExperiment can be written — including ones built without those MetaValues
-      (e.g. an experiment built by hand, whose spectra carry no coordinate keys).
+      the spectra that own a pixel: each spectrum that owns a pixel gets
+      @p geometry.toFile(pixel) as its coordinates. Other spectra keep their coordinate keys.
+      Spectra that carry @p filtered_by_load_option are not written. imzML coordinates start
+      at 1: if the smallest coordinate of an axis over all written spectra is below 1, every
+      coordinate of that axis is shifted by the same amount so that the smallest becomes 1.
+      So a file whose coordinates all start at 1 or above is written back unchanged, and data
+      with a coordinate of 0 or below on an axis (e.g. Bruker stage positions that start at 0)
+      is written shifted on that axis.
       Dataset-level imzML metadata already present on
       the wrapped experiment (imaging mode, data types, scan geometry, ...) is preserved;
       grid dimensions and pixel size are taken from the geometry.
@@ -302,7 +285,8 @@ namespace OpenMS
                    ImzMLMeta* out_meta,
                    std::vector<ImzMLSpectrumIndex>* out_index,
                    bool index_only,
-                   const std::string& ibd_path_override = "");
+                   const std::string& ibd_path_override = "",
+                   bool keep_filtered = false);
 
     static std::string inferIbdPath_(const std::string& imzml_path);
 
