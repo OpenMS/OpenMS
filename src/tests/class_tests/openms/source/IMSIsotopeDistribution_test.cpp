@@ -93,7 +93,46 @@ END_SECTION
 
 START_SECTION((IMSIsotopeDistribution& operator*=(unsigned int pow)))
 {
-  // TODO
+  const IMSIsotopeDistribution::size_type old_size = IMSIsotopeDistribution::SIZE;
+  IMSIsotopeDistribution::SIZE = 10;
+  IMSIsotopeDistribution::peaks_container peaks;
+  peaks.push_back(IMSIsotopeDistribution::peaks_container::value_type(0.0078, 0.9998));
+  peaks.push_back(IMSIsotopeDistribution::peaks_container::value_type(0.0141, 0.0002));
+  const IMSIsotopeDistribution base(peaks, 1);
+
+  // pow 0 and 1 leave the distribution unchanged
+  IMSIsotopeDistribution d0(base);
+  d0 *= 0u;
+  TEST_EQUAL(d0 == base, true)
+  IMSIsotopeDistribution d1(base);
+  d1 *= 1u;
+  TEST_EQUAL(d1 == base, true)
+
+  // pow 6 (binary 110) must fold exactly like the Russian multiplication scheme:
+  // square -> base^2, square -> base^4, result = base^2 * base^4
+  IMSIsotopeDistribution d6(base);
+  d6 *= 6u;
+  IMSIsotopeDistribution sq(base);
+  sq *= sq;                     // base^2
+  IMSIsotopeDistribution expected(sq);
+  sq *= sq;                     // base^4
+  expected *= sq;               // base^6
+  TEST_EQUAL(d6.getNominalMass(), 6u)
+  TEST_EQUAL(d6 == expected, true)
+
+  // pow 5 (binary 101): result = base * base^4
+  IMSIsotopeDistribution d5(base);
+  d5 *= 5u;
+  IMSIsotopeDistribution b2(base);
+  b2 *= b2;
+  IMSIsotopeDistribution b4(b2);
+  b4 *= b4;
+  IMSIsotopeDistribution expected5(base);
+  expected5 *= b4;
+  TEST_EQUAL(d5.getNominalMass(), 5u)
+  TEST_EQUAL(d5 == expected5, true)
+
+  IMSIsotopeDistribution::SIZE = old_size;
 }
 END_SECTION
 
