@@ -615,7 +615,7 @@ namespace OpenMS
       for (; iter_a != end_a; ++iter_a, ++iter_b)
       {
         /* assure both ranges have the same number of elements */
-        checkIteratorsAreValid(begin_b, end_b, begin_a, end_a);
+        checkIteratorsAreValid(iter_b, end_b, iter_a, end_a);
         sum_value += (*iter_a - mean_a) * (*iter_b - mean_b);
       }
       /* assure both ranges have the same number of elements */
