@@ -180,16 +180,6 @@ namespace OpenMS
       return std::find(guarded_streams_.begin(), guarded_streams_.end(), stream) != guarded_streams_.end();
     }
 
-    std::list<LogStreamBuf::StreamStruct>& LogStreamBuf::getStreamList_()
-    {
-      return stream_list_;
-    }
-
-    const std::list<LogStreamBuf::StreamStruct>& LogStreamBuf::getStreamList_() const
-    {
-      return stream_list_;
-    }
-
     std::list<LogStreamBuf::StreamStruct>& LogStreamBuf::prefixableStreams_()
     {
       return parent_ == nullptr ? stream_list_ : own_streams_;
