@@ -1996,6 +1996,10 @@ set_tests_properties("TOPP_IDFileConverter_34_out" PROPERTIES DEPENDS "TOPP_IDFi
 add_test("TOPP_StaticModification_1" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_1_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_1_output.tmp.idXML -mods "Acetyl (N-term)" "Amidated (C-term)" "Oxidation (M)")
 add_test("TOPP_StaticModification_1_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_1_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_1_output.idXML )
 set_tests_properties("TOPP_StaticModification_1_out1" PROPERTIES DEPENDS "TOPP_StaticModification_1")
+# terminal mods respect their origin and protein-terminal specificity: Lys-loss (Protein C-term K) only for a protein C-terminal peptide ending in K
+add_test("TOPP_StaticModification_2" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_2_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_2_output.tmp.idXML -mods "Lys-loss (Protein C-term K)" "Acetyl (Protein N-term)")
+add_test("TOPP_StaticModification_2_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_2_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_2_output.idXML )
+set_tests_properties("TOPP_StaticModification_2_out1" PROPERTIES DEPENDS "TOPP_StaticModification_2")
 
 # IDFilter tests
 add_test("TOPP_IDFilter_1" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_1_output.tmp.idXML -whitelist:proteins ${DATA_DIR_TOPP}/IDFilter_1_input.fas)

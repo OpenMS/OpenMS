@@ -12,10 +12,13 @@
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/METADATA/PeptideEvidence.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
 
+#include <algorithm>
+#include <set>
 #include <vector>
 
 using namespace OpenMS;
@@ -33,6 +36,9 @@ using namespace std;
 
 Given peptide sequences from an idXML file, this TOPP tool applies a set of static (i.e. unconditional)
 modifications to all AA's of a peptide sequences which have a matching origin (i.e. amino acid), and to the C/N-term.
+A terminal modification is only applied if the terminal residue matches its origin (e.g. <em>Lys-loss (Protein C-term K)</em>
+only to peptides ending in K), and a protein-terminal modification only if a peptide evidence of the hit places the peptide
+at that protein terminus (i.e. the residue before/after it is the protein N-/C-terminus).
 The modifications supported are the usual ones from UniMod.
 
 The user can provide modification(s) explicitly, e.g. <em>Carbamidomethyl (C)</em>, or use predefined sets.
@@ -169,15 +175,37 @@ protected:
         if (seq.empty()) continue; // avoid invalid access
 
 
-        // N-Term mods:
-        if (!mods_nterm.empty())
+        // terminal mods only apply if the terminal residue matches their origin and, for protein-terminal mods,
+        // if the peptide is located at that protein terminus
+        const auto& evidences = hit.getPeptideEvidences();
+        const bool at_protein_nterm = std::any_of(evidences.begin(), evidences.end(),
+          [](const PeptideEvidence& pe) { return pe.getAABefore() == PeptideEvidence::N_TERMINAL_AA; });
+        const bool at_protein_cterm = std::any_of(evidences.begin(), evidences.end(),
+          [](const PeptideEvidence& pe) { return pe.getAAAfter() == PeptideEvidence::C_TERMINAL_AA; });
+        auto applicableTermMods = [](const std::set<const ResidueModification*>& mods, char terminal_aa, bool at_protein_term)
         {
-          seq.setNTerminalModification(ResidueModification::combineMods(seq.getNTerminalModification(), mods_nterm, false));
+          std::set<const ResidueModification*> applicable;
+          for (const ResidueModification* mod : mods)
+          {
+            if (mod->getOrigin() != 'X' && mod->getOrigin() != terminal_aa) continue;
+            const auto spec = mod->getTermSpecificity();
+            if ((spec == ResidueModification::PROTEIN_N_TERM || spec == ResidueModification::PROTEIN_C_TERM) && !at_protein_term) continue;
+            applicable.insert(mod);
+          }
+          return applicable;
+        };
+
+        // N-Term mods:
+        const auto nterm_mods = applicableTermMods(mods_nterm, seq[0].getOneLetterCode()[0], at_protein_nterm);
+        if (!nterm_mods.empty())
+        {
+          seq.setNTerminalModification(ResidueModification::combineMods(seq.getNTerminalModification(), nterm_mods, false));
         }
         // C-Term mods:
-        if (!mods_cterm.empty())
+        const auto cterm_mods = applicableTermMods(mods_cterm, seq[seq.size() - 1].getOneLetterCode()[0], at_protein_cterm);
+        if (!cterm_mods.empty())
         {
-          seq.setCTerminalModification(ResidueModification::combineMods(seq.getCTerminalModification(), mods_cterm, false));
+          seq.setCTerminalModification(ResidueModification::combineMods(seq.getCTerminalModification(), cterm_mods, false));
         }
 
         // AA-mods
