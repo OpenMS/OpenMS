@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numeric>
 #include <utility>
 
@@ -85,6 +86,17 @@ namespace OpenMS
   void IsotopeDistribution::trimIntensities(double cutoff)
   {
     erase_if(distribution_, [cutoff](const MassAbundance& sample) { return sample.getIntensity() < cutoff; });
+  }
+
+  void IsotopeDistribution::sort_(
+    function<bool(const MassAbundance& p1, const MassAbundance& p2)> sorter)
+  {
+    sort(distribution_.begin(), distribution_.end(), std::move(sorter));
+  }
+
+  void IsotopeDistribution::transform_(function<void(MassAbundance&)> lambda)
+  {
+    for_each(distribution_.begin(), distribution_.end(), std::move(lambda));
   }
 
   void IsotopeDistribution::sortByIntensity()

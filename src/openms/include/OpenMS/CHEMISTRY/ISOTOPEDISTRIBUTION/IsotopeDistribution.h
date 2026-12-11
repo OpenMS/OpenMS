@@ -205,6 +205,12 @@ public:
 
 protected:   
 
+    /// sort wrapper of the distribution (extension point for derived classes)
+    void sort_(std::function<bool(const MassAbundance& p1, const MassAbundance& p2)> sorter);
+
+    /// takes a function as a parameter to transform the distribution (extension point for derived classes)
+    void transform_(std::function<void(MassAbundance&)> lambda);
+
     /// stores the isotope distribution
     ContainerType distribution_;
   };
