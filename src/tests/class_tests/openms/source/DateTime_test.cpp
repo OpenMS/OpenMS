@@ -412,6 +412,14 @@ START_SECTION(([EXTRA] fractional seconds, timezone suffixes, fallbacks, addSecs
   TEST_EXCEPTION(Exception::ParseError, dt.set("2011-08-05T24:00:00+02:00"))
   TEST_EQUAL(dt.isValid(), false)
   TEST_EQUAL(DateTime::fromString("2011-08-05T15:32:07.05", "yyyy-MM-ddThh:mm:ss.zzz").toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.050")
+  // more than 3 fraction digits are truncated to milliseconds (#11166: they wrapped modulo 1000)
+  dt.set("2011-08-05T15:32:07.1234567Z"); // 7 digits, as written by .NET/ProteoWizard
+  TEST_EQUAL(dt.toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.123")
+  dt.set("2011-08-05T15:32:07.0004567");
+  TEST_EQUAL(dt.toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.000")
+  dt.set("2011-08-05T15:32:07.98765432109876543210"); // too many digits for an int
+  TEST_EQUAL(dt.toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.987")
+  TEST_EQUAL(DateTime::fromString("2011-08-05T15:32:07.1234567", "yyyy-MM-ddThh:mm:ss.zzz").toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.123")
   TEST_EQUAL(DateTime::fromString("2011-08-05T15:32:07", "yyyy-MM-ddThh:mm:ss.zzz").isValid(), false)
   TEST_EQUAL(DateTime::fromString("11:59:58", "hh:mm:ss").getTime(), "11:59:58")
   TEST_EQUAL(DateTime::fromString("25:00:00", "hh:mm:ss").isValid(), false)

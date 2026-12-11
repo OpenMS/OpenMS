@@ -12,6 +12,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -73,13 +74,14 @@ namespace OpenMS
 
   // helper: scale the parsed fractional seconds to milliseconds by the number of digits after the
   // first '.' in @p s, e.g. ".4" -> 400, ".46" -> 460, ".468" -> 468.
-  // Known limitation: more than 3 digits are not truncated but wrap modulo 1000 (".1234567" -> 567).
+  // @p millisecond holds at most the first 3 fraction digits (parsed with "%3d"), so longer fractions
+  // are truncated to milliseconds, e.g. ".1234567" -> 123.
   static int normalizeMillis_(const std::string& s, int millisecond)
   {
     int frac_digits = 0;
     for (size_t i = s.find('.') + 1; i < s.size() && std::isdigit(static_cast<unsigned char>(s[i])); ++i) ++frac_digits;
-    for (int i = frac_digits; i < 3; ++i) millisecond *= 10;
-    return millisecond % 1000;
+    for (int i = std::min(frac_digits, 3); i < 3; ++i) millisecond *= 10;
+    return millisecond;
   }
 
   // helper: parse 3-letter month abbreviation to month number (1-12), returns 0 on failure
@@ -207,7 +209,7 @@ namespace OpenMS
         const std::string iso = StringUtils::has(date, '+') ? StringUtils::prefix(date, '+') : date;
         if (StringUtils::has(iso, '.'))
         {
-          parsed = sscanf(iso.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7;
+          parsed = sscanf(iso.c_str(), "%d-%d-%dT%d:%d:%d.%3d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7; // ms: first 3 digits
           if (parsed) millisecond = normalizeMillis_(iso, millisecond);
         }
         else
@@ -459,7 +461,7 @@ namespace OpenMS
     }
     else if (format == "yyyy-MM-ddThh:mm:ss.zzz")
     {
-      parsed = sscanf(date.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7;
+      parsed = sscanf(date.c_str(), "%d-%d-%dT%d:%d:%d.%3d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7; // ms: first 3 digits
       if (parsed) millisecond = normalizeMillis_(date, millisecond);
     }
     else if (format == "yyyy-MM-dd hh:mm:ss")
