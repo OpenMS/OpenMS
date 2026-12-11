@@ -18,6 +18,7 @@
 #include <charconv>
 #include <cmath>
 #include <sstream>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -221,17 +222,30 @@ namespace OpenMS
 
   void ResidueModification::setTermSpecificity(const std::string& term_spec)
   {
-    // reverse lookup of getTermSpecificityName()
-    for (int i = 0; i < NUMBER_OF_TERM_SPECIFICITY; ++i)
+    if (term_spec == "C-term")
     {
-      const auto ts = static_cast<TermSpecificity>(i);
-      if (term_spec == getTermSpecificityName(ts))
-      {
-        term_spec_ = ts;
-        return;
-      }
+      term_spec_ = C_TERM;
     }
-    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Not a valid terminal specificity", term_spec);
+    else if (term_spec == "N-term")
+    {
+      term_spec_ = N_TERM;
+    }
+    else if (term_spec == "none")
+    {
+      term_spec_ = ANYWHERE;
+    }
+    else if (term_spec == "Protein N-term")
+    {
+      term_spec_ = PROTEIN_N_TERM;
+    }
+    else if (term_spec == "Protein C-term")
+    {
+      term_spec_ = PROTEIN_C_TERM;
+    }
+    else
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Not a valid terminal specificity", term_spec);
+    }
   }
 
   ResidueModification::TermSpecificity ResidueModification::getTermSpecificity() const
@@ -291,23 +305,19 @@ namespace OpenMS
 
   void ResidueModification::setSourceClassification(const std::string& classification)
   {
-    const std::string c = StringUtils::toLowered(classification);
-    if (c == "artifact") // unimod uses Artefact (BE) not Artifact (AE); accept both
-    {
-      classification_ = ARTIFACT;
-      return;
-    }
-    // case-insensitive reverse lookup of getSourceClassificationName(); anything else is UNKNOWN
-    for (int i = 0; i < UNKNOWN; ++i)
-    {
-      const auto sc = static_cast<SourceClassification>(i);
-      if (c == StringUtils::toLowered(getSourceClassificationName(sc)))
+    // case-insensitive reverse lookup of getSourceClassificationName(), built once
+    static const std::unordered_map<std::string, SourceClassification> name_to_class = [this] {
+      std::unordered_map<std::string, SourceClassification> m;
+      for (int i = 0; i < UNKNOWN; ++i)
       {
-        classification_ = sc;
-        return;
+        const auto sc = static_cast<SourceClassification>(i);
+        m.emplace(StringUtils::toLowered(getSourceClassificationName(sc)), sc);
       }
-    }
-    classification_ = UNKNOWN;
+      m.emplace("artifact", ARTIFACT); // unimod uses Artefact (BE) not Artifact (AE); accept both
+      return m;
+    }();
+    const auto it = name_to_class.find(StringUtils::toLowered(classification));
+    classification_ = (it != name_to_class.end()) ? it->second : UNKNOWN; // anything else is UNKNOWN
   }
 
   ResidueModification::SourceClassification ResidueModification::getSourceClassification() const
@@ -780,7 +790,7 @@ namespace OpenMS
       }
       else if (c == ';')
       {
-        if (!cur.empty()) out.push_back(std::move(cur));
+        if (!cur.empty()) out.push_back(cur); // copy: keeps cur's capacity for the next record
         cur.clear();
       }
       else
