@@ -34,6 +34,7 @@ directory of this repository.
 #include <cctype>
 #include <format>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <unordered_map>
 
@@ -43,6 +44,20 @@ directory of this repository.
 namespace MzPeak::Util {
 
 namespace {
+
+/// (OpenMS change) std::async(std::launch::async, f, args...): a thread of its
+/// own; where none can be started (a process or cgroup thread limit), the call
+/// deferred to the future's get() on the calling thread, which then reads one
+/// part after another as without the threads.  std::launch::async alone throws
+/// std::system_error there, and the open failed.
+template <class F, class... Args>
+auto async_or_deferred(F f, Args... args) {
+  try {
+    return std::async(std::launch::async, f, args...);
+  } catch (const std::system_error&) {
+    return std::async(std::launch::deferred, std::move(f), std::move(args)...);
+  }
+}
 
 /// Read the full metadata table from @p metadata.  Throws ParquetError on
 /// failure.  The caller is responsible for caching: this function is NOT
@@ -1517,16 +1532,16 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
   // CPU pool, one thread per core, for the rest of the process.
   // ponytail: three short-lived threads per open, whatever the caller's thread
   // count; get() below is the join and carries a read error back here.
-  auto scans_read = std::async(std::launch::async, [&] {
+  auto scans_read = async_or_deferred([&] {
     return files.scans ? read_metadata_table(*files.scans, skip_scan) : nullptr;
   });
-  auto precursors_read = std::async(std::launch::async, [&] {
+  auto precursors_read = async_or_deferred([&] {
     return files.precursors
                ? (lean ? read_metadata_table(*files.precursors, skip_precursors)
                        : read_metadata_table(*files.precursors))
                : nullptr;
   });
-  auto selected_ions_read = std::async(std::launch::async, [&] {
+  auto selected_ions_read = async_or_deferred([&] {
     return files.selected_ions ? (lean ? read_metadata_table(*files.selected_ions,
                                                              skip_ions)
                                        : read_metadata_table(*files.selected_ions))
@@ -2050,7 +2065,7 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
   // opening runs at most 2 x 4 threads here, the caller's included.
   std::vector<std::future<void>> scans_done;
   for (std::size_t t = 0; t < parts; ++t)
-    scans_done.push_back(std::async(std::launch::async, scan_pass, bound(t), bound(t + 1) - 1));
+    scans_done.push_back(async_or_deferred(scan_pass, bound(t), bound(t + 1) - 1));
   // -------------------------------------------------------------------
   // PASS 2 and 3: precursor, then selected_ion.  Both are shared with the
   // chromatogram reader -- see attach_precursors / attach_selected_ions.
@@ -2078,7 +2093,7 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
     };
     std::vector<std::future<void>> others;
     for (std::size_t t = 1; t < parts; ++t)
-      others.push_back(std::async(std::launch::async, attach, t));
+      others.push_back(async_or_deferred(attach, t));
     attach(0);
     for (auto& f : others) f.get();
   }
@@ -2271,7 +2286,7 @@ read_spectrum_extras(const SpectraMetadataFiles& files)
     } else {
       std::vector<std::future<void>> others;
       for (std::size_t i = 1; i < reads.size(); ++i)
-        others.push_back(std::async(std::launch::async, run, std::cref(reads[i])));
+        others.push_back(async_or_deferred(run, std::cref(reads[i])));
       // (every read is waited for before an error leaves: they write into x,
       // which the error destroys)
       std::exception_ptr error;

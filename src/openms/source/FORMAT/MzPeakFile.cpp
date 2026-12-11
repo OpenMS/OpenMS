@@ -52,6 +52,7 @@
 #include <exception>
 #include <future>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 #ifdef _OPENMP
@@ -221,6 +222,22 @@ namespace OpenMS
 
     /// The spectra decoded in parallel per call of the consumer (transform()): bounds the memory of a streamed read
     constexpr Size BATCH_SIZE = 2048;
+
+    /// std::async(std::launch::async, f): a thread of its own; where none can be started (a process or cgroup thread
+    /// limit), the call deferred to the future's get() on the calling thread, as the read ran before it had a thread of
+    /// its own (std::launch::async alone throws std::system_error there, and the read failed)
+    template <class F>
+    auto asyncOrDeferred(F f)
+    {
+      try
+      {
+        return std::async(std::launch::async, f);
+      }
+      catch (const std::system_error&)
+      {
+        return std::async(std::launch::deferred, std::move(f));
+      }
+    }
 
     /// Hands the decoded Parquet buffers back to the system when the index and the readers declared after it are gone.
     /// The library's process-wide decode pool otherwise keeps the buffers of its recent peak (up to the row group
@@ -986,7 +1003,7 @@ namespace OpenMS
       /// @p indices: the positions to read (MzPeakFile::setSpectrumIndices(): ascending, unique), or nullptr for all
       SpectraReader(const OpenArchive& archive, const PeakFileOptions& options, const std::vector<Size>* indices = nullptr) :
         archive_(archive), index_(*archive.index), options_(options),
-        extras_ahead_(std::async(std::launch::async, [&index = index_] { return index.spectrum_extras(); })),
+        extras_ahead_(asyncOrDeferred([&index = index_] { return index.spectrum_extras(); })),
         spectra_(index_.spectra(MzPeak::MetadataDetail::Deferred)), map_(spectra_.metadata_map())
       {
         // the spectra the scan-level options keep, from the metadata map alone (without one, all of them), of those
@@ -1506,7 +1523,7 @@ namespace OpenMS
     const MzPeak::Index& index = *archive.index;
     // The run's settings are made on a thread of their own while the reader reads the metadata map (the first ones
     // of a process load the PSI-MS CV). An error of theirs comes first, as when they were made before the reader.
-    std::future<ExperimentalSettings> settings_ahead = std::async(std::launch::async, [&index, &filename]
+    std::future<ExperimentalSettings> settings_ahead = asyncOrDeferred([&index, &filename]
     {
       ExperimentalSettings s;
       toSettings(index, filename, s);
@@ -1533,7 +1550,8 @@ namespace OpenMS
     // Two batches: while the consumer gets the spectra of one, a DecodeAhead thread decodes the next into the other
     // (declared before it, so that they outlive a decode in flight when the consumer throws). A run of one batch has
     // nothing to overlap; a transform() inside an active parallel region decodes on its calling thread as before (a
-    // thread of its own would start a team of its own, where the region's nested ones are its threads only).
+    // thread of its own would start a team of its own, where the region's nested ones are its threads only), and so
+    // does one where no thread can be started.
     const Size n = kept.size();
     std::vector<MSSpectrum> batches[2];
     std::vector<char> excluded[2];
@@ -1551,7 +1569,19 @@ namespace OpenMS
 #ifdef _OPENMP
     ahead = ahead && !omp_in_parallel();
 #endif
-    if (!ahead)
+    std::unique_ptr<DecodeAhead> decoder;
+    if (ahead)
+    {
+      try
+      {
+        decoder = std::make_unique<DecodeAhead>(reader, filename);
+      }
+      catch (const std::system_error&)
+      {
+        // (no thread to be had: the calling thread decodes, as below)
+      }
+    }
+    if (!decoder)
     {
       for (Size first = 0; first < n; first += BATCH_SIZE)
       {
@@ -1562,14 +1592,13 @@ namespace OpenMS
     }
     else
     {
-      DecodeAhead decoder(reader, filename);
-      decoder.start(0, BATCH_SIZE, &batches[0], &excluded[0], callerThreads());
+      decoder->start(0, BATCH_SIZE, &batches[0], &excluded[0], callerThreads());
       Size b = 0;
       for (Size first = 0; first < n; first += BATCH_SIZE)
       {
         const Size last = std::min(first + BATCH_SIZE, n);
-        decoder.wait();
-        if (last < n) { decoder.start(last, std::min(last + BATCH_SIZE, n), &batches[1 - b], &excluded[1 - b], callerThreads()); }
+        decoder->wait();
+        if (last < n) { decoder->start(last, std::min(last + BATCH_SIZE, n), &batches[1 - b], &excluded[1 - b], callerThreads()); }
         consume(b, last);
         b = 1 - b;
       }
@@ -1843,9 +1872,8 @@ namespace OpenMS
     shared->archive = openIndex(filename);
     const MzPeak::Index& index = *shared->archive.index;
     // the rest of the spectrum metadata, read while the map is (the Manager builds each under a lock of its own): the
-    // first spectrum then waits for neither. (The default policy: a thread of its own, or, where none can be had, the
-    // read on first use as before.)
-    shared->extras_ahead = std::async([archive = shared->archive.index] { return archive->spectrum_extras(); });
+    // first spectrum then waits for neither (where no thread can be had, it is read on first use, as before)
+    shared->extras_ahead = asyncOrDeferred([archive = shared->archive.index] { return archive->spectrum_extras(); });
     auto settings = std::make_shared<ExperimentalSettings>();
     toSettings(index, filename, *settings);
     shared->settings = std::move(settings);
