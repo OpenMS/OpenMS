@@ -15,6 +15,7 @@
 ///////////////////////////
 #include <OpenMS/CONCEPT/StreamHandler.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/SYSTEM/TempFiles.h>
 ///////////////////////////
 
 #include <filesystem>
@@ -150,12 +151,16 @@ END_SECTION
 START_SECTION(([EXTRA] a stream that cannot be created leaves the registry unchanged))
 {
   namespace fs = std::filesystem;
-  const fs::path cwd = fs::current_path();
-  const fs::path removed_dir = fs::temp_directory_path() / "StreamHandler_test_removed_cwd";
+  TempDir tmp; // unique directory, removed at the end of the section
+  struct RestoreCwd // restores the working directory before TempDir is removed, also if a check throws
+  {
+    fs::path cwd = fs::current_path();
+    ~RestoreCwd() { std::error_code ec; fs::current_path(cwd, ec); }
+  } restore_cwd;
+  const fs::path removed_dir = fs::path(tmp.getPath()) / "removed_cwd";
   const std::string name = "StreamHandler_test_relative.log"; // resolving a relative path needs the working directory
 
   StreamHandler local_handler;
-  fs::remove_all(removed_dir);
   fs::create_directory(removed_dir);
   fs::current_path(removed_dir);
   fs::remove(removed_dir);
@@ -168,18 +173,17 @@ START_SECTION(([EXTRA] a stream that cannot be created leaves the registry uncha
   {
     threw = true;
   }
-  fs::current_path(cwd);
+  fs::current_path(tmp.getPath());
   if (!threw) // the platform resolved the path anyway
   {
     local_handler.unregisterStream(StreamHandler::FILE, name);
   }
   TEST_FALSE(local_handler.hasStream(StreamHandler::FILE, name))
 
-  // registering the same name again works
+  // registering the same name again works (the file is created inside tmp)
   TEST_EQUAL(local_handler.registerStream(StreamHandler::FILE, name), 1)
   TEST_TRUE(local_handler.hasStream(StreamHandler::FILE, name))
   local_handler.unregisterStream(StreamHandler::FILE, name);
-  fs::remove(cwd / name);
 }
 END_SECTION
 #endif
