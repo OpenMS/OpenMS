@@ -1888,9 +1888,15 @@ namespace OpenMS
     // the rest of the spectrum metadata, read while the map is (the Manager builds each under a lock of its own): the
     // first spectrum then waits for neither (where no thread can be had, it is read on first use, as before)
     shared->extras_ahead = asyncOrDeferred([archive = shared->archive.index] { return archive->spectrum_extras(); });
-    auto settings = std::make_shared<ExperimentalSettings>();
-    toSettings(index, filename, *settings);
-    shared->settings = std::move(settings);
+    // The run's settings are made on a thread of their own while the map is read, as transform() makes them (the first
+    // ones of a process load the PSI-MS CV: 0.05 s, which the open waited for before it read the map). An error of
+    // theirs comes first, as when they were made before the map.
+    std::future<std::shared_ptr<const ExperimentalSettings>> settings_ahead = asyncOrDeferred([&index, &filename]
+    {
+      auto s = std::make_shared<ExperimentalSettings>();
+      toSettings(index, filename, *s);
+      return std::shared_ptr<const ExperimentalSettings>(std::move(s));
+    });
     Size n = 0;
     try
     {
@@ -1902,9 +1908,11 @@ namespace OpenMS
     }
     catch (const std::exception& e)
     {
+      settings_ahead.get();
       checkUnchanged(shared->archive, filename);
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("cannot read mzPeak spectrum metadata: ") + e.what());
     }
+    shared->settings = settings_ahead.get();
     // the spectra the scan-level options keep, from the metadata map alone (without one, all of them), as SpectraReader
     std::vector<Size>& kept = shared->kept;
     if (!options.hasMSLevels() && !options.hasRTRange() && !options.hasPrecursorMZRange())
