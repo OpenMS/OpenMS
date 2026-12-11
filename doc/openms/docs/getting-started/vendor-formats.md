@@ -94,7 +94,10 @@ select another state with `-bruker:calibration_state <Id>` (an error if it canno
 or the calibration of the acquisition with `-bruker:calibration_state 0`; the log lists the states of a run. The other
 tools apply the latest state: to process a run with the calibration of the acquisition in
 them, convert it to mzML first with `FileConverter -bruker:calibration_state 0`. The m/z of DDA
-precursors keeps the calibration of the acquisition.
+precursors, which the acquisition software stores in the calibration of the acquisition, follow the
+state applied to m/z (their isolation windows, a setting of the quadrupole, keep their stored limits),
+except for an online lock mass state of timsControl, for which it is not known; TSF precursors keep their
+stored values. `bruker_precursor_mz_calibration` records it.
 
 The calibration used for each axis is recorded: mzML files written from `.d` input have the
 userParams `bruker_mz_calibration` and `bruker_im_calibration` in their `run` element, with

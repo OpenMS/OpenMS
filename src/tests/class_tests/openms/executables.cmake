@@ -70,6 +70,7 @@ set(datastructures_executables_list
   ParamValue_test
   QTCluster_test
   RangeManager_test
+  RegularExpression_test
   StringListUtils_test
   StringManager_test
   StringUtils_test
