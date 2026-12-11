@@ -14,7 +14,6 @@
 
 #include <fstream>
 #include <map>
-#include <set>
 #include <algorithm>
 #include <filesystem>
 #include <future>
@@ -45,27 +44,24 @@ namespace OpenMS
       void line(std::string& line)
       {
         StringUtils::trim(line);
-        line_wo_spaces = line;
-        StringUtils::removeWhitespaces(line_wo_spaces);
-
         if (line.empty() || line[0] == '!') //skip empty lines and comments
         {
           return;
         }
+        line_wo_spaces = line;
+        StringUtils::removeWhitespaces(line_wo_spaces);
 
         if (line_wo_spaces == "[Term]")       //new term
         {
-          if (!id.empty() && !skip_current_term) //store last term
+          // lines without an id since the last [Term] (e.g. the file header) carry over into the next term
+          if (endsTerm())
           {
-            storeTerm_();
-            id = "";
-            origin = "";
-            mod = ResidueModification();
-          }
-          else if (skip_current_term) // re-initialize before reading next [Term]
-          {
-            id = "";
-            origin = "";
+            if (!skip_current_term) //store last term
+            {
+              storeTerm_();
+            }
+            id.clear();
+            origin.clear();
             mod = ResidueModification();
             skip_current_term = false;
           }
@@ -86,7 +82,6 @@ namespace OpenMS
           {
             mod.setName(name);
             mod.setId(name);
-            mod.setFullName(name);
           }
         }
         else if (StringUtils::hasPrefix(line_wo_spaces, "is_a:"))
@@ -100,13 +95,12 @@ namespace OpenMS
           StringUtils::remove(line, ',');
           vector<std::string> split;
           StringUtils::split(line, ' ', split);
-          for (Size i = 0; i != split.size(); ++i)
+          for (const std::string& s : split)
           {
-            if (StringUtils::hasPrefix(split[i], "UniMod:"))
+            if (StringUtils::hasPrefix(s, "UniMod:"))
             {
               // Parse UniMod identifier to int
-              std::string identifier = split[i].substr(7, split[i].size());
-              mod.setUniModRecordId(StringUtils::toInt32(identifier));
+              mod.setUniModRecordId(StringUtils::toInt32(s.substr(7)));
             }
           }
         }
@@ -131,8 +125,8 @@ namespace OpenMS
         }
         else if (StringUtils::hasPrefix(line_wo_spaces, "property_value:"))
         {
-          std::string val = StringUtils::substr(line_wo_spaces, 15, line_wo_spaces.size() - 15);
-          StringUtils::trim(val);
+          // no whitespace left to trim
+          std::string val = StringUtils::substr(line_wo_spaces, 15);
 
           if (StringUtils::hasSubstring(val, "\"none\""))
           {
@@ -151,10 +145,7 @@ namespace OpenMS
           }
           else if (StringUtils::hasPrefix(val, "DiffFormula:"))
           {
-            vector<std::string> tmp_split;
-            StringUtils::split(line, '"', tmp_split);
-            StringUtils::removeWhitespaces(tmp_split[1]);
-            mod.setDiffFormula(EmpiricalFormula(tmp_split[1]));
+            mod.setDiffFormula(EmpiricalFormula(val_split[1]));
           }
           else if (StringUtils::hasPrefix(val, "DiffMono:"))
           {
@@ -188,13 +179,10 @@ namespace OpenMS
           // XLMOD specific fields
           else if (StringUtils::hasPrefix(val, "reactionSites:"))
           {
-            if (val_split[1] == "2" && !cross_links_only_)
+            // skip cross-linkers when loading for ModificationsDB, mono-links when loading for CrossLinksDB
+            if (val_split[1] == (cross_links_only_ ? "1" : "2"))
             {
-              skip_current_term = true; // skip cross-linkers when loading for ModificationsDB
-            }
-            if (val_split[1] == "1" && cross_links_only_)
-            {
-              skip_current_term = true; // skip mono-links when loading for CrossLinksDB
+              skip_current_term = true;
             }
           }
           else if (StringUtils::hasPrefix(val, "monoisotopicMass:"))
@@ -239,16 +227,15 @@ namespace OpenMS
         StringUtils::split(origin, ",", origins);
 
         std::sort(origins.begin(), origins.end());
-        vector<std::string>::iterator unique_end = unique(origins.begin(), origins.end());
-        origins.resize(distance(origins.begin(), unique_end));
+        origins.erase(std::unique(origins.begin(), origins.end()), origins.end());
 
-        for (vector<std::string>::iterator orig_it = origins.begin(); orig_it != origins.end(); ++orig_it)
+        for (const std::string& orig : origins)
         {
           // we don't allow modifications with ambiguity codes as origin (except "X"):
-          if ((orig_it->size() == 1) && (*orig_it != "B") && (*orig_it != "J") && (*orig_it != "Z"))
+          if ((orig.size() == 1) && (orig != "B") && (orig != "J") && (orig != "Z"))
           {
-            mod.setOrigin((*orig_it)[0]);
-            all_mods.insert(make_pair(id, mod));
+            mod.setOrigin(orig[0]);
+            all_mods.emplace(id, mod);
           }
         }
 
@@ -257,13 +244,13 @@ namespace OpenMS
         {
           mod.setTermSpecificity(cross_links_only_ ? ResidueModification::N_TERM : ResidueModification::PROTEIN_N_TERM);
           mod.setOrigin('X');
-          all_mods.insert(make_pair(id, mod));
+          all_mods.emplace(id, mod);
         }
         if (StringUtils::hasSubstring(origin, "ProteinC-term"))
         {
           mod.setTermSpecificity(cross_links_only_ ? ResidueModification::C_TERM : ResidueModification::PROTEIN_C_TERM);
           mod.setOrigin('X');
-          all_mods.insert(make_pair(id, mod));
+          all_mods.emplace(id, mod);
         }
       }
 
@@ -414,14 +401,15 @@ namespace OpenMS
 
     // Phase 2: build ResidueModification objects from parsed terms
     vector<unique_ptr<ResidueModification>> result;
+    result.reserve(all_mods.size());
 
-    for (multimap<std::string, ResidueModification>::const_iterator it = all_mods.begin(); it != all_mods.end(); ++it)
+    for (auto& [key, mod] : all_mods) // all_mods is local: its entries are moved out
     {
       // PSI-MOD entries that map to UniMod: return them as-is.
       // ModificationsDB's loadFromProviders_() will detect these and handle alias resolution.
-      if (it->second.getUniModRecordId() > 0)
+      if (mod.getUniModRecordId() > 0)
       {
-        auto alias_ptr = make_unique<ResidueModification>(it->second);
+        auto alias_ptr = make_unique<ResidueModification>(std::move(mod));
         alias_ptr->setProvenance(ResidueModification::CV);
         result.push_back(std::move(alias_ptr));
         continue;
@@ -429,17 +417,18 @@ namespace OpenMS
 
       // the mod has so far not been mapped to a unimod mod
       // first check whether the mod is specific
-      if ((it->second.getOrigin() != 'X') ||
-          ((it->second.getTermSpecificity() != ResidueModification::ANYWHERE) &&
-           (it->second.getDiffMonoMass() != 0)))
+      if ((mod.getOrigin() != 'X') ||
+          ((mod.getTermSpecificity() != ResidueModification::ANYWHERE) &&
+           (mod.getDiffMonoMass() != 0)))
       {
-        auto mod_ptr = make_unique<ResidueModification>(it->second);
+        auto mod_ptr = make_unique<ResidueModification>(std::move(mod));
         mod_ptr->setProvenance(ResidueModification::CV); // PSI-MOD / XLMOD are shipped vocabularies
 
         // full ID is auto-generated based on (short) ID, but we want the name instead:
-        mod_ptr->setId(it->second.getFullName());
+        const std::string id = mod_ptr->getId();
+        mod_ptr->setId(mod_ptr->getFullName());
         mod_ptr->setFullId();
-        mod_ptr->setId(it->second.getId());
+        mod_ptr->setId(id);
 
         result.push_back(std::move(mod_ptr));
       }
