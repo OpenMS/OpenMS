@@ -22,6 +22,7 @@
 #include <OpenMS/KERNEL/Peak2D.h>
 #include <OpenMS/KERNEL/RangeManager.h>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 
@@ -201,12 +202,8 @@ namespace OpenMS
     }
     ValueTypes map(const MSChromatogram& chrom) const override
     {
-      ValueTypes res;
-      res.reserve(chrom.size());
-      for (const auto& p : chrom)
-      {
-        res.push_back(p.getRT());
-      }
+      ValueTypes res(chrom.size());
+      std::transform(chrom.begin(), chrom.end(), res.begin(), [](const auto& p) { return p.getRT(); });
       return res;
     }
 
@@ -330,12 +327,8 @@ namespace OpenMS
 
     ValueTypes map(const MSSpectrum& spec) const override
     {
-      ValueTypes res;
-      res.reserve(spec.size());
-      for (const auto& p : spec)
-      {
-        res.push_back(p.getMZ());
-      }
+      ValueTypes res(spec.size());
+      std::transform(spec.begin(), spec.end(), res.begin(), [](const auto& p) { return p.getMZ(); });
       return res;
     }
     ValueTypes map(const MSChromatogram&) const override
@@ -451,23 +444,15 @@ namespace OpenMS
 
     ValueTypes map(const MSSpectrum& spec) const override
     {
-      ValueTypes res;
-      res.reserve(spec.size());
-      for (const auto& p : spec)
-      {
-        res.push_back(p.getIntensity());
-      }
+      ValueTypes res(spec.size());
+      std::transform(spec.begin(), spec.end(), res.begin(), [](const auto& p) { return p.getIntensity(); });
       return res;
     }
 
     ValueTypes map(const MSChromatogram& chrom) const override
     {
-      ValueTypes res;
-      res.reserve(chrom.size());
-      for (const auto& p : chrom)
-      {
-        res.push_back(p.getIntensity());
-      }
+      ValueTypes res(chrom.size());
+      std::transform(chrom.begin(), chrom.end(), res.begin(), [](const auto& p) { return p.getIntensity(); });
       return res;
     }
 
@@ -697,12 +682,8 @@ namespace OpenMS
     /// Equality 
     bool operator==(const DimMapper& rhs) const
     {
-      bool res {true};
-      for (int i = 0; i < N_DIM; ++i)
-      {
-        res &= (*dims_[i] == *rhs.dims_[i]); 
-      }
-      return res;
+      return std::equal(dims_.begin(), dims_.end(), rhs.dims_.begin(),
+                        [](const auto& a, const auto& b) { return *a == *b; });
     }
     
     /// Inequality
@@ -790,10 +771,7 @@ namespace OpenMS
     RangeAllType fromXY(const Point& in) const
     {
       RangeAllType output;
-      for (int i = 0; i < N_DIM; ++i)
-      {
-        dims_[i]->setRange({in[i], in[i]}, output);
-      }
+      fromXY(in, output);
       return output;
     }
 
@@ -806,11 +784,7 @@ namespace OpenMS
 
     bool hasUnit(DIM_UNIT unit) const
     {
-      for (int i = 0; i < N_DIM; ++i)
-      {
-        if (dims_[i]->getUnit() == unit) return true;
-      }
-      return false;
+      return std::any_of(dims_.begin(), dims_.end(), [unit](const auto& dim) { return dim->getUnit() == unit; });
     }
 
   protected:
