@@ -121,6 +121,21 @@ class TestIsobaricSpectrumQuantifier(unittest.TestCase):
         self.assertEqual(len(all_results), 1)
         self.assertEqual(all_results[0].id_index, 1)
 
+    def test_copy(self):
+        # copying is refused: the copies inherited from DefaultParamHandler would lack quantify()
+        import copy
+        quantifier = pyopenms.IsobaricSpectrumQuantifier(pyopenms.TMTSixPlexQuantitationMethod())
+        with self.assertRaises(TypeError):
+            copy.copy(quantifier)
+        with self.assertRaises(TypeError):
+            copy.deepcopy(quantifier)
+
+    def test_printStats_empty_summary(self):
+        quantifier = pyopenms.IsobaricSpectrumQuantifier(pyopenms.TMTSixPlexQuantitationMethod())
+        summary = pyopenms.IsobaricSpectrumQuantifier.Summary()
+        quantifier.printStats(summary)
+        self.assertEqual(len(summary.channel_qc), 0)
+
     def test_lifetime(self):
         # the quantifier keeps its quantitation method alive
         quantifier = pyopenms.IsobaricSpectrumQuantifier(pyopenms.TMTSixPlexQuantitationMethod())

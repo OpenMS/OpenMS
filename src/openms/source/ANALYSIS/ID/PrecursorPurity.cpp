@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace OpenMS
 {
@@ -56,7 +57,8 @@ namespace OpenMS
     {
       typedef PeakMap::SpectrumType::ConstIterator const_spec_iterator;
 
-      int charge = precursor_info.getCharge();
+      // the isotope spacing depends on the charge magnitude only (negative mode: negative charges)
+      int charge = std::abs(precursor_info.getCharge());
       if (charge == 0) charge = 1; // assume charge 1 for ions without charge
       // compute distance between isotopic peaks based on the precursor charge.
       const double charge_dist = Constants::C13C12_MASSDIFF_U / static_cast<double>(charge);
