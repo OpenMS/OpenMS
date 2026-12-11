@@ -13,6 +13,7 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <unsupported/Eigen/FFT>
 
@@ -61,13 +62,7 @@ namespace OpenMS
       if (n < 2) return 0.0;
 
       // sample standard deviation (ddof=1)
-      double mean = 0.0;
-      for (double v : xf) mean += v;
-      mean /= static_cast<double>(n);
-      double var = 0.0;
-      for (double v : xf) { double d = v - mean; var += d * d; }
-      var /= static_cast<double>(n - 1);
-      double sd = std::sqrt(var);
+      const double sd = Math::sd(xf.begin(), xf.end());
 
       // compute percentiles using existing Math::quantile (Type 7, numpy-like linear interpolation)
       std::sort(xf.begin(), xf.end());
@@ -82,9 +77,7 @@ namespace OpenMS
       // downstream KDE grid to a zero-width interval.
       if (!(lo > 0.0))
       {
-        if (sd > 0.0) lo = sd;
-        else if (!xf.empty()) lo = std::abs(xf[0]);
-        else lo = 1.0;
+        lo = (sd > 0.0) ? sd : std::abs(xf[0]); // xf has >= 2 elements here
       }
       if (!(lo > 0.0))
       {
@@ -118,9 +111,7 @@ namespace OpenMS
         if (v < xmin || v > xmax) continue; // ignore outside range; include xmax in last bin
         std::size_t idx = static_cast<std::size_t>(std::floor((v - xmin) / width));
         if (idx >= nbins) idx = nbins - 1; // edge case when v == xmax
-        double w = 1.0;
-        if (use_weights) w = (*weights)[i];
-        bins[idx] += w;
+        bins[idx] += use_weights ? (*weights)[i] : 1.0;
       }
 
       return bins;
@@ -189,28 +180,18 @@ namespace OpenMS
     {
       if (M == 0) return std::vector<double>();
       const std::size_t half = M / 2;
-      // J = 0..M/2
-      std::vector<double> J(half + 1);
-      for (std::size_t k = 0; k <= half; ++k) J[k] = static_cast<double>(k);
       const double FAC1 = 2.0 * std::pow(OpenMS::Constants::PI * bw / RANGE, 2);
-      std::vector<double> FAC(half + 1);
+      // Munro-packed length M: [FAC[0..half], FAC[1..half-1]]
+      std::vector<double> out(M, 0.0);
       for (std::size_t k = 0; k <= half; ++k)
       {
-        double j = J[k];
-        double jfac = j * j * FAC1;
+        const double j = static_cast<double>(k);
+        const double jfac = j * j * FAC1;
         double BC = 1.0 - (j * (OpenMS::Constants::PI / static_cast<double>(M))) * (j * (OpenMS::Constants::PI / static_cast<double>(M))) / 3.0;
         if (!(BC > 0.0)) BC = std::numeric_limits<double>::min();
-        FAC[k] = std::exp(-jfac) / BC;
-      }
-
-      // mirror to Munro-packed length M: [FAC[0..half], FAC[1..half-1]]
-      std::vector<double> out(M, 0.0);
-      // copy FAC[0..half]
-      for (std::size_t k = 0; k <= half; ++k) out[k] = FAC[k];
-      // mirror FAC[1..half-1]
-      if (half >= 2)
-      {
-        for (std::size_t k = 1; k < half; ++k) out[half + k] = FAC[k];
+        out[k] = std::exp(-jfac) / BC;
+        // mirror FAC[1..half-1]
+        if (k > 0 && k < half) out[half + k] = out[k];
       }
       return out;
     }
@@ -256,25 +237,22 @@ namespace OpenMS
       // FFT-based convolution using Silverman's algorithm (see gridKdeFFT() documentation)
       std::vector<double> Y = KernelDensityEstimation::forRt(binned, M);
 
-      // multiply by Silverman kernel FFT
-      std::vector<double> K = KernelDensityEstimation::silvermanKernelFFT(bw, M, RANGE);
-      if (K.size() != Y.size()) throw std::runtime_error("gridKdeFFT: internal size mismatch");
-      std::vector<double> Z(M);
-      for (std::size_t i = 0; i < M; ++i) Z[i] = K[i] * Y[i];
+      // multiply by Silverman kernel FFT (both have length M)
+      const std::vector<double> K = KernelDensityEstimation::silvermanKernelFFT(bw, M, RANGE);
+      for (std::size_t i = 0; i < M; ++i) Y[i] *= K[i];
 
       // inverse
-      std::vector<double> dens = KernelDensityEstimation::revRt(Z, M);
+      std::vector<double> dens = KernelDensityEstimation::revRt(Y, M);
 
       // renormalize to enforce integral 1
-      double sum = 0.0;
-      for (double v : dens) sum += v;
+      const double sum = std::accumulate(dens.begin(), dens.end(), 0.0);
       if (sum > 0.0 && delta > 0.0)
       {
         double scale = 1.0 / (sum * delta);
         for (double &v : dens) v *= scale;
       }
 
-      return {dens, grid};
+      return {std::move(dens), std::move(grid)};
     }
 
     std::vector<double> KernelDensityEstimation::kdeFFTEval(const std::vector<double>& x,
@@ -283,9 +261,7 @@ namespace OpenMS
                                                             double cut)
     {
       // build grid density
-      auto pg = KernelDensityEstimation::gridKdeFFT(x, bw, gridsize, cut);
-      const std::vector<double>& dens = pg.first;
-      const std::vector<double>& grid = pg.second;
+      const auto [dens, grid] = KernelDensityEstimation::gridKdeFFT(x, bw, gridsize, cut);
 
       // build cubic spline (CubicSpline2d expects sorted x)
       OpenMS::CubicSpline2d spline(grid, dens);
