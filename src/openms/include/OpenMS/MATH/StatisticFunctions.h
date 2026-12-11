@@ -606,6 +606,13 @@ namespace OpenMS
     {
       //no data or different lengths
       checkIteratorsNotNULL(begin_a, end_a);
+      // assure both ranges have the same number of elements, before any element of b is read
+      // (O(1) for random-access iterators, so the loop below needs no per-element check)
+      const auto n = std::distance(begin_a, end_a);
+      if (n != static_cast<decltype(n)>(std::distance(begin_b, end_b)))
+      {
+        throw Exception::InvalidRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
+      }
 
       double sum_value = 0.0;
       double mean_a = Math::mean(begin_a, end_a);
@@ -614,14 +621,9 @@ namespace OpenMS
       IteratorType2 iter_b = begin_b;
       for (; iter_a != end_a; ++iter_a, ++iter_b)
       {
-        /* assure both ranges have the same number of elements */
-        checkIteratorsAreValid(iter_b, end_b, iter_a, end_a);
         sum_value += (*iter_a - mean_a) * (*iter_b - mean_b);
       }
-      /* assure both ranges have the same number of elements */
-      checkIteratorsEqual(iter_b, end_b);
-      Size n = std::distance(begin_a, end_a);
-      return sum_value / (n-1);
+      return sum_value / (n - 1);
     }
 
     /**
