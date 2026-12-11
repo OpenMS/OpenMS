@@ -819,13 +819,6 @@ protected:
     (void(visitor(static_cast<const RangeBases*>(this))), ...);
   }
 
-  /// use fold expression to iterate over all RangeBases of RangeManager and apply a lambda (Visitor) for each one (for static members)
-  template<typename Visitor>
-  static void static_for_each_base_(Visitor&& visitor)
-  {
-    (void(visitor(static_cast<const RangeBases*>(nullptr))), ...);
-  }
-
   /// apply @p visitor(base, rhs_base) to each RangeBase of @p self which is also a base of @p rhs.
   /// @p self is either *this or std::as_const(*this), which determines the constness of 'base'.
   /// @return true if at least one dimension is shared
