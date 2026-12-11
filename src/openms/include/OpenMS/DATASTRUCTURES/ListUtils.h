@@ -16,6 +16,7 @@
 
 #include <cmath>
 #include <iterator>
+#include <type_traits>
 #include <vector>
 #include <algorithm>
 
@@ -30,35 +31,6 @@ namespace OpenMS
 
   class OPENMS_DLLAPI ListUtils
   {
-private:
-    /**
-      @brief Predicate to check double equality with a given tolerance.
-    */
-    struct DoubleTolerancePredicate_
-    {
-      DoubleTolerancePredicate_(const double& target, const double& tolerance) :
-        tolerance_(tolerance),
-        target_(target)
-      {}
-
-      /**
-        @brief Returns true if \| @p value - @p target \| \< @p tolerance.
-
-        @param[in] value The value to test.
-        @return true if \| @p value - @p target \| \< @p tolerance, false otherwise.
-      */
-      inline bool operator()(const double& value) const
-      {
-        return std::fabs(value - target_) < tolerance_;
-      }
-
-private:
-      /// The allowed tolerance.
-      double tolerance_;
-      /// The target value that should be found.
-      double target_;
-    };
-
 public:
     /**
       @brief Returns a list that is created by splitting the given comma-separated string.
@@ -75,7 +47,14 @@ public:
       // temporary storage for the individual elements of the string
       std::vector<std::string> temp_string_vec;
       StringUtils::split(str, splitter, temp_string_vec);
-      return create<T>(temp_string_vec);
+      if constexpr (std::is_same_v<T, std::string>)
+      {
+        return temp_string_vec; // no conversion needed, avoid copying the strings
+      }
+      else
+      {
+        return create<T>(temp_string_vec);
+      }
     }
 
     /**
@@ -130,7 +109,8 @@ public:
     */
     static bool contains(const std::vector<double>& container, const double& elem, double tolerance = 0.00001)
     {
-      return find_if(container.begin(), container.end(), DoubleTolerancePredicate_(elem, tolerance)) != container.end();
+      return std::find_if(container.begin(), container.end(),
+                          [&](double value) { return std::fabs(value - elem) < tolerance; }) != container.end();
     }
 
 
@@ -149,8 +129,8 @@ public:
       if (case_sensitive == CASE::SENSITIVE) return contains(container, elem);
       // case insensitive ...
       StringUtils::toLower(elem);
-      return find_if(container.begin(), container.end(), [&elem](std::string ce) {
-        return elem == StringUtils::toLower(ce);
+      return find_if(container.begin(), container.end(), [&elem](const std::string& ce) {
+        return elem == StringUtils::toLowered(ce);
       }) != container.end();
     }
 
@@ -178,14 +158,13 @@ public:
       // handle empty containers
       if (container.empty()) return "";
 
-      typename T::const_iterator it = container.begin();
-      std::string ret =StringUtils::toStr(*it);
-      // we have handled the first element
-      ++it;
+      auto it = container.begin();
+      std::string ret = StringUtils::toStr(*it);
       // add the rest
-      for (; it != container.end(); ++it)
+      for (++it; it != container.end(); ++it)
       {
-        ret += (glue + StringUtils::toStr(*it));
+        ret += glue;
+        ret += StringUtils::toStr(*it);
       }
 
       return ret;
@@ -197,8 +176,7 @@ public:
     template <typename T, typename E>
     static Int getIndex(const std::vector<T>& container, const E& elem)
     {
-      typename std::vector<T>::const_iterator pos =
-        std::find(container.begin(), container.end(), elem);
+      auto pos = std::find(container.begin(), container.end(), elem);
       if (pos == container.end()) return -1;
 
       return static_cast<Int>(std::distance(container.begin(), pos));
@@ -226,11 +204,6 @@ public:
     {
       return StringUtils::toFloat(s);
     }
-    template<>
-    inline std::string convert(const std::string& s)
-    {
-        return static_cast<std::string>(s);
-    }
   }
 
   template <typename T>
@@ -238,15 +211,15 @@ public:
   {
     std::vector<T> c;
     c.reserve(s.size());
-    for (std::vector<std::string>::const_iterator it = s.begin(); it != s.end(); ++it)
+    for (const std::string& str : s)
     {
       try
       {
-        c.push_back(detail::convert<T>(StringUtils::trimmed(*it))); // succeeds only if the whole output can be explained, i.e. "1.3 3" will fail (which is good)
+        c.push_back(detail::convert<T>(StringUtils::trimmed(str))); // succeeds only if the whole output can be explained, i.e. "1.3 3" will fail (which is good)
       }
       catch (...)
       {
-        throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("Could not convert string '") + *it + "'");
+        throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("Could not convert string '") + str + "'");
       }
     }
 
