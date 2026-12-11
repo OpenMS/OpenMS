@@ -476,6 +476,42 @@ START_SECTION((void sortByPosition()))
 }
 END_SECTION
 
+START_SECTION(([EXTRA] sortByIntensity(true) without data arrays is stable; already-sorted input skips the data-array size check))
+{
+  // reverse fast path (no data arrays): descending intensity, ties keep their input order
+  Mobilogram ds;
+  ds.emplace_back(1.0, 5.0);
+  ds.emplace_back(2.0, 9.0);
+  ds.emplace_back(3.0, 5.0);
+  ds.emplace_back(4.0, 9.0);
+  ds.sortByIntensity(true);
+  ABORT_IF(ds.size() != 4)
+  TEST_EQUAL(ds[0].getMobility(), 2.0)
+  TEST_EQUAL(ds[1].getMobility(), 4.0)
+  TEST_EQUAL(ds[2].getMobility(), 1.0)
+  TEST_EQUAL(ds[3].getMobility(), 3.0)
+
+  // already sorted: returns early, so a mis-sized data array does not throw
+  Mobilogram sorted;
+  sorted.emplace_back(1.0, 1.0);
+  sorted.emplace_back(2.0, 2.0);
+  sorted.getFloatDataArrays().resize(1);
+  sorted.getFloatDataArrays()[0].push_back(0.5f); // one value for two peaks
+  sorted.sortByPosition();
+  sorted.sortByIntensity();
+  TEST_EQUAL(sorted[0].getMobility(), 1.0)
+  TEST_EQUAL(sorted[1].getMobility(), 2.0)
+
+  // unsorted with the same mis-sized array: the permutation path rejects it
+  Mobilogram unsorted;
+  unsorted.emplace_back(2.0, 2.0);
+  unsorted.emplace_back(1.0, 1.0);
+  unsorted.getFloatDataArrays().resize(1);
+  unsorted.getFloatDataArrays()[0].push_back(0.5f);
+  TEST_EXCEPTION(Exception::Precondition, unsorted.sortByPosition())
+}
+END_SECTION
+
 START_SECTION(([EXTRA] sorting reorders all data arrays alongside the peaks))
 {
   // Regression test: sortByPosition()/sortByIntensity() used to be a bare stable_sort

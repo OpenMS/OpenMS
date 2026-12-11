@@ -15,6 +15,7 @@
 #include <OpenMS/DATASTRUCTURES/Param.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
 #include <type_traits>
 #include <iterator>
@@ -1305,6 +1306,58 @@ START_SECTION((void setDefaults(const Param& defaults, const std::string& prefix
 	TEST_EQUAL(p2.getValue("PATH:intlist") == ListUtils::create<Int>("1,2,3"), true)
 	TEST_EQUAL(p2.getValue("PATH:doublelist") == ListUtils::create<double>("1.2,2.3"), true)
 
+END_SECTION
+
+START_SECTION(([EXTRA] void setDefaults(...) copies value, description, tags and restrictions of new entries))
+{
+  Param defaults;
+  defaults.setValue("s", "b", "a string", {"advanced", "input file"});
+  defaults.setValidStrings("s", {"a", "b"});
+  defaults.setValue("i", 5, "an int", {"required"});
+  defaults.setMinInt("i", 1);
+  defaults.setMaxInt("i", 9);
+  defaults.setValue("d", 0.5, "a double");
+  defaults.setMinFloat("d", 0.0);
+  defaults.setMaxFloat("d", 1.0);
+
+  Param p;
+  p.setValue("pre:s", "a", "own"); // existing string entry: keeps value and description, takes the valid strings
+  p.setDefaults(defaults, "pre");
+
+  TEST_EQUAL(p.getValue("pre:s"), "a")
+  TEST_EQUAL(p.getDescription("pre:s"), "own")
+  TEST_EQUAL(p.hasTag("pre:s", "advanced"), false)
+  TEST_EQUAL(StringUtils::concatenate(p.getEntry("pre:s").valid_strings, ","), "a,b")
+
+  const Param::ParamEntry& i = p.getEntry("pre:i");
+  TEST_EQUAL(i.value, 5)
+  TEST_EQUAL(i.description, "an int")
+  TEST_EQUAL(p.hasTag("pre:i", "required"), true)
+  TEST_EQUAL(i.min_int, 1)
+  TEST_EQUAL(i.max_int, 9)
+
+  const Param::ParamEntry& d = p.getEntry("pre:d");
+  TEST_REAL_SIMILAR(double(d.value), 0.5)
+  TEST_REAL_SIMILAR(d.min_float, 0.0)
+  TEST_REAL_SIMILAR(d.max_float, 1.0)
+  TEST_EQUAL(p.size(), 3)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] void insert(const std::string& prefix, const Param& param) with param == *this))
+{
+  // inserting a Param into itself iterated over the nodes it was appending to (undefined behaviour)
+  Param p;
+  for (int k = 0; k < 50; ++k)
+  {
+    p.setValue("a:b" + std::to_string(k % 7) + ":e" + std::to_string(k), k, "d");
+  }
+  const Param original(p);
+  p.insert("x:", p);
+  TEST_EQUAL(p.size(), 2 * original.size())
+  TEST_EQUAL(p.copy("x:", true) == original, true)
+  TEST_EQUAL(p.getValue("x:a:b3:e10"), 10)
+}
 END_SECTION
 
 const char* a1 ="executable";
