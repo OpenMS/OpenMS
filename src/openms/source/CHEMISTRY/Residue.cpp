@@ -466,7 +466,11 @@ namespace OpenMS
     if (mod->hasNeutralLoss())
     {
       loss_formulas_.insert(loss_formulas_.end(), mod->getNeutralLossDiffFormulas().begin(), mod->getNeutralLossDiffFormulas().end());
-      loss_names_.insert(loss_names_.end(), loss_names_.begin(), loss_names_.end());
+      // the modification has no loss names: name each loss by its formula (one name per loss formula)
+      for (const EmpiricalFormula& loss : mod->getNeutralLossDiffFormulas())
+      {
+        loss_names_.push_back(loss.toString());
+      }
     }
   }
 
