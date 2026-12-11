@@ -72,7 +72,7 @@ namespace OpenMS
      */
     //@{
     /// Equality operator
-    bool operator==(const Ribonucleotide& ribonucleotide) const;
+    bool operator==(const Ribonucleotide& ribonucleotide) const = default;
     //@}
 
     /** Accessors

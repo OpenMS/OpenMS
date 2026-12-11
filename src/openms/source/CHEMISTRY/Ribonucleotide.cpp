@@ -41,9 +41,6 @@ namespace OpenMS
 
   Ribonucleotide::~Ribonucleotide() = default;
 
-  // defaulted out of line (not in the header) so that the symbol stays exported from the library
-  bool Ribonucleotide::operator==(const Ribonucleotide& ribonucleotide) const = default;
-
   const std::string Ribonucleotide::getCode() const
   {
     return code_;
