@@ -164,6 +164,16 @@ START_SECTION((void setPrecursorMZRange(const DRange<1>& range)))
 	TEST_EQUAL(tmp.getPrecursorMZRange(), makeRange(400, 1200));
 END_SECTION
 
+START_SECTION((void clearPrecursorMZRange()))
+	PeakFileOptions tmp;
+	tmp.setPrecursorMZRange(makeRange(400, 1200));
+	TEST_EQUAL(tmp.hasPrecursorMZRange(), true);
+	tmp.clearPrecursorMZRange();
+	TEST_EQUAL(tmp.hasPrecursorMZRange(), false);
+	TEST_EQUAL(tmp.getPrecursorMZRange(), DRange<1>());
+	TEST_FALSE(tmp.hasFilters())
+END_SECTION
+
 START_SECTION((bool hasPrecursorMZRange() const))
 	PeakFileOptions tmp;
 	TEST_EQUAL(tmp.hasPrecursorMZRange(), false);

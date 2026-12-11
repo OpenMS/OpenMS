@@ -172,7 +172,8 @@ namespace OpenMS
       @param[in] consumer Receiver for spectra and experimental settings.
 
       @throws Exception::FileNotFound if the @c .imzML or @c .ibd cannot be opened.
-      @throws Exception::ParseError   if the XML is malformed.
+      @throws Exception::ParseError   if the XML is malformed, or if a pixel coordinate is
+              above the largest 32-bit signed integer.
     */
     void load(const std::string& filename, Interfaces::IMSDataConsumer& consumer);
 
@@ -201,7 +202,8 @@ namespace OpenMS
                            If false, filtered spectra are left out.
 
       @throws Exception::FileNotFound if the @c .imzML or @c .ibd cannot be opened.
-      @throws Exception::ParseError   if the XML is malformed.
+      @throws Exception::ParseError   if the XML is malformed, or if a pixel coordinate is
+              above the largest 32-bit signed integer.
     */
     void loadSpectraIndex(const std::string& filename,
                           ImzMLMeta& meta,
@@ -271,7 +273,10 @@ namespace OpenMS
       @param[in] exp      Imaging experiment to store.
 
       @throws Exception::InvalidValue if a geometry pixel references a spectrum index outside
-              the experiment, or if pixel coordinates are invalid.
+              the experiment, or if pixel coordinates are invalid; also, before any file is
+              written, if a coordinate to be written (after the shift of an axis that starts
+              below 1) is above INT_MAX, the largest coordinate imzML export supports.
+      @throws Exception::ConversionError if a coordinate_x/y/z MetaValue is not an integer.
       @throws Exception::UnableToCreateFile if output files cannot be written.
     */
     void store(const std::string& filename, const MSImagingExperiment& exp) const;

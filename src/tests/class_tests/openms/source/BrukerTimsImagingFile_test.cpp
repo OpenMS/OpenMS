@@ -189,6 +189,31 @@ START_SECTION(static std::vector<MaldiPixel> readMaldiFrameInfo(const String& d_
   // Empty MaldiFrameInfo -> ParseError
   const std::string d_empty = createFakeD(tmp.getPath(), "empty", "Imaging", {});
   TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_empty))
+
+  // A value that does not fit an Int is rejected, not truncated to its low 32 bits: one case per column
+  const std::string int_range = ", outside the supported range -2147483648 to 2147483647 in: ";
+  for (const auto& [name, update, message] : std::vector<std::tuple<std::string, std::string, std::string>>{
+         {"big_x", "XIndexPos = 4294967296", "MaldiFrameInfo.XIndexPos of frame 2 is 4294967296"},
+         {"small_y", "YIndexPos = -2147483649", "MaldiFrameInfo.YIndexPos of frame 2 is -2147483649"},
+         {"big_z", "ZIndexPos = 4294967297", "MaldiFrameInfo.ZIndexPos of frame 2 is 4294967297"}})
+  {
+    const std::string d_big = createFakeD(tmp.getPath(), name, "Imaging", {{1, 0, 0, 1}, {2, 1, 0, 1}}, true);
+    SqliteConnector(d_big + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE)
+      .executeStatement("UPDATE MaldiFrameInfo SET " + update + " WHERE Frame = 2;");
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_big),
+                                message + int_range + d_big + "/analysis.tdf")
+  }
+  // a frame is not negative and not above INT_MAX
+  const std::string d_big_frame = createFakeD(tmp.getPath(), "big_frame", "Imaging", {{1, 0, 0, 1}, {2, 1, 0, 1}}, true);
+  SqliteConnector(d_big_frame + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE)
+    .executeStatement("UPDATE MaldiFrameInfo SET Frame = 4294967297 WHERE Frame = 2;");
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_big_frame),
+                              "MaldiFrameInfo.Frame of frame 4294967297 is 4294967297, outside the supported range 0 to "
+                              "2147483647 in: " + d_big_frame + "/analysis.tdf")
+  const std::string d_negative_frame = createFakeD(tmp.getPath(), "negative_frame", "Imaging", {{-1, 0, 0, 1}, {2, 1, 0, 1}});
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_negative_frame),
+                              "MaldiFrameInfo.Frame of frame -1 is -1, outside the supported range 0 to 2147483647 in: "
+                              + d_negative_frame + "/analysis.tdf")
 }
 END_SECTION
 
@@ -257,6 +282,28 @@ START_SECTION(void load(const String& path, MSImagingExperiment& exp))
     TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_x")), spec.getNativeID() == "frame=1" ? 12 : 13)
     TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_y")), 11)
     TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_z")), 3)
+  }
+
+  // A Frames value that does not fit the Int it is read into is rejected, not truncated to its low 32 bits; a frame id
+  // must also not be negative. One case per column. The table is checked before BrukerTimsFile reads the frames: it
+  // sizes a vector by the frame id, so frame 3000000000 (no MaldiFrameInfo row) would request ~288 GB there and
+  // frame -1 would write out of bounds
+  for (const auto& [name, update, message] : std::vector<std::tuple<std::string, std::string, std::string>>{
+         {"tsf_big_id", "Id = 4294967299 WHERE Id = 3",
+          "Frames.Id of frame 4294967299 is 4294967299, outside the supported range 0 to 2147483647"},
+         {"tsf_huge_id", "Id = 3000000000 WHERE Id = 3",
+          "Frames.Id of frame 3000000000 is 3000000000, outside the supported range 0 to 2147483647"},
+         {"tsf_negative_id", "Id = -1 WHERE Id = 3",
+          "Frames.Id of frame -1 is -1, outside the supported range 0 to 2147483647"},
+         {"tsf_big_msms", "MsMsType = 4294967296 WHERE Id = 2",
+          "Frames.MsMsType of frame 2 is 4294967296, outside the supported range -2147483648 to 2147483647"}})
+  {
+    // MaldiFrameInfo has no row for the changed frame
+    const std::string d_big = createFakeD(tmp.getPath(), name, "Imaging", {{1, 12, 11, 0}, {2, 13, 11, 0}, {3, 12, 12, 0}},
+                                          false, "20", "analysis.tsf");
+    addTsfFrames(d_big, 3);
+    SqliteConnector(d_big + "/analysis.tsf", SqliteConnector::SqlOpenMode::READWRITE).executeStatement("UPDATE Frames SET " + update + ";");
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f.load(d_big, exp), message + " in: " + d_big + "/analysis.tsf")
   }
 }
 END_SECTION

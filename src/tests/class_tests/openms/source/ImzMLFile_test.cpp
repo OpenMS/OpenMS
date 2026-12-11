@@ -25,6 +25,7 @@
 #include <OpenMS/FORMAT/OPTIONS/PeakFileOptions.h>
 #include <OpenMS/METADATA/Instrument.h>
 #include <OpenMS/DATASTRUCTURES/DRange.h>
+#include <OpenMS/SYSTEM/File.h>
 
 #include <fstream>
 #include <iterator>
@@ -696,6 +697,86 @@ START_SECTION(void store(const std::string& filename, const MSImagingExperiment&
   TEST_REAL_SIMILAR(reloaded_stale.getGeometry().getPixelSizeX(), -1.0)
   TEST_REAL_SIMILAR(reloaded_stale.getGeometry().getPixelSizeY(), -1.0)
   TEST_EQUAL(reloaded_stale.getMSExperiment().metaValueExists("imzml:pixel_size_x"), false)
+
+  // a very negative origin: file coordinates INT_MIN and INT_MIN + 1 are written as 1 and 2, on x and on y
+  const Int int_min = std::numeric_limits<Int>::min();
+  const Int int_max = std::numeric_limits<Int>::max();
+  for (const bool on_y : {false, true})
+  {
+    MSExperiment neg_spectra;
+    neg_spectra.addSpectrum(makePixelSpectrum_(7, 7, 100.0, 10.0f)); // the geometry overwrites the coordinate keys
+    neg_spectra.addSpectrum(makePixelSpectrum_(7, 7, 101.0, 20.0f));
+    const std::vector<CoordinateRecord> neg_records = on_y
+      ? std::vector<CoordinateRecord>{{FileCoord{5, int_min, 1}, SpectrumIndex(0)}, {FileCoord{5, int_min + 1, 1}, SpectrumIndex(1)}}
+      : std::vector<CoordinateRecord>{{FileCoord{int_min, 5, 1}, SpectrumIndex(0)}, {FileCoord{int_min + 1, 5, 1}, SpectrumIndex(1)}};
+    const MSImagingExperiment neg_img(std::move(neg_spectra), MSImagingGeometry::fromCoordinates(neg_records, BuildOptions{}));
+    std::string tmp_neg;
+    NEW_TMP_FILE_EXT(tmp_neg, ".imzML");
+    ImzMLFile().store(tmp_neg, neg_img);
+    MSImagingExperiment neg_reloaded;
+    ImzMLFile().load(tmp_neg, neg_reloaded);
+    const std::string shifted_key = on_y ? "coordinate_y" : "coordinate_x";
+    const std::string kept_key = on_y ? "coordinate_x" : "coordinate_y";
+    TEST_EQUAL(neg_reloaded.getMSExperiment()[0].getMetaValue(shifted_key), 1)
+    TEST_EQUAL(neg_reloaded.getMSExperiment()[1].getMetaValue(shifted_key), 2)
+    TEST_EQUAL(neg_reloaded.getMSExperiment()[0].getMetaValue(kept_key), 5) // an axis starting at 1 or above is not shifted
+    const MSImagingGeometry& neg_geom = neg_reloaded.getGeometry();
+    TEST_TRUE(neg_geom.getRasterStamp() == (on_y ? RasterStamp{1, 2, 5, 1, 1} : RasterStamp{2, 1, 1, 5, 1}))
+    TEST_TRUE(neg_geom.find(PixelCoord{0, 0}) == SpectrumIndex(0))
+    TEST_TRUE(neg_geom.find(on_y ? PixelCoord{0, 1} : PixelCoord{1, 0}) == SpectrumIndex(1))
+  }
+
+  // Spectrum 0 owns a pixel at file x 0, spectrum 1 owns none and keeps its coordinate keys: the shift is taken
+  // over both, without a raster spanning them
+  auto farApartExperiment = [&](Int far_x)
+  {
+    MSExperiment far_spectra;
+    far_spectra.addSpectrum(makePixelSpectrum_(7, 7, 100.0, 10.0f));
+    far_spectra.addSpectrum(makePixelSpectrum_(far_x, 1, 101.0, 20.0f));
+    const std::vector<CoordinateRecord> far_records{{FileCoord{0, 1, 1}, SpectrumIndex(0)}};
+    return MSImagingExperiment(std::move(far_spectra), MSImagingGeometry::fromCoordinates(far_records, BuildOptions{}));
+  };
+
+  // x from 0 to INT_MAX would be written as 1 to INT_MAX + 1: rejected before any file is created
+  std::string tmp_too_wide;
+  NEW_TMP_FILE_EXT(tmp_too_wide, ".imzML");
+  File::remove(tmp_too_wide); // a file left by an earlier run must not decide the File::exists() checks below
+  File::remove(ibdPathFor_(tmp_too_wide));
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, ImzMLFile().store(tmp_too_wide, farApartExperiment(int_max)),
+    "the value 'smallest 0, largest 2147483647, shift 1' was used but is not valid; imzML export: coordinate_x "
+    "shifted to start at 1 exceeds the largest imzML coordinate 2147483647")
+  TEST_EQUAL(File::exists(tmp_too_wide), false)
+  TEST_EQUAL(File::exists(tmp_too_wide.substr(0, tmp_too_wide.size() - 6) + ".ibd"), false)
+
+  // x from 0 to INT_MAX - 1 is written as 1 to INT_MAX; read back without building the INT_MAX wide raster
+  std::string tmp_widest;
+  NEW_TMP_FILE_EXT(tmp_widest, ".imzML");
+  ImzMLFile().store(tmp_widest, farApartExperiment(int_max - 1));
+  ImzMLMeta widest_meta;
+  std::vector<ImzMLSpectrumIndex> widest_index;
+  MSExperiment widest_spectra;
+  ImzMLFile().loadSpectraIndex(tmp_widest, widest_meta, widest_index, widest_spectra);
+  TEST_EQUAL(widest_index.size(), 2u)
+  TEST_EQUAL(widest_index[0].x, 1u)
+  TEST_EQUAL(widest_index[1].x, static_cast<uint32_t>(int_max))
+  TEST_EQUAL(widest_meta.max_count_x, static_cast<uint32_t>(int_max))
+
+  // an axis that is not shifted is checked as well: spectrum 1 owns no pixel and keeps x = 4294967301 as an Int64,
+  // which would be written as 5
+  MSExperiment unshifted_spectra;
+  unshifted_spectra.addSpectrum(makePixelSpectrum_(7, 7, 100.0, 10.0f));
+  MSSpectrum no_pixel = makePixelSpectrum_(1, 1, 101.0, 20.0f);
+  no_pixel.setMetaValue("coordinate_x", 4294967301LL);
+  unshifted_spectra.addSpectrum(no_pixel);
+  const std::vector<CoordinateRecord> unshifted_records{{FileCoord{1, 1, 1}, SpectrumIndex(0)}};
+  const MSImagingExperiment unshifted(std::move(unshifted_spectra), MSImagingGeometry::fromCoordinates(unshifted_records, BuildOptions{}));
+  std::string tmp_unshifted;
+  NEW_TMP_FILE_EXT(tmp_unshifted, ".imzML");
+  File::remove(tmp_unshifted); // a file left by an earlier run must not decide the File::exists() check below
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, ImzMLFile().store(tmp_unshifted, unshifted),
+    "the value 'smallest 1, largest 4294967301' was used but is not valid; imzML export: coordinate_x "
+    "exceeds the largest imzML coordinate 2147483647")
+  TEST_EQUAL(File::exists(tmp_unshifted), false)
 }
 END_SECTION
 
@@ -1031,9 +1112,22 @@ START_SECTION(void load rejects spectrum missing pixel coordinates)
     std::ofstream out(big_imzml.c_str(), std::ios::trunc);
     out << content;
   }
-  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f.load(big_imzml, img),
-    "pixel coordinate 3000000000 of spectrum 0 (3000000000,1,1) exceeds the largest supported coordinate 2147483647 in: "
-    + big_imzml)
+  const std::string big_message = "pixel coordinate 3000000000 of spectrum 0 (3000000000,1,1) exceeds the largest "
+                                  "supported coordinate 2147483647 in: " + big_imzml;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f.load(big_imzml, img), big_message)
+  // the streaming and the index-only load reject it the same way
+  struct NullConsumer : public Interfaces::IMSDataConsumer
+  {
+    void setExpectedSize(Size, Size) override {}
+    void setExperimentalSettings(const ExperimentalSettings&) override {}
+    void consumeChromatogram(MSChromatogram&) override {}
+    void consumeSpectrum(MSSpectrum&) override {}
+  } null_consumer;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f.load(big_imzml, null_consumer), big_message)
+  ImzMLMeta big_meta;
+  std::vector<ImzMLSpectrumIndex> big_index;
+  MSExperiment big_spectra;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f.loadSpectraIndex(big_imzml, big_meta, big_index, big_spectra), big_message)
   remove(ibdPathFor_(big_imzml).c_str());
 }
 END_SECTION
@@ -2095,7 +2189,7 @@ START_SECTION([EXTRA] load: a precursor range keeps every spectrum in both precu
   // spectrum 0: MS1 without a precursor; spectrum 1: MS2 with isolation window target 400 and selected
   // ion 401; spectrum 2: MS2 with the selected ion 500 only
   const std::string precursors_path = OPENMS_GET_TEST_DATA_PATH("ImzMLFile_3_Precursors.imzML");
-  auto filteredOf = [&precursors_path](bool selected_ion, double lo, double hi)
+  auto filteredOf = [](bool selected_ion, double lo, double hi, const std::string& path)
   {
     PeakFileOptions opts;
     opts.setPrecursorMZSelectedIon(selected_ion);
@@ -2103,7 +2197,7 @@ START_SECTION([EXTRA] load: a precursor range keeps every spectrum in both precu
     ImzMLFile f;
     f.setOptions(opts);
     MSImagingExperiment img;
-    f.load(precursors_path, img);
+    f.load(path, img);
     std::vector<bool> filtered;
     for (const MSSpectrum& s : img.getMSExperiment())
     {
@@ -2115,12 +2209,42 @@ START_SECTION([EXTRA] load: a precursor range keeps every spectrum in both precu
   };
 
   // target mode: the isolation window target is tested; spectrum 2 has none and is never filtered
-  TEST_TRUE(filteredOf(false, 399.0, 400.5) == std::vector<bool>({false, false, false}))
-  TEST_TRUE(filteredOf(false, 450.0, 600.0) == std::vector<bool>({false, true, false}))
-  TEST_TRUE(filteredOf(false, 0.0, 10.0) == std::vector<bool>({false, true, false}))
+  TEST_TRUE(filteredOf(false, 399.0, 400.5, precursors_path) == std::vector<bool>({false, false, false}))
+  TEST_TRUE(filteredOf(false, 450.0, 600.0, precursors_path) == std::vector<bool>({false, true, false}))
+  TEST_TRUE(filteredOf(false, 0.0, 10.0, precursors_path) == std::vector<bool>({false, true, false}))
   // selected-ion mode: the selected ion is tested
-  TEST_TRUE(filteredOf(true, 450.0, 600.0) == std::vector<bool>({false, true, false}))
-  TEST_TRUE(filteredOf(true, 400.5, 401.5) == std::vector<bool>({false, false, true}))
+  TEST_TRUE(filteredOf(true, 450.0, 600.0, precursors_path) == std::vector<bool>({false, true, false}))
+  TEST_TRUE(filteredOf(true, 400.5, 401.5, precursors_path) == std::vector<bool>({false, false, true}))
+
+  // a copy whose spectrum 2 has the selected ion m/z inf: every spectrum is kept without a range set by the caller
+  std::string inf_path;
+  NEW_TMP_FILE_EXT(inf_path, ".imzML");
+  {
+    std::ifstream in(precursors_path.c_str());
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string from = "name=\"selected ion m/z\" value=\"500.0\"";
+    const std::string::size_type at = content.find(from);
+    TEST_NOT_EQUAL(at, std::string::npos)
+    content.replace(at, from.size(), "name=\"selected ion m/z\" value=\"inf\"");
+    std::ofstream(inf_path.c_str(), std::ios::trunc) << content;
+    std::ifstream ibd_in(ibdPathFor_(precursors_path).c_str(), std::ios::binary);
+    std::ofstream(ibdPathFor_(inf_path).c_str(), std::ios::binary | std::ios::trunc) << ibd_in.rdbuf();
+  }
+  MSImagingExperiment inf_img;
+  ImzMLFile().load(inf_path, inf_img);
+  TEST_EQUAL(inf_img.getMSExperiment().getNrSpectra(), 3)
+  TEST_EQUAL(inf_img.getGeometry().getNumberOfPixels(), 3)
+  TEST_TRUE(inf_img.getMSExperiment().getSpectra().back().getPrecursors()[0].getMZ() == std::numeric_limits<double>::infinity())
+  for (const MSSpectrum& s : inf_img.getMSExperiment())
+  {
+    TEST_FALSE(s.metaValueExists("filtered_by_load_option"))
+    TEST_FALSE(s.empty())
+  }
+  // with a range set, it is kept and isFiltered decides: in selected-ion mode inf is tested and lies outside
+  // every range (DRange::encloses is half-open), so it is filtered; in target mode it is not tested
+  TEST_TRUE(filteredOf(true, 450.0, 600.0, inf_path) == std::vector<bool>({false, true, true}))
+  TEST_TRUE(filteredOf(false, 450.0, 600.0, inf_path) == std::vector<bool>({false, true, false}))
+  remove(ibdPathFor_(inf_path).c_str());
 }
 END_SECTION
 

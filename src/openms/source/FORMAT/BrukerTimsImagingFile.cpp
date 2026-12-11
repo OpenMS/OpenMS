@@ -139,6 +139,21 @@ namespace OpenMS
       }
     }
 
+    // The integer in column @p col of the current row of @p stmt, read in 64 bits (sqlite3_column_int keeps the low
+    // 32 bits); a value below @p min or above INT_MAX is rejected. @p frame is the frame of the row, for the message.
+    Int intColumn(sqlite3_stmt* stmt, int col, Int64 min, const std::string& tdf, const std::string& table, Int64 frame)
+    {
+      const Int64 v = sqlite3_column_int64(stmt, col);
+      if (v < min || v > std::numeric_limits<Int>::max())
+      {
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, tdf,
+          table + "." + sqlite3_column_name(stmt, col) + " of frame " + StringUtils::toStr(frame) + " is "
+            + StringUtils::toStr(v) + ", outside the supported range " + StringUtils::toStr(min) + " to "
+            + StringUtils::toStr(std::numeric_limits<Int>::max()));
+      }
+      return static_cast<Int>(v);
+    }
+
     std::vector<BrukerTimsImagingFile::MaldiPixel> maldiFrameInfo(const std::string& tdf)
     {
       SqliteConnector conn(tdf, SqliteConnector::SqlOpenMode::READ_ONLY);
@@ -154,18 +169,21 @@ namespace OpenMS
       Internal::SqliteHelper::prepareStatement(conn, &stmt,
                                                has_z ? "SELECT Frame, XIndexPos, YIndexPos, ZIndexPos FROM MaldiFrameInfo ORDER BY Frame;"
                                                      : "SELECT Frame, XIndexPos, YIndexPos FROM MaldiFrameInfo ORDER BY Frame;");
+      // finalized also when intColumn() throws, before the connection closes
+      const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt_guard(stmt, &sqlite3_finalize);
 
       std::vector<BrukerTimsImagingFile::MaldiPixel> rows;
       while (sqlite3_step(stmt) == SQLITE_ROW)
       {
         BrukerTimsImagingFile::MaldiPixel p;
-        p.frame_id = sqlite3_column_int(stmt, 0);
-        p.x        = sqlite3_column_int(stmt, 1);
-        p.y        = sqlite3_column_int(stmt, 2);
-        if (has_z) { p.z = sqlite3_column_int(stmt, 3); }
+        const Int64 frame = sqlite3_column_int64(stmt, 0);
+        constexpr Int64 int_min = std::numeric_limits<Int>::min();
+        p.frame_id = intColumn(stmt, 0, 0, tdf, "MaldiFrameInfo", frame); // a frame id is not negative, as in Frames
+        p.x        = intColumn(stmt, 1, int_min, tdf, "MaldiFrameInfo", frame);
+        p.y        = intColumn(stmt, 2, int_min, tdf, "MaldiFrameInfo", frame);
+        if (has_z) { p.z = intColumn(stmt, 3, int_min, tdf, "MaldiFrameInfo", frame); }
         rows.push_back(p);
       }
-      sqlite3_finalize(stmt);
 
       if (rows.empty())
       {
@@ -254,6 +272,37 @@ namespace OpenMS
 
     const std::vector<MaldiPixel> rows = maldiFrameInfo(tdf);
 
+    // Stable-index rule: one spectrum per row of the Frames table, in frame-id order. Read and checked before the
+    // inner loader runs: it sizes a vector by the frame id, so a file this loader rejects must not reach it.
+    struct FrameRow
+    {
+      Int id;
+      double time;
+      Int msms_type;
+    };
+    std::vector<FrameRow> frames;
+    {
+      SqliteConnector conn(tdf, SqliteConnector::SqlOpenMode::READ_ONLY);
+      sqlite3_stmt* stmt = nullptr;
+      Internal::SqliteHelper::prepareStatement(conn, &stmt, "SELECT Id, Time, MsMsType FROM Frames ORDER BY Id;");
+      // finalized also when intColumn() throws, before the connection closes
+      const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt_guard(stmt, &sqlite3_finalize);
+      while (sqlite3_step(stmt) == SQLITE_ROW)
+      {
+        // a frame id is not negative: BrukerTimsFile reads it as unsigned 32-bit, and parseFrameId() returns -1
+        // for a native ID without a frame id
+        const Int64 id = sqlite3_column_int64(stmt, 0);
+        frames.push_back({intColumn(stmt, 0, 0, tdf, "Frames", id), sqlite3_column_double(stmt, 1),
+                          intColumn(stmt, 2, std::numeric_limits<Int>::min(), tdf, "Frames", id)});
+      }
+    }
+    std::unordered_map<Int, Size> frame_to_index;
+    frame_to_index.reserve(frames.size());
+    for (Size i = 0; i < frames.size(); ++i)
+    {
+      frame_to_index[frames[i].id] = i;
+    }
+
     BrukerTimsFile::Config inner_config = config.inner_config;
     inner_config.export_mode = BrukerTimsFile::Config::ExportMode::FRAME;
     inner_config.load_ms1 = true;
@@ -273,31 +322,6 @@ namespace OpenMS
         spec.setMetaValue(MSImagingKeys::SCAN_START_TIME, spec.getRT());
       }
       spec.setRT(-1.0);
-    }
-
-    // Stable-index rule: one spectrum per row of the Frames table, in frame-id order
-    struct FrameRow
-    {
-      Int id;
-      double time;
-      Int msms_type;
-    };
-    std::vector<FrameRow> frames;
-    {
-      SqliteConnector conn(tdf, SqliteConnector::SqlOpenMode::READ_ONLY);
-      sqlite3_stmt* stmt = nullptr;
-      Internal::SqliteHelper::prepareStatement(conn, &stmt, "SELECT Id, Time, MsMsType FROM Frames ORDER BY Id;");
-      while (sqlite3_step(stmt) == SQLITE_ROW)
-      {
-        frames.push_back({sqlite3_column_int(stmt, 0), sqlite3_column_double(stmt, 1), sqlite3_column_int(stmt, 2)});
-      }
-      sqlite3_finalize(stmt);
-    }
-    std::unordered_map<Int, Size> frame_to_index;
-    frame_to_index.reserve(frames.size());
-    for (Size i = 0; i < frames.size(); ++i)
-    {
-      frame_to_index[frames[i].id] = i;
     }
 
     // The inner loader returns its spectra sorted by time: place them by the frame id of their native ID
