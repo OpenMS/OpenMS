@@ -53,13 +53,7 @@ public:
       }
 
       ///copy constructor
-      Histogram(const Histogram & histogram) :
-        min_(histogram.min_),
-        max_(histogram.max_),
-        bin_size_(histogram.bin_size_),
-        bins_(histogram.bins_)
-      {
-      }
+      Histogram(const Histogram & histogram) = default;
 
       /**
         @brief constructor with min, max (inclusive) and bin width
@@ -94,9 +88,7 @@ public:
       }
 
       ///destructor
-      virtual ~Histogram()
-      {
-      }
+      virtual ~Histogram() = default;
 
       //@}
 
@@ -294,24 +286,8 @@ public:
         min_ = min;
         max_ = max;
         bin_size_ = bin_size;
-        bins_.clear();
-
-        if (bin_size_ <= 0)
-        {
-          throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
-        }
-        else
-        {
-          // if max_ == min_ there is only one bin
-          if (max_ != min_)
-          {
-            bins_.resize(Size(ceil((max_ - min_) / bin_size_)), 0);
-          }
-          else
-          {
-            bins_.resize(1, 0);
-          }
-        }
+        bins_.clear(); // leave no stale bins behind if initBins_() throws
+        initBins_();
       }
 
       /** @name Assignment and equality operators
@@ -333,17 +309,7 @@ public:
       }
 
       ///Assignment
-      Histogram & operator=(const Histogram & histogram)
-      {
-        if (&histogram == this) return *this;
-
-        min_ = histogram.min_;
-        max_ = histogram.max_;
-        bin_size_ = histogram.bin_size_;
-        bins_ = histogram.bins_;
-
-        return *this;
-      }
+      Histogram & operator=(const Histogram & histogram) = default;
 
       //@}
 
@@ -360,9 +326,9 @@ public:
       /// Transforms the bin values with f(x)=multiplier*log(x+1)
       void applyLogTransformation(BinSizeType multiplier)
       {
-        for (typename std::vector<ValueType>::iterator it = bins_.begin(); it != bins_.end(); ++it)
+        for (ValueType& bin : bins_)
         {
-          *it = (ValueType)(multiplier * log((BinSizeType)(*it + 1.0f)));
+          bin = (ValueType)(multiplier * log((BinSizeType)(bin + 1.0f)));
         }
       }
 
@@ -373,7 +339,6 @@ public:
       */
       Size valueToBin(BinSizeType val) const
       {
-        //std::cout << "val: " << val << " (min: " << min_ << " max: " << max_ << ")" << std::endl;
         if (val < min_ || val > max_)
         {
           throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
@@ -402,21 +367,12 @@ protected:
       /// initialize the bins
       void initBins_()
       {
-        if (this->bin_size_ <= 0)
+        if (bin_size_ <= 0)
         {
           throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
         }
-        else
-        {
-          if (this->max_ != this->min_)
-          {
-            this->bins_ = std::vector<ValueType>(Size(ceil((max_ - min_) / bin_size_)), 0);
-          }
-          else
-          { // if max_ == min_ there is only one bin
-            this->bins_ = std::vector<ValueType>(1, 0);
-          }
-        }
+        // if max_ == min_ there is only one bin
+        bins_.assign(max_ != min_ ? Size(ceil((max_ - min_) / bin_size_)) : Size(1), 0);
       }
     };
 
