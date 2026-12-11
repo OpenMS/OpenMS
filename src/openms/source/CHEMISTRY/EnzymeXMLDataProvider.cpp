@@ -7,10 +7,9 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CHEMISTRY/EnzymeXMLDataProvider.h>
-#include <OpenMS/CHEMISTRY/DigestionEnzymeProtein.h>
-#include <OpenMS/CHEMISTRY/DigestionEnzymeRNA.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/ParamXMLFile.h>
 #include <OpenMS/SYSTEM/File.h>
 
@@ -51,7 +50,7 @@ namespace OpenMS
     }
 
     std::vector<std::string> split;
-    StringUtils::split(std::string(param.begin().getName()), ':', split);
+    StringUtils::split(param.begin().getName(), ':', split);
     if (split[0] != "Enzymes")
     {
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, split[0], "name 'Enzymes' expected");
@@ -77,7 +76,8 @@ namespace OpenMS
       std::string previous_enzyme = split[1];
       for (Param::ParamIterator it = param.begin(); it != param.end(); ++it)
       {
-        StringUtils::split(std::string(it.getName()), ':', split);
+        std::string name = it.getName();
+        StringUtils::split(name, ':', split);
         if (split[0] != "Enzymes")
         {
           break;
@@ -88,7 +88,7 @@ namespace OpenMS
           previous_enzyme = split[1];
           values.clear();
         }
-        values[it.getName()] =std::string(it->value.toString());
+        values[std::move(name)] = it->value.toString();
       }
       build_enzyme(values); // add last enzyme
     }

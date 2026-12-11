@@ -8,9 +8,6 @@
 //
 
 #include <OpenMS/CHEMISTRY/DigestionEnzymeRNA.h>
-#include <iostream>
-
-using namespace std;
 
 namespace OpenMS
 {

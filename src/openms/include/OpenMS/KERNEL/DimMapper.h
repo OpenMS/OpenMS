@@ -790,10 +790,7 @@ namespace OpenMS
     RangeAllType fromXY(const Point& in) const
     {
       RangeAllType output;
-      for (int i = 0; i < N_DIM; ++i)
-      {
-        dims_[i]->setRange({in[i], in[i]}, output);
-      }
+      fromXY(in, output);
       return output;
     }
 
