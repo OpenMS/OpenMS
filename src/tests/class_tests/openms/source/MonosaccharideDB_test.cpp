@@ -52,6 +52,14 @@ START_SECTION((const Monosaccharide* getMonosaccharide(const std::string& symbol
   TEST_NOT_EQUAL(db->getMonosaccharide("Hex"), nullptr)
   // an unknown symbol returns nullptr (no throw)
   TEST_EQUAL(db->getMonosaccharide("NotAGlycanSymbol") == nullptr, true)
+  // a synonym resolves to the same entry as its primary symbol
+  const auto* neu5ac = db->getMonosaccharide("Neu5Ac");
+  TEST_NOT_EQUAL(neu5ac, nullptr)
+  TEST_EQUAL(db->getMonosaccharide("NeuAc") == neu5ac, true)
+  TEST_EQUAL(neu5ac->symbol, "Neu5Ac")
+  // synonyms are not counted as separate monosaccharides
+  const std::vector<std::string> all_symbols = db->getAllSymbols();
+  TEST_EQUAL(std::find(all_symbols.begin(), all_symbols.end(), std::string("NeuAc")) == all_symbols.end(), true)
 }
 END_SECTION
 
