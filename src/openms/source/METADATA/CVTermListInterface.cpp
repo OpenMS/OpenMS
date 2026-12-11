@@ -82,7 +82,8 @@ namespace OpenMS
 
   bool CVTermListInterface::empty() const
   {
-    return getCVTerms().empty();
+    // check the pointer directly: going through getCVTerms() is measurably slower
+    return cvt_ptr_ == nullptr || cvt_ptr_->empty();
   }
 
   void CVTermListInterface::setCVTerms(const std::vector<CVTerm>& terms)
@@ -124,7 +125,7 @@ namespace OpenMS
   /// checks whether the term has a value
   bool CVTermListInterface::hasCVTerm(const std::string& accession) const
   {
-    return getCVTerms().contains(accession);
+    return cvt_ptr_ && cvt_ptr_->hasCVTerm(accession);
   }
 
 }
