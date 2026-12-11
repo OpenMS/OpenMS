@@ -81,9 +81,10 @@ namespace OpenMS
 
   bool AdductInfo::isCompatible(const EmpiricalFormula& db_entry) const
   {
-    // equivalent to db_entry.contains(ef_ * -1), without building the negated formula (hot path in AccurateMassSearchEngine)
+    // equivalent to db_entry.contains(ef_ * -1), without building the negated formula (hot path in AccurateMassSearchEngine);
+    // zero counts are skipped, as operator* removes them (a programmatically built ef_ may contain some)
     return std::all_of(ef_.begin(), ef_.end(),
-                       [&db_entry](const auto& elem) { return db_entry.getNumberOf(elem.first) >= -elem.second; });
+                       [&db_entry](const auto& elem) { return elem.second == 0 || db_entry.getNumberOf(elem.first) >= -elem.second; });
   }
 
   int AdductInfo::getCharge() const
