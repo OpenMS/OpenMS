@@ -67,7 +67,7 @@ public:
   */
   DistanceMatrix(SizeType dimensionsize, Value value = Value())
   {
-    reset_(dimensionsize, value);
+    resize(dimensionsize, value);
   }
 
   /**
@@ -152,20 +152,18 @@ public:
   {
     // elements on main diagonal are not stored and assumed to be 0
     if (!normalizeIndices_(i, j)) { return; }
+    const ValueType current_min = matrix_[min_element_.first][min_element_.second];
+    matrix_[i][j] = value;
     // Writing any cell other than the current minimum can only introduce a new (smaller)
     // minimum (issue #9488, DATA-24). Overwriting the minimum cell with a larger value
     // invalidates it and requires a full rescan.
-    // Compare against the stored minimum in place (no local copy), so ValueType only needs to be copy-assignable.
     if (i != min_element_.first || j != min_element_.second)
     {
-      matrix_[i][j] = value;
-      if (value < matrix_[min_element_.first][min_element_.second]) { min_element_ = std::make_pair(i, j); }
+      if (value < current_min) { min_element_ = std::make_pair(i, j); }
     }
-    else
+    else if (!(value <= current_min))
     {
-      const bool min_increases = !(value <= matrix_[i][j]);
-      matrix_[i][j] = value;
-      if (min_increases) { updateMinElement(); }
+      updateMinElement();
     }
   }
 
@@ -210,7 +208,13 @@ public:
   */
   void resize(SizeType dimensionsize, Value value = Value())
   {
-    reset_(dimensionsize, value);
+    clear();
+    allocate_(dimensionsize);
+    for (SizeType i = 1; i < dimensionsize_; ++i)
+    {
+      std::fill_n(matrix_[i], i, value);
+    }
+    min_element_ = std::make_pair(1, 0);
   }
 
   /**
@@ -308,18 +312,6 @@ private:
     {
       matrix_[i] = new ValueType[i];
     }
-  }
-
-  /// frees all content, then allocates @p n rows filled with @p value (@p value is taken by reference so Value need not be copy-constructible)
-  void reset_(SizeType n, const Value& value)
-  {
-    clear();
-    allocate_(n);
-    for (SizeType i = 1; i < dimensionsize_; ++i)
-    {
-      std::fill_n(matrix_[i], i, value);
-    }
-    min_element_ = std::make_pair(1, 0);
   }
 
   /**

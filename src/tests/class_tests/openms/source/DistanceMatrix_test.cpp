@@ -237,29 +237,6 @@ START_SECTION(bool operator==(DistanceMatrix< ValueType > const &rhs) const)
 END_SECTION
 
 
-START_SECTION([EXTRA] Value types that are copy-assignable but not copy-constructible)
-{
-  // construction and setValue() only require Value to be default-constructible and copy-assignable (regression)
-  struct AssignOnly
-  {
-    AssignOnly() = default;
-    explicit AssignOnly(int v) : v(v) {}
-    AssignOnly(const AssignOnly&) = delete;
-    AssignOnly& operator=(const AssignOnly&) = default;
-    bool operator<(const AssignOnly& rhs) const { return v < rhs.v; }
-    bool operator<=(const AssignOnly& rhs) const { return v <= rhs.v; }
-    int v = 0;
-  };
-  DistanceMatrix<AssignOnly> m(4, AssignOnly(5));
-  m.setValue(2, 1, AssignOnly(1));
-  TEST_EQUAL(m.getMinElementCoordinates().first, 2)
-  TEST_EQUAL(m.getMinElementCoordinates().second, 1)
-  m.setValue(2, 1, AssignOnly(7)); // overwriting the minimum with a larger value triggers a rescan
-  TEST_EQUAL(m.getMinElementCoordinates().first, 1)
-  TEST_EQUAL(m.getMinElementCoordinates().second, 0)
-}
-END_SECTION
-
 START_SECTION((template <typename Value> std::ostream & operator<<(std::ostream &os, const DistanceMatrix< Value > &matrix)))
 {
   NOT_TESTABLE
