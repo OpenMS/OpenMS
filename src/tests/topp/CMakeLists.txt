@@ -1991,6 +1991,12 @@ set_tests_properties("TOPP_IDFileConverter_34_2" PROPERTIES DEPENDS "TOPP_IDFile
 set_tests_properties("TOPP_IDFileConverter_34_out" PROPERTIES DEPENDS "TOPP_IDFileConverter_34_2")
 
 #------------------------------------------------------------------------------
+# StaticModification tests
+# N-term, C-term and residue mods are each applied at their own site (C-term mods were ignored and N-term mods were also put on the C-terminus)
+add_test("TOPP_StaticModification_1" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_1_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_1_output.tmp.idXML -mods "Acetyl (N-term)" "Amidated (C-term)" "Oxidation (M)")
+add_test("TOPP_StaticModification_1_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_1_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_1_output.idXML )
+set_tests_properties("TOPP_StaticModification_1_out1" PROPERTIES DEPENDS "TOPP_StaticModification_1")
+
 # IDFilter tests
 add_test("TOPP_IDFilter_1" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_1_output.tmp.idXML -whitelist:proteins ${DATA_DIR_TOPP}/IDFilter_1_input.fas)
 add_test("TOPP_IDFilter_1_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_1_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_1_output.idXML )

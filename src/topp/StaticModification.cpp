@@ -175,9 +175,9 @@ protected:
           seq.setNTerminalModification(ResidueModification::combineMods(seq.getNTerminalModification(), mods_nterm, false));
         }
         // C-Term mods:
-        if (!mods_nterm.empty())
+        if (!mods_cterm.empty())
         {
-          seq.setCTerminalModification(ResidueModification::combineMods(seq.getCTerminalModification(), mods_nterm, false));
+          seq.setCTerminalModification(ResidueModification::combineMods(seq.getCTerminalModification(), mods_cterm, false));
         }
 
         // AA-mods
