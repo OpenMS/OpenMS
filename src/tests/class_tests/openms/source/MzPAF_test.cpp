@@ -540,6 +540,38 @@ START_SECTION(ionSeriesToChar and charToIonSeries)
   TEST_EQUAL(series, MzPAFIonSeries::Y)
 
   TEST_EQUAL(MzPAF::charToIonSeries('Q', series), false)
+
+  // UNKNOWN is written as '?', but '?' is not parsed back into a series
+  TEST_EQUAL(MzPAF::ionSeriesToChar(MzPAFIonSeries::UNKNOWN), '?')
+  series = MzPAFIonSeries::B;
+  TEST_EQUAL(MzPAF::charToIonSeries('?', series), false)
+  TEST_EQUAL(series, MzPAFIonSeries::B) // left untouched on failure
+
+  // every known series round-trips through its character
+  for (MzPAFIonSeries s : {MzPAFIonSeries::A, MzPAFIonSeries::B, MzPAFIonSeries::C, MzPAFIonSeries::X, MzPAFIonSeries::Y,
+                           MzPAFIonSeries::Z, MzPAFIonSeries::D, MzPAFIonSeries::V, MzPAFIonSeries::W,
+                           MzPAFIonSeries::PRECURSOR, MzPAFIonSeries::IMMONIUM, MzPAFIonSeries::INTERNAL,
+                           MzPAFIonSeries::REPORTER, MzPAFIonSeries::FORMULA, MzPAFIonSeries::NAMED})
+  {
+    MzPAFIonSeries parsed = MzPAFIonSeries::UNKNOWN;
+    TEST_EQUAL(MzPAF::charToIonSeries(MzPAF::ionSeriesToChar(s), parsed), true)
+    TEST_EQUAL(parsed == s, true)
+  }
+
+  // the satellite subtype is only accepted on d/w; 'va4' does not parse as a v-ion with a subtype
+  TEST_EQUAL(MzPAF::parse("wb4").satellite_subtype.value_or('\0'), 'b')
+  TEST_EXCEPTION(MzPAFParseError, MzPAF::parse("va4"))
+
+  // error context is limited to 20 characters before the error position
+  try
+  {
+    MzPAF::parse("y4,y4,y4,y4,y4,y4,y4,Q");
+  }
+  catch (const MzPAFParseError& e)
+  {
+    TEST_EQUAL(e.getPosition(), 21)
+    TEST_STRING_EQUAL(e.getFormattedMessage(), "mzPAF parse error at position 21: Invalid ion series\nContext: 4,y4,y4,y4,y4,y4,y4,>>>Q<<<")
+  }
 }
 END_SECTION
 
