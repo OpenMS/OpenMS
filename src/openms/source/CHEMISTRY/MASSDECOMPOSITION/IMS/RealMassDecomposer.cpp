@@ -8,145 +8,90 @@
 //
 
 #include <OpenMS/CHEMISTRY/MASSDECOMPOSITION/IMS/RealMassDecomposer.h>
-#include <iostream>
+
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 namespace OpenMS::ims
 {
-  RealMassDecomposer::RealMassDecomposer(const Weights & weights) :
-    weights_(weights)
+  namespace
   {
+    using integer_value_type = RealMassDecomposer::integer_value_type;
 
-    rounding_errors_ = std::make_pair(weights.getMinRoundingError(), weights.getMaxRoundingError());
-    precision_ = weights.getPrecision();
-    decomposer_ = std::make_shared<integer_decomposer_type>(
-      weights);
+    // first integer mass of the window that brackets [mass - error, mass + error]
+    integer_value_type startIntegerMass(double mass, double error, double min_rounding_error, double precision)
+    {
+      return static_cast<integer_value_type>(std::ceil((1 + min_rounding_error) * (mass - error) / precision));
+    }
+
+    // end (exclusive) integer mass of the window that brackets [mass - error, mass + error]
+    integer_value_type endIntegerMass(double mass, double error, double max_rounding_error, double precision)
+    {
+      return static_cast<integer_value_type>(std::floor((1 + max_rounding_error) * (mass + error) / precision));
+    }
+  }
+
+  RealMassDecomposer::RealMassDecomposer(const Weights & weights) :
+    weights_(weights),
+    rounding_errors_(weights.getMinRoundingError(), weights.getMaxRoundingError()),
+    precision_(weights.getPrecision()),
+    decomposer_(std::make_shared<integer_decomposer_type>(weights))
+  {
   }
 
   RealMassDecomposer::decompositions_type RealMassDecomposer::getDecompositions(double mass, double error)
   {
-    // defines the range of integers to be decomposed
-    integer_value_type start_integer_mass = static_cast<integer_value_type>(
-      ceil((1 + rounding_errors_.first) * (mass - error) / precision_));
-    integer_value_type end_integer_mass = static_cast<integer_value_type>(
-      floor((1 + rounding_errors_.second) * (mass + error) / precision_));
-
-    decompositions_type all_decompositions_from_range;
-
-    // loops and finds decompositions for every integer mass,
-    // then checks if real mass of decomposition lays in the allowed
-    // error interval [mass-error; mass+error]
-    for (integer_value_type integer_mass = start_integer_mass;
-         integer_mass < end_integer_mass; ++integer_mass)
-    {
-      decompositions_type decompositions =
-        decomposer_->getAllDecompositions(integer_mass);
-      for (decompositions_type::iterator pos = decompositions.begin();
-           pos != decompositions.end(); )
-      {
-        double parent_mass = weights_.getParentMass(*pos);
-        if (fabs(parent_mass - mass) > error)
-        {
-          pos = decompositions.erase(pos);
-        }
-        else
-        {
-          ++pos;
-        }
-      }
-      all_decompositions_from_range.insert(all_decompositions_from_range.end(),
-                                           decompositions.begin(), decompositions.end());
-    }
-    return all_decompositions_from_range;
+    return getDecompositions(mass, error, constraints_type());
   }
 
   RealMassDecomposer::decompositions_type RealMassDecomposer::getDecompositions(double mass, double error,
                                                                                 const constraints_type & constraints)
   {
+    const integer_value_type start_integer_mass = startIntegerMass(mass, error, rounding_errors_.first, precision_);
+    const integer_value_type end_integer_mass = endIntegerMass(mass, error, rounding_errors_.second, precision_);
 
-    // defines the range of integers to be decomposed
-    integer_value_type start_integer_mass = static_cast<integer_value_type>(
-      ceil((1 + rounding_errors_.first) * (mass - error) / precision_));
-    integer_value_type end_integer_mass = static_cast<integer_value_type>(
-      floor((1 + rounding_errors_.second) * (mass + error) / precision_));
+    const auto violates_constraints = [&constraints](const decompositions_type::value_type & decomposition)
+    {
+      return std::any_of(constraints.begin(), constraints.end(), [&decomposition](const constraints_type::value_type & c)
+      {
+        return decomposition[c.first] < c.second.first || decomposition[c.first] > c.second.second;
+      });
+    };
 
     decompositions_type all_decompositions_from_range;
 
-    // loops and finds decompositions for every integer mass,
-    // then checks if real mass of decomposition lays in the allowed
-    // error interval [mass-error; mass+error]
-    for (integer_value_type integer_mass = start_integer_mass;
-         integer_mass < end_integer_mass; ++integer_mass)
+    // finds decompositions for every integer mass and keeps those whose real mass
+    // lies in the allowed error interval [mass-error; mass+error] and that satisfy all constraints
+    for (integer_value_type integer_mass = start_integer_mass; integer_mass < end_integer_mass; ++integer_mass)
     {
-      decompositions_type decompositions =
-        decomposer_->getAllDecompositions(integer_mass);
-      for (decompositions_type::iterator pos = decompositions.begin();
-           pos != decompositions.end(); )
+      for (auto & decomposition : decomposer_->getAllDecompositions(integer_mass))
+      {
+        if (std::fabs(weights_.getParentMass(decomposition) - mass) > error || violates_constraints(decomposition))
         {
-        double parent_mass = weights_.getParentMass(*pos);
-        if (fabs(parent_mass - mass) > error)
-        {
-          pos = decompositions.erase(pos);
+          continue;
         }
-        else
-        {
-          bool to_erase = false;
-          if (!constraints.empty())
-          {
-            for (constraints_type::const_iterator it =
-                   constraints.begin(); it != constraints.end(); ++it)
-              {
-              if ((*pos)[it->first] < it->second.first ||
-                  (*pos)[it->first] > it->second.second)
-              {
-                to_erase = true;
-                break;
-              }
-            }
-          }
-          if (to_erase)
-          {
-            pos = decompositions.erase(pos);
-          }
-          else
-          {
-            ++pos;
-          }
-        }
+        all_decompositions_from_range.push_back(std::move(decomposition));
       }
-      all_decompositions_from_range.insert(all_decompositions_from_range.end(),
-                                           decompositions.begin(), decompositions.end());
     }
     return all_decompositions_from_range;
   }
 
   RealMassDecomposer::number_of_decompositions_type RealMassDecomposer::getNumberOfDecompositions(double mass, double error)
   {
-    // defines the range of integers to be decomposed
-    integer_value_type start_integer_mass = static_cast<integer_value_type>(1);
-    if (mass - error > 0)
-    {
-      start_integer_mass = static_cast<integer_value_type>(
-        ceil((1 + rounding_errors_.first) * (mass - error) / precision_));
-    }
-    integer_value_type end_integer_mass = static_cast<integer_value_type>(
-      floor((1 + rounding_errors_.second) * (mass + error) / precision_));
+    const integer_value_type start_integer_mass =
+      (mass - error > 0) ? startIntegerMass(mass, error, rounding_errors_.first, precision_) : 1;
+    const integer_value_type end_integer_mass = endIntegerMass(mass, error, rounding_errors_.second, precision_);
 
-    number_of_decompositions_type number_of_decompositions = static_cast<number_of_decompositions_type>(0);
+    number_of_decompositions_type number_of_decompositions = 0;
 
-    // loops and finds decompositions for every integer mass,
-    // then checks if real mass of decomposition lays in the allowed
-    // error interval [mass-error; mass+error]
-    for (integer_value_type integer_mass = start_integer_mass;
-         integer_mass < end_integer_mass; ++integer_mass)
+    // counts decompositions of every integer mass whose real mass
+    // lies in the allowed error interval [mass-error; mass+error]
+    for (integer_value_type integer_mass = start_integer_mass; integer_mass < end_integer_mass; ++integer_mass)
     {
-      decompositions_type decompositions =
-        decomposer_->getAllDecompositions(integer_mass);
-      for (decompositions_type::iterator pos = decompositions.begin();
-           pos != decompositions.end(); ++pos)
+      for (const auto & decomposition : decomposer_->getAllDecompositions(integer_mass))
       {
-        double parent_mass = weights_.getParentMass(*pos);
-        if (fabs(parent_mass - mass) <= error)
+        if (std::fabs(weights_.getParentMass(decomposition) - mass) <= error)
         {
           ++number_of_decompositions;
         }

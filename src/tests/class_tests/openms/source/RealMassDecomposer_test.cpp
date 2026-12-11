@@ -9,6 +9,7 @@
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
 
+#include <cmath>
 #include <map>
 
 ///////////////////////////
@@ -76,19 +77,59 @@ END_SECTION
 
 START_SECTION((decompositions_type getDecompositions(double mass, double error)))
 {
-  // TODO
+  const Weights weights = createWeights();
+  RealMassDecomposer decomposer(weights);
+  // a mass that is guaranteed to be decomposable: 2 x alphabet[0] + alphabet[5] + alphabet[7] + alphabet[11]
+  const double mass = 2 * weights.getAlphabetMass(0) + weights.getAlphabetMass(5) + weights.getAlphabetMass(7) + weights.getAlphabetMass(11);
+  const double error = 0.05;
+  RealMassDecomposer::decompositions_type decompositions = decomposer.getDecompositions(mass, error);
+  TEST_EQUAL(decompositions.size(), 20)
+  for (const auto& d : decompositions)
+  {
+    TEST_EQUAL(std::fabs(weights.getParentMass(d) - mass) <= error, true)
+  }
+  // no decomposition for a mass far below the smallest alphabet mass
+  TEST_EQUAL(decomposer.getDecompositions(10.0, 0.05).size(), 0)
 }
 END_SECTION
 
 START_SECTION((decompositions_type getDecompositions(double mass, double error, const constraints_type &constraints)))
 {
-  // TODO
+  const Weights weights = createWeights();
+  RealMassDecomposer decomposer(weights);
+  // a mass that is guaranteed to be decomposable: 2 x alphabet[0] + alphabet[5] + alphabet[7] + alphabet[11]
+  const double mass = 2 * weights.getAlphabetMass(0) + weights.getAlphabetMass(5) + weights.getAlphabetMass(7) + weights.getAlphabetMass(11);
+  const double error = 0.05;
+  const RealMassDecomposer::decompositions_type all = decomposer.getDecompositions(mass, error);
+
+  // empty constraints: identical to the unconstrained overload (same elements, same order)
+  TEST_EQUAL(decomposer.getDecompositions(mass, error, RealMassDecomposer::constraints_type()) == all, true)
+
+  // bounds are inclusive on both ends; result keeps the unconstrained order
+  RealMassDecomposer::constraints_type constraints;
+  constraints[0] = std::make_pair(1u, 2u);
+  constraints[3] = std::make_pair(0u, 0u);
+  RealMassDecomposer::decompositions_type expected;
+  for (const auto& d : all)
+  {
+    if (d[0] >= 1 && d[0] <= 2 && d[3] == 0) expected.push_back(d);
+  }
+  const RealMassDecomposer::decompositions_type constrained = decomposer.getDecompositions(mass, error, constraints);
+  TEST_EQUAL(constrained.size(), 5)
+  TEST_EQUAL(constrained == expected, true)
 }
 END_SECTION
 
 START_SECTION((number_of_decompositions_type getNumberOfDecompositions(double mass, double error)))
 {
-  // TODO
+  const Weights weights = createWeights();
+  RealMassDecomposer decomposer(weights);
+  const double mass = 2 * weights.getAlphabetMass(0) + weights.getAlphabetMass(5) + weights.getAlphabetMass(7) + weights.getAlphabetMass(11);
+  TEST_EQUAL(decomposer.getNumberOfDecompositions(mass, 0.05), decomposer.getDecompositions(mass, 0.05).size())
+  TEST_EQUAL(decomposer.getNumberOfDecompositions(mass, 0.05), 20)
+  // mass - error <= 0: the integer window starts at 1
+  TEST_EQUAL(decomposer.getNumberOfDecompositions(0.01, 0.05), 0)
+  TEST_EQUAL(decomposer.getNumberOfDecompositions(57.02, 57.1), 10)
 }
 END_SECTION
 
