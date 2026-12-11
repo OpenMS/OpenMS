@@ -8,10 +8,9 @@
 
 #include <OpenMS/CHEMISTRY/ProteaseDigestion.h>
 #include <OpenMS/CHEMISTRY/ProteaseDB.h>
-#include <OpenMS/SYSTEM/File.h>
-#include <algorithm>
-#include <boost/regex.hpp>
 
+#include <algorithm>
+#include <iterator>
 #include <limits>
 
 using namespace std;
@@ -40,8 +39,7 @@ namespace OpenMS
                                          bool allow_nterm_protein_cleavage,
                                          bool allow_random_asp_pro_cleavage) const
   {
-    std::string seq = protein.toUnmodifiedString();
-    return isValidProduct_(seq, pep_pos, pep_length, ignore_missed_cleavages, allow_nterm_protein_cleavage, allow_random_asp_pro_cleavage);
+    return isValidProduct_(protein.toUnmodifiedString(), pep_pos, pep_length, ignore_missed_cleavages, allow_nterm_protein_cleavage, allow_random_asp_pro_cleavage);
   }
 
   Size ProteaseDigestion::peptideCount(const AASequence& protein)
@@ -50,18 +48,12 @@ namespace OpenMS
     if (enzyme_->getName() == UnspecificCleavage) 
     {
       return (protein.size() + 1) * protein.size() / 2;
-    };
+    }
 
-    std::vector<int> pep_positions = tokenize_(protein.toUnmodifiedString());
-    Size count = pep_positions.size();
-    // missed cleavages
+    const Size count = tokenize_(protein.toUnmodifiedString()).size();
     Size sum = count;
-    for (Size i = 1; i < count; ++i)
+    for (Size i = 1; i < count && i <= missed_cleavages_; ++i) // missed cleavages
     {
-      if (i > missed_cleavages_)
-      {
-        break;
-      }
       sum += count - i;
     }
     return sum;
@@ -69,13 +61,12 @@ namespace OpenMS
 
   Size ProteaseDigestion::digest(const AASequence& protein, vector<AASequence>& output, Size min_length, Size max_length) const
   {
-    // initialization
     output.clear();
     std::vector<std::pair<size_t,size_t>> idcs; // small overhead filling intermediate vector first and iterating again
     Size wrong_size = digest(protein, idcs, min_length, max_length);
     output.reserve(idcs.size());
     std::transform(idcs.begin(), idcs.end(), std::back_inserter(output),
-      [&protein](std::pair<size_t, size_t>& start_end)
+      [&protein](const std::pair<size_t, size_t>& start_end)
       {
         return protein.getSubsequence(start_end.first, UInt(start_end.second - start_end.first));
       }
@@ -85,7 +76,6 @@ namespace OpenMS
 
   Size ProteaseDigestion::digest(const AASequence& protein, vector<std::pair<size_t,size_t>>& output, Size min_length, Size max_length) const
   {
-    // initialization
     output.clear();
 
     // verify if currently set specificity is supported
@@ -108,41 +98,21 @@ namespace OpenMS
     // naive cleavage sites
     std::vector<int> pep_positions = tokenize_(protein.toUnmodifiedString());
     pep_positions.push_back(protein.size()); // positions now contains 0, x1, ... xn, end
-    Size count = pep_positions.size();
-    Size begin = pep_positions[0];
-    for (Size i = 1; i < count; ++i)
-    {
-      Size l = pep_positions[i] - begin;
-      if (l >= min_length && l <= max_length)
-      {
-        output.emplace_back(begin, pep_positions[i]);
-      }
-      else
-      {
-        ++wrong_size;
-      }
-      begin = pep_positions[i];
-    }
+    const Size count = pep_positions.size();
 
-    // missed cleavages
-    if (pep_positions.size() > 1 && mc != 0) // there is at least one cleavage site (in addition to last position)!
+    // products with 0, 1, ... missed cleavages
+    for (Size mcs = 0; mcs <= mc && mcs + 1 < count; ++mcs)
     {
-      // generate fragments with missed cleavages
-      for (Size mcs = 1; ((mcs <= mc) && (mcs < count - 1)); ++mcs)
+      for (Size j = 0; j + mcs + 1 < count; ++j)
       {
-        begin = pep_positions[0];
-        for (Size j = 1; j < count - mcs; ++j)
+        const Size begin = pep_positions[j], end = pep_positions[j + mcs + 1];
+        if (end - begin >= min_length && end - begin <= max_length)
         {
-          Size l = pep_positions[j + mcs] - begin;
-          if (l >= min_length && l <= max_length)
-          {
-            output.emplace_back(begin, pep_positions[j + mcs]);
-          }
-          else
-          {
-            ++wrong_size;
-          }
-          begin = pep_positions[j];
+          output.emplace_back(begin, end);
+        }
+        else
+        {
+          ++wrong_size;
         }
       }
     }
@@ -150,7 +120,7 @@ namespace OpenMS
     // semi-specific variants
     if (specificity_ == SPEC_SEMI)
     {
-      wrong_size = wrong_size + semiSpecificDigestion_(pep_positions, output, min_length, max_length);
+      wrong_size += semiSpecificDigestion_(pep_positions, output, min_length, max_length);
     }
 
     return wrong_size;

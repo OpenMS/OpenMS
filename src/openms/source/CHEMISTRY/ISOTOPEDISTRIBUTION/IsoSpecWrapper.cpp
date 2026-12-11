@@ -22,6 +22,13 @@
 #define ISOSPEC_GOT_MMAN false
 #define ISOSPEC_BUILDING_OPENMS true
 
+#ifdef OPENMS_WHEEL_PRIVATE_ISOSPEC
+// Keep OpenMS's wrapper exported without giving the bundled static classes dllexport.
+#include "IsoSpec/platform.h"
+#undef ISOSPEC_EXPORT_SYMBOL
+#define ISOSPEC_EXPORT_SYMBOL
+#endif
+
 // Include IsoSpec headers (library is now linked via CMake)
 #include "IsoSpec/allocator.h"
 #include "IsoSpec/dirtyAllocator.h"

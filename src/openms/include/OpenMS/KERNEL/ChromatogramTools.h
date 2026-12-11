@@ -32,16 +32,13 @@ public:
     /// @name Constructors and destructors
     //@{
     /// default constructor
-    ChromatogramTools()
-    {}
+    ChromatogramTools() = default;
 
     /// copy constructor
-    ChromatogramTools(const ChromatogramTools & /*rhs*/)
-    {}
+    ChromatogramTools(const ChromatogramTools&) = default;
 
     /// destructor
-    virtual ~ChromatogramTools()
-    {}
+    virtual ~ChromatogramTools() = default;
 
     //@}
 
@@ -59,35 +56,35 @@ public:
     template <typename ExperimentType>
     void convertChromatogramsToSpectra(ExperimentType & exp)
     {
-      for (std::vector<MSChromatogram >::const_iterator it = exp.getChromatograms().begin(); it != exp.getChromatograms().end(); ++it)
+      for (const auto& chrom : exp.getChromatograms())
       {
         // for each peak add a new spectrum
-        for (typename ExperimentType::ChromatogramType::const_iterator pit = it->begin(); pit != it->end(); ++pit)
+        for (const auto& peak : chrom)
         {
           typename ExperimentType::SpectrumType spec;
 
           // add precursor and product peaks to spectrum settings
-          spec.getPrecursors().push_back(it->getPrecursor());
-          spec.getProducts().push_back(it->getProduct());
-          spec.setRT(pit->getRT());
+          spec.getPrecursors().push_back(chrom.getPrecursor());
+          spec.getProducts().push_back(chrom.getProduct());
+          spec.setRT(peak.getRT());
           spec.setMSLevel(2);
-          spec.setInstrumentSettings(it->getInstrumentSettings());
-          spec.setAcquisitionInfo(it->getAcquisitionInfo());
-          spec.setSourceFile(it->getSourceFile());
+          spec.setInstrumentSettings(chrom.getInstrumentSettings());
+          spec.setAcquisitionInfo(chrom.getAcquisitionInfo());
+          spec.setSourceFile(chrom.getSourceFile());
 
           // TODO implement others
-          if (it->getChromatogramType() == ChromatogramSettings::ChromatogramType::SELECTED_REACTION_MONITORING_CHROMATOGRAM)
+          if (chrom.getChromatogramType() == ChromatogramSettings::ChromatogramType::SELECTED_REACTION_MONITORING_CHROMATOGRAM)
           {
             spec.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SRM);
           }
-          if (it->getChromatogramType() == ChromatogramSettings::ChromatogramType::SELECTED_ION_MONITORING_CHROMATOGRAM)
+          else if (chrom.getChromatogramType() == ChromatogramSettings::ChromatogramType::SELECTED_ION_MONITORING_CHROMATOGRAM)
           {
             spec.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SIM);
           }
 
           // new spec contains one peak, with product m/z and intensity
-          spec.emplace_back(it->getMZ(), pit->getIntensity());
-          exp.addSpectrum(spec);
+          spec.emplace_back(chrom.getMZ(), peak.getIntensity());
+          exp.addSpectrum(std::move(spec));
         }
       }
 
@@ -112,9 +109,9 @@ public:
       typedef typename ExperimentType::SpectrumType SpectrumType;
       std::map<double, std::map<double, std::vector<SpectrumType> > > chroms;
       std::map<double, MSChromatogram > chroms_xic;
-      for (typename ExperimentType::ConstIterator it = exp.begin(); it != exp.end(); ++it)
+      for (auto it = exp.cbegin(); it != exp.cend(); ++it)
       {
-        // TODO other types
+        // TODO other types (for other scan modes, warning here makes no sense as it would also warn on simple mass spectra)
         if (it->getInstrumentSettings().getScanMode() == InstrumentSettings::ScanMode::SRM || force_conversion)
         {
           // exactly one precursor and one product ion
@@ -142,24 +139,23 @@ public:
           // We have no precursor, so this may be a MS1 chromatogram scan (as encountered in GC-MS)
           else if (force_conversion)
           {
-            for (auto& p : *it)
+            for (const auto& p : *it)
             {
-              double mz = p.getMZ();
-              ChromatogramPeak chr_p;
-              chr_p.setRT(it->getRT());
-              chr_p.setIntensity(p.getIntensity());
-              if (!chroms_xic.contains(mz))
+              const double mz = p.getMZ();
+              auto [xic_it, inserted] = chroms_xic.try_emplace(mz);
+              MSChromatogram& xic = xic_it->second;
+              if (inserted)
               {
                 // new chromatogram; the native ID must be unique (mzML requires it) and the m/z is the key here
-                chroms_xic[mz].setNativeID("XIC mz=" + StringUtils::toStr(mz));
-                chroms_xic[mz].getPrecursor().setMZ(mz);
-                // chroms_xic[mz].setProduct(prod); // probably no product
-                chroms_xic[mz].setInstrumentSettings(it->getInstrumentSettings());
-                chroms_xic[mz].getPrecursor().setMetaValue("description",std::string("XIC @ " + StringUtils::toStr(mz)));
-                chroms_xic[mz].setAcquisitionInfo(it->getAcquisitionInfo());
-                chroms_xic[mz].setSourceFile(it->getSourceFile());
+                xic.setNativeID("XIC mz=" + StringUtils::toStr(mz));
+                xic.getPrecursor().setMZ(mz);
+                // xic.setProduct(prod); // probably no product
+                xic.setInstrumentSettings(it->getInstrumentSettings());
+                xic.getPrecursor().setMetaValue("description", std::string("XIC @ " + StringUtils::toStr(mz)));
+                xic.setAcquisitionInfo(it->getAcquisitionInfo());
+                xic.setSourceFile(it->getSourceFile());
               }
-              chroms_xic[mz].push_back(chr_p);
+              xic.emplace_back(it->getRT(), p.getIntensity());
             }
           }
           else
@@ -168,52 +164,43 @@ public:
             ") and one or more product ions (" << it->size() << "), skipping conversion of this spectrum to chromatogram. If this is a MS1 chromatogram, please force conversion (e.g. with -convert_to_chromatograms)." << std::endl;
           }
         }
-        else
-        {
-          // This does not makes sense to warn here, because it would also warn on simple mass spectra...
-          // TODO think what to to here
-          //OPENMS_LOG_WARN << "ChromatogramTools: cannot convert other chromatogram spectra types than 'Selected Reaction Monitoring', skipping conversion." << std::endl;
-          //
-        }
       }
 
       // Add the XIC chromatograms
-      for (auto & chrom: chroms_xic) exp.addChromatogram(chrom.second);
+      for (auto& [mz, chrom] : chroms_xic)
+      {
+        exp.addChromatogram(std::move(chrom));
+      }
 
       // Add the SRM chromatograms
-      typename std::map<double, std::map<double, std::vector<SpectrumType> > >::const_iterator it1 = chroms.begin();
-      for (; it1 != chroms.end(); ++it1)
+      for (const auto& [precursor_mz, products] : chroms)
       {
-        typename std::map<double, std::vector<SpectrumType> >::const_iterator it2 = it1->second.begin();
-        for (; it2 != it1->second.end(); ++it2)
+        for (const auto& [product_mz, spectra] : products)
         {
+          const SpectrumType& first = spectra.front();
           typename ExperimentType::ChromatogramType chrom;
-          chrom.setPrecursor(*it2->second.begin()->getPrecursors().begin());
+          chrom.setPrecursor(first.getPrecursors().front());
           Product prod;
-          prod.setMZ(it2->first);
+          prod.setMZ(product_mz);
           chrom.setProduct(prod);
-          chrom.setInstrumentSettings(it2->second.begin()->getInstrumentSettings());
-          chrom.setAcquisitionInfo(it2->second.begin()->getAcquisitionInfo());
-          chrom.setSourceFile(it2->second.begin()->getSourceFile());
+          chrom.setInstrumentSettings(first.getInstrumentSettings());
+          chrom.setAcquisitionInfo(first.getAcquisitionInfo());
+          chrom.setSourceFile(first.getSourceFile());
 
-          typename std::vector<SpectrumType>::const_iterator it3 = it2->second.begin();
-          for (; it3 != it2->second.end(); ++it3)
+          for (const auto& spec : spectra)
           {
-            typename ExperimentType::ChromatogramType::PeakType p;
-            p.setRT(it3->getRT());
-            p.setIntensity(it3->begin()->getIntensity());
-            chrom.push_back(p);
+            chrom.emplace_back(spec.getRT(), spec.begin()->getIntensity());
           }
 
-          chrom.setNativeID("chromatogram=" + it2->second.begin()->getNativeID());               // TODO native id?
+          chrom.setNativeID("chromatogram=" + first.getNativeID());               // TODO native id?
           chrom.setChromatogramType(ChromatogramSettings::ChromatogramType::SELECTED_REACTION_MONITORING_CHROMATOGRAM);
-          exp.addChromatogram(chrom);
+          exp.addChromatogram(std::move(chrom));
         }
       }
 
       if (remove_spectra)
       {
-        exp.getSpectra().erase(remove_if(exp.begin(), exp.end(), HasScanMode<SpectrumType>(static_cast<Int>(InstrumentSettings::ScanMode::SRM))), exp.end());
+        std::erase_if(exp.getSpectra(), HasScanMode<SpectrumType>(static_cast<Int>(InstrumentSettings::ScanMode::SRM)));
       }
     }
 
