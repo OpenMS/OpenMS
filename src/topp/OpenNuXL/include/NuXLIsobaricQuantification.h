@@ -88,8 +88,8 @@ namespace OpenMS
 
       With 'pcrecalibration', the searched spectra are read from the recalibrated file, which holds the spectra of the
       original file: with corrected precursors, the MS2 peaks shifted by the global fragment error (the reporter ions
-      included), possibly sorted by retention time, and with native IDs that the mzML writer renews to
-      'spectrum=<index in the original file>' if one of them has no '='. Each searched spectrum is paired with its
+      included), possibly sorted by retention time, and with native IDs that the mzML writer renews to 'spectrum=N'
+      (N: the index in the original file) if one of them has no '='. Each searched spectrum is paired with its
       original by native ID (or that index), checked by MS level and retention time. The spectra of @p searched keep
       their native IDs (those of the PSMs) and precursors (with their corrected isolation windows); their peaks and
       data arrays become those of their original in @p original, which is consumed. Precursor spectrum references
