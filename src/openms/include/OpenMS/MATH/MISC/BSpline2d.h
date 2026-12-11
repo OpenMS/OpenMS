@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <memory>
 #include <vector>
 
 #include <OpenMS/config.h>
@@ -110,7 +111,8 @@ private:
     // B-spline implementation behind this pointer to avoid any dependency of the interface to the 
     // implementation. Thus, the eol splines are only required during compilation of OpenMS and 
     // not when linking against OpenMS.
-    eol_bspline::BSpline<double>* spline_;
+    // Note: copy/move are implicitly deleted (user-declared destructor), so spline_ is never null.
+    std::unique_ptr<eol_bspline::BSpline<double>> spline_;
   };
 
 }
