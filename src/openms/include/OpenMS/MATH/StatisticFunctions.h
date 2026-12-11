@@ -17,6 +17,7 @@
 #include <cmath>
 #include <iterator>
 #include <numeric>
+#include <utility>
 
 namespace OpenMS
 {
@@ -609,7 +610,7 @@ namespace OpenMS
       // assure both ranges have the same number of elements, before any element of b is read
       // (O(1) for random-access iterators, so the loop below needs no per-element check)
       const auto n = std::distance(begin_a, end_a);
-      if (n != static_cast<decltype(n)>(std::distance(begin_b, end_b)))
+      if (!std::cmp_equal(n, std::distance(begin_b, end_b))) // no narrowing between different difference types
       {
         throw Exception::InvalidRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
       }

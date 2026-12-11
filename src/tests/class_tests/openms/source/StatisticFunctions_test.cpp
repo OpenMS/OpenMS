@@ -18,11 +18,32 @@
 #include <OpenMS/test_config.h>
 
 #include <list>
+#include <cstdint>
 
 using namespace OpenMS;
 using namespace OpenMS::Math;
 
 /////////////////////////////////////////////////////////////
+
+
+namespace
+{
+  /// forward iterator over doubles with a 16-bit difference_type (to test length checks across difference types)
+  struct ShortDiffIterator
+  {
+    using iterator_category = std::forward_iterator_tag;
+    using value_type = double;
+    using difference_type = std::int16_t;
+    using pointer = const double*;
+    using reference = const double&;
+    const double* p = nullptr;
+    reference operator*() const { return *p; }
+    ShortDiffIterator& operator++() { ++p; return *this; }
+    ShortDiffIterator operator++(int) { ShortDiffIterator t = *this; ++p; return t; }
+    bool operator==(const ShortDiffIterator& o) const { return p == o.p; }
+    bool operator!=(const ShortDiffIterator& o) const { return p != o.p; }
+  };
+}
 
 START_TEST( StatisticFunctions, "$Id$" );
 
@@ -696,6 +717,12 @@ START_SECTION([EXTRA](template <typename IteratorType1, typename IteratorType2> 
   TEST_EXCEPTION(Exception::InvalidRange, Math::covariance(longer.begin(), longer.end(), shorter.begin(), shorter.end()))
   // longer second range
   TEST_EXCEPTION(Exception::InvalidRange, Math::covariance(a.begin(), a.end(), longer.begin(), longer.end()))
+  // lengths are compared without narrowing: 65538 elements must not match 2 elements of a 16-bit-difference range
+  std::vector<double> two{1.0, 2.0};
+  std::vector<double> many(65538, 1.0);
+  ShortDiffIterator short_begin{two.data()}, short_end{two.data() + two.size()};
+  TEST_EXCEPTION(Exception::InvalidRange, Math::covariance(short_begin, short_end, many.begin(), many.end()))
+  TEST_EXCEPTION(Exception::InvalidRange, Math::covariance(many.begin(), many.end(), short_begin, short_end))
 }
 END_SECTION
 
