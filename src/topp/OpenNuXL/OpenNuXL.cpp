@@ -1184,7 +1184,10 @@ protected:
       "Isobaric labeling method of the samples. The reporter ion intensities of each spectrum (of its MS3 spectrum for SPS-MS3 data) "
       "are annotated to its PSMs as 'isobaric_intensity_<channel>', the precursor purity as 'isobaric_purity' (and the MS3 spectrum "
       "as 'isobaric_quant_spectrum'). They are read from the input before any spectrum preprocessing, and are neither normalized nor "
-      "filtered. The labels have to be set as fixed modifications (e.g. 'TMT6plex (K)' and 'TMT6plex (N-term)' for TMT 6/10/11-plex). "
+      "filtered. They do not depend on the modifications of the search, but the identification needs the labels as fixed or variable "
+      "modifications: usually both fixed (e.g. 'TMT6plex (K)' and 'TMT6plex (N-term)' for TMT 6/10/11-plex); the label on lysine "
+      "variable where a cross-link can occupy the lysine amine (each labelled lysine then counts against "
+      "'modifications:variable_max_per_peptide'). "
       "'none': no quantification.", false, false);
     setValidStrings_("isobaric:type", {"none", "tmt6plex", "tmt10plex", "tmt11plex", "tmt16plex", "tmt18plex", "tmt32plex", "tmt35plex", "itraq4plex", "itraq8plex"});
     registerStringOption_("isobaric:isotope_correction", "<bool>", "true",
