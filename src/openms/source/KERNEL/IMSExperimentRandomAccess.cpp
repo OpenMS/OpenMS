@@ -23,8 +23,11 @@ namespace OpenMS
   Size IMSExperimentRandomAccess::findFirstRT(double rt) const
   {
     const auto indices = std::views::iota(Size{0}, getNrSpectra());
-    const auto before_rt = [&](Size i) { return getSpectrumRT(i) < rt; };
-    return isSortedByRT() ? *std::ranges::partition_point(indices, before_rt)
-                          : *std::ranges::find_if_not(indices, before_rt);
+    if (isSortedByRT())
+    {
+      return *std::ranges::partition_point(indices, [&](Size i) { return getSpectrumRT(i) < rt; });
+    }
+    // not find_if_not with '<': that differs from '>=' if rt or a spectrum RT is NaN
+    return *std::ranges::find_if(indices, [&](Size i) { return getSpectrumRT(i) >= rt; });
   }
 } // namespace OpenMS
