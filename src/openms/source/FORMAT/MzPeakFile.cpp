@@ -1216,12 +1216,21 @@ namespace OpenMS
       DecodeAhead& operator=(const DecodeAhead&) = delete;
 
       /// Starts decoding kept[first..last) into @p out and @p excluded, with @p threads OpenMP threads (those of the
-      /// calling thread now: a caller that changes its thread count between batches changes the team of the next one)
+      /// calling thread now: a caller that changes its thread count between batches changes the team of the next one).
+      /// The calling thread's dynamic adjustment and nesting limit go with it: a thread of its own starts from the
+      /// process's initial settings, not from what the caller set.
       void start(Size first, Size last, std::vector<MSSpectrum>* out, std::vector<char>* excluded, int threads)
       {
+        Job job{first, last, out, excluded, threads};
+#ifdef _OPENMP
+        job.dynamic = omp_get_dynamic();
+#if _OPENMP >= 200805 // (OpenMP 3.0; not MSVC's /openmp, 2.0)
+        job.max_active_levels = omp_get_max_active_levels();
+#endif
+#endif
         {
           std::lock_guard<std::mutex> guard(mutex_);
-          job_ = Job{first, last, out, excluded, threads};
+          job_ = job;
           has_job_ = true;
           done_ = false;
           error_ = nullptr;
@@ -1244,6 +1253,7 @@ namespace OpenMS
         std::vector<MSSpectrum>* out = nullptr;
         std::vector<char>* excluded = nullptr;
         int threads = 1;
+        int dynamic = 0, max_active_levels = 1; ///< the caller's (OpenMP)
       };
 
       void run_()
@@ -1263,6 +1273,10 @@ namespace OpenMS
           {
 #ifdef _OPENMP
             omp_set_num_threads(std::max(1, job.threads));
+            omp_set_dynamic(job.dynamic);
+#if _OPENMP >= 200805
+            omp_set_max_active_levels(job.max_active_levels);
+#endif
 #endif
             reader_.decode(job.first, job.last, *job.out, *job.excluded, filename_);
           }
