@@ -16,6 +16,8 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 
+#include <limits>
+
 
 START_TEST(PrecursorPurity, "$Id$")
 
@@ -307,6 +309,39 @@ START_SECTION(([EXTRA] computeSingleScanPrecursorPurities: negative precursor ch
   const std::vector<double> positive = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
   TEST_REAL_SIMILAR(negative[0], positive[0])
   TEST_REAL_SIMILAR(negative[0], 0.7) // 140 of 200
+}
+END_SECTION
+
+START_SECTION(([EXTRA] computeSingleScanPrecursorPurities: an isotope spacing below the tolerance))
+{
+  // charge 100: the isotope spacing (0.01 Th) is below the tolerance at m/z 1200 (10 ppm: 0.012 Th), so the peak nearest
+  // to the next expected position can be the one just matched (regression: the search never left it)
+  const double d = Constants::C13C12_MASSDIFF_U / 100.0;
+  PeakMap exp;
+  MSSpectrum ms1{{1199.4, 30.0f}, {1200.0 - d, 40.0f}, {1200.0, 100.0f}, {1200.0 + d, 50.0f}, {1200.5, 80.0f}};
+  ms1.setMSLevel(1);
+  MSSpectrum ms2;
+  ms2.setMSLevel(2);
+  Precursor pre;
+  pre.setMZ(1200.0);
+  pre.setCharge(100);
+  pre.setIsolationWindowLowerOffset(1.0);
+  pre.setIsolationWindowUpperOffset(1.0);
+  ms2.setPrecursors({pre});
+  exp.addSpectrum(ms1);
+  exp.addSpectrum(ms2);
+  std::vector<double> purities = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
+  TEST_EQUAL(purities.size(), 1)
+  // At this spacing every peak lies within the tolerance of an expected isotope position: all count, each once
+  // (counted twice, the purity would exceed 1)
+  TEST_REAL_SIMILAR(purities[0], 1.0)
+
+  // the most negative charge: its magnitude is not an int; it is as large as that of the most positive one
+  exp[1].getPrecursors()[0].setCharge(std::numeric_limits<int>::min());
+  const std::vector<double> most_negative = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
+  exp[1].getPrecursors()[0].setCharge(std::numeric_limits<int>::max());
+  const std::vector<double> most_positive = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
+  TEST_REAL_SIMILAR(most_negative[0], most_positive[0])
 }
 END_SECTION
 

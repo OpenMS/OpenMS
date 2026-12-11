@@ -832,7 +832,7 @@ protected:
       }
 
       IsobaricSpectrumQuantifier::Summary quant_summary;
-      const std::vector<IsobaricSpectrumQuantifier::Result> quants = quantifier.quantify(exp, ms2_indices, &quant_summary);
+      std::vector<IsobaricSpectrumQuantifier::Result> quants = quantifier.quantify(exp, ms2_indices, &quant_summary);
 
       #pragma omp parallel for
       for (int64_t spec_idx = 0; spec_idx < static_cast<int64_t>(ids_per_spectrum.size()); ++spec_idx)
@@ -908,6 +908,8 @@ protected:
           cur_cmap[spec_idx].setMetaValue("sps_precursor_count", sps_precursor_count);
         }
       }
+      // the reporter intensities are in the consensus features now: free them before the statistics are computed
+      std::vector<IsobaricSpectrumQuantifier::Result>().swap(quants);
       quantifier.printStats(quant_summary);
 
       if (!unassigned_pep_ids.empty())
