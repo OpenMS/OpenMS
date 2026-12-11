@@ -262,8 +262,8 @@ START_SECTION((const ResidueModification* getBestModificationByDiffMonoMass(doub
   // read, so this terminal mass delta still matches nothing on A:
   TEST_EQUAL(bestId(-17.026549, 0.002, "A", ResidueModification::N_TERM), "")
   TEST_EQUAL(ptr->has("z-type-ion"), false)
-  // the legacy custom 'Methyl:2H(2)13C' (K, N-term) has the composition of UniMod's 'Methyl:13C(1)2H(2)'; mass-based
-  // lookups return the UniMod entry, which is loaded first:
+  // the legacy custom 'Methyl:2H(2)13C' has the composition of UniMod's 'Methyl:13C(1)2H(2)' (K, N-term); there,
+  // mass-based lookups return the UniMod entry, which is loaded first:
   TEST_EQUAL(bestId(17.031558, 0.001, "", ResidueModification::N_TERM), "Methyl:13C(1)2H(2) (N-term)")
   TEST_EQUAL(bestId(17.031558, 0.001, "K", ResidueModification::ANYWHERE), "Methyl:13C(1)2H(2) (K)")
 }
