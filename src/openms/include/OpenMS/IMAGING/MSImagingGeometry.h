@@ -57,7 +57,8 @@ public:
     @param[in] records One record per spectrum that has a coordinate.
     @param[in] options The pixel size to record.
     @return The geometry.
-    @throws Exception::InvalidValue if the records are not in strictly ascending spectrum index.
+    @throws Exception::InvalidValue if the records are not in strictly ascending spectrum index, or if the
+            extent of the mapped plane along x or y (maximum - minimum + 1) is not representable as UInt.
   */
   static MSImagingGeometry fromCoordinates(std::span<const CoordinateRecord> records, const BuildOptions& options);
 
@@ -71,7 +72,9 @@ public:
     @param[in] raster_size Width (x) and height (y) of the raster; without it, the bounding box of the pixels from (0, 0).
     @param[in] file_origin File coordinate of pixel (0, 0); its z is the z plane.
     @return The geometry.
-    @throws Exception::InvalidValue on a duplicate pixel, a pixel outside the raster, or two pixels with one spectrum.
+    @throws Exception::InvalidValue on a duplicate pixel, a pixel outside the raster, or two pixels with one spectrum;
+            if the inferred raster extent along x or y is not representable as UInt; or if, along an axis of
+            nonzero extent, the file coordinate of the last cell (origin + extent - 1) is not representable as Int.
   */
   static MSImagingGeometry fromPixels(std::span<const Pixel> pixels, const PixelSize& pixel_size,
                                       std::optional<PixelCoord> raster_size = std::nullopt,

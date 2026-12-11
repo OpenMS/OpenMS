@@ -715,7 +715,9 @@ structured numpy view of all pixels at once.
           "file_origin"_a = nb::make_tuple(1, 1, 1),
           "Builds a geometry from three integer arrays of equal length: pixel x, pixel y and spectrum index. pixel_size is a tuple "
           "(x, y, unit), width and height the raster size, given both or neither; without them the raster is the bounding box from (0, 0). file_origin is the "
-          "file coordinate (x, y, z) of pixel (0, 0). Raises on a duplicate pixel, a pixel outside the raster, or two pixels with one spectrum.")
+          "file coordinate (x, y, z) of pixel (0, 0). Raises on a duplicate pixel, a pixel outside the raster, or two pixels with one spectrum. "
+          "A raster whose last cell would have a file coordinate above the largest 32-bit integer (2**31 - 1) is rejected; "
+          "such an OpenMS error reaches Python as RuntimeError.")
         .def("withPixelSize", &OpenMS::MSImagingGeometry::withPixelSize, "x"_a, "y"_a, "unit"_a, "Returns a copy with another pixel size.")
         .def(
           "find",

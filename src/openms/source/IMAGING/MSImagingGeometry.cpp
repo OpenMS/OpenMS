@@ -10,6 +10,8 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
 #include <algorithm>
+#include <tuple>
+#include <utility>
 
 namespace OpenMS
 {
@@ -227,8 +229,20 @@ MSImagingGeometry MSImagingGeometry::fromCoordinates(std::span<const CoordinateR
     OPENMS_LOG_WARN << "Imaging coordinates span more than one z plane; mapping plane z = " << z
                     << ", spectra of the other planes get no pixel." << std::endl;
   }
-  geometry.width_ = static_cast<UInt>(static_cast<Int64>(max_x) - min_x + 1);
-  geometry.height_ = static_cast<UInt>(static_cast<Int64>(max_y) - min_y + 1);
+  // the extent max - min + 1 reaches 2^32 for INT_MIN and INT_MAX on one axis; origin + extent - 1 is max, an Int
+  const auto extent = [](const char* axis, Int min, Int max) -> UInt
+  {
+    const Int64 size = static_cast<Int64>(max) - min + 1;
+    if (size > std::numeric_limits<UInt>::max())
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                    std::string("Raster extent along ") + axis + " is not representable as UInt",
+                                    std::string(axis) + " from " + StringUtils::toStr(min) + " to " + StringUtils::toStr(max));
+    }
+    return static_cast<UInt>(size);
+  };
+  geometry.width_ = extent("x", min_x, max_x);
+  geometry.height_ = extent("y", min_y, max_y);
   geometry.file_origin_x_ = min_x;
   geometry.file_origin_y_ = min_y;
   geometry.z_plane_ = z;
@@ -270,10 +284,33 @@ MSImagingGeometry MSImagingGeometry::fromPixels(std::span<const Pixel> pixels, c
   }
   else
   {
+    Int64 width = 0; // in 64 bits, so that x + 1 cannot wrap
+    Int64 height = 0;
     for (const auto& p : pixels)
     {
-      geometry.width_ = std::max(geometry.width_, p.x + 1);
-      geometry.height_ = std::max(geometry.height_, p.y + 1);
+      width = std::max(width, static_cast<Int64>(p.x) + 1);
+      height = std::max(height, static_cast<Int64>(p.y) + 1);
+    }
+    for (const auto& [axis, size] : {std::pair {"x", width}, std::pair {"y", height}})
+    {
+      if (size > std::numeric_limits<UInt>::max())
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                      std::string("Raster extent along ") + axis + " is not representable as UInt",
+                                      std::string(axis) + " extent " + StringUtils::toStr(size));
+      }
+    }
+    geometry.width_ = static_cast<UInt>(width);
+    geometry.height_ = static_cast<UInt>(height);
+  }
+  // toFile() of every cell must be an Int
+  for (const auto& [axis, origin, size] : {std::tuple {"x", file_origin.x, geometry.width_}, std::tuple {"y", file_origin.y, geometry.height_}})
+  {
+    if (size != 0 && static_cast<Int64>(origin) + size - 1 > std::numeric_limits<Int>::max())
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                    std::string("File coordinate of the last raster cell along ") + axis + " is not representable as Int",
+                                    std::string(axis) + " origin " + StringUtils::toStr(origin) + ", extent " + StringUtils::toStr(size));
     }
   }
 

@@ -393,6 +393,51 @@ START_SECTION((static MSImagingGeometry fromCoordinates(std::span<const Coordina
     const vector<CoordinateRecord> repeated {rec(1, 1, 1, 0), rec(2, 1, 1, 0)};
     TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromCoordinates(repeated, BuildOptions {}))
   }
+  // an extent of 2^32 is not representable as UInt
+  {
+    const Int lo = numeric_limits<Int>::min();
+    const Int hi = numeric_limits<Int>::max();
+    const vector<CoordinateRecord> span_x {rec(lo, 1, 1, 0), rec(hi, 1, 1, 1)};
+    TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromCoordinates(span_x, BuildOptions {}))
+    const vector<CoordinateRecord> span_y {rec(1, lo, 1, 0), rec(1, hi, 1, 1)};
+    TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromCoordinates(span_y, BuildOptions {}))
+  }
+  // coordinates up to the largest Int round-trip
+  {
+    const Int hi = numeric_limits<Int>::max();
+    const vector<CoordinateRecord> records {rec(hi - 1, 1, 1, 0), rec(hi, 1, 1, 1)};
+    const MSImagingGeometry g = MSImagingGeometry::fromCoordinates(records, BuildOptions {});
+    TEST_EQUAL(g.getWidth(), 2u)
+    TEST_EQUAL(g.find({1, 0}) == SpectrumIndex(1), true)
+    const FileCoord f = g.toFile(PixelCoord {1, 0});
+    TEST_EQUAL(f.x, hi)
+    const PixelCoord p = g.toPixel(f).value();
+    TEST_EQUAL(p.x, 1u)
+    TEST_EQUAL(p.y, 0u)
+  }
+  // extremes on a plane that is not mapped do not count for the raster
+  {
+    const Int lo = numeric_limits<Int>::min();
+    const Int hi = numeric_limits<Int>::max();
+    const vector<CoordinateRecord> records {rec(lo, 1, 2, 0), rec(3, 5, 1, 1), rec(6, 7, 1, 2), rec(hi, 1, 2, 3)};
+    const MSImagingGeometry g = MSImagingGeometry::fromCoordinates(records, BuildOptions {});
+    TEST_EQUAL(g.getRasterStamp() == (RasterStamp {4, 3, 3, 5, 1}), true)
+  }
+  // coordinates from the smallest Int round-trip
+  {
+    const Int lo = numeric_limits<Int>::min();
+    const vector<CoordinateRecord> records {rec(lo, 1, 1, 0), rec(lo + 1, 1, 1, 1)};
+    const MSImagingGeometry g = MSImagingGeometry::fromCoordinates(records, BuildOptions {});
+    TEST_EQUAL(g.getWidth(), 2u)
+    const FileCoord f0 = g.toFile(PixelCoord {0, 0});
+    TEST_EQUAL(f0.x, lo)
+    const PixelCoord p0 = g.toPixel(f0).value();
+    TEST_EQUAL(p0.x, 0u)
+    TEST_EQUAL(p0.y, 0u)
+    const PixelCoord p1 = g.toPixel(FileCoord {lo + 1, 1, 1}).value();
+    TEST_EQUAL(p1.x, 1u)
+    TEST_EQUAL(p1.y, 0u)
+  }
 }
 END_SECTION
 
@@ -414,6 +459,44 @@ START_SECTION((static MSImagingGeometry fromPixels(std::span<const Pixel> pixels
   TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(outside, PixelSize {}, PixelCoord {2, 2}))
   const vector<MSImagingGeometry::Pixel> one_spectrum {px(0, 0, 3), px(1, 0, 3)};
   TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(one_spectrum, PixelSize {}))
+
+  // the file coordinate of the last cell, origin + extent - 1, must be an Int
+  const Int hi = numeric_limits<Int>::max();
+  const vector<MSImagingGeometry::Pixel> at_x1 {px(1, 0, 0)};
+  TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(at_x1, PixelSize {}, nullopt, FileCoord {hi, 1, 1}))
+  const vector<MSImagingGeometry::Pixel> at_y1 {px(0, 1, 0)};
+  TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(at_y1, PixelSize {}, nullopt, FileCoord {1, hi, 1}))
+  {
+    const MSImagingGeometry gx = MSImagingGeometry::fromPixels(at_x1, PixelSize {}, nullopt, FileCoord {hi - 1, 1, 1});
+    const FileCoord f = gx.toFile(PixelCoord {1, 0});
+    TEST_EQUAL(f.x, hi)
+    const PixelCoord p = gx.toPixel(f).value();
+    TEST_EQUAL(p.x, 1u)
+    TEST_EQUAL(p.y, 0u)
+  }
+  {
+    const MSImagingGeometry gy = MSImagingGeometry::fromPixels(at_y1, PixelSize {}, nullopt, FileCoord {1, hi - 1, 1});
+    const FileCoord f = gy.toFile(PixelCoord {0, 1});
+    TEST_EQUAL(f.y, hi)
+    const PixelCoord p = gy.toPixel(f).value();
+    TEST_EQUAL(p.x, 0u)
+    TEST_EQUAL(p.y, 1u)
+  }
+  // an axis of extent 0 has no last cell: any origin is accepted
+  const vector<MSImagingGeometry::Pixel> none;
+  TEST_EQUAL(MSImagingGeometry::fromPixels(none, PixelSize {}, nullopt, FileCoord {hi, hi, 1}).getWidth(), 0u)
+  // with a given raster size, the last cell of each axis must be an Int too
+  TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(none, PixelSize {}, PixelCoord {2, 1}, FileCoord {hi, 1, 1}))
+  TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(none, PixelSize {}, PixelCoord {1, 2}, FileCoord {1, hi, 1}))
+  TEST_EQUAL(MSImagingGeometry::fromPixels(none, PixelSize {}, PixelCoord {2, 1}, FileCoord {hi - 1, 1, 1}).toFile(PixelCoord {1, 0}).x, hi)
+  // a pixel at the largest UInt infers an extent of 2^32, which is not representable as UInt
+  const UInt umax = numeric_limits<UInt>::max();
+  const vector<MSImagingGeometry::Pixel> wrap_x {px(umax, 0, 0)};
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, MSImagingGeometry::fromPixels(wrap_x, PixelSize {}),
+                              "the value 'x extent 4294967296' was used but is not valid; Raster extent along x is not representable as UInt")
+  const vector<MSImagingGeometry::Pixel> wrap_y {px(0, umax, 0)};
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, MSImagingGeometry::fromPixels(wrap_y, PixelSize {}),
+                              "the value 'y extent 4294967296' was used but is not valid; Raster extent along y is not representable as UInt")
 }
 END_SECTION
 
