@@ -19,6 +19,7 @@
 #include <limits>
 #include <numeric>
 #include <tuple>
+#include <unordered_map>
 
 namespace OpenMS
 {
@@ -92,18 +93,35 @@ namespace OpenMS
     // from the MS3 spectra to their MS2 spectra, not the other way round (MSExperiment::getFirstProductSpectrum()):
     // that way an MS3 spectrum without a precursor spectrum reference is assigned to the preceding MS2 spectrum.
     // The first usable one: not empty, with a scan window that reaches every reporter ion; else the first one.
+    // A spectrum reference is resolved through the native IDs of the MS2 spectra before the MS3 spectrum (the latest
+    // one of that ID, as getPrecursorSpectrum() finds it): getPrecursorSpectrum() would search the whole run before
+    // the MS3 spectrum for each reference that names no spectrum (e.g. its MS2 spectrum was filtered out), and such
+    // an MS3 spectrum belongs to none of the MS2 spectra here.
     std::vector<int> first(exp.size(), -1);
     std::vector<int> usable(exp.size(), -1);
+    std::unordered_map<std::string, int> ms2_by_native_id;
     for (Size i = 0; i < exp.size(); ++i)
     {
+      if (exp[i].getMSLevel() == 2)
+      {
+        ms2_by_native_id[exp[i].getNativeID()] = static_cast<int>(i);
+        continue;
+      }
       if (exp[i].getMSLevel() != 3) continue;
-      const int ms2_index = exp.getPrecursorSpectrum(static_cast<int>(i));
-      if (ms2_index < 0) continue;
-      // getPrecursorSpectrum() also falls back to the preceding MS2 spectrum when the reference names no spectrum
-      // (e.g. its MS2 spectrum was filtered out): such an MS3 spectrum belongs to none of the MS2 spectra here
       const std::string ref = exp[i].getPrecursors().empty() ? std::string()
                               : exp[i].getPrecursors()[0].getMetaValue("spectrum_ref", "").toString();
-      if (!ref.empty() && ref != exp[ms2_index].getNativeID()) continue;
+      int ms2_index = -1;
+      if (ref.empty())
+      {
+        // no reference: the preceding MS2 spectrum (with FAIMS, of the same compensation voltage)
+        ms2_index = exp.getPrecursorSpectrum(static_cast<int>(i));
+      }
+      else
+      {
+        const auto it = ms2_by_native_id.find(ref);
+        if (it != ms2_by_native_id.end()) ms2_index = it->second;
+      }
+      if (ms2_index < 0) continue;
       if (first[ms2_index] == -1) { first[ms2_index] = static_cast<int>(i); }
       if (usable[ms2_index] == -1 && !exp[i].empty()
           && IsobaricChannelExtractor::scanWindowCoversChannels(exp[i], *method_, reporter_mass_shift_))

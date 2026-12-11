@@ -588,20 +588,25 @@ START_SECTION(([EXTRA] SPS-MS3: an MS3 spectrum whose precursor references a spe
 {
   // e.g. an mzML filtered to a subset of spectra: the MS2 spectrum scan=5 was removed. Its MS3 spectrum is not
   // quantified for the preceding MS2 spectrum scan=2 (MSExperiment::getPrecursorSpectrum() falls back to it).
-  // An MS3 spectrum without a reference belongs to the preceding MS2 spectrum.
+  // An MS3 spectrum without a reference belongs to the preceding MS2 spectrum. A reference resolves to an MS2
+  // spectrum before the MS3 spectrum only: scan=10 references scan=11, which follows it.
   MSExperiment exp;
   exp.addSpectrum(ms1("scan=1", 1.0));
   exp.addSpectrum(ms2("scan=2", 2.0));
   exp.addSpectrum(ms3("scan=6", "scan=5", 2.1, REPORTERS, tmt6));
   exp.addSpectrum(ms2("scan=7", 3.0));
   exp.addSpectrum(ms3("scan=8", "", 3.1, REPORTERS, tmt6));
+  exp.addSpectrum(ms3("scan=10", "scan=11", 3.2, REPORTERS, tmt6));
+  exp.addSpectrum(ms2("scan=11", 4.0));
   IsobaricSpectrumQuantifier q(tmt6);
   q.setParameters(withoutCorrection(q));
-  const auto results = q.quantify(exp, {1, 3});
+  const auto results = q.quantify(exp, {1, 3, 6});
   TEST_TRUE(results[0].status == Status::NO_MS3)
   TEST_EQUAL(results[0].quant_index, -1)
   TEST_TRUE(results[1].status == Status::QUANTIFIED)
   TEST_EQUAL(results[1].quant_index, 4)
+  TEST_TRUE(results[2].status == Status::NO_MS3)
+  TEST_EQUAL(results[2].quant_index, -1)
 }
 END_SECTION
 
