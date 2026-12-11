@@ -126,6 +126,27 @@ START_SECTION((void getAllXTandemNames(std::vector<std::string>& all_names) cons
     TEST_EQUAL(names.size(), old_size)
 END_SECTION
 
+START_SECTION([EXTRA] getAllCometNames / getAllMSGFNames select exactly the enzymes with an ID)
+{
+    vector<std::string> all, comet, msgf;
+    ptr->getAllNames(all);
+    comet.push_back("stale entry is cleared");
+    ptr->getAllCometNames(comet);
+    ptr->getAllMSGFNames(msgf);
+    TEST_EQUAL(find(comet.begin(), comet.end(), "Trypsin") != comet.end(), true)
+    TEST_EQUAL(msgf.empty(), false)
+    Size n_comet = 0, n_msgf = 0;
+    for (const auto& name : all)
+    {
+      const DigestionEnzymeProtein* e = ptr->getEnzyme(name);
+      n_comet += (e->getCometID() != -1);
+      n_msgf += (e->getMSGFID() != -1);
+    }
+    TEST_EQUAL(comet.size(), n_comet)
+    TEST_EQUAL(msgf.size(), n_msgf)
+}
+END_SECTION
+
 START_SECTION((void getAllOMSSANames(std::vector<std::string>& all_names) const))
     vector<std::string> names;
     ptr->getAllOMSSANames(names);
