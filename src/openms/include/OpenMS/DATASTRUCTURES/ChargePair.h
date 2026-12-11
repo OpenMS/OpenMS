@@ -54,12 +54,6 @@ public:
     /// Assignment operator
     ChargePair& operator=(const ChargePair& rhs);
 
-    /// Move constructor
-    ChargePair(ChargePair&&) noexcept = default;
-
-    /// Move assignment operator
-    ChargePair& operator=(ChargePair&&) noexcept = default;
-
     /// Destructor
     virtual ~ChargePair() = default;
 

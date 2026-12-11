@@ -101,12 +101,6 @@ public:
     */
     Compomer& operator=(const Compomer& source);
 
-    /// Move constructor
-    Compomer(Compomer&&) noexcept = default;
-
-    /// Move assignment operator
-    Compomer& operator=(Compomer&&) noexcept = default;
-
     /**
       @brief Add an adduct to a specific side of the compomer
 
