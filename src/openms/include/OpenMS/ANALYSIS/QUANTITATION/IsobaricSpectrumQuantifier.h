@@ -130,7 +130,7 @@ public:
     std::vector<Result> quantifyAll(const MSExperiment& exp, Summary* summary = nullptr);
 
     /// Logs the reporter ion statistics of @p summary (median m/z deviation per channel and ambiguous reporter ions)
-    void printStats(Summary& summary) const;
+    void printStats(const Summary& summary) const;
 
     /// Whether @p exp has MS3 spectra (and is thus quantified from them)
     static bool hasMS3(const MSExperiment& exp);
@@ -141,7 +141,7 @@ protected:
 
 private:
     /// Indices of the quantification spectrum and of the MS1 survey scan of the MS2 spectrum @p ms2_index (-1: none)
-    static std::pair<int, int> spectrumIndices_(int ms2_index, const MSExperiment& exp, bool has_ms3);
+    static std::pair<int, int> spectrumIndices_(int ms2_index, const MSExperiment& exp, bool has_ms3, bool has_ms1);
 
     /// Precursor purities (quantification and identification) of an MS2 spectrum; -1: unknown
     std::pair<double, double> purities_(int quant_index, int id_index, int ms1_index, const MSExperiment& exp, bool has_ms3) const;
