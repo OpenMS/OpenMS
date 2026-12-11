@@ -81,7 +81,7 @@ namespace OpenMS
 
   Feature & MRMFeature::getFeature(const std::string& key) 
   {
-    return features_.at(feature_map_[key]);
+    return features_.at(feature_map_.at(key));
   }
 
   const Feature & MRMFeature::getFeature(const std::string& key) const 
@@ -124,7 +124,7 @@ namespace OpenMS
 
   Feature & MRMFeature::getPrecursorFeature(const std::string& key)
   {
-    return precursor_features_.at(precursor_feature_map_[key]);
+    return precursor_features_.at(precursor_feature_map_.at(key));
   }
 
   const Feature & MRMFeature::getPrecursorFeature(const std::string& key) const
