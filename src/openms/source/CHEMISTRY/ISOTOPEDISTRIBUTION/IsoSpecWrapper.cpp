@@ -12,10 +12,10 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/KERNEL/Peak1D.h>
 #include <OpenMS/CHEMISTRY/Element.h>
-#include <iterator>
+#include <algorithm>
 #include <memory>
-#include <string>
 #include <utility>
+#include <vector>
 
 // Override IsoSpec's use of mmap whenever it is available
 #define ISOSPEC_GOT_SYSTEM_MMAN false
@@ -38,8 +38,10 @@ using namespace IsoSpec;
 
 namespace OpenMS
 {
+namespace
+{
   /// Convert an set of isotope probabiities to IsoSpec input
-  Iso _OMS_IsoFromParameters(const std::vector<int>& isotopeNr,
+  Iso isoFromParameters(const std::vector<int>& isotopeNr,
                              const std::vector<int>& atomCounts,
                              const std::vector<std::vector<double> >& isotopeMasses,
                              const std::vector<std::vector<double> >& isotopeProbabilities)
@@ -49,19 +51,19 @@ namespace OpenMS
     OPENMS_PRECONDITION(isotopeNr.size() == isotopeProbabilities.size(), "Vectors need to be of the same size")
 
     // Check that all probabilities are non-zero
-    if (!std::all_of(std::begin(isotopeProbabilities), std::end(isotopeProbabilities), [](std::vector<double> prob){ 
+    if (!std::all_of(std::begin(isotopeProbabilities), std::end(isotopeProbabilities), [](const std::vector<double>& prob){ 
             return std::all_of(std::begin(prob), std::end(prob), [](double p){return p > 0.0;});
           })) 
     {
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                       std::string("All probabilities need to be larger than zero").c_str());
+                                       "All probabilities need to be larger than zero");
     }
 
     int dimNumber = isotopeNr.size();
 
     // Convert vector of vector to double**
-    std::unique_ptr<const double*[]> IM(new const double*[dimNumber]);
-    std::unique_ptr<const double*[]> IP(new const double*[dimNumber]);
+    std::vector<const double*> IM(dimNumber);
+    std::vector<const double*> IP(dimNumber);
     for (int i = 0; i < dimNumber; i++)
     {
       IM[i] = isotopeMasses[i].data();
@@ -70,13 +72,11 @@ namespace OpenMS
 
     // IsoSpec will *copy* these values, so once provided we are safe to
     // destroy them here on the OpenMS side
-    Iso ret(dimNumber, isotopeNr.data(), atomCounts.data(), IM.get(), IP.get());
-    
-    return ret;
+    return Iso(dimNumber, isotopeNr.data(), atomCounts.data(), IM.data(), IP.data());
   }
 
   /// Convert an OpenMS EmpiricalFormula to the input format for IsoSpec
-  Iso _OMS_IsoFromEmpiricalFormula(const EmpiricalFormula& formula) 
+  Iso isoFromEmpiricalFormula(const EmpiricalFormula& formula)
   {
     // Use our own isotopic tables
     std::vector<int> isotopeNumbers, atomCounts;
@@ -98,13 +98,14 @@ namespace OpenMS
 
       // For each element store how many isotopes it has and their masses/probabilities
       isotopeNumbers.push_back( masses.size() );
-      isotopeMasses.push_back(masses);
-      isotopeProbabilities.push_back(probs);
+      isotopeMasses.push_back(std::move(masses));
+      isotopeProbabilities.push_back(std::move(probs));
     }
 
     // Store the data in a IsotopeDistribution
-    return _OMS_IsoFromParameters(isotopeNumbers, atomCounts, isotopeMasses, isotopeProbabilities);
+    return isoFromParameters(isotopeNumbers, atomCounts, isotopeMasses, isotopeProbabilities);
   }
+} // namespace
 
   IsoSpecThresholdGeneratorWrapper::IsoSpecThresholdGeneratorWrapper(const std::vector<int>& isotopeNr,
                     const std::vector<int>& atomCounts,
@@ -113,22 +114,22 @@ namespace OpenMS
                     double threshold,
                     bool absolute) :
   ITG(std::make_unique<IsoSpec::IsoThresholdGenerator>(
-    _OMS_IsoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities), 
+    isoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities), 
     threshold, 
     absolute))
-  {};
+  {}
 
   IsoSpecThresholdGeneratorWrapper::IsoSpecThresholdGeneratorWrapper(const EmpiricalFormula& formula,
                     double threshold,
                     bool absolute) :
-  ITG(std::make_unique<IsoSpec::IsoThresholdGenerator>(_OMS_IsoFromEmpiricalFormula(formula), threshold, absolute))
-  {};
+  ITG(std::make_unique<IsoSpec::IsoThresholdGenerator>(isoFromEmpiricalFormula(formula), threshold, absolute))
+  {}
 
-  bool IsoSpecThresholdGeneratorWrapper::nextConf() { return ITG->advanceToNextConfiguration(); };
-  Peak1D IsoSpecThresholdGeneratorWrapper::getConf() { return Peak1D(ITG->mass(), ITG->prob()); };
-  double IsoSpecThresholdGeneratorWrapper::getMass() { return ITG->mass(); };
-  double IsoSpecThresholdGeneratorWrapper::getIntensity() { return ITG->prob(); };
-  double IsoSpecThresholdGeneratorWrapper::getLogIntensity() { return ITG->lprob(); };
+  bool IsoSpecThresholdGeneratorWrapper::nextConf() { return ITG->advanceToNextConfiguration(); }
+  Peak1D IsoSpecThresholdGeneratorWrapper::getConf() { return Peak1D(ITG->mass(), ITG->prob()); }
+  double IsoSpecThresholdGeneratorWrapper::getMass() { return ITG->mass(); }
+  double IsoSpecThresholdGeneratorWrapper::getIntensity() { return ITG->prob(); }
+  double IsoSpecThresholdGeneratorWrapper::getLogIntensity() { return ITG->lprob(); }
 
   // in this special case it needs to go in cpp file (see e.g., https://stackoverflow.com/questions/38242200/where-should-a-default-destructor-c11-style-go-header-or-cpp)
   IsoSpecThresholdGeneratorWrapper::~IsoSpecThresholdGeneratorWrapper() = default; 
@@ -140,21 +141,21 @@ namespace OpenMS
                     const std::vector<std::vector<double> >& isotopeMasses,
                     const std::vector<std::vector<double> >& isotopeProbabilities,
                     double total_prob_hint) :
-  ILG(std::make_unique<IsoSpec::IsoLayeredGenerator>(_OMS_IsoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities), 1024, 1024, true, total_prob_hint))
-  {};
+  ILG(std::make_unique<IsoSpec::IsoLayeredGenerator>(isoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities), 1024, 1024, true, total_prob_hint))
+  {}
 
   IsoSpecTotalProbGeneratorWrapper::IsoSpecTotalProbGeneratorWrapper(const EmpiricalFormula& formula,
                     double total_prob_hint) :
-  ILG(std::make_unique<IsoSpec::IsoLayeredGenerator>(_OMS_IsoFromEmpiricalFormula(formula), 1024, 1024, true, total_prob_hint))
-  {};
+  ILG(std::make_unique<IsoSpec::IsoLayeredGenerator>(isoFromEmpiricalFormula(formula), 1024, 1024, true, total_prob_hint))
+  {}
 
   IsoSpecTotalProbGeneratorWrapper::~IsoSpecTotalProbGeneratorWrapper() = default;
 
-  bool IsoSpecTotalProbGeneratorWrapper::nextConf() { return ILG->advanceToNextConfiguration(); };
-  Peak1D IsoSpecTotalProbGeneratorWrapper::getConf() { return Peak1D(ILG->mass(), ILG->prob()); };
-  double IsoSpecTotalProbGeneratorWrapper::getMass() { return ILG->mass(); };
-  double IsoSpecTotalProbGeneratorWrapper::getIntensity() { return ILG->prob(); };
-  double IsoSpecTotalProbGeneratorWrapper::getLogIntensity() { return ILG->lprob(); };
+  bool IsoSpecTotalProbGeneratorWrapper::nextConf() { return ILG->advanceToNextConfiguration(); }
+  Peak1D IsoSpecTotalProbGeneratorWrapper::getConf() { return Peak1D(ILG->mass(), ILG->prob()); }
+  double IsoSpecTotalProbGeneratorWrapper::getMass() { return ILG->mass(); }
+  double IsoSpecTotalProbGeneratorWrapper::getIntensity() { return ILG->prob(); }
+  double IsoSpecTotalProbGeneratorWrapper::getLogIntensity() { return ILG->lprob(); }
 
 //  --------------------------------------------------------------------------------
 
@@ -162,20 +163,20 @@ namespace OpenMS
                     const std::vector<int>& atomCounts,
                     const std::vector<std::vector<double> >& isotopeMasses,
                     const std::vector<std::vector<double> >& isotopeProbabilities) :
-   IOG(std::make_unique<IsoSpec::IsoOrderedGenerator>(_OMS_IsoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities)))
-  {};
+   IOG(std::make_unique<IsoSpec::IsoOrderedGenerator>(isoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities)))
+  {}
 
   IsoSpecOrderedGeneratorWrapper::IsoSpecOrderedGeneratorWrapper(const EmpiricalFormula& formula) :
-    IOG(std::make_unique<IsoSpec::IsoOrderedGenerator>(_OMS_IsoFromEmpiricalFormula(formula)))
-  {};
+    IOG(std::make_unique<IsoSpec::IsoOrderedGenerator>(isoFromEmpiricalFormula(formula)))
+  {}
 
   IsoSpecOrderedGeneratorWrapper::~IsoSpecOrderedGeneratorWrapper() = default; // needs to be in cpp file because of incomplete types!
 
-  bool IsoSpecOrderedGeneratorWrapper::nextConf() { return IOG->advanceToNextConfiguration(); };
-  Peak1D IsoSpecOrderedGeneratorWrapper::getConf() { return Peak1D(IOG->mass(), IOG->prob()); };
-  double IsoSpecOrderedGeneratorWrapper::getMass() { return IOG->mass(); };
-  double IsoSpecOrderedGeneratorWrapper::getIntensity() { return IOG->prob(); };
-  double IsoSpecOrderedGeneratorWrapper::getLogIntensity() { return IOG->lprob(); };
+  bool IsoSpecOrderedGeneratorWrapper::nextConf() { return IOG->advanceToNextConfiguration(); }
+  Peak1D IsoSpecOrderedGeneratorWrapper::getConf() { return Peak1D(IOG->mass(), IOG->prob()); }
+  double IsoSpecOrderedGeneratorWrapper::getMass() { return IOG->mass(); }
+  double IsoSpecOrderedGeneratorWrapper::getIntensity() { return IOG->prob(); }
+  double IsoSpecOrderedGeneratorWrapper::getLogIntensity() { return IOG->lprob(); }
 
 //  --------------------------------------------------------------------------------
 
@@ -186,7 +187,7 @@ namespace OpenMS
                     double threshold,
                     bool absolute) :
   ITG(std::make_unique<IsoSpec::IsoThresholdGenerator>(
-    _OMS_IsoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities), 
+    isoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities), 
     threshold, 
     absolute))
   {}
@@ -195,10 +196,10 @@ namespace OpenMS
                     double threshold,
                     bool absolute) :                    
   ITG(std::make_unique<IsoSpec::IsoThresholdGenerator>(
-    _OMS_IsoFromEmpiricalFormula(formula), 
+    isoFromEmpiricalFormula(formula), 
     threshold, 
     absolute))
-  {};
+  {}
 
   IsotopeDistribution IsoSpecThresholdWrapper::run()
   {
@@ -229,22 +230,22 @@ namespace OpenMS
                     double _total_prob,
                     bool _do_p_trim) :
   ILG(std::make_unique<IsoSpec::IsoLayeredGenerator>(
-    _OMS_IsoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities), 
+    isoFromParameters(isotopeNr, atomCounts, isotopeMasses, isotopeProbabilities), 
     1024, 
     1024, 
     true, 
     _total_prob)),
   target_prob(_total_prob),
   do_p_trim(_do_p_trim)
-  {};
+  {}
 
   IsoSpecTotalProbWrapper::IsoSpecTotalProbWrapper(const EmpiricalFormula& formula,
                     double _total_prob,
                     bool _do_p_trim) :
-  ILG(std::make_unique<IsoSpec::IsoLayeredGenerator>(_OMS_IsoFromEmpiricalFormula(formula), 1024, 1024, true, _total_prob)),
+  ILG(std::make_unique<IsoSpec::IsoLayeredGenerator>(isoFromEmpiricalFormula(formula), 1024, 1024, true, _total_prob)),
   target_prob(_total_prob),
   do_p_trim(_do_p_trim)
-  {};
+  {}
 
   IsoSpecTotalProbWrapper::~IsoSpecTotalProbWrapper() = default;
 
