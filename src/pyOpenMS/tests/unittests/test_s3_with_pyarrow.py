@@ -1,100 +1,182 @@
-"""
-S3 in a process that has pyarrow's Arrow and AWS SDK loaded too (OpenMS issue #11033).
+"""Exercise both S3 runtimes without an AWS account.
 
-pyopenms imports pyarrow.fs when pyarrow is installed, so pyarrow's Arrow and AWS SDK are
-loaded next to the ones linked into libOpenMS. On macOS, dyld merges weak symbols of the
-same name across libraries, so unless libOpenMS keeps its copies private, the two AWS SDK
-versions run each other's code: the macOS wheel aborted ("mutex lock failed: Invalid
-argument") as soon as either side set up S3.
-
-Each case runs in a child process, so an abort shows up as the child's exit status and
-output instead of ending the test session, and a hang at exit (the shutdown of the AWS SDK
-on Windows, see S3InputSource::finalize()) as a timeout. None of them needs the network: OpenMS sets up
-S3 and then rejects "s3:///run.mzML" (no bucket) in Arrow's URI parser, before any
-request, and the pyarrow client is not used.
-
-Without S3 support in OpenMS the test is skipped, unless PYOPENMS_REQUIRE_S3=1: the wheel
-workflow sets it, as every wheel is built with Arrow's S3 filesystem. It is skipped without a
-pyarrow with S3; test_openms_has_s3 still requires S3 in OpenMS then.
+Child processes surface native crashes and shutdown hangs as test failures.
 """
 
 import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import re
 import subprocess
 import sys
+from threading import Thread
 
 import pytest
 
-try:
-    import pyarrow.fs
-
-    pyarrow.fs.S3FileSystem  # pyarrow.fs raises ImportError (not AttributeError) for a component it was built without
-    NO_PYARROW_S3 = None
-except (ImportError, AttributeError) as error:
-    NO_PYARROW_S3 = f"needs pyarrow with S3 support ({type(error).__name__}: {error})"
-
+FIXTURE = Path(__file__).with_name("test.indexed.mzML")
 REQUIRE_S3 = os.environ.get("PYOPENMS_REQUIRE_S3") == "1"
-NO_S3 = "built without S3 support"
-INIT_FAILED = "Cannot initialize S3"
-# Arrow's S3Options::FromUri, reached through S3InputSource's openObject() once S3 is set up
-REJECTED_URI = "Missing bucket name in S3 URI"
+ISOLATED_WHEEL = os.environ.get("PYOPENMS_WHEEL_ISOLATED") == "1"
+
+SETUP = """
+import sys
+port, fixture, parquet_path = sys.argv[1:]
+uri = f"s3://bucket/run.mzML?endpoint_override=127.0.0.1:{port}&scheme=http&region=us-east-1"
+"""
 
 OPENMS_S3 = """
+import pyopenms as oms
+from numpy.testing import assert_array_equal
+if not oms.S3InputSource.isAvailable():
+    sys.exit(77)
+def check_openms_s3():
+    exp = oms.MSExperiment()
+    oms.MzMLFile().load(uri, exp)
+    assert exp.size() == 2
+    indexed = oms.OnDiscMSExperiment()
+    assert oms.IndexedMzMLFileLoader().load(uri, indexed)
+    assert indexed.getNrSpectra() == exp.size()
+    assert exp.getSpectrum(0).size() == 19914
+    for i in range(exp.size()):
+        for actual, expected in zip(indexed.getSpectrum(i).get_peaks(), exp.getSpectrum(i).get_peaks()):
+            assert_array_equal(actual, expected)
+    assert indexed.getNrChromatograms() == len(exp.getChromatograms()) == 1
+    for actual, expected in zip(indexed.getChromatogram(0).get_peaks(), exp.getChromatogram(0).get_peaks()):
+        assert_array_equal(actual, expected)
+check_openms_s3()
+"""
+
+FINALIZE_OWNED = """
+oms.S3InputSource.finalize()
 try:
-    oms.MzMLFile().load("s3:///run.mzML", oms.MSExperiment())
-    print("OPENMS-S3: loaded", flush=True)
-except Exception as error:
-    print("OPENMS-S3: exception:", error, flush=True)
+    oms.MzMLFile().load(uri, oms.MSExperiment())
+except Exception:
+    print("owned S3 no longer usable", flush=True)
+else:
+    raise AssertionError("OpenMS S3 still usable after explicit finalization")
 """
 
 PYARROW_S3 = """
-pyarrow.fs.S3FileSystem(anonymous=True, region="us-east-1")
-print("PYARROW-S3: ok", flush=True)
+import pyarrow as pa
+import pyarrow.fs as fs
+import pyarrow.parquet as pq
+s3 = fs.S3FileSystem(anonymous=True, endpoint_override=f"127.0.0.1:{port}",
+                     scheme="http", region="us-east-1")
+with open(fixture, "rb") as source:
+    expected = source.read(40)
+def check_pyarrow_s3():
+    with s3.open_input_file("bucket/run.mzML") as remote:
+        assert remote.read_at(11, 29) == expected[29:]
+check_pyarrow_s3()
 """
 
-# the last line of each case: if the child then does not end, it hangs at exit
-END = 'print("CHILD: end of script", flush=True)\n'
+LOCAL_PARQUET = """
+from pathlib import Path
+table = pa.table({"value": [1, 2, 3]})
+pq.write_table(table, parquet_path)
+assert pq.read_table(parquet_path, memory_map=True).equals(table)
+local, path = fs.FileSystem.from_uri(Path(parquet_path).as_uri())
+assert isinstance(local, fs.LocalFileSystem)
+assert local.get_file_info(path).size > 0
+"""
 
 CASES = {
-    "pyarrow_s3_first": "import pyarrow.fs\n" + PYARROW_S3 + "import pyopenms as oms\n" + OPENMS_S3 + END,
-    "openms_s3_first": "import pyopenms as oms\nimport pyarrow.fs\n" + OPENMS_S3 + PYARROW_S3 + END,
+    "native_only": 'sys.modules["pyarrow"] = None\n' + OPENMS_S3 + FINALIZE_OWNED,
+    "openms_first": OPENMS_S3 + 'assert "pyarrow.fs" not in sys.modules\n' + PYARROW_S3 + LOCAL_PARQUET
+    + "check_openms_s3()\n",
+    "pyarrow_first": PYARROW_S3 + LOCAL_PARQUET + 'resolve = getattr(fs, "_resolve_filesystem_and_path", None)\n'
+    + OPENMS_S3 + 'assert getattr(fs, "_resolve_filesystem_and_path", None) is resolve\n' + LOCAL_PARQUET,
+    "pyarrow_first_finalize": PYARROW_S3 + OPENMS_S3 + "oms.S3InputSource.finalize()\ncheck_pyarrow_s3()\n",
 }
 
-TIMEOUT = 120  # seconds; a case takes a few seconds (importing pyopenms)
+
+@pytest.fixture
+def s3_endpoint():
+    data = FIXTURE.read_bytes()
+    ranges = []
+
+    class ObjectHandler(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self._serve(False)
+
+        def do_GET(self):
+            self._serve(True)
+
+        def _serve(self, send_body):
+            if self.path != "/bucket/run.mzML":
+                self.send_error(404)
+                return
+            start, end = 0, len(data) - 1
+            requested = self.headers.get("Range")
+            if requested is not None:
+                match = re.fullmatch(r"bytes=(\d+)-(\d*)", requested)
+                if match is None:
+                    self.send_error(416)
+                    return
+                start = int(match[1])
+                end = min(int(match[2]), end) if match[2] else end
+                if start > end:
+                    self.send_error(416)
+                    return
+                ranges.append((start, end))
+            self.send_response(206 if requested else 200)
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Last-Modified", "Tue, 01 Jan 2019 00:00:00 GMT")
+            self.send_header("ETag", '"openms-s3-test"')
+            if requested:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            self.end_headers()
+            if send_body:
+                self.wfile.write(data[start:end + 1])
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), ObjectHandler) as server:
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            yield server.server_port, ranges
+        finally:
+            server.shutdown()
+            worker.join()
 
 
-def _text(output):
-    """The output a TimeoutExpired carries: None, bytes or str, depending on the platform"""
-    if output is None:
-        return ""
-    return output.decode(errors="replace") if isinstance(output, bytes) else output
+@pytest.mark.parametrize("case", CASES)
+def test_s3_coexistence_and_exit(case, s3_endpoint, tmp_path):
+    if case != "native_only":
+        try:
+            from pyarrow import fs
 
+            fs.S3FileSystem
+        except (ImportError, AttributeError) as error:
+            if ISOLATED_WHEEL:
+                pytest.fail(f"The wheel coexistence test requires PyArrow with S3: {error}")
+            pytest.skip(f"PyArrow S3 is unavailable: {error}")
 
-@pytest.mark.skipif(not REQUIRE_S3, reason="S3 support is optional without PYOPENMS_REQUIRE_S3=1")
-def test_openms_has_s3():
-    """S3 support in OpenMS, whether pyarrow has S3 or not"""
-    import pyopenms
+    port, ranges = s3_endpoint
+    script = SETUP + CASES[case] + 'print("end of script", flush=True)\n'
 
-    assert pyopenms.S3InputSource.isAvailable(), "OpenMS was built without S3 support, but PYOPENMS_REQUIRE_S3=1"
-
-
-@pytest.mark.parametrize("case", sorted(CASES))
-def test_s3_next_to_pyarrow(case):
-    if NO_PYARROW_S3:
-        pytest.skip(NO_PYARROW_S3)
-    try:
-        child = subprocess.run([sys.executable, "-c", CASES[case]], capture_output=True, text=True, timeout=TIMEOUT)
-    except subprocess.TimeoutExpired as timeout:
-        pytest.fail(f"the child did not end within {TIMEOUT} s (a hang at exit if it printed 'CHILD: end of script'):\n"
-                    + _text(timeout.stdout) + _text(timeout.stderr))
+    child = subprocess.run(
+        [sys.executable, "-c", script, str(port), str(FIXTURE), str(tmp_path / "local.parquet")],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=dict(os.environ, AWS_ACCESS_KEY_ID="local-test", AWS_SECRET_ACCESS_KEY="local-test",
+                 AWS_SESSION_TOKEN="", AWS_EC2_METADATA_DISABLED="true",
+                 NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost"),
+    )
     output = child.stdout + child.stderr
-    # an abort or crash fails the test whatever else the output says
-    assert child.returncode == 0, f"exit status {child.returncode}:\n{output}"
-    if NO_S3 in output:
+    if child.returncode == 77:
         if REQUIRE_S3:
-            pytest.fail("OpenMS was built without S3 support, but PYOPENMS_REQUIRE_S3=1:\n" + output)
+            pytest.fail("OpenMS was built without S3 support, but PYOPENMS_REQUIRE_S3=1")
         pytest.skip("OpenMS was built without S3 support")
-    assert INIT_FAILED not in output, output
-    assert "OPENMS-S3: exception:" in child.stdout, output
-    assert REJECTED_URI in output, "the S3 URI was not rejected by Arrow after S3 was set up:\n" + output
-    assert "PYARROW-S3: ok" in child.stdout, output
-    assert "CHILD: end of script" in child.stdout, output
+    assert child.returncode == 0, output
+    assert "end of script" in child.stdout
+    # The fixture's two spectrum fragments and one chromatogram, excluding the footer.
+    assert {(10563, 332143), (332144, 651946), (651947, 655444)} <= set(ranges), ranges
+    if case != "native_only":
+        assert (29, 39) in ranges, ranges
+    else:
+        assert "owned S3 no longer usable" in output
+        assert "it was shut down (S3InputSource::finalize())" in output
