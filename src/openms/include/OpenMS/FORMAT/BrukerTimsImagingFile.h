@@ -42,8 +42,15 @@ namespace OpenMS
     section into its own MSImagingExperiment instead.
 
     Acquisition time: each frame's time is kept as the MetaValue
-    @p imzml:scan_start_time (seconds) and RT is -1, the convention of
+    @p scan_start_time (seconds) and RT is -1, the convention of
     MSImagingExperiment.
+
+    Coordinates: each spectrum carries the @c XIndexPos, @c YIndexPos and
+    @c ZIndexPos of its @c MaldiFrameInfo row as the MetaValues
+    @p coordinate_x, @p coordinate_y and @p coordinate_z, as the file states
+    them (not normalized). Without a @c ZIndexPos column @p coordinate_z is 1.
+    A spectrum whose frame has no @c MaldiFrameInfo row gets no coordinate
+    keys and no pixel. The key names are defined in MSImagingKeys.h.
 
     Every function taking a path also accepts a zipped .d directory
     ('.d.zip'); the .d directory in it is the one BrukerTimsFile reads. The
@@ -60,12 +67,13 @@ namespace OpenMS
   class OPENMS_DLLAPI BrukerTimsImagingFile : public ProgressLogger
   {
   public:
-    /// One row of MaldiFrameInfo (2D — z is intentionally not exposed).
+    /// One row of MaldiFrameInfo.
     struct MaldiPixel
     {
       Int frame_id = 0; ///< Bruker frame ID (1-based in .tdf).
       Int x = 0;        ///< Raw XIndexPos as stored in MaldiFrameInfo.
       Int y = 0;        ///< Raw YIndexPos as stored in MaldiFrameInfo.
+      Int z = 1;        ///< Raw ZIndexPos as stored in MaldiFrameInfo; 1 if the table has no such column.
     };
 
     /// Processing and export configuration.
@@ -138,7 +146,7 @@ namespace OpenMS
     /**
       @brief Reads @c MaldiFrameInfo and returns rows in @c Frame.Id order.
 
-      The @c ZIndexPos column, if present, is intentionally not read — the
+      The @c ZIndexPos column is read if present; without it z is 1. The
       2D geometry contract is enforced by @c load(), which rejects multi-Z
       datasets up front.
 

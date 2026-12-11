@@ -17,6 +17,7 @@
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
 #include <OpenMS/FORMAT/MSNumpressCoder.h>
 #include <OpenMS/FORMAT/VALIDATORS/MzMLValidator.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/SYSTEM/File.h>
 
@@ -5448,11 +5449,11 @@ namespace OpenMS::Internal
         {"mass resolving power", "MS:1000800"}, {"interchannel delay", "MS:1000880"}};
       static const std::set<std::string> spectrum_exclude = []
       {
-        // imzml:scan_start_time (imaging spectra) is written as the scan start time MS:1000016 below, maldi_spot_id as
+        // scan_start_time (imaging spectra) is written as the scan start time MS:1000016 below, maldi_spot_id as
         // the spotID attribute above
         std::set<std::string> keys = {"mzml coordinate array", "mzml intensity array", "sampled noise m/z array",
                                       "sampled noise intensity array", "sampled noise baseline array",
-                                      "imzml:scan_start_time", "maldi_spot_id"};
+                                      MSImagingKeys::SCAN_START_TIME, "maldi_spot_id"};
         for (const auto& attribute : scan_attributes) keys.insert(attribute.first);
         return keys;
       }();
@@ -5532,7 +5533,7 @@ namespace OpenMS::Internal
       //scan
       //--------------------------------------------------------------------------------------------
       // Imaging spectra (imzML, Bruker imaging) keep RT at -1 and their acquisition time in
-      // the MetaValue imzml:scan_start_time; write that time instead of -1.
+      // the MetaValue scan_start_time; write that time instead of -1.
       const double scan_start_time = ImzMLSpectrumRules::scanStartTime(spec);
       for (Size j = 0; j < spec.getAcquisitionInfo().size(); ++j)
       {

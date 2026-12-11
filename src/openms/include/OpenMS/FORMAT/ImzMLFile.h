@@ -72,11 +72,11 @@ namespace OpenMS
     @b Retention time
     imzML spectra are pixels, not chromatographic scans. A @c scan start time
     (@c MS:1000016) is kept, in seconds, as the spectrum MetaValue
-    @p imzml:scan_start_time (not set when the file has none or a negative placeholder
+    @p scan_start_time (not set when the file has none or a negative placeholder
     such as -1), and RT is set to -1 on
     every load path (in-memory, streaming, metadata-only and on-disc). @p store() writes
     @c scan start time from RT when the caller set it (>= 0), otherwise from a numeric
-    @p imzml:scan_start_time, and omits it when neither exists; an RT range in the store
+    @p scan_start_time, and omits it when neither exists; an RT range in the store
     options filters on that same value and, as on load, keeps spectra without a time.
     @p MzMLFile::store writes the same value as @c scan start time, so the time survives an
     export to mzML (see @p ImzMLSpectrumRules::scanStartTime).
@@ -86,7 +86,7 @@ namespace OpenMS
     @p imzml:imaging_mode, @p imzml:ibd_path, @p imzml:uuid, checksums,
     @p imzml:max_count_x/y/z, pixel sizes, scan geometry, polarity, and array
     data types when present in the file.
-    Per-spectrum pixel coordinates use @p imzml:x, @p imzml:y, @p imzml:z.
+    Per-spectrum pixel coordinates use @p coordinate_x, @p coordinate_y, @p coordinate_z.
 
     @b IBD integrity check
     Every load path verifies that the first 16 bytes of the companion @c .ibd match
@@ -151,8 +151,8 @@ namespace OpenMS
       @brief Build @p MSImagingGeometry from a loaded imzML @p MSExperiment.
 
       Reads dataset dimensions from @p imzml:max_count_x/y MetaValues when
-      present and registers each spectrum that carries @p imzml:x/y (and
-      @p imzml:z = 1). Coordinates are converted from imzML's 1-based convention
+      present and registers each spectrum that carries @p coordinate_x/y (and
+      @p coordinate_z = 1). Coordinates are converted from imzML's 1-based convention
       to zero-based geometry indices. Out-of-grid or &lt; 1 coordinates are
       warned and skipped. Duplicate coordinates are likewise warned and dropped
       from the geometry (only the first spectrum per pixel is mapped; every
@@ -173,7 +173,7 @@ namespace OpenMS
 
       This is the source-of-truth path used by the loaders: it derives the pixel grid
       straight from the per-spectrum coordinates captured during parsing (no reliance on
-      @p imzml:x/y MetaValues), mirroring how BrukerTimsImagingFile populates its geometry.
+      @p coordinate_x/y MetaValues), mirroring how BrukerTimsImagingFile populates its geometry.
       Each index entry's 1-based (x, y) with z = 1 is registered as a zero-based pixel bound
       to that spectrum; dimensions and pixel size come from @p meta. Out-of-grid or < 1
       coordinates are warned and skipped.
@@ -210,7 +210,7 @@ namespace OpenMS
       Populates @p meta, @p index and @p spectra for use with @p OnDiscImzMLExperiment.
       @p spectra receives one spectrum per index entry, in the same order, with all
       metadata the in-memory @p load() gives it (native ID, MS level, polarity, scan and
-      instrument settings, MetaValues incl. @p imzml:x/y/z and @p imzml:scan_start_time)
+      instrument settings, MetaValues incl. @p coordinate_x/y/z and @p scan_start_time)
       but no peaks. Its data arrays are present but empty, keeping their metadata (they
       receive the .ibd values in @p OnDiscImzMLExperiment::getSpectrum()). @p spectra also
       receives the dataset-level ExperimentalSettings and @p imzml:* MetaValues. Opens the
@@ -252,7 +252,7 @@ namespace OpenMS
       @p imzml:imaging_mode is @c continuous or all spectra share an identical
       m/z axis; otherwise processed mode is used.
 
-      Each spectrum must carry @p imzml:x and @p imzml:y MetaValues (1-based imzML
+      Each spectrum must carry @p coordinate_x and @p coordinate_y MetaValues (1-based imzML
       pixel coordinates). Dataset imaging metadata (@p imzml:scan_pattern,
       @p imzml:polarity, grid dimensions, etc.) and per-spectrum RT/MS level are
       written when present. @p PeakFileOptions control binary precision and
@@ -264,7 +264,7 @@ namespace OpenMS
       @param[in] filename Path to the output @c .imzML file.
       @param[in] exp      Experiment with spectra and optional imzML MetaValues.
 
-      @throws Exception::MissingInformation if @p exp has no spectra or lacks imzml:x/y.
+      @throws Exception::MissingInformation if @p exp has no spectra or lacks coordinate_x/y.
       @throws Exception::InvalidValue if pixel coordinates are invalid.
       @throws Exception::InvalidParameter if continuous export is requested but spectra are incompatible.
       @throws Exception::UnableToCreateFile if output files cannot be written.
@@ -276,10 +276,11 @@ namespace OpenMS
       @brief Store an MSImagingExperiment as imzML, taking pixel coordinates and grid
              dimensions from its MSImagingGeometry (the source of truth).
 
-      Unlike the @p MSExperiment overload, this does not require @p imzml:x/y MetaValues on
+      Unlike the @p MSExperiment overload, this does not require @p coordinate_x/y MetaValues on
       the spectra: the spatial information is read from @p exp.getGeometry(), so any
       MSImagingExperiment can be written — including ones built without those MetaValues
-      (e.g. from @p BrukerTimsImagingFile). Dataset-level imzML metadata already present on
+      (e.g. an experiment built by hand, whose spectra carry no coordinate keys).
+      Dataset-level imzML metadata already present on
       the wrapped experiment (imaging mode, data types, scan geometry, ...) is preserved;
       grid dimensions and pixel size are taken from the geometry.
 

@@ -12,6 +12,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
@@ -166,18 +167,18 @@ public:
     // Annotate pixel coordinates as MetaValues
     if (ims)
     {
-      s.setMetaValue("imzml:x", static_cast<Int>(ims->x));
-      s.setMetaValue("imzml:y", static_cast<Int>(ims->y));
-      s.setMetaValue("imzml:z", static_cast<Int>(ims->z));
+      s.setMetaValue(MSImagingKeys::COORDINATE_X, static_cast<Int>(ims->x));
+      s.setMetaValue(MSImagingKeys::COORDINATE_Y, static_cast<Int>(ims->y));
+      s.setMetaValue(MSImagingKeys::COORDINATE_Z, static_cast<Int>(ims->z));
 
       // An imzML "scan start time" (MS:1000016) is the acquisition time of a pixel, not a
       // chromatographic retention time: keep it (in seconds, as MzMLHandler converted it) as
-      // the MetaValue imzml:scan_start_time and leave RT unset (-1), as for files without it.
+      // the MetaValue scan_start_time and leave RT unset (-1), as for files without it.
       // Only a parsed MS:1000016 counts (an RT from the "elution time" fallback does not). It is
       // relative to the start of the run, so a negative value is a placeholder for "unknown"
       if (ims->has_scan_start_time && s.getRT() >= 0.0)
       {
-        s.setMetaValue("imzml:scan_start_time", s.getRT());
+        s.setMetaValue(MSImagingKeys::SCAN_START_TIME, s.getRT());
       }
       s.setRT(-1.0);
 

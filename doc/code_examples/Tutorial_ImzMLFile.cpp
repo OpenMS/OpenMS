@@ -12,6 +12,7 @@
 #include <OpenMS/FORMAT/ImzMLFile.h>
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/OnDiscImzMLExperiment.h>
@@ -81,12 +82,12 @@ namespace
               << " (-1: unknown)\n";
     std::cout << "  index entries: " << index_entries << "\n";
 
-    if (!exp.empty() && exp[0].metaValueExists("imzml:x"))
+    if (!exp.empty() && exp[0].metaValueExists(MSImagingKeys::COORDINATE_X))
     {
       std::cout << "--- spectrum[0] pixel ---\n";
-      std::cout << "  imzml:x/y/z: " << exp[0].getMetaValue("imzml:x") << ", "
-                << exp[0].getMetaValue("imzml:y") << ", "
-                << exp[0].getMetaValue("imzml:z") << "\n";
+      std::cout << "  coordinate_x/y/z: " << exp[0].getMetaValue(MSImagingKeys::COORDINATE_X) << ", "
+                << exp[0].getMetaValue(MSImagingKeys::COORDINATE_Y) << ", "
+                << exp[0].getMetaValue(MSImagingKeys::COORDINATE_Z) << "\n";
       if (!exp[0].empty())
       {
         std::cout << "  first peak m/z: " << exp[0][0].getMZ() << "\n";

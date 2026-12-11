@@ -172,7 +172,7 @@ START_SECTION(static std::vector<MaldiPixel> readMaldiFrameInfo(const String& d_
   TEST_EQUAL(rows[3].x, 11)
   TEST_EQUAL(rows[3].y, 6)
 
-  // ZIndexPos column is present but ignored by the 2D reader.
+  // ZIndexPos column is present: z is the value of the column (0 here), not the default 1.
   const std::string d_with_z = createFakeD(tmp.getPath(), "withz", "Imaging",
                                        {{1, 3, 4, 0}, {2, 3, 5, 0}}, /*with_z_column=*/true);
   auto rows_z = BrukerTimsImagingFile::readMaldiFrameInfo(d_with_z);
@@ -180,6 +180,8 @@ START_SECTION(static std::vector<MaldiPixel> readMaldiFrameInfo(const String& d_
   TEST_EQUAL(rows_z[0].x, 3)
   TEST_EQUAL(rows_z[0].y, 4)
   TEST_EQUAL(rows_z[1].y, 5)
+  TEST_EQUAL(rows_z[0].z, 0)
+  TEST_EQUAL(rows_z[1].z, 0)
 
   // Empty MaldiFrameInfo -> ParseError
   const std::string d_empty = createFakeD(tmp.getPath(), "empty", "Imaging", {});
@@ -223,6 +225,35 @@ START_SECTION(void load(const String& path, MSImagingExperiment& exp))
     const std::string frame = spec.getNativeID();
     if (frame == "frame=3") TEST_TRUE(pixel.x == 0 && pixel.y == 1 && spec[0].getIntensity() == 300.0)
     if (frame == "frame=2") TEST_TRUE(pixel.x == 1 && pixel.y == 0 && spec[0].getIntensity() == 200.0)
+  }
+
+  // Every spectrum carries the coordinates of its MaldiFrameInfo row as the file states them (not shifted to zero) as
+  // coordinate_x/y/z, and the time of its frame (see addTsfFrames()) as scan_start_time. The table has no ZIndexPos
+  // column, so z is 1
+  const std::map<std::string, std::tuple<int, int, int, double>> expected = {
+    {"frame=1", {12, 11, 1, 1.5}}, {"frame=2", {13, 11, 1, 2.5}}, {"frame=3", {12, 12, 1, 3.5}}};
+  for (const MSSpectrum& spec : exp.getMSExperiment())
+  {
+    const auto row = expected.find(spec.getNativeID());
+    TEST_TRUE(row != expected.end())
+    if (row == expected.end()) continue;
+    TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_x")), std::get<0>(row->second))
+    TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_y")), std::get<1>(row->second))
+    TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_z")), std::get<2>(row->second))
+    TEST_REAL_SIMILAR(static_cast<double>(spec.getMetaValue("scan_start_time")), std::get<3>(row->second))
+  }
+
+  // With a ZIndexPos column (one plane, as load() rejects several), coordinate_z is the value of the column
+  const std::string d_tsf_z = createFakeD(tmp.getPath(), "tsf_load_z", "Imaging", {{1, 12, 11, 3}, {2, 13, 11, 3}},
+                                          true, "20", "analysis.tsf");
+  addTsfFrames(d_tsf_z, 2);
+  f.load(d_tsf_z, exp);
+  TEST_EQUAL(exp.getMSExperiment().size(), 2)
+  for (const MSSpectrum& spec : exp.getMSExperiment())
+  {
+    TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_x")), spec.getNativeID() == "frame=1" ? 12 : 13)
+    TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_y")), 11)
+    TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_z")), 3)
   }
 }
 END_SECTION

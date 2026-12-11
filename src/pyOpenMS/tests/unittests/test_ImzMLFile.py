@@ -34,9 +34,9 @@ class TestImzMLFile(unittest.TestCase):
         peak.setMZ(mz)
         peak.setIntensity(intensity)
         spec.push_back(peak)
-        spec.setMetaValue("imzml:x", x)
-        spec.setMetaValue("imzml:y", y)
-        spec.setMetaValue("imzml:z", 1)
+        spec.setMetaValue("coordinate_x", x)
+        spec.setMetaValue("coordinate_y", y)
+        spec.setMetaValue("coordinate_z", 1)
         return spec
 
     def test_imzml_file_load(self):
@@ -183,9 +183,9 @@ class TestImzMLFile(unittest.TestCase):
         self.assertEqual(len(index), exp.getNrSpectra())
 
         spec = exp.getSpectrum(0)
-        self.assertEqual(int(spec.getMetaValue("imzml:x")), 1)
-        self.assertEqual(int(spec.getMetaValue("imzml:y")), 1)
-        self.assertEqual(int(spec.getMetaValue("imzml:z")), 1)
+        self.assertEqual(int(spec.getMetaValue("coordinate_x")), 1)
+        self.assertEqual(int(spec.getMetaValue("coordinate_y")), 1)
+        self.assertEqual(int(spec.getMetaValue("coordinate_z")), 1)
         mzs, _ints = spec.get_peaks()
         self.assertAlmostEqual(float(mzs[0]), 100.0, places=4)
 
@@ -259,7 +259,7 @@ class TestImzMLFile(unittest.TestCase):
         for i in range(ram.getNrSpectra()):
             spec = md.getMSExperiment().getSpectrum(i)
             self.assertEqual(spec.size(), 0)
-            self.assertEqual(spec.getMetaValue("imzml:x"), ram.getSpectrum(i).getMetaValue("imzml:x"))
+            self.assertEqual(spec.getMetaValue("coordinate_x"), ram.getSpectrum(i).getMetaValue("coordinate_x"))
             self.assertEqual(spec.getRT(), -1.0)
 
     def test_store_round_trip(self):
@@ -382,10 +382,10 @@ class TestImzMLFile(unittest.TestCase):
             self.assertEqual(img2.getGeometry().getNumberOfPixels(), 1)
             for i in range(2):
                 s = img2.getMSExperiment().getSpectrum(i)
-                self.assertTrue(s.metaValueExists("imzml:x"))
-                self.assertTrue(s.metaValueExists("imzml:y"))
-                self.assertEqual(s.getMetaValue("imzml:x"), 1)
-                self.assertEqual(s.getMetaValue("imzml:y"), 1)
+                self.assertTrue(s.metaValueExists("coordinate_x"))
+                self.assertTrue(s.metaValueExists("coordinate_y"))
+                self.assertEqual(s.getMetaValue("coordinate_x"), 1)
+                self.assertEqual(s.getMetaValue("coordinate_y"), 1)
         finally:
             for p in written:
                 if os.path.isfile(p):
@@ -525,7 +525,7 @@ class TestImzMLFile(unittest.TestCase):
         exp.setInstrument(inst)
         if exp.getNrSpectra() > 0:
             spec = exp.getSpectrum(0)
-            spec.setMetaValue("imzml:scan_start_time", 12.34)
+            spec.setMetaValue("scan_start_time", 12.34)
             spec.setMSLevel(1)
             exp[0] = spec
 
@@ -543,9 +543,9 @@ class TestImzMLFile(unittest.TestCase):
             self.assertAlmostEqual(float(reloaded.getMetaValue("imzml:max_dim_x")), 300.0)
             self.assertAlmostEqual(float(reloaded.getMetaValue("imzml:max_dim_y")), 300.0)
             if reloaded.getNrSpectra() > 0:
-                # the stored scan start time comes back as imzml:scan_start_time, RT stays unset
+                # the stored scan start time comes back as scan_start_time, RT stays unset
                 self.assertAlmostEqual(reloaded.getSpectrum(0).getRT(), -1.0)
-                self.assertAlmostEqual(float(reloaded.getSpectrum(0).getMetaValue("imzml:scan_start_time")), 12.34, places=4)
+                self.assertAlmostEqual(float(reloaded.getSpectrum(0).getMetaValue("scan_start_time")), 12.34, places=4)
                 self.assertEqual(reloaded.getSpectrum(0).getMSLevel(), 1)
         finally:
             os.remove(out_path)

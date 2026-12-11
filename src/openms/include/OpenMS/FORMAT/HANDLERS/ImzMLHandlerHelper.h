@@ -277,7 +277,7 @@ namespace OpenMS
       @brief Acquisition (scan start) time of an imaging spectrum in seconds.
 
       Imaging spectra keep RT at -1 and store the time as the MetaValue
-      @p imzml:scan_start_time. An RT the caller set (>= 0) wins over the MetaValue;
+      @p scan_start_time. An RT the caller set (>= 0) wins over the MetaValue;
       a non-numeric, non-finite or negative MetaValue counts as no time (a scan start time is
       relative to the start of the run, so a negative one is a placeholder).
 
