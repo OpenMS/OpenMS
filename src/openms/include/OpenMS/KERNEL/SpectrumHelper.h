@@ -78,9 +78,7 @@ namespace OpenMS
   {
     if (p.empty()) return;
 
-    // compare via getIntensity() only, so any peak type with getIntensity()/setIntensity() works (no nested IntensityLess required)
-    const double rebase = -std::min_element(p.begin(), p.end(),
-      [](const auto& a, const auto& b) { return a.getIntensity() < b.getIntensity(); })->getIntensity();
+    const double rebase = -std::min_element(p.begin(), p.end(), typename PeakContainerT::PeakType::IntensityLess())->getIntensity();
     for (auto& peak : p)
     {
       peak.setIntensity(peak.getIntensity() + rebase);
