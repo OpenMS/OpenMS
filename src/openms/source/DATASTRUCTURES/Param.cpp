@@ -527,6 +527,13 @@ namespace OpenMS
 
   void Param::insert(const std::string& prefix, const Param& param)
   {
+    if (&param == this)
+    {
+      // inserting into root_ while iterating over it would invalidate the iterators: insert a copy
+      const Param copy(param);
+      insert(prefix, copy);
+      return;
+    }
     for (const ParamNode& node : param.root_.nodes)
     {
       root_.insert(node, prefix);
@@ -545,44 +552,24 @@ namespace OpenMS
     for (Param::ParamIterator it = defaults.begin(); it != defaults.end(); ++it)
     {
       const std::string name = prefix2 + it.getName();
-      if (!exists(name))
+      ParamEntry* existing = root_.findEntryRecursive(name);
+      if (existing == nullptr)
       {
         if (showMessage)
           OPENMS_LOG_WARN << "Setting " << name << " to " << it->value << '\n';
-        root_.insert(ParamEntry("", it->value, it->description), name);
-        //copy tags
-        for (const std::string& tag : it->tags)
-        {
-          addTag(name, tag);
-        }
-        //copy restrictions
-        const ParamValue::ValueType type = it->value.valueType();
-        if (isStringType(type))
-        {
-          setValidStrings(name, it->valid_strings);
-        }
-        else if (isIntType(type))
-        {
-          setMinInt(name, it->min_int);
-          setMaxInt(name, it->max_int);
-        }
-        else if (isDoubleType(type))
-        {
-          setMinFloat(name, it->min_float);
-          setMaxFloat(name, it->max_float);
-        }
+        // the default's value, description, tags and restrictions in one insert (one path walk instead of one per
+        // tag and restriction; restrictions of another value type are never set, so copying them changes nothing)
+        ParamEntry entry(*it);
+        entry.name.clear();
+        root_.insert(entry, name);
       }
-      else
+      else if (isStringType(existing->value.valueType()) && isStringType(it->value.valueType()))
       {
         // An existing string entry takes the defaults' string restrictions: the defaults
         // describe what the parameter is, checkDefaults() validates against them anyway,
         // and a Param built by hand (e.g. in pyOpenMS) otherwise keeps restrictions that
         // contradict them -- or none at all -- for good. Values are left untouched.
-        ParamEntry& entry = getEntry_(name);
-        if (isStringType(entry.value.valueType()) && isStringType(it->value.valueType()))
-        {
-          entry.valid_strings = it->valid_strings;
-        }
+        existing->valid_strings = it->valid_strings;
       }
 
       //copy section descriptions
