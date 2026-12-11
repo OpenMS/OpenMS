@@ -197,6 +197,11 @@ START_SECTION((bool operator<(const OpenMS::ModificationDefinition& rhs) const))
   TEST_EQUAL(m1 < m2, false)
   TEST_EQUAL(m1 < m1, false)
   TEST_EQUAL(m2 < m1, true)
+  // an unset modification compares like an empty name
+  ModificationDefinition unset1, unset2;
+  TEST_EQUAL(unset1 < unset2, false)
+  TEST_EQUAL(unset1 < m1, true)
+  TEST_EQUAL(m1 < unset1, false)
 }
 END_SECTION
 
