@@ -17,7 +17,6 @@
 
 #include <charconv>
 #include <cmath>
-#include <iostream>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -222,30 +221,17 @@ namespace OpenMS
 
   void ResidueModification::setTermSpecificity(const std::string& term_spec)
   {
-    if (term_spec == "C-term")
+    // reverse lookup of getTermSpecificityName()
+    for (int i = 0; i < NUMBER_OF_TERM_SPECIFICITY; ++i)
     {
-      term_spec_ = C_TERM;
+      const auto ts = static_cast<TermSpecificity>(i);
+      if (term_spec == getTermSpecificityName(ts))
+      {
+        term_spec_ = ts;
+        return;
+      }
     }
-    else if (term_spec == "N-term")
-    {
-      term_spec_ = N_TERM;
-    }
-    else if (term_spec == "none")
-    {
-      term_spec_ = ANYWHERE;
-    }
-    else if (term_spec == "Protein N-term")
-    {
-      term_spec_ = PROTEIN_N_TERM;
-    }
-    else if (term_spec == "Protein C-term")
-    {
-      term_spec_ = PROTEIN_C_TERM;
-    }
-    else
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Not a valid terminal specificity", term_spec);
-    }
+    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Not a valid terminal specificity", term_spec);
   }
 
   ResidueModification::TermSpecificity ResidueModification::getTermSpecificity() const
@@ -305,88 +291,23 @@ namespace OpenMS
 
   void ResidueModification::setSourceClassification(const std::string& classification)
   {
-    std::string c = classification;
-    StringUtils::toLower(c);
-    if (c == "artifact" || c == "artefact") // unimod uses Artefact (BE) not Artifact (AE)
+    const std::string c = StringUtils::toLowered(classification);
+    if (c == "artifact") // unimod uses Artefact (BE) not Artifact (AE); accept both
     {
       classification_ = ARTIFACT;
       return;
     }
-    if (c == "natural")
+    // case-insensitive reverse lookup of getSourceClassificationName(); anything else is UNKNOWN
+    for (int i = 0; i < UNKNOWN; ++i)
     {
-      classification_ = NATURAL;
-      return;
+      const auto sc = static_cast<SourceClassification>(i);
+      if (c == StringUtils::toLowered(getSourceClassificationName(sc)))
+      {
+        classification_ = sc;
+        return;
+      }
     }
-    if (c == "hypothetical")
-    {
-      classification_ = HYPOTHETICAL;
-      return;
-    }
-    if (c == "post-translational")
-    {
-      classification_ = POSTTRANSLATIONAL;
-      return;
-    }
-    if (c == "multiple")
-    {
-      classification_ = MULTIPLE;
-      return;
-    }
-    if (c == "chemical derivative")
-    {
-      classification_ = CHEMICAL_DERIVATIVE;
-      return;
-    }
-    if (c == "isotopic label")
-    {
-      classification_ = ISOTOPIC_LABEL;
-      return;
-    }
-    if (c == "pre-translational")
-    {
-      classification_ = PRETRANSLATIONAL;
-      return;
-    }
-    if (c == "other glycosylation")
-    {
-      classification_ = OTHER_GLYCOSYLATION;
-      return;
-    }
-    if (c == "n-linked glycosylation")
-    {
-      classification_ = NLINKED_GLYCOSYLATION;
-      return;
-    }
-    if (c == "aa substitution")
-    {
-      classification_ = AA_SUBSTITUTION;
-      return;
-    }
-    if (c == "other")
-    {
-      classification_ = OTHER;
-      return;
-    }
-    if (c == "non-standard residue")
-    {
-      classification_ = NONSTANDARD_RESIDUE;
-      return;
-    }
-    if (c == "co-translational")
-    {
-      classification_ = COTRANSLATIONAL;
-      return;
-    }
-    if (c == "o-linked glycosylation")
-    {
-      classification_ = OLINKED_GLYCOSYLATION;
-      return;
-    }
-
     classification_ = UNKNOWN;
-
-    //cerr << "ResidueModification: Unknown source classification '" << classification << "'" << endl;
-    return;
   }
 
   ResidueModification::SourceClassification ResidueModification::getSourceClassification() const
@@ -580,124 +501,47 @@ namespace OpenMS
     // for its calculation of C/N-terminal modification mass and it uses
     // getMonoWeight(Residue::Internal) for each Residue. The Residue weight is
     // set when adding a modification using setModification_
-    if (specificity == ResidueModification::N_TERM || specificity == ResidueModification::PROTEIN_N_TERM)
+    const bool n_term = (specificity == ResidueModification::N_TERM || specificity == ResidueModification::PROTEIN_N_TERM);
+    const bool c_term = (specificity == ResidueModification::C_TERM || specificity == ResidueModification::PROTEIN_C_TERM);
+    if (!n_term && !c_term && residue == nullptr)
     {
-      std::string residue_name = "[" + mod + "]";
-      std::string residue_id = ".n" + residue_name;
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot create non-terminal mod without origin AA residue.", "nullptr");
+    }
 
-      // Check if it already exists, if not create new modification, transfer
-      // ownership to ModDB
-      if (!mod_db->has(residue_id))
-      {
-        unique_ptr<ResidueModification> new_mod(new ResidueModification);
-        new_mod->setFullId(residue_id); // setting FullId but not Id makes it a user-defined mod
-        new_mod->setProvenance(MASS_ONLY);
-        new_mod->setFullName(residue_name); // display name
-        new_mod->setTermSpecificity(specificity);
+    const std::string modification_name = "[" + mod + "]";
+    // e.g. ".n[12345.6]", ".c[12345.6]" or "N[12345.6]"
+    const std::string residue_id = (n_term ? ".n" : c_term ? ".c" : residue->getOneLetterCode()) + modification_name;
 
-        // set masses
-        if (delta_mass)
-        {
-          new_mod->setMonoMass(mass + Residue::getInternalToNTerm().getMonoWeight());
-          // new_mod->setAverageMass(mass + residue->getAverageWeight());
-          new_mod->setDiffMonoMass(mass);
-        }
-        else
-        {
-          new_mod->setMonoMass(mass);
-          // new_mod->setAverageMass(mass);
-          new_mod->setDiffMonoMass(mass - Residue::getInternalToNTerm().getMonoWeight());
-        }
-     
-        return mod_db->addModification(std::move(new_mod));
-      }
-      else
-      {
-        Size mod_idx = mod_db->findModificationIndex(residue_id);
-        return mod_db->getModification(mod_idx);
-      }
+    // Check if it already exists, if not create new modification, transfer ownership to ModDB
+    if (mod_db->has(residue_id))
+    {
+      return mod_db->getModification(mod_db->findModificationIndex(residue_id));
+    }
+
+    auto new_mod = std::make_unique<ResidueModification>();
+    new_mod->setFullId(residue_id); // setting FullId but not Id makes it a user-defined mod
+    new_mod->setProvenance(MASS_ONLY);
+    new_mod->setFullName(modification_name); // display name
+
+    if (n_term || c_term)
+    {
+      new_mod->setTermSpecificity(specificity);
+      // masses: the terminal group weight converts between delta and absolute mass
+      const double term_weight = (n_term ? Residue::getInternalToNTerm() : Residue::getInternalToCTerm()).getMonoWeight();
+      new_mod->setMonoMass(delta_mass ? mass + term_weight : mass);
+      new_mod->setDiffMonoMass(delta_mass ? mass : mass - term_weight);
     }
     else
-      if (specificity == ResidueModification::C_TERM || specificity == ResidueModification::PROTEIN_C_TERM)
-      {
-        std::string residue_name = "[" + mod + "]";
-        std::string residue_id = ".c" + residue_name;
+    {
+      // We will set origin to make sure the same modification will be used
+      // for the same AA
+      new_mod->setOrigin(residue->getOneLetterCode()[0]);
+      new_mod->setMonoMass(delta_mass ? mass + residue->getMonoWeight() : mass);
+      new_mod->setAverageMass(delta_mass ? mass + residue->getAverageWeight() : mass);
+      new_mod->setDiffMonoMass(delta_mass ? mass : mass - residue->getMonoWeight());
+    }
 
-        // Check if it already exists, if not create new modification, transfer
-        // ownership to ModDB
-        if (!mod_db->has(residue_id))
-        {
-          unique_ptr<ResidueModification> new_mod(new ResidueModification);
-          new_mod->setFullId(residue_id); // setting FullId but not Id makes it a user-defined mod
-          new_mod->setProvenance(MASS_ONLY);
-          new_mod->setFullName(residue_name); // display name
-          new_mod->setTermSpecificity(specificity);
-
-          // set masses
-          if (delta_mass)
-          {
-            new_mod->setMonoMass(mass + Residue::getInternalToCTerm().getMonoWeight());
-            // new_mod->setAverageMass(mass + residue->getAverageWeight());
-            new_mod->setDiffMonoMass(mass);
-          }
-          else
-          {
-            new_mod->setMonoMass(mass);
-            // new_mod->setAverageMass(mass);
-            new_mod->setDiffMonoMass(mass - Residue::getInternalToCTerm().getMonoWeight());
-          }
-
-          return mod_db->addModification(std::move(new_mod));
-        }
-        else
-        {
-          Size mod_idx = mod_db->findModificationIndex(residue_id);
-          return mod_db->getModification(mod_idx);
-        }
-      }
-      else
-      {
-        if (residue == nullptr)
-        {
-          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot create non-terminal mod without origin AA residue.", "nullptr");
-        }
-        std::string modification_name = "[" + mod + "]";
-        std::string residue_id =std::string(residue->getOneLetterCode()) + modification_name; // e.g. N[12345.6]
-
-        if (!mod_db->has(residue_id))
-        {
-          // create new modification
-          unique_ptr<ResidueModification> new_mod(new ResidueModification);
-          new_mod->setFullId(residue_id); // setting FullId but not Id makes it a user-defined mod
-          new_mod->setProvenance(MASS_ONLY);
-          new_mod->setFullName(modification_name); // display name
-
-          // We will set origin to make sure the same modification will be used
-          // for the same AA
-          new_mod->setOrigin(residue->getOneLetterCode()[0]);
-
-          // set masses
-          if (delta_mass)
-          {
-            new_mod->setMonoMass(mass + residue->getMonoWeight());
-            new_mod->setAverageMass(mass + residue->getAverageWeight());
-            new_mod->setDiffMonoMass(mass);
-          }
-          else
-          {
-            new_mod->setMonoMass(mass);
-            new_mod->setAverageMass(mass);
-            new_mod->setDiffMonoMass(mass - residue->getMonoWeight());
-          }
-
-          return mod_db->addModification(std::move(new_mod));
-        }
-        else
-        {
-          Size mod_idx = mod_db->findModificationIndex(residue_id);
-          return mod_db->getModification(mod_idx);
-        }
-      }
+    return mod_db->addModification(std::move(new_mod));
   }
   
   const ResidueModification* ResidueModification::combineMods(const ResidueModification* base, 
@@ -903,26 +747,18 @@ namespace OpenMS
         loss_avg.push_back(losses.back().getAverageWeight());
       }
       mod.setNeutralLossDiffFormulas(losses);
-      mod.setNeutralLossMonoMasses(loss_mono); // the record carries formulas only; keep the object consistent
-      mod.setNeutralLossAverageMasses(loss_avg);
+      mod.setNeutralLossMonoMasses(std::move(loss_mono)); // the record carries formulas only; keep the object consistent
+      mod.setNeutralLossAverageMasses(std::move(loss_avg));
     }
 
     // the record's FullId is authoritative (dedup key) but should agree with the derived one
-    ResidueModification derived(mod);
-    derived.setFullId();
-    if (f[2].empty())
+    mod.setFullId(); // derive from Id, origin and term specificity
+    if (!f[2].empty() && f[2] != mod.getFullId())
     {
-      mod.setFullId(derived.getFullId());
-    }
-    else
-    {
+      OPENMS_LOG_WARN << "Modification definition '" << f[1] << "': FullId '" << f[2]
+                      << "' does not match the one derived from its site ('" << mod.getFullId()
+                      << "'); keeping the record's." << std::endl;
       mod.setFullId(f[2]);
-      if (f[2] != derived.getFullId())
-      {
-        OPENMS_LOG_WARN << "Modification definition '" << f[1] << "': FullId '" << f[2]
-                        << "' does not match the one derived from its site ('" << derived.getFullId()
-                        << "'); keeping the record's." << std::endl;
-      }
     }
     mod.setProvenance(DEFINED);
     return mod;
@@ -944,7 +780,7 @@ namespace OpenMS
       }
       else if (c == ';')
       {
-        if (!cur.empty()) out.push_back(cur);
+        if (!cur.empty()) out.push_back(std::move(cur));
         cur.clear();
       }
       else
@@ -952,7 +788,7 @@ namespace OpenMS
         cur += c;
       }
     }
-    if (!cur.empty()) out.push_back(cur);
+    if (!cur.empty()) out.push_back(std::move(cur));
     return out;
   }
 

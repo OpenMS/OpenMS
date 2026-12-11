@@ -782,4 +782,89 @@ START_SECTION([EXTRA] definition record - malformed input is rejected loudly)
 }
 END_SECTION
 
+START_SECTION([EXTRA] setTermSpecificity / setSourceClassification - every name round-trips)
+{
+  ResidueModification m;
+  for (int i = 0; i < ResidueModification::NUMBER_OF_TERM_SPECIFICITY; ++i)
+  {
+    const auto ts = static_cast<ResidueModification::TermSpecificity>(i);
+    m.setTermSpecificity(m.getTermSpecificityName(ts));
+    TEST_EQUAL(m.getTermSpecificity(), ts)
+  }
+  m.setTermSpecificity("Protein N-term");
+  TEST_EQUAL(m.getTermSpecificity(), ResidueModification::PROTEIN_N_TERM)
+  m.setTermSpecificity("Protein C-term");
+  TEST_EQUAL(m.getTermSpecificity(), ResidueModification::PROTEIN_C_TERM)
+  // matching is case-sensitive; unknown and empty names throw and leave the value unchanged
+  TEST_EXCEPTION(Exception::InvalidValue, m.setTermSpecificity("c-term"))
+  TEST_EXCEPTION(Exception::InvalidValue, m.setTermSpecificity(""))
+  TEST_EQUAL(m.getTermSpecificity(), ResidueModification::PROTEIN_C_TERM)
+
+  for (int i = 0; i < ResidueModification::UNKNOWN; ++i)
+  {
+    const auto sc = static_cast<ResidueModification::SourceClassification>(i);
+    m.setSourceClassification(ResidueModification::UNKNOWN);
+    m.setSourceClassification(m.getSourceClassificationName(sc));
+    TEST_EQUAL(m.getSourceClassification(), sc)
+  }
+  // case-insensitive, with both spellings of artefact
+  m.setSourceClassification("POST-TRANSLATIONAL");
+  TEST_EQUAL(m.getSourceClassification(), ResidueModification::POSTTRANSLATIONAL)
+  m.setSourceClassification("artifact");
+  TEST_EQUAL(m.getSourceClassification(), ResidueModification::ARTIFACT)
+  m.setSourceClassification("ARTEFACT");
+  TEST_EQUAL(m.getSourceClassification(), ResidueModification::ARTIFACT)
+  // anything else (including empty and the "Unknown" fallback name) becomes UNKNOWN
+  m.setSourceClassification("no such class");
+  TEST_EQUAL(m.getSourceClassification(), ResidueModification::UNKNOWN)
+  m.setSourceClassification(ResidueModification::NATURAL);
+  m.setSourceClassification("");
+  TEST_EQUAL(m.getSourceClassification(), ResidueModification::UNKNOWN)
+}
+END_SECTION
+
+START_SECTION([EXTRA] createUnknownFromMassString - terminal and internal variants)
+{
+  const Residue* lys = ResidueDB::getInstance()->getResidue('K');
+  const double nterm_w = Residue::getInternalToNTerm().getMonoWeight();
+  const double cterm_w = Residue::getInternalToCTerm().getMonoWeight();
+
+  // N-term, delta mass
+  const ResidueModification* n = ResidueModification::createUnknownFromMassString("+123.4561", 123.4561, true, ResidueModification::N_TERM);
+  TEST_EQUAL(n->getFullId(), ".n[+123.4561]")
+  TEST_EQUAL(n->getFullName(), "[+123.4561]")
+  TEST_EQUAL(n->getTermSpecificity(), ResidueModification::N_TERM)
+  TEST_EQUAL(n->getOrigin(), 'X')
+  TEST_REAL_SIMILAR(n->getDiffMonoMass(), 123.4561)
+  TEST_REAL_SIMILAR(n->getMonoMass(), 123.4561 + nterm_w)
+  TEST_EQUAL(n->getAverageMass(), 0.0)
+  TEST_EQUAL(n->getProvenance(), ResidueModification::MASS_ONLY)
+  // a second request returns the registered instance
+  TEST_EQUAL(ResidueModification::createUnknownFromMassString("+123.4561", 1.0, false, ResidueModification::PROTEIN_N_TERM), n)
+
+  // C-term (protein), absolute mass
+  const ResidueModification* c = ResidueModification::createUnknownFromMassString("234.5672", 234.5672, false, ResidueModification::PROTEIN_C_TERM);
+  TEST_EQUAL(c->getFullId(), ".c[234.5672]")
+  TEST_EQUAL(c->getTermSpecificity(), ResidueModification::PROTEIN_C_TERM)
+  TEST_REAL_SIMILAR(c->getMonoMass(), 234.5672)
+  TEST_REAL_SIMILAR(c->getDiffMonoMass(), 234.5672 - cterm_w)
+
+  // internal, absolute and delta mass
+  const ResidueModification* i_abs = ResidueModification::createUnknownFromMassString("345.6783", 345.6783, false, ResidueModification::ANYWHERE, lys);
+  TEST_EQUAL(i_abs->getFullId(), "K[345.6783]")
+  TEST_EQUAL(i_abs->getOrigin(), 'K')
+  TEST_EQUAL(i_abs->getTermSpecificity(), ResidueModification::ANYWHERE)
+  TEST_REAL_SIMILAR(i_abs->getMonoMass(), 345.6783)
+  TEST_REAL_SIMILAR(i_abs->getAverageMass(), 345.6783)
+  TEST_REAL_SIMILAR(i_abs->getDiffMonoMass(), 345.6783 - lys->getMonoWeight())
+  const ResidueModification* i_delta = ResidueModification::createUnknownFromMassString("+45.6784", 45.6784, true, ResidueModification::ANYWHERE, lys);
+  TEST_REAL_SIMILAR(i_delta->getMonoMass(), 45.6784 + lys->getMonoWeight())
+  TEST_REAL_SIMILAR(i_delta->getAverageMass(), 45.6784 + lys->getAverageWeight())
+  TEST_REAL_SIMILAR(i_delta->getDiffMonoMass(), 45.6784)
+
+  // internal without residue throws, even if a terminal mod with the same string exists
+  TEST_EXCEPTION(Exception::InvalidValue, ResidueModification::createUnknownFromMassString("+123.4561", 123.4561, true, ResidueModification::ANYWHERE))
+}
+END_SECTION
+
 END_TEST
