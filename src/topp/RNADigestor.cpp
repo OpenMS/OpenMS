@@ -24,8 +24,6 @@ using namespace std;
 @page TOPP_RNADigestor RNADigestor
 
 @brief Digests an RNA sequence database in-silico.
-
-@deprecated This tool is deprecated and will be removed in a future OpenMS release.
 <CENTER>
     <table>
         <tr>
@@ -41,6 +39,8 @@ using namespace std;
 </CENTER>
 
 This application is used to digest an RNA sequence database to get all fragments given a cleavage enzyme.
+
+@deprecated This tool is deprecated and will be removed in a future OpenMS release.
 
 <B>The command line parameters of this tool are:</B>
 @verbinclude TOPP_RNADigestor.cli
