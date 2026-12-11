@@ -140,9 +140,9 @@ namespace OpenMS
     // get charge and sign (throws ConversionError if not an integer)
     int charge = StringUtils::toInt32(StringUtils::substr(charge_str, 0, charge_str.size() - 1));
 
-    // the trailing sign determines the polarity; the number only the magnitude
-    charge = std::abs(charge);
-    if (charge_str.back() == '-')
+    // the trailing sign determines the polarity; flip only if the number disagrees with it
+    // (not via std::abs, which is undefined for INT_MIN)
+    if ((charge_str.back() == '-') != (charge < 0))
     {
       charge = -charge;
     }
