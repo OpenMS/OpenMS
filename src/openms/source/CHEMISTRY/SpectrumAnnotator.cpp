@@ -49,7 +49,6 @@ namespace OpenMS
 
   const RegularExpression SpectrumAnnotator::nt_regex_("[a,b,c][[:digit:]]+[+]*");
   const RegularExpression SpectrumAnnotator::ct_regex_("[x,y,z][[:digit:]]+[+]*");
-  const RegularExpression SpectrumAnnotator::noloss_regex_("[a,b,c,x,y,z][[:digit:]]+[+]*");
   const RegularExpression SpectrumAnnotator::seriesposition_regex_("[a,b,c,x,y,z]([[:digit:]]+)[+,-]*[[:word:]]*[+]*");
 
   SpectrumAnnotator::SpectrumAnnotator() :

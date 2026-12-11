@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <numeric>
 #include <utility>
 
@@ -25,11 +24,6 @@ namespace OpenMS
   {
     distribution_.emplace_back(0, 1);
   }
-
-  // defined out of line so that the symbols stay exported from the library
-  IsotopeDistribution& IsotopeDistribution::operator=(const IsotopeDistribution&) = default;
-
-  IsotopeDistribution& IsotopeDistribution::operator=(IsotopeDistribution&&) noexcept = default;
 
   void IsotopeDistribution::set(const ContainerType & distribution)
   {
@@ -91,17 +85,6 @@ namespace OpenMS
   void IsotopeDistribution::trimIntensities(double cutoff)
   {
     erase_if(distribution_, [cutoff](const MassAbundance& sample) { return sample.getIntensity() < cutoff; });
-  }
-
-  void IsotopeDistribution::sort_(
-    function<bool(const MassAbundance& p1, const MassAbundance& p2)> sorter)
-  {
-    sort(distribution_.begin(), distribution_.end(), std::move(sorter));
-  }
-
-  void IsotopeDistribution::transform_(function<void(MassAbundance&)> lambda)
-  {
-    for_each(distribution_.begin(), distribution_.end(), std::move(lambda));
   }
 
   void IsotopeDistribution::sortByIntensity()

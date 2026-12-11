@@ -156,10 +156,10 @@ public:
     /// @name Operators
     //@{
     /// Assignment operator
-    IsotopeDistribution & operator=(const IsotopeDistribution & isotope_distribution);
+    IsotopeDistribution & operator=(const IsotopeDistribution & isotope_distribution) = default;
 
     /// Move assignment operator
-    IsotopeDistribution & operator=(IsotopeDistribution && isotope_distribution) noexcept;
+    IsotopeDistribution & operator=(IsotopeDistribution && isotope_distribution) noexcept = default;
 
     /// equality operator, returns true if the @p isotope_distribution is identical to this, false else
     bool operator==(const IsotopeDistribution & isotope_distribution) const;
@@ -204,12 +204,6 @@ public:
     //@}
 
 protected:   
-
-    /// sort wrapper of the distribution (extension point for derived classes)
-    void sort_(std::function<bool(const MassAbundance& p1, const MassAbundance& p2)> sorter);
-
-    /// takes a function as a parameter to transform the distribution (extension point for derived classes)
-    void transform_(std::function<void(MassAbundance&)> lambda);
 
     /// stores the isotope distribution
     ContainerType distribution_;
