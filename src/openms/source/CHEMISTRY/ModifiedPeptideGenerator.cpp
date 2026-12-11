@@ -85,15 +85,15 @@ namespace OpenMS
     }
 
     //iterate over each residue
-    for (Size residue_index = 0; residue_index < peptide.size(); ++residue_index)
+    for (auto residue_it = peptide.begin(); residue_it != peptide.end(); ++residue_it)
     {
-      const Residue& residue = peptide[residue_index];
       // skip already modified residue
-      if (residue.isModified())
+      if (residue_it->isModified())
       {
         continue;
       }
-      const char olc = residue.getOneLetterCode()[0];
+      const Size residue_index = residue_it - peptide.begin();
+      const char olc = residue_it->getOneLetterCode()[0];
       //set fixed modifications
       for (auto const& mr : fixed_mods.val)
       {
@@ -174,16 +174,16 @@ namespace OpenMS
     }
 
     
-    for (Size residue_index = 0; residue_index < peptide.size(); ++residue_index)
+    for (auto residue_it = peptide.begin(); residue_it != peptide.end(); ++residue_it)
     {
-      const Residue& residue = peptide[residue_index];
       // skip already modified residues
-      if (residue.isModified())
+      if (residue_it->isModified())
       {
         continue;
       }
 
-      const char olc = residue.getOneLetterCode()[0];
+      const Size residue_index = residue_it - peptide.begin();
+      const char olc = residue_it->getOneLetterCode()[0];
 
       //determine compatibility of variable modifications
       for (auto const& mr : var_mods.val)
@@ -272,16 +272,18 @@ namespace OpenMS
     }
 
     // iterate from C- to N-terminus to produce the same order as the combinatorial function
-    for (Size residue_index = peptide.size(); residue_index-- > 0; )
+    // (residues are accessed via iterators: AASequence::operator[] is bounds-checked and not inlined, which is measurably slower here)
+    const Size peptide_size = peptide.size();
+    for (Size residue_index = peptide_size; residue_index-- > 0; )
     {
-      const Residue& residue = peptide[residue_index];
+      const auto residue_it = peptide.begin() + residue_index;
       // skip already modified residues
-      if (residue.isModified())
+      if (residue_it->isModified())
       {
         continue;
       }
 
-      const char r = residue.getOneLetterCode()[0];
+      const char r = residue_it->getOneLetterCode()[0];
 
       // determine compatibility of variable modifications
       for (auto const & mr : var_mods.val)
@@ -294,7 +296,7 @@ namespace OpenMS
         // Term specificity is ANYWHERE on the peptide, C_TERM or N_TERM (currently no explicit support in OpenMS for protein C-term and protein N-term)
         const ResidueModification::TermSpecificity term_spec = v->getTermSpecificity();
         const bool is_compatible = term_spec == ResidueModification::ANYWHERE
-          || (term_spec == ResidueModification::C_TERM && residue_index == (peptide.size() - 1))
+          || (term_spec == ResidueModification::C_TERM && residue_index == (peptide_size - 1))
           || (term_spec == ResidueModification::N_TERM && residue_index == 0);
 
         // residue modification can be placed at current position? Then generate modified peptide.
