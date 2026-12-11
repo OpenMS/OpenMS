@@ -5359,6 +5359,46 @@ START_SECTION((static void restrictSearchParameters(Param& param)))
 }
 END_SECTION
 
+START_SECTION((static void checkSharedParameters(const Param& defaults, const std::vector<std::string>& not_shared)))
+{
+  const Param own = FragmentIndex().getDefaults();
+  // the FragmentIndex defaults themselves match, also with other descriptions and default values
+  FragmentIndex::checkSharedParameters(own, {});
+  Param p = own;
+  p.setValue("report:top_hits", 3, "another description");
+  FragmentIndex::restrictSearchParameters(p); // setValue() dropped the bounds
+  FragmentIndex::checkSharedParameters(p, {});
+
+  // a missing parameter (e.g. renamed in one of the classes)
+  p = own;
+  p.remove("precursor:mass_tolerance_lower");
+  TEST_EXCEPTION(Exception::IllegalArgument, FragmentIndex::checkSharedParameters(p, {}))
+  // ... unless it is listed as not shared
+  FragmentIndex::checkSharedParameters(p, {"precursor:mass_tolerance_lower"});
+
+  // another value type
+  p = own;
+  p.remove("report:top_hits");
+  p.setValue("report:top_hits", 1.0);
+  TEST_EXCEPTION(Exception::IllegalArgument, FragmentIndex::checkSharedParameters(p, {}))
+
+  // other valid strings; the same ones in another order match
+  p = own;
+  p.setValidStrings("precursor:mass_tolerance_unit", {"Da", "ppm"});
+  FragmentIndex::checkSharedParameters(p, {});
+  p.setValidStrings("precursor:mass_tolerance_unit", {"ppm"});
+  TEST_EXCEPTION(Exception::IllegalArgument, FragmentIndex::checkSharedParameters(p, {}))
+
+  // other bounds
+  p = own;
+  p.setMaxInt("report:top_hits", 50);
+  TEST_EXCEPTION(Exception::IllegalArgument, FragmentIndex::checkSharedParameters(p, {}))
+
+  // a name in not_shared that is no FragmentIndex parameter (e.g. one that was renamed)
+  TEST_EXCEPTION(Exception::IllegalArgument, FragmentIndex::checkSharedParameters(own, {"no_such_parameter"}))
+}
+END_SECTION
+
 START_SECTION((static void precursorCharges(const Precursor& precursor, int min_charge, int max_charge, std::vector<uint16_t>& charges)))
 {
   Precursor precursor;

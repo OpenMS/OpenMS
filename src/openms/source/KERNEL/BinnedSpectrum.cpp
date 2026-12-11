@@ -11,25 +11,23 @@
 
 #include <Eigen/Sparse>
 
+#include <algorithm>
+
 using namespace std;
-
-/// typedef for the index into the sparse vector
-using SparseVectorIndexType = Eigen::SparseVector<float>::Index;
-
-/// typedef for the index into the sparse vector
-using SparseVectorIteratorType = Eigen::SparseVector<float>::InnerIterator;
 
 namespace OpenMS
 {
+  BinnedSpectrum::BinnedSpectrum() = default;
+
 
   BinnedSpectrum::BinnedSpectrum(const PeakSpectrum& ps, float size, bool unit_ppm, UInt spread, float offset) :
     bin_spread_(spread), 
     bin_size_(size),
     unit_ppm_(unit_ppm),
-    offset_(offset)
+    offset_(offset),
+    bins_(std::make_unique<SparseVectorType>(numeric_limits<SparseVectorType::Index>::max())),
+    precursors_(ps.getPrecursors())
   {
-    bins_ = new SparseVectorType(numeric_limits<SparseVectorIndexType>::max());
-    precursors_ = ps.getPrecursors();
     binSpectrum_(ps);
   }
 
@@ -38,7 +36,7 @@ namespace OpenMS
     bin_size_(rhs.bin_size_),
     unit_ppm_(rhs.unit_ppm_),
     offset_(rhs.offset_),
-    bins_(rhs.bins_ ? new SparseVectorType(*rhs.bins_) : nullptr),
+    bins_(rhs.bins_ ? std::make_unique<SparseVectorType>(*rhs.bins_) : nullptr),
     precursors_(rhs.precursors_)
   {
   }
@@ -53,26 +51,22 @@ namespace OpenMS
       offset_ = rhs.offset_;
       precursors_ = rhs.precursors_;
 
-      delete bins_;
-      bins_ = rhs.bins_ ? new SparseVectorType(*rhs.bins_) : nullptr;
+      bins_ = rhs.bins_ ? std::make_unique<SparseVectorType>(*rhs.bins_) : nullptr;
     }
 
     return *this;
   }
 
-  BinnedSpectrum::~BinnedSpectrum()
-  {
-    delete bins_;
-  }
+  BinnedSpectrum::~BinnedSpectrum() = default;
 
   const BinnedSpectrum::SparseVectorType* BinnedSpectrum::getBins() const
   {
-    return bins_;
+    return bins_.get();
   }
 
   BinnedSpectrum::SparseVectorType* BinnedSpectrum::getBins()
   {
-    return bins_;
+    return bins_.get();
   }
 
   const std::vector<Precursor>& BinnedSpectrum::getPrecursors() const
@@ -89,14 +83,6 @@ namespace OpenMS
   {
     OPENMS_PRECONDITION(ps.isSorted(), "Spectrum needs to be sorted by m/z.");
 
-    if (ps.empty())
-    { 
-      return;
-    }
-
-    // delete bins_;
-    // bins_ = new SparseVectorType(numeric_limits<SparseVectorIndexType>::max());
-
     for (auto const & p : ps)
     {
       // if bin size is in relative units (ppm), check if minimum value is >= 1 (otherwise we might get numerical problems with the negative log)
@@ -111,8 +97,8 @@ namespace OpenMS
       // add peak to neighboring bins
       for (Size j = 0; j < bin_spread_; ++j)
       {
-         bins_->coeffRef(idx + j + 1) +=  p.getIntensity();
-        
+        bins_->coeffRef(idx + j + 1) += p.getIntensity();
+
         // prevent spreading over left boundaries
         if (static_cast<int>(idx - j - 1) >= 0)
         {
@@ -125,18 +111,13 @@ namespace OpenMS
   bool BinnedSpectrum::operator==(const BinnedSpectrum& rhs) const
   {
     // first compare bin layout and precursors
-    // offset_ shifts what m/z range each bin index covers (see getBinLowerMZ), so two
-    // spectra with the same bin_size_ but a different offset_ are not actually binned
-    // the same way, even if their bin contents happen to match numerically.
-    if (std::tie(unit_ppm_, bin_size_, bin_spread_, offset_, precursors_)
-        != std::tie(rhs.unit_ppm_, rhs.bin_size_, rhs.bin_spread_, rhs.offset_, rhs.precursors_))
+    if (!isCompatible(*this, rhs) || bin_spread_ != rhs.bin_spread_ || precursors_ != rhs.precursors_)
     {
       return false;
     }
 
-    // handle nullptr bins (default-constructed objects)
-    if (!bins_ && !rhs.bins_) { return true; }
-    if (!bins_ || !rhs.bins_) { return false; }
+    // handle nullptr bins (default-constructed objects): equal only if both are null
+    if (!bins_ || !rhs.bins_) { return bins_ == rhs.bins_; }
 
     // efficient look-up of number of non-zero entries, so we use this as-well
     if (bins_->nonZeros() != rhs.bins_->nonZeros())
@@ -144,25 +125,19 @@ namespace OpenMS
       return false;
     }
 
-    // test non-sparse (non-zero) elements for equality
-    SparseVectorIteratorType it(*bins_);
-    SparseVectorIteratorType rhs_it(*rhs.bins_);  
-    while (it)      
-    {
-      if (it.index() != rhs_it.index() || it.value() != rhs_it.value())
-      {
-        return false;
-      }
-      ++it;
-      ++rhs_it;
-    }
-    return true;
+    // test non-sparse (non-zero) elements for equality: the stored entries are contiguous arrays of length nonZeros()
+    const auto n = bins_->nonZeros();
+    return std::equal(bins_->innerIndexPtr(), bins_->innerIndexPtr() + n, rhs.bins_->innerIndexPtr())
+        && std::equal(bins_->valuePtr(), bins_->valuePtr() + n, rhs.bins_->valuePtr());
   }
 
   // static
   bool BinnedSpectrum::isCompatible(const BinnedSpectrum& a, const BinnedSpectrum& b)
   {
-    // check if bin size, offset (and unit) are equal
+    // check if bin size, offset (and unit) are equal.
+    // offset_ shifts what m/z range each bin index covers (see getBinLowerMZ), so two
+    // spectra with the same bin_size_ but a different offset_ are not actually binned
+    // the same way, even if their bin contents happen to match numerically.
     return std::tie(a.unit_ppm_, a.bin_size_, a.offset_) 
         == std::tie(b.unit_ppm_, b.bin_size_, b.offset_);
   }
@@ -181,13 +156,13 @@ namespace OpenMS
        *     we get: index = floor(log(mz/MIN_MZ_)/log(1.0 + bin_size_ * 1e-6))
        * Note: for ppm we don't need to consider an offset_.
        */  
-      return static_cast<SparseVectorIndexType>(floor(log(mz/MIN_MZ_)/log1p(bin_size_ * 1e-6)));
+      return static_cast<SparseVectorType::Index>(floor(log(mz/MIN_MZ_)/log1p(bin_size_ * 1e-6)));
     }
     else 
     { // implemented as described in PMC4607604
       // Note: Consider a peak offset (important for low-resolution data, where most peak boundaries
       //       may fall on the mass peak apex. See publication for details.).
-      return static_cast<SparseVectorIndexType>(floor(mz / bin_size_ + offset_)); 
+      return static_cast<SparseVectorType::Index>(floor(mz / bin_size_ + offset_)); 
     }
   }
 

@@ -47,10 +47,7 @@ public:
      */
     //@{
     /// Default constructor
-    inline ChromatogramPeak() :
-      position_(),
-      intensity_(0)
-    {}
+    ChromatogramPeak() = default;
 
     /// Copy constructor
     ChromatogramPeak(const ChromatogramPeak & p) = default;
@@ -69,8 +66,7 @@ public:
       space for a vtable pointer in each instance. Normally you should not derive other
       classes from ChromatogramPeak (unless you know what you are doing, of course).
     */
-    ~ChromatogramPeak()
-    {}
+    ~ChromatogramPeak() = default;
     //@}
 
     /**
@@ -131,7 +127,7 @@ public:
     ChromatogramPeak & operator=(const ChromatogramPeak & rhs) = default;
 
     /// Equality operator
-    inline bool operator==(const ChromatogramPeak& rhs) const = default;
+    bool operator==(const ChromatogramPeak& rhs) const = default;
 
     /// Equality operator
     inline bool operator!=(const ChromatogramPeak & rhs) const
@@ -176,7 +172,7 @@ public:
     {
       inline bool operator()(const ChromatogramPeak & left, const ChromatogramPeak & right) const
       {
-        return left.getRT() < right.getPos();
+        return left.getRT() < right.getRT();
       }
 
       inline bool operator()(ChromatogramPeak const & left, CoordinateType right) const
@@ -224,7 +220,7 @@ protected:
     /// The data point position
     PositionType    position_;
     /// The data point intensity
-    IntensityType intensity_;
+    IntensityType intensity_ = 0;
   };
 
   ///Print the contents to a stream.

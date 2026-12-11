@@ -2,7 +2,7 @@
 Lifetime tests for the Arrow zero-copy exporters (OpenMS issue #9460, Section 2).
 
 ``pyopenms._arrow_zerocopy.spectra_to_arrow()`` / ``chromatograms_to_arrow()``
-hand the peak buffers to PyArrow over the C Data Interface; the buffers' lifetime
+hand the peak buffers to PyArrow over the C Stream Interface; the buffers' lifetime
 rides on Arrow's ``release`` callback, **not** on the source ``MSExperiment``. The
 existing ``test_arrow_zerocopy.py`` only checks shapes/columns; this pins the
 harder contract: the exported table stays byte-identical after the source object
