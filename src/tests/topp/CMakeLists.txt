@@ -3631,12 +3631,23 @@ set_tests_properties("TOPP_SeedListGenerator_3_out2" PROPERTIES DEPENDS "TOPP_Se
 
 #------------------------------------------------------------------------------
 # SpectraFilter tests
-add_test("TOPP_SpectraFilterWindowMower_1" ${TOPP_BIN_PATH}/SpectraFilterWindowMower -test -in ${DATA_DIR_TOPP}/SpectraFilterWindowMower_1_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_1.tmp.mzML)
-add_test("TOPP_SpectraFilterWindowMower_1_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_1.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilterWindowMower_1_output.mzML )
-set_tests_properties("TOPP_SpectraFilterWindowMower_1_out1" PROPERTIES DEPENDS "TOPP_SpectraFilterWindowMower_1")
-add_test("TOPP_SpectraFilterWindowMower_2" ${TOPP_BIN_PATH}/SpectraFilterWindowMower -test -in ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_2.tmp.mzML -ini ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_parameters.ini)
-add_test("TOPP_SpectraFilterWindowMower_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_2.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_output.mzML )
-set_tests_properties("TOPP_SpectraFilterWindowMower_2_out1" PROPERTIES DEPENDS "TOPP_SpectraFilterWindowMower_2")
+add_test("TOPP_SpectraFilter_WindowMower_1" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_1.tmp.mzML -filter WindowMower)
+add_test("TOPP_SpectraFilter_WindowMower_1_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_1.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_1_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_WindowMower_1_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_WindowMower_1")
+add_test("TOPP_SpectraFilter_WindowMower_2" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_2.tmp.mzML -ini ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_2_parameters.ini)
+add_test("TOPP_SpectraFilter_WindowMower_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_2.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_2_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_WindowMower_2_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_WindowMower_2")
+add_test("TOPP_SpectraFilter_NLargest" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_NLargest.tmp.mzML -filter NLargest -NLargest:n 2)
+add_test("TOPP_SpectraFilter_NLargest_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_NLargest.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_NLargest_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_NLargest_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_NLargest")
+add_test("TOPP_SpectraFilter_ThresholdMower" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_ThresholdMower.tmp.mzML -filter ThresholdMower -ThresholdMower:threshold 150)
+add_test("TOPP_SpectraFilter_ThresholdMower_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_ThresholdMower.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_ThresholdMower_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_ThresholdMower_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_ThresholdMower")
+add_test("TOPP_SpectraFilter_Normalizer" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_Normalizer.tmp.mzML -filter Normalizer -Normalizer:method to_TIC)
+add_test("TOPP_SpectraFilter_Normalizer_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_Normalizer.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_Normalizer_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_Normalizer_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_Normalizer")
+add_test("TOPP_SpectraFilter_no_filter" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_no_filter.tmp.mzML)
+set_tests_properties("TOPP_SpectraFilter_no_filter" PROPERTIES WILL_FAIL 1)
 
 #------------------------------------------------------------------------------
 # InternalCalibration tests
