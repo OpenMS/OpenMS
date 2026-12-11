@@ -363,7 +363,8 @@ namespace OpenMS
   void NucleicAcidSpectrumGenerator::getSpectrum(MSSpectrum& spectrum, const NASequence& oligo, Int min_charge, Int max_charge) const
   {
     Int sign = (max_charge < 0 && min_charge < 0) ? -1 : 1; // negative mode?
-    if (max_charge * min_charge < 0)
+    // compare signs directly: a product of the charges could overflow (zero counts as either sign)
+    if ((max_charge < 0 && min_charge > 0) || (max_charge > 0 && min_charge < 0))
     {
       // Signs don't match - we need to quit and throw error here to avoid messing up for loops below
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "min. and max. charge must both be either positive or negative");
