@@ -123,7 +123,7 @@ namespace OpenMS
     /// inequality operator
     bool operator!=(const DigestionEnzymeProtein& enzyme) const;
 
-    // Note: comparison operator is not inherited. TODO rename and make virtual
+    // Note: re-declared because operator==(const DigestionEnzymeProtein&) hides the base class overloads
     /// equality operator for regex
     bool operator==(const std::string& cleavage_regex) const;
 
@@ -153,11 +153,11 @@ namespace OpenMS
 
     std::string xtandem_id_;
 
-    Int comet_id_;
+    Int comet_id_ = -1;
 
-    Int msgf_id_;
+    Int msgf_id_ = -1;
 
-    Int omssa_id_;
+    Int omssa_id_ = -1;
 
   };
 

@@ -1533,12 +1533,10 @@ END_SECTION
 
 START_SECTION(void load sorts external peaks when getSortSpectraByMZ is true)
 {
-  MSSpectrum s;
+  MSSpectrum s{{131.0, 1310.0f}, {121.0, 1210.0f}};
   s.setMetaValue("imzml:x", 1);
   s.setMetaValue("imzml:y", 1);
   s.setMetaValue("imzml:z", 1);
-  s.push_back(Peak1D(131.0, 1310.0f));
-  s.push_back(Peak1D(121.0, 1210.0f));
   MSSpectrum::FloatDataArray im;
   im.setName("mean inverse reduced ion mobility array");
   im.push_back(1.31f);

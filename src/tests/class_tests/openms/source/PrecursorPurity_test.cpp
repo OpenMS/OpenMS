@@ -66,12 +66,13 @@ START_SECTION(([EXTRA] carbon isotope envelopes and interpolated purity (regress
     for (double error : {-0.0002, 0.0, 0.0002})
     {
       const double spacing = 1.0033548378 / charge;
-      MSSpectrum ms1;
+      MSSpectrum ms1{
+        {500.25 - spacing + error, 200.0f},
+        {500.25, 1000.0f},
+        {500.25 + spacing + error, 600.0f}
+      };
       ms1.setMSLevel(1);
       ms1.setRT(100.0);
-      ms1.emplace_back(500.25 - spacing + error, 200.0f);
-      ms1.emplace_back(500.25, 1000.0f);
-      ms1.emplace_back(500.25 + spacing + error, 600.0f);
 
       Precursor precursor;
       precursor.setMZ(500.25);
@@ -243,12 +244,13 @@ START_SECTION(([EXTRA] computeSingleScanPrecursorPurities: only intensity inside
   // monoisotopic peak, outside that window. Inside: the second isotope (80) and an interferent (20).
   const double d = Constants::C13C12_MASSDIFF_U / 2.0;
   PeakMap exp;
-  MSSpectrum ms1;
+  MSSpectrum ms1{
+    {500.0, 100.0f}, // monoisotopic, outside the window
+    {500.0 + d, 80.0f}, // second isotope, inside
+    {500.6, 20.0f}, // interferent, inside
+    {501.0 + d, 50.0f} // fourth isotope, outside
+  };
   ms1.setMSLevel(1);
-  ms1.push_back(Peak1D(500.0, 100.0f));    // monoisotopic, outside the window
-  ms1.push_back(Peak1D(500.0 + d, 80.0f)); // second isotope, inside
-  ms1.push_back(Peak1D(500.6, 20.0f));     // interferent, inside
-  ms1.push_back(Peak1D(501.0 + d, 50.0f)); // fourth isotope, outside
   MSSpectrum ms2;
   ms2.setMSLevel(2);
   Precursor pre;

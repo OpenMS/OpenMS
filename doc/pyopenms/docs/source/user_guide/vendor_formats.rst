@@ -126,8 +126,11 @@ the latest state cannot be used for them (for example a calibration model that O
 and both do if ``calibration.sqlite-wal`` holds changes not yet merged into ``calibration.sqlite``
 (opening and closing the run in Bruker software merges them).
 ``config.calibration_state`` selects another state by its Id (an error if it cannot be applied), or ``0``
-the calibration of the acquisition; the log lists the states of a run. The m/z of DDA precursors keeps the
-calibration of the acquisition. The calibration of each axis is recorded in the meta values
+the calibration of the acquisition; the log lists the states of a run. The m/z of DDA precursors, stored in
+the calibration of the acquisition, follow the state applied to m/z, except for an online lock mass state of
+timsControl (meta value ``bruker_precursor_mz_calibration``; ``config.calibration_state_precursors = False`` keeps
+the stored values).
+The calibration of each axis is recorded in the meta values
 ``bruker_mz_calibration`` and ``bruker_im_calibration`` of the experiment (e.g.
 ``exp.getMetaValue("bruker_mz_calibration")`` gives ``"calibration state 2 (DataAnalysis)"``), which
 mzML files keep. :py:class:`~.FileHandler`, and the OpenMS tools that read ``.d`` input
