@@ -262,10 +262,6 @@ namespace OpenMS
     Specificity specificity_;
 
   private:
-    /// tokenize_() on a view, without copying the sequence; tokenize_() forwards to it (a distinct name, so that
-    /// tokenize_() stays callable with a string literal or a const char*)
-    std::vector<int> tokenizeView_(std::string_view sequence, int start, int end) const;
-
     /// The body of both digestUnmodified() overloads: clears @p output, then appends make(start, length) for every product
     template <typename T, typename Make>
     Size digestUnmodified_(std::string_view sequence, std::vector<T>& output, Size min_length, Size max_length, Make make) const;

@@ -92,11 +92,6 @@ namespace OpenMS
 
   std::vector<int> EnzymaticDigestion::tokenize_(const std::string& sequence, int start, int end) const
   {
-    return tokenizeView_(sequence, start, end);
-  }
-
-  std::vector<int> EnzymaticDigestion::tokenizeView_(std::string_view sequence, int start, int end) const
-  {
     std::vector<int> positions;
     // set proper boundaries
     start = std::max(0, start);
@@ -122,7 +117,9 @@ namespace OpenMS
       return positions;
     }
     // first push 'start' (usually 0), then all the real cleavage sites
-    for (boost::cregex_token_iterator i(sequence.data() + start, sequence.data() + end, RegularExpressionAccess::get(re_), -1), j; i != j; ++i)
+    // std::string iterators, not const char*: the const char* instantiation of the boost matcher measured ~5% slower
+    // here (Asp-N digestion, see #11128)
+    for (boost::sregex_token_iterator i(sequence.begin() + start, sequence.begin() + end, RegularExpressionAccess::get(re_), -1), j; i != j; ++i)
     {
       positions.push_back(start);
       start += (int)i->length();
@@ -402,7 +399,7 @@ namespace OpenMS
     }
 
     // naive cleavage sites — fully-specific products + missed cleavages
-    std::vector<int> fragment_positions = tokenizeView_(sequence, 0, -1);
+    std::vector<int> fragment_positions = tokenize_(std::string(sequence));
     Size wrong_size = digestPositions(fragment_positions, sequence.size(), missed_cleavages_, min_length, max_length,
                                       [&](Size start, Size length) { output.push_back(make(start, length)); });
 
@@ -426,7 +423,7 @@ namespace OpenMS
   Size EnzymaticDigestion::digestUnmodified(const std::string_view& sequence, std::vector<std::string_view>& output, Size min_length, Size max_length) const
   {
     return digestUnmodified_(sequence, output, min_length, max_length,
-                             [&sequence](Size start, Size length) { return sequence.substr(start, length); });
+                             [sequence](Size start, Size length) { return sequence.substr(start, length); });
   }
 
   Size EnzymaticDigestion::digestUnmodified(const std::string_view& sequence, std::vector<std::pair<Size, Size>>& output, Size min_length, Size max_length) const
