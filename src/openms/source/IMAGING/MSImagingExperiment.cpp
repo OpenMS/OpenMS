@@ -117,12 +117,12 @@ MSImagingExperiment::MSImagingExperiment() : geometry_(emptyGeometry())
 {
 }
 
-MSImagingExperiment::MSImagingExperiment(MSImagingExperiment&& other) noexcept :
+MSImagingExperiment::MSImagingExperiment(MSImagingExperiment&& other) :
   IMSImagingExperiment(std::move(other)), experiment_(std::move(other.experiment_)), geometry_(std::exchange(other.geometry_, emptyGeometry()))
 {
 }
 
-MSImagingExperiment& MSImagingExperiment::operator=(MSImagingExperiment&& other) noexcept
+MSImagingExperiment& MSImagingExperiment::operator=(MSImagingExperiment&& other)
 {
   if (this != &other)
   {

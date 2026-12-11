@@ -61,10 +61,10 @@ public:
   MSImagingExperiment& operator=(const MSImagingExperiment&) = default;
 
   /// @brief Move constructor; @p other is left with an empty 0 x 0 geometry.
-  MSImagingExperiment(MSImagingExperiment&& other) noexcept;
+  MSImagingExperiment(MSImagingExperiment&& other);
 
   /// @brief Move assignment; @p other is left with an empty 0 x 0 geometry.
-  MSImagingExperiment& operator=(MSImagingExperiment&& other) noexcept;
+  MSImagingExperiment& operator=(MSImagingExperiment&& other);
 
   ~MSImagingExperiment() override = default;
 
