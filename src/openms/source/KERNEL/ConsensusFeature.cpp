@@ -110,11 +110,17 @@ namespace OpenMS
 
   void ConsensusFeature::insert(HandleSetType&& handle_set)
   {
-    // set elements are const, so move them over node by node instead of copying them
+    // set elements are const, so move them over node by node instead of copying them.
+    // Check for a duplicate key before extracting, so a rejected handle stays in @p handle_set.
     while (!handle_set.empty())
     {
-      const auto result = handles_.insert(handle_set.extract(handle_set.begin()));
-      throwIfNotInserted(result.inserted, *result.position);
+      const auto next = handle_set.begin();
+      const auto existing = handles_.find(*next);
+      if (existing != handles_.end())
+      {
+        throwIfNotInserted(false, *existing);
+      }
+      handles_.insert(handle_set.extract(next));
     }
   }
 
