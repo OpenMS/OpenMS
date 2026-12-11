@@ -80,19 +80,19 @@ namespace OpenMS
     //@{
 
     /// Return the short name
-    const std::string& getCode() const;
+    const std::string getCode() const;
 
     /// Set the short name
     void setCode(const std::string& code);
 
     /// Get the name of the ribonucleotide
-    const std::string& getName() const;
+    const std::string getName() const;
 
     /// Set the name of the ribonucleotide
     void setName(const std::string& name);
 
     /// Get formula for the ribonucleotide
-    const EmpiricalFormula& getFormula() const;
+    const EmpiricalFormula getFormula() const;
 
     /// Set the empirical formula for the ribonucleotide
     void setFormula(const EmpiricalFormula& formula);
@@ -110,7 +110,7 @@ namespace OpenMS
     void setAvgMass(double avg_mass);
 
     /// Get the "new" (Modomics) code
-    const std::string& getNewCode() const;
+    const std::string getNewCode() const;
 
     /// Set the "new" (Modomics) code
     void setNewCode(const std::string &new_code);
@@ -125,7 +125,7 @@ namespace OpenMS
     void setOrigin(char origin);
 
     /// Get the HTML (RNAMods) code
-    const std::string& getHTMLCode() const;
+    std::string getHTMLCode() const;
 
     /// Set the HTML (RNAMods) code
     void setHTMLCode(const std::string& html_code);
@@ -137,7 +137,7 @@ namespace OpenMS
     void setTermSpecificity(TermSpecificityNuc term_spec);
 
     /// Get sum formula after loss of the nucleobase
-    const EmpiricalFormula& getBaselossFormula() const;
+    const EmpiricalFormula getBaselossFormula() const;
 
     /// Set the sum formula after loss of the nucleobase
     void setBaselossFormula(const EmpiricalFormula& formula);

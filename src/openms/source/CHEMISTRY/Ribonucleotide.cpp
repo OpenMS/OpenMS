@@ -41,7 +41,7 @@ namespace OpenMS
 
   Ribonucleotide::~Ribonucleotide() = default;
 
-  const std::string& Ribonucleotide::getCode() const
+  const std::string Ribonucleotide::getCode() const
   {
     return code_;
   }
@@ -51,7 +51,7 @@ namespace OpenMS
     code_ = code;
   }
 
-  const std::string& Ribonucleotide::getName() const
+  const std::string Ribonucleotide::getName() const
   {
     return name_;
   }
@@ -81,7 +81,7 @@ namespace OpenMS
     avg_mass_ = avg_mass;
   }
 
-  const std::string& Ribonucleotide::getNewCode() const
+  const std::string Ribonucleotide::getNewCode() const
   {
     return new_code_;
   }
@@ -101,7 +101,7 @@ namespace OpenMS
     origin_ = origin;
   }
 
-  const std::string& Ribonucleotide::getHTMLCode() const
+  std::string Ribonucleotide::getHTMLCode() const
   {
     return html_code_;
   }
@@ -111,7 +111,7 @@ namespace OpenMS
     html_code_ = html_code;
   }
 
-  const EmpiricalFormula& Ribonucleotide::getFormula() const
+  const EmpiricalFormula Ribonucleotide::getFormula() const
   {
     return formula_;
   }
@@ -136,7 +136,7 @@ namespace OpenMS
     term_spec_ = term_spec;
   }
 
-  const EmpiricalFormula& Ribonucleotide::getBaselossFormula() const
+  const EmpiricalFormula Ribonucleotide::getBaselossFormula() const
   {
     return baseloss_formula_;
   }
