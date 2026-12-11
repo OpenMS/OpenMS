@@ -156,7 +156,7 @@ namespace OpenMS
      */
     bool isSuperSetOf(const FlagSet& required) const
     {
-      return (value_ & required.value_) == required.value_;
+      return ((*this | required) == *this);
     }
 
     /**
@@ -164,7 +164,7 @@ namespace OpenMS
      */
     bool isSuperSetOf(const ENUM& required) const
     {
-      return isSuperSetOf(FlagSet(required));
+      return ((*this | required) == *this);
     }
 
     /// checks if any bit is set
