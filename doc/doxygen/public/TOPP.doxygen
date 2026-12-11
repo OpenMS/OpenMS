@@ -118,8 +118,7 @@
 
 
   <b>Identification Processing</b>
-  - @subpage TOPP_Digestor - Digests a protein database in-silico.
-  - @subpage TOPP_DigestorMotif - Digests a protein database in-silico (optionally allowing only peptides with a specific motif) and produces statistical data for all peptides.
+  - @subpage TOPP_Digestor - Digests a protein database in-silico (optionally reporting only peptides with a specific motif).
   - @subpage TOPP_Epifany - Bayesian protein inference based on PSM probabilities.
   - @subpage TOPP_EntrapmentEvaluator - Measures the false discovery proportion of identifications with an entrapment database.
   - @subpage TOPP_FalseDiscoveryRate - Estimates the false discovery rate on peptide and protein level using decoy searches.
@@ -180,7 +179,6 @@
   <b>Cross-linking</b>
   - @subpage TOPP_OpenNuXL - Annotate RNA/DNA-peptide cross-links in MS/MS spectra.
   - @subpage TOPP_OpenPepXL - Search for peptide pairs linked with a labeled cross-linker.
-  - @subpage TOPP_RNPxlXICFilter - Removes MS2 spectra from treatment based on the fold change between control and treatment for RNA-to-peptide cross-linking experiments.
   - @subpage TOPP_XFDR - Calculates false discovery rate estimates on cross-link identifications.
 
   <b>Top down</b>
@@ -204,7 +202,6 @@
 
   <b>Misc / Helpers</b>
   - @subpage TOPP_ClusterMassTraces - Cluster mass traces occurring in the same map together.
-  - @subpage TOPP_DeMeanderize - Orders the spectra of MALDI spotting plates correctly.
   - @subpage TOPP_INIUpdater - Updates INI and TOPPAS files from previous versions of %OpenMS as parameters and storage method might have change
   - @subpage TOPP_MassCalculator - Calculates masses and mass-to-charge ratios of peptide sequences.
   - @subpage TOPP_OpenMSInfo - Print system information.

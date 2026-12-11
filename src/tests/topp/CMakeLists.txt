@@ -9398,6 +9398,9 @@ set_tests_properties("TOPP_Digestor_1_out" PROPERTIES DEPENDS "TOPP_Digestor_1")
 add_test("TOPP_Digestor_2" ${TOPP_BIN_PATH}/Digestor -test -in ${DATA_DIR_TOPP}/Digestor_1_input.fasta -out ${TESTS_TEMP_DIR}/Digestor_2_output.tmp.fasta -min_length 1 -missed_cleavages 0 -replace_ambiguous)
 add_test("TOPP_Digestor_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Digestor_2_output.tmp.fasta -in2 ${DATA_DIR_TOPP}/Digestor_2_output.fasta)
 set_tests_properties("TOPP_Digestor_2_out" PROPERTIES DEPENDS "TOPP_Digestor_2")
+add_test("TOPP_Digestor_3" ${TOPP_BIN_PATH}/Digestor -test -in ${DATA_DIR_TOPP}/Digestor_1_input.fasta -out ${TESTS_TEMP_DIR}/Digestor_3_output.tmp.fasta -min_length 1 -missed_cleavages 0 -motif gR -FASTA:ID both)
+add_test("TOPP_Digestor_3_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Digestor_3_output.tmp.fasta -in2 ${DATA_DIR_TOPP}/Digestor_3_output.fasta)
+set_tests_properties("TOPP_Digestor_3_out" PROPERTIES DEPENDS "TOPP_Digestor_3")
 
 
 #------------------------------------------------------------------------------
