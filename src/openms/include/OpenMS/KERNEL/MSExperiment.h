@@ -17,7 +17,6 @@
 #include <OpenMS/METADATA/ExperimentalSettings.h>
 #include <OpenMS/DATASTRUCTURES/Matrix.h>
 
-#include <cmath>
 #include <vector>
 
 
@@ -1188,9 +1187,13 @@ std::vector<MSChromatogram> extractXICs(
 
           // Find data points within MZ range
           auto start_it = spec.PosBegin(spec_begin, mz_range.getMinMZ(), spec_end);
-          // A NaN upper bound selects no peaks (as `position <= max` does); upper_bound would select all remaining ones
-          const double max_mz = mz_range.getMaxMZ();
-          auto end_it = std::isnan(max_mz) ? start_it : spec.PosEnd(start_it, max_mz, spec_end);
+          // Linear scan instead of a binary search (PosEnd): m/z windows usually hold only a few peaks, where it is faster
+          // (measured); it also selects no peaks for a NaN upper bound, where upper_bound would select all remaining ones
+          auto end_it = start_it;
+          while (end_it != spec_end && end_it->getPosition() <= mz_range.getMaxMZ())
+          {
+            ++end_it;
+          }
 
           on_peaks(range_idx, i - rt_ranges_idcs[range_idx].first, spec, start_it, end_it);
         }

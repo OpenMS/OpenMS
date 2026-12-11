@@ -393,58 +393,59 @@ namespace OpenMS
     }
     #endif
 
-    // Bins the peaks of one spectrum into @p buffer (the output, or a thread-local buffer), merging each intensity
-    // into its pixel with @p combine. The SUM/MAX choice is a template argument rather than a test in the per-peak loop,
-    // so the inner loop stays branch-free on every compiler (this function was tuned for speed, see #8739, #8699).
-    const Int64 rt_bins_minus_one = static_cast<Int64>(rt_bins) - 1;
-    const Int64 mz_bins_minus_one = static_cast<Int64>(mz_bins) - 1;
-    const auto bin_spectrum = [&](const MSSpectrum& spec, float* buffer, auto combine)
-    {
-      // Clamp to valid range: values exactly at max_rt should go in last bin
-      const Int64 rt_bin = std::min(static_cast<Int64>((spec.getRT() - min_rt) * rt_scale), rt_bins_minus_one);
-      if (rt_bin < 0)
-      {
-        return;
-      }
-      // Use binary search to find peaks in m/z range (leveraging sortedness of peaks)
-      const auto mz_end_it = spec.MZEnd(max_mz);
-      // Note: No SIMD here - scatter-add can have multiple peaks mapping to same bin
-      for (auto peak_it = spec.MZBegin(min_mz); peak_it != mz_end_it; ++peak_it)
-      {
-        const Int64 mz_bin = static_cast<Int64>((peak_it->getMZ() - min_mz) * mz_scale);
-        if (mz_bin < 0)
-        {
-          continue;
-        }
-        // Clamp to valid range: values exactly at max_mz should go in last bin
-        combine(buffer[static_cast<Size>(std::min(mz_bin, mz_bins_minus_one)) * rt_bins + static_cast<Size>(rt_bin)],
-                peak_it->getIntensity());
-      }
-    };
-    const auto rasterize_spectrum = [&](const MSSpectrum& spec, float* buffer)
-    {
-      if (aggregation == RasterAggregation::SUM)
-      {
-        bin_spectrum(spec, buffer, [](float& pixel, float intensity) { pixel += intensity; });
-      }
-      else // MAX aggregation
-      {
-        bin_spectrum(spec, buffer, [](float& pixel, float intensity) { if (intensity > pixel) pixel = intensity; });
-      }
-    };
-
     // For single-threaded case, write directly to output (skip buffer allocation + merge)
     if (num_threads <= 1)
     {
-      for (const MSSpectrum& spec : spectra_view)
+      for (Size spec_idx = 0; spec_idx < spectra_view.size(); ++spec_idx)
       {
-        rasterize_spectrum(spec, output);
+        const MSSpectrum& spec = spectra_view[spec_idx].get();
+        const double rt = spec.getRT();
+        Int64 rt_bin = static_cast<Int64>((rt - min_rt) * rt_scale);
+        if (rt_bin < 0) continue;
+        if (rt_bin >= static_cast<Int64>(rt_bins)) rt_bin = static_cast<Int64>(rt_bins) - 1;
+
+        auto mz_begin_it = spec.MZBegin(min_mz);
+        auto mz_end_it = spec.MZEnd(max_mz);
+        const Size peak_start = static_cast<Size>(mz_begin_it - spec.begin());
+        const Size peak_end = static_cast<Size>(mz_end_it - spec.begin());
+        const Int64 mz_bins_minus_one = static_cast<Int64>(mz_bins) - 1;
+
+        if (aggregation == RasterAggregation::SUM)
+        {
+          for (Size peak_idx = peak_start; peak_idx < peak_end; ++peak_idx)
+          {
+            Int64 mz_bin = static_cast<Int64>((spec[peak_idx].getMZ() - min_mz) * mz_scale);
+            if (mz_bin >= 0)
+            {
+              if (mz_bin > mz_bins_minus_one) mz_bin = mz_bins_minus_one;
+              output[static_cast<Size>(mz_bin) * rt_bins + static_cast<Size>(rt_bin)] += spec[peak_idx].getIntensity();
+            }
+          }
+        }
+        else
+        {
+          for (Size peak_idx = peak_start; peak_idx < peak_end; ++peak_idx)
+          {
+            Int64 mz_bin = static_cast<Int64>((spec[peak_idx].getMZ() - min_mz) * mz_scale);
+            if (mz_bin >= 0)
+            {
+              if (mz_bin > mz_bins_minus_one) mz_bin = mz_bins_minus_one;
+              const Size pixel_idx = static_cast<Size>(mz_bin) * rt_bins + static_cast<Size>(rt_bin);
+              const float intensity = spec[peak_idx].getIntensity();
+              if (intensity > output[pixel_idx]) output[pixel_idx] = intensity;
+            }
+          }
+        }
       }
       return;
     }
 
     // Multi-threaded: allocate thread-local accumulation buffers to avoid contention
-    std::vector<std::vector<float>> thread_buffers(num_threads, std::vector<float>(total_pixels, 0.0f));
+    std::vector<std::vector<float>> thread_buffers(num_threads);
+    for (auto& buf : thread_buffers)
+    {
+      buf.resize(total_pixels, 0.0f);
+    }
 
     // Process spectra in parallel using thread-local buffers
     #pragma omp parallel for schedule(dynamic) num_threads(num_threads)
@@ -454,7 +455,77 @@ namespace OpenMS
       #ifdef _OPENMP
       thread_id = omp_get_thread_num();
       #endif
-      rasterize_spectrum(spectra_view[spec_idx].get(), thread_buffers[thread_id].data());
+      
+      float* local_buffer = thread_buffers[thread_id].data();
+      const MSSpectrum& spec = spectra_view[spec_idx].get();
+      
+      // Compute RT bin for this spectrum
+      const double rt = spec.getRT();
+      Int64 rt_bin = static_cast<Int64>((rt - min_rt) * rt_scale);
+
+      // Clamp to valid range: values exactly at max_rt should go in last bin
+      if (rt_bin < 0)
+      {
+        continue;
+      }
+      if (rt_bin >= static_cast<Int64>(rt_bins))
+      {
+        rt_bin = static_cast<Int64>(rt_bins) - 1;
+      }
+
+      // Use binary search to find peaks in m/z range (leveraging sortedness of peaks)
+      auto mz_begin_it = spec.MZBegin(min_mz);
+      auto mz_end_it = spec.MZEnd(max_mz);
+
+      // Convert to index-based loop for consistent processing
+      const Size peak_start = static_cast<Size>(mz_begin_it - spec.begin());
+      const Size peak_end = static_cast<Size>(mz_end_it - spec.begin());
+
+      // Process peaks within m/z range
+      const Int64 mz_bins_minus_one = static_cast<Int64>(mz_bins) - 1;
+      if (aggregation == RasterAggregation::SUM)
+      {
+        // Note: No SIMD here - scatter-add can have multiple peaks mapping to same bin
+        for (Size peak_idx = peak_start; peak_idx < peak_end; ++peak_idx)
+        {
+          const double mz = spec[peak_idx].getMZ();
+          Int64 mz_bin = static_cast<Int64>((mz - min_mz) * mz_scale);
+
+          // Clamp to valid range: values exactly at max_mz should go in last bin
+          if (mz_bin >= 0)
+          {
+            if (mz_bin > mz_bins_minus_one)
+            {
+              mz_bin = mz_bins_minus_one;
+            }
+            const Size pixel_idx = static_cast<Size>(mz_bin) * rt_bins + static_cast<Size>(rt_bin);
+            local_buffer[pixel_idx] += spec[peak_idx].getIntensity();
+          }
+        }
+      }
+      else // MAX aggregation
+      {
+        for (Size peak_idx = peak_start; peak_idx < peak_end; ++peak_idx)
+        {
+          const double mz = spec[peak_idx].getMZ();
+          Int64 mz_bin = static_cast<Int64>((mz - min_mz) * mz_scale);
+
+          // Clamp to valid range: values exactly at max_mz should go in last bin
+          if (mz_bin >= 0)
+          {
+            if (mz_bin > mz_bins_minus_one)
+            {
+              mz_bin = mz_bins_minus_one;
+            }
+            const Size pixel_idx = static_cast<Size>(mz_bin) * rt_bins + static_cast<Size>(rt_bin);
+            const float intensity = spec[peak_idx].getIntensity();
+            if (intensity > local_buffer[pixel_idx])
+            {
+              local_buffer[pixel_idx] = intensity;
+            }
+          }
+        }
+      }
     }
 
     // Merge thread-local buffers into output
@@ -864,13 +935,26 @@ namespace OpenMS
   bool MSExperiment::isSorted(bool check_mz) const
   {
     // check RT positions
-    if (!std::is_sorted(spectra_.begin(), spectra_.end(), SpectrumType::RTLess()))
+    for (Size i = 1; i < spectra_.size(); ++i)
     {
-      return false;
+      if (spectra_[i - 1].getRT() > spectra_[i].getRT())
+      {
+        return false;
+      }
     }
     // check spectra
+    if (check_mz)
+    {
+      for (Size i = 0; i < spectra_.size(); ++i)
+      {
+        if (!spectra_[i].isSorted())
+        {
+          return false;
+        }
+      }
+    }
     // TODO CHROM
-    return !check_mz || std::all_of(spectra_.begin(), spectra_.end(), [](const SpectrumType& spectrum) { return spectrum.isSorted(); });
+    return true;
   }
 
   //@}
