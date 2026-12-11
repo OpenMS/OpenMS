@@ -563,15 +563,18 @@ START_SECTION(ionSeriesToChar and charToIonSeries)
   TEST_EXCEPTION(MzPAFParseError, MzPAF::parse("va4"))
 
   // error context is limited to 20 characters before the error position
+  bool thrown = false;
   try
   {
     MzPAF::parse("y4,y4,y4,y4,y4,y4,y4,Q");
   }
   catch (const MzPAFParseError& e)
   {
+    thrown = true;
     TEST_EQUAL(e.getPosition(), 21)
     TEST_STRING_EQUAL(e.getFormattedMessage(), "mzPAF parse error at position 21: Invalid ion series\nContext: 4,y4,y4,y4,y4,y4,y4,>>>Q<<<")
   }
+  TEST_TRUE(thrown)
 }
 END_SECTION
 
