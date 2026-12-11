@@ -388,10 +388,14 @@ namespace OpenMS::Math
         psms.reserve(targets.size() + decoys.size());
         for (double t : targets) { psms.emplace_back(t, false); }
         for (double d : decoys) { psms.emplace_back(d, true); }
-        std::sort(psms.begin(), psms.end(), [best_first](const std::pair<double, bool>& a, const std::pair<double, bool>& b)
+        if (best_first)
         {
-          return best_first ? a.first > b.first : a.first < b.first;
-        });
+          std::sort(psms.begin(), psms.end(), [](const std::pair<double, bool>& a, const std::pair<double, bool>& b) { return a.first > b.first; });
+        }
+        else
+        {
+          std::sort(psms.begin(), psms.end(), [](const std::pair<double, bool>& a, const std::pair<double, bool>& b) { return a.first < b.first; });
+        }
         return psms;
       }
 
