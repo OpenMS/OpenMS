@@ -147,6 +147,35 @@ START_SECTION((void replaceCVTerm(const CVTerm &cv_term)))
   TEST_EQUAL(cv_term_list.hasCVTerm("my_accession"), true)
   TEST_EQUAL(cv_term_list.getCVTerms().at("my_accession").size(), 1)
   TEST_EQUAL(cv_term_list.getCVTerms().at("my_accession")[0].getValue(), "2.0")
+
+  // argument aliases an element of the vector that gets replaced
+  CVTerm cv_term3("my_accession", "my_name", "my_cv_identifier_ref", "4.0", unit);
+  cv_term_list.addCVTerm(cv_term3);
+  TEST_EQUAL(cv_term_list.getCVTerms().at("my_accession").size(), 2)
+  cv_term_list.replaceCVTerm(cv_term_list.getCVTerms().at("my_accession")[1]);
+  TEST_EQUAL(cv_term_list.getCVTerms().at("my_accession").size(), 1)
+  TEST_EQUAL(cv_term_list.getCVTerms().at("my_accession")[0].getValue(), "4.0")
+}
+END_SECTION
+
+START_SECTION((void consumeCVTerms(const std::map<std::string, std::vector<CVTerm> >& cv_term_map)))
+{
+  CVTerm a1("acc_a", "a", "ref", "1.0");
+  CVTerm a2("acc_a", "a", "ref", "2.0");
+  CVTerm b1("acc_b", "b", "ref", "3.0");
+  CVTermList cv_term_list;
+  cv_term_list.addCVTerm(a1);
+  std::map<std::string, std::vector<CVTerm> > other;
+  other["acc_a"].push_back(a2);
+  other["acc_b"].push_back(b1);
+  cv_term_list.consumeCVTerms(other);
+  TEST_EQUAL(cv_term_list.getCVTerms().size(), 2)
+  TEST_EQUAL(cv_term_list.getCVTerms().at("acc_a").size(), 2)
+  TEST_EQUAL(cv_term_list.getCVTerms().at("acc_a")[0].getValue(), "1.0")
+  TEST_EQUAL(cv_term_list.getCVTerms().at("acc_a")[1].getValue(), "2.0")
+  TEST_EQUAL(cv_term_list.getCVTerms().at("acc_b").size(), 1)
+  cv_term_list.consumeCVTerms({});
+  TEST_EQUAL(cv_term_list.getCVTerms().size(), 2)
 }
 END_SECTION
 
