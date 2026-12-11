@@ -731,7 +731,7 @@ namespace OpenMS
       IteratorType2 begin_b, IteratorType2 end_b)
     {
       //no data or different lengths
-      checkIteratorsNotNULL(begin_a, end_b);
+      checkIteratorsNotNULL(begin_a, end_a);
 
       double tp = 0;
       double fp = 0;
