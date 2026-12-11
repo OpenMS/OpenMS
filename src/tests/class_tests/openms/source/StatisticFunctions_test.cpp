@@ -367,6 +367,14 @@ START_SECTION([EXTRA](static void computeRank(std::vector<double>& w)))
   TEST_REAL_SIMILAR(numbers1[7], 5.5);
   TEST_REAL_SIMILAR(numbers1[8], 5.5);
   TEST_REAL_SIMILAR(numbers1[9], 5.5);
+
+  // empty and single-element input (#11163: an empty vector crashed)
+  std::vector<double> empty;
+  Math::computeRank(empty);
+  TEST_EQUAL(empty.size(), 0)
+  std::vector<double> single{4.2};
+  Math::computeRank(single);
+  TEST_REAL_SIMILAR(single[0], 1)
 }
 END_SECTION
 
