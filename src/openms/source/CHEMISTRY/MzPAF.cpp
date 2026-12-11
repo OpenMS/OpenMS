@@ -11,7 +11,6 @@
 #include <OpenMS/CONCEPT/Constants.h>
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cmath>
 #include <ostream>
@@ -1140,33 +1139,60 @@ namespace OpenMS
     return mz;
   }
 
-  namespace
-  {
-    /// Character representation of every ion series except UNKNOWN
-    constexpr std::array<std::pair<char, MzPAFIonSeries>, 15> ion_series_chars{{
-      {'a', MzPAFIonSeries::A}, {'b', MzPAFIonSeries::B}, {'c', MzPAFIonSeries::C},
-      {'x', MzPAFIonSeries::X}, {'y', MzPAFIonSeries::Y}, {'z', MzPAFIonSeries::Z},
-      {'d', MzPAFIonSeries::D}, {'v', MzPAFIonSeries::V}, {'w', MzPAFIonSeries::W},
-      {'p', MzPAFIonSeries::PRECURSOR}, {'I', MzPAFIonSeries::IMMONIUM}, {'m', MzPAFIonSeries::INTERNAL},
-      {'r', MzPAFIonSeries::REPORTER}, {'f', MzPAFIonSeries::FORMULA}, {'_', MzPAFIonSeries::NAMED}
-    }};
-  } // anonymous namespace
-
   char MzPAF::ionSeriesToChar(MzPAFIonSeries series)
   {
-    auto it = std::find_if(ion_series_chars.begin(), ion_series_chars.end(), [series](const auto& p) { return p.second == series; });
-    return it == ion_series_chars.end() ? '?' : it->first;
+    switch (series)
+    {
+      case MzPAFIonSeries::A: return 'a';
+      case MzPAFIonSeries::B: return 'b';
+      case MzPAFIonSeries::C: return 'c';
+      case MzPAFIonSeries::X: return 'x';
+      case MzPAFIonSeries::Y: return 'y';
+      case MzPAFIonSeries::Z: return 'z';
+      case MzPAFIonSeries::D:
+        return 'd';
+      case MzPAFIonSeries::V:
+        return 'v';
+      case MzPAFIonSeries::W:
+        return 'w';
+      case MzPAFIonSeries::PRECURSOR: return 'p';
+      case MzPAFIonSeries::IMMONIUM: return 'I';
+      case MzPAFIonSeries::INTERNAL: return 'm';
+      case MzPAFIonSeries::REPORTER: return 'r';
+      case MzPAFIonSeries::FORMULA: return 'f';
+      case MzPAFIonSeries::NAMED: return '_';
+      case MzPAFIonSeries::UNKNOWN: return '?';
+      default: return '?';
+    }
   }
 
   bool MzPAF::charToIonSeries(char c, MzPAFIonSeries& series)
   {
-    auto it = std::find_if(ion_series_chars.begin(), ion_series_chars.end(), [c](const auto& p) { return p.first == c; });
-    if (it == ion_series_chars.end())
+    switch (c)
     {
-      return false;
+      case 'a': series = MzPAFIonSeries::A; return true;
+      case 'b': series = MzPAFIonSeries::B; return true;
+      case 'c': series = MzPAFIonSeries::C; return true;
+      case 'x': series = MzPAFIonSeries::X; return true;
+      case 'y': series = MzPAFIonSeries::Y; return true;
+      case 'z': series = MzPAFIonSeries::Z; return true;
+      case 'd':
+        series = MzPAFIonSeries::D;
+        return true;
+      case 'v':
+        series = MzPAFIonSeries::V;
+        return true;
+      case 'w':
+        series = MzPAFIonSeries::W;
+        return true;
+      case 'p': series = MzPAFIonSeries::PRECURSOR; return true;
+      case 'I': series = MzPAFIonSeries::IMMONIUM; return true;
+      case 'm': series = MzPAFIonSeries::INTERNAL; return true;
+      case 'r': series = MzPAFIonSeries::REPORTER; return true;
+      case 'f': series = MzPAFIonSeries::FORMULA; return true;
+      case '_': series = MzPAFIonSeries::NAMED; return true;
+      default: return false;
     }
-    series = it->second;
-    return true;
   }
 
 } // namespace OpenMS
