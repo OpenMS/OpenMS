@@ -17,6 +17,7 @@
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
@@ -3131,6 +3132,86 @@ START_SECTION(ProForma::generateSpectrum - fails for unsupported cases)
   TEST_EQUAL(ProForma::canGenerateSpectrum(pfi), false)
   auto issues2 = ProForma::getSpectrumGenerationIssues(pfi);
   TEST_EQUAL(issues2.empty(), false)
+}
+END_SECTION
+
+START_SECTION([EXTRA] invalid residue error positions in sequence and ambiguous region and range)
+{
+  auto errorOf = [](const std::string& input) -> std::pair<ErrorCode, size_t>
+  {
+    try { ProForma::parse(input); }
+    catch (const ProForma::ParseError& e) { return {e.getErrorCode(), e.getPosition()}; }
+    return {ErrorCode::INTERNAL_ERROR, std::string::npos};
+  };
+  auto plain = errorOf("PE*K");
+  TEST_EQUAL(plain.first == ErrorCode::INVALID_AMINO_ACID, true)
+  TEST_EQUAL(plain.second, 2)
+  auto ambiguous = errorOf("(?PE*)K");
+  TEST_EQUAL(ambiguous.first == ErrorCode::INVALID_AMINO_ACID, true)
+  TEST_EQUAL(ambiguous.second, 4)
+  auto range = errorOf("(PE*K)[+1]");
+  TEST_EQUAL(range.first == ErrorCode::INVALID_AMINO_ACID, true)
+  TEST_EQUAL(range.second, 3)
+}
+END_SECTION
+
+START_SECTION([EXTRA] global modification locations with term and suffix)
+{
+  Peptidoform pf = ProForma::parse("<[Oxidation]@M,N-term,C-term:K>PEPMK");
+  const auto* gm = std::get_if<GlobalModification>(&pf.global_mods[0]);
+  TEST_NOT_EQUAL(gm, nullptr)
+  TEST_EQUAL(gm->locations.size(), 3)
+  TEST_EQUAL(gm->locations[0], "M")
+  TEST_EQUAL(gm->locations[1], "N-term")
+  TEST_EQUAL(gm->locations[2], "C-term:K")
+  TEST_STRING_EQUAL(ProForma::toString(pf), "<[Oxidation]@M,N-term,C-term:K>PEPMK")
+}
+END_SECTION
+
+START_SECTION([EXTRA] glycan composition with a charged formula component is written like a Formula tag)
+{
+  GlycanComposition gc;
+  gc.components.emplace_back(std::string("Hex"), 2);
+  FormulaTag ft;
+  ft.formula_string = "C2H3O2";
+  ft.charge = -1;
+  gc.components.emplace_back(ft, 1);
+  Peptidoform pf = ProForma::parse("PEPTIDE");
+  Modification mod;
+  mod.alternatives.emplace_back(ModificationTag(gc), std::nullopt);
+  std::get<SequenceElement>(pf.sequence[0]).modifications.push_back(mod);
+  TEST_STRING_EQUAL(ProForma::toString(pf), "P[Glycan:Hex2Formula:C2H3O2:z-11]EPTIDE")
+}
+END_SECTION
+
+START_SECTION([EXTRA] mass of multi-chain ions with per-chain issues)
+{
+  // chain 1 carries a modification without a resolvable mass: every API reports it with the chain prefix
+  PeptidoformIon bad = ProForma::parseIon("PEPTIDE//PEP[Glycan:Hex]TIDE");
+  auto issues = ProForma::getMassCalculationIssues(bad);
+  TEST_EQUAL(issues.size(), 1)
+  TEST_EQUAL(StringUtils::hasPrefix(issues[0].description, "Chain 1: "), true)
+  std::vector<ConversionIssue> try_issues;
+  TEST_EQUAL(ProForma::tryGetMonoWeight(bad, try_issues).has_value(), false)
+  TEST_EQUAL(try_issues.size(), 1)
+  TEST_STRING_EQUAL(try_issues[0].description, issues[0].description)
+  TEST_EXCEPTION(Exception::InvalidValue, ProForma::getMonoWeight(bad))
+  TEST_EQUAL(ProForma::canCalculateMass(bad), false)
+
+  // a resolvable two-chain ion: the cross-linker is counted once, chain masses add up
+  PeptidoformIon good = ProForma::parseIon("PEPTIDEK[+138.068#XL1]//SEQUENCEK[#XL1]/2");
+  double mass = ProForma::getMonoWeight(good);
+  double expected = AASequence::fromString("PEPTIDEK").getMonoWeight() + AASequence::fromString("SEQUENCEK").getMonoWeight() + 138.068;
+  TEST_REAL_SIMILAR(mass, expected)
+  TEST_REAL_SIMILAR(*ProForma::tryGetMonoWeight(good), mass)
+  TEST_REAL_SIMILAR(ProForma::getMZ(good), (mass + 2 * Constants::PROTON_MASS_U) / 2)
+  TEST_REAL_SIMILAR(*ProForma::tryGetMZ(good), ProForma::getMZ(good))
+
+  // adduct charge state: total charge is the sum of charge times occurrence
+  PeptidoformIon adduct = ProForma::parseIon("PEPTIDE/[Na:z+1^2,H:z+1]");
+  double pep = ProForma::getMonoWeight(adduct);
+  TEST_REAL_SIMILAR(ProForma::getMZ(adduct), (pep + 3 * Constants::PROTON_MASS_U) / 3)
+  TEST_REAL_SIMILAR(*ProForma::tryGetMZ(adduct), ProForma::getMZ(adduct))
 }
 END_SECTION
 
