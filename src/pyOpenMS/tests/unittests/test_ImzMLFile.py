@@ -62,18 +62,6 @@ class TestImzMLFile(unittest.TestCase):
         t = pyopenms.FileHandler.getType(self.imzml_path)
         self.assertEqual(t, pyopenms.FileType.IMZML)
 
-    def test_on_disc(self):
-        od = pyopenms.OnDiscImzMLExperiment()
-        try:
-            od.open(self.imzml_path)
-            self.assertTrue(od.isOpen())
-            self.assertGreater(od.getNrSpectra(), 0)
-            s = od.getSpectrum(0)
-            self.assertGreater(s.size(), 0)
-        finally:
-            od.close()
-            self.assertFalse(od.isOpen())
-
     def test_imaging_experiment_ram_lookup(self):
         imaging = pyopenms.MSImagingExperiment()
         pyopenms.ImzMLFile().load(self.imzml_path, imaging)
@@ -83,41 +71,6 @@ class TestImzMLFile(unittest.TestCase):
         self.assertGreater(imaging.getSpectrum(0, 0).size(), 0)
         self.assertTrue(imaging.hasPixel(2, 2))
         self.assertGreater(imaging.getSpectrum(2, 2).size(), 0)
-
-    def test_on_disc_extract_ion_image(self):
-        # On-disc extraction must match the in-memory MSImagingExperiment path:
-        # both share the geometry and peak-summation logic, the on-disc path just
-        # reads each pixel from the .ibd lazily.
-        imaging = pyopenms.MSImagingExperiment()
-        pyopenms.ImzMLFile().load(self.imzml_path, imaging)
-
-        od = pyopenms.OnDiscImzMLExperiment()
-        try:
-            od.open(self.imzml_path)
-            first = od.getSpectrum(0)
-            self.assertGreater(first.size(), 0)
-            mz = first[0].getMZ()
-            tol_ppm = 1000.0
-
-            mem = imaging.extractIonImage(mz, tol_ppm)
-            disc = od.extractIonImage(mz, tol_ppm)
-
-            self.assertEqual(disc.getWidth(), mem.getWidth())
-            self.assertEqual(disc.getHeight(), mem.getHeight())
-            for y in range(mem.getHeight()):
-                for x in range(mem.getWidth()):
-                    self.assertEqual(disc.hasPixel(x, y), mem.hasPixel(x, y))
-                    if mem.hasPixel(x, y):
-                        self.assertAlmostEqual(
-                            disc.getIntensity(x, y),
-                            mem.getIntensity(x, y),
-                            places=3,
-                        )
-
-            with self.assertRaises(Exception):
-                od.extractIonImage(-1.0, tol_ppm)
-        finally:
-            od.close()
 
     def test_load_spectra_index(self):
         meta, index, _spectra = pyopenms.ImzMLFile().loadSpectraIndex(self.imzml_path)
@@ -218,35 +171,10 @@ class TestImzMLFile(unittest.TestCase):
         mzs_p, _ints_p = exp_p.getSpectrum(0).get_peaks()
         self.assertAlmostEqual(float(mzs_p[0]), 100.083336, places=4)
 
-    def test_on_disc_index_and_meta(self):
-        od = pyopenms.OnDiscImzMLExperiment()
-        try:
-            od.open(self.imzml_path)
-            meta = od.getImzMLMeta()
-            self.assertEqual(meta.imaging_mode, "continuous")
-            entry = od.getIndex(0)
-            self.assertEqual(entry.x, 1)
-            self.assertEqual(entry.y, 1)
-            self.assertGreater(entry.mz_length, 0)
-        finally:
-            od.close()
-
-    def test_on_disc_and_metadata_only_match_in_memory_metadata(self):
+    def test_metadata_only_matches_in_memory_metadata(self):
         img = pyopenms.MSImagingExperiment()
         pyopenms.ImzMLFile().load(self.imzml_path, img)
         ram = img.getMSExperiment()
-
-        od = pyopenms.OnDiscImzMLExperiment()
-        try:
-            od.open(self.imzml_path)
-            self.assertEqual(od.getNrSpectra(), ram.getNrSpectra())
-            for i in range(ram.getNrSpectra()):
-                self.assertTrue(od.getSpectrum(i) == ram.getSpectrum(i))
-            settings = od.getExperimentalSettings()
-            self.assertEqual(str(settings.getMetaValue("imzml:imaging_mode")), str(ram.getMetaValue("imzml:imaging_mode")))
-            self.assertEqual(str(settings.getMetaValue("imzml:mz_data_type")), str(ram.getMetaValue("imzml:mz_data_type")))
-        finally:
-            od.close()
 
         f = pyopenms.ImzMLFile()
         opts = f.getOptions()
@@ -413,16 +341,6 @@ class TestImzMLFile(unittest.TestCase):
             self.assertEqual(img.getMSExperiment().getNrSpectra(), 2)
             self.assertEqual(img.getGeometry().getNumberOfPixels(), 1)
             self.assertEqual(img.getGeometry().getSpectrumIndex(0, 0), 0)
-
-            # The on-disc path must agree with the in-memory one.
-            od = pyopenms.OnDiscImzMLExperiment()
-            try:
-                od.open(out_path)
-                self.assertEqual(od.getNrSpectra(), 2)
-                self.assertEqual(od.getGeometry().getNumberOfPixels(), 1)
-                self.assertEqual(od.getGeometry().getSpectrumIndex(0, 0), 0)
-            finally:
-                od.close()
         finally:
             for p in (out_path, ibd_path):
                 if os.path.isfile(p):
@@ -444,17 +362,6 @@ class TestImzMLFile(unittest.TestCase):
         finally:
             if os.path.isfile(out_path):
                 os.remove(out_path)
-
-    def test_build_imaging_geometry_tolerates_duplicate_pixels_by_default(self):
-        exp = pyopenms.MSExperiment()
-        exp.addSpectrum(self._make_pixel_spectrum(1, 1, 100.0, 1000.0))
-        exp.addSpectrum(self._make_pixel_spectrum(1, 1, 101.0, 900.0))
-        exp.addSpectrum(self._make_pixel_spectrum(2, 1, 102.0, 800.0))
-        geom = pyopenms.MSImagingGeometry()
-        pyopenms.ImzMLFile.buildImagingGeometry(exp, geom)
-        self.assertEqual(geom.getNumberOfPixels(), 2)
-        self.assertEqual(geom.getSpectrumIndex(0, 0), 0)  # first spectrum keeps the shared pixel
-        self.assertEqual(geom.getSpectrumIndex(1, 0), 2)
 
     def test_store_applies_mz_range_filter(self):
         import tempfile
@@ -555,7 +462,7 @@ class TestImzMLFile(unittest.TestCase):
                 os.remove(ibd_path)
 
     def test_store_load_ion_mobility_float_data_array(self):
-        """Per-peak IM FloatDataArray (MS:1003006) round-trips for in-memory and OnDisc load."""
+        """Per-peak IM FloatDataArray (MS:1003006) round-trips for the in-memory load."""
         import tempfile
 
         exp = pyopenms.MSExperiment()
@@ -600,31 +507,6 @@ class TestImzMLFile(unittest.TestCase):
             self.assertEqual(len(custom), 2)
             self.assertAlmostEqual(custom[0], 3.0, places=5)
             self.assertAlmostEqual(custom[1], 4.5, places=5)
-
-            od = pyopenms.OnDiscImzMLExperiment()
-            od.open(out_path)
-            try:
-                self.assertEqual(len(od.getIndex(0).aux), 2)
-                self.assertFalse(od.getIndex(0).mz_compressed)
-                self.assertFalse(od.getIndex(0).int_compressed)
-                od_spec = od.getSpectrum(0)
-                self.assertTrue(od_spec.containsIMData())
-                self.assertEqual(od_spec.getIMPeakType(), pyopenms.IMPeakType.IM_PROFILE)
-                self.assertEqual(len(od_spec.getFloatDataArrays()), 2)
-                od_by_name = {a.getName(): a for a in od_spec.getFloatDataArrays()}
-                self.assertIn("mean inverse reduced ion mobility array", od_by_name)
-                self.assertIn("my custom SNR", od_by_name)
-                od_im_idx, od_unit = od_spec.getIMData()
-                self.assertEqual(od_unit, pyopenms.DriftTimeUnit.VSSC)
-                self.assertEqual(len(od_spec.getFloatDataArrays()[od_im_idx]), 2)
-                self.assertAlmostEqual(od_spec.getFloatDataArrays()[od_im_idx][0], 0.85, places=5)
-                self.assertAlmostEqual(od_spec.getFloatDataArrays()[od_im_idx][1], 1.15, places=5)
-                od_custom = od_by_name["my custom SNR"]
-                self.assertEqual(len(od_custom), 2)
-                self.assertAlmostEqual(od_custom[0], 3.0, places=5)
-                self.assertAlmostEqual(od_custom[1], 4.5, places=5)
-            finally:
-                od.close()
         finally:
             os.remove(out_path)
             ibd_path = out_path[:-6] + ".ibd" if out_path.lower().endswith(".imzml") else out_path + ".ibd"

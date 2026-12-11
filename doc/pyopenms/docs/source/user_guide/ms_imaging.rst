@@ -9,10 +9,19 @@ Loading an imzML file
 *********************
 
 :py:class:`~.ImzMLFile` loads a data set into an :py:class:`~.MSImagingExperiment`, which holds one spectrum per
-pixel and the geometry of the image. :py:class:`~.FileHandler` does not read imzML.
+pixel and the geometry of the image. :py:class:`~.FileHandler` reads imzML with ``loadImagingExperiment()``, not
+with ``loadExperiment()``.
 
-The geometry is two-dimensional and covers the first plane (``z = 1``) of a data set. Spectra of other planes are
-loaded too, and ``getMSExperiment()`` returns them, but pixel access, regions and ion images leave them out.
+The geometry is two-dimensional and covers the lowest plane (the smallest ``z``) of a data set; a data set with
+several planes gives a warning. Spectra of other planes are loaded too, and ``getMSExperiment()`` returns them, but
+pixel access, regions and ion images leave them out.
+
+The raster is the bounding box of the file coordinates of all spectra in that plane, including spectra that a load
+option emptied, so the raster does not change with the options; the smallest file coordinate becomes pixel (0, 0). ``getGeometry().getRasterStamp()`` gives the file origin of the raster, and
+``getGeometry().toFile(x=..., y=...)`` the file coordinate of a pixel. A spectrum that a load option (for example an
+MS-level filter set with ``setOptions()``) filters out is kept without peaks, carries the meta value
+``filtered_by_load_option`` and owns no pixel, so spectrum indices equal the positions in the file. The ``.ibd`` file
+is required also for a metadata-only load.
 
 .. code-block:: python
     :linenos:
@@ -80,28 +89,6 @@ set the copy:
     6
 
 ``get_mask()`` tells which pixels of the image belong to the region.
-
-Large data sets
-***************
-
-An :py:class:`~.OnDiscImzMLExperiment` keeps the peak data in the ``.ibd`` file and reads a spectrum only when it
-is needed, so it can open data sets larger than the memory. It extracts ion images the same way:
-
-.. code-block:: python
-    :linenos:
-
-    on_disc = oms.OnDiscImzMLExperiment()
-    on_disc.open("example.imzML")
-    ion = on_disc.extractIonImage(450.0, 10.0)
-    spectrum = on_disc.getSpectrumAtCoord(1, 1)
-
-``getSpectrumAtCoord`` takes the coordinates as imzML stores them, starting at 1, so ``(1, 1)`` is the pixel
-that :py:class:`~.MSImagingExperiment` calls ``(0, 0)``.
-
-Like :py:class:`~.MSImagingExperiment`, it maps only the plane ``z = 1`` to pixels: ``getSpectrumAtCoord`` raises
-an error for other values of ``z``, and ``extractIonImage`` leaves those spectra out. ``getSpectrum(i)`` reads any
-spectrum by its index, and ``getIndex(i)`` returns its coordinates (``x``, ``y`` and ``z``) without reading the
-peaks.
 
 Writing imzML
 *************

@@ -105,25 +105,6 @@ class TestImzMLAllModes(unittest.TestCase):
             self.assertEqual(index[0].y, 1)
             self.assertGreater(index[0].mz_length, 0)
 
-    def test_mode5_on_disc_random_access(self):
-        od = pyopenms.OnDiscImzMLExperiment()
-        try:
-            od.open(self.continuous_path)
-
-            self.assertTrue(od.isOpen())
-            self.assertEqual(od.getNrSpectra(), self.CONTINUOUS_SPECTRA)
-            self.assertEqual(od.gridWidth(), self.GRID)
-            self.assertEqual(od.gridHeight(), self.GRID)
-            self.assertEqual(od.getImzMLMeta().imaging_mode, "continuous")
-
-            by_index = od.getSpectrum(0)
-            self.assertGreater(by_index.size(), 0)
-            e0 = od.getIndex(0)
-            by_coord = od.getSpectrumAtCoord(e0.x, e0.y, e0.z)
-            self.assertEqual(by_coord.size(), by_index.size())
-        finally:
-            od.close()
-
     def test_mode6_imaging_experiment_ram_lookup(self):
         imaging = pyopenms.MSImagingExperiment()
         pyopenms.ImzMLFile().load(self.continuous_path, imaging)
@@ -137,20 +118,6 @@ class TestImzMLAllModes(unittest.TestCase):
         self.assertGreater(imaging.getSpectrum(0, 0).size(), 0)
         self.assertGreater(imaging.getSpectrum(2, 2).size(), 0)
 
-    def test_mode7_build_imaging_geometry(self):
-        img = pyopenms.MSImagingExperiment()
-        pyopenms.ImzMLFile().load(self.continuous_path, img)
-        exp = img.getMSExperiment()
-
-        geom = pyopenms.MSImagingGeometry()
-        pyopenms.ImzMLFile.buildImagingGeometry(exp, geom)
-        self.assertEqual(geom.getNumberOfPixels(), self.CONTINUOUS_SPECTRA)
-        self.assertEqual(geom.getSpectrumIndex(0, 0), 0)
-        self.assertEqual(
-            geom.getSpectrumIndex(2, 2),
-            _find_spectrum_index_by_imzml_coord(exp, 3, 3),
-        )
-
     def test_cross_mode_peak_count_consistency(self):
         img = pyopenms.MSImagingExperiment()
         pyopenms.ImzMLFile().load(self.continuous_path, img)
@@ -159,23 +126,14 @@ class TestImzMLAllModes(unittest.TestCase):
         imaging = pyopenms.MSImagingExperiment()
         pyopenms.ImzMLFile().load(self.continuous_path, imaging)
 
-        od = pyopenms.OnDiscImzMLExperiment()
-        try:
-            od.open(self.continuous_path)
+        px, py = 2, 3
+        idx = _find_spectrum_index_by_imzml_coord(exp, px, py)
+        spec = exp.getSpectrum(idx)
+        full_size = spec.size()
+        ram_size = imaging.getSpectrum(px - 1, py - 1).size()
 
-            px, py = 2, 3
-            idx = _find_spectrum_index_by_imzml_coord(exp, px, py)
-            spec = exp.getSpectrum(idx)
-            pz = int(spec.getMetaValue("coordinate_z")) if spec.metaValueExists("coordinate_z") else 1
-            full_size = spec.size()
-            ram_size = imaging.getSpectrum(px - 1, py - 1).size()
-            disc_size = od.getSpectrumAtCoord(px, py, pz).size()
-
-            self.assertGreater(full_size, 0)
-            self.assertEqual(ram_size, full_size)
-            self.assertEqual(disc_size, full_size)
-        finally:
-            od.close()
+        self.assertGreater(full_size, 0)
+        self.assertEqual(ram_size, full_size)
 
     def test_processed_encoding(self):
         if not os.path.isfile(self.processed_path):
@@ -187,14 +145,6 @@ class TestImzMLAllModes(unittest.TestCase):
         self.assertGreater(exp.getNrSpectra(), 0)
         self.assertGreater(exp.getSpectrum(0).size(), 0)
         self.assertEqual(str(exp.getMetaValue("imzml:imaging_mode")), "processed")
-
-        od = pyopenms.OnDiscImzMLExperiment()
-        try:
-            od.open(self.processed_path)
-            self.assertEqual(od.getImzMLMeta().imaging_mode, "processed")
-            self.assertGreater(od.getSpectrum(0).size(), 0)
-        finally:
-            od.close()
 
 
 if __name__ == "__main__":
