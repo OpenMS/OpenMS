@@ -289,12 +289,41 @@ START_SECTION((static bool useOriginalPeaks(MSExperiment& searched, MSExperiment
     other_levels[1].setMSLevel(3);
     MSExperiment other_rt = original_run(ids);
     other_rt[2].setRT(2.5);
-    MSExperiment duplicate_ids = original_run({"scan=1", "scan=2", "scan=2"});
     TEST_FALSE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(fewer)))
     TEST_FALSE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(other_levels)))
     TEST_FALSE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(other_rt)))
-    TEST_FALSE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(duplicate_ids)))
     TEST_TRUE(searched == searched_copy)
+  }
+
+  // no unique pairing: rejected before any peaks are moved
+  {
+    // two searched spectra naming the same original (renewed IDs, and kept ones)
+    for (bool renew : {true, false})
+    {
+      const std::vector<std::string> ids{"scan=1", "scan=2", "scan=3"};
+      MSExperiment searched = recalibrated(ids, renew);
+      searched[2] = searched[1]; // the same native ID, MS level and retention time
+      const MSExperiment searched_copy = searched;
+      TEST_FALSE(NuXLIsobaricQuantification::useOriginalPeaks(searched, original_run(ids)))
+      TEST_TRUE(searched == searched_copy)
+    }
+    // two original spectra with the same native ID, MS level and retention time, as in the searched spectra
+    const std::vector<std::string> ids{"scan=1", "scan=2", "scan=2"};
+    MSExperiment original = original_run(ids);
+    original[2].setRT(3.0);
+    MSExperiment searched = recalibrated(ids, false);
+    searched[1].setRT(3.0);
+    const MSExperiment searched_copy = searched;
+    TEST_FALSE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(original)))
+    TEST_TRUE(searched == searched_copy)
+    // an index in a renewed native ID beyond the experiment, too large for a number
+    for (const std::string& id : {"spectrum=3", "spectrum=999999999999999999999999", "spectrum=+1", "spectrum="})
+    {
+      const std::vector<std::string> renewed_ids{"1", "2", "3"};
+      MSExperiment renewed = recalibrated(renewed_ids, true);
+      renewed[2].setNativeID(id);
+      TEST_FALSE(NuXLIsobaricQuantification::useOriginalPeaks(renewed, original_run(renewed_ids)))
+    }
   }
 }
 END_SECTION

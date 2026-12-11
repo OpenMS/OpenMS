@@ -16,7 +16,7 @@
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
 #include <algorithm>
-#include <cctype>
+#include <charconv>
 #include <cmath>
 #include <memory>
 #include <unordered_map>
@@ -155,6 +155,7 @@ namespace OpenMS
       if (by_id.size() != original.size()) return false; // duplicate native IDs: no unique pairing
     }
     std::vector<Size> original_of(searched.size());
+    std::vector<bool> used(original.size(), false);
     for (Size i = 0; i < searched.size(); ++i)
     {
       const std::string& id = searched[i].getNativeID();
@@ -164,17 +165,21 @@ namespace OpenMS
         const auto it = by_id.find(id);
         if (it != by_id.end()) j = it->second;
       }
-      else if (id.rfind("spectrum=", 0) == 0 && id.size() > 9
-               && std::all_of(id.begin() + 9, id.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); }))
+      else if (id.rfind("spectrum=", 0) == 0)
       {
-        j = std::stoul(id.substr(9));
+        const char* first = id.data() + 9;
+        const char* last = id.data() + id.size();
+        Size index = 0;
+        const auto [end, error] = std::from_chars(first, last, index);
+        if (error == std::errc() && end == last) j = index; // digits only, and no overflow
       }
-      // the same spectrum: same MS level and retention time
-      if (j >= original.size() || original[j].getMSLevel() != searched[i].getMSLevel()
+      // the same spectrum (same MS level and retention time), and the original of no other searched spectrum
+      if (j >= original.size() || used[j] || original[j].getMSLevel() != searched[i].getMSLevel()
           || std::fabs(original[j].getRT() - searched[i].getRT()) > 0.01)
       {
         return false;
       }
+      used[j] = true;
       original_of[i] = j;
     }
     // the writer renews the native IDs, but not the precursor spectrum references (e.g. of an MS3 spectrum to its MS2
