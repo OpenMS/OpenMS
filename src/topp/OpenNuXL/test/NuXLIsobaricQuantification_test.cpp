@@ -12,6 +12,7 @@
 #include "NuXLIsobaricQuantification.h"
 ///////////////////////////
 
+#include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
@@ -245,6 +246,36 @@ START_SECTION((static bool useOriginalPeaks(MSExperiment& searched, MSExperiment
     const auto quant = NuXLIsobaricQuantification::quantify(searched, narrow);
     TEST_REAL_SIMILAR(quant.at("scan=2").intensities[5], 600.0)
     TEST_REAL_SIMILAR(quant.at("scan=3").intensities[5], 1200.0)
+  }
+
+  // SPS-MS3 written and read back as mzML: the writer renews the native IDs (one has no '=') but not the MS3
+  // spectrum's reference to its MS2 spectrum, which is translated
+  {
+    MSExperiment original;
+    original.addSpectrum(ms1(1.0, "1"));
+    MSSpectrum ms2 = spectrum(2, 2.0, "2");
+    ms2.getPrecursors().push_back(precursor(500.0));
+    original.addSpectrum(ms2);
+    MSSpectrum ms3 = spectrum(3, 2.1, "3");
+    Precursor sps_precursor;
+    sps_precursor.setMZ(300.0);
+    sps_precursor.setMetaValue("spectrum_ref", "2");
+    ms3.setPrecursors({sps_precursor});
+    addReporters(ms3);
+    original.addSpectrum(ms3);
+    std::string file;
+    NEW_TMP_FILE(file)
+    MzMLFile().store(file, original);
+    MSExperiment searched;
+    MzMLFile().load(file, searched);
+    TEST_EQUAL(searched[1].getNativeID(), "spectrum=1")
+    TEST_EQUAL(searched[2].getPrecursors()[0].getMetaValue("spectrum_ref").toString(), "2") // not renewed
+    TEST_TRUE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(original)))
+    TEST_EQUAL(searched[2].getPrecursors()[0].getMetaValue("spectrum_ref").toString(), "spectrum=1")
+    const auto quant = NuXLIsobaricQuantification::quantify(searched, no_correction);
+    TEST_EQUAL(quant.count("spectrum=1"), 1)
+    TEST_EQUAL(quant.at("spectrum=1").quant_spectrum, "spectrum=2")
+    TEST_REAL_SIMILAR(quant.at("spectrum=1").intensities[5], 600.0)
   }
 
   // spectra without their original: left as they are

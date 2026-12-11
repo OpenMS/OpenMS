@@ -177,12 +177,25 @@ namespace OpenMS
       }
       original_of[i] = j;
     }
+    // the writer renews the native IDs, but not the precursor spectrum references (e.g. of an MS3 spectrum to its MS2
+    // spectrum): those are translated to the searched IDs
+    std::unordered_map<std::string, std::string> searched_id;
+    for (Size i = 0; renewed && i < searched.size(); ++i)
+    {
+      searched_id.emplace(original[original_of[i]].getNativeID(), searched[i].getNativeID());
+    }
     for (Size i = 0; i < searched.size(); ++i)
     {
       if (searched[i].getMSLevel() < 2) continue;
       MSSpectrum spectrum = std::move(original[original_of[i]]);
       spectrum.setNativeID(searched[i].getNativeID());
       spectrum.setPrecursors(searched[i].getPrecursors());
+      for (Precursor& precursor : spectrum.getPrecursors())
+      {
+        if (!precursor.metaValueExists("spectrum_ref")) continue;
+        const auto it = searched_id.find(precursor.getMetaValue("spectrum_ref").toString());
+        if (it != searched_id.end()) { precursor.setMetaValue("spectrum_ref", it->second); }
+      }
       searched[i] = std::move(spectrum);
     }
     return true;

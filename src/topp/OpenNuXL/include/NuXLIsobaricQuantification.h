@@ -92,7 +92,8 @@ namespace OpenMS
       'spectrum=<index in the original file>' if one of them has no '='. Each searched spectrum is paired with its
       original by native ID (or that index), checked by MS level and retention time. The spectra of @p searched keep
       their native IDs (those of the PSMs) and precursors (with their corrected isolation windows); their peaks and
-      data arrays become those of their original in @p original, which is consumed.
+      data arrays become those of their original in @p original, which is consumed. Precursor spectrum references
+      (of an MS3 spectrum to its MS2 spectrum), which the writer does not renew, are translated to the searched IDs.
 
       @return false (and @p searched is left as it is) if a searched spectrum has no original (or not a unique one)
     */
