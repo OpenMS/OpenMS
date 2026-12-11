@@ -70,6 +70,7 @@ add_library(OpenDIA_impl STATIC
   include/library/preparation/AssayPrediction.h
   include/library/preparation/Preparation.h
   include/library/preparation/FastaLibrary.h
+  include/library/preparation/PredictionStore.h
   include/library/Library.h
   include/library/openswath/OpenSwathFormats.h
   include/extraction/MzIndex.h
@@ -102,6 +103,10 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
   find_package(nlohmann_json CONFIG REQUIRED)
 endif()
 target_link_libraries(OpenDIA_impl PRIVATE nlohmann_json::nlohmann_json)
+# The prediction store (PredictionStore.h) writes zstd frames with a checksum, which ZstdCompression does not offer,
+# and keys its entries with XXH3-128 from the vendored header-only xxHash (extern/xxhash).
+target_link_libraries(OpenDIA_impl PUBLIC ${OPENMS_ZSTD_TARGET})
+target_include_directories(OpenDIA_impl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/extern)
 if(COMMAND openms_add_library_compiler_flags)
   openms_add_library_compiler_flags(OpenDIA_impl)
 endif()

@@ -1,0 +1,735 @@
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// PredictionStore.h: a shared store of PeptDeep predictions (design: DESIGN_PREDICTION_STORE.md).
+//
+// Layout: <root>/v1/<namespace>/<kind>/seg-*.odps, namespace = XXH3-128 of (model bytes, encoder version, numerics).
+// A segment is immutable: written to a temporary file, then renamed in (atomic, also on NFS). Readers take no lock.
+// Compaction (more than MAX_SEGMENTS segments) merges all segments of a kind under an exclusively created lease file and moves the
+// inputs to trash/ (deleted a day later: another node may still read them).
+//
+// Values: RT and CCS one float32 (lossless). MS2 the channels 0-3 (b z1, b z2, y z1, y z2) of predictMS2(), values in
+// [1e-4, 1] as 16-bit log codes (see MS2 below; channels 4-7 are not stored), in zstd blocks of 4096 entries. A run
+// uses the decoded value also for what it predicts itself, so results do not depend on what the store held.
+#pragma once
+
+#define XXH_INLINE_ALL
+#include <xxhash/xxhash.h>  // vendored, extern/xxhash
+#include <zstd.h>
+
+#include <boost/interprocess/file_mapping.hpp>
+#include <boost/interprocess/mapped_region.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace OpenMS::OpenDIA::PredStore
+{
+  /// Bump when the input encoding or output post-processing of the PeptDeep classes changes.
+  constexpr const char* ENCODER_VERSION = "openms-peptdeep-1";
+  constexpr std::uint64_t MAGIC = 0x3130474553504f44ULL;  // "DOPSEG01"
+  constexpr std::size_t MAX_SEGMENTS = 8, MS2_BLOCK = 4096;
+  enum Kind : std::uint32_t { RT = 1, CCS = 2, MS2 = 3 };
+  inline const char* kindName(Kind k) { return k == RT ? "rt" : k == CCS ? "ccs" : "ms2"; }
+
+  struct Key
+  {
+    std::uint64_t hi = 0, lo = 0;
+    auto operator<=>(const Key&) const = default;
+  };
+  inline Key hashBytes(const void* p, std::size_t n)
+  {
+    const XXH128_hash_t h = XXH3_128bits(p, n);
+    return {h.high64, h.low64};
+  }
+  /// The key of a model input: the sequence as the encoder reads it (AASequence::toString()), then the charge (CCS,
+  /// MS2), NCE bits and instrument index (MS2).
+  inline Key key(const std::string& sequence, int charge = 0, float nce = 0.0f, std::int64_t instrument = -1)
+  {
+    std::string b = sequence;
+    b.push_back('\0');
+    b.push_back(static_cast<char>(charge));
+    const std::uint32_t nb = std::bit_cast<std::uint32_t>(nce);
+    b.append(reinterpret_cast<const char*>(&nb), 4);
+    b.append(reinterpret_cast<const char*>(&instrument), 8);
+    return hashBytes(b.data(), b.size());
+  }
+
+  inline std::string hex(const Key& k)
+  {
+    char s[33];
+    std::snprintf(s, sizeof(s), "%016llx%016llx", static_cast<unsigned long long>(k.hi), static_cast<unsigned long long>(k.lo));
+    return s;
+  }
+  /// The namespace of a model: XXH3-128 of its bytes, the encoder version and the numerics class ("cpu-fp32").
+  struct Namespace
+  {
+    Key id;
+    std::string model, numerics;
+  };
+  inline Namespace namespaceOf(const std::string& model_path, const std::string& numerics = "cpu-fp32")
+  {
+    std::ifstream in(model_path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot read model " + model_path);
+    XXH3_state_t* st = XXH3_createState();
+    XXH3_128bits_reset(st);
+    std::vector<char> buf(1 << 20);
+    while (in.read(buf.data(), static_cast<std::streamsize>(buf.size())) || in.gcount() > 0)
+      XXH3_128bits_update(st, buf.data(), static_cast<std::size_t>(in.gcount()));
+    const std::string tail = std::string("\0", 1) + ENCODER_VERSION + '\0' + numerics;
+    XXH3_128bits_update(st, tail.data(), tail.size());
+    const XXH128_hash_t h = XXH3_128bits_digest(st);
+    XXH3_freeState(st);
+    return {{h.high64, h.low64}, model_path, numerics};
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // MS2 values: 16-bit codes of ln(v) over [ln 1e-4, 0] (PeptDeepMS2Inference normalises to the apex and sets values
+  // below 1e-4 to 0). Step 0.014 %, so at most 0.007 % relative error; the apex (1) is exact.
+  namespace ms2code
+  {
+    constexpr double LMIN = -9.210340371976184;
+    constexpr double TOP = 65535.0;
+    inline std::uint16_t encode(float v)
+    {
+      return static_cast<std::uint16_t>(std::clamp(std::llround((std::log(double(v)) - LMIN) / -LMIN * TOP), 0LL, 65535LL));
+    }
+    inline float decode(std::uint16_t q) { return q == 65535 ? 1.0f : float(std::exp(LMIN + double(q) / TOP * -LMIN)); }
+  }
+
+  /// One MS2 entry: residues, then per cleavage row 4 bits (b z1, b z2, y z1, y z2 > 0), the codes of the set bits.
+  struct MS2Entry
+  {
+    std::uint8_t residues = 0;
+    std::vector<std::uint8_t> mask;
+    std::vector<std::uint16_t> codes;
+    static MS2Entry fromPrediction(const std::vector<float>& ms2)
+    {
+      MS2Entry e;
+      const std::size_t rows = ms2.size() / 8;
+      if (rows + 1 > 255) throw std::runtime_error("peptide too long for the MS2 store");
+      e.residues = static_cast<std::uint8_t>(rows + 1);
+      e.mask.assign((rows * 4 + 7) / 8, 0);
+      for (std::size_t r = 0; r < rows; ++r)
+        for (std::size_t c = 0; c < 4; ++c)
+          if (const float v = ms2[r * 8 + c]; v > 0.0f)
+            e.mask[(r * 4 + c) / 8] |= std::uint8_t(1u << ((r * 4 + c) % 8)), e.codes.push_back(ms2code::encode(v));
+      return e;
+    }
+    /// The 8-channel layout of predictMS2() (channels 4-7 zero).
+    std::vector<float> values() const
+    {
+      const std::size_t rows = residues ? residues - 1u : 0u;
+      std::vector<float> v(rows * 8, 0.0f);
+      std::size_t q = 0;
+      for (std::size_t s = 0; s < rows * 4; ++s)
+        if (mask[s / 8] >> (s % 8) & 1u) v[(s / 4) * 8 + s % 4] = ms2code::decode(codes[q++]);
+      return v;
+    }
+  };
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Segment file (little endian): header (128 B), fanout (65537 x u32), keys (count x 16 B, sorted, unique), then
+  // RT/CCS: values (count x f32); MS2: block offsets ((blocks + 1) x u64, into the blob) and the blob (one zstd frame
+  // per MS2_BLOCK entries, with zstd's checksum). Block layout: residues (u8 each), masks, codes as two byte planes.
+  struct Header
+  {
+    std::uint64_t magic = MAGIC;
+    std::uint32_t version = 1, kind = 0;
+    Key ns;
+    std::uint64_t count = 0, off_fanout = 0, off_keys = 0, off_values = 0, off_blob = 0, blocks = 0, file_size = 0;
+    std::uint64_t payload_hash = 0;  // XXH3-64 of [128, off_blob or file_size)
+    std::uint8_t pad[128 - 8 - 8 - 16 - 64 - 8] = {};
+    std::uint64_t header_hash = 0;   // XXH3-64 of the 120 bytes before
+  };
+  static_assert(sizeof(Header) == 128);
+
+  inline std::vector<std::uint32_t> fanout(const std::vector<Key>& keys)
+  {
+    std::vector<std::uint32_t> f(65537, 0);
+    std::size_t i = 0;
+    for (std::size_t b = 0; b <= 65536; ++b)
+    {
+      while (i < keys.size() && (keys[i].hi >> 48) < b) ++i;
+      f[b] = static_cast<std::uint32_t>(i);
+    }
+    return f;
+  }
+
+  inline std::vector<unsigned char> packBlock(const std::vector<const MS2Entry*>& es)
+  {
+    std::vector<unsigned char> b;
+    std::size_t nc = 0;
+    for (const auto* e : es) b.push_back(e->residues), nc += e->codes.size();
+    for (const auto* e : es) b.insert(b.end(), e->mask.begin(), e->mask.end());
+    const std::size_t base = b.size();
+    b.resize(base + 2 * nc);
+    std::size_t q = 0;
+    for (const auto* e : es)
+      for (const auto c : e->codes) b[base + q] = static_cast<unsigned char>(c), b[base + nc + q] = static_cast<unsigned char>(c >> 8), ++q;
+    return b;
+  }
+  inline std::vector<MS2Entry> unpackBlock(const unsigned char* b, std::size_t size, std::size_t n)
+  {
+    std::vector<MS2Entry> es(n);
+    std::size_t p = 0, nc = 0;
+    for (auto& e : es) e.residues = b[p++];
+    for (auto& e : es)
+    {
+      const std::size_t rows = e.residues ? e.residues - 1u : 0u, m = (rows * 4 + 7) / 8;
+      e.mask.assign(b + p, b + p + m), p += m;
+      std::size_t bits = 0;
+      for (const auto x : e.mask) bits += static_cast<std::size_t>(std::popcount(x));
+      e.codes.resize(bits), nc += bits;
+    }
+    if (p + 2 * nc != size) throw std::runtime_error("corrupt MS2 block");
+    std::size_t q = 0;
+    for (auto& e : es)
+      for (auto& c : e.codes) c = static_cast<std::uint16_t>(b[p + q] | (b[p + nc + q] << 8)), ++q;
+    return es;
+  }
+
+  inline std::string hostname()
+  {
+#ifdef _WIN32
+    const char* h = std::getenv("COMPUTERNAME");
+    return h ? h : "host";
+#else
+    char h[256] = {};
+    ::gethostname(h, sizeof(h) - 1);
+    return h;
+#endif
+  }
+  inline long processId()
+  {
+#ifdef _WIN32
+    return static_cast<long>(::_getpid());
+#else
+    return static_cast<long>(::getpid());
+#endif
+  }
+  inline std::string uniqueName()
+  {
+    static std::atomic<unsigned> seq{0};
+    const auto ns = std::chrono::system_clock::now().time_since_epoch().count();
+    return std::to_string(ns) + "-" + hostname() + "-" + std::to_string(processId()) + "-" + std::to_string(seq++);
+  }
+  inline void mkdirs(const std::string& path)
+  {
+    std::error_code ec;
+    std::filesystem::create_directories(path, ec);
+    if (!std::filesystem::is_directory(path, ec)) throw std::runtime_error("cannot create " + path);
+  }
+  /// Creates @p path with @p text; false if it exists (exclusive create, also over NFS v3+).
+  inline bool createExclusive(const std::string& path, const std::string& text)
+  {
+    std::FILE* f = std::fopen(path.c_str(), "wbx");
+    if (!f) return false;
+    std::fwrite(text.data(), 1, text.size(), f);
+    std::fclose(f);
+    return true;
+  }
+  /// True if @p path exists and was last written more than @p seconds ago.
+  inline bool olderThan(const std::filesystem::path& path, double seconds)
+  {
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(path, ec);
+    return !ec && std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - t).count() > seconds;
+  }
+
+  /// Writes a segment of @p keys (sorted, unique) and their values (scalar: @p f; MS2: @p e) atomically into @p dir.
+  inline void writeSegment(const std::string& dir, Kind kind, const Key& ns, const std::vector<Key>& keys,
+                           const std::vector<float>& f, const std::vector<const MS2Entry*>& e)
+  {
+    Header h;
+    h.kind = kind, h.ns = ns, h.count = keys.size();
+    const auto fan = fanout(keys);
+    h.off_fanout = sizeof(Header);
+    h.off_keys = h.off_fanout + fan.size() * 4;
+    h.off_values = h.off_keys + keys.size() * sizeof(Key);
+    std::vector<unsigned char> body(h.off_values - sizeof(Header));
+    std::memcpy(body.data(), fan.data(), fan.size() * 4);
+    std::memcpy(body.data() + fan.size() * 4, keys.data(), keys.size() * sizeof(Key));
+    std::vector<std::vector<unsigned char>> frames;
+    if (kind != MS2)
+    {
+      const auto* v = reinterpret_cast<const unsigned char*>(f.data());
+      body.insert(body.end(), v, v + f.size() * 4);
+      h.off_blob = h.file_size = sizeof(Header) + body.size();
+    }
+    else
+    {
+      h.blocks = (keys.size() + MS2_BLOCK - 1) / MS2_BLOCK;
+      frames.resize(h.blocks);
+#pragma omp parallel for schedule(dynamic, 1)
+      for (std::size_t b = 0; b < h.blocks; ++b)
+      {
+        const std::vector<const MS2Entry*> part(e.begin() + b * MS2_BLOCK, e.begin() + std::min(e.size(), (b + 1) * MS2_BLOCK));
+        const auto raw = packBlock(part);
+        ZSTD_CCtx* cx = ZSTD_createCCtx();
+        ZSTD_CCtx_setParameter(cx, ZSTD_c_compressionLevel, 3);
+        ZSTD_CCtx_setParameter(cx, ZSTD_c_checksumFlag, 1);
+        frames[b].resize(ZSTD_compressBound(raw.size()));
+        const std::size_t n = ZSTD_compress2(cx, frames[b].data(), frames[b].size(), raw.data(), raw.size());
+        ZSTD_freeCCtx(cx);
+        if (ZSTD_isError(n)) throw std::runtime_error("zstd failed");
+        frames[b].resize(n);
+      }
+      std::vector<std::uint64_t> off(h.blocks + 1, 0);
+      for (std::size_t b = 0; b < h.blocks; ++b) off[b + 1] = off[b] + frames[b].size();
+      const auto* o = reinterpret_cast<const unsigned char*>(off.data());
+      body.insert(body.end(), o, o + off.size() * 8);
+      h.off_blob = sizeof(Header) + body.size();
+      h.file_size = h.off_blob + off.back();
+    }
+    h.payload_hash = XXH3_64bits(body.data(), body.size());
+    h.header_hash = XXH3_64bits(&h, sizeof(Header) - 8);
+    mkdirs(dir);
+    const std::string tmp = dir + "/.tmp-" + uniqueName(), fin = dir + "/seg-" + uniqueName() + ".odps";
+    std::FILE* out = std::fopen(tmp.c_str(), "wbx");
+    if (!out) throw std::runtime_error("cannot create " + tmp);
+    bool ok = std::fwrite(&h, sizeof(h), 1, out) == 1 && std::fwrite(body.data(), 1, body.size(), out) == body.size();
+    for (const auto& fr : frames) ok = ok && std::fwrite(fr.data(), 1, fr.size(), out) == fr.size();
+    ok = ok && std::fflush(out) == 0;
+#ifndef _WIN32
+    ok = ok && ::fsync(::fileno(out)) == 0;  // the data is on the server before the rename makes it visible
+#endif
+    ok = std::fclose(out) == 0 && ok;
+    std::error_code ec;
+    if (ok) std::filesystem::rename(tmp, fin, ec);
+    if (!ok || ec)
+    {
+      std::filesystem::remove(tmp, ec);
+      throw std::runtime_error("cannot write " + tmp);
+    }
+  }
+
+  /// A memory-mapped segment (checked: header and payload hash).
+  class Segment
+  {
+  public:
+    static std::unique_ptr<Segment> open(const std::string& path, Kind kind, const Key& ns, std::string& why)
+    {
+      namespace bi = boost::interprocess;
+      std::unique_ptr<Segment> s(new Segment(path));
+      try
+      {
+        bi::file_mapping file(path.c_str(), bi::read_only);
+        s->region_ = bi::mapped_region(file, bi::read_only);
+      }
+      catch (const bi::interprocess_exception&)
+      {
+        std::error_code ec;
+        return why = std::filesystem::exists(path, ec) ? "cannot map" : "cannot open", nullptr;
+      }
+      s->base_ = static_cast<const unsigned char*>(s->region_.get_address());
+      s->size_ = s->region_.get_size();
+      if (s->size_ < sizeof(Header)) return why = "too short", nullptr;
+      const Header& h = s->h();
+      if (h.magic != MAGIC || h.version != 1 || XXH3_64bits(&h, sizeof(Header) - 8) != h.header_hash) return why = "bad header", nullptr;
+      if (h.kind != kind || h.ns != ns) return why = "other kind or namespace", nullptr;
+      if (h.file_size != s->size_) return why = "truncated", nullptr;
+      if (XXH3_64bits(s->base_ + sizeof(Header), h.off_blob - sizeof(Header)) != h.payload_hash) return why = "payload checksum", nullptr;
+      return s;
+    }
+    const Header& h() const { return *reinterpret_cast<const Header*>(base_); }
+    std::size_t count() const { return h().count; }
+    const Key* keys() const { return reinterpret_cast<const Key*>(base_ + h().off_keys); }
+    const float* floats() const { return reinterpret_cast<const float*>(base_ + h().off_values); }
+    const std::string& path() const { return path_; }
+    /// Index of @p k, or -1.
+    std::int64_t find(const Key& k) const
+    {
+      const auto* f = reinterpret_cast<const std::uint32_t*>(base_ + h().off_fanout);
+      const std::size_t b = k.hi >> 48;
+      const Key *lo = keys() + f[b], *hi = keys() + f[b + 1];
+      const Key* it = std::lower_bound(lo, hi, k);
+      return it != hi && *it == k ? it - keys() : -1;
+    }
+    std::vector<MS2Entry> block(std::size_t b) const
+    {
+      const auto* off = reinterpret_cast<const std::uint64_t*>(base_ + h().off_values);
+      const unsigned char* src = base_ + h().off_blob + off[b];
+      const std::size_t len = off[b + 1] - off[b];
+      const unsigned long long raw = ZSTD_getFrameContentSize(src, len);
+      if (raw == ZSTD_CONTENTSIZE_ERROR || raw == ZSTD_CONTENTSIZE_UNKNOWN) throw std::runtime_error("corrupt MS2 block in " + path_);
+      std::vector<unsigned char> d(raw);
+      if (ZSTD_isError(ZSTD_decompress(d.data(), d.size(), src, len))) throw std::runtime_error("corrupt MS2 block in " + path_);
+      const std::size_t n = std::min<std::size_t>(MS2_BLOCK, count() - b * MS2_BLOCK);
+      return unpackBlock(d.data(), d.size(), n);
+    }
+
+  private:
+    explicit Segment(std::string p) : path_(std::move(p)) {}
+    boost::interprocess::mapped_region region_;
+    const unsigned char* base_ = nullptr;
+    std::size_t size_ = 0;
+    std::string path_;
+  };
+
+  inline std::vector<std::string> listSegments(const std::string& dir)
+  {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+    {
+      const std::string n = e.path().filename().string();
+      if (n.rfind("seg-", 0) == 0 && n.size() > 9 && n.compare(n.size() - 5, 5, ".odps") == 0) out.push_back(dir + "/" + n);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+
+  /// The segments of one kind in one namespace of one store root.
+  class Table
+  {
+  public:
+    Table(const std::string& root, Kind kind, const Key& ns, std::function<void(const std::string&)> log)
+      : dir_(root.empty() ? "" : root + "/v1/" + hex(ns) + "/" + kindName(kind)), kind_(kind), ns_(ns), log_(std::move(log))
+    {
+      // A segment listed but gone when opened was compacted meanwhile: list again (once).
+      for (int attempt = 0; attempt < 2 && !root.empty(); ++attempt)
+      {
+        bool gone = false;
+        segs_.clear();
+        for (const auto& p : listSegments(dir_))
+        {
+          std::string why;
+          if (auto s = Segment::open(p, kind, ns, why)) segs_.push_back(std::move(s));
+          else if (why == "cannot open") gone = true;
+          else log_("prediction store: skipping " + p + " (" + why + ")");
+        }
+        if (!gone) break;
+      }
+    }
+    const std::string& dir() const { return dir_; }
+    std::size_t entries() const
+    {
+      std::size_t n = 0;
+      for (const auto& s : segs_) n += s->count();
+      return n;
+    }
+    std::size_t segments() const { return segs_.size(); }
+    /// For each key: (segment, index) or (-1, -1).
+    std::vector<std::pair<std::int32_t, std::int64_t>> find(const std::vector<Key>& keys, int threads) const
+    {
+      std::vector<std::pair<std::int32_t, std::int64_t>> at(keys.size(), {-1, -1});
+#pragma omp parallel for schedule(static) num_threads(threads)
+      for (std::size_t i = 0; i < keys.size(); ++i)
+        for (std::size_t s = 0; s < segs_.size(); ++s)
+          if (const auto j = segs_[s]->find(keys[i]); j >= 0)
+          {
+            at[i] = {static_cast<std::int32_t>(s), j};
+            break;
+          }
+      return at;
+    }
+    const Segment& segment(std::size_t s) const { return *segs_[s]; }
+
+    /// Merges all segments into one when there are more than MAX_SEGMENTS (one process at a time: O_EXCL lease; a
+    /// lease older than an hour is from a crashed process). Inputs go to trash/; trash older than a day is deleted.
+    void compact(int threads) const
+    {
+      const auto names = listSegments(dir_);
+      if (names.size() <= MAX_SEGMENTS) return;
+      const std::string lease = dir_ + "/COMPACT.lease", me = hostname() + " " + std::to_string(processId()) + "\n";
+      std::error_code ec;
+      bool mine = createExclusive(lease, me);
+      if (!mine && olderThan(lease, 3600)) std::filesystem::remove(lease, ec), mine = createExclusive(lease, me);
+      if (!mine) return;
+      try
+      {
+        Table all(dir_.substr(0, dir_.rfind("/v1/")), kind_, ns_, log_);
+        // k-way merge by key (first segment wins a duplicate)
+        std::vector<std::tuple<Key, std::uint32_t, std::uint64_t>> refs;
+        for (std::size_t s = 0; s < all.segs_.size(); ++s)
+          for (std::size_t i = 0; i < all.segs_[s]->count(); ++i) refs.emplace_back(all.segs_[s]->keys()[i], s, i);
+        std::stable_sort(refs.begin(), refs.end(), [](const auto& a, const auto& b) { return std::get<0>(a) < std::get<0>(b); });
+        refs.erase(std::unique(refs.begin(), refs.end(), [](const auto& a, const auto& b) { return std::get<0>(a) == std::get<0>(b); }), refs.end());
+        std::vector<Key> keys(refs.size());
+        std::vector<float> f;
+        std::vector<MS2Entry> ms2;
+        std::vector<const MS2Entry*> ep;
+        for (std::size_t i = 0; i < refs.size(); ++i) keys[i] = std::get<0>(refs[i]);
+        if (kind_ != MS2)
+        {
+          f.resize(refs.size());
+          for (std::size_t i = 0; i < refs.size(); ++i) f[i] = all.segs_[std::get<1>(refs[i])]->floats()[std::get<2>(refs[i])];
+        }
+        else
+        {
+          ms2.resize(refs.size());
+          std::map<std::pair<std::uint32_t, std::uint64_t>, std::vector<std::size_t>> want;
+          for (std::size_t i = 0; i < refs.size(); ++i) want[{std::get<1>(refs[i]), std::get<2>(refs[i]) / MS2_BLOCK}].push_back(i);
+          std::vector<std::pair<std::pair<std::uint32_t, std::uint64_t>, std::vector<std::size_t>>> jobs(want.begin(), want.end());
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+          for (std::size_t j = 0; j < jobs.size(); ++j)
+          {
+            auto blk = all.segs_[jobs[j].first.first]->block(jobs[j].first.second);
+            for (const auto i : jobs[j].second) ms2[i] = std::move(blk[std::get<2>(refs[i]) % MS2_BLOCK]);
+          }
+          for (const auto& e : ms2) ep.push_back(&e);
+        }
+        writeSegment(dir_, kind_, ns_, keys, f, ep);
+        mkdirs(dir_ + "/trash");
+        for (const auto& s : all.segs_)
+        {
+          const std::string base = s->path().substr(s->path().rfind('/') + 1);
+          std::filesystem::rename(s->path(), dir_ + "/trash/" + base, ec);
+        }
+        for (const auto& e : std::filesystem::directory_iterator(dir_ + "/trash", ec))
+          if (olderThan(e.path(), 86400)) std::filesystem::remove(e.path(), ec);
+        log_("prediction store: compacted " + std::to_string(all.segs_.size()) + " segments of " + dir_ + " into " +
+             std::to_string(keys.size()) + " entries");
+      }
+      catch (const std::exception& ex)
+      {
+        log_(std::string("prediction store: compaction failed: ") + ex.what());
+      }
+      std::filesystem::remove(lease, ec);
+    }
+
+  private:
+    std::string dir_;
+    Kind kind_;
+    Key ns_;
+    std::function<void(const std::string&)> log_;
+    std::vector<std::unique_ptr<Segment>> segs_;
+  };
+
+  /// Store upkeep after a run used namespace @p ns of @p root: NAMESPACE.json (once) and the time of last_used (at most
+  /// once a day); then, while the store is over @p cap bytes, the least recently used other namespace is moved to
+  /// v1/.trash (another node may still read it), and trash older than a day is deleted. Errors (a read-only store) are
+  /// ignored.
+  constexpr std::uintmax_t DEFAULT_CAP = 20ull << 30;
+  inline void maintain(const std::string& root, const Namespace& ns, const std::function<void(const std::string&)>& log,
+                       std::uintmax_t cap = DEFAULT_CAP)
+  {
+    namespace fs = std::filesystem;
+    if (root.empty()) return;
+    std::error_code ec;
+    const fs::path v1 = fs::path(root) / "v1", dir = v1 / hex(ns.id);
+    if (!fs::exists(dir, ec)) return;
+    if (const fs::path info = dir / "NAMESPACE.json"; !fs::exists(info, ec))
+    {
+      const auto created = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+      createExclusive(info.string(), "{\"model\": \"" + ns.model + "\", \"encoder\": \"" + ENCODER_VERSION + "\", \"numerics\": \"" +
+                                      ns.numerics + "\", \"created\": " + std::to_string(created) + ", \"host\": \"" + hostname() + "\"}\n");
+    }
+    const fs::path used = dir / "last_used";
+    if (!fs::exists(used, ec) || olderThan(used, 86400))
+    {
+      if (std::FILE* f = std::fopen(used.string().c_str(), "ab")) std::fclose(f);
+      fs::last_write_time(used, fs::file_time_type::clock::now(), ec);
+    }
+    // namespaces by last use, and the size of the store
+    std::vector<std::pair<fs::file_time_type, fs::path>> spaces;
+    std::uintmax_t total = 0;
+    for (const auto& e : fs::directory_iterator(v1, ec))
+    {
+      if (!e.is_directory(ec) || e.path().filename().string().front() == '.') continue;
+      std::uintmax_t size = 0;
+      for (const auto& f : fs::recursive_directory_iterator(e.path(), ec))
+        if (f.is_regular_file(ec) && f.path().parent_path().filename() != "trash") size += f.file_size(ec);
+      total += size;
+      const auto t = fs::last_write_time(e.path() / "last_used", ec);
+      if (e.path().filename() != hex(ns.id)) spaces.emplace_back(ec ? fs::file_time_type::min() : t, e.path());
+    }
+    std::sort(spaces.begin(), spaces.end());
+    const fs::path trash = v1 / ".trash";
+    for (const auto& [t, p] : spaces)
+    {
+      if (total <= cap) break;
+      std::uintmax_t size = 0;
+      for (const auto& f : fs::recursive_directory_iterator(p, ec))
+        if (f.is_regular_file(ec)) size += f.file_size(ec);
+      fs::create_directories(trash, ec);
+      fs::rename(p, trash / (p.filename().string() + "-" + uniqueName()), ec);
+      if (!ec) total -= std::min(total, size), log("prediction store: over " + std::to_string(cap >> 30) + " GB, removed namespace " + p.string());
+    }
+    for (const auto& e : fs::directory_iterator(trash, ec))
+      if (olderThan(e.path(), 86400)) fs::remove_all(e.path(), ec);
+  }
+
+  /// Scalar kind (RT, CCS): values of @p n inputs (key(i)) from the store at @p root; the missing ones are predicted
+  /// (predict(indices) -> values, in input order and in chunks of @p chunk) and written as a new segment. set(i, v).
+  template <class K, class P, class S>
+  void fetchScalar(const std::string& root, Kind kind, const Namespace& space, std::size_t n, std::size_t chunk, int threads, K keyOf,
+                   P predict, S set, const std::function<void(const std::string&)>& log)
+  {
+    const Key& ns = space.id;
+    const auto t = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    const double t0 = t();
+    const Table table(root, kind, ns, log);
+    std::vector<Key> keys(n);
+#pragma omp parallel for schedule(static) num_threads(threads)
+    for (std::size_t i = 0; i < n; ++i) keys[i] = keyOf(i);
+    const auto at = table.find(keys, threads);
+    const double t_find = t() - t0;
+    std::vector<std::size_t> miss;
+    for (std::size_t i = 0; i < n; ++i)
+      if (at[i].first < 0) miss.push_back(i);
+      else set(i, table.segment(static_cast<std::size_t>(at[i].first)).floats()[at[i].second]);
+    const double t1 = t();
+    std::vector<std::pair<Key, float>> fresh;
+    for (std::size_t b = 0; b < miss.size(); b += chunk)
+    {
+      const std::vector<std::size_t> idx(miss.begin() + static_cast<std::ptrdiff_t>(b), miss.begin() + static_cast<std::ptrdiff_t>(std::min(miss.size(), b + chunk)));
+      const std::vector<float> out = predict(idx);
+      if (out.size() != idx.size()) throw std::runtime_error(std::string("PeptDeep returned an unexpected number of ") + kindName(kind) + " predictions");
+      for (std::size_t q = 0; q < idx.size(); ++q) set(idx[q], out[q]), fresh.emplace_back(keys[idx[q]], out[q]);
+    }
+    const double t_pred = t() - t1, t2 = t();
+    if (!fresh.empty() && !root.empty())
+    {
+      std::sort(fresh.begin(), fresh.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+      std::vector<Key> k;
+      std::vector<float> v;
+      for (std::size_t q = 0; q < fresh.size(); ++q)
+        if (q == 0 || fresh[q].first != fresh[q - 1].first) k.push_back(fresh[q].first), v.push_back(fresh[q].second);
+      try
+      {
+        writeSegment(table.dir(), kind, ns, k, v, {});
+        table.compact(threads);
+      }
+      catch (const std::exception& e)
+      {
+        log("prediction store: not written (" + std::string(e.what()) + ")");  // a read-only store still serves reads
+      }
+    }
+    maintain(root, space, log);
+    log(std::string("prediction store ") + kindName(kind) + ": " + std::to_string(n) + " inputs, " + std::to_string(n - miss.size()) +
+        " found (" + std::to_string(table.entries()) + " entries in " + std::to_string(table.segments()) + " segments, " +
+        std::to_string(t_find) + " s), " + std::to_string(miss.size()) + " predicted (" + std::to_string(t_pred) + " s), write " +
+        std::to_string(t() - t2) + " s");
+  }
+
+  /// MS2 through the store, for one model and a series of requests (e.g. the batches of a library): the segments are
+  /// opened once, new predictions are kept and written as one segment by flush() (or every FLUSH entries, or at the
+  /// end of the session), so a library of many batches adds a few segments, not one per batch.
+  class MS2Store
+  {
+  public:
+    static constexpr std::size_t FLUSH = 4000000;
+    MS2Store(std::string root, Namespace space, int threads, std::function<void(const std::string&)> log)
+      : root_(std::move(root)), space_(std::move(space)), threads_(threads), log_(std::move(log)), table_(root_, MS2, space_.id, log_)
+    {
+    }
+    ~MS2Store()
+    {
+      try { flush(); }
+      catch (...) {}
+    }
+    /// The decoded predictions (8-channel layout, channels 4-7 zero) of @p n inputs (key(i)); the missing ones are
+    /// predicted (predict(indices) -> predictMS2() rows) and returned decoded as well.
+    template <class K, class P>
+    std::vector<std::vector<float>> fetch(std::size_t n, K keyOf, P predict)
+    {
+      std::vector<Key> keys(n);
+#pragma omp parallel for schedule(static) num_threads(threads_)
+      for (std::size_t i = 0; i < n; ++i) keys[i] = keyOf(i);
+      const auto at = table_.find(keys, threads_);
+      std::vector<std::vector<float>> out(n);
+      std::map<std::pair<std::int32_t, std::uint64_t>, std::vector<std::size_t>> want;
+      std::vector<std::size_t> miss;
+      for (std::size_t i = 0; i < n; ++i)
+        if (at[i].first < 0) miss.push_back(i);
+        else want[{at[i].first, static_cast<std::uint64_t>(at[i].second) / MS2_BLOCK}].push_back(i);
+      const std::vector<std::pair<std::pair<std::int32_t, std::uint64_t>, std::vector<std::size_t>>> jobs(want.begin(), want.end());
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads_)
+      for (std::size_t j = 0; j < jobs.size(); ++j)
+      {
+        const auto blk = table_.segment(static_cast<std::size_t>(jobs[j].first.first)).block(jobs[j].first.second);
+        for (const auto i : jobs[j].second) out[i] = blk[static_cast<std::uint64_t>(at[i].second) % MS2_BLOCK].values();
+      }
+      found_ += n - miss.size();
+      if (miss.empty()) return out;
+      const std::vector<std::vector<float>> pred = predict(miss);
+      if (pred.size() != miss.size()) throw std::runtime_error("PeptDeep returned an unexpected number of MS2 predictions");
+      const std::size_t base = fresh_.size();
+      fresh_.resize(base + miss.size());
+#pragma omp parallel for schedule(static) num_threads(threads_)
+      for (std::size_t q = 0; q < miss.size(); ++q)
+      {
+        fresh_[base + q] = {keys[miss[q]], MS2Entry::fromPrediction(pred[q])};
+        out[miss[q]] = fresh_[base + q].second.values();
+      }
+      predicted_ += miss.size();
+      if (fresh_.size() >= FLUSH) flush();
+      return out;
+    }
+    /// Writes the new predictions as one segment (no store: drops them), then compaction and upkeep.
+    void flush()
+    {
+      if (!fresh_.empty() && !root_.empty())
+      {
+        std::sort(fresh_.begin(), fresh_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<Key> k;
+        std::vector<const MS2Entry*> e;
+        for (std::size_t q = 0; q < fresh_.size(); ++q)
+          if (q == 0 || fresh_[q].first != fresh_[q - 1].first) k.push_back(fresh_[q].first), e.push_back(&fresh_[q].second);
+        try
+        {
+          writeSegment(table_.dir(), MS2, space_.id, k, {}, e);
+          table_.compact(threads_);
+        }
+        catch (const std::exception& ex)
+        {
+          log_("prediction store: not written (" + std::string(ex.what()) + ")");
+        }
+        maintain(root_, space_, log_);
+      }
+      if (found_ + predicted_ > 0)
+        log_("prediction store ms2: " + std::to_string(found_) + " found (" + std::to_string(table_.entries()) + " entries in " +
+             std::to_string(table_.segments()) + " segments), " + std::to_string(predicted_) + " predicted");
+      fresh_.clear(), found_ = predicted_ = 0;
+    }
+
+  private:
+    std::string root_;
+    Namespace space_;
+    int threads_;
+    std::function<void(const std::string&)> log_;
+    Table table_;
+    std::vector<std::pair<Key, MS2Entry>> fresh_;
+    std::size_t found_ = 0, predicted_ = 0;
+  };
+
+  /// The store root: @p option (a directory, or "none" for no store); empty: $OPENDIA_PREDICTION_STORE, else the user
+  /// cache directory. "" = no store.
+  inline std::string root(const std::string& option)
+  {
+    if (option == "none") return "";
+    if (!option.empty()) return option;
+    if (const char* e = std::getenv("OPENDIA_PREDICTION_STORE"); e && *e) return std::string(e) == "none" ? "" : e;
+#ifdef _WIN32
+    if (const char* a = std::getenv("LOCALAPPDATA"); a && *a) return std::string(a) + "/OpenDIA/predictions";
+#elif defined(__APPLE__)
+    if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/Library/Caches/OpenDIA/predictions";
+#else
+    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) return std::string(x) + "/OpenDIA/predictions";
+    if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.cache/OpenDIA/predictions";
+#endif
+    return "";
+  }
+}
