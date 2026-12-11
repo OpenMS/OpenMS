@@ -921,6 +921,30 @@ START_SECTION([EXTRA] both getXLinkIonSpectrum overloads agree for a mono-link w
   }
 END_SECTION
 
+START_SECTION([EXTRA] getXLinkIonSpectrum(crosslink) does not compute the precursor mass if no peak needs it)
+  // 'X' has no mass, so computing the precursor mass would throw; with all peak types disabled it must not be computed
+  TheoreticalSpectrumGeneratorXLMS tsg;
+  Param param = tsg.getParameters();
+  for (const char* key : {"add_a_ions", "add_b_ions", "add_c_ions", "add_x_ions", "add_y_ions", "add_z_ions", "add_precursor_peaks", "add_k_linked_ions"})
+  {
+    param.setValue(key, "false");
+  }
+  tsg.setParameters(param);
+
+  AASequence alpha = AASequence::fromString("AXK");
+  AASequence beta = AASequence::fromString("PEPKR");
+  OPXLDataStructs::ProteinProteinCrossLink link;
+  link.alpha = &alpha;
+  link.beta = &beta;
+  link.cross_link_position = std::make_pair(SignedSize(2), SignedSize(3));
+
+  PeakSpectrum spec;
+  tsg.getXLinkIonSpectrum(spec, link, true, 1, 3);
+  TEST_EQUAL(spec.size(), 0)
+  tsg.getXLinkIonSpectrum(spec, link, false, 1, 3);
+  TEST_EQUAL(spec.size(), 0)
+END_SECTION
+
 START_SECTION([EXTRA] precursor isotope peaks are charge normalized)
 {
   TheoreticalSpectrumGeneratorXLMS tsg;

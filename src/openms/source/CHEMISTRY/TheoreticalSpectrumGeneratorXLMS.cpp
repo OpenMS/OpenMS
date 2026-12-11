@@ -11,6 +11,8 @@
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
+#include <optional>
+
 
 using namespace std;
 
@@ -612,11 +614,22 @@ namespace OpenMS
       backward_losses = getBackwardLosses_(peptide);
     }
 
-    double precursor_mass = alpha.getMonoWeight() + crosslink.cross_linker_mass;
-    if (!beta.empty())
+    // computed lazily and only once: getMonoWeight() throws for residues without a mass (e.g. 'X'),
+    // so it must only be evaluated if a peak actually needs it
+    std::optional<double> precursor_mass_cache;
+    auto precursorMass = [&]()
     {
-      precursor_mass += beta.getMonoWeight();
-    }
+      if (!precursor_mass_cache)
+      {
+        double precursor_mass = alpha.getMonoWeight() + crosslink.cross_linker_mass;
+        if (!beta.empty())
+        {
+          precursor_mass += beta.getMonoWeight();
+        }
+        precursor_mass_cache = precursor_mass;
+      }
+      return *precursor_mass_cache;
+    };
 
     for (Int z = mincharge; z <= maxcharge; ++z)
     {
@@ -629,13 +642,13 @@ namespace OpenMS
       }
       if (add_k_linked_ions_ && !beta.empty())
       {
-        addKLinkedIonPeaks_(spectrum, charges, ion_names, peptide, link_pos, precursor_mass, frag_alpha, z);
+        addKLinkedIonPeaks_(spectrum, charges, ion_names, peptide, link_pos, precursorMass(), frag_alpha, z);
       }
     }
 
     if (add_precursor_peaks_)
     {
-      addPrecursorPeaks_(spectrum, charges, ion_names, precursor_mass, maxcharge);
+      addPrecursorPeaks_(spectrum, charges, ion_names, precursorMass(), maxcharge);
     }
 
     storeDataArraysAndSort_(spectrum, charges, ion_names);
