@@ -194,7 +194,7 @@
 
   <b>RNA</b>
   - @subpage TOPP_NucleicAcidSearchEngine - Search MzML files for oligonucleotides and their modifications.
-  - @subpage TOPP_RNADigestor - Digests an RNA sequence database in-silico.
+  - @subpage TOPP_RNADigestor - (deprecated) Digests an RNA sequence database in-silico.
   - @subpage TOPP_RNAMassCalculator - Calculates masses and mass-to-charge ratios of RNA sequences.
 
   <b>Misc / Helpers</b>

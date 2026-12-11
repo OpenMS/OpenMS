@@ -24,6 +24,8 @@ using namespace std;
 @page TOPP_RNADigestor RNADigestor
 
 @brief Digests an RNA sequence database in-silico.
+
+@deprecated This tool is deprecated and will be removed in a future OpenMS release.
 <CENTER>
     <table>
         <tr>
@@ -54,7 +56,7 @@ class TOPPRNADigestor :
 {
 public:
   TOPPRNADigestor() :
-    TOPPBase("RNADigestor", "Digests an RNA sequence database in-silico.")
+    TOPPBase("RNADigestor", "[DEPRECATED] Digests an RNA sequence database in-silico.")
   {
   }
 
@@ -80,6 +82,8 @@ protected:
 
   ExitCodes main_(int, const char**) override
   {
+    OPENMS_LOG_WARN << "Warning: RNADigestor is deprecated and will be removed in a future OpenMS release." << std::endl;
+
     //-------------------------------------------------------------
     // parsing parameters
     //-------------------------------------------------------------
