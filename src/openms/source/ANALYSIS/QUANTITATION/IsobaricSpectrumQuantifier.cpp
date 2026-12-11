@@ -83,9 +83,27 @@ namespace OpenMS
     return std::any_of(exp.begin(), exp.end(), [](const MSSpectrum& s) { return s.getMSLevel() == 3; });
   }
 
+  int IsobaricSpectrumQuantifier::firstProductSpectrum_(int ms2_index, const MSExperiment& exp)
+  {
+    // the selection of MSExperiment::getFirstProductSpectrum(), without its warning about spectra with several
+    // precursors (SPS-MS3 spectra have one per SPS ion; nothing is logged per spectrum here): the first spectrum
+    // of the next MS level, before one of a lower level, whose first precursor references the MS2 spectrum
+    const UInt ms2_level = exp[ms2_index].getMSLevel();
+    const std::string& ms2_native_id = exp[ms2_index].getNativeID();
+    for (Size i = static_cast<Size>(ms2_index) + 1; i < exp.size(); ++i)
+    {
+      const MSSpectrum& spectrum = exp[i];
+      if (spectrum.getMSLevel() < ms2_level) return -1;
+      if (spectrum.getMSLevel() != ms2_level + 1 || spectrum.getPrecursors().empty()) continue;
+      const std::string ref = spectrum.getPrecursors()[0].getMetaValue("spectrum_ref", "").toString();
+      if (!ref.empty() && ref == ms2_native_id) return static_cast<int>(i);
+    }
+    return -1;
+  }
+
   std::pair<int, int> IsobaricSpectrumQuantifier::spectrumIndices_(int ms2_index, const MSExperiment& exp, bool has_ms3, bool has_ms1)
   {
-    const int quant_index = has_ms3 ? exp.getFirstProductSpectrum(ms2_index) : ms2_index;
+    const int quant_index = has_ms3 ? firstProductSpectrum_(ms2_index, exp) : ms2_index;
     // without MS1 spectra (e.g. only MS2 and MS3 spectra loaded), there is no survey scan; getPrecursorSpectrum()
     // would search the whole run before it for each MS2 spectrum
     return {quant_index, has_ms1 ? exp.getPrecursorSpectrum(ms2_index) : -1};
@@ -186,7 +204,9 @@ namespace OpenMS
     const bool has_ms1 = std::any_of(exp.begin(), exp.end(), [](const MSSpectrum& s) { return s.getMSLevel() == 1; });
     const Size n_channels = method_->getNumberOfChannels();
     std::vector<Result> results(ms2_indices.size());
-    std::vector<ChannelQC> qc(n_channels);
+    // the reporter ion statistics only for a summary
+    const bool collect_qc = summary != nullptr;
+    std::vector<ChannelQC> qc(collect_qc ? n_channels : 0);
     for (ChannelQC& channel : qc)
     {
       channel.mz_deltas.assign(ms2_indices.size(), std::numeric_limits<double>::quiet_NaN());
@@ -222,15 +242,20 @@ namespace OpenMS
 
       std::tie(result.quant_purity, result.id_purity) = purities_(quant_index, id_index, ms1_index, exp, has_ms3);
 
-      std::vector<std::pair<double, unsigned>> channel_qc(n_channels, std::make_pair(std::numeric_limits<double>::quiet_NaN(), 0));
-      std::vector<double> extracted = extractor_.extractSingleSpec(quant_index, exp, channel_qc);
-      for (Size channel = 0; channel < n_channels; ++channel)
+      // an empty reporter scan: zero in every channel, no reporter ion statistics (the extractor would log it)
+      std::vector<double> extracted(n_channels, 0.0);
+      if (!exp[quant_index].empty())
       {
-        qc[channel].mz_deltas[i] = channel_qc[channel].first;
-        if (channel_qc[channel].second > 1)
+        std::vector<std::pair<double, unsigned>> channel_qc(n_channels, std::make_pair(std::numeric_limits<double>::quiet_NaN(), 0));
+        extracted = extractor_.extractSingleSpec(quant_index, exp, channel_qc);
+        for (Size channel = 0; collect_qc && channel < n_channels; ++channel)
         {
-          #pragma omp atomic
-          qc[channel].signal_not_unique++;
+          qc[channel].mz_deltas[i] = channel_qc[channel].first;
+          if (channel_qc[channel].second > 1)
+          {
+            #pragma omp atomic
+            qc[channel].signal_not_unique++;
+          }
         }
       }
 

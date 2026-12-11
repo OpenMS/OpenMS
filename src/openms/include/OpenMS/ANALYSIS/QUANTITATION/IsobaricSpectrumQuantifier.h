@@ -140,6 +140,10 @@ protected:
     void updateMembers_() override;
 
 private:
+    /// The index of the first MS3 spectrum of the MS2 spectrum @p ms2_index (-1: none), selected as by
+    /// MSExperiment::getFirstProductSpectrum(), but without logging
+    static int firstProductSpectrum_(int ms2_index, const MSExperiment& exp);
+
     /// Indices of the quantification spectrum and of the MS1 survey scan of the MS2 spectrum @p ms2_index (-1: none)
     static std::pair<int, int> spectrumIndices_(int ms2_index, const MSExperiment& exp, bool has_ms3, bool has_ms1);
 
