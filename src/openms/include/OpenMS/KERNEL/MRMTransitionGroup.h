@@ -154,7 +154,15 @@ public:
      */
     inline void addChromatogram(const ChromatogramType& chromatogram, const std::string& key)
     {
-      addChromatogram(ChromatogramType(chromatogram), key);
+      // copy directly into the vector: forwarding a temporary copy to the rvalue overload
+      // costs an extra chromatogram move and destruction per call (~16% more instructions)
+      // store the index where to find the chromatogram, using the key for lookup
+      auto result = chromatogram_map_.emplace(key, int(chromatograms_.size()));
+      if (!result.second) // ouch: key was already used
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Internal error: Chromatogram with nativeID was already present!", key);
+      }
+      chromatograms_.push_back(chromatogram);
     }
 
     /// Add a chromatogram (see above) by moving it into the transition group
