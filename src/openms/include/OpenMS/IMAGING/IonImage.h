@@ -3,24 +3,47 @@
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Timo Sachsenberg $
-// $Authors: Timo Sachsenberg $
+// $Authors: Timo Sachsenberg, Patrick Boschmann $
 // --------------------------------------------------------------------------
 
 #pragma once
 
 #include <OpenMS/CONCEPT/Types.h>
-#include <OpenMS/KERNEL/RangeManager.h>
+#include <OpenMS/IMAGING/MSImagingTypes.h>
 
+#include <memory>
+#include <span>
 #include <vector>
 
 namespace OpenMS
 {
-  /**
-    @brief Dense W x H grid of ion intensities with a per-pixel mask.
+  class IonImageStack;
 
-    Storage is row-major: index = y * W + x. Pixels are masked-out by
-    default; setIntensity marks them present. The m/z window the image
-    was extracted from is stored alongside the data for traceability.
+  namespace Internal
+  {
+    /**
+      @brief The memory of an image stack: n images of h x w values and one mask of h x w.
+
+      @p values holds image @p i at offset i * h * w, each row-major (index y * w + x). @p mask is
+      true at the acquired cells.
+    */
+    struct IonImageBlock
+    {
+      UInt width = 0;
+      UInt height = 0;
+      std::vector<PeakWindow> windows;
+      std::vector<double> values;
+      std::unique_ptr<bool[]> mask;
+    };
+  } // namespace Internal
+
+  /**
+    @brief Read-only handle to one image of a reference-counted block, with its window.
+
+    Storage is row-major: index = y * W + x. The image shares ownership of its block, so it
+    cannot outlive its memory; an image taken from an IonImageStack keeps the whole block alive.
+    The mask is true at the acquired cells. The window the image was extracted with is stored
+    with it.
 
     3D MSI is intentionally not modeled here. Serial-section experiments
     are a stack of independent 2D acquisitions and should be handled as a
@@ -30,22 +53,20 @@ namespace OpenMS
   class OPENMS_DLLAPI IonImage final
   {
   public:
-    /// @brief Default-construct an empty 0 x 0 image.
+    /// @brief An empty 0 x 0 image.
     IonImage() = default;
 
     /**
-      @brief Constructs and zero-initializes a @p width x @p height image; all pixels invalid.
+      @brief Builds an image from caller data.
       @param[in] width  Number of columns.
       @param[in] height Number of rows.
+      @param[in] values Row-major intensities (copied), @p width * @p height elements.
+      @param[in] mask   Row-major mask (copied), @p width * @p height elements.
+      @param[in] window The window of the image.
+      @return The image, the only holder of its block.
+      @throws Exception::InvalidValue if @p values or @p mask does not have @p width * @p height elements.
     */
-    IonImage(UInt width, UInt height);
-
-    /**
-      @brief Resizes and zero-initializes; all pixels become invalid.
-      @param[in] width  Number of columns.
-      @param[in] height Number of rows.
-    */
-    void resize(UInt width, UInt height);
+    static IonImage fromData(UInt width, UInt height, std::span<const double> values, std::span<const bool> mask, PeakWindow window);
 
     /// @brief Image width.
     /// @return Number of columns.
@@ -56,55 +77,44 @@ namespace OpenMS
     UInt getHeight() const;
 
     /**
-      @brief True once setIntensity has been called for the cell at (@p x, @p y).
+      @brief True if the cell at (@p x, @p y) was acquired.
       @param[in] x Column index.
       @param[in] y Row index.
-      @return false for out-of-bounds coordinates or cells never written.
+      @return false for out-of-bounds coordinates or cells without a spectrum.
     */
     bool hasPixel(UInt x, UInt y) const;
 
     /**
-      @brief Intensity at (@p x, @p y); 0.0 if never set.
+      @brief Intensity at (@p x, @p y); 0.0 for a cell that was not acquired.
       @param[in] x Column index.
       @param[in] y Row index.
-      @return Stored intensity, or 0.0 if hasPixel(@p x, @p y) is false.
+      @return Stored intensity.
       @throws Exception::IndexOverflow on out-of-bounds access.
     */
     double getIntensity(UInt x, UInt y) const;
 
-    /**
-      @brief Stores @p intensity at (@p x, @p y) and marks the cell valid.
-      @param[in] x         Column index.
-      @param[in] y         Row index.
-      @param[in] intensity Value to store.
-      @throws Exception::IndexOverflow on out-of-bounds access.
-    */
-    void setIntensity(UInt x, UInt y, double intensity);
+    /// @brief The window the image was extracted with.
+    /// @return The window; a value-initialized window for the empty image.
+    PeakWindow getWindow() const;
 
-    /**
-      @brief Records the m/z window the image was extracted from.
-      @param[in] range m/z window.
-    */
-    void setMzRange(const RangeMZ& range);
+    /// @brief Row-major intensities; cannot be called on a temporary image.
+    /// @return A span of width * height values into the block.
+    std::span<const double> getData() const&;
+    std::span<const double> getData() const&& = delete;
 
-    /// @brief m/z window the image was extracted from.
-    /// @return Stored range; empty if never set.
-    const RangeMZ& getMzRange() const;
-
-    /// @brief Raw row-major intensity buffer.
-    /// @return Reference to the internal buffer of size width * height.
-    const std::vector<double>& getData() const;
-
-    /// @brief Parallel pixel mask (same indexing as getData()).
-    /// @return Reference to the mask of size width * height.
-    const std::vector<bool>& getMask() const;
+    /// @brief Row-major mask (same indexing as getData()), true at the acquired cells; cannot be called on a temporary image.
+    /// @return A span of width * height values into the block.
+    std::span<const bool> getMask() const&;
+    std::span<const bool> getMask() const&& = delete;
 
   private:
-    UInt width_ = 0;
-    UInt height_ = 0;
-    std::vector<double> intensities_;
-    std::vector<bool> mask_;
-    RangeMZ mz_range_;
+    friend class IonImageStack;
+
+    /// @brief Image number @p image of @p block.
+    IonImage(std::shared_ptr<const Internal::IonImageBlock> block, Size image);
+
+    std::shared_ptr<const Internal::IonImageBlock> block_;
+    Size image_ = 0;
 
     Size linearIndex_(UInt x, UInt y) const;
   };

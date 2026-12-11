@@ -3,10 +3,15 @@ set(directory source/IMAGING)
 
 ### list all filenames of the directory here
 set(sources_list
+IMSImagingExperiment.cpp
 IonImage.cpp
+IonImageExtraction.cpp
+IonImageStack.cpp
 MSImagingGeometry.cpp
 MSImagingExperiment.cpp
 MSImagingRegion.cpp
+SpectrumCursor.cpp
+SumWindows.cpp
 )
 
 ### add path to the filenames

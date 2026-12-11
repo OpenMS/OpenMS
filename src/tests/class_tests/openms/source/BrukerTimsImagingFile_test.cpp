@@ -244,7 +244,7 @@ START_SECTION(void load(const String& path, MSImagingExperiment& exp))
   TEST_EQUAL(pixels.size(), 3)
   for (const auto& pixel : pixels)
   {
-    const MSSpectrum& spec = exp.getMSExperiment()[pixel.spectrum_index];
+    const MSSpectrum& spec = exp.getMSExperiment()[pixel.spectrum_index.value()];
     TEST_EQUAL(spec.size(), 1)
     TEST_FALSE(spec.containsIMData())
     if (spec.size() != 1) continue;
@@ -497,7 +497,7 @@ START_SECTION([EXTRA] TSF data: a MALDI imaging run as the Bruker SDK reads it)
   TEST_EQUAL(peaks, 74188)
   for (const auto& pixel : exp.getGeometry().getPixels())
   {
-    const MSSpectrum& spec = exp.getMSExperiment()[pixel.spectrum_index];
+    const MSSpectrum& spec = exp.getMSExperiment()[pixel.spectrum_index.value()];
     if (spec.getNativeID() != "frame=1") continue;
     TEST_TRUE(pixel.x == 19 - 12 && pixel.y == 12 - 11)
     TEST_STRING_EQUAL(spec.getMetaValue("maldi_spot_id").toString(), "R00X019Y012")
@@ -559,7 +559,7 @@ START_SECTION([EXTRA] load: one spectrum per frame in frame order on the lowest 
   for (const MSImagingGeometry::Pixel& p : geom.getPixels())
   {
     const FileCoord c = geom.toFile(PixelCoord{p.x, p.y});
-    const MSSpectrum& spec = spectra[p.spectrum_index];
+    const MSSpectrum& spec = spectra[p.spectrum_index.value()];
     TEST_EQUAL(c.x, static_cast<Int>(spec.getMetaValue("coordinate_x")))
     TEST_EQUAL(c.y, static_cast<Int>(spec.getMetaValue("coordinate_y")))
     TEST_EQUAL(c.z, static_cast<Int>(spec.getMetaValue("coordinate_z")))

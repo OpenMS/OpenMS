@@ -3,7 +3,7 @@
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Timo Sachsenberg $
-// $Authors: Timo Sachsenberg $
+// $Authors: Timo Sachsenberg, Patrick Boschmann $
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CONCEPT/ClassTest.h>
@@ -14,10 +14,21 @@
 ///////////////////////////
 
 #include <OpenMS/CONCEPT/Exception.h>
-#include <OpenMS/KERNEL/RangeManager.h>
+
+#include <utility>
+#include <vector>
 
 using namespace OpenMS;
 using namespace std;
+
+namespace
+{
+  template <class T>
+  concept CanGetData = requires(T&& t) { std::forward<T>(t).getData(); };
+
+  template <class T>
+  concept CanGetMask = requires(T&& t) { std::forward<T>(t).getMask(); };
+} // namespace
 
 START_TEST(IonImage, "$Id$")
 
@@ -33,6 +44,8 @@ START_SECTION((IonImage()))
   TEST_EQUAL(ptr->getWidth(), 0u)
   TEST_EQUAL(ptr->getHeight(), 0u)
   TEST_EQUAL(ptr->hasPixel(0, 0), false)
+  TEST_EQUAL(ptr->getData().size(), 0u)
+  TEST_EQUAL(ptr->getMask().size(), 0u)
 }
 END_SECTION
 
@@ -42,71 +55,42 @@ START_SECTION((~IonImage()))
 }
 END_SECTION
 
-START_SECTION((IonImage(UInt width, UInt height)))
+START_SECTION((static IonImage fromData(UInt width, UInt height, std::span<const double> values, std::span<const bool> mask, PeakWindow window)))
 {
-  IonImage img(3, 2);
+  const vector<double> values {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+  const bool mask[6] = {true, false, true, false, false, true};
+  const PeakWindow window {99.5, 100.5, 0.8, 0.9};
+  const IonImage img = IonImage::fromData(3, 2, values, mask, window);
   TEST_EQUAL(img.getWidth(), 3u)
   TEST_EQUAL(img.getHeight(), 2u)
   TEST_EQUAL(img.getData().size(), 6u)
   TEST_EQUAL(img.getMask().size(), 6u)
-  for (UInt y = 0; y < 2; ++y)
+  for (Size i = 0; i < 6; ++i)
   {
-    for (UInt x = 0; x < 3; ++x)
-    {
-      TEST_EQUAL(img.hasPixel(x, y), false)
-      TEST_REAL_SIMILAR(img.getIntensity(x, y), 0.0)
-    }
+    TEST_REAL_SIMILAR(img.getData()[i], values[i])
+    TEST_EQUAL(img.getMask()[i], mask[i])
   }
-}
-END_SECTION
-
-START_SECTION((void resize(UInt width, UInt height)))
-{
-  IonImage img;
-  img.resize(2, 2);
-  img.setIntensity(0, 0, 1.0);
-  img.resize(4, 3);
-  TEST_EQUAL(img.getWidth(), 4u)
-  TEST_EQUAL(img.getHeight(), 3u)
-  TEST_EQUAL(img.getData().size(), 12u)
-  TEST_EQUAL(img.hasPixel(0, 0), false)
-  TEST_REAL_SIMILAR(img.getIntensity(0, 0), 0.0)
-}
-END_SECTION
-
-START_SECTION((void setIntensity(UInt x, UInt y, double intensity)))
-{
-  IonImage img(3, 2);
-  img.setIntensity(1, 0, 7.5);
-  TEST_EQUAL(img.hasPixel(1, 0), true)
-  TEST_REAL_SIMILAR(img.getIntensity(1, 0), 7.5)
-  TEST_EQUAL(img.hasPixel(2, 1), false)
-  TEST_REAL_SIMILAR(img.getIntensity(2, 1), 0.0)
   // index = y * W + x = 1 * 3 + 2 = 5
-  img.setIntensity(2, 1, 42.0);
-  TEST_REAL_SIMILAR(img.getData()[5], 42.0)
-  TEST_TRUE(img.getMask()[5])
-}
-END_SECTION
+  TEST_REAL_SIMILAR(img.getIntensity(2, 1), 6.0)
+  TEST_EQUAL(img.hasPixel(2, 1), true)
+  TEST_EQUAL(img.hasPixel(1, 0), false)
+  TEST_REAL_SIMILAR(img.getWindow().mz_lo, 99.5)
+  TEST_REAL_SIMILAR(img.getWindow().mz_hi, 100.5)
+  TEST_REAL_SIMILAR(img.getWindow().im_lo, 0.8)
+  TEST_REAL_SIMILAR(img.getWindow().im_hi, 0.9)
 
-START_SECTION((void setMzRange(const RangeMZ& range)))
-{
-  IonImage img;
-  img.setMzRange(RangeMZ(499.9, 500.1));
-  TEST_REAL_SIMILAR(img.getMzRange().getMinMZ(), 499.9)
-  TEST_REAL_SIMILAR(img.getMzRange().getMaxMZ(), 500.1)
-}
-END_SECTION
-
-START_SECTION((const RangeMZ& getMzRange() const))
-{
-  NOT_TESTABLE // covered by setMzRange
+  // a span of the wrong size
+  const vector<double> five(5, 0.0);
+  TEST_EXCEPTION(Exception::InvalidValue, IonImage::fromData(3, 2, five, mask, window))
+  const bool mask7[7] = {};
+  TEST_EXCEPTION(Exception::InvalidValue, IonImage::fromData(3, 2, values, mask7, window))
 }
 END_SECTION
 
 START_SECTION((double getIntensity(UInt x, UInt y) const))
 {
-  IonImage img(3, 2);
+  const bool no_cells[6] = {};
+  const IonImage img = IonImage::fromData(3, 2, vector<double>(6, 0.0), no_cells, PeakWindow {0.0, 1.0});
   TEST_EXCEPTION(Exception::IndexOverflow, img.getIntensity(5, 0))
   TEST_EXCEPTION(Exception::IndexOverflow, img.getIntensity(0, 5))
 }
@@ -114,7 +98,8 @@ END_SECTION
 
 START_SECTION((bool hasPixel(UInt x, UInt y) const))
 {
-  IonImage img(3, 2);
+  const bool no_cells[6] = {};
+  const IonImage img = IonImage::fromData(3, 2, vector<double>(6, 0.0), no_cells, PeakWindow {0.0, 1.0});
   TEST_EQUAL(img.hasPixel(5, 0), false) // OOB returns false without throwing
   TEST_EQUAL(img.hasPixel(0, 5), false)
 }
@@ -132,15 +117,27 @@ START_SECTION((UInt getHeight() const))
 }
 END_SECTION
 
-START_SECTION((const std::vector<double>& getData() const))
+START_SECTION((std::span<const double> getData() const&))
 {
-  NOT_TESTABLE
+  // values covered by fromData; a span into a temporary image is ill-formed
+  static_assert(CanGetData<const IonImage&>);
+  static_assert(! CanGetData<IonImage>);
+  static_assert(! CanGetData<const IonImage&&>);
 }
 END_SECTION
 
-START_SECTION((const std::vector<bool>& getMask() const))
+START_SECTION((std::span<const bool> getMask() const&))
 {
-  NOT_TESTABLE
+  // values covered by fromData; a span into a temporary image is ill-formed
+  static_assert(CanGetMask<const IonImage&>);
+  static_assert(! CanGetMask<IonImage>);
+  static_assert(! CanGetMask<const IonImage&&>);
+}
+END_SECTION
+
+START_SECTION((PeakWindow getWindow() const))
+{
+  NOT_TESTABLE // covered by fromData
 }
 END_SECTION
 

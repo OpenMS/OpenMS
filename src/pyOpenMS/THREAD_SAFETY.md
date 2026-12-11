@@ -30,6 +30,10 @@ The current bindings contain 83 GIL-releasing sites: 79 `nb::gil_scoped_release`
 
 **Note:** one `bind_misc.cpp` site (`TransitionListEvidenceFilter.filter`) additionally parallelizes internally via a `threads` argument; the active SWATH maps and their spectra, plus derived `candidates`/`precursor_index`, are read by multiple worker threads during the threaded scan. `transition_exp` is read before that phase to build `candidates`.
 
+`grep` also matches one line of `bind_experiment.cpp` that is not counted above: the release branch of `callWithGil`, the helper through which the methods shared by the imaging experiment classes are bound. It is compiled only for a class that is bound with release, and no class is bound so in this version.
+
+Every call on an in-memory imaging experiment (`MSImagingExperiment`), including the free functions `extractIonImage()`, `extractIonImages()` and `validate()` when they are given one, holds the GIL: the experiment can be edited, also through a view such as `spectrum_view()` or `experiment_view()`, so a released call could race with such an edit.
+
 When adding a GIL-releasing binding, document any API-specific concurrency guarantee in the binding's docstring and update this inventory. Do not infer a thread-safety guarantee merely because the GIL is released.
 
 ## Avoiding OpenMP oversubscription

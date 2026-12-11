@@ -36,23 +36,65 @@ is required also for a metadata-only load.
     img = oms.MSImagingExperiment()
     oms.ImzMLFile().load("example.imzML", img)
     geometry = img.getGeometry()
-    print(geometry.getWidth(), geometry.getHeight(), img.getNumberOfSpectra())
+    print(geometry.getWidth(), geometry.getHeight(), len(img))
 
 .. code-block:: output
 
     3 3 9
 
-Pixel coordinates start at 0. The spectrum of the top-left pixel is:
+Spectra and pixels
+******************
+
+An :py:class:`~.MSImagingExperiment` is a container of spectra, as an :py:class:`~.MSExperiment` is: ``len(img)``
+is the number of spectra, ``img[i]`` is a copy of spectrum ``i``, ``img[i] = spectrum`` replaces it, and iteration
+yields copies in spectrum order. A spectrum that owns no pixel, for example one that a load option emptied or a second
+spectrum at an occupied coordinate, is still spectrum ``i``. ``iter_spectra(indices)`` yields ``(index, spectrum)``
+pairs for a list of spectrum indices. A spectrum index is the position of the spectrum in the file, so nothing counts
+from the end: a negative index raises ``IndexError``, in square brackets (``img[-1]``), in calls and in index lists.
+
+A pixel has two coordinates, and pyOpenMS keeps their order apart from the order of NumPy arrays by two rules:
+
+* **Square brackets follow array order**, ``[y, x]``: ``img[y, x]`` is the spectrum at column ``x`` and row ``y``,
+  as ``image[y, x]`` is the value of an ion image there. The output of ``np.nonzero`` on an image can be used as it
+  is.
+* **Calls take** ``x`` **and** ``y`` **as keywords**: ``img.getSpectrum(x=..., y=...)``,
+  ``geometry.find(x=..., y=...)``, ``region.contains(x=..., y=...)``, and the region factories take their bounds as
+  keywords (``min_x=...``, ``origin_x=...``). No call takes two bare integers as a position, and a single integer is
+  always a spectrum index.
+
+``img[y, x]`` and ``img.getSpectrum(x=..., y=...)`` return a copy, or ``None`` for a pixel inside the raster where
+nothing was acquired. A position outside the raster or the image, a negative one included, raises ``IndexError`` in
+every call that reads or writes there (``getSpectrum``, ``setSpectrum``, ``spectrum_view``, ``toFile``,
+``IonImage.getIntensity``); the lookups ``geometry.find``, ``region.contains`` and ``IonImage.hasPixel`` answer
+``None`` or ``False`` instead. Pixel coordinates start at 0. The spectrum of the top-left pixel is:
 
 .. code-block:: python
     :linenos:
 
-    spectrum = img.getSpectrum(0, 0)
+    spectrum = img.getSpectrum(x=0, y=0)  # the same as img[0, 0]
     print(spectrum.size())
 
 .. code-block:: output
 
     8399
+
+A position that pyOpenMS returns, for example ``geometry.getPixelOfSpectrum(i)``, is a named tuple with the fields
+``x`` and ``y``, in that order. Square brackets reject it with a ``TypeError``, since ``img[p]`` would read the
+transposed cell; write ``img[p.y, p.x]`` or ``img.getSpectrum(x=p.x, y=p.y)``.
+
+The geometry cannot be changed. ``getGeometry()`` returns an object that shares it with the experiment, and
+``pixels_struct()`` a read-only array of all pixels with the fields ``x``, ``y`` and ``spectrum_index``. A geometry
+for spectra you assemble yourself is built with ``MSImagingGeometry.fromPixels(x, y, spectrum_index, width=...,
+height=...)`` and set with ``setGeometry()``. ``getCoordinates()`` returns the file coordinate of every spectrum as a
+structured array.
+
+``get_peaks(indices)`` returns the peaks of a list of spectra as three flat arrays ``(mz, intensity, offsets)``:
+the peaks of entry ``i`` of the list are ``mz[offsets[i]:offsets[i + 1]]``. This takes about 12 bytes per peak
+(``float64`` m/z, ``float32`` intensity) and 8 bytes per listed spectrum, so a list that covers a whole data set can
+need several gigabytes. When the result would be larger than 4 GiB, the call emits a ``ResourceWarning`` before it
+allocates anything. Python hides ``ResourceWarning`` by default; show it with
+``warnings.simplefilter("default", ResourceWarning)`` or ``python -W default::ResourceWarning``, or make it stop the
+call with ``warnings.simplefilter("error", ResourceWarning)``.
 
 Ion images
 **********
@@ -72,23 +114,63 @@ width), for example to show it with matplotlib's ``imshow``:
 
     (3, 3)
 
-A region limits the image to part of the pixels. Regions belong to the geometry, so add them to a copy of it and
-set the copy:
+``data_view()`` returns the same array without a copy, but read-only, and ``mask_view()`` the ``bool`` mask of the
+acquired pixels, so ``ion.data_view()[ion.mask_view()]`` selects their values. To change values, work on the copy
+from ``get_data()``; ``IonImage.fromData(width, height, values, mask, window)`` makes an image from it.
+
+Several images at once are extracted with the free function ``extractIonImages`` and a list of
+:py:class:`~.PeakWindow` objects, which reads every spectrum once. ``PeakWindow.fromPpm(mz, ppm)`` makes the window
+of an m/z value and a tolerance, ``PeakWindow(mz_lo, mz_hi)`` one with explicit bounds; both take an optional ion
+mobility range. The result is an :py:class:`~.IonImageStack`:
 
 .. code-block:: python
     :linenos:
 
-    left = oms.MSImagingRegion.rectangle(1, "left", 0, 0, 1, 2)  # id, name, min x, min y, max x, max y
-    geometry.addRegion(left)
-    img.setGeometry(geometry)
-    ion_left = img.extractIonImage(450.0, 10.0, 1)
-    print(ion_left.get_mask().sum())
+    import numpy as np
+
+    windows = [oms.PeakWindow.fromPpm(mz, 10.0) for mz in (450.0, 500.0, 550.0)]
+    stack = oms.extractIonImages(img, windows)
+    cube = stack.data_view()
+    print(len(stack), cube.shape)
 
 .. code-block:: output
 
-    6
+    3 (3, 3, 3)
 
-``get_mask()`` tells which pixels of the image belong to the region.
+The axes of ``stack.data_view()`` are (image, y, x): ``cube[k, y, x]`` is the value of image ``k`` at pixel (x, y),
+and ``cube[k]`` is image ``k`` in the layout of ``get_data()``. ``stack.image(k)`` is image ``k`` as an
+:py:class:`~.IonImage` that shares the memory of the stack. For work per pixel, such as clustering pixels by their
+ion intensities, move the image axis to the end: ``np.moveaxis(cube, 0, -1)`` is a (y, x, image) view without a
+copy, and ``np.moveaxis(cube, 0, -1).reshape(-1, len(stack))`` one row per pixel, which makes a contiguous copy
+(84 ms for a stack of 320 MB and 155 ms for 400 MB in the author's test). The array is read-only and stays valid as
+long as you hold it. A stack above 4 GiB emits a ``ResourceWarning`` before it is allocated, which Python hides by
+default (see ``get_peaks`` above for how to show it).
+
+Regions
+*******
+
+A region is a plain value: pass it to ``extractIonImage``, ``extractIonImages`` or ``getSpectrumIndices`` together
+with the experiment. ``geometry.makeRegion(spectrum_indices)`` makes a region of the pixels of a selection of spectra;
+``MSImagingRegion.rectangle(id, name, min_x=..., min_y=..., max_x=..., max_y=...)`` and
+``MSImagingRegion.fromMask(id, name, mask, origin_x=..., origin_y=...)`` make one from coordinates or from a ``bool``
+mask of shape (height, width); the bounds and the origin are keywords only. The read-only mask of an ion image can be
+passed as it is: ``fromMask(0, "acquired", ion.mask_view(), origin_x=0, origin_y=0)``. With
+``stamp=geometry.getRasterStamp()`` a region records the raster it was made for (``region.getRasterStamp()``), and the
+functions raise ``RuntimeError`` when it is used with an experiment of another raster.
+
+.. code-block:: python
+    :linenos:
+
+    left = oms.MSImagingRegion.rectangle(1, "left", min_x=0, min_y=0, max_x=1, max_y=2,
+                                         stamp=geometry.getRasterStamp())
+    ion_left = oms.extractIonImage(img, left, oms.PeakWindow.fromPpm(450.0, 10.0))
+    print(ion_left.get_mask().sum(), img.getSpectrumIndices(left)[:3])
+
+.. code-block:: output
+
+    6 [0, 1, 3]
+
+The image keeps the size of the whole raster; ``get_mask()`` is ``True`` at the acquired pixels inside the region.
 
 Writing imzML
 *************
