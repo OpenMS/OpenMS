@@ -339,6 +339,12 @@ namespace OpenMS
     case ZIon:
       return average_weight_ + (getInternalToZIon() - getInternalToFull()).getAverageWeight();
 
+    case Zp1Ion:
+      return average_weight_ + (getInternalToZp1Ion() - getInternalToFull()).getAverageWeight();
+
+    case Zp2Ion:
+      return average_weight_ + (getInternalToZp2Ion() - getInternalToFull()).getAverageWeight();
+
     case DIon:
       return average_weight_ + (getInternalToAIon() + EmpiricalFormula("H") - getInternalToFull()).getAverageWeight() - getSatelliteLossFormula().getAverageWeight();
 
