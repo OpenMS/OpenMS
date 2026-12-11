@@ -69,7 +69,9 @@ public:
       DIntervalBase& operator=(DIntervalBase&&) noexcept = default;
 
       /// Destructor
-      ~DIntervalBase() = default;
+      /// @note Intentionally user-provided (not `= default`): this keeps DIntervalBase non-trivial for the purposes of calls,
+      ///       so by-value returns keep their ABI (hidden result pointer on Itanium x86-64) for already-built clients.
+      ~DIntervalBase() {}
 
       /**
           @brief This constructor sets min_ and max_ directly.
