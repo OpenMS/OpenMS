@@ -128,6 +128,9 @@ public:
     //@}
 
 protected:
+    /// initializes all residues by building
+    void initResidues_();
+
     /** @name Private Constructors
     */
     //@{

@@ -20,8 +20,8 @@ using namespace std;
 namespace OpenMS
 {
   ResidueDB::ResidueDB()
-  {
-    buildResidues_();
+  { 
+    initResidues_();
   }
 
   const ResidueDB* ResidueDB::getInstance()
@@ -105,6 +105,11 @@ namespace OpenMS
       cout << "Residue set cannot be found: '" + residue_set + "'" << endl;
     }
     return s;
+  }
+
+  void ResidueDB::initResidues_()
+  {
+    buildResidues_();    
   }
 
   void ResidueDB::addModifiedResidue_(Residue* r) const
