@@ -1868,6 +1868,65 @@ START_SECTION((void update(const Param& old_version, const bool add_unknown = fa
 }
 END_SECTION
 
+START_SECTION(([EXTRA] ParamEntry::isValid lists, tag exemptions, messages))
+{
+  std::string m;
+  Param::ParamEntry il("il", std::vector<int>{1, 5, 12, -3}, "");
+  TEST_EQUAL(il.isValid(m), true)
+  il.max_int = 10;
+  TEST_EQUAL(il.isValid(m), false)
+  TEST_STRING_EQUAL(m, "Invalid integer parameter value '12' for parameter 'il' given! The valid range is: [-2147483647:10].")
+  il.max_int = std::numeric_limits<int>::max(); il.min_int = 0;
+  TEST_EQUAL(il.isValid(m), false)
+  TEST_STRING_EQUAL(m, "Invalid integer parameter value '-3' for parameter 'il' given! The valid range is: [0:2147483647].")
+  Param::ParamEntry dl("dl", std::vector<double>{0.5, 2.5, 3.5}, "");
+  dl.min_float = 0.0; dl.max_float = 2.0;
+  TEST_EQUAL(dl.isValid(m), false)
+  TEST_STRING_EQUAL(m, "Invalid double parameter value '2.500000' for parameter 'dl' given! The valid range is: [0.000000:2.000000].")
+  TEST_EQUAL(Param::ParamEntry().isValid(m), true) // EMPTY_VALUE
+  Param::ParamEntry s("s", "x", "");
+  s.valid_strings = {"a", "b", "c"};
+  TEST_EQUAL(s.isValid(m), false)
+  TEST_STRING_EQUAL(m, "Invalid string parameter value 'x' for parameter 's' given! Valid values are: 'a,b,c'.")
+  s.tags.insert("output prefix");
+  TEST_EQUAL(s.isValid(m), true)            // exempts a single string ...
+  Param::ParamEntry sl("sl", std::vector<std::string>{"a", "x"}, "", {"output prefix"});
+  sl.valid_strings = {"a", "b"};
+  TEST_EQUAL(sl.isValid(m), false)          // ... but not a string list
+  TEST_STRING_EQUAL(m, "Invalid string parameter value 'x' for parameter 'sl' given! Valid values are: 'a,b'.")
+  sl.tags.insert("input file");
+  TEST_EQUAL(sl.isValid(m), true)           // file tags exempt lists
+}
+END_SECTION
+
+START_SECTION(([EXTRA] checkDefaults wrong-type message, ParamNode::insert duplicates and order))
+{
+  Param d, p;
+  d.setValue("k", 1);
+  p.setValue("k", std::vector<double>{1.0});
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidParameter, p.checkDefaults("Tool", d), "Tool: Wrong parameter type 'float list' for integer parameter 'k' given!")
+  Param::ParamNode root("ROOT", "");
+  root.insert(Param::ParamEntry("x", 1, ""), "a:");
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InternalToolError, root.insert(Param::ParamNode("x", ""), "a:"), "Duplicate option \"a:\" into \"ROOT\", should not be added as ParamNode and ParamEntry at the same time (1).")
+  root.insert(Param::ParamNode("y", ""), "a:");
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InternalToolError, root.insert(Param::ParamEntry("y", 1, ""), "a:"), "Duplicate option \"a:\" into \"ROOT\", should not be added as ParamNode and ParamEntry at the same time (2).")
+  Param::ParamNode r("ROOT", "");
+  r.insert(Param::ParamEntry("e2", 1, ""), "s:");
+  r.insert(Param::ParamEntry("e1", 2, ""), "s:");
+  r.insert(Param::ParamNode("n2", ""), "s:");
+  r.insert(Param::ParamNode("n1", ""), "s:t:");
+  TEST_STRING_EQUAL(r.nodes[0].entries[0].name, "e2")
+  TEST_STRING_EQUAL(r.nodes[0].entries[1].name, "e1")
+  TEST_STRING_EQUAL(r.nodes[0].nodes[0].name, "n2")
+  TEST_STRING_EQUAL(r.nodes[0].nodes[1].nodes[0].name, "n1")
+  // update(add_unknown) re-creates the section of a nested unknown parameter
+  Param defaults, old;
+  defaults.setValue("a", 1); old.setValue("a", 2); old.setValue("sec:sub:unknown", "u");
+  defaults.update(old, true);
+  TEST_STRING_EQUAL(defaults.getValue("sec:sub:unknown").toString(), "u")
+}
+END_SECTION
+
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
