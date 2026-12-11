@@ -7,7 +7,6 @@
 // --------------------------------------------------------------------------
 #pragma once
 
-#include <vector>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/Macros.h>
 #include <OpenMS/CONCEPT/Types.h>
@@ -16,7 +15,9 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <numeric>
+#include <vector>
 
 namespace OpenMS
 {
@@ -320,13 +321,9 @@ namespace OpenMS
       OPENMS_PRECONDITION(std::is_sorted(begin, end),
                           "Math::quantile expects a sorted range. Sort before calling.");
 
-      checkIteratorsNotNULL(begin, end);
+      checkIteratorsNotNULL(begin, end); // throws for an empty range
 
       const Size n = std::distance(begin, end);
-      if (n == 0)
-      {
-        throw Exception::InvalidRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
-      }
       if (q < 0.0 || q > 1.0)
       {
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -568,8 +565,7 @@ namespace OpenMS
     static double sd(IteratorType begin, IteratorType end,
                      double mean = std::numeric_limits<double>::max())
     {
-      checkIteratorsNotNULL(begin, end);
-      return std::sqrt( variance(begin, end, mean) );
+      return std::sqrt(variance(begin, end, mean)); // variance() throws for an empty range
     }
 
     /**
@@ -816,14 +812,13 @@ namespace OpenMS
     static void computeRank(std::vector<Value> & w)
     {
       Size i = 0; // main index
-      Size z  = 0;  // "secondary" index
-      Value rank = 0;
       Size n = (w.size() - 1);
       //store original indices for later
       std::vector<std::pair<Size, Value> > w_idx;
+      w_idx.reserve(w.size());
       for (Size j = 0; j < w.size(); ++j)
       {
-        w_idx.push_back(std::make_pair(j, w[j]));
+        w_idx.emplace_back(j, w[j]);
       }
       //sort
       std::sort(w_idx.begin(), w_idx.end(),
@@ -840,11 +835,13 @@ namespace OpenMS
         else // tie, replace by mean rank
         {
           // count number of ties
-          for (z = i + 1; (z <= n) && fabs(w_idx[z].second - w_idx[i].second) <= 0.0000001 * fabs(w_idx[z].second); ++z)
+          Size z = i + 1; // "secondary" index
+          while (z <= n && fabs(w_idx[z].second - w_idx[i].second) <= 0.0000001 * fabs(w_idx[z].second))
           {
+            ++z;
           }
           // compute mean rank of tie
-          rank = 0.5 * (i + z + 1);
+          const Value rank = 0.5 * (i + z + 1);
           // replace intensities by rank
           for (Size v = i; v <= z - 1; ++v)
           {
@@ -905,8 +902,6 @@ namespace OpenMS
       computeRank(ranks_model);
 
       double mu = double(ranks_data.size() + 1) / 2.; // mean of ranks
-      // Was the following, but I think the above is more correct ... (Clemens)
-      // double mu = (ranks_data.size() + 1) / 2;
 
       double sum_model_data = 0;
       double sqsum_data = 0;
@@ -940,12 +935,8 @@ namespace OpenMS
       SummaryStatistics(T& data)
       {
         count = data.size();
-        // Sanity check: avoid core dump if no data points present.
-        if (data.empty())
-        {
-          mean = variance = min = lowerq = median = upperq = max = 0.0;
-        }
-        else
+        // Sanity check: avoid core dump if no data points present (all members then keep their default of 0).
+        if (!data.empty())
         {
           sort(data.begin(), data.end());
           mean = Math::mean(data.begin(), data.end());
