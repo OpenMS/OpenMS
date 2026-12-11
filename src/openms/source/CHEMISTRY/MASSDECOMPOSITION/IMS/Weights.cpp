@@ -36,11 +36,10 @@ namespace OpenMS::ims
   {
     precision_ = precision;
     weights_.clear();
-    weights_.reserve(alphabet_masses_.size());
     // convert alphabet masses (double) to integer masses (weights) with the given precision
-    for (const alphabet_mass_type mass : alphabet_masses_)
+    for (alphabet_masses_type::size_type i = 0; i < alphabet_masses_.size(); ++i)
     {
-      weights_.push_back(static_cast<weight_type>(std::floor((mass / precision) + 0.5)));
+      weights_.push_back(static_cast<weight_type>(floor((alphabet_masses_[i] / precision) + 0.5)));
     }
   }
 
