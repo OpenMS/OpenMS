@@ -8,6 +8,8 @@
 
 #include <OpenMS/METADATA/AbsoluteQuantitationStandards.h>
 
+#include <string_view>
+
 namespace OpenMS
 {
   bool AbsoluteQuantitationStandards::findComponentFeature_(
@@ -49,13 +51,13 @@ namespace OpenMS
         fmap.getPrimaryMSRunPath(filename);
         if (!filename.empty()) // if the FeatureMap doesn't have a sample_name, or if it is not the one we're looking for: skip.
         {
-          if (StringUtils::hasSuffix(filename[0], ".mzML"))
+          for (const std::string_view suffix : {".mzML", ".txt"})
           {
-            filename[0].resize(filename[0].size() - 5);
-          }
-          else if (StringUtils::hasSuffix(filename[0], ".txt"))
-          {
-            filename[0].resize(filename[0].size() - 4);
+            if (filename[0].ends_with(suffix))
+            {
+              filename[0].resize(filename[0].size() - suffix.size());
+              break;
+            }
           }
           if (filename[0] != run.sample_name)
           {
@@ -76,17 +78,7 @@ namespace OpenMS
         fc.IS_actual_concentration = run.IS_actual_concentration;
         fc.concentration_units = run.concentration_units;
         fc.dilution_factor = run.dilution_factor;
-        // add to the map
-        std::map<std::string, std::vector<AbsoluteQuantitationStandards::featureConcentration>>::iterator p;
-        p = components_to_concentrations.find(run.component_name);
-        if (p == components_to_concentrations.end()) // if the key doesn't exist, insert it and create a new vector with fc as its only element
-        {
-          components_to_concentrations.insert({run.component_name, {fc}});
-        }
-        else // otherwise, add the element to the existing vector
-        {
-          (p->second).push_back(fc);
-        }
+        components_to_concentrations[run.component_name].push_back(std::move(fc));
         break; // because there won't be another FeatureMap with the same sample_name
       }
     }
@@ -109,9 +101,10 @@ namespace OpenMS
     }
     std::map<std::string, std::vector<AbsoluteQuantitationStandards::featureConcentration>> components_to_concentrations;
     mapComponentsToConcentrations(filtered_rc, feature_maps, components_to_concentrations);
-    if (components_to_concentrations.contains(component_name))
+    auto it = components_to_concentrations.find(component_name);
+    if (it != components_to_concentrations.end())
     {
-      feature_concentrations = components_to_concentrations.at(component_name);
+      feature_concentrations = std::move(it->second);
     }
   }
 } // namespace

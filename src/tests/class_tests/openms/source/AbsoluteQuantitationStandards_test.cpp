@@ -138,6 +138,11 @@ START_SECTION(void getComponentFeatureConcentrations(
   TEST_EQUAL(fc[0].IS_feature.getMetaValue("native_id"), "IS_component0")
   TEST_EQUAL(fc[1].feature.getMetaValue("native_id"), "component0")
   TEST_EQUAL(fc[1].IS_feature.metaValueExists("native_id"), false)
+
+  // no match: output is left unchanged
+  aqs.getComponentFeatureConcentrations(runs, fmaps, "unknown_component", fc);
+  TEST_EQUAL(fc.size(), 2)
+  TEST_EQUAL(fc[0].feature.getMetaValue("native_id"), "component0")
 }
 END_SECTION
 
