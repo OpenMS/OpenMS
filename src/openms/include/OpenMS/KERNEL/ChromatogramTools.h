@@ -109,7 +109,7 @@ public:
       typedef typename ExperimentType::SpectrumType SpectrumType;
       std::map<double, std::map<double, std::vector<SpectrumType> > > chroms;
       std::map<double, MSChromatogram > chroms_xic;
-      for (typename ExperimentType::ConstIterator it = exp.begin(); it != exp.end(); ++it)
+      for (auto it = exp.cbegin(); it != exp.cend(); ++it)
       {
         // TODO other types (for other scan modes, warning here makes no sense as it would also warn on simple mass spectra)
         if (it->getInstrumentSettings().getScanMode() == InstrumentSettings::ScanMode::SRM || force_conversion)
@@ -189,10 +189,7 @@ public:
 
           for (const auto& spec : spectra)
           {
-            typename ExperimentType::ChromatogramType::PeakType p;
-            p.setRT(spec.getRT());
-            p.setIntensity(spec.begin()->getIntensity());
-            chrom.push_back(p);
+            chrom.emplace_back(spec.getRT(), spec.begin()->getIntensity());
           }
 
           chrom.setNativeID("chromatogram=" + first.getNativeID());               // TODO native id?
