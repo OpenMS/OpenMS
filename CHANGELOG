@@ -76,6 +76,9 @@ These are just a few of the many improvements in this release.
 General:
   - DOC: Explicitly enable pre-release upgrades in the pyOpenMS nightly installation instructions.
   - FIX: Normalize source-file paths when converting them to file URIs, including Windows paths with mixed separators (#10275)
+  - FIX: IsobaricAnalyzer, IsobaricWorkflow (IsobaricChannelExtractor): a reporter ion signal counts only for the
+    channel it is closest to. With TMT 32plex and 35plex, whose closest channels are 0.0029 Th apart, the default
+    reporter_mass_shift of 0.002 Th let a shifted signal also count for a neighbouring channel without a signal of its own
   - Updated the bundled PSI-MS controlled vocabulary from 4.1.155 to 4.2.2, including CV
     term-name changes in mzML/TraML output and vocabulary versions in mzTab-M/mzQC output
     (#8691)

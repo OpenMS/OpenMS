@@ -113,6 +113,8 @@ using namespace std;
   Unlike @ref TOPP_IsobaricAnalyzer, this tool does NOT filter quantification scans by activation method (@p extraction:select_activation is ignored),
   because SPS-MS3 reporter scans are frequently labelled as plain CID rather than HCD; selection is therefore based on the MS-level structure alone.
   For intensity, the closest non-zero m/z signal to the theoretical position is taken as reporter ion abundance.
+  A signal is the reporter ion of the channel it is closest to only, even if it lies within @p reporter_mass_shift of a
+  neighbouring channel too (the closest channels of TMT 32plex and 35plex are only 0.0029 Th apart).
   The position (RT, m/z) of the consensus centroid is the precursor position in MS1 (from the MS2 spectrum);
   the consensus sub-elements correspond to the theoretical channel m/z (with m/z values of 113-121 Th for iTRAQ and 126-131 Th for TMT, respectively).
 

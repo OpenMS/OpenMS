@@ -23,6 +23,8 @@
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 
+#include <limits>
+
 using namespace OpenMS;
 using namespace std;
 
@@ -947,6 +949,75 @@ START_SECTION(([EXTRA] TMT 32plex support)){
     ++cf_it;
   }
   ABORT_IF(cf_it != cm_it->end())
+}
+END_SECTION
+
+// TMT 32plex: neighbouring channels (e.g. 127C/127D) are only 0.0029 Th apart, so the default reporter_mass_shift of
+// 0.002 Th lets a peak lie within the window of two channels. It is the reporter ion of the channel it is closest to
+// only: before, it was also counted for the other channel if that had no closer peak.
+START_SECTION(([EXTRA] TMT 32plex: a peak counts only for the channel it is closest to))
+{
+  TMTThirtyTwoPlexQuantitationMethod tmt32plex;
+  const auto& channels = tmt32plex.getChannelInformation();
+  ABORT_IF(channels.size() != 32)
+  // 127C (index 2) and 127D (index 3), 128N (index 4) and 128C (index 6): 0.002922 Th apart
+  TEST_REAL_SIMILAR(channels[3].center - channels[2].center, 0.002922)
+  TEST_REAL_SIMILAR(channels[6].center - channels[4].center, 0.002922)
+
+  MSSpectrum ms2;
+  ms2.setMSLevel(2);
+  ms2.setRT(100.0);
+  ms2.setNativeID("scan=1");
+  Precursor precursor;
+  precursor.setMZ(500.0);
+  ms2.setPrecursors({precursor});
+  std::vector<double> expected(channels.size());
+  for (Size i = 0; i < channels.size(); ++i)
+  {
+    expected[i] = 1000.0 * (i + 1);
+    if (i == 3 || i == 4) { expected[i] = 0.0; continue; } // 127D and 128N: no peak of their own
+    double mz = channels[i].center;
+    if (i == 2) mz += 0.0013; // 127C, shifted towards 127D: 0.0013 Th from 127C, 0.0016 Th from 127D
+    if (i == 6) mz -= 0.0016; // 128C, shifted towards 128N: 0.0016 Th from 128C, 0.0013 Th from 128N
+    ms2.push_back(Peak1D(mz, static_cast<float>(1000.0 * (i + 1))));
+  }
+  ms2.sortByPosition();
+  // the 128C peak is closer to 128N: it is 128N's reporter ion, and 128C has none
+  expected[4] = expected[6];
+  expected[6] = 0.0;
+  PeakMap exp;
+  exp.addSpectrum(ms2);
+
+  IsobaricChannelExtractor ice(&tmt32plex);
+  Param p = ice.getParameters();
+  p.setValue("select_activation", "any");
+  ice.setParameters(p);
+  TEST_REAL_SIMILAR(ice.getParameters().getValue("reporter_mass_shift"), 0.002) // the default
+
+  ConsensusMap cm_out;
+  ice.extractChannels(exp, cm_out);
+  TEST_EQUAL(cm_out.size(), 1)
+  ABORT_IF(cm_out.size() != 1)
+  TEST_EQUAL(cm_out[0].size(), 32)
+  ABORT_IF(cm_out[0].size() != 32)
+  Size i = 0;
+  for (const auto& handle : cm_out[0]) // in channel order
+  {
+    TEST_REAL_SIMILAR(handle.getIntensity(), expected[i])
+    ++i;
+  }
+
+  std::vector<std::pair<double, unsigned>> channel_qc(channels.size(), {std::numeric_limits<double>::quiet_NaN(), 0});
+  const std::vector<double> single = ice.extractSingleSpec(0, exp, channel_qc);
+  TEST_EQUAL(single.size(), 32)
+  ABORT_IF(single.size() != 32)
+  for (Size k = 0; k < single.size(); ++k)
+  {
+    TEST_REAL_SIMILAR(single[k], expected[k])
+  }
+  // the QC statistics still see the nearest peak, whichever channel it belongs to
+  TEST_REAL_SIMILAR(channel_qc[3].first, 0.001622) // 127D: the 127C peak (expected minus observed m/z)
+  TEST_EQUAL(channel_qc[3].second, 1)
 }
 END_SECTION
 
