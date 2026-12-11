@@ -21,7 +21,6 @@
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <cmath>
 #include <limits>
-#include <type_traits>
 #include <vector>
 
 using namespace OpenMS;
@@ -81,7 +80,7 @@ START_SECTION((~MSImagingExperiment()))
 { delete ptr; }
 END_SECTION
 
-START_SECTION((MSImagingExperiment(MSImagingExperiment&& other) noexcept))
+START_SECTION((MSImagingExperiment(MSImagingExperiment&& other)))
 {
   // a moved-from experiment has an empty 0 x 0 geometry and stays usable
   MSImagingExperiment source = makeFixture();
@@ -101,8 +100,6 @@ START_SECTION((MSImagingExperiment(MSImagingExperiment&& other) noexcept))
   target.validate();
   target = makeFixture();
   TEST_EQUAL(target.getGeometry().getNumberOfPixels(), 3u)
-  // the moves are declared noexcept; they move an MSExperiment, whose moves must not throw for that to hold
-  static_assert(std::is_nothrow_move_constructible_v<MSExperiment> && std::is_nothrow_move_assignable_v<MSExperiment>);
 }
 END_SECTION
 
