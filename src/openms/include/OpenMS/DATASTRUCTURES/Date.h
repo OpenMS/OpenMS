@@ -118,6 +118,7 @@ private:
     struct Fields {
       int year = 0, month = 0, day = 0;
       bool valid = false;
+      bool operator==(const Fields&) const = default;
     } fields_;
   };
 } // namespace OpenMS
