@@ -104,6 +104,9 @@ the OpenMS interface.
 - `read_spectrum_extras()` (`src/util/metadata_model.cpp`) reads the extras' members (primary parameters, scans,
   precursors, selected ions) at the same time, each on a thread of its own; members that are the same Parquet reader
   are read one after another. Same extras.
+- `DecodePool::Reallocate()` (`src/util/decode_pool.cpp`, `include/mzpeak/util/decode_pool.h`): on Linux a block of
+  2 MB or more that changes class is resized with `mremap()` (grown onto a fresh 2 MB-aligned place) instead of
+  being copied into a new block; the copy stays as the fallback and on other systems.
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
 - `sources.cmake`, `CMakeLists.txt`, this file.

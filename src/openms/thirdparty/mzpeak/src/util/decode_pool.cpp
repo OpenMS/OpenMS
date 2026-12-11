@@ -73,6 +73,38 @@ void unmap_block(void* p, int64_t bytes)
 #endif
 }
 
+#if defined(MZPEAK_HUGE_PAGES) && defined(MREMAP_MAYMOVE) && defined(MREMAP_FIXED)
+#define MZPEAK_REMAP 1
+/// A block of its own mapping, @p p of @p old_bytes, as one of @p new_bytes:
+/// shrunk in place, or grown by moving its pages to a fresh 2 MB-aligned place
+/// (the kernel moves the page tables; nothing is copied or faulted in again,
+/// and the moved mapping keeps its huge-page advice).  Null when the kernel
+/// refuses; the block is then unchanged.
+uint8_t* remap_block(uint8_t* p, int64_t old_bytes, int64_t new_bytes)
+{
+  if (new_bytes <= old_bytes) {
+    void* q = mremap(p, static_cast<size_t>(old_bytes), static_cast<size_t>(new_bytes), 0);
+    return q == MAP_FAILED ? nullptr : static_cast<uint8_t*>(q);
+  }
+  // Reserve an aligned place as map_block() does, then move the block onto it.
+  const auto huge = static_cast<size_t>(DecodePool::kHugePage);
+  const auto len = static_cast<size_t>(new_bytes);
+  void* raw = mmap(nullptr, len + huge, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (raw == MAP_FAILED) return nullptr;
+  const auto base = reinterpret_cast<uintptr_t>(raw);
+  const uintptr_t aligned = (base + huge - 1) & ~(huge - 1);
+  if (aligned > base) munmap(raw, aligned - base);
+  munmap(reinterpret_cast<void*>(aligned + len), base + huge - aligned);
+  void* q = mremap(p, static_cast<size_t>(old_bytes), len, MREMAP_MAYMOVE | MREMAP_FIXED,
+                   reinterpret_cast<void*>(aligned));
+  if (q == MAP_FAILED) {
+    munmap(reinterpret_cast<void*>(aligned), len);
+    return nullptr;
+  }
+  return static_cast<uint8_t*>(q);
+}
+#endif
+
 int class_index(int64_t block)
 {
   // block_size() values are 2^(e-1) + j * 2^(e-3), j in 1..4.
@@ -268,6 +300,26 @@ void DecodePool::ReleaseUnused()
 }
 
 /******************************************************************************/
+#ifdef MZPEAK_REMAP
+bool DecodePool::remap_(uint8_t** ptr, int64_t from, int64_t to)
+{
+  uint8_t* moved = remap_block(*ptr, from, to);
+  if (!moved) return false;
+  *ptr = moved;
+  Node* doomed = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    roll_epoch_();
+    live_ += to - from;
+    peak_ = std::max(peak_, live_);
+    doomed = trim_();
+  }
+  unmap_(doomed);
+  return true;
+}
+#endif
+
+/******************************************************************************/
 arrow::Status DecodePool::Allocate(int64_t size, int64_t alignment, uint8_t** out)
 {
   if (size < 0) return arrow::Status::Invalid("negative malloc size");
@@ -297,7 +349,17 @@ arrow::Status DecodePool::Reallocate(int64_t old_size,
   } else if (was_block && is_block && block_size(old_size) == block_size(new_size)) {
     // Same class: the block already has the room.  A grow-then-shrink-to-fit
     // column buffer (Parquet reserves double, then trims) mostly stays here.
-  } else {
+  }
+#ifdef MZPEAK_REMAP
+  else if (was_block && is_block && block_size(old_size) >= kHugePage &&
+           block_size(new_size) >= kHugePage &&
+           remap_(ptr, block_size(old_size), block_size(new_size))) {
+    // Both own mappings: the kernel moved the pages.  A string column that
+    // doubles its way up to hundreds of MB copied each step before (1.1 GB
+    // per read of a scans table with 284 MB of parameter strings).
+  }
+#endif
+  else {
     // Another class: move, so a block's size always follows from the size
     // Arrow passes back.  That keeps the pool free of any per-block lookup,
     // and a big block never lingers behind a small array.

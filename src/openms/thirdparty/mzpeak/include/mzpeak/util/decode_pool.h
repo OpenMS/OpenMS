@@ -169,6 +169,9 @@ private:
   Node* trim_();
   /// Unmaps a chain from trim_(); called without the lock.
   static void unmap_(Node* doomed);
+  /// (Linux) Resizes the own mapping at *ptr from @p from to @p to bytes
+  /// without copying; false, and *ptr unchanged, if the kernel refuses.
+  bool remap_(uint8_t** ptr, int64_t from, int64_t to);
 
   void did_allocate_(int64_t bytes);
   void did_free_(int64_t bytes);
