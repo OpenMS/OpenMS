@@ -193,7 +193,16 @@ public:
 
   void ProgressLogger::nextProgress() const
   {
-    setProgress(current_logger_->nextProgress());
+    // the throttle is repeated here on purpose: calling the exported setProgress() would not be
+    // inlined (PLT call per item) and made this per-item hot path ~25% slower
+    const SignedSize p = current_logger_->nextProgress();
+    const time_t now = time(nullptr);
+    if (last_invoke_ == now)
+    {
+      return;
+    }
+    last_invoke_ = now;
+    current_logger_->setProgress(p, recursion_depth_.load());
   }
 
   void ProgressLogger::endProgress(UInt64 bytes_processed) const
