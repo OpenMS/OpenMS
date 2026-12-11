@@ -26,17 +26,16 @@ void OpenMS::ims::IMSAlphabetTextParser::parse(std::istream & is)
   elements_.clear();
   std::string line;
   std::string name;
-  const std::string delimits(" \t"), comments("#");
   double mass;
   while (std::getline(is, line))
   {
-    std::string::size_type i = line.find_first_not_of(delimits);
-    if (i == std::string::npos || comments.contains(line[i]))
+    std::string::size_type i = line.find_first_not_of(" \t");
+    if (i == std::string::npos || line[i] == '#')
     {
-      continue;       // skip comment lines
+      continue; // skip blank and comment lines
     }
     std::istringstream input(line);
     input >> name >> mass;
-    elements_.insert(std::make_pair(name, mass));
+    elements_.try_emplace(name, mass);
   }
 }
