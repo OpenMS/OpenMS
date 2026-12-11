@@ -183,6 +183,10 @@ protected:
       /// Interpret the prefix format string and return the expanded prefix.
       std::string expandPrefix_(const std::string & prefix, time_t time) const;
 
+      /// Returns the stream list (owned or shared)
+      std::list<StreamStruct>& getStreamList_();
+      const std::list<StreamStruct>& getStreamList_() const;
+
       /// Updates stream_list_ if parent_ changed its destinations since the last update. Locks the sink mutex.
       void updateFromParent_();
 
