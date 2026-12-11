@@ -37,12 +37,12 @@ namespace OpenMS
 
   MobilityPeak1D::CoordinateType MobilityPeak1D::getPos() const
   {
-    return getMobility();
+    return position_[0];
   }
 
   void MobilityPeak1D::setPos(MobilityPeak1D::CoordinateType pos)
   {
-    setMobility(pos);
+    position_[0] = pos;
   }
 
   MobilityPeak1D::PositionType const& MobilityPeak1D::getPosition() const
