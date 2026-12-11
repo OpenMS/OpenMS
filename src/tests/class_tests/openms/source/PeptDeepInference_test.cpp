@@ -762,9 +762,10 @@ START_SECTION(PeptDeepRTInference and PeptDeepCCSInference refuse outputs that a
       PeptDeepCCSInference ccs(OPENMS_GET_TEST_DATA_PATH(string(fixture)), 1);
       TEST_EXCEPTION(Exception::InvalidValue, ccs.predictCCS(same_length, {2.0f, 2.0f}))
     }
-    // a [1] output for a batch of one peptide is one value per peptide
+    // a batch of one peptide runs as two copies of the peptide (ONNXPredictorBase), so a constant [1] output is also
+    // refused for one peptide
     PeptDeepRTInference constant_rt(OPENMS_GET_TEST_DATA_PATH("peptdeep_scalar_layout_constant.onnx"), 1);
-    TEST_REAL_SIMILAR(constant_rt.predictRT({"PEPTIDEK"})[0], 0.5)
+    TEST_EXCEPTION(Exception::InvalidValue, constant_rt.predictRT({"PEPTIDEK"}))
 END_SECTION
 
 START_SECTION(PeptDeepMS2Inference ONNX parity with Python ONNX Runtime predictions)
