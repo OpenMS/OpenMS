@@ -1537,8 +1537,9 @@ START_SECTION([EXTRA] Peptide equivalence)
   // UniMod entries with a terminal site at position "Anywhere" are terminal modifications (the C-terminal site of
   // 'Methyl:2H(3)' used to be read as a modification of any residue, so this threw):
   TEST_STRING_EQUAL(AASequence::fromString("PEPTIDE.(Methyl:2H(3))").getCTerminalModificationName(), "Methyl:2H(3)")
-  // a terminal mass delta resolves to a UniMod entry that fits the terminal residue, here 'z-type-ion' (Any N-term):
-  TEST_STRING_EQUAL(AASequence::fromString(".[-17.026549]APEPK").toString(), ".(z-type-ion)APEPK")
+  // the legacy custom name 'Methyl:2H(2)13C' (K, N-term) still parses, e.g. in files written with it:
+  TEST_STRING_EQUAL(AASequence::fromString(".(Methyl:2H(2)13C)PAGGDRRR").getNTerminalModificationName(), "Methyl:2H(2)13C")
+  TEST_STRING_EQUAL(AASequence::fromString("PEPTIDEK(Methyl:2H(2)13C)")[7].getModificationName(), "Methyl:2H(2)13C")
 
   //
   // TEST_EQUAL(AASequence::fromString("[143]CPEPTIDEK"), AASequence::fromString("(UniMod:26)CPEPTIDEK"))

@@ -171,6 +171,37 @@ START_SECTION([EXTRA] terminal sites with position "Anywhere" are read as termin
 }
 END_SECTION
 
+START_SECTION([EXTRA] fragment-ion records are not read)
+{
+  // b-, c-, x- and z-type-ion (UNIMOD:2132, 2141-2143) describe fragment ions formed inside the mass spectrometer,
+  // not modifications of the analyte.
+  UnimodXMLFile file;
+  vector<ResidueModification*> modifications;
+  file.load("CHEMISTRY/unimod.xml", modifications);
+
+  Size fragment_ions = 0;
+  bool record_2140 = false; // the record between them (Methyl:13C(1)2H(2)) is read
+  for (const ResidueModification* mod : modifications)
+  {
+    const Int record_id = mod->getUniModRecordId();
+    if (record_id == 2132 || (record_id >= 2141 && record_id <= 2143))
+    {
+      ++fragment_ions;
+      STATUS(mod->getUniModAccession() << " (" << mod->getId() << ") was read");
+    }
+    record_2140 = record_2140 || record_id == 2140;
+  }
+  TEST_EQUAL(fragment_ions, 0)
+  TEST_EQUAL(record_2140, true)
+
+  // cleanup
+  for (Size k = 0; k < modifications.size(); k++)
+  {
+    delete modifications[k];
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] neutral loss formulas and neutral loss masses agree for every entry)
 {
   // A <NeutralLoss> carries its own mono_mass/avge_mass. Those attributes were never read - the
