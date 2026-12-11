@@ -8,8 +8,6 @@
 
 #include <OpenMS/DATASTRUCTURES/CVReference.h>
 
-using namespace std;
-
 namespace OpenMS
 {
   // CV reference implementation
@@ -19,20 +17,9 @@ namespace OpenMS
 
   CVReference::CVReference(const CVReference& rhs) = default;
 
-  CVReference& CVReference::operator=(const CVReference& rhs)
-  {
-    if (this != &rhs)
-    {
-      name_ = rhs.name_;
-      identifier_ = rhs.identifier_;
-    }
-    return *this;
-  }
+  CVReference& CVReference::operator=(const CVReference& rhs) = default;
 
-  bool CVReference::operator==(const CVReference& rhs) const
-  {
-    return name_ == rhs.name_ && identifier_ == rhs.identifier_;
-  }
+  bool CVReference::operator==(const CVReference& rhs) const = default;
 
   bool CVReference::operator!=(const CVReference& rhs) const
   {
