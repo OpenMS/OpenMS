@@ -114,7 +114,14 @@ namespace OpenMS
     /// Number of spectra (those the scan-level options select)
     Size getNrSpectra() const override;
 
-    /// Number of chromatograms (reads them on first use)
+    /**
+      @brief Number of chromatograms.
+
+      Not a cheap count: the first call of this or getChromatogram(), on this object or any copy of it, reads all the
+      chromatograms of the archive (under a lock: a thread that asks meanwhile waits for them). 0 when no file is open.
+
+      @throws Exception::ParseError if the chromatograms cannot be read (each later call tries again)
+    */
     Size getNrChromatograms() const override;
 
     /**
@@ -166,9 +173,10 @@ namespace OpenMS
     bool isSortedByRT() const override;
 
     /**
-      @brief Chromatogram @p index, as MzPeakFile gives it (all are read on first use).
+      @brief Chromatogram @p index, as MzPeakFile gives it (all are read on first use, see getNrChromatograms()).
 
       @throws Exception::IndexOverflow if @p index is out of range
+      @throws Exception::ParseError if the chromatograms cannot be read
     */
     MSChromatogram getChromatogram(Size index) override;
 
