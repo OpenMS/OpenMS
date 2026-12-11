@@ -128,15 +128,16 @@ namespace OpenMS
            omssa_id_ == enzyme.omssa_id_;
   }
 
-  // Note: the overloads above hide the base class ones, so forward explicitly
+  // Note: re-declared because operator==(const DigestionEnzymeProtein&) hides the base class overloads;
+  // members are compared directly to avoid an extra out-of-line call on hot paths (e.g. sorting)
   bool DigestionEnzymeProtein::operator==(const std::string& cleavage_regex) const
   {
-    return DigestionEnzyme::operator==(cleavage_regex);
+    return cleavage_regex_ == cleavage_regex;
   }
 
   bool DigestionEnzymeProtein::operator!=(const std::string& cleavage_regex) const
   {
-    return DigestionEnzyme::operator!=(cleavage_regex);
+    return cleavage_regex_ != cleavage_regex;
   }
 
   bool DigestionEnzymeProtein::operator!=(const DigestionEnzymeProtein& enzyme) const
@@ -146,7 +147,7 @@ namespace OpenMS
 
   bool DigestionEnzymeProtein::operator<(const DigestionEnzymeProtein& enzyme) const
   {
-    return DigestionEnzyme::operator<(enzyme);
+    return name_ < enzyme.name_;
   }
 
   bool DigestionEnzymeProtein::setValueFromFile(const std::string& key, const std::string& value)
