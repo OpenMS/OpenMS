@@ -119,15 +119,14 @@ namespace OpenMS
   {
     const size_t n = x.size() - 1;
 
-    // store knots and per-segment constant coefficients -- required for evaluation later on
-    // ('x_' is full length, all other member vectors (except c_) are one element shorter)
-    x_ = x;
-    a_.assign(y.begin(), y.begin() + n);
-
     std::vector<double> h;
     h.reserve(n);
+    a_.reserve(n);
+    x_.reserve(n + 1);
     // do the 0'th element manually, since the loop below only starts at 1
     h.push_back(x[1] - x[0]);
+    x_.push_back(x[0]);
+    a_.push_back(y[0]);
 
     std::vector<double> mu(n, 0.0);
     std::vector<double> z(n, 0.0);
@@ -137,7 +136,12 @@ namespace OpenMS
       const double l = 2 * (x[i + 1] - x[i - 1]) - h[i - 1] * mu[i - 1];
       mu[i] = h[i] / l;
       z[i] = (3 * (y[i + 1] * h[i - 1] - y[i] * (x[i + 1] - x[i - 1]) + y[i - 1] * h[i]) / (h[i - 1] * h[i]) - h[i - 1] * z[i - 1]) / l;
+      // store x,y -- required for evaluation later on (filled in this loop on purpose: fused loop is faster, see b96e1c92e)
+      x_.push_back(x[i]);
+      a_.push_back(y[i]);
     }
+    // 'x_' needs to be full length (all other member vectors (except c_) are one element shorter)
+    x_.push_back(x[n]);
 
     b_.resize(n); 
     d_.resize(n);
