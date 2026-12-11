@@ -14,11 +14,13 @@
 
 using namespace std;
 
-// #define GAUSS_FITTER_VERBOSE
-// #undef  GAUSS_FITTER_VERBOSE
-
 namespace OpenMS::Math
 {
+    namespace
+    {
+      const double halflogtwopi = 0.5 * log(2.0 * Constants::PI);
+    }
+
     GaussFitter::GaussFitter()
     : init_param_(0.06, 3.0, 0.5)
     {
@@ -50,10 +52,11 @@ namespace OpenMS::Math
         const double sig = x(2);
         const double sig2 = 2 * sig * sig;
 
-        UInt i = 0;
-        for (std::vector<DPosition<2> >::const_iterator it = m_data->begin(); it != m_data->end(); ++it, ++i)
+        for (int i = 0; i < m_values; ++i)
         {
-          fvec(i) = A * std::exp(- (it->getX() - x0) * (it->getX() - x0) / sig2) - it->getY();
+          const DPosition<2>& point = (*m_data)[i];
+          const double xd = point.getX() - x0;
+          fvec(i) = A * std::exp(- xd * xd / sig2) - point.getY();
         }
 
         return 0;
@@ -67,14 +70,14 @@ namespace OpenMS::Math
         const double sig2 = 2 * sig * sig;
         const double sig3 = 2 * sig2 * sig;
 
-        UInt i = 0;
-        for (std::vector<DPosition<2> >::const_iterator it = m_data->begin(); it != m_data->end(); ++it, ++i)
+        for (int i = 0; i < m_values; ++i)
         {
-          const double xd = (it->getX() - x0);
+          const double the_x = (*m_data)[i].getX();
+          const double xd = (the_x - x0);
           const double xd2 = xd*xd;
           double j0 = std::exp(-1.0 * xd2 / sig2);
           J(i,0) = j0;
-          J(i,1) = (A * j0 * (-(-2 * it->getX() + 2.0 * x0) / sig2));
+          J(i,1) = (A * j0 * (-(-2 * the_x + 2.0 * x0) / sig2));
           J(i,2) = (A * j0 * (xd2 / sig3));
         }
         return 0;
@@ -106,12 +109,6 @@ namespace OpenMS::Math
       
       x_init(2) = fabs(x_init(2)); // sigma can be negative, but |sigma| would actually be the correct solution
 
-#ifdef GAUSS_FITTER_VERBOSE
-      std::stringstream formula;
-      formula << "f(x)=" << result.A << " * exp(-(x - " << result.x0 << ") ** 2 / 2 / (" << result.sigma << ") ** 2)";
-      std::cout << formular.str() << std::endl;
-#endif
-      
       return GaussFitResult (x_init(0), x_init(1), x_init(2));
     }
 
@@ -121,10 +118,10 @@ namespace OpenMS::Math
       std::vector<double> out;
       out.reserve(evaluation_points.size());
       boost::math::normal_distribution<> ndf(model.x0, model.sigma);
-      double int0 = model.A / boost::math::pdf(ndf, model.x0); // intensity normalization factor of the max @ x0 (simply multiplying the CDF with A is wrong!)
-      for (Size i = 0; i < evaluation_points.size(); ++i)
+      double int0 = model.A / boost::math::pdf(ndf, model.x0); // intensity normalization factor of the max @ x0 (simply multiplying the PDF with A is wrong!)
+      for (const double x : evaluation_points)
       {
-        out.push_back(boost::math::pdf(ndf, evaluation_points[i]) * int0 );
+        out.push_back(boost::math::pdf(ndf, x) * int0);
       }
       return out;
     }
@@ -132,7 +129,7 @@ namespace OpenMS::Math
     double GaussFitter::GaussFitResult::eval(const double x) const
     {
       boost::math::normal_distribution<> ndf(x0, sigma);
-      double int0 = A / boost::math::pdf(ndf, x0); // intensity normalization factor of the max @ x0 (simply multiplying the CDF with A is wrong!)
+      double int0 = A / boost::math::pdf(ndf, x0); // intensity normalization factor of the max @ x0 (simply multiplying the PDF with A is wrong!)
       return (boost::math::pdf(ndf, x) * int0 );
     }
 
