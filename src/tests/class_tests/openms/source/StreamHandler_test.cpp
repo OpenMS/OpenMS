@@ -17,6 +17,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 ///////////////////////////
 
+#include <filesystem>
 #include <sstream>
 
 using namespace OpenMS;
@@ -144,6 +145,45 @@ START_SECTION(([EXTRA] a stream is removed from the global log streams before it
   OPENMS_LOG_DEBUG_NOFILE << "after the handler" << std::endl; // wrote to the deleted stream before
 }
 END_SECTION
+
+#ifndef OPENMS_WINDOWSPLATFORM // Windows cannot remove the current working directory
+START_SECTION(([EXTRA] a stream that cannot be created leaves the registry unchanged))
+{
+  namespace fs = std::filesystem;
+  const fs::path cwd = fs::current_path();
+  const fs::path removed_dir = fs::temp_directory_path() / "StreamHandler_test_removed_cwd";
+  const std::string name = "StreamHandler_test_relative.log"; // resolving a relative path needs the working directory
+
+  StreamHandler local_handler;
+  fs::remove_all(removed_dir);
+  fs::create_directory(removed_dir);
+  fs::current_path(removed_dir);
+  fs::remove(removed_dir);
+  bool threw = false;
+  try
+  {
+    local_handler.registerStream(StreamHandler::FILE, name); // File::absolutePath() throws where getcwd() fails
+  }
+  catch (const std::exception&)
+  {
+    threw = true;
+  }
+  fs::current_path(cwd);
+  if (!threw) // the platform resolved the path anyway
+  {
+    local_handler.unregisterStream(StreamHandler::FILE, name);
+  }
+  TEST_FALSE(local_handler.hasStream(StreamHandler::FILE, name))
+
+  // registering the same name again works
+  TEST_EQUAL(local_handler.registerStream(StreamHandler::FILE, name), 1)
+  TEST_TRUE(local_handler.hasStream(StreamHandler::FILE, name))
+  local_handler.unregisterStream(StreamHandler::FILE, name);
+  fs::remove(cwd / name);
+}
+END_SECTION
+#endif
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

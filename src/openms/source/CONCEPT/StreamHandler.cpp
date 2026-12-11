@@ -65,15 +65,17 @@ namespace OpenMS
   Int StreamHandler::registerStream(StreamType const type, const std::string & stream_name)
   {
     Int state = 1;
-    auto [stream_it, inserted] = name_to_stream_map_.try_emplace(stream_name, nullptr);
-    if (inserted) // this is an unknown stream .. register
+    if (!name_to_stream_map_.contains(stream_name)) // this is an unknown stream .. register
     {
-      stream_it->second = createStream_(type, stream_name);
+      // create the stream before adding any entry: createStream_() can throw (e.g. when a relative path cannot be
+      // resolved), and the registry must then stay unchanged
+      ostream * stream_pointer = createStream_(type, stream_name);
+      name_to_stream_map_[stream_name] = stream_pointer;
       name_to_type_map_[stream_name] = type;
       name_to_counter_map_[stream_name] = 1;
 
       // check stream
-      if (stream_it->second->fail())
+      if (stream_pointer->fail())
       {
         state = 1; // indicate that something went wrong while creating this stream
       }
