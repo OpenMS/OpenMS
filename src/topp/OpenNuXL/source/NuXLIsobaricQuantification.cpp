@@ -66,6 +66,7 @@ namespace OpenMS
     if (!names.empty())
     {
       names.push_back(PURITY);
+      names.push_back(QUANT_SPECTRUM);
     }
     return names;
   }

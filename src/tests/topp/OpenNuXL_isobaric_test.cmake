@@ -29,9 +29,9 @@ if (NOT purity_position EQUAL -1)
   message(FATAL_ERROR "isobaric_purity annotated without MS1 spectra")
 endif()
 
-# the TSV report has a column per channel and the purity
+# the TSV report has a column per channel, the purity and the MS3 spectrum (empty here: MS2 data)
 file(STRINGS "${TSV_FILE}" header LIMIT_COUNT 1)
-foreach(column isobaric_intensity_126 isobaric_intensity_131 isobaric_purity)
+foreach(column isobaric_intensity_126 isobaric_intensity_131 isobaric_purity isobaric_quant_spectrum)
   string(FIND "${header}" "\t${column}" column_position)
   if (column_position EQUAL -1)
     message(FATAL_ERROR "The TSV report has no column ${column}")

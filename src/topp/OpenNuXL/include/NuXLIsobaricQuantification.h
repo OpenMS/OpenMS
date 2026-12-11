@@ -68,7 +68,8 @@ namespace OpenMS
     /// @throws Exception::InvalidParameter if @p type is not one of types()
     static std::vector<std::string> channelNames(const std::string& type);
 
-    /// The meta values annotated for method @p type, for the TSV export (empty for "none")
+    /// The meta values annotated for method @p type, for the TSV export (empty for "none"): the intensity per channel,
+    /// the purity and the MS3 spectrum (empty cells where a value is not annotated, e.g. the MS3 spectrum of MS2 data)
     static StringList metaValueNames(const std::string& type);
 
     /**

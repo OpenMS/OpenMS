@@ -104,10 +104,11 @@ START_SECTION((static StringList metaValueNames(const std::string& type)))
 {
   TEST_EQUAL(NuXLIsobaricQuantification::metaValueNames("none").size(), 0)
   const StringList names = NuXLIsobaricQuantification::metaValueNames("tmt6plex");
-  TEST_EQUAL(names.size(), 7)
+  TEST_EQUAL(names.size(), 8)
   TEST_EQUAL(names.front(), "isobaric_intensity_126")
   TEST_EQUAL(names[5], "isobaric_intensity_131")
-  TEST_EQUAL(names.back(), "isobaric_purity")
+  TEST_EQUAL(names[6], "isobaric_purity")
+  TEST_EQUAL(names.back(), "isobaric_quant_spectrum")
 }
 END_SECTION
 

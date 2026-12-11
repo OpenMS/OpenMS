@@ -1624,11 +1624,13 @@ protected:
   /**
     @brief The precursor purities of the MS2 spectra of @p in_spectra, by native ID (empty without MS1 spectra)
 
-    Unless the type of @p isobaric_settings is "none", also the isobaric quantification of the MS2 spectra, into
-    @p isobaric (from the same spectra, so that the input is read only once).
+    Unless the type of @p isobaric_settings is "none", also the isobaric quantification of the MS2 spectra of
+    @p quant_spectra, into @p isobaric: from the same spectra if @p quant_spectra is @p in_spectra (so that the input is
+    read only once). With 'pcrecalibration', @p in_spectra is the recalibrated file, whose MS2 peaks (the reporter ions
+    included) are shifted by the global fragment error: the reporter ions are read from the original spectra.
   */
   unordered_map<std::string, PrecursorPurity::PurityScores> calculatePrecursorPurities_(const std::string& in_spectra, double precursor_mass_tolerance, bool precursor_mass_tolerance_unit_ppm,
-    const NuXLIsobaricQuantification::Settings& isobaric_settings, NuXLIsobaricQuantification::Quantifications& isobaric) const
+    const NuXLIsobaricQuantification::Settings& isobaric_settings, const std::string& quant_spectra, NuXLIsobaricQuantification::Quantifications& isobaric) const
   {
     unordered_map<std::string, PrecursorPurity::PurityScores> purities;
     PeakMap tmp_spectra;
@@ -1644,6 +1646,11 @@ protected:
     }
     if (isobaric_settings.type != "none")
     {
+      if (quant_spectra != in_spectra)
+      {
+        tmp_spectra.clear(true);
+        loadSpectra_(quant_spectra, tmp_spectra);
+      }
       isobaric = NuXLIsobaricQuantification::quantify(tmp_spectra, isobaric_settings); // in the order of acquisition: an MS3 spectrum follows its MS2
     }
     return purities;    
@@ -5628,17 +5635,18 @@ protected:
       OPENMS_LOG_INFO << "Bruker timsTOF input: no precursor purity calculation (MS1 not collapsed over ion mobility)." << endl;
       if (isobaric_settings.type != "none")
       {
-        // only the MS2 (and MS3) spectra, for the reason above: no isobaric purity either
+        // only the MS2 (and MS3) spectra, for the reason above: no isobaric purity either. From the original spectra:
+        // with 'pcrecalibration', those of in_spectra are shifted by the global fragment error, the reporter ions included
         PeakMap tmp_spectra;
         PeakFileOptions quant_options;
         quant_options.setMSLevels({2, 3});
-        loadSpectra_(in_spectra, tmp_spectra, quant_options);
+        loadSpectra_(qpx_spectra_file, tmp_spectra, quant_options);
         isobaric_quant = NuXLIsobaricQuantification::quantify(tmp_spectra, isobaric_settings);
       }
     }
     else
     {
-      purities = calculatePrecursorPurities_(in_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm, isobaric_settings, isobaric_quant);
+      purities = calculatePrecursorPurities_(in_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm, isobaric_settings, qpx_spectra_file, isobaric_quant);
     }
 
     // define percolator feature set
