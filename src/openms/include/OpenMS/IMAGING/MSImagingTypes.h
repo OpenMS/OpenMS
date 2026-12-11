@@ -49,10 +49,10 @@ namespace OpenMS
       return SpectrumIndex(value_ + static_cast<Size>(offset));
     }
 
-    /// @brief The signed distance from @p other to this index.
+    /// @brief The signed distance from @p other to this index. Exact when the true difference fits std::ptrdiff_t; otherwise it wraps modulo 2^64.
     constexpr std::ptrdiff_t operator-(SpectrumIndex other) const noexcept
     {
-      return static_cast<std::ptrdiff_t>(value_) - static_cast<std::ptrdiff_t>(other.value_);
+      return static_cast<std::ptrdiff_t>(value_ - other.value_);
     }
 
   private:

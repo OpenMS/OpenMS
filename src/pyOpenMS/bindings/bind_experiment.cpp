@@ -748,10 +748,17 @@ structured numpy view of all pixels at once.
         .def(
           "toFile",
           [file_coord_type](const OpenMS::MSImagingGeometry& self, OpenMS::UInt x, OpenMS::UInt y) -> nb::object {
+            if (x >= self.getWidth() || y >= self.getHeight())
+            {
+              throw nb::index_error(("pixel (" + std::to_string(x) + ", " + std::to_string(y) + ") is outside the raster of size "
+                                     + std::to_string(self.getWidth()) + " x " + std::to_string(self.getHeight()))
+                                      .c_str());
+            }
             const auto f = self.toFile({x, y});
             return file_coord_type(f.x, f.y, f.z);
           },
-          nb::kw_only(), "x"_a, "y"_a, "File coordinate of pixel (x, y) as a named tuple (x, y, z).")
+          nb::kw_only(), "x"_a, "y"_a,
+          "File coordinate of pixel (x, y) as a named tuple (x, y, z). Raises IndexError if the pixel is outside the raster.")
         .def("getRasterStamp", &OpenMS::MSImagingGeometry::getRasterStamp, "Width, height, file origin and z plane of the raster.")
 
         .def(

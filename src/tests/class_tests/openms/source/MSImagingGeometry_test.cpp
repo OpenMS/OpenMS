@@ -550,6 +550,10 @@ START_SECTION((FileCoord toFile(PixelCoord pixel) const noexcept))
   const PixelCoord p = g.toPixel(f).value();
   TEST_EQUAL(p.x, 3u)
   TEST_EQUAL(p.y, 2u)
+  // a cell inside the raster maps to an Int, up to the largest one
+  const vector<MSImagingGeometry::Pixel> two {px(0, 0, 0), px(1, 0, 1)};
+  const Int hi = numeric_limits<Int>::max();
+  TEST_EQUAL(MSImagingGeometry::fromPixels(two, PixelSize {}, nullopt, FileCoord {hi - 1, 1, 1}).toFile(PixelCoord {1, 0}).x, hi)
 }
 END_SECTION
 
@@ -587,6 +591,11 @@ START_SECTION((SpectrumIndex))
   TEST_EQUAL((k + (-2)).value(), 3u)
   TEST_EQUAL(SpectrumIndex(2) - SpectrumIndex(7), -5)
   TEST_EQUAL(SpectrumIndex(7) - SpectrumIndex(2), 5)
+  TEST_EQUAL(SpectrumIndex(3) - SpectrumIndex(5), -2)
+  TEST_EQUAL(SpectrumIndex(5) - SpectrumIndex(3), 2)
+  // differences that do not fit std::ptrdiff_t wrap modulo 2^64
+  TEST_EQUAL(SpectrumIndex(0) - SpectrumIndex(Size(1) << 63), numeric_limits<std::ptrdiff_t>::min())
+  TEST_EQUAL(SpectrumIndex(numeric_limits<Size>::max()) - SpectrumIndex(0), -1)
 }
 END_SECTION
 

@@ -112,8 +112,8 @@ public:
 
   /**
     @brief The file coordinate of a raster cell, for writing imzML back.
-    @param[in] pixel Raster cell.
-    @return The file coordinate, with the z plane of the geometry.
+    @param[in] pixel Raster cell. Precondition: the cell is inside the raster, x < getWidth() and y < getHeight(); the builders guarantee that the file coordinate of such a cell fits Int.
+    @return The file coordinate, with the z plane of the geometry. For a cell outside the raster the result is unspecified and can wrap.
   */
   FileCoord toFile(PixelCoord pixel) const noexcept;
 
