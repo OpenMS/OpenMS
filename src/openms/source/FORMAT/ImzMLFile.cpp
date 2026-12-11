@@ -269,13 +269,13 @@ void ImzMLFile::store(const std::string& filename, const MSImagingExperiment& ex
 
   for (const MSImagingGeometry::Pixel& px : geom.getPixels())
   {
-    if (px.spectrum_index >= out.getNrSpectra())
+    if (px.spectrum_index.value() >= out.getNrSpectra())
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         "imaging geometry references a spectrum index outside the experiment",
-        OpenMS::StringConversions::toString(px.spectrum_index));
+        OpenMS::StringConversions::toString(px.spectrum_index.value()));
     }
-    MSSpectrum& s = out[px.spectrum_index];
+    MSSpectrum& s = out[px.spectrum_index.value()];
     const FileCoord c = geom.toFile(PixelCoord{px.x, px.y}); // the file coordinate the pixel was loaded from
     s.setMetaValue(MSImagingKeys::COORDINATE_X, c.x);
     s.setMetaValue(MSImagingKeys::COORDINATE_Y, c.y);

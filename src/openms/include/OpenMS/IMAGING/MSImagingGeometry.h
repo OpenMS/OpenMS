@@ -13,10 +13,11 @@
 #include <OpenMS/IMAGING/MSImagingRegion.h>
 #include <OpenMS/IMAGING/MSImagingTypes.h>
 
+#include <cstddef>
 #include <limits>
 #include <optional>
 #include <span>
-#include <unordered_map>
+#include <string>
 #include <vector>
 
 namespace OpenMS
@@ -24,9 +25,10 @@ namespace OpenMS
 /**
   @brief Pixel grid metadata and (x, y) -> spectrum_index lookup for MSI data.
 
-  Coordinates are zero-based. The imaging loaders build the geometry with
-  fromCoordinates(), which maps the minimum file coordinate of the lowest z plane
-  to pixel (0, 0).
+  An immutable value: it is built with fromCoordinates() or fromPixels() and has no
+  mutator besides copy and move. Coordinates are zero-based. The imaging loaders build
+  the geometry with fromCoordinates(), which maps the minimum file coordinate of the
+  lowest z plane to pixel (0, 0). The lookup is a dense raster of width x height cells.
 
   3D MSI is intentionally not modeled here. Serial-section experiments
   should be handled as a collection of MSImagingExperiment objects (one
@@ -38,9 +40,9 @@ public:
   /// @brief A pixel in the imaging grid, linked to one spectrum in the experiment.
   struct Pixel
   {
-    UInt x = 0;              ///< Column index (zero-based).
-    UInt y = 0;              ///< Row index (zero-based).
-    Size spectrum_index = 0; ///< Index into the bound MSExperiment.
+    UInt x = 0;                    ///< Column index (zero-based).
+    UInt y = 0;                    ///< Row index (zero-based).
+    SpectrumIndex spectrum_index; ///< Index of the spectrum in the experiment.
   };
 
   /**
@@ -123,13 +125,6 @@ public:
   */
   RasterStamp getRasterStamp() const noexcept;
 
-  /**
-    @brief Sets the image dimensions.
-    @param[in] width  Number of columns.
-    @param[in] height Number of rows.
-  */
-  void setDimensions(UInt width, UInt height);
-
   /// @brief Image width.
   /// @return Number of columns.
   UInt getWidth() const;
@@ -137,14 +132,6 @@ public:
   /// @brief Image height.
   /// @return Number of rows.
   UInt getHeight() const;
-
-    /**
-      @brief Records the physical pixel size and its unit.
-      @param[in] x    Pixel size along x.
-      @param[in] y    Pixel size along y.
-      @param[in] unit Length unit, e.g. "micrometer".
-    */
-    void setPixelSize(double x, double y, const std::string& unit);
 
   /// @brief Physical pixel size along x.
   /// @return Stored x pixel size. -1 if unknown.
@@ -154,132 +141,66 @@ public:
   /// @return Stored y pixel size. -1 if unknown.
   double getPixelSizeY() const;
 
-    /// @brief Unit for the pixel size.
-    /// @return Reference to the unit string.
-    const std::string& getPixelSizeUnit() const;
+  /// @brief Unit for the pixel size.
+  /// @return Reference to the unit string.
+  const std::string& getPixelSizeUnit() const;
 
-  /**
-    @brief Adds a pixel at (@p x, @p y) bound to @p spectrum_index.
-    @param[in] x              Column index (zero-based).
-    @param[in] y              Row index (zero-based).
-    @param[in] spectrum_index Index into the bound MSExperiment.
-    @throws Exception::InvalidValue on duplicate coordinates, or if
-            dimensions have been set and (@p x, @p y) is outside
-            [0, width) x [0, height).
-  */
-  void addPixel(UInt x, UInt y, Size spectrum_index);
-
-  /**
-    @brief Tests pixel presence at (@p x, @p y).
-    @param[in] x Column index.
-    @param[in] y Row index.
-    @return true if a pixel was inserted at that coordinate.
-  */
-  bool hasPixel(UInt x, UInt y) const;
-
-  /**
-    @brief Looks up the spectrum index at (@p x, @p y).
-    @param[in] x Column index.
-    @param[in] y Row index.
-    @return spectrum_index recorded for that pixel.
-    @throws Exception::ElementNotFound if no pixel exists at that coordinate.
-  */
-  Size getSpectrumIndex(UInt x, UInt y) const;
-
-  /// @brief Pixels in ascending spectrum index for a geometry made by fromCoordinates() or
-  /// fromPixels(); in insertion order for a geometry filled with the setters.
-  /// @return Reference to the internal pixel list.
-  const std::vector<Pixel>& getPixels() const;
+  /// @brief The pixels, in ascending spectrum index.
+  /// @return A span over the internal pixel list.
+  std::span<const Pixel> getPixels() const noexcept;
 
   /// @brief Total number of pixels with a bound spectrum.
   /// @return Size of the pixel list.
   Size getNumberOfPixels() const;
 
-  /// @brief Resets all state (dimensions, pixel size, pixels, lookup, regions).
-  void clear();
-
-  /// @brief Sentinel returned by regionOf() when a coordinate belongs to no region.
-  static constexpr Size NO_REGION = std::numeric_limits<Size>::max();
-
   /**
-    @brief Adds a region to the geometry as a decoupled overlay.
+    @brief A mask region of the pixels of the listed spectra, stamped with this geometry's raster.
 
-    Membership of acquired pixels in the region is derived on demand via
-    MSImagingRegion::contains(); no per-pixel region state is stored.
+    The region's bounding box is the bounding box of those pixels. A listed spectrum without a
+    pixel is ignored, whatever its index, since a geometry does not hold the number of spectra.
 
-    @param[in] region Region footprint to add (copied in).
-    @throws Exception::InvalidValue if the id equals NO_REGION, the id is
-            already present, or the footprint geometrically overlaps an
-            existing region.
+    @param[in] spectra The spectra whose pixels form the region.
+    @param[in] id      Region identifier.
+    @param[in] name    Region name.
+    @return The region.
+    @throws Exception::InvalidValue if no listed spectrum has a pixel.
   */
-  void addRegion(const MSImagingRegion& region);
-
-  /**
-    @brief Removes the region with the given id.
-    @param[in] id Region id to remove.
-    @throws Exception::ElementNotFound if no region with that id exists.
-  */
-  void removeRegion(Size id);
-
-  /// @brief Removes all regions; acquired pixels are left untouched.
-  void clearRegions();
-
-  /// @brief All regions in insertion order.
-  /// @return Reference to the internal region list.
-  const std::vector<MSImagingRegion>& getRegions() const;
-
-  /**
-    @brief Returns the region with the given id.
-    @param[in] id Region id to look up.
-    @return Reference to the stored region.
-    @throws Exception::ElementNotFound if no region with that id exists.
-  */
-  const MSImagingRegion& getRegion(Size id) const;
-
-  /// @brief Number of regions in the overlay.
-  /// @return Size of the region list.
-  Size getNumberOfRegions() const;
-
-  /**
-    @brief Returns the id of the region owning the acquired pixel at (@p x, @p y).
-    @param[in] x Column index.
-    @param[in] y Row index.
-    @return The owning region's id, or NO_REGION if (@p x, @p y) is not an
-            acquired pixel or belongs to no region.
-  */
-  Size regionOf(UInt x, UInt y) const;
-
-  /**
-    @brief Acquired pixels belonging to a region, as indices into getPixels().
-    @param[in] id Region id.
-    @return Positions in getPixels() of the member pixels (use to index getPixels()).
-    @throws Exception::ElementNotFound if no region with that id exists.
-  */
-  std::vector<Size> getRegionPixels(Size id) const;
-
-  /**
-    @brief Spectrum indices of the acquired pixels belonging to a region.
-    @param[in] id Region id.
-    @return The spectrum_index values of the member pixels (use to index the bound MSExperiment).
-    @throws Exception::ElementNotFound if no region with that id exists.
-  */
-  std::vector<Size> getRegionSpectrumIndices(Size id) const;
+  MSImagingRegion makeRegion(std::span<const SpectrumIndex> spectra, Size id = 0, const std::string& name = "") const;
 
   private:
+    /// marks a raster cell without a pixel in raster_
+    static constexpr Size NO_PIXEL_ = std::numeric_limits<Size>::max();
+
     UInt width_ = 0;
     UInt height_ = 0;
     double pixel_size_x_ = -1.0;
     double pixel_size_y_ = -1.0;
     std::string pixel_size_unit_ = "unknown";
-    std::vector<Pixel> pixels_;
-    std::unordered_map<UInt64, Size> lookup_;
+    std::vector<Pixel> pixels_; ///< ascending spectrum index
+    std::vector<Size> raster_;  ///< width_ * height_ cells, row-major: the spectrum index of the cell's pixel, or NO_PIXEL_
     Int file_origin_x_ = 1; ///< file x coordinate of pixel column 0
     Int file_origin_y_ = 1; ///< file y coordinate of pixel row 0
     Int z_plane_ = 1;       ///< the file's z plane that the raster maps
 
-  static UInt64 packKey_(UInt x, UInt y);
-  std::vector<MSImagingRegion> regions_;
-  std::unordered_map<Size, Size> region_id_to_index_;
+    /// Allocates raster_ for width_ x height_ cells, all without a pixel.
+    void allocateRaster_();
 };
+
+namespace Internal
+{
+  /// The layout MSImagingGeometry::Pixel had with a Size spectrum index; the binding exposes the pixels as a NumPy struct array of it.
+  struct PixelWithSizeIndex
+  {
+    UInt x, y;
+    Size spectrum_index;
+  };
+} // namespace Internal
+
+static_assert(sizeof(MSImagingGeometry::Pixel) == sizeof(Internal::PixelWithSizeIndex)
+                && alignof(MSImagingGeometry::Pixel) == alignof(Internal::PixelWithSizeIndex)
+                && offsetof(MSImagingGeometry::Pixel, x) == offsetof(Internal::PixelWithSizeIndex, x)
+                && offsetof(MSImagingGeometry::Pixel, y) == offsetof(Internal::PixelWithSizeIndex, y)
+                && offsetof(MSImagingGeometry::Pixel, spectrum_index) == offsetof(Internal::PixelWithSizeIndex, spectrum_index),
+              "MSImagingGeometry::Pixel must keep the size and field offsets it has with a Size spectrum index");
 
 } // namespace OpenMS

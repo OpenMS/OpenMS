@@ -3,89 +3,92 @@
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Timo Sachsenberg $
-// $Authors: Timo Sachsenberg $
+// $Authors: Timo Sachsenberg, Patrick Boschmann $
 // --------------------------------------------------------------------------
 
 #include <OpenMS/IMAGING/IonImage.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
+
+#include <algorithm>
+#include <utility>
 
 namespace OpenMS
 {
 
-  IonImage::IonImage(UInt width, UInt height)
+  IonImage::IonImage(std::shared_ptr<const Internal::IonImageBlock> block, Size image) : block_(std::move(block)), image_(image)
   {
-    resize(width, height);
   }
 
-  void IonImage::resize(UInt width, UInt height)
+  IonImage IonImage::fromData(UInt width, UInt height, std::span<const double> values, std::span<const bool> mask, PeakWindow window)
   {
-    width_ = width;
-    height_ = height;
     const Size n = static_cast<Size>(width) * static_cast<Size>(height);
-    intensities_.assign(n, 0.0);
-    mask_.assign(n, false);
+    if (values.size() != n || mask.size() != n)
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "values and mask must have width * height elements",
+                                    "width=" + StringUtils::toStr(width) + ", height=" + StringUtils::toStr(height) + ", values="
+                                      + StringUtils::toStr(values.size()) + ", mask=" + StringUtils::toStr(mask.size()));
+    }
+    auto block = std::make_shared<Internal::IonImageBlock>();
+    block->width = width;
+    block->height = height;
+    block->windows = {window};
+    block->values.assign(values.begin(), values.end());
+    block->mask = std::make_unique<bool[]>(n);
+    std::ranges::copy(mask, block->mask.get());
+    return IonImage(std::move(block), 0);
   }
 
   UInt IonImage::getWidth() const
   {
-    return width_;
+    return block_ ? block_->width : 0;
   }
 
   UInt IonImage::getHeight() const
   {
-    return height_;
+    return block_ ? block_->height : 0;
   }
 
   bool IonImage::hasPixel(UInt x, UInt y) const
   {
-    if (x >= width_ || y >= height_) return false;
-    return mask_[linearIndex_(x, y)];
+    if (x >= getWidth() || y >= getHeight()) return false;
+    return getMask()[linearIndex_(x, y)];
   }
 
   double IonImage::getIntensity(UInt x, UInt y) const
   {
-    return intensities_[linearIndex_(x, y)];
+    return getData()[linearIndex_(x, y)];
   }
 
-  void IonImage::setIntensity(UInt x, UInt y, double intensity)
+  PeakWindow IonImage::getWindow() const
   {
-    const Size idx = linearIndex_(x, y);
-    intensities_[idx] = intensity;
-    mask_[idx] = true;
+    return block_ ? block_->windows[image_] : PeakWindow {};
   }
 
-  void IonImage::setMzRange(const RangeMZ& range)
+  std::span<const double> IonImage::getData() const&
   {
-    mz_range_ = range;
+    if (! block_) return {};
+    const Size n = static_cast<Size>(block_->width) * block_->height;
+    return std::span<const double>(block_->values).subspan(image_ * n, n);
   }
 
-  const RangeMZ& IonImage::getMzRange() const
+  std::span<const bool> IonImage::getMask() const&
   {
-    return mz_range_;
-  }
-
-  const std::vector<double>& IonImage::getData() const
-  {
-    return intensities_;
-  }
-
-  const std::vector<bool>& IonImage::getMask() const
-  {
-    return mask_;
+    if (! block_) return {};
+    return std::span<const bool>(block_->mask.get(), static_cast<Size>(block_->width) * block_->height);
   }
 
   Size IonImage::linearIndex_(UInt x, UInt y) const
   {
-    if (x >= width_ || y >= height_)
+    const UInt width = getWidth();
+    if (x >= width || y >= getHeight())
     {
-      const Size attempted = static_cast<Size>(y) * static_cast<Size>(width_ ? width_ : 1)
-                             + static_cast<Size>(x);
-      throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                     static_cast<SignedSize>(attempted),
-                                     intensities_.size());
+      const Size attempted = static_cast<Size>(y) * static_cast<Size>(width ? width : 1) + static_cast<Size>(x);
+      throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(attempted),
+                                     static_cast<Size>(width) * getHeight());
     }
-    return static_cast<Size>(y) * static_cast<Size>(width_) + static_cast<Size>(x);
+    return static_cast<Size>(y) * static_cast<Size>(width) + static_cast<Size>(x);
   }
 
 } // namespace OpenMS
