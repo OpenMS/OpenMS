@@ -12,6 +12,7 @@
 #include <OpenMS/METADATA/CVTerm.h>
 #include <OpenMS/CONCEPT/HashUtils.h>
 #include <map>
+#include <memory>
 
 namespace OpenMS
 {
@@ -89,9 +90,10 @@ namespace OpenMS
 
   private:
 
-    void createIfNotExists_(); 
+    /// returns the list, creating it first if necessary
+    CVTermList& list_();
 
-    CVTermList* cvt_ptr_;
+    std::unique_ptr<CVTermList> cvt_ptr_;
   };
 
 } // namespace OpenMS

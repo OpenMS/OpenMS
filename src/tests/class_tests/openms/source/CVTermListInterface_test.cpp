@@ -287,6 +287,33 @@ START_SECTION((CVTermListInterface& operator=(const CVTermListInterface &rhs)))
   CVTermListInterface cv_term_list3;
   cv_term_list3 = cv_term_list;
   TEST_TRUE(cv_term_list == cv_term_list3)
+
+  // both sides already hold a list: contents are replaced, not merged
+  CVTerm cv_term2("other_accession", "other_name", "my_cv_identifier_ref", "4.0", unit);
+  CVTermListInterface cv_term_list4;
+  cv_term_list4.addCVTerm(cv_term2);
+  cv_term_list4 = cv_term_list;
+  TEST_TRUE(cv_term_list == cv_term_list4)
+  TEST_EQUAL(cv_term_list4.hasCVTerm("other_accession"), false)
+  TEST_EQUAL(cv_term_list4.getCVTerms().size(), 1)
+
+  // rhs without a list resets the target
+  CVTermListInterface no_list;
+  no_list.setMetaValue("blubb", "blubber");
+  cv_term_list4 = no_list;
+  TEST_TRUE(cv_term_list4 == no_list)
+  TEST_EQUAL(cv_term_list4.empty(), true)
+
+  // self-assignment keeps the content
+  CVTermListInterface& self = cv_term_list3;
+  cv_term_list3 = self;
+  TEST_EQUAL(cv_term_list3.hasCVTerm("my_accession"), true)
+
+  // no list and an allocated but empty list compare unequal
+  CVTermListInterface empty_alloc;
+  empty_alloc.setCVTerms(std::vector<CVTerm>());
+  TEST_EQUAL(empty_alloc.empty(), true)
+  TEST_EQUAL(empty_alloc == CVTermListInterface(), false)
 }
 END_SECTION
 
@@ -311,6 +338,9 @@ START_SECTION((CVTermListInterface(CVTermListInterface &&rhs) noexcept))
   CVTermListInterface cv_term_list3(std::move(cv_term_list2));
   TEST_TRUE(orig == cv_term_list3)
   TEST_EQUAL(cv_term_list3.getCVTerms().size(), 1)
+  // moved-from object holds no list
+  TEST_EQUAL(cv_term_list2.empty(), true)
+  TEST_TRUE(cv_term_list2 == CVTermListInterface())
 }
 END_SECTION
 
