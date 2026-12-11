@@ -18,6 +18,9 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/ML/NNLS/NonNegativeLeastSquaresSolver.h>
+#include <OpenMS/CONCEPT/LogStream.h>
+
+#include <sstream>
 
 using namespace OpenMS;
 using namespace std;
@@ -403,6 +406,81 @@ START_SECTION(std::vector<Result> quantifyPairs(const MSExperiment& exp, const s
   TEST_EXCEPTION(Exception::InvalidValue, q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 5}}))
   TEST_EXCEPTION(Exception::InvalidValue, q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 0}}))
   TEST_EXCEPTION(Exception::InvalidValue, q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 99}}))
+
+  // nothing is logged per spectrum: an SPS-MS3 spectrum with one precursor per SPS ion (MSExperiment's
+  // getFirstProductSpectrum() warns about those), and an empty reporter scan (zero in every channel, no reporter ion
+  // statistics; the extractor would warn about it)
+  {
+    MSExperiment exp;
+    exp.addSpectrum(ms1("scan=1", 1.0));
+    exp.addSpectrum(ms2("scan=2", 2.0));
+    MSSpectrum sps = ms3("scan=3", "scan=2", 2.2, REPORTERS, tmt6);
+    for (double mz : {350.0, 400.0})
+    {
+      Precursor p;
+      p.setMZ(mz);
+      p.setMetaValue("spectrum_ref", "scan=2");
+      sps.getPrecursors().push_back(p);
+    }
+    exp.addSpectrum(sps);
+    exp.addSpectrum(ms2("scan=4", 3.0));
+    exp.addSpectrum(ms3("scan=5", "scan=4", 3.1, {}, tmt6)); // empty
+
+    IsobaricSpectrumQuantifier q(tmt6);
+    q.setParameters(withoutCorrection(q));
+    // the warnings of the quantification of @p ms2_index (a single spectrum: the first iteration of the parallel
+    // loop, i.e. on this thread, whose log stream is captured)
+    auto warnings = [&](Size ms2_index, IsobaricSpectrumQuantifier::Summary& summary)
+    {
+      OPENMS_LOG_WARN.flush();
+      OPENMS_LOG_WARN.rdbuf()->clearCache();
+      std::ostringstream captured;
+      OPENMS_LOG_WARN.insert(captured);
+      try
+      {
+        q.quantify(exp, {ms2_index}, &summary);
+      }
+      catch (...)
+      {
+        OPENMS_LOG_WARN.remove(captured);
+        throw;
+      }
+      OPENMS_LOG_WARN.flush(); // a line ending in '\n' waits in the buffer until then
+      OPENMS_LOG_WARN.remove(captured);
+      return captured.str();
+    };
+    IsobaricSpectrumQuantifier::Summary ignored;
+    TEST_EQUAL(warnings(1, ignored), "")
+    TEST_EQUAL(warnings(3, ignored), "")
+
+    IsobaricSpectrumQuantifier::Summary summary;
+    const auto results = q.quantify(exp, {1, 3}, &summary);
+    TEST_TRUE(results[0].status == Status::QUANTIFIED)
+    TEST_EQUAL(results[0].quant_index, 2)
+    TEST_REAL_SIMILAR(results[0].intensities[5], 6000.0)
+    TEST_TRUE(results[1].status == Status::QUANTIFIED)
+    TEST_EQUAL(results[1].quant_index, 4)
+    TEST_EQUAL(results[1].intensities.size(), 6)
+    TEST_REAL_SIMILAR(results[1].intensities[0], 0.0)
+    TEST_REAL_SIMILAR(results[1].intensities[5], 0.0)
+    TEST_EQUAL(summary.channel_qc.size(), 6)
+    TEST_REAL_SIMILAR(summary.channel_qc[5].mz_deltas[0], 0.0)
+    TEST_TRUE(std::isnan(summary.channel_qc[5].mz_deltas[1]))
+
+    // without a summary, the same results (no reporter ion statistics are collected)
+    const auto without = q.quantify(exp, {1, 3});
+    TEST_EQUAL(without.size(), 2)
+    for (Size i = 0; i < without.size(); ++i)
+    {
+      TEST_TRUE(without[i].status == results[i].status)
+      TEST_EQUAL(without[i].quant_index, results[i].quant_index)
+      TEST_EQUAL(without[i].intensities.size(), results[i].intensities.size())
+      for (Size channel = 0; channel < without[i].intensities.size(); ++channel)
+      {
+        TEST_REAL_SIMILAR(without[i].intensities[channel], results[i].intensities[channel])
+      }
+    }
+  }
 }
 END_SECTION
 

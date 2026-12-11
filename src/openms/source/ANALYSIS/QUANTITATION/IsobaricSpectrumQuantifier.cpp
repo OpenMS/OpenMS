@@ -255,7 +255,9 @@ namespace OpenMS
     }
     const Size n_channels = method_->getNumberOfChannels();
     const bool has_ms1 = std::any_of(exp.begin(), exp.end(), [](const MSSpectrum& s) { return s.getMSLevel() == 1; });
-    std::vector<ChannelQC> qc(n_channels);
+    // the reporter ion statistics only for a summary
+    const bool collect_qc = summary != nullptr;
+    std::vector<ChannelQC> qc(collect_qc ? n_channels : 0);
     for (ChannelQC& channel : qc)
     {
       channel.mz_deltas.assign(results.size(), std::numeric_limits<double>::quiet_NaN());
@@ -284,15 +286,20 @@ namespace OpenMS
 
       std::tie(result.quant_purity, result.id_purity) = purities_(quant_index, id_index, ms1_index, exp, from_ms3);
 
-      std::vector<std::pair<double, unsigned>> channel_qc(n_channels, std::make_pair(std::numeric_limits<double>::quiet_NaN(), 0));
-      std::vector<double> extracted = extractor_.extractSingleSpec(quant_index, exp, channel_qc);
-      for (Size channel = 0; channel < n_channels; ++channel)
+      // an empty reporter scan: zero in every channel, no reporter ion statistics (the extractor would log it)
+      std::vector<double> extracted(n_channels, 0.0);
+      if (!exp[quant_index].empty())
       {
-        qc[channel].mz_deltas[i] = channel_qc[channel].first;
-        if (channel_qc[channel].second > 1)
+        std::vector<std::pair<double, unsigned>> channel_qc(n_channels, std::make_pair(std::numeric_limits<double>::quiet_NaN(), 0));
+        extracted = extractor_.extractSingleSpec(quant_index, exp, channel_qc);
+        for (Size channel = 0; collect_qc && channel < n_channels; ++channel)
         {
-          #pragma omp atomic
-          qc[channel].signal_not_unique++;
+          qc[channel].mz_deltas[i] = channel_qc[channel].first;
+          if (channel_qc[channel].second > 1)
+          {
+            #pragma omp atomic
+            qc[channel].signal_not_unique++;
+          }
         }
       }
 
