@@ -204,16 +204,15 @@ Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std
   res.lambda_ = lambda_v;
 
   // number of p-values >= lambda (W) and pi0 for each lambda
-  std::vector<double> W;
-  W.reserve(ll);
-  std::vector<double> pi0s;
-  pi0s.reserve(ll);
-  for (double l : lambda_v)
+  std::vector<double> W(ll);
+  std::vector<double> pi0s(ll);
+  for (std::size_t i = 0; i < ll; ++i)
   {
+    const double l = lambda_v[i];
     double cnt = 0.0;
     for (double v : p) if (v >= l) cnt += 1.0;
-    W.push_back(cnt);
-    pi0s.push_back((cnt / static_cast<double>(m)) / (1.0 - l));
+    W[i] = cnt;
+    pi0s[i] = (cnt / static_cast<double>(m)) / (1.0 - l);
   }
 
   if (ll == 1)
