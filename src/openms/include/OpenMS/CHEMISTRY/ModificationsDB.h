@@ -20,7 +20,6 @@
 namespace OpenMS
 {
   // forward declarations
-  class ResidueModification;
   class Residue;
 
   /** @ingroup Chemistry
@@ -287,14 +286,17 @@ public:
 private:
 
     /// Copy constructor (disabled)
-    ModificationsDB(const ModificationsDB& residue_db);
+    ModificationsDB(const ModificationsDB&) = delete;
 
-    /** @name Assignment
-     */
-    //@{
-    /// Assignment operator
-    ModificationsDB & operator=(const ModificationsDB& aa);
-    //@}
+    /// Assignment operator (disabled)
+    ModificationsDB& operator=(const ModificationsDB&) = delete;
+
+    /// Does @p mod match @p residue (see residuesMatch_()) and @p term_spec (NUMBER_OF_TERM_SPECIFICITY matches any)?
+    bool siteMatches_(const char residue, ResidueModification::TermSpecificity term_spec, const ResidueModification* mod) const;
+
+    /// Modifications matching @p mass within @p max_error at @p residue / @p term_spec, in DB order or (stably) sorted by mass error
+    std::vector<const ResidueModification*> collectByDiffMonoMass_(double mass, double max_error, const std::string& residue,
+                                                                   ResidueModification::TermSpecificity term_spec, bool sort_by_error) const;
 
     /**
        @brief Add a new modification to ModificationsDB without checking if it was inside already.

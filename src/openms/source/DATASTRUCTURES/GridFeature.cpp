@@ -19,19 +19,14 @@ namespace OpenMS
                            Size feature_index) :
     feature_(feature),
     map_index_(map_index),
-    feature_index_(feature_index),
-    annotations_()
+    feature_index_(feature_index)
   {
-    const PeptideIdentificationList& peptides =
-      feature.getPeptideIdentifications();
-    for (PeptideIdentificationList::const_iterator pep_it =
-           peptides.begin(); pep_it != peptides.end(); ++pep_it)
+    for (const PeptideIdentification& pep : feature.getPeptideIdentifications())
     {
-      if (pep_it->getHits().empty())
+      if (!pep.getHits().empty()) // shouldn't be empty
       {
-        continue; // shouldn't be the case
+        annotations_.insert(pep.getHits()[0].getSequence());
       }
-      annotations_.insert(pep_it->getHits()[0].getSequence());
     }
   }
 
@@ -54,7 +49,7 @@ namespace OpenMS
 
   Int GridFeature::getID() const
   {
-    return (Int)feature_index_;
+    return static_cast<Int>(feature_index_);
   }
 
   const set<AASequence>& GridFeature::getAnnotations() const

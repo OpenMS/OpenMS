@@ -19,7 +19,7 @@ void RegularExpression::assign(const std::string& pattern)
 std::string RegularExpression::str() const
 { return impl_ ? impl_->expression.str() : std::string(); }
 bool RegularExpression::empty() const
-{ return ! impl_ || impl_->expression.empty(); }
+{ return ! impl_; } // impl_ only ever holds a successfully compiled pattern
 bool RegularExpression::search(const std::string& text, std::string* first_match) const
 {
   const boost::regex& expression = Internal::RegularExpressionAccess::get(*this);

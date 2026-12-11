@@ -9,22 +9,116 @@
 #include <OpenMS/DATASTRUCTURES/Param.h>
 
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
+
 #include <algorithm>
+#include <numeric>
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// An argument is an option if it starts with '-' and its second character is not a digit (so "-1" is a value)
+    bool isOption(const std::string& arg)
+    {
+      return arg.size() >= 2 && arg[0] == '-' && (arg[1] < '0' || arg[1] > '9');
+    }
+
+    bool isStringType(ParamValue::ValueType t)
+    {
+      return t == ParamValue::STRING_VALUE || t == ParamValue::STRING_LIST;
+    }
+
+    bool isIntType(ParamValue::ValueType t)
+    {
+      return t == ParamValue::INT_VALUE || t == ParamValue::INT_LIST;
+    }
+
+    bool isDoubleType(ParamValue::ValueType t)
+    {
+      return t == ParamValue::DOUBLE_VALUE || t == ParamValue::DOUBLE_LIST;
+    }
+
+    /// Human-readable type name used in error messages
+    std::string typeName(ParamValue::ValueType t)
+    {
+      switch (t)
+      {
+        case ParamValue::STRING_VALUE: return "string";
+        case ParamValue::STRING_LIST: return "string list";
+        case ParamValue::EMPTY_VALUE: return "empty";
+        case ParamValue::INT_VALUE: return "integer";
+        case ParamValue::INT_LIST: return "integer list";
+        case ParamValue::DOUBLE_VALUE: return "float";
+        case ParamValue::DOUBLE_LIST: return "float list";
+      }
+      return "";
+    }
+
+    /// Returns @p prefix with a trailing ':' appended, unless it is empty or already ends with one
+    std::string sectionPrefix(std::string prefix)
+    {
+      if (!prefix.empty())
+      {
+        StringUtils::ensureLastChar(prefix, ':');
+      }
+      return prefix;
+    }
+
+    /// Everything up to and including the last ':' of @p name ("" if there is none)
+    std::string parentPrefix(const std::string& name)
+    {
+      size_t pos = name.rfind(':');
+      return pos == std::string::npos ? std::string() : name.substr(0, pos + 1);
+    }
+
+    /**
+      Walks @p path (e.g. "a:b:leaf") down from @p node, creating missing subnodes.
+      Returns the node that holds the leaf; @p path is reduced to the leaf name.
+    */
+    Param::ParamNode* descendCreating(Param::ParamNode* node, std::string& path)
+    {
+      for (size_t pos = path.find(':'); pos != std::string::npos; pos = path.find(':'))
+      {
+        std::string local_name = path.substr(0, pos);
+        Param::ParamNode::NodeIterator it = node->findNode(local_name);
+        if (it != node->nodes.end())
+        {
+          node = &(*it);
+        }
+        else
+        {
+          node->nodes.emplace_back(local_name, "");
+          node = &(node->nodes.back());
+        }
+        path.erase(0, pos + 1);
+      }
+      return node;
+    }
+
+    /// Appends @p arg to the string list stored at @p key, creating the entry if needed
+    void appendToStringList(Param::ParamNode& root, const std::string& key, const std::string& arg)
+    {
+      Param::ParamEntry* entry = root.findEntryRecursive(key);
+      if (entry == nullptr)
+      {
+        root.insert(Param::ParamEntry("", std::vector<std::string>{arg}, ""), key);
+      }
+      else
+      {
+        std::vector<std::string> sl = entry->value;
+        sl.push_back(arg);
+        entry->value = sl;
+      }
+    }
+  } // namespace
 
   //********************************* ParamEntry **************************************
   Param::ParamEntry::ParamEntry() :
-    name(),
-    description(),
-    value(),
-    tags(),
     min_float(-std::numeric_limits<double>::max()),
     max_float(std::numeric_limits<double>::max()),
     min_int(-std::numeric_limits<int>::max()),
-    max_int(std::numeric_limits<int>::max()),
-    valid_strings()
+    max_int(std::numeric_limits<int>::max())
   {
   }
 
@@ -32,18 +126,12 @@ namespace OpenMS
     name(n),
     description(d),
     value(v),
-    tags(),
+    tags(t.begin(), t.end()),
     min_float(-std::numeric_limits<double>::max()),
     max_float(std::numeric_limits<double>::max()),
     min_int(-std::numeric_limits<int>::max()),
-    max_int(std::numeric_limits<int>::max()),
-    valid_strings()
+    max_int(std::numeric_limits<int>::max())
   {
-    //add tags
-    for (size_t i = 0; i < t.size(); ++i)
-    {
-      tags.insert(t[i]);
-    }
     //check name
     if (name.contains(':'))
     {
@@ -55,114 +143,74 @@ namespace OpenMS
 
   bool Param::ParamEntry::isValid(std::string& message) const
   {
-    if (value.valueType() == ParamValue::STRING_VALUE)
+    const auto invalid_string = [&](const std::string& str_value)
     {
-      if (!valid_strings.empty())
+      message = "Invalid string parameter value '" + str_value + "' for parameter '" + name + "' given! Valid values are: '" + StringUtils::concatenate(valid_strings, ",") + "'.";
+      return false;
+    };
+    const auto is_valid_string = [&](const auto& str_value)
+    {
+      return std::find(valid_strings.begin(), valid_strings.end(), str_value) != valid_strings.end();
+    };
+    const auto check_int = [&](int v)
+    {
+      if ((min_int != -std::numeric_limits<int>::max() && v < min_int) || (max_int != std::numeric_limits<int>::max() && v > max_int))
       {
-        bool ok = false;
-        if (std::find(valid_strings.begin(), valid_strings.end(), value) != valid_strings.end())
-        {
-          ok = true;
-        }
-        else if (std::find(tags.begin(), tags.end(), "input file") != tags.end() 
-          || std::find(tags.begin(), tags.end(), "output file") != tags.end()
-          || std::find(tags.begin(), tags.end(), "output prefix") != tags.end())
-        {
-          //do not check restrictions on file names for now
-          ok = true;
-        }
-
-        if (!ok)
-        {
-          std::string valid = valid_strings.front();
-          for (auto it = valid_strings.begin() + 1, end = valid_strings.end(); it != end; ++it) {
-              valid += "," + *it;
-          }
-          message = "Invalid string parameter value '" + value.toString() + "' for parameter '" + name + "' given! Valid values are: '" + valid + "'.";
-          return false;
-        }
+        message = "Invalid integer parameter value '" + std::to_string(v) + "' for parameter '" + name + "' given! The valid range is: [" + std::to_string(min_int) + ":" + std::to_string(max_int) + "].";
+        return false;
       }
-    }
-    else if (value.valueType() == ParamValue::STRING_LIST)
+      return true;
+    };
+    const auto check_double = [&](double v)
     {
-      std::string str_value;
-      std::vector<std::string> ls_value = value;
-      for (size_t i = 0; i < ls_value.size(); ++i)
+      if ((min_float != -std::numeric_limits<double>::max() && v < min_float) || (max_float != std::numeric_limits<double>::max() && v > max_float))
       {
-        str_value = ls_value[i];
+        message = "Invalid double parameter value '" + std::to_string(v) + "' for parameter '" + name + "' given! The valid range is: [" + std::to_string(min_float) + ":" + std::to_string(max_float) + "].";
+        return false;
+      }
+      return true;
+    };
+    // do not check restrictions on file names for now
+    const bool is_file = tags.count("input file") || tags.count("output file");
 
-        if (!valid_strings.empty())
+    switch (value.valueType())
+    {
+      case ParamValue::STRING_VALUE:
+        if (!valid_strings.empty() && !is_valid_string(value) && !is_file && !tags.count("output prefix"))
         {
-          bool ok = false;
-          if (std::find(valid_strings.begin(), valid_strings.end(), str_value) != valid_strings.end())
+          return invalid_string(value.toString());
+        }
+        return true;
+      case ParamValue::STRING_LIST:
+        if (!valid_strings.empty() && !is_file)
+        {
+          const std::vector<std::string> ls_value = value;
+          for (const std::string& str_value : ls_value)
           {
-            ok = true;
-          }
-          else if (std::find(tags.begin(), tags.end(), "input file") != tags.end() 
-            || std::find(tags.begin(), tags.end(), "output file") != tags.end())
-          {
-            //do not check restrictions on file names for now
-            ok = true;
-          }
-
-          if (!ok)
-          {
-            std::string valid = valid_strings.front();
-            for (auto it = valid_strings.begin() + 1, end = valid_strings.end(); it != end; ++it) {
-                valid += "," + *it;
+            if (!is_valid_string(str_value))
+            {
+              return invalid_string(str_value);
             }
-            message = "Invalid string parameter value '" + str_value + "' for parameter '" + name + "' given! Valid values are: '" + valid + "'.";
-            return false;
           }
         }
-      }
-    }
-    else if (value.valueType() == ParamValue::INT_VALUE)
-    {
-      int tmp = value;
-      if ((min_int != -std::numeric_limits<int>::max() && tmp < min_int) || (max_int != std::numeric_limits<int>::max() && tmp > max_int))
+        return true;
+      case ParamValue::INT_VALUE:
+        return check_int(value);
+      case ParamValue::INT_LIST:
       {
-        message = "Invalid integer parameter value '" + std::to_string(tmp) + "' for parameter '" + name + "' given! The valid range is: [" + std::to_string(min_int) + ":" + std::to_string(max_int) + "].";
-        return false;
+        const std::vector<int> ls_value = value;
+        return std::all_of(ls_value.begin(), ls_value.end(), check_int);
       }
-    }
-    else if (value.valueType() == ParamValue::INT_LIST)
-    {
-      int int_value;
-      std::vector<int> ls_value = value;
-      for (size_t i = 0; i < ls_value.size(); ++i)
+      case ParamValue::DOUBLE_VALUE:
+        return check_double(value);
+      case ParamValue::DOUBLE_LIST:
       {
-        int_value = ls_value[i];
-        if ((min_int != -std::numeric_limits<int>::max() && int_value < min_int) || (max_int != std::numeric_limits<int>::max() && int_value > max_int))
-        {
-          message = "Invalid integer parameter value '" + std::to_string(int_value) + "' for parameter '" + name + "' given! The valid range is: [" + std::to_string(min_int) + ":" + std::to_string(max_int) + "].";
-          return false;
-        }
+        const std::vector<double> ls_value = value;
+        return std::all_of(ls_value.begin(), ls_value.end(), check_double);
       }
+      default:
+        return true;
     }
-    else if (value.valueType() == ParamValue::DOUBLE_VALUE)
-    {
-      double tmp = value;
-      if ((min_float != -std::numeric_limits<double>::max() && tmp < min_float) || (max_float != std::numeric_limits<double>::max() && tmp > max_float))
-      {
-        message = "Invalid double parameter value '" + std::to_string(tmp) + "' for parameter '" + name + "' given! The valid range is: [" + std::to_string(min_float)+ ":" + std::to_string(max_float) + "].";
-        return false;
-      }
-    }
-    else if (value.valueType() == ParamValue::DOUBLE_LIST)
-    {
-      std::vector<double> ls_value = value;
-      for (size_t i = 0; i < ls_value.size(); ++i)
-      {
-        double dou_value = ls_value[i];
-        if ((min_float != -std::numeric_limits<double>::max() && dou_value < min_float) || (max_float != std::numeric_limits<double>::max() && dou_value > max_float))
-        {
-          message = "Invalid double parameter value '" + std::to_string(dou_value) + "' for parameter '" + name + "' given! The valid range is: [" + std::to_string(min_float) + ":" + std::to_string(max_float) + "].";
-          return false;
-        }
-      }
-    }
-    return true;
   }
 
   bool Param::ParamEntry::isBool() const
@@ -181,19 +229,11 @@ namespace OpenMS
   }
 
   //********************************* ParamNode **************************************
-  Param::ParamNode::ParamNode() :
-    name(),
-    description(),
-    entries(),
-    nodes()
-  {
-  }
+  Param::ParamNode::ParamNode() = default;
 
   Param::ParamNode::ParamNode(const std::string& n, const std::string& d) :
     name(n),
-    description(d),
-    entries(),
-    nodes()
+    description(d)
   {
       if (name.contains(':'))
       {
@@ -230,66 +270,34 @@ namespace OpenMS
 
   Param::ParamNode::EntryIterator Param::ParamNode::findEntry(const std::string& local_name)
   {
-    for (EntryIterator it = entries.begin(); it != entries.end(); ++it)
-    {
-      if (it->name == local_name)
-      {
-        return it;
-      }
-    }
-    return entries.end();
+    return std::find_if(entries.begin(), entries.end(), [&](const ParamEntry& e) { return e.name == local_name; });
   }
 
   Param::ParamNode::NodeIterator Param::ParamNode::findNode(const std::string& local_name)
   {
-    for (NodeIterator it = nodes.begin(); it != nodes.end(); ++it)
-    {
-      if (it->name == local_name)
-      {
-        return it;
-      }
-    }
-    return nodes.end();
+    return std::find_if(nodes.begin(), nodes.end(), [&](const ParamNode& n) { return n.name == local_name; });
   }
 
   Param::ParamNode* Param::ParamNode::findParentOf(const std::string& local_name)
   {
-    //cout << "findParentOf nodename: " << this->name << " - nodes: " << this->nodes.size() << " - find: "<< name << '\n';
-    if (local_name.contains(':')) //several subnodes to browse through
+    size_t pos = local_name.find(':');
+    if (pos != std::string::npos) //several subnodes to browse through
     {
-        size_t pos = local_name.find(':');
-        std::string prefix = StringUtils::substr(local_name, 0, pos);
-
-        //cout << " - Prefix: '" << prefix << "'\n";
-        NodeIterator it = findNode(prefix);
-        if (it == nodes.end()) //subnode not found
-        {
-          return nullptr;
-        }
-        //recursively call findNode for the rest of the path
-        std::string new_name = StringUtils::substr(local_name, it->name.size() + 1);
-        //cout << " - Next name: '" << new_name << "'\n";
-        return it->findParentOf(new_name);
-    }
-    else // we are in the right child
-    {
-        //check if a node or entry prefix match
-        for (size_t i = 0; i < nodes.size(); ++i)
-        {
-            if (nodes[i].name.compare(0, local_name.size(), local_name) == 0)
-            {
-              return this;
-            }
-        }
-        for (size_t i = 0; i < entries.size(); ++i)
-        {
-            if (entries[i].name.compare(0, local_name.size(), local_name) == 0)
-            {
-            return this;
-            }
-        }
+      NodeIterator it = findNode(local_name.substr(0, pos));
+      if (it == nodes.end()) //subnode not found
+      {
         return nullptr;
+      }
+      //recursively call findParentOf for the rest of the path
+      return it->findParentOf(local_name.substr(pos + 1));
     }
+    // we are in the right child: check if a node or entry prefix matches
+    const auto name_starts_with = [&](const auto& child) { return StringUtils::hasPrefix(child.name, local_name); };
+    if (std::any_of(nodes.begin(), nodes.end(), name_starts_with) || std::any_of(entries.begin(), entries.end(), name_starts_with))
+    {
+      return this;
+    }
+    return nullptr;
   }
 
   Param::ParamEntry* Param::ParamNode::findEntryRecursive(const std::string& local_name)
@@ -311,33 +319,12 @@ namespace OpenMS
 
   void Param::ParamNode::insert(const ParamNode& node, const std::string& prefix)
   {
-    //std::cerr << "INSERT NODE  " << node.name << " (" << prefix << ")\n";
     std::string prefix2 = prefix + node.name;
-
-    ParamNode* insert_node = this;
-    while (prefix2.contains(':'))
-    {
-      size_t pos = prefix2.find(':');
-      std::string local_name = StringUtils::substr(prefix2, 0, pos);
-      //check if the node already exists
-      NodeIterator it = insert_node->findNode(local_name);
-      if (it != insert_node->nodes.end()) //exists
-      {
-        insert_node = &(*it);
-      }
-      else //create it
-      {
-        insert_node->nodes.emplace_back(local_name, "");
-        insert_node = &(insert_node->nodes.back());
-        //std::cerr << " - Created new node: " << insert_node->name << '\n';
-      }
-      //remove prefix
-      prefix2 = StringUtils::substr(prefix2, local_name.size() + 1);
-    }
+    ParamNode* insert_node = descendCreating(this, prefix2);
 
     // check if the node exists as ParamEntry
-    EntryIterator entry_it = insert_node->findEntry(prefix2);
-    if (entry_it != insert_node->entries.end()) {
+    if (insert_node->findEntry(prefix2) != insert_node->entries.end())
+    {
       std::string message = "Duplicate option \""
                             + prefix
                             + "\" into \""
@@ -350,13 +337,13 @@ namespace OpenMS
     NodeIterator it = insert_node->findNode(prefix2);
     if (it != insert_node->nodes.end()) //append nodes and entries
     {
-      for (ConstNodeIterator it2 = node.nodes.begin(); it2 != node.nodes.end(); ++it2)
+      for (const ParamNode& child : node.nodes)
       {
-        it->insert(*it2);
+        it->insert(child);
       }
-      for (ConstEntryIterator it2 = node.entries.begin(); it2 != node.entries.end(); ++it2)
+      for (const ParamEntry& entry : node.entries)
       {
-        it->insert(*it2);
+        it->insert(entry);
       }
       if (it->description.empty() || !node.description.empty()) //replace description if not empty in new node
       {
@@ -365,44 +352,18 @@ namespace OpenMS
     }
     else //insert it
     {
-      Param::ParamNode tmp(node);
-      tmp.name = prefix2;
-      insert_node->nodes.push_back(tmp);
+      insert_node->nodes.push_back(node);
+      insert_node->nodes.back().name = prefix2;
     }
   }
 
   void Param::ParamNode::insert(const ParamEntry& entry, const std::string& prefix)
   {
-    //std::cerr << "INSERT ENTRY " << entry.name << " (" << prefix << ")\n";
     std::string prefix2 = prefix + entry.name;
-    //std::cerr << " - inserting: " << prefix2 << '\n';
-
-    ParamNode* insert_node = this;
-    while (prefix2.contains(':'))
-    {
-      size_t pos = prefix2.find(':');
-      std::string local_name = StringUtils::substr(prefix2, 0, pos);
-      //std::cerr << " - looking for node: " << name << '\n';
-      //look up if the node already exists
-      NodeIterator it = insert_node->findNode(local_name);
-      if (it != insert_node->nodes.end()) //exists
-      {
-        insert_node = &(*it);
-      }
-      else //create it
-      {
-        insert_node->nodes.emplace_back(local_name, "");
-        insert_node = &(insert_node->nodes.back());
-        //std::cerr << " - Created new node: " << insert_node->name << '\n';
-      }
-      //remove prefix
-      prefix2 = StringUtils::substr(prefix2, local_name.size() + 1);
-      //std::cerr << " - new prefix: " << prefix2 << '\n';
-    }
+    ParamNode* insert_node = descendCreating(this, prefix2);
 
     // check if the entry exists as ParamNode
-    NodeIterator node_it = insert_node->findNode(prefix2);
-    if (node_it != insert_node->nodes.end())
+    if (insert_node->findNode(prefix2) != insert_node->nodes.end())
     {
       std::string message = "Duplicate option \""
                             + prefix
@@ -413,7 +374,6 @@ namespace OpenMS
     }
 
     //check if the entry already exists
-    //std::cerr << " - final entry name: " << prefix2 << '\n';
     EntryIterator it = insert_node->findEntry(prefix2);
     if (it != insert_node->entries.end()) //overwrite entry
     {
@@ -426,20 +386,14 @@ namespace OpenMS
     }
     else //insert it
     {
-      Param::ParamEntry tmp(entry);
-      tmp.name = prefix2;
-      insert_node->entries.push_back(tmp);
+      insert_node->entries.push_back(entry);
+      insert_node->entries.back().name = prefix2;
     }
   }
 
   size_t Param::ParamNode::size() const
   {
-    size_t subnode_size = 0;
-    for (std::vector<ParamNode>::const_iterator it = nodes.begin(); it != nodes.end(); ++it)
-    {
-      subnode_size += it->size();
-    }
-    return entries.size() + subnode_size;
+    return std::accumulate(nodes.begin(), nodes.end(), entries.size(), [](size_t sum, const ParamNode& node) { return sum + node.size(); });
   }
 
   std::string Param::ParamNode::suffix(const std::string& key) const
@@ -482,17 +436,14 @@ namespace OpenMS
   {
     ParamEntry& entry = getEntry_(key);
     //check if correct parameter type
-    if (entry.value.valueType() != ParamValue::STRING_VALUE && entry.value.valueType() != ParamValue::STRING_LIST)
+    if (!isStringType(entry.value.valueType()))
     {
       throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, key);
     }
     //check for commas
-    for (size_t i = 0; i < strings.size(); ++i)
+    if (std::any_of(strings.begin(), strings.end(), [](const std::string& s) { return s.contains(','); }))
     {
-      if (strings[i].contains(','))
-      {
-        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Comma characters in Param string restrictions are not allowed!");
-      }
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Comma characters in Param string restrictions are not allowed!");
     }
     entry.valid_strings = strings;
   }
@@ -501,7 +452,7 @@ namespace OpenMS
   {
     ParamEntry& entry = getEntry_(key);
     // check if correct parameter type
-    if (entry.value.valueType() != ParamValue::STRING_VALUE && entry.value.valueType() != ParamValue::STRING_LIST)
+    if (!isStringType(entry.value.valueType()))
     {
       throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, key);
     }
@@ -511,7 +462,7 @@ namespace OpenMS
   void Param::setMinInt(const std::string& key, int min)
   {
     ParamEntry& entry = getEntry_(key);
-    if (entry.value.valueType() != ParamValue::INT_VALUE && entry.value.valueType() != ParamValue::INT_LIST)
+    if (!isIntType(entry.value.valueType()))
     {
       throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, key);
     }
@@ -521,7 +472,7 @@ namespace OpenMS
   void Param::setMaxInt(const std::string& key, int max)
   {
     ParamEntry& entry = getEntry_(key);
-    if (entry.value.valueType() != ParamValue::INT_VALUE && entry.value.valueType() != ParamValue::INT_LIST)
+    if (!isIntType(entry.value.valueType()))
     {
       throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, key);
     }
@@ -531,7 +482,7 @@ namespace OpenMS
   void Param::setMinFloat(const std::string& key, double min)
   {
     ParamEntry& entry = getEntry_(key);
-    if (entry.value.valueType() != ParamValue::DOUBLE_VALUE && entry.value.valueType() != ParamValue::DOUBLE_LIST)
+    if (!isDoubleType(entry.value.valueType()))
     {
       throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, key);
     }
@@ -541,7 +492,7 @@ namespace OpenMS
   void Param::setMaxFloat(const std::string& key, double max)
   {
     ParamEntry& entry = getEntry_(key);
-    if (entry.value.valueType() != ParamValue::DOUBLE_VALUE && entry.value.valueType() != ParamValue::DOUBLE_LIST)
+    if (!isDoubleType(entry.value.valueType()))
     {
       throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, key);
     }
@@ -576,86 +527,61 @@ namespace OpenMS
 
   void Param::insert(const std::string& prefix, const Param& param)
   {
-    //std::cerr << "INSERT PARAM (" << prefix << ")\n";
-    for (Param::ParamNode::NodeIterator it = param.root_.nodes.begin(); it != param.root_.nodes.end(); ++it)
+    if (&param == this)
     {
-      root_.insert(*it, prefix);
+      // inserting into root_ while iterating over it would invalidate the iterators: insert a copy
+      const Param copy(param);
+      insert(prefix, copy);
+      return;
     }
-    for (Param::ParamNode::EntryIterator it = param.root_.entries.begin(); it != param.root_.entries.end(); ++it)
+    for (const ParamNode& node : param.root_.nodes)
     {
-      root_.insert(*it, prefix);
+      root_.insert(node, prefix);
+    }
+    for (const ParamEntry& entry : param.root_.entries)
+    {
+      root_.insert(entry, prefix);
     }
   }
 
   void Param::setDefaults(const Param& defaults, const std::string& prefix, bool showMessage)
   {
-    std::string prefix2 = prefix;
-    if (!prefix2.empty())
-    {
-      if (prefix2.back() != ':')
-      {
-        prefix2 += ':';
-      }
-    }
+    const std::string prefix2 = sectionPrefix(prefix);
 
     std::string pathname;
     for (Param::ParamIterator it = defaults.begin(); it != defaults.end(); ++it)
     {
-      if (!exists(prefix2 + it.getName()))
+      const std::string name = prefix2 + it.getName();
+      ParamEntry* existing = root_.findEntryRecursive(name);
+      if (existing == nullptr)
       {
         if (showMessage)
-          OPENMS_LOG_WARN << "Setting " << prefix2 + it.getName() << " to " << it->value << '\n';
-        std::string name = prefix2 + it.getName();
-        root_.insert(ParamEntry("", it->value, it->description), name);
-        //copy tags
-        for (std::set<std::string>::const_iterator tag_it = it->tags.begin(); tag_it != it->tags.end(); ++tag_it)
-        {
-          addTag(name, *tag_it);
-        }
-        //copy restrictions
-        if (it->value.valueType() == ParamValue::STRING_VALUE || it->value.valueType() == ParamValue::STRING_LIST)
-        {
-          setValidStrings(name, it->valid_strings);
-        }
-        else if (it->value.valueType() == ParamValue::INT_VALUE || it->value.valueType() == ParamValue::INT_LIST)
-        {
-          setMinInt(name, it->min_int);
-          setMaxInt(name, it->max_int);
-        }
-        else if (it->value.valueType() == ParamValue::DOUBLE_VALUE || it->value.valueType() == ParamValue::DOUBLE_LIST)
-        {
-          setMinFloat(name, it->min_float);
-          setMaxFloat(name, it->max_float);
-        }
+          OPENMS_LOG_WARN << "Setting " << name << " to " << it->value << '\n';
+        // the default's value, description, tags and restrictions in one insert (one path walk instead of one per
+        // tag and restriction; restrictions of another value type are never set, so copying them changes nothing)
+        ParamEntry entry(*it);
+        entry.name.clear();
+        root_.insert(entry, name);
       }
-      else
+      else if (isStringType(existing->value.valueType()) && isStringType(it->value.valueType()))
       {
         // An existing string entry takes the defaults' string restrictions: the defaults
         // describe what the parameter is, checkDefaults() validates against them anyway,
         // and a Param built by hand (e.g. in pyOpenMS) otherwise keeps restrictions that
         // contradict them -- or none at all -- for good. Values are left untouched.
-        ParamEntry& entry = getEntry_(prefix2 + it.getName());
-        const auto is_stringy = [](ParamValue::ValueType t)
-        {
-          return t == ParamValue::STRING_VALUE || t == ParamValue::STRING_LIST;
-        };
-        if (is_stringy(entry.value.valueType()) && is_stringy(it->value.valueType()))
-        {
-          entry.valid_strings = it->valid_strings;
-        }
+        existing->valid_strings = it->valid_strings;
       }
 
       //copy section descriptions
-      const std::vector<ParamIterator::TraceInfo>& trace = it.getTrace();
-      for (std::vector<ParamIterator::TraceInfo>::const_iterator it2 = trace.begin(); it2 != trace.end(); ++it2)
+      for (const ParamIterator::TraceInfo& trace : it.getTrace())
       {
-        if (it2->opened)
+        if (trace.opened)
         {
-          pathname += it2->name + ":";
+          pathname += trace.name + ":";
         }
         else
         {
-          pathname.resize(pathname.size() - it2->name.size() - 1);
+          pathname.resize(pathname.size() - trace.name.size() - 1);
         }
         std::string real_pathname = StringUtils::substr(pathname, 0, pathname.length() - 1); //remove ':' at the end
         if (!real_pathname.empty())
@@ -664,8 +590,6 @@ namespace OpenMS
           const std::string& description_new = defaults.getSectionDescription(real_pathname);
           if (description_old.empty())
           {
-            //std::cerr << "## Setting description of " << prefix+real_pathname << " to"<< '\n';
-            //std::cerr << "## " << description_new << '\n';
             setSectionDescription(prefix2 + real_pathname, description_new);
           }
         }
@@ -676,7 +600,7 @@ namespace OpenMS
   void Param::remove(const std::string& key)
   {
     std::string keyname = key;
-    if (!key.empty() && key.back() == ':') // delete section
+    if (StringUtils::hasSuffix(key, ':')) // delete section
     {
       keyname = StringUtils::substr(key, 0, key.length() - 1);
 
@@ -718,12 +642,13 @@ namespace OpenMS
 
   void Param::removeAll(const std::string& prefix)
   {
-    if (!prefix.empty() && prefix.back() == ':')//we have to delete one node only (and its subnodes)
+    if (StringUtils::hasSuffix(prefix, ':'))//we have to delete one node only (and its subnodes)
     {
-      ParamNode* node = root_.findParentOf(StringUtils::substr(prefix, 0, prefix.length() - 1));
+      const std::string section = StringUtils::substr(prefix, 0, prefix.length() - 1);
+      ParamNode* node = root_.findParentOf(section);
       if (node != nullptr)
       {
-        Param::ParamNode::NodeIterator it = node->findNode(node->suffix(StringUtils::substr(prefix, 0, prefix.length() - 1)));
+        Param::ParamNode::NodeIterator it = node->findNode(node->suffix(section));
         if (it != node->nodes.end())
         {
           std::string name = it->name;
@@ -745,22 +670,22 @@ namespace OpenMS
 
         for (Param::ParamNode::NodeIterator it = node->nodes.begin(); it != node->nodes.end(); /*do nothing*/)
         {
-          if (it->name.compare(0, suffix.length(), suffix) == 0)
+          if (StringUtils::hasPrefix(it->name, suffix))
           {
             it = node->nodes.erase(it);
           }
-          else if (it != node->nodes.end())
+          else
           {
             ++it;
           }
         }
         for (Param::ParamNode::EntryIterator it = node->entries.begin(); it != node->entries.end(); /*do nothing*/)
         {
-          if (it->name.compare(0, suffix.size(), suffix) == 0)
+          if (StringUtils::hasPrefix(it->name, suffix))
           {
             it = node->entries.erase(it);
           }
-          else if (it != node->entries.end())
+          else
           {
             ++it;
           }
@@ -817,7 +742,7 @@ namespace OpenMS
       return Param();
     }
     //we have to copy this node only
-    if (!prefix.empty() && prefix.back() == ':')
+    if (StringUtils::hasSuffix(prefix, ':'))
     {
       if (remove_prefix)
       {
@@ -833,7 +758,7 @@ namespace OpenMS
       std::string suffix = node->suffix(prefix);
       for (Param::ParamNode::NodeIterator it = node->nodes.begin(); it != node->nodes.end(); ++it)
       {
-        if (it->name.compare(0, suffix.size(), suffix) == 0)
+        if (StringUtils::hasPrefix(it->name, suffix))
         {
           if (remove_prefix)
           {
@@ -849,7 +774,7 @@ namespace OpenMS
       }
       for (Param::ParamNode::EntryIterator it = node->entries.begin(); it != node->entries.end(); ++it)
       {
-        if (it->name.compare(0, suffix.size(), suffix) == 0)
+        if (StringUtils::hasPrefix(it->name, suffix))
         {
           if (remove_prefix)
           {
@@ -870,16 +795,7 @@ namespace OpenMS
 
   void Param::parseCommandLine(const int argc, const char** argv, const std::string& prefix)
   {
-    //determine prefix
-    std::string prefix2 = prefix;
-    if (!prefix2.empty())
-    {
-      //StringUtils::ensureLastChar(prefix2, ':');
-      if (prefix2.back() != ':')
-      {
-        prefix2.append(1, ':');
-      }
-    }
+    const std::string prefix2 = sectionPrefix(prefix);
 
     //parse arguments
     std::string arg, arg1;
@@ -893,18 +809,8 @@ namespace OpenMS
         arg1 = argv[i + 1];
       }
 
-      //it is a option when it starts with a '-' and the second character is not a number
-      bool arg_is_option = false;
-      if (arg.size() >= 2 && arg[0] == '-' && arg[1] != '0' && arg[1] != '1' && arg[1] != '2' && arg[1] != '3' && arg[1] != '4' && arg[1] != '5' && arg[1] != '6' && arg[1] != '7' && arg[1] != '8' && arg[1] != '9')
-      {
-        arg_is_option = true;
-      }
-      bool arg1_is_option = false;
-      if (arg1.size() >= 2 && arg1[0] == '-' && arg1[1] != '0' && arg1[1] != '1' && arg1[1] != '2' && arg1[1] != '3' && arg1[1] != '4' && arg1[1] != '5' && arg1[1] != '6' && arg1[1] != '7' && arg1[1] != '8' && arg1[1] != '9')
-      {
-        arg1_is_option = true;
-      }
-      //cout << "Parse: '"<< arg << "' '" << arg1 << "'\n";
+      const bool arg_is_option = isOption(arg);
+      const bool arg1_is_option = isOption(arg1);
 
       //flag (option without text argument)
       if (arg_is_option && arg1_is_option)
@@ -920,31 +826,13 @@ namespace OpenMS
       //just text arguments (not preceded by an option)
       else
       {
-
-        ParamEntry* misc_entry = root_.findEntryRecursive(prefix2 + "misc");
-        if (misc_entry == nullptr)
-        {
-          std::vector<std::string> sl;
-          sl.push_back(arg);
-          // create "misc"-Node:
-          root_.insert(ParamEntry("misc", sl, ""), prefix2);
-        }
-        else
-        {
-          std::vector<std::string> sl = misc_entry->value;
-          sl.push_back(arg);
-          misc_entry->value = sl;
-        }
+        appendToStringList(root_, prefix2 + "misc", arg);
       }
     }
   }
 
   void Param::parseCommandLine(const int argc, const char** argv, const std::map<std::string, std::string>& options_with_one_argument, const std::map<std::string, std::string>& options_without_argument, const std::map<std::string, std::string>& options_with_multiple_argument, const std::string& misc, const std::string& unknown)
   {
-    //determine misc key
-    
-    //determine unknown key
-    
     //parse arguments
     std::string arg, arg1;
     for (int i = 1; i < argc; ++i)
@@ -957,17 +845,8 @@ namespace OpenMS
         arg1 = argv[i + 1];
       }
 
-      //it is a option when it starts with a '-' and the second character is not a number
-      bool arg_is_option = false;
-      if (arg.size() >= 2 && arg[0] == '-' && arg[1] != '0' && arg[1] != '1' && arg[1] != '2' && arg[1] != '3' && arg[1] != '4' && arg[1] != '5' && arg[1] != '6' && arg[1] != '7' && arg[1] != '8' && arg[1] != '9')
-      {
-        arg_is_option = true;
-      }
-      bool arg1_is_option = false;
-      if (arg1.size() >= 2 && arg1[0] == '-' && arg1[1] != '0' && arg1[1] != '1' && arg1[1] != '2' && arg1[1] != '3' && arg1[1] != '4' && arg1[1] != '5' && arg1[1] != '6' && arg1[1] != '7' && arg1[1] != '8' && arg1[1] != '9')
-      {
-        arg1_is_option = true;
-      }
+      const bool arg_is_option = isOption(arg);
+      const bool arg1_is_option = isOption(arg1);
 
       //with multiple argument
       if (options_with_multiple_argument.contains(arg))
@@ -982,7 +861,7 @@ namespace OpenMS
         {
           std::vector<std::string> sl;
           int j = (i + 1);
-          while (j < argc && !(arg1.size() >= 2 && arg1[0] == '-' && arg1[1] != '0' && arg1[1] != '1' && arg1[1] != '2' && arg1[1] != '3' && arg1[1] != '4' && arg1[1] != '5' && arg1[1] != '6' && arg1[1] != '7' && arg1[1] != '8' && arg1[1] != '9'))
+          while (j < argc && !isOption(arg1))
           {
             sl.push_back(arg1);
             ++j;
@@ -1013,44 +892,18 @@ namespace OpenMS
         //next argument is an option
         else
         {
-
           root_.insert(ParamEntry("", std::string(), ""), options_with_one_argument.find(arg)->second);
         }
       }
       //unknown option
       else if (arg_is_option)
       {
-        ParamEntry* unknown_entry = root_.findEntryRecursive(unknown);
-        if (unknown_entry == nullptr)
-        {
-          std::vector<std::string> sl;
-          sl.push_back(arg);
-          root_.insert(ParamEntry("", sl, ""), unknown);
-        }
-        else
-        {
-          std::vector<std::string> sl = unknown_entry->value;
-          sl.push_back(arg);
-          unknown_entry->value = sl;
-        }
+        appendToStringList(root_, unknown, arg);
       }
       //just text argument
       else
       {
-        ParamEntry* misc_entry = root_.findEntryRecursive(misc);
-        if (misc_entry == nullptr)
-        {
-          std::vector<std::string> sl;
-          sl.push_back(arg);
-          // create "misc"-Node:
-          root_.insert(ParamEntry("", sl, ""), misc);
-        }
-        else
-        {
-          std::vector<std::string> sl = misc_entry->value;
-          sl.push_back(arg);
-          misc_entry->value = sl;
-        }
+        appendToStringList(root_, misc, arg);
       }
     }
   }
@@ -1092,14 +945,7 @@ namespace OpenMS
   void Param::checkDefaults(const std::string& name, const Param& defaults, const std::string& prefix) const
   {
     //Extract right parameters
-    std::string prefix2 = prefix;
-    if (!prefix2.empty())
-    {
-      if (prefix2.back() != ':') 
-      {
-          prefix2 += ':';
-      }
-    }
+    const std::string prefix2 = sectionPrefix(prefix);
     Param check_values = copy(prefix2, true);
 
     //check
@@ -1124,65 +970,8 @@ namespace OpenMS
       }
       if (default_value->value.valueType() != it->value.valueType())
       {
-        std::string d_type;
-        if (default_value->value.valueType() == ParamValue::STRING_VALUE)
-        {
-          d_type = "string";
-        }
-        if (default_value->value.valueType() == ParamValue::STRING_LIST)
-        {
-          d_type = "string list";
-        }
-        if (default_value->value.valueType() == ParamValue::EMPTY_VALUE)
-        {
-          d_type = "empty";
-        }
-        if (default_value->value.valueType() == ParamValue::INT_VALUE)
-        {
-          d_type = "integer";
-        }
-        if (default_value->value.valueType() == ParamValue::INT_LIST)
-        {
-          d_type = "integer list";
-        }
-        if (default_value->value.valueType() == ParamValue::DOUBLE_VALUE)
-        {
-          d_type = "float";
-        }
-        if (default_value->value.valueType() == ParamValue::DOUBLE_LIST)
-        {
-          d_type = "float list";
-        }
-        std::string p_type;
-        if (it->value.valueType() == ParamValue::STRING_VALUE)
-        {
-          p_type = "string";
-        }
-        if (it->value.valueType() == ParamValue::STRING_LIST)
-        {
-          p_type = "string list";
-        }
-        if (it->value.valueType() == ParamValue::EMPTY_VALUE)
-        {
-          p_type = "empty";
-        }
-        if (it->value.valueType() == ParamValue::INT_VALUE)
-        {
-          p_type = "integer";
-        } 
-        if (it->value.valueType() == ParamValue::INT_LIST)
-        {
-          p_type = "integer list";
-        }
-        if (it->value.valueType() == ParamValue::DOUBLE_VALUE)
-        {
-          p_type = "float";
-        }
-        if (it->value.valueType() == ParamValue::DOUBLE_LIST)
-        {
-          p_type = "float list";
-        }
-
+        const std::string d_type = typeName(default_value->value.valueType());
+        const std::string p_type = typeName(it->value.valueType());
         throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, name + ": Wrong parameter type '" + p_type + "' for " + d_type + " parameter '" + it.getName() + "' given!");
       }
       //parameter restrictions
@@ -1197,11 +986,10 @@ namespace OpenMS
 
   Param::ParamIterator Param::findFirst(const std::string& leaf) const
   {
+    const std::string suffix = ":" + leaf;
     for (Param::ParamIterator it = this->begin(); it != this->end(); ++it)
     {
-      std::string suffix = ":" + leaf;
-      if (!(suffix.length() > it.getName().length()) &&
-          it.getName().compare(it.getName().length() - suffix.length(), suffix.length(), suffix) == 0)
+      if (StringUtils::hasSuffix(it.getName(), suffix))
       {
         return it;
       }
@@ -1215,11 +1003,10 @@ namespace OpenMS
     Param::ParamIterator it = start_leaf;
     if (it != this->end()) ++it;
 
+    const std::string suffix = ":" + leaf;
     for (; it != this->end(); ++it)
     {
-      std::string suffix = ":" + leaf;
-      if (!(suffix.length() > it.getName().length()) &&
-          it.getName().compare(it.getName().length() - suffix.length(), suffix.length(), suffix) == 0)
+      if (StringUtils::hasSuffix(it.getName(), suffix))
       {
         return it;
       }
@@ -1252,9 +1039,7 @@ namespace OpenMS
       if (this->exists(it.getName()))
       {
         // param 'version': do not override!
-        std::string suffix = ":version";
-        if (!(suffix.length() > it.getName().length()) &&
-            it.getName().compare(it.getName().length() - suffix.length(), suffix.length(), suffix) == 0)
+        if (StringUtils::hasSuffix(it.getName(), ":version"))
         {
           if (this->getValue(it.getName()) != it->value)
           {
@@ -1264,9 +1049,7 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
           continue;
         }
         // param 'type': do not override!
-        suffix = ":type";
-        if (!(suffix.length() > it.getName().length()) &&
-                it.getName().compare(it.getName().length() - suffix.length(), suffix.length(), suffix) == 0) // only for TOPP type (e.g. PeakPicker:1:type), any other 'type' param is ok
+        if (StringUtils::hasSuffix(it.getName(), ":type")) // only for TOPP type (e.g. PeakPicker:1:type), any other 'type' param is ok
         {
           size_t first = it.getName().find(':');
           if (first != std::string::npos &&
@@ -1319,13 +1102,7 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
           {
 OPENMS_THREAD_CRITICAL(LOGSTREAM)
             stream << "Unknown (or deprecated) Parameter '" << it.getName() << "' given in outdated parameter file! Adding to current set.\n";
-            Param::ParamEntry local_entry = p_outdated.getEntry(it.getName());
-            std::string prefix;
-            if (it.getName().find(':') != std::string::npos)
-            {
-              prefix = it.getName().substr(0, 1 + it.getName().find_last_of(':'));
-            }
-            this->root_.insert(local_entry, prefix); //->setValue(it.getName(), local_entry.value, local_entry.description, local_entry.tags);
+            this->root_.insert(p_outdated.getEntry(it.getName()), parentPrefix(it.getName()));
           }
           else if (verbose)
           {
@@ -1376,10 +1153,7 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
             }
           }
         }
-        else
-        {
-          // value stayed the same .. nothing to be done
-        }
+        // else: value stayed the same .. nothing to be done
       }
       else
       {
@@ -1411,16 +1185,13 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
     // augment
     for (Param::ParamIterator it = toMerge.begin(); it != toMerge.end(); ++it)
     {
-      std::string prefix;
-      if (it.getName().find(':') != std::string::npos)
-        prefix = it.getName().substr(0, 1 + it.getName().find_last_of(':'));
+      const std::string prefix = parentPrefix(it.getName());
 
       // we care only about values that do not exist already
       if (!this->exists(it.getName()))
       {
-        Param::ParamEntry entry = *it;
         OPENMS_LOG_DEBUG << "[Param::merge] merging " << it.getName() << '\n';
-        this->root_.insert(entry, prefix);
+        this->root_.insert(*it, prefix);
       }
 
       //copy section descriptions
@@ -1435,8 +1206,7 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
         else
         {
           OPENMS_LOG_DEBUG << "[Param::merge] reducing param trace " << traceIt->name << " (" << pathname << ")\n";
-          std::string suffix = traceIt->name + ":";
-          if (suffix.size() <= pathname.size() && pathname.compare(pathname.size() - suffix.size(), suffix.size(), suffix) == 0)
+          if (StringUtils::hasSuffix(pathname, traceIt->name + ":"))
             pathname.resize(pathname.size() - traceIt->name.size() - 1);
         }
         std::string real_pathname = StringUtils::substr(pathname, 0, pathname.size() - 1);//remove ':' at the end
@@ -1541,12 +1311,10 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
     {
       const Param::ParamNode* node = stack_.back();
 
-      //std::cout << "############ operator++ #### " << node->name << " ## " << current_ << '\n';
 
       //check if there is a next entry in the current node
       if (current_ + 1 < (int)node->entries.size())
       {
-        //std::cout << " - next entry\n";
         ++current_;
         return *this;
       }
@@ -1555,7 +1323,6 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
       {
         current_ = -1;
         stack_.push_back(&(node->nodes[0]));
-        //std::cout << " - entering into: " << node->nodes[0].name << '\n';
         //track changes (enter a node)
         trace_.emplace_back(node->nodes[0].name, node->nodes[0].description, true);
 
@@ -1569,18 +1336,13 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
         {
           const Param::ParamNode* last = node;
           stack_.pop_back();
-          //std::cout << " - stack size: " << stack_.size() << '\n';
           //we have reached the end
           if (stack_.empty())
           {
-            //std::cout << " - reached the end\n";
             root_ = nullptr;
             return *this;
           }
           node = stack_.back();
-
-          //std::cout << " - last was: " << last->name << '\n';
-          //std::cout << " - descended to: " << node->name << '\n';
 
           //track changes (leave a node)
           if (!trace_.empty() && trace_.back().name == last->name && trace_.back().opened) // was empty subnode
@@ -1598,7 +1360,6 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
           {
             current_ = -1;
             stack_.push_back(&(node->nodes[next_index]));
-            //cout << " - entering into: " << node->nodes[next_index].name  << endl;
             //track changes (enter a node)
             trace_.emplace_back(node->nodes[next_index].name, node->nodes[next_index].description, true);
             break;
@@ -1660,25 +1421,20 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
   void Param::addTags(const std::string& key, const std::vector<std::string>& tags)
   {
     ParamEntry& entry = getEntry_(key);
-    for (size_t i = 0; i != tags.size(); ++i)
+    for (const std::string& tag : tags)
     {
-      if (tags[i].contains(','))
+      if (tag.contains(','))
       {
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Param tags may not contain comma characters", tags[i]);
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Param tags may not contain comma characters", tag);
       }
-      entry.tags.insert(tags[i]);
+      entry.tags.insert(tag);
     }
   }
 
   std::vector<std::string> Param::getTags(const std::string& key) const
   {
-    ParamEntry& entry = getEntry_(key);
-    std::vector<std::string> list;
-    for (std::set<std::string>::const_iterator it = entry.tags.begin(); it != entry.tags.end(); ++it)
-    {
-      list.push_back(*it);
-    }
-    return list;
+    const ParamEntry& entry = getEntry_(key);
+    return std::vector<std::string>(entry.tags.begin(), entry.tags.end());
   }
 
   void Param::clearTags(const std::string& key)
@@ -1698,15 +1454,9 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
 
   bool Param::hasSection(const std::string &key) const
   {
-    if (key.back() == ':')
-    {
-      // Remove trailing colon from key
-      return root_.findParentOf(StringUtils::substr(key, 0, key.size() - 1)) != nullptr;
-    }
-    else
-    {
-      return root_.findParentOf(key) != nullptr;
-    }
+    // a trailing colon is optional
+    const std::string section = StringUtils::hasSuffix(key, ':') ? key.substr(0, key.size() - 1) : key;
+    return root_.findParentOf(section) != nullptr;
   }
 
   Param::ParamEntry& Param::getEntry_(const std::string& key) const

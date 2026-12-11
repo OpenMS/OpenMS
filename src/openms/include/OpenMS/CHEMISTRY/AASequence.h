@@ -691,6 +691,9 @@ protected:
 
     static void parseString_(const std::string& peptide, AASequence& aas,
                              bool permissive = true);
+
+    /// Returns the ModificationsDB entry equal to @p mod, adding it to the DB if not present yet
+    static const ResidueModification* findOrAddModification_(const ResidueModification& mod);
   };
 
   OPENMS_DLLAPI std::ostream& operator<<(std::ostream& os, const AASequence& peptide);
@@ -739,7 +742,6 @@ namespace std
         if (mod != nullptr)
         {
           // Use full ID for portability (e.g., "Oxidation (M)")
-          // std::string inherits from std::string, no copy needed
           OpenMS::hash_combine(seed, OpenMS::fnv1a_hash_string(mod->getFullId()));
         }
       }

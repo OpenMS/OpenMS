@@ -10,8 +10,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
-#include <sstream>
-#include <cmath>
+#include <ostream>
 
 namespace OpenMS
 {
@@ -32,59 +31,14 @@ namespace OpenMS
   //-------------------------------------------------------------------
   //    ctor for all supported types a ParamValue object can hold
   //--------------------------------------------------------------------
-  ParamValue::ParamValue(long double p) :
-    value_type_(DOUBLE_VALUE)
-  {
-    data_.dou_ = p;
-  }
-
   ParamValue::ParamValue(double p) :
     value_type_(DOUBLE_VALUE)
   {
     data_.dou_ = p;
   }
 
-  ParamValue::ParamValue(float p) :
-    value_type_(DOUBLE_VALUE)
-  {
-    data_.dou_ = p;
-  }
-
-  ParamValue::ParamValue(short int p) :
-    value_type_(INT_VALUE)
-  {
-    data_.ssize_ = p;
-  }
-
-  ParamValue::ParamValue(unsigned short int p) :
-    value_type_(INT_VALUE)
-  {
-    data_.ssize_ = p;
-  }
-
-  ParamValue::ParamValue(int p) :
-    value_type_(INT_VALUE)
-  {
-    data_.ssize_ = p;
-  }
-
-  ParamValue::ParamValue(unsigned int p) :
-    value_type_(INT_VALUE)
-  {
-    data_.ssize_ = p;
-  }
-
-  ParamValue::ParamValue(long int p) :
-    value_type_(INT_VALUE)
-  {
-    data_.ssize_ = p;
-  }
-
-  ParamValue::ParamValue(unsigned long int p) :
-    value_type_(INT_VALUE)
-  {
-    data_.ssize_ = p;
-  }
+  ParamValue::ParamValue(long double p) : ParamValue(static_cast<double>(p)) {}
+  ParamValue::ParamValue(float p) : ParamValue(static_cast<double>(p)) {}
 
   ParamValue::ParamValue(long long p) :
     value_type_(INT_VALUE)
@@ -92,11 +46,13 @@ namespace OpenMS
     data_.ssize_ = p;
   }
 
-  ParamValue::ParamValue(unsigned long long p) :
-    value_type_(INT_VALUE)
-  {
-    data_.ssize_ = p;
-  }
+  ParamValue::ParamValue(short int p) : ParamValue(static_cast<long long>(p)) {}
+  ParamValue::ParamValue(unsigned short int p) : ParamValue(static_cast<long long>(p)) {}
+  ParamValue::ParamValue(int p) : ParamValue(static_cast<long long>(p)) {}
+  ParamValue::ParamValue(unsigned int p) : ParamValue(static_cast<long long>(p)) {}
+  ParamValue::ParamValue(long int p) : ParamValue(static_cast<long long>(p)) {}
+  ParamValue::ParamValue(unsigned long int p) : ParamValue(static_cast<long long>(p)) {}
+  ParamValue::ParamValue(unsigned long long p) : ParamValue(static_cast<long long>(p)) {}
 
   ParamValue::ParamValue(const char* p) :
     value_type_(STRING_VALUE)
@@ -155,8 +111,8 @@ namespace OpenMS
   }
 
   ParamValue::ParamValue(ParamValue&& rhs) noexcept :
-    value_type_(std::move(rhs.value_type_)),
-    data_(std::move(rhs.data_))
+    value_type_(rhs.value_type_),
+    data_(rhs.data_)
   {
     // clean up rhs, take ownership of data_
     // NOTE: value_type_ == EMPTY_VALUE implies data_ is empty and can be reset
@@ -190,38 +146,10 @@ namespace OpenMS
   //--------------------------------------------------------------------
   ParamValue& ParamValue::operator=(const ParamValue& p)
   {
-    // Check for self-assignment
-    if (this == &p)
+    if (this != &p)
     {
-      return *this;
+      *this = ParamValue(p);
     }
-
-    // clean up
-    clear_();
-
-    // assign
-    switch (p.value_type_) 
-    {
-    case STRING_VALUE:
-        data_.str_ = new std::string(*p.data_.str_);
-        break;
-    case STRING_LIST:
-        data_.str_list_ = new std::vector<std::string>(*p.data_.str_list_);
-        break;
-    case INT_LIST:
-        data_.int_list_ = new std::vector<int>(*p.data_.int_list_);
-        break;
-    case DOUBLE_LIST:
-        data_.dou_list_ = new std::vector<double>(*p.data_.dou_list_);
-        break;
-    default:
-        data_ = p.data_;
-        break;
-    }
-
-    // copy type
-    value_type_ = p.value_type_;
-
     return *this;
   }
 
@@ -250,133 +178,22 @@ namespace OpenMS
   //                assignment conversion operator
   //--------------------------------------------------------------------
 
-  ParamValue& ParamValue::operator=(const char* arg)
-  {
-    clear_();
-    data_.str_ = new std::string(arg);
-    value_type_ = STRING_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const std::string& arg)
-  {
-    clear_();
-    data_.str_ = new std::string(arg);
-    value_type_ = STRING_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const std::vector<std::string>& arg)
-  {
-    clear_();
-    data_.str_list_ = new std::vector<std::string>(arg);
-    value_type_ = STRING_LIST;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const std::vector<int>& arg)
-  {
-    clear_();
-    data_.int_list_ = new std::vector<int>(arg);
-    value_type_ = INT_LIST;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const std::vector<double>& arg)
-  {
-    clear_();
-    data_.dou_list_ = new std::vector<double>(arg);
-    value_type_ = DOUBLE_LIST;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const long double arg)
-  {
-    clear_();
-    data_.dou_ = arg;
-    value_type_ = DOUBLE_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const double arg)
-  {
-    clear_();
-    data_.dou_ = arg;
-    value_type_ = DOUBLE_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const float arg)
-  {
-    clear_();
-    data_.dou_ = arg;
-    value_type_ = DOUBLE_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const short int arg)
-  {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const unsigned short int arg)
-  {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const int arg)
-  {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const unsigned arg)
-  {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const long int arg)
-  {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const unsigned long arg)
-  {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const long long arg)
-  {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
-  }
-
-  ParamValue& ParamValue::operator=(const unsigned long long arg)
-  {
-    clear_();
-    data_.ssize_ = arg;
-    value_type_ = INT_VALUE;
-    return *this;
-  }
+  ParamValue& ParamValue::operator=(const char* arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const std::string& arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const std::vector<std::string>& arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const std::vector<int>& arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const std::vector<double>& arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const long double arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const double arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const float arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const short int arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const unsigned short int arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const int arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const unsigned arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const long int arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const unsigned long arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const long long arg) { return *this = ParamValue(arg); }
+  ParamValue& ParamValue::operator=(const unsigned long long arg) { return *this = ParamValue(arg); }
 
   //---------------------------------------------------------------------------
   //                      Conversion operators
@@ -387,7 +204,7 @@ namespace OpenMS
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert non-numeric ParamValue to long double");
     }
-    else if (value_type_ == INT_VALUE)
+    if (value_type_ == INT_VALUE)
     {
       return (long double)(data_.ssize_);
     }
@@ -400,7 +217,7 @@ namespace OpenMS
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert non-numeric ParamValue to double");
     }
-    else if (value_type_ == INT_VALUE)
+    if (value_type_ == INT_VALUE)
     {
       return double(data_.ssize_);
     }
@@ -413,7 +230,7 @@ namespace OpenMS
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert non-numeric ParamValue to float");
     }
-    else if (value_type_ == INT_VALUE)
+    if (value_type_ == INT_VALUE)
     {
       return float(data_.ssize_);
     }
@@ -435,7 +252,7 @@ namespace OpenMS
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert non-integer ParamValue to UInt");
     }
-    if (data_.ssize_ < 0.0)
+    if (data_.ssize_ < 0)
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert negative integer ParamValue to unsigned short int");
     }
@@ -457,7 +274,7 @@ namespace OpenMS
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert non-integer ParamValue to unsigned int");
     }
-    if (data_.ssize_ < 0.0)
+    if (data_.ssize_ < 0)
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert negative integer ParamValue to unsigned int");
     }
@@ -479,7 +296,7 @@ namespace OpenMS
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert non-integer ParamValue to unsigned long int");
     }
-    if (data_.ssize_ < 0.0)
+    if (data_.ssize_ < 0)
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert negative integer ParamValue to unsigned long int");
     }
@@ -501,7 +318,7 @@ namespace OpenMS
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert non-integer ParamValue to UInt");
     }
-    if (data_.ssize_ < 0.0)
+    if (data_.ssize_ < 0)
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert negative integer ParamValue to UInt");
     }
@@ -519,17 +336,17 @@ namespace OpenMS
 
   ParamValue::operator std::vector<std::string>() const
   {
-    return this->toStringVector();
+    return toStringVector();
   }
 
   ParamValue::operator std::vector<int>() const
   {
-    return this->toIntVector();
+    return toIntVector();
   }
 
   ParamValue::operator std::vector<double>() const
   {
-    return this->toDoubleVector();
+    return toDoubleVector();
   }
 
   // Convert ParamValues to char*
@@ -539,76 +356,70 @@ namespace OpenMS
     {
     case STRING_VALUE:
         return data_.str_->c_str();
-    break;
     case EMPTY_VALUE:
         return nullptr;
-    break;
     default:
         throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert non-string ParamValue to char*");
-    break;
+    }
+  }
+
+  namespace
+  {
+    /// Returns @p list as "[e1, e2, ...]", formatting each element with @p format
+    template <typename T, typename Format>
+    std::string listToString(const std::vector<T>& list, Format format)
+    {
+      std::string str = "[";
+      for (auto it = list.begin(); it != list.end(); ++it)
+      {
+        if (it != list.begin())
+        {
+          str += ", ";
+        }
+        str += format(*it);
+      }
+      str += "]";
+      return str;
+    }
+
+    /// Streams @p list as "[e1, e2, ...]" to @p os, using the stream's own formatting for each element
+    template <typename T>
+    void listToStream(std::ostream& os, const std::vector<T>& list)
+    {
+      os << "[";
+      for (auto it = list.begin(); it != list.end(); ++it)
+      {
+        if (it != list.begin())
+        {
+          os << ", ";
+        }
+        os << *it;
+      }
+      os << "]";
     }
   }
 
   std::string ParamValue::toString(bool full_precision) const 
   {
-    std::string str;
     switch (value_type_) 
     {
     case EMPTY_VALUE:
         return "";
-    break;
     case STRING_VALUE:
         return *data_.str_;
-    break;
     case INT_VALUE:
         return std::to_string(data_.ssize_);
-    break;
     case DOUBLE_VALUE:
-    {
         return doubleToString(data_.dou_, full_precision);
-    }
-    break;
     case STRING_LIST:
-        str = "[";
-        if (!data_.str_list_->empty()) 
-        {
-            for (std::vector<std::string>::const_iterator it = data_.str_list_->begin();
-                 it != data_.str_list_->end() - 1; ++it) 
-            {
-              str += *it + ", ";
-            }
-            str += data_.str_list_->back();
-        }
-        str += "]";
-    break;
+        return listToString(*data_.str_list_, [](const std::string& s) -> const std::string& { return s; });
     case INT_LIST:
-        str = "[";
-        if (!data_.int_list_->empty()) {
-            for (std::vector<int>::const_iterator it = data_.int_list_->begin();
-                 it != data_.int_list_->end() - 1; ++it)
-            {
-                str += std::to_string(*it) + ", ";
-            }
-            str += std::to_string(data_.int_list_->back());
-        }
-        str += "]";
-    break;
+        return listToString(*data_.int_list_, [](int i) { return std::to_string(i); });
     case DOUBLE_LIST:
-        str = "[";
-        if (!data_.dou_list_->empty()) {
-            for (std::vector<double>::const_iterator it = data_.dou_list_->begin();
-                 it != data_.dou_list_->end() - 1; ++it) {
-                str += doubleToString(*it, full_precision) + ", ";
-            }
-            str += doubleToString(data_.dou_list_->back(), full_precision);
-        }
-        str +=  "]";
-    break;
+        return listToString(*data_.dou_list_, [full_precision](double d) { return doubleToString(d, full_precision); });
     default:
         throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert ParamValue to String");
-    break;
     }
-    return str;
   }
 
   std::vector<std::string> ParamValue::toStringVector() const 
@@ -643,7 +454,7 @@ namespace OpenMS
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert non-string ParamValue to bool.");
     }
-    else if (!(*(data_.str_) == "true" || *(data_.str_) == "false"))
+    if (!(*(data_.str_) == "true" || *(data_.str_) == "false"))
     {
       throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not convert '" + *(data_.str_) + "' to bool. Valid stings are 'true' and 'false'.");
     }
@@ -661,26 +472,18 @@ namespace OpenMS
       {
       case ParamValue::EMPTY_VALUE:
           return true;
-      break;
       case ParamValue::STRING_VALUE:
           return *(a.data_.str_) == *(b.data_.str_);
-      break;
       case ParamValue::STRING_LIST:
           return *(a.data_.str_list_) == *(b.data_.str_list_);
-      break;
       case ParamValue::INT_LIST:
           return *(a.data_.int_list_) == *(b.data_.int_list_);
-      break;
       case ParamValue::DOUBLE_LIST:
           return *(a.data_.dou_list_) == *(b.data_.dou_list_);
-      break;
       case ParamValue::INT_VALUE:
           return a.data_.ssize_ == b.data_.ssize_;
-      break;
       case ParamValue::DOUBLE_VALUE:
           return a.data_.dou_ == b.data_.dou_;
-          //return std::fabs(a.data_.dou_ - b.data_.dou_) < 1e-6; This would add an include for <cmath>
-      break;
       }
     }
     return false;
@@ -694,60 +497,26 @@ namespace OpenMS
       {
       case ParamValue::EMPTY_VALUE:
           return false;
-      break;
       case ParamValue::STRING_VALUE:
           return *(a.data_.str_) < *(b.data_.str_);
-      break;
       case ParamValue::STRING_LIST:
           return a.data_.str_list_->size() < b.data_.str_list_->size();
-      break;
       case ParamValue::INT_LIST:
           return a.data_.int_list_->size() < b.data_.int_list_->size();
-      break;
       case ParamValue::DOUBLE_LIST:
           return a.data_.dou_list_->size() < b.data_.dou_list_->size();
-      break;
       case ParamValue::INT_VALUE:
           return a.data_.ssize_ < b.data_.ssize_;
-      break;
       case ParamValue::DOUBLE_VALUE:
           return a.data_.dou_ < b.data_.dou_;
-      break;
       }
     }
     return false;
   }
 
-  bool operator>(const ParamValue& a, const  ParamValue& b)
+  bool operator>(const ParamValue& a, const ParamValue& b)
   {
-    if (a.value_type_ == b.value_type_)
-    {
-      switch (a.value_type_)
-      {
-      case ParamValue::EMPTY_VALUE:
-          return false;
-      break;
-      case ParamValue::STRING_VALUE:
-          return *(a.data_.str_) > *(b.data_.str_);
-      break;
-      case ParamValue::STRING_LIST:
-          return a.data_.str_list_->size() > b.data_.str_list_->size();
-      break;
-      case ParamValue::INT_LIST:
-          return a.data_.int_list_->size() > b.data_.int_list_->size();
-      break;
-      case ParamValue::DOUBLE_LIST:
-          return a.data_.dou_list_->size() > b.data_.dou_list_->size();
-      break;
-      case ParamValue::INT_VALUE:
-          return a.data_.ssize_ > b.data_.ssize_;
-      break;
-      case ParamValue::DOUBLE_VALUE:
-          return a.data_.dou_ > b.data_.dou_;
-      break;
-      }
-    }
-    return false;
+    return b < a;
   }
 
   bool operator!=(const ParamValue& a, const ParamValue& b)
@@ -766,40 +535,13 @@ namespace OpenMS
         os << *(p.data_.str_);
     break;
     case ParamValue::STRING_LIST:
-        os << "[";
-        if (!p.data_.str_list_->empty())
-        {
-          for (auto it = p.data_.str_list_->begin(), end = p.data_.str_list_->end() - 1; it != end; ++it) 
-          {
-            os << *it << ", ";
-          }
-          os << p.data_.str_list_->back();
-        }
-        os << "]";
+        listToStream(os, *p.data_.str_list_);
     break;
     case ParamValue::INT_LIST:
-        os << "[";
-        if (!p.data_.int_list_->empty())
-        {
-          for (auto it = p.data_.int_list_->begin(), end = p.data_.int_list_->end() - 1; it != end; ++it) 
-          {
-            os << *it << ", ";
-          }
-          os << p.data_.int_list_->back();
-        }
-        os << "]";
+        listToStream(os, *p.data_.int_list_);
     break;
     case ParamValue::DOUBLE_LIST:
-        os << "[";
-        if (!p.data_.dou_list_->empty()) 
-        {
-          for (auto it = p.data_.dou_list_->begin(), end = p.data_.dou_list_->end() - 1; it != end; ++it) 
-          {
-            os << *it << ", ";
-          }
-          os << p.data_.dou_list_->back();
-        }
-        os << "]";
+        listToStream(os, *p.data_.dou_list_);
     break;
     case ParamValue::INT_VALUE:
         os << p.data_.ssize_;
