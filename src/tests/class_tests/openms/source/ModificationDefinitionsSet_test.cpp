@@ -389,6 +389,12 @@ START_SECTION((bool isCompatible(const AASequence &peptide) const))
   TEST_EQUAL(mod_set.isCompatible(pep5), false);
   TEST_EQUAL(mod_set.isCompatible(pep6), false);
   TEST_EQUAL(mod_set.isCompatible(pep7), false);
+  AASequence pep8 = AASequence::fromString("C(Carbamidomethyl)C(Carbamidomethyl)TKPESER.(Amidated)");
+  TEST_EQUAL(mod_set.isCompatible(pep8), false); // C-terminal mod not defined
+
+  // a fixed site that carries another (defined) modification
+  ModificationDefinitionsSet mod_set2(ListUtils::create<std::string>("Carbamidomethyl (C)"), ListUtils::create<std::string>("Carboxymethyl (C)"));
+  TEST_EQUAL(mod_set2.isCompatible(AASequence::fromString("C(Carboxymethyl)C(Carbamidomethyl)TKPESER")), false);
 }
 END_SECTION
 
@@ -421,6 +427,12 @@ START_SECTION((void findMatches(multimap<double, ModificationDefinition>& matche
   TEST_EQUAL(matches.size(), 2);
   TEST_EQUAL(matches.begin()->second.getModificationName(), "Glu->pyro-Glu (N-term E)");
   TEST_EQUAL((++matches.begin())->second.getModificationName(), "Gln->pyro-Glu (N-term Q)");
+  // absolute mass (is_delta = false), computed from the residue if the modification stores none:
+  mod_set.findMatches(matches, 147.0354, "M", ResidueModification::ANYWHERE, true, true, false, 0.01);
+  TEST_EQUAL(matches.size(), 1);
+  TEST_EQUAL(matches.begin()->second.getModificationName(), "Oxidation (M)");
+  mod_set.findMatches(matches, 15.9949, "M", ResidueModification::ANYWHERE, true, true, false, 0.01);
+  TEST_EQUAL(matches.empty(), true); // a delta mass is not an absolute mass
 }
 END_SECTION
 
