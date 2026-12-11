@@ -11,6 +11,7 @@
 
 ///////////////////////////
 #include <OpenMS/CHEMISTRY/MASSDECOMPOSITION/IMS/IMSAlphabetTextParser.h>
+#include <sstream>
 ///////////////////////////
 
 using namespace OpenMS;
@@ -70,6 +71,19 @@ START_SECTION((virtual ContainerType& getElements()))
   TEST_EQUAL(parser->getElements().size(), 2)
   TEST_REAL_SIMILAR(parser->getElements()["A"], 71.03711)
   TEST_REAL_SIMILAR(parser->getElements()["R"], 156.10111)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] parse() with a line that has a name but no mass))
+{
+  // #11160: the mass was read uninitialised (first line) or taken from the previous line
+  IMSAlphabetTextParser p;
+  std::istringstream first("H\nC 12.0\n");
+  TEST_EXCEPTION(Exception::ParseError, p.parse(first))
+  std::istringstream later("C 12.0\nH\n");
+  TEST_EXCEPTION(Exception::ParseError, p.parse(later))
+  std::istringstream not_a_number("C twelve\n");
+  TEST_EXCEPTION(Exception::ParseError, p.parse(not_a_number))
 }
 END_SECTION
 
