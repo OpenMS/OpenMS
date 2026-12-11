@@ -156,8 +156,10 @@ protected:
     void addModifiedResidue_(Residue* residue) const;
 
     /// returns the cached modified residue for @p res_name and @p mod, creating and registering it if needed.
+    /// @p cached_mods is the entry of @p res_name in residue_mod_names_, or nullptr if it has none yet.
     /// The caller must hold the @c ResidueDB critical section and ensure that @p res_name is a known residue.
-    const Residue* findOrCreateModifiedResidue_(const std::string& res_name, const ResidueModification* mod) const;
+    const Residue* findOrCreateModifiedResidue_(const std::string& res_name, const std::map<std::string, const Residue*>* cached_mods,
+                                                const ResidueModification* mod) const;
 
     /// adds names of single residue to the index
     void addResidueNames_(const Residue*);

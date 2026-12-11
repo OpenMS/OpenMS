@@ -115,13 +115,14 @@ namespace OpenMS
     addModifiedResidueNames_(r);
   }
 
-  const Residue* ResidueDB::findOrCreateModifiedResidue_(const std::string& res_name, const ResidueModification* mod) const
+  const Residue* ResidueDB::findOrCreateModifiedResidue_(const std::string& res_name, const std::map<std::string, const Residue*>* cached_mods,
+                                                          const ResidueModification* mod) const
   {
     // check if modified residue is already present in ResidueDB
-    if (auto rm_entry = residue_mod_names_.find(res_name); rm_entry != residue_mod_names_.end())
+    if (cached_mods != nullptr)
     {
       const std::string& id = mod->getId().empty() ? mod->getFullId() : mod->getId();
-      if (auto inner = rm_entry->second.find(id); inner != rm_entry->second.end())
+      if (auto inner = cached_mods->find(id); inner != cached_mods->end())
       {
         return inner->second;
       }
@@ -366,7 +367,9 @@ namespace OpenMS
     {
       // A residue seen before is in residue_mod_names_; an unmodified one only in residue_names_.
       // If the residue itself is unknown, we will throw (see below).
-      residue_found = residue_mod_names_.contains(res_name) || residue_names_.contains(res_name);
+      const auto rm_entry = residue_mod_names_.find(res_name);
+      const auto* cached_mods = (rm_entry != residue_mod_names_.end()) ? &rm_entry->second : nullptr;
+      residue_found = cached_mods != nullptr || residue_names_.contains(res_name);
 
       if (residue_found)
       {
@@ -396,7 +399,7 @@ namespace OpenMS
 
         if (mod_found)
         {
-          res = findOrCreateModifiedResidue_(res_name, mod);
+          res = findOrCreateModifiedResidue_(res_name, cached_mods, mod);
         }
       }
     }
@@ -427,11 +430,13 @@ namespace OpenMS
     {
       // A residue seen before is in residue_mod_names_; an unmodified one only in residue_names_.
       // If the residue itself is unknown, we will throw (see below).
-      residue_found = residue_mod_names_.contains(res_name) || residue_names_.contains(res_name);
+      const auto rm_entry = residue_mod_names_.find(res_name);
+      const auto* cached_mods = (rm_entry != residue_mod_names_.end()) ? &rm_entry->second : nullptr;
+      residue_found = cached_mods != nullptr || residue_names_.contains(res_name);
 
       if (residue_found && mod != nullptr)
       {
-        res = findOrCreateModifiedResidue_(res_name, mod);
+        res = findOrCreateModifiedResidue_(res_name, cached_mods, mod);
       }
     }
 

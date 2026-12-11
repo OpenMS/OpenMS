@@ -15,7 +15,6 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 
 #include <iostream>
-#include <string_view>
 
 using namespace std;
 
@@ -660,8 +659,27 @@ namespace OpenMS
   {
     if (isModified() || one_letter_code_.empty()) { return false; }
     if (subtype != '\0' && subtype != 'a' && subtype != 'b') { return false; }
-    // residues handled by getSatelliteLossFormula()
-    return std::string_view("VLDENQMCSKRUIT").find(one_letter_code_[0]) != std::string_view::npos;
+    char olc = one_letter_code_[0];
+    switch (olc)
+    {
+      case 'V':
+      case 'L':
+      case 'D':
+      case 'E':
+      case 'N':
+      case 'Q':
+      case 'M':
+      case 'C':
+      case 'S':
+      case 'K':
+      case 'R':
+      case 'U':
+      case 'I':
+      case 'T':
+        return true;
+      default:
+        return false;
+    }
   }
 
   EmpiricalFormula Residue::getSatelliteLossFormula(char subtype) const
