@@ -217,18 +217,7 @@ void ImzMLFile::load(const std::string& filename, MSImagingExperiment& exp)
   for (Size i = 0; i < index.size(); ++i)
   {
     const ImzMLSpectrumIndex& e = index[i];
-    // parsed as unsigned 32-bit: a value above INT_MAX would wrap to a negative Int
-    for (const uint32_t c : {e.x, e.y, e.z})
-    {
-      if (c > static_cast<uint32_t>(std::numeric_limits<Int>::max()))
-      {
-        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
-          "pixel coordinate " + StringConversions::toString(c) + " of spectrum " + StringConversions::toString(i)
-          + " (" + StringConversions::toString(e.x) + "," + StringConversions::toString(e.y) + ","
-          + StringConversions::toString(e.z) + ") exceeds the largest supported coordinate "
-          + StringConversions::toString(std::numeric_limits<Int>::max()));
-      }
-    }
+    // the handler rejects a coordinate above INT_MAX, so the casts keep the value
     records.push_back({FileCoord{static_cast<Int>(e.x), static_cast<Int>(e.y), static_cast<Int>(e.z)},
                        SpectrumIndex(i),
                        ms_exp[i].metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION)});
@@ -303,26 +292,49 @@ void ImzMLFile::store(const std::string& filename, const MSImagingExperiment& ex
 
   // imzML coordinates start at 1 and the writer rejects smaller ones: per axis, if the smallest
   // coordinate of the written spectra is below 1 (e.g. Bruker data with zero-based positions),
-  // shift every coordinate of that axis so that the smallest becomes 1
+  // shift every coordinate of that axis so that the smallest becomes 1. The writer takes
+  // coordinates from 1 to INT_MAX: every axis, shifted or not, is checked against INT_MAX before
+  // anything is written. A coordinate MetaValue is an Int64 (a spectrum without a pixel keeps its
+  // own); a non-integer one throws ConversionError here.
   for (const char* key : {MSImagingKeys::COORDINATE_X, MSImagingKeys::COORDINATE_Y, MSImagingKeys::COORDINATE_Z})
   {
-    std::optional<Int> min_coord;
+    std::optional<Int64> min_coord;
+    Int64 max_coord = 0;
     for (const MSSpectrum& s : spectra)
     {
       if (s.metaValueExists(key))
       {
-        const Int v = s.getMetaValue(key);
+        const Int64 v = static_cast<Int64>(s.getMetaValue(key));
+        max_coord = min_coord ? std::max(max_coord, v) : v;
         min_coord = min_coord ? std::min(*min_coord, v) : v;
       }
     }
-    if (min_coord && *min_coord < 1)
+    if (!min_coord)
     {
-      const Int shift = 1 - *min_coord;
+      continue;
+    }
+    // In UInt64 the shift 1 - min_coord and the extent max_coord - min_coord cannot overflow. The written
+    // coordinates run from 1 to extent + 1 on a shifted axis, up to max_coord on another one.
+    const bool shifted = *min_coord < 1;
+    const UInt64 shift = shifted ? UInt64{1} - static_cast<UInt64>(*min_coord) : 0;
+    const UInt64 extent = static_cast<UInt64>(max_coord) - static_cast<UInt64>(*min_coord);
+    if (shifted ? extent >= static_cast<UInt64>(std::numeric_limits<Int>::max())
+                : max_coord > std::numeric_limits<Int>::max())
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        std::string("imzML export: ") + key + (shifted ? " shifted to start at 1" : "")
+          + " exceeds the largest imzML coordinate " + StringConversions::toString(std::numeric_limits<Int>::max()),
+        "smallest " + StringConversions::toString(*min_coord) + ", largest " + StringConversions::toString(max_coord)
+          + (shifted ? ", shift " + StringConversions::toString(shift) : ""));
+    }
+    if (shifted)
+    {
       for (MSSpectrum& s : spectra)
       {
         if (s.metaValueExists(key))
         {
-          s.setMetaValue(key, static_cast<Int>(s.getMetaValue(key)) + shift);
+          // v - min_coord is at most extent, below INT_MAX: neither the difference nor the cast overflows
+          s.setMetaValue(key, static_cast<Int>(static_cast<Int64>(s.getMetaValue(key)) - *min_coord + 1));
         }
       }
     }
@@ -381,9 +393,7 @@ void ImzMLFile::loadImpl_(const std::string& filename,
     // caller's options_ (ImzMLSpectrumRules::isFiltered) and delivers a filtered one empty.
     handler_opts.clearMSLevels();
     handler_opts.setRTRange(DRange<1>()); // an empty range clears the flag
-    // setPrecursorMZRange cannot clear its flag: a range that encloses every value
-    handler_opts.setPrecursorMZRange(DRange<1>(DPosition<1>(std::numeric_limits<double>::lowest()),
-                                                DPosition<1>(std::numeric_limits<double>::max())));
+    handler_opts.clearPrecursorMZRange();
   }
   handler.setOptions(handler_opts);
 

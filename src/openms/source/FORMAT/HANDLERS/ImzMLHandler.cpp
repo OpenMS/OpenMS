@@ -167,6 +167,19 @@ public:
     // Annotate pixel coordinates as MetaValues
     if (ims)
     {
+      // parsed as unsigned 32-bit: a value above INT_MAX would wrap to a negative Int. Checked here, the one
+      // place the in-memory, streaming and index-only loads (and so ImzMLSpectrumDecoder) all pass
+      for (const uint32_t c : {ims->x, ims->y, ims->z})
+      {
+        if (c > static_cast<uint32_t>(std::numeric_limits<Int>::max()))
+        {
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, handler_.file_,
+            "pixel coordinate " + StringConversions::toString(c) + " of spectrum " + StringConversions::toString(idx)
+            + " (" + StringConversions::toString(ims->x) + "," + StringConversions::toString(ims->y) + ","
+            + StringConversions::toString(ims->z) + ") exceeds the largest supported coordinate "
+            + StringConversions::toString(std::numeric_limits<Int>::max()));
+        }
+      }
       s.setMetaValue(MSImagingKeys::COORDINATE_X, static_cast<Int>(ims->x));
       s.setMetaValue(MSImagingKeys::COORDINATE_Y, static_cast<Int>(ims->y));
       s.setMetaValue(MSImagingKeys::COORDINATE_Z, static_cast<Int>(ims->z));

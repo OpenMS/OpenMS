@@ -112,6 +112,12 @@ namespace OpenMS
     has_precursor_mz_range_ = true;
   }
 
+  void PeakFileOptions::clearPrecursorMZRange()
+  {
+    precursor_mz_range_ = DRange<1>();
+    has_precursor_mz_range_ = false;
+  }
+
   bool PeakFileOptions::hasPrecursorMZRange() const
   {
     return has_precursor_mz_range_;

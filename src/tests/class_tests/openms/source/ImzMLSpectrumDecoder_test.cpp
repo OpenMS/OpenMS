@@ -269,6 +269,22 @@ START_SECTION(static ImzMLSpectrumDecoder open(const std::string& imzml_path, co
   TEST_EQUAL(decoder.getSpectrumMetadata(0).empty(), true)
   TEST_EQUAL(static_cast<Int>(decoder.getSpectrumMetadata(0).getMetaValue("coordinate_x")), 1)
   TEST_EXCEPTION(Exception::IndexOverflow, decoder.getSpectrumMetadata(9))
+
+  // a pixel coordinate above INT_MAX (valid as unsigned 32-bit) is rejected, as by the loads of ImzMLFile
+  std::string big_imzml;
+  NEW_TMP_FILE_EXT(big_imzml, ".imzML")
+  {
+    std::ifstream in(imzml_path.c_str());
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string from = "name=\"position x\" value=\"1\"";
+    const std::string::size_type at = content.find(from);
+    TEST_NOT_EQUAL(at, std::string::npos)
+    content.replace(at, from.size(), "name=\"position x\" value=\"3000000000\"");
+    std::ofstream out(big_imzml.c_str(), std::ios::trunc);
+    out << content;
+  }
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, ImzMLSpectrumDecoder::open(big_imzml, PeakFileOptions(), ibdPathFor_(imzml_path)),
+    "pixel coordinate 3000000000 of spectrum 0 (3000000000,1,1) exceeds the largest supported coordinate 2147483647 in: " + big_imzml)
 }
 END_SECTION
 

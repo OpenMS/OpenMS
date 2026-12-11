@@ -96,8 +96,12 @@ namespace OpenMS
       @throws Exception::FileNotReadable if the .d folder or @c analysis.tdf (@c analysis.tsf for TSF data) is missing.
       @throws Exception::InvalidValue if the dataset is not MALDI imaging and
               @c strict_imaging_only is true.
-      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, or
-              if a '.d.zip' archive holds no .d directory with @c analysis.tdf.
+      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
+              archive holds no .d directory with @c analysis.tdf, or if a frame id (@c Frames.Id,
+              @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
+              tables does not fit an Int; checked before any spectrum is read.
+      @throws Exception::IllegalArgument if @c analysis.tdf has no @c Frames table (SQLite cannot prepare
+              the query of the frames).
       @see load(const std::string&, MSImagingExperiment&, const Config&) for the spectra and the geometry.
     */
     void load(const std::string& path, MSImagingExperiment& exp);
@@ -124,8 +128,12 @@ namespace OpenMS
       @throws Exception::InvalidValue if the dataset is not MALDI imaging and
               @c strict_imaging_only is true.
       @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
-              archive holds no .d directory with @c analysis.tdf, or if a decoded spectrum's
-              frame id has no row in the @c Frames table.
+              archive holds no .d directory with @c analysis.tdf, if a frame id (@c Frames.Id,
+              @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
+              tables does not fit an Int (checked before any spectrum is read), or if a decoded
+              spectrum's frame id has no row in the @c Frames table.
+      @throws Exception::IllegalArgument if @c analysis.tdf has no @c Frames table (SQLite cannot prepare
+              the query of the frames).
     */
     void load(const std::string& path, MSImagingExperiment& exp, const Config& config);
 
@@ -150,8 +158,9 @@ namespace OpenMS
       @param[in] d_folder The path to the Bruker .d directory or '.d.zip' archive.
       @return Pixel rows sorted ascending by frame id.
       @throws Exception::FileNotReadable if @c analysis.tdf cannot be opened.
-      @throws Exception::ParseError if @c MaldiFrameInfo is missing or empty, or
-              if a '.d.zip' archive holds no .d directory with @c analysis.tdf.
+      @throws Exception::ParseError if @c MaldiFrameInfo is missing or empty, if a frame is
+              negative or above INT_MAX or a coordinate does not fit an Int, or if a '.d.zip'
+              archive holds no .d directory with @c analysis.tdf.
     */
     static std::vector<MaldiPixel> readMaldiFrameInfo(const std::string& d_folder);
 
