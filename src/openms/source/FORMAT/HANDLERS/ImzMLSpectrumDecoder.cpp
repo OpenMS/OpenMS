@@ -13,6 +13,7 @@
 #include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
+#include <OpenMS/SYSTEM/File.h>
 
 namespace OpenMS
 {
@@ -28,7 +29,10 @@ ImzMLSpectrumDecoder ImzMLSpectrumDecoder::open(const std::string& imzml_path, c
   f.setOptions(options);
   // keep_filtered: the index holds every spectrum; opens the .ibd and checks its UUID
   f.loadSpectraIndex(imzml_path, d.meta_, d.index_, d.spectra_, ibd_path_override, true);
-  d.ibd_path_ = d.meta_.ibd_file_path; // the override, or the path inferred from imzml_path
+  // the override, or the path inferred from imzml_path; made absolute here, so that a later change of the
+  // working directory does not change the file that a read opens
+  d.meta_.ibd_file_path = File::absolutePath(d.meta_.ibd_file_path);
+  d.ibd_path_ = d.meta_.ibd_file_path;
 
   for (Size i = 0; i < d.index_.size(); ++i)
   {

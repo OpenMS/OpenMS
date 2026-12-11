@@ -32,7 +32,9 @@
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
 #include <OpenMS/FORMAT/MzDataFile.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
+#include <OpenMS/FORMAT/ImzMLImagingReader.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
+#include <OpenMS/IMAGING/OnDiscMSImagingExperiment.h>
 #include <OpenMS/FORMAT/MascotGenericFile.h>
 #include <OpenMS/FORMAT/MS2File.h>
 #include <OpenMS/FORMAT/MSPFile.h>
@@ -1371,6 +1373,18 @@ namespace OpenMS
                                          "type " + FileTypes::typeToName(type) + " is not a mass spectrometry imaging format; use loadExperiment");
       }
     }
+  }
+
+  OnDiscMSImagingExperiment FileHandler::openImagingExperiment(const std::string& filename) const
+  {
+    const FileTypes::Type type = getType(filename);
+    if (type == FileTypes::IMZML)
+    {
+      return OnDiscMSImagingExperiment(std::make_shared<const ImzMLImagingReader>(filename, options_));
+    }
+    // Bruker timsTOF imaging data has no on-disc reader yet
+    throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                     "type " + FileTypes::typeToName(type) + " cannot be opened on disc; only imzML can (Bruker imaging data: loadImagingExperiment)");
   }
 
   void FileHandler::applyPostLoadOptions_(MSExperiment& exp) const

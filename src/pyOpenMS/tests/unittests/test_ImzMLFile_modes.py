@@ -105,6 +105,21 @@ class TestImzMLAllModes(unittest.TestCase):
             self.assertEqual(index[0].y, 1)
             self.assertGreater(index[0].mz_length, 0)
 
+    def test_mode5_on_disc_random_access(self):
+        od = pyopenms.FileHandler().openImagingExperiment(self.continuous_path)
+        self.assertIsInstance(od, pyopenms.OnDiscMSImagingExperiment)
+
+        self.assertEqual(od.getNrSpectra(), self.CONTINUOUS_SPECTRA)
+        self.assertEqual(od.getGeometry().getWidth(), self.GRID)
+        self.assertEqual(od.getGeometry().getHeight(), self.GRID)
+        self.assertEqual(str(od.getExperimentalSettings().getMetaValue("imzml:imaging_mode")), "continuous")
+
+        by_index = od.getSpectrum(0)
+        self.assertGreater(by_index.size(), 0)
+        p = od.getGeometry().getPixelOfSpectrum(0)
+        by_coord = od.getSpectrum(x=p.x, y=p.y)
+        self.assertEqual(by_coord.size(), by_index.size())
+
     def test_mode6_imaging_experiment_ram_lookup(self):
         imaging = pyopenms.MSImagingExperiment()
         pyopenms.ImzMLFile().load(self.continuous_path, imaging)
@@ -131,9 +146,11 @@ class TestImzMLAllModes(unittest.TestCase):
         spec = exp.getSpectrum(idx)
         full_size = spec.size()
         ram_size = imaging.getSpectrum(x=px - 1, y=py - 1).size()
+        disc_size = pyopenms.FileHandler().openImagingExperiment(self.continuous_path).getSpectrum(x=px - 1, y=py - 1).size()
 
         self.assertGreater(full_size, 0)
         self.assertEqual(ram_size, full_size)
+        self.assertEqual(disc_size, full_size)
 
     def test_processed_encoding(self):
         if not os.path.isfile(self.processed_path):
@@ -145,6 +162,10 @@ class TestImzMLAllModes(unittest.TestCase):
         self.assertGreater(exp.getNrSpectra(), 0)
         self.assertGreater(exp.getSpectrum(0).size(), 0)
         self.assertEqual(str(exp.getMetaValue("imzml:imaging_mode")), "processed")
+
+        od = pyopenms.FileHandler().openImagingExperiment(self.processed_path)
+        self.assertEqual(str(od.getExperimentalSettings().getMetaValue("imzml:imaging_mode")), "processed")
+        self.assertGreater(od.getSpectrum(0).size(), 0)
 
 
 if __name__ == "__main__":

@@ -1,19 +1,28 @@
 """
 Tests for the Python access rules of imaging experiments: the container by
 spectrum index, the order of x and y, read-only image arrays, get_peaks and
-regions passed to the free extraction functions.
+regions passed to the free extraction functions. Tests that do not change the
+experiment run in memory (MSImagingExperiment) and on disc
+(OnDiscMSImagingExperiment, from an imzML file written by the test).
 """
 
 import copy
 import gc
+import os
 import resource
+import shutil
 import sys
+import threading
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 import pyopenms
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_data_paths import get_class_test_data_dir
 
 
 def _spectrum(k, x, y, filtered=False):
@@ -29,17 +38,60 @@ def _spectrum(k, x, y, filtered=False):
     return s
 
 
-def _experiment(coords, filtered=()):
-    """An in-memory experiment whose geometry is built from the coordinate keys."""
+def _in_memory(spectra):
+    """An in-memory experiment whose geometry is built from the coordinate keys of the spectra."""
     exp = pyopenms.MSExperiment()
-    for k, (x, y) in enumerate(coords):
-        exp.addSpectrum(_spectrum(k, x, y, k in filtered))
+    for s in spectra:
+        exp.addSpectrum(s)
     return pyopenms.MSImagingExperiment(exp)
 
 
-def _non_square():
+@pytest.fixture(params=["in_memory", "on_disc"])
+def make(request, tmp_path):
+    """Builds an experiment from spectra with coordinate keys: in memory, or written to imzML and opened on disc."""
+    if request.param == "in_memory":
+        return _in_memory
+    count = iter(range(1000))
+
+    def on_disc(spectra):
+        exp = pyopenms.MSExperiment()
+        for s in spectra:
+            exp.addSpectrum(s)
+        path = str(tmp_path / f"exp{next(count)}.imzML")
+        pyopenms.ImzMLFile().store(path, exp)
+        od = pyopenms.FileHandler().openImagingExperiment(path)
+        assert isinstance(od, pyopenms.OnDiscMSImagingExperiment)
+        return od
+
+    return on_disc
+
+
+def _store(path, spectra) -> str:
+    """Writes spectra with coordinate keys to an imzML file at path (a tmp_path file) and returns the path as a string."""
+    exp = pyopenms.MSExperiment()
+    for s in spectra:
+        exp.addSpectrum(s)
+    pyopenms.ImzMLFile().store(str(path), exp)
+    return str(path)
+
+
+def _k(s):
+    """The k of a spectrum made by _spectrum, read from its peak (imzML does not keep the RT)."""
+    return int(round(s.get_peaks()[0][0] - 100.0))
+
+
+def _experiment(coords, filtered=(), make=_in_memory):
+    """An experiment whose geometry is built from the coordinate keys; filtered applies in memory only."""
+    return make([_spectrum(k, x, y, k in filtered) for k, (x, y) in enumerate(coords)])
+
+
+def _non_square(make=_in_memory):
     """3 x 2 raster; spectra 0..4 at pixels (0,0), (1,0), (2,0), (0,1), (2,1); pixel (1, 1) empty."""
-    return _experiment([(1, 1), (2, 1), (3, 1), (1, 2), (3, 2)])
+    return _experiment([(1, 1), (2, 1), (3, 1), (1, 2), (3, 2)], make=make)
+
+
+def _in_memory_class(exp):
+    return isinstance(exp, pyopenms.MSImagingExperiment)
 
 
 def test_container_goes_by_spectrum_index_when_spectra_own_no_pixel():
@@ -59,14 +111,14 @@ def test_container_goes_by_spectrum_index_when_spectra_own_no_pixel():
     assert [view.getRT() for view in exp.spectrum_views()] == [0.0, 1.0, 2.0, 3.0]
 
 
-def test_container_on_a_file_with_a_duplicate_coordinate(tmp_path):
+@pytest.mark.parametrize("in_memory", [True, False])
+def test_container_on_a_file_with_a_duplicate_coordinate(tmp_path, in_memory):
     exp = pyopenms.MSExperiment()
     for k, (x, y) in enumerate([(1, 1), (1, 1), (2, 1)]):
         exp.addSpectrum(_spectrum(k, x, y))
     path = str(tmp_path / "duplicate.imzML")
     pyopenms.ImzMLFile().store(path, exp)
-    img = pyopenms.MSImagingExperiment()
-    pyopenms.ImzMLFile().load(path, img)
+    img = pyopenms.FileHandler().openImagingExperiment(path, in_memory=in_memory)
 
     assert img.getGeometry().getNumberOfPixels() == 2
     assert len(img) == 3
@@ -75,8 +127,8 @@ def test_container_on_a_file_with_a_duplicate_coordinate(tmp_path):
         assert mz[0] == pytest.approx(100.0 + i)
 
 
-def test_brackets_and_keywords_name_the_same_cell_on_a_non_square_raster():
-    exp = _non_square()
+def test_brackets_and_keywords_name_the_same_cell_on_a_non_square_raster(make):
+    exp = _non_square(make)
     geom = exp.getGeometry()
     assert (geom.getWidth(), geom.getHeight()) == (3, 2)
     for y in range(2):
@@ -86,24 +138,24 @@ def test_brackets_and_keywords_name_the_same_cell_on_a_non_square_raster():
             if (x, y) == (1, 1):
                 assert by_bracket is None and by_keyword is None
             else:
-                assert by_bracket.getRT() == by_keyword.getRT()
-    assert exp[1, 2].getRT() == 4.0  # y = 1, x = 2
+                assert _k(by_bracket) == _k(by_keyword)
+    assert _k(exp[1, 2]) == 4  # y = 1, x = 2
 
-    ys, xs = np.nonzero(exp.extractIonImage(104.0, 10.0).get_data())
-    assert exp[ys[0], xs[0]].getRT() == 4.0  # NumPy index results work as they are
+    ys, xs = np.nonzero(pyopenms.extractIonImage(exp, pyopenms.PeakWindow.fromPpm(104.0, 10.0)).get_data())
+    assert _k(exp[ys[0], xs[0]]) == 4  # NumPy index results work as they are
 
 
-def test_two_bare_integers_are_not_a_position():
-    exp = _non_square()
+def test_two_bare_integers_are_not_a_position(make):
+    exp = _non_square(make)
     with pytest.raises(TypeError):
         exp.getSpectrum(3, 5)
     with pytest.raises(TypeError):
         exp.getGeometry().find(0, 0)
-    assert exp.getSpectrum(1).getRT() == 1.0  # one integer is a spectrum index
+    assert _k(exp.getSpectrum(1)) == 1  # one integer is a spectrum index
 
 
-def test_positions_outside_the_raster_raise_index_error():
-    exp = _non_square()
+def test_positions_outside_the_raster_raise_index_error(make):
+    exp = _non_square(make)
     for x, y in [(3, 0), (0, 2), (-1, 0), (0, -1)]:
         with pytest.raises(IndexError):
             exp.getSpectrum(x=x, y=y)
@@ -117,16 +169,16 @@ def test_positions_outside_the_raster_raise_index_error():
         exp.getGeometry().toFile(x=3, y=0)
 
 
-def test_named_position_tuple_is_rejected_by_brackets():
-    exp = _non_square()
+def test_named_position_tuple_is_rejected_by_brackets(make):
+    exp = _non_square(make)
     p = exp.getGeometry().getPixelOfSpectrum(4)
     assert (p.x, p.y) == (2, 1)
     with pytest.raises(TypeError, match=r"\.x"):
         exp[p]
     with pytest.raises(TypeError):
-        exp[p] = pyopenms.MSSpectrum()
-    assert exp[p.y, p.x].getRT() == 4.0
-    assert exp[tuple(reversed(p))].getRT() == 4.0  # a plain tuple is taken as (y, x)
+        exp[p] = pyopenms.MSSpectrum()  # on disc: no item assignment at all
+    assert _k(exp[p.y, p.x]) == 4
+    assert _k(exp[tuple(reversed(p))]) == 4  # a plain tuple is taken as (y, x)
 
 
 def test_brackets_check_the_position_against_the_geometry_after_index():
@@ -155,8 +207,8 @@ def test_brackets_check_the_position_against_the_geometry_after_index():
                 exp[Idx(0), Idx(2)]
 
 
-def test_stack_mask_selects_the_acquired_cells():
-    exp = _non_square()
+def test_stack_mask_selects_the_acquired_cells(make):
+    exp = _non_square(make)
     stack = pyopenms.extractIonImages(exp, [pyopenms.PeakWindow(99.0, 105.0), pyopenms.PeakWindow.fromPpm(102.0, 10.0)])
     assert len(stack) == 2
     data = stack.data_view()
@@ -170,8 +222,8 @@ def test_stack_mask_selects_the_acquired_cells():
     assert image.getWindow().mz_lo == pytest.approx(102.0 - 102.0 * 10e-6)
 
 
-def test_get_peaks_offsets():
-    exp = _non_square()
+def test_get_peaks_offsets(make):
+    exp = _non_square(make)
     mz, intensity, offsets = exp.get_peaks([4, 0, 4])
     assert mz.dtype == np.float64 and intensity.dtype == np.float32 and offsets.dtype == np.int64
     assert len(offsets) == 4
@@ -186,10 +238,10 @@ def test_get_peaks_offsets():
     assert len(mz) == 0 and offsets.tolist() == [0]
 
 
-def test_image_arrays_refuse_writes():
-    exp = _non_square()
+def test_image_arrays_refuse_writes(make):
+    exp = _non_square(make)
     stack = pyopenms.extractIonImages(exp, [pyopenms.PeakWindow(99.0, 105.0)])
-    image = exp.extractIonImage(100.0, 10.0)
+    image = pyopenms.extractIonImage(exp, pyopenms.PeakWindow.fromPpm(100.0, 10.0))
     for arr in (stack.data_view(), stack.mask_view(), image.data_view(), image.mask_view(), stack.image(0).data_view(),
                 exp.getGeometry().pixels_struct()):
         assert not arr.flags.writeable
@@ -212,21 +264,21 @@ def test_write_back_inside_a_loop_changes_every_spectrum():
     assert {s.getRT() for s in exp} == {-1.0}
 
 
-def test_iterators_keep_their_experiment_alive():
+def test_iterators_keep_their_experiment_alive(make):
     # the reference count shows that each iterator holds the experiment; reading freed memory could pass by accident
-    exp = _non_square()
+    exp = _non_square(make)
     before = sys.getrefcount(exp)
     it = iter(exp)
     spectra = exp.iter_spectra([4, 0])
     assert sys.getrefcount(exp) == before + 2
     del exp
     gc.collect()
-    assert [s.getRT() for s in it] == [0.0, 1.0, 2.0, 3.0, 4.0]
-    assert [(k, s.getRT()) for k, s in spectra] == [(4, 4.0), (0, 0.0)]
+    assert [_k(s) for s in it] == [0, 1, 2, 3, 4]
+    assert [(k, _k(s)) for k, s in spectra] == [(4, 4), (0, 0)]
 
 
-def test_region_from_make_region_limits_the_extraction():
-    exp = _non_square()
+def test_region_from_make_region_limits_the_extraction(make):
+    exp = _non_square(make)
     geom = exp.getGeometry()
     region = geom.makeRegion([0, 4])
     assert region.contains(x=0, y=0) and region.contains(x=2, y=1)
@@ -256,23 +308,26 @@ def test_get_coordinates_structured_array():
     assert coords["filtered"].tolist() == [False, False, True]
 
 
-def test_negative_spectrum_index_raises_index_error_everywhere():
+def test_negative_spectrum_index_raises_index_error_everywhere(make):
     # a spectrum index is the position in the file: nothing counts from the end
-    exp = _non_square()
+    exp = _non_square(make)
     n = len(exp)
     stack = pyopenms.extractIonImages(exp, [pyopenms.PeakWindow(99.0, 105.0)])
     calls = [
         lambda i: exp[i],
-        lambda i: exp.__setitem__(i, pyopenms.MSSpectrum()),
         lambda i: exp.getSpectrum(i),
-        lambda i: exp.spectrum_view(i),
-        lambda i: exp.setSpectrum(i, pyopenms.MSSpectrum()),
         lambda i: exp.get_peaks([0, i]),
         lambda i: exp.iter_spectra([0, i]),
         lambda i: exp.getGeometry().makeRegion([0, i]),
         lambda i: exp.getGeometry().getPixelOfSpectrum(i),
         lambda i: stack.image(i),
     ]
+    if _in_memory_class(exp):  # the on-disc class has no writes and no views
+        calls += [
+            lambda i: exp.__setitem__(i, pyopenms.MSSpectrum()),
+            lambda i: exp.spectrum_view(i),
+            lambda i: exp.setSpectrum(i, pyopenms.MSSpectrum()),
+        ]
     for call in calls:
         for i in (-1, -n, -n - 1, np.int64(-1)):
             with pytest.raises(IndexError):
@@ -280,15 +335,16 @@ def test_negative_spectrum_index_raises_index_error_everywhere():
     for i in (n, n + 1):  # at or above the count
         with pytest.raises(IndexError):
             exp[i]
-        with pytest.raises(IndexError):
-            exp.spectrum_view(i)
+        if _in_memory_class(exp):
+            with pytest.raises(IndexError):
+                exp.spectrum_view(i)
         with pytest.raises(IndexError):
             exp.get_peaks([i])
     with pytest.raises(IndexError):
         stack.image(len(stack))
     # iteration still ends at len(exp)
     assert len(list(exp)) == n
-    assert [s.getRT() for s in exp] == [float(k) for k in range(n)]
+    assert [_k(s) for s in exp] == list(range(n))
     assert len(list(reversed(exp))) == n
 
 
@@ -313,9 +369,9 @@ def test_region_factories_take_bounds_as_keywords():
         MSImagingRegion.fromMask(4, "m", mask, origin_x=0, origin_y=0, width=2, height=2)  # no width= or height=
 
 
-def test_region_from_read_only_image_mask():
-    exp = _non_square()
-    image = exp.extractIonImage(102.0, 10.0)
+def test_region_from_read_only_image_mask(make):
+    exp = _non_square(make)
+    image = pyopenms.extractIonImage(exp, pyopenms.PeakWindow.fromPpm(102.0, 10.0))
     stack = pyopenms.extractIonImages(exp, [pyopenms.PeakWindow(99.0, 105.0)])
     for mask in (image.mask_view(), stack.mask_view()):
         assert not mask.flags.writeable
@@ -367,21 +423,25 @@ def test_from_data_rejects_a_two_dimensional_array_of_another_shape():
     assert flat.get_data().tolist() == values.tolist()
 
 
-def test_positions_outside_raise_index_error_and_lookups_answer_nothing():
-    exp = _non_square()  # 3 x 2, nothing acquired at (1, 1)
+def test_positions_outside_raise_index_error_and_lookups_answer_nothing(make):
+    exp = _non_square(make)  # 3 x 2, nothing acquired at (1, 1)
+    in_memory = _in_memory_class(exp)
     geom = exp.getGeometry()
-    image = exp.extractIonImage(102.0, 10.0)
+    image = pyopenms.extractIonImage(exp, pyopenms.PeakWindow.fromPpm(102.0, 10.0))
     region = pyopenms.MSImagingRegion.rectangle(0, "all", min_x=0, min_y=0, max_x=2, max_y=1)
     spectrum = pyopenms.MSSpectrum()
     raising = [
         lambda x, y: exp.getSpectrum(x=x, y=y),
         lambda x, y: exp[y, x],
-        lambda x, y: exp.spectrum_view(x=x, y=y),
-        lambda x, y: exp.setSpectrum(spectrum, x=x, y=y),
-        lambda x, y: exp.__setitem__((y, x), spectrum),
         lambda x, y: geom.toFile(x=x, y=y),
         lambda x, y: image.getIntensity(x=x, y=y),
     ]
+    if in_memory:  # the on-disc class has no writes and no views
+        raising += [
+            lambda x, y: exp.spectrum_view(x=x, y=y),
+            lambda x, y: exp.setSpectrum(spectrum, x=x, y=y),
+            lambda x, y: exp.__setitem__((y, x), spectrum),
+        ]
     for x, y in [(3, 0), (0, 2), (-1, 0), (0, -1), (2**40, 0)]:
         for call in raising:
             with pytest.raises(IndexError):
@@ -390,10 +450,12 @@ def test_positions_outside_raise_index_error_and_lookups_answer_nothing():
         assert image.hasPixel(x=x, y=y) is False
         assert region.contains(x=x, y=y) is False
     # a cell inside the raster where nothing was acquired
-    assert exp[1, 1] is None and exp.getSpectrum(x=1, y=1) is None and exp.spectrum_view(x=1, y=1) is None
+    assert exp[1, 1] is None and exp.getSpectrum(x=1, y=1) is None
     assert geom.find(x=1, y=1) is None and image.hasPixel(x=1, y=1) is False and image.getIntensity(x=1, y=1) == 0.0
-    with pytest.raises(ValueError):
-        exp.setSpectrum(spectrum, x=1, y=1)
+    if in_memory:
+        assert exp.spectrum_view(x=1, y=1) is None
+        with pytest.raises(ValueError):
+            exp.setSpectrum(spectrum, x=1, y=1)
 
 
 def test_shrunk_spectrum_list_is_refused_by_pixel_access():
@@ -419,8 +481,8 @@ def test_shrunk_spectrum_list_is_refused_by_pixel_access():
         exp.spectrum_view(1)
 
 
-def test_deep_copies_own_their_memory():
-    exp = _non_square()
+def test_deep_copies_own_their_memory(make):
+    exp = _non_square(make)
     stack = pyopenms.extractIonImages(exp, [pyopenms.PeakWindow(99.0, 105.0), pyopenms.PeakWindow.fromPpm(102.0, 10.0)])
     image = stack.image(1)
 
@@ -442,8 +504,8 @@ def test_deep_copies_own_their_memory():
     assert copy.deepcopy(pyopenms.IonImage()).getWidth() == 0
 
 
-def test_arrays_of_a_stack_outlive_it():
-    exp = _non_square()
+def test_arrays_of_a_stack_outlive_it(make):
+    exp = _non_square(make)
     stack = pyopenms.extractIonImages(exp, [pyopenms.PeakWindow(99.0, 105.0), pyopenms.PeakWindow.fromPpm(102.0, 10.0)])
     expected = stack.data_view().copy()
     data, mask, image = stack.data_view(), stack.mask_view(), stack.image(1)
@@ -456,8 +518,8 @@ def test_arrays_of_a_stack_outlive_it():
     del others
 
 
-def test_read_only_arrays_cannot_be_made_writeable():
-    exp = _non_square()
+def test_read_only_arrays_cannot_be_made_writeable(make):
+    exp = _non_square(make)
     stack = pyopenms.extractIonImages(exp, [pyopenms.PeakWindow(99.0, 105.0)])
     image = stack.image(0)
     for arr in (stack.data_view(), stack.mask_view(), image.data_view(), image.mask_view(), exp.getGeometry().pixels_struct()):
@@ -465,18 +527,15 @@ def test_read_only_arrays_cannot_be_made_writeable():
             arr.flags.writeable = True
 
 
-def test_large_results_warn_before_allocating():
+def test_large_results_warn_before_allocating(make):
     # Under the "error" filter the warning raises, so a call that warns before allocating stops without allocating.
-    # Stack: 256 x 256 cells x (8 * 8193 + 1) bytes > 2**32.
-    pixel = pyopenms.MSImagingGeometry.fromPixels([0], [0], [0], width=256, height=256)
-    exp = pyopenms.MSImagingExperiment(_experiment([(1, 1)]).getMSExperiment(), pixel)
+    # Stack: 256 x 256 cells x (8 * 8193 + 1) bytes > 2**32 (a raster of 256 x 256 cells with two pixels).
+    exp = _experiment([(1, 1), (256, 256)], make=make)
     windows = [pyopenms.PeakWindow(99.0, 105.0)] * 8193
     # get_peaks: 360 copies of one spectrum of 2**20 peaks, 12 bytes each, > 2**32.
-    big = pyopenms.MSExperiment()
-    s = pyopenms.MSSpectrum()
+    s = _spectrum(0, 1, 1)
     s.set_peaks((np.arange(2**20, dtype=float), np.ones(2**20)))
-    big.addSpectrum(s)
-    big_exp = pyopenms.MSImagingExperiment(big, pyopenms.MSImagingGeometry.fromPixels([0], [0], [0]))
+    big_exp = make([s])
     peak_rss_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     with warnings.catch_warnings():
         warnings.simplefilter("error", ResourceWarning)
@@ -495,8 +554,8 @@ def test_large_results_warn_before_allocating():
     assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
 
 
-def test_index_lists_must_be_sequences():
-    exp = _non_square()
+def test_index_lists_must_be_sequences(make):
+    exp = _non_square(make)
     for call in (exp.get_peaks, exp.iter_spectra, exp.getGeometry().makeRegion):
         with pytest.raises(TypeError, match="sequence of integers"):
             call(i for i in [0, 1])
@@ -506,8 +565,8 @@ def test_index_lists_must_be_sequences():
     assert exp.get_peaks((0, 1))[2].tolist() == [0, 1, 2]
 
 
-def test_newly_bound_getters():
-    exp = _non_square()
+def test_newly_bound_getters(make):
+    exp = _non_square(make)
     stack = pyopenms.extractIonImages(exp, [pyopenms.PeakWindow(99.0, 105.0), pyopenms.PeakWindow(1.0, 2.0)])
     assert (stack.getWidth(), stack.getHeight()) == (3, 2)
     windows = stack.getWindows()
@@ -525,3 +584,262 @@ def test_newly_bound_getters():
     assert isinstance(exp, pyopenms.IMSImagingExperiment)
     settings.setComment("changed")
     assert exp.getExperimentalSettings().getComment() != "changed"  # a copy
+
+
+def _bundled_imzml():
+    try:
+        data_dir = get_class_test_data_dir()
+    except RuntimeError as e:
+        pytest.skip(str(e))
+    return [os.path.join(data_dir, name) for name in
+            ("ImzMLFile_1_Example_Continuous.imzML", "ImzMLFile_2_Example_Processed.imzML", "ImzMLFile_3_Precursors.imzML")]
+
+
+def test_open_imaging_experiment_on_disc_and_in_memory():
+    for path in _bundled_imzml():
+        on_disc = pyopenms.FileHandler().openImagingExperiment(path)
+        in_memory = pyopenms.FileHandler().openImagingExperiment(path, in_memory=True)
+        assert type(on_disc) is pyopenms.OnDiscMSImagingExperiment
+        assert type(in_memory) is pyopenms.MSImagingExperiment
+        assert len(on_disc) == len(in_memory) > 0
+        assert all(on_disc[i] == in_memory[i] for i in range(len(in_memory)))
+        assert all(a == b for a, b in zip(on_disc, in_memory))
+        assert np.array_equal(on_disc.getGeometry().pixels_struct(), in_memory.getGeometry().pixels_struct())
+        assert np.array_equal(on_disc.getCoordinates(), in_memory.getCoordinates())
+        pyopenms.validate(on_disc)
+        # the copy into memory that the user guide recommends gives the spectra of the in-memory load
+        assert list(pyopenms.MSImagingExperiment.fromExperiment(on_disc)) == list(in_memory)
+        region = on_disc.getGeometry().makeRegion(on_disc.getGeometry().pixels_struct()["spectrum_index"][:2].tolist())
+        part = pyopenms.MSImagingExperiment.fromExperiment(on_disc, region)
+        assert len(part) == 2
+        assert list(part) == [in_memory[k] for k in on_disc.getSpectrumIndices(region)]
+        assert list(part) == list(pyopenms.MSImagingExperiment.fromExperiment(in_memory, region))
+    with pytest.raises(RuntimeError):  # not imzML: cannot be opened on disc
+        pyopenms.FileHandler().openImagingExperiment(os.path.join(os.path.dirname(path), "MzMLFile_1.mzML"))
+
+
+def test_reader_with_ms_level_filter_returns_the_filtered_spectra_empty(tmp_path):
+    spectra = [_spectrum(k, x, y) for k, (x, y) in enumerate([(1, 1), (2, 1), (3, 1)])]
+    spectra[1].setMSLevel(2)
+    exp = pyopenms.MSExperiment()
+    for s in spectra:
+        exp.addSpectrum(s)
+    path = str(tmp_path / "levels.imzML")
+    pyopenms.ImzMLFile().store(path, exp)
+
+    opts = pyopenms.PeakFileOptions()
+    opts.setMSLevels([1])
+    # the reference count shows that each experiment holds the reader; reading freed memory could pass by accident
+    reader = pyopenms.ImzMLImagingReader(path, opts)
+    before = sys.getrefcount(reader)
+    od = pyopenms.OnDiscMSImagingExperiment(reader)
+    assert sys.getrefcount(reader) == before + 1
+    od2 = pyopenms.OnDiscMSImagingExperiment(reader)
+    assert sys.getrefcount(reader) == before + 2
+    del reader, od2
+    gc.collect()
+    assert len(od) == 3
+    assert [s.size() for s in od] == [1, 0, 1]  # the stable-index rule: spectrum 1 is kept, without peaks
+    assert od[1].size() == 0
+    assert [k for k, _ in od.iter_spectra()] == [0, 1, 2]
+    assert od.getCoordinates()["filtered"].tolist() == [False, True, False]
+    assert od.getGeometry().getNumberOfPixels() == 2 and od[0, 1] is None
+
+    handler = pyopenms.FileHandler()
+    handler.setOptions(opts)
+    in_memory = handler.openImagingExperiment(path, in_memory=True)
+    assert [s.size() for s in in_memory] == [1, 0, 1]
+    assert np.array_equal(od.getGeometry().pixels_struct(), in_memory.getGeometry().pixels_struct())
+    assert [s.size() for s in handler.openImagingExperiment(path)] == [1, 0, 1]  # the handler's options apply on disc
+
+    # a separate .ibd path
+    other = tmp_path / "other"
+    other.mkdir()
+    shutil.move(str(tmp_path / "levels.ibd"), str(other / "data.ibd"))
+    with pytest.raises(RuntimeError):
+        pyopenms.ImzMLImagingReader(path)
+    moved = pyopenms.OnDiscMSImagingExperiment(pyopenms.ImzMLImagingReader(path, ibd_path=str(other / "data.ibd")))
+    assert [_k(s) for s in moved] == [0, 1, 2]
+
+
+def test_on_disc_experiment_cannot_be_changed(tmp_path):
+    od = pyopenms.FileHandler().openImagingExperiment(_store(tmp_path / "exp.imzML", [_spectrum(k, k + 1, 1) for k in range(3)]))
+    for name in ("setSpectrum", "setGeometry", "setMSExperiment", "spectrum_view", "experiment_view", "spectrum_views",
+                 "iter_spectrum_views", "__setitem__"):
+        assert not hasattr(od, name)
+    with pytest.raises(TypeError):
+        od[0] = pyopenms.MSSpectrum()
+    with pytest.raises(TypeError):
+        od[0, 0] = pyopenms.MSSpectrum()
+    assert not hasattr(pyopenms.ImzMLImagingReader, "getSpectrum")  # a reader is not an experiment
+    copied = copy.copy(od)
+    assert copied.getGeometry().getRasterStamp() == od.getGeometry().getRasterStamp() and len(copied) == len(od)
+    with pytest.raises(TypeError):
+        pyopenms.OnDiscMSImagingExperiment(None)
+
+
+def test_concurrent_calls_on_one_on_disc_experiment_equal_a_serial_run(tmp_path):
+    # The calls release the interpreter lock, so the threads read the file at the same time; each iterator is used by one thread.
+    spectra = [_spectrum(k, k % 3 + 1, k // 3 + 1) for k in range(9)]  # a 3 x 3 raster of 2000 peaks per spectrum
+    for k, s in enumerate(spectra):
+        j = np.arange(2000)
+        s.set_peaks((100.0 + 0.25 * j + 0.01 * k, (j % 97 + k + 1).astype(np.float32)))
+    od = pyopenms.FileHandler().openImagingExperiment(_store(tmp_path / "threads.imzML", spectra))
+    windows = [pyopenms.PeakWindow.fromPpm(od[0][j].getMZ(), 100.0) for j in (0, 100, 1000)]
+
+    def run():
+        peaks = od.get_peaks(range(len(od)))
+        stack = pyopenms.extractIonImages(od, windows).data_view().copy()
+        spectra = [s.get_peaks()[0].sum() for s in od]
+        pairs = [(k, s.size()) for k, s in od.iter_spectra([3, 1, 3], content=pyopenms.SpectrumContent.Peaks)]
+        return peaks, stack, spectra, pairs
+
+    expected = run()
+    results = [[] for _ in range(8)]
+    errors = []
+
+    def worker(t):
+        try:
+            for _ in range(10):
+                results[t].append(run())
+        except Exception as e:  # reported below; a thread cannot fail the test itself
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=(t,)) for t in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert [len(rounds) for rounds in results] == [10] * 8
+    for rounds in results:
+        for peaks, stack, spectra, pairs in rounds:
+            assert all(np.array_equal(a, b) for a, b in zip(peaks, expected[0]))
+            assert np.array_equal(stack, expected[1])
+            assert spectra == expected[2] and pairs == expected[3]
+
+
+@pytest.fixture(scope="module")
+def big_imzml(tmp_path_factory) -> str:
+    """An imzML file whose spectrum 0 has 2**21 peaks (one read takes tens of milliseconds) and spectra 1 and 2 one peak each."""
+    big = _spectrum(0, 1, 1)
+    big.set_peaks((np.linspace(100.0, 1000.0, 2**21), np.ones(2**21, dtype=np.float32)))
+    return _store(tmp_path_factory.mktemp("big") / "big.imzML", [big, _spectrum(1, 2, 1), _spectrum(2, 3, 1)])
+
+
+@pytest.fixture
+def long_switch_interval():
+    """Sets the switch interval to 100 s for the test: the interpreter then switches threads only when a thread releases the
+    interpreter lock (in a blocking call or a released binding call) or ends, not after a time slice."""
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(100.0)
+    try:
+        yield
+    finally:
+        sys.setswitchinterval(interval)
+
+
+def _start_and_look(target) -> tuple[bool, threading.Thread]:
+    """Starts target in a thread and returns, as soon as this thread runs again, whether target had returned, and the thread.
+
+    Used with long_switch_interval: this thread can only run again when the other thread releases the interpreter lock or ends.
+    If target holds the lock throughout, the result is True; if it releases the lock for a call that takes long enough for this
+    thread to wake, the result is False, and the other thread cannot return before this thread releases the lock. The caller
+    joins the thread.
+    """
+    started = threading.Event()
+    returned = False
+
+    def run():
+        nonlocal returned
+        started.set()  # wakes this thread, which then waits for the lock
+        target()
+        returned = True
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    started.wait()
+    return returned, thread
+
+
+@pytest.mark.parametrize("call", [
+    lambda e: e.get_peaks([0]),
+    lambda e: pyopenms.extractIonImages(e, [pyopenms.PeakWindow(500.0, 600.0)]),
+    lambda e: next(iter(e)),
+    lambda e: e[0],
+], ids=["get_peaks", "extractIonImages", "next", "getitem"])
+def test_on_disc_calls_release_the_interpreter_lock_and_in_memory_calls_hold_it(big_imzml, long_switch_interval, call):
+    errors = []
+
+    def target(exp):
+        try:
+            call(exp)
+        except Exception as e:  # reported below; a thread cannot fail the test itself
+            errors.append(e)
+
+    on_disc = pyopenms.FileHandler().openImagingExperiment(big_imzml)
+    # returned is also True if the call ended before this thread woke; then try again. A call that holds the lock gives True
+    # in every attempt.
+    for _ in range(5):
+        returned, thread = _start_and_look(lambda: target(on_disc))
+        thread.join()
+        assert not errors
+        if not returned:
+            break
+    assert returned is False, "on disc"
+    in_memory = pyopenms.FileHandler().openImagingExperiment(big_imzml, in_memory=True)
+    returned, thread = _start_and_look(lambda: target(in_memory))
+    thread.join()
+    assert not errors
+    assert returned is True, "in memory"
+
+
+def test_second_thread_on_one_on_disc_iterator_gets_value_error(big_imzml, long_switch_interval):
+    # If the busy check of the on-disc iterator is removed, two threads read one cursor at once; this ended the interpreter
+    # with a segmentation fault in a mutation run, instead of failing the test.
+    od = pyopenms.FileHandler().openImagingExperiment(big_imzml)
+    for _ in range(5):  # the calls overlap unless this thread wakes only after the read of 2**21 peaks; then try again
+        it = iter(od)
+        first = []
+        errors = []
+
+        def target():
+            try:
+                first.append(next(it))
+            except Exception as e:  # reported below; a thread cannot fail the test itself
+                errors.append(e)
+
+        returned, thread = _start_and_look(target)
+        error = None
+        try:
+            if not returned:
+                try:
+                    next(it)  # the other thread is inside its read: this thread runs only while the lock is released
+                except ValueError as e:
+                    error = e
+        finally:
+            thread.join()
+        assert not errors
+        if returned:
+            continue
+        assert error is not None and "another thread" in str(error)
+        assert first[0].size() == 2**21  # the first read completes
+        assert [_k(s) for s in it] == [1, 2]  # and the remaining spectra are still read
+        return
+    pytest.fail("the two calls did not overlap in any attempt")
+
+
+def test_on_disc_iterator_raises_again_for_a_spectrum_that_cannot_be_read(tmp_path):
+    path = _store(tmp_path / "trunc.imzML", [_spectrum(k, k + 1, 1) for k in range(3)])
+    ibd = tmp_path / "trunc.ibd"
+    os.truncate(ibd, ibd.stat().st_size - 1)  # the last array in the file, of spectrum 2, is cut
+    od = pyopenms.FileHandler().openImagingExperiment(path)
+    it = iter(od)
+    assert [_k(next(it)), _k(next(it))] == [0, 1]
+    for _ in range(2):  # the failed spectrum is not skipped
+        with pytest.raises(RuntimeError, match="from .ibd"):
+            next(it)
+    it = od.iter_spectra([2, 0])
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="from .ibd"):
+            next(it)
