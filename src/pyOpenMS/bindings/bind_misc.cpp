@@ -6074,7 +6074,14 @@ ConsensusMap are needed.
                 return self.quantifyAll(exp, summary);
             }, "exp"_a, "summary"_a.none() = nb::none(),
             "Quantifies every MS2 spectrum of exp (see quantify())")
-        .def("printStats", [](const OpenMS::IsobaricSpectrumQuantifier& self, OpenMS::IsobaricSpectrumQuantifier::Summary& summary) { self.printStats(summary); }, "summary"_a,
+        // the copy methods inherited from DefaultParamHandler would return a plain DefaultParamHandler
+        .def("__copy__", [](const OpenMS::IsobaricSpectrumQuantifier&) -> nb::object {
+                throw nb::type_error("IsobaricSpectrumQuantifier cannot be copied: create a new one for the quantitation method");
+            })
+        .def("__deepcopy__", [](const OpenMS::IsobaricSpectrumQuantifier&, nb::dict) -> nb::object {
+                throw nb::type_error("IsobaricSpectrumQuantifier cannot be copied: create a new one for the quantitation method");
+            }, "memo"_a)
+        .def("printStats", [](const OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::IsobaricSpectrumQuantifier::Summary& summary) { self.printStats(summary); }, "summary"_a,
             "Logs the reporter ion statistics of summary (median m/z deviation per channel and ambiguous reporter ions)")
         .def_static("hasMS3", &OpenMS::IsobaricSpectrumQuantifier::hasMS3, "exp"_a,
             "Whether exp has MS3 spectra (and is thus quantified from them)")

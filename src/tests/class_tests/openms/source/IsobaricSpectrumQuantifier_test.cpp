@@ -444,15 +444,27 @@ START_SECTION(std::vector<Result> quantifyAll(const MSExperiment& exp, Summary* 
 }
 END_SECTION
 
-START_SECTION(void printStats(Summary& summary) const)
+START_SECTION(void printStats(const Summary& summary) const)
 {
   MSExperiment exp;
-  exp.addSpectrum(ms2("scan=1", 1.0, REPORTERS, &tmt6));
+  MSSpectrum s = ms2("scan=1", 1.0, REPORTERS, &tmt6);
+  s[0].setMZ(s[0].getMZ() + 0.001); // the first reporter ion is 0.001 Th above its m/z: a negative deviation
+  s.sortByPosition();
+  exp.addSpectrum(s);
+  exp.addSpectrum(ms2("scan=2", 2.0)); // no reporter ions
   IsobaricSpectrumQuantifier q(tmt6);
   IsobaricSpectrumQuantifier::Summary summary;
-  q.quantify(exp, {0}, &summary);
+  q.quantify(exp, {0, 1}, &summary);
   q.printStats(summary);
-  NOT_TESTABLE // logs only
+  q.printStats(summary);
+  // the statistics are left as they are: one entry per spectrum, NaN for the spectrum without reporter ions
+  TEST_EQUAL(summary.channel_qc[0].mz_deltas.size(), 2)
+  TEST_REAL_SIMILAR(summary.channel_qc[0].mz_deltas[0], -0.001) // theoretical minus observed m/z, not made absolute
+  TEST_TRUE(std::isnan(summary.channel_qc[0].mz_deltas[1]))
+  // a summary no quantify() call has filled (regression: it was indexed per channel)
+  IsobaricSpectrumQuantifier::Summary empty;
+  q.printStats(empty);
+  TEST_TRUE(empty.channel_qc.empty())
 }
 END_SECTION
 

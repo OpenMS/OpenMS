@@ -254,6 +254,7 @@ namespace OpenMS
       correction_matrix_ = method_->getIsotopeCorrectionMatrix();
     }
     const Size n_channels = method_->getNumberOfChannels();
+    const bool has_ms1 = std::any_of(exp.begin(), exp.end(), [](const MSSpectrum& s) { return s.getMSLevel() == 1; });
     std::vector<ChannelQC> qc(n_channels);
     for (ChannelQC& channel : qc)
     {
@@ -268,7 +269,9 @@ namespace OpenMS
       if (result.status != Status::QUANTIFIED) continue;
       const int id_index = static_cast<int>(result.id_index);
       const int quant_index = result.quant_index;
-      const int ms1_index = exp.getPrecursorSpectrum(id_index);
+      // without MS1 spectra (e.g. only MS2 and MS3 spectra loaded), there is no survey scan; getPrecursorSpectrum()
+      // would search the whole run before it for each MS2 spectrum
+      const int ms1_index = has_ms1 ? exp.getPrecursorSpectrum(id_index) : -1;
       // reporter ions in an MS3 spectrum: SPS-MS3
       const bool from_ms3 = quant_index != id_index;
 
@@ -335,9 +338,13 @@ namespace OpenMS
     return quantify(exp, ms2_indices, summary);
   }
 
-  void IsobaricSpectrumQuantifier::printStats(Summary& summary) const
+  void IsobaricSpectrumQuantifier::printStats(const Summary& summary) const
   {
-    extractor_.printStatsWithMissing(summary.channel_qc);
+    // the statistics are computed on a copy (the NaNs are removed and the deltas made absolute), with one entry per
+    // channel also for a summary that no quantify() call has filled
+    std::vector<ChannelQC> channel_qc = summary.channel_qc;
+    channel_qc.resize(method_->getNumberOfChannels());
+    extractor_.printStatsWithMissing(channel_qc);
   }
 
 } // namespace OpenMS

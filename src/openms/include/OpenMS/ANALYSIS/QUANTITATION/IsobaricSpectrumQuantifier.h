@@ -158,7 +158,7 @@ public:
     std::vector<Result> quantifyAll(const MSExperiment& exp, Summary* summary = nullptr);
 
     /// Logs the reporter ion statistics of @p summary (median m/z deviation per channel and ambiguous reporter ions)
-    void printStats(Summary& summary) const;
+    void printStats(const Summary& summary) const;
 
     /// Whether @p exp has MS3 spectra (and is thus quantified from them)
     static bool hasMS3(const MSExperiment& exp);
