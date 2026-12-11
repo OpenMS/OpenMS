@@ -9,10 +9,12 @@
 // When no path is given, uses the bundled example dataset
 // doc/code_examples/data/Tutorial_ImzMLFile.imzML.
 
+#include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
 #include <OpenMS/IMAGING/MSImagingKeys.h>
+#include <OpenMS/IMAGING/OnDiscMSImagingExperiment.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/SYSTEM/File.h>
@@ -150,6 +152,21 @@ int main(int argc, const char** argv)
   MSExperiment index_spectra;
   loader.loadSpectraIndex(path, meta, index, index_spectra);
   std::cout << "index entries: " << index.size() << ", mode: " << meta.imaging_mode << "\n";
+
+  // ------------------------------------------------------------------
+  // Mode 4: on disc (spectra are read from the .ibd when they are needed)
+  // ------------------------------------------------------------------
+  std::cout << "\n=== Mode 4: FileHandler::openImagingExperiment (on disc) ===\n";
+  const OnDiscMSImagingExperiment on_disc = FileHandler().openImagingExperiment(path);
+  std::cout << "geometry: " << on_disc.getGeometry().getWidth() << " x " << on_disc.getGeometry().getHeight()
+            << ", spectra: " << on_disc.getNrSpectra() << "\n";
+  // one cursor per thread; read() returns a reference that is valid until the next read() on this cursor
+  SpectrumCursor cursor = on_disc.openCursor(SpectrumContent::Peaks);
+  if (const std::optional<SpectrumIndex> k = on_disc.getGeometry().find(PixelCoord{0, 0}))
+  {
+    std::cout << "geometry pixel (0,0) is spectrum " << k->value() << ", peaks:\n";
+    printPeaks(cursor.read(*k));
+  }
 
   // ------------------------------------------------------------------
   // Mode 5: in-memory pixel lookup (zero-based geometry coordinates)

@@ -25,6 +25,7 @@ namespace OpenMS
   class MSSpectrum;
   class MSExperiment;
   class MSImagingExperiment;
+  class OnDiscMSImagingExperiment;
   class FeatureMap;
   class ConsensusMap;
   class TargetedExperiment;
@@ -288,6 +289,25 @@ public:
                                MSImagingExperiment& exp,
                                const std::vector<FileTypes::Type> allowed_types = std::vector<FileTypes::Type>(),
                                ProgressLogger::LogType log = ProgressLogger::NONE);
+
+    /**
+      @brief Opens a mass spectrometry imaging file on disc
+
+      Detects the type and builds the reader of the format: an ImzMLImagingReader with the handler's
+      PeakFileOptions for imzML. The spectra stay on disc and are read through cursors; see
+      OnDiscMSImagingExperiment. To load a file into memory, use loadImagingExperiment().
+      Bruker timsTOF imaging data cannot be opened on disc yet.
+      This header only declares OnDiscMSImagingExperiment: a caller includes
+      @c OpenMS/IMAGING/OnDiscMSImagingExperiment.h to call this function.
+
+      @param[in] filename The file name of the file to open.
+      @return The on-disc imaging experiment.
+
+      @exception Exception::InvalidFileType is thrown if the type is not imzML
+      @exception Exception::FileNotFound is thrown if the file or its @c .ibd cannot be opened
+      @exception Exception::ParseError is thrown if an error occurs during parsing
+    */
+    OnDiscMSImagingExperiment openImagingExperiment(const std::string& filename) const;
 
     /**
       @brief Stores an MSExperiment to a file

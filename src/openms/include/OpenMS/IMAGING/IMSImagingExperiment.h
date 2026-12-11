@@ -26,7 +26,8 @@ namespace OpenMS
   /**
     @brief The interface of an imaging experiment: spectra and a geometry.
 
-    Users program against this interface; the in-memory MSImagingExperiment implements it.
+    Users program against this interface; MSImagingExperiment implements it in memory and
+    OnDiscMSImagingExperiment on disc.
     The public getSpectrum() overloads, openCursor(), spectra(), getSpectrumIndices() and
     sumWindows() are written once here; an implementation overrides the protected members and
     the remaining virtuals.

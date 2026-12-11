@@ -257,6 +257,7 @@ set(format_executables_list
   MzPeakFile_test
   ImzMLFile_test
   ImzMLFile_all_modes_test
+  ImzMLImagingReader_test
   ImzMLSpectrumDecoder_test
   MzMLSpectrumDecoder_test
   MzMLSqliteHandler_test
@@ -740,6 +741,8 @@ set(imaging_executables_list
   IMSImagingExperiment_test
   IonImageStack_test
   IonImageExtraction_test
+  IMSImagingReader_test
+  OnDiscMSImagingExperiment_test
 )
 
 if(NOT DISABLE_OPENSWATH)

@@ -43,9 +43,11 @@
 #include <OpenMS/FORMAT/HANDLERS/MzMLSpectrumDecoder.h>
 #include <OpenMS/FORMAT/IBSpectraFile.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
+#include <OpenMS/FORMAT/ImzMLImagingReader.h>
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
+#include <OpenMS/IMAGING/OnDiscMSImagingExperiment.h>
 #include <OpenMS/FORMAT/IndexedMzMLFileLoader.h>
 #include "type_casters/nanobind_ms_data_consumer.h"
 #include <OpenMS/FORMAT/InspectInfile.h>
@@ -885,6 +887,31 @@ Computes a SHA-1 hash of the file content
             nb::gil_scoped_release release;
             self.loadImagingExperiment(filename, exp, allowed_types, log);
         }, "filename"_a, "exp"_a, "allowed_types"_a, "log"_a, "Load imaging experiment with options")
+        .def("openImagingExperiment", [](const OpenMS::FileHandler& self, const std::string& filename, bool in_memory) -> nb::object {
+            OpenMS::FileHandler handler = self; // a copy: no other thread can change the options while the lock is released
+            if (in_memory)
+            {
+              OpenMS::MSImagingExperiment exp;
+              {
+                nb::gil_scoped_release release;
+                handler.loadImagingExperiment(filename, exp);
+              }
+              return nb::cast(std::move(exp));
+            }
+            std::optional<OpenMS::OnDiscMSImagingExperiment> exp;
+            {
+              nb::gil_scoped_release release;
+              exp.emplace(handler.openImagingExperiment(filename));
+            }
+            return nb::cast(std::move(*exp));
+        }, "filename"_a, "in_memory"_a = false,
+           nb::sig("def openImagingExperiment(self, filename: str, in_memory: bool = False) -> "
+                   "pyopenms._pyopenms_experiment.OnDiscMSImagingExperiment | pyopenms._pyopenms_experiment.MSImagingExperiment"),
+           "Opens an imaging file with this handler's PeakFileOptions. By default the spectra stay on disc: the result is an "
+           "OnDiscMSImagingExperiment, which reads each spectrum from the file when it is needed; only imzML can be opened on disc "
+           "(Bruker timsTOF imaging data cannot be opened on disc yet). With in_memory=True the result is a new MSImagingExperiment "
+           "filled by loadImagingExperiment(), which accepts every imaging format. Releases the interpreter lock. Raises RuntimeError "
+           "for a file that is not imzML (on disc) or not imaging data (in memory), a missing file or .ibd, and a parse error.")
 
         .def("storeExperiment", [](OpenMS::FileHandler& self, const std::string& filename, const OpenMS::MSExperiment& exp) {
             nb::gil_scoped_release release;
@@ -2410,6 +2437,38 @@ Attributes:
         .def("setMaxDataPoolSize", [](OpenMS::PeakFileOptions& self, size_t size) { return self.setMaxDataPoolSize(size); }, "size"_a, "Sets maximal size of the data pool")
         .def("hasFilters", [](const OpenMS::PeakFileOptions& self) { return self.hasFilters(); })
         ;
+
+    // -----------------------------------------------------------------------
+    // ImzMLImagingReader (after PeakFileOptions, the type of its default argument)
+    // -----------------------------------------------------------------------
+    nb::class_<OpenMS::ImzMLImagingReader, OpenMS::IMSImagingReader>(m, "ImzMLImagingReader",
+        R"doc(
+The reader of an imzML file (.imzML + .ibd) for OnDiscMSImagingExperiment.
+
+Construct it with PeakFileOptions to open a file on disc with options other than
+the defaults, and pass it to OnDiscMSImagingExperiment:
+
+    opts = PeakFileOptions()
+    opts.setMSLevels([1])
+    exp = OnDiscMSImagingExperiment(ImzMLImagingReader("tissue.imzML", opts))
+
+A spectrum that an MS-level, retention-time or precursor filter rejects is kept
+without peaks, so spectrum indices equal the positions in the file. An m/z,
+intensity or ion mobility range in the options is not applied, as in the
+in-memory imaging load. The reader cannot be changed after construction and has
+no other methods.
+)doc")
+        .def("__init__", [](OpenMS::ImzMLImagingReader* self, const std::string& path, const OpenMS::PeakFileOptions& options,
+                            const std::string& ibd_path) {
+            const OpenMS::PeakFileOptions opts = options; // a copy: no other thread can change it while the lock is released
+            nb::gil_scoped_release release;
+            new (self) OpenMS::ImzMLImagingReader(path, opts, ibd_path);
+        }, "path"_a, "options"_a = OpenMS::PeakFileOptions(), "ibd_path"_a = "",
+           nb::sig("def __init__(self, path: str, options: pyopenms._pyopenms_format.PeakFileOptions = "
+                   "pyopenms._pyopenms_format.PeakFileOptions(), ibd_path: str = '') -> None"),
+           "Opens the imzML file at path: parses the XML and checks the .ibd file, which is ibd_path if given and otherwise the "
+           ".ibd next to path. The options are copied. Releases the interpreter lock. Raises RuntimeError if the .imzML or the .ibd "
+           "cannot be opened or the file cannot be parsed.");
 
 
     // -----------------------------------------------------------------------
