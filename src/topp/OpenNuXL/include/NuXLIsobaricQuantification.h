@@ -87,12 +87,14 @@ namespace OpenMS
       @brief Puts the peaks of the MS2 and MS3 spectra of @p original back into @p searched, for the reporter ions.
 
       With 'pcrecalibration', the searched spectra are read from the recalibrated file, which holds the spectra of the
-      original file in the same order: with corrected precursors, the MS2 peaks shifted by the global fragment error
-      (the reporter ions included), and native IDs that the mzML writer renews if one of them has no '='. The spectra
-      of @p searched keep their native IDs (those of the PSMs) and precursors (with their corrected isolation windows);
-      their peaks and data arrays become those of @p original, which is consumed.
+      original file: with corrected precursors, the MS2 peaks shifted by the global fragment error (the reporter ions
+      included), possibly sorted by retention time, and with native IDs that the mzML writer renews to
+      'spectrum=<index in the original file>' if one of them has no '='. Each searched spectrum is paired with its
+      original by native ID (or that index), checked by MS level and retention time. The spectra of @p searched keep
+      their native IDs (those of the PSMs) and precursors (with their corrected isolation windows); their peaks and
+      data arrays become those of their original in @p original, which is consumed.
 
-      @return false (and @p searched is left as it is) if the two do not match spectrum by spectrum (number, MS levels)
+      @return false (and @p searched is left as it is) if a searched spectrum has no original (or not a unique one)
     */
     static bool useOriginalPeaks(MSExperiment& searched, MSExperiment&& original);
 

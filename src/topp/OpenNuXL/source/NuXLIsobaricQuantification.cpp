@@ -15,7 +15,11 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <memory>
+#include <unordered_map>
 
 namespace OpenMS
 {
@@ -139,14 +143,44 @@ namespace OpenMS
   bool NuXLIsobaricQuantification::useOriginalPeaks(MSExperiment& searched, MSExperiment&& original)
   {
     if (original.size() != searched.size()) return false;
+    // the original of each searched spectrum: by native ID, or, if the mzML writer renewed the native IDs (one of the
+    // original had no '='), by the index in 'spectrum=<index>' (the position in the original file). Not by position:
+    // the recalibrated file can be sorted by RT.
+    const bool renewed = std::any_of(original.begin(), original.end(),
+                                     [](const MSSpectrum& s) { return s.getNativeID().find('=') == std::string::npos; });
+    std::unordered_map<std::string, Size> by_id;
+    if (!renewed)
+    {
+      for (Size j = 0; j < original.size(); ++j) { by_id.emplace(original[j].getNativeID(), j); }
+      if (by_id.size() != original.size()) return false; // duplicate native IDs: no unique pairing
+    }
+    std::vector<Size> original_of(searched.size());
     for (Size i = 0; i < searched.size(); ++i)
     {
-      if (original[i].getMSLevel() != searched[i].getMSLevel()) return false;
+      const std::string& id = searched[i].getNativeID();
+      Size j = original.size();
+      if (!renewed)
+      {
+        const auto it = by_id.find(id);
+        if (it != by_id.end()) j = it->second;
+      }
+      else if (id.rfind("spectrum=", 0) == 0 && id.size() > 9
+               && std::all_of(id.begin() + 9, id.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); }))
+      {
+        j = std::stoul(id.substr(9));
+      }
+      // the same spectrum: same MS level and retention time
+      if (j >= original.size() || original[j].getMSLevel() != searched[i].getMSLevel()
+          || std::fabs(original[j].getRT() - searched[i].getRT()) > 0.01)
+      {
+        return false;
+      }
+      original_of[i] = j;
     }
     for (Size i = 0; i < searched.size(); ++i)
     {
       if (searched[i].getMSLevel() < 2) continue;
-      MSSpectrum spectrum = std::move(original[i]);
+      MSSpectrum spectrum = std::move(original[original_of[i]]);
       spectrum.setNativeID(searched[i].getNativeID());
       spectrum.setPrecursors(searched[i].getPrecursors());
       searched[i] = std::move(spectrum);
