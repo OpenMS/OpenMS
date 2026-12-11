@@ -24,7 +24,6 @@ namespace OpenMS
     /// append the keys of @p index_map to @p result
     void appendKeys(const std::map<std::string, int>& index_map, std::vector<std::string>& result)
     {
-      result.reserve(result.size() + index_map.size());
       for (const auto& [id, index] : index_map)
       {
         result.push_back(id);
