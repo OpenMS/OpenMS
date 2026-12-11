@@ -129,6 +129,12 @@ START_SECTION((MassDecomposition operator+(const MassDecomposition &rhs) const )
   MassDecomposition md7 = md1 + md2 + md3;
   TEST_EQUAL(md7.getNumberOfMaxAA(), 200)
   TEST_STRING_EQUAL(md7.toString(), "C3 M4 S200")
+
+  // overlapping keys are summed; operands stay unchanged
+  MassDecomposition md8 = MassDecomposition("C3 M1") + MassDecomposition("C2 M4");
+  TEST_EQUAL(md8.getNumberOfMaxAA(), 5)
+  TEST_STRING_EQUAL(md8.toString(), "C5 M5")
+  TEST_STRING_EQUAL(md1.toString(), "C3")
 }
 END_SECTION
 
@@ -190,6 +196,9 @@ START_SECTION((bool containsTag(const std::string &tag) const ))
 	TEST_EQUAL(md1.containsTag("CCCC"), false)
 	TEST_EQUAL(md2.containsTag("CMC"), true)
 	TEST_EQUAL(md3.containsTag("CCCSSMSSSSSSSSSSSSSSM"), true)
+	TEST_EQUAL(md2.containsTag("CMMMMM"), false)
+	TEST_EQUAL(md2.containsTag("CMW"), false)
+	TEST_EQUAL(md.containsTag(""), true)
 }
 END_SECTION
 
