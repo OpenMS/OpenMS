@@ -1595,286 +1595,340 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
     out.reserve(rows);
   }
 
-  for (const auto& spectrum : spectrum_facets) {
-    auto index_col = IndexColumn::of(resolve_field(spectrum, "index"));
+  // (OpenMS change) PASS 1 runs in row ranges, each on a thread of its own, as
+  // PASS 2-4 below: every row fills its own entry of `out`, grown by the
+  // facet's rows first; the entries of the rows it skips are dropped after the
+  // last facet, so `out` holds what appending row by row gave, in its order.
+  // Each range resolves the columns from its own copy of the facet, whose
+  // column memo is not shared.  An error is thrown once every range has ended:
+  // the lowest range's, the first a row-by-row read met.  0.05 s on one thread
+  // for a 166,697-spectrum run, before the map was ready.
+  // ponytail: four ranges, as PASS 2-4.
+  std::vector<char> skipped;  // per entry of `out`: its row was skipped
+  for (const auto& facet : spectrum_facets) {
+    auto index_col = IndexColumn::of(resolve_field(facet, "index"));
     if (!index_col) continue;
     const IndexColumn& index = *index_col;
+    const int64_t rows = facet->length();
+    const std::size_t base = static_cast<std::size_t>(std::ranges::distance(out));
+    out.grow(static_cast<std::size_t>(rows));
+    skipped.resize(base + static_cast<std::size_t>(rows), 0);
+    const auto entries = out.begin() + static_cast<std::ptrdiff_t>(base);
+    const auto fill = [&, entries, base](int64_t first, int64_t last) {
+      const Facet spectrum = facet;
 
-    // Every column the row loop reads, resolved ONCE for the facet.  The
-    // facet's memo made a repeat lookup cheap, not free: it still hashed the
-    // name for every field of every row, 15 of them here.  A null column is one
-    // this file does not carry, which every accessor reads as absent, exactly
-    // as it read a failed lookup.  The same holds in the passes below.
-    const auto column = [&spectrum](const char* name) {
-      return resolve_field(spectrum, name).get();
-    };
-    const StringColumn id(column("id"));
-    const arrow::Array* ms_level = column("MS_1000511_ms_level");
-    const arrow::Array* minutes = column("time");
-    const arrow::Array* polarity = column("MS_1000465_scan_polarity");
-    const StringColumn representation(column("MS_1000525_spectrum_representation"));
-    const arrow::Array* data_points = column("MS_1003060_number_of_data_points");
-    const arrow::Array* peaks = column("MS_1003059_number_of_peaks");
-    const arrow::Array* base_peak_mz =
-        column("MS_1000504_base_peak_mz_unit_MS_1000040");
-    const arrow::Array* base_peak_intensity =
-        column("MS_1000505_base_peak_intensity_unit_MS_1000131");
-    const arrow::Array* tic = column("MS_1000285_total_ion_current_unit_MS_1000131");
-    const StringColumn spectrum_type(column("MS_1000559_spectrum_type"));
-    const arrow::Array* lowest_mz =
-        column("MS_1000528_lowest_observed_mz_unit_MS_1000040");
-    const arrow::Array* highest_mz =
-        column("MS_1000527_highest_observed_mz_unit_MS_1000040");
-    const StringColumn data_processing(column("data_processing_ref"));
-    // The delta model is a list or a large_list of float64 -- which one is a
-    // property of the column, so it is cast once here too.
-    const arrow::Array* delta_model = column("mz_delta_model");
-    const auto* dm_large = dynamic_cast<const arrow::LargeListArray*>(delta_model);
-    const auto* dm_list = dynamic_cast<const arrow::ListArray*>(delta_model);
-    // (float64 values only: another value type would be read past its buffer)
-    if ((dm_large && dm_large->values()->type_id() != arrow::Type::DOUBLE)
-        || (dm_list && dm_list->values()->type_id() != arrow::Type::DOUBLE)) {
-      dm_large = nullptr;
-      dm_list = nullptr;
-    }
-    const CvParamList parameters(spectrum, "parameters");
-
-    for (int64_t r = 0; r < spectrum->length(); ++r) {
-      // F7: outer struct null => children are unreliable, skip the row.
-      if (spectrum->IsNull(r)) continue;
-      if (index.IsNull(r)) continue;
-
-      // append + one sort, rather than an insert per row: the rows arrive in
-      // file order (ascending in practice, but the sort does not rely on it)
-      // and nothing looks anything up until PASS 2.  Filled in place: a
-      // local moved in at the end copied all 432 bytes once more per row.
-      Record& m = out.append(index.Value(r));
-      m.index = index.Value(r);
-      m.id = get_string(id, r);
-      m.ms_level = opt_int<int>(ms_level, r);
-      // RT: `spectrum.time` is in minutes — the spec makes this normative
-      // ("The time unit MUST be minutes", UO_0000031; docs/schemas/spectra.md),
-      // and it holds the same value as scan.MS_1000016_scan_start_time.
-      // Convert to seconds here as a fallback; PASS 4 overrides from the
-      // unit-annotated scan field when present.
-      // ponytail: single ×60 site per pass, no unit-conversion class.
-      if (auto t = opt_double(minutes, r)) m.retention_time = *t * 60.0;
-      m.polarity = opt_int<int>(polarity, r);
-      m.representation = get_string(representation, r);
-      m.number_of_data_points = opt_int<uint64_t>(data_points, r);
-      m.number_of_peaks = opt_int<uint64_t>(peaks, r);
-      if constexpr (full_record) {
-        m.base_peak_mz = opt_double(base_peak_mz, r);
-        m.base_peak_intensity = opt_float(base_peak_intensity, r);
-        m.total_ion_current = opt_float(tic, r);
-
-        // RDR-10b scalar fields.
-        m.spectrum_type = get_string(spectrum_type, r);
-        m.lowest_observed_mz = opt_double(lowest_mz, r);
-        m.highest_observed_mz = opt_double(highest_mz, r);
-        m.data_processing_ref = get_string(data_processing, r);
-
-        // RDR-10b CvParam list.
-        if (detail == MetadataDetail::Full || (deferred && !defer_primary))
-          m.parameters = parameters.read(r);
-        else if (defer_primary)
-          m.deferred_row = r;
+      // Every column the row loop reads, resolved ONCE for the facet.  The
+      // facet's memo made a repeat lookup cheap, not free: it still hashed the
+      // name for every field of every row, 15 of them here.  A null column is one
+      // this file does not carry, which every accessor reads as absent, exactly
+      // as it read a failed lookup.  The same holds in the passes below.
+      const auto column = [&spectrum](const char* name) {
+        return resolve_field(spectrum, name).get();
+      };
+      const StringColumn id(column("id"));
+      const arrow::Array* ms_level = column("MS_1000511_ms_level");
+      const arrow::Array* minutes = column("time");
+      const arrow::Array* polarity = column("MS_1000465_scan_polarity");
+      const StringColumn representation(column("MS_1000525_spectrum_representation"));
+      const arrow::Array* data_points = column("MS_1003060_number_of_data_points");
+      const arrow::Array* peaks = column("MS_1003059_number_of_peaks");
+      const arrow::Array* base_peak_mz =
+          column("MS_1000504_base_peak_mz_unit_MS_1000040");
+      const arrow::Array* base_peak_intensity =
+          column("MS_1000505_base_peak_intensity_unit_MS_1000131");
+      const arrow::Array* tic = column("MS_1000285_total_ion_current_unit_MS_1000131");
+      const StringColumn spectrum_type(column("MS_1000559_spectrum_type"));
+      const arrow::Array* lowest_mz =
+          column("MS_1000528_lowest_observed_mz_unit_MS_1000040");
+      const arrow::Array* highest_mz =
+          column("MS_1000527_highest_observed_mz_unit_MS_1000040");
+      const StringColumn data_processing(column("data_processing_ref"));
+      // The delta model is a list or a large_list of float64 -- which one is a
+      // property of the column, so it is cast once here too.
+      const arrow::Array* delta_model = column("mz_delta_model");
+      const auto* dm_large = dynamic_cast<const arrow::LargeListArray*>(delta_model);
+      const auto* dm_list = dynamic_cast<const arrow::ListArray*>(delta_model);
+      // (float64 values only: another value type would be read past its buffer)
+      if ((dm_large && dm_large->values()->type_id() != arrow::Type::DOUBLE)
+          || (dm_list && dm_list->values()->type_id() != arrow::Type::DOUBLE)) {
+        dm_large = nullptr;
+        dm_list = nullptr;
       }
+      const CvParamList parameters(spectrum, "parameters");
+      // (OpenMS change) The auxiliary-array columns as well, and the list's
+      // width and its one values() array: per row they were two lookups in the
+      // memo and three shared_ptr casts.
+      const arrow::Array* aux_count = column("number_of_auxiliary_arrays");
+      const std::shared_ptr<arrow::Array>& aux_field = resolve_field(spectrum, "auxiliary_arrays");
+      const auto* aux_large = dynamic_cast<const arrow::LargeListArray*>(aux_field.get());
+      const auto* aux_list = aux_large ? nullptr : dynamic_cast<const arrow::ListArray*>(aux_field.get());
+      const std::shared_ptr<arrow::StructArray> aux_items =
+          aux_large  ? std::dynamic_pointer_cast<arrow::StructArray>(aux_large->values())
+          : aux_list ? std::dynamic_pointer_cast<arrow::StructArray>(aux_list->values())
+                     : nullptr;
 
-      // Delta model for null-marking reconstruction (large_list<double>).
-      if ((dm_large || dm_list) && !delta_model->IsNull(r)) {
-        const auto& vals = static_cast<const arrow::DoubleArray&>(
-            dm_large ? *dm_large->values() : *dm_list->values());
-        int64_t off =
-            dm_large ? dm_large->value_offset(r) : dm_list->value_offset(r);
-        int64_t len =
-            dm_large ? dm_large->value_length(r) : dm_list->value_length(r);
-        m.mz_delta_model.reserve(static_cast<std::size_t>(len));
-        for (int64_t k = 0; k < len; ++k)
-          m.mz_delta_model.push_back(vals.Value(off + k));
-      }
-
-      // -------------------------------------------------------------------
-      // RDR-9b: auxiliary_arrays (large_list<struct>) — PART A (structural,
-      // VALIDATED) + PART B (raw-byte VALUE decode, FIXTURE-GATED FOLLOW-UP).
-      //
-      // PART A: schema parse + empty-list handling + count-consistency assert.
-      // Every bundled fixture has number_of_auxiliary_arrays==0 and an empty
-      // auxiliary_arrays list, so the item body never executes — but the field
-      // access + empty-list path IS exercised and validated structurally.
-      // -------------------------------------------------------------------
-      // Lean skips the whole block, and with it the count-consistency check
-      // below: that check is a CONFORMANCE assertion about the file, not
-      // something any decode depends on, so a caller that opted out of
-      // auxiliary arrays is not owed it.  Full still performs it.
-      if constexpr (full_record) if (detail == MetadataDetail::Full || deferred) {
-        // Read number_of_auxiliary_arrays (uint32) for the count-consistency
-        // assert (T-03-02 mitigation).  Absent/null counts as 0.
-        uint64_t declared_count = 0;
-        if (auto cnt =
-                opt_int<uint64_t>(spectrum, "number_of_auxiliary_arrays", r)) {
-          declared_count = *cnt;
+      for (int64_t r = first; r < last; ++r) {
+        // F7: outer struct null => children are unreliable, skip the row.
+        if (spectrum->IsNull(r) || index.IsNull(r)) {
+          skipped[base + static_cast<std::size_t>(r)] = 1;
+          continue;
         }
 
-        auto aux_slice = list_slice(resolve_field(spectrum, "auxiliary_arrays"), r);
-        if (aux_slice) {
-          {
-            auto aux_items =
-                std::dynamic_pointer_cast<arrow::StructArray>(aux_slice->values);
-            if (aux_items) {
-              int64_t begin = aux_slice->begin;
-              int64_t length = aux_slice->length;
-              m.auxiliary_arrays.reserve(static_cast<std::size_t>(length));
+        // filled in place + one sort, rather than an insert per row: the rows
+        // arrive in file order (ascending in practice, but the sort does not
+        // rely on it) and nothing looks anything up until PASS 2.  A local moved
+        // in at the end copied all 432 bytes once more per row.
+        auto& entry = entries[r];
+        entry.first = index.Value(r);
+        Record& m = entry.second;
+        m.index = index.Value(r);
+        m.id = get_string(id, r);
+        m.ms_level = opt_int<int>(ms_level, r);
+        // RT: `spectrum.time` is in minutes — the spec makes this normative
+        // ("The time unit MUST be minutes", UO_0000031; docs/schemas/spectra.md),
+        // and it holds the same value as scan.MS_1000016_scan_start_time.
+        // Convert to seconds here as a fallback; PASS 4 overrides from the
+        // unit-annotated scan field when present.
+        // ponytail: single ×60 site per pass, no unit-conversion class.
+        if (auto t = opt_double(minutes, r)) m.retention_time = *t * 60.0;
+        m.polarity = opt_int<int>(polarity, r);
+        m.representation = get_string(representation, r);
+        m.number_of_data_points = opt_int<uint64_t>(data_points, r);
+        m.number_of_peaks = opt_int<uint64_t>(peaks, r);
+        if constexpr (full_record) {
+          m.base_peak_mz = opt_double(base_peak_mz, r);
+          m.base_peak_intensity = opt_float(base_peak_intensity, r);
+          m.total_ion_current = opt_float(tic, r);
 
-              for (int64_t k = 0; k < length; ++k) {
-                AuxiliaryArray aa;
+          // RDR-10b scalar fields.
+          m.spectrum_type = get_string(spectrum_type, r);
+          m.lowest_observed_mz = opt_double(lowest_mz, r);
+          m.highest_observed_mz = opt_double(highest_mz, r);
+          m.data_processing_ref = get_string(data_processing, r);
 
-                // name: lone CvParam struct — reuse extract_one_cv_param
-                // (plan-01 helper; do NOT re-inline the value-union decode).
-                auto name_field = aux_items->GetFieldByName("name");
-                if (name_field && !name_field->IsNull(begin + k)) {
-                  auto name_struct =
-                      std::dynamic_pointer_cast<arrow::StructArray>(name_field);
-                  if (name_struct) {
-                    aa.name = extract_one_cv_param(Facet{name_struct, spectrum.file},
-                                                   begin + k);
+          // RDR-10b CvParam list.
+          if (detail == MetadataDetail::Full || (deferred && !defer_primary))
+            m.parameters = parameters.read(r);
+          else if (defer_primary)
+            m.deferred_row = r;
+        }
+
+        // Delta model for null-marking reconstruction (large_list<double>).
+        if ((dm_large || dm_list) && !delta_model->IsNull(r)) {
+          const auto& vals = static_cast<const arrow::DoubleArray&>(
+              dm_large ? *dm_large->values() : *dm_list->values());
+          int64_t off =
+              dm_large ? dm_large->value_offset(r) : dm_list->value_offset(r);
+          int64_t len =
+              dm_large ? dm_large->value_length(r) : dm_list->value_length(r);
+          m.mz_delta_model.reserve(static_cast<std::size_t>(len));
+          for (int64_t k = 0; k < len; ++k)
+            m.mz_delta_model.push_back(vals.Value(off + k));
+        }
+
+        // -------------------------------------------------------------------
+        // RDR-9b: auxiliary_arrays (large_list<struct>) — PART A (structural,
+        // VALIDATED) + PART B (raw-byte VALUE decode, FIXTURE-GATED FOLLOW-UP).
+        //
+        // PART A: schema parse + empty-list handling + count-consistency assert.
+        // Every bundled fixture has number_of_auxiliary_arrays==0 and an empty
+        // auxiliary_arrays list, so the item body never executes — but the field
+        // access + empty-list path IS exercised and validated structurally.
+        // -------------------------------------------------------------------
+        // Lean skips the whole block, and with it the count-consistency check
+        // below: that check is a CONFORMANCE assertion about the file, not
+        // something any decode depends on, so a caller that opted out of
+        // auxiliary arrays is not owed it.  Full still performs it.
+        if constexpr (full_record) if (detail == MetadataDetail::Full || deferred) {
+          // Read number_of_auxiliary_arrays (uint32) for the count-consistency
+          // assert (T-03-02 mitigation).  Absent/null counts as 0.
+          uint64_t declared_count = 0;
+          if (auto cnt = opt_int<uint64_t>(aux_count, r)) {
+            declared_count = *cnt;
+          }
+
+          // (as list_slice(): a null row or a column of neither list width has
+          // no items)
+          if ((aux_large || aux_list) && !aux_field->IsNull(r)) {
+            {
+              if (aux_items) {
+                int64_t begin = aux_large ? aux_large->value_offset(r) : aux_list->value_offset(r);
+                int64_t length = aux_large ? aux_large->value_length(r) : aux_list->value_length(r);
+                m.auxiliary_arrays.reserve(static_cast<std::size_t>(length));
+
+                for (int64_t k = 0; k < length; ++k) {
+                  AuxiliaryArray aa;
+
+                  // name: lone CvParam struct — reuse extract_one_cv_param
+                  // (plan-01 helper; do NOT re-inline the value-union decode).
+                  auto name_field = aux_items->GetFieldByName("name");
+                  if (name_field && !name_field->IsNull(begin + k)) {
+                    auto name_struct =
+                        std::dynamic_pointer_cast<arrow::StructArray>(name_field);
+                    if (name_struct) {
+                      aa.name = extract_one_cv_param(Facet{name_struct, spectrum.file},
+                                                     begin + k);
+                    }
                   }
-                }
 
-                // Scalar string fields.
-                const Facet aux{aux_items, spectrum.file};
-                aa.data_type = get_string(aux, "data_type", begin + k);
-                aa.compression = get_string(aux, "compression", begin + k);
-                aa.unit = get_string(aux, "unit", begin + k);
-                aa.data_processing_ref =
-                    get_string(aux, "data_processing_ref", begin + k);
+                  // Scalar string fields.
+                  const Facet aux{aux_items, spectrum.file};
+                  aa.data_type = get_string(aux, "data_type", begin + k);
+                  aa.compression = get_string(aux, "compression", begin + k);
+                  aa.unit = get_string(aux, "unit", begin + k);
+                  aa.data_processing_ref =
+                      get_string(aux, "data_processing_ref", begin + k);
 
-                // parameters: large_list<CvParam>.
-                aa.parameters =
-                    read_cv_params_from_list(aux, "parameters", begin + k);
+                  // parameters: large_list<CvParam>.
+                  aa.parameters =
+                      read_cv_params_from_list(aux, "parameters", begin + k);
 
-                // ---------------------------------------------------------
-                // PART B — RAW-BYTE VALUE DECODE (FIXTURE-GATED FOLLOW-UP).
-                //
-                // FIXTURE-GATED FOLLOW-UP — no bundled fixture carries aux
-                // bytes (number_of_auxiliary_arrays==0 everywhere), so this
-                // VALUE decode is UNVERIFIED against ground truth.  It is
-                // byte-length-guarded and flagged via values_decoded; value-
-                // level correctness awaits a fixture with populated aux data
-                // (honors CONTEXT.md "do not ship unvalidated decode paths"
-                // — this path is gated, not asserted as validated).
-                //
-                // Treat data_type as an opaque lowercase Arrow dtype string
-                // (Pitfall 5) — do NOT route through any PSI::DataType enum.
-                // ---------------------------------------------------------
-                auto data_slice = list_slice(resolve_field(aux, "data"), begin + k);
-                if (data_slice) {
-                  {
-                    // (by the type id, see extract_one_cv_param)
-                    auto data_values = data_slice->values && data_slice->values->type_id() == arrow::Type::UINT8
-                                           ? std::static_pointer_cast<arrow::UInt8Array>(data_slice->values)
-                                           : nullptr;
-                    if (data_values) {
-                      int64_t d_begin = data_slice->begin;
-                      int64_t d_length = data_slice->length;
+                  // ---------------------------------------------------------
+                  // PART B — RAW-BYTE VALUE DECODE (FIXTURE-GATED FOLLOW-UP).
+                  //
+                  // FIXTURE-GATED FOLLOW-UP — no bundled fixture carries aux
+                  // bytes (number_of_auxiliary_arrays==0 everywhere), so this
+                  // VALUE decode is UNVERIFIED against ground truth.  It is
+                  // byte-length-guarded and flagged via values_decoded; value-
+                  // level correctness awaits a fixture with populated aux data
+                  // (honors CONTEXT.md "do not ship unvalidated decode paths"
+                  // — this path is gated, not asserted as validated).
+                  //
+                  // Treat data_type as an opaque lowercase Arrow dtype string
+                  // (Pitfall 5) — do NOT route through any PSI::DataType enum.
+                  // ---------------------------------------------------------
+                  auto data_slice = list_slice(resolve_field(aux, "data"), begin + k);
+                  if (data_slice) {
+                    {
+                      // (by the type id, see extract_one_cv_param)
+                      auto data_values = data_slice->values && data_slice->values->type_id() == arrow::Type::UINT8
+                                             ? std::static_pointer_cast<arrow::UInt8Array>(data_slice->values)
+                                             : nullptr;
+                      if (data_values) {
+                        int64_t d_begin = data_slice->begin;
+                        int64_t d_length = data_slice->length;
 
-                      if (d_length == 0) {
-                        // Legitimately empty decoded array.
-                        aa.values.clear();
-                        aa.values_decoded = true;
-                      } else {
-                        // Determine element size from opaque data_type string.
-                        std::size_t element_size = 0;
-                        if (aa.data_type == "float32" || aa.data_type == "int32") {
-                          element_size = 4;
-                        } else if (aa.data_type == "float64") {
-                          element_size = 8;
-                        }
-                        // else: unknown data_type — decode deferred.
-
-                        if (element_size == 0) {
-                          std::fprintf(
-                              stderr,
-                              "AuxiliaryArray: unknown data_type '%s' at spectrum "
-                              "%zu; values_decoded=false\n",
-                              aa.data_type.c_str(), static_cast<std::size_t>(r));
-                          aa.values_decoded = false;
+                        if (d_length == 0) {
+                          // Legitimately empty decoded array.
+                          aa.values.clear();
+                          aa.values_decoded = true;
                         } else {
-                          // BYTE-LENGTH GUARD (T-03-01 mitigation): require
-                          // data.size() % element_size == 0 before any
-                          // reinterpret; a truncated/misaligned buffer MUST
-                          // NOT be reinterpreted.
-                          auto byte_count = static_cast<std::size_t>(d_length);
-                          if (byte_count % element_size != 0) {
-                            // Misaligned buffer — leave values empty, undecoded.
+                          // Determine element size from opaque data_type string.
+                          std::size_t element_size = 0;
+                          if (aa.data_type == "float32" || aa.data_type == "int32") {
+                            element_size = 4;
+                          } else if (aa.data_type == "float64") {
+                            element_size = 8;
+                          }
+                          // else: unknown data_type — decode deferred.
+
+                          if (element_size == 0) {
+                            std::fprintf(
+                                stderr,
+                                "AuxiliaryArray: unknown data_type '%s' at spectrum "
+                                "%zu; values_decoded=false\n",
+                                aa.data_type.c_str(), static_cast<std::size_t>(r));
                             aa.values_decoded = false;
                           } else {
-                            std::size_t n_elems = byte_count / element_size;
-                            aa.values.reserve(n_elems);
-                            for (std::size_t ei = 0; ei < n_elems; ++ei) {
-                              if (aa.data_type == "float32") {
-                                float fv = 0.0f;
-                                std::uint8_t buf[4];
-                                for (std::size_t bi = 0; bi < 4; ++bi) {
-                                  buf[bi] =
-                                      static_cast<std::uint8_t>(data_values->Value(
-                                          d_begin +
-                                          static_cast<int64_t>(ei * 4 + bi)));
+                            // BYTE-LENGTH GUARD (T-03-01 mitigation): require
+                            // data.size() % element_size == 0 before any
+                            // reinterpret; a truncated/misaligned buffer MUST
+                            // NOT be reinterpreted.
+                            auto byte_count = static_cast<std::size_t>(d_length);
+                            if (byte_count % element_size != 0) {
+                              // Misaligned buffer — leave values empty, undecoded.
+                              aa.values_decoded = false;
+                            } else {
+                              std::size_t n_elems = byte_count / element_size;
+                              aa.values.reserve(n_elems);
+                              for (std::size_t ei = 0; ei < n_elems; ++ei) {
+                                if (aa.data_type == "float32") {
+                                  float fv = 0.0f;
+                                  std::uint8_t buf[4];
+                                  for (std::size_t bi = 0; bi < 4; ++bi) {
+                                    buf[bi] =
+                                        static_cast<std::uint8_t>(data_values->Value(
+                                            d_begin +
+                                            static_cast<int64_t>(ei * 4 + bi)));
+                                  }
+                                  std::memcpy(&fv, buf, 4);
+                                  aa.values.push_back(fv);
+                                } else if (aa.data_type == "int32") {
+                                  std::int32_t iv = 0;
+                                  std::uint8_t buf[4];
+                                  for (std::size_t bi = 0; bi < 4; ++bi) {
+                                    buf[bi] =
+                                        static_cast<std::uint8_t>(data_values->Value(
+                                            d_begin +
+                                            static_cast<int64_t>(ei * 4 + bi)));
+                                  }
+                                  std::memcpy(&iv, buf, 4);
+                                  aa.values.push_back(static_cast<float>(iv));
+                                } else if (aa.data_type == "float64") {
+                                  double dv = 0.0;
+                                  std::uint8_t buf[8];
+                                  for (std::size_t bi = 0; bi < 8; ++bi) {
+                                    buf[bi] =
+                                        static_cast<std::uint8_t>(data_values->Value(
+                                            d_begin +
+                                            static_cast<int64_t>(ei * 8 + bi)));
+                                  }
+                                  std::memcpy(&dv, buf, 8);
+                                  aa.values.push_back(static_cast<float>(dv));
                                 }
-                                std::memcpy(&fv, buf, 4);
-                                aa.values.push_back(fv);
-                              } else if (aa.data_type == "int32") {
-                                std::int32_t iv = 0;
-                                std::uint8_t buf[4];
-                                for (std::size_t bi = 0; bi < 4; ++bi) {
-                                  buf[bi] =
-                                      static_cast<std::uint8_t>(data_values->Value(
-                                          d_begin +
-                                          static_cast<int64_t>(ei * 4 + bi)));
-                                }
-                                std::memcpy(&iv, buf, 4);
-                                aa.values.push_back(static_cast<float>(iv));
-                              } else if (aa.data_type == "float64") {
-                                double dv = 0.0;
-                                std::uint8_t buf[8];
-                                for (std::size_t bi = 0; bi < 8; ++bi) {
-                                  buf[bi] =
-                                      static_cast<std::uint8_t>(data_values->Value(
-                                          d_begin +
-                                          static_cast<int64_t>(ei * 8 + bi)));
-                                }
-                                std::memcpy(&dv, buf, 8);
-                                aa.values.push_back(static_cast<float>(dv));
                               }
+                              aa.values_decoded = true;
                             }
-                            aa.values_decoded = true;
                           }
                         }
                       }
                     }
                   }
-                }
-                // End Part B.
+                  // End Part B.
 
-                m.auxiliary_arrays.push_back(std::move(aa));
+                  m.auxiliary_arrays.push_back(std::move(aa));
+                }
               }
             }
           }
-        }
 
-        // COUNT-CONSISTENCY ASSERT (T-03-02 / Codex review): the file's
-        // self-declared number_of_auxiliary_arrays must equal the number of
-        // items materialised from the list.  A mismatch is a corruption signal.
-        if (declared_count != m.auxiliary_arrays.size()) {
-          throw ParquetError(
-              "auxiliary_arrays count mismatch: number_of_auxiliary_arrays=" +
-              std::to_string(declared_count) + " but list has " +
-              std::to_string(m.auxiliary_arrays.size()) + " items (spectrum index " +
-              std::to_string(m.index) + ")");
+          // COUNT-CONSISTENCY ASSERT (T-03-02 / Codex review): the file's
+          // self-declared number_of_auxiliary_arrays must equal the number of
+          // items materialised from the list.  A mismatch is a corruption signal.
+          if (declared_count != m.auxiliary_arrays.size()) {
+            throw ParquetError(
+                "auxiliary_arrays count mismatch: number_of_auxiliary_arrays=" +
+                std::to_string(declared_count) + " but list has " +
+                std::to_string(m.auxiliary_arrays.size()) + " items (spectrum index " +
+                std::to_string(m.index) + ")");
+          }
         }
       }
+    };
+    const std::size_t parts1 =
+        (static_cast<std::size_t>(rows) >= kParallelAttachMinSpectra && rows >= 4) ? 4 : 1;
+    const auto first_row = [&](std::size_t t) {
+      return static_cast<int64_t>(static_cast<std::size_t>(rows) * t / parts1);
+    };
+    std::vector<std::future<void>> others;
+    for (std::size_t t = 1; t < parts1; ++t)
+      others.push_back(async_or_deferred(fill, first_row(t), first_row(t + 1)));
+    std::exception_ptr error;
+    try {
+      fill(first_row(0), first_row(1));
+    } catch (...) {
+      error = std::current_exception();
     }
+    for (auto& f : others) {
+      try {
+        f.get();
+      } catch (...) {
+        if (!error) error = std::current_exception();
+      }
+    }
+    if (error) std::rethrow_exception(error);
   }
+  out.erase_flagged(skipped);
   out.sort();
   const auto scans_table = scans_read.get();
   const auto precursors_table = precursors_read.get();

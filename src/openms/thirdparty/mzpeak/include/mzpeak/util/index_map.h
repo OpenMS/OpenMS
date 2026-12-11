@@ -83,6 +83,25 @@ public:
   /// Append in file order; sort() must follow before any find().
   void append(uint64_t key, T value) { data_.emplace_back(key, std::move(value)); }
 
+  /// (OpenMS change) @p n entries more, value-initialised as append(key) makes
+  /// them (key 0 until set), for threads that fill different ones at once;
+  /// erase_flagged() then drops those left unfilled.  Like append(), before
+  /// sort() only.
+  void grow(std::size_t n) { data_.resize(data_.size() + n); }
+
+  /// (OpenMS change) Drops every entry @c i with @p flags[i] set (a missing
+  /// flag counts as unset), keeping the order of the rest.
+  void erase_flagged(const std::vector<char>& flags)
+  {
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < data_.size(); ++i) {
+      if (i < flags.size() && flags[i]) continue;
+      if (kept != i) data_[kept] = std::move(data_[i]);
+      ++kept;
+    }
+    data_.erase(data_.begin() + static_cast<std::ptrdiff_t>(kept), data_.end());
+  }
+
   /// Append a default value in file order and return it, to be filled in
   /// place: building a large value on the side and moving it in costs a
   /// copy of it per entry.
