@@ -74,6 +74,9 @@ START_SECTION(const Residue* getModifiedResidue(const Residue* residue, const St
 	// logical-const memoization: repeated lookups return the same cached pointer
 	TEST_EQUAL(ptr->getModifiedResidue(ptr->getResidue("M"), "Oxidation (M)"), mod_res)
 
+	// "-term " without N-term/C-term: an unknown modification, not a crash (#11158)
+	TEST_EXCEPTION(Exception::InvalidValue, ptr->getModifiedResidue(ptr->getResidue("A"), "Acetyl (X-term A)"))
+
 	const Residue* nterm_mod_res = ptr->getModifiedResidue(ptr->getResidue("C"), "Pyro-carbamidomethyl (N-term C)"); // <umod:specificity hidden="0" site="C" position="Any N-term"
 	TEST_STRING_EQUAL(nterm_mod_res->getOneLetterCode(), "C")
 	TEST_STRING_EQUAL(nterm_mod_res->getModificationName(), "Pyro-carbamidomethyl")
