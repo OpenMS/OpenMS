@@ -71,8 +71,8 @@ public:
     {
       const auto& base = getBase_();
       Size num_valid_unique_id = 0;
-      // rebuild from scratch; for duplicate unique ids the last index wins
-      uniqueid_to_index_.clear();
+      // add or update unique id of existing features
+      // (incremental on purpose: clearing and refilling the map would re-allocate every node, which is much slower)
       for (Size index = 0; index < base.size(); ++index)
       {
         UInt64 unique_id = base[index].getUniqueId();
@@ -82,6 +82,11 @@ public:
           ++num_valid_unique_id;
         }
       }
+      // remove invalid or outdated entries
+      std::erase_if(uniqueid_to_index_, [&base](const auto& entry)
+      {
+        return !UniqueIdInterface::isValid(entry.first) || entry.second >= base.size() || base[entry.second].getUniqueId() != entry.first;
+      });
       if (uniqueid_to_index_.size() != num_valid_unique_id)
       {
         std::stringstream ss;
