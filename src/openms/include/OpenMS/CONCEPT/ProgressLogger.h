@@ -10,6 +10,7 @@
 
 #include <OpenMS/CONCEPT/Types.h>
 #include <atomic>
+#include <memory>
 #include <string>
 
 namespace OpenMS
@@ -103,8 +104,7 @@ protected:
     /// (e.g. ProSE's background idXML writer during the next search) start and end displays at the same time
     static std::atomic<int> recursion_depth_;
 
-    /// owned by this object; kept as a raw pointer because the member is part of the protected (SDK) interface
-    mutable ProgressLoggerImpl* current_logger_;
+    mutable std::unique_ptr<ProgressLoggerImpl> current_logger_;
   };
 
   /**

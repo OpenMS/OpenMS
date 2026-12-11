@@ -151,22 +151,18 @@ public:
     return *this;
   }
 
-  ProgressLogger::~ProgressLogger()
-  {
-    delete current_logger_;
-  }
+  ProgressLogger::~ProgressLogger() = default;
 
   void ProgressLogger::setLogType(LogType type) const
   {
     type_ = type;
-    delete current_logger_; // destroy the old logger before creating the new one
-    current_logger_ = makeLogger(type);
+    current_logger_.reset(); // destroy the old logger before creating the new one
+    current_logger_.reset(makeLogger(type));
   }
 
   void ProgressLogger::setLogger(ProgressLoggerImpl* logger)
   {
-    delete current_logger_;
-    current_logger_ = logger;
+    current_logger_.reset(logger);
   }
 
   ProgressLogger::LogType ProgressLogger::getLogType() const
