@@ -75,6 +75,35 @@ START_SECTION((roundDecimal))
 	TEST_REAL_SIMILAR(roundDecimal(12345.67,0),12346.0)
 	TEST_REAL_SIMILAR(roundDecimal(12345.67,1),12350.0)
 	TEST_REAL_SIMILAR(roundDecimal(12345.67,2),12300.0)
+	TEST_REAL_SIMILAR(roundDecimal(-12345.67,1),-12350.0)
+	// zero takes the negative branch and comes back as -0.0
+	TEST_EQUAL(roundDecimal(0.0, 1), 0.0)
+	TEST_EQUAL(std::signbit(roundDecimal(0.0, 1)), true)
+}
+END_SECTION
+
+START_SECTION((std::pair<double, double> zoomIn(const double left, const double right, const float factor, const float align)))
+{
+  TEST_REAL_SIMILAR(zoomIn(10, 20, 0.5, 0).first, 10)
+  TEST_REAL_SIMILAR(zoomIn(10, 20, 0.5, 0).second, 15)
+  TEST_REAL_SIMILAR(zoomIn(10, 20, 0.5, 0.5).first, 12.5)
+  TEST_REAL_SIMILAR(zoomIn(10, 20, 0.5, 0.5).second, 17.5)
+  TEST_REAL_SIMILAR(zoomIn(10, 20, 2, 1).first, 0)
+  TEST_REAL_SIMILAR(zoomIn(10, 20, 2, 1).second, 20)
+}
+END_SECTION
+
+START_SECTION((template<typename T1> typename T1::value_type quantile(const T1& x, double q)))
+{
+  const std::vector<double> x{1.0, 2.0, 3.0, 4.0};
+  TEST_REAL_SIMILAR(Math::quantile(x, 0.5), 2.0)
+  TEST_REAL_SIMILAR(Math::quantile(x, 0.75), 3.0)
+  // q outside [0,1] is clamped
+  TEST_REAL_SIMILAR(Math::quantile(x, -0.5), Math::quantile(x, 0.0))
+  TEST_REAL_SIMILAR(Math::quantile(x, 1.5), 4.0)
+  // NaN q passes the clamp unchanged and ends at the first element
+  TEST_REAL_SIMILAR(Math::quantile(x, std::numeric_limits<double>::quiet_NaN()), 1.0)
+  TEST_EXCEPTION(Exception::InvalidParameter, Math::quantile(std::vector<double>{}, 0.5))
 }
 END_SECTION
 

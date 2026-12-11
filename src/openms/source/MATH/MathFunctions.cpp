@@ -8,9 +8,7 @@
 
 #include <OpenMS/MATH/MathFunctions.h>
 #include <boost/random/uniform_int.hpp>
-#include <boost/math/special_functions/binomial.hpp>
 #include <boost/math/special_functions/gamma.hpp>
-#include <boost/math/special_functions/log1p.hpp>
 #include <boost/math/distributions/binomial.hpp>
 #include <boost/math/distributions/complement.hpp>
 
@@ -35,7 +33,8 @@ double log_binomial_coef(unsigned n, unsigned k)
     return 0.0; // log(1) = 0
   }
 
-  // Use symmetry to minimize computation for large k
+  // Symmetry C(n,k) = C(n,n-k): the same three lgamma calls either way, but keep the swap,
+  // since it fixes the order of the subtractions and thus the last bit of the result
   if (k > n / 2) { k = n - k; }
 
   return boost::math::lgamma(n + 1.0) - boost::math::lgamma(k + 1.0) - boost::math::lgamma(n - k + 1.0);
@@ -49,7 +48,7 @@ double binomial_cdf_complement(unsigned N, unsigned n, double p)
   if (n > N) { throw std::invalid_argument("n cannot be greater than N"); }
 
   if (n == 0) return 1.0; // P(X ≥ 0) = 1
-  if (p == 0.0) return (n == 0) ? 1.0 : 0.0;
+  if (p == 0.0) return 0.0; // n > 0 here
   if (p == 1.0) return 1.0; // all mass at N
 
   const boost::math::binomial_distribution<double> dist(N, p);
