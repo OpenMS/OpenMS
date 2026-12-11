@@ -7,12 +7,27 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/MATH/MISC/EmgGradientDescent.h>
-#include <OpenMS/DATASTRUCTURES/StringUtils.h>
-
+#include <algorithm>
+#include <iostream>
 #include <numeric>
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// Print the per-point terms and their sum (used with print_debug == 2)
+    void printDiffs(const char* name, const std::vector<double>& diffs, const double result)
+    {
+      std::cout << std::endl << name << " diffs:" << std::endl;
+      for (const double d : diffs)
+      {
+        std::cout << d << " ";
+      }
+      std::cout << std::endl;
+      std::cout << "result=" << result << std::endl;
+    }
+  }
+
   EmgGradientDescent::EmgGradientDescent() :
     DefaultParamHandler("EmgGradientDescent")
   {
@@ -86,13 +101,7 @@ namespace OpenMS
     const double result = std::accumulate(diffs.begin(), diffs.end(), 0.0);
     if (print_debug_ == 2)
     {
-      std::cout << std::endl << "E_wrt_h() diffs:" << std::endl;
-      for (const double d : diffs)
-      {
-        std::cout << d << " ";
-      }
-      std::cout << std::endl;
-      std::cout << "result=" << result << std::endl;
+      printDiffs("E_wrt_h()", diffs, result);
     }
     return result;
   }
@@ -131,13 +140,7 @@ namespace OpenMS
     const double result = std::accumulate(diffs.begin(), diffs.end(), 0.0);
     if (print_debug_ == 2)
     {
-      std::cout << std::endl << "E_wrt_mu() diffs:" << std::endl;
-      for (const double d : diffs)
-      {
-        std::cout << d << " ";
-      }
-      std::cout << std::endl;
-      std::cout << "result=" << result << std::endl;
+      printDiffs("E_wrt_mu()", diffs, result);
     }
     return result;
   }
@@ -176,13 +179,7 @@ namespace OpenMS
     const double result = std::accumulate(diffs.begin(), diffs.end(), 0.0);
     if (print_debug_ == 2)
     {
-      std::cout << std::endl << "E_wrt_sigma() diffs:" << std::endl;
-      for (const double d : diffs)
-      {
-        std::cout << d << " ";
-      }
-      std::cout << std::endl;
-      std::cout << "result=" << result << std::endl;
+      printDiffs("E_wrt_sigma()", diffs, result);
     }
     return result;
   }
@@ -200,7 +197,6 @@ namespace OpenMS
     const double s = sigma;
     const double t = tau;
     std::vector<double> diffs(xs.size());
-    const double PI = OpenMS::Constants::PI;
     for (Size i = 0; i < xs.size(); ++i)
     {
       const double x = xs[i];
@@ -222,13 +218,7 @@ namespace OpenMS
     const double result = std::accumulate(diffs.begin(), diffs.end(), 0.0);
     if (print_debug_ == 2)
     {
-      std::cout << std::endl << "E_wrt_tau() diffs:" << std::endl;
-      for (const double d : diffs)
-      {
-        std::cout << d << " ";
-      }
-      std::cout << std::endl;
-      std::cout << "result=" << result << std::endl;
+      printDiffs("E_wrt_tau()", diffs, result);
     }
     return result;
   }
@@ -250,13 +240,7 @@ namespace OpenMS
     const double result = std::accumulate(diffs.begin(), diffs.end(), 0.0);
     if (print_debug_ == 2)
     {
-      std::cout << std::endl << "Loss_function() diffs:" << std::endl;
-      for (const double d : diffs)
-      {
-        std::cout << d << " ";
-      }
-      std::cout << std::endl;
-      std::cout << "result=" << result << std::endl;
+      printDiffs("Loss_function()", diffs, result);
     }
     return result;
   }
@@ -273,6 +257,7 @@ namespace OpenMS
   {
     out_xs = xs; // Copy all positions to output
     out_ys.clear();
+    out_ys.reserve(out_xs.size());
     for (const double x : out_xs) // For each x, estimate y
     {
       out_ys.push_back(emg_point(x, h, mu, sigma, tau));
@@ -527,6 +512,8 @@ namespace OpenMS
     // Create the output vectors containing the training set
     TrX.clear();
     TrY.clear();
+    TrX.reserve(points.size());
+    TrY.reserve(points.size());
     for (const std::pair<double,double>& point : points)
     {
       TrX.push_back(point.first);
@@ -536,13 +523,10 @@ namespace OpenMS
 
   double EmgGradientDescent::computeMuMaxDistance(const std::vector<double>& xs) const
   {
-    const std::pair<
-      std::vector<double>::const_iterator,
-      std::vector<double>::const_iterator
-    > p = std::minmax_element(xs.begin(), xs.end());
-    if (p.first == xs.end() || p.second == xs.end()) return 0.0;
-    const double min_pos = *p.first;
-    const double max_pos = *p.second;
+    if (xs.empty()) return 0.0;
+    const auto [min_it, max_it] = std::minmax_element(xs.begin(), xs.end());
+    const double min_pos = *min_it;
+    const double max_pos = *max_it;
     // Return the maximum distance permitted for the Mean parameter, to avoid
     // diverging from the optimal solution in gradient descent
     return (max_pos - min_pos) * 0.35;
@@ -617,10 +601,7 @@ namespace OpenMS
     while (++iter_idx <= max_gd_iter_)
     {
       // Break if parameters are `nan` or `inf`
-      if (
-        std::isnan(h) || std::isnan(mu) || std::isnan(sigma) || std::isnan(tau) ||
-        std::isinf(h) || std::isinf(mu) || std::isinf(sigma) || std::isinf(tau)
-      )
+      if (!std::isfinite(h) || !std::isfinite(mu) || !std::isfinite(sigma) || !std::isfinite(tau))
       {
         std::cout << std::endl << "[" << iter_idx << "]" << std::endl;
         std::cout << "One or more parameters are invalid." << std::endl;
@@ -632,7 +613,7 @@ namespace OpenMS
       const double current_E = Loss_function(TrX, TrY, h, mu, sigma, tau);
 
       // Break if the computed cost is an invalid value
-      if (std::isnan(current_E) || std::isinf(current_E))
+      if (!std::isfinite(current_E))
       {
         std::cout << std::endl << "[" << iter_idx << "]" << std::endl;
         std::cout << "Bad: E value is invalid. current_E=" << current_E << std::endl;
@@ -674,9 +655,9 @@ namespace OpenMS
         last_few_Es[last_few_Es_idx++ % last_few_Es_dim] = current_E;
         const double mean = std::accumulate(last_few_Es.begin(), last_few_Es.end(), 0.0) / last_few_Es_dim;
         double squared_diffs {0.0};
-        for (const double current_E : last_few_Es)
+        for (const double E : last_few_Es)
         {
-          squared_diffs += std::pow(current_E - mean, 2.0);
+          squared_diffs += std::pow(E - mean, 2.0);
         }
         const double Es_std_dev = std::sqrt(squared_diffs / static_cast<double>(last_few_Es_dim));
         if (Es_std_dev < Es_std_dev_min)
@@ -698,10 +679,7 @@ namespace OpenMS
 
       // Apply the parameters' constraints
       h = std::max(h_lower_boundary, h);
-      if (mu < mu_left_boundary || mu_right_boundary < mu)
-      {
-        mu = mu < mu_left_boundary ? mu_left_boundary : mu_right_boundary;
-      }
+      mu = std::clamp(mu, mu_left_boundary, mu_right_boundary);
       sigma = std::min(std::max(1e-4, sigma), 20.0); // NOTE: magic value
       tau = std::min(std::max(sigma, tau), sigma * 15.0); // NOTE: magic value
 
@@ -737,6 +715,9 @@ namespace OpenMS
     typename PeakContainerT::const_iterator start_it = left_pos ? input_peak.PosBegin(left_pos) : input_peak.begin();
     typename PeakContainerT::const_iterator end_it = right_pos ? input_peak.PosEnd(right_pos) : input_peak.end();
     std::vector<double> xs, ys;
+    const auto n_points = std::distance(start_it, end_it);
+    xs.reserve(n_points);
+    ys.reserve(n_points);
     for (typename PeakContainerT::const_iterator it = start_it; it != end_it; ++it)
     {
       xs.push_back(it->getPos());
