@@ -5449,21 +5449,31 @@ namespace OpenMS::Internal
         {"mass resolving power", "MS:1000800"}, {"interchannel delay", "MS:1000880"}};
       static const std::set<std::string> spectrum_exclude = []
       {
-        // scan_start_time (imaging spectra) is written as the scan start time MS:1000016 below, maldi_spot_id as
-        // the spotID attribute above
+        // maldi_spot_id is written as the spotID attribute above
         std::set<std::string> keys = {"mzml coordinate array", "mzml intensity array", "sampled noise m/z array",
-                                      "sampled noise intensity array", "sampled noise baseline array",
-                                      MSImagingKeys::SCAN_START_TIME, "maldi_spot_id"};
+                                      "sampled noise intensity array", "sampled noise baseline array", "maldi_spot_id"};
         for (const auto& attribute : scan_attributes) keys.insert(attribute.first);
         return keys;
       }();
+      // Imaging spectra (imzML, Bruker imaging) keep RT at -1 and their acquisition time in the MetaValue
+      // scan_start_time; that time is written as the scan start time MS:1000016 below instead of -1, and then not
+      // again as a userParam. A spectrum with an RT keeps a userParam of that name.
+      const double scan_start_time = ImzMLSpectrumRules::scanStartTime(spec);
+      static const std::set<std::string> spectrum_exclude_with_time = []
+      {
+        std::set<std::string> keys = spectrum_exclude;
+        keys.insert(MSImagingKeys::SCAN_START_TIME);
+        return keys;
+      }();
+      const bool time_from_meta_value = !(spec.getRT() >= 0.0) && scan_start_time >= 0.0;
       static const std::set<std::string> scan_exclude = []
       {
         std::set<std::string> keys = {"instrument_configuration_ref"};
         for (const auto& attribute : scan_attributes) keys.insert(attribute.first);
         return keys;
       }();
-      writeUserParam_(os, spec, 4, "/mzML/run/spectrumList/spectrum/cvParam/@accession", validator, spectrum_exclude);
+      writeUserParam_(os, spec, 4, "/mzML/run/spectrumList/spectrum/cvParam/@accession", validator,
+                      time_from_meta_value ? spectrum_exclude_with_time : spectrum_exclude);
       auto writeScanAttributes = [&](const MetaInfoInterface& scan_meta, bool first_scan)
       {
         for (const auto& [key, accession] : scan_attributes)
@@ -5532,9 +5542,6 @@ namespace OpenMS::Internal
       //--------------------------------------------------------------------------------------------
       //scan
       //--------------------------------------------------------------------------------------------
-      // Imaging spectra (imzML, Bruker imaging) keep RT at -1 and their acquisition time in
-      // the MetaValue scan_start_time; write that time instead of -1.
-      const double scan_start_time = ImzMLSpectrumRules::scanStartTime(spec);
       for (Size j = 0; j < spec.getAcquisitionInfo().size(); ++j)
       {
         const Acquisition& ac = spec.getAcquisitionInfo()[j];
