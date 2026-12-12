@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -43,6 +44,23 @@ namespace
   }
 
   std::string sequence(std::size_t i) { return "PEPTIDE" + std::to_string(i) + "K"; }
+
+  /// A length-delimited protobuf field: number @p n with the bytes @p v.
+  std::string field(unsigned n, const std::string& v)
+  {
+    std::string out;
+    for (std::uint64_t x : {std::uint64_t(n) << 3 | 2, std::uint64_t(v.size())})
+    {
+      for (; x >= 0x80; x >>= 7) out.push_back(static_cast<char>(x | 0x80));
+      out.push_back(static_cast<char>(x));
+    }
+    return out + v;
+  }
+  /// A protobuf string pair (StringStringEntryProto: key 1, value 2), value first if @p value_first.
+  std::string pair(const std::string& key, const std::string& value, bool value_first = false)
+  {
+    return value_first ? field(2, value) + field(1, key) : field(1, key) + field(2, value);
+  }
 
   float rtOf(std::size_t i) { return 0.001f * static_cast<float>(i) + 0.25f; }
 
@@ -113,18 +131,23 @@ int main(int argc, char** argv)
       std::ofstream((dir / name).string(), std::ios::binary) << bytes;
       return S::namespaceOf((dir / name).string());
     };
-    const S::Namespace ns = model("model_a.onnx", "weights a"), other = model("model_b.onnx", "weights b");
+    // ModelProto with only producer_name (field 2)
+    const S::Namespace ns = model("model_a.onnx", field(2, "weights a")), other = model("model_b.onnx", field(2, "weights b"));
     require(ns.id != other.id, "namespaces of other model bytes differ");
     require(S::namespaceOf((dir / "model_a.onnx").string()).id == ns.id, "the namespace is stable");
 
     // External data: the bytes of the files that the model names (TensorProto.external_data "location") are part of
-    // the namespace; a missing file is an error.
+    // the namespace; a missing file is an error. A "location" in other string pairs (metadata_props) is not a file.
     {
-      const std::string graph = std::string("graph \x0a\x08location\x12\x0b") + "weights.bin" + " end";
-      require(S::externalData(graph) == std::vector<std::string>{"weights.bin"}, "external data location");
-      const std::string value_first = std::string("graph \x12\x0b") + "weights.bin" + "\x0a\x08location end";
-      require(S::externalData(value_first) == std::vector<std::string>{"weights.bin"}, "external data location, value first");
+      // ModelProto: graph 7 (GraphProto: node 1, initializer 5), metadata_props 14; TensorProto: external_data 13;
+      // NodeProto: attribute 5 (AttributeProto: t 5)
+      const std::string initializer = field(5, field(1, "W") + field(13, pair("location", "weights.bin")) + field(13, pair("offset", "0")));
+      const std::string constant = field(1, field(5, field(5, field(13, pair("location", "const.bin", true)))));
+      const std::string graph = field(7, constant + initializer) + field(14, pair("location", "lab"));
+      require(S::externalData(graph) == std::vector<std::string>{"const.bin", "weights.bin"}, "external data locations");
+      require_throws([] { S::externalData("not a protobuf \xff"); }, "a model that is not a protobuf");
       fs::create_directories(dir / "ext");
+      std::ofstream((dir / "ext" / "const.bin").string(), std::ios::binary) << "constant";
       std::ofstream((dir / "ext" / "model.onnx").string(), std::ios::binary) << graph;
       require_throws([&] { S::namespaceOf((dir / "ext" / "model.onnx").string()); }, "a missing external data file");
       std::ofstream((dir / "ext" / "weights.bin").string(), std::ios::binary) << "weights 1";
@@ -205,8 +228,10 @@ int main(int argc, char** argv)
         if (e.path().extension() == ".odps")
         {
           std::fstream f(e.path().string(), std::ios::in | std::ios::out | std::ios::binary);
+          f.seekg(-5, std::ios::end);
+          const char damaged = static_cast<char>(f.get() ^ 0x01);  // always another byte
           f.seekp(-5, std::ios::end);
-          f.put('\x5a');
+          f.put(damaged);
         }
       std::size_t predicted = 0;
       std::string l;

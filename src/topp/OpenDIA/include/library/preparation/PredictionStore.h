@@ -43,6 +43,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -97,49 +98,97 @@ namespace OpenMS::OpenDIA::PredStore
     std::string model, numerics;
   };
 
-  /// The external data files of an ONNX model: the values of all protobuf string pairs with the key "location"
-  /// (TensorProto.external_data, a path relative to the model's directory), sorted and unique. A pair can have its
-  /// fields in either order: key (field 1) then value (field 2), or value then key.
+  /// The external data files of an ONNX model (ModelProto bytes): the "location" values of TensorProto.external_data
+  /// (paths relative to the model's directory), sorted and unique. Only tensors count: the initializers and sparse
+  /// initializers of the graphs, and the tensor attributes of the nodes, also in subgraphs and functions. Other string
+  /// pairs (e.g. metadata_props) do not. @throws std::runtime_error if @p b is not a valid protobuf
   inline std::vector<std::string> externalData(const std::string& b)
   {
-    static const std::string key("\x0a\x08location", 10);  // field 1, 8 bytes "location"
-    // the varint at @p q: (value, end), or end = npos
-    const auto varint = [&b](std::size_t q)
+    struct Field
+    {
+      std::uint64_t number;
+      std::size_t from, to;  // a length-delimited value: [from, to)
+    };
+    const auto bad = [] { return std::runtime_error("cannot read the ONNX model (protobuf)"); };
+    const auto varint = [&](std::size_t& q, std::size_t end)
     {
       std::uint64_t v = 0;
-      for (int shift = 0; q < b.size() && shift < 64; shift += 7)
+      for (int shift = 0; shift < 64; shift += 7)
       {
+        if (q >= end) throw bad();
         const auto c = static_cast<unsigned char>(b[q++]);
         v |= std::uint64_t(c & 0x7f) << shift;
-        if (!(c & 0x80)) return std::pair{v, q};
+        if (!(c & 0x80)) return v;
       }
-      return std::pair{v, std::string::npos};
+      throw bad();
     };
-    std::vector<std::string> out;
-    for (std::size_t k = b.find(key); k != std::string::npos; k = b.find(key, k + 1))
+    // the length-delimited fields of the message [from, to)
+    const auto fields = [&](std::size_t from, std::size_t to)
     {
-      if (const std::size_t q = k + key.size(); q < b.size() && b[q] == '\x12')  // value after the key
+      std::vector<Field> out;
+      for (std::size_t q = from; q < to;)
       {
-        const auto [length, at] = varint(q + 1);
-        if (at != std::string::npos && length > 0 && length <= b.size() - at) out.emplace_back(b, at, length);
-        continue;
-      }
-      // value before the key: field 2 at j, its length, then the value ends at k
-      for (std::size_t length = 1; length + 2 <= k; ++length)
-        if (const std::size_t from = k - length; from >= 2)
+        const std::uint64_t tag = varint(q, to);
+        switch (tag & 7)
         {
-          const std::size_t j = b[from - 2] == '\x12' ? from - 2 : from >= 3 && b[from - 3] == '\x12' ? from - 3 : std::string::npos;
-          if (j == std::string::npos) continue;
-          if (const auto [v, at] = varint(j + 1); at == from && v == length)
+          case 0: varint(q, to); break;
+          case 1: if (to - q < 8) throw bad(); q += 8; break;
+          case 5: if (to - q < 4) throw bad(); q += 4; break;
+          case 2:
           {
-            out.emplace_back(b, from, length);
+            const std::uint64_t n = varint(q, to);
+            if (n > to - q) throw bad();
+            out.push_back({tag >> 3, q, q + static_cast<std::size_t>(n)}), q += static_cast<std::size_t>(n);
             break;
           }
+          default: throw bad();
         }
-    }
-    std::sort(out.begin(), out.end());
-    out.erase(std::unique(out.begin(), out.end()), out.end());
-    return out;
+      }
+      return out;
+    };
+    std::vector<std::string> locations;
+    const auto tensor = [&](const Field& t)  // TensorProto: external_data = 13 (key 1, value 2)
+    {
+      for (const auto& e : fields(t.from, t.to))
+        if (e.number == 13)
+        {
+          std::string key, value;
+          for (const auto& kv : fields(e.from, e.to))
+            if (kv.number == 1) key = b.substr(kv.from, kv.to - kv.from);
+            else if (kv.number == 2) value = b.substr(kv.from, kv.to - kv.from);
+          if (key == "location" && !value.empty()) locations.push_back(value);
+        }
+    };
+    const auto sparse = [&](const Field& t)  // SparseTensorProto: values = 1, indices = 2
+    {
+      for (const auto& f : fields(t.from, t.to))
+        if (f.number == 1 || f.number == 2) tensor(f);
+    };
+    std::function<void(const Field&)> graph, node;
+    node = [&](const Field& n)  // NodeProto: attribute = 5; AttributeProto: t 5, g 6, tensors 10, graphs 11, sparse 22, 23
+    {
+      for (const auto& a : fields(n.from, n.to))
+        if (a.number == 5)
+          for (const auto& f : fields(a.from, a.to))
+            if (f.number == 5 || f.number == 10) tensor(f);
+            else if (f.number == 6 || f.number == 11) graph(f);
+            else if (f.number == 22 || f.number == 23) sparse(f);
+    };
+    graph = [&](const Field& g)  // GraphProto: node = 1, initializer = 5, sparse_initializer = 15
+    {
+      for (const auto& f : fields(g.from, g.to))
+        if (f.number == 1) node(f);
+        else if (f.number == 5) tensor(f);
+        else if (f.number == 15) sparse(f);
+    };
+    for (const auto& f : fields(0, b.size()))  // ModelProto: graph = 7, functions = 25 (FunctionProto: node = 7)
+      if (f.number == 7) graph(f);
+      else if (f.number == 25)
+        for (const auto& n : fields(f.from, f.to))
+          if (n.number == 7) node(n);
+    std::sort(locations.begin(), locations.end());
+    locations.erase(std::unique(locations.begin(), locations.end()), locations.end());
+    return locations;
   }
 
   /// Adds the bytes of @p path to @p st; throws if @p path cannot be read to its end.
@@ -419,22 +468,25 @@ namespace OpenMS::OpenDIA::PredStore
 #pragma omp parallel for schedule(dynamic, 1)
       for (std::ptrdiff_t b = 0; b < static_cast<std::ptrdiff_t>(h.blocks); ++b)
       {
-        const std::size_t first = static_cast<std::size_t>(b) * MS2_BLOCK;
-        const std::vector<const MS2Entry*> part(e.begin() + first, e.begin() + std::min(e.size(), first + MS2_BLOCK));
-        const auto raw = packBlock(part);
-        auto& frame = frames[static_cast<std::size_t>(b)];
-        ZSTD_CCtx* cx = ZSTD_createCCtx();
-        std::size_t n = 0;
-        if (cx)
+        try
         {
-          ZSTD_CCtx_setParameter(cx, ZSTD_c_compressionLevel, 3);
-          ZSTD_CCtx_setParameter(cx, ZSTD_c_checksumFlag, 1);
+          const std::size_t first = static_cast<std::size_t>(b) * MS2_BLOCK;
+          const std::vector<const MS2Entry*> part(e.begin() + first, e.begin() + std::min(e.size(), first + MS2_BLOCK));
+          const auto raw = packBlock(part);
+          auto& frame = frames[static_cast<std::size_t>(b)];
+          const std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> cx(ZSTD_createCCtx(), &ZSTD_freeCCtx);
+          if (!cx) throw std::bad_alloc();
+          ZSTD_CCtx_setParameter(cx.get(), ZSTD_c_compressionLevel, 3);
+          ZSTD_CCtx_setParameter(cx.get(), ZSTD_c_checksumFlag, 1);
           frame.resize(ZSTD_compressBound(raw.size()));
-          n = ZSTD_compress2(cx, frame.data(), frame.size(), raw.data(), raw.size());
-          ZSTD_freeCCtx(cx);
+          const std::size_t n = ZSTD_compress2(cx.get(), frame.data(), frame.size(), raw.data(), raw.size());
+          if (ZSTD_isError(n)) failed = true;
+          else frame.resize(n);
         }
-        if (!cx || ZSTD_isError(n)) failed = true;
-        else frame.resize(n);
+        catch (...)
+        {
+          failed = true;
+        }
       }
       if (failed) throw std::runtime_error("zstd compression failed");
       std::vector<std::uint64_t> off(h.blocks + 1, 0);
@@ -611,6 +663,8 @@ namespace OpenMS::OpenDIA::PredStore
       return at;
     }
     const Segment& segment(std::size_t s) const { return *segs_[s]; }
+    /// Unmaps the segments (Windows cannot rename a mapped file: call before compact()). The table is then empty.
+    void close() { segs_.clear(); }
 
     /// Merges all segments into one when there are more than MAX_SEGMENTS, one process at a time: the process that
     /// gets the file lock on v1/.locks/NAMESPACE-KIND.lock compacts, the others skip. The system releases the lock
@@ -722,7 +776,8 @@ namespace OpenMS::OpenDIA::PredStore
   };
 
   /// Store upkeep after a run used namespace @p ns of @p root: NAMESPACE.json (once) and the time of last_used (at most
-  /// once a day). Retired segments of the namespace are deleted a day after their move to trash. While the store is
+  /// once a day). Retired segments of the namespace are deleted a day after their move to trash, and
+  /// temporary segment files a day after their last write. While the store is
   /// over @p cap bytes, the least recently used other namespace is moved to v1/.trash (another node may still read it),
   /// and deleted a day later. Best effort: errors (a read-only store, files that another process removes) are ignored.
   constexpr std::uintmax_t DEFAULT_CAP = 20ull << 30;
@@ -748,7 +803,16 @@ namespace OpenMS::OpenDIA::PredStore
       if (std::FILE* f = std::fopen(used.string().c_str(), "ab")) std::fclose(f);
       fs::last_write_time(used, now, ec);
     }
-    for (const Kind k : {RT, CCS, MS2}) removeOld(dir / kindName(k) / "trash");
+    for (const Kind k : {RT, CCS, MS2})
+    {
+      removeOld(dir / kindName(k) / "trash");
+      // temporary segments of writers that stopped before the rename (a write takes minutes, not a day)
+      std::error_code fe;
+      std::vector<fs::path> stale;
+      for (fs::directory_iterator it(dir / kindName(k), fe), end; !fe && it != end; it.increment(fe))
+        if (it->path().filename().string().rfind(".tmp-", 0) == 0 && olderThan(it->path(), 86400)) stale.push_back(it->path());
+      for (const auto& p : stale) fs::remove(p, fe);
+    }
     // namespaces by last use, and the size of the store
     std::vector<std::pair<fs::file_time_type, fs::path>> spaces;
     std::uintmax_t total = 0;
@@ -793,7 +857,7 @@ namespace OpenMS::OpenDIA::PredStore
     const Key& ns = space.id;
     const auto t = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     const double t0 = t();
-    const Table table(root, kind, ns, log);
+    Table table(root, kind, ns, log);
     std::vector<Key> keys(n);
 #pragma omp parallel for schedule(static) num_threads(threads)
     for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) keys[static_cast<std::size_t>(i)] = keyOf(static_cast<std::size_t>(i));
@@ -817,6 +881,8 @@ namespace OpenMS::OpenDIA::PredStore
       }
     }
     const double t_pred = t() - t1, t2 = t();
+    const std::size_t entries = table.entries(), segments = table.segments();
+    table.close();  // all reads done
     if (!fresh.empty() && !root.empty())
     {
       std::sort(fresh.begin(), fresh.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -836,7 +902,7 @@ namespace OpenMS::OpenDIA::PredStore
     }
     maintain(root, space, log);
     log(std::string("prediction store ") + kindName(kind) + ": " + std::to_string(n) + " inputs, " + std::to_string(n - miss.size()) +
-        " found (" + std::to_string(table.entries()) + " entries in " + std::to_string(table.segments()) + " segments, " +
+        " found (" + std::to_string(entries) + " entries in " + std::to_string(segments) + " segments, " +
         std::to_string(t_find) + " s), " + std::to_string(miss.size()) + " predicted (" + std::to_string(t_pred) + " s), write " +
         std::to_string(t() - t2) + " s");
   }
@@ -929,12 +995,17 @@ namespace OpenMS::OpenDIA::PredStore
           if (q == 0 || fresh_[q].first != fresh_[q - 1].first) k.push_back(fresh_[q].first), e.push_back(&fresh_[q].second);
         try
         {
-          if (!k.empty()) writeSegment(table_.dir(), MS2, space_.id, k, {}, e), table_.compact(threads_);
+          if (!k.empty())
+          {
+            table_.close();  // compaction can then move these segments; opened again below with the new segment
+            writeSegment(table_.dir(), MS2, space_.id, k, {}, e), table_.compact(threads_);
+          }
         }
         catch (const std::exception& ex)
         {
           log_("WARNING: prediction store: not written (" + std::string(ex.what()) + ")");
         }
+        if (!k.empty()) table_ = Table(root_, MS2, space_.id, log_);
         maintain(root_, space_, log_);
       }
       if (found_ + predicted_ > 0)
