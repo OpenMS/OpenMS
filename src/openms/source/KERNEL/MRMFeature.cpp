@@ -8,10 +8,18 @@
 
 #include <OpenMS/KERNEL/MRMFeature.h>
 
+#include <stdexcept>
+
 namespace OpenMS
 {
   namespace
   {
+    /// thrown for an unknown feature key; kept out of line so the lookups stay small
+    [[noreturn]] void throwUnknownKey_(const std::string& key)
+    {
+      throw std::out_of_range("MRMFeature: unknown feature key '" + key + "'");
+    }
+
     /// append @p feature to @p features and register its index under @p key
     template <typename FeatureT>
     void addIndexedFeature(MRMFeature::FeatureListType& features, std::map<std::string, int>& index_map,
@@ -71,12 +79,22 @@ namespace OpenMS
 
   Feature & MRMFeature::getFeature(const std::string& key) 
   {
-    return features_.at(feature_map_[key]);
+    const auto it = feature_map_.find(key);
+    if (it == feature_map_.end()) [[unlikely]]
+    {
+      throwUnknownKey_(key);
+    }
+    return features_[it->second];
   }
 
   const Feature & MRMFeature::getFeature(const std::string& key) const 
   {
-    return features_.at(feature_map_.at(key));
+    const auto it = feature_map_.find(key);
+    if (it == feature_map_.end()) [[unlikely]]
+    {
+      throwUnknownKey_(key);
+    }
+    return features_[it->second];
   }
 
   const std::vector<Feature> & MRMFeature::getFeatures() const
@@ -106,12 +124,22 @@ namespace OpenMS
 
   Feature & MRMFeature::getPrecursorFeature(const std::string& key)
   {
-    return precursor_features_.at(precursor_feature_map_[key]);
+    const auto it = precursor_feature_map_.find(key);
+    if (it == precursor_feature_map_.end()) [[unlikely]]
+    {
+      throwUnknownKey_(key);
+    }
+    return precursor_features_[it->second];
   }
 
   const Feature & MRMFeature::getPrecursorFeature(const std::string& key) const
   {
-    return precursor_features_.at(precursor_feature_map_.at(key));
+    const auto it = precursor_feature_map_.find(key);
+    if (it == precursor_feature_map_.end()) [[unlikely]]
+    {
+      throwUnknownKey_(key);
+    }
+    return precursor_features_[it->second];
   }
 
   void MRMFeature::IDScoresAsMetaValue(bool decoy, const OpenSwath_Ind_Scores& idscores)
