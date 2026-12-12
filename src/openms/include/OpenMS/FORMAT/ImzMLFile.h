@@ -287,8 +287,9 @@ namespace OpenMS
               the experiment, or if pixel coordinates are invalid; also, before any file is
               written, if a coordinate to be written (after the shift of an axis that starts
               below 1) is above INT_MAX, the largest coordinate imzML export supports.
-      @throws Exception::ConversionError if a coordinate_x/y/z MetaValue is not of integer type,
-              e.g. the double 1.0 or a string.
+      @throws Exception::ConversionError if a spectrum that owns no pixel of the geometry carries a
+              coordinate_x/y/z MetaValue that is not of integer type, e.g. the double 1.0 or a string
+              (the spectra that own a pixel get their coordinates from the geometry).
       @throws Exception::UnableToCreateFile if output files cannot be written.
     */
     void store(const std::string& filename, const MSImagingExperiment& exp) const;
