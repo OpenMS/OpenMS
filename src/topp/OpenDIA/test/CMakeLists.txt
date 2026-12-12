@@ -53,6 +53,30 @@ add_executable(OpenDIASearch_test Search_test.cpp)
 target_link_libraries(OpenDIASearch_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIASearch_test COMMAND OpenDIASearch_test)
 
+add_executable(OpenDIAInference_test Inference_test.cpp)
+target_link_libraries(OpenDIAInference_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAInference_test COMMAND OpenDIAInference_test)
+
+add_executable(OpenDIAPeptidoforms_test Peptidoforms_test.cpp)
+target_link_libraries(OpenDIAPeptidoforms_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAPeptidoforms_test COMMAND OpenDIAPeptidoforms_test)
+
+add_executable(OpenDIAIonGrid_test IonGrid_test.cpp)
+target_link_libraries(OpenDIAIonGrid_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAIonGrid_test COMMAND OpenDIAIonGrid_test)
+
+add_executable(OpenDIACrossRun_test CrossRun_test.cpp)
+target_link_libraries(OpenDIACrossRun_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIACrossRun_test COMMAND OpenDIACrossRun_test)
+
+add_executable(OpenDIAIPFReport_test IPFReport_test.cpp)
+target_link_libraries(OpenDIAIPFReport_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAIPFReport_test COMMAND OpenDIAIPFReport_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIAIPFReport_test_data)
+
+add_executable(OpenDIARunInference_test RunInference_test.cpp)
+target_link_libraries(OpenDIARunInference_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIARunInference_test COMMAND OpenDIARunInference_test)
+
 add_executable(OpenDIASurveyModel_test SurveyModel_test.cpp)
 target_link_libraries(OpenDIASurveyModel_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIASurveyModel_test COMMAND OpenDIASurveyModel_test)
@@ -107,7 +131,8 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
   add_executable(OpenDIALibraryParquet_test LibraryParquet_test.cpp)
   target_link_libraries(OpenDIALibraryParquet_test PRIVATE OpenDIA_impl)
   add_test(NAME OpenDIALibraryParquet_test COMMAND OpenDIALibraryParquet_test ${CMAKE_CURRENT_BINARY_DIR}
-    ${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp)
+    ${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
+    ${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathAssayGenerator_output_4.pqp)
 endif()
 # Design rule: no OpenSWATH code in the OpenDIA core library.
 add_test(NAME OpenDIA_no_openswath
@@ -133,7 +158,7 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/OpenSwathWorkflow_17_input.mzML" A
       -out_dir ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA_duplicate)
   set_tests_properties(OpenDIA_rejects_duplicate_run_names PROPERTIES WILL_FAIL TRUE)
   # Only a run whose data cannot support the analysis (RunDataError) is skipped. A library that no run can calibrate
-  # stops the job at the first run: run 2 is not attempted. analyzeEach in OpenDIAWorkflow_test covers the skip.
+  # stops the job at the first run: run 2 is not attempted. RunPool in OpenDIAWorkflow_test covers the skip.
   # The job must fail (UNKNOWN_ERROR, 8: the library error escapes to TOPPBase) with the library diagnostic, before run 2.
   add_test(NAME OpenDIA_library_error_stops_the_job
     COMMAND ${CMAKE_COMMAND}

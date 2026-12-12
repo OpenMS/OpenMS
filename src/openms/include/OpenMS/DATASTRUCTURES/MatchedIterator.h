@@ -9,7 +9,6 @@
 #pragma once
 
 #include <OpenMS/CONCEPT/Macros.h>
-#include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <OpenMS/MATH/MathFunctions.h>
 
 #include <iterator>
@@ -53,10 +52,10 @@ namespace OpenMS
       using iterator_category = std::forward_iterator_tag;
       using value_type = typename CONT_T::value_type; //< dereferences to an element in the target container
       using difference_type = std::ptrdiff_t;
-      using pointer = typename std::conditional<CONST_T, typename CONT_T::value_type const*, typename CONT_T::value_type*>::type;
-      using reference = typename std::conditional<CONST_T, typename CONT_T::value_type const&, typename CONT_T::value_type&>::type;
+      using pointer = std::conditional_t<CONST_T, const value_type*, value_type*>;
+      using reference = std::conditional_t<CONST_T, const value_type&, value_type&>;
       
-      using CONT_IT = typename std::conditional<CONST_T, typename CONT_T::const_iterator, typename CONT_T::iterator>::type; // for dereferencing etc
+      using CONT_IT = std::conditional_t<CONST_T, typename CONT_T::const_iterator, typename CONT_T::iterator>; // for dereferencing etc
       using CONST_CONT_IT = typename CONT_T::const_iterator; // for input containers
       
       /**
@@ -87,7 +86,7 @@ namespace OpenMS
       explicit MatchedIterator(const CONST_CONT_IT ref_begin, const CONST_CONT_IT ref_end,
                                const CONST_CONT_IT tgt_begin, const CONST_CONT_IT tgt_end,
                                float tolerance)
-        : ref_begin_(ref_begin), ref_end_(ref_end), tgt_begin_(tgt_begin), tgt_end_(tgt_end), it_ref_(ref_begin), it_tgt_(tgt_begin), tol_(tolerance), is_end_(false)
+        : ref_begin_(ref_begin), ref_end_(ref_end), tgt_begin_(tgt_begin), tgt_end_(tgt_end), it_ref_(ref_begin), it_tgt_(tgt_begin), tol_(tolerance)
       {
         if (tgt_begin_ == tgt_end_)
         { // nothing to iterate over in target (if ref_ were empty, isEnd_() is automatically true)
@@ -100,10 +99,7 @@ namespace OpenMS
       /**
           @brief Default CTor; do not use this for anything other than assigning to it;
       */ 
-      explicit MatchedIterator()
-        : ref_begin_(), ref_end_(), tgt_begin_(), tgt_end_(), it_ref_(), it_tgt_(), tol_(), is_end_(false)
-      {
-      }
+      explicit MatchedIterator() = default;
 
       /// Copy CTor (default)
       MatchedIterator(const MatchedIterator& rhs) = default;
@@ -207,7 +203,7 @@ namespace OpenMS
       /// protected Ctor which creates and end() iterator
       /// the bool argument is only used to call the correct target (its value is ignored)
       MatchedIterator(bool /*is_end*/)
-        : ref_begin_(), ref_end_(), tgt_begin_(), tgt_end_(), it_ref_(), it_tgt_(), tol_(), is_end_(true)
+        : is_end_(true)
       {
       }
 
@@ -258,10 +254,10 @@ namespace OpenMS
         // i.e. isEnd() is true now
       }
       
-      CONST_CONT_IT ref_begin_, ref_end_;
-      CONST_CONT_IT tgt_begin_, tgt_end_; 
-      CONT_IT it_ref_, it_tgt_;
-      float tol_;
+      CONST_CONT_IT ref_begin_{}, ref_end_{};
+      CONST_CONT_IT tgt_begin_{}, tgt_end_{};
+      CONT_IT it_ref_{}, it_tgt_{};
+      float tol_{};
       bool is_end_ = false;
   };
   
@@ -281,23 +277,6 @@ namespace OpenMS
     }
   };
 
-  /// Trait for MatchedIterator to find pairs with a certain ppm distance in m/z.
-  /// Requires container elements to support .getMZ() as member function
-  struct PpmTrait
-  {
-    template <typename T>
-    static float allowedTol(float tol, const T& elem_ref)
-    {
-      return Math::ppmToMass(tol, (float)elem_ref.getMZ());
-    }
-    /// for Peak1D & Co
-    template <typename T>
-    static float getDiffAbsolute(const T& elem_ref, const T& elem_tgt)
-    {
-      return fabs(elem_ref.getMZ() - elem_tgt.getMZ());
-    }
-  };
-
   /// Trait for MatchedIterator to find pairs with a certain Th/Da distance in m/z.
   /// Requires container elements to support .getMZ() as member function
   struct DaTrait
@@ -312,6 +291,17 @@ namespace OpenMS
     static float getDiffAbsolute(const T& elem_ref, const T& elem_tgt)
     {
       return fabs(elem_ref.getMZ() - elem_tgt.getMZ());
+    }
+  };
+
+  /// Trait for MatchedIterator to find pairs with a certain ppm distance in m/z.
+  /// Requires container elements to support .getMZ() as member function
+  struct PpmTrait : DaTrait
+  {
+    template <typename T>
+    static float allowedTol(float tol, const T& elem_ref)
+    {
+      return Math::ppmToMass(tol, (float)elem_ref.getMZ());
     }
   };
 

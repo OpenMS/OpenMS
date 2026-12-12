@@ -22,6 +22,7 @@
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <OpenMS/FORMAT/MzTabFile.h>
 #include <OpenMS/FORMAT/MzTab.h>
@@ -1270,7 +1271,7 @@ protected:
     }
     if (!peptide_out.empty())
     {
-      ofstream outstr(peptide_out.c_str());
+      ofstream outstr(to_path(peptide_out));
       SVOutStream output(outstr, separator, replacement, quoting_method);
       writeComments_(output, ed, false);
       writePeptideTable_(output, quantifier.getPeptideResults(), ed);
@@ -1278,7 +1279,7 @@ protected:
     }
     if (!out.empty())
     {
-      ofstream outstr(out.c_str());
+      ofstream outstr(to_path(out));
       SVOutStream output(outstr, separator, replacement, quoting_method);
       writeComments_(output, ed);
       writeProteinTable_(output, quantifier.getProteinResults(), ed);

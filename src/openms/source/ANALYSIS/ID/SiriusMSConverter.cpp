@@ -13,6 +13,7 @@
 #include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/METADATA/SourceFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 using namespace OpenMS;
 using namespace std;
@@ -716,7 +717,7 @@ namespace OpenMS
 
   void SiriusMSFile::saveFeatureCompoundInfoAsTSV(const std::vector<SiriusMSFile::CompoundInfo>& v_cmpinfo,
                                                   const std::string& filename) {
-      std::ofstream file(filename);
+      std::ofstream file(to_path(filename));
 
       // Check if the file is open
       if (!file.is_open()) {

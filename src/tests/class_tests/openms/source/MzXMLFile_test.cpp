@@ -17,6 +17,10 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
 
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+
 using namespace OpenMS;
 using namespace std;
 
@@ -580,6 +584,109 @@ START_SECTION((template<typename MapType> void store(const std::string& filename
     f.store(tmp_filename, e1);
   f.load(tmp_filename, e2);
   TEST_TRUE(e1 == e2);
+}
+END_SECTION
+
+START_SECTION(([EXTRA] store/load of non-ASCII text is ASCII-only and round-trips))
+{
+  // the file is declared ISO-8859-1, so non-ASCII text must be written as character references
+  auto utf8 = [](const char8_t* s) { return std::string(reinterpret_cast<const char*>(s)); };
+  const std::string path = utf8(u8"/data/\u8c31 \u00f6.mzML");
+  const std::string text = utf8(u8"\u8c31\u56fe \u00e4\u00f6\u00fc & <\u00df>");
+  const std::string param_name = "param_name"; // user param names are written unchanged (ASCII by convention)
+
+  PeakMap e1, e2;
+  SourceFile sf;
+  sf.setNameOfFile(path);
+  e1.getSourceFiles().push_back(sf);
+
+  e1.getInstrument().setVendor(text + " vendor");
+  e1.getInstrument().setModel(text + " model");
+  e1.getInstrument().getSoftware().setName(text + " acq");
+  e1.getInstrument().getSoftware().setVersion(utf8(u8"1.\u00e9"));
+  e1.getInstrument().setMetaValue("#comment", text + " instrument comment");
+  e1.getInstrument().setMetaValue(param_name, text + " instrument param");
+
+  ContactPerson cp;
+  cp.setFirstName(utf8(u8"J\u00fcrgen"));
+  cp.setLastName(utf8(u8"\u738b"));
+  cp.setEmail(utf8(u8"j\u00fc@example.org"));
+  e1.getContacts().push_back(cp);
+
+  DataProcessingPtr dp(new DataProcessing);
+  dp->getSoftware().setName(text + " proc");
+  dp->getSoftware().setVersion("2.0");
+  dp->setMetaValue(param_name, text + " processing param");
+
+  MSSpectrum spec;
+  spec.setMSLevel(1);
+  spec.setRT(10.0);
+  spec.push_back(Peak1D(100.0, 200.0f));
+  spec.setComment(text + " spectrum comment");
+  spec.setMetaValue(param_name, text + " spectrum param");
+  spec.getDataProcessing().push_back(dp);
+  e1.addSpectrum(spec);
+
+  std::string tmp_filename;
+  NEW_TMP_FILE(tmp_filename);
+  MzXMLFile f;
+  f.store(tmp_filename, e1);
+
+  std::ifstream is(tmp_filename, std::ios::in | std::ios::binary);
+  std::string content((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
+  TEST_EQUAL(std::count_if(content.begin(), content.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; }), 0)
+  TEST_EQUAL(content.find("&#") != std::string::npos, true)
+
+  f.load(tmp_filename, e2);
+  TEST_EQUAL(e2.getSourceFiles().size(), 1)
+  TEST_STRING_EQUAL(e2.getSourceFiles()[0].getNameOfFile(), path)
+  TEST_STRING_EQUAL(e2.getInstrument().getVendor(), text + " vendor")
+  TEST_STRING_EQUAL(e2.getInstrument().getModel(), text + " model")
+  TEST_STRING_EQUAL(e2.getInstrument().getSoftware().getName(), text + " acq")
+  TEST_STRING_EQUAL(e2.getInstrument().getSoftware().getVersion(), utf8(u8"1.\u00e9"))
+  TEST_STRING_EQUAL(e2.getInstrument().getMetaValue("#comment").toString(), text + " instrument comment")
+  TEST_STRING_EQUAL(e2.getInstrument().getMetaValue(param_name).toString(), text + " instrument param")
+  TEST_EQUAL(e2.getContacts().size(), 1)
+  TEST_STRING_EQUAL(e2.getContacts()[0].getFirstName(), utf8(u8"J\u00fcrgen"))
+  TEST_STRING_EQUAL(e2.getContacts()[0].getLastName(), utf8(u8"\u738b"))
+  TEST_STRING_EQUAL(e2.getContacts()[0].getEmail(), utf8(u8"j\u00fc@example.org"))
+  TEST_EQUAL(e2.size(), 1)
+  TEST_STRING_EQUAL(e2[0].getComment(), text + " spectrum comment")
+  TEST_STRING_EQUAL(e2[0].getMetaValue(param_name).toString(), text + " spectrum param")
+  TEST_EQUAL(e2[0].getDataProcessing().size(), 1)
+  TEST_STRING_EQUAL(e2[0].getDataProcessing()[0]->getSoftware().getName(), text + " proc")
+  TEST_STRING_EQUAL(e2[0].getDataProcessing()[0]->getMetaValue(param_name).toString(), text + " processing param")
+}
+END_SECTION
+
+START_SECTION(([EXTRA] comments of spectra skipped by an RT range are not assigned to other spectra))
+{
+  auto utf8 = [](const char8_t* s) { return std::string(reinterpret_cast<const char*>(s)); };
+  PeakMap e1;
+  for (int i = 1; i <= 3; ++i)
+  {
+    MSSpectrum spec;
+    spec.setMSLevel(1);
+    spec.setRT(10.0 * i);
+    spec.push_back(Peak1D(100.0, 200.0f));
+    // non-ASCII => written as character references => the parser reports the comment in several chunks
+    spec.setComment(utf8(u8"comment \u00e4 ") + std::to_string(i));
+    spec.setMetaValue("index", i); // mzXML 3.1 allows a scan <comment> only after a <nameValue>
+    e1.addSpectrum(spec);
+  }
+  std::string tmp_filename;
+  NEW_TMP_FILE(tmp_filename);
+  MzXMLFile f;
+  f.store(tmp_filename, e1);
+
+  // keep only the middle spectrum: the skipped spectra before and after it must not change its comment
+  PeakMap e2;
+  f.getOptions().setRTRange(makeRange(15.0, 25.0));
+  f.load(tmp_filename, e2);
+  TEST_EQUAL(e2.size(), 1)
+  ABORT_IF(e2.size() != 1)
+  TEST_REAL_SIMILAR(e2[0].getRT(), 20.0)
+  TEST_STRING_EQUAL(e2[0].getComment(), utf8(u8"comment \u00e4 2"))
 }
 END_SECTION
 

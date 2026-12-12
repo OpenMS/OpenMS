@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // $Maintainer: Timo Sachsenberg $
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/Init.h>
 #include <OpenMS/FORMAT/HANDLERS/StringManager.h>
 #include <OpenMS/FORMAT/HANDLERS/XMLAttributes.h>

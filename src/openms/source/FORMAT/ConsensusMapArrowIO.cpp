@@ -14,6 +14,7 @@
 
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/DATASTRUCTURES/DateTime.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
@@ -366,7 +367,7 @@ bool ConsensusMapArrowIO::exportToParquet(
     OPENMS_LOG_ERROR << "ConsensusMapArrowIO: " << e.what() << std::endl;
     return false;
   }
-  const std::string output = staged->path().string();
+  const std::string output = from_path(staged->path());
 
   // 2. Export consensus features table (with ConsensusMap-level metadata)
   auto features_table = exportFeaturesToArrow(cmap);
@@ -459,10 +460,6 @@ bool ConsensusMapArrowIO::importFeaturesFromArrow(
   const auto& tbl = *combined_result;
 
   int64_t num_rows = tbl->num_rows();
-  if (num_rows == 0)
-  {
-    return true;
-  }
 
   // Validate table schema against registry (subset mode — file may have extra columns)
   auto validation = ArrowSchemaValidation::validate(tbl, ConsensusFeatureSchema::schema(), ArrowSchemaValidation::Mode::Subset);
@@ -487,6 +484,7 @@ bool ConsensusMapArrowIO::importFeaturesFromArrow(
     OPENMS_LOG_ERROR << "ConsensusMapArrowIO: Missing one or more required columns" << std::endl;
     return false;
   }
+  if (num_rows == 0) { return true; }
 
   for (int64_t i = 0; i < num_rows; ++i)
   {
@@ -525,7 +523,7 @@ bool ConsensusMapArrowIO::importPSMsFromArrow(
   const ConsensusMap& cmap,
   MapPeptideIdentifications& identifications)
 {
-  if (!table || table->num_rows() == 0) { return true; }
+  if (!table) { return true; }
 
   auto combined_result = table->CombineChunks(arrow::default_memory_pool());
   if (!combined_result.ok())
@@ -580,6 +578,7 @@ bool ConsensusMapArrowIO::importPSMsFromArrow(
   // Delegate PSM construction to QPXFile::importFromArrow.
   PeptideIdentificationList pep_ids;
   if (!QPXFile::importFromArrow(tbl, identifications.proteins, pep_ids)) { return false; }
+  if (tbl->num_rows() == 0) { return true; }
 
   // Walk each constructed PeptideIdentification and route to features (by index) by feature_id.
   std::unordered_map<int64_t, Size> feature_lookup;
@@ -703,7 +702,7 @@ bool ConsensusMapArrowIO::importFromParquet(
   {
     std::vector<BaseFeature*> rows;
     for (auto& feature : cmap) rows.push_back(&feature);
-    MapIdentificationParquet::load(directory, cmap.getIdentificationData(), rows);
+    MapIdentificationParquet::load(to_path(directory), cmap.getIdentificationData(), rows);
   }
   const Size stored_runs = legacy.proteins.size();
   if (!importPSMsFromArrow(psms_table, cmap, legacy))

@@ -412,10 +412,8 @@ START_SECTION((static void selectSpreadPeaks_(UInt64 map_index, const PeakMap& m
   // isotopes of charge 2 are half as far apart: suppressed with max_charge 2, not with max_charge 1
   PeakMap charge2;
   {
-    MSSpectrum spec;
+    MSSpectrum spec{{600.0, 1000.0f}, {600.0 + isotope / 2.0, 800.0f}};
     spec.setMSLevel(1);
-    spec.push_back(Peak1D(600.0, 1000.0f));
-    spec.push_back(Peak1D(600.0 + isotope / 2.0, 800.0f));
     charge2.addSpectrum(spec);
   }
   TestAligner::selectSpreadPeaks_(map_index, charge2, out, 5, 20.0, 10.0, 2, 1, 1);

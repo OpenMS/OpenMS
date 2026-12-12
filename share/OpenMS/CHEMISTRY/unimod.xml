@@ -1982,13 +1982,21 @@
       <umod:mod title="Hex" full_name="Hexose" username_of_poster="unimod"
                 group_of_poster="admin"
                 date_time_posted="2002-08-19 19:17:11"
-                date_time_modified="2018-06-27 13:23:10"
+                date_time_modified="2025-06-09 11:14:44"
                 approved="1"
                 record_id="41">
          <umod:specificity hidden="1" site="C" position="Anywhere" classification="Other glycosylation"
                            spec_group="6"/>
          <umod:specificity hidden="1" site="W" position="Anywhere" classification="Other glycosylation"
-                           spec_group="5"/>
+                           spec_group="5">
+            <umod:NeutralLoss mono_mass="120.042259" avge_mass="120.1039" flag="false"
+                              composition="H(8) C(4) O(4)">
+               <umod:element symbol="H" number="8"/>
+               <umod:element symbol="C" number="4"/>
+               <umod:element symbol="O" number="4"/>
+            </umod:NeutralLoss>
+            <umod:NeutralLoss mono_mass="0" avge_mass="0" flag="false" composition="0"/>
+         </umod:specificity>
          <umod:specificity hidden="1" site="T" position="Anywhere" classification="O-linked glycosylation"
                            spec_group="4">
             <umod:NeutralLoss mono_mass="162.052824" avge_mass="162.1406" flag="false" composition="Hex">
@@ -2000,21 +2008,21 @@
          </umod:specificity>
          <umod:specificity hidden="1" site="S" position="Anywhere" classification="O-linked glycosylation"
                            spec_group="4">
+            <umod:NeutralLoss mono_mass="0" avge_mass="0" flag="false" composition="0"/>
             <umod:NeutralLoss mono_mass="162.052824" avge_mass="162.1406" flag="false" composition="Hex">
                <umod:element symbol="H" number="10"/>
                <umod:element symbol="C" number="6"/>
                <umod:element symbol="O" number="5"/>
             </umod:NeutralLoss>
-            <umod:NeutralLoss mono_mass="0" avge_mass="0" flag="false" composition="0"/>
          </umod:specificity>
          <umod:specificity hidden="1" site="N-term" position="Any N-term"
                            classification="Other glycosylation"
                            spec_group="3">
-            <umod:NeutralLoss mono_mass="0" avge_mass="0" flag="false" composition="0"/>
             <umod:NeutralLoss mono_mass="54.031694" avge_mass="54.0458" flag="false" composition="H(6) O(3)">
                <umod:element symbol="H" number="6"/>
                <umod:element symbol="O" number="3"/>
             </umod:NeutralLoss>
+            <umod:NeutralLoss mono_mass="0" avge_mass="0" flag="false" composition="0"/>
             <umod:misc_notes>glycation</umod:misc_notes>
          </umod:specificity>
          <umod:specificity hidden="1" site="N" position="Anywhere" classification="N-linked glycosylation"
@@ -2056,29 +2064,14 @@
          <umod:alt_name>Galactose</umod:alt_name>
          <umod:alt_name>Glucose</umod:alt_name>
          <umod:xref>
-            <umod:text>AA0217</umod:text>
-            <umod:source>RESID</umod:source>
-            <umod:url/>
-         </umod:xref>
-         <umod:xref>
             <umod:text>AA0152</umod:text>
             <umod:source>RESID</umod:source>
             <umod:url/>
          </umod:xref>
          <umod:xref>
-            <umod:text>15279557</umod:text>
-            <umod:source>PubMed PMID</umod:source>
+            <umod:text>AA0217</umod:text>
+            <umod:source>RESID</umod:source>
             <umod:url/>
-         </umod:xref>
-         <umod:xref>
-            <umod:text>GLUC</umod:text>
-            <umod:source>FindMod</umod:source>
-            <umod:url/>
-         </umod:xref>
-         <umod:xref>
-            <umod:text>Composition search GlyConnect</umod:text>
-            <umod:source>Misc. URL</umod:source>
-            <umod:url>https://glyconnect.expasy.org/browser/global/compositions/search?hex=1&amp;mode=exact</umod:url>
          </umod:xref>
          <umod:xref>
             <umod:text>AA0157</umod:text>
@@ -2091,8 +2084,33 @@
             <umod:url/>
          </umod:xref>
          <umod:xref>
+            <umod:text>7947762</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>11067851</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:xref>
             <umod:text>AA0327</umod:text>
             <umod:source>RESID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>Composition search GlyConnect</umod:text>
+            <umod:source>Misc. URL</umod:source>
+            <umod:url>https://glyconnect.expasy.org/browser/global/compositions/search?hex=1&amp;mode=exact</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>GLUC</umod:text>
+            <umod:source>FindMod</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>15279557</umod:text>
+            <umod:source>PubMed PMID</umod:source>
             <umod:url/>
          </umod:xref>
       </umod:mod>
@@ -15139,7 +15157,7 @@ corrected by subtraction of a further -O at 8.6.2010</umod:misc_notes>
                 username_of_poster="JUergen.schaefer"
                 group_of_poster=""
                 date_time_posted="2007-03-01 13:44:23"
-                date_time_modified="2024-08-12 10:10:11"
+                date_time_modified="2025-06-09 11:22:09"
                 approved="0"
                 record_id="737">
          <umod:specificity hidden="1" site="T" position="Anywhere" classification="Isotopic label"
@@ -15155,6 +15173,8 @@ corrected by subtraction of a further -O at 8.6.2010</umod:misc_notes>
                            spec_group="2"/>
          <umod:specificity hidden="0" site="K" position="Anywhere" classification="Isotopic label"
                            spec_group="1"/>
+         <umod:specificity hidden="1" site="Y" position="Anywhere" classification="Isotopic label"
+                           spec_group="7"/>
          <umod:delta mono_mass="229.162932" avge_mass="229.2634"
                      composition="H(20) C(8) 13C(4) N 15N O(2)">
             <umod:element symbol="H" number="20"/>
@@ -15164,19 +15184,19 @@ corrected by subtraction of a further -O at 8.6.2010</umod:misc_notes>
             <umod:element symbol="15N" number="1"/>
             <umod:element symbol="O" number="2"/>
          </umod:delta>
-         <umod:alt_name>Tandem Mass Tag sixplex labelling kit Proteome Sciences</umod:alt_name>
-         <umod:alt_name>Also applies to TMT10plex</umod:alt_name>
          <umod:alt_name>Tandem Mass Tag® and TMT® are registered Trademarks of Proteome Sciences plc.</umod:alt_name>
+         <umod:alt_name>Also applies to TMT10plex</umod:alt_name>
+         <umod:alt_name>Tandem Mass Tag sixplex labelling kit Proteome Sciences</umod:alt_name>
          <umod:alt_name>This is a nominal. representative mass</umod:alt_name>
-         <umod:xref>
-            <umod:text>TMT10plex Mass Tag Labeling Kits and Reagents</umod:text>
-            <umod:source>Misc. URL</umod:source>
-            <umod:url>http://www.piercenet.com/instructions/2162457.pdf</umod:url>
-         </umod:xref>
          <umod:xref>
             <umod:text>Juergen.Schaefer@Proteomics.com</umod:text>
             <umod:source>Other</umod:source>
             <umod:url/>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>TMT10plex Mass Tag Labeling Kits and Reagents</umod:text>
+            <umod:source>Misc. URL</umod:source>
+            <umod:url>http://www.piercenet.com/instructions/2162457.pdf</umod:url>
          </umod:xref>
          <umod:xref>
             <umod:text>TMT Mass Tagging Kits and Reagents</umod:text>
@@ -15223,7 +15243,7 @@ corrected by subtraction of a further -O at 8.6.2010</umod:misc_notes>
                 username_of_poster="JUergen.schaefer"
                 group_of_poster=""
                 date_time_posted="2007-03-01 13:53:36"
-                date_time_modified="2024-08-12 10:09:41"
+                date_time_modified="2025-06-09 11:20:44"
                 approved="0"
                 record_id="738">
          <umod:specificity hidden="1" site="T" position="Anywhere" classification="Isotopic label"
@@ -15239,6 +15259,8 @@ corrected by subtraction of a further -O at 8.6.2010</umod:misc_notes>
                            spec_group="2"/>
          <umod:specificity hidden="0" site="K" position="Anywhere" classification="Isotopic label"
                            spec_group="1"/>
+         <umod:specificity hidden="1" site="Y" position="Anywhere" classification="Isotopic label"
+                           spec_group="7"/>
          <umod:delta mono_mass="225.155833" avge_mass="225.2921"
                      composition="H(20) C(11) 13C N(2) O(2)">
             <umod:element symbol="H" number="20"/>
@@ -15247,8 +15269,8 @@ corrected by subtraction of a further -O at 8.6.2010</umod:misc_notes>
             <umod:element symbol="N" number="2"/>
             <umod:element symbol="O" number="2"/>
          </umod:delta>
-         <umod:alt_name>Tandem Mass Tag Duplex labelling kit Proteome Sciences</umod:alt_name>
          <umod:alt_name>Tandem Mass Tag® and TMT® are registered Trademarks of Proteome Sciences plc.</umod:alt_name>
+         <umod:alt_name>Tandem Mass Tag Duplex labelling kit Proteome Sciences</umod:alt_name>
          <umod:xref>
             <umod:text>Juergen.Schaefer@Proteomics.com</umod:text>
             <umod:source>Other</umod:source>
@@ -15260,9 +15282,11 @@ corrected by subtraction of a further -O at 8.6.2010</umod:misc_notes>
                 username_of_poster="JUergen.schaefer"
                 group_of_poster=""
                 date_time_posted="2007-03-02 09:29:50"
-                date_time_modified="2024-08-12 10:08:55"
+                date_time_modified="2025-06-09 11:20:03"
                 approved="0"
                 record_id="739">
+         <umod:specificity hidden="1" site="S" position="Anywhere" classification="Isotopic label"
+                           spec_group="5"/>
          <umod:specificity hidden="1" site="H" position="Anywhere" classification="Isotopic label"
                            spec_group="4"/>
          <umod:specificity hidden="1" site="N-term" position="Protein N-term"
@@ -15273,10 +15297,10 @@ corrected by subtraction of a further -O at 8.6.2010</umod:misc_notes>
                            spec_group="2"/>
          <umod:specificity hidden="1" site="K" position="Anywhere" classification="Chemical derivative"
                            spec_group="1"/>
-         <umod:specificity hidden="1" site="S" position="Anywhere" classification="Isotopic label"
-                           spec_group="5"/>
          <umod:specificity hidden="1" site="T" position="Anywhere" classification="Isotopic label"
                            spec_group="6"/>
+         <umod:specificity hidden="1" site="Y" position="Anywhere" classification="Isotopic label"
+                           spec_group="7"/>
          <umod:delta mono_mass="224.152478" avge_mass="224.2994" composition="H(20) C(12) N(2) O(2)">
             <umod:element symbol="H" number="20"/>
             <umod:element symbol="C" number="12"/>
@@ -44086,7 +44110,7 @@ antiserum and mass spectrometric analysis</umod:text>
                 username_of_poster="rbomgard"
                 group_of_poster=""
                 date_time_posted="2019-09-06 19:43:32"
-                date_time_modified="2021-07-22 21:42:31"
+                date_time_modified="2025-06-09 11:23:43"
                 approved="0"
                 record_id="2016">
          <umod:specificity hidden="1" site="T" position="Anywhere" classification="Isotopic label"
@@ -44102,6 +44126,8 @@ antiserum and mass spectrometric analysis</umod:text>
                            spec_group="2"/>
          <umod:specificity hidden="0" site="K" position="Anywhere" classification="Isotopic label"
                            spec_group="1"/>
+         <umod:specificity hidden="1" site="Y" position="Anywhere" classification="Isotopic label"
+                           spec_group="7"/>
          <umod:delta mono_mass="304.207146" avge_mass="304.3127"
                      composition="H(25) C(8) 13C(7) N 15N(2) O(3)">
             <umod:element symbol="H" number="25"/>
@@ -44111,25 +44137,25 @@ antiserum and mass spectrometric analysis</umod:text>
             <umod:element symbol="15N" number="2"/>
             <umod:element symbol="O" number="3"/>
          </umod:delta>
-         <umod:alt_name>Tandem Mass Tag and TMT are registered Trademarks of Proteome Sciences plc.</umod:alt_name>
          <umod:alt_name>Also applies to TMTpro 18plex mass tags</umod:alt_name>
-         <umod:xref>
-            <umod:text>ryan.bomgarden@thermofisher.com</umod:text>
-            <umod:source>Other</umod:source>
-            <umod:url/>
-         </umod:xref>
+         <umod:alt_name>Tandem Mass Tag and TMT are registered Trademarks of Proteome Sciences plc.</umod:alt_name>
          <umod:xref>
             <umod:text>TMTpro 16plex Label Reagent Set</umod:text>
             <umod:source>Misc. URL</umod:source>
             <umod:url>https://www.thermofisher.com/order/catalog/product/A44520</umod:url>
          </umod:xref>
-         <umod:misc_notes>This modification describes the isotope-labeled TMTpro Reagent with m/z values of the TMTpro fragment ions to be quantified for 16plex: 126.127726,127. 124761, 127.131081, 128.128116, 128.134436, 129.131471, 129.13779, 130.134825, 130.141145, 131.13818, 131.1445, 132.141535, 132.147855, 133.14489, 133.15121, and 134.148245\r\nAdditional reporter ions for 18plex: 134.154565 and 135.151600</umod:misc_notes>
+         <umod:xref>
+            <umod:text>ryan.bomgarden@thermofisher.com</umod:text>
+            <umod:source>Other</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:misc_notes>This modification describes the isotope-labeled TMTpro Reagent with m/z values of the TMTpro fragment ions to be quantified for 16plex: 126.127726,127. 124761, 127.131081, 128.128116, 128.134436, 129.131471, 129.13779, 130.134825, 130.141145, 131.13818, 131.1445, 132.141535, 132.147855, 133.14489, 133.15121, and 134.148245rnAdditional reporter ions for 18plex: 134.154565 and 135.151600</umod:misc_notes>
       </umod:mod>
       <umod:mod title="TMTpro_zero" full_name="Native TMTpro Tandem Mass Tag"
                 username_of_poster="rbomgard"
                 group_of_poster=""
                 date_time_posted="2019-09-06 20:04:30"
-                date_time_modified="2019-09-10 09:10:52"
+                date_time_modified="2025-06-09 11:22:47"
                 approved="0"
                 record_id="2017">
          <umod:specificity hidden="1" site="S" position="Anywhere" classification="Chemical derivative"
@@ -44146,6 +44172,8 @@ antiserum and mass spectrometric analysis</umod:text>
                            spec_group="1"/>
          <umod:specificity hidden="1" site="T" position="Anywhere" classification="Chemical derivative"
                            spec_group="6"/>
+         <umod:specificity hidden="1" site="Y" position="Anywhere" classification="Chemical derivative"
+                           spec_group="7"/>
          <umod:delta mono_mass="295.189592" avge_mass="295.3773" composition="H(25) C(15) N(3) O(3)">
             <umod:element symbol="H" number="25"/>
             <umod:element symbol="C" number="15"/>
@@ -45729,7 +45757,457 @@ antiserum and mass spectrometric analysis</umod:text>
             <umod:url>https://www.frontiersin.org/journals/microbiology/articles/10.3389/fmicb.2022.1018220/full</umod:url>
          </umod:xref>
       </umod:mod>
-      </umod:modifications>
+      <umod:mod title="Desthiobiotin-Phenol" full_name="Desthiobiotin-Phenol"
+                username_of_poster="Donggi"
+                group_of_poster=""
+                date_time_posted="2024-08-13 10:47:58"
+                date_time_modified="2025-06-17 11:31:08"
+                approved="0"
+                record_id="2127">
+         <umod:specificity hidden="1" site="Y" position="Anywhere" classification="Chemical derivative"
+                           spec_group="1"/>
+         <umod:delta mono_mass="331.189592" avge_mass="331.4094" composition="H(25) C(18) N(3) O(3)">
+            <umod:element symbol="H" number="25"/>
+            <umod:element symbol="C" number="18"/>
+            <umod:element symbol="N" number="3"/>
+            <umod:element symbol="O" number="3"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>38724559</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url>https://pubmed.ncbi.nlm.nih.gov/38724559/</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>Desthiobiotin-Phenol</umod:text>
+            <umod:source>Other</umod:source>
+            <umod:url>https://www.sigmaaldrich.com/GB/en/product/sigma/sml3775?srsltid=AfmBOoqs-B_wOBXu1c4ltmofCjHyAWqUsVfBxz0SbiEO1cC5UIHsTmym</umod:url>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="Cys-vinyl sulfone amine probe addition"
+                full_name="Michael addition of a vinyl sulfone amine desthiobiotin probe to cysteine"
+                username_of_poster="bdwyer"
+                group_of_poster=""
+                date_time_posted="2024-09-03 17:42:19"
+                date_time_modified="2025-06-17 11:26:53"
+                approved="0"
+                record_id="2128">
+         <umod:specificity hidden="1" site="C" position="Anywhere" classification="Chemical derivative"
+                           spec_group="1"/>
+         <umod:delta mono_mass="478.24612" avge_mass="478.6033"
+                     composition="H(38) C(20) N(4) O(7) S">
+            <umod:element symbol="H" number="38"/>
+            <umod:element symbol="C" number="20"/>
+            <umod:element symbol="N" number="4"/>
+            <umod:element symbol="O" number="7"/>
+            <umod:element symbol="S" number="1"/>
+         </umod:delta>
+      </umod:mod>
+      <umod:mod title="Cys-&gt;fGly-diol" full_name="formylglycinediol, activated in sulfatases"
+                username_of_poster="zuehlkem"
+                group_of_poster=""
+                date_time_posted="2025-02-12 13:14:35"
+                date_time_modified="2025-06-17 11:26:15"
+                approved="0"
+                record_id="2129">
+         <umod:specificity hidden="1" site="C" position="Anywhere" classification="Post-translational"
+                           spec_group="1"/>
+         <umod:delta mono_mass="0.017759" avge_mass="-0.0662" composition="O(2) S(-1)">
+            <umod:element symbol="O" number="2"/>
+            <umod:element symbol="S" number="-1"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>9497327</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url>https://doi.org/10.1074/jbc.273.11.6096</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>25514000</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="Cys-&gt;sulfo-fGly-dio"
+                full_name="Sulphated formylglycinediol, activated in sulfatases"
+                username_of_poster="zuehlkem"
+                group_of_poster=""
+                date_time_posted="2025-02-12 13:20:08"
+                date_time_modified="2025-06-17 11:24:10"
+                approved="0"
+                record_id="2130">
+         <umod:specificity hidden="1" site="C" position="Anywhere" classification="Post-translational"
+                           spec_group="1"/>
+         <umod:delta mono_mass="78.966748" avge_mass="78.9891" composition="H(-1) O(5)">
+            <umod:element symbol="H" number="-1"/>
+            <umod:element symbol="O" number="5"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>25514000</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>9497327</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url>https://doi.org/10.1074/jbc.273.11.6096</umod:url>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="Cys-&gt;Ser-O-sulfate" full_name="Serine O-sulfate"
+                username_of_poster="zuehlkem"
+                group_of_poster=""
+                date_time_posted="2025-02-12 13:26:51"
+                date_time_modified="2025-06-17 11:21:40"
+                approved="0"
+                record_id="2131">
+         <umod:specificity hidden="1" site="C" position="Anywhere" classification="Post-translational"
+                           spec_group="1"/>
+         <umod:delta mono_mass="63.979659" avge_mass="63.9976" composition="O(4)">
+            <umod:element symbol="O" number="4"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>9497327</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url>https://doi.org/10.1074/jbc.273.11.6096</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>L-Serine-O-sulfate</umod:text>
+            <umod:source>Other</umod:source>
+            <umod:url>https://pubchem.ncbi.nlm.nih.gov/compound/L-Serine-O-sulfate</umod:url>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="b-type-ion"
+                full_name="Dehydration of C-terminus as reaction inside the mass spectrometer"
+                username_of_poster="edeutsch"
+                group_of_poster=""
+                date_time_posted="2025-05-02 16:38:57"
+                date_time_modified="2025-05-02 16:38:57"
+                approved="0"
+                record_id="2132">
+         <umod:specificity hidden="1" site="C-term" position="Any C-term" classification="Other"
+                           spec_group="1">
+            <umod:misc_notes>Virtual modification for MS/MS of b-type ions</umod:misc_notes>
+         </umod:specificity>
+         <umod:delta mono_mass="-18.010565" avge_mass="-18.0153" composition="H(-2) O(-1)">
+            <umod:element symbol="H" number="-2"/>
+            <umod:element symbol="O" number="-1"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>Biemann, K. Appendix 5. Nomenclature for Peptide Fragment Ions (Positive Ions). In Methods in Enzymology; Elsevier, 1990; Vol. 193, pp 886–887.</umod:text>
+            <umod:source>Book</umod:source>
+            <umod:url>https://doi.org/10.1016/0076-6879(90)93460-3</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>2074849</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:misc_notes>Search engines that analyze MS3 spectra derived from b-ions from the MS2 stage must recognize this virtual modification for this purpose.</umod:misc_notes>
+      </umod:mod>
+      <umod:mod title="HCCA-Lys" full_name="Lysine labelled with HCCA tag"
+                username_of_poster="Lomane"
+                group_of_poster=""
+                date_time_posted="2025-07-10 14:26:02"
+                date_time_modified="2026-02-17 11:34:13"
+                approved="0"
+                record_id="2138">
+         <umod:specificity hidden="1" site="K" position="Anywhere" classification="Chemical derivative"
+                           spec_group="1"/>
+         <umod:delta mono_mass="412.211056" avge_mass="412.4821" composition="H(28) C(22) N(4) O(4)">
+            <umod:element symbol="H" number="28"/>
+            <umod:element symbol="C" number="22"/>
+            <umod:element symbol="N" number="4"/>
+            <umod:element symbol="O" number="4"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>17591739</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>Lascoux D, Paramelle D, Subra G, Heymann M, Geourjon C, Martinez J, Forest E., Angew Chem Int Ed Engl 2007;46(29):5594-7</umod:text>
+            <umod:source>Journal</umod:source>
+            <umod:url>https://onlinelibrary.wiley.com/doi/10.1002/anie.200700811</umod:url>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="PnTAG" full_name="6-Phosphonohexanoylation"
+                username_of_poster="pgiansanti"
+                group_of_poster=""
+                date_time_posted="2025-06-02 07:24:48"
+                date_time_modified="2025-06-17 11:16:01"
+                approved="0"
+                record_id="2135">
+         <umod:specificity hidden="1" site="Y" position="Anywhere" classification="Chemical derivative"
+                           spec_group="6"/>
+         <umod:specificity hidden="1" site="T" position="Anywhere" classification="Chemical derivative"
+                           spec_group="5"/>
+         <umod:specificity hidden="1" site="S" position="Anywhere" classification="Chemical derivative"
+                           spec_group="4"/>
+         <umod:specificity hidden="1" site="N-term" position="Protein N-term"
+                           classification="Chemical derivative"
+                           spec_group="3"/>
+         <umod:specificity hidden="1" site="N-term" position="Any N-term"
+                           classification="Chemical derivative"
+                           spec_group="2"/>
+         <umod:specificity hidden="1" site="K" position="Anywhere" classification="Chemical derivative"
+                           spec_group="1"/>
+         <umod:delta mono_mass="178.039496" avge_mass="178.1229" composition="H(11) C(6) O(4) P">
+            <umod:element symbol="H" number="11"/>
+            <umod:element symbol="C" number="6"/>
+            <umod:element symbol="O" number="4"/>
+            <umod:element symbol="P" number="1"/>
+         </umod:delta>
+         <umod:alt_name>1-(6-Phosphonohexanoyloxy)-2,5-pyrrolidinedione</umod:alt_name>
+         <umod:xref>
+            <umod:text>Streamlined isolation of the n-terminome via phosphonate tagging and coordination-based depletion</umod:text>
+            <umod:source>Other</umod:source>
+            <umod:url>http://dx.doi.org/10.1101/2025.05.30.657046</umod:url>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="DMA-PEG3" full_name="DimethylaminoPEG3ylation"
+                username_of_poster="pgiansanti"
+                group_of_poster=""
+                date_time_posted="2025-06-02 07:28:56"
+                date_time_modified="2025-06-02 07:28:56"
+                approved="0"
+                record_id="2136">
+         <umod:specificity hidden="1" site="K" position="Anywhere" classification="Chemical derivative"
+                           spec_group="1"/>
+         <umod:specificity hidden="1" site="N-term" position="Any N-term"
+                           classification="Chemical derivative"
+                           spec_group="2"/>
+         <umod:specificity hidden="1" site="N-term" position="Protein N-term"
+                           classification="Chemical derivative"
+                           spec_group="3"/>
+         <umod:specificity hidden="1" site="S" position="Anywhere" classification="Chemical derivative"
+                           spec_group="4"/>
+         <umod:specificity hidden="1" site="T" position="Anywhere" classification="Chemical derivative"
+                           spec_group="5"/>
+         <umod:specificity hidden="1" site="Y" position="Anywhere" classification="Chemical derivative"
+                           spec_group="6"/>
+         <umod:delta mono_mass="231.147058" avge_mass="231.2887" composition="H(21) C(11) N O(4)">
+            <umod:element symbol="H" number="21"/>
+            <umod:element symbol="C" number="11"/>
+            <umod:element symbol="N" number="1"/>
+            <umod:element symbol="O" number="4"/>
+         </umod:delta>
+         <umod:alt_name>2,5-dioxopyrrolidin-1-yl 2-methyl-5,8,11-trioxa-2-azatetradecan-14-oate</umod:alt_name>
+         <umod:xref>
+            <umod:text>Streamlined isolation of the n-terminome via phosphonate tagging and coordination-based depletion</umod:text>
+            <umod:source>Other</umod:source>
+            <umod:url>https://www.biorxiv.org/content/10.1101/2025.05.30.657046v1</umod:url>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="Phosphocholine"
+                full_name="Serine/Threonine/Tyrosine of a protein becomes posttranslationally modified with a phosphocholine moiety."
+                username_of_poster="sandkamm"
+                group_of_poster=""
+                date_time_posted="2025-07-11 12:43:21"
+                date_time_modified="2026-02-17 11:34:50"
+                approved="0"
+                record_id="2139">
+         <umod:specificity hidden="1" site="T" position="Anywhere" classification="Post-translational"
+                           spec_group="2"/>
+         <umod:specificity hidden="1" site="S" position="Anywhere" classification="Post-translational"
+                           spec_group="1"/>
+         <umod:specificity hidden="1" site="Y" position="Anywhere" classification="Post-translational"
+                           spec_group="3"/>
+         <umod:delta mono_mass="165.05548" avge_mass="165.1274" composition="H(12) C(5) N O(3) P">
+            <umod:element symbol="H" number="12"/>
+            <umod:element symbol="C" number="5"/>
+            <umod:element symbol="N" number="1"/>
+            <umod:element symbol="O" number="3"/>
+            <umod:element symbol="P" number="1"/>
+         </umod:delta>
+         <umod:alt_name>C5H14NO3P</umod:alt_name>
+         <umod:alt_name>PC</umod:alt_name>
+         <umod:xref>
+            <umod:text>This publication describes the enzymatic modification of the Rab1b by AnkX.</umod:text>
+            <umod:source>Other</umod:source>
+            <umod:url>https://doi.org/10.1038/nature10335</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>Detection and Site Localization of Phosphorylcholine-Modified Peptides by NanoLC-ESI-MS/MS Using Precursor Ion Scanning and Multiple Reaction Monitoring Experiments</umod:text>
+            <umod:source>Journal</umod:source>
+            <umod:url>https://link.springer.com/article/10.1007/s13361-014-1036-3</umod:url>
+         </umod:xref>
+         <umod:misc_notes>Serine/Threonine/Tyrosine of a protein becomes posttranslationally modified with a phosphocholine moiety. Phosphocholine itself has a molecular weight of 183,1426 Da for (C5H14NO4P), but in classic LC-MS it would be protonated due to the acidic environment (C5H15NO4P) and would have a molecular weight of 184,1205 Da. Since the modification is attached to the protein in an enzymatic process the actual mass gain of a phosphocholination to a peptide is: 166,1357 Da if no acidic environment is present and 167,1436 Da for evironments that are acidic.</umod:misc_notes>
+      </umod:mod>
+      <umod:mod title="Methyl:13C(1)2H(2)" full_name="Heavy-Methyl:13C(1)2H(2)"
+                username_of_poster="NilsBurger"
+                group_of_poster=""
+                date_time_posted="2025-08-04 14:10:56"
+                date_time_modified="2026-02-17 11:35:15"
+                approved="0"
+                record_id="2140">
+         <umod:specificity hidden="1" site="K" position="Anywhere" classification="Isotopic label"
+                           spec_group="1"/>
+         <umod:specificity hidden="1" site="N-term" position="Anywhere" classification="Isotopic label"
+                           spec_group="2"/>
+         <umod:delta mono_mass="17.031558" avge_mass="17.0316" composition="2H(2) 13C">
+            <umod:element symbol="2H" number="2"/>
+            <umod:element symbol="13C" number="1"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>27644970</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>16335955</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="c-type-ion"
+                full_name="Cleavage at the N atom from the N+1 residue as reaction inside the mass spectrometer"
+                username_of_poster="edeutsch"
+                group_of_poster=""
+                date_time_posted="2025-10-03 16:31:57"
+                date_time_modified="2025-10-03 17:04:13"
+                approved="0"
+                record_id="2141">
+         <umod:specificity hidden="1" site="C-term" position="Any C-term" classification="Other"
+                           spec_group="1">
+            <umod:misc_notes>Virtual modification for MS/MS of c-type ions</umod:misc_notes>
+         </umod:specificity>
+         <umod:delta mono_mass="-0.984016" avge_mass="-0.9848" composition="H N O(-1)">
+            <umod:element symbol="H" number="1"/>
+            <umod:element symbol="N" number="1"/>
+            <umod:element symbol="O" number="-1"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>Biemann, K. Appendix 5. Nomenclature for Peptide Fragment Ions (Positive Ions). In Methods in Enzymology; Elsevier, 1990; Vol. 193, pp 886–887.</umod:text>
+            <umod:source>Book</umod:source>
+            <umod:url>https://doi.org/10.1016/0076-6879(90)93460-3</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>2074849</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:misc_notes>Search engines that analyze MS3 spectra derived from c-ions from the MS2 stage must recognize this virtual modification for this purpose.</umod:misc_notes>
+      </umod:mod>
+      <umod:mod title="x-type-ion"
+                full_name="Cleavage at the carbonyl from the N-1 residue as reaction inside the mass spectrometer"
+                username_of_poster="edeutsch"
+                group_of_poster=""
+                date_time_posted="2025-10-03 16:50:58"
+                date_time_modified="2025-10-03 17:06:22"
+                approved="0"
+                record_id="2142">
+         <umod:specificity hidden="1" site="N-term" position="Any N-term" classification="Other"
+                           spec_group="1">
+            <umod:misc_notes>Virtual modification for MS/MS of x-type ions</umod:misc_notes>
+         </umod:specificity>
+         <umod:delta mono_mass="25.979265" avge_mass="25.9942" composition="H(-2) C O">
+            <umod:element symbol="H" number="-2"/>
+            <umod:element symbol="C" number="1"/>
+            <umod:element symbol="O" number="1"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>Biemann, K. Appendix 5. Nomenclature for Peptide Fragment Ions (Positive Ions). In Methods in Enzymology; Elsevier, 1990; Vol. 193, pp 886–887.</umod:text>
+            <umod:source>Book</umod:source>
+            <umod:url>https://doi.org/10.1016/0076-6879(90)93460-3</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>2074849</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:misc_notes>Search engines that analyze MS3 spectra derived from x-ions from the MS2 stage must recognize this virtual modification for this purpose.</umod:misc_notes>
+      </umod:mod>
+      <umod:mod title="z-type-ion"
+                full_name="Ammonia loss from N-terminus as reaction inside the mass spectrometer"
+                username_of_poster="edeutsch"
+                group_of_poster=""
+                date_time_posted="2025-10-03 16:56:40"
+                date_time_modified="2025-10-03 16:56:40"
+                approved="0"
+                record_id="2143">
+         <umod:specificity hidden="1" site="N-term" position="Any N-term" classification="Other"
+                           spec_group="1">
+            <umod:misc_notes>Virtual modification for MS/MS of z-type ions. This is for the Biemann z-type ion, but the most common ETD z-dot ion has one more hydrogen.</umod:misc_notes>
+         </umod:specificity>
+         <umod:delta mono_mass="-17.026549" avge_mass="-17.0305" composition="H(-3) N(-1)">
+            <umod:element symbol="H" number="-3"/>
+            <umod:element symbol="N" number="-1"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>Biemann, K. Appendix 5. Nomenclature for Peptide Fragment Ions (Positive Ions). In Methods in Enzymology; Elsevier, 1990; Vol. 193, pp 886–887.</umod:text>
+            <umod:source>Book</umod:source>
+            <umod:url>https://doi.org/10.1016/0076-6879(90)93460-3</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>2074849</umod:text>
+            <umod:source>PubMed PMID</umod:source>
+            <umod:url/>
+         </umod:xref>
+         <umod:misc_notes>Search engines that analyze MS3 spectra derived from z-ions from the MS2 stage must recognize this virtual modification for this purpose.</umod:misc_notes>
+      </umod:mod>
+      <umod:mod title="Dehydromethionine"
+                full_name="Intramolecular cyclization product of N-terminal methionine, forming a five-membered azasulfonium ion where the sulfur atom bonds to the amine group"
+                username_of_poster="rnascimento"
+                group_of_poster=""
+                date_time_posted="2025-10-15 13:12:00"
+                date_time_modified="2026-02-17 11:35:59"
+                approved="0"
+                record_id="2144">
+         <umod:specificity hidden="1" site="M" position="Protein N-term"
+                           classification="Post-translational"
+                           spec_group="1"/>
+         <umod:delta mono_mass="-2.01565" avge_mass="-2.0159" composition="H(-2)">
+            <umod:element symbol="H" number="-2"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>Oxidation of Methionine to Dehydromethionine by Reactive Halogen Species Generated by Neutrophils</umod:text>
+            <umod:source>Journal</umod:source>
+            <umod:url>https://doi.org/10.1021/bi901266w</umod:url>
+         </umod:xref>
+         <umod:xref>
+            <umod:text>Dehydromethionine is a common product of methionine oxidation by singlet molecular oxygen and hypohalous acids</umod:text>
+            <umod:source>Journal</umod:source>
+            <umod:url>https://doi.org/10.1016/j.freeradbiomed.2022.05.008</umod:url>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="Label:2H(8)" full_name="SILAC: Lysine_D8"
+                username_of_poster="FengmingLI"
+                group_of_poster=""
+                date_time_posted="2025-12-10 02:42:54"
+                date_time_modified="2026-02-17 11:36:11"
+                approved="0"
+                record_id="2146">
+         <umod:specificity hidden="1" site="K" position="Anywhere" classification="Isotopic label"
+                           spec_group="1"/>
+         <umod:delta mono_mass="8.050214" avge_mass="8.0493" composition="H(-8) 2H(8)">
+            <umod:element symbol="H" number="-8"/>
+            <umod:element symbol="2H" number="8"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>L-Lysine·2HCl</umod:text>
+            <umod:source>Misc. URL</umod:source>
+            <umod:url>https://isotope.com/silac-reagents-and-sets/l-lysine-2hcl-3-3-4-4-5-5-6-6-d8-dlm-2641-025</umod:url>
+         </umod:xref>
+      </umod:mod>
+      <umod:mod title="imidazolone" full_name="imidazolone from 3-DG"
+                username_of_poster="hoaianhtran"
+                group_of_poster=""
+                date_time_posted="2025-12-10 10:24:37"
+                date_time_modified="2026-02-17 11:36:21"
+                approved="0"
+                record_id="2147">
+         <umod:specificity hidden="1" site="R" position="Anywhere" classification="Non-standard residue"
+                           spec_group="1"/>
+         <umod:delta mono_mass="144.042259" avge_mass="144.1253" composition="H(8) C(6) O(4)">
+            <umod:element symbol="H" number="8"/>
+            <umod:element symbol="C" number="6"/>
+            <umod:element symbol="O" number="4"/>
+         </umod:delta>
+         <umod:xref>
+            <umod:text>Niwa et al., Imidazolone, a novel advanced glycation end product, is present at highlevels in kidneys of rats with streptozotocin-induced diabetes, FEBS, 1997</umod:text>
+            <umod:source>Journal</umod:source>
+            <umod:url/>
+         </umod:xref>
+      </umod:mod>
+   </umod:modifications>
    <umod:amino_acids>
       <umod:aa title="-" three_letter="" full_name="" mono_mass="0.0" avge_mass="0.0"/>
       <umod:aa title="A" three_letter="Ala" full_name="Alanine" mono_mass="71.037114"

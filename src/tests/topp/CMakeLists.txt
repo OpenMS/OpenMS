@@ -1155,6 +1155,17 @@ set_tests_properties("TOPP_FileInfo_7_out1" PROPERTIES DEPENDS "TOPP_FileInfo_7"
 add_test("TOPP_FileInfo_9" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_9_input.mzML -m -p -s -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_9.tmp.txt)
 add_test("TOPP_FileInfo_9_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_9.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_9_output.txt )
 set_tests_properties("TOPP_FileInfo_9_out1" PROPERTIES DEPENDS "TOPP_FileInfo_9")
+# Non-ASCII (CJK, Latin-1) characters and a space in the input and output file names (issue #11043):
+# FileInfo must read the input and write the output under their UTF-8 names (on Windows, argv and the
+# file APIs would otherwise go through the ANSI code page). Same input and reference as FileInfo_9.
+set(_fileinfo_unicode_in "${TESTS_TEMP_DIR}/FileInfo_unicode_六一个试 äöü.mzML")
+set(_fileinfo_unicode_out "${TESTS_TEMP_DIR}/FileInfo_unicode_输出 äöü.tmp.txt")
+add_test(NAME "TOPP_FileInfo_unicode_prepare" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_9_input.mzML" "${_fileinfo_unicode_in}")
+set_tests_properties("TOPP_FileInfo_unicode_prepare" PROPERTIES FIXTURES_SETUP "FileInfo_unicode_prepare")
+add_test("TOPP_FileInfo_unicode" ${TOPP_BIN_PATH}/FileInfo -test -in "${_fileinfo_unicode_in}" -m -p -s -no_progress -out "${_fileinfo_unicode_out}")
+set_tests_properties("TOPP_FileInfo_unicode" PROPERTIES FIXTURES_REQUIRED "FileInfo_unicode_prepare" FIXTURES_SETUP "FileInfo_unicode")
+add_test("TOPP_FileInfo_unicode_out1" ${DIFF} -whitelist "File name" -in1 "${_fileinfo_unicode_out}" -in2 ${DATA_DIR_TOPP}/FileInfo_9_output.txt )
+set_tests_properties("TOPP_FileInfo_unicode_out1" PROPERTIES FIXTURES_REQUIRED "FileInfo_unicode")
 add_test("TOPP_FileInfo_10" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_10_input.idXML -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_10.tmp.txt)
 add_test("TOPP_FileInfo_10_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_10.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_10_output.txt )
 set_tests_properties("TOPP_FileInfo_10_out1" PROPERTIES DEPENDS "TOPP_FileInfo_10")
@@ -2096,6 +2107,15 @@ set_tests_properties("TOPP_IDFilter_25_out1" PROPERTIES DEPENDS "TOPP_IDFilter_2
 # runs of several search engines (score schemas) are rejected: their scores cannot be filtered together
 add_test("TOPP_IDFilter_26" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/ConsensusID_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_26_output.tmp.idXML -score:psm 0.95)
 set_tests_properties("TOPP_IDFilter_26" PROPERTIES WILL_FAIL 1)
+add_test("TOPP_IDFilter_best_n_peptides" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_subset_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -best:spectrum_per_peptide sequence -best:n_spectra 10)
+add_test("TOPP_IDFilter_best_n_peptides_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_best_n_peptides_output.idXML )
+set_tests_properties("TOPP_IDFilter_best_n_peptides_out" PROPERTIES DEPENDS "TOPP_IDFilter_best_n_peptides")
+add_test("TOPP_IDFilter_random" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_subset_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_random_output.tmp.idXML -best:spectrum_per_peptide sequence -random:n_spectra 10 -random:seed 42)
+add_test("TOPP_IDFilter_random_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_random_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_random_output.idXML )
+set_tests_properties("TOPP_IDFilter_random_out" PROPERTIES DEPENDS "TOPP_IDFilter_random")
+add_test("TOPP_IDFilter_random_metavalue" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_random_metavalue_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_random_metavalue_output.tmp.idXML -random:n_spectra 1 -random:seed 1 -remove_peptide_hits_by_metavalue quality gt 1)
+add_test("TOPP_IDFilter_random_metavalue_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_random_metavalue_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_random_metavalue_output.idXML )
+set_tests_properties("TOPP_IDFilter_random_metavalue_out" PROPERTIES DEPENDS "TOPP_IDFilter_random_metavalue")
 
 #-----------------------------------------------------------------------------
 # MapAlignerPoseClustering tests
@@ -3386,6 +3406,16 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
     -P ${DATA_DIR_TOPP}/OpenNuXL_8_rescoring_features_test.cmake)
   set_tests_properties("TOPP_OpenNuXL_8_rescoring_features" PROPERTIES DEPENDS "TOPP_OpenNuXL_8")
 
+  # isobaric:type: the reporter ion intensities on every PSM (OpenNuXL_1_input.mzML with TMT 6-plex reporter ions added)
+  # and as TSV columns (structural checks, see above)
+  add_test("TOPP_OpenNuXL_isobaric" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.tsv -NuXL:decoys "false" -isobaric:type tmt6plex -isobaric:isotope_correction false)
+  add_test("TOPP_OpenNuXL_isobaric_quantification" ${CMAKE_COMMAND}
+    -DIDXML_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.idXML
+    -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.tsv
+    -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric")
+
   # report:xl_fdr_groups on: the test data have no cross-link decoys, and a group without decoys would get q-value 0
   # for all its targets, so the cross-links keep one FDR (no NuXL:fdr_group in -out_xls)
   add_test("TOPP_OpenNuXL_9" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
@@ -3627,12 +3657,23 @@ set_tests_properties("TOPP_SeedListGenerator_3_out2" PROPERTIES DEPENDS "TOPP_Se
 
 #------------------------------------------------------------------------------
 # SpectraFilter tests
-add_test("TOPP_SpectraFilterWindowMower_1" ${TOPP_BIN_PATH}/SpectraFilterWindowMower -test -in ${DATA_DIR_TOPP}/SpectraFilterWindowMower_1_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_1.tmp.mzML)
-add_test("TOPP_SpectraFilterWindowMower_1_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_1.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilterWindowMower_1_output.mzML )
-set_tests_properties("TOPP_SpectraFilterWindowMower_1_out1" PROPERTIES DEPENDS "TOPP_SpectraFilterWindowMower_1")
-add_test("TOPP_SpectraFilterWindowMower_2" ${TOPP_BIN_PATH}/SpectraFilterWindowMower -test -in ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_2.tmp.mzML -ini ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_parameters.ini)
-add_test("TOPP_SpectraFilterWindowMower_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_2.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_output.mzML )
-set_tests_properties("TOPP_SpectraFilterWindowMower_2_out1" PROPERTIES DEPENDS "TOPP_SpectraFilterWindowMower_2")
+add_test("TOPP_SpectraFilter_WindowMower_1" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_1.tmp.mzML -filter WindowMower)
+add_test("TOPP_SpectraFilter_WindowMower_1_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_1.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_1_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_WindowMower_1_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_WindowMower_1")
+add_test("TOPP_SpectraFilter_WindowMower_2" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_2.tmp.mzML -ini ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_2_parameters.ini)
+add_test("TOPP_SpectraFilter_WindowMower_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_2.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_2_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_WindowMower_2_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_WindowMower_2")
+add_test("TOPP_SpectraFilter_NLargest" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_NLargest.tmp.mzML -filter NLargest -NLargest:n 2)
+add_test("TOPP_SpectraFilter_NLargest_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_NLargest.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_NLargest_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_NLargest_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_NLargest")
+add_test("TOPP_SpectraFilter_ThresholdMower" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_ThresholdMower.tmp.mzML -filter ThresholdMower -ThresholdMower:threshold 150)
+add_test("TOPP_SpectraFilter_ThresholdMower_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_ThresholdMower.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_ThresholdMower_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_ThresholdMower_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_ThresholdMower")
+add_test("TOPP_SpectraFilter_Normalizer" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_Normalizer.tmp.mzML -filter Normalizer -Normalizer:method to_TIC)
+add_test("TOPP_SpectraFilter_Normalizer_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_Normalizer.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_Normalizer_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_Normalizer_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_Normalizer")
+add_test("TOPP_SpectraFilter_no_filter" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_no_filter.tmp.mzML)
+set_tests_properties("TOPP_SpectraFilter_no_filter" PROPERTIES WILL_FAIL 1)
 
 #------------------------------------------------------------------------------
 # InternalCalibration tests
@@ -6172,6 +6213,34 @@ set_tests_properties("TOPP_EntrapmentEvaluator_1_out" PROPERTIES DEPENDS "TOPP_E
 add_test("TOPP_EntrapmentEvaluator_2" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_input.idXML -database ${DATA_DIR_TOPP}/DecoyDatabase_10_out.fasta -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -q_value 0.005 0.01)
 add_test("TOPP_EntrapmentEvaluator_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_output.tsv )
 set_tests_properties("TOPP_EntrapmentEvaluator_2_out" PROPERTIES DEPENDS "TOPP_EntrapmentEvaluator_2")
+
+# ... RNA reverse with keep_terminal_nucleotides
+add_test("TOPP_DecoyDatabase_rna_terminal" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_terminal.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method reverse -seed 42 -keep_terminal_nucleotides)
+add_test("TOPP_DecoyDatabase_rna_terminal_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_terminal.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_terminal_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_terminal_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_terminal")
+# ... RNA reverse with RNase_T1 digestion
+add_test("TOPP_DecoyDatabase_rna_rnase_reverse" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_reverse.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method reverse -seed 42 -rnase RNase_T1)
+add_test("TOPP_DecoyDatabase_rna_rnase_reverse_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_reverse.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_rnase_reverse_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_rnase_reverse_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_rnase_reverse")
+# ... RNA shuffle with RNase_T1 digestion and fixed terminal nucleotides
+add_test("TOPP_DecoyDatabase_rna_rnase_shuffle" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_shuffle.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method shuffle -seed 42 -rnase RNase_T1 -keep_terminal_nucleotides)
+add_test("TOPP_DecoyDatabase_rna_rnase_shuffle_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_shuffle.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_rnase_shuffle_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_rnase_shuffle_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_rnase_shuffle")
+# ... overlapping RNase products must fail cleanly before an output is created.
+foreach(method reverse shuffle)
+  add_test(NAME "TOPP_DecoyDatabase_rna_reject_overlaps_${method}" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-in;${DATA_DIR_TOPP}/DecoyDatabase_4.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_rna_reject_overlaps_${method}.tmp.fasta;-rnase;unspecific cleavage;-method;${method}"
+    -DEXPECTED_CODE=6
+    "-DEXPECTED_OUTPUT_REGEX=Invalid string parameter value 'unspecific cleavage' for parameter 'rnase'"
+    "-DABSENT_FILE=${TESTS_TEMP_DIR}/DecoyDatabase_rna_reject_overlaps_${method}.tmp.fasta"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  # ... an RNase that cuts at every site must report that its decoy is unchanged.
+  add_test(NAME "TOPP_DecoyDatabase_rna_single_residue_${method}" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-in;${DATA_DIR_TOPP}/DecoyDatabase_4.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_rna_single_residue_${method}.tmp.fasta;-rnase;RNase_H;-method;${method}"
+    -DEXPECTED_CODE=0
+    "-DEXPECTED_OUTPUT_REGEX=single-nucleotide fragments.*the decoy is identical to the target"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endforeach()
 
 
 # SimpleSearchEngine:
@@ -9342,6 +9411,9 @@ set_tests_properties("TOPP_Digestor_1_out" PROPERTIES DEPENDS "TOPP_Digestor_1")
 add_test("TOPP_Digestor_2" ${TOPP_BIN_PATH}/Digestor -test -in ${DATA_DIR_TOPP}/Digestor_1_input.fasta -out ${TESTS_TEMP_DIR}/Digestor_2_output.tmp.fasta -min_length 1 -missed_cleavages 0 -replace_ambiguous)
 add_test("TOPP_Digestor_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Digestor_2_output.tmp.fasta -in2 ${DATA_DIR_TOPP}/Digestor_2_output.fasta)
 set_tests_properties("TOPP_Digestor_2_out" PROPERTIES DEPENDS "TOPP_Digestor_2")
+add_test("TOPP_Digestor_3" ${TOPP_BIN_PATH}/Digestor -test -in ${DATA_DIR_TOPP}/Digestor_1_input.fasta -out ${TESTS_TEMP_DIR}/Digestor_3_output.tmp.fasta -min_length 1 -missed_cleavages 0 -motif gR -FASTA:ID both)
+add_test("TOPP_Digestor_3_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Digestor_3_output.tmp.fasta -in2 ${DATA_DIR_TOPP}/Digestor_3_output.fasta)
+set_tests_properties("TOPP_Digestor_3_out" PROPERTIES DEPENDS "TOPP_Digestor_3")
 
 
 #------------------------------------------------------------------------------

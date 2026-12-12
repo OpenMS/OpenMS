@@ -20,8 +20,7 @@ namespace OpenMS
                            Size feature_index) :
     feature_(feature),
     map_index_(map_index),
-    feature_index_(feature_index),
-    annotations_()
+    feature_index_(feature_index)
   {
   }
 
@@ -64,7 +63,7 @@ namespace OpenMS
 
   Int GridFeature::getID() const
   {
-    return (Int)feature_index_;
+    return static_cast<Int>(feature_index_);
   }
 
   const set<AASequence>& GridFeature::getAnnotations() const

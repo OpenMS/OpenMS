@@ -134,6 +134,7 @@ TOPP.log
 # Test data and output files
 /src/tests/class_tests/*/include/OpenMS/test_config.h
 /src/tests/topp/OpenNuXL_1_input.mzML.ambiguous_masses.csv
+/src/tests/topp/OpenNuXL_isobaric_input.mzML.ambiguous_masses.csv
 
 # Test files in root (should be in proper directories)
 /test.mzML

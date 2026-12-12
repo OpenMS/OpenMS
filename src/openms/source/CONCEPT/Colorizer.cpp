@@ -36,9 +36,6 @@ namespace OpenMS
       // See Colorizer::colorStream_()
       std::cout << undo.undoAll();
       std::cerr << undo.undoAll();
-
-      //std::cout << "\nundone coloring\n";
-      //std::cerr << "\nundone coloring\n";
     }
 
 #ifdef OPENMS_WINDOWSPLATFORM
@@ -57,21 +54,18 @@ namespace OpenMS
       HANDLE hOut = GetStdHandle(handle);
       if (hOut == INVALID_HANDLE_VALUE)
       {
-        //std::cerr << "no " << handle << "\n";
         return GetLastError();
       }
 
       DWORD dwMode = 0;
       if (!GetConsoleMode(hOut, &dwMode))
       {
-        //std::cerr << "no mode get for " << handle << "\n";
         return GetLastError();
       }
 
       dwMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
       if (!SetConsoleMode(hOut, dwMode))
       {
-        //std::cerr << "no mode set for " << handle << "\n";
         return GetLastError();
       }
       return dwMode;
@@ -83,7 +77,7 @@ namespace OpenMS
   /// implementation of isatty() for Windows
   /// Returns 'true' if the stream is shown on the console
   /// and 'false' if redirected somewhere else (file or NUL)
-  bool isattyWin(const std::ostream& stream)
+  static bool isattyWin(const std::ostream& stream)
   {
     DWORD h_stream;
     if (&stream == &std::cout)
@@ -96,16 +90,11 @@ namespace OpenMS
     HANDLE hOut = GetStdHandle(h_stream);
     if (hOut == INVALID_HANDLE_VALUE)
     {
-      //std::cerr << "no handle for " << h_stream << "\n";
       return false;
     }
 
     DWORD dwMode = 0;
-    if (!GetConsoleMode(hOut, &dwMode))
-    {
-      return false;
-    }
-    return true;
+    return GetConsoleMode(hOut, &dwMode) != 0;
   }
 
 #endif
@@ -121,7 +110,7 @@ namespace OpenMS
 
   Colorizer& Colorizer::undo()
   {
-    this->input_.str("");
+    input_.str("");
     undo_ = true;
     undos_only = true;
     return *this;
@@ -129,7 +118,7 @@ namespace OpenMS
 
   Colorizer& Colorizer::undoAll()
   {
-    this->input_.str("");
+    input_.str("");
     undo_all_ = true;
     undos_only = true;
     return *this;
@@ -139,15 +128,11 @@ namespace OpenMS
   {
     // check if the output is being fed to file or console
     // supress output of ANSI codes into a redirected cout/cerr file
-    if (&stream == &std::cout || &stream == &std::cerr)
+    if ((&stream == &std::cout || &stream == &std::cerr) && !isTTY(stream))
     {
-      if (!isTTY(stream))
-      { 
-        return;
-      }
+      return;
     }
     // color cout/cerr if visible, or any other stream (mostly for testing purposes)
-    // debug: stream << "(" << ANSI_command + 2 << ") ";
     stream << ANSI_command;
   }
 
@@ -156,27 +141,21 @@ namespace OpenMS
   #ifdef OPENMS_WINDOWSPLATFORM
     return isattyWin(stream);
   #else
-    if (&stream == &std::cout && isatty(STDOUT_FILENO))
-    {
-      return true;
-    }
-    if (&stream == &std::cerr && isatty(STDERR_FILENO))
-    {
-      return true;
-    }
-    return false;
+    return (&stream == &std::cout && isatty(STDOUT_FILENO))
+        || (&stream == &std::cerr && isatty(STDERR_FILENO));
   #endif
   }
 
   void Colorizer::outputToStream_(std::ostream& o_stream)
   {
+    const ColorWithUndo_& codes = colors_[static_cast<size_t>(color_)];
     if (!undos_only) // undo() or undoAll() were called - do not color the stream or print empty data; it does not make sense
     {
       // color the stream (or console)
-      colorStream_(o_stream, colors_[(int)color_].enable);
+      colorStream_(o_stream, codes.enable);
 
       // paste text
-      o_stream << input_.str();
+      o_stream << input_.view();
     }
 
     if (undo_all_)
@@ -185,7 +164,7 @@ namespace OpenMS
     }
     else if (undo_)
     {
-      colorStream_(o_stream, colors_[(int)color_].disable);
+      colorStream_(o_stream, codes.disable);
     }
   }
 

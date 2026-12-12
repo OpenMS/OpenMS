@@ -14,6 +14,7 @@
 #include <OpenMS/FORMAT/Base64.h>
 #include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <fstream>
 #include <OpenMS/ANALYSIS/XLMS/OPXLHelper.h>
 #include <OpenMS/METADATA/ProteinRunReferences.h>
@@ -87,7 +88,7 @@ namespace OpenMS
     // XML Header
     std::ofstream spec_xml_file;
     OPENMS_LOG_INFO << "Writing spec.xml to " << out_file << std::endl;
-    spec_xml_file.open(out_file.c_str(), std::ios::trunc); // ios::app = append to file, ios::trunc = overwrites file
+    spec_xml_file.open(to_path(out_file), std::ios::trunc); // ios::app = append to file, ios::trunc = overwrites file
     // TODO write actual data
     spec_xml_file << R"(<?xml version="1.0" encoding="UTF-8"?><xquest_spectra author="Eugen Netz" deffile="xquest.def" >)" << '\n';
 
@@ -157,7 +158,7 @@ namespace OpenMS
     // XML Header
     std::ofstream spec_xml_file;
     OPENMS_LOG_INFO << "Writing spec.xml to " << out_file << std::endl;
-    spec_xml_file.open(out_file.c_str(), std::ios::trunc); // ios::app = append to file, ios::trunc = overwrites file
+    spec_xml_file.open(to_path(out_file), std::ios::trunc); // ios::app = append to file, ios::trunc = overwrites file
     // TODO write actual data
     spec_xml_file << R"(<?xml version="1.0" encoding="UTF-8"?><xquest_spectra author="Eugen Netz" deffile="xquest.def" >)" << '\n';
 

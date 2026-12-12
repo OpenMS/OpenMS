@@ -14,10 +14,13 @@
 
 #include <library/Library.h>
 #include <io/SpectrumCache.h>
+#include <ipf/Evidence.h>
 #include <workflow/RunDataError.h>
 
 #include <array>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -119,6 +122,15 @@ namespace OpenMS::OpenDIA
       return it == index.end() ? UINT32_MAX : it->second;
     }
 
+    /// True if precursor @p i can be a calibration panel member under @p options: the rule of CalibrationCollector
+    /// (a finite library RT and at least strict_min_fragments of its top CalibrationCollector::FRAGMENTS fragments).
+    bool calibrates(std::uint32_t i, const CalibrationOptions& options) const
+    {
+      if (i >= precursors.size() || !std::isfinite(precursors[i].library_rt)) return false;
+      const std::uint64_t count = fragment_offset[i + 1] - fragment_offset[i];
+      return count != 0 && std::min<std::uint64_t>(count, CalibrationCollector::FRAGMENTS) >= options.strict_min_fragments;
+    }
+
     /**
       @brief Read the search library and, if given, the scoring library (same precursor IDs; up to 12 fragments each,
       in transition ID order). Without a scoring library the search fragments are the scoring fragments.
@@ -144,8 +156,8 @@ namespace OpenMS::OpenDIA
     /// resolver (default 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
     double im_tolerance_scale = 0.6;
     double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (default 10). Must be positive.
-    int gbm_rounds = 3;                 ///< GBM rescore rounds (default 3).
-    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this pooled q (default 0.01).
+    int gbm_rounds = 5;                 ///< GBM rescore rounds (default 5, fixed; only a degenerate round stops the chain early).
+    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this per-fold q (default 0.01).
     std::size_t min_transitions = 1;
     std::size_t population_min_support = 3;     ///< Pairs whose best candidate has fewer supporting fragments are dropped.
     double grid_half_width_s = 15.0;
@@ -162,6 +174,9 @@ namespace OpenMS::OpenDIA
     /// Per-run ridge RT correction and a second search/extract/score pass (-calibration:no_rt_refine turns it off).
     bool rt_refine = true;
     std::size_t rt_refine_min_ids = 500;  ///< Fewer training IDs skip the refinement.
+    /// Cross-run RT pass with two or more runs (CrossRunAligner, RunAnalysis::crossRunPass; -calibration:no_cross_run_rt
+    /// turns it off).
+    bool cross_run_rt = true;
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
     /// replay it (same spectra, same order; outputs unchanged). Removed after the run. Empty = read the raw file each pass.
     std::string spectrum_cache_dir;
@@ -186,6 +201,8 @@ namespace OpenMS::OpenDIA
     double survey_stage2_window_s = 10.0;
     /// Stage 2 only for the top pairs of the run's stage-1 ranking (max of target and decoy best co-elution), 0 = all.
     std::size_t survey_stage2_pairs = 0;
+    /// Inference of peptidoforms after the final scoring pass (IPF::inferRun); off unless ipf.enabled.
+    IPF::Options ipf;
   };
 
   /// StreamSearch input from the library calibrated by @p cal (RTs shifted by @p rt_correction when given). The key of
@@ -196,8 +213,14 @@ namespace OpenMS::OpenDIA
   /// appearance in the former query sort (precursor m/z, product m/z, untimed first, RT, transition ID, precursor ID),
   /// that is by the leading fragment of each precursor. Fragments: product m/z, then (without @p fixed_rt) transition
   /// ID, then library order.
+  /// @p rt_window: per precursor RT window half width in seconds (empty or 0: SearchOptions::rt_window_seconds).
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
-                                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr);
+                                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr,
+                                  int threads = 0, const std::vector<double>& rt_window = {});
+
+  /// q-value (run q including the transferred-subset q) at which the cross-run RT pass accepts a transferred target.
+  /// Fixed, so the peptide and protein statistics (quantify) do not depend on the reporting cuts (ReportingOptions).
+  inline constexpr double TRANSFER_Q = 0.01;
 
   /// One scored candidate window of the run (the population), with its features and result.
   struct RunWindow
@@ -206,6 +229,10 @@ namespace OpenMS::OpenDIA
     std::uint32_t candidate = 0;  ///< Search candidate row.
     SearchCandidate peak;
     float score = CrossFitScorer::NOT_KEPT;
+    /// Result of the cross-run RT pass for a transferred pair (target or decoy, mergeTransferred). Its q_value includes
+    /// the transferred-subset q (applyTransferQ). The peptide and protein statistics use such a window only for an
+    /// accepted target (q <= TRANSFER_Q); otherwise they use the pair's earlier windows (RunResult::superseded, quantify).
+    bool transferred = false;
     double q_value = 1.0;
     float network_score = CrossFitScorer::NOT_KEPT;  ///< Calibrated network score before the GBM rescore (diagnostic).
     double network_q_value = 1.0;                     ///< Pooled paired TDC q of network_score (diagnostic).
@@ -218,10 +245,24 @@ namespace OpenMS::OpenDIA
     CalibrationResult calibration_result;
     std::string calibration_json;  ///< Written calibration.
     std::vector<RunWindow> windows;
+    /// Earlier-pass windows of the precursors whose cross-run result replaced them (mergeTransferred). Only the peptide
+    /// and protein statistics read them (quantify); every output of the precursors uses windows.
+    std::vector<RunWindow> superseded;
     std::vector<std::string> feature_names;
     std::vector<float> features;  ///< windows x feature_names, row-major.
     std::vector<std::string> log;
+    std::vector<std::pair<std::string, double>> anchors;  ///< Used calibration anchors (precursor ID, run RT).
+    /// Search RTs of the pass that gave windows: per precursor seconds added to the calibrated library RT (empty =
+    /// none), and the RT window half width of the precursors without their own window.
+    std::vector<double> rt_correction;
+    double rt_tolerance_s = 0.0;
+    /// Per precursor 1 for a target whose windows come from the cross-run RT pass (a transfer, with its decoy partner
+    /// scored in the same pass); empty without that pass. IPF fits their peak-group PEPs apart from the other windows.
+    std::vector<char> transferred;
+    IPF::RunInference ipf;        ///< Empty unless RunOptions::ipf.enabled.
   };
+
+  struct CrossRunRT;
 
   /**
     @brief The OpenDIA analysis of one DIA run, from raw spectra to scored precursors.
@@ -243,10 +284,27 @@ namespace OpenMS::OpenDIA
   {
   public:
     using Log = std::function<void(const std::string&)>;
-    RunAnalysis(AnalysisLibrary& library, RunOptions options, Log log = {});
+    RunAnalysis(const AnalysisLibrary& library, RunOptions options, Log log = {});
 
     /// Analyse one run (raw, mzML, ...). The library is calibrated for each run on the fly (it is not changed).
     RunResult run(const std::string& path);
+
+    /**
+      @brief Cross-run RT pass: search, extract and score the run of @p result again (same calibration).
+
+      Precursors with a finite centre in @p cross are searched within their own window around it (capped at the RT
+      window of the pass that gave @p result). The others keep the RTs and window of that pass. Claim competition comes
+      from @p result's windows, as in the RT refinement pass. The pass keeps @p result (no new search, or its result
+      discarded) without centres (CrossRunRT::targets == 0), without a transferable pair, or when the new search cannot
+      be scored (RunDataError). In these cases the deferred final steps (IPF, peak maps) still run on @p result.
+
+      @param[in] path Run file of @p result
+      @param[in,out] result The run's final result before this pass, replaced by the result of this pass
+      @param[in] cross Centres and windows of this run (CrossRunAligner::forRun)
+      @return true if the result of the new search replaced @p result's windows. false: @p result keeps its windows,
+              but its final steps can still have changed it (RunResult::ipf).
+    */
+    bool crossRunPass(const std::string& path, RunResult& result, const CrossRunRT& cross);
 
     /// What survey() measured in one run.
     struct Survey
@@ -282,15 +340,24 @@ namespace OpenMS::OpenDIA
                                                                                 std::string_view pass = "initial",
                                                                                 std::size_t max_fragments = SIZE_MAX,
                                                                                 const std::vector<double>* fixed_rt = nullptr,
-                                                                                bool ms1 = false);
+                                                                                bool ms1 = false, const std::vector<double>& rt_window = {});
     /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set.
     void openCache_(const Log& say);
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to
-    /// the calibrated library RT.
+    /// the calibrated library RT. @p rt_window (seconds per precursor, empty or 0 = @p rt_tolerance_s) is the RT window
+    /// half width.
     void searchAndScore_(const std::string& path, RunResult& result,
                          const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                          double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
-                         const std::vector<double>* claim_rank = nullptr, std::string_view pass = "initial");
+                         const std::vector<double>* claim_rank = nullptr, std::string_view pass = "initial",
+                         const std::vector<double>& rt_window = {});
+    /// Claim competition input from @p result's windows (two values per precursor, see run()).
+    std::vector<double> claimRanks_(const RunResult& result, const Log& say) const;
+    /// Optional peak-map export (RunOptions::peakmaps_path) of the final @p result, while the cache is open.
+    void exportMaps_(const std::string& path, const RunResult& result, const Log& say);
+    /// Steps on the final @p result of a run, while the cache is open: the inference of peptidoforms
+    /// (RunOptions::ipf.enabled, one more replay), then exportMaps_.
+    void finishRun_(const std::string& path, RunResult& result, const Log& say);
     /// Fit the ridge RT correction on @p train (library precursor indices, targets @p y in seconds, CV folds @p folds).
     /// Returns the per-precursor correction and the narrowed RT tolerance, or an empty correction when there are fewer
     /// than rt_refine_min_ids training rows.
@@ -298,7 +365,7 @@ namespace OpenMS::OpenDIA
                                                      const std::vector<std::uint32_t>& folds, double tolerance_s,
                                                      const std::string& label, const Log& say);
 
-    AnalysisLibrary& library_;
+    const AnalysisLibrary& library_;
     RunOptions options_;
     Log log_;
     std::unique_ptr<SpectrumCache> cache_; ///< Only during run().
@@ -307,14 +374,4 @@ namespace OpenMS::OpenDIA
   /// Feature names of RunAnalysis before the sibling block, in column order.
   std::vector<std::string> runFeatureNames();
 
-  /// A run that analyzeEach skipped: its index and the RunDataError message.
-  struct RunFailure
-  {
-    std::size_t run = 0;
-    std::string reason;
-  };
-
-  /// Calls @p analyze(r) for r = 0 .. @p runs - 1 in order. A RunDataError skips run r and is returned with its reason.
-  /// Any other exception stops the loop and propagates.
-  std::vector<RunFailure> analyzeEach(std::size_t runs, const std::function<void(std::size_t)>& analyze);
 }

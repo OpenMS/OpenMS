@@ -20,6 +20,7 @@
 #include <OpenMS/PROCESSING/CENTROIDING/PeakPickerHiRes.h>
 #include <OpenMS/PROCESSING/FEATURE/FeatureOverlapFilter.h>
 #include <OpenMS/MATH/MathFunctions.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/StopWatch.h>
 
 #include <algorithm>
@@ -3265,7 +3266,7 @@ double Biosaur2Algorithm::cosineCorrelation_(const vector<double>& intensities1,
 
 void Biosaur2Algorithm::writeTSV(const vector<PeptideFeature>& features, const std::string& filename) const
 {
-  ofstream out(filename);
+  ofstream out(to_path(filename));
   if (!out)
   {
     throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -3294,7 +3295,7 @@ void Biosaur2Algorithm::writeTSV(const vector<PeptideFeature>& features, const s
 
 void Biosaur2Algorithm::writeHills(const vector<Hill>& hills, const std::string& filename) const
 {
-  ofstream out(filename);
+  ofstream out(to_path(filename));
   if (!out)
   {
     throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

@@ -20,6 +20,7 @@
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/KERNEL/OnDiscMSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <iostream>
 #include <fstream>
@@ -247,7 +248,7 @@ namespace OpenMS
 
     double cos_sim_threshold = getParameters().getValue("merged_spectra:cos_similarity");
 
-    ofstream output_file(out);
+    ofstream output_file(to_path(out));
 
     //-------------------------------------------------------------
     // reading input

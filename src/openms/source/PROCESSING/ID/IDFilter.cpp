@@ -10,6 +10,7 @@
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/CONCEPT/Exception.h>
@@ -592,6 +593,30 @@ namespace OpenMS
       });
       std::set<ID::QueryReference> keep;
       for (Size i = 0; i < std::min(n, candidates.size()); ++i) keep.insert(candidates[i].reference);
+      map.eraseIdentifications([&](const ID::Run& run, const ID::Identification& query) {
+        return !keep.contains({run.getUuid(), query.getId()});
+      });
+    }
+
+    template<class MapType>
+    void keepNRandomSpectraNative(MapType& map, Size n, int seed)
+    {
+      // the identifications with matches, in the order of the legacy peptide identifications (with peptide hits)
+      vector<ID::QueryReference> candidates;
+      std::set<ID::QueryReference> seen;
+      for (const auto& entry : legacyEntries(map))
+      {
+        if (entry.matches.empty()) continue;
+        ID::QueryReference reference {entry.run->getUuid(), entry.query->getId()};
+        if (seen.insert(reference).second) candidates.push_back(std::move(reference));
+      }
+      if (candidates.size() > n)
+      {
+        Math::RandomShuffler shuffler(seed);
+        shuffler.portable_random_shuffle(candidates.begin(), candidates.end());
+        candidates.resize(n);
+      }
+      const std::set<ID::QueryReference> keep(candidates.begin(), candidates.end());
       map.eraseIdentifications([&](const ID::Run& run, const ID::Identification& query) {
         return !keep.contains({run.getUuid(), query.getId()});
       });
@@ -1593,13 +1618,13 @@ namespace OpenMS
     n = std::min(n, peptides.size());
 
     auto has_better_peptidehit = [](const PeptideIdentification& l, const PeptideIdentification& r) {
-      if (r.getHits().empty())
-      {
-        return true; // right has no hit? -> left is better
-      }
       if (l.getHits().empty())
       {
-        return false; // left has no hit but right has a hit? -> right is better
+        return false; // left has no hit? -> not better (also if right has none: a strict weak ordering requires comp(x, x) == false)
+      }
+      if (r.getHits().empty())
+      {
+        return true; // left has a hit, right has none? -> left is better
       }
       const bool higher_better = l.isHigherScoreBetter();
       const double l_score = l.getHits()[0].getScore();
@@ -2079,6 +2104,22 @@ namespace OpenMS
   void IDFilter::keepNBestSpectra(ConsensusMap& map, Size n)
   {
     keepNBestSpectraNative(map, n);
+  }
+
+  void IDFilter::keepNRandomSpectra(IdentificationData& data, Size n, int seed)
+  {
+    DataView view(data);
+    keepNRandomSpectraNative(view, n, seed);
+  }
+
+  void IDFilter::keepNRandomSpectra(FeatureMap& map, Size n, int seed)
+  {
+    keepNRandomSpectraNative(map, n, seed);
+  }
+
+  void IDFilter::keepNRandomSpectra(ConsensusMap& map, Size n, int seed)
+  {
+    keepNRandomSpectraNative(map, n, seed);
   }
 
   void IDFilter::keepBestPerPeptide(IdentificationData& data, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum)

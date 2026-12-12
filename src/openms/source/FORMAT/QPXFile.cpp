@@ -2012,8 +2012,6 @@ bool QPXFile::importFromArrow(
   const auto& tbl = *combined_result;
   int64_t num_rows = tbl->num_rows();
 
-  // Validate schema even for empty tables, so a structurally-incompatible
-  // 0-row file is rejected rather than silently treated as success.
   auto psm_validation = ArrowSchemaValidation::validate(
     tbl, PSMSchema::schema(), ArrowSchemaValidation::Mode::Subset);
   if (!psm_validation.valid)
@@ -2022,8 +2020,6 @@ bool QPXFile::importFromArrow(
                      << psm_validation.toString() << std::endl;
     return false;
   }
-  if (num_rows == 0) { return true; }
-
   auto col_p_id = ArrowIOHelpers::getColumn(tbl, PSMSchema::PEPTIDE_IDENTIFICATION_INDEX);
   auto col_peptidoform = ArrowIOHelpers::getColumn(tbl, PSMSchema::PEPTIDOFORM, /*required=*/false);
   auto col_sequence = ArrowIOHelpers::getColumn(tbl, PSMSchema::SEQUENCE, /*required=*/false);
@@ -2054,6 +2050,7 @@ bool QPXFile::importFromArrow(
     OPENMS_LOG_ERROR << "QPXFile::importFromArrow: Missing required PSM columns" << std::endl;
     return false;
   }
+  if (num_rows == 0) { return true; }
 
   std::unordered_map<std::string, bool> higher_score_better_lookup;
   for (const auto& prot_id : protein_identifications)

@@ -17,6 +17,9 @@
 
 #include <OpenMS/SYSTEM/File.h>
 
+#include <algorithm>
+#include <utility>
+
 namespace OpenMS
 {
 
@@ -86,15 +89,7 @@ namespace OpenMS
 
   AnnotationStatistics::AnnotationStatistics(const AnnotationStatistics& rhs) = default;
 
-  AnnotationStatistics& AnnotationStatistics::operator=(const AnnotationStatistics& rhs)
-  {
-    if (this == &rhs)
-    {
-      return *this;
-    }
-    states = rhs.states;
-    return *this;
-  }
+  AnnotationStatistics& AnnotationStatistics::operator=(const AnnotationStatistics& rhs) = default;
 
   bool AnnotationStatistics::operator==(const AnnotationStatistics& rhs) const
   {
@@ -107,17 +102,7 @@ namespace OpenMS
     return *this;
   }
 
-  FeatureMap::FeatureMap() :
-    MetaInfoInterface(),
-    RangeManagerContainerType(),
-    DocumentIdentifier(),
-    ExposedVector<Feature>(),
-    UniqueIdInterface(),
-    UniqueIdIndexer<FeatureMap>(),
-    data_processing_(),
-    id_data_()
-  {
-  }
+  FeatureMap::FeatureMap() = default;
 
   FeatureMap::FeatureMap(const FeatureMap& source):
       MetaInfoInterface(source),
@@ -179,17 +164,16 @@ namespace OpenMS
     // Check identification compatibility before changing measurements or annotations.
     id_data_.merge(rhs.id_data_);
 
-    FeatureMap empty_map;
     // reset these:
-    RangeManagerType::operator=(empty_map);
+    clearRanges();
 
     if (!this->getIdentifier().empty() || !rhs.getIdentifier().empty())
     {
       OPENMS_LOG_INFO << "DocumentIdentifiers are lost during merge of FeatureMaps\n";
     }
-    DocumentIdentifier::operator=(empty_map);
+    DocumentIdentifier::operator=(DocumentIdentifier());
 
-    UniqueIdInterface::operator=(empty_map);
+    clearUniqueId();
 
     // merge these:
     data_processing_.insert(data_processing_.end(), rhs.data_processing_.begin(), rhs.data_processing_.end());
@@ -199,7 +183,6 @@ namespace OpenMS
 
     // todo: check for double entries
     // features, unassignedpeptides, proteins...
-
 
     // consistency
     try
@@ -219,7 +202,7 @@ namespace OpenMS
   {
     if (reverse)
     {
-      std::sort(this->begin(), this->end(), [](auto &left, auto &right) {Feature::IntensityLess cmp; return cmp(right, left);});
+      std::sort(this->begin(), this->end(), [](const Feature& left, const Feature& right) { return Feature::IntensityLess()(right, left); });
     }
     else
     {
@@ -246,7 +229,7 @@ namespace OpenMS
   {
     if (reverse)
     {
-      std::sort(this->begin(), this->end(), [](auto& left, auto& right) {Feature::OverallQualityLess cmp; return cmp(right, left);});
+      std::sort(this->begin(), this->end(), [](const Feature& left, const Feature& right) { return Feature::OverallQualityLess()(right, left); });
     }
     else
     {
@@ -271,12 +254,9 @@ namespace OpenMS
       extendRT(f.getRT());
       extendMZ(f.getMZ());
       extendIntensity(f.getIntensity());
-    }
 
-    // enlarge the range by the convex hull points
-    for (Size i = 0; i < this->size(); ++i)
-    {
-      const DBoundingBox<2>& box = this->operator[](i).getConvexHull().getBoundingBox();
+      // enlarge the range by the convex hull points
+      const DBoundingBox<2>& box = f.getConvexHull().getBoundingBox();
       if (!box.isEmpty())
       {
         extendRT(box.minPosition()[Peak2D::RT]);
@@ -311,10 +291,7 @@ namespace OpenMS
     data_.swap(from.data_);
 
     // swap range information (otherwise its false in both maps)
-    FeatureMap tmp;
-    tmp.RangeManagerType::operator=(* this);
-    this->RangeManagerType::operator=(from);
-    from.RangeManagerType::operator=(tmp);
+    std::swap(static_cast<RangeManagerType&>(*this), static_cast<RangeManagerType&>(from));
   }
 
   void FeatureMap::swap(FeatureMap& from)
@@ -357,8 +334,6 @@ namespace OpenMS
     if (s.empty())
     {
       OPENMS_LOG_WARN << "Setting empty MS runs paths." << std::endl;
-      this->setMetaValue("spectra_data", DataValue(s));
-      return;
     }
 
     for (const std::string& filename : s)
@@ -378,14 +353,21 @@ namespace OpenMS
   {
     StringList ms_path;
     e.getPrimaryMSRunPath(ms_path);
-    if (ms_path.size() == 1 && StringUtils::hasSuffix(ms_path[0], "mzML") && File::exists(ms_path[0]))
+    if (ms_path.size() == 1 && StringUtils::hasSuffix(ms_path[0], "mzML"))
     {
-      setPrimaryMSRunPath(ms_path);
+      const std::string local_path = File::localPath(ms_path[0]);
+      // ms_path[0] comes from the mzML's own, unauthenticated source metadata;
+      // never probe a remote share's authority it may name. Also require the
+      // same file name as the fallback, so tools that match runs by name
+      // (e.g. IDMapper) keep seeing the name they already expect.
+      if (!File::isRemoteAuthorityPath(local_path) && File::exists(local_path) &&
+          (s.empty() || File::basename(local_path) == File::basename(s[0])))
+      {
+        setPrimaryMSRunPath(StringList{local_path});
+        return;
+      }
     }
-    else
-    {
-      setPrimaryMSRunPath(s);
-    }
+    setPrimaryMSRunPath(s);
   }
 
 
@@ -422,9 +404,9 @@ namespace OpenMS
   AnnotationStatistics FeatureMap::getAnnotationStatistics() const
   {
     AnnotationStatistics result;
-    for (ConstIterator iter = this->begin(); iter != this->end(); ++iter)
+    for (const Feature& feature : *this)
     {
-      result += iter->getAnnotationState(id_data_);
+      result += feature.getAnnotationState(id_data_);
     }
     return result;
   }

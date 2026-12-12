@@ -60,6 +60,12 @@ if(OPENMS_TOOL_MACROS_FILE OR COMMAND openms_topp_tool)
                       "(OPENMS_TOOL_MACROS_FILE: '${OPENMS_TOOL_MACROS_FILE}')")
 endif()
 
+## The build settings of OpenMS are part of the core layer
+if(NOT OPENMS_BUILD_SETTINGS_FILE OR NOT EXISTS "${OPENMS_BUILD_SETTINGS_FILE}")
+  message(FATAL_ERROR "the core-only installation did not provide the build settings of OpenMS "
+                      "(OPENMS_BUILD_SETTINGS_FILE: '${OPENMS_BUILD_SETTINGS_FILE}')")
+endif()
+
 #------------------------------------------------------------------------------
 ## A program of the core layer builds and runs against it: the sources of the
 ## full consumer test, linked against the core library only.

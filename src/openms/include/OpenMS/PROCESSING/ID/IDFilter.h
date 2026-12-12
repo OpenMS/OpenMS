@@ -1561,6 +1561,16 @@ namespace OpenMS
     static void keepNBestSpectra(IdentificationData& data, Size n);
     static void keepNBestSpectra(FeatureMap& map, Size n);
     static void keepNBestSpectra(ConsensusMap& map, Size n);
+    /**
+      @brief Keep @p n identifications with matches, drawn at random; the others go, as do identifications without matches
+
+      The draw is reproducible: the same @p seed and data give the same selection on every platform (see
+      Math::RandomShuffler::portable_random_shuffle()). The candidates are in the order of the peptide identifications
+      that export writes (see IdentificationDataAdapter::toLegacy()), each identification once.
+    */
+    static void keepNRandomSpectra(IdentificationData& data, Size n, int seed);
+    static void keepNRandomSpectra(FeatureMap& map, Size n, int seed);
+    static void keepNRandomSpectra(ConsensusMap& map, Size n, int seed);
     /// See keepNBestHits(PeptideIdentificationList&, Size) and keepNBestPeptideHits() of maps
     static void keepNBestPeptideHits(IdentificationData& data, Size n);
     /// See keepBestPerPeptide(PeptideIdentificationList&, bool, bool, Size): over all runs

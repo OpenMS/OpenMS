@@ -78,6 +78,13 @@ The score that was most recently set by a processing step is considered for filt
 For example, it could be a Mascot score (if MascotAdapterOnline was applied) or an FDR (if FalseDiscoveryRate was applied), etc.
 @ref TOPP_IDScoreSwitcher is useful to switch to a particular score before filtering.
 
+<b>Selecting a subset of spectra</b> (@p best:n_spectra, @p random:n_spectra):
+
+@p best:n_spectra keeps the @e n spectra with the best-scoring peptide hits, @p random:n_spectra keeps @e n spectra drawn at random (reproducibly, given @p random:seed).
+Combined with @p best:spectrum_per_peptide, they select spectra of @e n different peptides, e.g. the @e n best-identified peptides
+(<tt>-best:spectrum_per_peptide sequence -best:n_spectra 10</tt>) or @e n random peptides (<tt>-best:spectrum_per_peptide sequence -random:n_spectra 10</tt>).
+This replaces the former tool IDExtractor.
+
 <b>Protein accession filters</b> (@p whitelist:proteins, @p whitelist:protein_accessions, @p blacklist:proteins, @p blacklist:protein_accessions):
 
 These filters retain only peptide and protein hits that @e do (whitelist) or <em>do not</em> (blacklist) match any of the proteins from a given set.
@@ -202,7 +209,7 @@ protected:
     setValidStrings_("mz:unit", ListUtils::create<std::string>("Da,ppm"));
 
     registerTOPPSubsection_("best", "Filtering best hits per spectrum (for peptides) or from proteins");
-    registerIntOption_("best:n_spectra", "<integer>", 0, "Keep only the 'n' best spectra (i.e., PeptideIdentifications) (for n > 0). A spectrum is considered better if it has a higher scoring peptide hit than the other spectrum.", false);
+    registerIntOption_("best:n_spectra", "<integer>", 0, "Keep only the 'n' best spectra (i.e., PeptideIdentifications) (for n > 0). A spectrum is considered better if it has a higher scoring peptide hit than the other spectrum. Applied after 'spectrum_per_peptide': both together keep the best spectra of 'n' different peptides.", false);
     setMinInt_("best:n_spectra", 0);
     registerIntOption_("best:n_peptide_hits", "<integer>", 0, "Keep only the 'n' highest scoring peptide hits per spectrum (for n > 0).", false);
     setMinInt_("best:n_peptide_hits", 0);
@@ -214,6 +221,11 @@ protected:
                                  "Similar to n_peptide_hits=1, but if there are ties between two or more highest scoring hits, none are kept.");
     registerStringOption_("best:n_to_m_peptide_hits", "[min]:[max]", ":", "Peptide hit rank range to extracts", false, true);
 
+
+    registerTOPPSubsection_("random", "Random subsampling of spectra");
+    registerIntOption_("random:n_spectra", "<integer>", 0, "Keep only 'n' spectra (i.e., PeptideIdentifications) with peptide hits, drawn at random (for n > 0). Applied after all filters on peptide hits (including 'remove_decoys' and 'remove_peptide_hits_by_metavalue'); only 'delete_unreferenced_peptide_hits' can remove some of the drawn spectra afterwards. Combine with 'best:spectrum_per_peptide' to draw spectra of different peptides.", false);
+    setMinInt_("random:n_spectra", 0);
+    registerIntOption_("random:seed", "<integer>", 0, "Seed for 'random:n_spectra'. The same seed and input give the same selection on every platform.", false);
 
     registerFlag_("var_mods", "Keep only peptide hits with variable modifications (as defined in the 'SearchParameters' section of the input file).", false);
 
@@ -559,14 +571,6 @@ protected:
       IDFilter::filterPeptidesByCharge(target, min_charge, max_charge);
     }
 
-    const Size best_n_spectra = getIntOption_("best:n_spectra");
-    if (best_n_spectra > 0)
-    {
-      OPENMS_LOG_INFO << "Filtering by best n spectra..." << endl;
-      IDFilter::sortMatchesByScore(data);
-      IDFilter::keepNBestSpectra(target, best_n_spectra);
-    }
-
     Size best_n_pep = getIntOption_("best:n_peptide_hits");
     if (best_n_pep > 0)
     {
@@ -584,6 +588,15 @@ protected:
       const bool ignore_charges = spectrum_per_peptide.find("charge") == std::string::npos;
       IDFilter::sortMatchesByScore(data);
       IDFilter::keepBestPerPeptide(target, ignore_mods, ignore_charges, 1);
+    }
+
+    // after 'spectrum_per_peptide', so that both together keep the best spectra of 'n' different peptides
+    const Size best_n_spectra = getIntOption_("best:n_spectra");
+    if (best_n_spectra > 0)
+    {
+      OPENMS_LOG_INFO << "Filtering by best n spectra..." << endl;
+      IDFilter::sortMatchesByScore(data);
+      IDFilter::keepNBestSpectra(target, best_n_spectra);
     }
 
     Int min_rank = 0, max_rank = 0;
@@ -606,6 +619,7 @@ protected:
       bool unit_ppm = (getStringOption_("mz:unit") == "ppm");
       IDFilter::filterPeptidesByMZError(target, mz_error, unit_ppm);
     }
+
 
 
     // Filtering protein identifications according to set criteria
@@ -709,6 +723,14 @@ protected:
         }
       }; // of lambda
       IDFilter::removeMatches(target, checkMVs);
+    }
+
+    // after all filters on peptide hits: draw only from spectra that pass them
+    const Size random_n_spectra = getIntOption_("random:n_spectra");
+    if (random_n_spectra > 0)
+    {
+      OPENMS_LOG_INFO << "Keeping " << random_n_spectra << " random spectra..." << endl;
+      IDFilter::keepNRandomSpectra(target, random_n_spectra, getIntOption_("random:seed"));
     }
 
     // Clean-up:

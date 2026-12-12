@@ -39,6 +39,10 @@ public:
   using NucleicAcidSearchEngine::generateLFQInput_;
   void enableAmbiguities() { resolve_ambiguous_mods_ = true; }
   bool ambiguitiesEnabled() const { return resolve_ambiguous_mods_; }
+  using NucleicAcidSearchEngine::DecoyRepairStats;
+  using NucleicAcidSearchEngine::addDigestedOligo_;
+  using NucleicAcidSearchEngine::registerDecoyOligo_;
+  using NucleicAcidSearchEngine::reshuffleDecoyProduct_;
 };
 
 static Int runSearch(const std::vector<std::string>& arguments)
@@ -1926,5 +1930,222 @@ START_SECTION((NASE directed deconvolution preserves ordinary FLASH and clears q
 }
 END_SECTION
 
+
+START_SECTION(([EXTRA] collision retries are bounded and preserve chain termini))
+{
+  TestNASE tool;
+  const NASequence original = NASequence::fromString("pACGUp");
+  const set<NASequence> targets{original};
+  const auto first = tool.reshuffleDecoyProduct_(original, targets, 5);
+  TEST_TRUE(first.has_value())
+  ABORT_IF(!first)
+  TEST_EQUAL(targets.count(*first), 0)
+  TEST_EQUAL(first->getFivePrimeMod(), original.getFivePrimeMod())
+  TEST_EQUAL(first->getThreePrimeMod(), original.getThreePrimeMod())
+  const auto second = tool.reshuffleDecoyProduct_(original, targets, 5);
+  TEST_TRUE(second == first)
+  TEST_FALSE(tool.reshuffleDecoyProduct_(original, targets, 0).has_value())
+  const auto homopolymer = NASequence::fromString("AAAA");
+  TEST_FALSE(tool.reshuffleDecoyProduct_(homopolymer, {homopolymer}, 5).has_value())
+}
+END_SECTION
+
+START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic parents))
+{
+  using ID = IdentificationData;
+  TestNASE tool;
+  ID data;
+  auto& run = data.addRun("digestion", ID::MoleculeKind::OLIGONUCLEOTIDE);
+  ID::Database database;
+  database.path = "test.fasta";
+  const auto database_id = run.addDatabase(database);
+  ID::DatabaseSequence target {database_id, "TARGET", ID::TargetDecoy::TARGET};
+  target.sequence = "pACGUp";
+  ID::DatabaseSequence decoy {database_id, "DECOY", ID::TargetDecoy::DECOY};
+  decoy.sequence = "pACGUp";
+  const auto parent = NASequence::fromString(target.sequence);
+  const set<NASequence> targets{parent};
+  std::map<NASequence, RNaseDigestion::DigestedOligo> candidates;
+  std::vector<ID::DatabaseSequence> synthetic;
+  TestNASE::DecoyRepairStats stats;
+  TestNASE::addDigestedOligo_(candidates, target, parent, {parent, {0, 4}});
+  tool.registerDecoyOligo_(candidates, synthetic, decoy, parent, parent, {parent, {0, 4}}, targets, 5, "no cleavage", stats);
+  TEST_EQUAL(stats.collisions, 1)
+  TEST_EQUAL(stats.repaired, 1)
+  TEST_EQUAL(candidates.size(), 2)
+  TEST_EQUAL(synthetic.size(), 1)
+  ABORT_IF(synthetic.size() != 1)
+  for (const auto& [sequence, oligo] : candidates)
+  {
+    TEST_EQUAL(oligo.sequence_evidence.size(), 1)
+    ABORT_IF(oligo.sequence_evidence.size() != 1)
+    if (oligo.target_decoy == ID::TargetDecoy::DECOY)
+    {
+      TEST_NOT_EQUAL(sequence, parent)
+      const auto& evidence = oligo.sequence_evidence.front();
+      TEST_EQUAL(evidence.accession, synthetic.front().accession)
+      TEST_EQUAL(*evidence.start, 0)
+      TEST_EQUAL(*evidence.end, 3)
+      TEST_EQUAL(synthetic.front().getMetaValue("reshuffled_decoy").toString(), "true")
+      TEST_EQUAL(synthetic.front().getMetaValue("source_parent_accession").toString(), "DECOY")
+      TEST_EQUAL(NASequence::fromString(synthetic.front().sequence).getSubsequence(*evidence.start, 4), sequence)
+    }
+  }
+  tool.registerDecoyOligo_(candidates, synthetic, decoy, parent, parent, {parent, {0, 4}}, targets, 0, "no cleavage", stats);
+  TEST_EQUAL(stats.collisions, 2)
+  TEST_EQUAL(stats.repaired, 1)
+  TEST_EQUAL(candidates.size(), 2)
+  TEST_EQUAL(synthetic.size(), 1)
+  ABORT_IF(candidates.count(parent) == 0)
+  // without a permutation, the product stays shared between the target and the decoy
+  TEST_EQUAL(candidates.at(parent).sequence_evidence.size(), 2)
+  TEST_TRUE(candidates.at(parent).target_decoy == ID::TargetDecoy::BOTH)
+
+  // the synthetic sequence is stored with the database sequences of the run
+  std::vector<ID::DatabaseSequence> entries {target, decoy};
+  entries.insert(entries.end(), synthetic.begin(), synthetic.end());
+  run.setDatabaseSequences(entries);
+  std::string persisted;
+  NEW_TMP_FILE(persisted)
+  persisted += ".idparquet";
+  FileHandler().storeIdentifications(persisted, data, {FileTypes::IDPARQUET});
+  ID loaded;
+  FileHandler().loadIdentifications(persisted, loaded, {FileTypes::IDPARQUET});
+  ABORT_IF(loaded.getRuns().size() != 1 || !loaded.getRuns().front().getDatabaseSequences())
+  bool found = false;
+  for (const auto& entry : *loaded.getRuns().front().getDatabaseSequences())
+  {
+    if (entry.metaValueExists("reshuffled_decoy"))
+    {
+      found = true;
+      TEST_EQUAL(entry.getMetaValue("source_parent_accession").toString(), "DECOY")
+      TEST_TRUE(entry.accession.find("__NASE_reshuffled_") != std::string::npos)
+      TEST_TRUE(entry.target_decoy == ID::TargetDecoy::DECOY)
+      TEST_EQUAL(entry.sequence, synthetic.front().sequence)
+    }
+  }
+  TEST_TRUE(found)
+
+  const auto contextual_parent = NASequence::fromString("pGAACGUCp");
+  ID::DatabaseSequence contextual_source {database_id, "source_DECOY", ID::TargetDecoy::DECOY};
+  contextual_source.sequence = contextual_parent.toString();
+  const auto contextual_product = contextual_parent.getSubsequence(1, 4);
+  const set<NASequence> contextual_targets{contextual_product};
+  candidates.clear();
+  synthetic.clear();
+  stats = {};
+  tool.registerDecoyOligo_(candidates, synthetic, contextual_source, contextual_parent, contextual_parent,
+    {contextual_product, {1, 4}}, contextual_targets, 20, "RNase_T1", stats);
+  TEST_EQUAL(stats.collisions, 1)
+  TEST_EQUAL(stats.repaired, 1)
+  TEST_EQUAL(candidates.size(), 1)
+  TEST_EQUAL(synthetic.size(), 1)
+  ABORT_IF(synthetic.size() != 1)
+  RNaseDigestion t1;
+  t1.setEnzyme("RNase_T1");
+  for (const auto& [sequence, oligo] : candidates)
+  {
+    TEST_EQUAL(sequence[3]->getCode(), "G")
+    ABORT_IF(oligo.sequence_evidence.size() != 1)
+    const auto& evidence = oligo.sequence_evidence.front();
+    TEST_EQUAL(evidence.accession, synthetic.front().accession)
+    const auto actual_parent = NASequence::fromString(synthetic.front().sequence);
+    TEST_TRUE(t1.getFragmentPositions(actual_parent) == t1.getFragmentPositions(contextual_parent))
+    TEST_EQUAL(actual_parent.getSubsequence(1, 4), sequence)
+    TEST_TRUE(evidence.accession.ends_with("source_DECOY"))
+    TEST_EQUAL(*evidence.start, 1)
+    TEST_EQUAL(*evidence.end, 4)
+    TEST_EQUAL(evidence.before, 'G')
+    TEST_EQUAL(evidence.after, 'U')
+  }
+  TEST_EXCEPTION(Exception::IllegalArgument, tool.registerDecoyOligo_(candidates, synthetic, contextual_source,
+    contextual_parent, contextual_parent, {contextual_product, {6, 4}}, contextual_targets, 0, "no cleavage", stats))
+}
+END_SECTION
+
+START_SECTION(([EXTRA] digest repair policy defaults and explicit INI replay))
+{
+  std::string mzml, fasta, output, legacy, repaired, ini;
+  NEW_TMP_FILE(mzml)
+  NEW_TMP_FILE(fasta)
+  NEW_TMP_FILE(output)
+  NEW_TMP_FILE(legacy)
+  NEW_TMP_FILE(repaired)
+  NEW_TMP_FILE(ini)
+  mzml += ".mzML";
+  fasta += ".fasta";
+  output += ".mzTab";
+  legacy += ".idparquet";
+  repaired += ".idparquet";
+  ini += ".ini";
+
+  std::ofstream(fasta) << ">DECOY_A_early\nACGUAC\n>TARGET_Z_late\nACGUAC\n";
+  const auto sequence = NASequence::fromString("ACGUAC");
+  NucleicAcidSpectrumGenerator generator;
+  MSSpectrum spectrum;
+  generator.getSpectrum(spectrum, sequence, -1, -2);
+  spectrum.setMSLevel(2);
+  spectrum.setNativeID("scan=1");
+  spectrum.setRT(20);
+  Precursor precursor;
+  precursor.setMZ(sequence.getMonoWeight(NASequence::Full, -2) / 2);
+  precursor.setCharge(2);
+  spectrum.setPrecursors({precursor});
+  MSExperiment exp;
+  exp.addSpectrum(spectrum);
+  FileHandler().storeExperiment(mzml, exp, {FileTypes::MZML});
+
+  const std::string option = "-fdr:max_decoy_reshuffle_attempts";
+  const std::string policy = "digestion:max_decoy_reshuffle_attempts";
+  std::vector<std::string> fresh{"-in", mzml, "-database", fasta, "-out", output,
+    "-oligo:enzyme", "no cleavage", "-fdr:decoy_pattern", "DECOY_", "-threads", "1",
+    "-digest_out", legacy};
+  TEST_EQUAL(runSearch(fresh), 0)
+  IdentificationData legacy_data;
+  FileHandler().loadIdentifications(legacy, legacy_data, {FileTypes::IDPARQUET});
+  ABORT_IF(legacy_data.getRuns().size() != 1)
+  const auto legacy_matches = matchesOf(legacy_data);
+  TEST_EQUAL(legacy_matches.size(), 1)
+  ABORT_IF(legacy_matches.empty())
+  TEST_EQUAL(legacy_matches.front()->sequence_evidence.size(), 2)
+  TEST_FALSE(legacy_data.getRuns().front().getSettings().search.metaValueExists(policy))
+  TEST_EQUAL(runSearch({"-write_ini", ini}), 0)
+  const std::vector<std::string> replay{"-ini", ini, "-in", mzml, "-digest", legacy,
+    "-out", output, "-threads", "1"};
+  TEST_EQUAL(runSearch(replay), 0)
+
+  fresh.back() = repaired;
+  fresh.insert(fresh.end(), {option, "8"});
+  TEST_EQUAL(runSearch(fresh), 0)
+  IdentificationData repaired_data;
+  FileHandler().loadIdentifications(repaired, repaired_data, {FileTypes::IDPARQUET});
+  ABORT_IF(repaired_data.getRuns().size() != 1)
+  const auto& repaired_run = repaired_data.getRuns().front();
+  TEST_EQUAL(matchesOf(repaired_data).size(), 2)
+  ABORT_IF(!repaired_run.getDatabaseSequences())
+  TEST_EQUAL(repaired_run.getDatabaseSequences()->size(), 3)
+  const auto& search = repaired_run.getSettings().search;
+  ABORT_IF(!search.metaValueExists(policy))
+  TEST_TRUE(search.getMetaValue(policy).valueType() == DataValue::INT_VALUE)
+  TEST_EQUAL(static_cast<Int>(search.getMetaValue(policy)), 8)
+
+  auto mismatched = replay;
+  mismatched.insert(mismatched.end(), {option, "8"});
+  TEST_EQUAL(runSearch(mismatched), 6)
+  auto matching = replay;
+  matching[5] = repaired;
+  TEST_EQUAL(runSearch(matching), 6)
+  matching.insert(matching.end(), {option, "8"});
+  TEST_EQUAL(runSearch(matching), 0)
+
+  // Unspecific cleavage products overlap, so repair is rejected before a digest is written.
+  std::string unspecific_digest;
+  NEW_TMP_FILE(unspecific_digest)
+  unspecific_digest += ".idparquet";
+  TEST_EQUAL(runSearch({"-in", mzml, "-database", fasta, "-out", output, "-oligo:enzyme", "unspecific cleavage",
+    "-fdr:decoy_pattern", "DECOY_", "-threads", "1", "-digest_out", unspecific_digest, option, "8"}), 6)
+  TEST_FALSE(File::exists(unspecific_digest))
+}
+END_SECTION
 
 END_TEST

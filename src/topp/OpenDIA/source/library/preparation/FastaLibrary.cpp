@@ -516,6 +516,29 @@ namespace OpenMS::OpenDIA::Preparation
     return pairs;
   }
 
+  std::vector<std::uint32_t> selectPanelPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie,
+                                              const std::vector<bool>& eligible, std::size_t keep)
+  {
+    if (eligible.size() != statistic.size() || tie.size() != statistic.size())
+      invalid("selectPanelPairs: one statistic, tie and eligibility per pair", std::to_string(statistic.size()));
+    std::vector<std::uint32_t> pairs;
+    for (std::uint32_t k = 0; k < statistic.size(); ++k)
+      if (eligible[k]) pairs.push_back(k);
+    const auto better = [&](std::uint32_t a, std::uint32_t b)
+    {
+      if (statistic[a] != statistic[b]) return statistic[a] > statistic[b];
+      if (tie[a] != tie[b]) return tie[a] < tie[b];
+      return a < b;
+    };
+    if (pairs.size() > keep)
+    {
+      std::nth_element(pairs.begin(), pairs.begin() + static_cast<std::ptrdiff_t>(keep), pairs.end(), better);
+      pairs.resize(keep);
+    }
+    std::sort(pairs.begin(), pairs.end());
+    return pairs;
+  }
+
   std::vector<double> pooledStatistic(const std::vector<double>& statistic, const std::vector<std::string>& sequence,
                                       const std::vector<std::vector<std::string>>& proteins, double protein_weight)
   {
@@ -817,13 +840,21 @@ namespace OpenMS::OpenDIA::Preparation
     return it == meta.end() ? 0 : static_cast<std::size_t>(std::stoull(it->second));
   }
 
+  bool panelFragmentsOk(std::size_t fragments_available, const FragmentOptions& fragments)
+  {
+    // The final library keeps the top `count` (writeFinalLibrary), and drops a pair below max(1, min_count).
+    const std::size_t final_fragments = std::min(fragments_available, fragments.count);
+    return std::min(final_fragments, PANEL_FRAGMENTS) >= PANEL_MIN_FRAGMENTS &&
+           final_fragments >= std::max<std::size_t>(1, fragments.min_count);
+  }
+
   FinalLibraryStats writeFinalLibrary(const std::string& survey, const std::function<bool(std::size_t)>& keep,
                                       const PredictionSettings& settings, const FragmentOptions& fragments, const std::string& path,
                                       const std::string& search_path, const std::vector<std::pair<std::string, std::string>>& metadata,
-                                      const Log& log)
+                                      const Log& log, const std::function<bool(std::size_t)>& is_panel)
   {
 #ifndef WITH_ONNX
-    (void)survey; (void)keep; (void)settings; (void)fragments; (void)path; (void)search_path; (void)metadata; (void)log;
+    (void)survey; (void)keep; (void)settings; (void)fragments; (void)path; (void)search_path; (void)metadata; (void)log; (void)is_panel;
     needsOnnx();
 #else
     if (fragments.count < 1 || fragments.count > 99) invalid("Library fragments per precursor must be in 1-99", std::to_string(fragments.count));
@@ -838,9 +869,11 @@ namespace OpenMS::OpenDIA::Preparation
       const std::function<bool(std::size_t)>& keep;
       const std::size_t lead;
       const std::size_t ions;  ///< Fragments per precursor in the survey library plus the side file (at most).
+      const std::function<bool(std::size_t)>& is_panel;  ///< Panel pairs given by the caller (else the lead).
       std::vector<Record> records;
       std::size_t last = SIZE_MAX, seen = 0;
-      Collector(const std::function<bool(std::size_t)>& k, std::size_t l, std::size_t n) : keep(k), lead(l), ions(n) {}
+      Collector(const std::function<bool(std::size_t)>& k, std::size_t l, std::size_t n, const std::function<bool(std::size_t)>& p)
+        : keep(k), lead(l), ions(n), is_panel(p) {}
       void reset() override { records.clear(); last = SIZE_MAX; seen = 0; }
       bool kept = false;
       void fragment(const FragmentView& f, const PrecursorView& c) override
@@ -851,7 +884,8 @@ namespace OpenMS::OpenDIA::Preparation
         if (id != last)
         {
           last = id;
-          const bool panel = seen++ < lead;
+          const bool lead_panel = seen++ < lead;
+          const bool panel = is_panel ? is_panel(id / 2) : lead_panel;
           kept = keep(id / 2);
           if (!kept) return;
           Record rec;
@@ -872,7 +906,7 @@ namespace OpenMS::OpenDIA::Preparation
         records.back().ions.push_back({f.product_mz, static_cast<float>(f.library_intensity), f.fragment_nr, f.fragment_charge,
                                        f.fragment_type.front()});
       }
-    } collector(keep, lead, surveyFragments(fragments));
+    } collector(keep, lead, surveyFragments(fragments), is_panel);
     // The decoy flag is implied by the ID (odd = decoy).
     visitParquetLibrary(survey, collector);
     // The fragments past the searched ones, from the side file, after those of the survey library (same order as predicted).
@@ -889,6 +923,21 @@ namespace OpenMS::OpenDIA::Preparation
       if (f.type != 'b' && f.type != 'y') invalid("FASTA survey fragment store type must be b or y", std::string(1, f.type));
       collector.records[record_of[f.precursor]].ions.push_back({f.product_mz, static_cast<float>(f.intensity), f.ordinal, f.charge, f.type});
     });
+    if (is_panel)
+    {
+      // A caller panel pair is a panel pair only if both members keep >= PANEL_MIN_FRAGMENTS final fragments (the
+      // calibration skips the others, and a member below min_count would leave the panel).
+      for (auto& rec : collector.records)
+      {
+        if (!rec.panel) continue;
+        const std::size_t partner = rec.id ^ 1u;
+        const bool ok = partner < record_of.size() && record_of[partner] != UINT32_MAX && panelFragmentsOk(rec.ions.size(), fragments) &&
+                        panelFragmentsOk(collector.records[record_of[partner]].ions.size(), fragments);
+        if (!ok) rec.panel = false;
+      }
+      for (auto& rec : collector.records)
+        if (rec.panel && !collector.records[record_of[rec.id ^ 1u]].panel) rec.panel = false;
+    }
     return writeFinal(collector.records, false, settings, fragments, path, search_path, metadata, log, start);
 #endif
   }

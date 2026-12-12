@@ -44,6 +44,10 @@
 #include "RNADeisotoper.h"
 #include "RNAPrecursorCorrector.h"
 #include <OpenMS/CHEMISTRY/NASequence.h>
+#include <OpenMS/CHEMISTRY/DecoyGenerator.h>
+#include <OpenMS/CONCEPT/HashUtils.h>
+
+#include <optional>
 
 // preprocessing and filtering of spectra
 #include <OpenMS/PROCESSING/FILTERING/ThresholdMower.h>
@@ -116,6 +120,11 @@ When using @p digest, search tolerances and modifications in the output describe
 the current run while database and digestion provenance remain from the cache.
 LFQ targets use a finite intensity-weighted retention time, falling back to the
 median of finite observations when no valid positive intensity weights exist.
+
+Optional @p fdr:max_decoy_reshuffle_attempts repairs digested decoys that share an oligo with a target.
+Repairs preserve composition and cleavage positions and record the actual synthetic parent.
+The default of zero keeps shared products. A cached digest without a recorded repair policy
+is treated as a zero-attempt digest. Use the same attempt limit as the producer when replaying a repaired digest.
 
 <B>The command line parameters of this tool are:</B>
 @verbinclude TOPP_NucleicAcidSearchEngine.cli
@@ -341,6 +350,9 @@ protected:
     setMaxFloat_("report:require_coverage", 1.0);
 
     registerTOPPSubsection_("fdr", "False Discovery Rate options");
+    registerIntOption_("fdr:max_decoy_reshuffle_attempts", "<num>", 0,
+                       "Maximum attempts to repair a shared target/decoy digestion product while preserving composition and cleavage. Zero leaves shared products unchanged. A cached digest requires the attempt limit used to generate it.", false, true);
+    setMinInt_("fdr:max_decoy_reshuffle_attempts", 0);
     registerStringOption_("fdr:decoy_pattern", "<string>", "", "std::string used as part of the accession to annotate decoy sequences (e.g. 'DECOY_'). Leave empty to skip the FDR/q-value calculation.", false);
     registerDoubleOption_("fdr:cutoff", "<value>", 1.0, "Cut-off for FDR filtering; search hits with higher q-values will be removed", false);
     setMinFloat_("fdr:cutoff", 0.0);
@@ -466,6 +478,120 @@ protected:
       }
     }
     return count;
+  }
+
+  /// @brief Add a digestion product of a database sequence to the candidate of its oligo.
+  ///
+  /// @p rna is the sequence of @p entry without the modifications of the search; the neighbors of the occurrence
+  /// are taken from it.
+  static void addDigestedOligo_(map<NASequence, RNaseDigestion::DigestedOligo>& candidates,
+                                const IdentificationData::DatabaseSequence& entry, const NASequence& rna,
+                                const RNaseDigestion::DigestionProduct& product)
+  {
+    auto [it, inserted] = candidates.try_emplace(product.fragment);
+    if (inserted) it->second.sequence = product.fragment;
+    // the evidence describes the database sequence, without the modifications of the search
+    it->second.addEvidence(entry, rna, product.position);
+  }
+
+  /// @brief Decoy products that are also target oligos, and how many of them were repaired.
+  struct DecoyRepairStats
+  {
+    Size collisions = 0;
+    Size repaired = 0;
+  };
+
+  /// @brief Find a composition- and cleavage-preserving permutation of a decoy product that is not a target oligo.
+  /// With a parent, the permutation placed at @p start must also keep the parent's cleavage positions.
+  std::optional<NASequence> reshuffleDecoyProduct_(const NASequence& product,
+                                                   const set<NASequence>& target_oligos,
+                                                   Size max_attempts,
+                                                   const std::string& rnase = "no cleavage",
+                                                   const NASequence& parent = NASequence(),
+                                                   Size start = 0) const
+  {
+    RNaseDigestion digestor;
+    digestor.setEnzyme(rnase);
+    const auto original_cuts = parent.empty() ? vector<pair<Size, Size>>() : digestor.getFragmentPositions(parent);
+    DecoyGenerator generator;
+    for (Size attempt = 1; attempt <= max_attempts; ++attempt)
+    {
+      // shufflePeptides mixes each product's sequence into the seed, so the attempt number is enough.
+      generator.setSeed(attempt);
+      const auto candidate = generator.shufflePeptides(product, rnase, 1, 1.0);
+      if (target_oligos.count(candidate)) continue;
+      if (!parent.empty())
+      {
+        NASequence synthetic = parent;
+        for (Size i = 0; i < candidate.size(); ++i) synthetic[start + i] = candidate[i];
+        if (digestor.getFragmentPositions(synthetic) != original_cuts) continue;
+      }
+      return candidate;
+    }
+    return std::nullopt;
+  }
+
+  /// @brief Add a decoy product of a database sequence for opt-in repair.
+  ///
+  /// A product that is also a target oligo is replaced by a permutation, with its evidence in a synthetic database
+  /// sequence that contains it (appended to @p synthetic_entries, once per accession). If no permutation is found,
+  /// the product stays shared, as without repair.
+  ///
+  /// @param[in] rna The sequence of @p entry without the modifications of the search (for the neighbors)
+  /// @param[in] parent The digested sequence: @p rna with the fixed internal modifications
+  void registerDecoyOligo_(map<NASequence, RNaseDigestion::DigestedOligo>& candidates,
+                           vector<IdentificationData::DatabaseSequence>& synthetic_entries,
+                           const IdentificationData::DatabaseSequence& entry,
+                           const NASequence& rna, const NASequence& parent,
+                           const RNaseDigestion::DigestionProduct& product,
+                           const set<NASequence>& target_oligos,
+                           Size max_attempts, const std::string& rnase,
+                           DecoyRepairStats& stats) const
+  {
+    const auto& [start, length] = product.position;
+    if (start > parent.size() || length > parent.size() - start || length != product.fragment.size() || length == 0 ||
+        rna.size() != parent.size())
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "Digestion product coordinates must match a non-empty parent region.");
+    }
+    if (!target_oligos.count(product.fragment))
+    {
+      addDigestedOligo_(candidates, entry, rna, product);
+      return;
+    }
+    ++stats.collisions;
+    // Include the cleavage-sensitive modifications enumerated in this product.
+    NASequence synthetic_parent = parent;
+    for (Size i = 0; i < length; ++i) synthetic_parent[start + i] = product.fragment[i];
+    const auto repaired = reshuffleDecoyProduct_(product.fragment, target_oligos, max_attempts, rnase,
+                                                 synthetic_parent, start);
+    if (!repaired)
+    {
+      addDigestedOligo_(candidates, entry, rna, product);
+      return;
+    }
+    ++stats.repaired;
+    for (Size i = 0; i < length; ++i) synthetic_parent[start + i] = (*repaired)[i];
+    IdentificationData::DatabaseSequence synthetic = entry;
+    const std::string& source_accession = entry.accession;
+    // Preserve both source prefix and suffix decoy naming conventions.
+    synthetic.accession += "__NASE_reshuffled_" + std::to_string(start) + "_" + std::to_string(length) +
+      "_" + std::to_string(fnv1a_hash_string(synthetic_parent.toString())) + "__" + source_accession;
+    synthetic.sequence = synthetic_parent.toString();
+    synthetic.description += " [NASE opt-in cleavage-preserving reshuffle of " + source_accession + "]";
+    synthetic.setMetaValue("reshuffled_decoy", "true");
+    synthetic.setMetaValue("source_parent_accession", source_accession);
+    synthetic.setMetaValue("source_parent_start", static_cast<Int64>(start));
+    synthetic.setMetaValue("source_parent_length", static_cast<Int64>(length));
+    synthetic.setMetaValue("decoy_reshuffle_protocol", "cleavage_preserving_portable_v1");
+    // The synthetic sequence only differs within the product, so its neighbors are those of the source.
+    addDigestedOligo_(candidates, synthetic, rna, {*repaired, product.position});
+    if (std::none_of(synthetic_entries.begin(), synthetic_entries.end(),
+                     [&](const auto& known) { return known.accession == synthetic.accession; }))
+    {
+      synthetic_entries.push_back(std::move(synthetic));
+    }
   }
 
   // check for minimum and maximum size
@@ -1675,12 +1801,25 @@ protected:
     parameters.variable_modifications.assign(search_param.variable_mods.begin(), search_param.variable_mods.end());
     parameters.setMetaValue("rna_min_length", static_cast<unsigned int>(search_param.min_length));
     parameters.setMetaValue("rna_max_length", static_cast<unsigned int>(search_param.max_length));
+    // The decoy repair policy belongs to the digestion; a cached digest must have been made with the same one.
+    constexpr const char* repair_policy_key = "digestion:max_decoy_reshuffle_attempts";
+    const Int repair_attempts = getIntOption_("fdr:max_decoy_reshuffle_attempts");
+    if (repair_attempts > 0)
+    {
+      parameters.setMetaValue(repair_policy_key, repair_attempts);
+    }
     result_run.setSettings(settings);
 
     // get digested sequences:
     std::string decoy_pattern = getStringOption_("fdr:decoy_pattern");
     if (in_digest.empty()) // new digestion
     {
+      if (repair_attempts > 0 && enzyme_name == EnzymaticDigestion::UnspecificCleavage)
+      {
+        OPENMS_LOG_ERROR << "Decoy repair (fdr:max_decoy_reshuffle_attempts) needs a specific RNase: products of '"
+                         << enzyme_name << "' overlap and cannot be reshuffled.\n";
+        return ILLEGAL_PARAMETERS;
+      }
       search_param.database = in_db;
       search_param.missed_cleavages = getIntOption_("oligo:missed_cleavages");
       search_param.digestion_enzyme = configured_enzyme;
@@ -1716,23 +1855,68 @@ protected:
       }
       // one candidate per oligo, with its occurrences in the database sequences (as RNaseDigestion::digest for a run)
       map<NASequence, RNaseDigestion::DigestedOligo> candidates;
+      // Defer decoys only for opt-in repair, until all targets have been added.
+      struct DecoyProducts
+      {
+        const IdentificationData::DatabaseSequence* entry;
+        NASequence rna;
+        NASequence parent;
+        vector<RNaseDigestion::DigestionProduct> products;
+      };
+      vector<DecoyProducts> deferred_decoys;
       if (result_run.getDatabaseSequences())
       {
         for (const auto& entry : *result_run.getDatabaseSequences())
         {
-          const NASequence rna = NASequence::fromString(entry.sequence);
+          NASequence rna = NASequence::fromString(entry.sequence);
           NASequence parent = rna;
           ModifiedNASequenceGenerator::applyFixedModifications(internal_fixed, parent);
           vector<RNaseDigestion::DigestionProduct> products;
           digestor.digestWithCleavageSensitiveMods(parent, cleavage_sensitive_groups,
             max_variable_mods_per_oligo, products, min_oligo_length, max_oligo_length);
+          if (repair_attempts > 0 && entry.target_decoy == IdentificationData::TargetDecoy::DECOY)
+          {
+            deferred_decoys.push_back({&entry, std::move(rna), std::move(parent), std::move(products)});
+            continue;
+          }
           for (const auto& product : products)
           {
-            auto [it, inserted] = candidates.try_emplace(product.fragment);
-            if (inserted) it->second.sequence = product.fragment;
-            // the evidence describes the database sequence, without the modifications of the search
-            it->second.addEvidence(entry, rna, product.position);
+            addDigestedOligo_(candidates, entry, rna, product);
           }
+        }
+      }
+
+      if (!deferred_decoys.empty())
+      {
+        set<NASequence> target_oligos;
+        for (const auto& [sequence, candidate] : candidates)
+        {
+          target_oligos.insert(sequence);
+        }
+        vector<IdentificationData::DatabaseSequence> synthetic_entries;
+        DecoyRepairStats repair_stats;
+        for (const auto& [entry, rna, parent, products] : deferred_decoys)
+        {
+          for (const auto& product : products)
+          {
+            registerDecoyOligo_(candidates, synthetic_entries, *entry, rna, parent, product, target_oligos,
+                                repair_attempts, digestor.getEnzymeName(), repair_stats);
+          }
+        }
+        deferred_decoys.clear(); // refers to the database sequences of the run, which change next
+        if (!synthetic_entries.empty())
+        {
+          // the synthetic sequences of repaired decoys follow those of the database
+          auto entries = *result_run.getDatabaseSequences();
+          entries.insert(entries.end(), std::make_move_iterator(synthetic_entries.begin()),
+                         std::make_move_iterator(synthetic_entries.end()));
+          result_run.setDatabaseSequences(std::move(entries));
+        }
+        if (repair_stats.collisions)
+        {
+          OPENMS_LOG_INFO << "Decoy oligo collisions: " << repair_stats.collisions << "; repaired: "
+                          << repair_stats.repaired << "; retained as shared: "
+                          << repair_stats.collisions - repair_stats.repaired << ".\n";
         }
       }
       digest.reserve(candidates.size());
@@ -1783,13 +1967,28 @@ protected:
       if (catalog.getRuns().size() != 1 || catalog.getRuns().front().getMoleculeKind() != IdentificationData::MoleculeKind::OLIGONUCLEOTIDE)
         throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Digest input requires one oligonucleotide catalog run");
       const auto& catalog_run = catalog.getRuns().front();
+      const auto& digestion = catalog_run.getSettings().search;
+      // The digest owns the decoy repair policy. A digest without one has zero attempts.
+      if (digestion.metaValueExists(repair_policy_key))
+      {
+        const auto& value = digestion.getMetaValue(repair_policy_key);
+        if (value.valueType() != DataValue::INT_VALUE || static_cast<Int64>(value) != repair_attempts)
+        {
+          OPENMS_LOG_ERROR << "Decoy reshuffle attempt limit does not match the cached digest. Generate a fresh digest to change it.\n";
+          return ILLEGAL_PARAMETERS;
+        }
+      }
+      else if (repair_attempts > 0)
+      {
+        OPENMS_LOG_ERROR << "The cached digest has zero decoy reshuffle attempts. Generate a fresh digest to enable repair.\n";
+        return ILLEGAL_PARAMETERS;
+      }
       // the databases in the same order, so that the evidence of the candidates refers to them
       for (const auto& database : catalog_run.getDatabases())
         result_run.addDatabase(database);
       result_run.setDatabaseSequences(catalog_run.getDatabaseSequences());
       // the digestion settings (missed cleavages, enzyme, oligo lengths) come with the digest; tolerances and
       // modifications are those of this search
-      const auto& digestion = catalog_run.getSettings().search;
       parameters.missed_cleavages = digestion.missed_cleavages;
       parameters.enzyme_term_specificity = digestion.enzyme_term_specificity;
       for (const char* key : {"rna_enzyme", "rna_min_length", "rna_max_length"})

@@ -10,6 +10,7 @@
 #include <OpenMS/FORMAT/Bzip2Ifstream.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <cstdlib>
 
 // The header stores the bzip2 handle as void* (BZFILE is `typedef void BZFILE`)
@@ -23,7 +24,7 @@ namespace OpenMS
   Bzip2Ifstream::Bzip2Ifstream(const char * filename) :
     n_buffer_(0), stream_at_end_(false)
   {
-    file_ = fopen(filename, "rb");       //read binary: always open in binary mode because windows and mac open in text mode
+    file_ = PathUtils::fopen(filename, "rb");       //read binary: always open in binary mode because windows and mac open in text mode
 
     //aborting, ahhh!
     if (!file_)
@@ -90,7 +91,7 @@ namespace OpenMS
   void Bzip2Ifstream::open(const char * filename)
   {
     close();
-    file_ = fopen(filename, "rb");       //read binary: always open in binary mode because windows and mac open in text mode
+    file_ = PathUtils::fopen(filename, "rb");       //read binary: always open in binary mode because windows and mac open in text mode
 
     //aborting, ahhh!
     if (!file_)

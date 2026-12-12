@@ -10,6 +10,7 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <array>
@@ -228,7 +229,7 @@ namespace OpenMS
       {
         throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
       }
-      in_.open(path, std::ios::binary);
+      in_.open(to_path(path), std::ios::binary);
       if (!in_.is_open())
       {
         throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
@@ -556,7 +557,7 @@ namespace OpenMS
     {
       try
       {
-        std::ifstream f(path, std::ios::binary);
+        std::ifstream f(to_path(path), std::ios::binary);
         if (!f) return false;
         std::array<char, 8> sig{};
         if (!f.read(sig.data(), static_cast<std::streamsize>(sig.size()))) return false;

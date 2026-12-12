@@ -21,9 +21,14 @@
 #include <OpenMS/KERNEL/FeatureMap.h>
 ///////////////////////////
 
+#include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/DataProcessing.h>
+#include <OpenMS/METADATA/SourceFile.h>
+#include <OpenMS/SYSTEM/File.h>
+
+#include <fstream>
 
 using namespace OpenMS;
 using namespace std;
@@ -1200,6 +1205,56 @@ START_SECTION((Size eraseUnassignedIdentifications()))
   TEST_TRUE(map.getUnassignedIdentifications().empty())
   TEST_EQUAL(map[1].getLinkedIdentifications(map.getIdentificationData())[0].matches.size(), 1)
   map.getIdentificationData().validate();
+}
+END_SECTION
+
+START_SECTION((void setPrimaryMSRunPath(const StringList& s, MSExperiment& e)))
+{
+  // The mzML's own recorded primary run (its sourceFile) must be preferred over
+  // the caller's fallback list when that run is actually present on disk and
+  // names the same file as the fallback.
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzML");
+  { std::ofstream os(tmp.c_str()); os << "dummy mzML content"; }
+  const std::string abs_path = File::absolutePath(tmp);
+  const std::string dir = File::path(abs_path);
+  const std::string filename = File::basename(abs_path);
+
+  SourceFile sf;
+  sf.setPathToFile(File::toFileURI(dir));
+  sf.setNameOfFile(filename);
+  MSExperiment exp;
+  exp.setSourceFiles(std::vector<SourceFile>{sf});
+
+  // the fallback must name the same file as the recorded run for it to be preferred
+  ConsensusMap cm2;
+  cm2.setPrimaryMSRunPath(StringList({filename}), exp);
+  StringList result;
+  cm2.getPrimaryMSRunPath(result);
+  TEST_EQUAL(result.size(), 1)
+  TEST_EQUAL(result.size() > 0 && result[0] == abs_path, true)
+
+  // if the recorded run does not exist on disk, the fallback is used, as before
+  SourceFile missing_sf;
+  missing_sf.setPathToFile(File::toFileURI(dir));
+  missing_sf.setNameOfFile("does_not_exist.mzML");
+  MSExperiment exp_missing;
+  exp_missing.setSourceFiles(std::vector<SourceFile>{missing_sf});
+
+  ConsensusMap cm3;
+  cm3.setPrimaryMSRunPath(StringList({"fallback.mzML"}), exp_missing);
+  StringList result_missing;
+  cm3.getPrimaryMSRunPath(result_missing);
+  TEST_EQUAL(result_missing == StringList({"fallback.mzML"}), true)
+
+  // if the recorded run exists but names a different file than the fallback,
+  // the fallback is kept -- tools that match runs by name (e.g. IDMapper)
+  // must keep seeing the name they already expect, not an unrelated one
+  ConsensusMap cm4;
+  cm4.setPrimaryMSRunPath(StringList({"other_name.mzML"}), exp);
+  StringList result_other_name;
+  cm4.getPrimaryMSRunPath(result_other_name);
+  TEST_EQUAL(result_other_name == StringList({"other_name.mzML"}), true)
 }
 END_SECTION
 

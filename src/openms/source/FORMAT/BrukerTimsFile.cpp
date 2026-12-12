@@ -1633,6 +1633,53 @@ namespace OpenMS
       return precursors;
     }
 
+    // Moves the m/z the acquisition software measured for each DDA precursor (MonoisotopicMz, LargestPeakMz) from the
+    // acquisition calibration @p acquisition into the calibration @p state of the peaks (Config::calibration_state_precursors):
+    // m/z * state(t) / acquisition(t) at its TOF index t in its Parent frame (else the first PASEF frame of the precursor
+    // that the handle has, for all its rows; a precursor without any is left alone, as the loader drops it). The
+    // ratio changes slowly with t, so the integer index of inverse_convert() is enough (rounding error about 1e-3 ppm at
+    // most up to m/z 2500, also where a state extrapolates steeply, and 0.02 ppm at m/z 100 with a state that moves
+    // m/z 100 by 1,200 ppm); converting the index back
+    // instead would round the m/z to the TOF grid (several ppm). The isolation m/z, a setting of the quadrupole, and
+    // the windows without a precursor keep their stored values.
+    void moveIntoCalibrationState(std::vector<DDAPrecursorInfo>& precursors, Tof2MzConverter& acquisition, TimsDataHandle& handle)
+    {
+      Tof2MzConverter& state = *handle.tof2mz_converter;
+      // the first PASEF frame of each precursor that the handle has (readDDAPrecursors() orders the rows by frame)
+      std::map<int, uint32_t> first_frame;
+      for (const DDAPrecursorInfo& precursor : precursors)
+      {
+        if (precursor.has_precursor && handle.has_frame(precursor.frame_id)) first_frame.emplace(precursor.precursor_id, precursor.frame_id);
+      }
+      for (DDAPrecursorInfo& precursor : precursors)
+      {
+        if (!precursor.has_precursor) continue;
+        uint32_t frame = 0;
+        if (precursor.parent_frame > 0 && handle.has_frame(static_cast<uint32_t>(precursor.parent_frame)))
+        {
+          frame = static_cast<uint32_t>(precursor.parent_frame);
+        }
+        else if (const auto first = first_frame.find(precursor.precursor_id); first != first_frame.end())
+        {
+          frame = first->second;
+        }
+        else
+        {
+          continue;
+        }
+        for (double* mz : {&precursor.monoisotopic_mz, &precursor.largest_peak_mz})
+        {
+          if (!(std::isfinite(*mz) && *mz > 0.0)) continue;
+          uint32_t tof = 0;
+          acquisition.inverse_convert(frame, &tof, mz, 1);
+          double acquisition_mz = 0.0, state_mz = 0.0;
+          acquisition.convert(frame, &acquisition_mz, &tof, 1);
+          state.convert(frame, &state_mz, &tof, 1);
+          *mz *= state_mz / acquisition_mz;
+        }
+      }
+    }
+
     // Frame count info for progress reporting
     struct FrameCounts
     {
@@ -1770,7 +1817,7 @@ namespace OpenMS
         const std::filesystem::path entry_path = to_path(entry);
         if (entry_path.parent_path().extension() != ".d") continue;
         if (std::find(entry_path.begin(), entry_path.end(), std::filesystem::path("__MACOSX")) != entry_path.end()) continue;
-        note(entry_path.filename().string());
+        note(from_path(entry_path.filename()));
       }
     }
     // TDF takes precedence over TSF, as in tryCreateMzCalibrationConverter() (keep the two in sync)
@@ -2034,7 +2081,7 @@ namespace OpenMS
       }
       std::error_code ec;
       if (dir.extension() == ".d"
-          && (std::filesystem::exists(dir / db_name, ec) || std::filesystem::exists(dir / (db_name + "_bin"), ec)))
+          && (std::filesystem::exists(dir / to_path(db_name), ec) || std::filesystem::exists(dir / to_path(db_name + "_bin"), ec)))
       {
         it.disable_recursion_pending();
         if (it.depth() < found_depth || (it.depth() == found_depth && dir < found))
@@ -2049,7 +2096,7 @@ namespace OpenMS
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         path, "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf");
     }
-    unpacked->d_path = found.string();
+    unpacked->d_path = from_path(found);
     return unpacked;
   }
 
@@ -2074,8 +2121,199 @@ namespace OpenMS
   static const char* const BRUKER_SDK_ATTRIBUTION =
     "This software uses Software software. Copyright \xC2\xA9 2019 by Bruker Daltonik GmbH. All rights reserved.";
 
+  /// The calibration state of calibration.sqlite to apply (Config::calibration_state) and whether the Bruker SDK, which
+  /// applies the latest state, gives the same calibration
+  struct CalibrationStateChoice
+  {
+    uint32_t id = 0;            ///< CalibrationState Id; 0: the acquisition calibration
+    bool sdk_gives_it = true;   ///< false: the SDK must not be used
+    std::string description;    ///< what was requested, for the log
+    bool explicit_id = false;   ///< the Id was requested explicitly (N > 0): no fallback to the acquisition calibration
+    std::string source;         ///< CalibrationState.Source of the state (id > 0), e.g. "timsTOF" (online lock mass)
+    std::string label;          ///< the state applied (id > 0), e.g. "calibration state 2 (DataAnalysis)", for the output
+    std::string sdk_label = "Bruker SDK (acquisition calibration)"; ///< what the SDK applies, for the output
+  };
+
+  /// Records the calibration of m/z (@p mz) and 1/K0 (@p im) as the meta values bruker_mz_calibration and
+  /// bruker_im_calibration of @p settings (mzML keeps them as userParams of its run). An empty @p im (TSF data) removes
+  /// the 1/K0 value that settings of another run may hold; so is bruker_precursor_mz_calibration, which load() and
+  /// transform() set for data read as DDA data.
+  static void recordCalibration(ExperimentalSettings& settings, const std::string& mz, const std::string& im)
+  {
+    settings.removeMetaValue("bruker_precursor_mz_calibration");
+    settings.setMetaValue("bruker_mz_calibration", mz);
+    if (im.empty())
+    {
+      settings.removeMetaValue("bruker_im_calibration");
+    }
+    else
+    {
+      settings.setMetaValue("bruker_im_calibration", im);
+    }
+  }
+
+  /// Resolves Config::calibration_state @p requested for the .d directory @p d_path and logs the states of the run.
+  /// With @p requested = 0, calibration.sqlite is read only to tell whether the Bruker SDK, which applies the latest
+  /// state, gives the acquisition calibration as well (a run without states). @p requested is -1, 0 or an Id: the
+  /// overload for a Config below, the only caller, rejects other values.
+  /// @throws Exception::InvalidParameter for a state @p requested > 0 that cannot be applied: the run does not have it,
+  /// it has no frame calibrations, calibration.sqlite cannot be read, or calibration.sqlite-wal holds changes
+  static CalibrationStateChoice chooseCalibrationState(const std::string& d_path, int requested)
+  {
+    // an explicitly requested state that cannot be applied is an error, not a silent fallback
+    const auto not_applicable = [&d_path, requested](const std::string& reason)
+    {
+      return Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "calibration_state " + std::to_string(requested) + " requested, but " + reason
+        + " (calibration_state 0 selects the acquisition calibration)");
+    };
+    CalibrationStateChoice choice;
+    choice.explicit_id = requested > 0;
+    choice.description = requested == 0 ? "the acquisition calibration"
+                                        : requested == -1 ? "the latest calibration state"
+                                                          : "calibration state " + std::to_string(requested);
+    const std::filesystem::path file = to_path(d_path) / "calibration.sqlite";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec))
+    {
+      if (requested > 0) throw not_applicable("'" + d_path + "' has no calibration.sqlite");
+      return choice; // no states: the SDK gives the acquisition calibration as well
+    }
+    // until the states are read: the SDK applies the latest state, which may differ from what is requested
+    choice.sdk_gives_it = requested == -1;
+
+    // Changes in calibration.sqlite-wal cannot be read without writing to the .d directory: they could hold the latest state
+    if (calibrationSqliteWalNotEmpty(d_path))
+    {
+      const std::string reason = "calibration.sqlite-wal of '" + d_path + "' holds changes that are not merged into "
+                                 "calibration.sqlite, which cannot be read without writing to the .d directory (opening "
+                                 "and closing the run in Bruker software merges them)";
+      if (requested > 0) throw not_applicable(reason);
+      if (requested == -1)
+      {
+        OPENMS_LOG_WARN << "Calibration states: " << reason << "; using the acquisition calibration, unless the Bruker "
+                           "SDK is used, which applies the latest calibration state itself" << std::endl;
+      }
+      choice.sdk_label = "Bruker SDK (latest calibration state, if any)";
+      return choice; // 0: whether the run has states cannot be told either, so the SDK stays unused
+    }
+
+    struct State
+    {
+      uint32_t id;
+      std::string source, date_time;
+      bool has_frame_calibrators;
+    };
+    std::vector<State> states;
+    try
+    {
+      SQLite::Database db(calibrationSqliteUri(d_path), SQLite::OPEN_READONLY | SQLite::OPEN_URI);
+      SQLite::Statement q(db, "SELECT Id, Source, DateTime, HasFrameCalibrators FROM CalibrationState ORDER BY Id");
+      while (q.executeStep())
+      {
+        states.push_back({static_cast<uint32_t>(q.getColumn(0).getInt()), q.getColumn(1).getString(),
+                          q.getColumn(2).getString(), q.getColumn(3).getInt() != 0});
+      }
+    }
+    catch (const SQLite::Exception& e)
+    {
+      const std::string reason = "calibration.sqlite of '" + d_path + "' cannot be read (" + e.what() + ")";
+      if (requested > 0) throw not_applicable(reason);
+      if (requested == -1)
+      {
+        OPENMS_LOG_WARN << "Calibration states: " << reason << "; using the acquisition calibration, unless the Bruker "
+                           "SDK is used, which applies the latest calibration state itself" << std::endl;
+      }
+      choice.sdk_label = "Bruker SDK (latest calibration state, if any)";
+      return choice;
+    }
+
+    std::string listed;
+    for (const State& state : states)
+    {
+      listed += (listed.empty() ? "" : ", ") + std::to_string(state.id) + " (" + state.source + ", " + state.date_time + ")";
+    }
+    if (states.empty())
+    {
+      if (requested > 0) throw not_applicable("the calibration.sqlite of '" + d_path + "' has no calibration states");
+      choice.sdk_gives_it = true; // the SDK gives the acquisition calibration as well
+      return choice;
+    }
+    OPENMS_LOG_INFO << "Calibration states in calibration.sqlite: " << listed << std::endl;
+    const auto label = [](const State& state)
+    {
+      return "calibration state " + std::to_string(state.id) + " (" + state.source + ")";
+    };
+    choice.sdk_label = "Bruker SDK (latest " + label(states.back()) + ")";
+    if (requested == 0) return choice; // the run has states: the SDK would apply the latest one
+
+    const uint32_t latest = states.back().id;
+    const uint32_t id = requested == -1 ? latest : static_cast<uint32_t>(requested);
+    const auto chosen = std::find_if(states.begin(), states.end(), [id](const State& s) { return s.id == id; });
+    if (chosen == states.end())
+    {
+      throw not_applicable("the calibration states of '" + d_path + "' are: " + listed);
+    }
+    choice.sdk_gives_it = id == latest;
+    if (!chosen->has_frame_calibrators)
+    {
+      if (requested > 0)
+      {
+        throw not_applicable("calibration state " + std::to_string(id) + " has no frame calibrations "
+                             "(HasFrameCalibrators = 0), which OpenMS does not support");
+      }
+      OPENMS_LOG_WARN << "Calibration state " << id << " has no frame calibrations (HasFrameCalibrators = 0), which "
+                      << "OpenMS does not support; using the acquisition calibration (the Bruker SDK, if used, applies "
+                      << "this state)" << std::endl;
+      return choice;
+    }
+    choice.id = id;
+    choice.source = chosen->source;
+    choice.label = label(*chosen);
+    return choice;
+  }
+
+  /// chooseCalibrationState() for the tims_calibration_strategy of @p config: LINEAR reads no calibration state.
+  /// @throws Exception::InvalidParameter for a value below -1 or an explicit Id (N > 0) with LINEAR, and as
+  /// chooseCalibrationState()
+  static CalibrationStateChoice chooseCalibrationState(const std::string& d_path, const Config& config)
+  {
+    if (config.calibration_state < -1)
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "calibration_state must be -1 (latest), 0 (acquisition calibration) or a CalibrationState Id, not "
+        + std::to_string(config.calibration_state));
+    }
+    if (config.tims_calibration_strategy != Config::TimsCalibrationStrategy::LINEAR)
+    {
+      return chooseCalibrationState(d_path, config.calibration_state);
+    }
+    if (config.calibration_state > 0)
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "calibration_state " + std::to_string(config.calibration_state) + " has no effect with tims_calibration_strategy "
+        "LINEAR");
+    }
+    return CalibrationStateChoice();
+  }
+
+  /// The error for an explicitly requested calibration state @p state that cannot be used for @p axis ("m/z" or "1/K0"):
+  /// the warning of the converter factory before it gives the reason
+  static Exception::InvalidParameter stateNotUsable(const CalibrationStateChoice& state, const std::string& axis)
+  {
+    return Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+      "calibration_state " + std::to_string(state.id) + " requested, but calibration state " + std::to_string(state.id)
+      + " cannot be used for " + axis + " (the warning above gives the reason; calibration_state 0 selects the "
+      "acquisition calibration)");
+  }
+
+  /// Opens the TDF data in @p path with the converters @p config selects, and records the calibration of each axis in
+  /// @p settings, if given (recordCalibration()). @p mz_state_source, if given: set to the CalibrationState.Source of the
+  /// calibration state m/z uses, through OpenMS's model or the Bruker SDK ("unknown" if the SDK applies the latest state
+  /// of states that could not be read), else to "" (see precursorAcquisitionMz())
   static std::unique_ptr<TimsDataHandle> openTimsDataHandle(
-    const std::string& path, const Config& config = Config())
+    const std::string& path, const Config& config = Config(), ExperimentalSettings* settings = nullptr,
+    std::string* mz_state_source = nullptr)
   {
     BrukerTimsFile::checkDataFormat(path);
     // load() and transform() read TSF data without opentims; the functions that get here for it read DIA-PASEF data
@@ -2122,11 +2360,42 @@ namespace OpenMS
                       << std::endl;
     }
 
+    // the calibration state of calibration.sqlite that replaces the calibration tables of analysis.tdf
+    const CalibrationStateChoice state = chooseCalibrationState(path_string, config);
+    // the calibration of each axis, for the output: set where a converter replaces the linear one of step 1
+    const std::string linear = "acquisition (linear, GlobalMetadata)";
+    std::string mz_calibration = linear, im_calibration = linear;
+    const auto record = [&]
+    {
+      if (settings) recordCalibration(*settings, mz_calibration, im_calibration);
+    };
+    const auto set_mz_state_source = [mz_state_source](const std::string& source)
+    {
+      if (mz_state_source) *mz_state_source = source;
+    };
+    set_mz_state_source("");
+
     // m/z: use the MzCalibration table with per-frame temperature correction unless the
     // linear GlobalMetadata model was requested. An optional Bruker SDK (below) replaces it.
+    bool mz_state_unusable = false; // the state cannot be used for m/z
     if (strategy != Strategy::LINEAR)
     {
-      if (auto mz_converter = tryCreateMzCalibrationConverter(path_string))
+      std::unique_ptr<Tof2MzConverter> mz_converter;
+      if (state.id != 0)
+      {
+        mz_converter = tryCreateMzCalibrationConverter(path_string, state.id);
+        mz_state_unusable = !mz_converter;
+      }
+      if (mz_converter)
+      {
+        mz_calibration = state.label;
+        set_mz_state_source(state.source.empty() ? "unknown" : state.source);
+      }
+      else if ((mz_converter = tryCreateMzCalibrationConverter(path_string)))
+      {
+        mz_calibration = "acquisition (MzCalibration table)";
+      }
+      if (mz_converter)
       {
         handle->tof2mz_converter = std::move(mz_converter);
       }
@@ -2144,11 +2413,38 @@ namespace OpenMS
       std::string sdk_path = config.bruker_sdk_path;
       if (sdk_path.empty())
       {
-        const char* env = std::getenv("OPENMS_BRUKER_SDK_PATH");
-        if (env) sdk_path = env;
+        // as UTF-8: std::getenv() returns the ANSI code page on Windows
+        if (const std::optional<std::string> env = PathUtils::getEnv("OPENMS_BRUKER_SDK_PATH")) sdk_path = *env;
       }
 
-      if (!sdk_path.empty())
+      if (!sdk_path.empty() && !state.sdk_gives_it)
+      {
+        if (strategy == Strategy::BRUKER_SDK)
+        {
+          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "OpenMS opens the Bruker SDK with its latest calibration state only (through opentims, use_recalibrated_state "
+            "= 1), but calibration_state requests " + state.description + " (use the AUTO strategy, or calibration_state -1)");
+        }
+        const std::string not_used = "Bruker SDK not used: calibration_state requests " + state.description
+                                     + ", but the Bruker SDK applies only the latest calibration state or, opened without "
+                                     "it, the acquisition calibration, never an older state, and OpenMS opens it with the "
+                                     "latest state (through opentims, use_recalibrated_state = 1); m/z and 1/K0 come from "
+                                     "OpenMS's calibration models instead";
+        if (config.pressure_compensation != Config::PressureCompensation::NONE)
+        {
+          // checked on four MALDI runs: the TimsCalibration rows of their online lock mass states (Source timsTOF) equal
+          // the acquisition calibration with the SDK's per-frame pressure compensation
+          OPENMS_LOG_WARN << not_used << "; pressure compensation, which only the SDK applies, is not applied"
+                          << (state.source == "timsTOF" ? " (calibration state " + std::to_string(state.id) + ", an online "
+                              "lock mass state of timsControl, already contains the per-frame pressure compensation of 1/K0)"
+                              : std::string()) << std::endl;
+        }
+        else
+        {
+          OPENMS_LOG_WARN << not_used << std::endl;
+        }
+      }
+      else if (!sdk_path.empty())
       {
         try
         {
@@ -2162,6 +2458,11 @@ namespace OpenMS
                           << (pcs != NoPressureCompensation ? " (pressure_comp=on)" : "")
                           << " [" << sdk_path << "]" << std::endl;
           OPENMS_LOG_INFO << BRUKER_SDK_ATTRIBUTION << std::endl;
+          mz_calibration = im_calibration = state.sdk_label;
+          // the SDK applies the latest calibration state of a run that has (or may have) one
+          if (state.sdk_label == CalibrationStateChoice().sdk_label) set_mz_state_source("");
+          else set_mz_state_source(state.id != 0 && !state.source.empty() ? state.source : "unknown");
+          record();
           return handle;
         }
         catch (const std::exception& e)
@@ -2173,7 +2474,7 @@ namespace OpenMS
           }
           // the SDK is optional: say so visibly, then continue without it
           OPENMS_LOG_WARN << "Bruker SDK '" << sdk_path << "' could not be used (" << e.what()
-                          << "); continuing without it (m/z and 1/K0 from the analysis.tdf calibration tables)"
+                          << "); continuing without it (m/z and 1/K0 from OpenMS's calibration models)"
                           << std::endl;
         }
       }
@@ -2184,13 +2485,41 @@ namespace OpenMS
       }
     }
 
+    // an explicitly requested state that cannot be used for m/z is an error (the SDK, which applies it, returned above);
+    // with -1, m/z falls back to the acquisition calibration
+    if (mz_state_unusable)
+    {
+      if (state.explicit_id) throw stateNotUsable(state, "m/z");
+      OPENMS_LOG_WARN << "Calibration state " << state.id << " cannot be used for m/z (the warning above gives the "
+                      << "reason); m/z uses the acquisition calibration" << std::endl;
+    }
+
     // 3. Try rational model from TimsCalibration table (AUTO or RATIONAL)
     if (strategy == Strategy::AUTO || strategy == Strategy::RATIONAL)
     {
-      auto converter = tryCreateRationalConverter(path_string);
+      std::unique_ptr<Scan2InvIonMobilityConverter> converter;
+      if (state.id != 0)
+      {
+        converter = tryCreateRationalConverter(path_string, state.id);
+        if (!converter)
+        {
+          if (state.explicit_id) throw stateNotUsable(state, "1/K0");
+          OPENMS_LOG_WARN << "Calibration state " << state.id << " cannot be used for 1/K0 (the warning above gives the "
+                          << "reason); 1/K0 uses the acquisition calibration" << std::endl;
+        }
+      }
+      if (converter)
+      {
+        im_calibration = state.label;
+      }
+      else if ((converter = tryCreateRationalConverter(path_string)))
+      {
+        im_calibration = "acquisition (TimsCalibration table)";
+      }
       if (converter)
       {
         handle->scan2inv_ion_mobility_converter = std::move(converter);
+        record();
         return handle;
       }
       else if (strategy == Strategy::RATIONAL)
@@ -2200,9 +2529,44 @@ namespace OpenMS
       }
     }
 
-    // 4. Linear fallback (already set from step 1)
-    OPENMS_LOG_INFO << "TIMS calibration: linear (GlobalMetadata)" << std::endl;
+    // 4. 1/K0 keeps the linear model of the handle (m/z was decided in step 1)
+    if (strategy == Strategy::LINEAR)
+    {
+      OPENMS_LOG_INFO << "TIMS calibration: linear m/z and 1/K0 (GlobalMetadata)" << std::endl;
+    }
+    else
+    {
+      // The m/z axis logs its own fallback (step 1). With the usual calibration lines at debug level, name the axis.
+      OPENMS_LOG_WARN << "TIMS 1/K0 calibration: TimsCalibration table not usable, using the linear model of "
+                         "GlobalMetadata" << std::endl;
+    }
+    record();
     return handle;
+  }
+
+  /// The m/z converter of the acquisition calibration of @p d_path, with which loadDDA_() moves the DDA precursor m/z into
+  /// the calibration of the peaks (Config::calibration_state_precursors), if m/z uses a calibration state (@p mz_state_source,
+  /// see openTimsDataHandle()) and the run is read by loadDDA_() (@p dda); else nullptr. Also without MS2 spectra
+  /// (load_ms2): the meta value bruker_precursor_mz_calibration describes the run, whatever MS levels are read.
+  /// Not for an online lock mass state of timsControl (Source "timsTOF"), written during the acquisition: whether
+  /// timsControl stored the precursor m/z in the acquisition calibration or already in that state is not known.
+  static std::unique_ptr<Tof2MzConverter> precursorAcquisitionMz(const std::string& d_path, const Config& config,
+                                                                 const std::string& mz_state_source, bool dda)
+  {
+    if (mz_state_source.empty() || !dda || !config.calibration_state_precursors) return nullptr;
+    if (mz_state_source == "timsTOF")
+    {
+      OPENMS_LOG_INFO << "DDA precursor m/z keep their stored values: m/z uses an online lock mass state of timsControl "
+                         "(Source timsTOF), and whether timsControl stored the precursor m/z in it is not known" << std::endl;
+      return nullptr;
+    }
+    std::unique_ptr<Tof2MzConverter> converter = tryCreateMzCalibrationConverter(d_path);
+    if (!converter)
+    {
+      OPENMS_LOG_WARN << "DDA precursor m/z keep the acquisition calibration: its MzCalibration table is not usable "
+                         "(the warning above gives the reason)" << std::endl;
+    }
+    return converter;
   }
 
   // =====================================================================
@@ -2708,7 +3072,7 @@ namespace OpenMS
     sf.setFileType(tsf ? std::string("Bruker TSF format") : FileTypes::typeToMZML(FileTypes::BRUKER_TDF));
     sf.setNativeIDType(tsf ? "Bruker TSF nativeID format" : "Bruker TDF nativeID format");
     sf.setNativeIDTypeAccession(tsf ? "MS:1003283" : "MS:1002818");
-    settings.getSourceFiles().push_back(sf);
+    settings.setSourceFiles({sf});
 
     // start of the acquisition and the instrument, from the GlobalMetadata table (as msconvert reads them). The settings
     // may hold the values of another run, so values this run does not provide are reset.
@@ -2804,7 +3168,8 @@ namespace OpenMS
     unpacked_ = takeUnpacked_(path);
     const std::string d_path = unpacked_ ? unpacked_->d_path : path;
     rejectMaldiImaging(path, d_path);
-    auto handle = openTimsDataHandle(d_path, config);
+    ExperimentalSettings calibration; // the calibration of each axis, for exp_settings once the run is known to be DIA
+    auto handle = openTimsDataHandle(d_path, config, &calibration);
     std::string tdf_path = d_path + "/analysis.tdf";
     SQLite::Database db(std::string(tdf_path), SQLite::OPEN_READONLY);
 
@@ -2813,6 +3178,8 @@ namespace OpenMS
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         "readDIAMetadata() requires a DIA dataset, but '" + path + "' appears to be DDA.");
     }
+    recordCalibration(exp_settings, calibration.getMetaValue("bruker_mz_calibration").toString(),
+                      calibration.getMetaValue("bruker_im_calibration").toString());
 
     loadExperimentalSettings_(path, d_path, exp_settings);
 
@@ -2967,14 +3334,16 @@ namespace OpenMS
     spec.setMetaValue("ion mobility upper limit", win.im_upper);
   }
 
-  // Per scan of a decoded frame: whether it lies within the ion mobility limits of @p win. The limits are
-  // inclusive, so a scan on the boundary of two windows belongs to both.
+  // Per scan of a decoded frame: whether it lies within the scans of @p win, as in the aggregated path. The scan index
+  // decides, not the 1/K0 limits of the window, which are converted with frame 1's calibration: frames with another
+  // TimsCalibration row give the same scan another 1/K0. The limits are inclusive, so a scan on the boundary of two
+  // windows belongs to both.
   static void markScansInWindow(const DecodedFrame& decoded, const DIAWindow& win, std::vector<char>& in_window)
   {
     in_window.resize(decoded.scan_im.size());
     for (size_t scan = 0; scan < decoded.scan_im.size(); ++scan)
     {
-      in_window[scan] = decoded.scan_im[scan] >= win.im_lower && decoded.scan_im[scan] <= win.im_upper;
+      in_window[scan] = scan >= win.scan_begin && scan <= win.scan_end;
     }
   }
 
@@ -3515,13 +3884,26 @@ namespace OpenMS
   // table (unless LINEAR), else the linear model of GlobalMetadata; replaced by the Bruker SDK if one is given (AUTO,
   // BRUKER_SDK). @p global: the GlobalMetadata table. With an MzCalibration table that OpenMS cannot use (e.g. another
   // ModelType) and no linear model, only the SDK gives m/z (the SDK needs the MzCalibration table as well).
+  /// @p calibration: set to the calibration applied (as for openTimsDataHandle()).
   static std::unique_ptr<Tof2MzConverter> openTSFMzConverter(const std::string& d_path, const Config& config,
-                                                             const std::map<std::string, std::string>& global)
+                                                             const std::map<std::string, std::string>& global,
+                                                             std::string& calibration)
   {
     using Strategy = Config::TimsCalibrationStrategy;
     const Strategy strategy = config.tims_calibration_strategy;
+    const CalibrationStateChoice state = chooseCalibrationState(d_path, config);
     std::unique_ptr<Tof2MzConverter> converter;
-    if (strategy != Strategy::LINEAR) converter = tryCreateMzCalibrationConverter(d_path);
+    bool state_unusable = false; // the state cannot be used for m/z
+    if (strategy != Strategy::LINEAR && state.id != 0)
+    {
+      converter = tryCreateMzCalibrationConverter(d_path, state.id);
+      state_unusable = !converter;
+    }
+    if (converter) calibration = state.label;
+    if (strategy != Strategy::LINEAR && !converter && (converter = tryCreateMzCalibrationConverter(d_path)))
+    {
+      calibration = "acquisition (MzCalibration table)";
+    }
     if (!converter)
     {
       // linear in sqrt(m/z) over the acquisition range, as opentims' OpenSourceTof2MzConverterFactory for TDF data
@@ -3542,6 +3924,7 @@ namespace OpenMS
         const auto software = global.find("AcquisitionSoftware");
         const bool otof_control = software != global.end() && software->second == "Bruker otofControl";
         converter = std::make_unique<OpenSourceTof2MzConverter>(mz_min, mz_max, static_cast<uint32_t>(num_samples), otof_control);
+        calibration = "acquisition (linear, GlobalMetadata)";
       }
     }
 
@@ -3550,14 +3933,29 @@ namespace OpenMS
       std::string sdk_path = config.bruker_sdk_path;
       if (sdk_path.empty())
       {
-        const char* env = std::getenv("OPENMS_BRUKER_SDK_PATH");
-        if (env) sdk_path = env;
+        // as UTF-8: std::getenv() returns the ANSI code page on Windows
+        if (const std::optional<std::string> env = PathUtils::getEnv("OPENMS_BRUKER_SDK_PATH")) sdk_path = *env;
       }
-      if (!sdk_path.empty())
+      if (!sdk_path.empty() && !state.sdk_gives_it)
+      {
+        if (strategy == Strategy::BRUKER_SDK)
+        {
+          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "OpenMS opens the Bruker SDK's TSF functions with the latest calibration state only (use_recalibrated_state "
+            "= 1), but calibration_state requests " + state.description + " (use the AUTO strategy, or calibration_state -1)");
+        }
+        OPENMS_LOG_WARN << "Bruker SDK not used: calibration_state requests " << state.description << ", but the Bruker "
+                        << "SDK applies only the latest calibration state or, opened without it, the acquisition "
+                        << "calibration, never an older state, and OpenMS opens its TSF functions with the latest state "
+                        << "(use_recalibrated_state = 1); m/z comes from OpenMS's calibration model instead" << std::endl;
+      }
+      else if (!sdk_path.empty())
       {
         try
         {
           converter = std::make_unique<TsfSdkTof2MzConverter>(sdk_path, d_path);
+          state_unusable = false; // the SDK applies the state
+          calibration = state.sdk_label;
           OPENMS_LOG_INFO << "TSF calibration: Bruker SDK (m/z) [" << sdk_path << "]" << std::endl;
           OPENMS_LOG_INFO << BRUKER_SDK_ATTRIBUTION << std::endl;
         }
@@ -3570,7 +3968,7 @@ namespace OpenMS
           }
           // the SDK is optional: say so visibly, then continue without it
           OPENMS_LOG_WARN << "Bruker SDK '" << sdk_path << "' could not be used (" << e.what()
-                          << "); continuing without it (m/z from the analysis.tsf calibration tables)" << std::endl;
+                          << "); continuing without it (m/z from OpenMS's calibration models)" << std::endl;
         }
       }
       else if (strategy == Strategy::BRUKER_SDK)
@@ -3578,6 +3976,12 @@ namespace OpenMS
         throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
           "Bruker SDK path not set (use OPENMS_BRUKER_SDK_PATH or Config::bruker_sdk_path)");
       }
+    }
+    if (state_unusable)
+    {
+      if (state.explicit_id) throw stateNotUsable(state, "m/z");
+      OPENMS_LOG_WARN << "Calibration state " << state.id << " cannot be used for m/z (the warning above gives the "
+                      << "reason); m/z uses the acquisition calibration" << std::endl;
     }
     if (!converter)
     {
@@ -3603,6 +4007,7 @@ namespace OpenMS
     std::vector<Frame> frames; ///< the frames to read, by retention time (MS1 first among equal times)
     std::unordered_map<uint32_t, Precursor> precursors;   ///< of MS/MS frames (FrameMsMsInfo)
     std::unique_ptr<Tof2MzConverter> mz_converter;
+    std::string mz_calibration; ///< the calibration of mz_converter, for the output (recordCalibration())
 
     /// Reads the metadata of the TSF data in the .d directory @p d_path (given by the caller as @p path)
     TSFRun(const std::string& path, const std::string& d_path, const Config& config);
@@ -3633,7 +4038,7 @@ namespace OpenMS
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, d_path + "/analysis.tsf_bin");
     }
-    mz_converter = openTSFMzConverter(d_path, config, global);
+    mz_converter = openTSFMzConverter(d_path, config, global, mz_calibration);
 
     std::vector<Frame> all;
     {
@@ -3816,11 +4221,13 @@ namespace OpenMS
       exp.reserveSpaceSpectra(run.frames.size());
       loadTSF_(run, [&exp](MSSpectrum& spec) { exp.addSpectrum(std::move(spec)); });
       loadExperimentalSettings_(path, d_path, exp);
+      recordCalibration(exp, run.mz_calibration, "");
       exp.sortSpectra(true); // by RT already; sorts the peaks by m/z
       exp.updateRanges();
       return;
     }
-    auto handle = openTimsDataHandle(d_path, config);
+    std::string mz_state_source;
+    auto handle = openTimsDataHandle(d_path, config, &exp, &mz_state_source);
 
     std::string tdf_path = d_path + "/analysis.tdf";
 
@@ -3854,7 +4261,16 @@ namespace OpenMS
     }
     else if (mode == Config::SPECTRUM || (mode == Config::AUTO && !is_dia))
     {
-      loadDDA_(*handle, to_experiment, eff);
+      bool ols_applied = false;
+      const std::unique_ptr<Tof2MzConverter> acquisition_mz = precursorAcquisitionMz(d_path, eff, mz_state_source, true);
+      loadDDA_(*handle, to_experiment, eff, &ols_applied, acquisition_mz.get());
+      exp.setMetaValue("bruker_precursor_mz_calibration", acquisition_mz ? exp.getMetaValue("bruker_mz_calibration").toString()
+                                                                         : std::string("acquisition (Precursors table)"));
+      if (ols_applied) // the m/z of the MS2 spectra come from the OLS fit
+      {
+        exp.setMetaValue("bruker_mz_calibration", exp.getMetaValue("bruker_mz_calibration").toString()
+                         + "; MS2 spectra OLS-recalibrated from DDA precursors");
+      }
     }
     else // AUTO + DIA
     {
@@ -3894,6 +4310,7 @@ namespace OpenMS
       callConsumer([&] { consumer->setExpectedSize(run.frames.size(), 0); });
       ExperimentalSettings settings;
       loadExperimentalSettings_(path, d_path, settings);
+      recordCalibration(settings, run.mz_calibration, "");
       callConsumer([&] { consumer->setExperimentalSettings(settings); });
       loadTSF_(run, [consumer](MSSpectrum& spec)
       {
@@ -3902,7 +4319,9 @@ namespace OpenMS
       });
       return;
     }
-    auto handle = openTimsDataHandle(d_path, config);
+    ExperimentalSettings settings;
+    std::string mz_state_source;
+    auto handle = openTimsDataHandle(d_path, config, &settings, &mz_state_source);
 
     std::string tdf_path = d_path + "/analysis.tdf";
     SQLite::Database db(std::string(tdf_path), SQLite::OPEN_READONLY);
@@ -3919,8 +4338,23 @@ namespace OpenMS
     keepFrameRangeOfUser(eff, config);
 
     // Populate source file metadata (same as load())
-    ExperimentalSettings settings;
     loadExperimentalSettings_(path, d_path, settings);
+    // The consumer gets the settings before the DDA loader fits the OLS recalibration (Config::calibrate) of the linear
+    // m/z model, which load() records only when it was applied: say that it was requested
+    if (mode != Config::FRAME && !(is_dia && mode != Config::SPECTRUM) && eff.load_ms2 && eff.calibrate
+        && dynamic_cast< ::OpenSourceTof2MzConverter*>(handle->tof2mz_converter.get()) != nullptr)
+    {
+      settings.setMetaValue("bruker_mz_calibration", settings.getMetaValue("bruker_mz_calibration").toString()
+                            + "; OLS recalibration of the MS2 spectra from DDA precursors requested");
+    }
+    // loadDDA_() reads the run below, as in load()
+    const bool dda = mode != Config::FRAME && !(is_dia && mode != Config::SPECTRUM);
+    const std::unique_ptr<Tof2MzConverter> acquisition_mz = precursorAcquisitionMz(d_path, eff, mz_state_source, dda);
+    if (dda)
+    {
+      settings.setMetaValue("bruker_precursor_mz_calibration", acquisition_mz ? settings.getMetaValue("bruker_mz_calibration").toString()
+                                                                              : std::string("acquisition (Precursors table)"));
+    }
     callConsumer([&] { consumer->setExperimentalSettings(settings); });
 
     const FramePolarity polarity(tdf_path);
@@ -3938,7 +4372,7 @@ namespace OpenMS
       else if (is_dia && mode != Config::SPECTRUM)
         loadDIA_(*handle, sink, eff);
       else
-        loadDDA_(*handle, sink, eff);
+        loadDDA_(*handle, sink, eff, nullptr, acquisition_mz.get());
     };
 
     // Checked before the first spectrum goes to the consumer: a writer that has started cannot take it back
@@ -3976,8 +4410,10 @@ namespace OpenMS
   // =====================================================================
   // loadDDA_: MS1 frames (IM_PEAK) + MS2 spectra (scalar IM)
   // =====================================================================
-  void BrukerTimsFile::loadDDA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config)
+  void BrukerTimsFile::loadDDA_(TimsDataHandle& handle, const SpectrumSink& sink, const Config& config, bool* ols_applied,
+                                Tof2MzConverter* acquisition_mz)
   {
+    if (ols_applied) *ols_applied = false;
     std::string tdf_path = handle.get_tims_dir_path() + "/analysis.tdf";
     SQLite::Database db(std::string(tdf_path), SQLite::OPEN_READONLY);
 
@@ -4007,6 +4443,7 @@ namespace OpenMS
     if (config.load_ms2)
     {
       precursor_entries = readDDAPrecursors(db);
+      if (acquisition_mz != nullptr) moveIntoCalibrationState(precursor_entries, *acquisition_mz, handle);
       fragmentation_mode = readFragmentationMode(db);
       // Without PASEF precursors or windows, the MS1 frames are all there is to read as DDA data
       if (ms2_frame_count > 0 && precursor_entries.empty())
@@ -4342,6 +4779,7 @@ namespace OpenMS
           if (converter)
           {
             converter->updateCalibration(new_intercept, new_slope);
+            if (ols_applied) *ols_applied = true;
             // Clear the frame cache so frames are re-extracted with new calibration
             frame_cache.clear();
           }

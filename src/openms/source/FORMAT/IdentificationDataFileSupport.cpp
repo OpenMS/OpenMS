@@ -4,6 +4,7 @@
 #include "IdentificationDataFileSupport.h"
 
 #include <OpenMS/METADATA/MetaInfoRegistry.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <algorithm>
 #include <array>
 #include <arrow/util/future.h>
@@ -96,7 +97,7 @@ std::filesystem::path tablePath(const std::filesystem::path& root, const std::st
 {
   validateText(relative);
   if (relative.find('\0') != std::string::npos) invalid("NUL is not permitted in table paths");
-  const std::filesystem::path name(relative);
+  const std::filesystem::path name = to_path(relative);
   if (name.empty() || name.is_absolute()) invalid("Expected a relative table path");
   for (const auto& component : name)
     if (component == ".." || component == ".") invalid("Invalid table path component");
@@ -604,7 +605,7 @@ TableWriter::TableWriter(const std::filesystem::path& path, std::shared_ptr<arro
     validateText(partition_);
     return;
   }
-  sink_ = value(arrow::io::FileOutputStream::Open(path.string()));
+  sink_ = value(arrow::io::FileOutputStream::Open(from_path(path)));
   parquet::WriterProperties::Builder properties_builder;
   properties_builder.compression(parquet::Compression::ZSTD);
   properties_builder.max_row_group_length(static_cast<int64_t>(options_.row_group_rows));
@@ -692,7 +693,7 @@ Json TableWriter::reference() const
 }
 TableWriter& WritePool::acquire(const std::filesystem::path& logical, const std::shared_ptr<arrow::Schema>& schema, const Options& options)
 {
-  const auto stem = logical.stem().string();
+  const auto stem = from_path(logical.stem());
   auto physical = value(schema->AddField(schema->num_fields(), arrow::field(partitionColumn(stem), keyType(), false)));
   auto& writer = writers_[stem];
   if (writer && ! writer->schema_->Equals(*physical, false)) invalid("Conflicting schema for shared table: " + stem);
@@ -714,7 +715,7 @@ void WritePool::close()
 std::shared_ptr<ReadPool::Entry> ReadPool::open(const std::filesystem::path& path)
 {
   // Bound cached decoded groups and open files.
-  if (!files_.contains(path.string()) && files_.size() >= 16)
+  if (!files_.contains(from_path(path)) && files_.size() >= 16)
   {
     for (auto it = files_.begin(); it != files_.end() && files_.size() >= 16;)
     {
@@ -722,11 +723,11 @@ std::shared_ptr<ReadPool::Entry> ReadPool::open(const std::filesystem::path& pat
       else ++it;
     }
   }
-  auto& entry = files_[path.string()];
+  auto& entry = files_[from_path(path)];
   if (!entry)
   {
     entry = std::make_shared<Entry>();
-    entry->source = value(arrow::io::ReadableFile::Open(path.string()));
+    entry->source = value(arrow::io::ReadableFile::Open(from_path(path)));
     entry->reader = value(parquet::arrow::OpenFile(entry->source, arrow::default_memory_pool()));
     check(entry->reader->GetSchema(&entry->schema));
     const auto metadata = entry->reader->parquet_reader()->metadata();
@@ -760,7 +761,7 @@ TableReader::TableReader(const std::filesystem::path& root,
   partition_ = reference.at("partition").get<std::string>();
   if (start_ > entry_->starts.back() || total_rows_ > entry_->starts.back() - start_) invalid("Table slice outside physical row range");
   end_ = start_ + total_rows_;
-  id_column_ = partitionColumn(tablePath(root, reference.at("path").get<std::string>()).stem().string());
+  id_column_ = partitionColumn(from_path(tablePath(root, reference.at("path").get<std::string>()).stem()));
   if (! sameSchema(*value(expected->AddField(expected->num_fields(), arrow::field(id_column_, keyType(), false))), *entry_->schema))
     invalid("Unexpected shared table schema");
   std::set<std::string> selected(columns.begin(), columns.end());

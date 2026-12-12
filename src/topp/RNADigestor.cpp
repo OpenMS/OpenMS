@@ -40,6 +40,8 @@ using namespace std;
 
 This application is used to digest an RNA sequence database to get all fragments given a cleavage enzyme.
 
+@deprecated This tool is deprecated and will be removed in a future OpenMS release.
+
 <B>The command line parameters of this tool are:</B>
 @verbinclude TOPP_RNADigestor.cli
 <B>INI file documentation of this tool:</B>
@@ -54,7 +56,7 @@ class TOPPRNADigestor :
 {
 public:
   TOPPRNADigestor() :
-    TOPPBase("RNADigestor", "Digests an RNA sequence database in-silico.")
+    TOPPBase("RNADigestor", "[DEPRECATED] Digests an RNA sequence database in-silico.")
   {
   }
 
@@ -80,6 +82,8 @@ protected:
 
   ExitCodes main_(int, const char**) override
   {
+    OPENMS_LOG_WARN << "Warning: RNADigestor is deprecated and will be removed in a future OpenMS release." << std::endl;
+
     //-------------------------------------------------------------
     // parsing parameters
     //-------------------------------------------------------------

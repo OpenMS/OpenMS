@@ -28,6 +28,10 @@ START_SECTION((static bool canRun(const std::string &file)))
   TEST_EQUAL(JavaInfo::canRun(""), false)
 END_SECTION
 
+START_SECTION((static std::string utf8Option()))
+  TEST_STRING_EQUAL(JavaInfo::utf8Option(), "-Dfile.encoding=UTF-8")
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

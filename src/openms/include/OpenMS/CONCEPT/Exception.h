@@ -110,7 +110,7 @@ namespace OpenMS
       /// The line number the exception was thrown in
       int line_;
 
-      /// The source file the exception was thrown in
+      /// The function the exception was thrown in
       const char* function_;
 
       /// The name of the exception.
@@ -306,6 +306,21 @@ namespace OpenMS
     {
     public:
       InvalidValue(const char* file, int line, const char* function, const std::string& message, const std::string& value) noexcept;
+    };
+
+    /**
+      @brief A meta value name that is not allowed: it has non-ASCII characters.
+
+      Thrown when such a name is registered (MetaInfoRegistry::registerName()), i.e. when it is first used.
+      It is an InvalidValue. It has a type of its own for the code that reads meta value names from a file:
+      that code catches it and reports a ParseError, which names the file.
+
+      @ingroup Exceptions
+    */
+    class OPENMS_DLLAPI InvalidMetaValueName : public InvalidValue
+    {
+    public:
+      InvalidMetaValueName(const char* file, int line, const char* function, const std::string& name) noexcept;
     };
 
     /**

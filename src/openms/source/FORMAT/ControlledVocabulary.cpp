@@ -11,6 +11,7 @@
 #include <OpenMS/DATASTRUCTURES/DataValue.h>
 #include <OpenMS/FORMAT/HANDLERS/XMLHandler.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <cstdio>
 #include <iostream>
@@ -209,7 +210,7 @@ namespace OpenMS
     bool in_term = false;
     name_ = name;
 
-    ifstream is(filename.c_str());
+    ifstream is(to_path(filename));
     if (!is)
     {
       if (!File::exists(filename))

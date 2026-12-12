@@ -46,6 +46,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/SpectrumMetaDataLookup.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/FEATUREFINDER/FeatureFinderIdentificationAlgorithm.h>
 #include <OpenMS/FEATUREFINDER/FeatureFinderMultiplexAlgorithm.h>
 #include <OpenMS/PROCESSING/CENTROIDING/PeakPickerHiRes.h>
@@ -1241,12 +1242,12 @@ protected:
     // subdirectories can share a name.
     std::vector<std::string> lines;
     std::error_code ec;
-    const std::filesystem::path root(path);
+    const std::filesystem::path root = to_path(path);
     for (std::filesystem::recursive_directory_iterator it(root, ec), end; it != end && ! ec; it.increment(ec))
     {
       if (! it->is_regular_file(ec)) continue;
-      lines.push_back(std::filesystem::relative(it->path(), root, ec).generic_string()
-                      + "=" + stamp_of(it->path().string()));
+      lines.push_back(from_path_generic(std::filesystem::relative(it->path(), root, ec))
+                      + "=" + stamp_of(from_path(it->path())));
     }
     if (ec) return ""; // unreadable: treat as unidentifiable rather than as "matches"
     std::sort(lines.begin(), lines.end());

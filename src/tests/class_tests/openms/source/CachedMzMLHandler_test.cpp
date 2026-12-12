@@ -278,11 +278,9 @@ START_SECTION(([EXTRA] spectra and chromatograms without peaks keep their data a
   empty_spectrum.getFloatDataArrays()[0].setName("Ion Mobility");
   empty_spectrum.getIntegerDataArrays().resize(1);
   exp.addSpectrum(empty_spectrum);
-  MSSpectrum spectrum;
+  MSSpectrum spectrum{{100.0, 10.0f}, {200.0, 20.0f}};
   spectrum.setRT(2.0);
   spectrum.setMSLevel(2);
-  spectrum.push_back(Peak1D(100.0, 10.0f));
-  spectrum.push_back(Peak1D(200.0, 20.0f));
   spectrum.getFloatDataArrays().resize(1);
   spectrum.getFloatDataArrays()[0].setName("Ion Mobility");
   spectrum.getFloatDataArrays()[0].push_back(0.8f);

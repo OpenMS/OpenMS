@@ -76,6 +76,7 @@ namespace OpenMS
     bool setUpTransfer(CURL* easy, const std::string& url, char* error)
     {
       static const std::string user_agent = "OpenMS/" + VersionInfo::getVersion();
+      CurlInit::setUpCACertificates(easy); // libcurl's built-in CA bundle may not exist here (e.g. in the Linux wheels)
       bool ok = curl_easy_setopt(easy, CURLOPT_URL, url.c_str()) == CURLE_OK;
       curl_easy_setopt(easy, CURLOPT_ERRORBUFFER, error);
       curl_easy_setopt(easy, CURLOPT_USERAGENT, user_agent.c_str());

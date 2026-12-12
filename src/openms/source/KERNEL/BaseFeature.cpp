@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace std;
 
@@ -20,26 +21,22 @@ namespace OpenMS
     {"no ID", "single ID", "multiple IDs (identical)", "multiple IDs (divergent)"};
 
 
-  BaseFeature::BaseFeature() :
-    RichPeak2D(), quality_(0.0), charge_(0), width_(0)
-  {
-  }
+  BaseFeature::BaseFeature() = default;
 
   BaseFeature::BaseFeature(const RichPeak2D& point) :
-    RichPeak2D(point), quality_(0.0), charge_(0), width_(0)
+    RichPeak2D(point)
   {
   }
 
   BaseFeature::BaseFeature(const FeatureHandle& fh) :
     RichPeak2D(fh),
-    quality_(0.0),
     charge_(fh.getCharge()),
     width_(fh.getWidth())
   {
   }
 
   BaseFeature::BaseFeature(const Peak2D& point) :
-    RichPeak2D(point), quality_(0.0), charge_(0), width_(0)
+    RichPeak2D(point)
   {
   }
 
@@ -102,13 +99,15 @@ namespace OpenMS
       return AnnotationState::FEATURE_ID_SINGLE;
     }
     std::set<std::string> seqs;
-    for (Size i = 0; i < peptides.size(); ++i)
+    for (const PeptideIdentification& pep : peptides)
     {
-      if (!peptides[i].getHits().empty())
+      const std::vector<PeptideHit>& hits = pep.getHits();
+      if (!hits.empty())
       {
-        PeptideIdentification id_tmp = peptides[i];
-        id_tmp.sort();  // look at best hit only - requires sorting
-        seqs.insert(id_tmp.getHits()[0].getSequence().toString());
+        // best hit = first hit after PeptideIdentification::sort(), a stable sort with this comparator
+        const auto best = std::min_element(hits.begin(), hits.end(),
+                                           PeptideIdentification::getScoreComparator(pep.isHigherScoreBetter()));
+        seqs.insert(best->getSequence().toString());
       }
     }
     if (seqs.size() == 1)
@@ -119,7 +118,6 @@ namespace OpenMS
     {
       return AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT; // multiple different annotations ... probably bad mapping
     }
-    /*else if (seqs.size()==0)*/
     return AnnotationState::FEATURE_ID_NONE;   // very rare case of empty hits
   }
 
@@ -177,7 +175,7 @@ namespace OpenMS
 
   bool BaseFeature::hasPrimaryID() const
   {
-    return bool(primary_id_);
+    return primary_id_.has_value();
   }
 
 

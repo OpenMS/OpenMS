@@ -11,6 +11,7 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SystemSettings.h>
 
 #include <filesystem>
@@ -289,24 +290,24 @@ protected:
      }
 
      // Copy the output files to the specified location
-     std::filesystem::path temp_dir_path(static_cast<std::string>(temp_dir));
+     std::filesystem::path temp_dir_path = to_path(temp_dir);
      for (size_t i = 0; i < spectra_files.size(); i++)
      {
         std::string spectra_file = spectra_files[i];
-        std::filesystem::path actual_path = temp_dir_path / (static_cast<std::string>(File::stemName(spectra_file)) + "." + static_cast<std::string>(outputFormat));
+        std::filesystem::path actual_path = temp_dir_path / to_path(static_cast<std::string>(File::stemName(spectra_file)) + "." + static_cast<std::string>(outputFormat));
 
         if (!std::filesystem::exists(actual_path))
         {
-          OPENMS_LOG_ERROR << "Expected output file '" << actual_path.string() << "' was not created by SpectraST for input '" << spectra_file << "'." << std::endl;
+          OPENMS_LOG_ERROR << "Expected output file '" << from_path(actual_path) << "' was not created by SpectraST for input '" << spectra_file << "'." << std::endl;
           return INPUT_FILE_NOT_FOUND;
         }
-        std::ifstream ifs(actual_path.string().c_str(), std::ios::in | std::ios::binary);
+        std::ifstream ifs(actual_path, std::ios::in | std::ios::binary);
         if (!ifs.is_open())
         {
-          OPENMS_LOG_ERROR << "Could not open SpectraST output file '" << actual_path.string() << "' for reading." << std::endl;
+          OPENMS_LOG_ERROR << "Could not open SpectraST output file '" << from_path(actual_path) << "' for reading." << std::endl;
           return INPUT_FILE_NOT_FOUND;
         }
-        std::ofstream ofs(output_files[i].c_str(), std::ios::out | std::ios::binary);
+        std::ofstream ofs(to_path(output_files[i]), std::ios::out | std::ios::binary);
         if (!ofs.is_open())
         {
           OPENMS_LOG_ERROR << "Could not open output file '" << output_files[i] << "' for writing." << std::endl;

@@ -66,16 +66,16 @@ public:
     /// Note: can't be "noexcept = default" because of missing noexcept on some standard containers
     /// so we need to explicitly define it noexcept and provide an implementation.
     BaseFeature(BaseFeature&& feature) noexcept
-      : RichPeak2D(std::move(feature))
+      : RichPeak2D(std::move(feature)),
+        quality_(feature.quality_),
+        charge_(feature.charge_),
+        width_(feature.width_),
+        // Note: will terminate program if a member move throws because of noexcept
+        // but we can't recover in that case anyways and we need to mark it noexcept for the move.
+        primary_id_(std::move(feature.primary_id_)),
+        id_matches_(std::move(feature.id_matches_)),
+        id_queries_(std::move(feature.id_queries_))
     {
-      quality_ = feature.quality_;
-      charge_ = feature.charge_;
-      width_ = feature.width_;
-      // Note: will terminate program if move assignment throws because of noexcept
-      // but we can't recover in that case anyways and we need to mark it noexcept for the move.
-      primary_id_ = std::move(feature.primary_id_);
-      id_matches_ = std::move(feature.id_matches_);
-      id_queries_ = std::move(feature.id_queries_);
     }
 
     /// Constructor from raw data point
@@ -228,13 +228,13 @@ public:
 protected:
 
     /// Overall quality measure of the feature
-    QualityType quality_;
+    QualityType quality_ = 0.0;
 
     /// Charge of the peptide represented by this feature.  The default value is 0, which represents an unknown charge state.
-    ChargeType charge_;
+    ChargeType charge_ = 0;
 
     /// Width (FWHM) for the feature. The default value is 0.0, a feature finding algorithm can compute this form the model.
-    WidthType width_;
+    WidthType width_ = 0;
 
     /// primary ID (peptide, RNA, compound) assigned to this feature
     std::optional<IdentificationData::MoleculeIdentity> primary_id_;

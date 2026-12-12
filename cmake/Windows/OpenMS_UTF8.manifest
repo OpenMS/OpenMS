@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Makes UTF-8 the process code page (Windows 10 version 1903 and later): the narrow argv of
+  main(), std::getenv(), fopen() and every other narrow-string ("A") Windows API, in OpenMS
+  and in the libraries it uses, then take UTF-8, which is how OpenMS treats file names.
+  Without it, characters outside the ANSI code page (e.g. Chinese characters in a file name)
+  are lost on the command line. See https://github.com/OpenMS/OpenMS/issues/11043 and
+  https://learn.microsoft.com/windows/apps/design/globalizing/use-utf8-code-page
+-->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>

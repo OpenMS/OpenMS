@@ -64,6 +64,7 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/AbsoluteQuantitation.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/AbsoluteQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricChannelExtractor.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantifier.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsotopeLabelingMDVs.h>
@@ -1365,6 +1366,14 @@ allows them learn this
         .def("__deepcopy__", [](const OpenMS::IMTypes& self, nb::dict) { return OpenMS::IMTypes(self); }, "memo"_a)
         .def_static("determineIMFormat", [](const OpenMS::MSExperiment& exp, int ms_level) { return OpenMS::IMTypes::determineIMFormat(exp, ms_level); }, "exp"_a, "ms_level"_a)
         .def_static("determineIMFormat", [](const OpenMS::MSSpectrum& spec) { return OpenMS::IMTypes::determineIMFormat(spec); }, "spec"_a)
+        .def_static("oneOverK0ToCCS", [](double one_over_k0, double mz, int charge, double buffer_gas_mass) {
+            return OpenMS::IMTypes::oneOverK0ToCCS(one_over_k0, mz, charge, buffer_gas_mass);
+        }, "one_over_k0"_a, "mz"_a, "charge"_a, "buffer_gas_mass"_a = OpenMS::IMTypes::N2_BUFFER_GAS_MASS,
+        "Collision cross section (CCS, Å²) of an ion with reduced inverse ion mobility one_over_k0 (V*s/cm²), m/z and charge (Mason-Schamp, N2 buffer gas by default)")
+        .def_static("ccsToOneOverK0", [](double ccs, double mz, int charge, double buffer_gas_mass) {
+            return OpenMS::IMTypes::ccsToOneOverK0(ccs, mz, charge, buffer_gas_mass);
+        }, "ccs"_a, "mz"_a, "charge"_a, "buffer_gas_mass"_a = OpenMS::IMTypes::N2_BUFFER_GAS_MASS,
+        "Reduced inverse ion mobility (1/K0, V*s/cm²) of an ion with collision cross section ccs (Å²), m/z and charge: the inverse of oneOverK0ToCCS()")
 
         .def_static("toDriftTimeUnit", [](const std::string& dtu_string) {
             return OpenMS::toDriftTimeUnit(dtu_string);
@@ -6042,6 +6051,106 @@ Load the content of the xquest.xml file into the provided data structures
         .def(nb::init<const OpenMS::TMTSixPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
         .def(nb::init<const OpenMS::TMTTenPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
         .def("extractChannels", &OpenMS::IsobaricChannelExtractor::extractChannels, "ms_exp_data"_a, "consensus_map"_a, "Extract isobaric channels")
+        ;
+
+    // -----------------------------------------------------------------------
+    // ChannelQC
+    // -----------------------------------------------------------------------
+    nb::class_<OpenMS::ChannelQC>(m, "ChannelQC",
+        "Reporter ion statistics of one isobaric channel")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::ChannelQC&>(), "Copy constructor")
+        .def("__copy__", [](const OpenMS::ChannelQC& self) { return OpenMS::ChannelQC(self); })
+        .def("__deepcopy__", [](const OpenMS::ChannelQC& self, nb::dict) { return OpenMS::ChannelQC(self); }, "memo"_a)
+        .def_rw("mz_deltas", &OpenMS::ChannelQC::mz_deltas,
+            "m/z deviation of the observed reporter ion from its theoretical m/z, per spectrum (NaN: none found)")
+        .def_rw("signal_not_unique", &OpenMS::ChannelQC::signal_not_unique,
+            "How often more than one peak was found within the search window of the reporter ion")
+        ;
+
+    // -----------------------------------------------------------------------
+    // IsobaricSpectrumQuantifier
+    // -----------------------------------------------------------------------
+    auto isobaric_spectrum_quantifier_class = nb::class_<OpenMS::IsobaricSpectrumQuantifier, OpenMS::DefaultParamHandler>(m, "IsobaricSpectrumQuantifier",
+        R"doc(
+Quantifies single MS2 spectra of an isobaric labeling experiment.
+
+For each MS2 spectrum, the reporter ion intensities are read from its MS3
+spectrum (SPS-MS3) if the experiment has MS3 spectra, else from the MS2
+spectrum itself. The precursor purity is computed, and the intensities are
+corrected for isotope impurities (parameter ``isotope_correction``) by
+non-negative least squares with the correction matrix of the quantitation
+method. The results are per spectrum: no identifications and no
+ConsensusMap are needed.
+)doc");
+
+    nb::enum_<OpenMS::IsobaricSpectrumQuantifier::Status>(isobaric_spectrum_quantifier_class, "Status", "What became of an MS2 spectrum")
+        .value("QUANTIFIED", OpenMS::IsobaricSpectrumQuantifier::Status::QUANTIFIED, "The reporter intensities are set (all zero if no reporter ion was found)")
+        .value("NOT_MS2", OpenMS::IsobaricSpectrumQuantifier::Status::NOT_MS2, "The index is not that of an MS2 spectrum of the experiment")
+        .value("NO_MS3", OpenMS::IsobaricSpectrumQuantifier::Status::NO_MS3, "The experiment has MS3 spectra, but this MS2 spectrum has no MS3 product spectrum")
+        .value("SCAN_WINDOW_INCOMPLETE", OpenMS::IsobaricSpectrumQuantifier::Status::SCAN_WINDOW_INCOMPLETE, "The scan window of the quantification spectrum does not reach all reporter ions")
+        ;
+
+    nb::class_<OpenMS::IsobaricSpectrumQuantifier::Result>(isobaric_spectrum_quantifier_class, "Result", "The quantification of one MS2 spectrum")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::IsobaricSpectrumQuantifier::Result&>(), "Copy constructor")
+        .def("__copy__", [](const OpenMS::IsobaricSpectrumQuantifier::Result& self) { return OpenMS::IsobaricSpectrumQuantifier::Result(self); })
+        .def("__deepcopy__", [](const OpenMS::IsobaricSpectrumQuantifier::Result& self, nb::dict) { return OpenMS::IsobaricSpectrumQuantifier::Result(self); }, "memo"_a)
+        .def_rw("status", &OpenMS::IsobaricSpectrumQuantifier::Result::status, "What became of the spectrum")
+        .def_rw("id_index", &OpenMS::IsobaricSpectrumQuantifier::Result::id_index, "The MS2 spectrum, as passed")
+        .def_rw("quant_index", &OpenMS::IsobaricSpectrumQuantifier::Result::quant_index,
+            "The spectrum the reporter ions were read from (the MS2 or its MS3 spectrum); -1: none")
+        .def_rw("intensities", &OpenMS::IsobaricSpectrumQuantifier::Result::intensities,
+            "Per channel, in the order of IsobaricQuantitationMethod.getChannelInformation(); empty unless QUANTIFIED")
+        .def_rw("quant_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::quant_purity,
+            "Precursor purity of the quantification spectrum; -1: unknown")
+        .def_rw("id_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::id_purity,
+            "MS1 precursor purity of the MS2 spectrum; -1: unknown (for SPS-MS3: only with calculate_id_purity)")
+        ;
+
+    nb::class_<OpenMS::IsobaricSpectrumQuantifier::Summary>(isobaric_spectrum_quantifier_class, "Summary", "Counts and reporter ion statistics of one or more calls of quantify()")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::IsobaricSpectrumQuantifier::Summary&>(), "Copy constructor")
+        .def("__copy__", [](const OpenMS::IsobaricSpectrumQuantifier::Summary& self) { return OpenMS::IsobaricSpectrumQuantifier::Summary(self); })
+        .def("__deepcopy__", [](const OpenMS::IsobaricSpectrumQuantifier::Summary& self, nb::dict) { return OpenMS::IsobaricSpectrumQuantifier::Summary(self); }, "memo"_a)
+        .def_rw("has_ms3", &OpenMS::IsobaricSpectrumQuantifier::Summary::has_ms3, "Whether the (last) experiment has MS3 spectra")
+        .def_rw("quantified", &OpenMS::IsobaricSpectrumQuantifier::Summary::quantified, "Spectra with status QUANTIFIED")
+        .def_rw("not_ms2", &OpenMS::IsobaricSpectrumQuantifier::Summary::not_ms2, "Spectra with status NOT_MS2")
+        .def_rw("no_ms3", &OpenMS::IsobaricSpectrumQuantifier::Summary::no_ms3, "Spectra with status NO_MS3")
+        .def_rw("scan_window_incomplete", &OpenMS::IsobaricSpectrumQuantifier::Summary::scan_window_incomplete, "Spectra with status SCAN_WINDOW_INCOMPLETE")
+        .def_rw("channel_qc", &OpenMS::IsobaricSpectrumQuantifier::Summary::channel_qc,
+            "Per channel: reporter ion statistics of the spectra passed (a copy: assign the whole list to change it)")
+        ;
+
+    isobaric_spectrum_quantifier_class
+        // The quantitation method is stored by reference (IsobaricSpectrumQuantifier.h), so the
+        // new object has to keep it alive. Copying is not exposed for the same reason as for
+        // IsobaricQuantifier: a C++ copy would not carry the keep-alive edge along.
+        .def(nb::init<const OpenMS::IsobaricQuantitationMethod&>(), "method"_a, nb::keep_alive<1, 2>(),
+            "Constructor for the quantitation method; its correction matrix is read on the first quantify() call")
+        .def("quantify", [](OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::MSExperiment& exp, const std::vector<OpenMS::Size>& ms2_indices, OpenMS::IsobaricSpectrumQuantifier::Summary* summary) {
+                return self.quantify(exp, ms2_indices, summary);
+            }, "exp"_a, "ms2_indices"_a, "summary"_a.none() = nb::none(),
+            "Quantifies the MS2 spectra ms2_indices of exp; returns one Result per index, in the same order. If summary is given, the counts are added to it and its channel statistics replaced.")
+        .def("quantifyPairs", [](OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::MSExperiment& exp, const std::vector<std::pair<OpenMS::Size, OpenMS::Size>>& spectrum_pairs, OpenMS::IsobaricSpectrumQuantifier::Summary* summary) {
+                return self.quantifyPairs(exp, spectrum_pairs, summary);
+            }, "exp"_a, "spectrum_pairs"_a, "summary"_a.none() = nb::none(),
+            "Quantifies MS2 spectra of exp from the given quantification spectra: spectrum_pairs holds (MS2 index, quantification index) tuples, the quantification spectrum being the MS2 spectrum itself or one of its MS3 product spectra; returns one Result per pair, in the same order. Raises if a quantification spectrum is neither.")
+        .def("quantifyAll", [](OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::MSExperiment& exp, OpenMS::IsobaricSpectrumQuantifier::Summary* summary) {
+                return self.quantifyAll(exp, summary);
+            }, "exp"_a, "summary"_a.none() = nb::none(),
+            "Quantifies every MS2 spectrum of exp (see quantify())")
+        // the copy methods inherited from DefaultParamHandler would return a plain DefaultParamHandler
+        .def("__copy__", [](const OpenMS::IsobaricSpectrumQuantifier&) -> nb::object {
+                throw nb::type_error("IsobaricSpectrumQuantifier cannot be copied: create a new one for the quantitation method");
+            })
+        .def("__deepcopy__", [](const OpenMS::IsobaricSpectrumQuantifier&, nb::dict) -> nb::object {
+                throw nb::type_error("IsobaricSpectrumQuantifier cannot be copied: create a new one for the quantitation method");
+            }, "memo"_a)
+        .def("printStats", [](const OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::IsobaricSpectrumQuantifier::Summary& summary) { self.printStats(summary); }, "summary"_a,
+            "Logs the reporter ion statistics of summary (median m/z deviation per channel and ambiguous reporter ions)")
+        .def_static("hasMS3", &OpenMS::IsobaricSpectrumQuantifier::hasMS3, "exp"_a,
+            "Whether exp has MS3 spectra (and is thus quantified from them)")
         ;
 
 

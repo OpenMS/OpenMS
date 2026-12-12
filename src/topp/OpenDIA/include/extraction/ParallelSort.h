@@ -25,12 +25,12 @@ namespace OpenMS::OpenDIA
     Then the result does not depend on the thread count and equals std::sort.
   */
   template<class T, class Less>
-  void parallelSort(std::vector<T>& values, Less less)
+  void parallelSort(std::vector<T>& values, Less less, std::size_t requested_threads = 0)
   {
     const std::size_t n = values.size();
     std::size_t threads = 1;
 #ifdef _OPENMP
-    threads = static_cast<std::size_t>(std::max(1, omp_get_max_threads()));
+    threads = requested_threads ? requested_threads : static_cast<std::size_t>(std::max(1, omp_get_max_threads()));
 #endif
     if (threads == 1 || n < (std::size_t(1) << 16))
     {
@@ -43,7 +43,7 @@ namespace OpenMS::OpenDIA
     for (std::size_t b = 0; b <= blocks; ++b) bounds[b] = n / blocks * b + std::min(b, n % blocks);
     const auto block_count = static_cast<std::ptrdiff_t>(blocks);
 #ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(static_cast<int>(threads))
 #endif
     for (std::ptrdiff_t b = 0; b < block_count; ++b)
       std::sort(values.begin() + static_cast<std::ptrdiff_t>(bounds[b]), values.begin() + static_cast<std::ptrdiff_t>(bounds[b + 1]), less);
@@ -54,7 +54,7 @@ namespace OpenMS::OpenDIA
     {
       const auto pairs = static_cast<std::ptrdiff_t>(blocks / (2 * width));
 #ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(static_cast<int>(threads))
 #endif
       for (std::ptrdiff_t p = 0; p < pairs; ++p)
       {

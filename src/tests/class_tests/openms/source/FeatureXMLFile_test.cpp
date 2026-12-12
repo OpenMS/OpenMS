@@ -99,6 +99,12 @@ namespace
     out << s;
     return true;
   }
+
+  // UTF-8 text from a u8"" literal (keeps this source ASCII-only)
+  std::string utf8NonAscii(const char8_t* s)
+  {
+    return std::string(reinterpret_cast<const char*>(s));
+  }
 }
 
 START_TEST(FeatureXMLFile, "$Id$")
@@ -770,6 +776,105 @@ START_SECTION([EXTRA] store/load - every peptide identification needs its protei
 }
 END_SECTION
 
+START_SECTION([EXTRA] store/load - non-ASCII text is written as character references and read back unchanged)
+{
+  // the document declares encoding="ISO-8859-1", so UTF-8 text must not be written as raw bytes
+  const std::string na = utf8NonAscii(u8"\u8c31 \u00f6\u00e9");
+  FeatureMap map;
+  map.setIdentifier("/data/" + na + ".mzML");
+  map.setMetaValue("map_key", "value " + na + " & <x>");
+  DataProcessing dp;
+  dp.getSoftware().setName("Software " + na);
+  dp.getSoftware().setVersion("1.0 " + na);
+  dp.setCompletionTime(DateTime::now());
+  dp.setMetaValue("dp_key", na);
+  map.getDataProcessing().push_back(dp);
+
+  ProteinIdentification prot;
+  prot.setIdentifier("run_na");
+  prot.setDateTime(DateTime::now());
+  prot.setSearchEngine("Engine " + na);
+  prot.setSearchEngineVersion("v " + na);
+  prot.setScoreType("score " + na);
+  ProteinIdentification::SearchParameters sp;
+  sp.db = "/db/" + na + ".fasta";
+  sp.db_version = "db " + na;
+  sp.taxonomy = "tax " + na;
+  sp.charges = "+1 " + na;
+  prot.setSearchParameters(sp);
+  ProteinHit ph;
+  ph.setAccession("ACC_" + na);
+  ph.setScore(1.0);
+  ph.setMetaValue("hit_key", na);
+  prot.insertHit(ph);
+  map.getProteinIdentifications().push_back(prot);
+
+  Feature f;
+  f.setRT(100.0);
+  f.setMZ(500.0);
+  f.setIntensity(1000.0);
+  f.ensureUniqueId();
+  f.setMetaValue("feature_key", "text " + na);
+  PeptideIdentification pep;
+  pep.setIdentifier("run_na");
+  pep.setScoreType("pep score " + na);
+  pep.setMetaValue("spectrum_reference", "spec=" + na);
+  PeptideHit hit;
+  hit.setSequence(AASequence::fromString("PEPTIDE"));
+  PeptideEvidence pe;
+  pe.setProteinAccession("ACC_" + na);
+  hit.addPeptideEvidence(pe);
+  hit.setMetaValue("pephit_key", na);
+  pep.insertHit(hit);
+  f.getPeptideIdentifications().push_back(pep);
+  map.push_back(f);
+
+  std::string tmp_filename;
+  NEW_TMP_FILE(tmp_filename)
+  FeatureXMLFile().store(tmp_filename, map);
+
+  const std::string content = slurp4b(tmp_filename);
+  bool ascii_only = true;
+  for (char c : content)
+  {
+    if (static_cast<unsigned char>(c) >= 0x80) ascii_only = false;
+  }
+  TEST_EQUAL(ascii_only, true)
+  TEST_EQUAL(content.find("&#") != std::string::npos, true)
+
+  FeatureMap in;
+  FeatureXMLFile().load(tmp_filename, in);
+  TEST_STRING_EQUAL(in.getIdentifier(), "/data/" + na + ".mzML")
+  TEST_STRING_EQUAL(in.getMetaValue("map_key").toString(), "value " + na + " & <x>")
+  ABORT_IF(in.getDataProcessing().size() != 1)
+  TEST_STRING_EQUAL(in.getDataProcessing()[0].getSoftware().getName(), "Software " + na)
+  TEST_STRING_EQUAL(in.getDataProcessing()[0].getSoftware().getVersion(), "1.0 " + na)
+  TEST_STRING_EQUAL(in.getDataProcessing()[0].getMetaValue("dp_key").toString(), na)
+  ABORT_IF(in.getProteinIdentifications().size() != 1)
+  const ProteinIdentification& prot_in = in.getProteinIdentifications()[0];
+  TEST_STRING_EQUAL(prot_in.getSearchEngine(), "Engine " + na)
+  TEST_STRING_EQUAL(prot_in.getSearchEngineVersion(), "v " + na)
+  TEST_STRING_EQUAL(prot_in.getScoreType(), "score " + na)
+  TEST_STRING_EQUAL(prot_in.getSearchParameters().db, "/db/" + na + ".fasta")
+  TEST_STRING_EQUAL(prot_in.getSearchParameters().db_version, "db " + na)
+  TEST_STRING_EQUAL(prot_in.getSearchParameters().taxonomy, "tax " + na)
+  TEST_STRING_EQUAL(prot_in.getSearchParameters().charges, "+1 " + na)
+  ABORT_IF(prot_in.getHits().size() != 1)
+  TEST_STRING_EQUAL(prot_in.getHits()[0].getAccession(), "ACC_" + na)
+  TEST_STRING_EQUAL(prot_in.getHits()[0].getMetaValue("hit_key").toString(), na)
+  ABORT_IF(in.size() != 1)
+  TEST_STRING_EQUAL(in[0].getMetaValue("feature_key").toString(), "text " + na)
+  ABORT_IF(in[0].getPeptideIdentifications().size() != 1)
+  const PeptideIdentification& pep_in = in[0].getPeptideIdentifications()[0];
+  TEST_STRING_EQUAL(pep_in.getScoreType(), "pep score " + na)
+  TEST_STRING_EQUAL(pep_in.getMetaValue("spectrum_reference").toString(), "spec=" + na)
+  ABORT_IF(pep_in.getHits().size() != 1)
+  TEST_STRING_EQUAL(pep_in.getHits()[0].getMetaValue("pephit_key").toString(), na)
+  ABORT_IF(pep_in.getHits()[0].getPeptideEvidences().size() != 1)
+  TEST_STRING_EQUAL(pep_in.getHits()[0].getPeptideEvidences()[0].getProteinAccession(), "ACC_" + na)
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 /// check the temporary files written above against their XML schema (types without a validator are skipped)
@@ -849,6 +954,32 @@ START_SECTION([EXTRA] load - an empty file list ('spectra_data') is not stored)
   ABORT_IF(proteins.size() != 1)
   TEST_EQUAL(proteins[0].metaValueExists("spectra_data"), false)
   TEST_EQUAL(proteins[0].metaValueExists("spectra_data_raw"), false)
+}
+END_SECTION
+
+START_SECTION([EXTRA] load - a meta value name with non-ASCII characters is reported with the file)
+{
+  // Meta value names have to be ASCII, but a document can have another one (e.g. written before that rule): the
+  // stored ASCII name is replaced by "Intensitaet" with an umlaut, as a character reference
+  FeatureMap map;
+  Feature feature;
+  feature.setMetaValue("ascii_name", 1.5);
+  map.push_back(feature);
+  std::string stored;
+  NEW_TMP_FILE(stored)
+  FeatureXMLFile().store(stored, map);
+  std::string document = slurp4b(stored);
+  TEST_EQUAL(document.find("name=\"ascii_name\"") != std::string::npos, true)
+  StringUtils::substitute(document, "name=\"ascii_name\"", "name=\"Intensit&#228;t\"");
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(filename);
+    os << document;
+  }
+  FeatureMap loaded;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, FeatureXMLFile().load(filename, loaded),
+                              "the value 'Intensit\xC3\xA4t' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
 }
 END_SECTION
 

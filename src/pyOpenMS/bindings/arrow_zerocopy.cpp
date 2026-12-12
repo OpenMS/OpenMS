@@ -14,153 +14,82 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
-#include <arrow/c/abi.h>
-#include <arrow/c/bridge.h>
-#include <arrow/api.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
-#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
+#include <OpenMS/FORMAT/ArrowTableStream.h>
 #include <OpenMS/FORMAT/MSExperimentArrowExport.h>
-#include <OpenMS/FORMAT/FeatureMapArrowIO.h>
-#include <OpenMS/FORMAT/ConsensusMapArrowIO.h>
 #include <OpenMS/FORMAT/IdentificationDataArrow.h>
-#include <OpenMS/FORMAT/ProteinIdentificationArrowIO.h>
 
-#include <cstdlib>
-#include <cstring>
+#include <cctype>
+#include <cstdint>
 
 namespace nb = nanobind;
+using OpenMS::ArrowTableStream;
 
-// Helper: RAII guard for malloc'd Arrow structs
-struct ArrowGuard {
-    ArrowSchema* schema;
-    ArrowArray* array;
+static constexpr char stream_capsule_name[] = "arrow_array_stream";
 
-    ArrowGuard()
-        : schema(static_cast<ArrowSchema*>(std::malloc(sizeof(ArrowSchema)))),
-          array(static_cast<ArrowArray*>(std::malloc(sizeof(ArrowArray))))
-    {
-        if (!schema || !array) {
-            std::free(schema);
-            std::free(array);
-            throw std::bad_alloc();
-        }
-        std::memset(schema, 0, sizeof(ArrowSchema));
-        std::memset(array, 0, sizeof(ArrowArray));
+template <typename Export>
+static nb::object to_pyarrow(Export&& export_stream)
+{
+    const auto pa = nb::module_::import_("pyarrow");
+    auto stream = [&] {
+        nb::gil_scoped_release release;
+        return export_stream();
+    }();
+
+    if (nb::hasattr(pa.attr("Table"), "__arrow_c_stream__")) {
+        const nb::capsule capsule(stream.get(), stream_capsule_name, [](void* ptr) noexcept {
+            ArrowTableStream::destroy(static_cast<ArrowArrayStream*>(ptr));
+        });
+        stream.release();
+        const auto producer = nb::module_::import_("types").attr("SimpleNamespace")();
+        producer.attr("__arrow_c_stream__") = nb::cpp_function(
+            [capsule](nb::object) { return capsule; }, nb::arg("requested_schema") = nb::none());
+        return pa.attr("table")(producer);
     }
 
-    ~ArrowGuard() {
-        if (schema) {
-            if (schema->release) schema->release(schema);
-            std::free(schema);
-        }
-        if (array) {
-            if (array->release) array->release(array);
-            std::free(array);
-        }
-    }
-
-    // Release ownership (after PyArrow takes over)
-    void release() {
-        // PyArrow now owns the Arrow data; just free the malloc'd structs
-        // without calling the release callbacks
-        std::free(schema);
-        std::free(array);
-        schema = nullptr;
-        array = nullptr;
-    }
-
-    ArrowGuard(const ArrowGuard&) = delete;
-    ArrowGuard& operator=(const ArrowGuard&) = delete;
-};
-
-// Import a filled ArrowSchema+ArrowArray into a PyArrow Table
-static nb::object import_to_pyarrow(ArrowGuard& guard) {
-    nb::module_ pa = nb::module_::import_("pyarrow");
-
-    // _import_from_c expects integer addresses
-    auto batch = pa.attr("RecordBatch").attr("_import_from_c")(
-        reinterpret_cast<uintptr_t>(guard.array),
-        reinterpret_cast<uintptr_t>(guard.schema)
-    );
-
-    // PyArrow now owns the Arrow data
-    guard.release();
-
-    return pa.attr("Table").attr("from_batches")(nb::make_tuple(batch));
+    // Older PyArrow versions support the same C stream ABI but not PyCapsules.
+    return pa.attr("RecordBatchReader").attr("_import_from_c")(
+        reinterpret_cast<std::uintptr_t>(stream.get())).attr("read_all")();
 }
 
-// Convert a C++ arrow::Table to a PyArrow Table via the C Data Interface.
-// The table is combined into a single RecordBatch, exported to C structs,
-// then imported by PyArrow (zero-copy).
-static nb::object table_to_pyarrow(const std::shared_ptr<arrow::Table>& table) {
-    if (!table)
-        throw std::runtime_error("Arrow export returned null table");
-
-    auto batch_result = table->CombineChunksToBatch();
-    if (!batch_result.ok())
-        throw std::runtime_error("Failed to combine Arrow table chunks: " + batch_result.status().ToString());
-
-    auto batch = batch_result.ValueOrDie();
-
-    ArrowGuard guard;
-    auto schema_status = arrow::ExportSchema(*batch->schema(), guard.schema);
-    if (!schema_status.ok())
-        throw std::runtime_error("Failed to export Arrow schema: " + schema_status.ToString());
-
-    auto array_status = arrow::ExportRecordBatch(*batch, guard.array);
-    if (!array_status.ok())
-        throw std::runtime_error("Failed to export Arrow record batch: " + array_status.ToString());
-
-    return import_to_pyarrow(guard);
-}
-
-// Convert a PyArrow Table to a C++ arrow::Table via the C Data Interface.
-static std::shared_ptr<arrow::Table> pyarrow_to_table(nb::object pa_table) {
-    nb::module_ pa = nb::module_::import_("pyarrow");
-
-    // Ensure we have a Table
-    if (!nb::isinstance(pa_table, pa.attr("Table")))
+template <typename Import>
+static bool from_pyarrow(const nb::object& pa_table, Import&& import_stream)
+{
+    const auto pa = nb::module_::import_("pyarrow");
+    const auto table_type = pa.attr("Table");
+    if (!nb::isinstance(pa_table, table_type))
         throw nb::type_error("Expected a pyarrow.Table");
 
-    // Combine chunks into a single RecordBatch for C Data Interface export
-    nb::object combined = pa_table.attr("combine_chunks")();
-    auto batches = nb::cast<nb::list>(combined.attr("to_batches")());
-    if (batches.size() == 0)
-        throw std::runtime_error("PyArrow table has no record batches");
-    nb::object batch = batches[0];
+    // Align chunks before streaming: otherwise a fragmented column splits
+    // contiguous columns too, and OpenMS's table converters copy them to rejoin them.
+    const auto aligned_table = table_type.attr("combine_chunks")(pa_table);
+    // Use PyArrow's native TableBatchReader, not a subclass's stream provider.
+    // The table and capsule/reader outlive the import, including its buffer releases.
+    const auto read = [&](ArrowArrayStream* stream) {
+        nb::gil_scoped_release release;
+        return import_stream(stream);
+    };
+    if (nb::hasattr(table_type, "__arrow_c_stream__")) {
+        const auto capsule = table_type.attr("__arrow_c_stream__")(aligned_table);
+        auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), stream_capsule_name));
+        if (!stream)
+            throw nb::python_error();
+        return read(stream);
+    }
 
-    // Allocate C structs for export
-    ArrowGuard guard;
-
-    // Export from PyArrow to C Data Interface
-    batch.attr("_export_to_c")(
-        reinterpret_cast<uintptr_t>(guard.array),
-        reinterpret_cast<uintptr_t>(guard.schema)
-    );
-
-    // Import into C++ Arrow (consumes the C structs — release callbacks become null)
-    auto schema_result = arrow::ImportSchema(guard.schema);
-    if (!schema_result.ok())
-        throw std::runtime_error("Failed to import Arrow schema: " + schema_result.status().ToString());
-
-    auto batch_result = arrow::ImportRecordBatch(guard.array, *schema_result);
-    if (!batch_result.ok())
-        throw std::runtime_error("Failed to import Arrow record batch: " + batch_result.status().ToString());
-
-    // C structs have been consumed by Import (release callbacks are now null),
-    // so the guard destructor will just free the malloc'd memory
-    return arrow::Table::Make((*batch_result)->schema(),
-                              (*batch_result)->columns(),
-                              (*batch_result)->num_rows());
+    const auto reader = table_type.attr("to_reader")(aligned_table);
+    auto stream = ArrowTableStream::allocate();
+    reader.attr("_export_to_c")(reinterpret_cast<std::uintptr_t>(stream.get()));
+    return read(stream.get());
 }
 
 NB_MODULE(_arrow_zerocopy, m) {
     m.doc() = "Zero-copy Arrow export from OpenMS MSExperiment.\n\n"
               "This module provides zero-copy export of MS data to Apache Arrow format "
-              "using the Arrow C Data Interface.\n\n"
+              "using the Arrow C Stream Interface.\n\n"
               ".. warning::\n"
               "    **EXPERIMENTAL API**: This module is experimental and may change.";
 
@@ -184,7 +113,7 @@ NB_MODULE(_arrow_zerocopy, m) {
 
             // Format
             std::string fmt = format;
-            for (auto& c : fmt) c = static_cast<char>(std::tolower(c));
+            for (auto& c : fmt) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (fmt == "long")
                 config.format = OpenMS::ArrowExportFormat::Long;
             else if (fmt == "semi_wide")
@@ -213,21 +142,7 @@ NB_MODULE(_arrow_zerocopy, m) {
                 }
             }
 
-            // Allocate Arrow structs
-            ArrowGuard guard;
-
-            // Call C++ export (release GIL)
-            bool success;
-            {
-                nb::gil_scoped_release release;
-                success = OpenMS::MSExperimentArrowExport::exportSpectraToArrowCDataInterface(
-                    exp, config, guard.schema, guard.array);
-            }
-
-            if (!success)
-                throw std::runtime_error("Failed to export spectra to Arrow format");
-
-            return import_to_pyarrow(guard);
+            return to_pyarrow([&] { return ArrowTableStream::exportSpectra(exp, config); });
         },
         nb::arg("exp"),
         nb::arg("format") = "long",
@@ -239,7 +154,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         nb::arg("columns") = nb::none(),
         nb::arg("include_precursor_info") = true,
         nb::arg("include_ion_mobility") = true,
-        "Export spectra to Arrow Table using zero-copy C Data Interface.\n\n"
+        "Export spectra to Arrow Table using the zero-copy C Stream Interface.\n\n"
         ".. warning::\n"
         "    **EXPERIMENTAL API**: This function is experimental and may change."
     );
@@ -256,7 +171,7 @@ NB_MODULE(_arrow_zerocopy, m) {
             OpenMS::ArrowChromatogramExportConfig config;
 
             std::string fmt = format;
-            for (auto& c : fmt) c = static_cast<char>(std::tolower(c));
+            for (auto& c : fmt) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (fmt == "long")
                 config.format = OpenMS::ArrowExportFormat::Long;
             else if (fmt == "semi_wide")
@@ -273,26 +188,14 @@ NB_MODULE(_arrow_zerocopy, m) {
                 }
             }
 
-            ArrowGuard guard;
-
-            bool success;
-            {
-                nb::gil_scoped_release release;
-                success = OpenMS::MSExperimentArrowExport::exportChromatogramsToArrowCDataInterface(
-                    exp, config, guard.schema, guard.array);
-            }
-
-            if (!success)
-                throw std::runtime_error("Failed to export chromatograms to Arrow format");
-
-            return import_to_pyarrow(guard);
+            return to_pyarrow([&] { return ArrowTableStream::exportChromatograms(exp, config); });
         },
         nb::arg("exp"),
         nb::arg("format") = "long",
         nb::arg("min_rt") = 0.0,
         nb::arg("max_rt") = 0.0,
         nb::arg("columns") = nb::none(),
-        "Export chromatograms to Arrow Table using zero-copy C Data Interface.\n\n"
+        "Export chromatograms to Arrow Table using the zero-copy C Stream Interface.\n\n"
         ".. warning::\n"
         "    **EXPERIMENTAL API**: This function is experimental and may change."
     );
@@ -305,12 +208,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object fmap_obj) -> nb::object
         {
             const auto& fmap = nb::cast<const OpenMS::FeatureMap&>(fmap_obj);
-            std::shared_ptr<arrow::Table> table;
-            {
-                nb::gil_scoped_release release;
-                table = OpenMS::FeatureMapArrowIO::exportFeaturesToArrow(fmap);
-            }
-            return table_to_pyarrow(table);
+            return to_pyarrow([&] { return ArrowTableStream::exportFeatures(fmap); });
         },
         nb::arg("feature_map"),
         "Export FeatureMap features to a PyArrow Table (zero-copy).\n\n"
@@ -322,12 +220,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object fmap_obj) -> nb::object
         {
             const auto& fmap = nb::cast<const OpenMS::FeatureMap&>(fmap_obj);
-            std::shared_ptr<arrow::Table> table;
-            {
-                nb::gil_scoped_release release;
-                table = OpenMS::FeatureMapArrowIO::exportPSMsToArrow(fmap);
-            }
-            return table_to_pyarrow(table);
+            return to_pyarrow([&] { return ArrowTableStream::exportPSMs(fmap); });
         },
         nb::arg("feature_map"),
         "Export FeatureMap PSMs to a PyArrow Table (zero-copy).\n\n"
@@ -339,9 +232,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object pa_table, nb::object fmap_obj) -> bool
         {
             auto& fmap = nb::cast<OpenMS::FeatureMap&>(fmap_obj);
-            auto table = pyarrow_to_table(pa_table);
-            nb::gil_scoped_release release;
-            return OpenMS::FeatureMapArrowIO::importFeaturesFromArrow(table, fmap);
+            return from_pyarrow(pa_table, [&](auto* stream) { return ArrowTableStream::importFeatures(stream, fmap); });
         },
         nb::arg("table"), nb::arg("feature_map"),
         "Import features from a PyArrow Table into a FeatureMap (zero-copy).\n\n"
@@ -353,13 +244,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object pa_table, nb::object fmap_obj) -> bool
         {
             auto& fmap = nb::cast<OpenMS::FeatureMap&>(fmap_obj);
-            auto table = pyarrow_to_table(pa_table);
-            nb::gil_scoped_release release;
-            // added to the identifications of the map, as peptide identifications
-            auto identifications = OpenMS::IdentificationDataConverter::exportMapIdentifications(fmap);
-            if (!OpenMS::FeatureMapArrowIO::importPSMsFromArrow(table, fmap, identifications)) return false;
-            OpenMS::IdentificationDataConverter::importMapIdentifications(fmap, identifications);
-            return true;
+            return from_pyarrow(pa_table, [&](auto* stream) { return ArrowTableStream::importPSMs(stream, fmap); });
         },
         nb::arg("table"), nb::arg("feature_map"),
         "Import PSMs from a PyArrow Table into a FeatureMap (zero-copy).\n\n"
@@ -375,12 +260,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object cmap_obj) -> nb::object
         {
             const auto& cmap = nb::cast<const OpenMS::ConsensusMap&>(cmap_obj);
-            std::shared_ptr<arrow::Table> table;
-            {
-                nb::gil_scoped_release release;
-                table = OpenMS::ConsensusMapArrowIO::exportFeaturesToArrow(cmap);
-            }
-            return table_to_pyarrow(table);
+            return to_pyarrow([&] { return ArrowTableStream::exportFeatures(cmap); });
         },
         nb::arg("consensus_map"),
         "Export ConsensusMap features to a PyArrow Table (zero-copy).\n\n"
@@ -392,12 +272,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object cmap_obj) -> nb::object
         {
             const auto& cmap = nb::cast<const OpenMS::ConsensusMap&>(cmap_obj);
-            std::shared_ptr<arrow::Table> table;
-            {
-                nb::gil_scoped_release release;
-                table = OpenMS::ConsensusMapArrowIO::exportPSMsToArrow(cmap);
-            }
-            return table_to_pyarrow(table);
+            return to_pyarrow([&] { return ArrowTableStream::exportPSMs(cmap); });
         },
         nb::arg("consensus_map"),
         "Export ConsensusMap PSMs to a PyArrow Table (zero-copy).\n\n"
@@ -409,9 +284,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object pa_table, nb::object cmap_obj) -> bool
         {
             auto& cmap = nb::cast<OpenMS::ConsensusMap&>(cmap_obj);
-            auto table = pyarrow_to_table(pa_table);
-            nb::gil_scoped_release release;
-            return OpenMS::ConsensusMapArrowIO::importFeaturesFromArrow(table, cmap);
+            return from_pyarrow(pa_table, [&](auto* stream) { return ArrowTableStream::importFeatures(stream, cmap); });
         },
         nb::arg("table"), nb::arg("consensus_map"),
         "Import features from a PyArrow Table into a ConsensusMap (zero-copy).\n\n"
@@ -423,13 +296,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object pa_table, nb::object cmap_obj) -> bool
         {
             auto& cmap = nb::cast<OpenMS::ConsensusMap&>(cmap_obj);
-            auto table = pyarrow_to_table(pa_table);
-            nb::gil_scoped_release release;
-            // added to the identifications of the map, as peptide identifications
-            auto identifications = OpenMS::IdentificationDataConverter::exportMapIdentifications(cmap);
-            if (!OpenMS::ConsensusMapArrowIO::importPSMsFromArrow(table, cmap, identifications)) return false;
-            OpenMS::IdentificationDataConverter::importMapIdentifications(cmap, identifications);
-            return true;
+            return from_pyarrow(pa_table, [&](auto* stream) { return ArrowTableStream::importPSMs(stream, cmap); });
         },
         nb::arg("table"), nb::arg("consensus_map"),
         "Import PSMs from a PyArrow Table into a ConsensusMap (zero-copy).\n\n"
@@ -445,12 +312,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object prot_ids_obj) -> nb::object
         {
             auto prot_ids = nb::cast<std::vector<OpenMS::ProteinIdentification>>(prot_ids_obj);
-            std::shared_ptr<arrow::Table> table;
-            {
-                nb::gil_scoped_release release;
-                table = OpenMS::ProteinIdentificationArrowIO::exportProteinsToArrow(prot_ids);
-            }
-            return table_to_pyarrow(table);
+            return to_pyarrow([&] { return ArrowTableStream::exportProteins(prot_ids); });
         },
         nb::arg("protein_identifications"),
         "Export protein hits to a PyArrow Table (zero-copy).\n\n"
@@ -462,12 +324,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object prot_ids_obj) -> nb::object
         {
             auto prot_ids = nb::cast<std::vector<OpenMS::ProteinIdentification>>(prot_ids_obj);
-            std::shared_ptr<arrow::Table> table;
-            {
-                nb::gil_scoped_release release;
-                table = OpenMS::ProteinIdentificationArrowIO::exportProteinGroupsToArrow(prot_ids);
-            }
-            return table_to_pyarrow(table);
+            return to_pyarrow([&] { return ArrowTableStream::exportProteinGroups(prot_ids); });
         },
         nb::arg("protein_identifications"),
         "Export protein groups to a PyArrow Table (zero-copy).\n\n"
@@ -479,12 +336,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object prot_ids_obj) -> nb::object
         {
             auto prot_ids = nb::cast<std::vector<OpenMS::ProteinIdentification>>(prot_ids_obj);
-            std::shared_ptr<arrow::Table> table;
-            {
-                nb::gil_scoped_release release;
-                table = OpenMS::ProteinIdentificationArrowIO::exportSearchParamsToArrow(prot_ids);
-            }
-            return table_to_pyarrow(table);
+            return to_pyarrow([&] { return ArrowTableStream::exportSearchParams(prot_ids); });
         },
         nb::arg("protein_identifications"),
         "Export search parameters to a PyArrow Table (zero-copy).\n\n"
@@ -499,13 +351,8 @@ NB_MODULE(_arrow_zerocopy, m) {
     m.def("protein_ids_import_search_params_from_arrow",
         [](nb::object pa_table) -> std::vector<OpenMS::ProteinIdentification>
         {
-            auto table = pyarrow_to_table(pa_table);
             std::vector<OpenMS::ProteinIdentification> prot_ids;
-            bool ok;
-            {
-                nb::gil_scoped_release release;
-                ok = OpenMS::ProteinIdentificationArrowIO::importSearchParamsFromArrow(table, prot_ids);
-            }
+            const bool ok = from_pyarrow(pa_table, [&](auto* stream) { return ArrowTableStream::importSearchParams(stream, prot_ids); });
             if (!ok) throw std::runtime_error("Failed to import search parameters from Arrow table");
             return prot_ids;
         },
@@ -519,12 +366,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object pa_table, std::vector<OpenMS::ProteinIdentification> prot_ids)
             -> std::vector<OpenMS::ProteinIdentification>
         {
-            auto table = pyarrow_to_table(pa_table);
-            bool ok;
-            {
-                nb::gil_scoped_release release;
-                ok = OpenMS::ProteinIdentificationArrowIO::importProteinsFromArrow(table, prot_ids);
-            }
+            const bool ok = from_pyarrow(pa_table, [&](auto* stream) { return ArrowTableStream::importProteins(stream, prot_ids); });
             if (!ok) throw std::runtime_error("Failed to import proteins from Arrow table");
             return prot_ids;
         },
@@ -538,12 +380,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object pa_table, std::vector<OpenMS::ProteinIdentification> prot_ids)
             -> std::vector<OpenMS::ProteinIdentification>
         {
-            auto table = pyarrow_to_table(pa_table);
-            bool ok;
-            {
-                nb::gil_scoped_release release;
-                ok = OpenMS::ProteinIdentificationArrowIO::importProteinGroupsFromArrow(table, prot_ids);
-            }
+            const bool ok = from_pyarrow(pa_table, [&](auto* stream) { return ArrowTableStream::importProteinGroups(stream, prot_ids); });
             if (!ok) throw std::runtime_error("Failed to import protein groups from Arrow table");
             return prot_ids;
         },
@@ -561,12 +398,7 @@ NB_MODULE(_arrow_zerocopy, m) {
         [](nb::object data_obj) -> nb::object
         {
             const auto& data = nb::cast<const OpenMS::IdentificationData&>(data_obj);
-            std::shared_ptr<arrow::Table> table;
-            {
-                nb::gil_scoped_release release;
-                table = OpenMS::IdentificationDataArrow::matchTable(data);
-            }
-            return table_to_pyarrow(table);
+            return to_pyarrow([&] { return ArrowTableStream::exportMatches(data); });
         },
         nb::arg("data"),
         "One row per match of an IdentificationData, with the columns of matches.parquet "
@@ -580,21 +412,18 @@ NB_MODULE(_arrow_zerocopy, m) {
             // Any Arrow stream (Arrow PyCapsule interface): pyarrow tables and readers, pandas, polars, ...
             if (!nb::hasattr(patch, "__arrow_c_stream__"))
                 throw nb::type_error("A patch must provide the Arrow stream interface (__arrow_c_stream__), e.g. a pyarrow.Table");
-            nb::object capsule = patch.attr("__arrow_c_stream__")();
-            auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), "arrow_array_stream"));
+            const nb::object capsule = patch.attr("__arrow_c_stream__")();
+            auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), stream_capsule_name));
             if (!stream) throw nb::python_error();
-            // Importing moves the stream out of the capsule, which then only frees the struct.
-            auto reader = arrow::ImportRecordBatchReader(stream);
-            if (!reader.ok())
-                throw std::runtime_error("Failed to import Arrow stream: " + reader.status().ToString());
             OpenMS::IdentificationDataArrow::PatchOptions options;
             options.add_scores = std::move(add_scores);
             options.expected_revisions.insert(expected_revisions.begin(), expected_revisions.end());
             OpenMS::IdentificationDataArrow::PatchResult result;
             try
             {
+                // libOpenMS consumes the stream; the capsule then only frees the struct.
                 nb::gil_scoped_release release;
-                result = OpenMS::IdentificationDataArrow::applyPatch(data, **reader, options);
+                result = OpenMS::IdentificationDataArrow::applyPatch(data, stream, options);
             }
             catch (const OpenMS::Exception::InvalidParameter& e)
             {

@@ -11,6 +11,8 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/test_config.h>
 
+#include <limits>
+
 ///////////////////////////
 
 #include <OpenMS/KERNEL/StandardTypes.h>
@@ -2419,11 +2421,42 @@ START_SECTION((std::vector<std::vector<MSExperiment::CoordinateType>> aggregateF
         TEST_EQUAL(result.size(), 0);
     }
 
+    // Test 9: a NaN upper m/z bound selects no peaks (regression: must not select all peaks after the lower bound)
+    {
+        MSExperiment nan_exp;
+        nan_exp.resize(1);
+        nan_exp[0] = MSSpectrum{{100.0, 10.0}, {200.0, 20.0}};
+        nan_exp[0].setRT(5.0);
+        nan_exp[0].setMSLevel(1);
+        Matrix<double> nan_ranges(1, 4);
+        nan_ranges(0, 0) = 100.0; nan_ranges(0, 1) = std::numeric_limits<double>::quiet_NaN();
+        nan_ranges(0, 2) = 0.0;   nan_ranges(0, 3) = 10.0;
+        auto result = nan_exp.aggregateFromMatrix(nan_ranges, 1, "sum");
+        TEST_EQUAL(result.size(), 1);
+        TEST_EQUAL(result[0].size(), 1);
+        TEST_REAL_SIMILAR(result[0][0], 0.0);
+    }
+
 }
 END_SECTION
 
 START_SECTION((std::vector<MSChromatogram> extractXICsFromMatrix(const Matrix<double>& ranges, unsigned int ms_level, const std::string& mz_agg) const))
 {
+    // a NaN upper m/z bound selects no peaks (regression: must not select all peaks after the lower bound)
+    {
+        MSExperiment nan_exp;
+        nan_exp.resize(1);
+        nan_exp[0] = MSSpectrum{{100.0, 10.0}, {200.0, 20.0}};
+        nan_exp[0].setRT(5.0);
+        nan_exp[0].setMSLevel(1);
+        Matrix<double> nan_ranges(1, 4);
+        nan_ranges(0, 0) = 100.0; nan_ranges(0, 1) = std::numeric_limits<double>::quiet_NaN();
+        nan_ranges(0, 2) = 0.0;   nan_ranges(0, 3) = 10.0;
+        auto xics = nan_exp.extractXICsFromMatrix(nan_ranges, 1, "sum");
+        TEST_EQUAL(xics.size(), 1);
+        TEST_EQUAL(xics[0].size(), 1);
+        TEST_REAL_SIMILAR(xics[0][0].getIntensity(), 0.0);
+    }
     // Create test experiment with known data
     MSExperiment exp;
     exp.resize(4);

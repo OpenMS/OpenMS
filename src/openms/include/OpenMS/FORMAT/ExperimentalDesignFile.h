@@ -38,6 +38,9 @@ namespace OpenMS
     two-table design rejects unknown columns.
   - A relative @c Spectra_Filepath is resolved against the directory of the design file first,
     then against the current working directory.
+  - A @c Spectra_Filepath is stored as UTF-8, like every file name in OpenMS. On Windows, a name
+    that is not valid UTF-8 is read in the ANSI code page of the system, as written by a program
+    that saved the design in that code page (e.g. Excel).
 
   @ingroup Format
   */

@@ -5,6 +5,7 @@
 
 #include <OpenMS/CONCEPT/UniqueIdGenerator.h>
 #include <OpenMS/FORMAT/IdentificationDataFile.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -39,13 +40,13 @@ namespace
   const std::string FORMAT = "OpenMS.IdentificationData";
 
   [[noreturn]] void fileError(const fs::path& path, const std::string& message)
-  { throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path.string(), message); }
+  { throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, from_path(path), message); }
 
   bool replaceableBundle(const fs::path& path)
   {
     try
     {
-      return File::isNativeFile(path.string());
+      return File::isNativeFile(from_path(path));
     }
     catch (const Exception::BaseException&)
     {
@@ -70,7 +71,7 @@ namespace
   class StagedDirectory
   {
   public:
-    StagedDirectory(const std::string& target, bool replace_existing): target_(target), replace_(replace_existing)
+    StagedDirectory(const std::string& target, bool replace_existing): target_(to_path(target)), replace_(replace_existing)
     {
       if (! target_.empty() && ! target_.has_filename()) target_ = target_.parent_path(); // "out.idparquet/"
       if (target_.empty()) invalid("Output destination is empty");
@@ -134,7 +135,7 @@ namespace
     {
       fs::path parent = target_.parent_path();
       if (parent.empty()) parent = ".";
-      return parent / (target_.filename().string() + infix + std::to_string(UniqueIdGenerator::getUniqueId()));
+      return parent / to_path(from_path(target_.filename()) + infix + std::to_string(UniqueIdGenerator::getUniqueId()));
     }
     fs::path target_;
     bool replace_ = false;
@@ -144,7 +145,7 @@ namespace
   Json readManifest(const std::string& path)
   try
   {
-    std::ifstream in(fs::path(path) / "manifest.json", std::ios::binary);
+    std::ifstream in(to_path(path) / "manifest.json", std::ios::binary);
     if (! in) invalid("Cannot open manifest.json");
     Json manifest;
     try
@@ -601,7 +602,7 @@ namespace
 
 bool File::isNativeFile(const std::string& path)
 {
-  const auto manifest = fs::path(path) / "manifest.json";
+  const auto manifest = to_path(path) / "manifest.json";
   std::error_code ec;
   if (! fs::is_regular_file(manifest, ec)) return false;
   std::ifstream in(manifest, std::ios::binary);
@@ -706,10 +707,10 @@ try
   io.score_columns = scoreColumns(manifest);
   ID temporary;
   for (const auto& j : manifest.at("runs"))
-    temporary.addRun(readRun(path, j, io));
+    temporary.addRun(readRun(to_path(path), j, io));
   for (const auto& j : manifest.at("inference"))
   {
-    auto result = IO::readInference(path, j, io);
+    auto result = IO::readInference(to_path(path), j, io);
     temporary.addInferenceResult(std::move(result));
   }
   // addRun validates each run and the dataset score/identity contract; adding
@@ -732,7 +733,7 @@ try
   io.input = std::make_shared<IO::ReadPool>();
   io.score_columns = scoreColumns(manifest);
   const auto selected = selectRuns(manifest, {run});
-  auto result = readRun(path, *selected.front(), io);
+  auto result = readRun(to_path(path), *selected.front(), io);
   result.validate();
   return result;
 }
@@ -750,7 +751,7 @@ try
   io.score_columns = scoreColumns(manifest);
   ScanStatistics statistics;
   std::error_code size_error;
-  statistics.descriptor_bytes = fs::file_size(fs::path(path) / "manifest.json", size_error);
+  statistics.descriptor_bytes = fs::file_size(to_path(path) / "manifest.json", size_error);
   if (size_error) invalid("Cannot read manifest.json: " + size_error.message());
   for (const auto* j : selectRuns(manifest, options.runs))
   {
@@ -769,7 +770,7 @@ try
       match_bytes = 0;
     };
     walkRun(
-      path, *j, options,
+      to_path(path), *j, options,
       [&](QueryRecord& q) {
         ++statistics.queries;
         if (on_queries)
@@ -828,7 +829,7 @@ try
     if (! fs::exists(dest, ec))
     {
       fs::create_directories(dest.parent_path(), ec);
-      if (! ec) fs::copy_file(IO::tablePath(input, name), dest, ec);
+      if (! ec) fs::copy_file(IO::tablePath(to_path(input), name), dest, ec);
       if (ec) fileError(dest, ec.message());
     }
   };
@@ -845,7 +846,7 @@ try
     bool kept_any = false, kept_selection = false;
     std::optional<UInt64> selected;
     walkRun(
-      input, j, scan,
+      to_path(input), j, scan,
       [&](const QueryRecord& q) {
         kept_any = false;
         kept_selection = false;
@@ -873,7 +874,7 @@ try
     if (j.at("tables").contains("database_sequences"))
     {
       const auto& reference = j.at("tables").at("database_sequences");
-      IO::validateDatabaseSequences(input, reference, j.at("databases").size(), dictionary, io);
+      IO::validateDatabaseSequences(to_path(input), reference, j.at("databases").size(), dictionary, io);
       copyTable(reference);
     }
   }
@@ -881,7 +882,7 @@ try
   else
     for (const auto& result : manifest.at("inference"))
     {
-      IO::validateInferenceTables(input, result, io);
+      IO::validateInferenceTables(to_path(input), result, io);
       for (const auto& reference : result.at("tables")) copyTable(reference);
     }
   io.output->close();

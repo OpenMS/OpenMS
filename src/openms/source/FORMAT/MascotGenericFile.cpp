@@ -124,7 +124,7 @@ namespace OpenMS
     {
       throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
     }
-    ofstream os(filename.c_str());
+    ofstream os(to_path(filename));
     store(os, filename, experiment, compact);
     os.close();
   }
@@ -434,7 +434,7 @@ namespace OpenMS
 
     static const std::regex non_alnum("[^a-zA-Z0-9]");
     auto fileinfo = to_path(filename);
-    std::string filtered_filename = std::regex_replace(fileinfo.stem().string(), non_alnum, "");
+    std::string filtered_filename = std::regex_replace(from_path(fileinfo.stem()), non_alnum, "");
 
 
     std::string native_id_type_accession;

@@ -15,6 +15,7 @@
 
 #include <OpenMS/ANALYSIS/ID/PrecursorPurity.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/ItraqFourPlexQuantitationMethod.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/TMTSixPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTTenPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTThirtyTwoPlexQuantitationMethod.h>
 #include <OpenMS/CONCEPT/Constants.h>
@@ -22,6 +23,8 @@
 #include <OpenMS/FORMAT/MzDataFile.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
+
+#include <limits>
 
 using namespace OpenMS;
 using namespace std;
@@ -950,6 +953,111 @@ START_SECTION(([EXTRA] TMT 32plex support)){
 }
 END_SECTION
 
+// TMT 32plex: neighbouring channels (e.g. 127C/127D) are only 0.0029 Th apart, so the default reporter_mass_shift of
+// 0.002 Th lets a peak lie within the window of two channels. It is the reporter ion of the channel it is closest to
+// only: before, it was also counted for the other channel if that had no closer peak.
+START_SECTION(([EXTRA] TMT 32plex: a peak counts only for the channel it is closest to))
+{
+  TMTThirtyTwoPlexQuantitationMethod tmt32plex;
+  const auto& channels = tmt32plex.getChannelInformation();
+  ABORT_IF(channels.size() != 32)
+  // 127C (index 2) and 127D (index 3), 128N (index 4) and 128C (index 6): 0.002922 Th apart
+  TEST_REAL_SIMILAR(channels[3].center - channels[2].center, 0.002922)
+  TEST_REAL_SIMILAR(channels[6].center - channels[4].center, 0.002922)
+
+  MSSpectrum ms2;
+  ms2.setMSLevel(2);
+  ms2.setRT(100.0);
+  ms2.setNativeID("scan=1");
+  Precursor precursor;
+  precursor.setMZ(500.0);
+  ms2.setPrecursors({precursor});
+  std::vector<double> expected(channels.size());
+  for (Size i = 0; i < channels.size(); ++i)
+  {
+    expected[i] = 1000.0 * (i + 1);
+    if (i == 3 || i == 4) { expected[i] = 0.0; continue; } // 127D and 128N: no peak of their own
+    double mz = channels[i].center;
+    if (i == 2) mz += 0.0013; // 127C, shifted towards 127D: 0.0013 Th from 127C, 0.0016 Th from 127D
+    if (i == 6) mz -= 0.0016; // 128C, shifted towards 128N: 0.0016 Th from 128C, 0.0013 Th from 128N
+    ms2.push_back(Peak1D(mz, static_cast<float>(1000.0 * (i + 1))));
+  }
+  ms2.sortByPosition();
+  // the 128C peak is closer to 128N: it is 128N's reporter ion, and 128C has none
+  expected[4] = expected[6];
+  expected[6] = 0.0;
+  PeakMap exp;
+  exp.addSpectrum(ms2);
+
+  IsobaricChannelExtractor ice(&tmt32plex);
+  Param p = ice.getParameters();
+  p.setValue("select_activation", "any");
+  ice.setParameters(p);
+  TEST_REAL_SIMILAR(ice.getParameters().getValue("reporter_mass_shift"), 0.002) // the default
+
+  ConsensusMap cm_out;
+  ice.extractChannels(exp, cm_out);
+  TEST_EQUAL(cm_out.size(), 1)
+  ABORT_IF(cm_out.size() != 1)
+  TEST_EQUAL(cm_out[0].size(), 32)
+  ABORT_IF(cm_out[0].size() != 32)
+  Size i = 0;
+  for (const auto& handle : cm_out[0]) // in channel order
+  {
+    TEST_REAL_SIMILAR(handle.getIntensity(), expected[i])
+    ++i;
+  }
+
+  std::vector<std::pair<double, unsigned>> channel_qc(channels.size(), {std::numeric_limits<double>::quiet_NaN(), 0});
+  const std::vector<double> single = ice.extractSingleSpec(0, exp, channel_qc);
+  TEST_EQUAL(single.size(), 32)
+  ABORT_IF(single.size() != 32)
+  for (Size k = 0; k < single.size(); ++k)
+  {
+    TEST_REAL_SIMILAR(single[k], expected[k])
+  }
+  // the QC statistics still see the nearest peak, whichever channel it belongs to
+  TEST_REAL_SIMILAR(channel_qc[3].first, 0.001622) // 127D: the 127C peak (expected minus observed m/z)
+  TEST_EQUAL(channel_qc[3].second, 1)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] spectra without reporter ions))
+{
+  // not a single reporter ion: the channels have no statistics (regression: printing them must not fail)
+  TMTTenPlexQuantitationMethod tmt10plex;
+  PeakMap exp;
+  MSSpectrum survey;
+  survey.setMSLevel(1);
+  survey.setRT(1.0);
+  survey.push_back(Peak1D(500.0, 100.0));
+  exp.addSpectrum(survey);
+  for (double rt : {2.0, 3.0})
+  {
+    MSSpectrum fragments;
+    fragments.setMSLevel(2);
+    fragments.setRT(rt);
+    Precursor prec;
+    prec.setMZ(500.0);
+    prec.setCharge(2);
+    prec.setActivationMethods({Precursor::ActivationMethod::HCD});
+    fragments.setPrecursors({prec});
+    fragments.push_back(Peak1D(300.0, 50.0));
+    exp.addSpectrum(fragments);
+  }
+  IsobaricChannelExtractor extractor(&tmt10plex);
+  ConsensusMap cm;
+  extractor.extractChannels(exp, cm);
+  TEST_EQUAL(cm.size(), 2)
+  for (const auto& cf : cm)
+  {
+    TEST_EQUAL(cf.getMetaValue("all_empty"), "true")
+    TEST_REAL_SIMILAR(cf.getIntensity(), 0.0)
+  }
+  TEST_EQUAL(extractor.getStats().empty(), true)
+}
+END_SECTION
+
 // SPS-MS3 MS-level / activation handling (see OpenMS issue #7165):
 // Build a synthetic SPS-MS3 TMT10 experiment where the reporter ions reside in the MS3 scan.
 //   MS1 -> MS2 (CID, no reporter ions) -> MS3 (HCD/beam-type CID, with TMT10 reporter ions)
@@ -1063,6 +1171,264 @@ START_SECTION(([EXTRA] SPS-MS3 activation/MS-level handling (issue #7165)))
     ABORT_IF(cm_out.size() != 1)
     TEST_EQUAL(cm_out[0].getMetaValue("scan_id"), "scan=3")
   }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] SPS-MS3: an MS2 scan whose first MS3 scan does not pass the activation filter))
+{
+  // MS1 -> MS2 -> MS3 (CID) -> MS3 (HCD), both MS3 scans of the same MS2 scan: the HCD scan is quantified
+  // (regression: only the first MS3 scan of an MS2 scan was considered, so nothing was quantified)
+  TMTSixPlexQuantitationMethod tmt6;
+  PeakMap exp;
+  MSSpectrum survey;
+  survey.setMSLevel(1);
+  survey.setRT(1.0);
+  survey.setNativeID("scan=1");
+  survey.push_back(Peak1D(500.0, 1.0e6));
+  exp.addSpectrum(survey);
+
+  MSSpectrum fragments;
+  fragments.setMSLevel(2);
+  fragments.setRT(2.0);
+  fragments.setNativeID("scan=2");
+  Precursor ms2_prec;
+  ms2_prec.setMZ(500.0);
+  ms2_prec.setCharge(2);
+  ms2_prec.setActivationMethods({Precursor::ActivationMethod::CID});
+  fragments.setPrecursors({ms2_prec});
+  fragments.push_back(Peak1D(650.0, 5000.0));
+  exp.addSpectrum(fragments);
+
+  const auto ms3 = [&tmt6](const std::string& native_id, double rt, Precursor::ActivationMethod activation, double factor)
+  {
+    MSSpectrum s;
+    s.setMSLevel(3);
+    s.setRT(rt);
+    s.setNativeID(native_id);
+    Precursor prec;
+    prec.setMZ(650.0);
+    prec.setMetaValue("spectrum_ref", "scan=2");
+    prec.setActivationMethods({activation});
+    s.setPrecursors({prec});
+    double intensity = 0.0;
+    for (const auto& channel : tmt6.getChannelInformation())
+    {
+      intensity += factor;
+      s.push_back(Peak1D(channel.center, intensity));
+    }
+    return s;
+  };
+  exp.addSpectrum(ms3("scan=3", 2.1, Precursor::ActivationMethod::CID, 100.0));
+  exp.addSpectrum(ms3("scan=4", 2.2, Precursor::ActivationMethod::HCD, 1000.0));
+
+  IsobaricChannelExtractor extractor(&tmt6); // select_activation: auto (HCD)
+  ConsensusMap cm;
+  extractor.extractChannels(exp, cm);
+  TEST_EQUAL(cm.size(), 1)
+  ABORT_IF(cm.size() != 1)
+  TEST_EQUAL(cm[0].getMetaValue("scan_id"), "scan=4")
+  TEST_EQUAL(cm[0].getMetaValue("id_scan_id"), "scan=2")
+  TEST_REAL_SIMILAR(cm[0].getRT(), 2.0)
+  Size channel = 0;
+  for (const auto& handle : cm[0].getFeatures())
+  {
+    TEST_EQUAL(handle.getMapIndex(), channel)
+    TEST_REAL_SIMILAR(handle.getIntensity(), 1000.0 * (channel + 1))
+    TEST_REAL_SIMILAR(handle.getRT(), 2.2)
+    ++channel;
+  }
+  TEST_EQUAL(channel, 6)
+
+  // with any activation, each MS3 scan is quantified
+  Param p = extractor.getParameters();
+  p.setValue("select_activation", "any");
+  extractor.setParameters(p);
+  ConsensusMap cm_any;
+  extractor.extractChannels(exp, cm_any);
+  TEST_EQUAL(cm_any.size(), 2)
+  ABORT_IF(cm_any.size() != 2)
+  TEST_EQUAL(cm_any[0].getMetaValue("scan_id"), "scan=3")
+  TEST_EQUAL(cm_any[1].getMetaValue("scan_id"), "scan=4")
+  TEST_REAL_SIMILAR(cm_any[0].getFeatures().begin()->getIntensity(), 100.0)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] FAIMS: an MS2 scan without a compensation voltage))
+{
+  // the survey scans carry the CV, the MS2 scan does not: the next survey scan for the interpolation is the next one of
+  // the CV of its survey scan (-45 V, clean), not the -65 V one in between (purity 0.5: interpolated, 0.75)
+  auto ms1 = [](double rt, double cv, bool interference)
+  {
+    MSSpectrum s;
+    s.setMSLevel(1);
+    s.setRT(rt);
+    s.setDriftTime(cv);
+    s.setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
+    s.emplace_back(500.25, 1000.0f);
+    if (interference) s.emplace_back(500.77, 1000.0f);
+    return s;
+  };
+  MSSpectrum ms2;
+  ms2.setMSLevel(2);
+  ms2.setRT(2.0);
+  ms2.setNativeID("scan=2");
+  Precursor precursor;
+  precursor.setMZ(500.25);
+  precursor.setCharge(2);
+  precursor.setIsolationWindowLowerOffset(1.0);
+  precursor.setIsolationWindowUpperOffset(1.0);
+  ms2.setPrecursors({precursor});
+  for (const auto& channel : q_method->getChannelInformation())
+  {
+    ms2.emplace_back(channel.center, 10000.0f);
+  }
+  PeakMap exp;
+  exp.addSpectrum(ms1(1.0, -45.0, false));
+  exp.addSpectrum(ms2);
+  exp.addSpectrum(ms1(3.0, -65.0, true));
+  exp.addSpectrum(ms1(4.0, -45.0, false));
+
+  IsobaricChannelExtractor ice(q_method);
+  Param p = ice.getParameters();
+  p.setValue("select_activation", "any");
+  p.setValue("purity_interpolation", "true");
+  p.setValue("min_precursor_purity", 0.9);
+  ice.setParameters(p);
+  ConsensusMap cm_out;
+  ice.extractChannels(exp, cm_out);
+  TEST_EQUAL(cm_out.size(), 1)
+  ABORT_IF(cm_out.size() != 1)
+  TEST_REAL_SIMILAR(cm_out[0].getMetaValue("precursor_purity"), 1.0)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] precursor without charge, reporter ion statistics of the scans that pass the purity filter))
+{
+  // Two MS2 scans of the same survey scan: one of a precursor without charge (its purity cannot be measured: it passes,
+  // with purity 1), one of a doubly charged precursor with an interfering ion of the same intensity in the window
+  // (purity 0.5: below the threshold). The second one has two peaks within the reporter_mass_shift of each channel;
+  // only the scans that pass count in the reporter ion statistics.
+  TMTSixPlexQuantitationMethod tmt6;
+  PeakMap exp;
+  MSSpectrum survey;
+  survey.setMSLevel(1);
+  survey.setRT(1.0);
+  survey.setNativeID("scan=1");
+  survey.push_back(Peak1D(500.0, 1000.0));
+  survey.push_back(Peak1D(500.7, 1000.0));
+  survey.push_back(Peak1D(600.0, 1000.0));
+  survey.push_back(Peak1D(600.7, 1000.0));
+  exp.addSpectrum(survey);
+  const auto ms2 = [&tmt6](const std::string& native_id, double rt, double mz, int charge, bool doublets)
+  {
+    MSSpectrum s;
+    s.setMSLevel(2);
+    s.setRT(rt);
+    s.setNativeID(native_id);
+    Precursor prec;
+    prec.setMZ(mz);
+    prec.setCharge(charge);
+    prec.setIsolationWindowLowerOffset(1.0);
+    prec.setIsolationWindowUpperOffset(1.0);
+    s.setPrecursors({prec});
+    for (const auto& channel : tmt6.getChannelInformation())
+    {
+      s.push_back(Peak1D(channel.center, 1000.0));
+      if (doublets) s.push_back(Peak1D(channel.center + 0.001, 500.0));
+    }
+    return s;
+  };
+  exp.addSpectrum(ms2("scan=2", 2.0, 500.0, 0, false));
+  exp.addSpectrum(ms2("scan=3", 3.0, 600.0, 2, true));
+
+  IsobaricChannelExtractor extractor(&tmt6);
+  Param p = extractor.getParameters();
+  p.setValue("select_activation", "any");
+  p.setValue("min_precursor_purity", 0.75);
+  extractor.setParameters(p);
+  ConsensusMap cm;
+  extractor.extractChannels(exp, cm);
+  TEST_EQUAL(cm.size(), 1)
+  ABORT_IF(cm.size() != 1)
+  TEST_EQUAL(cm[0].getMetaValue("scan_id"), "scan=2")
+  TEST_REAL_SIMILAR(cm[0].getMetaValue("precursor_purity"), 1.0)
+  const auto& stats = extractor.getStats();
+  TEST_EQUAL(stats.size(), 6)
+  for (const auto& channel : stats)
+  {
+    TEST_EQUAL(channel.second.mz_deltas.size(), 1)
+    TEST_EQUAL(channel.second.signal_not_unique, 0)
+  }
+
+  // an explicit charge 1 is measured: the precursor at m/z 500 has an interfering ion as well (purity 0.5)
+  exp[1].getPrecursors()[0].setCharge(1);
+  IsobaricChannelExtractor extractor_charge_1(&tmt6);
+  extractor_charge_1.setParameters(p);
+  ConsensusMap cm_charge_1;
+  extractor_charge_1.extractChannels(exp, cm_charge_1);
+  TEST_EQUAL(cm_charge_1.size(), 0)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] SPS-MS3: a scan with an incomplete scan window is skipped before its precursor is looked up))
+{
+  // an MS3 scan without a preceding MS2 scan (e.g. the acquisition starts mid-cycle) whose scan window misses the
+  // reporter ions is skipped; with a complete scan window, its missing MS2 scan is an error
+  TMTSixPlexQuantitationMethod tmt6;
+  const auto ms3 = [&tmt6](const std::string& native_id, double rt, const std::string& parent, double window_begin)
+  {
+    MSSpectrum s;
+    s.setMSLevel(3);
+    s.setRT(rt);
+    s.setNativeID(native_id);
+    Precursor prec;
+    prec.setMZ(650.0);
+    if (!parent.empty()) prec.setMetaValue("spectrum_ref", parent);
+    s.setPrecursors({prec});
+    ScanWindow window;
+    window.begin = window_begin;
+    window.end = 2000.0;
+    s.getInstrumentSettings().setScanWindows({window});
+    for (const auto& channel : tmt6.getChannelInformation())
+    {
+      s.push_back(Peak1D(channel.center, 1000.0));
+    }
+    s.push_back(Peak1D(700.0, 100.0));
+    return s;
+  };
+  PeakMap exp;
+  exp.addSpectrum(ms3("scan=1", 0.5, "", 400.0)); // the scan window starts above the reporter ions
+  MSSpectrum survey;
+  survey.setMSLevel(1);
+  survey.setRT(1.0);
+  survey.setNativeID("scan=2");
+  survey.push_back(Peak1D(500.0, 1000.0));
+  exp.addSpectrum(survey);
+  MSSpectrum fragments;
+  fragments.setMSLevel(2);
+  fragments.setRT(2.0);
+  fragments.setNativeID("scan=3");
+  Precursor prec;
+  prec.setMZ(500.0);
+  prec.setCharge(2);
+  fragments.setPrecursors({prec});
+  fragments.push_back(Peak1D(650.0, 5000.0));
+  exp.addSpectrum(fragments);
+  exp.addSpectrum(ms3("scan=4", 2.1, "scan=3", 100.0));
+
+  IsobaricChannelExtractor extractor(&tmt6);
+  Param p = extractor.getParameters();
+  p.setValue("select_activation", "any");
+  extractor.setParameters(p);
+  ConsensusMap cm;
+  extractor.extractChannels(exp, cm);
+  TEST_EQUAL(cm.size(), 1)
+  ABORT_IF(cm.size() != 1)
+  TEST_EQUAL(cm[0].getMetaValue("scan_id"), "scan=4")
+
+  exp[0].getInstrumentSettings().getScanWindows()[0].begin = 100.0;
+  ConsensusMap cm_error;
+  TEST_EXCEPTION(Exception::MissingInformation, extractor.extractChannels(exp, cm_error))
 }
 END_SECTION
 

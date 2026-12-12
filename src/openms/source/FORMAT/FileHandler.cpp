@@ -60,6 +60,7 @@
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #ifdef WITH_OPENTIMS
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
@@ -541,7 +542,7 @@ namespace OpenMS
     std::string decompressed_preview;
 
     // test whether the file is compressed (bzip2, gzip, or zip)
-    ifstream compressed_file(filename.c_str());
+    ifstream compressed_file(to_path(filename));
     char bz[4] = {};
     compressed_file.read(bz, 4);
     char g1 = 0x1f;

@@ -119,13 +119,10 @@ START_SECTION((void consumeSpectrum(SpectrumType & s)))
     MSDataStoringConsumer * storage = new MSDataStoringConsumer();
     MSDataAggregatingConsumer * agg_consumer = new MSDataAggregatingConsumer(storage);
 
-    MSSpectrum s;
+    MSSpectrum s{{5, 7}, {10, 20}, {15, 30}};
     s.setName("spec1");
     s.setComment("comm1");
     s.setRT(5);
-    s.push_back(Peak1D(5, 7));
-    s.push_back(Peak1D(10, 20));
-    s.push_back(Peak1D(15, 30));
     agg_consumer->consumeSpectrum(s);
     s.clear(true);
 

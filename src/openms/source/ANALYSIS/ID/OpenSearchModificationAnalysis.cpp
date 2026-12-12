@@ -11,6 +11,7 @@
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -542,7 +543,7 @@ namespace OpenMS
       output_table += "_OutputTable.tsv";
     }
 
-    std::ofstream output_stream(output_table);
+    std::ofstream output_stream(to_path(output_table));
     if (!output_stream.is_open())
     {
       OPENMS_LOG_ERROR << "Error opening file: " << output_table << std::endl;
@@ -895,7 +896,7 @@ namespace OpenMS
   void OpenSearchModificationAnalysis::writeDeltaMassStatistics(const DeltaMassStatistics& stats,
                                                                 const std::string& output_file) const
   {
-    std::ofstream output_stream(output_file);
+    std::ofstream output_stream(to_path(output_file));
     if (!output_stream.is_open())
     {
       OPENMS_LOG_ERROR << "Error opening file: " << output_file << std::endl;
@@ -932,7 +933,7 @@ namespace OpenMS
   void OpenSearchModificationAnalysis::writePTMStatistics(const PTMStatistics& stats,
                                                           const std::string& output_file) const
   {
-    std::ofstream output_stream(output_file);
+    std::ofstream output_stream(to_path(output_file));
     if (!output_stream.is_open())
     {
       OPENMS_LOG_ERROR << "Error opening file: " << output_file << std::endl;

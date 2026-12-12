@@ -100,13 +100,13 @@ public:
     /// Alias for getMZ()
     inline CoordinateType getPos() const
     {
-      return position_[0];
+      return getMZ();
     }
 
     /// Alias for setMZ()
     inline void setPos(CoordinateType pos)
     {
-      position_[0] = pos;
+      setMZ(pos);
     }
 
     /// Non-mutable access to the position

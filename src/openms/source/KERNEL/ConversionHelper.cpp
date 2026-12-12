@@ -10,6 +10,7 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 
+#include <algorithm>
 #include <numeric>
 
 namespace OpenMS
@@ -96,10 +97,7 @@ namespace OpenMS
                               ConsensusMap& output_map,
                               Size n)
   {
-    if (n > input_map.size())
-    {
-      n = input_map.size();
-    }
+    n = std::min(n, input_map.size());
     std::vector<Size> selected(n);
     std::iota(selected.begin(), selected.end(), Size(0));
     convert(input_map_index, input_map, output_map, selected);
@@ -126,7 +124,7 @@ namespace OpenMS
 
     for (Size index : selected)
     {
-      output_map.push_back(ConsensusFeature(input_map_index, input_map[index]));
+      output_map.emplace_back(input_map_index, input_map[index]);
     }
     output_map.getColumnHeaders()[input_map_index].size = static_cast<Size>(input_map.size());
     convertIdentifications(input_map_index, input_map, selected, output_map);

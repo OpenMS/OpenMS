@@ -6,8 +6,11 @@
 // --------------------------------------------------------------------------
 #include "IdentificationDataMatchTable.h"
 
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/IdentificationDataArrow.h>
+#include <arrow/c/abi.h>
+#include <arrow/c/bridge.h>
 #include <arrow/record_batch.h>
 #include <arrow/table.h>
 #include <algorithm>
@@ -210,6 +213,17 @@ IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& dat
 {
   const auto table = IO::value(arrow::Table::FromRecordBatchReader(&patch));
   return applyPatch(data, *table, options);
+}
+
+IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, ::ArrowArrayStream* patch, const PatchOptions& options)
+{
+  if (patch == nullptr || patch->release == nullptr)
+    throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Expected an unconsumed Arrow C stream");
+  // Importing moves the stream out of the caller's storage; the reader releases it.
+  auto reader = arrow::ImportRecordBatchReader(patch);
+  if (! reader.ok())
+    throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Failed to import Arrow stream: " + reader.status().ToString());
+  return applyPatch(data, **reader, options);
 }
 
 IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, const arrow::Table& patch, const PatchOptions& options)

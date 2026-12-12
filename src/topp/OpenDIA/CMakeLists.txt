@@ -27,11 +27,15 @@ add_library(OpenDIA_impl STATIC
   source/scoring/GBM.cpp
   source/extraction/FragmentGrid.cpp
   source/workflow/Workflow.cpp
+  source/workflow/RunPool.cpp
+  source/workflow/RunLog.cpp
+  source/workflow/CrossRunRT.cpp
   source/workflow/FastaWorkflow.cpp
   source/workflow/SurveyModel.cpp
   source/calibration/RTRefine.cpp
   source/library/Library.cpp
   source/library/LibraryParquet.cpp
+  source/library/openswath/OpenSwathFormats.cpp
   source/library/preparation/DecoySequences.cpp
   source/library/preparation/AssayPrediction.cpp
   source/library/preparation/Preparation.cpp
@@ -41,6 +45,12 @@ add_library(OpenDIA_impl STATIC
   source/results/Quantification.cpp
   source/results/QpxExport.cpp
   source/results/ReportExport.cpp
+  source/ipf/Inference.cpp
+  source/ipf/Peptidoforms.cpp
+  source/ipf/RunInference.cpp
+  source/ipf/CrossRun.cpp
+  source/ipf/Report.cpp
+  source/extraction/IonGrid.cpp
   source/io/PeakMapExport.cpp
   include/results/Annotations.h
   include/results/EntityInference.h
@@ -48,12 +58,20 @@ add_library(OpenDIA_impl STATIC
   include/results/QpxExport.h
   include/results/ReportExport.h
   include/io/PeakMapExport.h
+  include/ipf/Inference.h
+  include/ipf/Peptidoforms.h
+  include/ipf/Evidence.h
+  include/ipf/RunInference.h
+  include/ipf/CrossRun.h
+  include/ipf/Report.h
+  include/extraction/IonGrid.h
   include/library/preparation/Assay.h
   include/library/preparation/DecoySequences.h
   include/library/preparation/AssayPrediction.h
   include/library/preparation/Preparation.h
   include/library/preparation/FastaLibrary.h
   include/library/Library.h
+  include/library/openswath/OpenSwathFormats.h
   include/extraction/MzIndex.h
   include/extraction/Search.h
   include/extraction/ParallelSort.h
@@ -69,7 +87,10 @@ add_library(OpenDIA_impl STATIC
   include/extraction/FragmentGrid.h
   include/calibration/RTRefine.h
   include/workflow/Workflow.h
+  include/workflow/CrossRunRT.h
   include/workflow/RunDataError.h
+  include/workflow/RunPool.h
+  include/workflow/RunLog.h
   include/workflow/FastaWorkflow.h
   include/workflow/SurveyModel.h)
 target_include_directories(OpenDIA_impl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
