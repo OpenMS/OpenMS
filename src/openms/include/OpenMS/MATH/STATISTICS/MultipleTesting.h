@@ -149,6 +149,8 @@ struct OPENMS_DLLAPI MultipleTesting
     @param gridsize Number of FFT grid points for KDE (default 512)
     @param cut Grid extension factor in units of bandwidth (default 3.0)
     @return Vector of local FDR values
+    @throws std::invalid_argument if fewer than two p-values are finite (the density estimate
+            needs a bandwidth), but not when none are: then every entry is NaN
   */
   static std::vector<double> lfdr(const std::vector<double>& p_values,
                                   double pi0,

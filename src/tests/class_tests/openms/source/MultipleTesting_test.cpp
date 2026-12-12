@@ -490,4 +490,27 @@ START_SECTION("kdeFFTEval matches spline-interpolated grid density at sample poi
 }
 END_SECTION
 
+START_SECTION("lfdr with fewer than two finite p-values (issue #11203)")
+{
+  // Used to segfault: one finite value gives a zero bandwidth and a zero-width KDE grid.
+  const double NaN = std::numeric_limits<double>::quiet_NaN();
+  for (auto transf : {MultipleTesting::LfdrTransform::Probit, MultipleTesting::LfdrTransform::Logit})
+  {
+    TEST_EXCEPTION(std::invalid_argument, MultipleTesting::lfdr(std::vector<double>{0.3}, 1.0, true, true, transf))
+    TEST_EXCEPTION(std::invalid_argument, MultipleTesting::lfdr(std::vector<double>{0.3, NaN}, 1.0, true, true, transf))
+
+    // no finite value at all keeps returning all-NaN, as before
+    std::vector<double> all_nan = MultipleTesting::lfdr(std::vector<double>{NaN, NaN}, 1.0, true, true, transf);
+    TEST_EQUAL(all_nan.size(), 2)
+    TEST_EQUAL(std::isnan(all_nan[0]) && std::isnan(all_nan[1]), true)
+
+    // two finite values are enough
+    std::vector<double> two = MultipleTesting::lfdr(std::vector<double>{0.3, 0.7, NaN}, 1.0, true, true, transf);
+    TEST_EQUAL(two.size(), 3)
+    TEST_EQUAL(std::isfinite(two[0]) && std::isfinite(two[1]), true)
+    TEST_EQUAL(std::isnan(two[2]), true)
+  }
+}
+END_SECTION
+
 END_TEST

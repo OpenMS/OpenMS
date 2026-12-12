@@ -222,6 +222,10 @@ namespace OpenMS
     {
       const std::size_t n = x.size();
 
+      // A zero (or negative) bandwidth collapses the grid around a single point to zero
+      // width, and the spline built on that grid in kdeFFTEval() then reads out of bounds.
+      if (!(bw > 0.0) || !std::isfinite(bw)) throw std::invalid_argument("gridKdeFFT: bandwidth must be positive and finite");
+
       // M = 2^ceil(log2(max(gridsize, n, 512)))
       std::size_t target = std::max<std::size_t>(gridsize, std::max<std::size_t>(n, 512));
       std::size_t M = std::bit_ceil(target);
@@ -239,6 +243,7 @@ namespace OpenMS
         a = -cut * bw;
         b = cut * bw;
       }
+      if (!(b > a) || !std::isfinite(b - a)) throw std::invalid_argument("gridKdeFFT: grid has zero width, check bw and cut");
       // build grid (M points linspace a..b)
       std::vector<double> grid(M);
       double delta = (b - a) / static_cast<double>(M - 1);
