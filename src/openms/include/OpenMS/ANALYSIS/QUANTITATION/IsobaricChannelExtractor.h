@@ -41,7 +41,10 @@ namespace OpenMS
     @li Minimum reporter intensity (i.e., remove reporter channels below a certain intensity)
     @li %Precursor purity (i.e., fraction of TIC in the precursor window that can be assigned to the precursor)
 
-    The precursor purity computation uses the interpolation approach described in:
+    extractChannels() selects the scans and applies these filters; the reporter ions and the precursor purity of each
+    scan come from IsobaricSpectrumQuantifier (without isotope correction, which IsobaricQuantifier does), so they are
+    computed as in IsobaricWorkflow. The precursor purity is that of the MS2 precursor in its MS1 survey scan, for
+    SPS-MS3 too (see PrecursorPurity), with the interpolation approach described in:
     Savitski MM, Sweetman G, Askenazi M, et al. (2011). Delayed fragmentation and optimized isolation width settings
     for improvement of protein identification and accuracy of isobaric mass tag quantification on Orbitrap-type mass
     spectrometers. Analytical chemistry 83: 8959-67. http://www.ncbi.nlm.nih.gov/pubmed/22017476
@@ -132,47 +135,6 @@ public:
     static bool scanWindowCoversChannels(const MSSpectrum& spec, const IsobaricQuantitationMethod& method, double tolerance = 0.0);
 
 private:
-    /**
-      @brief Small struct to capture the current state of the purity computation.
-
-      It basically contains two iterators pointing to the current potential
-      MS1 precursor scan of an MS2 scan and the MS1 scan immediately
-      following the current MS2 scan.
-    */
-    struct PurityState_
-    {
-      /// Iterator pointing to the potential MS1 precursor scan
-      PeakMap::ConstIterator precursorScan;
-      /// Iterator pointing to the potential follow up MS1 scan
-      PeakMap::ConstIterator followUpScan;
-
-      /// Indicates if a follow up scan was found
-      bool hasFollowUpScan;
-      /// reference to the experiment to analyze
-      const PeakMap& baseExperiment;
-
-      /**
-        @brief C'tor taking the experiment that will be analyzed.
-
-        @param[in] targetExp The experiment that will be analyzed.
-      */
-      PurityState_(const PeakMap& targetExp);
-
-      /**
-        @brief Searches the experiment for the next MS1 spectrum with a retention time bigger then @p rt.
-
-        @param[in] rt The next follow up scan should have a retention bigger then this value.
-      */
-      void advanceFollowUp(const double rt);
-
-      /**
-        @brief Check if the currently selected follow up scan has a retention time bigger then the given value.
-
-        @param[in] rt The retention time to check.
-      */
-      bool followUpValid(const double rt) const;
-    };
-
     /// The used quantitation method (itraq4plex, tmt6plex,..).
     const IsobaricQuantitationMethod* quant_method_;
 
@@ -224,25 +186,6 @@ private:
       @return $true$ if a low intensity reporter is contained, $false$ otherwise.
     */
     bool hasLowIntensityReporter_(const ConsensusFeature& cf) const;
-
-    /**
-      @brief Computes the purity of the precursor given an iterator pointing to the MS/MS spectrum and one to the precursor spectrum.
-
-      @param[in] ms2_spec Iterator pointing to the MS2 spectrum.
-      @param[in] precursor Iterator pointing to the precursor spectrum of ms2_spec.
-      @return Fraction of the total intensity in the isolation window of the precursor spectrum that was assigned to the precursor.
-    */
-    double computePrecursorPurity_(const PeakMap::ConstIterator& ms2_spec, const PurityState_& precursor) const;
-
-    /**
-      @brief Computes the purity of the precursor given an iterator pointing to the MS/MS spectrum and a reference to the potential precursor spectrum.
-
-      @param[in] ms2_spec Iterator pointing to the MS2 spectrum.
-      @param[in] precursor_spec Precursor spectrum of ms2_spec.
-      @return Fraction of the total intensity in the isolation window of the precursor spectrum that was assigned to the precursor,
-              or -1 if the window holds no signal.
-    */
-    double computeSingleScanPrecursorPurity_(const PeakMap::ConstIterator& ms2_spec, const PeakMap::SpectrumType& precursor_spec) const;
 
     /**
       @brief Get the first (of potentially many) activation methods (HCD,CID,...) of this spectrum.
