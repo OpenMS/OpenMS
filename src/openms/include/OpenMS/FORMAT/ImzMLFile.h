@@ -235,9 +235,11 @@ namespace OpenMS
 
       Each spectrum must carry @p coordinate_x and @p coordinate_y MetaValues. They are written
       as they are, as imzML file coordinates, which start at 1. Spectra from a Bruker load carry
-      the stage positions of the file, which are written unchanged, and the declared grid is
-      raised to the largest coordinate. Dataset imaging metadata (@p imzml:scan_pattern,
-      @p imzml:polarity, grid dimensions, etc.) and per-spectrum RT/MS level are
+      the raw @c XIndexPos and @c YIndexPos of the file, which are written unchanged. The
+      declared grid (@p imzml:max_count_x/y) is raised on each axis to the largest coordinate
+      written; a declared grid that is already larger is kept. No z grid is written to the
+      file: a load takes @p imzml:max_count_z from the largest @p position z. Dataset imaging metadata
+      (@p imzml:scan_pattern, @p imzml:polarity, grid dimensions, etc.) and per-spectrum RT/MS level are
       written when present. @p PeakFileOptions control binary precision and
       optional spectrum/peak filtering during export.
 
@@ -249,7 +251,9 @@ namespace OpenMS
 
       @throws Exception::MissingInformation if @p exp has no spectra or lacks coordinate_x/y.
       @throws Exception::InvalidValue if pixel coordinates are invalid, e.g. a coordinate below 1
-              (Bruker stage positions that start at 0).
+              (raw Bruker @c XIndexPos and @c YIndexPos that start at 0).
+      @throws Exception::ConversionError if a coordinate_x/y/z MetaValue is not of integer type,
+              e.g. the double 1.0 or a string.
       @throws Exception::InvalidParameter if continuous export is requested but spectra are incompatible.
       @throws Exception::UnableToCreateFile if output files cannot be written.
       @throws Exception::ParseError if binary array serialization fails.
@@ -257,8 +261,8 @@ namespace OpenMS
     void store(const std::string& filename, const MSExperiment& exp) const;
 
     /**
-      @brief Store an MSImagingExperiment as imzML, taking pixel coordinates and grid
-             dimensions from its MSImagingGeometry (the source of truth).
+      @brief Store an MSImagingExperiment as imzML, taking pixel coordinates and pixel
+             size from its MSImagingGeometry (the source of truth).
 
       Unlike the @p MSExperiment overload, this does not require @p coordinate_x/y MetaValues on
       the spectra that own a pixel: each spectrum that owns a pixel gets
@@ -267,11 +271,14 @@ namespace OpenMS
       at 1: if the smallest coordinate of an axis over all written spectra is below 1, every
       coordinate of that axis is shifted by the same amount so that the smallest becomes 1.
       So a file whose coordinates all start at 1 or above is written back unchanged, and data
-      with a coordinate of 0 or below on an axis (e.g. Bruker stage positions that start at 0)
-      is written shifted on that axis.
+      with a coordinate of 0 or below on an axis (e.g. raw Bruker @c XIndexPos and
+      @c YIndexPos that start at 0) is written shifted on that axis.
       Dataset-level imzML metadata already present on
       the wrapped experiment (imaging mode, data types, scan geometry, ...) is preserved;
-      grid dimensions and pixel size are taken from the geometry.
+      pixel size is taken from the geometry. The declared grid (@p imzml:max_count_x/y) is
+      first set to the width and height of the geometry and then raised on each axis to the
+      largest coordinate written, as in the @p MSExperiment overload. It can therefore be larger
+      than the geometry, e.g. for a geometry built from file coordinates that start above 1.
 
       @param[in] filename Path to the output @c .imzML file.
       @param[in] exp      Imaging experiment to store.
