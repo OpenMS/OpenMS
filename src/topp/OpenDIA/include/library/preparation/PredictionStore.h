@@ -10,9 +10,9 @@
 //
 // Layout: <root>/v1/<namespace>/<kind>/seg-*.odps, namespace = XXH3-128 of (model bytes, the bytes of its external
 // data files, encoder version, numerics). A segment is immutable: written to a temporary file, then renamed in
-// (atomic, also on NFS). Readers take no lock. Compaction (more than MAX_SEGMENTS segments) merges all segments of a
-// kind under a file lock (COMPACT.lock) and moves the inputs to trash/ (deleted a day after they were moved: another
-// node may still read them).
+// (atomic, also on NFS). Readers take no lock and read the newest segment first. Compaction (more than MAX_SEGMENTS
+// segments) merges all segments of a kind under a file lock (<root>/v1/.locks) and moves the inputs to a new
+// directory in trash/ (deleted a day after the move: another node may still read them).
 //
 // Values: RT and CCS one float32 (lossless). MS2 the channels 0-3 (b z1, b z2, y z1, y z2) of predictMS2(), values in
 // [1e-4, 1] as 16-bit log codes (see MS2 below; channels 4-7 are not stored), in zstd blocks of 4096 entries. A run
@@ -98,22 +98,44 @@ namespace OpenMS::OpenDIA::PredStore
   };
 
   /// The external data files of an ONNX model: the values of all protobuf string pairs with the key "location"
-  /// (TensorProto.external_data, a path relative to the model's directory), sorted and unique.
-  inline std::vector<std::string> externalData(const std::string& model_bytes)
+  /// (TensorProto.external_data, a path relative to the model's directory), sorted and unique. A pair can have its
+  /// fields in either order: key (field 1) then value (field 2), or value then key.
+  inline std::vector<std::string> externalData(const std::string& b)
   {
-    static const std::string tag("\x0a\x08location\x12", 11);  // key (field 1, 8 bytes "location"), then value (field 2)
-    std::vector<std::string> out;
-    for (std::size_t p = model_bytes.find(tag); p != std::string::npos; p = model_bytes.find(tag, p + 1))
+    static const std::string key("\x0a\x08location", 10);  // field 1, 8 bytes "location"
+    // the varint at @p q: (value, end), or end = npos
+    const auto varint = [&b](std::size_t q)
     {
-      std::size_t q = p + tag.size();
-      std::uint64_t length = 0;
-      for (int shift = 0; q < model_bytes.size() && shift < 64; shift += 7)
+      std::uint64_t v = 0;
+      for (int shift = 0; q < b.size() && shift < 64; shift += 7)
       {
-        const auto b = static_cast<unsigned char>(model_bytes[q++]);
-        length |= std::uint64_t(b & 0x7f) << shift;
-        if (!(b & 0x80)) break;
+        const auto c = static_cast<unsigned char>(b[q++]);
+        v |= std::uint64_t(c & 0x7f) << shift;
+        if (!(c & 0x80)) return std::pair{v, q};
       }
-      if (length > 0 && q <= model_bytes.size() && length <= model_bytes.size() - q) out.emplace_back(model_bytes, q, length);
+      return std::pair{v, std::string::npos};
+    };
+    std::vector<std::string> out;
+    for (std::size_t k = b.find(key); k != std::string::npos; k = b.find(key, k + 1))
+    {
+      if (const std::size_t q = k + key.size(); q < b.size() && b[q] == '\x12')  // value after the key
+      {
+        const auto [length, at] = varint(q + 1);
+        if (at != std::string::npos && length > 0 && length <= b.size() - at) out.emplace_back(b, at, length);
+        continue;
+      }
+      // value before the key: field 2 at j, its length, then the value ends at k
+      for (std::size_t length = 1; length + 2 <= k; ++length)
+        if (const std::size_t from = k - length; from >= 2)
+        {
+          const std::size_t j = b[from - 2] == '\x12' ? from - 2 : from >= 3 && b[from - 3] == '\x12' ? from - 3 : std::string::npos;
+          if (j == std::string::npos) continue;
+          if (const auto [v, at] = varint(j + 1); at == from && v == length)
+          {
+            out.emplace_back(b, from, length);
+            break;
+          }
+        }
     }
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
@@ -312,14 +334,16 @@ namespace OpenMS::OpenDIA::PredStore
     const auto t = std::filesystem::last_write_time(path, ec);
     return !ec && std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - t).count() > seconds;
   }
-  /// Creates @p path with @p text; false if it exists (exclusive create, also over NFS v3+).
+  /// Creates @p path with @p text; false if it exists (exclusive create, also over NFS v3+) or cannot be written.
   inline bool createExclusive(const std::string& path, const std::string& text)
   {
     std::FILE* f = std::fopen(path.c_str(), "wbx");
     if (!f) return false;
-    std::fwrite(text.data(), 1, text.size(), f);
-    std::fclose(f);
-    return true;
+    const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (std::fclose(f) == 0 && ok) return true;
+    std::error_code ec;
+    std::filesystem::remove(path, ec);  // no partial file: a later call tries again
+    return false;
   }
   /// @p s as a JSON string (quoted, with \" \\ and control characters escaped).
   inline std::string jsonString(const std::string& s)
@@ -338,7 +362,7 @@ namespace OpenMS::OpenDIA::PredStore
     }
     return out + '"';
   }
-  /// The total size of the regular files below @p dir, without the files in directories named trash. Best effort:
+  /// The total size of the regular files below @p dir, without the directories named trash. Best effort:
   /// a file or directory that another process removes meanwhile does not count, and errors end the scan.
   inline std::uintmax_t treeSize(const std::filesystem::path& dir)
   {
@@ -348,7 +372,8 @@ namespace OpenMS::OpenDIA::PredStore
     for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
     {
       std::error_code fe;
-      if (it->path().parent_path().filename() == "trash" || !it->is_regular_file(fe)) continue;
+      if (it->path().filename() == "trash") it.disable_recursion_pending();
+      if (!it->is_regular_file(fe)) continue;
       const std::uintmax_t size = fs::file_size(it->path(), fe);
       if (!fe) total += size;
     }
@@ -546,17 +571,19 @@ namespace OpenMS::OpenDIA::PredStore
     Table(const std::string& root, Kind kind, const Key& ns, std::function<void(const std::string&)> log)
       : dir_(root.empty() ? "" : root + "/v1/" + hex(ns) + "/" + kindName(kind)), kind_(kind), ns_(ns), log_(std::move(log))
     {
+      // Newest segment first (names start with the time): a copy predicted again after a damaged block wins.
       // A segment listed but gone when opened was compacted meanwhile: list again (once).
       for (int attempt = 0; attempt < 2 && !root.empty(); ++attempt)
       {
         bool gone = false;
         segs_.clear();
-        for (const auto& p : listSegments(dir_))
+        const auto paths = listSegments(dir_);
+        for (auto p = paths.rbegin(); p != paths.rend(); ++p)
         {
           std::string why;
-          if (auto s = Segment::open(p, kind, ns, why)) segs_.push_back(std::move(s));
+          if (auto s = Segment::open(*p, kind, ns, why)) segs_.push_back(std::move(s));
           else if (why == "cannot open") gone = true;
-          else log_("WARNING: prediction store: skipping " + p + " (" + why + ")");
+          else log_("WARNING: prediction store: skipping " + *p + " (" + why + ")");
         }
         if (!gone) break;
       }
@@ -586,15 +613,18 @@ namespace OpenMS::OpenDIA::PredStore
     const Segment& segment(std::size_t s) const { return *segs_[s]; }
 
     /// Merges all segments into one when there are more than MAX_SEGMENTS, one process at a time: the process that
-    /// gets the file lock on COMPACT.lock compacts, the others skip. The system releases the lock when the holder
-    /// exits, also after a crash. A store without file locks (some network file systems) is not compacted. The inputs
-    /// go to trash/ with the time of the move as last write time; upkeep deletes them a day later.
+    /// gets the file lock on v1/.locks/NAMESPACE-KIND.lock compacts, the others skip. The system releases the lock
+    /// when the holder exits, also after a crash. A store without file locks (some network file systems) is not
+    /// compacted. The inputs go to a new directory in trash/; upkeep deletes it a day after the move.
     void compact(int threads) const
     {
       namespace fs = std::filesystem;
       if (listSegments(dir_).size() <= MAX_SEGMENTS) return;
       std::error_code ec;
-      const std::string lock_path = dir_ + "/COMPACT.lock";
+      // outside the namespace directory: upkeep can move a namespace away, its lock stays the same file
+      const fs::path locks = fs::path(dir_).parent_path().parent_path() / ".locks";
+      fs::create_directories(locks, ec);
+      const std::string lock_path = (locks / (hex(ns_) + "-" + kindName(kind_) + ".lock")).string();
       if (std::FILE* f = std::fopen(lock_path.c_str(), "ab")) std::fclose(f);
       std::unique_ptr<boost::interprocess::file_lock> lock;
       try
@@ -614,7 +644,7 @@ namespace OpenMS::OpenDIA::PredStore
         std::size_t entries = 0;
         {
           Table all(dir_.substr(0, dir_.rfind("/v1/")), kind_, ns_, log_);
-          // k-way merge by key (first segment wins a duplicate)
+          // merge by key (the newest segment wins a duplicate; a damaged block that loses everywhere is not read)
           std::vector<std::tuple<Key, std::uint32_t, std::uint64_t>> refs;
           for (std::size_t s = 0; s < all.segs_.size(); ++s)
             for (std::size_t i = 0; i < all.segs_[s]->count(); ++i) refs.emplace_back(all.segs_[s]->key(i), static_cast<std::uint32_t>(s), i);
@@ -659,16 +689,17 @@ namespace OpenMS::OpenDIA::PredStore
           entries = keys.size();
           for (const auto& s : all.segs_) inputs.push_back(s->path());
         }  // unmap the inputs before they are moved
-        mkdirs(dir_ + "/trash");
+        // a new batch directory: its time is the time of the move before a segment is in it
+        const fs::path batch = fs::path(dir_) / "trash" / uniqueName();
+        mkdirs(batch.string());
         std::size_t moved = 0;
         for (const auto& in : inputs)
         {
-          const fs::path to = fs::path(dir_) / "trash" / fs::path(in).filename();
           std::error_code me_ec;
-          fs::rename(in, to, me_ec);
-          if (!me_ec) ++moved, fs::last_write_time(to, fs::file_time_type::clock::now(), me_ec);
+          fs::rename(in, batch / fs::path(in).filename(), me_ec);
+          if (!me_ec) ++moved;
         }
-        if (moved == 0) fs::remove(merged, ec);  // nothing retired: do not keep a second copy of the entries
+        if (moved == 0) fs::remove(merged, ec), fs::remove(batch, ec);  // nothing retired: no second copy of the entries
         if (moved < inputs.size())
           throw std::runtime_error("moved " + std::to_string(moved) + " of " + std::to_string(inputs.size()) + " segments to trash");
         removeOld(fs::path(dir_) / "trash");
@@ -725,7 +756,8 @@ namespace OpenMS::OpenDIA::PredStore
     {
       std::error_code fe;
       const std::string name = it->path().filename().string();
-      if (!it->is_directory(fe) || name.empty() || name.front() == '.') continue;
+      // only namespace directories (32 hex digits): other directories under v1 are not the store's
+      if (!it->is_directory(fe) || name.size() != 32 || name.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
       total += treeSize(it->path());
       const auto t = fs::last_write_time(it->path() / "last_used", fe);
       if (name != hex(ns.id)) spaces.emplace_back(fe ? fs::file_time_type::min() : t, it->path());
@@ -736,12 +768,16 @@ namespace OpenMS::OpenDIA::PredStore
     {
       if (total <= cap) break;
       const std::uintmax_t size = treeSize(p);
-      const fs::path to = trash / (p.filename().string() + "-" + uniqueName());
+      // a new batch directory: its time is the time of the move before the namespace is in it
+      const fs::path batch = trash / uniqueName();
       std::error_code fe;
-      fs::create_directories(trash, fe);
-      fs::rename(p, to, fe);
-      if (fe) continue;
-      fs::last_write_time(to, now, fe);
+      fs::create_directories(batch, fe);
+      fs::rename(p, batch / p.filename(), fe);
+      if (fe)
+      {
+        fs::remove(batch, fe);
+        continue;
+      }
       total -= std::min(total, size);
       log("prediction store: over " + std::to_string(cap >> 30) + " GB, removed namespace " + p.string());
     }

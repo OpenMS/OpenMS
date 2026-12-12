@@ -61,11 +61,12 @@ namespace
     return v;
   }
 
+  /// The segments below @p dir (also in subdirectories).
   std::size_t countSegments(const std::string& dir)
   {
     std::size_t n = 0;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(dir, ec))
+    for (const auto& e : fs::recursive_directory_iterator(dir, ec))
       if (e.path().extension() == ".odps") ++n;
     return n;
   }
@@ -94,10 +95,20 @@ int main(int argc, char** argv)
 {
   try
   {
-    // a child of the given directory: the test removes only its own files
-    const fs::path dir = (argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path()) / "OpenDIAPredictionStore_test";
-    fs::remove_all(dir);
-    fs::create_directories(dir);
+    // a new child of the given directory: the test deletes only this child, also when a check fails
+    const fs::path parent = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path();
+    fs::create_directories(parent);
+    const fs::path dir = parent / ("OpenDIAPredictionStore_test-" + S::uniqueName());
+    if (!fs::create_directory(dir)) throw std::runtime_error("cannot create a new " + dir.string());
+    struct Cleanup
+    {
+      fs::path dir;
+      ~Cleanup()
+      {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+      }
+    } cleanup{dir};
     const auto model = [&](const std::string& name, const std::string& bytes) {
       std::ofstream((dir / name).string(), std::ios::binary) << bytes;
       return S::namespaceOf((dir / name).string());
@@ -111,6 +122,8 @@ int main(int argc, char** argv)
     {
       const std::string graph = std::string("graph \x0a\x08location\x12\x0b") + "weights.bin" + " end";
       require(S::externalData(graph) == std::vector<std::string>{"weights.bin"}, "external data location");
+      const std::string value_first = std::string("graph \x12\x0b") + "weights.bin" + "\x0a\x08location end";
+      require(S::externalData(value_first) == std::vector<std::string>{"weights.bin"}, "external data location, value first");
       fs::create_directories(dir / "ext");
       std::ofstream((dir / "ext" / "model.onnx").string(), std::ios::binary) << graph;
       require_throws([&] { S::namespaceOf((dir / "ext" / "model.onnx").string()); }, "a missing external data file");
@@ -144,9 +157,9 @@ int main(int argc, char** argv)
     const std::string root = (dir / "store").string(), rt_dir = root + "/v1/" + S::hex(ns.id) + "/rt";
     for (std::size_t r = 0; r < 10; ++r) require(fetchRT(root, ns, r * 100, r * 100 + 100, log) == 100, "cold run " + std::to_string(r));
     require(log.find("compacted") != std::string::npos, "compaction ran:\n" + log);
-    require(countSegments(rt_dir) <= S::MAX_SEGMENTS, "segments after compaction");
+    require(S::listSegments(rt_dir).size() <= S::MAX_SEGMENTS, "segments after compaction");
     require(countSegments(rt_dir + "/trash") > 0, "compaction keeps its inputs in the trash for a day");
-    require(!fs::exists(rt_dir + "/COMPACT.lock") || fs::is_regular_file(rt_dir + "/COMPACT.lock"), "the lock file");
+    require(fs::is_regular_file(root + "/v1/.locks/" + S::hex(ns.id) + "-rt.lock"), "the lock file is outside the namespace");
     require(fetchRT(root, ns, 0, 1000, log) == 0, "a full store predicts nothing");
     require(fetchRT(root, ns, 950, 1050, log) == 50, "only missing inputs are predicted");
     require(fs::exists(root + "/v1/" + S::hex(ns.id) + "/NAMESPACE.json") && fs::exists(root + "/v1/" + S::hex(ns.id) + "/last_used"),
@@ -209,6 +222,14 @@ int main(int argc, char** argv)
       require(predicted == 300 && out == cold, "a damaged MS2 block is predicted again");
       require(l.find("WARNING: prediction store: damaged MS2 block") != std::string::npos, "a damaged block is reported:\n" + l);
     }
+    // the next session reads the copy that was predicted again (newest segment first), and predicts nothing
+    {
+      S::MS2Store store(root, ns, 2, [&](const std::string& x) { log += x + '\n'; });
+      const auto out = store.fetch(
+        300, [](std::size_t i) { return S::key(sequence(i), 2, 30.0f, 0); },
+        [](const std::vector<std::size_t>&) -> std::vector<std::vector<float>> { throw std::runtime_error("FAILED: predicted again"); });
+      require(out == cold, "the repaired MS2 values");
+    }
 
     // maintain(): retired segments are deleted a day after their move to the trash.
     {
@@ -222,12 +243,13 @@ int main(int argc, char** argv)
 
     // maintain(): over the cap, the least recently used other namespace goes to the trash, never the one in use.
     require(fetchRT(root, other, 0, 100, log) == 100, "second namespace");
+    fs::create_directories(root + "/v1/my-notes");
     S::maintain(root, other, [&](const std::string& l) { log += l + '\n'; }, 1);
+    require(fs::exists(root + "/v1/my-notes"), "upkeep moves only namespace directories");
     require(!fs::exists(root + "/v1/" + S::hex(ns.id)), "the least recently used namespace is removed");
     require(fs::exists(root + "/v1/" + S::hex(other.id)), "the namespace in use stays");
     require(fs::exists(root + "/v1/.trash"), "removed namespaces go to the trash");
 
-    fs::remove_all(dir);
     std::cout << "PredictionStore_test: all checks passed\n";
     return 0;
   }

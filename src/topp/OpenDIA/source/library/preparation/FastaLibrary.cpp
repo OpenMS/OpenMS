@@ -53,11 +53,19 @@ namespace OpenMS::OpenDIA::Preparation
       if (log) log(line);
     }
 
+#ifdef WITH_ONNX
+    /// The store namespace of the model at @p model; none (not read) without a store.
+    PredStore::Namespace storeNamespace(const PredictionSettings& settings, const std::string& model)
+    {
+      return settings.store.empty() ? PredStore::Namespace{} : PredStore::namespaceOf(model);
+    }
+
     /// A prediction store log line: statistics with the prefix "FASTA ", warnings unchanged (shown by default).
     void sayStore(const Log& log, const std::string& line)
     {
       say(log, line.rfind("WARNING:", 0) == 0 ? line : "FASTA " + line);
     }
+#endif
 
     double since(std::chrono::steady_clock::time_point t)
     {
@@ -177,7 +185,7 @@ namespace OpenMS::OpenDIA::Preparation
     {
       MS2Source(const PredictionSettings& settings, const Log& log) :
         model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads),
-        store(settings.store, PredStore::namespaceOf(modelPath(settings, "peptdeep_ms2_dynamic.onnx")), std::max(1, settings.threads),
+        store(settings.store, storeNamespace(settings, modelPath(settings, "peptdeep_ms2_dynamic.onnx")), std::max(1, settings.threads),
               [log](const std::string& l) { sayStore(log, l); })
       {
       }
@@ -630,7 +638,7 @@ namespace OpenMS::OpenDIA::Preparation
     {
       const std::string mp = modelPath(settings, "peptdeep_rt_dynamic.onnx");
       PeptDeepRTInference model(mp, settings.threads);
-      PredStore::fetchScalar(settings.store, PredStore::RT, PredStore::namespaceOf(mp), candidates.peptidoforms.size(), CHUNK, threads,
+      PredStore::fetchScalar(settings.store, PredStore::RT, storeNamespace(settings, mp), candidates.peptidoforms.size(), CHUNK, threads,
         [&](std::size_t i) { return PredStore::key(norm[i]); },
         [&](const std::vector<std::size_t>& idx) { return model.predictRT(pick(idx, [](std::size_t i) { return i; })); },
         [&](std::size_t i, float v) { candidates.peptidoforms[i].rt = 100.0f * v; }, store_log);
@@ -641,7 +649,7 @@ namespace OpenMS::OpenDIA::Preparation
     const std::string mp = modelPath(settings, "peptdeep_ccs_dynamic.onnx");
     PeptDeepCCSInference model(mp, settings.threads);
     const auto pf = [&](std::size_t i) { return candidates.precursors[i].peptidoform; };
-    PredStore::fetchScalar(settings.store, PredStore::CCS, PredStore::namespaceOf(mp), candidates.precursors.size(), CHUNK, threads,
+    PredStore::fetchScalar(settings.store, PredStore::CCS, storeNamespace(settings, mp), candidates.precursors.size(), CHUNK, threads,
       [&](std::size_t i) { return PredStore::key(norm[pf(i)], candidates.precursors[i].charge); },
       [&](const std::vector<std::size_t>& idx)
       {
