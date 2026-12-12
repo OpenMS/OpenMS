@@ -69,16 +69,17 @@ namespace OpenMS
     {
       // create the stream before adding any entry: createStream_() can throw (e.g. when a relative path cannot be
       // resolved), and the registry must then stay unchanged
-      ostream * stream_pointer = createStream_(type, stream_name);
+      ostream* stream_pointer = createStream_(type, stream_name);
+
+      // check stream: do not register a stream that could not be created (e.g. a file that cannot be opened)
+      if (stream_pointer->fail())
+      {
+        delete stream_pointer;
+        return 0; // indicate that something went wrong while creating this stream
+      }
       name_to_stream_map_[stream_name] = stream_pointer;
       name_to_type_map_[stream_name] = type;
       name_to_counter_map_[stream_name] = 1;
-
-      // check stream
-      if (stream_pointer->fail())
-      {
-        state = 1; // indicate that something went wrong while creating this stream
-      }
     }
     else
     {

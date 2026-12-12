@@ -65,6 +65,11 @@ START_SECTION((Int registerStream(StreamType const type, const std::string &stre
   // if you try to register a stream with the same name, but a different type
   // an Exception should be thrown
   TEST_EXCEPTION_WITH_MESSAGE(Exception::IllegalArgument, handler.registerStream(StreamHandler::STRING, filename), "This stream was already registered with a different type.")
+
+  // a file that cannot be opened is reported and not registered (#11154)
+  const std::string unwritable = "/nonexistent_dir_openms_test/sub/StreamHandler_test.log";
+  TEST_EQUAL(handler.registerStream(StreamHandler::FILE, unwritable), 0)
+  TEST_EQUAL(handler.hasStream(StreamHandler::FILE, unwritable), false)
 }
 END_SECTION
 
