@@ -143,23 +143,6 @@ public:
       int overflow(int c = -1) override;
       //@}
 
-
-      /// @name Level methods
-      //@{
-      /**
-        Set the level of the LogStream
-
-        @param[in] level The new LogLevel
-      */
-      void setLevel(std::string level);
-
-
-      /**
-        Returns the LogLevel of this LogStream
-      */
-      std::string getLevel();
-      //@}
-
       /**
         @brief Holds a stream that is connected to the LogStream.
         It also includes the minimum and maximum level at which the
@@ -200,10 +183,6 @@ protected:
       /// Interpret the prefix format string and return the expanded prefix.
       std::string expandPrefix_(const std::string & prefix, time_t time) const;
 
-      /// Returns the stream list (owned or shared)
-      std::list<StreamStruct>& getStreamList_();
-      const std::list<StreamStruct>& getStreamList_() const;
-
       /// Updates stream_list_ if parent_ changed its destinations since the last update. Locks the sink mutex.
       void updateFromParent_();
 
@@ -216,7 +195,7 @@ protected:
       /// Is @p stream suppressed by a LogSinkGuard on this following buffer (see guarded_streams_)?
       bool guarded_(const std::ostream* stream) const;
 
-      /// Entries whose prefix may be changed: stream_list_, or own_streams_ for a following buffer (the prefix of parent_'s destinations is set on parent_)
+      /// This buffer's own entries, which insert(), remove() and setPrefix() change: stream_list_, or own_streams_ for a following buffer (parent_'s destinations are changed on parent_)
       std::list<StreamStruct>& prefixableStreams_();
 
       /// Publishes a change of the destinations to following buffers (or rebuilds stream_list_). The caller holds the sink mutex.
@@ -524,7 +503,8 @@ private:
       /// For a global stream: the calling thread's thread-local stream of the same level, or nullptr
       LogStream* threadLocalFollower_();
 
-      /// Writes pending text (also an incomplete line) and repeat counts to the current destinations
+      /// Writes pending text (also an incomplete line) and repeat counts to the current destinations; for a global stream
+      /// also those of threadLocalFollower_()
       void drain_();
 
       /// For a thread-local stream: applies changes of the global destinations made since the last call, see updateState_()
