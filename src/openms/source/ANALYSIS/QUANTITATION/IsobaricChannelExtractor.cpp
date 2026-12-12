@@ -22,12 +22,37 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 // #define ISOBARIC_CHANNEL_EXTRACTOR_DEBUG
 // #undef ISOBARIC_CHANNEL_EXTRACTOR_DEBUG
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// For each channel of @p channels: the m/z range (lower, upper] of the peaks that are closer to its center than to
+    /// the center of any other channel. A peak is the reporter ion of the channel it is closest to only, even if it is
+    /// within the reporter_mass_shift of a neighbouring channel too (TMT 32/35plex: channels 0.0029 Th apart).
+    std::vector<std::pair<double, double>> closestRanges(const IsobaricQuantitationMethod::IsobaricChannelList& channels)
+    {
+      std::vector<std::pair<double, double>> ranges;
+      ranges.reserve(channels.size());
+      for (const auto& channel : channels)
+      {
+        double lower = -std::numeric_limits<double>::infinity();
+        double upper = std::numeric_limits<double>::infinity();
+        for (const auto& other : channels)
+        {
+          if (other.center < channel.center) { lower = std::max(lower, (other.center + channel.center) / 2.0); }
+          else if (other.center > channel.center) { upper = std::min(upper, (other.center + channel.center) / 2.0); }
+        }
+        ranges.emplace_back(lower, upper);
+      }
+      return ranges;
+    }
+  }
+
 
   // Maximum allowed search window for TMT-10 reporter ions. The channels are only 0.006 Th apart.
   // Allowing anything larger will result in wrong quantifications for empty channels.
@@ -71,6 +96,8 @@ namespace OpenMS
     max_precursor_isotope_deviation_ = rhs.max_precursor_isotope_deviation_;
     interpolate_precursor_purity_ = rhs.interpolate_precursor_purity_;
     channel_mz_delta = rhs.channel_mz_delta;
+    range_centers_ = rhs.range_centers_;
+    closest_ranges_ = rhs.closest_ranges_;
 
     return *this;
   }
@@ -85,7 +112,7 @@ namespace OpenMS
 
     defaults_.setValidStrings("select_activation", activation_list);
 
-    defaults_.setValue("reporter_mass_shift", 0.002, "Allowed shift (left to right) in Th from the expected position.");
+    defaults_.setValue("reporter_mass_shift", 0.002, "Allowed shift (left to right) in Th from the expected position. A signal only counts for the channel it is closest to.");
     defaults_.setMinFloat("reporter_mass_shift", 0.0001); // ~0.7ppm -- no need to allow any lower value; this is more than enough for TMT-10plex (0.006 distance between channels, i.e. 60 times wider)
     defaults_.setMaxFloat("reporter_mass_shift", 0.5);
 
@@ -128,6 +155,11 @@ namespace OpenMS
     max_precursor_isotope_deviation_ = getParameters().getValue("precursor_isotope_deviation");
     interpolate_precursor_purity_ = getParameters().getValue("purity_interpolation") == "true";
     Size number_of_channels = quant_method_->getNumberOfChannels();
+
+    // the ranges depend on the channel centers only: computed once here, not for each spectrum in extractSingleSpec()
+    range_centers_.clear();
+    for (const auto& channel : quant_method_->getChannelInformation()) { range_centers_.push_back(channel.center); }
+    closest_ranges_ = closestRanges(quant_method_->getChannelInformation());
 
     /* check for sensible parameters */
     if ((( number_of_channels == 10) || (number_of_channels == 11))
@@ -514,6 +546,14 @@ namespace OpenMS
       unsigned map_index = 0;
       const auto& quant_spec = exp[spec_idx];
       std::vector<double> result (quant_method_->getNumberOfChannels(), 0.0);
+      // the ranges of updateMembers_(), unless the method's channel centers changed since then (a custom method):
+      // then computed here, without changing the members (extractSingleSpec() may run in parallel)
+      const auto& channel_info = quant_method_->getChannelInformation();
+      const bool ranges_current = std::equal(channel_info.begin(), channel_info.end(), range_centers_.begin(), range_centers_.end(),
+                                             [](const auto& channel, double center) { return channel.center == center; });
+      std::vector<std::pair<double, double>> recomputed;
+      if (!ranges_current) { recomputed = closestRanges(channel_info); }
+      const std::vector<std::pair<double, double>>& closest = ranges_current ? closest_ranges_ : recomputed;
 
       if (quant_spec.empty())
       {
@@ -555,6 +595,8 @@ namespace OpenMS
         // & check for closest signal within reasonable distance (0.5 Da) -- might find neighbouring TMT channel, but that should not confuse anyone
         int peak_count(0); // count peaks in user window -- should be only one, otherwise Window is too large
         PeakMap::SpectrumType::ConstIterator idx_nearest(mz_end);
+        // the reporter ion: the closest peak within the user window that is not closer to another channel
+        PeakMap::SpectrumType::ConstIterator idx_reporter(mz_end);
         for (PeakMap::SpectrumType::ConstIterator mz_it = quant_spec.MZBegin(/*reporter_region_start,*/ reporter_mz - qc_dist_mz/*, reporter_region_end*/);
               mz_it != mz_end;
               ++mz_it)
@@ -567,19 +609,22 @@ namespace OpenMS
           {
             idx_nearest = mz_it;
           }
+          if (dist_mz < reporter_mass_shift_ // pass user threshold
+              && mz_it->getMZ() > closest[map_index].first && mz_it->getMZ() <= closest[map_index].second
+              && (idx_reporter == mz_end || dist_mz < fabs(idx_reporter->getMZ() - reporter_mz)))
+          {
+            idx_reporter = mz_it;
+          }
         }
         channel_qc[map_index].second = peak_count;
         if (idx_nearest != mz_end)
         {
-          double mz_delta = reporter_mz - idx_nearest->getMZ();
           // stats: we don't care what shift the user specified
-          channel_qc[map_index].first = mz_delta;
-          // pass user threshold
-          if (fabs(mz_delta) < reporter_mass_shift_)
-          {
-            //std::cout << "reporter_mz: " << reporter_mz << '\n';
-            result[map_index] = idx_nearest->getIntensity();
-          }
+          channel_qc[map_index].first = reporter_mz - idx_nearest->getMZ();
+        }
+        if (idx_reporter != mz_end)
+        {
+          result[map_index] = idx_reporter->getIntensity();
         }
 
         ++map_index;
