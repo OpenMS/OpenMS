@@ -153,6 +153,18 @@ Every file has a `.key` next to it (FASTA SHA-1, settings, model SHA-1s, OpenMS 
 library also the search settings, K and each run's path and size). A file whose key matches is reused, so a study pays
 for prediction once (`-fasta_library:library_cache`, default `out_dir`). `-fasta_library:survey_only` stops after the survey and logs the full survey path (the file name holds the key hash).
 
+**Prediction store.** PeptDeep RT, CCS and MS2 predictions go to a store that all runs and studies share
+(`-fasta_library:prediction_store`). OpenDIA predicts only the inputs that are not in the store. Empty (default): the
+directory in `$OPENDIA_PREDICTION_STORE`, else the user cache directory (`$XDG_CACHE_HOME/OpenDIA/predictions` or
+`~/.cache/OpenDIA/predictions`, `~/Library/Caches/OpenDIA/predictions` on macOS, `%LOCALAPPDATA%\OpenDIA\predictions`
+on Windows). `none`: no store. The store keys each prediction by the model file content, the input sequence, the
+charge, the NCE and the instrument, so models and settings never mix.
+- MS2 values are kept as a 16-bit code of ln(intensity) over [1e-4, 1] (at most 0.007 % relative error). OpenDIA uses
+  the coded value also for predictions that it makes itself, so the results do not depend on the store content.
+- Many processes on many nodes can use one store (also on NFS). A writer writes a new segment file under a temporary
+  name, then renames it. Readers take no lock. Above 8 segments, one process merges them.
+- Above 20 GB, the store removes whole namespaces (one model each) by least recent use, never the one in use.
+
 Caveat: the survey uses the same runs as the analysis. Selection by max(target, decoy) keeps a null pair's target and
 decoy exchangeable, and this behavior is checked on entrapment data.
 

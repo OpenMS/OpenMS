@@ -491,6 +491,34 @@ namespace
     require(all.pairs_out == none.pairs_out && all.panel_pairs == none.panel_pairs && all.fragments == none.fragments, "direct route stats");
     require(dump(via_survey) == dump(direct) && dump(via_survey_search) == dump(direct_search), "direct route libraries");
     require(P::surveyPanelPrecursors(direct) == P::surveyPanelPrecursors(via_survey), "direct route panel footer");
+
+    // The prediction store: an empty store, then the full one, give the same values and libraries as no store (the
+    // MS2 values are always the store's 16-bit codes), and the full store predicts nothing.
+    auto stored = settings;
+    stored.store = (dir / "predictions").string();
+    for (int pass = 0; pass < 2; ++pass)
+    {
+      std::string log;
+      const auto keep_log = [&log](const std::string& l) { log += l + '\n'; };
+      auto s = P::enumerateCandidates(fasta, o);
+      P::predictCoordinates(s, stored, keep_log);
+      for (std::size_t i = 0; i < s.peptidoforms.size(); ++i) require(s.peptidoforms[i].rt == set.peptidoforms[i].rt, "stored RT");
+      for (std::size_t i = 0; i < s.precursors.size(); ++i) require(s.precursors[i].im == set.precursors[i].im, "stored 1/K0");
+      const auto lib = (dir / ("stored" + std::to_string(pass) + ".parquet")).string();
+      const auto lib_search = (dir / ("stored" + std::to_string(pass) + ".search.parquet")).string();
+      P::writeFinalLibrary(s, panel, stored, fragments, lib, lib_search, {}, keep_log);
+      require(dump(lib) == dump(direct) && dump(lib_search) == dump(direct_search), "stored libraries");
+      // the prediction counts of all store summaries ("..., <n> predicted ...")
+      std::vector<long> predicted;
+      std::istringstream lines(log);
+      for (std::string line; std::getline(lines, line);)
+        if (const auto at = line.find(" predicted"); line.find("prediction store") != std::string::npos && at != std::string::npos)
+          predicted.push_back(std::stol(line.substr(line.rfind(' ', at - 1) + 1)));
+      const bool cold = log.find(" 0 found") != std::string::npos;
+      const bool warm = !predicted.empty() && std::all_of(predicted.begin(), predicted.end(), [](long n) { return n == 0; });
+      require(predicted.size() >= 3 && (pass == 0 ? cold && !warm : warm && !cold), "store pass " + std::to_string(pass) + " log:\n" + log);
+    }
+    require(fs::exists(dir / "predictions" / "v1"), "the store is written");
   }
 #endif
 
