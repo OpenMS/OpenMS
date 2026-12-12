@@ -809,6 +809,15 @@ struct ImmoniumIonsInPeptide
     percolator executable (-percolator_executable) through PercolatorAdapter (beside OpenNuXL, else on the PATH)
     instead; '-percolator_backend none' disables score recalibration.
 
+    @note Isobaric quantification (-isobaric:type): with a TMT or iTRAQ method, OpenNuXL reads the reporter ion
+    intensities of each MS2 spectrum (of its MS3 spectrum for SPS-MS3 data) from the input peaks, before any spectrum
+    preprocessing (with 'pcrecalibration' from the original, not the recalibrated peaks), and annotates them to all hits
+    of the spectrum as 'isobaric_intensity_\<channel\>' (isotope corrected unless '-isobaric:isotope_correction false'),
+    with the precursor purity as 'isobaric_purity' (not for Bruker timsTOF .d input) and, for SPS-MS3 data, the native
+    ID of the MS3 spectrum as 'isobaric_quant_spectrum'. The filtered outputs and the reports carry these values. The
+    intensities are neither normalized nor filtered: that is left to the downstream analysis. The identification still
+    needs the labels as fixed or variable modifications (see '-isobaric:type').
+
     @note QPX mz view (-out_qpx): with '-out_qpx DIR' OpenNuXL writes, once all its other outputs are written, the QPX
     mz view of the MS2 spectra of the PSMs of -out to 'DIR/runs/BASENAME.mz.parquet', so that a viewer can show the
     spectrum of each PSM without the input. BASENAME is the name of -in without its folder and extension, as ProSE
