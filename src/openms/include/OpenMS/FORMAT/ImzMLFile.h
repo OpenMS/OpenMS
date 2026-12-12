@@ -254,9 +254,10 @@ namespace OpenMS
 
       Each spectrum must carry @p coordinate_x and @p coordinate_y MetaValues. They are written
       as they are, as imzML file coordinates, which start at 1. Spectra from a Bruker load carry
-      the stage positions of the file, which are written unchanged, and the declared grid is
-      raised to the largest coordinate. Dataset imaging metadata (@p imzml:scan_pattern,
-      @p imzml:polarity, grid dimensions, etc.) and per-spectrum RT/MS level are
+      the raw @c XIndexPos and @c YIndexPos of the file, which are written unchanged. The
+      declared grid (@p imzml:max_count_x/y/z) is raised on each axis to the largest coordinate
+      written; a declared grid that is already larger is kept. Dataset imaging metadata
+      (@p imzml:scan_pattern, @p imzml:polarity, grid dimensions, etc.) and per-spectrum RT/MS level are
       written when present. @p PeakFileOptions control binary precision and
       optional spectrum/peak filtering during export.
 
@@ -268,7 +269,9 @@ namespace OpenMS
 
       @throws Exception::MissingInformation if @p exp has no spectra or lacks coordinate_x/y.
       @throws Exception::InvalidValue if pixel coordinates are invalid, e.g. a coordinate below 1
-              (Bruker stage positions that start at 0).
+              (raw Bruker @c XIndexPos and @c YIndexPos that start at 0).
+      @throws Exception::ConversionError if a coordinate_x/y/z MetaValue is not of integer type,
+              e.g. the double 1.0 or a string.
       @throws Exception::InvalidParameter if continuous export is requested but spectra are incompatible.
       @throws Exception::UnableToCreateFile if output files cannot be written.
       @throws Exception::ParseError if binary array serialization fails.
