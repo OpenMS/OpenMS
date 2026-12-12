@@ -53,7 +53,7 @@ namespace
 
   void loss(Adapter::LegacyResult& result, const Adapter::ExportOptions& options, const std::string& message)
   {
-    if (options.loss_policy == Adapter::LossPolicy::STRICT) invalid(message);
+    if (options.loss_policy == Adapter::LossPolicy::REJECT) invalid(message);
     if (std::find(result.losses.begin(), result.losses.end(), message) == result.losses.end()) result.losses.push_back(message);
   }
 
