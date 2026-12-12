@@ -172,6 +172,72 @@ functions raise ``RuntimeError`` when it is used with an experiment of another r
 
 The image keeps the size of the whole raster; ``get_mask()`` is ``True`` at the acquired pixels inside the region.
 
+Opening a file on disc
+**********************
+
+A data set that does not fit into memory can be opened on disc. ``FileHandler().openImagingExperiment(path)``
+returns an :py:class:`~.OnDiscMSImagingExperiment`, which reads the index of the ``.imzML`` file and builds the
+geometry, but reads a spectrum from the ``.ibd`` file only when it is needed. With ``in_memory=True`` the same call
+returns a new :py:class:`~.MSImagingExperiment` that holds every spectrum, as ``loadImagingExperiment()`` does. Only
+imzML can be opened on disc; Bruker timsTOF imaging data is loaded into memory.
+
+.. code-block:: python
+    :linenos:
+
+    disc = oms.FileHandler().openImagingExperiment("example.imzML")
+    memory = oms.FileHandler().openImagingExperiment("example.imzML", in_memory=True)
+    print(type(disc).__name__, type(memory).__name__, len(disc), disc[0] == memory[0])
+
+.. code-block:: output
+
+    OnDiscMSImagingExperiment MSImagingExperiment 9 True
+
+An open file keeps the index and the metadata of every spectrum in memory, and no peak data. This takes about 1.2
+to 2.1 kB per spectrum, measured on five public imzML files of 972 to 168,750 spectra, plus about 18 MB once for
+the first imzML file a process opens. The largest file adds 357 MB to the resident memory of the process and takes
+23 s to open; opening parses its 720 MB XML file.
+
+Everything in the sections above that reads an experiment works on disc in the same way: ``len``, ``disc[i]``,
+``disc[y, x]``, ``getSpectrum``, iteration, ``iter_spectra``, ``get_peaks``, ``getGeometry``, ``getCoordinates``,
+``getSpectrumIndices``, and the free functions ``extractIonImage``, ``extractIonImages`` and ``validate``. Each
+spectrum is read from the file when it is asked for, and an extraction reads one spectrum at a time. These members
+used above exist only on :py:class:`~.MSImagingExperiment`: the member ``img.extractIonImage(mz, ppm)``, for which
+an on-disc experiment uses the free function ``oms.extractIonImage(disc, oms.PeakWindow.fromPpm(mz, ppm))``;
+``getMSExperiment()``; the view ``spectrum_view``; and the setters ``setSpectrum`` and ``setGeometry``. The other
+views (``spectrum_views``, ``iter_spectrum_views``, ``experiment_view``) and ``setMSExperiment`` are in-memory only
+as well. The on-disc experiment cannot be changed: ``disc[i] = spectrum`` raises ``TypeError``. To edit spectra,
+open the file with ``in_memory=True``, or copy a part into memory with
+``MSImagingExperiment.fromExperiment(disc, region)``.
+
+Several threads can read one on-disc experiment at the same time, for example one per user of a web application.
+The calls that release Python's interpreter lock are ``disc[i]``, ``disc[y, x]``, ``getSpectrum``,
+``getCoordinates``, ``getSpectrumIndices``, ``get_peaks``, ``next()`` on an iterator, the constructor from a reader,
+and the free functions ``extractIonImage``, ``extractIonImages`` and ``validate``. Opening a file
+(``openImagingExperiment``, ``ImzMLImagingReader(...)``) also releases it. The other calls, such as
+``len(disc)``, ``getGeometry``, ``getNrSpectra``, ``getExperimentalSettings`` and creating an iterator, hold it.
+``MSImagingExperiment.fromExperiment(disc, ...)`` reads the file with the lock held. Each iterator reads through a
+cursor of its own and must be used by one thread only.
+
+``openImagingExperiment`` applies the :py:class:`~.PeakFileOptions` of the :py:class:`~.FileHandler` as the
+in-memory imaging load does: the MS-level, retention-time and precursor filters are applied; an m/z, intensity or
+ion mobility range is not applied. Options can also be given to a reader, which is then passed to the on-disc
+class; ``ImzMLImagingReader`` also takes the path of an ``.ibd`` file that is not next to the ``.imzML`` file
+(``ibd_path=...``). A spectrum that an MS-level, retention-time or precursor filter rejects is kept without peaks,
+as when the file is loaded into memory, so spectrum indices stay the positions in the file:
+
+.. code-block:: python
+    :linenos:
+
+    options = oms.PeakFileOptions()
+    options.setMSLevels([2])
+    reader = oms.ImzMLImagingReader("example.imzML", options)
+    filtered = oms.OnDiscMSImagingExperiment(reader)
+    print(len(filtered), filtered[0].size())
+
+.. code-block:: output
+
+    9 0
+
 Writing imzML
 *************
 

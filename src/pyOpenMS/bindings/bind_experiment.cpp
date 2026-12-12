@@ -5,6 +5,7 @@
 #include "binding_utils.h"
 
 #include <OpenMS/IMAGING/IMSImagingExperiment.h>
+#include <OpenMS/IMAGING/IMSImagingReader.h>
 #include <OpenMS/IMAGING/IonImage.h>
 #include <OpenMS/IMAGING/IonImageExtraction.h>
 #include <OpenMS/IMAGING/IonImageStack.h>
@@ -12,6 +13,7 @@
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
 #include <OpenMS/IMAGING/MSImagingRegion.h>
 #include <OpenMS/IMAGING/MSImagingTypes.h>
+#include <OpenMS/IMAGING/OnDiscMSImagingExperiment.h>
 #include <OpenMS/KERNEL/ChromatogramRangeManager.h>
 #include <OpenMS/KERNEL/MSChromatogram.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -43,10 +45,11 @@ using namespace nb::literals;
 
 namespace OpenMS::Internal
 {
-  // The binding's access to the geometry share of an experiment (a friend of MSImagingExperiment).
+  // The binding's access to the geometry share of an experiment (a friend of MSImagingExperiment and OnDiscMSImagingExperiment).
   struct ImagingBindingAccess
   {
     static std::shared_ptr<const MSImagingGeometry> geometry(const MSImagingExperiment& e) { return e.getGeometryPtr_(); }
+    static std::shared_ptr<const MSImagingGeometry> geometry(const OnDiscMSImagingExperiment& e) { return e.getGeometryPtr_(); }
   };
 } // namespace OpenMS::Internal
 
@@ -74,6 +77,15 @@ namespace
     {
       return f();
     }
+  }
+
+  // Runs f with the interpreter lock released if experiment is on disc (immutable) and held if it is in memory (editable, also
+  // through a view): the free functions of the imaging interface take either class.
+  template <typename F>
+  decltype(auto) callWithGilFor(const OpenMS::IMSImagingExperiment& experiment, F&& f)
+  {
+    if (dynamic_cast<const OpenMS::OnDiscMSImagingExperiment*>(&experiment) != nullptr) return callWithGil<true>(f);
+    return callWithGil<false>(f);
   }
 
   // A 1-D int64 NumPy array from an integer sequence or array. A list is converted with NumPy first; a float,
@@ -217,7 +229,7 @@ namespace
   constexpr OpenMS::Size FOUR_GIB = OpenMS::Size(1) << 32;
 
   constexpr const char* GET_PEAKS_CHANGED = "get_peaks: a listed spectrum has a different number of peaks than when the result was "
-                                            "sized (it was changed by the ResourceWarning handler); call get_peaks again";
+                                            "sized (the ResourceWarning handler changed it); call get_peaks again";
 
   // Warns before an extraction whose stack (n images of h x w doubles plus an h x w bool mask) is larger than 4 GiB.
   void warnLargeStack(const OpenMS::IMSImagingExperiment& experiment, OpenMS::Size n_windows)
@@ -252,6 +264,21 @@ namespace
     std::vector<OpenMS::SpectrumIndex> indices;
     bool all = false;
     size_t pos = 0;
+  };
+
+  // Iteration and iter_spectra of the on-disc class: copies read through a cursor of the iterator's own, opened when the iterator is
+  // made. Holds the experiment, as the in-memory iterators do; the cursor also holds a share of the reader. The number of spectra and
+  // the checked index list stay valid, since an on-disc experiment cannot be changed.
+  struct OnDiscSpectraIter
+  {
+    nb::object owner;
+    OpenMS::SpectrumCursor cursor;
+    std::vector<OpenMS::SpectrumIndex> indices;
+    bool all = false;
+    bool with_index = false; // iter_spectra yields (index, spectrum), iteration yields the spectrum
+    OpenMS::Size n = 0;      // number of spectra
+    size_t pos = 0;
+    bool busy = false; // a __next__ reads with the lock released; set and tested with the lock held, so a second thread is refused
   };
 
   // The methods shared by the imaging experiment classes; instantiated per class, with the
@@ -410,7 +437,8 @@ namespace
         "integers (a generator, for example: pass list(gen)), ValueError for an index above 2**63 - 1 (an unsigned array) and for "
         "a result with more peaks than an array can hold, and RuntimeError if a ResourceWarning handler changes the number of "
         "peaks of a listed spectrum or removes spectra so that a listed index is out of range. Other changes made by the handler "
-        "are not detected: the result holds the spectra as they are after it returns.");
+        "are not detected: the result holds the spectra as they are after it returns. On disc, the file must not change while it "
+        "is open (see ImzMLImagingReader); a changed .ibd gives other values or a RuntimeError from the read.");
   }
 } // namespace
 
@@ -1364,9 +1392,9 @@ copy, and find(x=..., y=...) to look up the spectrum of a pixel.
   nb::class_<OpenMS::IMSImagingExperiment>(m, "IMSImagingExperiment", R"doc(
 The interface of an imaging experiment: spectra and a geometry.
 
-The base class of MSImagingExperiment; it cannot be constructed. The free
-functions extractIonImage(), extractIonImages() and validate() take any
-imaging experiment.
+The base class of MSImagingExperiment (in memory) and OnDiscMSImagingExperiment
+(on disc); it cannot be constructed. The free functions extractIonImage(),
+extractIonImages() and validate() take any imaging experiment.
 )doc")
     .def("getNrSpectra", &OpenMS::IMSImagingExperiment::getNrSpectra, "Number of spectra.")
     .def(
@@ -1455,7 +1483,9 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
       "spectrum indices (an integer sequence) in list order. The list is checked when the call is made: IndexError for an index "
       "out of range (a negative index is not counted from the end), TypeError for an argument that is not a sequence of integers. content "
       "(SpectrumContent) says what is needed; in memory every array is delivered. Holds no cursor, so exp[i] = f(s) inside the "
-      "loop is defined. The iterator keeps the experiment alive.")
+      "loop is defined. The iterator keeps the experiment alive. If a listed index is no longer below the number of spectra (after "
+      "spectra were removed through experiment_view()), the call raises IndexError and the iterator stays at that index: the next "
+      "call raises again.")
     .def(
       "__setitem__",
       [](OpenMS::MSImagingExperiment& self, int64_t i, const OpenMS::MSSpectrum& spectrum) {
@@ -1541,13 +1571,133 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
     });
   defImagingExperimentShared<OpenMS::MSImagingExperiment, false>(imaging_exp_cls, pixel_coord_type);
 
+  // --- IMSImagingReader, OnDiscMSImagingExperiment ---
+  nb::class_<OpenMS::IMSImagingReader>(m, "IMSImagingReader", R"doc(
+The base class of the file readers, such as ImzMLImagingReader; it cannot be constructed.
+
+A reader is constructed with the options of its file format and passed to
+OnDiscMSImagingExperiment, which reads the spectra through it. A reader is not
+an imaging experiment: it has no methods in Python and cannot be passed to the
+extraction functions.
+)doc");
+
+  nb::class_<OnDiscSpectraIter>(m, "_OnDiscMSImagingSpectraIter")
+    .def("__iter__", [](nb::object self) { return self; })
+    .def("__next__", [](OnDiscSpectraIter& it) -> nb::object {
+      if (it.busy) throw nb::value_error("this iterator is being advanced in another thread; use one iterator per thread");
+      if (it.pos >= (it.all ? it.n : it.indices.size())) throw nb::stop_iteration();
+      const OpenMS::SpectrumIndex k = it.all ? OpenMS::SpectrumIndex(it.pos) : it.indices[it.pos];
+      std::optional<OpenMS::MSSpectrum> s;
+      it.busy = true;
+      try
+      {
+        nb::gil_scoped_release release; // the busy flag keeps other threads away from the cursor; nothing here touches Python
+        s.emplace(it.cursor.read(k));    // a copy, made before the next read can reuse the cursor's buffer
+      }
+      catch (...)
+      {
+        it.busy = false; // the lock is held again here: the release scope ended during unwinding
+        throw;
+      }
+      it.busy = false;
+      ++it.pos; // only after a successful read: after an error the next call reads the same spectrum again, as in memory
+      if (it.with_index) return nb::make_tuple(k.value(), std::move(*s));
+      return nb::cast(std::move(*s));
+    });
+
+  auto ondisc_exp_cls = nb::class_<OpenMS::OnDiscMSImagingExperiment, OpenMS::IMSImagingExperiment>(m, "OnDiscMSImagingExperiment", R"doc(
+An imaging experiment whose spectra stay on disc and are read when they are needed.
+
+Made by FileHandler().openImagingExperiment(path) for an imzML file, or from a
+reader constructed with options, such as
+OnDiscMSImagingExperiment(ImzMLImagingReader(path, options)). The geometry is
+built once, when the experiment is constructed, from the file coordinates that
+the reader reports.
+
+A container of spectra by spectrum index, as MSImagingExperiment is: len(exp) is
+the number of spectra, exp[i] is a copy of spectrum i read from disc, and
+iteration yields copies in spectrum order. A position is given as [y, x] in
+square brackets and as the keyword-only arguments x= and y= in calls; exp[y, x]
+equals exp.getSpectrum(x=x, y=y) and is None where nothing was acquired.
+
+The experiment cannot be changed: it has no setters, no spectrum_view() and no
+experiment_view(), and exp[i] = s raises TypeError. Copies share the reader and
+the geometry. Several threads may call one experiment at once. These calls
+release the interpreter lock: exp[i], exp[y, x], getSpectrum(),
+getCoordinates(), getSpectrumIndices(), get_peaks(), next() on an iterator, the
+constructor from a reader, and the free functions extractIonImage(),
+extractIonImages() and validate(). The other calls, such as len(exp),
+getGeometry(), getNrSpectra(), getExperimentalSettings() and creating an
+iterator, hold it; they read no file. Each iterator (iter(exp),
+iter_spectra()) reads through a cursor of its own and must be used by one
+thread only.
+)doc")
+    .def(
+      "__init__",
+      [](OpenMS::OnDiscMSImagingExperiment* self, std::shared_ptr<const OpenMS::IMSImagingReader> reader) {
+        nb::gil_scoped_release release; // reader is a C++ share; the Python reader object stays alive through it
+        new (self) OpenMS::OnDiscMSImagingExperiment(std::move(reader));
+      },
+      "reader"_a,
+      "Builds the experiment and its geometry from a reader, which the experiment keeps alive. Raises RuntimeError if a "
+      "coordinate record of the reader names a spectrum index that is not below its number of spectra, or if the records are not in "
+      "ascending spectrum index. Releases the interpreter lock.")
+    .def(nb::init<const OpenMS::OnDiscMSImagingExperiment&>(), "other"_a, "A copy that shares the reader and the geometry.")
+    .def("__copy__", [](const OpenMS::OnDiscMSImagingExperiment& self) { return OpenMS::OnDiscMSImagingExperiment(self); })
+    .def(
+      "__deepcopy__", [](const OpenMS::OnDiscMSImagingExperiment& self, nb::dict) { return OpenMS::OnDiscMSImagingExperiment(self); },
+      "memo"_a, "A copy that shares the reader and the geometry, which cannot be changed.")
+    .def(
+      "__iter__",
+      [](nb::object self) -> OnDiscSpectraIter {
+        const auto& e = nb::cast<const OpenMS::OnDiscMSImagingExperiment&>(self);
+        return OnDiscSpectraIter {self, e.openCursor(OpenMS::SpectrumContent::Full), {}, true, false, e.getNrSpectra()};
+      },
+      "Iterates over copies of the spectra in spectrum order, read through a cursor of the iterator's own. The iterator keeps the "
+      "experiment alive and must be used by one thread only; ValueError if two threads advance it at once. If reading a spectrum "
+      "raises (RuntimeError for a damaged file, for example), the iterator stays at that spectrum: the next call reads it again.")
+    .def(
+      "iter_spectra",
+      [](nb::object self, nb::handle indices, OpenMS::SpectrumContent content) -> OnDiscSpectraIter {
+        const OpenMS::Size n = nb::cast<const OpenMS::OnDiscMSImagingExperiment&>(self).getNrSpectra();
+        const bool all = indices.is_none();
+        std::vector<OpenMS::SpectrumIndex> ks;
+        if (! all) ks = asSpectrumIndices(indices, n); // runs Python code (__index__, NumPy): before the experiment is taken
+        const auto& e = nb::cast<const OpenMS::OnDiscMSImagingExperiment&>(self);
+        return OnDiscSpectraIter {self, e.openCursor(content), std::move(ks), all, true, n};
+      },
+      "indices"_a = nb::none(), "content"_a = OpenMS::SpectrumContent::Full,
+      "Yields one (index, spectrum) pair at a time, the spectrum a copy read from disc: for every spectrum in index order, or for "
+      "the listed spectrum indices (an integer sequence) in list order. The list is checked when the call is made: IndexError for "
+      "an index out of range (a negative index is not counted from the end), TypeError for an argument that is not a sequence of "
+      "integers. content (SpectrumContent) says what is needed; arrays that are not needed may be left out. The iterator reads "
+      "through a cursor of its own, keeps the experiment alive and must be used by one thread only; ValueError if two threads "
+      "advance it at once. If reading a spectrum raises (RuntimeError for a damaged file, for example), the iterator stays at that "
+      "spectrum: the next call reads it again.")
+    .def("__repr__", [](const OpenMS::OnDiscMSImagingExperiment& self) {
+      std::ostringstream oss;
+      oss << "OnDiscMSImagingExperiment(num_spectra=" << self.getNrSpectra() << ", num_pixels=" << self.getGeometry().getNumberOfPixels() << ")";
+      return oss.str();
+    });
+  defImagingExperimentShared<OpenMS::OnDiscMSImagingExperiment, true>(ondisc_exp_cls, pixel_coord_type);
+
   // --- free functions of the imaging interface ---
-  m.def("validate", [](const OpenMS::IMSImagingExperiment& experiment) { OpenMS::validate(experiment); }, "experiment"_a,
-        "Checks an imaging experiment: every spectrum index of the geometry is below the number of spectra, and the file "
-        "coordinate of every pixel equals the coordinate record of its spectrum; a pixel whose spectrum has no coordinate record is "
-        "skipped. Decodes nothing. Raises RuntimeError on the first mismatch.");
-  m.def("extractIonImage", nb::overload_cast<const OpenMS::IMSImagingExperiment&, OpenMS::PeakWindow>(&OpenMS::extractIonImage),
-        "experiment"_a, "window"_a,
+  // Each releases the interpreter lock for an on-disc experiment and holds it for an in-memory one. Every argument is converted
+  // before the call (a window and the window list are copies; a region cannot be changed from Python).
+  m.def(
+    "validate",
+    [](const OpenMS::IMSImagingExperiment& experiment) { callWithGilFor(experiment, [&] { OpenMS::validate(experiment); }); },
+    "experiment"_a,
+    "Checks an imaging experiment: every spectrum index of the geometry is below the number of spectra, and the file "
+    "coordinate of every pixel equals the coordinate record of its spectrum; a pixel whose spectrum has no coordinate record is "
+    "skipped. Decodes nothing. Raises RuntimeError on the first mismatch. Releases the interpreter lock for an "
+    "OnDiscMSImagingExperiment.");
+  m.def(
+    "extractIonImage",
+    [](const OpenMS::IMSImagingExperiment& experiment, OpenMS::PeakWindow window) {
+      return callWithGilFor(experiment, [&] { return OpenMS::extractIonImage(experiment, window); });
+    },
+    "experiment"_a, "window"_a,
         "extractIonImage(experiment, window): the ion image of a PeakWindow over the whole raster, as an IonImage. Each acquired "
         "pixel holds the summed intensity of its spectrum's peaks inside the closed window; a cell without a pixel is 0.0 and "
         "False in the mask.\n\n"
@@ -1555,15 +1705,19 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
         "raster and is 0.0 and masked outside the region.\n\n"
         "The spectra must be sorted by m/z. Raises RuntimeError for an invalid window, a region stamped for another raster, a window "
         "that bounds the ion mobility when a spectrum has peaks but no mobility array or a mobility array of another length than its "
-        "peaks, or a geometry index that is not below the number of spectra.");
-  m.def("extractIonImage",
-        nb::overload_cast<const OpenMS::IMSImagingExperiment&, const OpenMS::MSImagingRegion&, OpenMS::PeakWindow>(&OpenMS::extractIonImage),
-        "experiment"_a, "region"_a, "window"_a);
+        "peaks, or a geometry index that is not below the number of spectra. Releases the interpreter lock for an "
+        "OnDiscMSImagingExperiment.");
+  m.def(
+    "extractIonImage",
+    [](const OpenMS::IMSImagingExperiment& experiment, const OpenMS::MSImagingRegion& region, OpenMS::PeakWindow window) {
+      return callWithGilFor(experiment, [&] { return OpenMS::extractIonImage(experiment, region, window); });
+    },
+    "experiment"_a, "region"_a, "window"_a);
   m.def(
     "extractIonImages",
     [](const OpenMS::IMSImagingExperiment& experiment, const std::vector<OpenMS::PeakWindow>& windows) {
-      warnLargeStack(experiment, windows.size());
-      return OpenMS::extractIonImages(experiment, windows);
+      warnLargeStack(experiment, windows.size()); // with the lock held: a warning runs Python code
+      return callWithGilFor(experiment, [&] { return OpenMS::extractIonImages(experiment, windows); });
     },
     "experiment"_a, "windows"_a,
     "extractIonImages(experiment, windows): one ion image per PeakWindow over the whole raster, as an IonImageStack whose "
@@ -1575,12 +1729,13 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
     "exception that stops the call with warnings.simplefilter(\"error\", ResourceWarning). The spectra must be sorted by m/z. "
     "Raises RuntimeError for an invalid window, a region stamped for another raster, a window "
     "that bounds the ion mobility when a spectrum has peaks but no mobility array or a mobility array of another length than its "
-    "peaks, or a geometry index that is not below the number of spectra.");
+    "peaks, or a geometry index that is not below the number of spectra. Releases the interpreter lock for an "
+    "OnDiscMSImagingExperiment, after the warning.");
   m.def(
     "extractIonImages",
     [](const OpenMS::IMSImagingExperiment& experiment, const OpenMS::MSImagingRegion& region, const std::vector<OpenMS::PeakWindow>& windows) {
-      warnLargeStack(experiment, windows.size());
-      return OpenMS::extractIonImages(experiment, region, windows);
+      warnLargeStack(experiment, windows.size()); // with the lock held: a warning runs Python code
+      return callWithGilFor(experiment, [&] { return OpenMS::extractIonImages(experiment, region, windows); });
     },
     "experiment"_a, "region"_a, "windows"_a);
 

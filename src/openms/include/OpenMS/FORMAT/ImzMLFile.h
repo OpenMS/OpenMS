@@ -143,9 +143,10 @@ namespace OpenMS
       MS-level, retention-time or precursor filter of the options rejects (see
       @p ImzMLSpectrumRules::isFiltered) comes without peaks and data arrays, with its other
       metadata and the MetaValue @p filtered_by_load_option, and owns no pixel; its
-      coordinate keys stay. The m/z and intensity ranges of the options are not applied to
-      peaks read from the @c .ibd; peaks stored inline in the XML are filtered by the base
-      mzML handler. With a retention-time range, chromatogram peaks are not trimmed (the
+      coordinate keys stay. The m/z, intensity and ion mobility ranges of the options are not
+      applied to peaks read from the @c .ibd; peaks stored inline in the XML are filtered by
+      the base mzML handler, by the m/z and intensity ranges only.
+      With a retention-time range, chromatogram peaks are not trimmed (the
       range is switched off in the handler so that every spectrum is parsed), while the
       streaming load still trims them.
 

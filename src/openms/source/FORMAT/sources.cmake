@@ -40,6 +40,7 @@ ZipInputStream.cpp
 IBSpectraFile.cpp
 IdXMLFile.cpp
 ImzMLFile.cpp
+ImzMLImagingReader.cpp
 IndentedStream.cpp
 IndexedMzMLFileLoader.cpp
 InspectInfile.cpp
