@@ -236,8 +236,9 @@ namespace OpenMS
       Each spectrum must carry @p coordinate_x and @p coordinate_y MetaValues. They are written
       as they are, as imzML file coordinates, which start at 1. Spectra from a Bruker load carry
       the raw @c XIndexPos and @c YIndexPos of the file, which are written unchanged. The
-      declared grid (@p imzml:max_count_x/y/z) is raised on each axis to the largest coordinate
-      written; a declared grid that is already larger is kept. Dataset imaging metadata
+      declared grid (@p imzml:max_count_x/y) is raised on each axis to the largest coordinate
+      written; a declared grid that is already larger is kept. No z grid is written to the
+      file: a load takes @p imzml:max_count_z from the largest @p position z. Dataset imaging metadata
       (@p imzml:scan_pattern, @p imzml:polarity, grid dimensions, etc.) and per-spectrum RT/MS level are
       written when present. @p PeakFileOptions control binary precision and
       optional spectrum/peak filtering during export.
