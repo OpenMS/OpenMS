@@ -420,7 +420,7 @@ private:
     ) const;
 
     /// Alias for OpenMS::Constants:PI
-    const double PI = OpenMS::Constants::PI;
+    static inline const double PI = OpenMS::Constants::PI;
 
     /**
       Level of debug information to print to the terminal

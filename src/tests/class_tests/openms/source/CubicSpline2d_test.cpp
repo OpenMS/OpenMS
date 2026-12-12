@@ -11,6 +11,7 @@
 #include <OpenMS/test_config.h>
 
 #include <OpenMS/MATH/MISC/CubicSpline2d.h>
+#include <OpenMS/CONCEPT/Exception.h>
 
 using namespace OpenMS;
 
@@ -110,6 +111,9 @@ START_SECTION(double eval(double x))
     TEST_REAL_SIMILAR(sp5.eval(xx), sin(xx));
     TEST_REAL_SIMILAR(sp6.eval(xx), sin(xx));
   }
+  // outside of the knot range
+  TEST_EXCEPTION(Exception::IllegalArgument, sp5.eval(x[0] - 0.001))
+  TEST_EXCEPTION(Exception::IllegalArgument, sp5.eval(x[n] + 0.001))
 END_SECTION
 
 START_SECTION(double derivatives(double x, unsigned order))
@@ -143,6 +147,13 @@ START_SECTION(double derivatives(double x, unsigned order))
   TEST_REAL_SIMILAR(sp6.derivatives(x[0],2), 0);
   TEST_REAL_SIMILAR(sp5.derivatives(x[n],2), 0);
   TEST_REAL_SIMILAR(sp6.derivatives(x[n],2), 0);
+  // third derivative is defined on the last knot (uses the last segment)
+  TEST_REAL_SIMILAR(sp5.derivatives(x[n],3), sp5.derivatives(x[n] - 1e-9,3));
+  // outside of the knot range, or invalid order
+  TEST_EXCEPTION(Exception::IllegalArgument, sp5.derivatives(x[0] - 0.001, 1))
+  TEST_EXCEPTION(Exception::IllegalArgument, sp5.derivatives(x[n] + 0.001, 1))
+  TEST_EXCEPTION(Exception::IllegalArgument, sp5.derivatives(x[0], 0))
+  TEST_EXCEPTION(Exception::IllegalArgument, sp5.derivatives(x[0], 4))
 END_SECTION
 
 END_TEST

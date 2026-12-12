@@ -8,7 +8,6 @@
 
 #include <OpenMS/MATH/MISC/BSpline2d.h>
 
-// Include BSpline headers (library is now linked via CMake)
 #include <BSpline/BSplineBase.h>
 #include <BSpline/BSpline.h>
 
@@ -20,19 +19,16 @@ namespace OpenMS
                        Size num_nodes)
   {
     OPENMS_PRECONDITION(x.size() == y.size(), "x and y vectors passed to BSpline2d constructor must have the same size.")
-    spline_ = new eol_bspline::BSpline<double>(&x[0], static_cast<int>(x.size()), &y[0], wavelength, boundary_condition, num_nodes);
+    spline_ = std::make_unique<eol_bspline::BSpline<double>>(x.data(), static_cast<int>(x.size()), y.data(), wavelength, boundary_condition, num_nodes);
   }
 
-  BSpline2d::~BSpline2d()
-  {
-    delete spline_;
-  }
+  // defined here, where eol_bspline::BSpline is complete (required by std::unique_ptr)
+  BSpline2d::~BSpline2d() = default;
 
   bool BSpline2d::solve(const std::vector<double>& y)
   {
     OPENMS_PRECONDITION(static_cast<Size>(spline_->nX()) == y.size(), "y vector passed to 'BSpline2d::solve' must match size of x.")
-    // pass vector as array
-    return spline_->solve(&y[0]);
+    return spline_->solve(y.data());
   }
 
   double BSpline2d::eval(const double x) const
