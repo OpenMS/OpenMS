@@ -7,10 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CHEMISTRY/MzPAF.h>
-#include <OpenMS/METADATA/PeptideHit.h>
-#include <OpenMS/CHEMISTRY/TheoreticalSpectrumGenerator.h>
 #include <OpenMS/CHEMISTRY/Residue.h>
-#include <OpenMS/CHEMISTRY/ResidueDB.h>
+#include <OpenMS/CONCEPT/Constants.h>
 
 #include <algorithm>
 #include <cctype>
@@ -66,14 +64,8 @@ namespace OpenMS
 
   void MzPAFParseError::extractContext_(const std::string& input, size_t pos)
   {
-    if (pos > 20)
-    {
-      context_before_ = StringUtils::substr(input, pos - 20, 20);
-    }
-    else
-    {
-      context_before_ = StringUtils::substr(input, 0, pos);
-    }
+    size_t before_start = pos > 20 ? pos - 20 : 0;
+    context_before_ = StringUtils::substr(input, before_start, pos - before_start);
 
     if (pos < input.size())
     {
@@ -115,11 +107,15 @@ namespace OpenMS
 
   namespace
   {
+    /// mzPAF only knows the satellite subtypes da/db/wa/wb
+    bool allowsSatelliteSubtype(MzPAFIonSeries series, char subtype)
+    {
+      return (series == MzPAFIonSeries::D || series == MzPAFIonSeries::W) && (subtype == 'a' || subtype == 'b');
+    }
+
     bool hasValidSatelliteSubtype(const MzPAFAnnotation& ann)
     {
-      return ! ann.satellite_subtype.has_value()
-             || ((ann.ion_series == MzPAFIonSeries::D || ann.ion_series == MzPAFIonSeries::W)
-                 && (ann.satellite_subtype.value() == 'a' || ann.satellite_subtype.value() == 'b'));
+      return ! ann.satellite_subtype.has_value() || allowsSatelliteSubtype(ann.ion_series, ann.satellite_subtype.value());
     }
   } // anonymous namespace
 
@@ -128,42 +124,21 @@ namespace OpenMS
     if (ion_series == MzPAFIonSeries::UNKNOWN || ! hasValidSatelliteSubtype(*this)) { return false; }
 
     // Standard fragment ions need ordinal
-    if (MzPAF::isPeptideFragmentIon(ion_series) && !ordinal.has_value())
+    if (MzPAF::isPeptideFragmentIon(ion_series))
     {
-      return false;
+      return ordinal.has_value();
     }
 
-    // Immonium needs residue
-    if (ion_series == MzPAFIonSeries::IMMONIUM && !immonium_residue.has_value())
+    // Other series need their series-specific field
+    switch (ion_series)
     {
-      return false;
+      case MzPAFIonSeries::IMMONIUM: return immonium_residue.has_value();
+      case MzPAFIonSeries::INTERNAL: return internal_range.has_value();
+      case MzPAFIonSeries::REPORTER: return reporter_name.has_value();
+      case MzPAFIonSeries::FORMULA: return formula.has_value();
+      case MzPAFIonSeries::NAMED: return named_compound.has_value();
+      default: return true;
     }
-
-    // Internal needs range
-    if (ion_series == MzPAFIonSeries::INTERNAL && !internal_range.has_value())
-    {
-      return false;
-    }
-
-    // Reporter needs name
-    if (ion_series == MzPAFIonSeries::REPORTER && !reporter_name.has_value())
-    {
-      return false;
-    }
-
-    // Formula needs formula
-    if (ion_series == MzPAFIonSeries::FORMULA && !formula.has_value())
-    {
-      return false;
-    }
-
-    // Named needs name
-    if (ion_series == MzPAFIonSeries::NAMED && !named_compound.has_value())
-    {
-      return false;
-    }
-
-    return true;
   }
 
   bool MzPAFAnnotation::operator==(const MzPAFAnnotation& other) const
@@ -239,36 +214,42 @@ namespace OpenMS
         size_t start = pos_;
         char c = advance_();
 
+        if (auto type = singleCharToken_(c))
+        {
+          return {*type, input_.substr(start, 1), start};
+        }
+        if (std::isdigit(c))
+        {
+          return scanNumber_(start);
+        }
+        if (std::isalpha(c) || c == '_')
+        {
+          return scanIdentifier_(start);
+        }
+        return {TokenType::IDENTIFIER, input_.substr(start, 1), start};
+      }
+
+    private:
+      static std::optional<TokenType> singleCharToken_(char c)
+      {
         switch (c)
         {
-          case '[': return {TokenType::LBRACKET, input_.substr(start, 1), start};
-          case ']': return {TokenType::RBRACKET, input_.substr(start, 1), start};
-          case '{': return {TokenType::LBRACE, input_.substr(start, 1), start};
-          case '}': return {TokenType::RBRACE, input_.substr(start, 1), start};
-          case '+': return {TokenType::PLUS, input_.substr(start, 1), start};
-          case '-': return {TokenType::MINUS, input_.substr(start, 1), start};
-          case '^': return {TokenType::CARET, input_.substr(start, 1), start};
-          case '/': return {TokenType::SLASH, input_.substr(start, 1), start};
-          case '*': return {TokenType::ASTERISK, input_.substr(start, 1), start};
-          case ':': return {TokenType::COLON, input_.substr(start, 1), start};
-          case ',': return {TokenType::COMMA, input_.substr(start, 1), start};
-          case '@': return {TokenType::AT, input_.substr(start, 1), start};
-          default:
-            if (std::isdigit(c))
-            {
-              return scanNumber_(start);
-            }
-            if (std::isalpha(c) || c == '_')
-            {
-              return scanIdentifier_(start);
-            }
-            return {TokenType::IDENTIFIER, input_.substr(start, 1), start};
+          case '[': return TokenType::LBRACKET;
+          case ']': return TokenType::RBRACKET;
+          case '{': return TokenType::LBRACE;
+          case '}': return TokenType::RBRACE;
+          case '+': return TokenType::PLUS;
+          case '-': return TokenType::MINUS;
+          case '^': return TokenType::CARET;
+          case '/': return TokenType::SLASH;
+          case '*': return TokenType::ASTERISK;
+          case ':': return TokenType::COLON;
+          case ',': return TokenType::COMMA;
+          case '@': return TokenType::AT;
+          default: return std::nullopt;
         }
       }
 
-      size_t position() const { return pos_; }
-
-    private:
       void skipWhitespace_()
       {
         while (!isAtEnd_() && std::isspace(static_cast<unsigned char>(input_[pos_])))
@@ -353,11 +334,13 @@ namespace OpenMS
       // Helper methods (DRY)
       //------------------------------------------------------------------------
 
-      int parseInt_(std::string_view text, MzPAFErrorCode code, const char* msg)
+      /// Convert @p text with @p convert, turning a ConversionError into an mzPAF error
+      template <typename Convert>
+      auto parseNumber_(std::string_view text, Convert convert, MzPAFErrorCode code, const char* msg)
       {
         try
         {
-          return StringUtils::toInt32(std::string(text));
+          return convert(std::string(text));
         }
         catch (const Exception::ConversionError&)
         {
@@ -365,15 +348,26 @@ namespace OpenMS
         }
       }
 
+      int parseInt_(std::string_view text, MzPAFErrorCode code, const char* msg)
+      {
+        return parseNumber_(text, [](const std::string& t) { return StringUtils::toInt32(t); }, code, msg);
+      }
+
       double parseDouble_(std::string_view text, MzPAFErrorCode code, const char* msg)
+      {
+        return parseNumber_(text, [](const std::string& t) { return StringUtils::toDouble(t); }, code, msg);
+      }
+
+      /// Parse a chemical formula, turning any failure into an INVALID_FORMULA error
+      EmpiricalFormula parseFormula_(const std::string& text, const char* msg)
       {
         try
         {
-          return StringUtils::toDouble(std::string(text));
+          return EmpiricalFormula(text);
         }
-        catch (const Exception::ConversionError&)
+        catch (...)
         {
-          error_(code, msg);
+          error_(MzPAFErrorCode::INVALID_FORMULA, msg);
         }
       }
 
@@ -388,7 +382,7 @@ namespace OpenMS
         std::string content;
         while (current_.type != close && current_.type != TokenType::END)
         {
-          content +=std::string(current_.text);
+          content += current_.text;
           advance_();
         }
 
@@ -447,14 +441,13 @@ namespace OpenMS
         char first = text[0];
 
         // Peptide fragment ions, including d/v/w satellite ions
-        if (first == 'a' || first == 'b' || first == 'c' || first == 'x' || first == 'y' || first == 'z' || first == 'd' || first == 'v'
-            || first == 'w')
+        if (MzPAFIonSeries series; MzPAF::charToIonSeries(first, series) && MzPAF::isPeptideFragmentIon(series))
         {
-          MzPAF::charToIonSeries(first, ann.ion_series);
+          ann.ion_series = series;
 
           // Only d/w allow the a/b subtype (da, db, wa, wb).
           size_t ordinal_start = 1;
-          if ((first == 'd' || first == 'w') && text.size() > 1 && (text[1] == 'a' || text[1] == 'b'))
+          if (text.size() > 1 && allowsSatelliteSubtype(series, text[1]))
           {
             ann.satellite_subtype = text[1];
             ordinal_start = 2;
@@ -512,7 +505,7 @@ namespace OpenMS
           int start_pos;
           if (text.size() > 1 && std::isdigit(text[1]))
           {
-            start_pos = parseInt_(StringUtils::substr(text, 1), MzPAFErrorCode::INVALID_NUMBER, "Invalid internal fragment start");
+            start_pos = parseInt_(text.substr(1), MzPAFErrorCode::INVALID_NUMBER, "Invalid internal fragment start");
             advance_();
           }
           else
@@ -556,14 +549,7 @@ namespace OpenMS
           advance_();
           std::string formula_str = parseBracketedContent_(TokenType::LBRACE, TokenType::RBRACE,
                                                       "Expected '{' after 'f'", "Unclosed brace in formula ion");
-          try
-          {
-            ann.formula = EmpiricalFormula(formula_str);
-          }
-          catch (...)
-          {
-            error_(MzPAFErrorCode::INVALID_FORMULA, "Invalid chemical formula");
-          }
+          ann.formula = parseFormula_(formula_str, "Invalid chemical formula");
         }
         // Named compound: _[name]
         else if (first == '_')
@@ -600,7 +586,7 @@ namespace OpenMS
               break;
             }
           }
-          seq_str +=std::string(current_.text);
+          seq_str += current_.text;
           advance_();
         }
 
@@ -610,7 +596,7 @@ namespace OpenMS
         }
         advance_();
 
-        ann.embedded_sequence = seq_str;
+        ann.embedded_sequence = std::move(seq_str);
       }
 
       void parseModifiers_(MzPAFAnnotation& ann)
@@ -653,18 +639,9 @@ namespace OpenMS
           error_(MzPAFErrorCode::INVALID_FORMULA, "Expected formula after '-'");
         }
 
-        MzPAFNeutralLoss loss;
-        try
-        {
-          loss.formula = EmpiricalFormula(std::string(current_.text));
-        }
-        catch (...)
-        {
-          error_(MzPAFErrorCode::INVALID_FORMULA, "Invalid neutral loss formula");
-        }
-
+        MzPAFNeutralLoss loss{parseFormula_(std::string(current_.text), "Invalid neutral loss formula")};
         advance_();
-        ann.neutral_losses.push_back(loss);
+        ann.neutral_losses.push_back(std::move(loss));
       }
 
       void parseIsotopeOrAdduct_(MzPAFAnnotation& ann)
@@ -673,7 +650,7 @@ namespace OpenMS
 
         if (current_.type == TokenType::NUMBER)
         {
-          std::string num_str(current_.text);
+          std::string_view num_str = current_.text;
           advance_();
 
           if (current_.type == TokenType::IDENTIFIER &&
@@ -692,14 +669,7 @@ namespace OpenMS
         }
         else if (current_.type == TokenType::IDENTIFIER)
         {
-          try
-          {
-            ann.adduct = EmpiricalFormula(std::string(current_.text));
-          }
-          catch (...)
-          {
-            error_(MzPAFErrorCode::INVALID_FORMULA, "Invalid adduct formula");
-          }
+          ann.adduct = parseFormula_(std::string(current_.text), "Invalid adduct formula");
           advance_();
         }
         else
@@ -758,14 +728,10 @@ namespace OpenMS
         delta.value = sign * parseDouble_(current_.text, MzPAFErrorCode::INVALID_DELTA, "Invalid mass delta value");
         advance_();
 
-        if (current_.type == TokenType::IDENTIFIER)
+        if (current_.type == TokenType::IDENTIFIER && current_.text == "ppm")
         {
-          std::string suffix(current_.text);
-          if (suffix == "ppm")
-          {
-            delta.unit = MzPAFDeltaUnit::PPM;
-            advance_();
-          }
+          delta.unit = MzPAFDeltaUnit::PPM;
+          advance_();
         }
 
         ann.mass_delta = delta;
@@ -805,7 +771,7 @@ namespace OpenMS
                               code, current_.position, input_, message);
       }
 
-      std::string input_;
+      const std::string& input_; ///< the caller's string outlives the (function-local) parser
       Tokenizer tokenizer_;
       Token current_;
     };
@@ -833,7 +799,7 @@ namespace OpenMS
                            MzPAFErrorCode::EMPTY_INPUT, 0, input, "No annotations parsed");
     }
 
-    return result.annotations[0];
+    return std::move(result.annotations.front());
   }
 
   MzPAFPeakAnnotations MzPAF::parseMultiple(const std::string& input)
@@ -1052,8 +1018,7 @@ namespace OpenMS
   MzPAFPeakAnnotations MzPAF::fromPeakAnnotation(
     const PeptideHit::PeakAnnotation& peak_annotation)
   {
-    auto result = tryParseMultiple(peak_annotation.annotation);
-    return result.value_or(MzPAFPeakAnnotations{});
+    return tryParseMultiple(peak_annotation.annotation).value_or(MzPAFPeakAnnotations{});
   }
 
   //--------------------------------------------------------------------------
@@ -1074,10 +1039,9 @@ namespace OpenMS
       return false;
     }
 
+    // cheap pre-filter: an annotation starts with an ion series character or an analyte index
     char first = annotation[0];
-
-    if (first == 'a' || first == 'b' || first == 'c' || first == 'x' || first == 'y' || first == 'z' || first == 'd' || first == 'v' || first == 'w'
-        || first == 'p' || first == 'I' || first == 'm' || first == 'r' || first == 'f' || first == '_' || std::isdigit(first))
+    if (MzPAFIonSeries series; charToIonSeries(first, series) || std::isdigit(first))
     {
       return tryParse(annotation).has_value();
     }
@@ -1134,7 +1098,8 @@ namespace OpenMS
         char subtype = ann.satellite_subtype.value_or('\0');
         const Residue& res = sequence[pos - 1];
         if (!res.hasSatelliteLoss(subtype)) { return std::nullopt; }
-        mass = sequence.getPrefix(pos).getMonoWeight(Residue::AIon) + EmpiricalFormula("H").getMonoWeight() - res.getSatelliteLossFormula(subtype).getMonoWeight();
+        static const double H_mass = EmpiricalFormula("H").getMonoWeight();
+        mass = sequence.getPrefix(pos).getMonoWeight(Residue::AIon) + H_mass - res.getSatelliteLossFormula(subtype).getMonoWeight();
         break;
       }
       case MzPAFIonSeries::V:
