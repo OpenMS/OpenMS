@@ -33,6 +33,7 @@
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/MATH/MathFunctions.h>
 
 
 ///////////////////////////
@@ -1784,6 +1785,22 @@ START_SECTION(([EXTRA] filters of identification data: as their counterparts for
                          IDFilter::keepNBestSpectra(data, 3);
                        },
                        [](auto&, auto& peptides) { IDFilter::keepNBestSpectra(peptides, 3); }, true},
+    {"N random spectra", [](auto& data) { IDFilter::keepNRandomSpectra(data, 2, 7); },
+                         [](auto&, auto& peptides) {
+                           // as the IDFilter tool draws peptide identifications with hits
+                           std::vector<Size> chosen;
+                           for (Size i = 0; i < peptides.size(); ++i)
+                           {
+                             if (!peptides[i].getHits().empty()) chosen.push_back(i);
+                           }
+                           Math::RandomShuffler shuffler(7);
+                           shuffler.portable_random_shuffle(chosen.begin(), chosen.end());
+                           chosen.resize(std::min<Size>(2, chosen.size()));
+                           std::sort(chosen.begin(), chosen.end());
+                           PeptideIdentificationList kept;
+                           for (Size i : chosen) kept.push_back(peptides[i]);
+                           peptides = kept;
+                         }},
     {"N best hits", [](auto& data) {
                       IDFilter::sortMatchesByScore(data);
                       IDFilter::keepNBestPeptideHits(data, 1);

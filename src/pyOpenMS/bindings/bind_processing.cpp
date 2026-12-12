@@ -195,6 +195,9 @@ namespace // native IDFilter functions
         "score or meta value of that type)")
       .def_static("keepNBestSpectra", [](Target& filtered, size_t n) { F::keepNBestSpectra(filtered, n); }, nb::arg(target), "n"_a,
                   "Keeps the n identifications with the best matches, in their order")
+      .def_static("keepNRandomSpectra", [](Target& filtered, size_t n, int seed) { F::keepNRandomSpectra(filtered, n, seed); }, nb::arg(target),
+                  "n"_a, "seed"_a = 0,
+                  "Keeps n identifications with matches, drawn at random (the same seed and data give the same selection on every platform)")
       .def_static(
         "keepBestPerPeptide",
         [](Target& filtered, bool ignore_mods, bool ignore_charges, size_t nr_best_spectrum) {
