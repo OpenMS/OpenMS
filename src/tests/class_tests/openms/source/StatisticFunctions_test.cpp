@@ -685,4 +685,22 @@ END_SECTION
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 
+START_SECTION([EXTRA](template <typename IteratorType1, typename IteratorType2> static double matthewsCorrelationCoefficient(IteratorType1 begin_a, IteratorType1 end_a, IteratorType2 begin_b, IteratorType2 end_b)))
+{
+  std::vector<double> a{1.0, -1.0, 1.0, -1.0}, b{1.0, -1.0, -1.0, -1.0};
+  // tp = 1, tn = 2, fp = 1, fn = 0
+  TEST_REAL_SIMILAR(Math::matthewsCorrelationCoefficient(a.begin(), a.end(), b.begin(), b.end()), 2.0 / std::sqrt(2.0 * 1.0 * 3.0 * 2.0))
+
+  // #11161: the emptiness check compared begin_a with end_b
+  // a = v[2, 4), b = v[0, 2): valid ranges of equal length, but begin_a == end_b
+  std::vector<double> v{1.0, -1.0, 1.0, -1.0};
+  TEST_REAL_SIMILAR(Math::matthewsCorrelationCoefficient(v.begin() + 2, v.end(), v.begin(), v.begin() + 2), 1.0)
+  // two empty ranges from different containers
+  std::list<double> empty_a, empty_b;
+  TEST_EXCEPTION(Exception::InvalidRange, Math::matthewsCorrelationCoefficient(empty_a.begin(), empty_a.end(), empty_b.begin(), empty_b.end()))
+  // different lengths
+  TEST_EXCEPTION(Exception::InvalidRange, Math::matthewsCorrelationCoefficient(a.begin(), a.end(), b.begin(), b.begin() + 2))
+}
+END_SECTION
+
 END_TEST
