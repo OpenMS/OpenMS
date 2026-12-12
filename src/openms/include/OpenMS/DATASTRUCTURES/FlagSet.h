@@ -28,9 +28,7 @@ namespace OpenMS
   {
   public:
     /// Constructors
-    FlagSet() 
-      : value_(0)
-    {}
+    FlagSet() = default;
 
     /// C'tor from Enum
     explicit FlagSet(const ENUM& en)
@@ -51,32 +49,25 @@ namespace OpenMS
     ~FlagSet() = default;
 
     /// Equality
-    bool operator==(const FlagSet& stat) const
-    {
-      return (value_ == stat.value_);
-    }
+    bool operator==(const FlagSet& stat) const = default;
 
     /// bitwise AND
     FlagSet operator&(const ENUM& en) const
     {
-      FlagSet s(*this) ;
-      s &= en;
-      return s;
+      return *this & FlagSet(en);
     }
 
     /// bitwise AND
     FlagSet operator&(const FlagSet& rhs) const
     {
       FlagSet s(*this);
-      s &= rhs;
-      return s;
+      return s &= rhs;
     }
 
     /// bitwise AND=
     FlagSet& operator&=(const ENUM& en)
     {
-      value_ &= getPow_(en);
-      return *this;
+      return *this &= FlagSet(en);
     }
   
     /// bitwise AND=
@@ -89,23 +80,19 @@ namespace OpenMS
     /// bitwise OR
     FlagSet operator|(const ENUM& en) const
     {
-      FlagSet s(*this);
-      s.value_ |= getPow_(en);
-      return s;
+      return *this | FlagSet(en);
     }
     /// bitwise OR
     FlagSet operator|(const FlagSet& rhs) const
     {
       FlagSet s(*this);
-      s.value_ |= rhs.value_;
-      return s;
+      return s |= rhs;
     }
 
     ///bitwise OR=
     FlagSet& operator|=(const ENUM& en)
     {
-      value_ |= getPow_(en);
-      return *this;
+      return *this |= FlagSet(en);
     }
 
     /// bitwise OR=
@@ -142,32 +129,26 @@ namespace OpenMS
     FlagSet operator-(const FlagSet& rhs)
     {
       FlagSet r(*this);
-      r -= rhs;
-      return r;
+      return r -= rhs;
     }
 
     /// remove all flags set in @p rhs from this
     FlagSet& operator-=(const FlagSet& rhs)
     {
-      auto overlap = value_ & rhs.value_;
-      value_ ^= overlap; // disable bits which overlap with rhs using XOR
+      value_ &= ~rhs.value_;
       return *this;
     }
 
     /// remove flag in @p rhs from this
     FlagSet operator-(const ENUM& rhs)
     {
-      FlagSet r(*this);
-      r -= rhs;
-      return r;
+      return *this - FlagSet(rhs);
     }
 
     /// remove flag in @p rhs from this
     FlagSet& operator-=(const ENUM& rhs)
     {
-      auto overlap = value_ & FlagSet(rhs).value_;
-      value_ ^= overlap; // disable bits which overlap with rhs using XOR
-      return *this;
+      return *this -= FlagSet(rhs);
     }
 
     /**
@@ -200,12 +181,12 @@ namespace OpenMS
 
   private:
     /// computes pow(2, r)
-    UInt64 getPow_(const ENUM& en) const
+    static UInt64 getPow_(const ENUM& en)
     {
       OPENMS_PRECONDITION((int)en >= 0, "Enum value is too small!")
       OPENMS_PRECONDITION((int)en <= 63, "Enum value is too large!")
       return UInt64(1) << UInt64(en);
     }
-    UInt64 value_;
+    UInt64 value_ = 0;
   };
 }

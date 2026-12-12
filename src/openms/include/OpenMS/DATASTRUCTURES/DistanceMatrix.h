@@ -17,6 +17,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <utility>
 
 namespace OpenMS
 {
@@ -55,9 +56,7 @@ public:
   /** @brief default constructor
 
   */
-  DistanceMatrix(): matrix_(nullptr), init_size_(0), dimensionsize_(0), min_element_(0, 0)
-  {
-  }
+  DistanceMatrix() = default;
 
   /**
     @brief detailed constructor
@@ -66,43 +65,9 @@ public:
     @param[in] value DistanceMatrix will be filled with this element (main diagonal will still "hold" only zeros)
     @throw Exception::OutOfMemory if requested dimensionsize is to big to fit into memory
   */
-  DistanceMatrix(SizeType dimensionsize, Value value = Value()):
-      matrix_(new ValueType*[dimensionsize]),
-      init_size_(dimensionsize),
-      dimensionsize_(dimensionsize),
-      min_element_(0, 0)
+  DistanceMatrix(SizeType dimensionsize, Value value = Value())
   {
-    matrix_[0] = NULL;
-    SizeType i = 1;
-    for (i = 1; i < dimensionsize; ++i)
-    {
-      matrix_[i] = new ValueType[i];
-      if (matrix_[i] == NULL)
-      {
-        SizeType j = i;
-        for (i = 1; i < j; i++)
-        {
-          delete[] matrix_[i];
-        }
-        delete[] matrix_;
-        matrix_ = NULL;
-        dimensionsize_ = 0;
-        init_size_ = 0;
-        throw Exception::OutOfMemory(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                     (UInt)((((dimensionsize - 2) * (dimensionsize - 1)) / 2) * sizeof(ValueType)));
-      }
-    }
-    if (matrix_ != NULL)
-    {
-      for (i = 1; i < dimensionsize; ++i)
-      {
-        for (SizeType j = 0; j < i; ++j)
-        {
-          matrix_[i][j] = value;
-        }
-      }
-      min_element_ = std::make_pair(1, 0);
-    }
+    resize(dimensionsize, value);
   }
 
   /**
@@ -112,49 +77,19 @@ public:
     @throw Exception::OutOfMemory if requested dimensionsize is to big to fit into memory
   */
   DistanceMatrix(const DistanceMatrix& source):
-      matrix_(new ValueType*[source.dimensionsize_]),
-      init_size_(source.dimensionsize_),
-      dimensionsize_(source.dimensionsize_),
       min_element_(source.min_element_)
   {
-    matrix_[0] = NULL;
-    SizeType i = 1;
-    for (i = 1; i < dimensionsize_; ++i)
+    allocate_(source.dimensionsize_);
+    for (SizeType i = 1; i < dimensionsize_; ++i)
     {
-      matrix_[i] = new ValueType[i];
-      if (matrix_[i] == NULL)
-      {
-        SizeType j = i;
-        for (i = 1; i < j; i++)
-        {
-          delete[] matrix_[i];
-        }
-        delete[] matrix_;
-        matrix_ = NULL;
-        dimensionsize_ = 0;
-        init_size_ = 0;
-        min_element_ = std::make_pair(0, 0);
-        throw Exception::OutOfMemory(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                     (UInt)((((dimensionsize_ - 2) * (dimensionsize_ - 1)) / 2) * sizeof(ValueType)));
-      }
-    }
-    if (matrix_ != NULL)
-    {
-      for (i = 1; i < dimensionsize_; ++i)
-      {
-        std::copy(source.matrix_[i], source.matrix_[i] + i, matrix_[i]);
-      }
+      std::copy(source.matrix_[i], source.matrix_[i] + i, matrix_[i]);
     }
   }
 
   /// destructor
   ~DistanceMatrix()
   {
-    for (SizeType i = 1; i < init_size_; i++)
-    {
-      delete[] matrix_[i];
-    }
-    delete[] matrix_;
+    clear();
   }
 
   /**
@@ -188,11 +123,9 @@ public:
   */
   const ValueType getValue(SizeType i, SizeType j) const
   {
-    if (i >= dimensionsize_ || j >= dimensionsize_) { throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
     // elements on main diagonal are not stored and assumed to be 0
-    if (i == j) { return 0; }
-    if (i < j) { std::swap(i, j); }
-    return (const ValueType)(matrix_[i][j]);
+    if (!normalizeIndices_(i, j)) { return 0; }
+    return matrix_[i][j];
   }
 
   /**
@@ -204,11 +137,7 @@ public:
   */
   ValueType getValue(SizeType i, SizeType j)
   {
-    if (i >= dimensionsize_ || j >= dimensionsize_) { throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
-    // elements on main diagonal are not stored and assumed to be 0
-    if (i == j) { return 0; }
-    if (i < j) { std::swap(i, j); }
-    return matrix_[i][j];
+    return std::as_const(*this).getValue(i, j);
   }
 
   /**
@@ -221,34 +150,20 @@ public:
   */
   void setValue(SizeType i, SizeType j, ValueType value)
   {
-    if (i >= dimensionsize_ || j >= dimensionsize_) { throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
     // elements on main diagonal are not stored and assumed to be 0
-    if (i != j)
+    if (!normalizeIndices_(i, j)) { return; }
+    const ValueType current_min = matrix_[min_element_.first][min_element_.second];
+    matrix_[i][j] = value;
+    // Writing any cell other than the current minimum can only introduce a new (smaller)
+    // minimum (issue #9488, DATA-24). Overwriting the minimum cell with a larger value
+    // invalidates it and requires a full rescan.
+    if (i != min_element_.first || j != min_element_.second)
     {
-      if (i < j) { std::swap(i, j); }
-      // Fast path whenever (i,j) is NOT the current minimum cell: writing into any
-      // other cell can only introduce a new (smaller) minimum, never invalidate the
-      // existing one. Using '||' (i.e. "not the min cell") instead of '&&' is required:
-      // with '&&' a cell that shares exactly one index with the min coordinate fell into
-      // the else-branch, which never refreshes min_element_ when the new value is smaller,
-      // leaving a stale cached minimum (issue #9488, DATA-24).
-      if (i != min_element_.first || j != min_element_.second)
-      {
-        matrix_[i][j] = value;
-        if (value < matrix_[min_element_.first][min_element_.second]) // keep min_element_ up-to-date
-        {
-          min_element_ = std::make_pair(i, j);
-        }
-      }
-      else
-      {
-        if (value <= matrix_[min_element_.first][min_element_.second]) { matrix_[i][j] = value; }
-        else
-        {
-          matrix_[i][j] = value;
-          updateMinElement();
-        }
-      }
+      if (value < current_min) { min_element_ = std::make_pair(i, j); }
+    }
+    else if (!(value <= current_min))
+    {
+      updateMinElement();
     }
   }
 
@@ -264,13 +179,8 @@ public:
   */
   void setValueQuick(SizeType i, SizeType j, ValueType value)
   {
-    if (i >= dimensionsize_ || j >= dimensionsize_) { throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
     // elements on main diagonal are not stored and assumed to be 0
-    if (i != j)
-    {
-      if (i < j) { std::swap(i, j); }
-      matrix_[i][j] = value;
-    }
+    if (normalizeIndices_(i, j)) { matrix_[i][j] = value; }
   }
 
   /// reset all
@@ -298,43 +208,13 @@ public:
   */
   void resize(SizeType dimensionsize, Value value = Value())
   {
-    for (SizeType j = 1; j < init_size_; j++)
+    clear();
+    allocate_(dimensionsize);
+    for (SizeType i = 1; i < dimensionsize_; ++i)
     {
-      delete[] matrix_[j];
+      std::fill_n(matrix_[i], i, value);
     }
-    delete[] matrix_;
-    dimensionsize_ = dimensionsize;
-    init_size_ = dimensionsize;
-    min_element_ = std::make_pair(0, 0);
-    matrix_ = new ValueType*[dimensionsize_];
-    for (SizeType j = 1; j < dimensionsize_; ++j)
-    {
-      matrix_[j] = new ValueType[j];
-      if (matrix_[j] == nullptr)
-      {
-        for (SizeType k = 1; k < j; ++k)
-        {
-          delete[] matrix_[k];
-        }
-        delete[] matrix_;
-        matrix_ = nullptr;
-        dimensionsize_ = 0;
-        init_size_ = 0;
-        throw Exception::OutOfMemory(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                     (UInt)((((dimensionsize_ - 2) * (dimensionsize_ - 1)) / 2) * sizeof(Value)));
-      }
-    }
-    if (matrix_ != nullptr)
-    {
-      for (SizeType j = 0; j < dimensionsize; ++j)
-      {
-        for (SizeType k = 0; k < j; ++k)
-        {
-          matrix_[j][k] = value;
-        }
-      }
-      min_element_ = std::make_pair(1, 0);
-    }
+    min_element_ = std::make_pair(1, 0);
   }
 
   /**
@@ -349,17 +229,15 @@ public:
   {
     if (j >= dimensionsize_) { throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
     // delete row j and therefor overwrite with row j+1 and iterate like this to last row
-    SizeType i = j + 1;
-    while (i < dimensionsize_ && matrix_[i] != nullptr)
+    for (SizeType i = j + 1; i < dimensionsize_; ++i)
     {
       // left out in the copy is each rows jth element, pointer working here as iterators just fine
       std::copy(matrix_[i] + j + 1, matrix_[i] + i, std::copy(matrix_[i], matrix_[i] + j, matrix_[i - 1]));
-      ++i;
     }
     // last row is freed and the pointer set to NULL (outer array's size is not changed)
-    delete[] matrix_[i - 1];
-    matrix_[i - 1] = nullptr;
     --dimensionsize_;
+    delete[] matrix_[dimensionsize_];
+    matrix_[dimensionsize_] = nullptr;
   }
 
   /// gives the number of rows (i.e. number of columns)
@@ -376,16 +254,11 @@ public:
   void updateMinElement()
   {
     min_element_ = std::make_pair(1, 0);
-    // error if dimensionsize_<1, return if dimensionsize_ == 1, else
     if (dimensionsize_ < 1) { throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
-    if (dimensionsize_ != 1) // else matrix has one element: (1,0)
+    for (SizeType r = 2; r < dimensionsize_; ++r)
     {
-      ValueType* row_min_;
-      for (SizeType r = 2; r < dimensionsize_ && matrix_[r] != nullptr; ++r)
-      {
-        row_min_ = std::min_element(matrix_[r], matrix_[r] + r);
-        if (*row_min_ < matrix_[min_element_.first][min_element_.second]) { min_element_ = std::make_pair(r, row_min_ - matrix_[r]); }
-      }
+      const ValueType* row_min = std::min_element(matrix_[r], matrix_[r] + r);
+      if (*row_min < matrix_[min_element_.first][min_element_.second]) { min_element_ = std::make_pair(r, row_min - matrix_[r]); }
     }
   }
 
@@ -397,12 +270,9 @@ public:
   bool operator==(DistanceMatrix<ValueType> const& rhs) const
   {
     if (dimensionsize_ != rhs.dimensionsize_) { return false; }
-    for (Size i = 1; i < rhs.dimensionsize(); ++i)
+    for (Size i = 1; i < dimensionsize_; ++i)
     {
-      for (Size j = 0; j < i; ++j)
-      {
-        if (matrix_[i][j] != rhs.matrix_[i][j]) { return false; }
-      }
+      if (!std::equal(matrix_[i], matrix_[i] + i, rhs.matrix_[i])) { return false; }
     }
     return true;
   }
@@ -420,24 +290,42 @@ public:
 
 protected:
   /// sparse element not to be included in base container
-  ValueType** matrix_;
+  ValueType** matrix_ = nullptr;
   /// number of actually stored rows
-  SizeType init_size_; // actual size of outer array
+  SizeType init_size_ = 0; // actual size of outer array
   /// number of accessibly stored rows (i.e. number of columns)
-  SizeType dimensionsize_; // number of virtual elements: ((dimensionsize-1)*(dimensionsize))/2
+  SizeType dimensionsize_ = 0; // number of virtual elements: ((dimensionsize-1)*(dimensionsize))/2
   /// index of minimal element(i.e. number in underlying SparseVector)
-  std::pair<SizeType, SizeType> min_element_;
+  std::pair<SizeType, SizeType> min_element_{0, 0};
 
 private:
-  /// assignment operator (unsafe)
-  DistanceMatrix& operator=(const DistanceMatrix& rhs)
-  {
-    matrix_ = rhs.matrix_;
-    init_size_ = rhs.init_size_;
-    dimensionsize_ = rhs.dimensionsize_;
-    min_element_ = rhs.min_element_;
+  /// not assignable
+  DistanceMatrix& operator=(const DistanceMatrix& rhs) = delete;
 
-    return *this;
+  /// allocates @p n rows (row i holds i elements; row 0 stays empty) without initializing their values
+  void allocate_(SizeType n)
+  {
+    matrix_ = new ValueType*[n](); // value-initialized, i.e. all row pointers start as nullptr
+    init_size_ = n;
+    dimensionsize_ = n;
+    for (SizeType i = 1; i < n; ++i)
+    {
+      matrix_[i] = new ValueType[i];
+    }
+  }
+
+  /**
+    @brief Validates (i, j) and maps it into the stored lower triangle (i > j).
+
+    @throw Exception::OutOfRange if given coordinates are out of range
+    @return false for elements on the main diagonal (not stored, assumed to be 0)
+  */
+  bool normalizeIndices_(SizeType& i, SizeType& j) const
+  {
+    if (i >= dimensionsize_ || j >= dimensionsize_) { throw Exception::OutOfRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
+    if (i == j) { return false; }
+    if (i < j) { std::swap(i, j); }
+    return true;
   }
 
 }; // class DistanceMatrix
