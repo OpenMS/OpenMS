@@ -390,7 +390,7 @@ START_SECTION(([EXTRA] parity with ImzMLFile::load))
   no_fill.setFillData(false);
   TEST_EQUAL(checkParity(fixture_path, no_fill), 0)
 
-  // the m/z and intensity ranges are not applied, as in the loader
+  // the m/z, intensity and ion mobility ranges are not applied, as in the loader
   PeakFileOptions mz_range;
   mz_range.setMZRange(DRange<1>(120.0, 130.0));
   TEST_EQUAL(checkParity(fixture_path, mz_range), 0)
