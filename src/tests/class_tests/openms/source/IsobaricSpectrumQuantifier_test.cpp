@@ -113,10 +113,11 @@ START_SECTION(explicit IsobaricSpectrumQuantifier(const IsobaricQuantitationMeth
   ptr = new IsobaricSpectrumQuantifier(tmt6);
   TEST_NOT_EQUAL(ptr, null_ptr)
   const Param& p = ptr->getParameters();
-  TEST_EQUAL(p.size(), 6)
+  TEST_EQUAL(p.size(), 7)
   TEST_REAL_SIMILAR(double(p.getValue("reporter_mass_shift")), 0.002)
   TEST_EQUAL(p.getValue("isotope_correction").toString(), "true")
   TEST_EQUAL(p.getValue("calculate_id_purity").toString(), "false")
+  TEST_EQUAL(p.getValue("calculate_ms3_purity").toString(), "true")
   TEST_EQUAL(&ptr->getMethod(), &tmt6)
 }
 END_SECTION
@@ -272,6 +273,31 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     TEST_REAL_SIMILAR(results[0].quant_purity, 1.0)
   }
 
+  // FAIMS, MS2 spectrum without a CV: the next survey scan for the interpolation has the CV of its survey scan
+  // (not the -60 V one in between: interpolated with it, the purity would be 0.75)
+  {
+    MSExperiment exp;
+    MSSpectrum survey_40 = ms1("scan=1", 1.0);        // CV -40: the precursor alone
+    MSSpectrum fragments = ms2("scan=2", 2.0, REPORTERS, &tmt6);
+    MSSpectrum survey_60 = ms1("scan=3", 3.0, 100.0); // CV -60: with another ion (purity 0.5)
+    MSSpectrum next_40 = ms1("scan=4", 4.0);          // CV -40: the precursor alone
+    for (auto [s, cv] : std::vector<std::pair<MSSpectrum*, double>>{{&survey_40, -40.0}, {&survey_60, -60.0}, {&next_40, -40.0}})
+    {
+      s->setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
+      s->setDriftTime(cv);
+    }
+    exp.addSpectrum(survey_40);
+    exp.addSpectrum(fragments);
+    exp.addSpectrum(survey_60);
+    exp.addSpectrum(next_40);
+    IsobaricSpectrumQuantifier q(tmt6);
+    Param p = withoutCorrection(q);
+    p.setValue("purity_interpolation", "true");
+    q.setParameters(p);
+    const auto results = q.quantify(exp, {1});
+    TEST_REAL_SIMILAR(results[0].quant_purity, 1.0)
+  }
+
   // SPS-MS3: the reporter ions of the MS3 spectrum; an MS2 spectrum without one is not quantified
   {
     MSExperiment exp;
@@ -294,6 +320,18 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     TEST_EQUAL(results[1].quant_index, -1)
     TEST_EQUAL(summary.no_ms3, 1)
 
+    // the purity of the SPS precursors only with calculate_ms3_purity
+    {
+      IsobaricSpectrumQuantifier without_ms3_purity(tmt6);
+      Param p = withoutCorrection(without_ms3_purity);
+      p.setValue("calculate_ms3_purity", "false");
+      without_ms3_purity.setParameters(p);
+      const auto r = without_ms3_purity.quantify(exp, {1});
+      TEST_TRUE(r[0].status == Status::QUANTIFIED)
+      TEST_REAL_SIMILAR(r[0].intensities[5], 6000.0)
+      TEST_REAL_SIMILAR(r[0].quant_purity, -1.0)
+    }
+
     Param p = q.getParameters();
     p.setValue("calculate_id_purity", "true");
     q.setParameters(p);
@@ -301,16 +339,120 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     TEST_REAL_SIMILAR(results[0].id_purity, 0.5)
   }
 
-  // nothing is logged per spectrum: an SPS-MS3 spectrum with one precursor per SPS ion (selected by its first
-  // precursor, as MSExperiment::getFirstProductSpectrum() does, which warns about it), and an empty reporter scan
-  // (zero in every channel, no reporter ion statistics; the extractor would warn about it)
+  // SPS-MS3: an MS3 spectrum without a precursor spectrum reference belongs to the preceding MS2 spectrum. The MS1
+  // purity is interpolated with the next MS1 spectrum after the MS2 spectrum, also if that comes before the MS3 spectrum.
+  {
+    MSExperiment exp;
+    exp.addSpectrum(ms1("scan=1", 1.0));        // purity 1
+    exp.addSpectrum(ms2("scan=2", 2.0));
+    exp.addSpectrum(ms1("scan=3", 3.0, 100.0)); // purity 0.5
+    MSSpectrum unreferenced = ms3("scan=4", "", 3.5, REPORTERS, tmt6);
+    unreferenced.getPrecursors()[0].removeMetaValue("spectrum_ref");
+    exp.addSpectrum(unreferenced);
+    exp.addSpectrum(ms1("scan=5", 5.0));        // purity 1
+    IsobaricSpectrumQuantifier q(tmt6);
+    Param p = withoutCorrection(q);
+    p.setValue("calculate_id_purity", "true");
+    p.setValue("purity_interpolation", "true");
+    q.setParameters(p);
+    const auto results = q.quantify(exp, {1});
+    TEST_TRUE(results[0].status == Status::QUANTIFIED)
+    TEST_EQUAL(results[0].quant_index, 3)
+    TEST_REAL_SIMILAR(results[0].intensities[5], 6000.0)
+    TEST_REAL_SIMILAR(results[0].id_purity, 0.75) // halfway between scan 1 and scan 3, not scan 5
+  }
+
+  // SPS-MS3: the first usable MS3 spectrum of an MS2 spectrum, not an empty one or one whose scan window does not
+  // reach the reporter ions; if none is usable, the first one
   {
     MSExperiment exp;
     exp.addSpectrum(ms1("scan=1", 1.0));
     exp.addSpectrum(ms2("scan=2", 2.0));
-    MSSpectrum other = ms3("scan=3", "scan=9", 2.1, REPORTERS, tmt6); // of another MS2 spectrum
-    exp.addSpectrum(other);
-    MSSpectrum sps = ms3("scan=4", "scan=2", 2.2, REPORTERS, tmt6);
+    exp.addSpectrum(ms3("scan=3", "scan=2", 2.1, {}, tmt6));                                     // empty
+    MSSpectrum narrow = ms3("scan=4", "scan=2", 2.2, {1.0, 1.0, 1.0, 1.0, 1.0, 1.0}, tmt6);
+    ScanWindow w;
+    w.begin = 200.0;
+    w.end = 2000.0;
+    narrow.getInstrumentSettings().getScanWindows().push_back(w);
+    exp.addSpectrum(narrow);                                                                     // scan window
+    exp.addSpectrum(ms3("scan=5", "scan=2", 2.3, REPORTERS, tmt6));
+    exp.addSpectrum(ms2("scan=6", 3.0));
+    narrow.getPrecursors()[0].setMetaValue("spectrum_ref", "scan=6");
+    narrow.setNativeID("scan=7");
+    exp.addSpectrum(narrow);                                                                     // of scan=6, unusable
+    IsobaricSpectrumQuantifier q(tmt6);
+    q.setParameters(withoutCorrection(q));
+    const auto results = q.quantify(exp, {1, 5});
+    TEST_TRUE(results[0].status == Status::QUANTIFIED)
+    TEST_EQUAL(results[0].quant_index, 4)
+    TEST_REAL_SIMILAR(results[0].intensities[0], 1000.0)
+    TEST_TRUE(results[1].status == Status::SCAN_WINDOW_INCOMPLETE)
+    TEST_EQUAL(results[1].quant_index, 6)
+  }
+}
+END_SECTION
+
+START_SECTION(std::vector<Result> quantifyPairs(const MSExperiment& exp, const std::vector<std::pair<Size, Size>>& spectrum_pairs, Summary* summary = nullptr))
+{
+  // the caller chooses the quantification spectra: here not the first MS3 spectrum (CID) of the MS2 spectrum, but
+  // the second one (HCD); and each of them, as IsobaricChannelExtractor does with select_activation "any"
+  MSExperiment exp;
+  exp.addSpectrum(ms1("scan=1", 1.0));
+  exp.addSpectrum(ms2("scan=2", 2.0, REPORTERS, &tmt6));
+  MSSpectrum cid = ms3("scan=3", "scan=2", 2.1, {600.0, 500.0, 400.0, 300.0, 200.0, 100.0}, tmt6);
+  cid.getPrecursors()[0].setActivationMethods({Precursor::ActivationMethod::CID});
+  exp.addSpectrum(cid);
+  MSSpectrum hcd = ms3("scan=4", "scan=2", 2.2, REPORTERS, tmt6);
+  hcd.getPrecursors()[0].setActivationMethods({Precursor::ActivationMethod::HCD});
+  exp.addSpectrum(hcd);
+  exp.addSpectrum(ms2("scan=5", 3.0));
+  exp.addSpectrum(ms3("scan=6", "scan=5", 3.1, REPORTERS, tmt6));
+
+  IsobaricSpectrumQuantifier q(tmt6);
+  Param p = withoutCorrection(q);
+  p.setValue("calculate_id_purity", "true");
+  q.setParameters(p);
+  IsobaricSpectrumQuantifier::Summary summary;
+  const auto results = q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 3}, {1, 2}, {0, 0}}, &summary);
+  TEST_EQUAL(results.size(), 3)
+  TEST_TRUE(results[0].status == Status::QUANTIFIED)
+  TEST_EQUAL(results[0].id_index, 1)
+  TEST_EQUAL(results[0].quant_index, 3)
+  TEST_EQUAL(exp[results[0].quant_index].getNativeID(), "scan=4")
+  for (Size i = 0; i < REPORTERS.size(); ++i)
+  {
+    TEST_REAL_SIMILAR(results[0].intensities[i], REPORTERS[i])
+  }
+  TEST_REAL_SIMILAR(results[0].id_purity, 1.0) // the MS1 purity of the MS2 precursor
+  TEST_TRUE(results[1].status == Status::QUANTIFIED)
+  TEST_EQUAL(results[1].quant_index, 2)
+  TEST_REAL_SIMILAR(results[1].intensities[0], 600.0)
+  TEST_TRUE(results[2].status == Status::NOT_MS2)
+  TEST_TRUE(summary.has_ms3)
+  TEST_EQUAL(summary.quantified, 2)
+  TEST_EQUAL(summary.not_ms2, 1)
+  TEST_EQUAL(summary.channel_qc[0].mz_deltas.size(), 3)
+
+  // the MS2 spectrum itself: quantified from its own reporter ions, with the MS1 purity as quantification purity
+  const auto own = q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 1}});
+  TEST_TRUE(own[0].status == Status::QUANTIFIED)
+  TEST_EQUAL(own[0].quant_index, 1)
+  TEST_REAL_SIMILAR(own[0].intensities[5], 6000.0)
+  TEST_REAL_SIMILAR(own[0].quant_purity, 1.0)
+
+  // a quantification spectrum that is neither the MS2 spectrum nor one of its MS3 spectra
+  TEST_EXCEPTION(Exception::InvalidValue, q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 5}}))
+  TEST_EXCEPTION(Exception::InvalidValue, q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 0}}))
+  TEST_EXCEPTION(Exception::InvalidValue, q.quantifyPairs(exp, std::vector<std::pair<Size, Size>>{{1, 99}}))
+
+  // nothing is logged per spectrum: an SPS-MS3 spectrum with one precursor per SPS ion (MSExperiment's
+  // getFirstProductSpectrum() warns about those), and an empty reporter scan (zero in every channel, no reporter ion
+  // statistics; the extractor would warn about it)
+  {
+    MSExperiment exp;
+    exp.addSpectrum(ms1("scan=1", 1.0));
+    exp.addSpectrum(ms2("scan=2", 2.0));
+    MSSpectrum sps = ms3("scan=3", "scan=2", 2.2, REPORTERS, tmt6);
     for (double mz : {350.0, 400.0})
     {
       Precursor p;
@@ -319,9 +461,8 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
       sps.getPrecursors().push_back(p);
     }
     exp.addSpectrum(sps);
-    exp.addSpectrum(ms2("scan=5", 3.0));
-    MSSpectrum empty = ms3("scan=6", "scan=5", 3.1, {}, tmt6);
-    exp.addSpectrum(empty);
+    exp.addSpectrum(ms2("scan=4", 3.0));
+    exp.addSpectrum(ms3("scan=5", "scan=4", 3.1, {}, tmt6)); // empty
 
     IsobaricSpectrumQuantifier q(tmt6);
     q.setParameters(withoutCorrection(q));
@@ -348,15 +489,15 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     };
     IsobaricSpectrumQuantifier::Summary ignored;
     TEST_EQUAL(warnings(1, ignored), "")
-    TEST_EQUAL(warnings(4, ignored), "")
+    TEST_EQUAL(warnings(3, ignored), "")
 
     IsobaricSpectrumQuantifier::Summary summary;
-    const auto results = q.quantify(exp, {1, 4}, &summary);
+    const auto results = q.quantify(exp, {1, 3}, &summary);
     TEST_TRUE(results[0].status == Status::QUANTIFIED)
-    TEST_EQUAL(results[0].quant_index, 3)
+    TEST_EQUAL(results[0].quant_index, 2)
     TEST_REAL_SIMILAR(results[0].intensities[5], 6000.0)
     TEST_TRUE(results[1].status == Status::QUANTIFIED)
-    TEST_EQUAL(results[1].quant_index, 5)
+    TEST_EQUAL(results[1].quant_index, 4)
     TEST_EQUAL(results[1].intensities.size(), 6)
     TEST_REAL_SIMILAR(results[1].intensities[0], 0.0)
     TEST_REAL_SIMILAR(results[1].intensities[5], 0.0)
@@ -365,7 +506,7 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     TEST_TRUE(std::isnan(summary.channel_qc[5].mz_deltas[1]))
 
     // without a summary, the same results (no reporter ion statistics are collected)
-    const auto without = q.quantify(exp, {1, 4});
+    const auto without = q.quantify(exp, {1, 3});
     TEST_EQUAL(without.size(), 2)
     for (Size i = 0; i < without.size(); ++i)
     {
@@ -440,6 +581,32 @@ START_SECTION(void printStats(const Summary& summary) const)
   IsobaricSpectrumQuantifier::Summary empty;
   q.printStats(empty);
   TEST_TRUE(empty.channel_qc.empty())
+}
+END_SECTION
+
+START_SECTION(([EXTRA] SPS-MS3: an MS3 spectrum whose precursor references a spectrum that is not there))
+{
+  // e.g. an mzML filtered to a subset of spectra: the MS2 spectrum scan=5 was removed. Its MS3 spectrum is not
+  // quantified for the preceding MS2 spectrum scan=2 (MSExperiment::getPrecursorSpectrum() falls back to it).
+  // An MS3 spectrum without a reference belongs to the preceding MS2 spectrum. A reference resolves to an MS2
+  // spectrum before the MS3 spectrum only: scan=10 references scan=11, which follows it.
+  MSExperiment exp;
+  exp.addSpectrum(ms1("scan=1", 1.0));
+  exp.addSpectrum(ms2("scan=2", 2.0));
+  exp.addSpectrum(ms3("scan=6", "scan=5", 2.1, REPORTERS, tmt6));
+  exp.addSpectrum(ms2("scan=7", 3.0));
+  exp.addSpectrum(ms3("scan=8", "", 3.1, REPORTERS, tmt6));
+  exp.addSpectrum(ms3("scan=10", "scan=11", 3.2, REPORTERS, tmt6));
+  exp.addSpectrum(ms2("scan=11", 4.0));
+  IsobaricSpectrumQuantifier q(tmt6);
+  q.setParameters(withoutCorrection(q));
+  const auto results = q.quantify(exp, {1, 3, 6});
+  TEST_TRUE(results[0].status == Status::NO_MS3)
+  TEST_EQUAL(results[0].quant_index, -1)
+  TEST_TRUE(results[1].status == Status::QUANTIFIED)
+  TEST_EQUAL(results[1].quant_index, 4)
+  TEST_TRUE(results[2].status == Status::NO_MS3)
+  TEST_EQUAL(results[2].quant_index, -1)
 }
 END_SECTION
 

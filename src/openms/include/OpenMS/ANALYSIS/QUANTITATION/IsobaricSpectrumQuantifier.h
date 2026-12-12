@@ -13,6 +13,7 @@
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <OpenMS/DATASTRUCTURES/Matrix.h>
 
+#include <utility>
 #include <vector>
 
 namespace OpenMS
@@ -27,15 +28,22 @@ namespace OpenMS
     identified spectra (as IsobaricWorkflow does) or all of them (as a search engine may do before it has
     identifications). For each MS2 spectrum it:
 
-    - chooses the quantification spectrum by MS level alone: the first MS3 product spectrum of the MS2 spectrum
-      if the experiment has any MS3 spectra (SPS-MS3), else the MS2 spectrum itself. Spectra are not filtered by
-      activation method, since SPS-MS3 reporter scans are frequently labelled as CID rather than HCD;
+    - chooses the quantification spectrum by MS level alone: if the experiment has any MS3 spectra (SPS-MS3), the
+      first usable MS3 spectrum (not empty, with a scan window that reaches every reporter ion; if there is none,
+      the first one) whose precursor spectrum is the MS2 spectrum (MSExperiment::getPrecursorSpectrum(): the MS2
+      spectrum its precursor references; without a reference, the preceding MS2 spectrum; an MS3 spectrum whose
+      reference names no spectrum of the experiment is not assigned); else the MS2 spectrum itself. Spectra are
+      not filtered by activation method, since SPS-MS3 reporter scans are frequently labelled as CID rather than
+      HCD. A caller that filters the quantification spectra (e.g. by activation method, as IsobaricChannelExtractor
+      does) passes them explicitly, as pairs of MS2 and quantification spectrum (quantifyPairs());
     - checks that the scan window(s) of the quantification spectrum reach every reporter ion
       (IsobaricChannelExtractor::scanWindowCoversChannels());
-    - computes the precursor purity from the MS1 survey scan (interpolated with the next MS1 scan with
-      @p purity_interpolation; with FAIMS, from the MS1 scans of the same compensation voltage). For SPS-MS3, the
-      purity of the SPS precursors in the MS2 spectrum is the quantification purity, and the MS1 purity of the
-      MS2 precursor is computed only with @p calculate_id_purity;
+    - computes the precursor purity from the MS1 survey scan (interpolated with the next MS1 scan after the MS2
+      spectrum with @p purity_interpolation; with FAIMS, from the MS1 scans of the same compensation voltage: that of
+      the MS2 spectrum, else, if it has none, that of its survey scan; see PrecursorPurity, which assumes charge 1 for
+      a precursor without charge). For SPS-MS3, the purity of the SPS precursors in the MS2 spectrum is the
+      quantification purity (only with @p calculate_ms3_purity), and the MS1 purity of the MS2 precursor is computed
+      only with @p calculate_id_purity;
     - extracts the reporter intensities (the non-zero peak closest to each reporter m/z within
       @p reporter_mass_shift, IsobaricChannelExtractor::extractSingleSpec()), corrects them for isotopic impurities
       by non-negative least squares with the correction matrix of the quantitation method (with
@@ -75,7 +83,7 @@ public:
       double id_purity = -1.0;         ///< MS1 precursor purity of the MS2 spectrum; -1: unknown (for SPS-MS3: only with @p calculate_id_purity)
     };
 
-    /// Counts and reporter ion statistics of one or more calls of quantify()
+    /// Counts and reporter ion statistics of one or more calls of quantify() or quantifyPairs()
     struct OPENMS_DLLAPI Summary
     {
       bool has_ms3 = false;          ///< whether the (last) experiment has MS3 spectra
@@ -126,6 +134,28 @@ public:
     */
     std::vector<Result> quantify(const MSExperiment& exp, const std::vector<Size>& ms2_indices, Summary* summary = nullptr);
 
+    /**
+      @brief Quantifies MS2 spectra of @p exp from the given quantification spectra.
+
+      As quantify(), but the caller chooses the quantification spectrum of each MS2 spectrum: each pair is
+      (MS2 spectrum, quantification spectrum), where the quantification spectrum is the MS2 spectrum itself or one
+      of its MS3 product spectra (whose precursor spectrum, MSExperiment::getPrecursorSpectrum(), is the MS2
+      spectrum). The precursor purities are those of SPS-MS3 for a pair with an MS3 spectrum. An MS2 spectrum may
+      occur in more than one pair, e.g. to quantify each of its MS3 spectra. The status of a result is never NO_MS3.
+
+      @param[in] exp the experiment, with its MS1 and MS3 spectra (centroided)
+      @param[in] spectrum_pairs the indices in @p exp of the MS2 spectra and of their quantification spectra
+      @param[out] summary optional: counts and reporter ion statistics
+      @return one result per pair of @p spectrum_pairs, in the same order
+
+      @throws Exception::InvalidValue if the quantification spectrum of an MS2 spectrum is neither that spectrum
+      nor one of its MS3 product spectra
+      @throws Exception::InvalidParameter (or Exception::InvalidValue) if the correction matrix of the quantitation
+      method cannot be parsed (only with @p isotope_correction)
+    */
+    std::vector<Result> quantifyPairs(const MSExperiment& exp, const std::vector<std::pair<Size, Size>>& spectrum_pairs,
+                                      Summary* summary = nullptr);
+
     /// Quantifies every MS2 spectrum of @p exp (see quantify())
     std::vector<Result> quantifyAll(const MSExperiment& exp, Summary* summary = nullptr);
 
@@ -140,12 +170,11 @@ protected:
     void updateMembers_() override;
 
 private:
-    /// The index of the first MS3 spectrum of the MS2 spectrum @p ms2_index (-1: none), selected as by
-    /// MSExperiment::getFirstProductSpectrum(), but without logging
-    static int firstProductSpectrum_(int ms2_index, const MSExperiment& exp);
+    /// For each spectrum of @p exp: the index of its first usable MS3 product spectrum (see the class description); -1: none
+    std::vector<int> ms3Spectra_(const MSExperiment& exp) const;
 
-    /// Indices of the quantification spectrum and of the MS1 survey scan of the MS2 spectrum @p ms2_index (-1: none)
-    static std::pair<int, int> spectrumIndices_(int ms2_index, const MSExperiment& exp, bool has_ms3, bool has_ms1);
+    /// Quantifies the results whose status is QUANTIFIED, from their quant_index (the others are left as they are)
+    void quantify_(const MSExperiment& exp, std::vector<Result>& results, Summary* summary);
 
     /// Precursor purities (quantification and identification) of an MS2 spectrum; -1: unknown
     std::pair<double, double> purities_(int quant_index, int id_index, int ms1_index, const MSExperiment& exp, bool has_ms3) const;
@@ -155,6 +184,7 @@ private:
     Matrix<double> correction_matrix_; ///< parsed by quantify(); empty until then
     bool isotope_correction_ = true;
     bool calculate_id_purity_ = false;
+    bool calculate_ms3_purity_ = true;
     bool purity_interpolation_ = true;
     double reporter_mass_shift_ = 0.002;
     double min_reporter_intensity_ = 0.0;
