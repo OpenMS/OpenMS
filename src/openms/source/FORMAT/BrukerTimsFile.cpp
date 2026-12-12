@@ -2686,35 +2686,74 @@ namespace OpenMS
       convertAndOrder_(handle, frame, order_by_mz, true);
     }
 
-    /// As decode(), with the const TimsFrame::save_to_buffs() of opentims, which does not modify @p frame and uses
-    /// only @p context and @p buffer (at least frame.data_size_bytes() bytes, owned by the calling thread): several
-    /// threads can decode at the same time, also the same frame (with the converters of the Bruker SDK as well: they hold
-    /// opentims' bruker_api_mutex() around each call into the SDK).
-    /// @p with_mobility false: scan_im is not filled.
-    void decodeConst(TimsDataHandle& handle, const TimsFrame& frame, bool order_by_mz, bool with_mobility, ZSTD_DCtx* context,
-                     char* buffer)
+    /// As decode() with @p order_by_mz, with the const TimsFrame::save_to_buffs() of opentims, which does not modify
+    /// @p frame and uses only @p context and @p buffer (at least frame.data_size_bytes() bytes, owned by the calling
+    /// thread): several threads can decode at the same time, also the same frame (with the converters of the Bruker SDK
+    /// as well: they hold opentims' bruker_api_mutex() around each call into the SDK).
+    /// @p with_mobility false: scan_ids and scan_im are not filled.
+    /// The m/z are computed once per TOF index of the frame, in m/z order, into run_mzs (with mz_by_run set), not per
+    /// peak into mzs; when m/z does not grow strictly with the TOF index, mzs and mz_order are filled as decode() fills them.
+    void decodeConst(TimsDataHandle& handle, const TimsFrame& frame, bool with_mobility, ZSTD_DCtx* context, char* buffer)
     {
       const uint32_t n = frame.num_peaks;
-      scan_ids.resize(n);
+      if (with_mobility) scan_ids.resize(n);
       tofs.resize(n);
       intensities.resize(n);
-      mzs.resize(n);
-      frame.save_to_buffs(nullptr, scan_ids.data(), tofs.data(), intensities.data(), mzs.data(), nullptr, nullptr, buffer, context);
-      convertAndOrder_(handle, frame, order_by_mz, with_mobility);
+      frame.save_to_buffs(nullptr, with_mobility ? scan_ids.data() : nullptr, tofs.data(), intensities.data(), nullptr, nullptr,
+                          nullptr, buffer, context);
+      // m/z grows with the TOF index, so the order by m/z is the order by (TOF index, scan)
+      stableOrderByKey(tofs.data(), n, mz_order, scratch_);
+      // the scratch buffer of the sort (n entries) is free now and takes the TOF indices of the runs
+      run_tofs.swap(scratch_);
+      run_tofs.clear();
+      for (uint32_t i = 0; i < n; ++i)
+      {
+        const uint32_t tof = tofs[mz_order[i]];
+        if (run_tofs.empty() || run_tofs.back() != tof) run_tofs.push_back(tof);
+      }
+      run_mzs.resize(run_tofs.size());
+      handle.tof2mz_converter->convert(frame.id, run_mzs.data(), run_tofs.data(), static_cast<uint32_t>(run_tofs.size()));
+      if (with_mobility) convertScans_(handle, frame); // after the m/z, as in decode()
+      mz_by_run = true;
+      for (size_t r = 1; r < run_mzs.size(); ++r)
+      {
+        if (run_mzs[r - 1] < run_mzs[r]) continue;
+        // as convertAndOrder_(): the m/z of every peak, and the order of the frame
+        mzs.resize(n);
+        size_t run = 0;
+        for (uint32_t i = 0; i < n; ++i)
+        {
+          if (i > 0 && tofs[mz_order[i]] != tofs[mz_order[i - 1]]) ++run;
+          mzs[mz_order[i]] = run_mzs[run];
+        }
+        std::iota(mz_order.begin(), mz_order.end(), 0u);
+        mz_by_run = false;
+        break;
+      }
     }
 
+    /// set by decodeConst(), cleared by decode() (in convertAndOrder_()): the m/z of the peaks are in run_mzs, one per
+    /// TOF index (run_tofs) in m/z order, not in mzs
+    bool mz_by_run = false;
+    std::vector<uint32_t> run_tofs;
+    std::vector<double> run_mzs;
+
   private:
-    /// The part of decode() and decodeConst() after the peaks are read: the 1/K0 of the scans (@p with_mobility) and mz_order
+    /// The 1/K0 of the scans into scan_im
+    void convertScans_(TimsDataHandle& handle, const TimsFrame& frame)
+    {
+      const uint32_t n_scans = std::max(frame.num_scans, *std::max_element(scan_ids.begin(), scan_ids.end()) + 1);
+      for (uint32_t scan = static_cast<uint32_t>(scan_numbers_.size()); scan < n_scans; ++scan) scan_numbers_.push_back(scan);
+      scan_im.resize(n_scans);
+      handle.scan2inv_ion_mobility_converter->convert(frame.id, scan_im.data(), scan_numbers_.data(), n_scans);
+    }
+
+    /// The part of decode() after the peaks are read: the 1/K0 of the scans (@p with_mobility) and mz_order
     void convertAndOrder_(TimsDataHandle& handle, const TimsFrame& frame, bool order_by_mz, bool with_mobility)
     {
       const uint32_t n = frame.num_peaks;
-      if (with_mobility)
-      {
-        const uint32_t n_scans = std::max(frame.num_scans, *std::max_element(scan_ids.begin(), scan_ids.end()) + 1);
-        for (uint32_t scan = static_cast<uint32_t>(scan_numbers_.size()); scan < n_scans; ++scan) scan_numbers_.push_back(scan);
-        scan_im.resize(n_scans);
-        handle.scan2inv_ion_mobility_converter->convert(frame.id, scan_im.data(), scan_numbers_.data(), n_scans);
-      }
+      mz_by_run = false;
+      if (with_mobility) convertScans_(handle, frame);
 
       if (!order_by_mz) return;
       // m/z grows with the TOF index, so the order by m/z is the order by (TOF index, scan)
@@ -2752,11 +2791,27 @@ namespace OpenMS
   static void fillFrameSpectrum(MSSpectrum& spec, uint32_t num_peaks, const DecodedFrame& decoded, bool with_mobility)
   {
     spec.resize(num_peaks);
-    for (uint32_t i = 0; i < num_peaks; ++i)
+    if (decoded.mz_by_run)
     {
-      const uint32_t peak = decoded.mz_order[i];
-      spec[i].setMZ(decoded.mzs[peak]);
-      spec[i].setIntensity(static_cast<double>(decoded.intensities[peak]));
+      // the m/z of the peaks in m/z order: one per run of equal TOF indices
+      size_t run = 0;
+      uint32_t tof = decoded.run_tofs.empty() ? 0 : decoded.run_tofs[0];
+      for (uint32_t i = 0; i < num_peaks; ++i)
+      {
+        const uint32_t peak = decoded.mz_order[i];
+        if (decoded.tofs[peak] != tof) tof = decoded.run_tofs[++run];
+        spec[i].setMZ(decoded.run_mzs[run]);
+        spec[i].setIntensity(static_cast<double>(decoded.intensities[peak]));
+      }
+    }
+    else
+    {
+      for (uint32_t i = 0; i < num_peaks; ++i)
+      {
+        const uint32_t peak = decoded.mz_order[i];
+        spec[i].setMZ(decoded.mzs[peak]);
+        spec[i].setIntensity(static_cast<double>(decoded.intensities[peak]));
+      }
     }
     if (with_mobility)
     {
@@ -6026,7 +6081,7 @@ namespace OpenMS
           const bool decode_im = with_mobility || d.im_range;
           // grown to the frame's decompressed size, as opentims sizes its own buffer per frame; never shrunk
           if (state.buffer.size() < frame.data_size_bytes()) state.buffer.resize(frame.data_size_bytes());
-          state.decoded.decodeConst(*d.handle, frame, /*order_by_mz=*/true, decode_im, state.context.get(),
+          state.decoded.decodeConst(*d.handle, frame, decode_im, state.context.get(),
                                     state.buffer.empty() ? nullptr : state.buffer.data());
           fillFrameSpectrum(out, frame.num_peaks, state.decoded, decode_im);
           if (d.im_range)
@@ -6034,6 +6089,8 @@ namespace OpenMS
             applyIMRange(out, d.config);
             if (!with_mobility) out.getFloatDataArrays().clear();
           }
+          // in m/z order (sortByPosition() would find it sorted), unless the calibration has a step
+          if (state.decoded.mz_by_run) return;
         }
         // the loaders sort every spectrum at the end of a load; a frame is not sorted when the calibration has a step
         out.sortByPosition();

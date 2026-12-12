@@ -384,6 +384,39 @@ START_SECTION(([EXTRA] parity with BrukerTimsImagingFile::load, also for a frame
 }
 END_SECTION
 
+START_SECTION(([EXTRA] parity with BrukerTimsImagingFile::load when m/z does not grow with the TOF index))
+{
+  // an MzCalibration row whose m/z falls up to TOF index 30000 and rises after it (sqrt(m/z) = (0.25 * TOF - 7500) / 1000):
+  // frame 1 (TOF 20000, 30000, 25000, 40000 on scans 100, 100, 400, 700) gets m/z 6.25, 0, 1.5625, 6.25
+  const std::string d = makeTdfImagingRun(tmp.getPath() + "/step.d");
+  {
+    SqliteConnector conn(d + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE MzCalibration (Id INTEGER PRIMARY KEY, ModelType INTEGER, DigitizerTimebase REAL, "
+                          "DigitizerDelay REAL, T1 REAL, T2 REAL, dC1 REAL, dC2 REAL, C0 REAL, C1 REAL, C2 REAL, C3 REAL, C4 REAL); "
+                          "INSERT INTO MzCalibration VALUES (1, 1, 0.25, 0.0, 25.0, 25.0, 0.0, 0.0, 7500.0, 1000000.0, 0.0, 0.0, 0.0); "
+                          "ALTER TABLE Frames ADD COLUMN MzCalibration INTEGER; ALTER TABLE Frames ADD COLUMN T1 REAL; "
+                          "ALTER TABLE Frames ADD COLUMN T2 REAL; UPDATE Frames SET MzCalibration = 1, T1 = 25.0, T2 = 25.0;");
+  }
+  TEST_EQUAL(checkParity(d, BrukerTimsImagingFile::Config()), 0)
+
+  const OnDiscMSImagingExperiment disc(make_shared<const BrukerTimsImagingReader>(d));
+  const MSSpectrum frame1 = disc.getSpectrum(SpectrumIndex(0));
+  TEST_EQUAL(frame1.isSorted(), true)
+  TEST_EQUAL(frame1.size(), 4)
+  ABORT_IF(frame1.size() != 4)
+  TEST_REAL_SIMILAR(frame1[0].getMZ(), 0.0)
+  TEST_EQUAL(frame1[0].getIntensity(), 20)
+  TEST_EQUAL(frame1[1].getIntensity(), 30)
+  // the 1/K0 follow the peaks: intensity 10 and 20 on scan 100, 30 on scan 400, 40 on scan 700
+  const auto& im = frame1.getFloatDataArrays()[frame1.getIMData().first];
+  std::map<int, float> im_of;
+  for (Size i = 0; i < frame1.size(); ++i) im_of[int(frame1[i].getIntensity())] = im[i];
+  TEST_EQUAL(im_of[10], im_of[20])
+  TEST_EQUAL(im_of[20] > im_of[30], true)
+  TEST_EQUAL(im_of[30] > im_of[40], true)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] a retention-time range on TSF data whose frame times are not in frame-id order selects the frames the loader selects))
 {
   // frame 1 to 6 at 3, 1, 2, 5, 4, 6 s: [2, 4] s holds frames 1, 3 and 5. Their frame ids span 1 to 5, so frames 2
