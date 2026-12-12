@@ -68,7 +68,24 @@ START_SECTION((ChargePair(const ChargePair &rhs)))
 	TEST_EQUAL(cp.getCompomer(), cmp);
 	TEST_REAL_SIMILAR(cp.getMassDiff(), 12.34);
 	TEST_EQUAL(cp.getEdgeScore(), 1);	
-	TEST_EQUAL(cp.isActive(), false);	
+	TEST_EQUAL(cp.isActive(), false);
+}
+END_SECTION
+
+START_SECTION([EXTRA] source stays usable after std::move (construction and assignment))
+{
+	ChargePair src(34,45, 4,5, cmp, 12.34, false);
+	ChargePair moved_to(std::move(src));
+	TEST_EQUAL(moved_to.getCompomer(), cmp);
+	// the moved-from Compomer must still have both sides
+	TEST_EQUAL(src.getCompomer().getComponent().size(), 2)
+	src.getCompomer().getLabels(Compomer::LEFT);
+
+	ChargePair assigned;
+	assigned = std::move(moved_to);
+	TEST_EQUAL(assigned.getCompomer(), cmp);
+	TEST_EQUAL(moved_to.getCompomer().getComponent().size(), 2)
+	moved_to.getCompomer().getLabels(Compomer::RIGHT);
 }
 END_SECTION
 

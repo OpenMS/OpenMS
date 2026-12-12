@@ -12,6 +12,7 @@
 #include <OpenMS/CONCEPT/HashUtils.h>
 #include <OpenMS/CONCEPT/Types.h>
 
+#include <algorithm>
 #include <functional>
 
 namespace OpenMS
@@ -53,34 +54,13 @@ public:
     /**@name Constructors and Destructor */
     //@{
     ///Default constructor.
-    DBoundingBox() :
-      Base()
-    {
-    }
-
-    /// Copy constructor
-    DBoundingBox(const DBoundingBox& rhs) :
-      Base(rhs)
-    {
-    }
-
-    /// Assignment operator
-    DBoundingBox& operator=(const DBoundingBox& rhs)
-    {
-      Base::operator=(rhs);
-      return *this;
-    }
+    DBoundingBox() = default;
 
     /// Assignment operator for the base class
     DBoundingBox& operator=(const Base& rhs)
     {
       Base::operator=(rhs);
       return *this;
-    }
-
-    /// Destructor
-    ~DBoundingBox()
-    {
     }
 
     ///Constructor from two positions
@@ -99,8 +79,8 @@ public:
     {
       for (UInt i = 0; i < DIMENSION; ++i)
       {
-        if (p[i] < min_[i]) min_[i] = p[i];
-        if (p[i] > max_[i]) max_[i] = p[i];
+        min_[i] = std::min(min_[i], p[i]);
+        max_[i] = std::max(max_[i], p[i]);
       }
     }
 
@@ -135,14 +115,7 @@ public:
     */
     bool encloses(const PositionType& position) const
     {
-      for (UInt i = 0; i < DIMENSION; ++i)
-      {
-        if (position[i] < min_[i] || position[i] > max_[i])
-        {
-          return false;
-        }
-      }
-      return true;
+      return min_.spatiallyLessEqual(position) && position.spatiallyLessEqual(max_);
     }
 
     ///2D-version encloses(x,y) is for convenience only
@@ -156,13 +129,7 @@ public:
     */
     bool intersects(const DBoundingBox& bounding_box) const
     {
-      for (UInt i = 0; i < DIMENSION; ++i)
-      {
-        if (bounding_box.min_[i] > max_[i]) return false;
-
-        if (bounding_box.max_[i] <  min_[i]) return false;
-      }
-      return true;
+      return bounding_box.min_.spatiallyLessEqual(max_) && min_.spatiallyLessEqual(bounding_box.max_);
     }
 
     /// Test if bounding box is empty

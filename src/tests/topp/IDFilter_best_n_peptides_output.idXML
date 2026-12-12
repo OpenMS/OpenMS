@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="https://www.openms.de/xml-stylesheet/IdXML.xsl" ?>
+<IdXML version="1.5" xsi:noNamespaceSchemaLocation="https://www.openms.de/xml-schema/IdXML_1_5.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<SearchParameters id="SP_0" db="D:\data\proteome-databases-OpenMS\uniprot_homo-sapiens_June-2017_canonical-without-isoforms_reviewed_plus-contaminants_plus_shuffled.fasta" db_version="" taxonomy="" mass_type="monoisotopic" charges="" enzyme="trypsin" missed_cleavages="1000" precursor_peak_tolerance="20" precursor_peak_tolerance_ppm="false" peak_mass_tolerance="0" peak_mass_tolerance_ppm="false" >
+		<FixedModification name="Carbamidomethyl (C)" />
+				<UserParam type="string" name="MS:1001211" value=""/>
+				<UserParam type="string" name="MS:1001256" value=""/>
+				<UserParam type="string" name="ChargeCarrierMass" value="1.00727649"/>
+				<UserParam type="string" name="FragmentMethod" value="As written in the spectrum or CID if no info"/>
+				<UserParam type="string" name="Instrument" value="QExactive"/>
+				<UserParam type="string" name="MaxCharge" value="4"/>
+				<UserParam type="string" name="MaxIsotopeError" value="0"/>
+				<UserParam type="string" name="MaxNumModifications" value="3"/>
+				<UserParam type="string" name="MaxPepLength" value="40"/>
+				<UserParam type="string" name="MinCharge" value="2"/>
+				<UserParam type="string" name="MinIsotopeError" value="0"/>
+				<UserParam type="string" name="MinPepLength" value="7"/>
+				<UserParam type="string" name="NumMatchesPerSpec" value="1"/>
+				<UserParam type="string" name="NumTolerableTermini" value="2"/>
+				<UserParam type="string" name="Protocol" value="Standard"/>
+				<UserParam type="string" name="TargetDecoyApproach" value="false"/>
+	</SearchParameters>
+	<IdentificationRun date="2017-08-16T10:02:38" search_engine="MS-GF+" search_engine_version="Release (v2017.01.27)" search_parameters_ref="SP_0" >
+		<ProteinIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" >
+			<ProteinHit id="PH_0" accession="CON_P02768-1" score="0.873599052429199" coverage="80.459770114942501" sequence="MKWVTFISLLFLFSSAYSRGVFRRDAHKSEVAHRFKDLGEENFKALVLIAFAQYLQQCPFEDHVKLVNEVTEFAKTCVADESAENCDKSLHTLFGDKLCTVATLRETYGEMADCCAKQEPERNECFLQHKDDNPNLPRLVRPEVDVMCTAFHDNEETFLKKYLYEIARRHPYFYAPELLFFAKRYKAAFTECCQAADKAACLLPKLDELRDEGKASSAKQRLKCASLQKFGERAFKAWAVARLSQRFPKAEFAEVSKLVTDLTKVHTECCHGDLLECADDRADLAKYICENQDSISSKLKECCEKPLLEKSHCIAEVENDEMPADLPSLAADFVESKDVCKNYAEAKDVFLGMFLYEYARRHPDYSVVLLLRLAKTYETTLEKCCAAADPHECYAKVFDEFKPLVEEPQNLIKQNCELFEQLGEYKFQNALLVRYTKKVPQVSTPTLVEVSRNLGKVGSKCCKHPEAKRMPCAEDYLSVVLNQLCVLHEKTPVSDRVTKCCTESLVNRRPCFSALEVDETYVPKEFNAETFTFHADICTLSEKERQIKKQTALVELVKHKPKATKEQLKAVMDDFAAFVEKCCKADDKETCFAEEGKKLVAASQAALGL" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="SWISS-PROT:P02768-1 Tax_Id=9606 Gene_Symbol=ALB Isoform 1 of Serum albumin precursor"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_1" accession="sp|A0M8Q6|IGLC7_HUMAN" score="0.873599052429199" coverage="36.792452830188701" sequence="GQPKAAPSVTLFPPSSEELQANKATLVCLVSDFNPGAVTVAWKADGSPVKVGVETTKPSKQSNNKYAASSYLSLTPEQWKSHRSYSCRVTHEGSTVEKTVAPAECS" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Immunoglobulin lambda constant 7 OS=Homo sapiens GN=IGLC7 PE=1 SV=3"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_2" accession="sp|B9A064|IGLL5_HUMAN" score="0.873599052429199" coverage="34.5794392523364" sequence="MRPKTGQVGCETPEELGPGPRQRWPLLLLGLAMVAHGLLRPMVAPQSGDPDPGASVGSSRSSLRSLWGRLLLQPSPQRADPRCWPRGFWSEPQSLCYVFGTGTKVTVLGQPKANPTVTLFPPSSEELQANKATLVCLISDFYPGAVTVAWKADGSPVKAGVETTKPSKQSNNKYAASSYLSLTPEQWKSHRSYSCQVTHEGSTVEKTVAPTECS" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Immunoglobulin lambda-like polypeptide 5 OS=Homo sapiens GN=IGLL5 PE=2 SV=2"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_3" accession="sp|P02750|A2GL_HUMAN" score="0.873599052429199" coverage="50.432276657060498" sequence="MSSWSRQRPKSPGGIQPHVSRTLFLLLLLAASAWGVTLSPKDCQVFRSDHGSSISCQPPAEIPGYLPADTVHLAVEFFNLTHLPANLLQGASKLQELHLSSNGLESLSPEFLRPVPQLRVLDLTRNALTGLPPGLFQASATLDTLVLKENQLEVLEVSWLHGLKALGHLDLSGNRLRKLPPGLLANFTLLRTLDLGENQLETLPPDLLRGPLQLERLHLEGNKLQVLGKDLLLPQPDLRYLFLNGNKLARVAAGAFQGLRQLDMLDLSNNSLASVPEGLWASLGQPNWDMRDGFDISGNPWICDQNLSDLYRWLQAQKDKMFSQNDTRCAGPEAVKGQTLLAVAKSQ" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Leucine-rich alpha-2-glycoprotein OS=Homo sapiens GN=LRG1 PE=1 SV=2"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_4" accession="sp|P02760|AMBP_HUMAN" score="0.873599052429199" coverage="63.068181818181799" sequence="MRSLGALLLLLSACLAVSAGPVPTPPDNIQVQENFNISRIYGKWYNLAIGSTCPWLKKIMDRMTVSTLVLGEGATEAEISMTSTRWRKGVCEETSGAYEKTDTDGKFLYHKSKWNITMESYVVHTNYDEYAIFLTKKFSRHHGPTITAKLYGRAPQLRETLLQDFRVVAQGVGIPEDSIFTMADRGECVPGEQEPEPILIPRVRRAVLPQEEEGSGGGQLVTEVTKKEDSCQLGYSAGPCMGMTSRYFYNGTSMACETFQYGGCMGNGNNFVTEKECLQTCRTVAACNLPIVRGPCRAFIQLWAFDAVKGKCVLFPYGGCQGNGNKFYSEKECREYCGVPGDGDEELLRFSN" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Protein AMBP OS=Homo sapiens GN=AMBP PE=1 SV=1"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_5" accession="sp|P02768|ALBU_HUMAN" score="0.873599052429199" coverage="80.459770114942501" sequence="MKWVTFISLLFLFSSAYSRGVFRRDAHKSEVAHRFKDLGEENFKALVLIAFAQYLQQCPFEDHVKLVNEVTEFAKTCVADESAENCDKSLHTLFGDKLCTVATLRETYGEMADCCAKQEPERNECFLQHKDDNPNLPRLVRPEVDVMCTAFHDNEETFLKKYLYEIARRHPYFYAPELLFFAKRYKAAFTECCQAADKAACLLPKLDELRDEGKASSAKQRLKCASLQKFGERAFKAWAVARLSQRFPKAEFAEVSKLVTDLTKVHTECCHGDLLECADDRADLAKYICENQDSISSKLKECCEKPLLEKSHCIAEVENDEMPADLPSLAADFVESKDVCKNYAEAKDVFLGMFLYEYARRHPDYSVVLLLRLAKTYETTLEKCCAAADPHECYAKVFDEFKPLVEEPQNLIKQNCELFEQLGEYKFQNALLVRYTKKVPQVSTPTLVEVSRNLGKVGSKCCKHPEAKRMPCAEDYLSVVLNQLCVLHEKTPVSDRVTKCCTESLVNRRPCFSALEVDETYVPKEFNAETFTFHADICTLSEKERQIKKQTALVELVKHKPKATKEQLKAVMDDFAAFVEKCCKADDKETCFAEEGKKLVAASQAALGL" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Serum albumin OS=Homo sapiens GN=ALB PE=1 SV=2"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_6" accession="sp|P02774|VTDB_HUMAN" score="0.873599052429199" coverage="36.919831223628698" sequence="MKRVLVLLLAVAFGHALERGRDYEKNKVCKEFSHLGKEDFTSLSLVLYSRKFPSGTFEQVSQLVKEVVSLTEACCAEGADPDCYDTRTSALSAKSCESNSPFPVHPGTAECCTKEGLERKLCMAALKHQPQEFPTYVEPTNDEICEAFRKDPKEYANQFMWEYSTNYGQAPLSLLVSYTKSYLSMVGSCCTSASPTVCFLKERLQLKHLSLLTTLSNRVCSQYAAYGEKKSRLSNLIKLAQKVPTADLEDVLPLAEDITNILSKCCESASEDCMAKELPEHTVKLCDNLSTKNSKFEDCCQEKTAMDVFVCTYFMPAAQLPELPDVELPTNKDVCDPGNTKVMDKYTFELSRRTHLPEVFLSKVLEPTLKSLGECCDVEDSTTCFNAKGPLLKKELSSFIDKGQELCADYSENTFTEYKKKLAERLKAKLPDATPKELAKLVNKRSDFASNCCSINSPPLYCDSEIDAELKNIL" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Vitamin D-binding protein OS=Homo sapiens GN=GC PE=1 SV=1"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_7" accession="sp|P06396|GELS_HUMAN" score="0.873599052429199" coverage="32.4808184143223" sequence="MAPHRPAPALLCALSLALCALSLPVRAATASRGASQAGAPQGRVPEARPNSMVVEHPEFLKAGKEPGLQIWRVEKFDLVPVPTNLYGDFFTGDAYVILKTVQLRNGNLQYDLHYWLGNECSQDESGAAAIFTVQLDDYLNGRAVQHREVQGFESATFLGYFKSGLKYKKGGVASGFKHVVPNEVVVQRLFQVKGRRVVRATEVPVSWESFNNGDCFILDLGNNIHQWCGSNSNRYERLKATQVSKGIRDNERSGRARVHVSEEGTEPEAMLQVLGPKPALPAGTEDTAKEDAANRKLAKLYKVSNGAGTMSVSLVADENPFAQGALKSEDCFILDHGKDGKIFVWKGKQANTEERKAALKTASDFITKMDYPKQTQVSVLPEGGETPLFKQFFKNWRDPDQTDGLGLSYLSSHIANVERVPFDAATLHTSTAMAAQHGMDDDGTGQKQIWRIEGSNKVPVDPATYGQFYGGDSYIILYNYRHGGRQGQIIYNWQGAQSTQDEVAASAILTAQLDEELGGTPVQSRVVQGKEPAHLMSLFGGKPMIIYKGGTSREGGQTAPASTRLFQVRANSAGATRAVEVLPKAGALNSNDAFVLKTPSAAYLWVGTGASEAEKTGAQELLRVLRAQPVQVAEGSEPDGFWEALGGKAAYRTSPRLKDKKMDAHPPRLFACSNKIGRFVIEEVPGELMQEDLATDDVMLLDTWDQVFVWVGKDSQEEEKTEALTSAKRYIETDPANRDRRTPITVVKQGFEPPSFVGWFLGWDDDYWSVDPLDRAMAELAA" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Gelsolin OS=Homo sapiens GN=GSN PE=1 SV=1"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_8" accession="sp|P0CF74|IGLC6_HUMAN" score="0.873599052429199" coverage="53.7735849056604" sequence="GQPKAAPSVTLFPPSSEELQANKATLVCLISDFYPGAVKVAWKADGSPVNTGVETTTPSKQSNNKYAASSYLSLTPEQWKSHRSYSCQVTHEGSTVEKTVAPAECS" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Immunoglobulin lambda constant 6 OS=Homo sapiens GN=IGLC6 PE=1 SV=1"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_9" accession="sp|P0CG04|IGLC1_HUMAN" score="0.873599052429199" coverage="53.7735849056604" sequence="GQPKANPTVTLFPPSSEELQANKATLVCLISDFYPGAVTVAWKADGSPVKAGVETTKPSKQSNNKYAASSYLSLTPEQWKSHRSYSCQVTHEGSTVEKTVAPTECS" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Immunoglobulin lambda constant 1 OS=Homo sapiens GN=IGLC1 PE=1 SV=1"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_10" accession="sp|P0DOY2|IGLC2_HUMAN" score="0.873599052429199" coverage="63.207547169811299" sequence="GQPKAAPSVTLFPPSSEELQANKATLVCLISDFYPGAVTVAWKADSSPVKAGVETTTPSKQSNNKYAASSYLSLTPEQWKSHRSYSCQVTHEGSTVEKTVAPTECS" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Immunoglobulin lambda constant 2 OS=Homo sapiens GN=IGLC2 PE=1 SV=1"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_11" accession="sp|P0DOY3|IGLC3_HUMAN" score="0.873599052429199" coverage="60.377358490566003" sequence="GQPKAAPSVTLFPPSSEELQANKATLVCLISDFYPGAVTVAWKADSSPVKAGVETTTPSKQSNNKYAASSYLSLTPEQWKSHKSYSCQVTHEGSTVEKTVAPTECS" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Immunoglobulin lambda constant 3 OS=Homo sapiens GN=IGLC3 PE=1 SV=1"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_12" accession="sp|P19022|CADH2_HUMAN" score="0.873599052429199" coverage="13.465783664459201" sequence="MCRIAGALRTLLPLLAALLQASVEASGEIALCKTGFPEDVYSAVLSKDVHEGQPLLNVKFSNCNGKRKVQYESSEPADFKVDEDGMVYAVRSFPLSSEHAKFLIYAQDKETQEKWQVAVKLSLKPTLTEESVKESAEVEEIVFPRQFSKHSGHLQRQKRDWVIPPINLPENSRGPFPQELVRIRSDRDKNLSLRYSVTGPGADQPPTGIFIINPISGQLSVTKPLDREQIARFHLRAHAVDINGNQVENPIDIVINVIDMNDNRPEFLHQVWNGTVPEGSKPGTYVMTVTAIDADDPNALNGMLRYRIVSQAPSTPSPNMFTINNETGDIITVAAGLDREKVQQYTLIIQATDMEGNPTYGLSNTATAVITVTDVNDNPPEFTAMTFYGEVPENRVDIIVANLTVTDKDQPHTPAWNAVYRISGGDPTGRFAIQTDPNSNDGLVTVVKPIDFETNRMFVLTVAAENQVPLAKGIQHPPQSTATVSVTVIDVNENPYFAPNPKIIRQEEGLHAGTMLTTFTAQDPDRYMQQNIRYTKLSDPANWLKIDPVNGQITTIAVLDRESPNVKNNIYNATFLASDNGIPPMSGTGTLQIYLLDINDNAPQVLPQEAETCETPDPNSINITALDYDIDPNAGPFAFDLPLSPVTIKRNWTITRLNGDFAQLNLKIKFLEAGIYEVPIIITDSGNPPKSNISILRVKVCQCDSNGDCTDVDRIVGAGLGTGAIIAILLCIIILLILVLMFVVWMKRRDKERQAKQLLIDPEDDVRDNILKYDEEGGGEEDQDYDLSQLQQPDTVEPDAIKPVGIRRMDERPIHAEPQYPVRSAAPHPGDIGDFINEGLKAADNDPTAPPYDSLLVFDYEGSGSTAGSLSSLNSSSSGGEQDYDYLNDWGPRFKKLADMYGGGDD" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Cadherin-2 OS=Homo sapiens GN=CDH2 PE=1 SV=4"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_13" accession="sp|Q08380|LG3BP_HUMAN" score="0.873599052429199" coverage="35.5555555555556" sequence="MTPPRLFWVWLLVAGTQGVNDGDMRLADGGATNQGRVEIFYRGQWGTVCDNLWDLTDASVVCRALGFENATQALGRAAFGQGSGPIMLDEVQCTGTEASLADCKSLGWLKSNCRHERDAGVVCTNETRSTHTLDLSRELSEALGQIFDSQRGCDLSISVNVQGEDALGFCGHTVILTANLEAQALWKEPGSNVTMSVDAECVPMVRDLLRYFYSRRIDITLSSVKCFHKLASAYGARQLQGYCASLFAILLPQDPSFQMPLDLYAYAVATGDALLEKLCLQFLAWNFEALTQAEAWPSVPTDLLQLLLPRSDLAVPSELALLKAVDTWSWGERASHEEVEGLVEKIRFPMMLPEELFELQFNLSLYWSHEALFQKKTLQALEFHTVPFQLLARYKGLNLTEDTYKPRIYTSPTWSAFVTDSSWSARKSQLVYQSRRGPLVKYSSDYFQAPSDYRYYPYQSFQTPQHPSFLFQDKRVSWSLVYLPTIQSCWNYGFSCSSDELPVLGLTKSGGSDRTIAYENKALMLCEGLFVADVTDFEGWKAAIPSALDTNSSKSTSSFPCPAGHFNGFRTVIRPFYLTNSSGVD" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Galectin-3-binding protein OS=Homo sapiens GN=LGALS3BP PE=1 SV=1"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<ProteinHit id="PH_14" accession="sp|Q8TDQ0|HAVR2_HUMAN" score="0.873599052429199" coverage="24.252491694352202" sequence="MFSHLPFDCVLLLLLLLLTRSSEVEYRAEVGQNAYLPCFYTPAAPGNLVPVCWGKGACPVFECGNVVLRTDERDVNYWTSRYWLNGDFRKGDVSLTIENVTLADSGIYCCRIQIPGIMNDEKFNLKLVIKPAKVTPAPTRQRDFTAAFPRMLTTRGHGPAETQTLGSLPDINLTQISTLANELRDSRLANDLRDSGATIRIGIYIGAGICAGLALALIFGALIFKWYSHSKEKIQNLSLISLANLPPSGLANAVAEGIRSEENIYTIEENVYEVEEPNEYYCYVSSRQQPSQPLGCRFAMP" >
+				<UserParam type="string" name="isDecoy" value="false"/>
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="string" name="Description" value="Hepatitis A virus cellular receptor 2 OS=Homo sapiens GN=HAVCR2 PE=1 SV=3"/>
+				<UserParam type="float" name="_score" value="0.0"/>
+			</ProteinHit>
+			<UserParam type="stringList" name="spectra_data" value="[N:\UK\UK181-209_Urinary_biomarkers_individual_samples_labelfree\UK184.mzML]"/>
+		</ProteinIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="755.648742675781023" RT="1420.245300000000043" spectrum_reference="controllerType=0 controllerNumber=1 scan=9335" >
+			<PeptideHit score="0.506499" sequence="SC(Carbamidomethyl)ESNSPFPVHPGTAEC(Carbamidomethyl)C(Carbamidomethyl)TK" charge="3" aa_before="K" aa_after="E" start="94" end="113" protein_refs="PH_6" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="964.157531738281023" RT="3262.244819999999891" spectrum_reference="controllerType=0 controllerNumber=1 scan=24468" >
+			<PeptideHit score="0.525011" sequence="FAIQTDPNSNDGLVTVVKPIDFETNR" charge="3" aa_before="R" aa_after="M" start="430" end="455" protein_refs="PH_12" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1117.970581054690001" RT="1812.286499999999933" spectrum_reference="controllerType=0 controllerNumber=1 scan=12533" >
+			<PeptideHit score="0.526536" sequence="KEDSC(Carbamidomethyl)QLGYSAGPC(Carbamidomethyl)MGMTSR" charge="2" aa_before="K" aa_after="Y" start="226" end="245" protein_refs="PH_4" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="971.772888183593977" RT="3166.194599999999809" spectrum_reference="controllerType=0 controllerNumber=1 scan=23677" >
+			<PeptideHit score="0.529797" sequence="AAFGQGSGPIMLDEVQC(Carbamidomethyl)TGTEASLADC(Carbamidomethyl)K" charge="3" aa_before="R" aa_after="S" start="76" end="103" protein_refs="PH_13" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="581.957763671875" RT="3091.813680000000204" spectrum_reference="controllerType=0 controllerNumber=1 scan=23066" >
+			<PeptideHit score="0.563528" sequence="YAASSYLSLTPEQWK" charge="3" aa_before="K K K K K K" aa_after="S S S S S S" start="65 65 65 173 65 65" end="79 79 79 187 79 79" protein_refs="PH_1 PH_2 PH_8 PH_9 PH_10 PH_11" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1192.586669921880002" RT="3561.707159999999931" spectrum_reference="controllerType=0 controllerNumber=1 scan=26883" >
+			<PeptideHit score="0.586939" sequence="MTVSTLVLGEGATEAEISMTSTR" charge="2" aa_before="R" aa_after="W" start="62" end="84" protein_refs="PH_4" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="587.318359375" RT="2900.426100000000133" spectrum_reference="controllerType=0 controllerNumber=1 scan=21491" >
+			<PeptideHit score="0.611552" sequence="IQIPGIMNDEKFNLK" charge="3" aa_before="R" aa_after="L" start="111" end="125" protein_refs="PH_14" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1019.04736328125" RT="3680.937179999999898" spectrum_reference="controllerType=0 controllerNumber=1 scan=27849" >
+			<PeptideHit score="0.671139" sequence="TLDLGENQLETLPPDLLR" charge="2" aa_before="R" aa_after="G" start="191" end="208" protein_refs="PH_3" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="840.025695800781023" RT="1701.144780000000083" spectrum_reference="controllerType=0 controllerNumber=1 scan=11641" >
+			<PeptideHit score="0.698838" sequence="TYETTLEKC(Carbamidomethyl)C(Carbamidomethyl)AAADPHEC(Carbamidomethyl)YAK" charge="3" aa_before="K K" aa_after="V V" start="375 375" end="395 395" protein_refs="PH_0 PH_5" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1136.548461914059999" RT="3469.09421999999995" spectrum_reference="controllerType=0 controllerNumber=1 scan=26133" >
+			<PeptideHit score="0.718638" sequence="AQPVQVAEGSEPDGFWEALGGK" charge="2" aa_before="R" aa_after="A" start="626" end="647" protein_refs="PH_7" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+	</IdentificationRun>
+</IdXML>

@@ -6,41 +6,23 @@
 // $Authors: Chris Bielow $
 // --------------------------------------------------------------------------
 
-#include <OpenMS/DATASTRUCTURES/Adduct.h>
 #include <OpenMS/DATASTRUCTURES/Compomer.h>
 
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 
 #include <iostream>
 
-using namespace std;
-
 namespace OpenMS
 {
 
   /// Default Constructor
-  Compomer::Compomer() :
-    cmp_(2),
-    net_charge_(0),
-    mass_(0),
-    pos_charges_(0),
-    neg_charges_(0),
-    log_p_(0),
-    rt_shift_(0),
-    id_(0)
-  {
-  }
+  Compomer::Compomer() = default;
 
   /// Constructor with net-charge and mass
   Compomer::Compomer(Int net_charge, double mass, double log_p) :
-    cmp_(2),
     net_charge_(net_charge),
     mass_(mass),
-    pos_charges_(0),
-    neg_charges_(0),
-    log_p_(log_p),
-    rt_shift_(0),
-    id_(0)
+    log_p_(log_p)
   {
   }
 
@@ -48,23 +30,7 @@ namespace OpenMS
   Compomer::Compomer(const Compomer& p) = default;
 
   /// Assignment Operator
-  Compomer& Compomer::operator=(const Compomer& source)
-  {
-    if (&source == this)
-    {
-      return *this;
-    }
-    cmp_ = source.cmp_;
-    net_charge_ = source.net_charge_;
-    mass_ = source.mass_;
-    pos_charges_ = source.pos_charges_;
-    neg_charges_ = source.neg_charges_;
-    log_p_ = source.log_p_;
-    rt_shift_ = source.rt_shift_;
-    id_ = source.id_;
-
-    return *this;
-  }
+  Compomer& Compomer::operator=(const Compomer& source) = default;
 
   /// Add a.amount of Adduct @param[in] a to Compomer's @param side and update its properties
   void Compomer::add(const Adduct& a, UInt side)
@@ -77,24 +43,18 @@ namespace OpenMS
     {
       std::cerr << "Compomer::add() was given adduct with negative amount! Are you sure this is what you want?!\n";
     }
-    //if (a.getCharge() < 0)
-    //{
-    //  std::cerr << "Compomer::add() was given adduct with negative charge! Are you sure this is what you want?!\n";
-    //}
 
-    if (!cmp_[side].contains(a.getFormula()))
+    auto [it, inserted] = cmp_[side].try_emplace(a.getFormula(), a);
+    if (!inserted)
     {
-      cmp_[side][a.getFormula()] = a;
-    }
-    else
-    {
-      cmp_[side][a.getFormula()] += a; //update adducts amount
+      it->second += a; //update adducts amount
     }
     int mult[] = {-1, 1};
-    net_charge_ += a.getAmount() * a.getCharge() * mult[side];
+    const Int charge = a.getAmount() * a.getCharge() * mult[side];
+    net_charge_ += charge;
     mass_ += a.getAmount() * a.getSingleMass() * mult[side];
-    pos_charges_ +=  std::max(a.getAmount() * a.getCharge() * mult[side], 0);
-    neg_charges_ -=  std::min(a.getAmount() * a.getCharge() * mult[side], 0);
+    pos_charges_ += std::max(charge, 0);
+    neg_charges_ -= std::min(charge, 0);
     log_p_ += std::fabs((float)a.getAmount()) * a.getLogProb();
     rt_shift_ += a.getAmount() * a.getRTShift() * mult[side];
   }
@@ -115,29 +75,22 @@ namespace OpenMS
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Compomer::isConflicting() does not support this value for 'side_other'!",StringUtils::toStr(side_other));
     }
-    bool conflict_found = false;
-
-    // size is equal - we need to check more thorough...
-    if (cmp_[side_this].size() == cmp.getComponent()[side_other].size())
+    const CompomerSide& mine = cmp_[side_this];
+    const CompomerSide& other = cmp.cmp_[side_other];
+    if (mine.size() != other.size())
     {
-      for (CompomerSide::const_iterator it = cmp_[side_this].begin(); it != cmp_[side_this].end(); ++it)
+      return true;
+    }
+    for (const auto& [formula, adduct] : mine)
+    {
+      // is it there at all?! if yes: has it the same amount?!
+      auto it = other.find(formula);
+      if (it == other.end() || it->second.getAmount() != adduct.getAmount())
       {
-        // is it there at all?! if yes: has it the same amount?!
-        CompomerSide::const_iterator it2 = cmp.getComponent()[side_other].find(it->first);
-        if (it2 == cmp.getComponent()[side_other].end() || it2->second.getAmount() != it->second.getAmount())
-        {
-          conflict_found = true;
-          break;
-        }
+        return true;
       }
     }
-    else
-    {
-      conflict_found = true;
-    }
-    // if (conflict_found) std::cout << "found conflict!! between \n" << (*this) << "and\n" << cmp << " at sides i:" << (left_this?"left":"right") << " and j:" << (left_other?"left":"right") << "\n"
-    // << "with implicits  i:" << implicit_this.getAmount() << " && j: " << implicit_other.getAmount() << "\n";
-    return conflict_found;
+    return false;
   }
 
   /// set an Id which allows unique identification of a compomer
@@ -207,15 +160,11 @@ namespace OpenMS
     std::string r;
     for (const auto& [formula, adduct] : cmp_[side])
     {
-      Int f = adduct.getAmount();
-
       if (StringUtils::has(formula, '+'))
       {
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "An Adduct contains implicit charge. This is not allowed!", formula);
       }
-      EmpiricalFormula ef(formula);
-      ef = ef * f;
-      r += ef.toString();
+      r += (EmpiricalFormula(formula) * adduct.getAmount()).toString();
     }
 
     return r;
@@ -227,22 +176,12 @@ namespace OpenMS
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Compomer::isSimpleAdduct() does not support this value for 'side'!",StringUtils::toStr(side));
     }
-    if (cmp_[side].size() != 1)
-    {
-      return false;
-    }
-    if (!cmp_[side].contains(a.getFormula()))
-    {
-      return false;
-    }
-    return true;
+    return cmp_[side].size() == 1 && cmp_[side].contains(a.getFormula());
   }
 
   Compomer Compomer::removeAdduct(const Adduct& a) const
   {
-    Compomer tmp = removeAdduct(a, LEFT);
-    tmp = tmp.removeAdduct(a, RIGHT);
-    return tmp;
+    return removeAdduct(a, LEFT).removeAdduct(a, RIGHT);
   }
 
   Compomer Compomer::removeAdduct(const Adduct& a, const UInt side) const
@@ -252,21 +191,21 @@ namespace OpenMS
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Compomer::removeAdduct() does not support this value for 'side'!",StringUtils::toStr(side));
     }
     Compomer tmp(*this);
-    if (tmp.cmp_[side].contains(a.getFormula()))
+    auto it = tmp.cmp_[side].find(a.getFormula());
+    if (it != tmp.cmp_[side].end())
     {
-      { // how many instances does this side contain?
-        Int amount = tmp.cmp_[side][a.getFormula()].getAmount();
-        int mult[] = {-1, 1};
-        //const Adduct &to_remove = tmp.cmp_[side][a.getFormula()];
-        tmp.net_charge_ -= amount * a.getCharge() * mult[side];
-        tmp.mass_ -= amount * a.getSingleMass() * mult[side];
-        tmp.pos_charges_ -=  std::max(amount * a.getCharge() * mult[side], 0);
-        tmp.neg_charges_ -= -std::min(amount * a.getCharge() * mult[side], 0);
-        tmp.log_p_ -= std::fabs((float)amount) * a.getLogProb();
-        tmp.rt_shift_ -= amount * a.getRTShift() * mult[side];
-      }
+      // how many instances does this side contain?
+      Int amount = it->second.getAmount();
+      int mult[] = {-1, 1};
+      const Int charge = amount * a.getCharge() * mult[side];
+      tmp.net_charge_ -= charge;
+      tmp.mass_ -= amount * a.getSingleMass() * mult[side];
+      tmp.pos_charges_ -= std::max(charge, 0);
+      tmp.neg_charges_ += std::min(charge, 0);
+      tmp.log_p_ -= std::fabs((float)amount) * a.getLogProb();
+      tmp.rt_shift_ -= amount * a.getRTShift() * mult[side];
       // remove entry from map
-      tmp.cmp_[side].erase(a.getFormula());
+      tmp.cmp_[side].erase(it);
     }
 
     return tmp;
@@ -280,11 +219,11 @@ namespace OpenMS
     }
     StringList tmp;
 
-    for (CompomerSide::const_iterator it = this->cmp_[side].begin(); it != this->cmp_[side].end(); ++it)
+    for (const auto& [formula, adduct] : cmp_[side])
     {
-      if (!it->second.getLabel().empty())
+      if (!adduct.getLabel().empty())
       {
-        tmp.push_back(it->second.getLabel());
+        tmp.push_back(adduct.getLabel());
       }
     }
 
@@ -309,42 +248,23 @@ namespace OpenMS
   /// Adds @p add_side to this compomer.
   void Compomer::add(const CompomerSide& add_side, UInt side)
   {
-    for (CompomerSide::const_iterator it = add_side.begin(); it != add_side.end(); ++it)
+    for (const auto& [formula, adduct] : add_side)
     {
-      this->add(it->second, side);
+      add(adduct, side);
     }
   }
 
   /// Sort compomer by (in order of importance): net-charge, mass, probability
   OPENMS_DLLAPI bool operator<(const Compomer& c1, const Compomer& c2)
   {
-    // how to sort Compomers:
-    // first by net_charge
-    if (c1.net_charge_ < c2.net_charge_)
-    {
-      return true;
-    }
-    else if (c1.net_charge_ > c2.net_charge_)
-    {
-      return false;
-    }
-    else
-    {
-      // then my mass
-      if (c1.mass_ < c2.mass_)
-      {
-        return true;
-      }
-      else if (c1.mass_ > c2.mass_)
-      {
-        return false;
-      }
-      else
-      {
-        // then by log probability (most probable compomers first!)
-        return c1.log_p_ > c2.log_p_;
-      }
-    }
+    // by net-charge, then mass, then log probability (most probable compomers first!)
+    // Explicit '<'/'>' comparisons on purpose: a std::tie comparison would go through operator<=> in C++20,
+    // which stops at an unordered (NaN) mass instead of falling through to the log probability.
+    if (c1.net_charge_ < c2.net_charge_) return true;
+    if (c1.net_charge_ > c2.net_charge_) return false;
+    if (c1.mass_ < c2.mass_) return true;
+    if (c1.mass_ > c2.mass_) return false;
+    return c1.log_p_ > c2.log_p_;
   }
 
   /// Print the contents of a Compomer to a stream.

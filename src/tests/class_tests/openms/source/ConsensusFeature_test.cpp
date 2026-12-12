@@ -216,6 +216,37 @@ START_SECTION((void insert(const HandleSetType &handle_set)))
 
 END_SECTION
 
+START_SECTION((void insert(HandleSetType &&handle_set)))
+  FeatureHandle existing;
+  existing.setMapIndex(1);
+  existing.setUniqueId(100);
+  existing.setIntensity(10.0f);
+  ConsensusFeature cf;
+  cf.insert(existing);
+
+  // the moved-in handles end up in cf, and the source set is emptied
+  ConsensusFeature::HandleSetType hs;
+  FeatureHandle fh;
+  fh.setMapIndex(2);
+  fh.setUniqueId(200);
+  hs.insert(fh);
+  cf.insert(std::move(hs));
+  TEST_EQUAL(cf.size(), 2)
+  TEST_EQUAL(hs.empty(), true)
+
+  // a handle with an existing key (same map index and unique id, different intensity) is rejected
+  // and stays in the source set; the handle already in cf is unchanged
+  ConsensusFeature::HandleSetType dup;
+  FeatureHandle same_key = existing;
+  same_key.setIntensity(20.0f);
+  dup.insert(same_key);
+  TEST_EXCEPTION(Exception::InvalidValue, cf.insert(std::move(dup)))
+  TEST_EQUAL(cf.size(), 2)
+  TEST_EQUAL(cf.begin()->getIntensity(), 10.0f)
+  TEST_EQUAL(dup.size(), 1)
+  TEST_EQUAL(dup.begin()->getIntensity(), 20.0f)
+END_SECTION
+
 START_SECTION((void insert(UInt64 map_index, const Peak2D &element, UInt64 element_index)))
   ConsensusFeature cf;
   Peak2D el;
