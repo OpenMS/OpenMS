@@ -105,8 +105,8 @@ namespace Internal
         // if we have the last datapoint we break
         if ((resampled_begin + 1) == resampled_end) { break; }
 
-        const double raw_pos = raw_it->getPos();
-        const double raw_intensity = raw_it->getIntensity();
+        const auto raw_pos = raw_it->getPos(); // auto: keep the peak type's own precision
+        const auto raw_intensity = raw_it->getIntensity();
         const double dist_left = fabs(raw_pos - resampled_begin->getPos());
         const double dist_right = fabs(raw_pos - (resampled_begin + 1)->getPos());
         const double dist_sum = dist_left + dist_right;
