@@ -239,19 +239,9 @@ namespace OpenMS
     else
     {
       std::string ss = s;
-      std::vector<std::string> fields;
+      const bool has_params = StringUtils::hasSubstring(ss, "[");
 
-      if (!StringUtils::hasSubstring(ss, "[")) // no parameters
-      {
-        StringUtils::split(ss, ",", fields);
-        for (Size i = 0; i != fields.size(); ++i)
-        {
-          MzTabModification ms;
-          ms.fromCellString(fields[i]);
-          entries_.push_back(ms);
-        }
-      }
-      else
+      if (has_params)
       {
         // example string: 3|4[a,b,,v]|8[,,"blabla, [bla]",v],1|2|3[a,b,,v]-mod:123
         // we don't want to split at the , inside of [ ]  MzTabParameter brackets.
@@ -288,17 +278,21 @@ namespace OpenMS
             continue;
           }
         }
+      }
 
-        // now the split at comma is save
-        StringUtils::split(ss, ",", fields);
+      // now the split at comma is save
+      std::vector<std::string> fields;
+      StringUtils::split(ss, ",", fields);
 
-        for (Size i = 0; i != fields.size(); ++i)
+      for (std::string& field : fields)
+      {
+        if (has_params)
         {
-          StringUtils::substitute(fields[i], ((char)007), ','); // resubstitute comma after split
-          MzTabModification ms;
-          ms.fromCellString(fields[i]);
-          entries_.push_back(ms);
+          StringUtils::substitute(field, ((char)007), ','); // resubstitute comma after split
         }
+        MzTabModification ms;
+        ms.fromCellString(field);
+        entries_.push_back(std::move(ms));
       }
     }
   }
@@ -325,49 +319,115 @@ namespace OpenMS
     mz_tab_version.fromCellString(std::string("1.0.0"));
   }
 
-  // static method remapping the target/decoy column from an opt_ to a standardized column
-  static void remapTargetDecoyPSMAndPeptideSection_(std::vector<MzTabOptionalColumnEntry>& opt_entries)
+  namespace
   {
-    const std::string old_header("opt_global_target_decoy");
-    const std::string new_header("opt_global_cv_MS:1002217_decoy_peptide"); // for PRIDE
-    for (auto &opt_entry : opt_entries)
+    const std::string TARGET_DECOY_COLUMN = "opt_global_target_decoy";
+    // standardized target/decoy column names (for PRIDE)
+    const std::string PSM_DECOY_COLUMN = "opt_global_cv_MS:1002217_decoy_peptide";
+    const std::string PROTEIN_DECOY_COLUMN = "opt_global_cv_PRIDE:0000303_decoy_hit";
+    const std::string PEPTIDOFORM_COLUMN = "opt_global_cv_MS:1000889_peptidoform_sequence";
+
+    // remap the target/decoy column from an opt_ to the standardized column @p new_header
+    void remapTargetDecoy_(std::vector<MzTabOptionalColumnEntry>& opt_entries, const std::string& new_header)
     {
-      if (opt_entry.first == old_header || opt_entry.first == new_header)
+      for (auto& opt_entry : opt_entries)
       {
-	opt_entry.first = new_header;
-        const std::string &current_value = opt_entry.second.get();
-        if (current_value == "target" || current_value == "target+decoy")
+        if (opt_entry.first == TARGET_DECOY_COLUMN || opt_entry.first == new_header)
         {
-          opt_entry.second = MzTabString("0");
-        }
-        else if (current_value == "decoy")
-        {
-	  opt_entry.second = MzTabString("1");
+          opt_entry.first = new_header;
+          const std::string& current_value = opt_entry.second.get();
+          if (current_value == "target" || current_value == "target+decoy")
+          {
+            opt_entry.second = MzTabString("0");
+          }
+          else if (current_value == "decoy")
+          {
+            opt_entry.second = MzTabString("1");
+          }
         }
       }
     }
-  }
 
-  // static method remapping the target/decoy column from an opt_ to a standardized column
-  static void remapTargetDecoyProteinSection_(std::vector<MzTabOptionalColumnEntry>& opt_entries)
-  {
-    const std::string old_header("opt_global_target_decoy");
-    const std::string new_header("opt_global_cv_PRIDE:0000303_decoy_hit"); // for PRIDE
-    for (auto &opt_entry : opt_entries)
+    void remapTargetDecoyPSMAndPeptideSection_(std::vector<MzTabOptionalColumnEntry>& opt_entries)
     {
-      if (opt_entry.first == old_header || opt_entry.first == new_header)
+      remapTargetDecoy_(opt_entries, PSM_DECOY_COLUMN);
+    }
+
+    void remapTargetDecoyProteinSection_(std::vector<MzTabOptionalColumnEntry>& opt_entries)
+    {
+      remapTargetDecoy_(opt_entries, PROTEIN_DECOY_COLUMN);
+    }
+
+    // set every opt_ column named @p name to @p value
+    void setOptionalColumn_(std::vector<MzTabOptionalColumnEntry>& opt_entries, const std::string& name, const std::string& value)
+    {
+      for (auto& opt_entry : opt_entries)
       {
-	opt_entry.first = new_header;
-        const std::string &current_value = opt_entry.second.get();
-        if (current_value == "target" || current_value == "target+decoy")
+        if (opt_entry.first == name)
         {
-          opt_entry.second = MzTabString("0");
-        }
-        else if (current_value == "decoy")
-        {
-	  opt_entry.second = MzTabString("1");
+          opt_entry.second = MzTabString(value);
         }
       }
+    }
+
+    // prepend file:// if not there yet
+    std::string toFileURI_(const std::string& path)
+    {
+      return StringUtils::hasPrefix(path, "file://") ? path : "file://" + path;
+    }
+
+    // meta value keys of @p meta with spaces replaced by '_' (column names must not contain spaces)
+    void insertKeysWithUnderscores_(const MetaInfoInterface& meta, set<std::string>& keys)
+    {
+      vector<std::string> meta_keys;
+      meta.getKeys(meta_keys);
+      for (std::string& k : meta_keys)
+      {
+        keys.insert(StringUtils::substitute(k, ' ', '_'));
+      }
+    }
+
+    const PeptideIdentification& deref_(const PeptideIdentification& p) { return p; }
+    const PeptideIdentification& deref_(const PeptideIdentification* p) { return *p; }
+
+    // extract meta value keys of peptide identifications and their hits (spaces substituted with '_')
+    template <class PeptideIDRange>
+    void extractMetaValuesFromIDs_(const PeptideIDRange& curr_pep_ids,
+      set<std::string>& peptide_identification_user_value_keys,
+      set<std::string>& peptide_hit_user_value_keys)
+    {
+      for (const auto& p : curr_pep_ids)
+      {
+        const PeptideIdentification& pep_id = deref_(p);
+        insertKeysWithUnderscores_(pep_id, peptide_identification_user_value_keys);
+        for (const auto& hit : pep_id.getHits())
+        {
+          insertKeysWithUnderscores_(hit, peptide_hit_user_value_keys);
+        }
+      }
+    }
+
+    struct AssayArrays
+    {
+      const ProteinIdentification::ProteinGroup::FloatDataArray* abundances = nullptr;
+      const ProteinIdentification::ProteinGroup::IntegerDataArray* fraction_groups = nullptr;
+      const ProteinIdentification::ProteinGroup::IntegerDataArray* labels = nullptr;
+    };
+
+    // the three parallel assay-level arrays of a protein group (the last array of each name wins; nullptr if absent)
+    AssayArrays findAssayArrays_(const ProteinIdentification::ProteinGroup& group)
+    {
+      AssayArrays a;
+      for (const auto& array : group.getFloatDataArrays())
+      {
+        if (array.getName() == "fraction_group_level_abundance") { a.abundances = &array; }
+      }
+      for (const auto& array : group.getIntegerDataArrays())
+      {
+        if (array.getName() == "fraction_group_level_fraction_group") { a.fraction_groups = &array; }
+        else if (array.getName() == "fraction_group_level_label") { a.labels = &array; }
+      }
+      return a;
     }
   }
 
@@ -543,61 +603,32 @@ namespace OpenMS
       return;
     }
 
+    // pre/post
+    // from spec: Amino acid preceding the peptide (coming from the PSM) in the protein
+    // sequence. If unknown “null” MUST be used, if the peptide is N-terminal “-“
+    // MUST be used.
+    const auto flanking_aa = [](char aa, char terminal_aa) -> std::string
+    {
+      if (aa == PeptideEvidence::UNKNOWN_AA) { return "null"; }
+      if (aa == terminal_aa) { return "-"; }
+      return StringUtils::toStr(aa);
+    };
+    const auto position = [](Int pos) -> std::string
+    {
+      // counting in mzTab starts at 1
+      return pos == PeptideEvidence::UNKNOWN_POSITION ? std::string("null") : StringUtils::toStr(pos + 1);
+    };
+
     std::string pre, post, start, end, accession;
     for (Size i = 0; i != peptide_evidences.size(); ++i)
     {
       // get AABefore and AAAfter as well as start and end for all pep evidences
-
-      // pre/post
-      // from spec: Amino acid preceding the peptide (coming from the PSM) in the protein
-      // sequence. If unknown “null” MUST be used, if the peptide is N-terminal “-“
-      // MUST be used.
-      if (peptide_evidences[i].getAABefore() == PeptideEvidence::UNKNOWN_AA)
-      {
-        pre += "null";
-      }
-      else if (peptide_evidences[i].getAABefore() == PeptideEvidence::N_TERMINAL_AA)
-      {
-        pre += "-";
-      }
-      else
-      {
-        pre +=StringUtils::toStr(peptide_evidences[i].getAABefore());
-      }
-
-      if (peptide_evidences[i].getAAAfter() == PeptideEvidence::UNKNOWN_AA)
-      {
-        post += "null";
-      }
-      else if (peptide_evidences[i].getAAAfter() == PeptideEvidence::C_TERMINAL_AA)
-      {
-        post += "-";
-      }
-      else
-      {
-        post +=StringUtils::toStr(peptide_evidences[i].getAAAfter());
-      }
-
-      // start/end
-      if (peptide_evidences[i].getStart() == PeptideEvidence::UNKNOWN_POSITION)
-      {
-        start += "null";
-      }
-      else
-      {
-        start +=StringUtils::toStr(peptide_evidences[i].getStart() + 1); // counting in mzTab starts at 1
-      }
-
-      if (peptide_evidences[i].getEnd() == PeptideEvidence::UNKNOWN_POSITION)
-      {
-        end += "null";
-      }
-      else
-      {
-        end +=StringUtils::toStr(peptide_evidences[i].getEnd() + 1); // counting in mzTab starts at 1
-      }
-
-      accession += peptide_evidences[i].getProteinAccession();
+      const PeptideEvidence& pe = peptide_evidences[i];
+      pre += flanking_aa(pe.getAABefore(), PeptideEvidence::N_TERMINAL_AA);
+      post += flanking_aa(pe.getAAAfter(), PeptideEvidence::C_TERMINAL_AA);
+      start += position(pe.getStart());
+      end += position(pe.getEnd());
+      accession += pe.getProteinAccession();
 
       if (i < peptide_evidences.size() - 1) { pre += ','; post += ','; start += ','; end += ','; accession += ',';}
     }
@@ -685,36 +716,29 @@ namespace OpenMS
     return mods_mztab;
   }
 
+  namespace
+  {
+    // like MzTab::generateMzTabStringFromModifications, but reports @p none_searched_cell if no modifications were searched
+    map<Size, MzTabModificationMetaData> modificationsOrPlaceholder_(const vector<std::string>& mods, const std::string& none_searched_cell)
+    {
+      if (!mods.empty())
+      {
+        return MzTab::generateMzTabStringFromModifications(mods);
+      }
+      MzTabModificationMetaData mod_mtd;
+      mod_mtd.modification.fromCellString(none_searched_cell);
+      return {{1, mod_mtd}};
+    }
+  }
+
   map<Size, MzTabModificationMetaData> MzTab::generateMzTabStringFromVariableModifications(const vector<std::string>& mods)
   {
-    if (mods.empty())
-    {
-      map<Size, MzTabModificationMetaData> mods_mztab;
-      MzTabModificationMetaData mod_mtd;
-      mod_mtd.modification.fromCellString("[MS, MS:1002454, No variable modifications searched, ]");
-      mods_mztab.insert(make_pair(1, mod_mtd));
-      return mods_mztab;
-    }
-    else
-    {
-      return generateMzTabStringFromModifications(mods);
-    }
+    return modificationsOrPlaceholder_(mods, "[MS, MS:1002454, No variable modifications searched, ]");
   }
 
   map<Size, MzTabModificationMetaData> MzTab::generateMzTabStringFromFixedModifications(const vector<std::string>& mods)
   {
-    if (mods.empty())
-    {
-      map<Size, MzTabModificationMetaData> mods_mztab;
-      MzTabModificationMetaData mod_mtd;
-      mod_mtd.modification.fromCellString("[MS, MS:1002453, No fixed modifications searched, ]");
-      mods_mztab.insert(make_pair(1, mod_mtd));
-      return mods_mztab;
-    }
-    else
-    {
-      return generateMzTabStringFromModifications(mods);
-    }
+    return modificationsOrPlaceholder_(mods, "[MS, MS:1002453, No fixed modifications searched, ]");
   }
 
   MzTab MzTab::exportFeatureMapToMzTab(
@@ -753,10 +777,7 @@ namespace OpenMS
 
     if (!spectra_data.empty())
     {
-      // prepend file:// if not there yet
-      std::string m = spectra_data[0];
-      if (!StringUtils::hasPrefix(m, "file://")) {m =std::string("file://") + m; }
-      ms_run.location = MzTabString(m);
+      ms_run.location = MzTabString(toFileURI_(spectra_data[0]));
     }
     else
     {
@@ -831,7 +852,7 @@ namespace OpenMS
 
     // create opt_ column for peptide sequence containing modification
     MzTabOptionalColumnEntry opt_global_modified_sequence;
-    opt_global_modified_sequence.first = "opt_global_cv_MS:1000889_peptidoform_sequence";
+    opt_global_modified_sequence.first = PEPTIDOFORM_COLUMN;
     row.opt_.push_back(opt_global_modified_sequence);
 
     // create and fill opt_ columns for feature (peptide) user values
@@ -864,7 +885,7 @@ namespace OpenMS
 
     // create new peptide id object to assist in sorting
     PeptideIdentification new_pep_id = pep_ids[0];
-    new_pep_id.setHits(all_hits);
+    new_pep_id.setHits(std::move(all_hits));
     new_pep_id.sort();
 
     const PeptideHit& best_ph = new_pep_id.getHits()[0];
@@ -883,15 +904,7 @@ namespace OpenMS
     row.search_engine_score_ms_run[1][1] = MzTabDouble(best_ph.getScore());
 
     // find opt_global_modified_sequence in opt_ and set it to the OpenMS amino acid string (easier human readable than unimod accessions)
-    for (Size j = 0; j != row.opt_.size(); ++j)
-    {
-      MzTabOptionalColumnEntry& opt_entry = row.opt_[j];
-
-      if (opt_entry.first == "opt_global_cv_MS:1000889_peptidoform_sequence")
-      {
-        opt_entry.second = MzTabString(aas.toString());
-      }
-    }
+    setOptionalColumn_(row.opt_, PEPTIDOFORM_COLUMN, aas.toString());
 
     // create and fill opt_ columns for psm (PeptideHit) user values
     addMetaInfoToOptionalColumns(peptide_hit_user_value_keys, row.opt_,std::string("global"), best_ph);
@@ -927,45 +940,21 @@ namespace OpenMS
 
     // create opt_ column for peptide sequence containing modification
     MzTabOptionalColumnEntry opt_global_modified_sequence;
-    opt_global_modified_sequence.first = "opt_global_cv_MS:1000889_peptidoform_sequence";
+    opt_global_modified_sequence.first = PEPTIDOFORM_COLUMN;
     row.opt_.push_back(opt_global_modified_sequence);
 
-    // Defines how to consume user value keys for the upcoming keys
-    const auto addUserValueToRowBy = [&row](const function<void(const std::string &s, MzTabOptionalColumnEntry &entry)>& f) -> function<void(const std::string &key)>
-    {
-      return [f,&row](const std::string &user_value_key)
-        {
-          MzTabOptionalColumnEntry opt_entry;
-          opt_entry.first = "opt_global_" + user_value_key;
-          f(user_value_key, opt_entry);
-
-          // Use default column_header for target decoy
-          row.opt_.push_back(opt_entry);
-        };
-    };
-
-    // create opt_ columns for consensus map user values
-    for_each(consensus_feature_user_value_keys.begin(), consensus_feature_user_value_keys.end(),
-      addUserValueToRowBy([&c](const std::string &key, MzTabOptionalColumnEntry &opt_entry)
-        {
-          if (c.metaValueExists(key))
-          {
-            opt_entry.second = MzTabString(c.getMetaValue(key).toString());
-          }
-        })
-      );
+    // create opt_ columns for consensus map user values (the keys contain no spaces)
+    addMetaInfoToOptionalColumns(consensus_feature_user_value_keys, row.opt_, "global", c);
 
     // add optional columns for first peptide identification in consensus feature
-    for_each(peptide_identifications_user_value_keys.begin(), peptide_identifications_user_value_keys.end(),
-      addUserValueToRowBy([&c](const std::string &key, MzTabOptionalColumnEntry &opt_entry)
-        {
-          opt_entry.second = MzTabString(c.getMetaValue(key).toString());
-        })
-      );
+    // (note: filled from the consensus feature without an existence check, so missing values are empty, not null)
+    for (const std::string& key : peptide_identifications_user_value_keys)
+    {
+      row.opt_.emplace_back("opt_global_" + key, MzTabString(c.getMetaValue(key).toString()));
+    }
 
-    // create opt_ columns for psm (PeptideHit) user values
-    for_each(peptide_hit_user_value_keys.begin(), peptide_hit_user_value_keys.end(),
-      				addUserValueToRowBy([](const std::string&, MzTabOptionalColumnEntry&){}));
+    // create (null) opt_ columns for psm (PeptideHit) user values; filled below from the best hit
+    addMetaInfoToOptionalColumns(peptide_hit_user_value_keys, row.opt_, "global", MetaInfoInterface());
 
     row.mass_to_charge = MzTabDouble(c.getMZ());
     MzTabDoubleList rt_list;
@@ -1101,58 +1090,27 @@ namespace OpenMS
       // select accession of first peptide_evidence as representative ("leading") accession
       row.accession = peptide_evidences.empty() ? MzTabString() : MzTabString(peptide_evidences[0].getProteinAccession());
 
-      // fill opt_ columns based on best ID in the feature
-      vector<std::string> id_keys;
-      best_id.getKeys(id_keys);
-
-      for (Size k = 0; k != id_keys.size(); ++k)
+      // fill the opt_ columns of all meta values of @p meta (column names use '_' instead of spaces)
+      const auto fill_opt_columns = [&row](const MetaInfoInterface& meta)
       {
-        std::string mztabstyle_key = id_keys[k];
-        std::replace(mztabstyle_key.begin(), mztabstyle_key.end(), ' ', '_');
-
-        // find matching entry in opt_ (TODO: speed this up)
-        for (Size i = 0; i != row.opt_.size(); ++i)
+        vector<std::string> keys;
+        meta.getKeys(keys);
+        for (const std::string& key : keys)
         {
-          MzTabOptionalColumnEntry& opt_entry = row.opt_[i];
-
-          if (opt_entry.first ==std::string("opt_global_") + mztabstyle_key)
-          {
-            opt_entry.second = MzTabString(best_id.getMetaValue(id_keys[k]).toString());
-          }
+          std::string column = "opt_global_" + key;
+          std::replace(column.begin(), column.end(), ' ', '_');
+          setOptionalColumn_(row.opt_, column, meta.getMetaValue(key).toString());
         }
-      }
+      };
+
+      // fill opt_ columns based on best ID in the feature
+      fill_opt_columns(best_id);
 
       // find opt_global_modified_sequence in opt_ and set it to the OpenMS amino acid string (easier human readable than unimod accessions)
-      for (Size i = 0; i != row.opt_.size(); ++i)
-      {
-        MzTabOptionalColumnEntry& opt_entry = row.opt_[i];
-
-        if (opt_entry.first == "opt_global_cv_MS:1000889_peptidoform_sequence")
-        {
-          opt_entry.second = MzTabString(aas.toString());
-        }
-      }
+      setOptionalColumn_(row.opt_, PEPTIDOFORM_COLUMN, aas.toString());
 
       // fill opt_ column of psm
-      vector<std::string> ph_keys;
-      best_ph.getKeys(ph_keys);
-
-      for (Size k = 0; k != ph_keys.size(); ++k)
-      {
-        std::string mztabstyle_key = ph_keys[k];
-        std::replace(mztabstyle_key.begin(), mztabstyle_key.end(), ' ', '_');
-
-        // find matching entry in opt_ (TODO: speed this up)
-        for (Size i = 0; i != row.opt_.size(); ++i)
-        {
-          MzTabOptionalColumnEntry& opt_entry = row.opt_[i];
-
-          if (opt_entry.first ==std::string("opt_global_") + mztabstyle_key)
-          {
-            opt_entry.second = MzTabString(best_ph.getMetaValue(ph_keys[k]).toString());
-          }
-        }
-      }
+      fill_opt_columns(best_ph);
 
       // get msrun indices for each ID and insert best search_engine_score for this run
       // for the best run we also annotate the spectra_ref (since it is not designed to be a list)
@@ -1371,7 +1329,7 @@ namespace OpenMS
 
     // add opt_global_modified_sequence in opt_ and set it to the OpenMS amino acid string (easier human readable than unimod accessions)
     MzTabOptionalColumnEntry opt_entry;
-    opt_entry.first = "opt_global_cv_MS:1000889_peptidoform_sequence";
+    opt_entry.first = PEPTIDOFORM_COLUMN;
     opt_entry.second = MzTabString(aas.toString());
     row.opt_.push_back(opt_entry);
 
@@ -1405,18 +1363,7 @@ namespace OpenMS
     size_t quant_study_variables(0);
     for (const auto& p : pid.getIndistinguishableProteins())
     {
-      const ProteinIdentification::ProteinGroup::FloatDataArray* assay_abundances = nullptr;
-      const ProteinIdentification::ProteinGroup::IntegerDataArray* fraction_groups = nullptr;
-      const ProteinIdentification::ProteinGroup::IntegerDataArray* labels = nullptr;
-      for (const auto& array : p.getFloatDataArrays())
-      {
-        if (array.getName() == "fraction_group_level_abundance") { assay_abundances = &array; }
-      }
-      for (const auto& array : p.getIntegerDataArrays())
-      {
-        if (array.getName() == "fraction_group_level_fraction_group") { fraction_groups = &array; }
-        else if (array.getName() == "fraction_group_level_label") { labels = &array; }
-      }
+      const auto [assay_abundances, fraction_groups, labels] = findAssayArrays_(p);
 
       // The three parallel assay arrays are the explicit quantified-group marker. Their
       // abundance count is only used as a non-zero gate by the callers; the consensus-map
@@ -1645,17 +1592,13 @@ namespace OpenMS
 
     MzTabStringList ambiguity_members;
     ambiguity_members.setSeparator(',');
-    vector<MzTabString> entries;
-    for (Size j = 0; j != group.accessions.size() ; ++j)
+    // set accession and description to first element of group
+    if (!group.accessions.empty())
     {
-      // set accession and description to first element of group
-      if (j == 0)
-      {
-        protein_row.accession = MzTabString(group.accessions[j]);
-        // protein_row.description  // TODO: how to set description? information not contained in group
-      }
-      entries.emplace_back(group.accessions[j]);
+      protein_row.accession = MzTabString(group.accessions.front());
+      // protein_row.description  // TODO: how to set description? information not contained in group
     }
+    const vector<MzTabString> entries(group.accessions.begin(), group.accessions.end());
     ambiguity_members.set(entries);
     protein_row.ambiguity_members = ambiguity_members; // Alternative protein identifications.
     protein_row.best_search_engine_score[1] = MzTabDouble(group.probability);
@@ -1694,17 +1637,13 @@ namespace OpenMS
     // column: accession and ambiguity_members
     MzTabStringList ambiguity_members;
     ambiguity_members.setSeparator(',');
-    vector<MzTabString> entries;
 
     // set accession and description to first element of group
     protein_row.accession = MzTabString(leader_protein.getAccession());
 
     // TODO: check with standard if it is important to also place leader at first position
     //       (because order in set and vector may differ)
-    for (Size j = 0; j != group.accessions.size() ; ++j)
-    {
-      entries.emplace_back(group.accessions[j]);
-    }
+    const vector<MzTabString> entries(group.accessions.begin(), group.accessions.end());
     ambiguity_members.set(entries);
     protein_row.ambiguity_members = ambiguity_members; // set of indistinguishable proteins
 
@@ -1788,32 +1727,19 @@ namespace OpenMS
     }
     protein_row.modifications = modifications;
 
-    if (leader_protein.metaValueExists("num_psms_ms_run"))
+    // per-MS-run counts stored as IntList meta values (mzTab ms_run indices are one-based)
+    const auto copy_ms_run_counts = [&leader_protein](const std::string& key, std::map<Size, MzTabInteger>& counts)
     {
-      const IntList& il = leader_protein.getMetaValue("num_psms_ms_run").toIntList();
+      if (!leader_protein.metaValueExists(key)) { return; }
+      const IntList il = leader_protein.getMetaValue(key).toIntList();
       for (Size ili = 0; ili != il.size(); ++ili)
       {
-        protein_row.num_psms_ms_run[ili+1] = MzTabInteger(il[ili]);
+        counts[ili + 1] = MzTabInteger(il[ili]);
       }
-    }
-
-    if (leader_protein.metaValueExists("num_peptides_distinct_ms_run"))
-    {
-      const IntList& il = leader_protein.getMetaValue("num_peptides_distinct_ms_run").toIntList();
-      for (Size ili = 0; ili != il.size(); ++ili)
-      {
-        protein_row.num_peptides_distinct_ms_run[ili+1] = MzTabInteger(il[ili]);
-      }
-    }
-
-    if (leader_protein.metaValueExists("num_peptides_unique_ms_run"))
-    {
-      const IntList& il = leader_protein.getMetaValue("num_peptides_unique_ms_run").toIntList();
-      for (Size ili = 0; ili != il.size(); ++ili)
-      {
-        protein_row.num_peptides_unique_ms_run[ili+1] = MzTabInteger(il[ili]);
-      }
-    }
+    };
+    copy_ms_run_counts("num_psms_ms_run", protein_row.num_psms_ms_run);
+    copy_ms_run_counts("num_peptides_distinct_ms_run", protein_row.num_peptides_distinct_ms_run);
+    copy_ms_run_counts("num_peptides_unique_ms_run", protein_row.num_peptides_unique_ms_run);
 
 /*
 TODO:
@@ -1836,29 +1762,7 @@ Not sure how to handle these:
       const vector<pair<UInt, UInt>>& assay_keys,
       const vector<vector<Size>>& study_variable_to_assays)
     {
-      const auto& float_arrays = group.getFloatDataArrays();
-
-      const ProteinIdentification::ProteinGroup::FloatDataArray* assay_abundances = nullptr;
-      const ProteinIdentification::ProteinGroup::IntegerDataArray* fraction_groups = nullptr;
-      const ProteinIdentification::ProteinGroup::IntegerDataArray* labels = nullptr;
-      for (const auto& array : float_arrays)
-      {
-        if (array.getName() == "fraction_group_level_abundance")
-        {
-          assay_abundances = &array;
-        }
-      }
-      for (const auto& array : group.getIntegerDataArrays())
-      {
-        if (array.getName() == "fraction_group_level_fraction_group")
-        {
-          fraction_groups = &array;
-        }
-        else if (array.getName() == "fraction_group_level_label")
-        {
-          labels = &array;
-        }
-      }
+      const auto [assay_abundances, fraction_groups, labels] = findAssayArrays_(group);
 
       const bool any_assay_array = assay_abundances != nullptr || fraction_groups != nullptr || labels != nullptr;
       if (!any_assay_array)
@@ -1992,9 +1896,7 @@ Not sure how to handle these:
     for (const auto& r2f : msrunindex_2_msfilename)
     {
       MzTabMSRunMetaData ms_run;
-      std::string m = r2f.second;
-      if (!StringUtils::hasPrefix(m, "file://")) m =std::string("file://") + m;
-      ms_run.location = MzTabString(m);
+      ms_run.location = MzTabString(toFileURI_(r2f.second));
       meta_data.ms_run[r2f.first] = ms_run;
     }
   }
@@ -2098,37 +2000,39 @@ Not sure how to handle these:
     // Print unique search engines as collected in the input map (globally with first setting encountered)
     for (auto const & name_ver_score_to_runs : search_engine_to_runs)
     {
+      const std::string& se_name = get<0>(name_ver_score_to_runs.first);
+      const std::string& se_version = get<1>(name_ver_score_to_runs.first);
       MzTabSoftwareMetaData sesoftwaremd;
       MzTabParameter sesoftware;
       //TODO decide if we should use the original search engine ontology entries or the TOPPAdapter entries
-      if (get<0>(name_ver_score_to_runs.first) == "Comet")
+      if (se_name == "Comet")
       {
-        sesoftware.fromCellString("[MS,MS:1002251,Comet," + get<1>(name_ver_score_to_runs.first) + "]");
+        sesoftware.fromCellString("[MS,MS:1002251,Comet," + se_version + "]");
       }
-      else if (get<0>(name_ver_score_to_runs.first) == "Percolator")
+      else if (se_name == "Percolator")
       {
-        sesoftware.fromCellString("[MS,MS:1001490,Percolator," + get<1>(name_ver_score_to_runs.first) + "]");
+        sesoftware.fromCellString("[MS,MS:1001490,Percolator," + se_version + "]");
       }
-      else if (get<0>(name_ver_score_to_runs.first) == "MS-GF+" || get<0>(name_ver_score_to_runs.first) == "MSGFPlus")
+      else if (se_name == "MS-GF+" || se_name == "MSGFPlus")
       {
-        sesoftware.fromCellString("[MS,MS:1002048,MS-GF+," + get<1>(name_ver_score_to_runs.first) + "]");
+        sesoftware.fromCellString("[MS,MS:1002048,MS-GF+," + se_version + "]");
       }
-      else if (get<0>(name_ver_score_to_runs.first) == "XTandem")
+      else if (se_name == "XTandem")
       {
-        sesoftware.fromCellString("[MS,MS:1001476,X!Tandem," + get<1>(name_ver_score_to_runs.first) + "]");
+        sesoftware.fromCellString("[MS,MS:1001476,X!Tandem," + se_version + "]");
       }
-      else if (StringUtils::hasSubstring(get<0>(name_ver_score_to_runs.first), "ConsensusID"))
+      else if (StringUtils::hasSubstring(se_name, "ConsensusID"))
       {
-        sesoftware.fromCellString("[MS,MS:1002188,TOPP ConsensusID," + get<1>(name_ver_score_to_runs.first) + "]");
+        sesoftware.fromCellString("[MS,MS:1002188,TOPP ConsensusID," + se_version + "]");
       }
       else
       {
-        sesoftware.fromCellString("[,," + get<0>(name_ver_score_to_runs.first) + "," + get<1>(name_ver_score_to_runs.first) + "]");
+        sesoftware.fromCellString("[,," + se_name + "," + se_version + "]");
       }
       sesoftwaremd.software = sesoftware;
 
       Size cnt2(1);
-      for (auto const & sesetting : search_engine_to_settings.at(get<0>(name_ver_score_to_runs.first)))
+      for (auto const & sesetting : search_engine_to_settings.at(se_name))
       {
         sesoftwaremd.setting[cnt2] = MzTabString(sesetting.first + ":" + (!sesetting.second.empty() ? sesetting.second : "null"));
         cnt2++;
@@ -2233,198 +2137,150 @@ Not sure how to handle these:
     return p;
   }
 
-  MzTab::IDMzTabStream::IDMzTabStream(
-    const std::vector<const ProteinIdentification*>& prot_ids,
-    const std::vector<const PeptideIdentification*>& peptide_ids,
-    const std::string& filename,
-    bool first_run_inference_only,
-    bool export_empty_pep_ids,
-    bool export_all_psms,
-    const std::string& title):
-      prot_ids_(prot_ids),
-      peptide_ids_(peptide_ids),
-      filename_(filename),
-      export_empty_pep_ids_(export_empty_pep_ids),
-      export_all_psms_(export_all_psms)
-  {
-    ////////////////////////////////////////////////
-    // create some lookup structures and precalculate some values
-    idrunid_2_idrunindex_ = MzTab::mapIDRunIdentifier2IDRunIndex_(prot_ids_);
-    // every peptide identification needs its protein identification run
-    for (const PeptideIdentification* pep : peptide_ids_)
-    {
-      if (!idrunid_2_idrunindex_.contains(pep->getIdentifier()))
-      {
-        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, ProteinRunReferences::missingRunMessage(pep->getIdentifier()));
-      }
-    }
-
-    bool has_inference_data = prot_ids_.empty() ? false : prot_ids_[0]->hasInferenceData();
-
-    first_run_inference_ = has_inference_data && first_run_inference_only;
-    if (first_run_inference_)
-    {
-      OPENMS_LOG_INFO << "MzTab: Inference data provided. Considering first run only for inference data." << std::endl;
-    }
-
-    // The first run is left out of the MS run and search engine mappings only if no exported PSM refers to it.
-    // Otherwise it is a search run as well (e.g. a single run with search and inference results),
-    // and its PSMs need its MS files and search engine.
-    const bool skip_first_run = first_run_inference_ && std::none_of(peptide_ids_.begin(), peptide_ids_.end(),
-      [this](const PeptideIdentification* pep)
-      {
-        return (export_empty_pep_ids_ || !pep->getHits().empty()) && pep->getIdentifier() == prot_ids_[0]->getIdentifier();
-      });
-
-    map<std::string, size_t> msfilename_2_msrunindex;
-    map<size_t, std::string> msrunindex_2_msfilename;
-    MzTab::mapBetweenMSFileNameAndMSRunIndex_(prot_ids_, skip_first_run, msfilename_2_msrunindex, msrunindex_2_msfilename);
-
-    // MS runs of a peptide identification object is stored in
-    // the protein identification object with the same "identifier".
-    // Thus, we build a map from psm_idx->run_index (aka index of PeptideHit -> run index)
-    MzTab::mapIDRunFileIndex2MSFileIndex_(prot_ids_, msfilename_2_msrunindex, skip_first_run, map_id_run_fileidx_2_msfileidx_);
-
-    // collect variable and fixed modifications from different runs
-    StringList var_mods;
-    MzTab::getSearchModifications_(prot_ids_, var_mods, fixed_mods_);
-
-    // Determine search engines used in the different MS runs.
-    map<tuple<std::string, std::string, std::string>, set<Size>> search_engine_to_runs;
-    map<std::string, vector<pair<std::string, std::string>>> search_engine_to_settings;
-
-    // search engine and version <-> MS runs index
-    MzTab::mapBetweenRunAndSearchEngines_(
-      prot_ids_,
-      peptide_ids_,
-      skip_first_run,
-      search_engine_to_runs,
-      run_to_search_engines_,
-      run_to_search_engines_settings_,
-      search_engine_to_settings);
-
-    ///////////////////////////////////////
-    // create column names from meta values
-    MzTab::getIdentificationMetaValues_(
-      prot_ids, 
-      peptide_ids_,
-      protein_hit_user_value_keys_,
-      peptide_id_user_value_keys_,
-      peptide_hit_user_value_keys_);
-
-    // determine nativeID format
-    MzTabParameter msrun_spectrum_identifier_type = MzTab::getMSRunSpectrumIdentifierType_(peptide_ids);      
-
-    // filter out redundant meta values
-    protein_hit_user_value_keys_.erase("Description"); // already used in Description column
-
-    // construct optional column names
-    for (const auto& k : protein_hit_user_value_keys_) prt_optional_column_names_.emplace_back("opt_global_" + k);
-    for (const auto& k : peptide_id_user_value_keys_) psm_optional_column_names_.emplace_back("opt_global_" + k);
-    for (const auto& k : peptide_hit_user_value_keys_) psm_optional_column_names_.emplace_back("opt_global_" + k);
-    
-    // rename some of them to be compatible with PRIDE
-    std::replace(prt_optional_column_names_.begin(), prt_optional_column_names_.end(),std::string("opt_global_target_decoy"),std::string("opt_global_cv_PRIDE:0000303_decoy_hit")); // for PRIDE
-    prt_optional_column_names_.emplace_back("opt_global_result_type");
-    std::replace(psm_optional_column_names_.begin(), psm_optional_column_names_.end(),std::string("opt_global_target_decoy"),std::string("opt_global_cv_MS:1002217_decoy_peptide")); // for PRIDE
-    psm_optional_column_names_.emplace_back("opt_global_cv_MS:1000889_peptidoform_sequence");
- 
-    ///////////////////////////////////////////////////////////////////////
-    // Export protein/-group quantifications (stored as meta value in protein IDs)
-    // In this case, the first run is only for inference, get peptide info from the rest of the runs.
-
-
-    // Check if abundances are annotated to the ind. protein groups
-    // if so, we will output the abundances as in a quantification file
-    // TODO: we currently assume groups are only in the first run, if at all
-    //  if we add a field to an ProtIDRun to specify to which condition it belongs,
-    //  a vector of ProtIDRuns can potentially hold multiple groupings with quants
-    quant_study_variables_ = prot_ids_.empty() ? 0 : getQuantStudyVariables_(*prot_ids_[0]);
-
-    // export PSMs of peptide identifications
-    MzTab mztab;
-
-    // mandatory meta values
-    meta_data_.mz_tab_type = MzTabString("Identification");
-    meta_data_.mz_tab_mode = MzTabString("Summary");
-    meta_data_.description = MzTabString("OpenMS export from ID data");
-    meta_data_.title = MzTabString(title);
-
-    meta_data_.variable_mod = generateMzTabStringFromModifications(var_mods);
-    meta_data_.fixed_mod = generateMzTabStringFromModifications(fixed_mods_);
-
-    MzTabSoftwareMetaData sw;
-    sw.software.fromCellString("[MS,MS:1000752,TOPP software," + VersionInfo::getVersion() + "]");
-    meta_data_.software[std::max<size_t>(1u, meta_data_.software.size()+1)] = sw;
-
-    if (!prot_ids_.empty())
-    {
-      // add filenames to the MSRuns in the metadata section
-      MzTab::addMSRunMetaData_(msrunindex_2_msfilename, meta_data_);
-
-      // add search settings to software meta data
-      MzTab::addSearchMetaData_(
-          prot_ids_,
-          search_engine_to_runs,
-          search_engine_to_settings,
-          meta_data_,
-          first_run_inference_);
-
-      // trim db name for rows (full name already stored in meta data)
-      const ProteinIdentification::SearchParameters & sp = prot_ids_[0]->getSearchParameters();
-      std::string db_basename = File::basename(sp.db);
-      db_ = MzTabString(FileHandler::stripExtension(db_basename));
-      db_version_ = sp.db_version.empty() ? MzTabString() : MzTabString(sp.db_version);
-    }
-
-    // condense consecutive unique MS runs to get the different MS files
-    auto it = std::unique(ms_runs_.begin(), ms_runs_.end());
-    ms_runs_.resize(std::distance(ms_runs_.begin(), it));
-    // TODO according to the mzTab standard an MS run can or should be multiple files, when they are coming from
-    //  a pre-fractionated sample -> this sounds more like our fraction groups ?!
-
-    // set run meta data
-    Size run_index{1};
-    for (std::string m : ms_runs_)
-    {
-      MzTabMSRunMetaData mztab_run_metadata;
-      mztab_run_metadata.format.fromCellString("[MS,MS:1000584,mzML file,]");
-      mztab_run_metadata.id_format = msrun_spectrum_identifier_type;
-
-      // prepend file:// if not there yet
-      if (!StringUtils::hasPrefix(m, "file://")) {m =std::string("file://") + m; }
-
-      mztab_run_metadata.location = MzTabString(m);
-
-      meta_data_.ms_run[run_index] = mztab_run_metadata;
-      OPENMS_LOG_DEBUG << "Adding MS run for file: " << m << endl;
-      ++run_index;
-    }
-  }
-
-  const MzTabMetaData& MzTab::IDMzTabStream::getMetaData() const
-  { 
-    return meta_data_; 
-  }
-
-  const vector<std::string>& MzTab::IDMzTabStream::getProteinOptionalColumnNames() const
-  {
-    return prt_optional_column_names_;
-  }
-
-  const vector<std::string>& MzTab::IDMzTabStream::getPeptideOptionalColumnNames() const
-  {
-    return pep_optional_column_names_;
-  }
-
-  const vector<std::string>& MzTab::IDMzTabStream::getPSMOptionalColumnNames() const
-  {
-    return psm_optional_column_names_;
-  }
-
   /// Implementation details shared by MzTab::IDMzTabStream and MzTab::CMMzTabStream (friend of both).
   struct Internal::MzTabStreamHelper
   {
+    /// Results of initRunMappings() that the stream constructors only need while building the meta data
+    struct RunMappings
+    {
+      std::map<size_t, std::string> msrunindex_2_msfilename;
+      std::map<std::tuple<std::string, std::string, std::string>, std::set<Size>> search_engine_to_runs;
+      std::map<std::string, std::vector<std::pair<std::string, std::string>>> search_engine_to_settings;
+      StringList var_mods;
+    };
+
+    /**
+      @brief Builds the run lookup structures of a stream (requires s.idrunid_2_idrunindex_).
+
+      Sets s.first_run_inference_, s.map_id_run_fileidx_2_msfileidx_, s.fixed_mods_, s.run_to_search_engines_
+      and s.run_to_search_engines_settings_.
+    */
+    template <class Stream>
+    static RunMappings initRunMappings(Stream& s, bool first_run_inference_only)
+    {
+      RunMappings m;
+      const bool has_inference_data = !s.prot_ids_.empty() && s.prot_ids_[0]->hasInferenceData();
+
+      s.first_run_inference_ = has_inference_data && first_run_inference_only;
+      if (s.first_run_inference_)
+      {
+        OPENMS_LOG_INFO << "MzTab: Inference data provided. Considering first run only for inference data." << std::endl;
+      }
+
+      // The first run is left out of the MS run and search engine mappings only if no exported PSM refers to it.
+      // Otherwise it is a search run as well (e.g. a single run with search and inference results),
+      // and its PSMs need its MS files and search engine.
+      const bool skip_first_run = s.first_run_inference_ && std::none_of(s.peptide_ids_.begin(), s.peptide_ids_.end(),
+        [&s](const PeptideIdentification* pep)
+        {
+          return (s.export_empty_pep_ids_ || !pep->getHits().empty()) && pep->getIdentifier() == s.prot_ids_[0]->getIdentifier();
+        });
+
+      std::map<std::string, size_t> msfilename_2_msrunindex;
+      MzTab::mapBetweenMSFileNameAndMSRunIndex_(s.prot_ids_, skip_first_run, msfilename_2_msrunindex, m.msrunindex_2_msfilename);
+
+      // MS runs of a peptide identification object is stored in
+      // the protein identification object with the same "identifier".
+      // Thus, we build a map from psm_idx->run_index (aka index of PeptideHit -> run index)
+      MzTab::mapIDRunFileIndex2MSFileIndex_(s.prot_ids_, msfilename_2_msrunindex, skip_first_run, s.map_id_run_fileidx_2_msfileidx_);
+
+      // collect variable and fixed modifications from different runs
+      MzTab::getSearchModifications_(s.prot_ids_, m.var_mods, s.fixed_mods_);
+
+      // Determine search engines used in the different MS runs.
+      // search engine and version <-> MS runs index
+      MzTab::mapBetweenRunAndSearchEngines_(
+        s.prot_ids_,
+        s.peptide_ids_,
+        skip_first_run,
+        m.search_engine_to_runs,
+        s.run_to_search_engines_,
+        s.run_to_search_engines_settings_,
+        m.search_engine_to_settings);
+      return m;
+    }
+
+    /// Fills the meta data shared by both streams (mandatory values, modifications, software, MS runs and search settings) and s.db_/s.db_version_
+    template <class Stream>
+    static void addCommonMetaData(Stream& s, const RunMappings& m, const std::string& type, const std::string& description)
+    {
+      // Check if abundances are annotated to the ind. protein groups
+      // if so, we will output the abundances as in a quantification file
+      // TODO: we currently assume groups are only in the first run, if at all
+      //  if we add a field to an ProtIDRun to specify to which condition it belongs,
+      //  a vector of ProtIDRuns can potentially hold multiple groupings with quants
+      s.quant_study_variables_ = s.prot_ids_.empty() ? 0 : MzTab::getQuantStudyVariables_(*s.prot_ids_[0]);
+
+      // mandatory meta values
+      s.meta_data_.mz_tab_type = MzTabString(type);
+      s.meta_data_.mz_tab_mode = MzTabString("Summary");
+      s.meta_data_.description = MzTabString(description);
+
+      s.meta_data_.variable_mod = MzTab::generateMzTabStringFromModifications(m.var_mods);
+      s.meta_data_.fixed_mod = MzTab::generateMzTabStringFromModifications(s.fixed_mods_);
+
+      MzTabSoftwareMetaData sw;
+      sw.software.fromCellString("[MS,MS:1000752,TOPP software," + VersionInfo::getVersion() + "]");
+      s.meta_data_.software[std::max<size_t>(1u, s.meta_data_.software.size()+1)] = sw;
+
+      if (s.prot_ids_.empty()) { return; }
+
+      // add filenames to the MSRuns in the metadata section
+      MzTab::addMSRunMetaData_(m.msrunindex_2_msfilename, s.meta_data_);
+
+      // add search settings to software meta data
+      MzTab::addSearchMetaData_(
+          s.prot_ids_,
+          m.search_engine_to_runs,
+          m.search_engine_to_settings,
+          s.meta_data_,
+          s.first_run_inference_);
+
+      // trim db name for rows (full name already stored in meta data)
+      const ProteinIdentification::SearchParameters & sp = s.prot_ids_[0]->getSearchParameters();
+      s.db_ = MzTabString(FileHandler::stripExtension(File::basename(sp.db)));
+      s.db_version_ = sp.db_version.empty() ? MzTabString() : MzTabString(sp.db_version);
+    }
+
+    /// The PSM row stream of both streams; @p pep_idx is the stream's cursor into s.peptide_ids_
+    template <class Stream>
+    static bool nextPSMRow(Stream& s, size_t& pep_idx, MzTabPSMSectionRow& row)
+    {
+      if (pep_idx >= s.peptide_ids_.size())
+      {
+        return false;
+      }
+      const PeptideIdentification* pid = s.peptide_ids_[pep_idx];
+
+      auto psm_row = MzTab::PSMSectionRowFromPeptideID_(
+          *pid,
+          s.prot_ids_,
+          s.idrunid_2_idrunindex_,
+          s.map_id_run_fileidx_2_msfileidx_,
+          s.run_to_search_engines_,
+          s.current_psm_idx_,
+          s.psm_id_,
+          s.db_,
+          s.db_version_,
+          s.export_empty_pep_ids_,
+          s.export_all_psms_);
+
+      if (!s.export_all_psms_ || s.current_psm_idx_ + 1 >= pid->getHits().size())
+      {
+        ++pep_idx;
+        s.current_psm_idx_ = 0;
+      }
+      else
+      {
+        ++s.current_psm_idx_;
+      }
+      ++s.psm_id_; //global psm id "counter"
+
+      // an empty row if the peptide identification was skipped
+      row = psm_row ? std::move(*psm_row) : MzTabPSMSectionRow();
+      return true;
+    }
+
     /**
       @brief The PRT row state machine of the streams: writes 1. all proteins, 2. all general groups and
       3. all indistinguishable groups of each protein identification run.
@@ -2447,14 +2303,16 @@ state0:
 
       // We only report quantitative data for indistinguishable groups (which may be composed of single proteins).
       // We skip the more extensive reporting of general groups with complex shared peptide relations.
-      const std::vector<ProteinIdentification::ProteinGroup>& protein_groups2 = s.quant_study_variables_ == 0 ? pid.getProteinGroups() : std::vector<ProteinIdentification::ProteinGroup>();
+      // (both branches are lvalues, so the groups are not copied on every call)
+      static const std::vector<ProteinIdentification::ProteinGroup> no_groups;
+      const std::vector<ProteinIdentification::ProteinGroup>& protein_groups2 = s.quant_study_variables_ == 0 ? pid.getProteinGroups() : no_groups;
       const std::vector<ProteinIdentification::ProteinGroup>& indist_groups2 = pid.getIndistinguishableProteins();
 
       if (s.prt_hit_id_ == 0 && s.PRT_STATE_ == 0) 
       { // Processing new protein identification run?
         // Map (indist.)protein groups to their protein hits (by index) in this run.
+        // (only the indistinguishable groups need the mapping; pg2prot_ is unused)
         s.ind2prot_ = MzTab::mapGroupsToProteins_(pid.getIndistinguishableProteins(), protein_hits);
-        s.pg2prot_ = MzTab::mapGroupsToProteins_(pid.getProteinGroups(), protein_hits);
       }
 
       if (s.PRT_STATE_ == 0) // write protein hits
@@ -2527,6 +2385,85 @@ state0:
     }
   };
 
+  MzTab::IDMzTabStream::IDMzTabStream(
+    const std::vector<const ProteinIdentification*>& prot_ids,
+    const std::vector<const PeptideIdentification*>& peptide_ids,
+    const std::string& filename,
+    bool first_run_inference_only,
+    bool export_empty_pep_ids,
+    bool export_all_psms,
+    const std::string& title):
+      prot_ids_(prot_ids),
+      peptide_ids_(peptide_ids),
+      filename_(filename),
+      export_empty_pep_ids_(export_empty_pep_ids),
+      export_all_psms_(export_all_psms)
+  {
+    ////////////////////////////////////////////////
+    // create some lookup structures and precalculate some values
+    idrunid_2_idrunindex_ = MzTab::mapIDRunIdentifier2IDRunIndex_(prot_ids_);
+    // every peptide identification needs its protein identification run
+    for (const PeptideIdentification* pep : peptide_ids_)
+    {
+      if (!idrunid_2_idrunindex_.contains(pep->getIdentifier()))
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, ProteinRunReferences::missingRunMessage(pep->getIdentifier()));
+      }
+    }
+
+    const auto run_mappings = Internal::MzTabStreamHelper::initRunMappings(*this, first_run_inference_only);
+
+    ///////////////////////////////////////
+    // create column names from meta values
+    MzTab::getIdentificationMetaValues_(
+      prot_ids, 
+      peptide_ids_,
+      protein_hit_user_value_keys_,
+      peptide_id_user_value_keys_,
+      peptide_hit_user_value_keys_);
+
+    // filter out redundant meta values
+    protein_hit_user_value_keys_.erase("Description"); // already used in Description column
+
+    // construct optional column names
+    for (const auto& k : protein_hit_user_value_keys_) prt_optional_column_names_.emplace_back("opt_global_" + k);
+    for (const auto& k : peptide_id_user_value_keys_) psm_optional_column_names_.emplace_back("opt_global_" + k);
+    for (const auto& k : peptide_hit_user_value_keys_) psm_optional_column_names_.emplace_back("opt_global_" + k);
+    
+    // rename some of them to be compatible with PRIDE
+    std::replace(prt_optional_column_names_.begin(), prt_optional_column_names_.end(), TARGET_DECOY_COLUMN, PROTEIN_DECOY_COLUMN);
+    prt_optional_column_names_.emplace_back("opt_global_result_type");
+    std::replace(psm_optional_column_names_.begin(), psm_optional_column_names_.end(), TARGET_DECOY_COLUMN, PSM_DECOY_COLUMN);
+    psm_optional_column_names_.emplace_back(PEPTIDOFORM_COLUMN);
+ 
+    ///////////////////////////////////////////////////////////////////////
+    // Export protein/-group quantifications (stored as meta value in protein IDs)
+    // In this case, the first run is only for inference, get peptide info from the rest of the runs.
+    Internal::MzTabStreamHelper::addCommonMetaData(*this, run_mappings, "Identification", "OpenMS export from ID data");
+    meta_data_.title = MzTabString(title);
+    // note: ms_runs_ stays empty for ID data; the MS runs are taken from the protein identifications (addMSRunMetaData_)
+  }
+
+  const MzTabMetaData& MzTab::IDMzTabStream::getMetaData() const
+  { 
+    return meta_data_; 
+  }
+
+  const vector<std::string>& MzTab::IDMzTabStream::getProteinOptionalColumnNames() const
+  {
+    return prt_optional_column_names_;
+  }
+
+  const vector<std::string>& MzTab::IDMzTabStream::getPeptideOptionalColumnNames() const
+  {
+    return pep_optional_column_names_;
+  }
+
+  const vector<std::string>& MzTab::IDMzTabStream::getPSMOptionalColumnNames() const
+  {
+    return psm_optional_column_names_;
+  }
+
   bool MzTab::IDMzTabStream::nextPRTRow(MzTabProteinSectionRow& row)
   {
     return Internal::MzTabStreamHelper::nextPRTRow(*this, row,
@@ -2540,45 +2477,7 @@ state0:
 
   bool MzTab::IDMzTabStream::nextPSMRow(MzTabPSMSectionRow& row)
   {
-    if (pep_id_ >= peptide_ids_.size()) 
-    {
-      return false;
-    }
-    const PeptideIdentification* pid = peptide_ids_[pep_id_];
-
-    auto psm_row = MzTab::PSMSectionRowFromPeptideID_(
-        *pid,
-        prot_ids_,
-        idrunid_2_idrunindex_,
-        map_id_run_fileidx_2_msfileidx_,
-        run_to_search_engines_,
-        current_psm_idx_,
-        psm_id_,
-        db_,
-        db_version_,
-        export_empty_pep_ids_,
-        export_all_psms_);
-
-    if (!export_all_psms_ || current_psm_idx_ + 1 >= pid->getHits().size())
-    {
-      ++pep_id_;
-      current_psm_idx_ = 0;
-    }
-    else
-    {
-      ++current_psm_idx_;
-    }
-    ++psm_id_; //global psm id "counter"
-
-    if (psm_row) // valid row?
-    {
-      row = *psm_row;
-    }
-    else
-    {
-      row = MzTabPSMSectionRow();
-    }
-    return true;
+    return Internal::MzTabStreamHelper::nextPSMRow(*this, pep_id_, row);
   }
 
   MzTab MzTab::exportIdentificationsToMzTab(
@@ -2631,62 +2530,38 @@ state0:
       localization_score.fromCellString("[MS,MS:1002380,false localization rate," + StringUtils::toStr(pep_hit.getMetaValue("Luciphor_global_flr"))+"]");
     }
 
+    // report a non-fixed modification at mzTab position @p pos (0 = N-term, size + 1 = C-term)
+    const auto add_mod = [&fixed_mods, &mods](const ResidueModification& res_mod, Size pos, const MzTabParameter& param)
+    {
+      if (ListUtils::contains(fixed_mods, res_mod.getId())) { return; }
+      MzTabModification mod;
+      // MzTab standard is to just report Unimod accession.
+      mod.setModificationIdentifier(MzTab::getModificationIdentifier_(res_mod));
+      mod.setPositionsAndParameters({{pos, param}});
+      mods.push_back(std::move(mod));
+    };
+
     if (aas.isModified())
     {
       if (aas.hasNTerminalModification())
       {
-        MzTabModification mod;
-        const ResidueModification& res_mod = *(aas.getNTerminalModification());
-
-        bool is_fixed = std::find(fixed_mods.begin(), fixed_mods.end(), res_mod.getId()) != fixed_mods.end();
-        if (!is_fixed)
-        {
-          mod.setModificationIdentifier(MzTab::getModificationIdentifier_(res_mod));
-          vector<std::pair<Size, MzTabParameter> > pos;
-          pos.emplace_back(0, MzTabParameter());
-          mod.setPositionsAndParameters(pos);
-          mods.push_back(mod);
-        }
+        add_mod(*aas.getNTerminalModification(), 0, MzTabParameter());
       }
 
       for (Size ai = 0; ai != aas.size(); ++ai)
       {
         if (aas[ai].isModified())
         {
-          MzTabModification mod;
           const ResidueModification& res_mod = *(aas[ai].getModification());
-          bool is_fixed = std::find(fixed_mods.begin(), fixed_mods.end(), res_mod.getId()) != fixed_mods.end();
-          if (!is_fixed)
-          {
-            // MzTab standard is to just report Unimod accession.
-            vector<std::pair<Size, MzTabParameter> > pos;
-            if (has_loc_mods && std::find(localization_mods.begin(), localization_mods.end(), res_mod.getFullId()) != localization_mods.end())
-            { // store localization score for this mod
-              pos.emplace_back(ai + 1, localization_score);
-            }
-            else
-            {
-              pos.emplace_back(ai + 1, MzTabParameter());
-            }
-            mod.setPositionsAndParameters(pos);
-            mod.setModificationIdentifier(MzTab::getModificationIdentifier_(res_mod));
-            mods.push_back(mod);
-          }
+          // store localization score for this mod
+          const bool is_localized = has_loc_mods && ListUtils::contains(localization_mods, res_mod.getFullId());
+          add_mod(res_mod, ai + 1, is_localized ? localization_score : MzTabParameter());
         }
       }
 
       if (aas.hasCTerminalModification())
       {
-        MzTabModification mod;
-        const ResidueModification& res_mod = *(aas.getCTerminalModification());
-        if (std::find(fixed_mods.begin(), fixed_mods.end(), res_mod.getId()) == fixed_mods.end())
-        {
-          vector<std::pair<Size, MzTabParameter> > pos;
-          pos.emplace_back(aas.size() + 1, MzTabParameter());
-          mod.setPositionsAndParameters(pos);
-          mod.setModificationIdentifier(MzTab::getModificationIdentifier_(res_mod));
-          mods.push_back(mod);
-        }
+        add_mod(*aas.getCTerminalModification(), aas.size() + 1, MzTabParameter());
       }
     }
     mod_list.set(mods);
@@ -2726,54 +2601,6 @@ state0:
     peptide_identification_user_value_keys.erase(Constants::UserParam::SIGNIFICANCE_THRESHOLD);
   }
 
-  // local helper to extract meta values with space substituted with '_'
-  void extractMetaValuesFromIDs(const PeptideIdentificationList & curr_pep_ids, 
-    set<std::string>& peptide_identification_user_value_keys,
-    set<std::string>& peptide_hit_user_value_keys)
-    {
-      for (auto const & pep_id : curr_pep_ids)
-      {      
-        vector<std::string> pep_keys;
-        pep_id.getKeys(pep_keys);
-        // replace whitespaces with underscore
-        std::transform(pep_keys.begin(), pep_keys.end(), pep_keys.begin(), [&](std::string& s) { return StringUtils::substitute(s, ' ', '_'); });
-        peptide_identification_user_value_keys.insert(pep_keys.begin(), pep_keys.end());
-
-        for (auto const & hit : pep_id.getHits())
-        {
-          vector<std::string> ph_keys;
-          hit.getKeys(ph_keys);
-          // replace whitespaces with underscore
-          std::transform(ph_keys.begin(), ph_keys.end(), ph_keys.begin(), [&](std::string& s) { return StringUtils::substitute(s, ' ', '_'); });
-          peptide_hit_user_value_keys.insert(ph_keys.begin(), ph_keys.end());
-        }
-      }
-    }
-
-  // local helper to extract meta values with space substituted with '_'
-  void extractMetaValuesFromIDPointers(const vector<const PeptideIdentification*> & curr_pep_ids, 
-    set<std::string>& peptide_identification_user_value_keys,
-    set<std::string>& peptide_hit_user_value_keys)
-    {
-      for (auto const * pep_id : curr_pep_ids)
-      {      
-        vector<std::string> pep_keys;
-        pep_id->getKeys(pep_keys);
-        // replace whitespaces with underscore
-        std::transform(pep_keys.begin(), pep_keys.end(), pep_keys.begin(), [&](std::string& s) { return StringUtils::substitute(s, ' ', '_'); });
-        peptide_identification_user_value_keys.insert(pep_keys.begin(), pep_keys.end());
-
-        for (auto const & hit : pep_id->getHits())
-        {
-          vector<std::string> ph_keys;
-          hit.getKeys(ph_keys);
-          // replace whitespaces with underscore
-          std::transform(ph_keys.begin(), ph_keys.end(), ph_keys.begin(), [&](std::string& s) { return StringUtils::substitute(s, ' ', '_'); });
-          peptide_hit_user_value_keys.insert(ph_keys.begin(), ph_keys.end());
-        }
-      }
-    }
-
   // extract *all* meta values stored at consensus feature, peptide id and peptide hit level
   void MzTab::getConsensusMapMetaValues_(const ConsensusMap& consensus_map,
     set<std::string>& consensus_feature_user_value_keys,
@@ -2781,21 +2608,14 @@ state0:
     set<std::string>& peptide_hit_user_value_keys)
   {
     // extract meta values from unassigned peptide identifications
-    const PeptideIdentificationList & curr_pep_ids = consensus_map.getUnassignedPeptideIdentifications();
-    extractMetaValuesFromIDs(curr_pep_ids, peptide_identification_user_value_keys, peptide_hit_user_value_keys);
+    extractMetaValuesFromIDs_(consensus_map.getUnassignedPeptideIdentifications(), peptide_identification_user_value_keys, peptide_hit_user_value_keys);
 
     for (ConsensusFeature const & c : consensus_map)
     {
-      vector<std::string> keys;
-      c.getKeys(keys);
-      // replace whitespaces with underscore
-      std::transform(keys.begin(), keys.end(), keys.begin(), [&](std::string& s) { return StringUtils::substitute(s, ' ', '_'); });
-
-      consensus_feature_user_value_keys.insert(keys.begin(), keys.end());
+      insertKeysWithUnderscores_(c, consensus_feature_user_value_keys);
 
       // extract meta values from assigned peptide identifications
-      const PeptideIdentificationList & curr_pep_ids = c.getPeptideIdentifications();
-      extractMetaValuesFromIDs(curr_pep_ids, peptide_identification_user_value_keys, peptide_hit_user_value_keys);
+      extractMetaValuesFromIDs_(c.getPeptideIdentifications(), peptide_identification_user_value_keys, peptide_hit_user_value_keys);
     }
 
     // we don't want spectrum reference to show up as meta value (already in dedicated column)
@@ -2814,15 +2634,11 @@ state0:
     {
       for (auto const & hit : pid->getHits())
       {
-        vector<std::string> keys;
-        hit.getKeys(keys);
-        // replace whitespaces with underscore
-        std::transform(keys.begin(), keys.end(), keys.begin(), [&](std::string& s) { return StringUtils::substitute(s, ' ', '_'); });
-        protein_hit_user_value_keys.insert(keys.begin(), keys.end());
+        insertKeysWithUnderscores_(hit, protein_hit_user_value_keys);
       }
     }
 
-    extractMetaValuesFromIDPointers(peptide_ids_, peptide_id_user_value_keys, peptide_hit_user_value_keys);
+    extractMetaValuesFromIDs_(peptide_ids_, peptide_id_user_value_keys, peptide_hit_user_value_keys);
     peptide_id_user_value_keys.erase(Constants::UserParam::SIGNIFICANCE_THRESHOLD);
   }
 
@@ -2836,12 +2652,11 @@ state0:
     }
 
     // make mods unique
-    std::sort(var_mods.begin(), var_mods.end());
-    auto v_it = std::unique(var_mods.begin(), var_mods.end());
-    var_mods.resize(std::distance(var_mods.begin(), v_it));
-    std::sort(fixed_mods.begin(), fixed_mods.end());
-    auto f_it = std::unique(fixed_mods.begin(), fixed_mods.end());
-    fixed_mods.resize(std::distance(fixed_mods.begin(), f_it));
+    for (StringList* mods : {&var_mods, &fixed_mods})
+    {
+      std::sort(mods->begin(), mods->end());
+      mods->erase(std::unique(mods->begin(), mods->end()), mods->end());
+    }
   }
 
 
@@ -2927,52 +2742,10 @@ state0:
     // create some lookup structures and precalculate some values
     idrunid_2_idrunindex_ = MzTab::mapIDRunIdentifier2IDRunIndex_(prot_ids_);
 
-    bool has_inference_data = !prot_ids_.empty() && prot_ids_[0]->hasInferenceData();
-
-    first_run_inference_ = has_inference_data && first_run_inference_only;
-    if (first_run_inference_)
-    {
-      OPENMS_LOG_INFO << "MzTab: Inference data provided. Considering first run only for inference data." << std::endl;
-    }
-
-    // The first run is left out of the MS run and search engine mappings only if no exported PSM refers to it.
-    // Otherwise it is a search run as well (e.g. a single run with search and inference results),
-    // and its PSMs need its MS files and search engine.
-    const bool skip_first_run = first_run_inference_ && std::none_of(peptide_ids_.begin(), peptide_ids_.end(),
-      [this](const PeptideIdentification* pep)
-      {
-        return (export_empty_pep_ids_ || !pep->getHits().empty()) && pep->getIdentifier() == prot_ids_[0]->getIdentifier();
-      });
-
-    map<std::string, size_t> msfilename_2_msrunindex;
-    map<size_t, std::string> msrunindex_2_msfilename;
-    MzTab::mapBetweenMSFileNameAndMSRunIndex_(prot_ids_, skip_first_run, msfilename_2_msrunindex, msrunindex_2_msfilename);
-
-    // MS runs of a peptide identification object is stored in
-    // the protein identification object with the same "identifier".
-    // Thus, we build a map from psm_idx->run_index (aka index of PeptideHit -> run index)
-    MzTab::mapIDRunFileIndex2MSFileIndex_(prot_ids_, msfilename_2_msrunindex, skip_first_run, map_id_run_fileidx_2_msfileidx_);
-
-    // collect variable and fixed modifications from different runs
-    StringList var_mods;
-    MzTab::getSearchModifications_(prot_ids_, var_mods, fixed_mods_);
+    const auto run_mappings = Internal::MzTabStreamHelper::initRunMappings(*this, first_run_inference_only);
 
     // determine nativeID format
     MzTabParameter msrun_spectrum_identifier_type = MzTab::getMSRunSpectrumIdentifierType_(peptide_ids_);
-
-    // Determine search engines used in the different MS runs.
-    map<tuple<std::string, std::string, std::string>, set<Size>> search_engine_to_runs;
-    map<std::string, vector<pair<std::string, std::string>>> search_engine_to_settings;
-
-    // search engine and version <-> MS runs index
-    MzTab::mapBetweenRunAndSearchEngines_(
-      prot_ids_,
-      peptide_ids_,
-      skip_first_run,
-      search_engine_to_runs,
-      run_to_search_engines_,
-      run_to_search_engines_settings_,
-      search_engine_to_settings);
 
     // Pre-analyze data for re-occurring meta values at consensus feature and contained peptide id and hit level.
     // These are stored in optional columns of the PEP section.
@@ -3000,82 +2773,38 @@ state0:
     if (auto it = consensus_feature_peptide_hit_user_value_keys_.find("target_decoy");
       it != consensus_feature_peptide_hit_user_value_keys_.end())
     {
-      pep_optional_column_names_.emplace_back("opt_global_cv_MS:1002217_decoy_peptide");
+      pep_optional_column_names_.emplace_back(PSM_DECOY_COLUMN);
     }
     // added during export (for PRIDE compatibility):
-    pep_optional_column_names_.emplace_back("opt_global_cv_MS:1000889_peptidoform_sequence");
+    pep_optional_column_names_.emplace_back(PEPTIDOFORM_COLUMN);
 
     // PSM optional columns: also from meta values in consensus features
     for (const auto& k : consensus_feature_peptide_hit_user_value_keys_) psm_optional_column_names_.emplace_back("opt_global_" + k);
-    std::replace(psm_optional_column_names_.begin(), psm_optional_column_names_.end(),std::string("opt_global_target_decoy"),std::string("opt_global_cv_MS:1002217_decoy_peptide")); // for PRIDE
-    psm_optional_column_names_.emplace_back("opt_global_cv_MS:1000889_peptidoform_sequence");
+    std::replace(psm_optional_column_names_.begin(), psm_optional_column_names_.end(), TARGET_DECOY_COLUMN, PSM_DECOY_COLUMN); // for PRIDE
+    psm_optional_column_names_.emplace_back(PEPTIDOFORM_COLUMN);
 
     ///////////////////////////////////////////////////////////////////////
     // Export protein/-group quantifications (stored as meta value in protein IDs)
     // In this case, the first run is only for inference, get peptide info from the rest of the runs.
+    Internal::MzTabStreamHelper::addCommonMetaData(*this, run_mappings, "Quantification", "OpenMS export from consensusXML");
 
-
-    // Check if abundances are annotated to the ind. protein groups
-    // if so, we will output the abundances as in a quantification file
-    // TODO: we currently assume groups are only in the first run, if at all
-    //  if we add a field to an ProtIDRun to specify to which condition it belongs,
-    //  a vector of ProtIDRuns can potentially hold multiple groupings with quants
-    quant_study_variables_ = prot_ids_.empty() ? 0 : getQuantStudyVariables_(*prot_ids_[0]);
-
-    // export PSMs of peptide identifications
-    MzTab mztab;
-
-    // mandatory meta values
-    meta_data_.mz_tab_type = MzTabString("Quantification");
-    meta_data_.mz_tab_mode = MzTabString("Summary");
-    meta_data_.description = MzTabString("OpenMS export from consensusXML");
-
-    meta_data_.variable_mod = generateMzTabStringFromModifications(var_mods);
-    meta_data_.fixed_mod = generateMzTabStringFromModifications(fixed_mods_);
-
-    MzTabSoftwareMetaData sw;
-    sw.software.fromCellString("[MS,MS:1000752,TOPP software," + VersionInfo::getVersion() + "]");
-    meta_data_.software[std::max<size_t>(1u, meta_data_.software.size()+1)] = sw;
-
-    if (!prot_ids_.empty())
+    ////////////////////////////////////////////////////////////////
+    // generate protein section
+    for (const ProteinIdentification* pid : prot_ids_)
     {
-      // add filenames to the MSRuns in the metadata section
-      MzTab::addMSRunMetaData_(msrunindex_2_msfilename, meta_data_);
+      const std::vector<ProteinHit>& protein_hits = pid->getHits();
 
-      // add search settings to software meta data
-      MzTab::addSearchMetaData_(
-          prot_ids_,
-          search_engine_to_runs,
-          search_engine_to_settings,
-          meta_data_,
-          first_run_inference_);
+      // TODO: add processing information that this file has been exported from "filename"
 
-      // trim db name for rows (full name already stored in meta data)
-      const ProteinIdentification::SearchParameters & sp = prot_ids_[0]->getSearchParameters();
-      std::string db_basename = File::basename(sp.db);
-      db_ = MzTabString(FileHandler::stripExtension(db_basename));
+      // pre-analyze data for occurring meta values at protein hit level
+      // these are used to build optional columns containing the meta values in internal data structures
+      set<std::string> protein_hit_user_value_keys_tmp =
+        MetaInfoInterfaceUtils::findCommonMetaKeys<vector<ProteinHit>, set<std::string> >(protein_hits.begin(), protein_hits.end(), 100.0);
 
-      db_version_ = sp.db_version.empty() ? MzTabString() : MzTabString(sp.db_version);
+      // we do not want descriptions twice
+      protein_hit_user_value_keys_tmp.erase("Description");
 
-      ////////////////////////////////////////////////////////////////
-      // generate protein section
-      for (auto it = prot_ids_.cbegin(); it != prot_ids_.cend(); ++it)
-      {
-        const std::vector<ProteinHit>& protein_hits = (*it)->getHits();
-
-        // TODO: add processing information that this file has been exported from "filename"
-
-        // pre-analyze data for occurring meta values at protein hit level
-        // these are used to build optional columns containing the meta values in internal data structures
-        
-        set<std::string> protein_hit_user_value_keys_tmp =
-          MetaInfoInterfaceUtils::findCommonMetaKeys<vector<ProteinHit>, set<std::string> >(protein_hits.begin(), protein_hits.end(), 100.0);
-
-        // we do not want descriptions twice
-        protein_hit_user_value_keys_tmp.erase("Description");
-
-        protein_hit_user_value_keys_.insert(protein_hit_user_value_keys_tmp.begin(), protein_hit_user_value_keys_tmp.end());
-      }
+      protein_hit_user_value_keys_.insert(protein_hit_user_value_keys_tmp.begin(), protein_hit_user_value_keys_tmp.end());
     }
 
     // column headers may not contain spaces
@@ -3090,7 +2819,7 @@ state0:
 
     // PRT optional columns
     for (const auto& k : protein_hit_user_value_keys_) prt_optional_column_names_.emplace_back("opt_global_" + k);
-    std::replace(prt_optional_column_names_.begin(), prt_optional_column_names_.end(),std::string("opt_global_target_decoy"),std::string("opt_global_cv_PRIDE:0000303_decoy_hit")); // for PRIDE
+    std::replace(prt_optional_column_names_.begin(), prt_optional_column_names_.end(), TARGET_DECOY_COLUMN, PROTEIN_DECOY_COLUMN); // for PRIDE
     prt_optional_column_names_.emplace_back("opt_global_result_type");
 
     // Build mzTab assays from OpenMS quantification units. The named protein arrays use the
@@ -3185,16 +2914,14 @@ state0:
     // set run meta data
     Size run_index{1};
     map<std::string, Size> path_to_ms_run_index;
-    for (std::string m : ms_runs_)
+    for (const std::string& path : ms_runs_)
     {
-      path_to_ms_run_index.try_emplace(m, run_index);
+      path_to_ms_run_index.try_emplace(path, run_index);
       MzTabMSRunMetaData mztab_run_metadata;
       mztab_run_metadata.format.fromCellString("[MS,MS:1000584,mzML file,]");
       mztab_run_metadata.id_format = msrun_spectrum_identifier_type;
 
-      // prepend file:// if not there yet
-      if (!StringUtils::hasPrefix(m, "file://")) {m =std::string("file://") + m; }
-
+      const std::string m = toFileURI_(path);
       mztab_run_metadata.location = MzTabString(m);
 
       meta_data_.ms_run[run_index] = mztab_run_metadata;
@@ -3296,29 +3023,21 @@ state0:
 
   bool MzTab::CMMzTabStream::nextPEPRow(MzTabPeptideSectionRow& row)
   {
-    if (pep_id_ >= consensus_map_.size()) return false; 
+    const auto has_peptide_hits = [](const ConsensusFeature& c)
+    {
+      const auto& pep_ids = c.getPeptideIdentifications();
+      return std::any_of(pep_ids.begin(), pep_ids.end(), [](const PeptideIdentification& pid) { return !pid.getHits().empty(); });
+    };
 
-    auto c = std::cref(consensus_map_[pep_id_]);
-
-    auto has_peptide_hits = [&](const ConsensusFeature& c) 
-      { 
-        for (const auto& pid : c.getPeptideIdentifications())
-        {
-          if (!pid.getHits().empty()) return true;
-        }
-        return false; 
-      };
-    
     // skip unidentified features
-    while (!export_unidentified_features_ && !has_peptide_hits(c.get()))
+    while (pep_id_ < consensus_map_.size() && !export_unidentified_features_ && !has_peptide_hits(consensus_map_[pep_id_]))
     {
       ++pep_id_;
-      if (pep_id_ >= consensus_map_.size()) return false;      
-      c = consensus_map_[pep_id_];
     }
+    if (pep_id_ >= consensus_map_.size()) return false;
 
     auto pep_row = MzTab::peptideSectionRowFromConsensusFeature_(
-     c.get(), 
+     consensus_map_[pep_id_], 
      consensus_map_, 
      ms_runs_,
      n_assays_,
@@ -3342,41 +3061,7 @@ state0:
   
   bool MzTab::CMMzTabStream::nextPSMRow(MzTabPSMSectionRow& row)
   {
-    if (pep_counter_ >= peptide_ids_.size()) return false;
-    const PeptideIdentification* pid = peptide_ids_[pep_counter_];
-    auto psm_row = MzTab::PSMSectionRowFromPeptideID_(
-        *pid,
-        prot_ids_,
-        idrunid_2_idrunindex_,
-        map_id_run_fileidx_2_msfileidx_,
-        run_to_search_engines_,
-        current_psm_idx_,
-        psm_id_,
-        db_,
-        db_version_,
-        export_empty_pep_ids_,
-        export_all_psms_);
-
-    if (!export_all_psms_ || current_psm_idx_ + 1 >= pid->getHits().size())
-    {
-      ++pep_counter_;
-      current_psm_idx_ = 0;
-    }
-    else
-    {
-      ++current_psm_idx_;
-    }
-    ++psm_id_; //global psm id "counter"
-
-    if (psm_row) // valid row?
-    {
-      row = *psm_row;
-    }
-    else
-    {
-      row = MzTabPSMSectionRow();
-    }
-    return true;
+    return Internal::MzTabStreamHelper::nextPSMRow(*this, pep_counter_, row);
   }
 
   MzTab MzTab::exportConsensusMapToMzTab(
@@ -3424,7 +3109,7 @@ state0:
       // parts of a row..
       if (!psm_row.sequence.isNull())
       {
-        m.getPSMSectionRows().push_back(psm_row);
+        m.getPSMSectionRows().push_back(std::move(psm_row));
       }
     }
 
