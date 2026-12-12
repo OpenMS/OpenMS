@@ -242,6 +242,72 @@ START_SECTION((bool addMissingIMToPeptideIDs(PeptideIdentificationList& peptides
 END_SECTION
 
 
+START_SECTION((static bool addMissingFAIMSToPeptideIDs(PeptideIdentificationList& peptides, const MSExperiment& exp)))
+{
+  // no FAIMS data: nothing to annotate
+  PeptideIdentificationList peptides(1);
+  peptides[0].setSpectrumReference("scan=2");
+  MSExperiment exp_no_faims;
+  MSSpectrum plain;
+  plain.setNativeID("scan=2");
+  plain.setMSLevel(2);
+  exp_no_faims.addSpectrum(plain);
+  TEST_EQUAL(SpectrumMetaDataLookup::addMissingFAIMSToPeptideIDs(peptides, exp_no_faims), false);
+  TEST_EQUAL(peptides[0].metaValueExists(Constants::UserParam::FAIMS_CV), false);
+
+  // two CVs on the MS1 spectra only: each MS2 spectrum takes the CV of the MS1 spectrum before it
+  MSExperiment run;
+  auto add = [&run](const std::string& id, UInt level, double cv)
+  {
+    MSSpectrum spec;
+    spec.setNativeID(id);
+    spec.setMSLevel(level);
+    if (level == 1)
+    {
+      spec.setDriftTime(cv);
+      spec.setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
+    }
+    run.addSpectrum(spec);
+  };
+  add("scan=1", 1, -40.0);
+  add("scan=2", 2, 0.0);
+  add("scan=3", 1, -60.0);
+  add("scan=4", 2, 0.0);
+  add("scan=5", 2, 0.0);
+  peptides.resize(3);
+  peptides[0].setSpectrumReference("scan=2");
+  peptides[1].setSpectrumReference("scan=4");
+  peptides[2].setSpectrumReference("scan=5");
+  TEST_EQUAL(SpectrumMetaDataLookup::addMissingFAIMSToPeptideIDs(peptides, run), true);
+  TEST_REAL_SIMILAR(peptides[0].getMetaValue(Constants::UserParam::FAIMS_CV), -40.0);
+  TEST_REAL_SIMILAR(peptides[1].getMetaValue(Constants::UserParam::FAIMS_CV), -60.0);
+  TEST_REAL_SIMILAR(peptides[2].getMetaValue(Constants::UserParam::FAIMS_CV), -60.0);
+
+  // without the MS1 spectra there is no CV to take
+  MSExperiment ms2_only;
+  for (const MSSpectrum& spec : run)
+  {
+    if (spec.getMSLevel() == 2) { ms2_only.addSpectrum(spec); }
+  }
+  PeptideIdentificationList unannotated(1);
+  unannotated[0].setSpectrumReference("scan=4");
+  TEST_EQUAL(SpectrumMetaDataLookup::addMissingFAIMSToPeptideIDs(unannotated, ms2_only), false);
+  TEST_EQUAL(unannotated[0].metaValueExists(Constants::UserParam::FAIMS_CV), false);
+
+  // a CV of its own wins; an existing annotation is kept
+  run[4].setDriftTime(-80.0);
+  run[4].setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
+  PeptideIdentificationList own(2);
+  own[0].setSpectrumReference("scan=5");
+  own[1].setSpectrumReference("scan=2");
+  own[1].setMetaValue(Constants::UserParam::FAIMS_CV, -20.0);
+  TEST_EQUAL(SpectrumMetaDataLookup::addMissingFAIMSToPeptideIDs(own, run), true);
+  TEST_REAL_SIMILAR(own[0].getMetaValue(Constants::UserParam::FAIMS_CV), -80.0);
+  TEST_REAL_SIMILAR(own[1].getMetaValue(Constants::UserParam::FAIMS_CV), -20.0);
+}
+END_SECTION
+
+
 START_SECTION((bool addMissingSpectrumReferences(PeptideIdentificationList& peptides, 
   const std::string& filename, 
   bool stop_on_error, 
