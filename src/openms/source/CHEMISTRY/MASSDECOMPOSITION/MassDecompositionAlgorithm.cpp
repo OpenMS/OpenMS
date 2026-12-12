@@ -15,14 +15,13 @@
 
 #include <iostream>
 #include <map>
+#include <memory>
 using namespace std;
 
 namespace OpenMS
 {
   MassDecompositionAlgorithm::MassDecompositionAlgorithm() :
-    DefaultParamHandler("MassDecompositionAlgorithm"),
-    alphabet_(nullptr),
-    decomposer_(nullptr)
+    DefaultParamHandler("MassDecompositionAlgorithm")
   {
     defaults_.setValue("decomp_weights_precision", 0.01, "precision used to calculate the decompositions, this only affects cache usage!", {"advanced"});
     defaults_.setValue("tolerance", 0.3, "tolerance which is allowed for the decompositions");
@@ -30,47 +29,37 @@ namespace OpenMS
     vector<std::string> all_mods;
     ModificationsDB::getInstance()->getAllSearchModifications(all_mods);
     defaults_.setValue("fixed_modifications", std::vector<std::string>(), "fixed modifications, specified using UniMod (www.unimod.org) terms, e.g. 'Carbamidomethyl (C)' or 'Oxidation (M)'");
-    defaults_.setValidStrings("fixed_modifications", ListUtils::create<std::string>(all_mods));
+    defaults_.setValidStrings("fixed_modifications", all_mods);
     defaults_.setValue("variable_modifications", std::vector<std::string>(), "variable modifications, specified using UniMod (www.unimod.org) terms, e.g. 'Carbamidomethyl (C)' or 'Oxidation (M)'");
-    defaults_.setValidStrings("variable_modifications", ListUtils::create<std::string>(all_mods));
+    defaults_.setValidStrings("variable_modifications", all_mods);
     defaults_.setValue("residue_set", "Natural19WithoutI", "The predefined amino acid set that should be used, see doc of ResidueDB for possible residue sets", {"advanced"});
     set<std::string> residue_sets = ResidueDB::getInstance()->getResidueSets();
-    vector<std::string> valid_strings;
-    for (set<std::string>::const_iterator it = residue_sets.begin(); it != residue_sets.end(); ++it)
-    {
-      valid_strings.push_back(*it);
-    }
-    defaults_.setValidStrings("residue_set", valid_strings);
+    defaults_.setValidStrings("residue_set", vector<std::string>(residue_sets.begin(), residue_sets.end()));
     defaultsToParam_();
   }
 
-  MassDecompositionAlgorithm::~MassDecompositionAlgorithm()
-  {
-    delete alphabet_;
-    delete decomposer_;
-  }
+  MassDecompositionAlgorithm::~MassDecompositionAlgorithm() = default;
 
   void MassDecompositionAlgorithm::getDecompositions(vector<MassDecomposition> & decomps, double mass)
   {
     double tolerance((double) param_.getValue("tolerance"));
     ims::RealMassDecomposer::decompositions_type decompositions = decomposer_->getDecompositions(mass, tolerance);
 
-    for (ims::RealMassDecomposer::decompositions_type::const_iterator pos = decompositions.begin(); pos != decompositions.end(); ++pos)
+    for (const auto& decomposition : decompositions)
     {
       std::string d;
       for (ims::IMSAlphabet::size_type i = 0; i < alphabet_->size(); ++i)
       {
-        if ((*pos)[i] > 0)
+        if (decomposition[i] > 0)
         {
-          d += alphabet_->getName(i) + StringUtils::toStr((*pos)[i]) + " ";
+          d += alphabet_->getName(i);
+          d += StringUtils::toStr(decomposition[i]);
+          d += ' ';
         }
       }
       StringUtils::trim(d);
-      MassDecomposition decomp(d);
-      decomps.push_back(decomp);
+      decomps.emplace_back(d);
     }
-
-    return;
   }
 
   void MassDecompositionAlgorithm::updateMembers_()
@@ -81,99 +70,71 @@ namespace OpenMS
 
     set<const Residue *> residues = ResidueDB::getInstance()->getResidues(std::string(param_.getValue("residue_set").toString()));
 
-    for (set<const Residue *>::const_iterator it = residues.begin(); it != residues.end(); ++it)
+    for (const Residue* residue : residues)
     {
-      aa_to_weight[(*it)->getOneLetterCode()[0]] = (*it)->getMonoWeight(Residue::Internal);
+      aa_to_weight[residue->getOneLetterCode()[0]] = residue->getMonoWeight(Residue::Internal);
     }
 
     // now handle the modifications
     ModificationDefinitionsSet mod_set(ListUtils::toStringList<std::string>(param_.getValue("fixed_modifications")), ListUtils::toStringList<std::string>(param_.getValue("variable_modifications")));
-    const set<ModificationDefinition>& fixed_mods = mod_set.getFixedModifications();
-    for (set<ModificationDefinition>::const_iterator it = fixed_mods.begin(); it != fixed_mods.end(); ++it)
+    for (const ModificationDefinition& mod_def : mod_set.getFixedModifications())
     {
-      const ResidueModification& mod = it->getModification();
-      char aa = ' ';
+      const ResidueModification& mod = mod_def.getModification();
       if (mod.getOrigin() == 'X')
       {
         cerr << "MassDecompositionAlgorithm: Warning: cannot handle modification " << mod.getName() << ", because aa is ambiguous (" << mod.getOrigin() << "), ignoring modification!" << endl;
         continue;
       }
-      else
-      {
-        aa = mod.getOrigin();
-      }
+      const char aa = mod.getOrigin();
 
       if (mod.getMonoMass() != 0)
       {
         aa_to_weight[aa] = mod.getMonoMass();
       }
+      else if (mod.getDiffMonoMass() != 0)
+      {
+        aa_to_weight[aa] += mod.getDiffMonoMass();
+      }
       else
       {
-        if (mod.getDiffMonoMass() != 0)
-        {
-          aa_to_weight[aa] += mod.getDiffMonoMass();
-        }
-        else
-        {
-          cerr << "MassDecompositionAlgorithm: Warning: cannot handle modification " << mod.getName() << ", because no monoisotopic mass value was found! Ignoring modification!" << endl;
-          continue;
-        }
+        cerr << "MassDecompositionAlgorithm: Warning: cannot handle modification " << mod.getName() << ", because no monoisotopic mass value was found! Ignoring modification!" << endl;
       }
     }
 
-    const StringList mod_names(ListUtils::create<std::string>("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z"));
-    vector<std::string>::const_iterator actual_mod_name = mod_names.begin();
-    const set<ModificationDefinition>& var_mods = mod_set.getVariableModifications();
-    for (set<ModificationDefinition>::const_iterator it = var_mods.begin(); it != var_mods.end(); ++it)
+    // variable modifications are encoded as the lower-case letters 'a', 'b', ...
+    char next_mod_name = 'a';
+    for (const ModificationDefinition& mod_def : mod_set.getVariableModifications())
     {
-      ResidueModification mod = it->getModification();
-      //cerr << it->getModification() << " " << mod.getOrigin() << " " << mod.getId() << " " << mod.getFullId() << " " << mod.getUniModAccession() << " " << mod.getPSIMODAccession() << endl;
-      char aa = (*actual_mod_name)[0];
-      char origin_aa = ' ';
-      ++actual_mod_name;
+      const ResidueModification& mod = mod_def.getModification();
+      // the name is consumed even if the modification is skipped below
+      const char aa = next_mod_name++;
 
       if (mod.getOrigin() == 'X')
       {
         cerr << "MassDecompositionAlgorithm: Warning: cannot handle modification " << mod.getName() << ", because aa is ambiguous (" << mod.getOrigin() << "), ignoring modification!" << endl;
         continue;
       }
-      else
-      {
-        origin_aa = mod.getOrigin();
-      }
+      const char origin_aa = mod.getOrigin();
 
       if (mod.getMonoMass() != 0)
       {
         aa_to_weight[aa] = mod.getMonoMass();
       }
+      else if (mod.getDiffMonoMass() != 0)
+      {
+        aa_to_weight[aa] = aa_to_weight[origin_aa] + mod.getDiffMonoMass();
+      }
       else
       {
-        if (mod.getDiffMonoMass() != 0)
-        {
-          aa_to_weight[aa] = aa_to_weight[origin_aa] + mod.getDiffMonoMass();
-        }
-        else
-        {
-          cerr << "Warning: cannot handle modification " << mod.getName() << ", because no monoisotopic mass value was found! Ignoring modification!" << endl;
-          continue;
-        }
+        cerr << "Warning: cannot handle modification " << mod.getName() << ", because no monoisotopic mass value was found! Ignoring modification!" << endl;
       }
-    }
-
-    if (alphabet_ != nullptr)
-    {
-      delete alphabet_;
-    }
-    if (decomposer_ != nullptr)
-    {
-      delete decomposer_;
     }
 
     // init mass decomposer
-    alphabet_ = new ims::IMSAlphabet();
-    for (std::map<char, double>::const_iterator it = aa_to_weight.begin(); it != aa_to_weight.end(); ++it)
+    alphabet_ = std::make_unique<ims::IMSAlphabet>();
+    for (const auto& [aa, weight] : aa_to_weight)
     {
-      alphabet_->push_back(StringUtils::toStr(it->first), it->second);
+      alphabet_->push_back(StringUtils::toStr(aa), weight);
     }
 
     // initializes weights
@@ -183,9 +144,7 @@ namespace OpenMS
     weights.divideByGCD();
 
     // decomposes real values
-    decomposer_ = new ims::RealMassDecomposer(weights);
-
-    return;
+    decomposer_ = std::make_unique<ims::RealMassDecomposer>(weights);
   }
 
 } // namespace OpenMS

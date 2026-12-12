@@ -12,6 +12,8 @@
 ///////////////////////////
 #include <OpenMS/CHEMISTRY/MASSDECOMPOSITION/MassDecompositionAlgorithm.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
+
+#include <set>
 ///////////////////////////
 
 using namespace OpenMS;
@@ -56,6 +58,25 @@ START_SECTION((void getDecompositions(std::vector<MassDecomposition>& decomps, d
   decomps.clear();
   mda.getDecompositions(decomps, mass);
   TEST_EQUAL(decomps.size(), 911);
+
+  // fixed and variable modifications (variable ones are encoded as 'a', 'b', ...)
+  MassDecompositionAlgorithm mda_mods;
+  Param pm(mda_mods.getParameters());
+  pm.setValue("tolerance", 0.0001);
+  pm.setValue("fixed_modifications", std::vector<std::string>{"Carbamidomethyl (C)"});
+  pm.setValue("variable_modifications", std::vector<std::string>{"Oxidation (M)"});
+  mda_mods.setParameters(pm);
+  double mod_mass = AASequence::fromString("PEPTM(Oxidation)C(Carbamidomethyl)K").getMonoWeight(Residue::Internal);
+  decomps.clear();
+  mda_mods.getDecompositions(decomps, mod_mass);
+  std::set<std::string> decomp_strings;
+  for (const MassDecomposition& d : decomps)
+  {
+    decomp_strings.insert(d.toString());
+  }
+  TEST_EQUAL(decomps.size(), 108)
+  TEST_EQUAL(decomp_strings.count("C1 E1 K1 P2 T1 a1"), 1)
+  TEST_EQUAL(decomp_strings.count("C1 E1 K1 M1 P2 T1"), 0)
 }
 END_SECTION
 

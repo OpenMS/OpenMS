@@ -24,6 +24,7 @@
 #pragma warning( pop )
 #endif
 
+#include <memory>
 #include <vector>
 
 namespace OpenMS
@@ -67,18 +68,16 @@ protected:
 
     void updateMembers_() override;
 
-    ims::IMSAlphabet * alphabet_;
+    std::unique_ptr<ims::IMSAlphabet> alphabet_;
 
-    ims::RealMassDecomposer * decomposer_;
+    std::unique_ptr<ims::RealMassDecomposer> decomposer_;
 
-private:
+public:
+    /// Copy constructor (not implemented)
+    MassDecompositionAlgorithm(const MassDecompositionAlgorithm & deco) = delete;
 
-    // will not be implemented
-    /// Copy constructor
-    MassDecompositionAlgorithm(const MassDecompositionAlgorithm & deco);
-
-    /// assignment operator
-    MassDecompositionAlgorithm & operator=(const MassDecompositionAlgorithm & rhs);
+    /// assignment operator (not implemented)
+    MassDecompositionAlgorithm & operator=(const MassDecompositionAlgorithm & rhs) = delete;
   };
 
 } // namespace OpenMS
