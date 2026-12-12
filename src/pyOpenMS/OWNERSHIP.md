@@ -156,10 +156,7 @@ The same convention already marks the zero-copy numpy views (`data_view()`,
 The family is
 available on `MSExperiment` (spectra, chromatograms), `MSImagingExperiment`
 (the spectra of its pixels, in geometry pixel order; plus `experiment_view()` /
-`geometry_view()` for its owned members), `OnDiscImzMLExperiment`
-(`geometry_view()`; open() and close() reset the geometry it shows; like
-`MSImagingExperiment`, `len()` / `[i]` / iteration follow its pixels while
-`getSpectrum(i)` takes a spectrum index),
+`geometry_view()` for its owned members),
 `FeatureMap` (features),
 `ConsensusMap` (consensus features), `PeptideIdentificationList`
 (identifications), `MRMTransitionGroup` (features, chromatograms), and

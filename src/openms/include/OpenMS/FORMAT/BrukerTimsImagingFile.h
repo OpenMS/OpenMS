@@ -33,13 +33,11 @@ namespace OpenMS
     BrukerTimsFile in FRAME export mode. No proprietary MALDI SDK calls
     are required — XY positions live entirely in the SQLite metadata.
 
-    Coordinate convention: imzML / Bruker @c XIndexPos and @c YIndexPos
-    are normalized to zero-based pixel coordinates inside MSImagingGeometry
-    by subtracting the minimum observed index on each axis.
-
-    MSImagingGeometry is strictly 2D. Multi-section MALDI datasets
-    (multiple distinct @c ZIndexPos values) are rejected; load each
-    section into its own MSImagingExperiment instead.
+    Coordinate convention: the geometry is built with
+    MSImagingGeometry::fromCoordinates from the @c XIndexPos, @c YIndexPos and
+    @c ZIndexPos of @c MaldiFrameInfo: pixel (0, 0) is the minimum observed
+    index on each axis, and of a dataset with several distinct @c ZIndexPos
+    values the lowest plane is mapped, with a warning.
 
     Acquisition time: each frame's time is kept as the MetaValue
     @p scan_start_time (seconds) and RT is -1, the convention of
@@ -97,16 +95,14 @@ namespace OpenMS
       @param[out] exp  Destination experiment; replaced (not appended).
       @throws Exception::FileNotReadable if the .d folder or @c analysis.tdf (@c analysis.tsf for TSF data) is missing.
       @throws Exception::InvalidValue if the dataset is not MALDI imaging and
-              @c strict_imaging_only is true, or if the dataset contains
-              multiple distinct @c ZIndexPos values (out of scope for the 2D
-              MSImagingGeometry; load each section separately).
-      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, or
-              if a '.d.zip' archive holds no .d directory with @c analysis.tdf.
-      @note Partial result: any @c MaldiFrameInfo pixel whose frame id is not
-            present among the loaded spectra (e.g. because @c inner_config
-            restricts the loaded frame range) is silently skipped — it is only
-            counted into a single warn-level log line and does NOT cause
-            @c load() to fail. The resulting image may therefore be incomplete.
+              @c strict_imaging_only is true.
+      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
+              archive holds no .d directory with @c analysis.tdf, or if a frame id (@c Frames.Id,
+              @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
+              tables does not fit an Int; checked before any spectrum is read.
+      @throws Exception::IllegalArgument if @c analysis.tdf has no @c Frames table (SQLite cannot prepare
+              the query of the frames).
+      @see load(const std::string&, MSImagingExperiment&, const Config&) for the spectra and the geometry.
     */
     void load(const std::string& path, MSImagingExperiment& exp);
 
@@ -116,17 +112,28 @@ namespace OpenMS
       @param[out] exp    Destination experiment; replaced (not appended).
       @param[in]  config Loader configuration; @c export_mode is forced to FRAME
                          and @c load_ms1 and @c load_ms2 to true internally.
+
+      The experiment holds one spectrum per row of the @c Frames table, in frame-id
+      order, so the spectrum index does not depend on @p config. A frame that the
+      frame or retention-time range of @c inner_config excludes is not decoded and is
+      kept as an empty spectrum with its native ID, MS level (1 for @c MsMsType 0,
+      else 2), spectrum type CENTROID, RT -1, @p scan_start_time from @c Frames.Time
+      (only if that time is not negative), its coordinate keys and the MetaValue @p filtered_by_load_option; it owns no
+      pixel. The raster comes from every @c MaldiFrameInfo row whose frame exists,
+      whatever @p config; of several @c ZIndexPos planes the lowest is mapped, with a
+      warning. A @c MaldiFrameInfo row whose frame has no @c Frames row is left out,
+      with one warning for all such rows.
+
       @throws Exception::FileNotReadable if the .d folder or @c analysis.tdf (@c analysis.tsf for TSF data) is missing.
       @throws Exception::InvalidValue if the dataset is not MALDI imaging and
-              @c strict_imaging_only is true, or if the dataset contains
-              multiple distinct @c ZIndexPos values.
-      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, or
-              if a '.d.zip' archive holds no .d directory with @c analysis.tdf.
-      @note Partial result: any @c MaldiFrameInfo pixel whose frame id is not
-            present among the loaded spectra (e.g. because @c inner_config
-            restricts the loaded frame range) is silently skipped — it is only
-            counted into a single warn-level log line and does NOT cause
-            @c load() to fail. The resulting image may therefore be incomplete.
+              @c strict_imaging_only is true.
+      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
+              archive holds no .d directory with @c analysis.tdf, if a frame id (@c Frames.Id,
+              @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
+              tables does not fit an Int (checked before any spectrum is read), or if a decoded
+              spectrum's frame id has no row in the @c Frames table.
+      @throws Exception::IllegalArgument if @c analysis.tdf has no @c Frames table (SQLite cannot prepare
+              the query of the frames).
     */
     void load(const std::string& path, MSImagingExperiment& exp, const Config& config);
 
@@ -146,15 +153,14 @@ namespace OpenMS
     /**
       @brief Reads @c MaldiFrameInfo and returns rows in @c Frame.Id order.
 
-      The @c ZIndexPos column is read if present; without it z is 1. The
-      2D geometry contract is enforced by @c load(), which rejects multi-Z
-      datasets up front.
+      The @c ZIndexPos column is read if present; without it z is 1.
 
       @param[in] d_folder The path to the Bruker .d directory or '.d.zip' archive.
       @return Pixel rows sorted ascending by frame id.
       @throws Exception::FileNotReadable if @c analysis.tdf cannot be opened.
-      @throws Exception::ParseError if @c MaldiFrameInfo is missing or empty, or
-              if a '.d.zip' archive holds no .d directory with @c analysis.tdf.
+      @throws Exception::ParseError if @c MaldiFrameInfo is missing or empty, if a frame is
+              negative or above INT_MAX or a coordinate does not fit an Int, or if a '.d.zip'
+              archive holds no .d directory with @c analysis.tdf.
     */
     static std::vector<MaldiPixel> readMaldiFrameInfo(const std::string& d_folder);
 
@@ -171,11 +177,6 @@ namespace OpenMS
     static std::string readGlobalMetadataValue(const std::string& d_folder, const std::string& key);
 
   private:
-    /// Computes the 2D bounding box of the observed pixel coordinates.
-    static void computeBoundingBox_(const std::vector<MaldiPixel>& rows,
-                                    Int& x_min, Int& y_min,
-                                    UInt& width, UInt& height);
-
     /// Resolves @c analysis.tdf inside a .d folder, or extracts it from a '.d.zip' archive into @p temp_dir, which
     /// then owns it; for TSF data (BrukerTimsFile::detectFormat()) @c analysis.tsf, which has the same metadata tables.
     /// Throws FileNotReadable if a .d folder has none, ParseError if an archive has none.

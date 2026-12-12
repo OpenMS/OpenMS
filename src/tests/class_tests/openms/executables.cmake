@@ -257,6 +257,7 @@ set(format_executables_list
   MzPeakFile_test
   ImzMLFile_test
   ImzMLFile_all_modes_test
+  ImzMLSpectrumDecoder_test
   MzMLSpectrumDecoder_test
   MzMLSqliteHandler_test
   MzMLSqliteSwathHandler_test

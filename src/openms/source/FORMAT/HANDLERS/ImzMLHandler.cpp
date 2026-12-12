@@ -167,6 +167,19 @@ public:
     // Annotate pixel coordinates as MetaValues
     if (ims)
     {
+      // parsed as unsigned 32-bit: a value above INT_MAX would wrap to a negative Int. Checked here, the one
+      // place the in-memory, streaming and index-only loads (and so ImzMLSpectrumDecoder) all pass
+      for (const uint32_t c : {ims->x, ims->y, ims->z})
+      {
+        if (c > static_cast<uint32_t>(std::numeric_limits<Int>::max()))
+        {
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, handler_.file_,
+            "pixel coordinate " + StringConversions::toString(c) + " of spectrum " + StringConversions::toString(idx)
+            + " (" + StringConversions::toString(ims->x) + "," + StringConversions::toString(ims->y) + ","
+            + StringConversions::toString(ims->z) + ") exceeds the largest supported coordinate "
+            + StringConversions::toString(std::numeric_limits<Int>::max()));
+        }
+      }
       s.setMetaValue(MSImagingKeys::COORDINATE_X, static_cast<Int>(ims->x));
       s.setMetaValue(MSImagingKeys::COORDINATE_Y, static_cast<Int>(ims->y));
       s.setMetaValue(MSImagingKeys::COORDINATE_Z, static_cast<Int>(ims->z));
@@ -182,13 +195,25 @@ public:
       }
       s.setRT(-1.0);
 
+      // The one place where a spectrum-dropping option decides, for the in-memory load and the
+      // index-only load of ImzMLSpectrumDecoder (stable-index rule): with the filters off in the
+      // handler's options, every spectrum is parsed. A filtered one is delivered without peaks and
+      // data arrays, with its other metadata, and nothing is read from the .ibd for it.
+      const bool filtered = handler_.keep_filtered_options_ != nullptr
+                            && ImzMLSpectrumRules::isFiltered(*handler_.keep_filtered_options_, s);
+      if (filtered)
+      {
+        s.clear(false);
+        s.setMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION, true);
+      }
+
       // Update dataset-level bounding box
       if (ims->x > handler_.meta_.max_count_x) handler_.meta_.max_count_x = ims->x;
       if (ims->y > handler_.meta_.max_count_y) handler_.meta_.max_count_y = ims->y;
       if (ims->z > handler_.meta_.max_count_z) handler_.meta_.max_count_z = ims->z;
 
       // Decode binary arrays from .ibd when either array is external; keep inline arrays from MzMLHandler.
-      if (handler_.ibd_ && handler_.decode_ibd_ && (ims->mz_meta.is_ext || ims->int_meta.is_ext))
+      if (!filtered && handler_.ibd_ && handler_.decode_ibd_ && (ims->mz_meta.is_ext || ims->int_meta.is_ext))
       {
         std::vector<double> mz_vec;
         std::vector<float>  int_vec;
@@ -240,7 +265,7 @@ public:
       }
 
       // Record first-seen data types at dataset level (also when the .ibd is not decoded:
-      // index-only, metadata-only and on-disc loads report the same ImzMLMeta)
+      // index-only (the decoder) and metadata-only loads report the same ImzMLMeta)
       if (ims->mz_meta.is_ext || ims->int_meta.is_ext)
       {
         if (handler_.meta_.mz_data_type.empty())
@@ -252,7 +277,7 @@ public:
       // Fill auxiliary arrays (ion mobility, …) from the .ibd. MzMLHandler has already
       // created an empty FloatDataArray (or IntegerDataArray) per auxiliary binaryDataArray.
       // Check declared length before reading so a single bad IMS:1000103 cannot abort the load.
-      if (handler_.ibd_ && handler_.decode_ibd_ && !ims->aux_meta.empty())
+      if (!filtered && handler_.ibd_ && handler_.decode_ibd_ && !ims->aux_meta.empty())
       {
         const std::string& ibd_path = handler_.meta_.ibd_file_path;
         for (const auto& aux : ims->aux_meta)
@@ -275,7 +300,7 @@ public:
         }
       }
 
-      if ((ims->mz_meta.is_ext || ims->int_meta.is_ext) && !ims->inline_aux_names.empty())
+      if (!filtered && (ims->mz_meta.is_ext || ims->int_meta.is_ext) && !ims->inline_aux_names.empty())
       {
         for (const std::string& name : ims->inline_aux_names)
         {
@@ -287,8 +312,8 @@ public:
 
       // MzMLHandler pre-creates empty named arrays for every aux binaryDataArray. After the
       // .ibd fill, drop leftovers (zero-length, length mismatch, integer-typed, inline) so
-      // containsIMData() matches OnDiscImzMLExperiment. Without .ibd decoding (index-only,
-      // metadata-only) keep them, empty, so no array metadata is lost; OnDiscImzMLExperiment
+      // containsIMData() matches ImzMLSpectrumDecoder. Without .ibd decoding (index-only,
+      // metadata-only) keep them, empty, so no array metadata is lost; ImzMLSpectrumDecoder
       // fills and prunes them.
       if (handler_.decode_ibd_)
       {
@@ -300,9 +325,10 @@ public:
       // may have just pruned. Sync the peak type with the arrays that actually remain.
       // Without .ibd decoding (index-only, metadata-only) no aux array is read: use the IM
       // arrays a decode would load, so the type equals the in-memory load.
-      // OnDiscImzMLExperiment applies the same rule after it reads the arrays.
+      // ImzMLSpectrumDecoder keeps the type stored here. A filtered spectrum has no data
+      // arrays on every path, so it has no IM array either.
       bool has_im_array = false;
-      if (handler_.decode_ibd_)
+      if (handler_.decode_ibd_ || filtered)
       {
         has_im_array = s.containsIMData();
       }
@@ -318,13 +344,13 @@ public:
 
       // MzMLHandler sorted before consumeSpectrum(), which is a no-op for external
       // arrays (peaks are overwritten from the .ibd). Re-sort here so MZBegin/MZEnd
-      // ion-image lookup matches OnDiscImzMLExperiment and the mzML path.
+      // ion-image lookup matches the mzML path.
       if (handler_.getOptions().getSortSpectraByMZ() && !s.isSorted())
       {
         s.sortByPosition();
       }
 
-      // Build full spectrum index entry (includes aux so OnDisc can decode IM lazily).
+      // Build full spectrum index entry (includes aux so ImzMLSpectrumDecoder can decode IM lazily).
       ImzMLSpectrumIndex entry;
       entry.index      = idx;
       entry.x          = ims->x;
@@ -418,9 +444,11 @@ ImzMLHandler::~ImzMLHandler()
 
 void ImzMLHandler::connectDecodeConsumer(Interfaces::IMSDataConsumer* downstream,
                                          bool append_spectra_to_map,
-                                         bool decode_ibd)
+                                         bool decode_ibd,
+                                         const PeakFileOptions* keep_filtered_options)
 {
   decode_ibd_ = decode_ibd;
+  keep_filtered_options_ = keep_filtered_options;
   decode_bridge_ = std::make_unique<ImzMLInterceptConsumer>(*this, downstream);
   setMSDataConsumer(decode_bridge_.get());
   PeakFileOptions opt = getOptions();

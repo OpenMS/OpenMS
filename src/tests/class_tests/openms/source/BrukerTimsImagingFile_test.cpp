@@ -8,6 +8,7 @@
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
 
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
 #include <OpenMS/FORMAT/BrukerTimsImagingFile.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
@@ -25,7 +26,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
+#include <sstream>
 
 using namespace OpenMS;
 using namespace std;
@@ -186,6 +189,31 @@ START_SECTION(static std::vector<MaldiPixel> readMaldiFrameInfo(const String& d_
   // Empty MaldiFrameInfo -> ParseError
   const std::string d_empty = createFakeD(tmp.getPath(), "empty", "Imaging", {});
   TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_empty))
+
+  // A value that does not fit an Int is rejected, not truncated to its low 32 bits: one case per column
+  const std::string int_range = ", outside the supported range -2147483648 to 2147483647 in: ";
+  for (const auto& [name, update, message] : std::vector<std::tuple<std::string, std::string, std::string>>{
+         {"big_x", "XIndexPos = 4294967296", "MaldiFrameInfo.XIndexPos of frame 2 is 4294967296"},
+         {"small_y", "YIndexPos = -2147483649", "MaldiFrameInfo.YIndexPos of frame 2 is -2147483649"},
+         {"big_z", "ZIndexPos = 4294967297", "MaldiFrameInfo.ZIndexPos of frame 2 is 4294967297"}})
+  {
+    const std::string d_big = createFakeD(tmp.getPath(), name, "Imaging", {{1, 0, 0, 1}, {2, 1, 0, 1}}, true);
+    SqliteConnector(d_big + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE)
+      .executeStatement("UPDATE MaldiFrameInfo SET " + update + " WHERE Frame = 2;");
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_big),
+                                message + int_range + d_big + "/analysis.tdf")
+  }
+  // a frame is not negative and not above INT_MAX
+  const std::string d_big_frame = createFakeD(tmp.getPath(), "big_frame", "Imaging", {{1, 0, 0, 1}, {2, 1, 0, 1}}, true);
+  SqliteConnector(d_big_frame + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE)
+    .executeStatement("UPDATE MaldiFrameInfo SET Frame = 4294967297 WHERE Frame = 2;");
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_big_frame),
+                              "MaldiFrameInfo.Frame of frame 4294967297 is 4294967297, outside the supported range 0 to "
+                              "2147483647 in: " + d_big_frame + "/analysis.tdf")
+  const std::string d_negative_frame = createFakeD(tmp.getPath(), "negative_frame", "Imaging", {{-1, 0, 0, 1}, {2, 1, 0, 1}});
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_negative_frame),
+                              "MaldiFrameInfo.Frame of frame -1 is -1, outside the supported range 0 to 2147483647 in: "
+                              + d_negative_frame + "/analysis.tdf")
 }
 END_SECTION
 
@@ -255,6 +283,28 @@ START_SECTION(void load(const String& path, MSImagingExperiment& exp))
     TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_y")), 11)
     TEST_EQUAL(static_cast<Int>(spec.getMetaValue("coordinate_z")), 3)
   }
+
+  // A Frames value that does not fit the Int it is read into is rejected, not truncated to its low 32 bits; a frame id
+  // must also not be negative. One case per column. The table is checked before BrukerTimsFile reads the frames: it
+  // sizes a vector by the frame id, so frame 3000000000 (no MaldiFrameInfo row) would request ~288 GB there and
+  // frame -1 would write out of bounds
+  for (const auto& [name, update, message] : std::vector<std::tuple<std::string, std::string, std::string>>{
+         {"tsf_big_id", "Id = 4294967299 WHERE Id = 3",
+          "Frames.Id of frame 4294967299 is 4294967299, outside the supported range 0 to 2147483647"},
+         {"tsf_huge_id", "Id = 3000000000 WHERE Id = 3",
+          "Frames.Id of frame 3000000000 is 3000000000, outside the supported range 0 to 2147483647"},
+         {"tsf_negative_id", "Id = -1 WHERE Id = 3",
+          "Frames.Id of frame -1 is -1, outside the supported range 0 to 2147483647"},
+         {"tsf_big_msms", "MsMsType = 4294967296 WHERE Id = 2",
+          "Frames.MsMsType of frame 2 is 4294967296, outside the supported range -2147483648 to 2147483647"}})
+  {
+    // MaldiFrameInfo has no row for the changed frame
+    const std::string d_big = createFakeD(tmp.getPath(), name, "Imaging", {{1, 12, 11, 0}, {2, 13, 11, 0}, {3, 12, 12, 0}},
+                                          false, "20", "analysis.tsf");
+    addTsfFrames(d_big, 3);
+    SqliteConnector(d_big + "/analysis.tsf", SqliteConnector::SqlOpenMode::READWRITE).executeStatement("UPDATE Frames SET " + update + ";");
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f.load(d_big, exp), message + " in: " + d_big + "/analysis.tsf")
+  }
 }
 END_SECTION
 
@@ -294,9 +344,6 @@ START_SECTION([EXTRA] '.d.zip' archives)
   BrukerTimsImagingFile f;
   MSImagingExperiment exp;
   TEST_EXCEPTION(Exception::InvalidValue, f.load(dd_zip, exp))
-  const std::string multi_dir = tmp.getPath() + "/zip_multiz";
-  createFakeD(multi_dir, "run", "Imaging", {{1, 0, 0, 0}, {2, 0, 0, 1}}, /*with_z_column=*/true);
-  TEST_EXCEPTION(Exception::InvalidValue, f.load(zip(multi_dir), exp))
 
   // As BrukerTimsFile: the shallowest .d (the first by name among equally deep ones), none below __MACOSX
   const std::string nested_dir = tmp.getPath() + "/zip_nested";
@@ -465,15 +512,158 @@ START_SECTION([EXTRA] TSF data: a MALDI imaging run as the Bruker SDK reads it)
 END_SECTION
 #endif
 
-START_SECTION([Multi-section] rejects datasets with multiple distinct ZIndexPos)
+START_SECTION([EXTRA] load: one spectrum per frame in frame order on the lowest z plane with filtered frames kept empty)
 {
-  // Two slices: z=0 and z=1 -> 2D geometry cannot represent this.
-  const std::string d_multi = createFakeD(tmp.getPath(), "multiz", "Imaging",
-                                      {{1, 0, 0, 0}, {2, 1, 0, 0}, {3, 0, 0, 1}, {4, 1, 0, 1}},
-                                      /*with_z_column=*/true);
+  // frames 1..4 on two planes (z 0 and 1), zero-based coordinates; frame 1 is acquired last, so the
+  // inner loader, which sorts by time, returns it last
+  const std::string d = createFakeD(tmp.getPath(), "tsf_two_planes", "Imaging",
+                                    {{1, 0, 0, 0}, {2, 1, 0, 0}, {3, 0, 1, 1}, {4, 1, 1, 1}}, true, "20", "analysis.tsf");
+  addTsfFrames(d, 4);
+  {
+    SqliteConnector conn(d + "/analysis.tsf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("UPDATE Frames SET Time = 9.5 WHERE Id = 1;");
+  }
+
   BrukerTimsImagingFile f;
   MSImagingExperiment exp;
-  TEST_EXCEPTION(Exception::InvalidValue, f.load(d_multi, exp))
+  std::ostringstream warnings;
+  OPENMS_LOG_WARN.insert(warnings);
+  f.load(d, exp);
+  OPENMS_LOG_WARN.flush();
+  OPENMS_LOG_WARN.remove(warnings);
+  Size plane_warnings = 0;
+  for (std::string::size_type p = warnings.str().find("more than one z plane"); p != std::string::npos;
+       p = warnings.str().find("more than one z plane", p + 1))
+  {
+    ++plane_warnings;
+  }
+  TEST_EQUAL(plane_warnings, 1)
+
+  // spectra in frame order
+  const MSExperiment& spectra = exp.getMSExperiment();
+  TEST_EQUAL(spectra.getNrSpectra(), 4)
+  for (Size i = 0; i < spectra.getNrSpectra(); ++i)
+  {
+    TEST_EQUAL(spectra[i].getNativeID(), "frame=" + StringUtils::toStr(i + 1))
+    TEST_FALSE(spectra[i].metaValueExists("filtered_by_load_option"))
+  }
+  TEST_REAL_SIMILAR(static_cast<double>(spectra[0].getMetaValue("scan_start_time")), 9.5)
+
+  // the lower plane is mapped; the geometry reports the file origin and z plane
+  const MSImagingGeometry& geom = exp.getGeometry();
+  TEST_TRUE(geom.getRasterStamp() == (RasterStamp{2, 1, 0, 0, 0}))
+  TEST_EQUAL(geom.getPixels().size(), 2)
+  TEST_TRUE(geom.find(PixelCoord{0, 0}) == SpectrumIndex(0))
+  TEST_TRUE(geom.find(PixelCoord{1, 0}) == SpectrumIndex(1))
+  TEST_FALSE(geom.getPixelOfSpectrum(SpectrumIndex(2)).has_value())
+  for (const MSImagingGeometry::Pixel& p : geom.getPixels())
+  {
+    const FileCoord c = geom.toFile(PixelCoord{p.x, p.y});
+    const MSSpectrum& spec = spectra[p.spectrum_index];
+    TEST_EQUAL(c.x, static_cast<Int>(spec.getMetaValue("coordinate_x")))
+    TEST_EQUAL(c.y, static_cast<Int>(spec.getMetaValue("coordinate_y")))
+    TEST_EQUAL(c.z, static_cast<Int>(spec.getMetaValue("coordinate_z")))
+  }
+
+  // a frame range keeps the excluded frames as empty spectra, flagged, and leaves the raster unchanged
+  BrukerTimsImagingFile::Config config;
+  config.inner_config.frame_id_min = 2;
+  config.inner_config.frame_id_max = 3;
+  MSImagingExperiment ranged;
+  f.load(d, ranged, config);
+  const MSExperiment& ranged_spectra = ranged.getMSExperiment();
+  TEST_EQUAL(ranged_spectra.getNrSpectra(), 4)
+  for (Size i : {0, 3})
+  {
+    const MSSpectrum& s = ranged_spectra[i];
+    TEST_TRUE(s.empty())
+    TEST_TRUE(s.metaValueExists("filtered_by_load_option"))
+    TEST_EQUAL(s.getNativeID(), "frame=" + StringUtils::toStr(i + 1))
+    TEST_EQUAL(s.getMSLevel(), 1)
+    TEST_TRUE(s.getType() == SpectrumSettings::SpectrumType::CENTROID)
+    TEST_REAL_SIMILAR(s.getRT(), -1.0)
+    TEST_EQUAL(static_cast<Int>(s.getMetaValue("coordinate_x")), static_cast<Int>(spectra[i].getMetaValue("coordinate_x")))
+    TEST_EQUAL(static_cast<Int>(s.getMetaValue("coordinate_z")), static_cast<Int>(spectra[i].getMetaValue("coordinate_z")))
+  }
+  TEST_REAL_SIMILAR(static_cast<double>(ranged_spectra[0].getMetaValue("scan_start_time")), 9.5)
+  TEST_REAL_SIMILAR(static_cast<double>(ranged_spectra[3].getMetaValue("scan_start_time")), 4.5)
+  TEST_EQUAL(ranged_spectra[1].size(), 1)
+  TEST_FALSE(ranged_spectra[1].metaValueExists("filtered_by_load_option"))
+  TEST_TRUE(ranged.getGeometry().getRasterStamp() == geom.getRasterStamp())
+  TEST_EQUAL(ranged.getGeometry().getPixels().size(), 1) // frame 1 is emptied, frame 2 keeps its pixel
+  TEST_TRUE(ranged.getGeometry().find(PixelCoord{1, 0}) == SpectrumIndex(1))
+
+  // storing it succeeds; the smallest written coordinate of each axis is 1, and it loads back with its pixels
+  std::string imzml;
+  NEW_TMP_FILE_EXT(imzml, ".imzML");
+  ImzMLFile().store(imzml, exp);
+  MSImagingExperiment reloaded;
+  ImzMLFile().load(imzml, reloaded);
+  TEST_EQUAL(reloaded.getMSExperiment().getNrSpectra(), 4)
+  for (const char* key : {"coordinate_x", "coordinate_y", "coordinate_z"})
+  {
+    Int smallest = std::numeric_limits<Int>::max();
+    for (const MSSpectrum& s : reloaded.getMSExperiment()) smallest = std::min(smallest, static_cast<Int>(s.getMetaValue(key)));
+    TEST_EQUAL(smallest, 1)
+  }
+  TEST_EQUAL(reloaded.getGeometry().getPixels().size(), 2)
+  TEST_TRUE(reloaded.getGeometry().getRasterStamp() == (RasterStamp{2, 1, 1, 1, 1}))
+  std::filesystem::remove(imzml.substr(0, imzml.size() - 6) + ".ibd");
+}
+END_SECTION
+
+START_SECTION([EXTRA] load: a MaldiFrameInfo row without a frame is left out with a warning)
+{
+  const std::string d = createFakeD(tmp.getPath(), "tsf_missing_frame", "Imaging",
+                                    {{1, 0, 0, 0}, {2, 1, 0, 0}, {3, 2, 0, 0}}, false, "20", "analysis.tsf");
+  addTsfFrames(d, 2);
+  BrukerTimsImagingFile f;
+  MSImagingExperiment exp;
+  std::ostringstream warnings;
+  OPENMS_LOG_WARN.insert(warnings);
+  f.load(d, exp);
+  OPENMS_LOG_WARN.flush();
+  OPENMS_LOG_WARN.remove(warnings);
+  TEST_TRUE(warnings.str().find("left out 1 MaldiFrameInfo row") != std::string::npos)
+  TEST_EQUAL(exp.getMSExperiment().getNrSpectra(), 2)
+  TEST_TRUE(exp.getGeometry().getRasterStamp() == (RasterStamp{2, 1, 0, 0, 1}))
+  TEST_EQUAL(exp.getGeometry().getPixels().size(), 2)
+
+  // loading into an experiment that already holds more spectra
+  const std::string d_more = createFakeD(tmp.getPath(), "tsf_more_frames", "Imaging",
+                                         {{1, 0, 0, 0}, {2, 1, 0, 0}, {3, 2, 0, 0}, {4, 3, 0, 0}}, false, "20", "analysis.tsf");
+  addTsfFrames(d_more, 4);
+  MSImagingExperiment reused;
+  f.load(d_more, reused);
+  TEST_EQUAL(reused.getMSExperiment().getNrSpectra(), 4)
+  f.load(d, reused);
+  TEST_EQUAL(reused.getMSExperiment().getNrSpectra(), 2)
+  TEST_EQUAL(reused.getGeometry().getPixels().size(), 2)
+}
+END_SECTION
+
+START_SECTION([EXTRA] an experiment with ZIndexPos 0 or above 1 is stored to imzML and loads back with all its pixels)
+{
+  for (const int z : {0, 3})
+  {
+    const std::string d = createFakeD(tmp.getPath(), "tsf_z" + StringUtils::toStr(z), "Imaging",
+                                      {{1, 0, 0, z}, {2, 1, 0, z}, {3, 0, 1, z}}, true, "20", "analysis.tsf");
+    addTsfFrames(d, 3);
+    MSImagingExperiment exp;
+    BrukerTimsImagingFile().load(d, exp);
+    TEST_EQUAL(exp.getGeometry().getPixels().size(), 3)
+    TEST_EQUAL(exp.getGeometry().getRasterStamp().z, z)
+
+    std::string imzml;
+    NEW_TMP_FILE_EXT(imzml, ".imzML");
+    ImzMLFile().store(imzml, exp);
+    MSImagingExperiment reloaded;
+    ImzMLFile().load(imzml, reloaded);
+    TEST_EQUAL(reloaded.getMSExperiment().getNrSpectra(), 3)
+    TEST_EQUAL(reloaded.getGeometry().getPixels().size(), 3)
+    TEST_EQUAL(reloaded.getGeometry().getRasterStamp().z, z < 1 ? 1 : z)
+    std::filesystem::remove(imzml.substr(0, imzml.size() - 6) + ".ibd");
+  }
 }
 END_SECTION
 

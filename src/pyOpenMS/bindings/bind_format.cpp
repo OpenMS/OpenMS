@@ -47,7 +47,6 @@
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
 #include <OpenMS/FORMAT/IndexedMzMLFileLoader.h>
-#include <OpenMS/KERNEL/OnDiscImzMLExperiment.h>
 #include "type_casters/nanobind_ms_data_consumer.h"
 #include <OpenMS/FORMAT/InspectInfile.h>
 #include <OpenMS/FORMAT/InspectOutfile.h>
@@ -540,10 +539,12 @@ runtime.
 Reader for Bruker timsTOF MALDI imaging .d directories (or '.d.zip' archives) via opentims.
 
 Loads the frames into an MSImagingExperiment and builds its 2D pixel geometry
-from the MaldiFrameInfo table. Datasets with more than one z section are rejected.
-Only the frames that Config.inner_config admits (e.g. a frame id or retention time
-range) are loaded; pixels whose frame was not loaded are skipped, so the image may
-be incomplete.
+from the MaldiFrameInfo table. Of a dataset with more than one z section, the
+lowest is mapped, with a warning. The experiment holds one spectrum per frame,
+in frame-id order. A frame that Config.inner_config excludes (e.g. by a frame id
+or retention time range) is not decoded: it is kept as an empty spectrum with
+the MetaValue filtered_by_load_option and owns no pixel; the raster is the same
+as without the range.
 
 This class is only available when OpenMS is built with ``WITH_OPENTIMS=ON``
 (the default). Use ``hasattr(pyopenms, "BrukerTimsImagingFile")`` to
@@ -567,7 +568,7 @@ feature-detect at runtime.
             }
             return exp;
         }, "path"_a, "config"_a, "Load a MALDI imaging .d directory into a new MSImagingExperiment with explicit configuration. "
-        "Only the frames config.inner_config admits are loaded; pixels of other frames are skipped, so the image may be incomplete")
+        "A frame that config.inner_config excludes is kept as an empty spectrum (filtered_by_load_option) that owns no pixel")
         .def("load", [](OpenMS::BrukerTimsImagingFile& self, const std::string& path, OpenMS::MSImagingExperiment& exp) -> void {
             nb::gil_scoped_release release;
             self.load(path, exp);
@@ -577,7 +578,7 @@ feature-detect at runtime.
             nb::gil_scoped_release release;
             self.load(path, exp, config);
         }, "path"_a, "exp"_a, "config"_a, "Load a MALDI imaging .d directory into exp (replaced, not appended) with explicit configuration. "
-        "Only the frames config.inner_config admits are loaded; pixels of other frames are skipped, so the image may be incomplete")
+        "A frame that config.inner_config excludes is kept as an empty spectrum (filtered_by_load_option) that owns no pixel")
         .def_static("isImagingDataset", &OpenMS::BrukerTimsImagingFile::isImagingDataset, "path"_a,
         "True iff GlobalMetadata.MaldiApplicationType is 'Imaging'. Never raises: an unreadable path gives False")
         .def_static("readMaldiFrameInfo", &OpenMS::BrukerTimsImagingFile::readMaldiFrameInfo, "d_folder"_a,
@@ -1272,15 +1273,18 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
         .def("getOptions", [](OpenMS::ImzMLFile& self) -> OpenMS::PeakFileOptions { return self.getOptions(); },
              "Returns the options for loading")
         .def("setOptions", [](OpenMS::ImzMLFile& self, const OpenMS::PeakFileOptions& opts) { self.setOptions(opts); }, "options"_a,
-             "Set PeakFileOptions for filtering during load")
+             "Set PeakFileOptions for filtering during load. When loading into an MSImagingExperiment, a spectrum "
+             "that an MS-level, retention-time or precursor filter rejects is kept without peaks, carries the meta "
+             "value filtered_by_load_option and owns no pixel, so spectrum indices equal the positions in the file.")
         .def("load", [](OpenMS::ImzMLFile& self, const std::string& filename, OpenMS::MSImagingExperiment& exp) {
             nb::gil_scoped_release release;
             self.load(filename, exp);
-        }, "filename"_a, "exp"_a, "Load an imzML file into an MSImagingExperiment with pixel lookup")
-        .def_static("buildImagingGeometry", [](const OpenMS::MSExperiment& exp, OpenMS::MSImagingGeometry& geom) {
-            OpenMS::ImzMLFile::buildImagingGeometry(exp, geom);
-        }, "exp"_a, "geom"_a,
-           "Build MSImagingGeometry from a loaded imzML MSExperiment (reads coordinate_x/y MetaValues). Duplicate pixel coordinates are warned about: only the first spectrum per pixel is mapped into the geometry, while the later duplicates stay in the MSExperiment and remain reachable by index")
+        }, "filename"_a, "exp"_a,
+           "Load an imzML file into an MSImagingExperiment with pixel lookup. A spectrum that a load option filters "
+           "out is kept without peaks, carries the meta value filtered_by_load_option and owns no pixel, so spectrum "
+           "indices equal the positions in the file. The raster is the bounding box of the file coordinates of all "
+           "spectra on the lowest z plane, including spectra that a load option emptied, so the raster does not "
+           "change with the options; the minimum coordinate is pixel (0, 0). The .ibd file is required also for a metadata-only load.")
         .def("load", [](OpenMS::ImzMLFile& self, const std::string& filename, nb::object consumer) {
             NanobindMSDataConsumer wrapper(consumer);
             nb::gil_scoped_release release;
@@ -2374,6 +2378,7 @@ Attributes:
         .def("setMSLevels", [](OpenMS::PeakFileOptions& self, const std::vector<int>& levels) { return self.setMSLevels(levels); }, "levels"_a, "Sets the desired MS levels for peaks to load")
         .def("addMSLevel", [](OpenMS::PeakFileOptions& self, int level) { return self.addMSLevel(level); }, "level"_a, "Adds a desired MS level for peaks to load")
         .def("clearMSLevels", [](OpenMS::PeakFileOptions& self) { return self.clearMSLevels(); }, "Clears the MS levels")
+        .def("clearPrecursorMZRange", [](OpenMS::PeakFileOptions& self) { return self.clearPrecursorMZRange(); }, "Clears the precursor m/z range")
         .def("hasMSLevels", [](const OpenMS::PeakFileOptions& self) { return self.hasMSLevels(); }, "Returns true, if MS levels have been set")
         .def("containsMSLevel", [](const OpenMS::PeakFileOptions& self, int level) { return self.containsMSLevel(level); }, "level"_a, "Returns true, if MS level `level` has been set")
         .def("getMSLevels", [](const OpenMS::PeakFileOptions& self) -> const std::vector<int> & { return self.getMSLevels(); }, "Returns the set MS levels")

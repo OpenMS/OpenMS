@@ -25,7 +25,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace OpenMS
@@ -203,265 +205,33 @@ void ImzMLFile::load(const std::string& filename, MSImagingExperiment& exp)
   ms_exp.reset();
   ImzMLMeta meta;
   std::vector<ImzMLSpectrumIndex> index;
-  loadImpl_(filename, nullptr, ms_exp, &meta, &index, false);
+  // keep_filtered: every spectrum of the file is kept, so the spectrum index is the position
+  // in the file; a spectrum the options filter is empty and carries filtered_by_load_option
+  loadImpl_(filename, nullptr, ms_exp, &meta, &index, false, "", true);
 
   // Build the geometry directly from the parsed per-spectrum index (the source of truth),
   // not by reading coordinate_x/y MetaValues back off the spectra. index[i] corresponds to
   // spectrum i in ms_exp (both driven by the same delivery order).
-  MSImagingGeometry geom;
-  buildImagingGeometry(index, meta, geom);
-
-  exp.setMSExperiment(std::move(ms_exp));
-  exp.setGeometry(std::move(geom));
-  exp.validate();
-}
-
-void ImzMLFile::buildImagingGeometry(const MSExperiment& exp, MSImagingGeometry& geom)
-{
-  geom.clear();
-
-  UInt width = 0;
-  UInt height = 0;
-  if (exp.metaValueExists("imzml:max_count_x"))
-  {
-    width = static_cast<UInt>(exp.getMetaValue("imzml:max_count_x"));
-  }
-  if (exp.metaValueExists("imzml:max_count_y"))
-  {
-    height = static_cast<UInt>(exp.getMetaValue("imzml:max_count_y"));
-  }
-  if (width > 0 && height > 0)
-  {
-    geom.setDimensions(width, height);
-  }
-
-  UInt max_x = 0;
-  UInt max_y = 0;
-  // cap listing to 20 but still count all duplicates without filling up unnecessary memory
-  const Size max_listed = 20;
-  Size duplicate_count = 0;
-  std::vector<Size> duplicate_spectra;  // first few spectrum indices dropped from the geometry
-  duplicate_spectra.reserve(max_listed);
-  const Size n_spectra = exp.getNrSpectra();
-  for (Size i = 0; i < n_spectra; ++i)
-  {
-    const MSSpectrum& spec = exp[i];
-    if (!spec.metaValueExists(MSImagingKeys::COORDINATE_X) || !spec.metaValueExists(MSImagingKeys::COORDINATE_Y))
-    {
-      continue;
-    }
-
-    const Int x_imz = spec.getMetaValue(MSImagingKeys::COORDINATE_X);
-    const Int y_imz = spec.getMetaValue(MSImagingKeys::COORDINATE_Y);
-    if (x_imz < 1 || y_imz < 1)
-    {
-      // imzML coordinates are 1-based; a <1 value is non-conformant. Warn and skip the
-      // spectrum (it stays accessible by index) rather than aborting the whole load.
-      OPENMS_LOG_WARN << "imzML: pixel coordinates must be >= 1; skipping spectrum " << i
-                      << " at (" << OpenMS::StringConversions::toString(x_imz) << ","
-                      << OpenMS::StringConversions::toString(y_imz) << ")." << std::endl;
-      continue;
-    }
-
-    Int z_imz = 1;
-    if (spec.metaValueExists(MSImagingKeys::COORDINATE_Z))
-    {
-      z_imz = spec.getMetaValue(MSImagingKeys::COORDINATE_Z);
-    }
-    if (z_imz != 1)
-    {
-      continue;
-    }
-
-    const UInt x = static_cast<UInt>(x_imz - 1);
-    const UInt y = static_cast<UInt>(y_imz - 1);
-    // Soften the geometry's strict in-bounds rule to a warning: a pixel beyond the
-    // declared grid (IMS:1000042/043) is dropped from the geometry (the spectrum stays
-    // accessible by index) instead of aborting the whole load.
-    if (width > 0 && height > 0 && (x >= width || y >= height))
-    {
-      OPENMS_LOG_WARN << "imzML: pixel (" << OpenMS::StringConversions::toString(x_imz) << ","
-                      << OpenMS::StringConversions::toString(y_imz) << ") at spectrum " << i
-                      << " lies outside the declared " << width << "x" << height
-                      << " grid; excluding it from the imaging geometry." << std::endl;
-      continue;
-    }
-    max_x = std::max(max_x, x);
-    max_y = std::max(max_y, y);
-    if (geom.hasPixel(x, y))
-    {
-      ++duplicate_count;
-      if (duplicate_spectra.size() < max_listed)
-      {
-        duplicate_spectra.push_back(i);
-      }
-      continue;
-    }
-    geom.addPixel(x, y, i);
-  }
-  if (duplicate_count > 0)
-  {
-    const Size listed = duplicate_spectra.size();
-    std::string indices;
-    for (Size k = 0; k < listed; ++k) //concat spectrum ids and coords for warning
-    {
-      if (k > 0)
-      {
-        indices += ", ";
-      }
-      const MSSpectrum& d = exp[duplicate_spectra[k]];
-      indices += StringUtils::toStr(duplicate_spectra[k])
-                 + " (x=" + d.getMetaValue(MSImagingKeys::COORDINATE_X).toString()
-                 + ",y=" + d.getMetaValue(MSImagingKeys::COORDINATE_Y).toString() + ")";
-    }
-    if (listed < duplicate_count)
-    {
-      indices += ", ... and " + StringUtils::toStr(duplicate_count - listed) + " more";
-    }
-    OPENMS_LOG_WARN << "imzML: " << duplicate_count << " of " << n_spectra
-                    << " spectra reuse a pixel coordinate already taken by an earlier spectrum. "
-                    << "Only the first spectrum per pixel is mapped into the imaging geometry; "
-                    << "all spectra remain reachable by index. Affected spectra: "
-                    << indices << "." << std::endl; // std::endl: OPENMS_LOG_* only distributes a line on flush
-  }
-
-  if (width == 0 && (max_x > 0 || geom.getNumberOfPixels() > 0))
-  {
-    width = max_x + 1;
-  }
-  if (height == 0 && (max_y > 0 || geom.getNumberOfPixels() > 0))
-  {
-    height = max_y + 1;
-  }
-  if (width > 0 && height > 0
-      && (geom.getWidth() != width || geom.getHeight() != height))
-  {
-    geom.setDimensions(width, height);
-  }
-
-  // each axis separately: a missing MetaValue is an unknown axis (-1)
-  if (exp.metaValueExists("imzml:pixel_size_x") || exp.metaValueExists("imzml:pixel_size_y"))
-  {
-    const double px = static_cast<double>(exp.getMetaValue("imzml:pixel_size_x", -1.0));
-    const double py = static_cast<double>(exp.getMetaValue("imzml:pixel_size_y", -1.0));
-    if (exp.metaValueExists("imzml:pixel_size_unit"))
-    {
-      geom.setPixelSize(px, py, exp.getMetaValue("imzml:pixel_size_unit").toString());
-    }
-    else
-    {
-      OPENMS_LOG_WARN << "imzML: pixel size without imzml:pixel_size_unit; assuming micrometer." << std::endl;
-      geom.setPixelSize(px, py, "micrometer");
-    }
-  }
-}
-
-void ImzMLFile::buildImagingGeometry(const std::vector<ImzMLSpectrumIndex>& index,
-                                     const ImzMLMeta& meta,
-                                     MSImagingGeometry& geom)
-{
-  // Source-of-truth geometry builder: coordinates come straight from the parsed index
-  // (1-based imzML), not from coordinate_x/y MetaValues. Shared by ImzMLFile::load(MSImagingExperiment&)
-  // and OnDiscImzMLExperiment so the in-memory and on-disc paths cannot diverge.
-  geom.clear();
-
-  UInt width = meta.max_count_x;
-  UInt height = meta.max_count_y;
-  if (width > 0 && height > 0)
-  {
-    geom.setDimensions(width, height);
-  }
-
-  UInt max_x = 0;
-  UInt max_y = 0;
-  // A broken converter can put every spectrum on the same pixel, so cap what we retain.
-  const Size max_listed = 20;
-  Size duplicate_count = 0;
-  std::vector<Size> duplicate_spectra;  // first few spectrum indices dropped from the geometry
-  duplicate_spectra.reserve(max_listed);
+  std::vector<CoordinateRecord> records;
+  records.reserve(index.size());
   for (Size i = 0; i < index.size(); ++i)
   {
     const ImzMLSpectrumIndex& e = index[i];
-    if (e.z != 1) // MSImagingGeometry is 2D: only the first plane is mapped
-    {
-      continue;
-    }
-    if (e.x < 1 || e.y < 1)
-    {
-      // imzML coordinates are 1-based; a <1 value is non-conformant. Warn and skip the
-      // spectrum (it stays reachable by linear index) rather than aborting the load.
-      OPENMS_LOG_WARN << "imzML: pixel coordinates must be >= 1; skipping spectrum " << i
-                      << " at (" << OpenMS::StringConversions::toString(e.x) << ","
-                      << OpenMS::StringConversions::toString(e.y) << ")." << std::endl;
-      continue;
-    }
-    const UInt x = static_cast<UInt>(e.x - 1);
-    const UInt y = static_cast<UInt>(e.y - 1);
-    // Soften the geometry's strict in-bounds rule to a warning: a pixel beyond the declared
-    // grid is dropped from the geometry (the spectrum stays reachable by index).
-    if (width > 0 && height > 0 && (x >= width || y >= height))
-    {
-      OPENMS_LOG_WARN << "imzML: pixel (" << OpenMS::StringConversions::toString(e.x) << ","
-                      << OpenMS::StringConversions::toString(e.y) << ") at spectrum " << i
-                      << " lies outside the declared " << width << "x" << height
-                      << " grid; excluding it from the imaging geometry." << std::endl;
-      continue;
-    }
-    max_x = std::max(max_x, x);
-    max_y = std::max(max_y, y);
-    if (geom.hasPixel(x, y))
-    {
-      ++duplicate_count;
-      if (duplicate_spectra.size() < max_listed)
-      {
-        duplicate_spectra.push_back(i);
-      }
-      continue;
-    }
-    geom.addPixel(x, y, i);
+    // the handler rejects a coordinate above INT_MAX, so the casts keep the value
+    records.push_back({FileCoord{static_cast<Int>(e.x), static_cast<Int>(e.y), static_cast<Int>(e.z)},
+                       SpectrumIndex(i),
+                       ms_exp[i].metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION)});
   }
-  if (duplicate_count > 0)
+  if (!records.empty()
+      && std::all_of(records.begin(), records.end(), [](const CoordinateRecord& r) { return r.filtered; }))
   {
-    const Size listed = duplicate_spectra.size();
-    std::string indices;
-    for (Size k = 0; k < listed; ++k)
-    {
-      if (k > 0)
-      {
-        indices += ", ";
-      }
-      const ImzMLSpectrumIndex& d = index[duplicate_spectra[k]];
-      indices += StringUtils::toStr(duplicate_spectra[k]) + " (x=" + StringUtils::toStr(d.x)
-                 + ",y=" + StringUtils::toStr(d.y) + ")";
-    }
-    if (listed < duplicate_count)
-    {
-      indices += ", ... and " + StringUtils::toStr(duplicate_count - listed) + " more";
-    }
-    OPENMS_LOG_WARN << "imzML: " << duplicate_count << " of " << index.size()
-                    << " spectra reuse a pixel coordinate already taken by an earlier spectrum. "
-                    << "Only the first spectrum per pixel is mapped into the imaging geometry; "
-                    << "all spectra remain reachable by index. Affected spectra: "
-                    << indices << "." << std::endl; // std::endl: OPENMS_LOG_* only distributes a line on flush
+    OPENMS_LOG_WARN << "imzML: the load options emptied all " << records.size() << " spectra of '" << filename
+                    << "', so the imaging experiment has no pixels." << std::endl;
   }
-  if (width == 0 && (max_x > 0 || geom.getNumberOfPixels() > 0))
-  {
-    width = max_x + 1;
-  }
-  if (height == 0 && (max_y > 0 || geom.getNumberOfPixels() > 0))
-  {
-    height = max_y + 1;
-  }
-  if (width > 0 && height > 0 && (geom.getWidth() != width || geom.getHeight() != height))
-  {
-    geom.setDimensions(width, height);
-  }
+  MSImagingGeometry geometry = MSImagingGeometry::fromCoordinates(
+    records, BuildOptions{PixelSize{meta.pixel_size_x, meta.pixel_size_y, meta.pixel_size_unit}});
 
-  // each axis separately: an unknown axis stays -1
-  if (meta.pixel_size_x > 0 || meta.pixel_size_y > 0)
-  {
-    geom.setPixelSize(meta.pixel_size_x, meta.pixel_size_y, meta.pixel_size_unit);
-  }
+  exp = MSImagingExperiment(std::move(ms_exp), std::move(geometry));
 }
 
 void ImzMLFile::load(const std::string& filename, Interfaces::IMSDataConsumer& consumer)
@@ -471,10 +241,10 @@ void ImzMLFile::load(const std::string& filename, Interfaces::IMSDataConsumer& c
 }
 
 void ImzMLFile::loadSpectraIndex(const std::string& filename, ImzMLMeta& meta, std::vector<ImzMLSpectrumIndex>& index,
-                                 MSExperiment& spectra, const std::string& ibd_path)
+                                 MSExperiment& spectra, const std::string& ibd_path, bool keep_filtered)
 {
   spectra.reset();
-  loadImpl_(filename, nullptr, spectra, &meta, &index, true, ibd_path);
+  loadImpl_(filename, nullptr, spectra, &meta, &index, true, ibd_path, keep_filtered);
 }
 
 bool ImzMLFile::isValid(const std::string& filename, std::ostream& os)
@@ -490,7 +260,7 @@ void ImzMLFile::store(const std::string& filename, const MSExperiment& exp) cons
 void ImzMLFile::store(const std::string& filename, const MSImagingExperiment& exp) const
 {
   // Geometry-driven store: the MSImagingGeometry is the source of truth for pixel
-  // coordinates and grid dimensions, so this works for any MSImagingExperiment — including
+  // coordinates and pixel size, so this works for any MSImagingExperiment — including
   // ones built without coordinate_x/y MetaValues (e.g. an experiment built by hand, whose spectra
   // carry no coordinate keys). We synthesize
   // those MetaValues from the geometry onto a copy of the experiment and reuse the writer.
@@ -506,11 +276,67 @@ void ImzMLFile::store(const std::string& filename, const MSImagingExperiment& ex
         OpenMS::StringConversions::toString(px.spectrum_index));
     }
     MSSpectrum& s = out[px.spectrum_index];
-    s.setMetaValue(MSImagingKeys::COORDINATE_X, static_cast<Int>(px.x) + 1); // 0-based geometry -> 1-based imzML
-    s.setMetaValue(MSImagingKeys::COORDINATE_Y, static_cast<Int>(px.y) + 1);
-    if (!s.metaValueExists(MSImagingKeys::COORDINATE_Z))
+    const FileCoord c = geom.toFile(PixelCoord{px.x, px.y}); // the file coordinate the pixel was loaded from
+    s.setMetaValue(MSImagingKeys::COORDINATE_X, c.x);
+    s.setMetaValue(MSImagingKeys::COORDINATE_Y, c.y);
+    s.setMetaValue(MSImagingKeys::COORDINATE_Z, c.z);
+  }
+
+  // A spectrum emptied by a load option is not written (it has no peaks, and today's loader
+  // would have removed it). After the coordinates: the geometry addresses spectra by their
+  // index before this erase.
+  std::vector<MSSpectrum>& spectra = out.getSpectra();
+  spectra.erase(std::remove_if(spectra.begin(), spectra.end(),
+                               [](const MSSpectrum& s) { return s.metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION); }),
+                spectra.end());
+
+  // imzML coordinates start at 1 and the writer rejects smaller ones: per axis, if the smallest
+  // coordinate of the written spectra is below 1 (e.g. Bruker data with zero-based positions),
+  // shift every coordinate of that axis so that the smallest becomes 1. The writer takes
+  // coordinates from 1 to INT_MAX: every axis, shifted or not, is checked against INT_MAX before
+  // anything is written. A coordinate MetaValue is an Int64 (a spectrum without a pixel keeps its
+  // own); a non-integer one throws ConversionError here.
+  for (const char* key : {MSImagingKeys::COORDINATE_X, MSImagingKeys::COORDINATE_Y, MSImagingKeys::COORDINATE_Z})
+  {
+    std::optional<Int64> min_coord;
+    Int64 max_coord = 0;
+    for (const MSSpectrum& s : spectra)
     {
-      s.setMetaValue(MSImagingKeys::COORDINATE_Z, 1);
+      if (s.metaValueExists(key))
+      {
+        const Int64 v = static_cast<Int64>(s.getMetaValue(key));
+        max_coord = min_coord ? std::max(max_coord, v) : v;
+        min_coord = min_coord ? std::min(*min_coord, v) : v;
+      }
+    }
+    if (!min_coord)
+    {
+      continue;
+    }
+    // In UInt64 the shift 1 - min_coord and the extent max_coord - min_coord cannot overflow. The written
+    // coordinates run from 1 to extent + 1 on a shifted axis, up to max_coord on another one.
+    const bool shifted = *min_coord < 1;
+    const UInt64 shift = shifted ? UInt64{1} - static_cast<UInt64>(*min_coord) : 0;
+    const UInt64 extent = static_cast<UInt64>(max_coord) - static_cast<UInt64>(*min_coord);
+    if (shifted ? extent >= static_cast<UInt64>(std::numeric_limits<Int>::max())
+                : max_coord > std::numeric_limits<Int>::max())
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        std::string("imzML export: ") + key + (shifted ? " shifted to start at 1" : "")
+          + " exceeds the largest imzML coordinate " + StringConversions::toString(std::numeric_limits<Int>::max()),
+        "smallest " + StringConversions::toString(*min_coord) + ", largest " + StringConversions::toString(max_coord)
+          + (shifted ? ", shift " + StringConversions::toString(shift) : ""));
+    }
+    if (shifted)
+    {
+      for (MSSpectrum& s : spectra)
+      {
+        if (s.metaValueExists(key))
+        {
+          // v - min_coord is at most extent, below INT_MAX: neither the difference nor the cast overflows
+          s.setMetaValue(key, static_cast<Int>(static_cast<Int64>(s.getMetaValue(key)) - *min_coord + 1));
+        }
+      }
     }
   }
 
@@ -538,7 +364,8 @@ void ImzMLFile::loadImpl_(const std::string& filename,
                           ImzMLMeta* out_meta,
                           std::vector<ImzMLSpectrumIndex>* out_index,
                           bool index_only,
-                          const std::string& ibd_path_override)
+                          const std::string& ibd_path_override,
+                          bool keep_filtered)
 {
 
   PeakMap& peak_map = static_cast<PeakMap&>(meta_exp);
@@ -560,22 +387,29 @@ void ImzMLFile::loadImpl_(const std::string& filename,
   // It copies the binaryDataArray MetaValues and creates the (empty) aux arrays, so all paths
   // return the same metadata.
   handler_opts.setFillData(true);
+  if (keep_filtered)
+  {
+    // Stable-index rule: parse every spectrum. The consumer decides per spectrum with the
+    // caller's options_ (ImzMLSpectrumRules::isFiltered) and delivers a filtered one empty.
+    handler_opts.clearMSLevels();
+    handler_opts.setRTRange(DRange<1>()); // an empty range clears the flag
+    handler_opts.clearPrecursorMZRange();
+  }
   handler.setOptions(handler_opts);
 
   // Spectra go into meta_exp for an in-memory load and for index-only (the spectrum metadata
   // that loadSpectraIndex() returns); a streaming load hands them only to the consumer.
   const bool append_to_map = consumer == nullptr;
 
-  handler.connectDecodeConsumer(consumer, append_to_map, !index_only && !metadata_only);
+  handler.connectDecodeConsumer(consumer, append_to_map, !index_only && !metadata_only,
+                                keep_filtered ? &options_ : nullptr);
 
-  // Honor a caller-supplied .ibd path (e.g. OnDiscImzMLExperiment::open(imzml, ibd_override))
+  // Honor a caller-supplied .ibd path (e.g. ImzMLSpectrumDecoder::open(imzml, options, ibd_override))
   // so the index load AND the UUID integrity check target the file we will actually read from,
   // not an inferred sibling that may be missing or stale.
+  // The .ibd is required on every path, also for metadata only: an imzML without it is malformed.
   const std::string ibd_path = ibd_path_override.empty() ? inferIbdPath_(filename) : ibd_path_override;
-  if (!metadata_only) // metadata only reads nothing from the .ibd, which may be absent
-  {
-    handler.openIBD(ibd_path);
-  }
+  handler.openIBD(ibd_path);
   handler.getImzMLMeta().ibd_file_path = ibd_path;
 
   try
@@ -594,12 +428,9 @@ void ImzMLFile::loadImpl_(const std::string& filename,
 
   // The XML UUID (IMS:1000080) is only known after parsing; verify it against the
   // 16-byte header of the companion .ibd now. Covers every read path: the in-memory
-  // loads and the on-disc reader (OnDiscImzMLExperiment::open() routes through
+  // loads, metadata only and ImzMLSpectrumDecoder (its open() routes through
   // loadSpectraIndex() -> loadImpl_()).
-  if (!metadata_only)
-  {
-    verifyIbdUuid_(ibd_path, handler.getImzMLMeta().uuid, filename);
-  }
+  verifyIbdUuid_(ibd_path, handler.getImzMLMeta().uuid, filename);
 
   // IMS:1000046: without an explicit pixel size y, pixel size x also describes y
   ImzMLMeta& meta = handler.getImzMLMeta();

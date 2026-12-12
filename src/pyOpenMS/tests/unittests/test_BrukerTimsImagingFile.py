@@ -136,10 +136,3 @@ def test_load_non_imaging_strict_raises(tmp_path):
     d_dd = _make_fake_d(tmp_path, "rej", "SingleSpectra", [(1, 0, 0, 0), (2, 1, 0, 0)])
     _load_both_ways(d_dd, "Not a MALDI imaging dataset")
     _load_both_ways(d_dd, "Not a MALDI imaging dataset", pyopenms.BrukerTimsImagingFile.Config())
-
-
-def test_load_multi_z_raises(tmp_path):
-    d_multi = _make_fake_d(tmp_path, "multiz", "Imaging",
-                           [(1, 0, 0, 0), (2, 1, 0, 0), (3, 0, 0, 1), (4, 1, 0, 1)],
-                           with_z_column=True)
-    _load_both_ways(d_multi, "Multi-section")

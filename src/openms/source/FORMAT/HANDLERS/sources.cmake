@@ -11,6 +11,7 @@ set(sources_list
   IndexedMzMLDecoder.cpp
   ImzMLHandler.cpp
   ImzMLHandlerHelper.cpp
+  ImzMLSpectrumDecoder.cpp
   ImzMLWriter.cpp
   IndexedMzMLHandler.cpp
   MascotXMLHandler.cpp
