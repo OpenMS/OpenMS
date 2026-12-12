@@ -131,10 +131,11 @@ only.
 These tools accept `.d` and `.d.zip` input:
 CometAdapter, DIAuditor, FeatureFinderIdentification, FeatureFinderLFQ, FeatureFinderMetaboIdent,
 FileConverter, IonMobilityBinning, IsobaricWorkflow, MetaboliteSpectralMatcher,
-NucleicAcidSearchEngine, OpenNuXL, OpenSwathPeakMapExtractor, OpenSwathWorkflow, PeakPickerIM,
-ProSE, ProteomicsLFQ, SimpleSearchEngine and TransitionListEvidenceFilter. SageAdapter accepts both
-as well, but passes the path to Sage, which reads the data itself: OpenMS does not unpack a `.d.zip`
-archive for it.
+NucleicAcidSearchEngine, OpenDIA, OpenNuXL, OpenSwathPeakMapExtractor, OpenSwathWorkflow,
+PeakPickerIM, ProSE, ProteomicsLFQ, SimpleSearchEngine and TransitionListEvidenceFilter.
+SageAdapter accepts both as well, but passes the path unchanged to Sage, which reads the data
+itself; OpenMS does not unpack a `.d.zip` archive for it, so whether a `.d.zip` can be searched
+depends on Sage.
 
 The acquisition type is detected from the file:
 
@@ -145,8 +146,9 @@ The acquisition type is detected from the file:
 - **Without PASEF precursors or isolation windows** (e.g. MS1-only MALDI runs of TDF data): MS1
   as above. TSF data is read as described above, one spectrum per frame without ion mobility.
 
-MALDI imaging runs (`.d` or `.d.zip`) are not read by these tools: as a list of spectra they
-would lose their pixel positions. (Only PeakPickerIM, which reads raw frames by default, reads
+MALDI imaging runs (`.d` or `.d.zip`) are not read by the tools listed above: as a list of spectra
+they would lose their pixel positions. SageAdapter does not check for them and passes them to Sage
+like any other `.d` input. (Only PeakPickerIM, which reads raw frames by default, reads
 their frames, without the positions.) In the library and in pyOpenMS,
 `FileHandler::loadImagingExperiment` loads them into an `MSImagingExperiment`.
 `FileHandler::openImagingExperiment` opens them, and imzML files, on disc instead, as an
@@ -161,7 +163,7 @@ reader alive. The `PeakFileOptions` of the `FileHandler` are not applied to Bruk
 `BrukerTimsImagingFile::Config` and pass it to `OnDiscMSImagingExperiment`; the reader's documentation
 lists which options it applies, accepts without effect and rejects.
 
-FileConverter, CometAdapter and PeakPickerIM have `bruker:` options to change this, for
+FileConverter, CometAdapter and PeakPickerIM have `bruker:` options to change how they read `.d` input, for
 example `-bruker:export_mode` to force the per-precursor layout (`spectrum`, FileConverter and
 CometAdapter) or raw frames (`frame`, FileConverter and PeakPickerIM) of TDF data (TSF data gives
 one spectrum per frame in every mode). FileConverter can also skip the MS1 or the MS2 spectra (`-bruker:load_ms1 false`,
@@ -170,7 +172,9 @@ recalibrate m/z, aggregate neighbouring frames and centroid along the ion mobili
 its documentation. ProteomicsLFQ
 centroids the MS1 frames of TDF data along the ion mobility axis before feature detection, and
 IsobaricWorkflow centroids them with the same settings. The other tools read with the default
-settings.
+settings for the layout, the calibration state and centroiding; tools that read through
+`FileHandler` pass the MS levels and the retention time and ion mobility ranges of their
+`PeakFileOptions` to the reader, so that it does not decode the frames these exclude.
 
 To convert a `.d` directory to mzML:
 
