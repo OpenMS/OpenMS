@@ -19,6 +19,7 @@
 #include <limits>
 #include <numeric>
 #include <tuple>
+#include <unordered_map>
 
 namespace OpenMS
 {
@@ -47,6 +48,9 @@ namespace OpenMS
     defaults_.setValue("calculate_id_purity", "false", "SPS-MS3 only: also compute the MS1 precursor purity of the MS2 spectrum "
                        "(without MS3 spectra it is computed anyway: it is the purity of the quantification spectrum).");
     defaults_.setValidStrings("calculate_id_purity", {"true", "false"});
+    defaults_.setValue("calculate_ms3_purity", "true", "SPS-MS3 only: compute the purity of the MS3 precursors (the SPS ions) "
+                       "in their MS2 spectrum, the purity of the quantification spectrum ('false': unknown, -1).");
+    defaults_.setValidStrings("calculate_ms3_purity", {"true", "false"});
 
     defaultsToParam_();
   }
@@ -72,6 +76,7 @@ namespace OpenMS
     purity_interpolation_ = param_.getValue("purity_interpolation").toBool();
     isotope_correction_ = param_.getValue("isotope_correction").toBool();
     calculate_id_purity_ = param_.getValue("calculate_id_purity").toBool();
+    calculate_ms3_purity_ = param_.getValue("calculate_ms3_purity").toBool();
 
     // the correction matrix is parsed (and validated) by the next quantify(), and only if it is used: the
     // constructor sets the default parameters, with the isotope correction on, before the caller can turn it off
@@ -83,30 +88,52 @@ namespace OpenMS
     return std::any_of(exp.begin(), exp.end(), [](const MSSpectrum& s) { return s.getMSLevel() == 3; });
   }
 
-  int IsobaricSpectrumQuantifier::firstProductSpectrum_(int ms2_index, const MSExperiment& exp)
+  std::vector<int> IsobaricSpectrumQuantifier::ms3Spectra_(const MSExperiment& exp) const
   {
-    // the selection of MSExperiment::getFirstProductSpectrum(), without its warning about spectra with several
-    // precursors (SPS-MS3 spectra have one per SPS ion; nothing is logged per spectrum here): the first spectrum
-    // of the next MS level, before one of a lower level, whose first precursor references the MS2 spectrum
-    const UInt ms2_level = exp[ms2_index].getMSLevel();
-    const std::string& ms2_native_id = exp[ms2_index].getNativeID();
-    for (Size i = static_cast<Size>(ms2_index) + 1; i < exp.size(); ++i)
+    // from the MS3 spectra to their MS2 spectra, not the other way round (MSExperiment::getFirstProductSpectrum()):
+    // that way an MS3 spectrum without a precursor spectrum reference is assigned to the preceding MS2 spectrum.
+    // The first usable one: not empty, with a scan window that reaches every reporter ion; else the first one.
+    // A spectrum reference is resolved through the native IDs of the MS2 spectra before the MS3 spectrum (the latest
+    // one of that ID, as getPrecursorSpectrum() finds it): getPrecursorSpectrum() would search the whole run before
+    // the MS3 spectrum for each reference that names no spectrum (e.g. its MS2 spectrum was filtered out), and such
+    // an MS3 spectrum belongs to none of the MS2 spectra here.
+    std::vector<int> first(exp.size(), -1);
+    std::vector<int> usable(exp.size(), -1);
+    std::unordered_map<std::string, int> ms2_by_native_id;
+    for (Size i = 0; i < exp.size(); ++i)
     {
-      const MSSpectrum& spectrum = exp[i];
-      if (spectrum.getMSLevel() < ms2_level) return -1;
-      if (spectrum.getMSLevel() != ms2_level + 1 || spectrum.getPrecursors().empty()) continue;
-      const std::string ref = spectrum.getPrecursors()[0].getMetaValue("spectrum_ref", "").toString();
-      if (!ref.empty() && ref == ms2_native_id) return static_cast<int>(i);
+      if (exp[i].getMSLevel() == 2)
+      {
+        ms2_by_native_id[exp[i].getNativeID()] = static_cast<int>(i);
+        continue;
+      }
+      if (exp[i].getMSLevel() != 3) continue;
+      const std::string ref = exp[i].getPrecursors().empty() ? std::string()
+                              : exp[i].getPrecursors()[0].getMetaValue("spectrum_ref", "").toString();
+      int ms2_index = -1;
+      if (ref.empty())
+      {
+        // no reference: the preceding MS2 spectrum (with FAIMS, of the same compensation voltage)
+        ms2_index = exp.getPrecursorSpectrum(static_cast<int>(i));
+      }
+      else
+      {
+        const auto it = ms2_by_native_id.find(ref);
+        if (it != ms2_by_native_id.end()) ms2_index = it->second;
+      }
+      if (ms2_index < 0) continue;
+      if (first[ms2_index] == -1) { first[ms2_index] = static_cast<int>(i); }
+      if (usable[ms2_index] == -1 && !exp[i].empty()
+          && IsobaricChannelExtractor::scanWindowCoversChannels(exp[i], *method_, reporter_mass_shift_))
+      {
+        usable[ms2_index] = static_cast<int>(i);
+      }
     }
-    return -1;
-  }
-
-  std::pair<int, int> IsobaricSpectrumQuantifier::spectrumIndices_(int ms2_index, const MSExperiment& exp, bool has_ms3, bool has_ms1)
-  {
-    const int quant_index = has_ms3 ? firstProductSpectrum_(ms2_index, exp) : ms2_index;
-    // without MS1 spectra (e.g. only MS2 and MS3 spectra loaded), there is no survey scan; getPrecursorSpectrum()
-    // would search the whole run before it for each MS2 spectrum
-    return {quant_index, has_ms1 ? exp.getPrecursorSpectrum(ms2_index) : -1};
+    for (Size i = 0; i < exp.size(); ++i)
+    {
+      if (usable[i] == -1) { usable[i] = first[i]; }
+    }
+    return usable;
   }
 
   std::pair<double, double> IsobaricSpectrumQuantifier::purities_(int quant_index, int id_index, int ms1_index,
@@ -114,7 +141,7 @@ namespace OpenMS
   {
     double quant_purity = -1.0;
     double id_purity = -1.0;
-    if (has_ms3 && !exp[quant_index].getPrecursors().empty())
+    if (has_ms3 && calculate_ms3_purity_ && !exp[quant_index].getPrecursors().empty())
     {
       // TODO double-check that this is the correct way to compute the purity for MS3. Currently purities are very low.
       std::vector<double> quant_purities = PrecursorPurity::computeSingleScanPrecursorPurities(quant_index, id_index, exp, precursor_isotope_deviation_);
@@ -125,22 +152,22 @@ namespace OpenMS
     if ((calculate_id_purity_ || !has_ms3) && !exp[id_index].getPrecursors().empty())
     {
       double ms1_purity = -1.;
-      // FAIMS: the precursor spectrum must have the CV of the identified scan. Without a precursor spectrum reference,
+      // FAIMS: the survey scans must have the CV of the identified scan. Without a precursor spectrum reference,
       // getPrecursorSpectrum() returns the preceding MS1 spectrum, which can be of another CV: then take the last MS1
       // spectrum of the scan's CV before it (none: no purity). This applies only when that precursor MS1 spectrum
       // carries a CV itself: files where only MS2 spectra carry the CV keep the plain preceding MS1, as in
-      // IsobaricChannelExtractor.
+      // IsobaricChannelExtractor. An MS2 spectrum without a CV takes that of its survey scan (for the next survey
+      // scan of the interpolation).
       const MSSpectrum& id_spec = exp[id_index];
-      const bool faims = id_spec.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE
-                         && ms1_index >= 0
-                         && exp[ms1_index].getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE;
-      const auto same_cv = [&id_spec, faims](const MSSpectrum& s)
+      const bool id_faims = id_spec.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE;
+      const bool faims = ms1_index >= 0 && exp[ms1_index].getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE;
+      const double cv = id_faims ? id_spec.getDriftTime() : (faims ? exp[ms1_index].getDriftTime() : 0.0);
+      const auto same_cv = [faims, cv](const MSSpectrum& s)
       {
         if (!faims) return true;
-        return s.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE
-               && std::fabs(s.getDriftTime() - id_spec.getDriftTime()) < 0.01;
+        return s.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE && std::fabs(s.getDriftTime() - cv) < 0.01;
       };
-      if (faims && ms1_index >= 0 && !same_cv(exp[ms1_index]))
+      if (faims && !same_cv(exp[ms1_index]))
       {
         int idx = id_index - 1;
         while (idx >= 0 && !(exp[idx].getMSLevel() == 1 && same_cv(exp[idx]))) { --idx; }
@@ -159,9 +186,10 @@ namespace OpenMS
       }
       else
       {
-        // The next MS1 spectrum of the same FAIMS compensation voltage: with FAIMS, the CVs alternate from one MS1
-        // spectrum to the next, and a survey scan of another CV holds other ions
-        Size next_ms1_spec = quant_index;
+        // The next MS1 spectrum after the MS2 spectrum (whose precursor was isolated from MS1), of the same FAIMS
+        // compensation voltage: with FAIMS, the CVs alternate from one MS1 spectrum to the next, and a survey scan of
+        // another CV holds other ions
+        Size next_ms1_spec = id_index;
         do
         {
           next_ms1_spec++;
@@ -196,24 +224,10 @@ namespace OpenMS
                                                                                       const std::vector<Size>& ms2_indices,
                                                                                       Summary* summary)
   {
-    if (isotope_correction_ && correction_matrix_.rows() == 0)
-    {
-      correction_matrix_ = method_->getIsotopeCorrectionMatrix();
-    }
     const bool has_ms3 = hasMS3(exp);
-    const bool has_ms1 = std::any_of(exp.begin(), exp.end(), [](const MSSpectrum& s) { return s.getMSLevel() == 1; });
-    const Size n_channels = method_->getNumberOfChannels();
+    const std::vector<int> ms3_of = has_ms3 ? ms3Spectra_(exp) : std::vector<int>();
     std::vector<Result> results(ms2_indices.size());
-    // the reporter ion statistics only for a summary
-    const bool collect_qc = summary != nullptr;
-    std::vector<ChannelQC> qc(collect_qc ? n_channels : 0);
-    for (ChannelQC& channel : qc)
-    {
-      channel.mz_deltas.assign(ms2_indices.size(), std::numeric_limits<double>::quiet_NaN());
-    }
-
-    #pragma omp parallel for
-    for (SignedSize i = 0; i < static_cast<SignedSize>(ms2_indices.size()); ++i)
+    for (Size i = 0; i < ms2_indices.size(); ++i)
     {
       Result& result = results[i];
       result.id_index = ms2_indices[i];
@@ -222,16 +236,73 @@ namespace OpenMS
         result.status = Status::NOT_MS2;
         continue;
       }
-      const int id_index = static_cast<int>(result.id_index);
-      const auto [quant_index, ms1_index] = spectrumIndices_(id_index, exp, has_ms3, has_ms1);
-
+      result.quant_index = has_ms3 ? ms3_of[result.id_index] : static_cast<int>(result.id_index);
       // an MS2 spectrum of an SPS-MS3 experiment without an MS3 spectrum has no reporter ions to read
-      if (has_ms3 && (quant_index == -1 || exp[quant_index].getMSLevel() != 3))
+      result.status = result.quant_index == -1 ? Status::NO_MS3 : Status::QUANTIFIED;
+    }
+    quantify_(exp, results, summary);
+    return results;
+  }
+
+  std::vector<IsobaricSpectrumQuantifier::Result> IsobaricSpectrumQuantifier::quantifyPairs(const MSExperiment& exp,
+                                                                                           const std::vector<std::pair<Size, Size>>& spectrum_pairs,
+                                                                                           Summary* summary)
+  {
+    std::vector<Result> results(spectrum_pairs.size());
+    for (Size i = 0; i < spectrum_pairs.size(); ++i)
+    {
+      Result& result = results[i];
+      const auto [id_index, quant_index] = spectrum_pairs[i];
+      result.id_index = id_index;
+      if (id_index >= exp.size() || exp[id_index].getMSLevel() != 2)
       {
-        result.status = Status::NO_MS3;
+        result.status = Status::NOT_MS2;
         continue;
       }
-      result.quant_index = quant_index;
+      const bool own_ms3 = quant_index < exp.size() && exp[quant_index].getMSLevel() == 3
+                           && exp.getPrecursorSpectrum(static_cast<int>(quant_index)) == static_cast<int>(id_index);
+      if (quant_index != id_index && !own_ms3)
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "The quantification spectrum of the MS2 spectrum " + std::to_string(id_index) +
+          " must be that spectrum or one of its MS3 product spectra.", std::to_string(quant_index));
+      }
+      result.quant_index = static_cast<int>(quant_index);
+      result.status = Status::QUANTIFIED;
+    }
+    quantify_(exp, results, summary);
+    return results;
+  }
+
+  void IsobaricSpectrumQuantifier::quantify_(const MSExperiment& exp, std::vector<Result>& results, Summary* summary)
+  {
+    if (isotope_correction_ && correction_matrix_.rows() == 0)
+    {
+      correction_matrix_ = method_->getIsotopeCorrectionMatrix();
+    }
+    const Size n_channels = method_->getNumberOfChannels();
+    const bool has_ms1 = std::any_of(exp.begin(), exp.end(), [](const MSSpectrum& s) { return s.getMSLevel() == 1; });
+    // the reporter ion statistics only for a summary
+    const bool collect_qc = summary != nullptr;
+    std::vector<ChannelQC> qc(collect_qc ? n_channels : 0);
+    for (ChannelQC& channel : qc)
+    {
+      channel.mz_deltas.assign(results.size(), std::numeric_limits<double>::quiet_NaN());
+    }
+
+    #pragma omp parallel for
+    for (SignedSize i = 0; i < static_cast<SignedSize>(results.size()); ++i)
+    {
+      Result& result = results[i];
+      // set by the caller: QUANTIFIED for a spectrum still to quantify, else what became of it
+      if (result.status != Status::QUANTIFIED) continue;
+      const int id_index = static_cast<int>(result.id_index);
+      const int quant_index = result.quant_index;
+      // without MS1 spectra (e.g. only MS2 and MS3 spectra loaded), there is no survey scan; getPrecursorSpectrum()
+      // would search the whole run before it for each MS2 spectrum
+      const int ms1_index = has_ms1 ? exp.getPrecursorSpectrum(id_index) : -1;
+      // reporter ions in an MS3 spectrum: SPS-MS3
+      const bool from_ms3 = quant_index != id_index;
 
       // a reporter scan that does not reach every reporter m/z would report zero for the channels it misses
       if (!IsobaricChannelExtractor::scanWindowCoversChannels(exp[quant_index], *method_, reporter_mass_shift_))
@@ -240,7 +311,7 @@ namespace OpenMS
         continue;
       }
 
-      std::tie(result.quant_purity, result.id_purity) = purities_(quant_index, id_index, ms1_index, exp, has_ms3);
+      std::tie(result.quant_purity, result.id_purity) = purities_(quant_index, id_index, ms1_index, exp, from_ms3);
 
       // an empty reporter scan: zero in every channel, no reporter ion statistics (the extractor would log it)
       std::vector<double> extracted(n_channels, 0.0);
@@ -276,7 +347,7 @@ namespace OpenMS
 
     if (summary != nullptr)
     {
-      summary->has_ms3 = has_ms3;
+      summary->has_ms3 = hasMS3(exp);
       for (const Result& result : results)
       {
         switch (result.status)
@@ -289,7 +360,6 @@ namespace OpenMS
       }
       summary->channel_qc = std::move(qc);
     }
-    return results;
   }
 
   std::vector<IsobaricSpectrumQuantifier::Result> IsobaricSpectrumQuantifier::quantifyAll(const MSExperiment& exp, Summary* summary)

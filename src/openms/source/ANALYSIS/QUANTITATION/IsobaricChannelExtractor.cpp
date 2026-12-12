@@ -7,9 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricChannelExtractor.h>
-#include <OpenMS/ANALYSIS/ID/PrecursorPurity.h>
-#include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantitationMethod.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
 
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTTenPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTElevenPlexQuantitationMethod.h>
@@ -35,47 +34,6 @@ namespace OpenMS
   // Also used for TMT_11PLEX
   double TMT_10AND11PLEX_CHANNEL_TOLERANCE = 0.003;
 
-
-  IsobaricChannelExtractor::PurityState_::PurityState_(const PeakMap& targetExp) :
-    baseExperiment(targetExp)
-  {
-    // initialize precursorScan with end(), it will be updated later on
-    // from the calling method
-    precursorScan = baseExperiment.end();
-
-    // find the first ms1 scan in the experiment
-    followUpScan = baseExperiment.begin();
-    while (followUpScan != baseExperiment.end() && followUpScan->getMSLevel() != 1)
-    {
-      ++followUpScan;
-    }
-
-    // check if we found one
-    hasFollowUpScan = followUpScan != baseExperiment.end();
-  }
-
-
-  void IsobaricChannelExtractor::PurityState_::advanceFollowUp(const double rt)
-  {
-    // advance follow up scan until we found a ms1 scan with a bigger RT
-    if (followUpScan != baseExperiment.end()) ++followUpScan;
-    while (followUpScan != baseExperiment.end())
-    {
-      if (followUpScan->getMSLevel() == 1 && followUpScan->getRT() > rt)
-      {
-        break;
-      }
-      ++followUpScan;
-    }
-
-    // check if we found one
-    hasFollowUpScan = followUpScan != baseExperiment.end();
-  }
-
-  bool IsobaricChannelExtractor::PurityState_::followUpValid(const double rt) const
-  {
-    return hasFollowUpScan ? rt < followUpScan->getRT() : true;
-  }
 
   IsobaricChannelExtractor::IsobaricChannelExtractor(const IsobaricQuantitationMethod* const quant_method) :
     DefaultParamHandler("IsobaricChannelExtractor"),
@@ -199,157 +157,6 @@ namespace OpenMS
     return false;
   }
 
-  double IsobaricChannelExtractor::computeSingleScanPrecursorPurity_(const PeakMap::ConstIterator& ms2_spec, const PeakMap::SpectrumType& precursor_spec) const
-  {
-
-    typedef PeakMap::SpectrumType::ConstIterator const_spec_iterator;
-
-    // compute distance between isotopic peaks based on the precursor charge.
-    const double charge_dist = Constants::C13C12_MASSDIFF_U / static_cast<double>(ms2_spec->getPrecursors()[0].getCharge());
-
-    // the actual boundary values: the isolation window offsets are relative to its target m/z, which differs from the
-    // selected ion's m/z when the instrument re-centred the window (or picked a different isotope peak)
-    const double window_center = PrecursorPurity::isolationWindowCenter(ms2_spec->getPrecursors()[0]);
-    const double strict_lower_mz = window_center - ms2_spec->getPrecursors()[0].getIsolationWindowLowerOffset();
-    const double strict_upper_mz = window_center + ms2_spec->getPrecursors()[0].getIsolationWindowUpperOffset();
-
-    const double fuzzy_lower_mz = strict_lower_mz - (strict_lower_mz * max_precursor_isotope_deviation_ / 1000000);
-    const double fuzzy_upper_mz = strict_upper_mz + (strict_upper_mz * max_precursor_isotope_deviation_ / 1000000);
-
-    // first find the actual precursor peak
-    Size precursor_peak_idx = precursor_spec.findNearest(ms2_spec->getPrecursors()[0].getMZ());
-    const Peak1D& precursor_peak = precursor_spec[precursor_peak_idx];
-
-    // now we get ourselves some border iterators
-    const_spec_iterator lower_bound = precursor_spec.MZBegin(fuzzy_lower_mz);
-    const_spec_iterator upper_bound = precursor_spec.MZEnd(ms2_spec->getPrecursors()[0].getMZ());
-
-    // Only intensity inside the isolation window counts, the precursor's own peaks included: when the window is not
-    // centred on the precursor (see isolationWindowCenter()), the precursor peak or some of its isotopes lie outside it.
-    // Weight 1 inside the window, 0.5 in its fuzzy border (its borders are not sharp), 0 outside.
-    auto window_weight = [&](double mz)
-    {
-      if (mz > strict_lower_mz && mz < strict_upper_mz) return 1.0;
-      if (mz > fuzzy_lower_mz && mz < fuzzy_upper_mz) return 0.5;
-      return 0.0;
-    };
-
-    Peak1D::IntensityType precursor_intensity = window_weight(precursor_peak.getMZ()) * precursor_peak.getIntensity();
-    Peak1D::IntensityType total_intensity = 0;
-
-    // ------------------------------------------------------------------------------
-    // try to find a match for our isotopic peak on the left side
-
-    double expected_next_mz = precursor_peak.getMZ() - charge_dist;
-
-    while (expected_next_mz > fuzzy_lower_mz)
-    {
-      // find nearest peak in precursor window
-      const_spec_iterator np_it = precursor_spec.MZBegin(lower_bound, expected_next_mz, upper_bound);
-
-      // Compare the peaks below and above the expected position, staying inside the window.
-      if (np_it != lower_bound)
-      {
-        const_spec_iterator previous_it = np_it;
-        --previous_it;
-        if (np_it == upper_bound || std::fabs(previous_it->getMZ() - expected_next_mz) < std::fabs(np_it->getMZ() - expected_next_mz))
-        {
-          np_it = previous_it;
-        }
-      }
-      if (np_it == upper_bound)
-      {
-        break; // This half of the isolation window contains no peaks.
-      }
-
-      // compute difference between found peak and expected
-      double min_diff = std::fabs(np_it->getMZ() - expected_next_mz)  * 1000000 / expected_next_mz;
-
-      // check if we found an isotopic peak
-      if (min_diff < max_precursor_isotope_deviation_)
-      {
-#ifdef ISOBARIC_CHANNEL_EXTRACTOR_DEBUG
-        std::cerr << "Mark peak as isotopic peak POS: " << precursor_spec[min_idx] << " (diff: " << min_diff << " vs " << max_precursor_isotope_deviation_ << ")\n";
-#endif
-        precursor_intensity += window_weight(np_it->getMZ()) * np_it->getIntensity();
-
-        // update expected_next_mz
-        expected_next_mz = np_it->getMZ() - charge_dist;
-      }
-      else
-      {
-#ifdef ISOBARIC_CHANNEL_EXTRACTOR_DEBUG
-        std::cerr << "No matching isotopic peak for expected pos: " << expected_next_mz << " (min reached diff: " << min_diff << " vs " << max_precursor_isotope_deviation_ << ")\n";
-#endif
-        // update expected_next_mz with theoretical position
-        expected_next_mz -= charge_dist;
-      }
-    }
-
-    // ------------------------------------------------------------------------------
-    // try to find a match for our isotopic peak on the right
-
-    // redefine bounds
-    lower_bound = precursor_spec.MZBegin(ms2_spec->getPrecursors()[0].getMZ());
-    upper_bound = precursor_spec.MZEnd(fuzzy_upper_mz);
-
-    expected_next_mz = precursor_peak.getMZ() + charge_dist;
-
-    while (expected_next_mz < fuzzy_upper_mz)
-    {
-      // find nearest peak in precursor window
-      const_spec_iterator np_it = precursor_spec.MZBegin(lower_bound, expected_next_mz, upper_bound);
-
-      // Compare the peaks below and above the expected position, staying inside the window.
-      if (np_it != lower_bound)
-      {
-        const_spec_iterator previous_it = np_it;
-        --previous_it;
-        if (np_it == upper_bound || std::fabs(previous_it->getMZ() - expected_next_mz) < std::fabs(np_it->getMZ() - expected_next_mz))
-        {
-          np_it = previous_it;
-        }
-      }
-      if (np_it == upper_bound)
-      {
-        break; // This half of the isolation window contains no peaks.
-      }
-
-      // compute difference between found peak and expected
-      double min_diff = std::fabs(np_it->getMZ() - expected_next_mz)  * 1000000 / expected_next_mz;
-
-      // check if we found an isotopic peak
-      if (min_diff < max_precursor_isotope_deviation_)
-      {
-#ifdef ISOBARIC_CHANNEL_EXTRACTOR_DEBUG
-        std::cerr << "Mark peak as isotopic peak POS: " << precursor_spec[min_idx] << " (diff: " << min_diff << " vs " << max_precursor_isotope_deviation_ << ")\n";
-#endif
-        precursor_intensity += window_weight(np_it->getMZ()) * np_it->getIntensity();
-
-        // update expected_next_mz
-        expected_next_mz = np_it->getMZ() + charge_dist;
-      }
-      else
-      {
-#ifdef ISOBARIC_CHANNEL_EXTRACTOR_DEBUG
-        std::cerr << "No matching isotopic peak for expected pos: " << expected_next_mz << " (min reached diff: " << min_diff << " vs " << max_precursor_isotope_deviation_ << ")\n";
-#endif
-        // update expected_next_mz with theoretical position
-        expected_next_mz += charge_dist;
-      }
-    }
-
-    // ------------------------------------------------------------------------------
-    // compute total intensity in the isolation window
-    for (auto it = precursor_spec.MZBegin(fuzzy_lower_mz); it != precursor_spec.end() && it->getMZ() < fuzzy_upper_mz; ++it)
-    {
-      total_intensity += window_weight(it->getMZ()) * it->getIntensity();
-    }
-
-    // a window without signal tells nothing about the purity (see computePrecursorPurity_())
-    return total_intensity > 0 ? precursor_intensity / total_intensity : -1.0;
-  }
-
   bool IsobaricChannelExtractor::scanWindowCoversChannels(const MSSpectrum& spec, const IsobaricQuantitationMethod& method, double tolerance)
   {
     const auto& windows = spec.getInstrumentSettings().getScanWindows();
@@ -366,47 +173,6 @@ namespace OpenMS
       if (!covered) return false;
     }
     return true;
-  }
-
-  double IsobaricChannelExtractor::computePrecursorPurity_(const PeakMap::ConstIterator& ms2_spec, const PurityState_& pState) const
-  {
-    // we cannot analyze precursors without a charge
-    if (ms2_spec->getPrecursors()[0].getCharge() == 0)
-    {
-      return 1.0;
-    }
-    else
-    {
-#ifdef ISOBARIC_CHANNEL_EXTRACTOR_DEBUG
-      std::cerr << "------------------ analyzing " << ms2_spec->getNativeID() << '\n';
-#endif
-
-      // compute purity of preceding ms1 scan (negative: no signal in the window)
-      double early_scan_purity = computeSingleScanPrecursorPurity_(ms2_spec, *(pState.precursorScan));
-
-      if (pState.hasFollowUpScan && interpolate_precursor_purity_)
-      {
-        double late_scan_purity = computeSingleScanPrecursorPurity_(ms2_spec, *(pState.followUpScan));
-        // a survey scan without signal in the window (e.g. the precursor eluted before the next one) tells nothing
-        // about the purity: take the other scan's
-        if (early_scan_purity < 0 || late_scan_purity < 0)
-        {
-          return std::max(0.0, std::max(early_scan_purity, late_scan_purity));
-        }
-
-        // calculating the extrapolated, S2I value as a time weighted linear combination of the two scans
-        // see: Savitski MM, Sweetman G, Askenazi M, Marto JA, Lang M, Zinn N, et al. (2011).
-        // Analytical chemistry 83: 8959–67. http://www.ncbi.nlm.nih.gov/pubmed/22017476
-        // std::fabs is applied to compensate for potentially negative RTs
-        return std::fabs(ms2_spec->getRT() - pState.precursorScan->getRT()) *
-               ((late_scan_purity - early_scan_purity) / std::fabs(pState.followUpScan->getRT() - pState.precursorScan->getRT()))
-               + early_scan_purity;
-      }
-      else
-      {
-        return std::max(0.0, early_scan_purity);
-      }
-    }
   }
 
   void IsobaricChannelExtractor::extractChannels(const PeakMap& ms_exp_data, ConsensusMap& consensus_map)
@@ -524,163 +290,142 @@ namespace OpenMS
     }
 
     OPENMS_LOG_INFO << "Using MS-level " << quant_ms_level << " for quantification.\n";
-
-    // now we have picked data
-    // --> assign peaks to channels
-    UInt64 element_index(0);
-
-    // the survey scans of the precursors are looked up per spectrum (see below)
-    PurityState_ pState(ms_exp_data);
-
-    PeakMap::ConstIterator it_last_MS2 = ms_exp_data.end(); // the MS2 spec whose precursor was isolated from MS1 (also if quant is in MS3)
-    bool ms3 = false;
-    Size skipped_scan_window = 0;
-    for (PeakMap::ConstIterator it = ms_exp_data.begin(); it != ms_exp_data.end(); ++it)
+    if (quant_ms_level > 3)
     {
-      if (it->getMSLevel() == 1) continue;
-      if (it->getMSLevel() != quant_ms_level) continue;
-      if ((*it).empty()) continue; // skip empty spectra
-      if (!(selected_activation_ == "any" || isValidActivation(*it))) continue;
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "Isobaric quantification reads the reporter ions from MS2 or (SPS-)MS3 spectra, but the highest MS level present is MS" +
+        StringUtils::toStr(quant_ms_level) + ".");
+    }
+    const bool ms3 = quant_ms_level == 3;
 
-      // a reporter scan that does not reach every reporter m/z would report zeros for the channels it misses
-      if (!scanWindowCoversChannels(*it, *quant_method_, reporter_mass_shift_))
+    // Select the scans of the quantification level that pass the activation and precursor filters. The quantification
+    // (IsobaricSpectrumQuantifier) starts from the MS2 spectrum whose precursor was isolated from MS1, also if the
+    // reporter ions are read from its MS3 spectrum: pair each selected scan with its MS2 spectrum. Each selected
+    // scan is quantified, also an MS3 scan whose MS2 scan has another MS3 scan that is not selected (e.g. of
+    // another activation method) or selected as well.
+    std::vector<Size> quant_indices; // the selected scans, in the order of the experiment
+    std::vector<std::pair<Size, Size>> spectrum_pairs; // (MS2 spectrum, selected scan): the same, unless MS3
+    Size skipped_scan_window = 0;
+    for (Size i = 0; i < ms_exp_data.size(); ++i)
+    {
+      const MSSpectrum& spec = ms_exp_data[i];
+      if (spec.getMSLevel() != quant_ms_level) continue;
+      if (spec.empty()) continue; // skip empty spectra
+      if (!(selected_activation_ == "any" || isValidActivation(spec))) continue;
+
+      // a reporter scan that does not reach every reporter m/z would report zeros for the channels it misses; it is
+      // skipped before its precursor information is checked
+      if (!scanWindowCoversChannels(spec, *quant_method_, reporter_mass_shift_))
       {
-        OPENMS_LOG_DEBUG << "Skip spectrum " << it->getNativeID() << ": its scan window does not cover all reporter ions.\n";
+        OPENMS_LOG_DEBUG << "Skip spectrum " << spec.getNativeID() << ": its scan window does not cover all reporter ions.\n";
         ++skipped_scan_window;
         continue;
       }
 
-      // check precursor constraints
-      if (!isValidPrecursor_(it->getPrecursors()[0]))
+      if (spec.getPrecursors().empty())
       {
-        OPENMS_LOG_DEBUG << "Skip spectrum " << it->getNativeID() << ": Precursor doesn't fulfill all constraints.\n";
+        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, std::string("No precursor information given for scan native ID ") + spec.getNativeID() + " with RT " + StringUtils::toStr(spec.getRT()));
+      }
+      // check precursor constraints
+      if (!isValidPrecursor_(spec.getPrecursors()[0]))
+      {
+        OPENMS_LOG_DEBUG << "Skip spectrum " << spec.getNativeID() << ": Precursor doesn't fulfill all constraints.\n";
         continue;
       }
 
-      if (it->getMSLevel() == 3)
+      Size ms2_index = i;
+      if (ms3)
       {
-        ms3 = true;
-        // we cannot save just the last MS2 but need to compare to the precursor info stored in the (potential MS3 spectrum)
-        it_last_MS2 = ms_exp_data.getPrecursorSpectrum(it);
-
-        if (it_last_MS2 == ms_exp_data.end())
+        const int precursor_index = ms_exp_data.getPrecursorSpectrum(static_cast<int>(i));
+        if (precursor_index < 0)
         { // this only happens if an MS3 spec does not have a preceding MS2
-          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("No MS2 precursor information given for MS3 scan native ID ") + it->getNativeID() + " with RT " + StringUtils::toStr(it->getRT()));
+          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, std::string("No MS2 precursor information given for MS3 scan native ID ") + spec.getNativeID() + " with RT " + StringUtils::toStr(spec.getRT()));
         }
-      }
-      else
-      {
-        it_last_MS2 = it;
-      }
-
-      // check if MS1 precursor info is available
-      if (it_last_MS2->getPrecursors().empty())
-      {
-        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("No precursor information given for scan native ID ") + it->getNativeID() + " with RT " + StringUtils::toStr(it->getRT()));
-      }
-
-      // The precursor purity is that of the MS2 precursor in its survey scan, for MS3 quantification too: the MS3
-      // precursors are fragments of the MS2 (SPS ions), which are not in the survey scan. The survey scan is the one
-      // the MS2 references (spectrumRef), else the last MS1 before it (at the same FAIMS compensation voltage).
-      pState.precursorScan = ms_exp_data.getPrecursorSpectrum(it_last_MS2);
-      if (pState.precursorScan != ms_exp_data.end() && pState.precursorScan->getMSLevel() != 1) pState.precursorScan = ms_exp_data.end();
-      if (pState.precursorScan != ms_exp_data.end())
-      {
-        // the next MS1 at the same FAIMS compensation voltage, for the interpolation
-        const bool faims = pState.precursorScan->getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE;
-        pState.followUpScan = it_last_MS2;
-        while (pState.followUpScan != ms_exp_data.end() &&
-               (pState.followUpScan->getMSLevel() != 1 ||
-                (faims && (pState.followUpScan->getDriftTimeUnit() != DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE
-                           || std::fabs(pState.followUpScan->getDriftTime() - pState.precursorScan->getDriftTime()) >= 0.01))))
+        ms2_index = static_cast<Size>(precursor_index);
+        // check if MS1 precursor info is available
+        if (ms_exp_data[ms2_index].getPrecursors().empty())
         {
-          ++pState.followUpScan;
+          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, std::string("No precursor information given for scan native ID ") + spec.getNativeID() + " with RT " + StringUtils::toStr(spec.getRT()));
         }
-        pState.hasFollowUpScan = pState.followUpScan != ms_exp_data.end();
       }
+      quant_indices.push_back(i);
+      spectrum_pairs.emplace_back(ms2_index, i);
+    }
+
+    // Extraction and precursor purity. The isotope correction is left to IsobaricQuantifier, so the reporter intensity
+    // threshold applies to the uncorrected intensities. The precursor purity is that of the MS2 precursor in its survey
+    // scan, for MS3 quantification too (the MS3 precursors are fragments of the MS2, which are not in the survey scan).
+    IsobaricSpectrumQuantifier quantifier(*quant_method_);
+    Param quant_param = quantifier.getParameters();
+    quant_param.setValue("reporter_mass_shift", reporter_mass_shift_);
+    quant_param.setValue("min_reporter_intensity", static_cast<double>(min_reporter_intensity_));
+    quant_param.setValue("precursor_isotope_deviation", max_precursor_isotope_deviation_);
+    quant_param.setValue("purity_interpolation", interpolate_precursor_purity_ ? "true" : "false");
+    quant_param.setValue("isotope_correction", "false");
+    quant_param.setValue("calculate_id_purity", "true");
+    quant_param.setValue("calculate_ms3_purity", "false"); // the purity of the SPS ions in the MS2 is not used here
+    quantifier.setParameters(quant_param);
+    const std::vector<IsobaricSpectrumQuantifier::Result> results = quantifier.quantifyPairs(ms_exp_data, spectrum_pairs);
+
+    const auto& channels = quant_method_->getChannelInformation();
+    UInt64 element_index(0);
+    for (Size r = 0; r < results.size(); ++r)
+    {
+      const IsobaricSpectrumQuantifier::Result& result = results[r];
+      const MSSpectrum& quant_spec = ms_exp_data[quant_indices[r]];
+      const MSSpectrum& ms2_spec = ms_exp_data[result.id_index];
 
       // check precursor purity if we have a valid precursor ..
-      double precursor_purity = -1.0;
-      if (pState.precursorScan != ms_exp_data.end())
+      double precursor_purity = ms3 ? result.id_purity : result.quant_purity;
+      // the purity of a precursor without charge cannot be measured (its isotope spacing is unknown): it passes
+      if (precursor_purity >= 0.0 && ms2_spec.getPrecursors()[0].getCharge() == 0)
       {
-        precursor_purity = computePrecursorPurity_(it_last_MS2, pState);
+        precursor_purity = 1.0;
+      }
+      if (precursor_purity >= 0.0)
+      {
         // check if purity is high enough
         if (precursor_purity < min_precursor_purity_)
         {
-          OPENMS_LOG_DEBUG << "Skip spectrum " << it->getNativeID() << ": Precursor purity is below the threshold. [purity = " << precursor_purity << "]\n";
+          OPENMS_LOG_DEBUG << "Skip spectrum " << quant_spec.getNativeID() << ": Precursor purity is below the threshold. [purity = " << precursor_purity << "]\n";
           continue;
         }
       }
       else
       {
-        OPENMS_LOG_INFO << "No precursor available for spectrum: " << it->getNativeID() << '\n';
+        OPENMS_LOG_INFO << "No precursor available for spectrum: " << quant_spec.getNativeID() << '\n';
+      }
+
+      // reporter ion statistics of the scans that pass the precursor filters
+      std::vector<std::pair<double, unsigned>> channel_qc(channels.size(), std::make_pair(std::numeric_limits<double>::quiet_NaN(), 0u));
+      extractSingleSpec(quant_indices[r], ms_exp_data, channel_qc);
+      for (Size ch = 0; ch < channels.size(); ++ch)
+      {
+        if (std::isnan(channel_qc[ch].first)) continue;
+        ChannelQC& qc = channel_mz_delta[channels[ch].name];
+        qc.mz_deltas.push_back(channel_qc[ch].first);
+        // more than one reporter ion in the search window
+        if (channel_qc[ch].second > 1) ++qc.signal_not_unique;
       }
 
       // store RT of MS2 scan and MZ of MS1 precursor ion as centroid of ConsensusFeature
       ConsensusFeature cf;
       cf.setUniqueId();
-      cf.setRT(it_last_MS2->getRT());
-      cf.setMZ(it_last_MS2->getPrecursors()[0].getMZ());
+      cf.setRT(ms2_spec.getRT());
+      cf.setMZ(ms2_spec.getPrecursors()[0].getMZ());
 
       Peak2D channel_value;
-      channel_value.setRT(it->getRT());
-      // for each each channel
-      UInt64 map_index = 0;
+      channel_value.setRT(quant_spec.getRT());
       Peak2D::IntensityType overall_intensity = 0;
-
-      for (IsobaricQuantitationMethod::IsobaricChannelList::const_iterator cl_it = quant_method_->getChannelInformation().begin();
-            cl_it != quant_method_->getChannelInformation().end();
-            ++cl_it)
+      for (Size ch = 0; ch < channels.size(); ++ch)
       {
-        // set mz-position of channel
-        channel_value.setMZ(cl_it->center);
-        // reset intensity
-        channel_value.setIntensity(0);
-
-        // as every evaluation requires time, we cache the MZEnd iterator
-        const PeakMap::SpectrumType::ConstIterator mz_end = it->MZEnd(cl_it->center + qc_dist_mz);
-
-        // search for the non-zero signal closest to theoretical position
-        // & check for closest signal within reasonable distance (0.5 Da) -- might find neighbouring TMT channel, but that should not confuse anyone
-        int peak_count(0); // count peaks in user window -- should be only one, otherwise Window is too large
-        PeakMap::SpectrumType::ConstIterator idx_nearest(mz_end);
-        for (PeakMap::SpectrumType::ConstIterator mz_it = it->MZBegin(cl_it->center - qc_dist_mz);
-              mz_it != mz_end;
-              ++mz_it)
-        {
-          if (mz_it->getIntensity() == 0) continue; // ignore 0-intensity shoulder peaks -- could be detrimental when de-calibrated
-          double dist_mz = fabs(mz_it->getMZ() - cl_it->center);
-          if (dist_mz < reporter_mass_shift_) ++peak_count;
-          if (idx_nearest == mz_end // first peak
-              || ((dist_mz < fabs(idx_nearest->getMZ() - cl_it->center)))) // closer to best candidate
-          {
-            idx_nearest = mz_it;
-          }
-        }
-        if (idx_nearest != mz_end)
-        {
-          double mz_delta = cl_it->center - idx_nearest->getMZ();
-          // stats: we don't care what shift the user specified
-          channel_mz_delta[cl_it->name].mz_deltas.push_back(mz_delta);
-          if (peak_count > 1) ++channel_mz_delta[cl_it->name].signal_not_unique;
-          // pass user threshold
-          if (std::fabs(mz_delta) < reporter_mass_shift_)
-          {
-            channel_value.setIntensity(idx_nearest->getIntensity());
-          }
-        }
-
-        // discard contribution of this channel as it is below the required intensity threshold
-        if (channel_value.getIntensity() < min_reporter_intensity_)
-        {
-          channel_value.setIntensity(0);
-        }
-
+        channel_value.setMZ(channels[ch].center);
+        // reporter intensity, set to zero below the required intensity threshold
+        channel_value.setIntensity(result.intensities[ch]);
         overall_intensity += channel_value.getIntensity();
         // add channel to ConsensusFeature
-        cf.insert(map_index, channel_value, element_index);
-        ++map_index;
-      } // ! channel_iterator
+        cf.insert(ch, channel_value, element_index);
+      }
 
       // check if we keep this feature or if it contains low-intensity quantifications
       if (remove_low_intensity_quantifications_ && hasLowIntensityReporter_(cf))
@@ -691,7 +436,7 @@ namespace OpenMS
       // check featureHandles are not empty
       if (overall_intensity <= 0)
       {
-        cf.setMetaValue("all_empty",std::string("true"));
+        cf.setMetaValue("all_empty", std::string("true"));
       }
       // add purity information if we could compute it
       if (precursor_purity > 0.0)
@@ -700,23 +445,23 @@ namespace OpenMS
       }
 
       // embed the id of the scan from which the quantitative information was extracted
-      cf.setMetaValue("scan_id", it->getNativeID());
+      cf.setMetaValue("scan_id", quant_spec.getNativeID());
       // embed the id of the scan from which the ID information should be extracted
       // helpful for mapping later
       if (ms3)
       {
-        cf.setMetaValue("id_scan_id", it_last_MS2->getNativeID());
+        cf.setMetaValue("id_scan_id", ms2_spec.getNativeID());
       }
       // ...as well as additional meta information
-      cf.setMetaValue("precursor_intensity", it->getPrecursors()[0].getIntensity());
+      cf.setMetaValue("precursor_intensity", quant_spec.getPrecursors()[0].getIntensity());
 
-      cf.setCharge(it_last_MS2->getPrecursors()[0].getCharge());
+      cf.setCharge(ms2_spec.getPrecursors()[0].getCharge());
       cf.setIntensity(overall_intensity);
       consensus_map.push_back(cf);
 
       // the tandem-scan in the order they appear in the experiment
       ++element_index;
-    } // ! Experiment iterator
+    } // ! selected scans
 
     if (skipped_scan_window > 0)
     {
