@@ -6192,6 +6192,35 @@ set_tests_properties("TOPP_DecoyDatabase_10_out" PROPERTIES DEPENDS "TOPP_DecoyD
 # ... entrapment is not supported for RNA
 add_test("TOPP_DecoyDatabase_11" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_11.tmp.fasta -entrapment_ratio 1)
 set_tests_properties("TOPP_DecoyDatabase_11" PROPERTIES WILL_FAIL 1)
+# RNA, per-product shuffle (tRNA isodecoders share oligos): deterministic output, balanced distinct target/decoy oligos,
+# no decoy oligo equals a target oligo; without 'blacklist', a decoy oligo that the blacklist of test 13 contains is made
+add_test("TOPP_DecoyDatabase_12" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -method shuffle_products -rnase RNase_T1 -min_length 5 -in ${DATA_DIR_TOPP}/DecoyDatabase_12.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_12.tmp.fasta)
+add_test("TOPP_DecoyDatabase_12_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_12.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_12_out.fasta )
+add_test("TOPP_DecoyDatabase_12_check" ${CMAKE_COMMAND} -DIN=${TESTS_TEMP_DIR}/DecoyDatabase_12.tmp.fasta -DMIN_LENGTH=5 -DEXPECT_DECOY_OLIGO=UCACAG -P ${DATA_DIR_TOPP}/DecoyDatabase_shuffle_products_check.cmake)
+set_tests_properties("TOPP_DecoyDatabase_12_out" "TOPP_DecoyDatabase_12_check" PROPERTIES DEPENDS "TOPP_DecoyDatabase_12")
+# ... with a blacklist: its oligos are avoided as well
+add_test("TOPP_DecoyDatabase_13" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -method shuffle_products -rnase RNase_T1 -min_length 5 -blacklist ${DATA_DIR_TOPP}/DecoyDatabase_12_blacklist.fasta -in ${DATA_DIR_TOPP}/DecoyDatabase_12.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_13.tmp.fasta)
+add_test("TOPP_DecoyDatabase_13_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_13.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_13_out.fasta )
+add_test("TOPP_DecoyDatabase_13_check" ${CMAKE_COMMAND} -DIN=${TESTS_TEMP_DIR}/DecoyDatabase_13.tmp.fasta -DMIN_LENGTH=5 -DBLACKLIST=${DATA_DIR_TOPP}/DecoyDatabase_12_blacklist.fasta -P ${DATA_DIR_TOPP}/DecoyDatabase_shuffle_products_check.cmake)
+set_tests_properties("TOPP_DecoyDatabase_13_out" "TOPP_DecoyDatabase_13_check" PROPERTIES DEPENDS "TOPP_DecoyDatabase_13")
+# invalid settings and inputs of shuffle_products stop the tool before it writes any output
+add_test("TOPP_DecoyDatabase_14" ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-method;shuffle_products;-rnase;RNase_T1;-in;${DATA_DIR_TOPP}/DecoyDatabase_1.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_14.tmp.fasta"
+  -DEXPECTED_CODE=6 "-DEXPECTED_OUTPUT_REGEX=only available for 'type' RNA" -DABSENT_FILE=${TESTS_TEMP_DIR}/DecoyDatabase_14.tmp.fasta -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+add_test("TOPP_DecoyDatabase_15" ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-method;shuffle_products;-in;${DATA_DIR_TOPP}/DecoyDatabase_12.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_15.tmp.fasta"
+  -DEXPECTED_CODE=6 "-DEXPECTED_OUTPUT_REGEX=needs an RNase" -DABSENT_FILE=${TESTS_TEMP_DIR}/DecoyDatabase_15.tmp.fasta -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+add_test("TOPP_DecoyDatabase_17" ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-method;shuffle_products;-rnase;RNase_T1;-keep_terminal_nucleotides;-in;${DATA_DIR_TOPP}/DecoyDatabase_12.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_17.tmp.fasta"
+  -DEXPECTED_CODE=6 "-DEXPECTED_OUTPUT_REGEX=not supported by method 'shuffle_products'" -DABSENT_FILE=${TESTS_TEMP_DIR}/DecoyDatabase_17.tmp.fasta -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+add_test("TOPP_DecoyDatabase_18" ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-method;shuffle_products;-rnase;RNase_T1;-in;${DATA_DIR_TOPP}/DecoyDatabase_1.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_18.tmp.fasta"
+  -DEXPECTED_CODE=3 "-DEXPECTED_OUTPUT_REGEX=is no valid RNA sequence" -DABSENT_FILE=${TESTS_TEMP_DIR}/DecoyDatabase_18.tmp.fasta -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+# missed-cleavage oligos assembled from products shorter than 'min_length': every product of
+# ACGUAG and CAGAUG is shorter than 5, but with one missed cleavage each target is a searchable 6-mer
+add_test("TOPP_DecoyDatabase_16" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -method shuffle_products -rnase RNase_T1 -min_length 5 -missed_cleavages 1 -in ${DATA_DIR_TOPP}/DecoyDatabase_16.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_16.tmp.fasta)
+add_test("TOPP_DecoyDatabase_16_check" ${CMAKE_COMMAND} -DIN=${TESTS_TEMP_DIR}/DecoyDatabase_16.tmp.fasta -DMIN_LENGTH=5 -DMISSED=1 -P ${DATA_DIR_TOPP}/DecoyDatabase_shuffle_products_check.cmake)
+set_tests_properties("TOPP_DecoyDatabase_16_check" PROPERTIES DEPENDS "TOPP_DecoyDatabase_16")
 # EntrapmentEvaluator: entrapment FDP per q-value threshold and class
 add_test("TOPP_EntrapmentEvaluator_1" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_1_input.idXML -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_1.tmp.tsv -te_ratio 1 -q_value 0.01 0.05 -class_meta_value mod_class)
 add_test("TOPP_EntrapmentEvaluator_1_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_1.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_1_output.tsv )
@@ -9450,6 +9479,9 @@ add_test("TOPP_NucleicAcidSearchEngine_background_builtin" ${CMAKE_COMMAND}
 add_test("TOPP_NucleicAcidSearchEngine_background_options" ${CMAKE_COMMAND}
   "-DCOMMAND=${TOPP_BIN_PATH}/NucleicAcidSearchEngine;-test;-in;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.mzML.gz;-database;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_background.fasta;-oligo:enzyme;no cleavage;-background:out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_options.tmp.tsv;-out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_options.tmp.mzTab"
   -DEXPECTED_CODE=6 "-DEXPECTED_OUTPUT_REGEX='background:database' and 'background:out' require 'background:enable'" -DABSENT_FILE=${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_options.tmp.mzTab -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+add_test("TOPP_NucleicAcidSearchEngine_background_unspecific" ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/NucleicAcidSearchEngine;-test;-in;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_rescoring.mzML.gz;-database;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_background.fasta;-oligo:enzyme;unspecific cleavage;-background:enable;-out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_unspecific.tmp.mzTab"
+  -DEXPECTED_CODE=6 "-DEXPECTED_OUTPUT_REGEX='background:enable' needs a specific RNase" -DABSENT_FILE=${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_background_unspecific.tmp.mzTab -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 # The one-spectrum fixture has too few decoys: rescoring falls back and must reproduce the native reference.
 add_test("TOPP_NucleicAcidSearchEngine_rescoring_fallback" ${CMAKE_COMMAND}
   "-DCOMMAND=${TOPP_BIN_PATH}/NucleicAcidSearchEngine;-test;-ini;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_1.ini;-in;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_1.mzML;-database;${DATA_DIR_TOPP}/NucleicAcidSearchEngine_1.fasta;-out;${TESTS_TEMP_DIR}/NucleicAcidSearchEngine_rescoring_fallback.tmp.mzTab;-rescoring:enable"
