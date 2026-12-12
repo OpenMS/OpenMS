@@ -7,8 +7,3 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CONCEPT/CommonEnums.h>
-
-namespace OpenMS
-{
-  
-}

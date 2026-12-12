@@ -566,49 +566,19 @@ else()
   _pyopenms_module_props(_pyopenms)
 
   # --------------------------------------------------------------------------
-  # Arrow zero-copy export
+  # Arrow zero-copy export (C streams only; no Arrow C++ linker dependency)
   # --------------------------------------------------------------------------
-  # In standalone builds, OPENMS_ARROW_TARGET is not exported by OpenMSConfig.cmake.
-  # Find Arrow ourselves so we can link the C++ bridge functions (ExportSchema, etc.).
-  if(NOT OPENMS_ARROW_TARGET)
-    # Don't pin the version in find_package — Arrow's ConfigVersion uses
-    # SameMajorVersion compatibility, so requesting 24 rejects 25.x. Check the
-    # version manually after the call. Mirrors the main cmake path in
-    # cmake/cmake_findExternalLibs.cmake.
-    find_package(Arrow CONFIG REQUIRED)
-    if(Arrow_VERSION VERSION_LESS 24)
-      message(FATAL_ERROR "Apache Arrow >= 24 required (found ${Arrow_VERSION}).")
-    endif()
-    if(ARROW_USE_STATIC AND TARGET Arrow::arrow_static)
-      set(OPENMS_ARROW_TARGET Arrow::arrow_static)
-    elseif(NOT ARROW_USE_STATIC AND TARGET Arrow::arrow_shared)
-      set(OPENMS_ARROW_TARGET Arrow::arrow_shared)
-    elseif(TARGET Arrow::arrow_static)
-      set(OPENMS_ARROW_TARGET Arrow::arrow_static)
-    elseif(TARGET Arrow::arrow_shared)
-      set(OPENMS_ARROW_TARGET Arrow::arrow_shared)
-    else()
-      message(FATAL_ERROR "No suitable Arrow target found for _arrow_zerocopy")
-    endif()
-  endif()
-
   message(STATUS "pyOpenMS: Building _arrow_zerocopy module")
   nanobind_add_module(_arrow_zerocopy
     ${PYOPENMS_NB_MODULE_OPTIONS}
     ${CMAKE_CURRENT_SOURCE_DIR}/bindings/arrow_zerocopy.cpp
   )
   _pyopenms_module_props(_arrow_zerocopy)
-  # arrow_zerocopy.cpp uses Arrow C++ API (ExportSchema, ImportRecordBatch, etc.)
-  # for zero-copy Table conversion between C++ and PyArrow.
-  target_link_libraries(_arrow_zerocopy PRIVATE ${OPENMS_ARROW_TARGET})
-  # A static Arrow on macOS: export only the module's init function. Otherwise the
-  # weak definitions of the Arrow copy linked here (inline functions, template
-  # instances) would be exported, and dyld merges those by name with pyarrow's Arrow,
-  # another version, in the same process (see the AWS SDK note in
-  # src/openms/CMakeLists.txt, #11033). Nothing links against an extension module.
-  if(APPLE AND OPENMS_ARROW_TARGET STREQUAL "Arrow::arrow_static")
-    target_link_options(_arrow_zerocopy PRIVATE "LINKER:-exported_symbol,_PyInit__arrow_zerocopy")
-  endif()
+
+  # The installed-wheel smoke check uses the same domain inventory as stubgen.
+  string(JOIN "\n" _binding_domains ${PYOPENMS_DOMAINS})
+  file(GENERATE OUTPUT "${PYOPENMS_BUILD_DIR}/pyopenms/_binding_domains.txt"
+       CONTENT "${_binding_domains}\n")
 
   # --------------------------------------------------------------------------
   # Aggregate compile target
@@ -937,6 +907,7 @@ else()
     PATTERN "*.py"
     PATTERN "*.pyi"
     PATTERN "py.typed"
+    PATTERN "_binding_domains.txt"
     PATTERN "__pycache__" EXCLUDE
   )
 endif() # PYOPENMS_USE_PREBUILT
@@ -952,6 +923,7 @@ if(PYOPENMS_USE_PREBUILT)
     PATTERN "*.py"
     PATTERN "*.pyi"
     PATTERN "py.typed"
+    PATTERN "_binding_domains.txt"
     PATTERN "*.so"
     PATTERN "*.dylib"
     PATTERN "*.pyd"

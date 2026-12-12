@@ -17,6 +17,7 @@
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
+#include <string_view>
 
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/uniform_int_distribution.hpp>
@@ -50,6 +51,9 @@ This application is used to digest a protein database to get all
 peptides given a cleavage enzyme.
 
 The output can be used e.g. as a blacklist filter input to @ref TOPP_IDFilter, to remove certain peptides.
+
+With @p motif, only peptides containing the given amino acid sequence are reported, e.g. only cysteine-containing
+peptides (@p motif C) for ICAT experiments.
 
 @note Currently mzIdentML (mzid) is not directly supported as an input/output format of this tool. Convert mzid files to/from idXML using @ref TOPP_IDFileConverter if necessary.
 
@@ -90,6 +94,7 @@ protected:
     ProteaseDB::getInstance()->getAllNames(all_enzymes);
     registerStringOption_("enzyme", "<string>", "Trypsin", "The type of digestion enzyme", false);
     setValidStrings_("enzyme", all_enzymes);
+    registerStringOption_("motif", "<sequence>", "", "Only report peptides that contain this amino acid sequence (one-letter codes, e.g. 'C' for cysteine-containing peptides). Empty: report all peptides.", false);
 
     registerTOPPSubsection_("FASTA", "Options for FASTA output files");
     registerStringOption_("FASTA:ID", "<option>", "parent", "Identifier to use for each peptide: copy from parent protein (parent); a consecutive number (number); parent ID + consecutive number (both)", false);
@@ -146,6 +151,7 @@ protected:
     Size min_size = getIntOption_("min_length");
     Size max_size = getIntOption_("max_length");
     Size missed_cleavages = getIntOption_("missed_cleavages");
+    const std::string motif = StringUtils::toUppered(getStringOption_("motif"));
 
 
     bool has_FASTA_output = (out_type == FileTypes::FASTA);
@@ -178,6 +184,7 @@ protected:
     protein_identifications[0].setIdentifier("In-silico_digestion" + date_time_string);
 
     Size dropped_by_length(0); // stats for removing candidates
+    Size dropped_by_motif(0);
     Size fasta_out_count(0);
 
     FASTAFile::FASTAEntry fe;
@@ -235,6 +242,12 @@ protected:
           }
         }
 
+        if (!motif.empty() && std::string_view(fe.sequence).substr(pep_start, pep_end - pep_start).find(motif) == std::string_view::npos)
+        {
+          ++dropped_by_motif;
+          continue;
+        }
+
         if (!has_FASTA_output)
         {
           temp_peptide_hit.setSequence(AASequence(StringUtils::substr(fe.sequence,pep_start, pep_end-pep_start)));
@@ -275,8 +288,9 @@ protected:
     Size pep_remaining_count = (has_FASTA_output ? fasta_out_count : identifications.size());
     OPENMS_LOG_INFO << "Statistics:\n"
              << "  file:                                    " << inputfile_name << "\n"
-             << "  total #peptides after digestion:         " << pep_remaining_count + dropped_by_length << "\n"
+             << "  total #peptides after digestion:         " << pep_remaining_count + dropped_by_length + dropped_by_motif << "\n"
              << "  removed #peptides (length restrictions): " << dropped_by_length << "\n"
+             << "  removed #peptides (motif):               " << dropped_by_motif << "\n"
              << "  remaining #peptides:                     " << pep_remaining_count << std::endl;
 
     return EXECUTION_OK;

@@ -972,7 +972,7 @@ bool ProteinIdentificationArrowIO::importSearchParamsFromArrow(
   const std::shared_ptr<arrow::Table>& table,
   std::vector<ProteinIdentification>& protein_identifications)
 {
-  if (!table || table->num_rows() == 0) return true;
+  if (!table) return true;
 
   // Validate table schema against registry (subset mode — file may have extra columns)
   auto validation = ArrowSchemaValidation::validate(table, SearchParamsSchema::schema(), ArrowSchemaValidation::Mode::Subset);
@@ -1017,6 +1017,7 @@ bool ProteinIdentificationArrowIO::importSearchParamsFromArrow(
     OPENMS_LOG_ERROR << "ProteinIdentificationArrowIO: Missing required columns in search_params table" << std::endl;
     return false;
   }
+  if (table->num_rows() == 0) { return true; }
 
   for (int64_t row = 0; row < table->num_rows(); ++row)
   {
@@ -1175,7 +1176,7 @@ bool ProteinIdentificationArrowIO::importProteinsFromArrow(
   const std::shared_ptr<arrow::Table>& table,
   std::vector<ProteinIdentification>& protein_identifications)
 {
-  if (!table || table->num_rows() == 0) return true;
+  if (!table) return true;
 
   // Validate table schema against registry (subset mode — file may have extra columns)
   auto validation = ArrowSchemaValidation::validate(table, ProteinSchema::schema(), ArrowSchemaValidation::Mode::Subset);
@@ -1202,6 +1203,7 @@ bool ProteinIdentificationArrowIO::importProteinsFromArrow(
     OPENMS_LOG_ERROR << "ProteinIdentificationArrowIO: Missing required columns in proteins table" << std::endl;
     return false;
   }
+  if (table->num_rows() == 0) { return true; }
 
   // Build map from run_identifier to index
   auto run_id_map = buildRunIdMap_(protein_identifications);
@@ -1310,7 +1312,7 @@ bool ProteinIdentificationArrowIO::importProteinGroupsFromArrow(
   const std::shared_ptr<arrow::Table>& table,
   std::vector<ProteinIdentification>& protein_identifications)
 {
-  if (!table || table->num_rows() == 0) return true;
+  if (!table) return true;
 
   // Validate table schema against registry (subset mode — file may have extra columns)
   auto validation = ArrowSchemaValidation::validate(table, ProteinGroupSchema::schema(), ArrowSchemaValidation::Mode::Subset);
@@ -1335,6 +1337,7 @@ bool ProteinIdentificationArrowIO::importProteinGroupsFromArrow(
     OPENMS_LOG_ERROR << "ProteinIdentificationArrowIO: Missing required columns in protein_groups table" << std::endl;
     return false;
   }
+  if (table->num_rows() == 0) { return true; }
 
   auto run_id_map = buildRunIdMap_(protein_identifications);
 

@@ -10,13 +10,16 @@
 #include <OpenMS/CHEMISTRY/GlycanStructure.h>
 #include <OpenMS/CHEMISTRY/MonosaccharideDB.h>
 
+#include <algorithm>
+
 namespace OpenMS
 {
 Size GlycanStructure::addMonosaccharide(const ProForma::GlycanComposition::Monosaccharide& monosaccharide,
                                         std::optional<Size> parent,
                                         const std::string& linkage)
 {
-  if ((nodes_.empty() && parent.has_value()) || (! nodes_.empty() && (! parent.has_value() || *parent >= nodes_.size())))
+  const bool valid_parent = nodes_.empty() ? ! parent.has_value() : (parent.has_value() && *parent < nodes_.size());
+  if (! valid_parent)
   {
     throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "A glycan must have one root and existing parents");
   }
@@ -34,24 +37,27 @@ Size GlycanStructure::addMonosaccharide(const ProForma::GlycanComposition::Monos
     }
     formula = EmpiricalFormula(tag.formula_string);
   }
-  if (formula.getCharge() != 0 || formula.getNumberOfAtoms() <= 0)
+  if (formula.isCharged() || formula.getNumberOfAtoms() <= 0)
   {
     throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Glycan residues require a nonempty neutral formula");
   }
-  for (const auto& atom : formula)
+  if (std::any_of(formula.begin(), formula.end(), [](const auto& atom) { return atom.second < 0; }))
   {
-    if (atom.second < 0) { throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Negative atom counts in glycan residue"); }
+    throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Negative atom counts in glycan residue");
   }
   nodes_.push_back({monosaccharide, parent, linkage});
   return nodes_.size() - 1;
 }
 
 const std::vector<GlycanStructure::Node>& GlycanStructure::getNodes() const
-{ return nodes_; }
+{
+  return nodes_;
+}
 
 ProForma::GlycanComposition GlycanStructure::getComposition() const
 {
   ProForma::GlycanComposition result;
+  result.components.reserve(nodes_.size());
   for (const auto& node : nodes_)
   {
     result.components.emplace_back(node.monosaccharide, 1);
