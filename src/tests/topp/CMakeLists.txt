@@ -2103,6 +2103,15 @@ add_test("TOPP_IDFilter_25_reference" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA
 add_test("TOPP_IDFilter_25" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/ConsensusID_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_25_output.tmp.idXML -score:peptide 0.95 -score:type_peptide PEP)
 add_test("TOPP_IDFilter_25_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_25_output.tmp.idXML -in2 ${TESTS_TEMP_DIR}/IDFilter_25_reference_output.tmp.idXML)
 set_tests_properties("TOPP_IDFilter_25_out1" PROPERTIES DEPENDS "TOPP_IDFilter_25;TOPP_IDFilter_25_reference")
+add_test("TOPP_IDFilter_best_n_peptides" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_subset_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -best:spectrum_per_peptide sequence -best:n_spectra 10)
+add_test("TOPP_IDFilter_best_n_peptides_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_best_n_peptides_output.idXML )
+set_tests_properties("TOPP_IDFilter_best_n_peptides_out" PROPERTIES DEPENDS "TOPP_IDFilter_best_n_peptides")
+add_test("TOPP_IDFilter_random" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_subset_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_random_output.tmp.idXML -best:spectrum_per_peptide sequence -random:n_spectra 10 -random:seed 42)
+add_test("TOPP_IDFilter_random_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_random_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_random_output.idXML )
+set_tests_properties("TOPP_IDFilter_random_out" PROPERTIES DEPENDS "TOPP_IDFilter_random")
+add_test("TOPP_IDFilter_random_metavalue" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_random_metavalue_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_random_metavalue_output.tmp.idXML -random:n_spectra 1 -random:seed 1 -remove_peptide_hits_by_metavalue quality gt 1)
+add_test("TOPP_IDFilter_random_metavalue_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_random_metavalue_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_random_metavalue_output.idXML )
+set_tests_properties("TOPP_IDFilter_random_metavalue_out" PROPERTIES DEPENDS "TOPP_IDFilter_random_metavalue")
 
 #-----------------------------------------------------------------------------
 # MapAlignerPoseClustering tests
@@ -3641,12 +3650,23 @@ set_tests_properties("TOPP_SeedListGenerator_3_out2" PROPERTIES DEPENDS "TOPP_Se
 
 #------------------------------------------------------------------------------
 # SpectraFilter tests
-add_test("TOPP_SpectraFilterWindowMower_1" ${TOPP_BIN_PATH}/SpectraFilterWindowMower -test -in ${DATA_DIR_TOPP}/SpectraFilterWindowMower_1_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_1.tmp.mzML)
-add_test("TOPP_SpectraFilterWindowMower_1_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_1.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilterWindowMower_1_output.mzML )
-set_tests_properties("TOPP_SpectraFilterWindowMower_1_out1" PROPERTIES DEPENDS "TOPP_SpectraFilterWindowMower_1")
-add_test("TOPP_SpectraFilterWindowMower_2" ${TOPP_BIN_PATH}/SpectraFilterWindowMower -test -in ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_2.tmp.mzML -ini ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_parameters.ini)
-add_test("TOPP_SpectraFilterWindowMower_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_2.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_output.mzML )
-set_tests_properties("TOPP_SpectraFilterWindowMower_2_out1" PROPERTIES DEPENDS "TOPP_SpectraFilterWindowMower_2")
+add_test("TOPP_SpectraFilter_WindowMower_1" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_1.tmp.mzML -filter WindowMower)
+add_test("TOPP_SpectraFilter_WindowMower_1_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_1.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_1_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_WindowMower_1_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_WindowMower_1")
+add_test("TOPP_SpectraFilter_WindowMower_2" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_2.tmp.mzML -ini ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_2_parameters.ini)
+add_test("TOPP_SpectraFilter_WindowMower_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_2.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_2_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_WindowMower_2_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_WindowMower_2")
+add_test("TOPP_SpectraFilter_NLargest" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_NLargest.tmp.mzML -filter NLargest -NLargest:n 2)
+add_test("TOPP_SpectraFilter_NLargest_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_NLargest.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_NLargest_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_NLargest_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_NLargest")
+add_test("TOPP_SpectraFilter_ThresholdMower" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_ThresholdMower.tmp.mzML -filter ThresholdMower -ThresholdMower:threshold 150)
+add_test("TOPP_SpectraFilter_ThresholdMower_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_ThresholdMower.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_ThresholdMower_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_ThresholdMower_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_ThresholdMower")
+add_test("TOPP_SpectraFilter_Normalizer" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_Normalizer.tmp.mzML -filter Normalizer -Normalizer:method to_TIC)
+add_test("TOPP_SpectraFilter_Normalizer_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_Normalizer.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_Normalizer_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_Normalizer_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_Normalizer")
+add_test("TOPP_SpectraFilter_no_filter" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_no_filter.tmp.mzML)
+set_tests_properties("TOPP_SpectraFilter_no_filter" PROPERTIES WILL_FAIL 1)
 
 #------------------------------------------------------------------------------
 # InternalCalibration tests
@@ -9408,6 +9428,9 @@ set_tests_properties("TOPP_Digestor_1_out" PROPERTIES DEPENDS "TOPP_Digestor_1")
 add_test("TOPP_Digestor_2" ${TOPP_BIN_PATH}/Digestor -test -in ${DATA_DIR_TOPP}/Digestor_1_input.fasta -out ${TESTS_TEMP_DIR}/Digestor_2_output.tmp.fasta -min_length 1 -missed_cleavages 0 -replace_ambiguous)
 add_test("TOPP_Digestor_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Digestor_2_output.tmp.fasta -in2 ${DATA_DIR_TOPP}/Digestor_2_output.fasta)
 set_tests_properties("TOPP_Digestor_2_out" PROPERTIES DEPENDS "TOPP_Digestor_2")
+add_test("TOPP_Digestor_3" ${TOPP_BIN_PATH}/Digestor -test -in ${DATA_DIR_TOPP}/Digestor_1_input.fasta -out ${TESTS_TEMP_DIR}/Digestor_3_output.tmp.fasta -min_length 1 -missed_cleavages 0 -motif gR -FASTA:ID both)
+add_test("TOPP_Digestor_3_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Digestor_3_output.tmp.fasta -in2 ${DATA_DIR_TOPP}/Digestor_3_output.fasta)
+set_tests_properties("TOPP_Digestor_3_out" PROPERTIES DEPENDS "TOPP_Digestor_3")
 
 
 #------------------------------------------------------------------------------
