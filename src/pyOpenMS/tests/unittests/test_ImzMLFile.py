@@ -259,6 +259,7 @@ class TestImzMLFile(unittest.TestCase):
         for i in range(ram.getNrSpectra()):
             spec = md.getMSExperiment().getSpectrum(i)
             self.assertEqual(spec.size(), 0)
+            self.assertTrue(spec.metaValueExists("coordinate_x"))
             self.assertEqual(spec.getMetaValue("coordinate_x"), ram.getSpectrum(i).getMetaValue("coordinate_x"))
             self.assertEqual(spec.getRT(), -1.0)
 
