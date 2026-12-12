@@ -35,7 +35,7 @@ namespace OpenMS
     sum formula, so that adducts of the same elemental composition (e.g. U-H2O and C-NH3) are one precursor.
 
     The hits of an identification that was mapped to a feature get the feature's intensity as "lfq_intensity" (the
-    summed areas of its isotope traces) if they are hits of the feature's precursor (the quantified top hit, or another
+    summed areas of its isotope traces), and the precursor as "lfq_precursor", if they are hits of the feature's precursor (the quantified top hit, or another
     localization of it); identifications outside their precursor's feature (or of a precursor without one) get none.
     Only the targets of the top hits are quantified. With FAIMS, a seed is quantified in the compensation voltage group
     of its spectrum (the identification's "FAIMS_CV"). The intensities are neither normalized nor
@@ -68,6 +68,10 @@ namespace OpenMS
 
     /// meta value of the intensity
     static constexpr const char* INTENSITY = "lfq_intensity";
+
+    /// meta value of the quantified precursor ion (precursorKey()): hits with the same one share one feature (e.g. the
+    /// adducts of the same sum formula, U-H2O and C-NH3), so that a summary counts its intensity once
+    static constexpr const char* PRECURSOR = "lfq_precursor";
 
     /// The prefix of the modifications of the adducts (followed by the sum formula)
     static constexpr const char* ADDUCT_MODIFICATION_PREFIX = "NuXL_adduct_";
@@ -110,8 +114,9 @@ namespace OpenMS
                                     FeatureMap* features = nullptr);
 
     /**
-      @brief Annotates the intensity of its spectrum ("spectrum_reference") to the hits of each identification whose
-      precursor (precursorKey()) is the quantified one; removes it from the others (e.g. after the hits were re-ranked).
+      @brief Annotates the intensity of its spectrum ("spectrum_reference") and the quantified precursor (PRECURSOR) to
+      the hits of each identification whose precursor (precursorKey()) is the quantified one; removes both from the
+      others (e.g. after the hits were re-ranked).
 
       @return the number of identifications with an annotated hit
     */

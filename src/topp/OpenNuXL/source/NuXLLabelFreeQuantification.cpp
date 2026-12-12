@@ -245,11 +245,13 @@ namespace OpenMS
         if (it != quantifications.end() && precursorKey(hit, adduct_formulas) == it->second.precursor)
         {
           hit.setMetaValue(INTENSITY, it->second.intensity);
+          hit.setMetaValue(PRECURSOR, it->second.precursor);
           any = true;
         }
-        else if (hit.metaValueExists(INTENSITY))
+        else
         {
-          hit.removeMetaValue(INTENSITY);
+          if (hit.metaValueExists(INTENSITY)) { hit.removeMetaValue(INTENSITY); }
+          if (hit.metaValueExists(PRECURSOR)) { hit.removeMetaValue(PRECURSOR); }
         }
       }
       if (any) ++annotated;

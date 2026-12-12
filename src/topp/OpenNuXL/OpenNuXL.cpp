@@ -1208,7 +1208,8 @@ protected:
     registerStringOption_("lfq:enabled", "<bool>", "false",
       "Quantify the precursors of the identified spectra in the MS1 spectra of the input with FeatureFinderIdentification: one feature "
       "per precursor ion (the peptide with its modifications and nucleic acid adduct, and charge) around the retention times of its "
-      "identifications. Each PSM mapped to its precursor's feature gets the feature's intensity as 'lfq_intensity'. The intensities are "
+      "identifications. Each PSM mapped to its precursor's feature gets the feature's intensity as 'lfq_intensity' and the precursor as "
+      "'lfq_precursor' (PSMs with the same one share one feature, e.g. adducts of the same sum formula). The intensities are "
       "neither normalized nor summarized, and identifications are not transferred between runs. Not for Bruker timsTOF input (.d).", false, false);
     setValidStrings_("lfq:enabled", {"true", "false"});
     registerDoubleOption_("lfq:mz_window", "<ppm or Th>", 10.0,
@@ -6750,6 +6751,7 @@ protected:
         }
       }
       meta_values_to_export.push_back(NuXLLabelFreeQuantification::INTENSITY);
+      meta_values_to_export.push_back(NuXLLabelFreeQuantification::PRECURSOR);
     }
 
     // annotate NuXL related information to hits and create report

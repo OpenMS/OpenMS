@@ -248,13 +248,21 @@ START_SECTION(static Size annotate(PeptideIdentificationList& peptide_ids, const
   TEST_REAL_SIMILAR(ids[0].getHits()[1].getMetaValue(NuXLLabelFreeQuantification::INTENSITY), 1234.5)
   TEST_EQUAL(ids[0].getHits()[2].metaValueExists(NuXLLabelFreeQuantification::INTENSITY), false)
   TEST_EQUAL(ids[1].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::INTENSITY), false)
+  // the precursor: the same for both adducts of one sum formula (one feature, to be counted once)
+  TEST_EQUAL(ids[0].getHits()[0].getMetaValue(NuXLLabelFreeQuantification::PRECURSOR), key)
+  TEST_EQUAL(ids[0].getHits()[1].getMetaValue(NuXLLabelFreeQuantification::PRECURSOR), key)
+  TEST_EQUAL(ids[0].getHits()[2].metaValueExists(NuXLLabelFreeQuantification::PRECURSOR), false)
+  TEST_EQUAL(ids[1].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::PRECURSOR), false)
 
   // re-ranked (e.g. after rescoring): another precursor first gets none, and loses one it had
   std::swap(ids[0].getHits()[0], ids[0].getHits()[2]);
   ids[0].getHits()[0].setMetaValue(NuXLLabelFreeQuantification::INTENSITY, 1234.5);
+  ids[0].getHits()[0].setMetaValue(NuXLLabelFreeQuantification::PRECURSOR, key);
   TEST_EQUAL(NuXLLabelFreeQuantification::annotate(ids, quant, FORMULAS), 1)
   TEST_EQUAL(ids[0].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::INTENSITY), false)
+  TEST_EQUAL(ids[0].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::PRECURSOR), false)
   TEST_REAL_SIMILAR(ids[0].getHits()[2].getMetaValue(NuXLLabelFreeQuantification::INTENSITY), 1234.5)
+  TEST_EQUAL(ids[0].getHits()[2].getMetaValue(NuXLLabelFreeQuantification::PRECURSOR), key)
 }
 END_SECTION
 
