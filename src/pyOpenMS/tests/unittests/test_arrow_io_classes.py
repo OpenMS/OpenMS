@@ -316,7 +316,7 @@ class TestFeatureMapArrowZerocopy:
         table = featuremap_psms_to_arrow(oms.FeatureMap())
         assert table.num_rows == 0
         assert featuremap_import_psms_from_arrow(table, feature_map)
-        assert len(feature_map[0].getPeptideIdentifications()) == 1
+        assert len(oms.IdentificationDataConverter.exportMapIdentifications(feature_map).at([0])) == 1
         assert not featuremap_import_psms_from_arrow(table.drop(["feature_unique_id"]), feature_map)
 
 
@@ -389,7 +389,7 @@ class TestConsensusMapArrowZerocopy:
         table = table.select(["score_type", "consensus_feature_unique_id", "peptide_identification_index",
                               "precursor_charge", "score"])
         assert consensusmap_import_psms_from_arrow(table, consensus_map)
-        assert len(consensus_map[0].getPeptideIdentifications()) == 1
+        assert len(oms.IdentificationDataConverter.exportMapIdentifications(consensus_map).at([0])) == 1
         assert not consensusmap_import_psms_from_arrow(table.drop(["consensus_feature_unique_id"]), consensus_map)
         assert not consensusmap_import_psms_from_arrow(table.drop(["score"]), consensus_map)
 
