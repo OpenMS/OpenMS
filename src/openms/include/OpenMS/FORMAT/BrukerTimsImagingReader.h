@@ -86,7 +86,8 @@ namespace OpenMS
       @param[in] path   The .d directory or '.d.zip' archive.
       @param[in] config The configuration (see the class description for the options that are applied, accepted
                         without effect and rejected).
-      @throws Exception::FileNotReadable if @p path does not exist; for TDF data, if opentims cannot open the data (for
+      @throws Exception::FileNotReadable if @p path does not exist or its status cannot be read (for example without
+              search permission for a parent directory, or a name that is too long); for TDF data, if opentims cannot open the data (for
               example without @c analysis.tdf_bin, or without @c analysis.tdf when @p strict_imaging_only is off) or
               TimsCalibrationStrategy::RATIONAL finds no usable @c TimsCalibration table; for TSF data, if
               @c analysis.tsf_bin is missing or not readable; and if the Bruker SDK required by
@@ -105,7 +106,8 @@ namespace OpenMS
       @throws Exception::ParseError for BAF data; when @p strict_imaging_only is off, for an analysis database that
               exists but that SQLite cannot open or read (also not a SQLite file) and for TSF data without
               @c analysis.tsf; for other data that BrukerTimsFile::load() cannot read; for a frame id that is negative,
-              above INT_MAX or not stored as an integer; and for a missing or empty @c MaldiFrameInfo table.
+              above INT_MAX or not stored as an integer; for a @c Frames.Id that occurs in more than one row; for a
+              @c Frames.MsMsType outside the Int range; and for a missing or empty @c MaldiFrameInfo table.
     */
     explicit BrukerTimsImagingReader(const std::string& path, const BrukerTimsImagingFile::Config& config = BrukerTimsImagingFile::Config());
 

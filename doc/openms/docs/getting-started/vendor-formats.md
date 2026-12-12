@@ -81,6 +81,14 @@ convert ion mobility with Bruker's own code instead. OpenMS opens the SDK with t
 calibration state only, so it is used only when that is what is requested: for a run with
 calibration states read with `-bruker:calibration_state 0` (the calibration of the acquisition)
 or an older state, OpenMS uses its own calibration models instead, and the log says so.
+When the SDK is used, the vendor library opens `analysis.tdf` (or `analysis.tsf`) and, if present,
+`calibration.sqlite` for reading and writing, so it does not treat the `.d` directory as read-only.
+For a `calibration.sqlite` in SQLite's WAL mode it creates `calibration.sqlite-wal` and
+`calibration.sqlite-shm` in the `.d` directory and removes them again, which changes the modification
+time of the directory; a process that is killed while the SDK has the run open can leave both files
+behind. Without the SDK, OpenMS opens the files of the `.d` directory read-only. (If `analysis.tdf`
+is in SQLite's WAL mode, SQLite creates `analysis.tdf-wal` and `analysis.tdf-shm` next to it and
+leaves them there.)
 
 If the run was recalibrated, by timsControl during acquisition (online lock mass calibration)
 or later by DataAnalysis, MetaboScape or TASQ, the recalibration is stored as a calibration

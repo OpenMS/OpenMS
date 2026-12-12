@@ -93,13 +93,15 @@ namespace OpenMS
       @brief Loads a MALDI imaging .d folder into @p exp using default Config.
       @param[in]  path The path to the Bruker .d directory or '.d.zip' archive.
       @param[out] exp  Destination experiment; replaced (not appended).
-      @throws Exception::FileNotReadable if the .d folder or @c analysis.tdf (@c analysis.tsf for TSF data) is missing.
+      @throws Exception::FileNotReadable if the .d folder or @c analysis.tdf (@c analysis.tsf for TSF data) is missing
+              or its status cannot be read (for example without search permission, or a name that is too long).
       @throws Exception::InvalidValue if the dataset is not MALDI imaging and
               @c strict_imaging_only is true.
       @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
               archive holds no .d directory with @c analysis.tdf, or if a frame id (@c Frames.Id,
               @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
-              tables does not fit an Int; checked before any spectrum is read.
+              tables does not fit an Int, or if a @c Frames.Id occurs in more than one row; checked before any
+              spectrum is read.
       @throws Exception::IllegalArgument if @c analysis.tdf has no @c Frames table (SQLite cannot prepare
               the query of the frames).
       @see load(const std::string&, MSImagingExperiment&, const Config&) for the spectra and the geometry.
@@ -124,13 +126,15 @@ namespace OpenMS
       warning. A @c MaldiFrameInfo row whose frame has no @c Frames row is left out,
       with one warning for all such rows.
 
-      @throws Exception::FileNotReadable if the .d folder or @c analysis.tdf (@c analysis.tsf for TSF data) is missing.
+      @throws Exception::FileNotReadable if the .d folder or @c analysis.tdf (@c analysis.tsf for TSF data) is missing
+              or its status cannot be read (for example without search permission, or a name that is too long).
       @throws Exception::InvalidValue if the dataset is not MALDI imaging and
               @c strict_imaging_only is true.
       @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
               archive holds no .d directory with @c analysis.tdf, if a frame id (@c Frames.Id,
               @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
-              tables does not fit an Int (checked before any spectrum is read), or if a decoded
+              tables does not fit an Int, if a @c Frames.Id occurs in more than one row (checked before
+              any spectrum is read), or if a decoded
               spectrum's frame id has no row in the @c Frames table.
       @throws Exception::IllegalArgument if @c analysis.tdf has no @c Frames table (SQLite cannot prepare
               the query of the frames).

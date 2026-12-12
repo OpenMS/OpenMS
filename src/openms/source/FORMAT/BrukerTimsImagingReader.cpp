@@ -110,7 +110,8 @@ struct BrukerTimsImagingReader::Impl
   /// The checks of BrukerTimsImagingFile::load() before it reads frames, in its order, and the rejected options; returns @p path
   static const std::string& check(const std::string& path, const BrukerTimsImagingFile::Config& config)
   {
-    if (! File::exists(path))
+    std::error_code ec; // a path that cannot be looked at is not readable either
+    if (! std::filesystem::exists(to_path(path), ec))
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
     }
@@ -121,7 +122,6 @@ struct BrukerTimsImagingReader::Impl
       // no analysis database at all: an archive is judged by its list of entries, as checkDataFormat() judges it, so an
       // archive holding only frame data files keeps the message below; a file that cannot be looked at may hold a database
       const bool archive = ! File::isDirectory(path) && StringUtils::hasSuffix(StringUtils::toLowered(path), ".zip");
-      std::error_code ec;
       if (archive ? BrukerTimsFile::detectFormat(path) == BrukerTimsFile::DataFormat::NONE
                   : ! std::filesystem::exists(to_path(path + "/analysis.tdf"), ec) && ! ec
                       && ! std::filesystem::exists(to_path(path + "/analysis.tsf"), ec) && ! ec)

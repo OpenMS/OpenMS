@@ -220,7 +220,9 @@ namespace OpenMS
 
   std::string BrukerTimsImagingFile::resolveTdfPath_(const std::string& path, std::unique_ptr<TempDir>& temp_dir)
   {
-    if (File::exists(path) && !File::isDirectory(path) && StringUtils::hasSuffix(StringUtils::toLowered(path), ".zip"))
+    // the error_code overloads: a path that cannot be looked at is reported as FileNotReadable below
+    std::error_code ec;
+    if (std::filesystem::exists(to_path(path), ec) && !File::isDirectory(path) && StringUtils::hasSuffix(StringUtils::toLowered(path), ".zip"))
     {
       // Only analysis.tdf (analysis.tsf) is extracted: the frame data in analysis.tdf_bin (analysis.tsf_bin) is not
       // needed for the metadata
@@ -233,7 +235,7 @@ namespace OpenMS
       return ZipArchiveFile::extractEntryToTempFile(path, entry, temp_dir);
     }
     const std::string tdf = path + "/" + sqliteFileName(path);
-    if (!File::exists(tdf))
+    if (!std::filesystem::exists(to_path(tdf), ec))
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, tdf);
     }
@@ -279,7 +281,8 @@ namespace OpenMS
 
   void BrukerTimsImagingFile::load(const std::string& path, MSImagingExperiment& exp, const Config& config)
   {
-    if (!File::exists(path))
+    std::error_code ec; // a path that cannot be looked at is not readable either
+    if (!std::filesystem::exists(to_path(path), ec))
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
     }

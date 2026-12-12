@@ -1960,6 +1960,33 @@ namespace OpenMS
       "copied or uploaded, or the acquisition was still writing it");
   }
 
+  // Rejects a Frames table that has an id in more than one row, which is possible only for a table created without
+  // Bruker's "Id INTEGER PRIMARY KEY": opentims keeps one row per id, so spectra and table rows would not match. Called
+  // by the loaders and by BrukerTimsImagingReader before they read frames. If Id is the only primary-key column of
+  // Frames, its values are unique and the table is not scanned. @p path is the path named in the message: for TSF data
+  // the path the caller gave, for TDF data the directory that openTimsDataHandle() opens (for a '.d.zip' the temporary
+  // directory it was unpacked into), as in the messages of checkFrameOffsets() and checkCompression().
+  static void checkDistinctFrameIds(const std::string& path, const std::string& d_path)
+  {
+    int64_t extra_rows = 0;
+    try
+    {
+      SQLite::Database db(analysisDatabase(d_path), SQLite::OPEN_READONLY);
+      SQLite::Statement id_is_key(db,
+        "SELECT MAX(pk) = 1 AND SUM(pk = 1 AND name = 'Id') = 1 FROM pragma_table_info('Frames')");
+      if (id_is_key.executeStep() && id_is_key.getColumn(0).getInt() == 1) return;
+      SQLite::Statement query(db, "SELECT COUNT(Id) - COUNT(DISTINCT Id) FROM Frames");
+      if (query.executeStep()) extra_rows = query.getColumn(0).getInt64();
+    }
+    catch (const std::exception&)
+    {
+      return; // no analysis database or Frames table that can be queried: reported where the data is opened
+    }
+    if (extra_rows == 0) return;
+    throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+      "Frames.Id has duplicate values (number of rows beyond the distinct ids: " + std::to_string(extra_rows) + ")");
+  }
+
   // MALDI imaging runs (GlobalMetadata MaldiApplicationType "Imaging") are read by BrukerTimsImagingFile, which keeps
   // the pixel position of every frame. Read as DDA or DIA data here, they would lose them (and an MS1-only run would
   // pass for an LC run without precursors), so they are rejected; export mode FRAME, which BrukerTimsImagingFile uses,
@@ -2335,6 +2362,7 @@ namespace OpenMS
     }
     checkCompression(path);
     checkFrameOffsets(path);
+    checkDistinctFrameIds(path, path);
 
     std::string path_string = path;
 
@@ -4105,6 +4133,7 @@ namespace OpenMS
         "(zstd-compressed line spectra) can be read");
     }
     checkFrameOffsets(d_path); // before the first spectrum goes to a consumer
+    checkDistinctFrameIds(path, d_path);
     // before the consumer gets anything, as for TDF data (opentims in openTimsDataHandle())
     if (!File::readable(d_path + "/analysis.tsf_bin"))
     {
@@ -5793,11 +5822,13 @@ namespace OpenMS
     // Rejects a frame id (Frames.Id of the SQLite file @p db_path of the data in @p path) that is negative or above
     // INT_MAX, as BrukerTimsImagingFile::load() does: opentims and TSFRun read the ids as unsigned 32-bit numbers, and
     // FrameInfo::id is an Int. Also rejects an id not stored as an integer: MIN and MAX order text after numbers, so the
-    // range check would not see it
+    // range check would not see it. Also rejects a MsMsType outside the Int range, as BrukerTimsImagingFile::load() does
+    // (the cast reads it in 64 bits, as load() does). Duplicate ids are rejected by checkDistinctFrameIds()
     static void checkFrameIds(const std::string& path, const std::string& db_path)
     {
       SQLite::Database db(db_path, SQLite::OPEN_READONLY);
-      SQLite::Statement query(db, "SELECT MIN(Id), MAX(Id), SUM(typeof(Id) <> 'integer') FROM Frames");
+      SQLite::Statement query(db, "SELECT MIN(Id), MAX(Id), SUM(typeof(Id) <> 'integer'), "
+                                  "MIN(CAST(MsMsType AS INTEGER)), MAX(CAST(MsMsType AS INTEGER)) FROM Frames");
       if (!query.executeStep()) return;
       if (query.getColumn(2).getInt64() > 0)
       {
@@ -5806,6 +5837,14 @@ namespace OpenMS
           + ")");
       }
       if (query.getColumn(0).isNull()) return; // no frames
+      const int64_t min_type = query.getColumn(3).getInt64(), max_type = query.getColumn(4).getInt64();
+      if (min_type < std::numeric_limits<Int>::min() || max_type > std::numeric_limits<Int>::max())
+      {
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+          "Frames.MsMsType ranges from " + std::to_string(min_type) + " to " + std::to_string(max_type)
+          + ", outside the supported range " + std::to_string(std::numeric_limits<Int>::min()) + " to "
+          + std::to_string(std::numeric_limits<Int>::max()));
+      }
       const int64_t min_id = query.getColumn(0).getInt64(), max_id = query.getColumn(1).getInt64();
       if (min_id >= 0 && max_id <= std::numeric_limits<Int>::max()) return;
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
@@ -5916,6 +5955,11 @@ namespace OpenMS
         }
         d.polarity.emplace(db_path);
         d.spot_names.emplace(db_path);
+        if (imRangeSet(config) && !(config.im_min <= config.im_max)) // as selectingSink() in load()
+        {
+          OPENMS_LOG_WARN << "Warning: BrukerTimsFile::Config ion mobility range [" << config.im_min << ", " << config.im_max
+                          << "] is empty. No peaks will be loaded." << std::endl;
+        }
       });
     }
 
