@@ -99,6 +99,9 @@ public:
     bool operator<(const OpenMS::ModificationDefinition&) const;
     //@}
 
+    /// hashes mod_ directly: getModification() throws if no modification is set
+    friend struct std::hash<ModificationDefinition>;
+
 protected:
 
     /// the modification
@@ -132,8 +135,10 @@ namespace std
   {
     std::size_t operator()(const OpenMS::ModificationDefinition& md) const noexcept
     {
-      // Hash the modification pointer as uintptr_t (matches pointer comparison in operator==)
-      std::size_t seed = OpenMS::hash_int(reinterpret_cast<std::uintptr_t>(&md.getModification()));
+      // Hash the modification pointer as uintptr_t (matches pointer comparison in operator==).
+      // Use mod_, not getModification(): that throws for an unset (nullptr) modification, which would
+      // escape this noexcept function and terminate the program.
+      std::size_t seed = OpenMS::hash_int(reinterpret_cast<std::uintptr_t>(md.mod_));
       // Hash fixed_modification_ flag
       OpenMS::hash_combine(seed, OpenMS::hash_int(static_cast<int>(md.isFixedModification())));
       // Hash max_occurrences_
