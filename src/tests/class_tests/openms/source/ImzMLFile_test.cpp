@@ -378,7 +378,7 @@ START_SECTION(void load(const std::string& filename, MSExperiment& exp))
   if (!exp.empty())
   {
     TEST_EQUAL(exp[0].size() > 0, true)
-
+    TEST_TRUE(exp[0].metaValueExists("coordinate_x") && exp[0].metaValueExists("coordinate_y"))
     if (exp[0].metaValueExists("coordinate_x"))
     {
       TEST_EQUAL(exp[0].getMetaValue("coordinate_x"), 1)
@@ -1907,6 +1907,19 @@ START_SECTION([EXTRA] in-memory and metadata-only loads give the same spectrum m
   { // written as MS:1000016 only, not also as a userParam
     TEST_FALSE(mzml[i].metaValueExists("scan_start_time"))
   }
+  // a spectrum with an RT keeps a userParam scan_start_time (e.g. from another tool)
+  MSExperiment with_rt;
+  with_rt.addSpectrum(ram[0]);
+  with_rt[0].setRT(5.0);
+  with_rt[0].setMetaValue("scan_start_time", 7.0);
+  std::string tmp_mzml_rt;
+  NEW_TMP_FILE_EXT(tmp_mzml_rt, ".mzML");
+  MzMLFile().store(tmp_mzml_rt, with_rt);
+  MSExperiment with_rt_loaded;
+  MzMLFile().load(tmp_mzml_rt, with_rt_loaded);
+  TEST_REAL_SIMILAR(with_rt_loaded[0].getRT(), 5.0)
+  TEST_REAL_SIMILAR(static_cast<double>(with_rt_loaded[0].getMetaValue("scan_start_time")), 7.0)
+  remove(tmp_mzml_rt.c_str());
   remove(tmp_mzml.c_str());
 
   // metadata only needs the .ibd as well: an imzML without it is malformed

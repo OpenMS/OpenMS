@@ -143,9 +143,10 @@ namespace OpenMS
       MS-level, retention-time or precursor filter of the options rejects (see
       @p ImzMLSpectrumRules::isFiltered) comes without peaks and data arrays, with its other
       metadata and the MetaValue @p filtered_by_load_option, and owns no pixel; its
-      coordinate keys stay. The m/z and intensity ranges of the options are not applied to
-      peaks read from the @c .ibd; peaks stored inline in the XML are filtered by the base
-      mzML handler. With a retention-time range, chromatogram peaks are not trimmed (the
+      coordinate keys stay. The m/z, intensity and ion mobility ranges of the options are not
+      applied to peaks read from the @c .ibd; peaks stored inline in the XML are filtered by
+      the base mzML handler, by the m/z and intensity ranges only.
+      With a retention-time range, chromatogram peaks are not trimmed (the
       range is switched off in the handler so that every spectrum is parsed), while the
       streaming load still trims them.
 
@@ -232,8 +233,10 @@ namespace OpenMS
       @p imzml:imaging_mode is @c continuous or all spectra share an identical
       m/z axis; otherwise processed mode is used.
 
-      Each spectrum must carry @p coordinate_x and @p coordinate_y MetaValues (1-based imzML
-      pixel coordinates). Dataset imaging metadata (@p imzml:scan_pattern,
+      Each spectrum must carry @p coordinate_x and @p coordinate_y MetaValues. They are written
+      as they are, as imzML file coordinates, which start at 1. Spectra from a Bruker load carry
+      the stage positions of the file, which are written unchanged, and the declared grid is
+      raised to the largest coordinate. Dataset imaging metadata (@p imzml:scan_pattern,
       @p imzml:polarity, grid dimensions, etc.) and per-spectrum RT/MS level are
       written when present. @p PeakFileOptions control binary precision and
       optional spectrum/peak filtering during export.
@@ -245,7 +248,8 @@ namespace OpenMS
       @param[in] exp      Experiment with spectra and optional imzML MetaValues.
 
       @throws Exception::MissingInformation if @p exp has no spectra or lacks coordinate_x/y.
-      @throws Exception::InvalidValue if pixel coordinates are invalid.
+      @throws Exception::InvalidValue if pixel coordinates are invalid, e.g. a coordinate below 1
+              (Bruker stage positions that start at 0).
       @throws Exception::InvalidParameter if continuous export is requested but spectra are incompatible.
       @throws Exception::UnableToCreateFile if output files cannot be written.
       @throws Exception::ParseError if binary array serialization fails.
