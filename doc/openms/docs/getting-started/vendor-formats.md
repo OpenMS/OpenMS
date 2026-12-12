@@ -97,13 +97,15 @@ them, convert it to mzML first with `FileConverter -bruker:calibration_state 0`.
 precursors, which the acquisition software stores in the calibration of the acquisition, follow the
 state applied to m/z (their isolation windows, a setting of the quadrupole, keep their stored limits),
 except for an online lock mass state of timsControl, for which it is not known; TSF precursors keep their
-stored values. `bruker_precursor_mz_calibration` records it.
+stored values.
 
 The calibration used for each axis is recorded: mzML files written from `.d` input have the
 userParams `bruker_mz_calibration` and `bruker_im_calibration` in their `run` element, with
 values such as `calibration state 2 (DataAnalysis)`, `acquisition (MzCalibration table)`,
 `acquisition (TimsCalibration table)`, `acquisition (linear, GlobalMetadata)` or
-`Bruker SDK (acquisition calibration)`. TSF data (no ion mobility) gets `bruker_mz_calibration`
+`Bruker SDK (acquisition calibration)`. DDA-PASEF data also gets `bruker_precursor_mz_calibration`,
+the calibration of the precursor m/z: that of the peaks if they were moved into a calibration state,
+else `acquisition (Precursors table)`. TSF data (no ion mobility) gets `bruker_mz_calibration`
 only.
 
 These tools accept `.d` and `.d.zip` input:
