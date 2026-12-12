@@ -420,6 +420,10 @@ START_SECTION(([EXTRA] fractional seconds, timezone suffixes, fallbacks, addSecs
   dt.set("2011-08-05T15:32:07.98765432109876543210"); // too many digits for an int
   TEST_EQUAL(dt.toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.987")
   TEST_EQUAL(DateTime::fromString("2011-08-05T15:32:07.1234567", "yyyy-MM-ddThh:mm:ss.zzz").toString("yyyy-MM-ddThh:mm:ss.zzz"), "2011-08-05T15:32:07.123")
+  // the fraction must start with a digit (sscanf would skip whitespace and accept a sign)
+  TEST_EXCEPTION(Exception::ParseError, dt.set("2011-08-05T15:32:07. 5"))
+  TEST_EXCEPTION(Exception::ParseError, dt.set("2011-08-05T15:32:07.-5"))
+  TEST_EQUAL(DateTime::fromString("2011-08-05T15:32:07. 5", "yyyy-MM-ddThh:mm:ss.zzz").isValid(), false)
   TEST_EQUAL(DateTime::fromString("2011-08-05T15:32:07", "yyyy-MM-ddThh:mm:ss.zzz").isValid(), false)
   TEST_EQUAL(DateTime::fromString("11:59:58", "hh:mm:ss").getTime(), "11:59:58")
   TEST_EQUAL(DateTime::fromString("25:00:00", "hh:mm:ss").isValid(), false)

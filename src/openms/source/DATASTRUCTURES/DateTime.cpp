@@ -76,10 +76,12 @@ namespace OpenMS
   // first '.' in @p s, e.g. ".4" -> 400, ".46" -> 460, ".468" -> 468.
   // @p millisecond holds at most the first 3 fraction digits (parsed with "%3d"), so longer fractions
   // are truncated to milliseconds, e.g. ".1234567" -> 123.
+  // Returns -1 if no digit follows the '.' directly ("%3d" would have skipped whitespace or read a sign).
   static int normalizeMillis_(const std::string& s, int millisecond)
   {
     int frac_digits = 0;
     for (size_t i = s.find('.') + 1; i < s.size() && std::isdigit(static_cast<unsigned char>(s[i])); ++i) ++frac_digits;
+    if (frac_digits == 0) return -1;
     for (int i = std::min(frac_digits, 3); i < 3; ++i) millisecond *= 10;
     return millisecond;
   }
@@ -210,7 +212,11 @@ namespace OpenMS
         if (StringUtils::has(iso, '.'))
         {
           parsed = sscanf(iso.c_str(), "%d-%d-%dT%d:%d:%d.%3d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7; // ms: first 3 digits
-          if (parsed) millisecond = normalizeMillis_(iso, millisecond);
+          if (parsed)
+          {
+            millisecond = normalizeMillis_(iso, millisecond);
+            parsed = millisecond >= 0;
+          }
         }
         else
         {
@@ -462,7 +468,11 @@ namespace OpenMS
     else if (format == "yyyy-MM-ddThh:mm:ss.zzz")
     {
       parsed = sscanf(date.c_str(), "%d-%d-%dT%d:%d:%d.%3d", &year, &month, &day, &hour, &minute, &second, &millisecond) == 7; // ms: first 3 digits
-      if (parsed) millisecond = normalizeMillis_(date, millisecond);
+      if (parsed)
+      {
+        millisecond = normalizeMillis_(date, millisecond);
+        parsed = millisecond >= 0;
+      }
     }
     else if (format == "yyyy-MM-dd hh:mm:ss")
     {
