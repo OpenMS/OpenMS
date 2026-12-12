@@ -231,11 +231,11 @@ To predict once and build spectra later (e.g. after filtering), decode the array
     predictions = ms2.predictMS2(peptides, charges=2, nce=30, instrument="Lumos")
     spec = oms.PeptDeepMS2Inference.toSpectrum(peptides[0], 2, predictions[0])
 
-The model was trained on a few instrument classes, which :py:meth:`PeptDeepInstrument.names` lists
+The model was trained on a few instrument classes, which :py:meth:`.PeptDeepInstrument.names` lists
 (``QE``, ``Lumos``, ``timsTOF``, ``SciexTOF``, ``ThermoTOF``). Other instruments are predicted as the
 class they are closest to -- an Orbitrap Astral or Eclipse as ``Lumos``, an Exploris or Q Exactive
-HF as ``QE`` (:py:meth:`PeptDeepInstrument.aliases`). An instrument name that is not known is an
-error rather than a guess; :py:meth:`PeptDeepInstrument.resolve` shows which class a name selects.
+HF as ``QE`` (:py:meth:`.PeptDeepInstrument.aliases`). An instrument name that is not known is an
+error rather than a guess; :py:meth:`.PeptDeepInstrument.resolve` shows which class a name selects.
 Getting the class right matters most between instrument families: a spectrum predicted for a
 timsTOF differs much more from one predicted for an Orbitrap than spectra predicted for two
 Orbitraps do.
@@ -247,5 +247,5 @@ peptides of a run to compare them with observed retention times.
 
 The models are not part of the pyOpenMS package: each is downloaded on first use into a per-user
 cache and checked against its SHA256 checksum. For a computer without internet access, download them
-beforehand with :py:func:`download_peptdeep_models` into a directory and point the environment
+beforehand with :py:func:`.download_peptdeep_models` into a directory and point the environment
 variable ``PYOPENMS_PEPTDEEP_MODEL_DIR`` at it, or pass the file to the predictor as ``model_path``.
