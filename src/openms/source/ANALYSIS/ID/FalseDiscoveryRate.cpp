@@ -645,10 +645,39 @@ namespace OpenMS
     }
     else
     {
+      auto is_decoy = [](const IdentificationData::ObservationMatch& match)
+      {
+        const IdentificationData::IdentifiedMolecule& molecule_var = match.identified_molecule_var;
+        switch (molecule_var.getMoleculeType())
+        {
+          case IdentificationData::MoleculeType::PROTEIN:
+            return molecule_var.getIdentifiedPeptideRef()->allParentsAreDecoys();
+          case IdentificationData::MoleculeType::RNA:
+            return molecule_var.getIdentifiedOligoRef()->allParentsAreDecoys();
+          default:
+            return false; // compounds don't have parents with target/decoy status
+        }
+      };
       vector<IdentificationData::ObservationMatchRef> best_matches =
           id_data.getBestMatchPerObservation(score_ref);
-      for (const auto& match_ref : best_matches)
+      for (auto match_ref : best_matches)
       {
+        // Target-decoy competition gives an exact score tie within an observation to the decoy (getBestMatchPerObservation
+        // resolves ties by value order only); several tied decoys follow IdentificationData::observationMatchLess:
+        const pair<double, bool> best_score = match_ref->getScore(score_ref);
+        if (best_score.second && !is_decoy(*match_ref))
+        {
+          const auto [first, last] = id_data.getMatchesForObservation(match_ref->observation_ref);
+          for (auto tied_ref = first; tied_ref != last; ++tied_ref)
+          {
+            const pair<double, bool> tied_score = tied_ref->getScore(score_ref);
+            if (tied_score.second && (tied_score.first == best_score.first) && is_decoy(*tied_ref) &&
+                (!is_decoy(*match_ref) || IdentificationData::observationMatchLess(*tied_ref, *match_ref)))
+            {
+              match_ref = tied_ref;
+            }
+          }
+        }
         handleObservationMatch_(match_ref, score_ref, target_scores, decoy_scores,
                           molecule_to_decoy, match_to_score);
       }

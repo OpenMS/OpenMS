@@ -118,6 +118,7 @@ When using ambiguous modifications in a search, NucleicAcidSearchEngine can opti
 Exact score ties at @p report:top_hits remain a complete group. Exported ties use
 the library's deterministic molecule, charge and adduct value order. A representative selected downstream
 is reproducible but does not establish unique modification localization.
+For the FDR with @p report:top_hits 1, a spectrum whose best hits tie exactly between a target and a decoy counts as a decoy.
 When using @p digest, search tolerances and modifications in the output describe
 the current run while database and digestion provenance remain from the cache.
 LFQ targets use a finite intensity-weighted retention time, falling back to the

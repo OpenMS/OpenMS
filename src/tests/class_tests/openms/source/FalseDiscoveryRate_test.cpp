@@ -14,6 +14,7 @@
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CHEMISTRY/NASequence.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 
@@ -1105,6 +1106,91 @@ START_SECTION([EXTRA] peptide-level FDR scores the best hit of an identification
   for (const auto& feature : make_map()) { ids.push_back(feature.getPeptideIdentifications()[0]); }
   fdr.applyBasicPeptideLevel(ids);
   check(ids);
+}
+END_SECTION
+
+START_SECTION((IdentificationData::ScoreTypeRef applyToObservationMatches(IdentificationData& id_data, IdentificationData::ScoreTypeRef score_ref) const))
+{
+  // One spectrum with a target and a decoy oligo hit at the same score: with "use_all_hits" off, the spectrum is
+  // represented by the decoy (target-decoy competition gives exact ties to the decoy), whatever the registration
+  // order, the score direction and the sequence order. A decoy with a worse score does not replace the target.
+  struct Result
+  {
+    bool target_scored; // did the target match get a q-value?
+    bool decoy_scored;
+    double decoy_q;
+  };
+  auto run = [](const string& target_seq, const string& decoy_seq, bool decoy_first, bool higher_better,
+                double decoy_score)
+  {
+    IdentificationData data;
+    auto file = data.registerInputFile(IdentificationData::InputFile("ties.mzML"));
+    auto score = data.registerScoreType(IdentificationData::ScoreType(higher_better ? "hyperscore" : "E-value",
+                                                                      higher_better));
+    auto obs = data.registerObservation(IdentificationData::Observation("scan=1", file, 20.0, 500.0));
+    IdentificationData::IdentifiedOligoRef target_ref, decoy_ref;
+    auto register_hit = [&](const string& seq, bool is_decoy, double value)
+    {
+      auto parent = data.registerParentSequence(IdentificationData::ParentSequence(
+        (is_decoy ? "DECOY_" : "") + seq, IdentificationData::MoleculeType::RNA, seq, "", 0.0, is_decoy));
+      IdentificationData::IdentifiedOligo oligo(NASequence::fromString(seq));
+      oligo.parent_matches[parent].insert(IdentificationData::ParentMatch(0, 2));
+      auto oligo_ref = data.registerIdentifiedOligo(oligo);
+      IdentificationData::ObservationMatch match(oligo_ref, obs, -2);
+      match.addScore(score, value);
+      data.registerObservationMatch(match);
+      (is_decoy ? decoy_ref : target_ref) = oligo_ref;
+    };
+    if (decoy_first) register_hit(decoy_seq, true, decoy_score);
+    register_hit(target_seq, false, 42.0);
+    if (!decoy_first) register_hit(decoy_seq, true, decoy_score);
+
+    FalseDiscoveryRate fdr;
+    Param params = fdr.getParameters();
+    params.setValue("use_all_hits", "false"); // as in NucleicAcidSearchEngine with "report:top_hits" 1
+    params.setValue("add_decoy_peptides", "true");
+    fdr.setParameters(params);
+    auto q_ref = fdr.applyToObservationMatches(data, score);
+
+    Result result{false, false, -1.0};
+    for (const auto& match : data.getObservationMatches())
+    {
+      auto q = match.getScore(q_ref);
+      if (match.identified_molecule_var.getIdentifiedOligoRef() == decoy_ref)
+      {
+        result.decoy_scored = q.second;
+        if (q.second) result.decoy_q = q.first;
+      }
+      else
+      {
+        result.target_scored = q.second;
+      }
+    }
+    return result;
+  };
+
+  // target sorts before the decoy ("AAC" < "CAA") and the other way round:
+  const vector<pair<string, string>> target_decoy_seqs = {{"AAC", "CAA"}, {"CAA", "AAC"}};
+  for (bool higher_better : {true, false})
+  {
+    for (bool decoy_first : {true, false})
+    {
+      for (const auto& [target_seq, decoy_seq] : target_decoy_seqs)
+      {
+        STATUS("tie: target " << target_seq << ", decoy " << decoy_seq << ", decoy registered first: "
+               << decoy_first << ", higher score better: " << higher_better);
+        Result tie = run(target_seq, decoy_seq, decoy_first, higher_better, 42.0);
+        TEST_EQUAL(tie.decoy_scored, true)
+        TEST_EQUAL(tie.target_scored, false)
+        TEST_REAL_SIMILAR(tie.decoy_q, 1.0) // the only competing hit is a decoy
+
+        STATUS("worse decoy");
+        Result no_tie = run(target_seq, decoy_seq, decoy_first, higher_better, higher_better ? 41.0 : 43.0);
+        TEST_EQUAL(no_tie.decoy_scored, false)
+        TEST_EQUAL(no_tie.target_scored, true)
+      }
+    }
+  }
 }
 END_SECTION
 
