@@ -51,27 +51,7 @@ public:
       typedef std::vector<RealType> coordinate_container;
 
       /// Default constructor.
-      BasicStatistics() :
-        mean_(0),
-        variance_(0),
-        sum_(0)
-      {}
-
-      /// Copy constructor.
-      BasicStatistics(BasicStatistics const & arg) :
-        mean_(arg.mean_),
-        variance_(arg.variance_),
-        sum_(arg.sum_)
-      {}
-
-      /// Assignment.
-      BasicStatistics & operator=(BasicStatistics const & arg)
-      {
-        mean_      = arg.mean_;
-        variance_  = arg.variance_;
-        sum_       = arg.sum_;
-        return *this;
-      }
+      BasicStatistics() = default;
 
       /// Set sum, mean, and variance to zero.
       void clear()
@@ -107,7 +87,8 @@ public:
         }
         variance_ /= sum_;
 
-        if (sum_ == 0 && (std::isnan(mean_) || std::isinf(mean_)) )
+        // all-zero input: report 0 instead of NaN (see PR #6029)
+        if (sum_ == 0 && !std::isfinite(mean_))
         {
           mean_ = 0;
           variance_ = 0;
@@ -143,7 +124,6 @@ public:
           variance_ += *prob_iter * diff;
         }
         variance_ /= sum_;
-        return;
       }
 
       /// Returns the mean.
@@ -187,8 +167,7 @@ public:
       */
       void normalApproximation(probability_container & probability)
       {
-        normalApproximationHelper_(probability, probability.size());
-        return;
+        normalApproximationHelper_(probability, [](auto i) { return RealType(i); });
       }
 
       /** The argument \c probability is filled with values according to the
@@ -200,8 +179,7 @@ public:
                                )
       {
         probability.resize(size);
-        normalApproximationHelper_(probability, size);
-        return;
+        normalApproximationHelper_(probability, [](auto i) { return RealType(i); });
       }
 
       /**@brief The argument probability is filled with values according to the
@@ -214,8 +192,7 @@ public:
                                )
       {
         probability.resize(coordinate.size());
-        normalApproximationHelper_(probability, coordinate);
-        return;
+        normalApproximationHelper_(probability, [&coordinate](auto i) { return coordinate[i]; });
       }
 
       /**@brief A convenient overload for debugging purposes.
@@ -233,9 +210,9 @@ protected:
       /// @name Protected Members
       //@{
 
-      RealType mean_;
-      RealType variance_;
-      RealType sum_;
+      RealType mean_{0};
+      RealType variance_{0};
+      RealType sum_{0};
 
 private:
       //@}
@@ -243,44 +220,21 @@ private:
       /// @name Private Methods
       //@{
 
-      void normalApproximationHelper_(probability_container & probability,
-                                      typename probability_container::size_type const size
-                                      )
+      /// Fills @p probability with the normal approximation at the positions given by @p coordinate_at(i),
+      /// scaled so that the values sum up to sum(). Precondition: probability has the target size.
+      template <typename CoordinateAt>
+      void normalApproximationHelper_(probability_container & probability, CoordinateAt coordinate_at)
       {
         RealType gaussSum = 0;
-        typename coordinate_container::size_type i;
-
-        // precondition size == probability.size() is guaranteed by wrappers.
-        for (i = 0; i < size; ++i)
+        for (typename probability_container::size_type i = 0; i < probability.size(); ++i)
         {
-          gaussSum += normalDensity_sqrt2pi(RealType(i));
+          probability[i] = normalDensity_sqrt2pi(coordinate_at(i));
+          gaussSum += probability[i];
         }
-
-        for (i = 0; i < size; ++i)
+        for (RealType & p : probability)
         {
-          probability[i] = normalDensity_sqrt2pi(RealType(i)) / gaussSum * sum();
+          p = p / gaussSum * sum();
         }
-        return;
-      }
-
-      void normalApproximationHelper_(probability_container & probability,
-                                      coordinate_container const & coordinate
-                                      )
-      {
-        RealType gaussSum = 0;
-        typename coordinate_container::size_type i;
-        typename coordinate_container::size_type const size = coordinate.size();
-
-        for (i = 0; i < size; ++i)
-        {
-          gaussSum += normalDensity_sqrt2pi(coordinate[i]);
-        }
-
-        for (i = 0; i < size; ++i)
-        {
-          probability[i] = normalDensity_sqrt2pi(coordinate[i]) / gaussSum * sum();
-        }
-        return;
       }
 
       //@}

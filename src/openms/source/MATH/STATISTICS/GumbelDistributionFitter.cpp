@@ -14,9 +14,6 @@
 
 using namespace std;
 
-// #define GUMBEL_DISTRIBUTION_FITTER_VERBOSE
-// #undef  GUMBEL_DISTRIBUTION_FITTER_VERBOSE
-
 namespace OpenMS::Math
 {
 
@@ -27,9 +24,9 @@ namespace OpenMS::Math
       return -log(b) - diff - exp(- diff);
     }
 
-    GumbelDistributionFitter::GumbelDistributionFitter()
+    GumbelDistributionFitter::GumbelDistributionFitter() :
+      init_param_(0.25, 0.1)
     {
-      init_param_ = GumbelDistributionFitResult(0.25, 0.1);
     }
 
     GumbelDistributionFitter::~GumbelDistributionFitter() = default;
@@ -39,7 +36,7 @@ namespace OpenMS::Math
       init_param_ = param;
     }
 
-    namespace // anonymous namespace to prevent name clashes with GumbleMaxLikelihoodFitter
+    namespace // anonymous namespace to prevent name clashes with GumbelMaxLikelihoodFitter
     {
       struct GumbelDistributionFunctor
       {
@@ -58,12 +55,11 @@ namespace OpenMS::Math
           double a = x(0); //location
           double b = x(1); //scale
 
-          UInt i = 0;
-          for (vector<DPosition<2> >::const_iterator it = m_data->begin(); it != m_data->end(); ++it, ++i)
+          for (int i = 0; i < m_values; ++i)
           {
-            double the_x = it->getX();
-            double z = exp((a - the_x) / b);
-            fvec(i) = (z * exp(-1 * z)) / b - it->getY();
+            const DPosition<2>& point = (*m_data)[i];
+            double z = exp((a - point.getX()) / b);
+            fvec(i) = (z * exp(-1 * z)) / b - point.getY();
           }
           return 0;
         }
@@ -72,17 +68,18 @@ namespace OpenMS::Math
         {
           double a = x(0);
           double b = x(1);
-          UInt i = 0;
-          for (vector<DPosition<2> >::const_iterator it = m_data->begin(); it != m_data->end(); ++it, ++i)
+          const double b2 = pow(b, 2); // loop-invariant
+          for (int i = 0; i < m_values; ++i)
           {
-            double the_x = it->getX();
+            double the_x = (*m_data)[i].getX();
             double z = exp((a - the_x) / b);
-            double f = z * exp(-1 * z);
-            double part_dev_a = (f - pow(z, 2) * exp(-1 * z)) / pow(b, 2);
+            double exp_neg_z = exp(-1 * z);
+            double f = z * exp_neg_z;
+            double part_dev_a = (f - pow(z, 2) * exp_neg_z) / b2;
             J(i,0) = part_dev_a;
-            double dev_z =  ((the_x - a) / pow(b, 2));
+            double dev_z =  ((the_x - a) / b2);
             double cum = f * dev_z;
-            double part_dev_b = ((cum - z * cum) * b - f) / pow(b, 2);
+            double part_dev_b = ((cum - z * cum) * b - f) / b2;
             J(i,1) = part_dev_b;
           }
           return 0;
@@ -110,13 +107,6 @@ namespace OpenMS::Math
       {
         throw Exception::UnableToFit(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "UnableToFit-GumbelDistributionFitter", "Could not fit the gumbel distribution to the data");
       }
-
-#ifdef GUMBEL_DISTRIBUTION_FITTER_VERBOSE
-      // build a formula with the fitted parameters for gnuplot
-      stringstream formula;
-      formula << "f(x)=" << "(1/" << x_init(1) << ") * " << "exp(( " << x_init(0) << "- x)/" << x_init(1) << ") * exp(-exp((" << x_init(0) << " - x)/" << x_init(1) << "))";
-      cout << formula.str() << endl;
-#endif
 
       return {x_init(0), x_init(1)};
     }
