@@ -288,6 +288,24 @@ START_SECTION((bool divideByGCD()))
   Weights not_enough_entries_weights(not_enough_masses,0.01);
   // we cannot divide by GCD if we only have 1 entry
   TEST_EQUAL(not_enough_entries_weights.divideByGCD(), false)
+
+  // exactly two coprime weights: gcd 1, nothing changes (returned true before)
+  Weights two_coprime(Weights::alphabet_masses_type{3.0, 5.0}, 1.0);
+  TEST_EQUAL(two_coprime.divideByGCD(), false)
+  TEST_EQUAL(two_coprime[0], 3)
+  TEST_EQUAL(two_coprime[1], 5)
+  TEST_EQUAL(two_coprime.getPrecision(), 1.0)
+
+  // exactly two weights with a common divisor
+  Weights two_common(Weights::alphabet_masses_type{4.0, 6.0}, 1.0);
+  TEST_EQUAL(two_common.divideByGCD(), true)
+  TEST_EQUAL(two_common[0], 2)
+  TEST_EQUAL(two_common[1], 3)
+  TEST_EQUAL(two_common.getPrecision(), 2.0)
+
+  // all weights round to 0: gcd 0, nothing to divide (divided by 0 before)
+  Weights all_zero(Weights::alphabet_masses_type{0.1, 0.2}, 1.0);
+  TEST_EQUAL(all_zero.divideByGCD(), false)
 }
 END_SECTION
 

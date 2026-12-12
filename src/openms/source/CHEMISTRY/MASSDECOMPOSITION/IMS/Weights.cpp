@@ -80,15 +80,15 @@ namespace OpenMS::ims
       return false;
     }
     weight_type d = Math::gcd(weights_[0], weights_[1]);
-    for (weights_type::size_type i = 2; i < weights_.size(); ++i)
+    for (weights_type::size_type i = 2; i < weights_.size() && d != 1; ++i)
     {
       d = Math::gcd(d, weights_[i]);
-      if (d == 1)
-      {
-        return false;
-      }
     }
-    // if we're here: d != 1
+    // gcd 1: nothing to divide (also for exactly two weights); gcd 0: all weights are 0
+    if (d <= 1)
+    {
+      return false;
+    }
     precision_ *= d;
 
     // rescales the integer weights. Don't use setPrecision() here since
