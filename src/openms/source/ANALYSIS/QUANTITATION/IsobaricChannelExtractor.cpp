@@ -96,6 +96,8 @@ namespace OpenMS
     max_precursor_isotope_deviation_ = rhs.max_precursor_isotope_deviation_;
     interpolate_precursor_purity_ = rhs.interpolate_precursor_purity_;
     channel_mz_delta = rhs.channel_mz_delta;
+    range_centers_ = rhs.range_centers_;
+    closest_ranges_ = rhs.closest_ranges_;
 
     return *this;
   }
@@ -153,6 +155,11 @@ namespace OpenMS
     max_precursor_isotope_deviation_ = getParameters().getValue("precursor_isotope_deviation");
     interpolate_precursor_purity_ = getParameters().getValue("purity_interpolation") == "true";
     Size number_of_channels = quant_method_->getNumberOfChannels();
+
+    // the ranges depend on the channel centers only: computed once here, not for each spectrum in extractSingleSpec()
+    range_centers_.clear();
+    for (const auto& channel : quant_method_->getChannelInformation()) { range_centers_.push_back(channel.center); }
+    closest_ranges_ = closestRanges(quant_method_->getChannelInformation());
 
     /* check for sensible parameters */
     if ((( number_of_channels == 10) || (number_of_channels == 11))
@@ -539,7 +546,14 @@ namespace OpenMS
       unsigned map_index = 0;
       const auto& quant_spec = exp[spec_idx];
       std::vector<double> result (quant_method_->getNumberOfChannels(), 0.0);
-      const std::vector<std::pair<double, double>> closest = closestRanges(quant_method_->getChannelInformation());
+      // the ranges of updateMembers_(), unless the method's channel centers changed since then (a custom method):
+      // then computed here, without changing the members (extractSingleSpec() may run in parallel)
+      const auto& channel_info = quant_method_->getChannelInformation();
+      const bool ranges_current = std::equal(channel_info.begin(), channel_info.end(), range_centers_.begin(), range_centers_.end(),
+                                             [](const auto& channel, double center) { return channel.center == center; });
+      std::vector<std::pair<double, double>> recomputed;
+      if (!ranges_current) { recomputed = closestRanges(channel_info); }
+      const std::vector<std::pair<double, double>>& closest = ranges_current ? closest_ranges_ : recomputed;
 
       if (quant_spec.empty())
       {

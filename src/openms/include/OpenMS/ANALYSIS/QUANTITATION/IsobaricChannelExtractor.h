@@ -171,6 +171,12 @@ private:
     /// Accumulates QC metrics for the different channels
     ChannelQCSet channel_mz_delta;
 
+    /// The channel centers of the quantitation method when the ranges below were computed (see updateMembers_())
+    std::vector<double> range_centers_;
+
+    /// For each channel: the m/z range (lower, upper] of the peaks closer to its center than to any other channel's
+    std::vector<std::pair<double, double>> closest_ranges_;
+
     /**
       @brief Checks if the given precursor fulfills all constraints for extractions.
 
