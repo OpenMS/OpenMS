@@ -260,7 +260,7 @@ void ImzMLFile::store(const std::string& filename, const MSExperiment& exp) cons
 void ImzMLFile::store(const std::string& filename, const MSImagingExperiment& exp) const
 {
   // Geometry-driven store: the MSImagingGeometry is the source of truth for pixel
-  // coordinates and grid dimensions, so this works for any MSImagingExperiment — including
+  // coordinates and pixel size, so this works for any MSImagingExperiment — including
   // ones built without coordinate_x/y MetaValues (e.g. an experiment built by hand, whose spectra
   // carry no coordinate keys). We synthesize
   // those MetaValues from the geometry onto a copy of the experiment and reuse the writer.
