@@ -6733,13 +6733,16 @@ protected:
           // group (an identification without one would be quantified in every group)
           if (!FAIMSHelper::getCompensationVoltages(ms1).empty())
           {
-            PeakMap ms2_meta; // the MS2 spectra without peaks: their native IDs and compensation voltages
-            PeakFileOptions ms2_options;
-            ms2_options.clearMSLevels();
-            ms2_options.addMSLevel(2);
-            ms2_options.setFillData(false);
-            loadSpectra_(qpx_spectra_file, ms2_meta, ms2_options);
-            SpectrumMetaDataLookup::addMissingFAIMSToPeptideIDs(peptide_ids, ms2_meta);
+            // the MS1 and MS2 spectra without peaks, in acquisition order: their native IDs and compensation voltages
+            // (an MS2 spectrum without its own CV takes the one of the spectrum before it, as the MS1 of its cycle)
+            PeakMap run_meta;
+            PeakFileOptions meta_options;
+            meta_options.clearMSLevels();
+            meta_options.addMSLevel(1);
+            meta_options.addMSLevel(2);
+            meta_options.setFillData(false);
+            loadSpectra_(qpx_spectra_file, run_meta, meta_options);
+            SpectrumMetaDataLookup::addMissingFAIMSToPeptideIDs(peptide_ids, run_meta);
           }
           lfq_quant = NuXLLabelFreeQuantification::quantify(peptide_ids, protein_ids, std::move(ms1), lfq_adduct_formulas, lfq_settings);
           const Size annotated = NuXLLabelFreeQuantification::annotate(peptide_ids, lfq_quant, lfq_adduct_formulas);
