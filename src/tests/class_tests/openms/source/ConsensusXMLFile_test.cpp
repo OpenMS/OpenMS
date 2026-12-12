@@ -919,7 +919,8 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   ph.setScore(1.0);
   ph.setMetaValue("hit_key", na);
   prot.insertHit(ph);
-  map.getProteinIdentifications().push_back(prot);
+  MapPeptideIdentifications ids;
+  ids.proteins.push_back(prot);
 
   ConsensusFeature f;
   f.setRT(100.0);
@@ -939,8 +940,9 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   hit.addPeptideEvidence(pe);
   hit.setMetaValue("pephit_key", na);
   pep.insertHit(hit);
-  f.getPeptideIdentifications().push_back(pep);
   map.push_back(f);
+  ids.features[{0}].push_back(pep);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
 
   std::string tmp_filename;
   NEW_TMP_FILE(tmp_filename)
@@ -968,8 +970,9 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   TEST_STRING_EQUAL(in.getDataProcessing()[0].getSoftware().getName(), "Software " + na)
   TEST_STRING_EQUAL(in.getDataProcessing()[0].getSoftware().getVersion(), "1.0 " + na)
   TEST_STRING_EQUAL(in.getDataProcessing()[0].getMetaValue("dp_key").toString(), na)
-  ABORT_IF(in.getProteinIdentifications().size() != 1)
-  const ProteinIdentification& prot_in = in.getProteinIdentifications()[0];
+  const MapPeptideIdentifications in_ids = IdentificationDataConverter::exportMapIdentifications(in);
+  ABORT_IF(in_ids.proteins.size() != 1)
+  const ProteinIdentification& prot_in = in_ids.proteins[0];
   TEST_STRING_EQUAL(prot_in.getSearchEngine(), "Engine " + na)
   TEST_STRING_EQUAL(prot_in.getSearchEngineVersion(), "v " + na)
   TEST_STRING_EQUAL(prot_in.getScoreType(), "score " + na)
@@ -983,8 +986,8 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   TEST_STRING_EQUAL(prot_in.getHits()[0].getMetaValue("hit_key").toString(), na)
   ABORT_IF(in.size() != 1)
   TEST_STRING_EQUAL(in[0].getMetaValue("feature_key").toString(), "text " + na)
-  ABORT_IF(in[0].getPeptideIdentifications().size() != 1)
-  const PeptideIdentification& pep_in = in[0].getPeptideIdentifications()[0];
+  ABORT_IF(in_ids.at({0}).size() != 1)
+  const PeptideIdentification& pep_in = in_ids.at({0})[0];
   TEST_STRING_EQUAL(pep_in.getScoreType(), "pep score " + na)
   TEST_STRING_EQUAL(pep_in.getMetaValue("spectrum_reference").toString(), "spec=" + na)
   ABORT_IF(pep_in.getHits().size() != 1)
