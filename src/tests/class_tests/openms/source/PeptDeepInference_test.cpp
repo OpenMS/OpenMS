@@ -349,6 +349,14 @@ START_SECTION(PeptDeepRTInference)
 
         TEST_EQUAL(rt_preds.size(), 1);
         TEST_REAL_SIMILAR(rt_preds[0], expected_rt_pred);
+
+        // the same value, bit for bit, alone and in a model run with other peptides of its length: ONNX Runtime takes
+        // another kernel for a run of one row, so a single peptide runs as two copies of itself (without this, the RT
+        // of SAMPLEPEK and the CCS of PEPTIDEKR alone differ in the last bits on x86-64)
+        const vector<string> nine = {"SAMPLEPEK", "PEPTIDEKR", sequence};
+        TEST_EQUAL(rt_engine.predictRT({nine[0]})[0], rt_engine.predictRT(nine)[0])
+        PeptDeepCCSInference ccs_engine(ccs_model);
+        TEST_EQUAL(ccs_engine.predictCCS({nine[1]}, {2.0f})[0], ccs_engine.predictCCS({nine[1], nine[0], nine[2]}, {2.0f, 2.0f, 2.0f})[0])
     }
 END_SECTION
 
@@ -762,10 +770,26 @@ START_SECTION(PeptDeepRTInference and PeptDeepCCSInference refuse outputs that a
       PeptDeepCCSInference ccs(OPENMS_GET_TEST_DATA_PATH(string(fixture)), 1);
       TEST_EXCEPTION(Exception::InvalidValue, ccs.predictCCS(same_length, {2.0f, 2.0f}))
     }
-    // a batch of one peptide runs as two copies of the peptide (ONNXPredictorBase), so a constant [1] output is also
-    // refused for one peptide
+    // a batch of one peptide runs as two copies of the peptide (the model has a dynamic batch dimension), so a
+    // constant [1] output is also refused for one peptide
     PeptDeepRTInference constant_rt(OPENMS_GET_TEST_DATA_PATH("peptdeep_scalar_layout_constant.onnx"), 1);
     TEST_EXCEPTION(Exception::InvalidValue, constant_rt.predictRT({"PEPTIDEK"}))
+    // an explicit batch size of one runs a peptide alone, without a second copy
+    PeptDeepRTInference constant_rt_one(OPENMS_GET_TEST_DATA_PATH("peptdeep_scalar_layout_constant.onnx"), 1, 1);
+    TEST_REAL_SIMILAR(constant_rt_one.predictRT({"PEPTIDEK"})[0], 0.5)
+    // a model with a fixed batch dimension of one ([1, length] input, [1] output) runs each peptide alone, also with
+    // the default batch size
+    for (const size_t batch_size : {size_t(1), size_t(500)})
+    {
+      PeptDeepRTInference batch1_rt(OPENMS_GET_TEST_DATA_PATH("peptdeep_scalar_layout_batch1.onnx"), 1, batch_size);
+      TEST_REAL_SIMILAR(batch1_rt.predictRT({"PEPTIDEK"})[0], 0.5)
+      PeptDeepCCSInference batch1_ccs(OPENMS_GET_TEST_DATA_PATH("peptdeep_scalar_layout_batch1.onnx"), 1, batch_size);
+      TEST_REAL_SIMILAR(batch1_ccs.predictCCS({"PEPTIDEK"}, {2.0f})[0], 0.5)
+    }
+    PeptDeepRTInference batch1_rt(OPENMS_GET_TEST_DATA_PATH("peptdeep_scalar_layout_batch1.onnx"), 1, 1);
+    const vector<float> two = batch1_rt.predictRT(same_length);
+    TEST_EQUAL(two.size(), 2)
+    TEST_REAL_SIMILAR(two[1], 0.5)
 END_SECTION
 
 START_SECTION(PeptDeepMS2Inference ONNX parity with Python ONNX Runtime predictions)

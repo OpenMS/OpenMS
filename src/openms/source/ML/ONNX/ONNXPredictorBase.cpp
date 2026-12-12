@@ -165,13 +165,7 @@ namespace OpenMS
             try
             {
                 const auto& [group, begin] = batches[static_cast<size_t>(k)];
-                const size_t m = std::min(batch_size, group->size() - begin);
-                // A run of one row gives other last bits than the same row in any run of two or more (ONNX Runtime
-                // takes another kernel for one row): a batch of one is run as two copies of the row, so a value does
-                // not depend on the batch it was predicted in.
-                const size_t twice[2] = {(*group)[begin], (*group)[begin]};
-                if (m == 1) { run(twice, 2); }
-                else { run(group->data() + begin, m); }
+                run(group->data() + begin, std::min(batch_size, group->size() - begin));
             }
             catch (...)
             {
