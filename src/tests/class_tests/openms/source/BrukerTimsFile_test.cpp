@@ -1751,6 +1751,27 @@ START_SECTION([EXTRA] frames that cannot be decoded are reported as ParseError)
 }
 END_SECTION
 
+START_SECTION([EXTRA] a Frames table with a duplicate id is reported as ParseError)
+{
+  // CREATE TABLE ... AS SELECT drops Bruker's "Id INTEGER PRIMARY KEY", so frame 1 can be added a second time
+  const auto duplicateFrame1 = [](const std::string& database)
+  {
+    SqliteConnector(database, SqliteConnector::SqlOpenMode::READWRITE)
+      .executeStatement("CREATE TABLE t_ AS SELECT * FROM Frames; DROP TABLE Frames; ALTER TABLE t_ RENAME TO Frames; "
+                        "INSERT INTO Frames SELECT * FROM Frames WHERE Id = 1;");
+  };
+  TempDir tmp;
+  MSExperiment exp;
+  const std::string expected = "Frames.Id has duplicate values (number of rows beyond the distinct ids: 1)";
+  const std::string tdf = makeSyntheticTdf(tmp.getPath() + "/tdf.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+  duplicateFrame1(tdf + "/analysis.tdf");
+  TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tdf, exp); }), expected), true)
+  const std::string tsf = writeFakeTsf(tmp.getPath() + "/tsf.d", {{1.0, 0, {0, 1}, {1206.0f, 1197486.0f}}});
+  duplicateFrame1(tsf + "/analysis.tsf");
+  TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tsf, exp); }), expected), true)
+}
+END_SECTION
+
 START_SECTION([EXTRA] reading a TDF leaves the C locale of the process as it is)
 {
   // opentims before 1.2.1 set the global locale to "C" while it read the Frames table, and with it the C locale of the

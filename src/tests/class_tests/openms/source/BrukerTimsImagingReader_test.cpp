@@ -760,6 +760,30 @@ START_SECTION(([EXTRA] a Frames.Id stored as text throws ParseError at construct
 }
 END_SECTION
 
+START_SECTION(([EXTRA] a duplicate Frames.Id and a MsMsType above INT_MAX throw ParseError at construction))
+{
+  // a Frames table without INTEGER PRIMARY KEY can hold frame 5 twice
+  const std::string dup = makeTdfImagingRun(tmp.getPath() + "/duplicate_id.d");
+  {
+    SqliteConnector conn(dup + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE t_ (Id, Time, Polarity, MsMsType, TimsId, NumScans, NumPeaks, AccumulationTime); "
+                          "INSERT INTO t_ SELECT * FROM Frames; DROP TABLE Frames; ALTER TABLE t_ RENAME TO Frames; "
+                          "INSERT INTO Frames SELECT * FROM Frames WHERE Id = 5;");
+  }
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingReader {dup},
+                              "Frames.Id has duplicate values (number of rows beyond the distinct ids: 1) in: " + File::absolutePath(dup))
+  // BrukerTimsImagingFile::load() rejects both files as well
+  MSImagingExperiment exp;
+  TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(dup, exp))
+  const std::string type = makeTdfImagingRun(tmp.getPath() + "/msms_type_2p32.d");
+  SqliteConnector(type + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE)
+    .executeStatement("UPDATE Frames SET MsMsType = 4294967296 WHERE Id = 4;");
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingReader {type},
+                              "Frames.MsMsType ranges from 0 to 4294967296, outside the supported range -2147483648 to 2147483647 in: " + type)
+  TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(type, exp))
+}
+END_SECTION
+
 START_SECTION(([EXTRA] a .d.zip archive is unpacked for the lifetime of the reader))
 {
   // OPENMS_TMPDIR, read by SystemSettings::getTempDirectory() on every call, points at an empty directory of the test

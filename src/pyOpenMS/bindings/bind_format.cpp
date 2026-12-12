@@ -675,8 +675,8 @@ class is only available when OpenMS is built with WITH_OPENTIMS=ON.
                    "pyopenms._pyopenms_format.BrukerTimsImagingFile.Config()) -> None"),
            "Opens the .d directory or .d.zip archive at path: reads the frame table, MaldiFrameInfo, the pixel size and the "
            "experimental settings; no peaks are held. The config is copied. Releases the interpreter lock. Raises RuntimeError "
-           "if path does not exist, for an option that is rejected (see the class description), if strict_imaging_only is set "
-           "and the data is not MALDI imaging, and if the data cannot be read (for example a .d without frame data, or a "
+           "if path does not exist or its status cannot be read, for an option that is rejected (see the class description), "
+           "if strict_imaging_only is set and the data is not MALDI imaging, and if the data cannot be read (for example a .d without frame data, or a "
            "missing or empty MaldiFrameInfo table).");
 #endif // WITH_OPENTIMS
 
