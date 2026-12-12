@@ -9,10 +9,7 @@
 
 #include <OpenMS/CHEMISTRY/MASSDECOMPOSITION/IMS/IMSIsotopeDistribution.h>
 
-#include <functional>
-#include <numeric>
-#include <algorithm>
-#include <iostream>
+#include <ostream>
 #include <cmath>
 
 namespace OpenMS::ims
@@ -21,25 +18,7 @@ namespace OpenMS::ims
   IMSIsotopeDistribution::size_type IMSIsotopeDistribution::SIZE;
   IMSIsotopeDistribution::abundance_type IMSIsotopeDistribution::ABUNDANCES_SUM_ERROR;
 
-/**
- * Constructor with single isotope. It sets isotopes consist of one entry
- * with given mass and 100% abundance.
- */
-/*
-IsotopeDistribution::IsotopeDistribution(mass_type mass): nominalMass(0) {
- peaks.push_back(peaks_container::value_type(mass, 1.0));
-}
-*/
-
-  IMSIsotopeDistribution & IMSIsotopeDistribution::operator=(const IMSIsotopeDistribution & distribution)
-  {
-    if (this != &distribution)
-    {
-      peaks_ = distribution.peaks_;
-      nominal_mass_ = distribution.nominal_mass_;
-    }
-    return *this;
-  }
+  IMSIsotopeDistribution & IMSIsotopeDistribution::operator=(const IMSIsotopeDistribution & distribution) = default;
 
   bool IMSIsotopeDistribution::operator==(const IMSIsotopeDistribution & distribution) const
   {
@@ -50,7 +29,7 @@ IsotopeDistribution::IsotopeDistribution(mass_type mass): nominalMass(0) {
 
   bool IMSIsotopeDistribution::operator!=(const IMSIsotopeDistribution & distribution) const
   {
-    return !this->operator==(distribution);
+    return !(*this == distribution);
   }
 
   IMSIsotopeDistribution & IMSIsotopeDistribution::operator*=(const IMSIsotopeDistribution & distribution)
@@ -62,7 +41,7 @@ IsotopeDistribution::IsotopeDistribution(mass_type mass): nominalMass(0) {
     }
     if (this->empty())
     {
-      return operator=(distribution);
+      return *this = distribution;
     }
     // creates a temporary destination container to store peaks
     // (abundances and masses)
@@ -70,11 +49,8 @@ IsotopeDistribution::IsotopeDistribution(mass_type mass): nominalMass(0) {
     // checks if the size of abundances and masses containers coincides with
     // the static variable SIZE (meant to be set by client for distribution)
     setMinimumSize_();
-    // creates a non-const equivalent of a const parameter - it's needed to
-    // get non-const iterators out of it
-    IMSIsotopeDistribution & non_const_distribution =
-      const_cast<IMSIsotopeDistribution &>(distribution);
-    non_const_distribution.setMinimumSize_();
+    // pads the argument as well; this visibly resizes it (kept for unchanged behaviour)
+    const_cast<IMSIsotopeDistribution &>(distribution).setMinimumSize_();
 
     // sets up different iterators for an efficient folding:
     // it2_dest - iterator on a destination container,
@@ -82,10 +58,9 @@ IsotopeDistribution::IsotopeDistribution(mass_type mass): nominalMass(0) {
     //                      source container (function parameter)
     // it1 - iterator on the first source container
     // it2 - iterator on the second source container
-    peaks_iterator it2_begin = non_const_distribution.peaks_.begin();
-    peaks_iterator it1, it2,
-                   it_dest = dest.begin(),
-                   it2_end = it2_begin;
+    const_peaks_iterator it2_begin = distribution.peaks_.begin();
+    const_peaks_iterator it1, it2, it2_end = it2_begin;
+    peaks_iterator it_dest = dest.begin();
     abundance_type abundances_sum, masses_mult_abundances_sum;
 
     for (; it_dest != dest.end(); ++it_dest, ++it2_end)
@@ -132,47 +107,27 @@ IsotopeDistribution::IsotopeDistribution(mass_type mass): nominalMass(0) {
       return *this;
     }
 
-    // folding proceeds a following:
-    // - first, binary representation of power is calculated, i.e.
-    // power = 138 -----> binary representation = [0, 1, 0, 1, 0, 0, 0, 1]
-    // - then, one loops through array every time folding the copy
-    // of this distribution with itself into lets say this_power_two_index distribution.
-    // Additionally, if the current index is equal to 1, then result distribution
-    // is folded with the current this_power_two_index distribution.
-    // At the end, the result distribution is outputted.
-
-    // calculates binary representation of power
-    std::vector<unsigned int> binary;
-    while (power > 0)
-    {
-      binary.push_back(power % 2);
-      power >>= 1;
-    }
-
-    // initializes distribution which will folded iteratively up to each entry
+    // Russian multiplication: walk the bits of power from least to most
+    // significant, squaring this_power_two_index at every step and folding it
+    // into result wherever the bit is set.
     IMSIsotopeDistribution this_power_two_index(*this);
-    // initializes result distribution where foldings will be collected
     IMSIsotopeDistribution result;
-
-    // starts folding based on binary representation
-    if (binary[0])
+    if (power & 1)
     {
       result = this_power_two_index;
     }
-
-    std::vector<unsigned int>::size_type index = 0;
-    while (++index < binary.size())
+    while (power >>= 1)
     {
-      // folds distribution with itself iteratively
       this_power_two_index *= this_power_two_index;
-      if (binary[index])
+      if (power & 1)
       {
-        // collects distribution in the result
         result *= this_power_two_index;
       }
     }
 
-    return operator=(result);
+    peaks_.swap(result.peaks_);
+    nominal_mass_ = result.nominal_mass_;
+    return *this;
   }
 
   IMSIsotopeDistribution::mass_type IMSIsotopeDistribution::getAverageMass() const
@@ -188,6 +143,7 @@ IsotopeDistribution::IsotopeDistribution(mass_type mass): nominalMass(0) {
   IMSIsotopeDistribution::abundances_container IMSIsotopeDistribution::getAbundances() const
   {
     abundances_container _abundances;
+    _abundances.reserve(size());
     for (size_type i = 0; i < size(); ++i)
     {
       _abundances.push_back(this->getAbundance(i));
@@ -198,6 +154,7 @@ IsotopeDistribution::IsotopeDistribution(mass_type mass): nominalMass(0) {
   IMSIsotopeDistribution::masses_container IMSIsotopeDistribution::getMasses() const
   {
     masses_container _masses;
+    _masses.reserve(size());
     for (size_type i = 0; i < size(); ++i)
     {
       _masses.push_back(this->getMass(i));
@@ -208,16 +165,16 @@ IsotopeDistribution::IsotopeDistribution(mass_type mass): nominalMass(0) {
   void IMSIsotopeDistribution::normalize()
   {
     abundance_type sum = 0.0;
-    for (const_peaks_iterator cit = peaks_.begin(); cit < peaks_.end(); ++cit)
+    for (const peak_type & peak : peaks_)
     {
-      sum += cit->abundance;
+      sum += peak.abundance;
     }
     if (sum > 0 && std::fabs(sum - 1) > ABUNDANCES_SUM_ERROR)
     {
       abundance_type scale = 1 / sum;
-      for (peaks_iterator it = peaks_.begin(); it < peaks_.end(); ++it)
+      for (peak_type & peak : peaks_)
       {
-        it->abundance *= scale;
+        peak.abundance *= scale;
       }
     }
   }
