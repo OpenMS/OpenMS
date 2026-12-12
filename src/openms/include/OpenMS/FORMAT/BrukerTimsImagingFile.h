@@ -176,6 +176,18 @@ namespace OpenMS
     */
     static std::string readGlobalMetadataValue(const std::string& d_folder, const std::string& key);
 
+    /**
+      @brief Reads the pixel size: @c MaldiSpotSize_um, else @c ImagingAreaSpotSize_um of @c GlobalMetadata.
+
+      The value is used for both axes, in micrometer. load() gives the geometry this pixel size.
+
+      @param[in] d_folder The path to the Bruker .d directory or '.d.zip' archive.
+      @return The pixel size; -1 and "unknown" if neither key holds a finite positive number.
+      @throws Exception::FileNotReadable if @c analysis.tdf cannot be opened.
+      @throws Exception::ParseError if a '.d.zip' archive holds no .d directory with @c analysis.tdf.
+    */
+    static PixelSize readPixelSize(const std::string& d_folder);
+
   private:
     /// Resolves @c analysis.tdf inside a .d folder, or extracts it from a '.d.zip' archive into @p temp_dir, which
     /// then owns it; for TSF data (BrukerTimsFile::detectFormat()) @c analysis.tsf, which has the same metadata tables.

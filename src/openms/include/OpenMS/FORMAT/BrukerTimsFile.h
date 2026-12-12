@@ -24,6 +24,11 @@ namespace OpenMS
 {
   class FullSwathFileConsumer;
 
+  namespace Internal
+  {
+    class BrukerFrameSource;
+  }
+
   /**
    * @brief Reader for Bruker TimsTOF .d directories via opentims.
    *
@@ -510,6 +515,9 @@ namespace OpenMS
     void transform(const std::string& path, Interfaces::IMSDataConsumer* consumer, const Config& config);
 
   private:
+    // reads frame by frame (BrukerTimsFrameIO.h) with unpack_(), UnpackedArchive, TSFRun and loadExperimentalSettings_()
+    friend class Internal::BrukerFrameSource;
+
     /// Receives the spectra a loader emits, one after the other. It may move from the spectrum.
     using SpectrumSink = std::function<void(MSSpectrum&)>;
 

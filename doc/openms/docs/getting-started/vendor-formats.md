@@ -123,9 +123,18 @@ The acquisition type is detected from the file:
 MALDI imaging runs (`.d` or `.d.zip`) are not read by these tools: as a list of spectra they
 would lose their pixel positions. (Only PeakPickerIM, which reads raw frames by default, reads
 their frames, without the positions.) In the library and in pyOpenMS,
-`FileHandler::loadImagingExperiment` loads them into an `MSImagingExperiment`. For imzML,
-`FileHandler::openImagingExperiment` opens a file on disc instead, as an `OnDiscMSImagingExperiment`
-that reads each spectrum when it is needed; Bruker imaging data cannot be opened on disc yet.
+`FileHandler::loadImagingExperiment` loads them into an `MSImagingExperiment`.
+`FileHandler::openImagingExperiment` opens them, and imzML files, on disc instead, as an
+`OnDiscMSImagingExperiment` that reads each spectrum when it is needed; for Bruker data it uses a
+`BrukerTimsImagingReader`.
+A `.d.zip` archive is unpacked into the temporary directory of OpenMS (the directory in the environment
+variable `OPENMS_TMPDIR`, if it is set) when it is opened and takes disc
+space until the reader is destroyed: the `OnDiscMSImagingExperiment`, its copies and its cursors keep the
+reader alive. The `PeakFileOptions` of the `FileHandler` are not applied to Bruker imaging data, neither by
+`loadImagingExperiment` nor by `openImagingExperiment`: both read it with the default
+`BrukerTimsImagingFile::Config`. For other options, construct a `BrukerTimsImagingReader` with a
+`BrukerTimsImagingFile::Config` and pass it to `OnDiscMSImagingExperiment`; the reader's documentation
+lists which options it applies, accepts without effect and rejects.
 
 FileConverter, CometAdapter and PeakPickerIM have `bruker:` options to change this, for
 example `-bruker:export_mode` to force the per-precursor layout (`spectrum`) or raw frames

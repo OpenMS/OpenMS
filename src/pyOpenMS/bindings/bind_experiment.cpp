@@ -1573,7 +1573,9 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
 
   // --- IMSImagingReader, OnDiscMSImagingExperiment ---
   nb::class_<OpenMS::IMSImagingReader>(m, "IMSImagingReader", R"doc(
-The base class of the file readers, such as ImzMLImagingReader; it cannot be constructed.
+The base class of the file readers, such as ImzMLImagingReader and
+BrukerTimsImagingReader (only in a build with opentims); it cannot be
+constructed.
 
 A reader is constructed with the options of its file format and passed to
 OnDiscMSImagingExperiment, which reads the spectra through it. A reader is not
@@ -1608,11 +1610,13 @@ extraction functions.
   auto ondisc_exp_cls = nb::class_<OpenMS::OnDiscMSImagingExperiment, OpenMS::IMSImagingExperiment>(m, "OnDiscMSImagingExperiment", R"doc(
 An imaging experiment whose spectra stay on disc and are read when they are needed.
 
-Made by FileHandler().openImagingExperiment(path) for an imzML file, or from a
-reader constructed with options, such as
-OnDiscMSImagingExperiment(ImzMLImagingReader(path, options)). The geometry is
-built once, when the experiment is constructed, from the file coordinates that
-the reader reports.
+Made by FileHandler().openImagingExperiment(path) for an imzML file, or for
+Bruker timsTOF imaging data in a build with opentims, or from a reader
+constructed with options, such as
+OnDiscMSImagingExperiment(ImzMLImagingReader(path, options)) or
+OnDiscMSImagingExperiment(BrukerTimsImagingReader(path, config)) (only in a
+build with opentims). The geometry is built once, when the experiment is
+constructed, from the file coordinates that the reader reports.
 
 A container of spectra by spectrum index, as MSImagingExperiment is: len(exp) is
 the number of spectra, exp[i] is a copy of spectrum i read from disc, and
