@@ -144,6 +144,17 @@ START_SECTION(static std::vector<LevelContextResultRow> infer(const std::vector<
       LevelContextInference::infer({{std::nullopt, "101", 101, false, 5.0, InferenceContext::RunSpecific}}, invalid_run_config))
   }
 
+  {
+    // A single finite target score used to crash in MultipleTesting::lfdr (issue #11203).
+    const std::vector<LevelContextInputRow> one_target =
+    {
+      {std::nullopt, "101", 101, false, 5.0, InferenceContext::Global},
+      {std::nullopt, "201", 201, true, 2.0, InferenceContext::Global},
+      {std::nullopt, "202", 202, true, 1.0, InferenceContext::Global}
+    };
+    TEST_EXCEPTION(Exception::Precondition, LevelContextInference::infer(one_target, global_config))
+  }
+
 }
 END_SECTION
 

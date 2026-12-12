@@ -473,6 +473,14 @@ START_SECTION((kdeFFTEval))
   std::vector<double> empty;
   densities = KernelDensityEstimation::kdeFFTEval(empty, 1.0, 64, 3.0);
   TEST_EQUAL(densities.size(), 0)
+
+  // A zero or negative bandwidth, or a zero-width grid around a single point, is rejected
+  // instead of reading out of bounds in the spline (issue #11203).
+  TEST_EXCEPTION(std::invalid_argument, KernelDensityEstimation::kdeFFTEval(single, 0.0, 64, 3.0))
+  TEST_EXCEPTION(std::invalid_argument, KernelDensityEstimation::kdeFFTEval(data, -1.0, 64, 3.0))
+  TEST_EXCEPTION(std::invalid_argument, KernelDensityEstimation::kdeFFTEval(single, std::numeric_limits<double>::quiet_NaN(), 64, 3.0))
+  TEST_EXCEPTION(std::invalid_argument, KernelDensityEstimation::kdeFFTEval(single, 1.0, 64, 0.0))
+  TEST_EXCEPTION(std::invalid_argument, KernelDensityEstimation::gridKdeFFT(single, 0.0, 64, 3.0))
 }
 END_SECTION
 

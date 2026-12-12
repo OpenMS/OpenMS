@@ -446,6 +446,9 @@ std::vector<double> MultipleTesting::lfdr(const std::vector<double>& p_values,
   // validate ranges
   for (double pv : p) if (pv < 0.0 || pv > 1.0) throw std::invalid_argument("lfdr: p-values not in [0,1]");
   if (pi0 < 0.0 || pi0 > 1.0) throw std::invalid_argument("lfdr: pi0 not in [0,1]");
+  // The density estimate below needs a bandwidth, and a bandwidth needs at least two
+  // points (R's bw.nrd0, which qvalue::lfdr uses, refuses a single value as well).
+  if (m < 2) throw std::invalid_argument("lfdr: need at least two finite p-values to estimate the density");
 
   // working vectors
   std::vector<double> x(m);
