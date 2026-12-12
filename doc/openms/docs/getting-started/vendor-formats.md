@@ -69,10 +69,22 @@ file) with the [opentims](https://github.com/michalsta/opentims) library. A `.d`
 packed into a ZIP archive (`.d.zip`) can be given instead; it is unpacked into a temporary
 directory while the tool runs, so that directory needs space for the unpacked data.
 
-Other Bruker data in `.d` directories cannot be read, and the tools say so: TSF data
-(`analysis.tsf`, timsTOF without ion mobility separation, e.g. most MALDI imaging runs), BAF
-data (`analysis.baf`, QTOF instruments), and TDF data of early timsTOF software whose frames
-are not zstd-compressed. Convert such runs to mzML with another tool first.
+TSF data (`analysis.tsf` and `analysis.tsf_bin`), which timsTOF instruments write without ion
+mobility separation (e.g. MALDI spot runs, most MALDI imaging runs and LC-MS runs with TIMS
+off), is read without opentims. Every frame gives one spectrum: the line spectrum that the
+acquisition stored, which is centroided and has no ion mobility; the spectra of MS/MS frames
+are MS2 spectra with the precursor that the `FrameMsMsInfo` table stores for the frame. Profile
+spectra in `analysis.tsf_bin` are not read.
+TSF data with a `TimsCompressionType` other than 3 cannot be read. For TSF data, the tool stops
+with an error if a `bruker:` option for ion mobility, centroiding or frame aggregation, or
+`-bruker:calibrate` or `-bruker:calibration_tolerance` (the m/z recalibration from DDA-PASEF
+precursors), is set to a value other than its default. OpenSwathWorkflow,
+OpenSwathPeakMapExtractor and TransitionListEvidenceFilter read DIA-PASEF data only and do not
+read TSF data.
+
+Other Bruker data in `.d` directories cannot be read, and the tools say so: BAF data
+(`analysis.baf`, QTOF instruments), and TDF data of early timsTOF software whose frames are not
+zstd-compressed. Convert such runs to mzML with another tool first.
 
 Bruker's SDK is not needed: OpenMS computes m/z and ion mobility (1/K0) from the calibration
 stored in the file. If Bruker's SDK library (`timsdata.dll` or `libtimsdata.so`) is
