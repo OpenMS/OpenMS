@@ -911,6 +911,7 @@ EXCLUDE_PATTERNS       = */.git/* \
                          *_moc* \
                          */UIC/* \
                          */backup/* \
+                         */extern/* \
                          */test/*
 
 # The EXCLUDE_SYMBOLS tag can be used to specify one or more symbol names

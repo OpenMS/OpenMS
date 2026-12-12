@@ -508,8 +508,15 @@ namespace
       const auto lib_search = (dir / ("stored" + std::to_string(pass) + ".search.parquet")).string();
       P::writeFinalLibrary(s, panel, stored, fragments, lib, lib_search, {}, keep_log);
       require(dump(lib) == dump(direct) && dump(lib_search) == dump(direct_search), "stored libraries");
-      const bool cold = log.find(" 0 found") != std::string::npos, warm = log.find(" 0 predicted") != std::string::npos;
-      require(pass == 0 ? cold && !warm : warm && !cold, "store pass " + std::to_string(pass) + " log:\n" + log);
+      // the prediction counts of all store summaries ("..., <n> predicted ...")
+      std::vector<long> predicted;
+      std::istringstream lines(log);
+      for (std::string line; std::getline(lines, line);)
+        if (const auto at = line.find(" predicted"); line.find("prediction store") != std::string::npos && at != std::string::npos)
+          predicted.push_back(std::stol(line.substr(line.rfind(' ', at - 1) + 1)));
+      const bool cold = log.find(" 0 found") != std::string::npos;
+      const bool warm = !predicted.empty() && std::all_of(predicted.begin(), predicted.end(), [](long n) { return n == 0; });
+      require(predicted.size() >= 3 && (pass == 0 ? cold && !warm : warm && !cold), "store pass " + std::to_string(pass) + " log:\n" + log);
     }
     require(fs::exists(dir / "predictions" / "v1"), "the store is written");
   }

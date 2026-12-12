@@ -53,6 +53,12 @@ namespace OpenMS::OpenDIA::Preparation
       if (log) log(line);
     }
 
+    /// A prediction store log line: statistics with the prefix "FASTA ", warnings unchanged (shown by default).
+    void sayStore(const Log& log, const std::string& line)
+    {
+      say(log, line.rfind("WARNING:", 0) == 0 ? line : "FASTA " + line);
+    }
+
     double since(std::chrono::steady_clock::time_point t)
     {
       return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
@@ -172,7 +178,7 @@ namespace OpenMS::OpenDIA::Preparation
       MS2Source(const PredictionSettings& settings, const Log& log) :
         model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads),
         store(settings.store, PredStore::namespaceOf(modelPath(settings, "peptdeep_ms2_dynamic.onnx")), std::max(1, settings.threads),
-              [log](const std::string& l) { say(log, "FASTA " + l); })
+              [log](const std::string& l) { sayStore(log, l); })
       {
       }
       PeptDeepMS2Inference model;
@@ -610,7 +616,7 @@ namespace OpenMS::OpenDIA::Preparation
 #else
     constexpr std::size_t CHUNK = 200000;
     const int threads = std::max(1, settings.threads);
-    const auto store_log = [&log](const std::string& l) { say(log, "FASTA " + l); };
+    const auto store_log = [&log](const std::string& l) { sayStore(log, l); };
     // the sequences as the encoder reads them: the prediction store keys and the model inputs
     std::vector<std::string> norm(candidates.peptidoforms.size());
     parallelFor(norm.size(), threads, [&](std::size_t i) { norm[i] = AASequence::fromString(candidates.peptidoforms[i].sequence).toString(); });

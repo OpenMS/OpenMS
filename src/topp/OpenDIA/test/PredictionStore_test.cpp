@@ -5,10 +5,11 @@
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
-// The prediction store without models: the 16-bit MS2 code, scalar and MS2 round trips, compaction, damaged
-// segments, no store, and the size cap of maintain().
+// The prediction store without models: namespaces (also of external data files), the 16-bit MS2 code, scalar and
+// MS2 round trips, compaction and its trash, damaged segments and blocks, no store, and the upkeep of maintain().
 #include <library/preparation/PredictionStore.h>
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +26,20 @@ namespace
   void require(bool ok, const std::string& what)
   {
     if (!ok) throw std::runtime_error("FAILED: " + what);
+  }
+
+  template <class F>
+  void require_throws(F f, const std::string& what)
+  {
+    try
+    {
+      f();
+    }
+    catch (const std::runtime_error&)
+    {
+      return;
+    }
+    throw std::runtime_error("FAILED (no exception): " + what);
   }
 
   std::string sequence(std::size_t i) { return "PEPTIDE" + std::to_string(i) + "K"; }
@@ -79,7 +94,8 @@ int main(int argc, char** argv)
 {
   try
   {
-    const fs::path dir = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "OpenDIAPredictionStore_test_data";
+    // a child of the given directory: the test removes only its own files
+    const fs::path dir = (argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path()) / "OpenDIAPredictionStore_test";
     fs::remove_all(dir);
     fs::create_directories(dir);
     const auto model = [&](const std::string& name, const std::string& bytes) {
@@ -89,6 +105,22 @@ int main(int argc, char** argv)
     const S::Namespace ns = model("model_a.onnx", "weights a"), other = model("model_b.onnx", "weights b");
     require(ns.id != other.id, "namespaces of other model bytes differ");
     require(S::namespaceOf((dir / "model_a.onnx").string()).id == ns.id, "the namespace is stable");
+
+    // External data: the bytes of the files that the model names (TensorProto.external_data "location") are part of
+    // the namespace; a missing file is an error.
+    {
+      const std::string graph = std::string("graph \x0a\x08location\x12\x0b") + "weights.bin" + " end";
+      require(S::externalData(graph) == std::vector<std::string>{"weights.bin"}, "external data location");
+      fs::create_directories(dir / "ext");
+      std::ofstream((dir / "ext" / "model.onnx").string(), std::ios::binary) << graph;
+      require_throws([&] { S::namespaceOf((dir / "ext" / "model.onnx").string()); }, "a missing external data file");
+      std::ofstream((dir / "ext" / "weights.bin").string(), std::ios::binary) << "weights 1";
+      const auto one = S::namespaceOf((dir / "ext" / "model.onnx").string());
+      std::ofstream((dir / "ext" / "weights.bin").string(), std::ios::binary) << "weights 2";
+      require(S::namespaceOf((dir / "ext" / "model.onnx").string()).id != one.id, "other external weights, other namespace");
+      require_throws([&] { S::namespaceOf((dir / "missing.onnx").string()); }, "a missing model");
+    }
+    require(S::jsonString("C:\\m \"q\"\n") == "\"C:\\\\m \\\"q\\\"\\u000a\"", "JSON string escaping");
 
     // 16-bit MS2 code: at most 7e-5 relative error, apex exact, zeros stay zero, mod-loss channels dropped.
     for (std::size_t i = 0; i < 64; ++i)
@@ -113,6 +145,8 @@ int main(int argc, char** argv)
     for (std::size_t r = 0; r < 10; ++r) require(fetchRT(root, ns, r * 100, r * 100 + 100, log) == 100, "cold run " + std::to_string(r));
     require(log.find("compacted") != std::string::npos, "compaction ran:\n" + log);
     require(countSegments(rt_dir) <= S::MAX_SEGMENTS, "segments after compaction");
+    require(countSegments(rt_dir + "/trash") > 0, "compaction keeps its inputs in the trash for a day");
+    require(!fs::exists(rt_dir + "/COMPACT.lock") || fs::is_regular_file(rt_dir + "/COMPACT.lock"), "the lock file");
     require(fetchRT(root, ns, 0, 1000, log) == 0, "a full store predicts nothing");
     require(fetchRT(root, ns, 950, 1050, log) == 50, "only missing inputs are predicted");
     require(fs::exists(root + "/v1/" + S::hex(ns.id) + "/NAMESPACE.json") && fs::exists(root + "/v1/" + S::hex(ns.id) + "/last_used"),
@@ -149,6 +183,41 @@ int main(int argc, char** argv)
       for (std::size_t i = 0; i < out.size(); ++i) require(out[i] == S::MS2Entry::fromPrediction(ms2Of(i)).values(), "MS2 decoded values");
       if (pass == 0) cold = out;
       else require(out == cold, "MS2 warm = cold");
+    }
+
+    // A damaged MS2 block (zstd checksum) is predicted again, with the same values.
+    {
+      const std::string ms2_dir = root + "/v1/" + S::hex(ns.id) + "/ms2";
+      for (const auto& e : fs::directory_iterator(ms2_dir))
+        if (e.path().extension() == ".odps")
+        {
+          std::fstream f(e.path().string(), std::ios::in | std::ios::out | std::ios::binary);
+          f.seekp(-5, std::ios::end);
+          f.put('\x5a');
+        }
+      std::size_t predicted = 0;
+      std::string l;
+      S::MS2Store store(root, ns, 2, [&](const std::string& x) { l += x + '\n'; });
+      const auto out = store.fetch(
+        300, [](std::size_t i) { return S::key(sequence(i), 2, 30.0f, 0); },
+        [&](const std::vector<std::size_t>& idx) {
+          predicted += idx.size();
+          std::vector<std::vector<float>> p;
+          for (const auto i : idx) p.push_back(ms2Of(i));
+          return p;
+        });
+      require(predicted == 300 && out == cold, "a damaged MS2 block is predicted again");
+      require(l.find("WARNING: prediction store: damaged MS2 block") != std::string::npos, "a damaged block is reported:\n" + l);
+    }
+
+    // maintain(): retired segments are deleted a day after their move to the trash.
+    {
+      const std::string trash = rt_dir + "/trash";
+      std::ofstream(trash + "/old.odps") << "x";
+      std::ofstream(trash + "/new.odps") << "x";
+      fs::last_write_time(trash + "/old.odps", fs::file_time_type::clock::now() - std::chrono::hours(25));
+      S::maintain(root, ns, [&](const std::string& l) { log += l + '\n'; });
+      require(!fs::exists(trash + "/old.odps") && fs::exists(trash + "/new.odps"), "the trash after a day");
     }
 
     // maintain(): over the cap, the least recently used other namespace goes to the trash, never the one in use.
