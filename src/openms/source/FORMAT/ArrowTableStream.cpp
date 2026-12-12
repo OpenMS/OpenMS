@@ -10,6 +10,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/FORMAT/ConsensusMapArrowIO.h>
 #include <OpenMS/FORMAT/FeatureMapArrowIO.h>
+#include <OpenMS/FORMAT/IdentificationDataArrow.h>
 #include <OpenMS/FORMAT/ProteinIdentificationArrowIO.h>
 
 #include <arrow/c/abi.h>
@@ -109,6 +110,11 @@ namespace OpenMS
   ArrowTableStream::Ptr ArrowTableStream::exportSearchParams(const std::vector<ProteinIdentification>& ids)
   {
     return exportTable_(ProteinIdentificationArrowIO::exportSearchParamsToArrow(ids));
+  }
+
+  ArrowTableStream::Ptr ArrowTableStream::exportMatches(const IdentificationData& data)
+  {
+    return exportTable_(IdentificationDataArrow::matchTable(data));
   }
 
   bool ArrowTableStream::importFeatures(::ArrowArrayStream* stream, FeatureMap& map)

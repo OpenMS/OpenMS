@@ -10,6 +10,7 @@
 // --------------------------------------------------------------------------
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
@@ -19,6 +20,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/FORMAT/ArrowTableStream.h>
 #include <OpenMS/FORMAT/MSExperimentArrowExport.h>
+#include <OpenMS/FORMAT/IdentificationDataArrow.h>
 
 #include <cctype>
 #include <cstdint>
@@ -387,4 +389,53 @@ NB_MODULE(_arrow_zerocopy, m) {
         ".. warning::\n"
         "    **EXPERIMENTAL API**: This function is experimental and may change."
     );
+
+    // -----------------------------------------------------------------------
+    // IdentificationDataArrow — matches as a table, edits as patches
+    // -----------------------------------------------------------------------
+
+    m.def("identification_data_matches_to_arrow",
+        [](nb::object data_obj) -> nb::object
+        {
+            const auto& data = nb::cast<const OpenMS::IdentificationData&>(data_obj);
+            return to_pyarrow([&] { return ArrowTableStream::exportMatches(data); });
+        },
+        nb::arg("data"),
+        "One row per match of an IdentificationData, with the columns of matches.parquet "
+        "(IdentificationDataArrow::matchTable()).");
+
+    m.def("identification_data_apply_patch",
+        [](nb::object data_obj, nb::object patch, std::vector<OpenMS::IdentificationData::ScoreDefinition> add_scores,
+           std::map<std::string, uint64_t> expected_revisions) -> nb::dict
+        {
+            auto& data = nb::cast<OpenMS::IdentificationData&>(data_obj);
+            // Any Arrow stream (Arrow PyCapsule interface): pyarrow tables and readers, pandas, polars, ...
+            if (!nb::hasattr(patch, "__arrow_c_stream__"))
+                throw nb::type_error("A patch must provide the Arrow stream interface (__arrow_c_stream__), e.g. a pyarrow.Table");
+            const nb::object capsule = patch.attr("__arrow_c_stream__")();
+            auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), stream_capsule_name));
+            if (!stream) throw nb::python_error();
+            OpenMS::IdentificationDataArrow::PatchOptions options;
+            options.add_scores = std::move(add_scores);
+            options.expected_revisions.insert(expected_revisions.begin(), expected_revisions.end());
+            OpenMS::IdentificationDataArrow::PatchResult result;
+            try
+            {
+                // libOpenMS consumes the stream; the capsule then only frees the struct.
+                nb::gil_scoped_release release;
+                result = OpenMS::IdentificationDataArrow::applyPatch(data, stream, options);
+            }
+            catch (const OpenMS::Exception::InvalidParameter& e)
+            {
+                throw nb::value_error(e.what());
+            }
+            nb::dict out;
+            out["rows"] = result.rows;
+            out["columns"] = result.columns;
+            out["added"] = result.added;
+            return out;
+        },
+        nb::arg("data"), nb::arg("patch"), nb::arg("add_scores"), nb::arg("expected_revisions"),
+        "Apply a patch of match scores and target/decoy states (IdentificationDataArrow::applyPatch()); "
+        "all edits or none. Raises ValueError for an invalid patch.");
 }

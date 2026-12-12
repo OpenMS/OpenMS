@@ -23,6 +23,7 @@ namespace OpenMS
 {
   class ConsensusMap;
   class FeatureMap;
+  class IdentificationData;
   class MSExperiment;
   class ProteinIdentification;
   struct ArrowChromatogramExportConfig;
@@ -78,6 +79,8 @@ namespace OpenMS
     static OPENMS_DLLAPI Ptr exportProteins(const std::vector<ProteinIdentification>& ids);
     static OPENMS_DLLAPI Ptr exportProteinGroups(const std::vector<ProteinIdentification>& ids);
     static OPENMS_DLLAPI Ptr exportSearchParams(const std::vector<ProteinIdentification>& ids);
+    /// Export one row per match of identification data (see IdentificationDataArrow::matchTable()).
+    static OPENMS_DLLAPI Ptr exportMatches(const IdentificationData& data);
 
     /**
       @brief Append feature rows to a feature map.
