@@ -540,7 +540,11 @@ START_SECTION(([EXTRA] 'score_cutoff' filters identifications in their score dir
   for (const auto& [score_type, higher_better, score] : std::vector<std::tuple<std::string, bool, double>>{
          {"Posterior Error Probability", false, 0.01}, {"hyperscore", true, 30.0}})
   {
-    const auto identify = [&](Size i, double rt) { return identification(sequences[i], rt, score_type, higher_better, score); };
+    // init-captures: Clang cannot capture a structured binding with OpenMP enabled
+    const auto identify = [&, &type = score_type, higher = higher_better, cutoff = score](Size i, double rt)
+    {
+      return identification(sequences[i], rt, type, higher, cutoff);
+    };
     std::vector<FeatureMap> maps = {feature_map(0.0, false, identify), feature_map(10.0, true, identify)};
     cutoff_aligner.align(maps, transforms, 0);
     ABORT_IF(transforms.size() != 2)

@@ -425,7 +425,8 @@ protected:
     {
       auto& target = IdentificationDataAdapter::unscoredRun(cmap_data, run);
       const auto& sources = target.getSources();
-      const auto source = std::find_if(sources.begin(), sources.end(), [&file](const auto& item) { return item.file.path == file; });
+      // init-capture: Clang cannot capture a structured binding with OpenMP enabled
+      const auto source = std::find_if(sources.begin(), sources.end(), [&path = file](const auto& item) { return item.file.path == path; });
       for (auto& observation : observations)
       {
         target.importIdentification(source->id, IdentificationData::QueryId {next_query++}, std::move(observation));
