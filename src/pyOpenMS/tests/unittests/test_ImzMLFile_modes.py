@@ -24,9 +24,9 @@ def _repo_imzml_paths():
 def _find_spectrum_index_by_imzml_coord(exp, x, y):
     for i in range(exp.getNrSpectra()):
         spec = exp.getSpectrum(i)
-        if not spec.metaValueExists("imzml:x") or not spec.metaValueExists("imzml:y"):
+        if not spec.metaValueExists("coordinate_x") or not spec.metaValueExists("coordinate_y"):
             continue
-        if int(spec.getMetaValue("imzml:x")) == x and int(spec.getMetaValue("imzml:y")) == y:
+        if int(spec.getMetaValue("coordinate_x")) == x and int(spec.getMetaValue("coordinate_y")) == y:
             return i
     raise AssertionError(f"No spectrum at imzML pixel ({x}, {y})")
 
@@ -52,8 +52,8 @@ class TestImzMLAllModes(unittest.TestCase):
         self.assertEqual(str(exp.getMetaValue("imzml:imaging_mode")), "continuous")
         self.assertEqual(int(exp.getMetaValue("imzml:max_count_x")), self.GRID)
         self.assertEqual(int(exp.getMetaValue("imzml:max_count_y")), self.GRID)
-        self.assertEqual(int(exp.getSpectrum(0).getMetaValue("imzml:x")), 1)
-        self.assertEqual(int(exp.getSpectrum(0).getMetaValue("imzml:y")), 1)
+        self.assertEqual(int(exp.getSpectrum(0).getMetaValue("coordinate_x")), 1)
+        self.assertEqual(int(exp.getSpectrum(0).getMetaValue("coordinate_y")), 1)
 
     def test_mode2_file_handler_and_file_types(self):
         self.assertEqual(
@@ -166,7 +166,7 @@ class TestImzMLAllModes(unittest.TestCase):
             px, py = 2, 3
             idx = _find_spectrum_index_by_imzml_coord(exp, px, py)
             spec = exp.getSpectrum(idx)
-            pz = int(spec.getMetaValue("imzml:z")) if spec.metaValueExists("imzml:z") else 1
+            pz = int(spec.getMetaValue("coordinate_z")) if spec.metaValueExists("coordinate_z") else 1
             full_size = spec.size()
             ram_size = imaging.getSpectrum(px - 1, py - 1).size()
             disc_size = od.getSpectrumAtCoord(px, py, pz).size()

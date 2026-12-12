@@ -12,6 +12,7 @@
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
 #include <OpenMS/FORMAT/SqliteConnector_impl.h>
 #include <OpenMS/FORMAT/ZipArchiveFile.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/SYSTEM/File.h>
@@ -147,8 +148,12 @@ namespace OpenMS
                                     tdf, "MaldiFrameInfo table missing");
       }
 
+      // ZIndexPos is an optional column; without it z keeps its default of 1
+      const bool has_z = conn.columnExists("MaldiFrameInfo", "ZIndexPos");
       sqlite3_stmt* stmt = nullptr;
-      Internal::SqliteHelper::prepareStatement(conn, &stmt, "SELECT Frame, XIndexPos, YIndexPos FROM MaldiFrameInfo ORDER BY Frame;");
+      Internal::SqliteHelper::prepareStatement(conn, &stmt,
+                                               has_z ? "SELECT Frame, XIndexPos, YIndexPos, ZIndexPos FROM MaldiFrameInfo ORDER BY Frame;"
+                                                     : "SELECT Frame, XIndexPos, YIndexPos FROM MaldiFrameInfo ORDER BY Frame;");
 
       std::vector<BrukerTimsImagingFile::MaldiPixel> rows;
       while (sqlite3_step(stmt) == SQLITE_ROW)
@@ -157,6 +162,7 @@ namespace OpenMS
         p.frame_id = sqlite3_column_int(stmt, 0);
         p.x        = sqlite3_column_int(stmt, 1);
         p.y        = sqlite3_column_int(stmt, 2);
+        if (has_z) { p.z = sqlite3_column_int(stmt, 3); }
         rows.push_back(p);
       }
       sqlite3_finalize(stmt);
@@ -297,12 +303,12 @@ namespace OpenMS
     inner.load(path, ms_exp, inner_config);
 
     // Imaging convention (see MSImagingExperiment): a pixel's acquisition time is not a
-    // retention time; keep it as the MetaValue imzml:scan_start_time and leave RT at -1.
+    // retention time; keep it as the MetaValue scan_start_time and leave RT at -1.
     for (MSSpectrum& spec : ms_exp)
     {
       if (spec.getRT() >= 0.0)
       {
-        spec.setMetaValue("imzml:scan_start_time", spec.getRT());
+        spec.setMetaValue(MSImagingKeys::SCAN_START_TIME, spec.getRT());
       }
       spec.setRT(-1.0);
     }
@@ -348,6 +354,11 @@ namespace OpenMS
     {
       const auto it = frame_to_index.find(row.frame_id);
       if (it == frame_to_index.end()) { ++dropped; continue; }
+      // The spectrum carries the coordinates of its MaldiFrameInfo row as the file states them
+      MSSpectrum& spec = ms_exp[it->second];
+      spec.setMetaValue(MSImagingKeys::COORDINATE_X, row.x);
+      spec.setMetaValue(MSImagingKeys::COORDINATE_Y, row.y);
+      spec.setMetaValue(MSImagingKeys::COORDINATE_Z, row.z);
       geometry.addPixel(static_cast<UInt>(row.x - x_min),
                         static_cast<UInt>(row.y - y_min),
                         it->second);

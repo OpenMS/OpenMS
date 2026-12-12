@@ -31,7 +31,7 @@ namespace Internal
       @brief Store an MSExperiment as imzML + .ibd.
 
       Supports continuous (shared m/z array) and processed (per-spectrum m/z)
-      modes. Pixel coordinates are read from @p imzml:x/y/z MetaValues on each
+      modes. Pixel coordinates are read from @p coordinate_x/y/z MetaValues on each
       spectrum (required for export); dataset metadata is taken from experiment
       MetaValues when present.
 
@@ -71,7 +71,7 @@ namespace Internal
       @param[in] options    Peak file options (filtering, sort, binary precision).
       @param[in] logger     Progress logger for status output.
 
-      @throws Exception::MissingInformation if @p exp has no spectra or lacks imzml:x/y on any spectrum.
+      @throws Exception::MissingInformation if @p exp has no spectra or lacks coordinate_x/y on any spectrum.
       @throws Exception::InvalidValue if pixel coordinates are invalid.
       @throws Exception::InvalidParameter if continuous export is requested but spectra are incompatible.
       @throws Exception::UnableToCreateFile if output files cannot be written.
