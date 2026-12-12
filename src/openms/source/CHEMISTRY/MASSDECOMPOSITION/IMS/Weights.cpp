@@ -13,23 +13,28 @@
 #include <OpenMS/CHEMISTRY/MASSDECOMPOSITION/IMS/Weights.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
+#include <cmath>
+#include <numeric>
+#include <ostream>
+#include <utility>
+
 namespace OpenMS::ims
 {
-
-  Weights & Weights::operator=(const Weights & other)
+  namespace
   {
-    if (this != &other)
+    // relative error introduced by representing @p mass as @p weight * @p precision
+    Weights::alphabet_mass_type relativeRoundingError(Weights::alphabet_mass_type precision, Weights::weight_type weight,
+                                                      Weights::alphabet_mass_type mass)
     {
-      alphabet_masses_ = other.alphabet_masses_;
-      precision_ = other.precision_;
-      weights_ = other.weights_;
+      return (precision * static_cast<Weights::alphabet_mass_type>(weight) - mass) / mass;
     }
-    return *this;
   }
+
+  Weights & Weights::operator=(const Weights & other) = default;
 
   void Weights::setPrecision(Weights::alphabet_mass_type precision)
   {
-    this->precision_ = precision;
+    precision_ = precision;
     weights_.clear();
     // convert alphabet masses (double) to integer masses (weights) with the given precision
     for (alphabet_masses_type::size_type i = 0; i < alphabet_masses_.size(); ++i)
@@ -47,13 +52,8 @@ namespace OpenMS::ims
   {
     checkIndex_(index1);
     checkIndex_(index2);
-    weight_type weight = weights_[index1];
-    weights_[index1] = weights_[index2];
-    weights_[index2] = weight;
-
-    alphabet_mass_type mass = alphabet_masses_[index1];
-    alphabet_masses_[index1] = alphabet_masses_[index2];
-    alphabet_masses_[index2] = mass;
+    std::swap(weights_[index1], weights_[index2]);
+    std::swap(alphabet_masses_[index1], alphabet_masses_[index2]);
   }
 
   Weights::alphabet_mass_type Weights::getParentMass(const std::vector<unsigned int> & decomposition) const
@@ -64,13 +64,8 @@ namespace OpenMS::ims
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,"The passed decomposition has the wrong size. Expected " + StringUtils::toStr(alphabet_masses_.size()) + std::string(" but got ") + StringUtils::toStr(decomposition.size()) + std::string("."));
     }
 
-    alphabet_mass_type parent_mass = 0;
-
-    for (std::vector<unsigned int>::size_type i = 0; i < decomposition.size(); ++i)
-    {
-      parent_mass += alphabet_masses_[i] * decomposition[i];
-    }
-    return parent_mass;
+    // sequential left-to-right accumulation (same summation order as a plain loop)
+    return std::inner_product(alphabet_masses_.begin(), alphabet_masses_.end(), decomposition.begin(), alphabet_mass_type(0));
   }
 
   bool Weights::divideByGCD()
@@ -105,8 +100,9 @@ namespace OpenMS::ims
     alphabet_mass_type min_error = 0;
     for (size_type i = 0; i < weights_.size(); ++i)
     {
-      alphabet_mass_type error = (precision_ * static_cast<alphabet_mass_type>(weights_[i]) - alphabet_masses_[i]) / alphabet_masses_[i];
-      if (error < 0 && error < min_error)
+      // min_error <= 0, so this only accepts negative errors (and never NaN)
+      const alphabet_mass_type error = relativeRoundingError(precision_, weights_[i], alphabet_masses_[i]);
+      if (error < min_error)
       {
         min_error = error;
       }
@@ -119,8 +115,9 @@ namespace OpenMS::ims
     alphabet_mass_type max_error = 0;
     for (size_type i = 0; i < weights_.size(); ++i)
     {
-      alphabet_mass_type error = (precision_ * static_cast<alphabet_mass_type>(weights_[i]) - alphabet_masses_[i]) / alphabet_masses_[i];
-      if (error > 0 && error > max_error)
+      // max_error >= 0, so this only accepts positive errors (and never NaN)
+      const alphabet_mass_type error = relativeRoundingError(precision_, weights_[i], alphabet_masses_[i]);
+      if (error > max_error)
       {
         max_error = error;
       }
