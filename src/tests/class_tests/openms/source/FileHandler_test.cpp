@@ -458,8 +458,8 @@ START_SECTION((void loadImagingExperiment(const std::string& filename, MSImaging
   MSImagingExperiment img, ref;
   FileHandler().loadImagingExperiment(imzml_path, img);
   ImzMLFile().load(imzml_path, ref);
-  TEST_EQUAL(img.getNumberOfPixels() > 0, true)
-  TEST_EQUAL(img.getNumberOfPixels(), ref.getNumberOfPixels())
+  TEST_EQUAL(img.getGeometry().getNumberOfPixels() > 0, true)
+  TEST_EQUAL(img.getGeometry().getNumberOfPixels(), ref.getGeometry().getNumberOfPixels())
   TEST_EQUAL(img.getMSExperiment().size(), ref.getMSExperiment().size())
 
   // Non-imaging formats are rejected; allowed_types is honored.

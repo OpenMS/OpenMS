@@ -735,6 +735,11 @@ set(imaging_executables_list
   MSImagingGeometry_test
   MSImagingExperiment_test
   MSImagingRegion_test
+  SpectrumCursor_test
+  SumWindows_test
+  IMSImagingExperiment_test
+  IonImageStack_test
+  IonImageExtraction_test
 )
 
 if(NOT DISABLE_OPENSWATH)

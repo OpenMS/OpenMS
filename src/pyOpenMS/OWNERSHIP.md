@@ -155,8 +155,9 @@ The same convention already marks the zero-copy numpy views (`data_view()`,
 `matrix_view()`, `peaks_struct()`); this extends it to object element access.
 The family is
 available on `MSExperiment` (spectra, chromatograms), `MSImagingExperiment`
-(the spectra of its pixels, in geometry pixel order; plus `experiment_view()` /
-`geometry_view()` for its owned members),
+(its spectra by spectrum index, as `exp[i]`; `spectrum_view(x=..., y=...)` for
+the spectrum of a pixel, `None` where nothing was acquired; plus
+`experiment_view()` for its owned `MSExperiment`),
 `FeatureMap` (features),
 `ConsensusMap` (consensus features), `PeptideIdentificationList`
 (identifications), `MRMTransitionGroup` (features, chromatograms), and
@@ -168,6 +169,27 @@ documented exceptions).
 
 pyOpenMS's own DataFrame exports (`to_df`, `get_ion_df`, ...) iterate views
 internally, so the copy rule costs nothing on those paths.
+
+## Imaging: shared geometry, read-only image arrays
+
+`MSImagingExperiment` is a container of spectra by spectrum index, as
+`MSExperiment` is: `len(exp)`, `exp[i]`, `exp[i] = s`, iteration and
+`spectrum_view(i)` count spectra, also those that own no pixel. A pixel is
+`exp[y, x]` in square brackets and `x=..., y=...` in calls.
+
+A geometry cannot be changed, so it is shared rather than copied:
+`exp.getGeometry()` returns an object that holds a share of the experiment's
+geometry, and `pixels_struct()` is a read-only array without a copy that holds
+the same share. After `exp.setGeometry(other)` both still refer to the geometry
+they came from. There is no `geometry_view()`.
+
+The arrays of ion images are read-only. `IonImage.data_view()` and
+`IonImageStack.data_view()` alias the image memory without a copy, and an image
+taken from a stack shares that memory with the stack and every other image of
+it, so a write through one would change what every other holder sees.
+`mask_view()` is the read-only `bool` mask, so `image[mask]` selects the
+acquired cells; `get_data()` and `get_mask()` return writable copies (the mask
+as `bool`, also on `MSImagingRegion.get_mask()`).
 
 ## Why it works this way
 
@@ -185,8 +207,11 @@ Returning owned values removes all of them, and restores what 3.5 did.
 Aliasing was introduced and removed inside the same unreleased development
 cycle, so existing code needs no changes — with one exception:
 `IonImage.get_data()`, new in 3.6.0, shipped there as a writable zero-copy
-view. Since 3.7 it returns an owned copy like every other `get_*`,
-and the view is `IonImage.data_view()`; code that wrote through
-`get_data()` (`img.get_data()[:] /= norm`) must switch to `data_view()`.
+view. Since 3.7 it returns an owned copy like every other `get_*`, and the
+view is `IonImage.data_view()`, which is read-only. Code that normalised in
+place (`img.get_data()[:] /= norm`) works on the copy instead,
+`img.get_data() / norm`, and builds an image from it with
+`IonImage.fromData(width, height, values, mask, window)` where an `IonImage`
+is needed.
 
 See issue #9792 for the full analysis.

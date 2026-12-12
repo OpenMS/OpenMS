@@ -8,109 +8,85 @@
 
 #pragma once
 
-#include <OpenMS/CONCEPT/Exception.h>
-#include <OpenMS/CONCEPT/Types.h>
-#include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/IMAGING/IMSImagingExperiment.h>
 #include <OpenMS/IMAGING/IonImage.h>
-#include <OpenMS/IMAGING/MSImagingGeometry.h>
-#include <OpenMS/KERNEL/MSSpectrum.h>
+#include <OpenMS/IMAGING/IonImageStack.h>
+#include <OpenMS/IMAGING/MSImagingRegion.h>
+#include <OpenMS/IMAGING/MSImagingTypes.h>
 
-#include <cmath>
-#include <vector>
+#include <span>
 
 namespace OpenMS
 {
-namespace Internal
-{
+  /**
+    @name Ion-image extraction
 
-/**
-  @brief Build an IonImage by summing peak intensities in an m/z window over a
-         pixel subset.
+    Each image sums, for every acquired pixel, the peak intensities of its spectrum inside a
+    closed window (IMSImagingExperiment::sumWindows()). The images have the width and height of
+    the experiment's raster. A cell without a pixel is 0.0 and not set in the mask; a pixel whose
+    spectrum has no peak in the window is 0.0 and set in the mask.
 
-  A single extraction kernel for in-memory and on-disc callers (today
-  @p MSImagingExperiment). The only substantive difference between the two
-  kinds of caller is how a spectrum is obtained. The in-memory experiment passes:
+    With a region, only the region's spectra are read: the image is 0.0 outside the region, and its
+    mask is set only at acquired cells inside the region. A region stamped for another raster is
+    rejected.
 
-  @code
-  // In-memory (no copy): lambda must declare an explicit return type to avoid
-  // the silent decay-to-value footgun:
-  [this](Size i) -> const MSSpectrum& { return experiment_[i]; }
-  @endcode
+    The spectra must be sorted by m/z. A window from an m/z value and a ppm tolerance is made with
+    PeakWindow::fromPpm().
+  */
+  //@{
 
-  An on-disc caller would return the decoded spectrum by value (@c -> @c MSSpectrum).
+  /**
+    @brief One ion image over the whole raster.
+    @param[in] experiment The experiment.
+    @param[in] window     The window.
+    @return The image, the only holder of its block.
+    @throws Exception::InvalidParameter if the window is invalid, or if the window bounds the mobility and a
+            spectrum has peaks but no mobility array or a mobility array of another length than its peaks
+            (see IMSImagingExperiment::sumWindows()).
+    @throws Exception::InvalidValue if a geometry index is not below the number of spectra.
+  */
+  OPENMS_DLLAPI IonImage extractIonImage(const IMSImagingExperiment& experiment, PeakWindow window);
 
-  The @c const @c auto& binding inside the loop does the right thing for both
-  cases: it binds the reference directly (no copy, in-memory) or
-  lifetime-extends the temporary for the duration of the loop body (on-disc).
-  A @c std::function<const @c MSSpectrum&(Size)> would @b not work for the
-  on-disc case — it would dangle on the decoded value.
+  /**
+    @brief One ion image of a region.
+    @param[in] experiment The experiment.
+    @param[in] region     The region.
+    @param[in] window     The window.
+    @return The image, the only holder of its block.
+    @throws Exception::InvalidParameter if the window is invalid, or if the window bounds the mobility and a
+            spectrum has peaks but no mobility array or a mobility array of another length than its peaks
+            (see IMSImagingExperiment::sumWindows()).
+    @throws Exception::InvalidValue if the region's raster stamp differs from the experiment's raster, or if
+            a geometry index is not below the number of spectra.
+  */
+  OPENMS_DLLAPI IonImage extractIonImage(const IMSImagingExperiment& experiment, const MSImagingRegion& region, PeakWindow window);
 
-  @note The in-memory lambda @b must carry an explicit @c -> @c const
-        @c MSSpectrum& return type. An unannotated @c auto-returning lambda
-        decays to a by-value return and silently reintroduces a copy on the
-        hot in-memory path.
+  /**
+    @brief One ion image per window over the whole raster, in one block of shape (n, h, w).
+    @param[in] experiment The experiment.
+    @param[in] windows    The windows.
+    @return The stack.
+    @throws Exception::InvalidParameter if a window is invalid, or if a window bounds the mobility and a
+            spectrum has peaks but no mobility array or a mobility array of another length than its peaks
+            (see IMSImagingExperiment::sumWindows()).
+    @throws Exception::InvalidValue if a geometry index is not below the number of spectra.
+  */
+  OPENMS_DLLAPI IonImageStack extractIonImages(const IMSImagingExperiment& experiment, std::span<const PeakWindow> windows);
 
-  @tparam GetSpectrum  Callable with signature returning @c MSSpectrum (by
-                       value, on-disc) or @c const @c MSSpectrum& (by
-                       reference, in-memory). The deduced return category
-                       determines the binding in @c const @c auto& @c spec.
-  @param[in] geom            Imaging pixel grid (dimensions + pixel list).
-  @param[in] mz              m/z center of the extraction window (>= 0).
-  @param[in] tolerance_ppm   Half-window in ppm (>= 0).
-  @param[in] pixel_indices   Indices into @p geom.getPixels() to process
-                             (all pixels or a region subset).
-  @param[in] n_spectra       Total number of spectra in the source
-                             (used for bounds checking per pixel).
-  @param[in] get_spectrum    Callable(spectrum_index) -> spectrum.
-  @return Ion image with the same dimensions as @p geom.
-  @throws Exception::InvalidValue if @p mz or @p tolerance_ppm is
-          negative or non-finite, or if a pixel references an
-          out-of-range spectrum_index.
-*/
-template <typename GetSpectrum>
-IonImage extractIonImage(const MSImagingGeometry& geom,
-                         double mz, double tolerance_ppm,
-                         const std::vector<Size>& pixel_indices,
-                         Size n_spectra,
-                         GetSpectrum&& get_spectrum)
-{
-  if (!std::isfinite(mz) || !std::isfinite(tolerance_ppm) || mz < 0.0 || tolerance_ppm < 0.0)
-  {
-    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                  "mz and tolerance_ppm must be finite and non-negative",
-                                  "mz=" + StringUtils::toStr(mz) + ", tolerance_ppm=" + StringUtils::toStr(tolerance_ppm));
-  }
+  /**
+    @brief One ion image per window of a region, in one block of shape (n, h, w).
+    @param[in] experiment The experiment.
+    @param[in] region     The region.
+    @param[in] windows    The windows.
+    @return The stack.
+    @throws Exception::InvalidParameter if a window is invalid, or if a window bounds the mobility and a
+            spectrum has peaks but no mobility array or a mobility array of another length than its peaks
+            (see IMSImagingExperiment::sumWindows()).
+    @throws Exception::InvalidValue if the region's raster stamp differs from the experiment's raster, or if
+            a geometry index is not below the number of spectra.
+  */
+  OPENMS_DLLAPI IonImageStack extractIonImages(const IMSImagingExperiment& experiment, const MSImagingRegion& region,
+                                               std::span<const PeakWindow> windows);
 
-  const double dm    = mz * tolerance_ppm * 1e-6;
-  const double mz_lo = mz - dm;
-  const double mz_hi = mz + dm;
-
-  IonImage image(geom.getWidth(), geom.getHeight());
-  image.setMzRange(RangeMZ(mz_lo, mz_hi));
-
-  const auto& pixels = geom.getPixels();
-  for (Size i : pixel_indices)
-  {
-    const auto& p = pixels[i];
-    if (p.spectrum_index >= n_spectra)
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                    "Pixel references missing spectrum",
-                                    StringUtils::toStr(p.spectrum_index));
-    }
-    // const auto& spec: for a lambda returning const MSSpectrum& (in-memory) this
-    // binds the reference with no copy; for a lambda returning MSSpectrum by value
-    // (on-disc) this lifetime-extends the temporary for the duration of the loop body.
-    const auto& spec = get_spectrum(p.spectrum_index);
-    double sum = 0.0;
-    for (auto it = spec.MZBegin(mz_lo); it != spec.MZEnd(mz_hi); ++it)
-    {
-      sum += static_cast<double>(it->getIntensity());
-    }
-    image.setIntensity(p.x, p.y, sum);
-  }
-  return image;
-}
-
-} // namespace Internal
+  //@}
 } // namespace OpenMS

@@ -12,6 +12,7 @@
 
 #include <compare>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <type_traits>
 
@@ -104,4 +105,58 @@ namespace OpenMS
     Int origin_x, origin_y, z;
     bool operator==(const RasterStamp&) const = default;
   };
+
+  /**
+    @brief A closed window on the m/z axis and on the ion-mobility axis.
+
+    The mobility range is unbounded by default, which selects every peak, with or without
+    mobility data. A bounded mobility range selects the peaks whose mobility value lies inside
+    it, in the unit of the spectrum's mobility array.
+  */
+  struct OPENMS_DLLAPI PeakWindow
+  {
+    double mz_lo, mz_hi;
+    double im_lo = -std::numeric_limits<double>::infinity(); ///< ion mobility; unbounded by default
+    double im_hi = std::numeric_limits<double>::infinity();
+
+    /**
+      @brief The window [mz - dm, mz + dm] with dm = mz * tolerance_ppm * 1e-6.
+      @param[in] mz            Centre of the m/z window.
+      @param[in] tolerance_ppm Half width of the m/z window in ppm.
+      @param[in] im_lo         Lower bound of the mobility range.
+      @param[in] im_hi         Upper bound of the mobility range.
+      @return The window.
+      @throws Exception::InvalidValue if @p mz or @p tolerance_ppm is negative or not finite.
+    */
+    static PeakWindow fromPpm(double mz, double tolerance_ppm,
+                              double im_lo = -std::numeric_limits<double>::infinity(),
+                              double im_hi = std::numeric_limits<double>::infinity());
+  };
+
+  /**
+    @brief What the caller of a spectrum cursor needs; bit flags.
+
+    @p Peaks asks for m/z and intensity, @p IonMobility adds the mobility array where the
+    spectrum has one, @p Full asks for every array. The @p Peaks bit is implied in every value,
+    and per-spectrum metadata is always delivered. A backend may skip decoding what was not
+    asked for.
+  */
+  enum class SpectrumContent : unsigned
+  {
+    Peaks = 1u << 0,
+    IonMobility = 1u << 1,
+    Full = ~0u
+  };
+
+  /// @brief Union of two content values.
+  constexpr SpectrumContent operator|(SpectrumContent a, SpectrumContent b) noexcept
+  {
+    return static_cast<SpectrumContent>(static_cast<unsigned>(a) | static_cast<unsigned>(b));
+  }
+
+  /// @brief Intersection of two content values.
+  constexpr SpectrumContent operator&(SpectrumContent a, SpectrumContent b) noexcept
+  {
+    return static_cast<SpectrumContent>(static_cast<unsigned>(a) & static_cast<unsigned>(b));
+  }
 } // namespace OpenMS
