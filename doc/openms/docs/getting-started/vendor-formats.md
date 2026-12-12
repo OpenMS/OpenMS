@@ -118,8 +118,8 @@ tools apply the latest state: to process a run with the calibration of the acqui
 them, convert it to mzML first with `FileConverter -bruker:calibration_state 0`. The m/z of DDA
 precursors, which the acquisition software stores in the calibration of the acquisition, follow the
 state applied to m/z (their isolation windows, a setting of the quadrupole, keep their stored limits),
-except for an online lock mass state of timsControl, for which it is not known; TSF precursors keep their
-stored values. `bruker_precursor_mz_calibration` records it.
+except for an online lock mass state of timsControl, for which it is not known; for TDF data
+`bruker_precursor_mz_calibration` records it. TSF precursors keep their stored values.
 
 The calibration used for each axis is recorded: mzML files written from `.d` input have the
 userParams `bruker_mz_calibration` and `bruker_im_calibration` in their `run` element, with
@@ -129,10 +129,12 @@ values such as `calibration state 2 (DataAnalysis)`, `acquisition (MzCalibration
 only.
 
 These tools accept `.d` and `.d.zip` input:
-CometAdapter, FeatureFinderIdentification, FeatureFinderLFQ, FeatureFinderMetaboIdent,
-FileConverter, IonMobilityBinning, MetaboliteSpectralMatcher, NucleicAcidSearchEngine,
-OpenSwathPeakMapExtractor, OpenSwathWorkflow, PeakPickerIM, ProSE, ProteomicsLFQ,
-SageAdapter, SimpleSearchEngine and TransitionListEvidenceFilter.
+CometAdapter, DIAuditor, FeatureFinderIdentification, FeatureFinderLFQ, FeatureFinderMetaboIdent,
+FileConverter, IonMobilityBinning, IsobaricWorkflow, MetaboliteSpectralMatcher,
+NucleicAcidSearchEngine, OpenNuXL, OpenSwathPeakMapExtractor, OpenSwathWorkflow, PeakPickerIM,
+ProSE, ProteomicsLFQ, SimpleSearchEngine and TransitionListEvidenceFilter. SageAdapter accepts both
+as well, but passes the path to Sage, which reads the data itself: OpenMS does not unpack a `.d.zip`
+archive for it.
 
 The acquisition type is detected from the file:
 
@@ -160,13 +162,15 @@ reader alive. The `PeakFileOptions` of the `FileHandler` are not applied to Bruk
 lists which options it applies, accepts without effect and rejects.
 
 FileConverter, CometAdapter and PeakPickerIM have `bruker:` options to change this, for
-example `-bruker:export_mode` to force the per-precursor layout (`spectrum`) or raw frames
-(`frame`) of TDF data (TSF data gives one spectrum per frame in every mode). FileConverter can also skip the MS1 or the MS2 spectra (`-bruker:load_ms1 false`,
+example `-bruker:export_mode` to force the per-precursor layout (`spectrum`, FileConverter and
+CometAdapter) or raw frames (`frame`, FileConverter and PeakPickerIM) of TDF data (TSF data gives
+one spectrum per frame in every mode). FileConverter can also skip the MS1 or the MS2 spectra (`-bruker:load_ms1 false`,
 `-bruker:load_ms2 false`),
 recalibrate m/z, aggregate neighbouring frames and centroid along the ion mobility axis; see
 its documentation. ProteomicsLFQ
-centroids the MS1 frames of TDF data along the ion mobility axis before feature detection. The other
-tools read with the default settings.
+centroids the MS1 frames of TDF data along the ion mobility axis before feature detection, and
+IsobaricWorkflow centroids them with the same settings. The other tools read with the default
+settings.
 
 To convert a `.d` directory to mzML:
 
