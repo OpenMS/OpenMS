@@ -212,13 +212,14 @@ namespace OpenMS
     FeatureMap found;
     ffid.run(seeds, proteins, found);
 
-    for (const Feature& feature : found)
+    for (Size f = 0; f < found.size(); ++f)
     {
+      const Feature& feature = found[f];
       for (const PeptideIdentification& pid : feature.getPeptideIdentifications())
       {
         if (!pid.metaValueExists("spectrum_reference") || pid.getHits().empty()) continue;
         const PeptideHit& seed_hit = pid.getHits()[0]; // the seed's: its sequence is the precursor's
-        Quantification q{seed_hit.getSequence().toString() + "/" + std::to_string(seed_hit.getCharge()), feature.getIntensity()};
+        Quantification q{seed_hit.getSequence().toString() + "/" + std::to_string(seed_hit.getCharge()), feature.getIntensity(), f};
         // (one feature per identification; should one be in several, e.g. overlapping regions: the largest)
         auto [it, inserted] = quantified.emplace(pid.getMetaValue("spectrum_reference").toString(), q);
         if (!inserted && q.intensity > it->second.intensity) it->second = std::move(q);
@@ -246,12 +247,15 @@ namespace OpenMS
         {
           hit.setMetaValue(INTENSITY, it->second.intensity);
           hit.setMetaValue(PRECURSOR, it->second.precursor);
+          hit.setMetaValue(FEATURE, static_cast<int>(it->second.feature));
           any = true;
         }
         else
         {
-          if (hit.metaValueExists(INTENSITY)) { hit.removeMetaValue(INTENSITY); }
-          if (hit.metaValueExists(PRECURSOR)) { hit.removeMetaValue(PRECURSOR); }
+          for (const char* name : {INTENSITY, PRECURSOR, FEATURE})
+          {
+            if (hit.metaValueExists(name)) { hit.removeMetaValue(name); }
+          }
         }
       }
       if (any) ++annotated;

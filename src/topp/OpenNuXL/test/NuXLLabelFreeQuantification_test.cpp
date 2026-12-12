@@ -59,10 +59,9 @@ namespace
   }
 
   // MS1 spectra every second from 0 to 300 s: the isotopes of @p seq at charge 2, eluting at 150.3 s (sigma 5 s), and a
-  // constant peak elsewhere
-  // constant peak elsewhere. With @p faims: two compensation voltage groups, -40 V (every even second, that intensity)
-  // and -60 V (every odd second, a tenth of it)
-  MSExperiment ms1(const AASequence& seq, bool faims = false)
+  // constant peak elsewhere. With @p faims: two compensation voltage groups, -40 V (every even second, that elution)
+  // and -60 V (every odd second, eluting at @p apex_60 with @p scale_60 of the intensity)
+  MSExperiment ms1(const AASequence& seq, bool faims = false, double apex_60 = 150.3, double scale_60 = 0.1)
   {
     const int charge = 2;
     const double mz = seq.getMZ(charge);
@@ -80,7 +79,7 @@ namespace
       {
         s.setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
         s.setDriftTime(i % 2 == 0 ? -40.0 : -60.0);
-        if (i % 2 == 1) elution /= 10.0;
+        if (i % 2 == 1) elution = scale_60 * 1e7 * exp(-0.5 * pow((i - apex_60) / 5.0, 2));
       }
       s.push_back(Peak1D(300.0, 1000.0));
       for (Size k = 0; k < iso.size(); ++k)
@@ -201,6 +200,8 @@ START_SECTION(static Quantifications quantify(const PeptideIdentificationList& p
     TEST_EQUAL(quant.at("scan=1").intensity > 1e7, true) // the area of the eluting isotopes
     TEST_EQUAL(quant.at("scan=1").precursor, NuXLLabelFreeQuantification::precursorKey(xl, FORMULAS))
     TEST_EQUAL(quant.at("scan=2").precursor, quant.at("scan=1").precursor)
+    TEST_EQUAL(quant.at("scan=1").feature, 0) // one feature, shared
+    TEST_EQUAL(quant.at("scan=2").feature, 0)
   }
   ABORT_IF(features.empty())
   TOLERANCE_ABSOLUTE(0.5)
@@ -227,6 +228,28 @@ START_SECTION(static Quantifications quantify(const PeptideIdentificationList& p
   TEST_EQUAL(seed_cvs.size(), 2) // -40 and -60: each seed in its own group
   TEST_REAL_SIMILAR(faims_quant.at("scan=1").intensity, faims_quant.at("scan=2").intensity)
   TEST_EQUAL(faims_quant.at("scan=1").intensity > quant.at("scan=1").intensity, true) // both groups' signal
+  TEST_EQUAL(faims_quant.at("scan=1").feature, faims_quant.at("scan=2").feature)
+
+  // FAIMS, the precursor eluting apart in the two groups (e.g. isomers; too far to merge): two features of one
+  // precursor ion, each identification with its own (a summary counts both, each once)
+  PeptideIdentificationList apart_ids;
+  apart_ids.push_back(psm(xl, 148.0, "scan=1"));
+  apart_ids.back().setMetaValue(Constants::UserParam::FAIMS_CV, -40.0);
+  apart_ids.push_back(psm(xl, 202.0, "scan=2"));
+  apart_ids.back().setMetaValue(Constants::UserParam::FAIMS_CV, -60.0);
+  FeatureMap apart_features;
+  const auto apart = NuXLLabelFreeQuantification::quantify(apart_ids, proteins, ms1(NuXLLabelFreeQuantification::precursorSequence(xl, FORMULAS), true, 200.3, 0.5),
+                                                           FORMULAS, NuXLLabelFreeQuantification::Settings(), &apart_features);
+  TEST_EQUAL(apart_features.size(), 2)
+  TEST_EQUAL(apart.size(), 2)
+  ABORT_IF(apart.size() != 2 || apart_features.size() != 2)
+  TEST_EQUAL(apart.at("scan=1").precursor, apart.at("scan=2").precursor) // one precursor ion ...
+  TEST_NOT_EQUAL(apart.at("scan=1").feature, apart.at("scan=2").feature) // ... two features
+  TEST_REAL_SIMILAR(apart.at("scan=1").intensity, apart_features[apart.at("scan=1").feature].getIntensity())
+  TEST_REAL_SIMILAR(apart.at("scan=2").intensity, apart_features[apart.at("scan=2").feature].getIntensity())
+  TEST_EQUAL(apart.at("scan=2").intensity < apart.at("scan=1").intensity, true) // half the signal
+  TEST_REAL_SIMILAR(apart_features[apart.at("scan=1").feature].getRT(), 150.3)
+  TEST_REAL_SIMILAR(apart_features[apart.at("scan=2").feature].getRT(), 200.3)
 
   // nothing to quantify
   TEST_EQUAL(NuXLLabelFreeQuantification::quantify(PeptideIdentificationList(), proteins, MSExperiment(), FORMULAS,
@@ -242,7 +265,7 @@ START_SECTION(static Size annotate(PeptideIdentificationList& peptide_ids, const
   ids.back().getHits().push_back(hit("PEPTIDEK", "C-NH3")); // the same precursor
   ids.back().getHits().push_back(hit("PEPTIDER", "")); // another precursor
   ids.push_back(psm(hit("PEPTIDEK", "U-H2O"), 260.0, "scan=2"));
-  NuXLLabelFreeQuantification::Quantifications quant{{"scan=1", {key, 1234.5}}};
+  NuXLLabelFreeQuantification::Quantifications quant{{"scan=1", {key, 1234.5, 3}}};
   TEST_EQUAL(NuXLLabelFreeQuantification::annotate(ids, quant, FORMULAS), 1)
   TEST_REAL_SIMILAR(ids[0].getHits()[0].getMetaValue(NuXLLabelFreeQuantification::INTENSITY), 1234.5)
   TEST_REAL_SIMILAR(ids[0].getHits()[1].getMetaValue(NuXLLabelFreeQuantification::INTENSITY), 1234.5)
@@ -251,6 +274,9 @@ START_SECTION(static Size annotate(PeptideIdentificationList& peptide_ids, const
   // the precursor: the same for both adducts of one sum formula (one feature, to be counted once)
   TEST_EQUAL(ids[0].getHits()[0].getMetaValue(NuXLLabelFreeQuantification::PRECURSOR), key)
   TEST_EQUAL(ids[0].getHits()[1].getMetaValue(NuXLLabelFreeQuantification::PRECURSOR), key)
+  TEST_EQUAL(int(ids[0].getHits()[0].getMetaValue(NuXLLabelFreeQuantification::FEATURE)), 3)
+  TEST_EQUAL(int(ids[0].getHits()[1].getMetaValue(NuXLLabelFreeQuantification::FEATURE)), 3)
+  TEST_EQUAL(ids[0].getHits()[2].metaValueExists(NuXLLabelFreeQuantification::FEATURE), false)
   TEST_EQUAL(ids[0].getHits()[2].metaValueExists(NuXLLabelFreeQuantification::PRECURSOR), false)
   TEST_EQUAL(ids[1].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::PRECURSOR), false)
 
@@ -258,11 +284,14 @@ START_SECTION(static Size annotate(PeptideIdentificationList& peptide_ids, const
   std::swap(ids[0].getHits()[0], ids[0].getHits()[2]);
   ids[0].getHits()[0].setMetaValue(NuXLLabelFreeQuantification::INTENSITY, 1234.5);
   ids[0].getHits()[0].setMetaValue(NuXLLabelFreeQuantification::PRECURSOR, key);
+  ids[0].getHits()[0].setMetaValue(NuXLLabelFreeQuantification::FEATURE, 3);
   TEST_EQUAL(NuXLLabelFreeQuantification::annotate(ids, quant, FORMULAS), 1)
   TEST_EQUAL(ids[0].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::INTENSITY), false)
   TEST_EQUAL(ids[0].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::PRECURSOR), false)
+  TEST_EQUAL(ids[0].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::FEATURE), false)
   TEST_REAL_SIMILAR(ids[0].getHits()[2].getMetaValue(NuXLLabelFreeQuantification::INTENSITY), 1234.5)
   TEST_EQUAL(ids[0].getHits()[2].getMetaValue(NuXLLabelFreeQuantification::PRECURSOR), key)
+  TEST_EQUAL(int(ids[0].getHits()[2].getMetaValue(NuXLLabelFreeQuantification::FEATURE)), 3)
 }
 END_SECTION
 

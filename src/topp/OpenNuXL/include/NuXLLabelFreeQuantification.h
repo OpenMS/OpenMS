@@ -35,7 +35,8 @@ namespace OpenMS
     sum formula, so that adducts of the same elemental composition (e.g. U-H2O and C-NH3) are one precursor.
 
     The hits of an identification that was mapped to a feature get the feature's intensity as "lfq_intensity" (the
-    summed areas of its isotope traces), and the precursor as "lfq_precursor", if they are hits of the feature's precursor (the quantified top hit, or another
+    summed areas of its isotope traces), the precursor as "lfq_precursor" and the feature's number in the run as
+    "lfq_feature" (to count each feature once in a summary), if they are hits of the feature's precursor (the quantified top hit, or another
     localization of it); identifications outside their precursor's feature (or of a precursor without one) get none.
     Only the targets of the top hits are quantified. With FAIMS, a seed is quantified in the compensation voltage group
     of its spectrum (the identification's "FAIMS_CV"). The intensities are neither normalized nor
@@ -56,11 +57,12 @@ namespace OpenMS
     /// A nucleic acid adduct ("NuXL:NA" of a hit, e.g. "U-H2O") -> its sum formula
     using AdductFormulas = std::map<std::string, EmpiricalFormula>;
 
-    /// The quantification of an identification: its precursor (precursorKey()) and the intensity of its feature
+    /// The quantification of an identification: its precursor (precursorKey()), its feature and the feature's intensity
     struct Quantification
     {
       std::string precursor;
       double intensity = 0.0;
+      Size feature = 0; ///< the index of the feature in the run's features (the identifications of one feature share it)
     };
 
     /// The quantified identifications: "spectrum_reference" (the native ID of the spectrum) -> its quantification
@@ -69,9 +71,14 @@ namespace OpenMS
     /// meta value of the intensity
     static constexpr const char* INTENSITY = "lfq_intensity";
 
-    /// meta value of the quantified precursor ion (precursorKey()): hits with the same one share one feature (e.g. the
-    /// adducts of the same sum formula, U-H2O and C-NH3), so that a summary counts its intensity once
+    /// meta value of the quantified precursor ion (precursorKey()): the same for the adducts of one sum formula (e.g.
+    /// U-H2O and C-NH3); a precursor ion can have several features in a run (e.g. in two FAIMS CV groups, or isomers
+    /// eluting apart)
     static constexpr const char* PRECURSOR = "lfq_precursor";
+
+    /// meta value of the feature (its number in the run): hits with the same one share one measured intensity, so that a
+    /// summary over hits counts each feature once (and each of a precursor's features)
+    static constexpr const char* FEATURE = "lfq_feature";
 
     /// The prefix of the modifications of the adducts (followed by the sum formula)
     static constexpr const char* ADDUCT_MODIFICATION_PREFIX = "NuXL_adduct_";
@@ -107,16 +114,17 @@ namespace OpenMS
       @param[in] adduct_formulas the sum formulas of the adducts of the hits
       @param[in] settings the options
       @param[out] features if not null, the features (with their identifications)
-      @return the identifications mapped to a feature, by spectrum reference, with the precursor of the quantified hit
+      @return the identifications mapped to a feature, by spectrum reference, with the precursor of the quantified hit and
+      the feature (its index in @p features)
     */
     static Quantifications quantify(const PeptideIdentificationList& peptide_ids, const std::vector<ProteinIdentification>& proteins,
                                     MSExperiment&& ms1, const AdductFormulas& adduct_formulas, const Settings& settings,
                                     FeatureMap* features = nullptr);
 
     /**
-      @brief Annotates the intensity of its spectrum ("spectrum_reference") and the quantified precursor (PRECURSOR) to
-      the hits of each identification whose precursor (precursorKey()) is the quantified one; removes both from the
-      others (e.g. after the hits were re-ranked).
+      @brief Annotates the intensity of its spectrum ("spectrum_reference"), the quantified precursor (PRECURSOR) and the
+      feature (FEATURE) to the hits of each identification whose precursor (precursorKey()) is the quantified one; removes
+      them from the others (e.g. after the hits were re-ranked).
 
       @return the number of identifications with an annotated hit
     */
