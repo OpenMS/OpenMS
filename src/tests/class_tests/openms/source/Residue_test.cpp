@@ -323,6 +323,15 @@ END_SECTION
 
 START_SECTION(double getAverageWeight(ResidueType res_type=Full) const)
   TEST_REAL_SIMILAR(e_ptr->getAverageWeight(), 123.4)
+
+  // every ion type agrees with the formula, incl. z+1 and z+2 (#11156)
+  const Residue* ala = ResidueDB::getInstance()->getResidue('A');
+  for (Residue::ResidueType t : {Residue::Full, Residue::Internal, Residue::NTerminal, Residue::CTerminal,
+                                 Residue::AIon, Residue::BIon, Residue::CIon, Residue::XIon, Residue::YIon,
+                                 Residue::ZIon, Residue::Zp1Ion, Residue::Zp2Ion})
+  {
+    TEST_REAL_SIMILAR(ala->getAverageWeight(t), ala->getFormula(t).getAverageWeight())
+  }
 END_SECTION
 
 START_SECTION(void setMonoWeight(double weight))
