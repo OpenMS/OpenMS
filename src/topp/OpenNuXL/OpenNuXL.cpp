@@ -44,6 +44,7 @@
 #include "NuXLFragmentIonGenerator.h"
 #include "NuXLIonLikelihood.h"
 #include "NuXLIsobaricQuantification.h"
+#include "NuXLLabelFreeQuantification.h"
 #include "NuXLRescoring.h"
 
 #include "NuXLMarkerIonExtractor.h"
@@ -1200,6 +1201,25 @@ protected:
     registerDoubleOption_("isobaric:min_reporter_intensity", "<num>", 0.0,
       "Reporter ions below this intensity are ignored.", false, true);
     setMinFloat_("isobaric:min_reporter_intensity", 0.0);
+
+    registerTOPPSubsection_("lfq", "Label-free (MS1) quantification of the PSMs");
+    registerStringOption_("lfq:enabled", "<bool>", "false",
+      "Quantify the precursors of the identified spectra in the MS1 spectra of the input with FeatureFinderIdentification: one feature "
+      "per precursor ion (the peptide with its modifications and nucleic acid adduct, and charge) around the retention times of its "
+      "identifications. Each PSM mapped to its precursor's feature gets the feature's intensity as 'lfq_intensity'. The intensities are "
+      "neither normalized nor summarized, and identifications are not transferred between runs. Not for Bruker timsTOF input (.d).", false, false);
+    setValidStrings_("lfq:enabled", {"true", "false"});
+    registerDoubleOption_("lfq:mz_window", "<ppm or Th>", 10.0,
+      "m/z window of the chromatogram extraction (ppm if 1 or greater, else Th).", false, true);
+    setMinFloat_("lfq:mz_window", 0.0);
+    registerDoubleOption_("lfq:peak_width", "<sec>", 60.0,
+      "Expected elution peak width in seconds (smoothing; also the retention time window of the extraction).", false, true);
+    setMinFloat_("lfq:peak_width", 0.0);
+    registerDoubleOption_("lfq:mapping_tolerance", "<sec or fraction>", 0.0,
+      "Retention time tolerance (plus/minus) for mapping identifications to features: seconds if 1 or greater, else a fraction of the feature's width.", false, true);
+    setMinFloat_("lfq:mapping_tolerance", 0.0);
+    registerIntOption_("lfq:n_isotopes", "<num>", 2, "Isotopes per precursor assay.", false, true);
+    setMinInt_("lfq:n_isotopes", 1);
 
     registerInputFile_("percolator_executable", "<executable>", 
  // choose the default value according to the platform where it will be executed
@@ -5059,6 +5079,13 @@ protected:
     isobaric_settings.min_reporter_intensity = getDoubleOption_("isobaric:min_reporter_intensity");
     const std::vector<std::string> isobaric_channels = NuXLIsobaricQuantification::channelNames(isobaric_settings.type);
 
+    const bool lfq = getStringOption_("lfq:enabled") == "true";
+    NuXLLabelFreeQuantification::Settings lfq_settings;
+    lfq_settings.mz_window = getDoubleOption_("lfq:mz_window");
+    lfq_settings.peak_width = getDoubleOption_("lfq:peak_width");
+    lfq_settings.mapping_tolerance = getDoubleOption_("lfq:mapping_tolerance");
+    lfq_settings.n_isotopes = static_cast<Size>(getIntOption_("lfq:n_isotopes"));
+
     const bool clip_nterm_methionine = getStringOption_("peptide:clip_nterm_methionine") == "true"
       && getStringOption_("peptide:enzyme") != EnzymaticDigestion::UnspecificCleavage;
     Size decoy_factor = static_cast<Size>(getIntOption_("NuXL:decoy_factor"));
@@ -6672,6 +6699,40 @@ protected:
       for (const std::string& mv : NuXLIsobaricQuantification::metaValueNames(isobaric_settings.type)) meta_values_to_export.push_back(mv);
     }
 
+    // label-free quantification: the precursors of the identified spectra in the MS1 spectra of the input
+    NuXLLabelFreeQuantification::Quantifications lfq_quant; // spectrum reference -> intensity of its precursor's feature
+    if (lfq)
+    {
+      if (FileHandler::getType(in) == FileTypes::BRUKER_TDF)
+      {
+        OPENMS_LOG_WARN << "Label-free quantification is not available for Bruker timsTOF input: no 'lfq_intensity'." << endl;
+      }
+      else
+      {
+        NuXLLabelFreeQuantification::AdductFormulas adduct_formulas; // adduct -> sum formula
+        for (const auto& [formula, adducts] : mm.mod_combinations)
+        {
+          for (const std::string& adduct : adducts) { adduct_formulas[adduct] = EmpiricalFormula(formula); }
+        }
+        PeakMap ms1;
+        PeakFileOptions ms1_options;
+        ms1_options.clearMSLevels();
+        ms1_options.addMSLevel(1);
+        loadSpectra_(in, ms1, ms1_options);
+        if (ms1.empty())
+        {
+          OPENMS_LOG_WARN << "Label-free quantification: the input has no MS1 spectra, no 'lfq_intensity'." << endl;
+        }
+        else
+        {
+          lfq_quant = NuXLLabelFreeQuantification::quantify(peptide_ids, protein_ids, std::move(ms1), adduct_formulas, lfq_settings);
+          const Size annotated = NuXLLabelFreeQuantification::annotate(peptide_ids, lfq_quant);
+          OPENMS_LOG_INFO << "Label-free quantification annotated to the PSMs of " << annotated << " of " << peptide_ids.size() << " spectra." << endl;
+        }
+      }
+      meta_values_to_export.push_back(NuXLLabelFreeQuantification::INTENSITY);
+    }
+
     // annotate NuXL related information to hits and create report
     vector<NuXLReportRow> csv_rows = NuXLReport::annotate(spectra, peptide_ids, meta_values_to_export, marker_ions_tolerance);
 
@@ -7063,6 +7124,7 @@ protected:
 
           // the isobaric quantification again, in case the rescoring did not keep the meta values of the hits
           if (!isobaric_channels.empty()) { NuXLIsobaricQuantification::annotate(peptide_ids, isobaric_quant, isobaric_channels); }
+          if (!lfq_quant.empty()) { NuXLLabelFreeQuantification::annotate(peptide_ids, lfq_quant); }
 
 	        // annotate NuXL related information to hits and create report
           vector<NuXLReportRow> csv_rows_percolator = NuXLReport::annotate(spectra, peptide_ids, meta_values_to_export, marker_ions_tolerance);
