@@ -365,6 +365,11 @@ protected:
     /// remove elements with count 0
     void removeZeroedElements_();
 
+    /// shared implementation of estimateFromWeightAndComp() and estimateFromMonoWeightAndComp(), using the given weight getters
+    bool estimateFromComp_(double weight, double C, double H, double N, double O, double S, double P,
+                           double (Element::*element_weight)() const,
+                           double (EmpiricalFormula::*formula_weight)() const);
+
     MapType_ formula_;
 
     Int charge_;
@@ -399,8 +404,8 @@ namespace std
   {
     std::size_t operator()(const OpenMS::EmpiricalFormula& ef) const noexcept
     {
-      // Collect elements with symbols for deterministic ordering
-      // (map iteration order depends on pointer addresses which vary across runs)
+      // Collect elements with symbols and sort them by symbol (the map is ordered by atomic number;
+      // keeping the symbol order keeps the hash values stable)
       // Use symbols instead of atomic numbers to distinguish isotopes like (13)C vs C
       // Typical formulas have only 4-6 elements, so no need to reserve
       std::vector<std::pair<std::string, OpenMS::SignedSize>> elements;
