@@ -23,6 +23,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
 #include <cmath>
+#include <set>
 
 using namespace OpenMS;
 using namespace std;
@@ -57,9 +58,11 @@ namespace
     return pid;
   }
 
-  // MS1 spectra every second from 0 to 300 s: the isotopes of @p seq at charge 2, eluting at 150 s (sigma 5 s), and a
+  // MS1 spectra every second from 0 to 300 s: the isotopes of @p seq at charge 2, eluting at 150.3 s (sigma 5 s), and a
   // constant peak elsewhere
-  MSExperiment ms1(const AASequence& seq)
+  // constant peak elsewhere. With @p faims: two compensation voltage groups, -40 V (every even second, that intensity)
+  // and -60 V (every odd second, a tenth of it)
+  MSExperiment ms1(const AASequence& seq, bool faims = false)
   {
     const int charge = 2;
     const double mz = seq.getMZ(charge);
@@ -71,7 +74,14 @@ namespace
       s.setMSLevel(1);
       s.setRT(i);
       s.setNativeID("scan=" + to_string(1000 + i));
-      const double elution = 1e7 * exp(-0.5 * pow((i - 150.0) / 5.0, 2));
+      // (the apex off the grid: a sampled peak with two equal tops is not picked)
+      double elution = 1e7 * exp(-0.5 * pow((i - 150.3) / 5.0, 2));
+      if (faims)
+      {
+        s.setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
+        s.setDriftTime(i % 2 == 0 ? -40.0 : -60.0);
+        if (i % 2 == 1) elution /= 10.0;
+      }
       s.push_back(Peak1D(300.0, 1000.0));
       for (Size k = 0; k < iso.size(); ++k)
       {
@@ -110,6 +120,8 @@ START_SECTION(static AASequence precursorSequence(const PeptideHit& hit, const A
   const AASequence residue = NuXLLabelFreeQuantification::precursorSequence(hit(".(Acetyl)PEPTIDEK.(Amidated)", "U-H2O"), FORMULAS);
   TEST_EQUAL(residue[0].isModified(), true)
   TEST_REAL_SIMILAR(residue.getMonoWeight(), AASequence::fromString(".(Acetyl)PEPTIDEK.(Amidated)").getMonoWeight() + EmpiricalFormula("C9H11N2O8P").getMonoWeight())
+  // no place left for the adduct (both termini and every residue modified): not modelled
+  TEST_EQUAL(NuXLLabelFreeQuantification::precursorSequence(hit(".(Acetyl)M(Oxidation)M(Oxidation).(Amidated)", "U-H2O"), FORMULAS).empty(), true)
   // an adduct without a formula
   TEST_EXCEPTION(Exception::ElementNotFound, NuXLLabelFreeQuantification::precursorSequence(hit("PEPTIDEK", "UU"), FORMULAS))
 
@@ -149,6 +161,17 @@ START_SECTION(static AASequence precursorSequence(const PeptideHit& hit, const A
 }
 END_SECTION
 
+START_SECTION(static std::string precursorKey(const PeptideHit& hit, const AdductFormulas& adduct_formulas))
+{
+  const string key = NuXLLabelFreeQuantification::precursorKey(hit("PEPTIDEK", "U-H2O"), FORMULAS);
+  TEST_EQUAL(key, NuXLLabelFreeQuantification::precursorSequence(hit("PEPTIDEK", "U-H2O"), FORMULAS).toString() + "/2")
+  TEST_EQUAL(NuXLLabelFreeQuantification::precursorKey(hit("PEPTIDEK", "C-NH3"), FORMULAS), key) // the same formula
+  TEST_EQUAL(NuXLLabelFreeQuantification::precursorKey(hit("PEPTIDEK", "U-H2O", 3), FORMULAS) == key, false) // another charge
+  TEST_EQUAL(NuXLLabelFreeQuantification::precursorKey(hit("PEPTIDEK", "UU"), FORMULAS), "") // not modelled
+  TEST_EQUAL(NuXLLabelFreeQuantification::precursorKey(hit(".(Acetyl)M(Oxidation)M(Oxidation).(Amidated)", "U-H2O"), FORMULAS), "")
+}
+END_SECTION
+
 START_SECTION(static Quantifications quantify(const PeptideIdentificationList& peptide_ids, const std::vector<ProteinIdentification>& proteins, MSExperiment&& ms1, const AdductFormulas& adduct_formulas, const Settings& settings, FeatureMap* features = nullptr))
 {
   vector<ProteinIdentification> proteins(1);
@@ -161,6 +184,7 @@ START_SECTION(static Quantifications quantify(const PeptideIdentificationList& p
   ids.push_back(psm(hit("PEPTIDEK", "C-NH3"), 152.0, "scan=2")); // the same precursor
   ids.push_back(psm(hit("PEPTIDEK", "U-H2O", 2, true), 150.0, "scan=3")); // a decoy: not quantified
   ids.push_back(psm(hit("PEPTIDEK", "U-H2O", 3), 151.0, "scan=4")); // charge 3: no signal
+  ids.push_back(psm(hit(".(Acetyl)M(Oxidation)M(Oxidation).(Amidated)", "U-H2O"), 150.0, "scan=5")); // not modelled: skipped
 
   FeatureMap features;
   const auto quant = NuXLLabelFreeQuantification::quantify(ids, proteins, ms1(NuXLLabelFreeQuantification::precursorSequence(xl, FORMULAS)), FORMULAS,
@@ -170,13 +194,39 @@ START_SECTION(static Quantifications quantify(const PeptideIdentificationList& p
   TEST_EQUAL(quant.count("scan=2"), 1)
   TEST_EQUAL(quant.count("scan=3"), 0)
   TEST_EQUAL(quant.count("scan=4"), 0)
+  TEST_EQUAL(quant.count("scan=5"), 0)
   if (quant.size() == 2)
   {
-    TEST_REAL_SIMILAR(quant.at("scan=1"), quant.at("scan=2"))
-    TEST_EQUAL(quant.at("scan=1") > 1e7, true) // the area of the eluting isotopes
+    TEST_REAL_SIMILAR(quant.at("scan=1").intensity, quant.at("scan=2").intensity)
+    TEST_EQUAL(quant.at("scan=1").intensity > 1e7, true) // the area of the eluting isotopes
+    TEST_EQUAL(quant.at("scan=1").precursor, NuXLLabelFreeQuantification::precursorKey(xl, FORMULAS))
+    TEST_EQUAL(quant.at("scan=2").precursor, quant.at("scan=1").precursor)
   }
   ABORT_IF(features.empty())
-  TEST_REAL_SIMILAR(features[0].getRT(), 150.0)
+  TOLERANCE_ABSOLUTE(0.5)
+  TEST_REAL_SIMILAR(features[0].getRT(), 150.3)
+
+  // FAIMS: each identification is quantified in the compensation voltage group of its spectrum (its seed has the CV);
+  // FeatureFinderIdentification merges the features of a precursor at several CVs (faims:merge_features), summing them
+  PeptideIdentificationList faims_ids;
+  faims_ids.push_back(psm(xl, 148.0, "scan=1"));
+  faims_ids.back().setMetaValue(Constants::UserParam::FAIMS_CV, -40.0);
+  faims_ids.push_back(psm(xl, 152.0, "scan=2"));
+  faims_ids.back().setMetaValue(Constants::UserParam::FAIMS_CV, -60.0);
+  FeatureMap faims_features;
+  const auto faims_quant = NuXLLabelFreeQuantification::quantify(faims_ids, proteins, ms1(NuXLLabelFreeQuantification::precursorSequence(xl, FORMULAS), true),
+                                                                 FORMULAS, NuXLLabelFreeQuantification::Settings(), &faims_features);
+  TEST_EQUAL(faims_quant.size(), 2)
+  TEST_EQUAL(faims_features.size(), 1)
+  ABORT_IF(faims_features.size() != 1 || faims_quant.size() != 2)
+  std::set<double> seed_cvs;
+  for (const PeptideIdentification& pid : faims_features[0].getPeptideIdentifications())
+  {
+    if (pid.metaValueExists(Constants::UserParam::FAIMS_CV)) seed_cvs.insert(pid.getMetaValue(Constants::UserParam::FAIMS_CV));
+  }
+  TEST_EQUAL(seed_cvs.size(), 2) // -40 and -60: each seed in its own group
+  TEST_REAL_SIMILAR(faims_quant.at("scan=1").intensity, faims_quant.at("scan=2").intensity)
+  TEST_EQUAL(faims_quant.at("scan=1").intensity > quant.at("scan=1").intensity, true) // both groups' signal
 
   // nothing to quantify
   TEST_EQUAL(NuXLLabelFreeQuantification::quantify(PeptideIdentificationList(), proteins, MSExperiment(), FORMULAS,
@@ -184,17 +234,27 @@ START_SECTION(static Quantifications quantify(const PeptideIdentificationList& p
 }
 END_SECTION
 
-START_SECTION(static Size annotate(PeptideIdentificationList& peptide_ids, const Quantifications& quantifications))
+START_SECTION(static Size annotate(PeptideIdentificationList& peptide_ids, const Quantifications& quantifications, const AdductFormulas& adduct_formulas))
 {
+  const string key = NuXLLabelFreeQuantification::precursorKey(hit("PEPTIDEK", "U-H2O"), FORMULAS);
   PeptideIdentificationList ids;
   ids.push_back(psm(hit("PEPTIDEK", "U-H2O"), 148.0, "scan=1"));
-  ids.back().getHits().push_back(hit("PEPTIDER", ""));
+  ids.back().getHits().push_back(hit("PEPTIDEK", "C-NH3")); // the same precursor
+  ids.back().getHits().push_back(hit("PEPTIDER", "")); // another precursor
   ids.push_back(psm(hit("PEPTIDEK", "U-H2O"), 260.0, "scan=2"));
-  const Size annotated = NuXLLabelFreeQuantification::annotate(ids, {{"scan=1", 1234.5}});
-  TEST_EQUAL(annotated, 1)
+  NuXLLabelFreeQuantification::Quantifications quant{{"scan=1", {key, 1234.5}}};
+  TEST_EQUAL(NuXLLabelFreeQuantification::annotate(ids, quant, FORMULAS), 1)
   TEST_REAL_SIMILAR(ids[0].getHits()[0].getMetaValue(NuXLLabelFreeQuantification::INTENSITY), 1234.5)
   TEST_REAL_SIMILAR(ids[0].getHits()[1].getMetaValue(NuXLLabelFreeQuantification::INTENSITY), 1234.5)
+  TEST_EQUAL(ids[0].getHits()[2].metaValueExists(NuXLLabelFreeQuantification::INTENSITY), false)
   TEST_EQUAL(ids[1].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::INTENSITY), false)
+
+  // re-ranked (e.g. after rescoring): another precursor first gets none, and loses one it had
+  std::swap(ids[0].getHits()[0], ids[0].getHits()[2]);
+  ids[0].getHits()[0].setMetaValue(NuXLLabelFreeQuantification::INTENSITY, 1234.5);
+  TEST_EQUAL(NuXLLabelFreeQuantification::annotate(ids, quant, FORMULAS), 1)
+  TEST_EQUAL(ids[0].getHits()[0].metaValueExists(NuXLLabelFreeQuantification::INTENSITY), false)
+  TEST_REAL_SIMILAR(ids[0].getHits()[2].getMetaValue(NuXLLabelFreeQuantification::INTENSITY), 1234.5)
 }
 END_SECTION
 

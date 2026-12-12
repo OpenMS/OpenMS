@@ -41,8 +41,6 @@ Major changes:
     about 100x faster than with libsvm (#10674, #10772)
   - OpenNuXL: built-in Percolator by default, self-trained fragment ion likelihoods, RNA-SDA and NHS-ester presets,
     native .raw, .d and mzPeak input (#10779, #10784, #10791, #10795, #10816)
-  - OpenNuXL: label-free quantification of the identified precursors, cross-links included, in the MS1 spectra with
-    FeatureFinderIdentification (-lfq:enabled); each PSM gets its precursor's feature intensity (lfq_intensity)
   - MS1LabeledWorkflow quantifies targeted by default and joins separately detected channels (#10783, #10802)
   - Faster: OpenDIA and OpenSwathWorkflow extraction and scoring about 6x (#10642), Biosaur2 up to 24x (#10793),
     parsing in the core classes (#10773); -threads 0 uses the physical cores (#10774)

@@ -11,6 +11,7 @@
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
@@ -122,11 +123,7 @@ namespace OpenMS
     {
       Size i = 0;
       while (i < seq.size() && seq[i].isModified()) { ++i; }
-      if (i == seq.size())
-      {
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          "No place left for the adduct '" + adduct + "' on the modified sequence", seq.toString());
-      }
+      if (i == seq.size()) return AASequence(); // no place left for the adduct: not modelled
       seq.setModification(i, adductModification(formula, ResidueModification::ANYWHERE, seq[i].getOneLetterCode()[0]));
     }
 
@@ -140,12 +137,27 @@ namespace OpenMS
     return seq;
   }
 
+  std::string NuXLLabelFreeQuantification::precursorKey(const PeptideHit& hit, const AdductFormulas& adduct_formulas)
+  {
+    try
+    {
+      const AASequence seq = precursorSequence(hit, adduct_formulas);
+      if (seq.empty()) return std::string();
+      return seq.toString() + "/" + std::to_string(hit.getCharge());
+    }
+    catch (const Exception::ElementNotFound&)
+    {
+      return std::string();
+    }
+  }
+
   NuXLLabelFreeQuantification::Quantifications NuXLLabelFreeQuantification::quantify(
     const PeptideIdentificationList& peptide_ids, const std::vector<ProteinIdentification>& proteins, MSExperiment&& ms1,
     const AdductFormulas& adduct_formulas, const Settings& settings, FeatureMap* features)
   {
     // the precursors: the top hit of each identification (targets only), its adduct a modification of its sequence
     PeptideIdentificationList seeds;
+    Size not_modelled = 0;
     for (const PeptideIdentification& pid : peptide_ids)
     {
       if (pid.getHits().empty() || !pid.metaValueExists("spectrum_reference")) continue;
@@ -158,12 +170,32 @@ namespace OpenMS
       seed.setScoreType(pid.getScoreType());
       seed.setHigherScoreBetter(pid.isHigherScoreBetter());
       seed.setMetaValue("spectrum_reference", pid.getMetaValue("spectrum_reference"));
-      AASequence precursor = precursorSequence(top, adduct_formulas);
-      if (precursor.empty()) continue;
+      // FAIMS: the compensation voltage of the spectrum, so that the seed is quantified in that CV group only
+      if (pid.metaValueExists(Constants::UserParam::FAIMS_CV))
+      {
+        seed.setMetaValue(Constants::UserParam::FAIMS_CV, pid.getMetaValue(Constants::UserParam::FAIMS_CV));
+      }
+      AASequence precursor;
+      try
+      {
+        precursor = precursorSequence(top, adduct_formulas);
+      }
+      catch (const Exception::ElementNotFound&) {} // stays empty
+      if (precursor.empty())
+      {
+        ++not_modelled;
+        continue;
+      }
       PeptideHit hit(top.getScore(), 1, top.getCharge(), std::move(precursor));
       hit.setPeptideEvidences(top.getPeptideEvidences());
       seed.getHits().push_back(std::move(hit));
       seeds.push_back(std::move(seed));
+    }
+    if (not_modelled > 0)
+    {
+      OPENMS_LOG_WARN << "Label-free quantification: the precursors of " << not_modelled
+                      << " identified spectra cannot be modelled (no place for the adduct on the modified sequence, an adduct"
+                         " without sum formula, or a mass that differs from the search's) and are not quantified." << std::endl;
     }
     Quantifications quantified;
     if (seeds.empty()) return quantified;
@@ -184,8 +216,12 @@ namespace OpenMS
     {
       for (const PeptideIdentification& pid : feature.getPeptideIdentifications())
       {
-        if (!pid.metaValueExists("spectrum_reference")) continue;
-        quantified[pid.getMetaValue("spectrum_reference").toString()] = feature.getIntensity();
+        if (!pid.metaValueExists("spectrum_reference") || pid.getHits().empty()) continue;
+        const PeptideHit& seed_hit = pid.getHits()[0]; // the seed's: its sequence is the precursor's
+        Quantification q{seed_hit.getSequence().toString() + "/" + std::to_string(seed_hit.getCharge()), feature.getIntensity()};
+        // (one feature per identification; should one be in several, e.g. overlapping regions: the largest)
+        auto [it, inserted] = quantified.emplace(pid.getMetaValue("spectrum_reference").toString(), q);
+        if (!inserted && q.intensity > it->second.intensity) it->second = std::move(q);
       }
     }
     OPENMS_LOG_INFO << "Label-free quantification: " << found.size() << " features of the precursors of " << seeds.size()
@@ -194,19 +230,29 @@ namespace OpenMS
     return quantified;
   }
 
-  Size NuXLLabelFreeQuantification::annotate(PeptideIdentificationList& peptide_ids, const Quantifications& quantifications)
+  Size NuXLLabelFreeQuantification::annotate(PeptideIdentificationList& peptide_ids, const Quantifications& quantifications,
+                                             const AdductFormulas& adduct_formulas)
   {
     Size annotated = 0;
     for (PeptideIdentification& pid : peptide_ids)
     {
-      if (!pid.metaValueExists("spectrum_reference")) continue;
-      const auto it = quantifications.find(pid.getMetaValue("spectrum_reference").toString());
-      if (it == quantifications.end()) continue;
+      const auto it = pid.metaValueExists("spectrum_reference") ? quantifications.find(pid.getMetaValue("spectrum_reference").toString())
+                                                                 : quantifications.end();
+      bool any = false;
       for (PeptideHit& hit : pid.getHits())
       {
-        hit.setMetaValue(INTENSITY, it->second);
+        // only the hits of the quantified precursor (another hit, e.g. one ranked first after rescoring, is another one)
+        if (it != quantifications.end() && precursorKey(hit, adduct_formulas) == it->second.precursor)
+        {
+          hit.setMetaValue(INTENSITY, it->second.intensity);
+          any = true;
+        }
+        else if (hit.metaValueExists(INTENSITY))
+        {
+          hit.removeMetaValue(INTENSITY);
+        }
       }
-      ++annotated;
+      if (any) ++annotated;
     }
     return annotated;
   }

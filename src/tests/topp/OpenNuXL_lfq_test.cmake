@@ -1,6 +1,8 @@
 # Checks the label-free quantification of TOPP_OpenNuXL_lfq: OpenNuXL_lfq_input.mzML is OpenNuXL_1_input.mzML with MS1
 # spectra added (every second from 10 to 50 s), in which the precursor of each MS2 spectrum (its selected ion m/z as the
 # monoisotopic m/z, its charge) elutes around the retention time of the MS2 spectrum.
+cmake_policy(SET CMP0007 NEW) # the lists below keep empty cells (TSV columns)
+
 if (NOT DEFINED IDXML_FILE OR NOT DEFINED TSV_FILE)
   message(FATAL_ERROR "IDXML_FILE and TSV_FILE are required")
 endif()
@@ -24,11 +26,29 @@ if (NOT zero_count EQUAL 0)
   message(FATAL_ERROR "${zero_count} PSMs carry lfq_intensity 0")
 endif()
 
-# the TSV report has the column
-file(STRINGS "${TSV_FILE}" header LIMIT_COUNT 1)
-string(FIND "${header}" "\tlfq_intensity" column_position)
-if (column_position EQUAL -1)
+# the TSV report has the column, with the intensities ("," for ";" in a cell first: a CMake list separator)
+file(STRINGS "${TSV_FILE}" lines)
+list(POP_FRONT lines header)
+string(REPLACE ";" "," header "${header}")
+string(REPLACE "\t" ";" header "${header}")
+list(FIND header "lfq_intensity" column)
+if (column EQUAL -1)
   message(FATAL_ERROR "The TSV report has no column lfq_intensity")
 endif()
+set(tsv_count 0)
+foreach(line IN LISTS lines)
+  string(REPLACE ";" "," line "${line}")
+  string(REPLACE "\t" ";" cells "${line}")
+  list(LENGTH cells cell_count)
+  if (cell_count GREATER column)
+    list(GET cells ${column} cell)
+    if (cell MATCHES "^[0-9][0-9.e+]*$" AND NOT cell MATCHES "^0(\\.0*)?$")
+      math(EXPR tsv_count "${tsv_count} + 1")
+    endif()
+  endif()
+endforeach()
+if (tsv_count LESS ${MIN_QUANTIFIED})
+  message(FATAL_ERROR "Only ${tsv_count} rows of the TSV report have a positive lfq_intensity (expected at least ${MIN_QUANTIFIED})")
+endif()
 
-message(STATUS "Validated lfq_intensity on ${value_count} of ${hit_count} PSMs and the TSV column")
+message(STATUS "Validated lfq_intensity on ${value_count} of ${hit_count} PSMs and on ${tsv_count} rows of the TSV report")

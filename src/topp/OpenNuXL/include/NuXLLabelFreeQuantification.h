@@ -34,9 +34,11 @@ namespace OpenMS
     whose sum formula the search knows) becomes a modification of the sequence first (precursorSequence()): named by the
     sum formula, so that adducts of the same elemental composition (e.g. U-H2O and C-NH3) are one precursor.
 
-    Every hit of an identification that was mapped to a feature gets the feature's intensity as "lfq_intensity" (the
-    summed areas of its isotope traces). Identifications outside their precursor's feature (or of a precursor without
-    one) get none. Only the targets of the top hits are quantified. The intensities are neither normalized nor
+    The hits of an identification that was mapped to a feature get the feature's intensity as "lfq_intensity" (the
+    summed areas of its isotope traces) if they are hits of the feature's precursor (the quantified top hit, or another
+    localization of it); identifications outside their precursor's feature (or of a precursor without one) get none.
+    Only the targets of the top hits are quantified. With FAIMS, a seed is quantified in the compensation voltage group
+    of its spectrum (the identification's "FAIMS_CV"). The intensities are neither normalized nor
     summarized over runs, and there is no transfer of identifications between runs (match between runs): that needs
     all runs and is left to the downstream analysis.
   */
@@ -54,8 +56,15 @@ namespace OpenMS
     /// A nucleic acid adduct ("NuXL:NA" of a hit, e.g. "U-H2O") -> its sum formula
     using AdductFormulas = std::map<std::string, EmpiricalFormula>;
 
-    /// The quantified identifications: "spectrum_reference" (the native ID of the spectrum) -> intensity
-    using Quantifications = std::unordered_map<std::string, double>;
+    /// The quantification of an identification: its precursor (precursorKey()) and the intensity of its feature
+    struct Quantification
+    {
+      std::string precursor;
+      double intensity = 0.0;
+    };
+
+    /// The quantified identifications: "spectrum_reference" (the native ID of the spectrum) -> its quantification
+    using Quantifications = std::unordered_map<std::string, Quantification>;
 
     /// meta value of the intensity
     static constexpr const char* INTENSITY = "lfq_intensity";
@@ -73,11 +82,17 @@ namespace OpenMS
       or else of the first unmodified residue. Without an adduct (or one without a sum formula, e.g. "none") the hit's
       sequence (without a localized adduct). Empty if the result does not have the m/z the search computed for the hit
       ("CalcMass", if annotated): a localized adduct that is not a "NuXL:" modification (a mass delta) is not taken off.
+      Also empty if the sequence has no place left for the adduct (both termini and every residue modified).
 
       @throws Exception::ElementNotFound if the adduct is not in @p adduct_formulas
-      @throws Exception::InvalidValue if the sequence has no place left for the adduct
     */
     static AASequence precursorSequence(const PeptideHit& hit, const AdductFormulas& adduct_formulas);
+
+    /**
+      @brief The precursor ion of @p hit: precursorSequence() and the charge ("<sequence>/<charge>"); empty if the hit's
+      precursor cannot be modelled (an empty precursorSequence(), or an adduct not in @p adduct_formulas).
+    */
+    static std::string precursorKey(const PeptideHit& hit, const AdductFormulas& adduct_formulas);
 
     /**
       @brief Quantifies the precursors of the top hits of @p peptide_ids (targets only) in the MS1 spectra @p ms1.
@@ -88,17 +103,18 @@ namespace OpenMS
       @param[in] adduct_formulas the sum formulas of the adducts of the hits
       @param[in] settings the options
       @param[out] features if not null, the features (with their identifications)
-      @return the identifications mapped to a feature, by spectrum reference
+      @return the identifications mapped to a feature, by spectrum reference, with the precursor of the quantified hit
     */
     static Quantifications quantify(const PeptideIdentificationList& peptide_ids, const std::vector<ProteinIdentification>& proteins,
                                     MSExperiment&& ms1, const AdductFormulas& adduct_formulas, const Settings& settings,
                                     FeatureMap* features = nullptr);
 
     /**
-      @brief Annotates the intensity of its spectrum ("spectrum_reference") to every hit of each identification.
+      @brief Annotates the intensity of its spectrum ("spectrum_reference") to the hits of each identification whose
+      precursor (precursorKey()) is the quantified one; removes it from the others (e.g. after the hits were re-ranked).
 
-      @return the number of identifications annotated
+      @return the number of identifications with an annotated hit
     */
-    static Size annotate(PeptideIdentificationList& peptide_ids, const Quantifications& quantifications);
+    static Size annotate(PeptideIdentificationList& peptide_ids, const Quantifications& quantifications, const AdductFormulas& adduct_formulas);
   };
 } // namespace OpenMS

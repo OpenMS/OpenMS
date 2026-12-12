@@ -17,6 +17,8 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/IONMOBILITY/FAIMSHelper.h>
+#include <OpenMS/METADATA/SpectrumMetaDataLookup.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
@@ -1219,7 +1221,7 @@ protected:
       "Retention time tolerance (plus/minus) for mapping identifications to features: seconds if 1 or greater, else a fraction of the feature's width.", false, true);
     setMinFloat_("lfq:mapping_tolerance", 0.0);
     registerIntOption_("lfq:n_isotopes", "<num>", 2, "Isotopes per precursor assay.", false, true);
-    setMinInt_("lfq:n_isotopes", 1);
+    setMinInt_("lfq:n_isotopes", 2); // FeatureFinderIdentification's minimum
 
     registerInputFile_("percolator_executable", "<executable>", 
  // choose the default value according to the platform where it will be executed
@@ -6700,7 +6702,8 @@ protected:
     }
 
     // label-free quantification: the precursors of the identified spectra in the MS1 spectra of the input
-    NuXLLabelFreeQuantification::Quantifications lfq_quant; // spectrum reference -> intensity of its precursor's feature
+    NuXLLabelFreeQuantification::Quantifications lfq_quant; // spectrum reference -> its precursor and its feature's intensity
+    NuXLLabelFreeQuantification::AdductFormulas lfq_adduct_formulas; // adduct -> sum formula
     if (lfq)
     {
       if (FileHandler::getType(in) == FileTypes::BRUKER_TDF)
@@ -6709,24 +6712,37 @@ protected:
       }
       else
       {
-        NuXLLabelFreeQuantification::AdductFormulas adduct_formulas; // adduct -> sum formula
         for (const auto& [formula, adducts] : mm.mod_combinations)
         {
-          for (const std::string& adduct : adducts) { adduct_formulas[adduct] = EmpiricalFormula(formula); }
+          for (const std::string& adduct : adducts) { lfq_adduct_formulas[adduct] = EmpiricalFormula(formula); }
         }
+        // the MS1 spectra of the input as read (the mzML converted from a .raw input without native support; not the
+        // 'pcrecalibration' file, which is written from the precursor-corrected spectra)
         PeakMap ms1;
         PeakFileOptions ms1_options;
         ms1_options.clearMSLevels();
         ms1_options.addMSLevel(1);
-        loadSpectra_(in, ms1, ms1_options);
+        loadSpectra_(qpx_spectra_file, ms1, ms1_options);
         if (ms1.empty())
         {
           OPENMS_LOG_WARN << "Label-free quantification: the input has no MS1 spectra, no 'lfq_intensity'." << endl;
         }
         else
         {
-          lfq_quant = NuXLLabelFreeQuantification::quantify(peptide_ids, protein_ids, std::move(ms1), adduct_formulas, lfq_settings);
-          const Size annotated = NuXLLabelFreeQuantification::annotate(peptide_ids, lfq_quant);
+          // FAIMS: the compensation voltage of each identified spectrum, so that its precursor is quantified in that CV
+          // group (an identification without one would be quantified in every group)
+          if (!FAIMSHelper::getCompensationVoltages(ms1).empty())
+          {
+            PeakMap ms2_meta; // the MS2 spectra without peaks: their native IDs and compensation voltages
+            PeakFileOptions ms2_options;
+            ms2_options.clearMSLevels();
+            ms2_options.addMSLevel(2);
+            ms2_options.setFillData(false);
+            loadSpectra_(qpx_spectra_file, ms2_meta, ms2_options);
+            SpectrumMetaDataLookup::addMissingFAIMSToPeptideIDs(peptide_ids, ms2_meta);
+          }
+          lfq_quant = NuXLLabelFreeQuantification::quantify(peptide_ids, protein_ids, std::move(ms1), lfq_adduct_formulas, lfq_settings);
+          const Size annotated = NuXLLabelFreeQuantification::annotate(peptide_ids, lfq_quant, lfq_adduct_formulas);
           OPENMS_LOG_INFO << "Label-free quantification annotated to the PSMs of " << annotated << " of " << peptide_ids.size() << " spectra." << endl;
         }
       }
@@ -7124,7 +7140,7 @@ protected:
 
           // the isobaric quantification again, in case the rescoring did not keep the meta values of the hits
           if (!isobaric_channels.empty()) { NuXLIsobaricQuantification::annotate(peptide_ids, isobaric_quant, isobaric_channels); }
-          if (!lfq_quant.empty()) { NuXLLabelFreeQuantification::annotate(peptide_ids, lfq_quant); }
+          if (!lfq_quant.empty()) { NuXLLabelFreeQuantification::annotate(peptide_ids, lfq_quant, lfq_adduct_formulas); }
 
 	        // annotate NuXL related information to hits and create report
           vector<NuXLReportRow> csv_rows_percolator = NuXLReport::annotate(spectra, peptide_ids, meta_values_to_export, marker_ions_tolerance);
