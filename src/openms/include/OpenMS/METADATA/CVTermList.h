@@ -23,7 +23,6 @@ namespace OpenMS
 
       @ingroup Metadata
   */
-  ///Representation of a CV term used by CVMappings
   class OPENMS_DLLAPI CVTermList :
     public MetaInfoInterface
   {
@@ -34,10 +33,6 @@ public:
 
     /// Copy constructor
     CVTermList(const CVTermList&) = default;
-
-    // note: we implement the move constructor ourselves due to a bug in MSVS
-    // 2015/2017 which cannot produce a default move constructor for classes
-    // that contain STL containers (other than vector).
 
     /// Move constructor
     CVTermList(CVTermList&&) noexcept;
@@ -69,17 +64,11 @@ public:
     /// merges the given map into the member map, no duplicate checking
     void consumeCVTerms(const std::map<std::string, std::vector<CVTerm> >& cv_term_map);
 
-    /// returns the accession string of the term
+    /// returns all CV terms, keyed by accession
     const std::map<std::string, std::vector<CVTerm> >& getCVTerms() const;
 
     /// adds a CV term
     void addCVTerm(const CVTerm& term);
-
-    /// checks whether the spellings of the CV terms stored are correct
-    //bool checkCVTerms(const ControlledVocabulary& cv) const;
-
-    /// corrects the CVTerm names, according to the loaded CV
-    //void correctCVTermNames();
     //@}
 
     /** @name Predicates
@@ -94,13 +83,9 @@ public:
     /// checks whether the term has a value
     bool hasCVTerm(const std::string& accession) const;
 
-    /// checks whether the stored terms fulfill a given CVMappingRule
-    /// TODO : implement
-    //bool checkCVTerms(const CVMappingRule & rule, const ControlledVocabulary & cv) const;
-
     /// return true if no terms are available
     bool empty() const;
-    //}
+    //@}
 
 protected:
 

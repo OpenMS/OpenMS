@@ -10,42 +10,25 @@
 
 #include <OpenMS/METADATA/CVTermList.h>
 #include <OpenMS/CONCEPT/Helpers.h>
-#include <map>
 
 namespace OpenMS
 {
 
-  static const std::map<std::string, std::vector<CVTerm> > empty_cvterm_map = std::map<std::string, std::vector<CVTerm> >();
+  static const std::map<std::string, std::vector<CVTerm> > empty_cvterm_map;
 
-  CVTermListInterface::CVTermListInterface() :
-      MetaInfoInterface(),
-      cvt_ptr_(nullptr)
-    {}
+  // all special members are defined here (not in the header) since CVTermList
+  // is only forward-declared there (required for std::unique_ptr on MSVC)
+  CVTermListInterface::CVTermListInterface() = default;
 
   CVTermListInterface::CVTermListInterface(const CVTermListInterface & rhs) :
     MetaInfoInterface(rhs),
-    cvt_ptr_(nullptr)
+    cvt_ptr_(rhs.cvt_ptr_ ? std::make_unique<CVTermList>(*rhs.cvt_ptr_) : nullptr)
   {
-    if (rhs.cvt_ptr_ != nullptr)
-    {
-      cvt_ptr_ = new CVTermList(*rhs.cvt_ptr_);
-    }
   }
 
-  /// Move constructor
-  CVTermListInterface::CVTermListInterface(CVTermListInterface&& rhs) noexcept :
-    MetaInfoInterface(std::move(rhs)), // NOTE: rhs itself is an lvalue
-    cvt_ptr_(rhs.cvt_ptr_)
-  {
-    // see http://thbecker.net/articles/rvalue_references/section_05.html
-    // take ownership
-    rhs.cvt_ptr_ = nullptr;
-  }
+  CVTermListInterface::CVTermListInterface(CVTermListInterface&&) noexcept = default;
 
-  CVTermListInterface::~CVTermListInterface() 
-  {
-    delete cvt_ptr_;
-  }
+  CVTermListInterface::~CVTermListInterface() = default;
 
   CVTermListInterface & CVTermListInterface::operator=(const CVTermListInterface & rhs)
   {
@@ -53,37 +36,29 @@ namespace OpenMS
     {
       MetaInfoInterface::operator=(rhs);
 
-      delete cvt_ptr_;
-      cvt_ptr_ = nullptr;
-      if (rhs.cvt_ptr_ != nullptr)
+      if (!rhs.cvt_ptr_)
       {
-        cvt_ptr_ = new CVTermList(*rhs.cvt_ptr_);
+        cvt_ptr_.reset();
+      }
+      else if (cvt_ptr_)
+      {
+        *cvt_ptr_ = *rhs.cvt_ptr_; // reuse existing allocation
+      }
+      else
+      {
+        cvt_ptr_ = std::make_unique<CVTermList>(*rhs.cvt_ptr_);
       }
     }
     return *this;
   }
 
-  CVTermListInterface& CVTermListInterface::operator=(CVTermListInterface&& rhs) noexcept
-  {
-    if (&rhs == this)
-    {
-      return *this;
-    }
-
-    MetaInfoInterface::operator=(std::move(rhs));
-
-    // free memory and assign rhs memory
-    delete cvt_ptr_;
-    cvt_ptr_ = rhs.cvt_ptr_;
-    rhs.cvt_ptr_ = nullptr;
-
-    return *this;
-  }
+  CVTermListInterface& CVTermListInterface::operator=(CVTermListInterface&&) noexcept = default;
 
   bool CVTermListInterface::operator==(const CVTermListInterface& rhs) const
   {
+    // a null list and an allocated but empty list compare unequal
     return MetaInfoInterface::operator==(rhs) &&
-           Helpers::cmpPtrSafe<CVTermList*>(cvt_ptr_, rhs.cvt_ptr_);
+           Helpers::cmpPtrSafe(cvt_ptr_, rhs.cvt_ptr_);
   }
 
   bool CVTermListInterface::operator!=(const CVTermListInterface& rhs) const
@@ -91,86 +66,66 @@ namespace OpenMS
     return !(*this == rhs);
   }
 
-  void CVTermListInterface::replaceCVTerms(std::map<std::string, std::vector<CVTerm> > & cv_terms)
+  CVTermList& CVTermListInterface::list_()
   {
-    createIfNotExists_();
-    cvt_ptr_->replaceCVTerms(cv_terms);
+    if (!cvt_ptr_)
+    {
+      cvt_ptr_ = std::make_unique<CVTermList>();
+    }
+    return *cvt_ptr_;
   }
 
-  void CVTermListInterface::createIfNotExists_()
+  void CVTermListInterface::replaceCVTerms(std::map<std::string, std::vector<CVTerm> > & cv_terms)
   {
-    if (!cvt_ptr_) 
-    {
-      cvt_ptr_ = new CVTermList();
-    }
+    list_().replaceCVTerms(cv_terms);
   }
 
   bool CVTermListInterface::empty() const
   {
-    return (cvt_ptr_ == nullptr || cvt_ptr_->empty());
+    // check the pointer directly: going through getCVTerms() is measurably slower
+    return cvt_ptr_ == nullptr || cvt_ptr_->empty();
   }
 
   void CVTermListInterface::setCVTerms(const std::vector<CVTerm>& terms)
   {
-    createIfNotExists_();
-    cvt_ptr_->setCVTerms(terms);
+    list_().setCVTerms(terms);
   }
 
   void CVTermListInterface::replaceCVTerm(const CVTerm& cv_term)
   {
-    createIfNotExists_();
-    cvt_ptr_->replaceCVTerm(cv_term);
+    list_().replaceCVTerm(cv_term);
   }
 
   void CVTermListInterface::replaceCVTerms(const std::vector<CVTerm>& cv_terms, const std::string& accession)
   {
-    createIfNotExists_();
-    cvt_ptr_->replaceCVTerms(cv_terms, accession);
+    list_().replaceCVTerms(cv_terms, accession);
   }
 
   void CVTermListInterface::replaceCVTerms(const std::map<std::string, std::vector<CVTerm> >& cv_term_map)
   {
-    createIfNotExists_();
-    cvt_ptr_->replaceCVTerms(cv_term_map);
+    list_().replaceCVTerms(cv_term_map);
   }
 
   void CVTermListInterface::consumeCVTerms(const std::map<std::string, std::vector<CVTerm> >& cv_term_map)
   {
-    createIfNotExists_();
-    cvt_ptr_->consumeCVTerms(cv_term_map);
+    list_().consumeCVTerms(cv_term_map);
   }
 
   const std::map<std::string, std::vector<CVTerm> >& CVTermListInterface::getCVTerms() const
   {
-    if (!cvt_ptr_)
-    {
-      return empty_cvterm_map;
-    }
-    else
-    {
-      return cvt_ptr_->getCVTerms();
-    }
+    return cvt_ptr_ ? cvt_ptr_->getCVTerms() : empty_cvterm_map;
   }
 
   /// adds a CV term
   void CVTermListInterface::addCVTerm(const CVTerm& term)
   {
-    createIfNotExists_();
-    cvt_ptr_->addCVTerm(term);
+    list_().addCVTerm(term);
   }
 
   /// checks whether the term has a value
   bool CVTermListInterface::hasCVTerm(const std::string& accession) const
   {
-    if (!cvt_ptr_)
-    {
-      return false;
-    }
-    else
-    {
-      return cvt_ptr_->hasCVTerm(accession);
-    }
+    return cvt_ptr_ && cvt_ptr_->hasCVTerm(accession);
   }
 
 }
-
