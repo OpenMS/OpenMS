@@ -315,7 +315,6 @@ namespace OpenMS{
       return !ec; // absent file succeeds; a failed existence check (e.g. an
                   // unsearchable parent dir) does not
     }
-    std::error_code ec;
     return fs::remove(to_path(file), ec); // false on error (ec set) or if the file vanished meanwhile
   }
 
