@@ -20,10 +20,59 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 
+#include <algorithm>
 #include <map>
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// Shared part of ConsensusMap::appendRows() and appendColumns(): resets document id and unique id
+    /// (ranges are reset by the caller), appends data processing and protein identifications, and
+    /// removes redundant modification parameters.
+    void appendMetaData(ConsensusMap& lhs, const ConsensusMap& rhs)
+    {
+      if (!lhs.getIdentifier().empty() || !rhs.getIdentifier().empty())
+      {
+        OPENMS_LOG_INFO << "DocumentIdentifiers are lost during merge of ConsensusMaps\n";
+      }
+      lhs.DocumentIdentifier::operator=(DocumentIdentifier());
+      lhs.clearUniqueId();
+
+      auto& data_processing = lhs.getDataProcessing();
+      data_processing.insert(data_processing.end(), rhs.getDataProcessing().begin(), rhs.getDataProcessing().end());
+
+      auto& protein_ids = lhs.getProteinIdentifications();
+      protein_ids.insert(protein_ids.end(), rhs.getProteinIdentifications().begin(), rhs.getProteinIdentifications().end());
+
+      // ensure non-redundant modification parameters
+      auto sortUnique = [](std::vector<std::string>& mods)
+      {
+        std::sort(mods.begin(), mods.end());
+        mods.erase(std::unique(mods.begin(), mods.end()), mods.end());
+      };
+      for (auto& pi : protein_ids)
+      {
+        sortUnique(pi.getSearchParameters().variable_modifications);
+        sortUnique(pi.getSearchParameters().fixed_modifications);
+      }
+    }
+
+    /// Updates the unique id index, assigning new unique ids to conflicting entries.
+    void ensureUniqueIds(ConsensusMap& map)
+    {
+      try
+      {
+        map.updateUniqueIdToIndex();
+      }
+      catch (Exception::Postcondition&) // assign new UID's for conflicting entries
+      {
+        Size replaced_uids = map.resolveUniqueIdConflicts();
+        OPENMS_LOG_INFO << "Replaced " << replaced_uids << " invalid uniqueID's\n";
+      }
+    }
+  } // namespace
+
   ConsensusMap::ConsensusMap() = default;
 
   ConsensusMap::ConsensusMap(const ConsensusMap& source):
@@ -58,58 +107,19 @@ namespace OpenMS
     // Check identification compatibility before changing measurements or annotations.
     id_data_.merge(rhs.id_data_);
 
-    ConsensusMap empty_map;
-
-    // reset these:
-    RangeManagerContainerType::operator=(empty_map);
-
-    if (!this->getIdentifier().empty() || !rhs.getIdentifier().empty())
-    {
-      OPENMS_LOG_INFO << "DocumentIdentifiers are lost during merge of ConsensusMaps\n";
-    }
-
-    DocumentIdentifier::operator=(empty_map);
-    UniqueIdInterface::operator=(empty_map);
-
-    // append dataProcessing
-    data_processing_.insert(data_processing_.end(),
-                            rhs.data_processing_.begin(),
-                            rhs.data_processing_.end());
+    clearRanges();
+    appendMetaData(*this, rhs);
 
     // append fileDescription
     column_description_.insert(rhs.column_description_.begin(), rhs.column_description_.end());
 
     // update filename and map size
-    std::map<UInt64, ColumnHeader>::const_iterator it = column_description_.begin();
-    std::map<UInt64, ColumnHeader>::const_iterator it2 = rhs.column_description_.begin();
-
+    auto it = column_description_.begin();
+    auto it2 = rhs.column_description_.begin();
     for (; it != column_description_.end() && it2 != rhs.column_description_.end(); ++it, ++it2)
     {
-      getColumnHeaders()[it->first].filename = "mergedConsensusXMLFile";
-      getColumnHeaders()[it->first].size = it->second.size + it2->second.size;
-    }
-
-    // append proteinIdentification
-    protein_identifications_.insert(protein_identifications_.end(),
-                                    rhs.protein_identifications_.begin(),
-                                    rhs.protein_identifications_.end());
-
-    // ensure non-redundant modification parameter
-    for (auto& pi : protein_identifications_)
-    {
-      std::vector<std::string>::iterator it_2;
-
-      // remove redundant variable modifications
-      std::vector<std::string>& varMod = pi.getSearchParameters().variable_modifications;
-      sort(varMod.begin(), varMod.end());
-      it_2 = unique(varMod.begin(), varMod.end());
-      varMod.resize(it_2 - varMod.begin());
-
-      // remove redundant fixed modifications
-      std::vector<std::string>& fixMod = pi.getSearchParameters().fixed_modifications;
-      sort(fixMod.begin(), fixMod.end());
-      it_2 = unique(fixMod.begin(), fixMod.end());
-      fixMod.resize(it_2 - fixMod.begin());
+      it->second.filename = "mergedConsensusXMLFile";
+      it->second.size += it2->second.size;
     }
 
     // append unassigned PeptideIdentifications
@@ -121,17 +131,7 @@ namespace OpenMS
     this->insert(this->end(), rhs.begin(), rhs.end());
 
 
-    // consistency
-    try
-    {
-      UniqueIdIndexer<ConsensusMap>::updateUniqueIdToIndex();
-    }
-    catch (Exception::Postcondition&) // assign new UID's for conflicting entries
-    {
-      Size replaced_uids =  UniqueIdIndexer<ConsensusMap>::resolveUniqueIdConflicts();
-      OPENMS_LOG_INFO << "Replaced " << replaced_uids << " invalid uniqueID's\n";
-    }
-
+    ensureUniqueIds(*this);
     return *this;
   }
 
@@ -161,23 +161,8 @@ namespace OpenMS
     }
     id_data_.merge(rhs_data);
 
-    ConsensusMap empty_map;
-
-    // reset these:
-    RangeManagerType::operator=(empty_map);
-
-    if (!this->getIdentifier().empty() || !rhs.getIdentifier().empty())
-    {
-      OPENMS_LOG_INFO << "DocumentIdentifiers are lost during merge of ConsensusMaps\n";
-    }
-
-    DocumentIdentifier::operator=(empty_map);
-    UniqueIdInterface::operator=(empty_map);
-
-    // append dataProcessing
-    data_processing_.insert(data_processing_.end(),
-                            rhs.data_processing_.begin(),
-                            rhs.data_processing_.end());
+    clearRanges();
+    appendMetaData(*this, rhs);
 
     // append column headers (file descriptions) and increase column index (map index)
     Size lhs_map_size = column_description_.size();
@@ -186,37 +171,19 @@ namespace OpenMS
       column_description_.insert(std::make_pair(lhs_map_size + rhsfd.first, rhsfd.second));
     }
 
-    // append proteinIdentification
-    protein_identifications_.insert(protein_identifications_.end(),
-                                    rhs.protein_identifications_.begin(),
-                                    rhs.protein_identifications_.end());
-
-    // ensure non-redundant modification parameter
-    for (auto& pi : protein_identifications_)
-    {
-      std::vector<std::string>::iterator it_2;
-
-      // remove redundant variable modifications
-      std::vector<std::string>& varMod = pi.getSearchParameters().variable_modifications;
-      sort(varMod.begin(), varMod.end());
-      it_2 = unique(varMod.begin(), varMod.end());
-      varMod.resize(it_2 - varMod.begin());
-
-      // remove redundant fixed modifications
-      std::vector<std::string>& fixMod = pi.getSearchParameters().fixed_modifications;
-      sort(fixMod.begin(), fixMod.end());
-      it_2 = unique(fixMod.begin(), fixMod.end());
-      fixMod.resize(it_2 - fixMod.begin());
-    }
-
-    // append unassigned identifications and update map index:
-    for (PeptideIdentification pid : rhs.unassigned_peptide_identifications_)
+    auto shiftMapIndex = [lhs_map_size](PeptideIdentification& pid)
     {
       if (pid.metaValueExists("map_index"))
       {
         Size old_index = (Size)pid.getMetaValue("map_index");
         pid.setMetaValue("map_index", lhs_map_size + old_index);
       }
+    };
+
+    // append unassigned identifications and update map index:
+    for (PeptideIdentification pid : rhs.unassigned_peptide_identifications_)
+    {
+      shiftMapIndex(pid);
       unassigned_peptide_identifications_.push_back(std::move(pid));
     }
 
@@ -227,11 +194,7 @@ namespace OpenMS
     {
       for (PeptideIdentification& pid : cf.getPeptideIdentifications())
       {
-        if (pid.metaValueExists("map_index"))
-        {
-          Size old_index = (Size)pid.getMetaValue("map_index");
-          pid.setMetaValue("map_index", lhs_map_size + old_index);
-        }
+        shiftMapIndex(pid);
       }
 
       // update map indices
@@ -243,7 +206,6 @@ namespace OpenMS
         new_handles.insert(handle);
       }
       cf.setFeatures(std::move(new_handles));
-      new_handles.clear();
 
       // match-between-runs transfers (PipEchoAlgorithm) name their target runs by map index, too
       if (cf.metaValueExists(Constants::UserParam::MBR_TRANSFER_MAP_INDICES))
@@ -259,17 +221,7 @@ namespace OpenMS
       emplace_back(std::move(cf));
     }
 
-    // consistency
-    try
-    {
-      UniqueIdIndexer<ConsensusMap>::updateUniqueIdToIndex();
-    }
-    catch (Exception::Postcondition&) // assign new UID's for conflicting entries
-    {
-      Size replaced_uids =  UniqueIdIndexer<ConsensusMap>::resolveUniqueIdConflicts();
-      OPENMS_LOG_INFO << "Replaced " << replaced_uids << " invalid uniqueID's\n";
-    }
-
+    ensureUniqueIds(*this);
     return *this;
   }
 
@@ -384,40 +336,24 @@ namespace OpenMS
       const bool has_b = b.metaValueExists("map_index");
 
       // moves IDs without meta value to end
-      if (has_a && !has_b)
+      if (has_a != has_b)
       {
-        return true;
+        return has_a;
       }
-      if (!has_a && has_b)
-      {
-        return false;
-      }
-
-      // both have map index annotated
-      if (has_a && has_b)
-      {
-        return a.getMetaValue("map_index") < b.getMetaValue("map_index");
-      }
-
-      // no map index annotated in both
-      return false;
+      return has_a && a.getMetaValue("map_index") < b.getMetaValue("map_index");
     };
 
-    std::transform(begin(), end(), begin(),
-      [mapIndexLess](ConsensusFeature& c)
-      {
-        auto& pids = c.getPeptideIdentifications();
-        stable_sort(pids.begin(), pids.end(), mapIndexLess);
-        return c;
-      });
+    for (ConsensusFeature& c : *this)
+    {
+      auto& pids = c.getPeptideIdentifications();
+      std::stable_sort(pids.begin(), pids.end(), mapIndexLess);
+    }
   }
 
   void ConsensusMap::swap(ConsensusMap& from)
   {
-    ConsensusMap tmp;
-
     //swap range information
-    tmp.RangeManagerType::operator=(* this);
+    RangeManagerType tmp = *this;
     this->RangeManagerType::operator=(from);
     from.RangeManagerType::operator=(tmp);
 
@@ -576,14 +512,24 @@ namespace OpenMS
   {
     StringList ms_path;
     e.getPrimaryMSRunPath(ms_path);
-    if (ms_path.size() == 1 && StringUtils::hasSuffix(ms_path[0], "mzML") && File::exists(ms_path[0]))
+    if (ms_path.size() == 1 && StringUtils::hasSuffix(ms_path[0], "mzML"))
     {
-      setPrimaryMSRunPath(ms_path);
+      const std::string local_path = File::localPath(ms_path[0]);
+      // ms_path[0] comes from the mzML's own, unauthenticated source metadata;
+      // never probe a remote share's authority it may name. A single path also
+      // can't fill several existing columns, so leave that case to the fallback
+      // list below rather than letting setPrimaryMSRunPath() throw on it. Also
+      // require the same file name as the fallback, so tools that match runs
+      // by name (e.g. IDMapper) keep seeing the name they already expect.
+      if (!File::isRemoteAuthorityPath(local_path) && File::exists(local_path) &&
+          column_description_.size() <= 1 &&
+          (s.empty() || File::basename(local_path) == File::basename(s[0])))
+      {
+        setPrimaryMSRunPath(StringList{local_path});
+        return;
+      }
     }
-    else
-    {
-      setPrimaryMSRunPath(s);
-    }
+    setPrimaryMSRunPath(s);
   }
 
   void ConsensusMap::getPrimaryMSRunPath(StringList& toFill) const
@@ -613,14 +559,14 @@ namespace OpenMS
 
   std::ostream& operator<<(std::ostream& os, const ConsensusMap& cons_map)
   {
-    for (ConsensusMap::ColumnHeaders::const_iterator it = cons_map.getColumnHeaders().begin(); it != cons_map.getColumnHeaders().end(); ++it)
+    for (const auto& [map_index, header] : cons_map.getColumnHeaders())
     {
-      os << "Map " << it->first << ": " << it->second.filename << " - " << it->second.label << " - " << it->second.size << std::endl;
+      os << "Map " << map_index << ": " << header.filename << " - " << header.label << " - " << header.size << std::endl;
     }
 
-    for (Size i = 0; i < cons_map.size(); ++i)
+    for (const ConsensusFeature& cf : cons_map)
     {
-      os << cons_map[i] << std::endl;
+      os << cf << std::endl;
     }
 
     return os;
@@ -678,9 +624,9 @@ namespace OpenMS
     // check file descriptions
     std::set<std::string> maps;
     std::string all_maps; // for output later
-    for (ColumnHeaders::const_iterator it = column_description_.begin(); it != column_description_.end(); ++it)
+    for (const auto& [map_index, header] : column_description_)
     {
-      std::string s =std::string("  file: ") + it->second.filename + " label: " + it->second.label;
+      std::string s = "  file: " + header.filename + " label: " + header.label;
       maps.insert(s);
       all_maps += s;
     }
@@ -696,15 +642,14 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
     }
 
     // check map IDs
-    for (Size i = 0; i < size(); ++i)
+    for (const ConsensusFeature& elem : *this)
     {
-      const ConsensusFeature& elem = (*this)[i];
-      for (ConsensusFeature::HandleSetType::const_iterator it = elem.begin(); it != elem.end(); ++it)
+      for (const FeatureHandle& handle : elem)
       {
-        if (!column_description_.contains(it->getMapIndex()))
+        if (!column_description_.contains(handle.getMapIndex()))
         {
           ++stats_wrongMID;
-          ++wrong_ID_count[it->getMapIndex()];
+          ++wrong_ID_count[handle.getMapIndex()];
         }
       }
     }
@@ -715,10 +660,10 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
       {
 OPENMS_THREAD_CRITICAL(LOGSTREAM)
         *stream << "ConsensusMap contains " << stats_wrongMID << " invalid references to maps:\n";
-        for (std::map<Size, Size>::const_iterator it = wrong_ID_count.begin(); it != wrong_ID_count.end(); ++it)
+        for (const auto& [wrong_id, count] : wrong_ID_count)
         {
 OPENMS_THREAD_CRITICAL(LOGSTREAM)
-          *stream << "  wrong id=" << it->first << " (occurred " << it->second << "x)\n";
+          *stream << "  wrong id=" << wrong_id << " (occurred " << count << "x)\n";
         }
 OPENMS_THREAD_CRITICAL(LOGSTREAM)
         *stream << std::endl;
@@ -767,19 +712,15 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
       for (const FeatureHandle& fh : cf.getFeatures())
       {
         UInt64 index = fh.getMapIndex();
-        // GCC-OPT 4.8 does not compile with:  new_feats.emplace(index, fh);
-        // , thus we use:
-        new_feats[index] = BaseFeature(fh);
+        // a later handle with the same map index replaces an earlier one (not emplace(), which would keep the first)
+        new_feats.insert_or_assign(index, BaseFeature(fh));
         min_index = std::min(index, min_index);
       }
 
-      if (iso_analyze)
+      if (iso_analyze && min_index != 0)
       {
-        if (min_index != 0)
-        {
-          throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-            "File seems to have gone through IsobaricAnalyzer, but there was no feature with map index 0 found. Check Input!");
-        }
+        throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "File seems to have gone through IsobaricAnalyzer, but there was no feature with map index 0 found. Check Input!");
       }
 
       // Add PeptideIdentifications to ...
@@ -808,9 +749,9 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
           break;
 
         case SplitMeta::COPY_ALL :
-          for (auto it = new_feats.begin(); it != new_feats.end(); ++it)
+          for (auto& [index, feature] : new_feats)
           {
-            (it->second).MetaInfoInterface::operator=(cf);
+            feature.MetaInfoInterface::operator=(cf);
           }
           break;
 
@@ -825,9 +766,9 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
       }
 
       // Add new Features to corresponding FeatureMap.
-      for (auto it = new_feats.begin(); it != new_feats.end(); ++it)
+      for (auto& [index, feature] : new_feats)
       {
-        fmaps[positionOf(it->first)].emplace_back(std::move(it->second));
+        fmaps[positionOf(index)].emplace_back(std::move(feature));
       }
     }
 

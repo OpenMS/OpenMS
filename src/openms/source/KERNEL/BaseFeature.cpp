@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace std;
 
@@ -20,43 +21,31 @@ namespace OpenMS
     {"no ID", "single ID", "multiple IDs (identical)", "multiple IDs (divergent)"};
 
 
-  BaseFeature::BaseFeature() :
-    RichPeak2D(), quality_(0.0), charge_(0), width_(0)
-  {
-  }
+  BaseFeature::BaseFeature() = default;
 
-  BaseFeature::BaseFeature(const BaseFeature& rhs, UInt64 map_index):
-      RichPeak2D(rhs),
-      quality_(rhs.quality_),
-      charge_(rhs.charge_),
-      width_(rhs.width_),
-      peptides_(rhs.peptides_),
-      primary_id_(rhs.primary_id_),
-      id_matches_(rhs.id_matches_),
-      id_queries_(rhs.id_queries_)
+  BaseFeature::BaseFeature(const BaseFeature& rhs, UInt64 map_index) :
+    BaseFeature(rhs)
   {
-    for (auto& pep : this->peptides_)
+    for (auto& pep : peptides_)
     {
       pep.setMetaValue("map_index", map_index);
     }
   }
 
   BaseFeature::BaseFeature(const RichPeak2D& point) :
-    RichPeak2D(point), quality_(0.0), charge_(0), width_(0)
+    RichPeak2D(point)
   {
   }
 
   BaseFeature::BaseFeature(const FeatureHandle& fh) :
     RichPeak2D(fh),
-    quality_(0.0),
     charge_(fh.getCharge()),
-    width_(fh.getWidth()),
-    peptides_()
+    width_(fh.getWidth())
   {
   }
 
   BaseFeature::BaseFeature(const Peak2D& point) :
-    RichPeak2D(point), quality_(0.0), charge_(0), width_(0)
+    RichPeak2D(point)
   {
   }
 
@@ -139,15 +128,9 @@ namespace OpenMS
     // higher is better), and use it for every comparison. Taking it from the left operand makes
     // the comparator asymmetric as soon as two identifications disagree on isHigherScoreBetter(),
     // and the sort requires a strict weak ordering.
-    bool higher_score_better = true;
-    for (const PeptideIdentification& pep : peptides_)
-    {
-      if (!pep.getHits().empty())
-      {
-        higher_score_better = pep.isHigherScoreBetter();
-        break;
-      }
-    }
+    const auto first_with_hits = std::find_if(peptides_.begin(), peptides_.end(),
+                                              [](const PeptideIdentification& pep) { return !pep.getHits().empty(); });
+    const bool higher_score_better = (first_with_hits == peptides_.end()) || first_with_hits->isHigherScoreBetter();
 
     // Best first: the identification whose first (= best) hit scores best comes first,
     // identifications without hits go last, and ties keep their relative order (stable sort).
@@ -183,13 +166,15 @@ namespace OpenMS
         return AnnotationState::FEATURE_ID_SINGLE;
       }
       std::set<std::string> seqs;
-      for (Size i = 0; i < peptides_.size(); ++i)
+      for (const PeptideIdentification& pep : peptides_)
       {
-        if (!peptides_[i].getHits().empty())
+        const std::vector<PeptideHit>& hits = pep.getHits();
+        if (!hits.empty())
         {
-          PeptideIdentification id_tmp = peptides_[i];
-          id_tmp.sort();  // look at best hit only - requires sorting
-          seqs.insert(id_tmp.getHits()[0].getSequence().toString());
+          // best hit = first hit after PeptideIdentification::sort(), a stable sort with this comparator
+          const auto best = std::min_element(hits.begin(), hits.end(),
+                                             PeptideIdentification::getScoreComparator(pep.isHigherScoreBetter()));
+          seqs.insert(best->getSequence().toString());
         }
       }
       if (seqs.size() == 1)
@@ -200,18 +185,16 @@ namespace OpenMS
       {
         return AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT; // multiple different annotations ... probably bad mapping
       }
-      /*else if (seqs.size()==0)*/
       return AnnotationState::FEATURE_ID_NONE;   // very rare case of empty hits
     }
-    else // consider IDs in new format
+
+    // consider IDs in new format
+    if (id_matches_.size() == 1)
     {
-      if (id_matches_.size() == 1)
-      {
-        return AnnotationState::FEATURE_ID_SINGLE;
-      }
-      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                          "Comparing multiple owning match annotations requires their IdentificationData");
+      return AnnotationState::FEATURE_ID_SINGLE;
     }
+    throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "Comparing multiple owning match annotations requires their IdentificationData");
   }
 
   BaseFeature::AnnotationState BaseFeature::getAnnotationState(const IdentificationData& data) const
@@ -270,7 +253,7 @@ namespace OpenMS
 
   bool BaseFeature::hasPrimaryID() const
   {
-    return bool(primary_id_);
+    return primary_id_.has_value();
   }
 
 

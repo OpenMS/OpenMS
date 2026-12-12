@@ -35,6 +35,11 @@ Using it from CMake (3.24 or newer)
                                                     #   framework of OpenMS (START_TEST, TEST_EQUAL,
                                                     #   ...) for tests of your own classes
 
+  include("${OPENMS_BUILD_SETTINGS_FILE}")         # after find_package(OpenMS): the build settings
+                                                    #   of OpenMS (compiler minimums,
+                                                    #   openms_add_executable_compiler_flags(), ...)
+                                                    #   for projects that compile the way OpenMS does
+
   A version request has to name major and minor version (find_package(OpenMS @OPENMS_VERSION_MAJOR_MINOR@ ...)):
   the package is compatible within one minor version only.
 

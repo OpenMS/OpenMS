@@ -61,23 +61,23 @@ namespace OpenMS
   // =====================================================================
   Param ProSEAlgorithm::fragmentIndexParameters_(bool electron_ions) const
   {
-    Param p = getParameters();
+    // Only the parameters the FragmentIndex defines, with ProSE's values: ProSE defines every one of them in the
+    // same way, except fragmentIndexParametersNotShared(), which are set below (checked in the constructor,
+    // FragmentIndex::checkSharedParameters()). ProSE's other parameters (calibration, rescoring, PeptDeep, ...)
+    // are its own: passed on, each FragmentIndex::setParameters() warned about every one of them as unknown, for
+    // every index built (several per spectrum file).
+    static const Param fragment_index_defaults = FragmentIndex().getDefaults();
+    Param p = fragment_index_defaults;
+    p.updateExisting(getParameters());
+    // The parameters of fragmentIndexParametersNotShared():
     // FragmentIndex has its own boolean 'decoys' flag {true,false}; ProSE's enum
     // value (auto/generate/ignore) would fail its validation. ProSE builds the
     // decoy-augmented database itself, so the FragmentIndex must never generate.
-    p.remove("decoys");
     p.setValue("decoys", "false");
-    p.remove("decoy_method"); // ProSE's own (the decoys of the database it builds)
-    p.remove("decoy_parity_report");
-    // ions:by_activation is resolved by the caller, which knows the spectra. The c and z+1 ions
+    // ProSE's ions:by_activation is resolved by the caller, which knows the spectra. The c and z+1 ions
     // for electron-activated spectra go into a set of their own, which the other spectra are not
     // matched against (see scoreSpectraAgainstIndex_).
-    p.remove("ions:by_activation");
     p.setValue("ions:electron_ions", electron_ions ? "true" : "false");
-    // annotation-only parameters of ProSE (see annotateIonPriors_)
-    p.remove("annotate:self_trained_ion_priors");
-    p.removeAll("annotate:ion_prior_");
-    p.remove("peptide:protein_mapping"); // ProSE's own (FragmentIndex::getProteinOccurrences() serves it)
     return p;
   }
 
@@ -827,7 +827,7 @@ namespace OpenMS
     // window on each side): the configured window is added. The tolerances are query-time parameters of the index
     // (FragmentIndex::updateMembers_()), so the configured ones are set after the build.
     const bool ppm = precursor_mass_tolerance_unit_ == "ppm";
-    const bool offset = calibration_recalibrate_ == "offset";
+    const bool offset = calibration_recalibrate_ == "offset" || calibration_recalibrate_ == "curve"; // (curve: the precursor model is the offset)
     Param pass = params;
     pass.setValue("precursor:mass_tolerance_lower", calibrationPassWindow_(precursor_mass_tolerance_lower_, ppm)
                                                     + (offset ? precursor_mass_tolerance_lower_ : 0.0));
@@ -1422,7 +1422,8 @@ namespace OpenMS
     PeakMap evidence_spectra, query_spectra;
     PeakMap* query_ptr = query_raw_spectrum_ ? &query_spectra : nullptr;
     PeakMap* evidence_ptr = param_.getValue("annotate:local_fragment_evidence").toBool() ? &evidence_spectra : nullptr;
-    preprocessSearchedSpectra_(spectra, "", ion_evidence, evidence_ptr, query_ptr);
+    PeakCharges_ peak_charges; // calibration:recalibrate curve: the correction in place (applyRecalibration_())
+    preprocessSearchedSpectra_(spectra, "", ion_evidence, evidence_ptr, query_ptr, &peak_charges);
 
     // ions:by_activation: the chunk indices hold c and z+1 ions if electron-activated spectra are searched
     const Size n_electron_activated = countElectronActivated_(spectra);
@@ -1474,10 +1475,10 @@ namespace OpenMS
       cal_fi.build(cal_db);
 
       cal = runCalibrationPass_(spectra, cal_fi, cal_db, query_ptr, strategy.have_decoys ? strategy.decoy_string : std::string(),
-                                strategy.is_prefix);
+                                strategy.is_prefix, &peak_charges);
       if (cal.success)
       {
-        applyRecalibration_(cal, spectra, query_ptr, evidence_ptr);
+        applyRecalibration_(cal, spectra, query_ptr, evidence_ptr, &ion_evidence, &peak_charges);
         effective_fragment_tol = cal.fragment_tolerance;
         if (!cal.extreme_bias)
         {

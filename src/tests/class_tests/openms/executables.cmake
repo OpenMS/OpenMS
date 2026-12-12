@@ -70,6 +70,7 @@ set(datastructures_executables_list
   ParamValue_test
   QTCluster_test
   RangeManager_test
+  RegularExpression_test
   StringListUtils_test
   StringManager_test
   StringUtils_test
@@ -142,6 +143,7 @@ set(metadata_executables_list
 
 set(system_executables_list
   BuildInfo_test
+  CurlInit_test
   ExternalProcess_test
   File_test
   Network_test
@@ -154,6 +156,7 @@ set(system_executables_list
   SysInfo_test
   SystemSettings_test
   TempFiles_test
+  UnicodeFileNames_test
   UpdateCheck_test
 )
 
@@ -367,6 +370,7 @@ list(APPEND format_executables_list Arrow_test MSExperimentArrowExport_test Cons
   ParquetFile_test
   ProteinIdentificationArrowIO_test
   FeatureMapArrowIO_test
+  ArrowTableStream_test
   ConsensusMapArrowIO_test
   ModificationDefinitionIO_test
   ArrowSchemaRegistry_test
@@ -582,6 +586,7 @@ set(analysis_executables_list
   FIAMSDataProcessor_test
   FIAMSScheduler_test
   FLASHDeconvAlgorithm_test
+  TopDownIsobaricQuantification_test
   FLASHDeconvHelperStructs_test
   OpenSearchModificationAnalysis_test
   IDBoostGraph_test
@@ -601,6 +606,7 @@ set(analysis_executables_list
   IsobaricQuantitationMethod_test
   IsobaricQuantifier_test
   IsobaricQuantifierStatistics_test
+  IsobaricSpectrumQuantifier_test
   ItraqConstants_test
   ItraqFourPlexQuantitationMethod_test
   ItraqEightPlexQuantitationMethod_test

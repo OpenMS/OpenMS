@@ -12,6 +12,7 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/SVOutStream.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <ostream>
 
@@ -164,7 +165,7 @@ protected:
 
   void readFile_(const std::string& filename, const set<Int>& charges)
   {
-    ifstream input(filename.c_str());
+    ifstream input(to_path(filename));
     std::string line;
     Size line_count(0);
     while (getline(input, line))
@@ -232,7 +233,7 @@ protected:
     }
     else
     {
-      outfile.open(out.c_str());
+      outfile.open(to_path(out));
       output_ = &outfile;
     }
 

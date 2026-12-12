@@ -12,11 +12,6 @@
 
 #include <iostream>
 
-namespace OpenMS
-{
-  class CVMappingRule;
-} // namespace OpenMS
-
 using namespace std;
 
 namespace OpenMS
@@ -27,23 +22,9 @@ namespace OpenMS
 
   CVMappings::~CVMappings() = default;
 
-  CVMappings& CVMappings::operator=(const CVMappings& rhs)
-  {
-    if (this != &rhs)
-    {
-      mapping_rules_ = rhs.mapping_rules_;
-      cv_references_ = rhs.cv_references_;
-      cv_references_vector_ = rhs.cv_references_vector_;
-    }
-    return *this;
-  }
+  CVMappings& CVMappings::operator=(const CVMappings& rhs) = default;
 
-  bool CVMappings::operator==(const CVMappings& rhs) const
-  {
-    return mapping_rules_ == rhs.mapping_rules_ &&
-           cv_references_ == rhs.cv_references_ &&
-           cv_references_vector_ == rhs.cv_references_vector_;
-  }
+  bool CVMappings::operator==(const CVMappings& rhs) const = default;
 
   bool CVMappings::operator!=(const CVMappings& rhs) const
   {
@@ -67,10 +48,10 @@ namespace OpenMS
 
   void CVMappings::setCVReferences(const vector<CVReference>& cv_references)
   {
-    for (vector<CVReference>::const_iterator it = cv_references.begin(); it != cv_references.end(); ++it)
+    for (const CVReference& ref : cv_references)
     {
-      cv_references_[it->getIdentifier()] = *it;
-      cv_references_vector_.push_back(*it);
+      cv_references_.insert_or_assign(ref.getIdentifier(), ref);
+      cv_references_vector_.push_back(ref);
     }
   }
 
@@ -81,12 +62,11 @@ namespace OpenMS
 
   void CVMappings::addCVReference(const CVReference& cv_reference)
   {
-    if (hasCVReference(cv_reference.getIdentifier()))
+    if (!cv_references_.emplace(cv_reference.getIdentifier(), cv_reference).second)
     {
       cerr << "CVMappings: Warning: CV reference with identifier '" << cv_reference.getIdentifier() << "' already existing, ignoring it!" << endl;
       return;
     }
-    cv_references_[cv_reference.getIdentifier()] = cv_reference;
     cv_references_vector_.push_back(cv_reference);
   }
 

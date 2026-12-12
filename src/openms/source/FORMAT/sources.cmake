@@ -136,6 +136,7 @@ list(APPEND sources_list ConsensusMapArrowIO.cpp)
 list(APPEND sources_list ModificationDefinitionIO.cpp)
 list(APPEND sources_list ArrowSchemaRegistry.cpp)
 list(APPEND sources_list ArrowIOHelpers.cpp)
+list(APPEND sources_list ArrowTableStream.cpp)
 list(APPEND sources_list ArrowFileIOHelpers.cpp)
 
 if (WITH_OPENTIMS)

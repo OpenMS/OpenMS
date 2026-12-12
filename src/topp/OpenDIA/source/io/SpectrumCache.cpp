@@ -10,6 +10,7 @@
 
 #include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 #include <OpenMS/METADATA/Precursor.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <condition_variable>
@@ -55,14 +56,14 @@ namespace OpenMS::OpenDIA
   SpectrumCache::SpectrumCache(std::string directory) : directory_(std::move(directory))
   {
     std::error_code ec;
-    if (std::filesystem::exists(directory_, ec)) throw std::runtime_error("SpectrumCache: directory already exists: " + directory_);
-    std::filesystem::create_directories(directory_, ec);
+    if (std::filesystem::exists(to_path(directory_), ec)) throw std::runtime_error("SpectrumCache: directory already exists: " + directory_);
+    std::filesystem::create_directories(to_path(directory_), ec);
     if (ec) throw std::runtime_error("SpectrumCache: cannot create " + directory_ + ": " + ec.message());
-    file_ = (std::filesystem::path(directory_) / "spectra.bin").string();
-    out_ = std::make_unique<std::ofstream>(file_, std::ios::binary | std::ios::trunc);
+    file_ = from_path(to_path(directory_) / "spectra.bin");
+    out_ = std::make_unique<std::ofstream>(to_path(file_), std::ios::binary | std::ios::trunc);
     if (!*out_)
     {
-      std::filesystem::remove_all(directory_, ec);
+      std::filesystem::remove_all(to_path(directory_), ec);
       throw std::runtime_error("SpectrumCache: cannot open " + file_);
     }
   }
@@ -71,7 +72,7 @@ namespace OpenMS::OpenDIA
   {
     out_.reset();
     std::error_code ec;
-    std::filesystem::remove_all(directory_, ec);
+    std::filesystem::remove_all(to_path(directory_), ec);
   }
 
   void SpectrumCache::append(const MSSpectrum& spectrum)
@@ -172,7 +173,7 @@ namespace OpenMS::OpenDIA
     index_.clear();
     precursors_.clear();
     std::error_code ec;
-    std::filesystem::remove(file_, ec);
+    std::filesystem::remove(to_path(file_), ec);
   }
 
   void SpectrumCache::read_(std::ifstream& in, const Entry& entry, MSSpectrum& out) const
@@ -232,7 +233,7 @@ namespace OpenMS::OpenDIA
     for (const auto& e : index_)
       if (std::find(levels.begin(), levels.end(), static_cast<int>(e.level)) != levels.end() && (!keep || keep(e))) selected.push_back(&e);
     consumer.setExpectedSize(selected.size(), 0);
-    std::ifstream in(file_, std::ios::binary);
+    std::ifstream in(to_path(file_), std::ios::binary);
     if (!in) throw std::runtime_error("SpectrumCache: cannot open " + file_);
     if (prefetch == 0)
     {

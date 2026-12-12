@@ -9,6 +9,7 @@
 
 #include <OpenMS/FORMAT/GNPSQuantificationFile.h>
 #include <OpenMS/FORMAT/SVOutStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <iostream>
@@ -33,7 +34,7 @@ namespace OpenMS
                                     Constants::UserParam::IIMN_ANNOTATION_NETWORK_NUMBER};
         
         // initialize SVOutStream with tab separation
-        std::ofstream outstr(output_file.c_str());
+        std::ofstream outstr(to_path(output_file));
         SVOutStream out(outstr, "\t", "_", OpenMS::QuotingMethod::NONE);
         
         // write headers for MAP and CONSENSUS

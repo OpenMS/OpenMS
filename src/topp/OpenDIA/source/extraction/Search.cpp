@@ -109,6 +109,7 @@ namespace OpenMS::OpenDIA
         precursor.is_decoy = query.is_decoy;
         precursor.charge = query.charge;
         precursor.key = static_cast<std::uint32_t>(candidate_index);
+        precursor.rt_window_seconds = query.rt_window_seconds;
         library.precursors.push_back(precursor);
         ids_.emplace_back(query.precursor_id);
       }
@@ -183,7 +184,7 @@ namespace OpenMS::OpenDIA
       const SearchPrecursor& p = library.precursors[static_cast<std::size_t>(c)];
       const std::size_t first = library.fragment_offsets[static_cast<std::size_t>(c)], last = library.fragment_offsets[static_cast<std::size_t>(c) + 1];
       bool ok = last > first && last <= library.fragment_mz.size() && last - first <= max_fragments &&
-                std::isfinite(p.precursor_mz) && p.precursor_mz > 0.0;
+                std::isfinite(p.precursor_mz) && p.precursor_mz > 0.0 && std::isfinite(p.rt_window_seconds) && p.rt_window_seconds >= 0.0;
       for (std::size_t f = first; ok && f < last; ++f)
       {
         const double mz = library.fragment_mz[f];
@@ -195,6 +196,7 @@ namespace OpenMS::OpenDIA
       candidate.precursor_mz = p.precursor_mz;
       candidate.library_rt = p.library_rt;
       candidate.has_library_rt = p.has_library_rt;
+      candidate.rt_window = p.rt_window_seconds > 0.0 ? p.rt_window_seconds : options_.rt_window_seconds;
       candidate.precursor_im = p.precursor_im;
       candidate.has_precursor_im = p.has_precursor_im && std::isfinite(p.precursor_im) && p.precursor_im > 0.0;
       candidate.is_decoy = p.is_decoy;
@@ -203,7 +205,7 @@ namespace OpenMS::OpenDIA
     if (!valid)
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                        "Every search precursor needs a positive m/z and 1 to " + std::to_string(max_fragments) +
+                                        "Every search precursor needs a positive m/z, a finite RT window >= 0 and 1 to " + std::to_string(max_fragments) +
                                           " positive fragment m/z in ascending order (65535 slots less " + std::to_string(ms1_slots) +
                                           " MS1 isotope slots).");
     }
@@ -228,7 +230,7 @@ namespace OpenMS::OpenDIA
     {
       std::vector<std::pair<double, std::size_t>> by_end(count);
       for (std::size_t c = 0; c < count; ++c)
-        by_end[c] = {candidates_[c].has_library_rt ? candidates_[c].library_rt + options_.rt_window_seconds : std::numeric_limits<double>::infinity(), c};
+        by_end[c] = {candidates_[c].has_library_rt ? candidates_[c].library_rt + candidates_[c].rt_window : std::numeric_limits<double>::infinity(), c};
       parallelSort(by_end, [](const auto& lhs, const auto& rhs) { return lhs < rhs; });
       close_order_.resize(count);
       for (std::size_t c = 0; c < count; ++c) close_order_[c] = by_end[c].second;
@@ -471,7 +473,6 @@ namespace OpenMS::OpenDIA
     const std::size_t first_chunk = lane.chunks.size();
     lane.chunks.resize(first_chunk + chunk_count);
     lane.timed_chunks = first_chunk + timed_chunks;
-    const double window = options_.rt_window_seconds;
     for (std::size_t index = 0; index < chunk_count; ++index)
     {
       const bool is_timed = index < timed_chunks;
@@ -495,9 +496,16 @@ namespace OpenMS::OpenDIA
       Chunk& chunk = lane.chunks[first_chunk + index];
       if (is_timed)
       {
-        // Conservative open range (1 ms margin against rounding); the exact window test is per query.
-        chunk.first_rt = candidates_[members[first]].library_rt - window - 1e-3;
-        chunk.last_rt = candidates_[members[last - 1]].library_rt + window + 1e-3;
+        // Conservative open range (1 ms margin against rounding) over the members' own windows; the exact window test
+        // is per query.
+        chunk.first_rt = std::numeric_limits<double>::infinity();
+        chunk.last_rt = -std::numeric_limits<double>::infinity();
+        for (std::size_t m = first; m < last; ++m)
+        {
+          const Candidate& member = candidates_[members[m]];
+          chunk.first_rt = std::min(chunk.first_rt, member.library_rt - member.rt_window - 1e-3);
+          chunk.last_rt = std::max(chunk.last_rt, member.library_rt + member.rt_window + 1e-3);
+        }
       }
       else
       {
@@ -510,6 +518,7 @@ namespace OpenMS::OpenDIA
         const Candidate& candidate = candidates_[c];
         LaneQuery lane_query;
         lane_query.library_rt = candidate.library_rt;
+        lane_query.rt_window = candidate.rt_window;
         lane_query.precursor_im = candidate.precursor_im;
         lane_query.candidate = static_cast<std::uint32_t>(c);
         lane_query.has_library_rt = candidate.has_library_rt;
@@ -520,7 +529,8 @@ namespace OpenMS::OpenDIA
           const std::uint32_t fragments = static_cast<std::uint32_t>(end - begin);
           for (std::uint32_t k2 = 0; k2 < MS1_ISOTOPES; ++k2)
           {
-            const double mz = candidate.precursor_mz + k2 * 1.0033548 / candidate.charge, half = mz * options_.ms1_tolerance_ppm * 1e-6;
+            const double mz = (candidate.precursor_mz * (1.0 + options_.ms1_offset_ppm * 1e-6)) + k2 * 1.0033548 / candidate.charge,
+                             half = mz * options_.ms1_tolerance_ppm * 1e-6;
             lane_query.low_mz = mz - half;
             lane_query.high_mz = mz + half;
             lane_query.slot = fragments + k2;
@@ -540,11 +550,17 @@ namespace OpenMS::OpenDIA
       // The point cursor of a chunk only moves forward, so its queries are walked by lower bound.
       std::stable_sort(chunk.queries.begin(), chunk.queries.end(), [](const LaneQuery& lhs, const LaneQuery& rhs) { return lhs.low_mz < rhs.low_mz; });
     }
+    // Per-precursor RT windows can differ, so first_rt and last_rt need not be monotone over the timed chunks. The
+    // running max of last_rt and the running min of first_rt from the end are.
+    for (std::size_t c = first_chunk; c < lane.timed_chunks; ++c)
+      lane.chunks[c].reach_last_rt = c == first_chunk ? lane.chunks[c].last_rt : std::max(lane.chunks[c - 1].reach_last_rt, lane.chunks[c].last_rt);
+    for (std::size_t c = lane.timed_chunks; c-- > first_chunk;)
+      lane.chunks[c].reach_first_rt =
+        c + 1 == lane.timed_chunks ? lane.chunks[c].first_rt : std::min(lane.chunks[c + 1].reach_first_rt, lane.chunks[c].first_rt);
   }
 
   void StreamSearch::matchChunk_(const GridCell& cell, const Chunk& chunk, std::vector<Match>& matches) const
   {
-    const double window = options_.rt_window_seconds;
     const double tolerance_im = options_.ion_mobility_tolerance_vssc;
     const bool has_peak_im = cell.has_per_peak_im || cell.has_scalar_im;
     const auto points_begin = grid_points_.begin() + static_cast<std::ptrdiff_t>(cell.point_begin);
@@ -570,7 +586,8 @@ namespace OpenMS::OpenDIA
       {
         break;
       }
-      if (query.has_library_rt && std::abs(cell.rt - query.library_rt) > window)
+      // The same inclusive bounds as the candidate's trace range (library RT -+ RT window).
+      if (query.has_library_rt && (cell.rt < query.library_rt - query.rt_window || cell.rt > query.library_rt + query.rt_window))
       {
         continue;
       }
@@ -640,12 +657,14 @@ namespace OpenMS::OpenDIA
       {
         continue;
       }
-      // Timed chunks are ordered by library RT, so both ends of their open ranges are nondecreasing.
+      // A timed chunk with last_rt >= rt lies at or after the first chunk whose running max reaches rt. One with
+      // first_rt <= rt lies before the first chunk whose running min from the end exceeds rt.
       const auto timed_end = lane.chunks.begin() + static_cast<std::ptrdiff_t>(lane.timed_chunks);
-      auto chunk = std::lower_bound(lane.chunks.begin(), timed_end, cell.rt, [](const Chunk& c, double rt) { return c.last_rt < rt; });
-      for (; chunk != timed_end && chunk->first_rt <= cell.rt; ++chunk)
+      auto chunk = std::lower_bound(lane.chunks.begin(), timed_end, cell.rt, [](const Chunk& c, double rt) { return c.reach_last_rt < rt; });
+      for (; chunk != timed_end && chunk->reach_first_rt <= cell.rt; ++chunk)
       {
-        units_.emplace_back(cell_order, static_cast<std::size_t>(chunk - lane.chunks.begin()));
+        if (chunk->first_rt <= cell.rt && cell.rt <= chunk->last_rt)
+          units_.emplace_back(cell_order, static_cast<std::size_t>(chunk - lane.chunks.begin()));
       }
       for (std::size_t c = lane.timed_chunks; c < lane.chunks.size(); ++c)
       {
@@ -727,7 +746,7 @@ namespace OpenMS::OpenDIA
     while (end < close_order_.size())
     {
       const Candidate& candidate = candidates_[close_order_[end]];
-      if (!(candidate.has_library_rt && candidate.library_rt + options_.rt_window_seconds < last_rt))
+      if (!(candidate.has_library_rt && candidate.library_rt + candidate.rt_window < last_rt))
       {
         break;
       }
@@ -911,8 +930,8 @@ namespace OpenMS::OpenDIA
       auto last = lane.cell_rts.end();
       if (candidate.has_library_rt)
       {
-        first = std::lower_bound(lane.cell_rts.begin(), lane.cell_rts.end(), candidate.library_rt - options_.rt_window_seconds);
-        last = std::upper_bound(first, lane.cell_rts.end(), candidate.library_rt + options_.rt_window_seconds);
+        first = std::lower_bound(lane.cell_rts.begin(), lane.cell_rts.end(), candidate.library_rt - candidate.rt_window);
+        last = std::upper_bound(first, lane.cell_rts.end(), candidate.library_rt + candidate.rt_window);
       }
       for (auto it = first; it != last; ++it)
       {

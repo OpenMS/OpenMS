@@ -11,6 +11,27 @@ OpenDIA -in run1.raw run2.raw ... -lib library.pqp [-library:scoring_lib library
 
 The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `calibration`, `extraction`, `scoring`, and `report` TOPP sections. Shared OpenMS options such as `-debug`, `-threads`, `-log`, and `-no_progress` remain at the top level. Resource-heavy and experimental controls are marked advanced and stay out of the normal parameter view, while remaining available in the generated INI and extended help.
 
+### Several runs at the same time
+
+OpenDIA can analyse several runs of one call at the same time. Each run gets an equal share of `-threads`. The results
+do not depend on the number of runs at the same time: each run has its own data and options, and the cross-run reports
+get the runs in input order.
+
+- `-parallel_runs 0` (default): automatic. The cores of the job (its CPU affinity and cgroup quota, at most `-threads`)
+  give one run for each 16 threads. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
+  threads busy, 53 % of 48 and of 96 threads). The largest run (by input size) then runs first and alone. OpenDIA
+  measures its peak memory and the memory that it keeps, and starts only as many runs as the available memory holds.
+  Before each run starts, the available memory must hold one more peak, else the run waits.
+- `-parallel_runs <n>`: at most `n` runs at the same time, without the measurement.
+- The spectrum cache uses one cache for each concurrent run. Make sure that the cache directory has room for the selected number of runs.
+- `-memory_limit <GB>`: the memory for the whole process. Default 0: the smallest of the cgroup memory limit of the job
+  (also on a cgroup above the task), SLURM's memory request and the free system memory. A container can hide the job
+  limits (for example Singularity `--cleanenv`): then only the free memory of the machine is left. Set
+  `-memory_limit` in that case. The `Parallel runs:` log line gives the number, the reason and the source of the
+  memory limit.
+
+A run alone logs as before. Runs beside others print a live start and finish line, while each complete block is printed in dispatch order. OpenMS log lines emitted by the run thread are included in that run's block; messages from unrelated threads remain live console output.
+
 ### Logging
 
 The default `-debug 0` output is a concise run summary. It reports library construction or loading, run progress,
@@ -23,7 +44,7 @@ writing. Use `-debug 1` through
 and scorer diagnostics.
 
 Per run:
-1. **Calibration**, identification-free: library RT to run RT map and tolerance, fragment m/z offset and fitted ppm
+1. **Calibration**, identification-free: library RT to run RT map and tolerance, fragment and precursor m/z offsets and fitted ppm
    tolerance, 1/K0 line, peak-boundary cap. A windowed second pass runs when the whole-run pass finds too few anchors.
    The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
@@ -46,8 +67,19 @@ Per run:
      windows. The scorer is a small network with a decoy-whitened readout and two self-training rounds, then one window
      per precursor, decoy-tail calibrated scores and pooled paired target-decoy q-values.
    - Sibling rescoring: the sibling features are computed from those out-of-fold scores and the network scores again.
-   - Hard-negative GBM rescoring: three cross-fitted histogram gradient boosting rounds on the final features, trained
-     on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors. Its scores and q-values are final.
+   - Hard-negative GBM rescoring: up to five cross-fitted histogram gradient boosting rounds on the final features,
+     trained on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors of each fold. Each fold has
+     its own model, so targets and decoys compete inside each fold (q = (D + 1) / T per fold), not across folds, and the
+     hard decoys are also selected inside each fold. The rounds form one chain with a fixed number of rounds: no round
+     is chosen by its target count, because that would select on the statistic that gives the q-values. Only a
+     degenerate round (no split, no training rows or one held-out score in a fold) stops the chain at the round
+     before. The chain is cross-fitted but not nested: from round 2 on, a fold's model depends on its own decoys
+     through the labels of the other folds.
+     The scores are on the per-fold decoy tail scale (comparable across folds), the q-values come from the competition
+     inside each fold. Both are final.
+     The per-fold q-value has a floor: every q of a fold is at least 1 / T, with T the fold's target pair winners.
+     Thus a fold needs at least 100 target winners before its own targets can reach q ≤ 0.01. Each fold has its own
+     floor. A warning is logged for each fold that has target winners but none at q ≤ 0.01.
 7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed
    q ≤ 0.01. `-report:q` does not change this cut. Then steps 2-6 run again with corrected RTs and a narrower RT
    window (`-calibration:no_rt_refine` skips it, about half the wall time). The second pass adds four claim-competition
@@ -86,7 +118,9 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    rules of step 5. The survey library holds the top 6 fragments (the survey searches them), and
    `<survey library>.fragments.parquet` the next ones up to `-fasta_library:fragments`. Up to
    40,000 calibration panel pairs (charge 2, no variable modification or
-   missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate.
+   missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate. A survey run that
+   fails calibration on this panel is surveyed again with a panel of the same size from the other runs: the pairs with
+   the largest stage-1 co-elution of target or decoy.
 4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and a two-stage candidate
    search, with no extraction or scoring. Stage 1 searches the top 6 fragments of every precursor in the calibrated RT
    tolerance. The pairs of the run are ranked by the larger best stage-1 co-elution of target and decoy. For the top
@@ -103,8 +137,11 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
    OpenDIA pools the statistic. A pair gets the largest statistic of its charge siblings (same target modified
    sequence). It also gets 0.5 × the protein evidence. The protein evidence is the largest mean of the top 3 pair
    statistics over the pair's proteins. The pooling uses only target attributes, so it is symmetric in target and
-   decoy. The K pairs with the largest pooled statistic > 0 are kept (ties by FNV-1a of the target TRAML_ID). The panel
-   pairs are always kept. `K = 0` runs no survey and predicts every pair.
+   decoy. The K pairs with the largest pooled statistic > 0 are kept (ties by FNV-1a of the target TRAML_ID). The
+   calibration panel of the final library is the top pairs of the raw statistic (as many as the survey panel pairs,
+   each member with a finite library RT and at least 5 final fragments, also statistic-0 pairs if too few have
+   evidence). These pairs are always kept. The fixed survey panel is not kept for its own sake.
+   `K = 0` runs no survey and predicts every pair.
 5. **Final library**: the survey library's PeptDeep MS2 (`-fasta_library:instrument` auto: timsTOF for Bruker `.d` and
    `.d.zip`, SciexTOF for `.wiff`, QE otherwise; `-fasta_library:nce` 30) for both members of each kept pair, with no
    second prediction (`K = 0` predicts here, as it has no survey library). b/y ions of ordinal >= 3, fragment charge <= max(1, min(2, z - 1)), m/z in
@@ -260,6 +297,7 @@ the same module directories, with no `OpenDIA` prefix on header or implementatio
 | --- | --- |
 | `workflow/` | `Workflow`, `FastaWorkflow` |
 | `library/` | `Library`, `LibraryParquet` |
+| `library/openswath/` | `OpenSwathFormats` (the OpenSWATH file-format boundary: TSV and PQP reader/writer) |
 | `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `Preparation`, `FastaLibrary` |
 | `io/` | `SpectrumCache`, `PeakMapExport` |
 | `results/` | `Annotations`, `Quantification`, `QpxExport`, `ReportExport` |
@@ -274,7 +312,9 @@ their module directory, so the mirrored layout does not require artificial heade
 
 Library preparation owns separate assay records, pseudo-reverse sequence generation and direct PeptDeep inference.
 `Preparation` composes these into the existing predicted-decoy workflow. It has no analysis-state or file-format
-ownership. The CLI alone adapts PQP records through `TransitionPQPFile`. `FastaLibrary` composes the shared decoy rule
+ownership. `library/openswath/OpenSwathFormats` adapts PQP records through `TransitionPQPFile` and reads OpenSWATH TSV
+libraries. It is the only OpenDIA code that uses OpenSWATH classes (`TransitionTSVFile`, `TransitionPQPFile`,
+`OpenSwathLibraryIDNormalizer`), and its header exposes OpenDIA types only (`no_openswath.cmake`). `FastaLibrary` composes the shared decoy rule
 and direct PeptDeep inference into FASTA candidates and the survey and final Parquet libraries (streamed with
 `ParquetLibraryWriter`); `FastaWorkflow` adds the survey (`RunAnalysis::survey`) and the cache.
 

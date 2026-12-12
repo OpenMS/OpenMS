@@ -10,6 +10,7 @@
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <map>
@@ -295,14 +296,14 @@ namespace OpenMS
       try
       {
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(file, ec)) return false;
-        const auto size = std::filesystem::file_size(file, ec);
+        if (!std::filesystem::is_regular_file(to_path(file), ec)) return false;
+        const auto size = std::filesystem::file_size(to_path(file), ec);
         if (ec || size > uintmax_t(std::numeric_limits<std::streamsize>::max()) || size >= std::string().max_size()) return false;
         const Size n_parts = std::min({max_parts, n_threads, Size(size / min_part_bytes)});
         if (n_parts < 2) return false;
         std::string text;
         {
-          std::ifstream in(file, std::ios::binary);
+          std::ifstream in(to_path(file), std::ios::binary);
           if (!in) return false;
           text.resize(size_t(size));
           if (!in.read(text.data(), std::streamsize(size)) || in.peek() != std::ifstream::traits_type::eof()) return false;
@@ -391,7 +392,7 @@ namespace OpenMS
   std::vector<std::unique_ptr<ResidueModification>> OBODataProvider::loadModifications()
   {
     std::string resolved = File::find(filename_);
-    ifstream is(resolved.c_str());
+    ifstream is(to_path(resolved));
     if (!is)
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, resolved);

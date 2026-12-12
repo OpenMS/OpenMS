@@ -232,6 +232,40 @@ START_SECTION((void searchModificationsByDiffMonoMass(std::vector<std::string>& 
 }
 END_SECTION
 
+START_SECTION((void searchModificationsByDiffMonoMassSorted(std::vector<const ResidueModification*>& mods, double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec) const))
+{
+  vector<const ResidueModification*> sorted, in_db_order;
+  ptr->searchModificationsByDiffMonoMassSorted(sorted, 42.0, 0.5, "", ResidueModification::N_TERM);
+  ptr->searchModificationsByDiffMonoMass(in_db_order, 42.0, 0.5, "", ResidueModification::N_TERM);
+  TEST_EQUAL(sorted.size(), in_db_order.size())
+  TEST_EQUAL(sorted.size() > 1, true)
+  for (Size i = 1; i < sorted.size(); ++i)
+  {
+    const double prev = fabs(sorted[i - 1]->getDiffMonoMass() - 42.0);
+    const double curr = fabs(sorted[i]->getDiffMonoMass() - 42.0);
+    TEST_EQUAL(prev <= curr, true)
+    if (prev == curr) // equal mass errors keep their DB order
+    {
+      TEST_EQUAL(find(in_db_order.begin(), in_db_order.end(), sorted[i - 1]) < find(in_db_order.begin(), in_db_order.end(), sorted[i]), true)
+    }
+  }
+}
+END_SECTION
+
+START_SECTION((void searchModificationsByDiffMonoMassSorted(std::vector<std::string>& mods, double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec) const))
+{
+  vector<const ResidueModification*> sorted;
+  vector<std::string> ids;
+  ptr->searchModificationsByDiffMonoMassSorted(sorted, 42.0, 0.5, "", ResidueModification::N_TERM);
+  ptr->searchModificationsByDiffMonoMassSorted(ids, 42.0, 0.5, "", ResidueModification::N_TERM);
+  TEST_EQUAL(ids.size(), sorted.size())
+  for (Size i = 0; i < ids.size(); ++i)
+  {
+    TEST_EQUAL(ids[i], sorted[i]->getFullId())
+  }
+}
+END_SECTION
+
 START_SECTION((const ResidueModification* getBestModificationByDiffMonoMass(double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec) const))
 {
   TEST_EQUAL(ptr->getBestModificationByDiffMonoMass(15.994915, 0.001, "M", ResidueModification::ANYWHERE)->getFullId(), "Oxidation (M)")
@@ -246,6 +280,26 @@ START_SECTION((const ResidueModification* getBestModificationByDiffMonoMass(doub
   best = ptr->getBestModificationByDiffMonoMass(0.0, 0.001, "T", ResidueModification::ANYWHERE);
   TEST_EQUAL(best == nullptr, false)
   TEST_REAL_SIMILAR(best->getDiffMonoMass(), 0.0)
+
+  auto bestId = [](double mass, double max_error, const std::string& residue, ResidueModification::TermSpecificity term_spec)
+  {
+    const ResidueModification* mod = ModificationsDB::getInstance()->getBestModificationByDiffMonoMass(mass, max_error, residue, term_spec);
+    return mod == nullptr ? std::string() : mod->getFullId();
+  };
+  // UniMod entries with a terminal site at position "Anywhere" (here the C-terminal site of 'Methyl:2H(3)') are
+  // terminal modifications; they used to be read as modifications of any residue ('Methyl:2H(3) (X)') and were
+  // returned for every residue:
+  TEST_EQUAL(bestId(17.03448, 0.005, "D", ResidueModification::ANYWHERE), "Methyl:2H(3) (D)")
+  TEST_EQUAL(bestId(17.03448, 0.005, "M", ResidueModification::ANYWHERE), "")
+  TEST_EQUAL(bestId(17.03448, 0.005, "", ResidueModification::C_TERM), "Methyl:2H(3) (C-term)")
+  // UniMod's fragment-ion records (here 'z-type-ion', Any N-term, -17.026549) are not modifications and are not
+  // read, so this terminal mass delta still matches nothing on A:
+  TEST_EQUAL(bestId(-17.026549, 0.002, "A", ResidueModification::N_TERM), "")
+  TEST_EQUAL(ptr->has("z-type-ion"), false)
+  // the legacy custom 'Methyl:2H(2)13C' has the composition of UniMod's 'Methyl:13C(1)2H(2)' (K, N-term); there,
+  // mass-based lookups return the UniMod entry, which is loaded first:
+  TEST_EQUAL(bestId(17.031558, 0.001, "", ResidueModification::N_TERM), "Methyl:13C(1)2H(2) (N-term)")
+  TEST_EQUAL(bestId(17.031558, 0.001, "K", ResidueModification::ANYWHERE), "Methyl:13C(1)2H(2) (K)")
 }
 END_SECTION
 
@@ -291,6 +345,9 @@ START_SECTION((Size findModificationIndex(const std::string& mod_name) const))
   Size index = numeric_limits<Size>::max();
   index = ptr->findModificationIndex("Phospho (T)");
   TEST_NOT_EQUAL(index, numeric_limits<Size>::max());
+  TEST_EQUAL(ptr->getModification(index)->getFullId(), "Phospho (T)")
+  TEST_EXCEPTION(Exception::ElementNotFound, ptr->findModificationIndex("MISSING"))
+  TEST_EXCEPTION(Exception::ElementNotFound, ptr->findModificationIndex("Phospho")) // Id shared by several sites
 }
 END_SECTION
 
@@ -480,6 +537,22 @@ START_SECTION([EXTRA] registerDefinition - one name on two residues is two entri
   TEST_EQUAL(seq.toString(), "PEPTK(TestDef:TwoSites)IDY(TestDef:TwoSites)E")
   TEST_TRUE(AASequence::fromString(seq.toString()) == seq)
   TEST_REAL_SIMILAR(seq.getMonoWeight(), AASequence::fromString("PEPTKIDYE").getMonoWeight() + 2.0 * delta)
+}
+END_SECTION
+
+// adds an entry to the singleton, so keep it last
+START_SECTION((const ResidueModification* addModification(const ResidueModification& new_mod) const))
+{
+  ResidueModification m;
+  m.setFullId("TestCopyAdd (A)");
+  const Size n_before = ptr->getNumberOfModifications();
+  const ResidueModification* stored = ptr->addModification(m);
+  TEST_NOT_EQUAL(stored, &m)
+  TEST_EQUAL(stored->getFullId(), "TestCopyAdd (A)")
+  TEST_EQUAL(ptr->getNumberOfModifications(), n_before + 1)
+  TEST_EQUAL(ptr->addModification(m), stored) // duplicate FullId: existing entry, nothing added
+  TEST_EQUAL(ptr->getNumberOfModifications(), n_before + 1)
+  TEST_EQUAL(ptr->findModificationIndex("TestCopyAdd (A)"), n_before)
 }
 END_SECTION
 

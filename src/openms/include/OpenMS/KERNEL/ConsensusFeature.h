@@ -91,15 +91,11 @@ public:
     /// slim struct to feed the need for systematically storing of ratios.
     struct Ratio
     {
-      Ratio()
-      {
-      }
+      Ratio() = default;
 
       Ratio(const Ratio& rhs) = default;
 
-      virtual ~Ratio()
-      {
-      }
+      virtual ~Ratio() = default;
 
       Ratio& operator=(const Ratio& rhs) = default;
 
@@ -309,8 +305,6 @@ private:
 
     HandleSetType handles_;
     std::vector<Ratio> ratios_;
-
-
   };
 
   ///Print the contents of a ConsensusFeature to a stream

@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/OMSSACSVFile.h>
 
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 
@@ -23,7 +24,7 @@ namespace OpenMS
 
   void OMSSACSVFile::load(const std::string & filename, ProteinIdentification & /* protein_identification */, PeptideIdentificationList & id_data) const
   {
-    ifstream is(filename.c_str());
+    ifstream is(to_path(filename));
     if (!is)
     {
       if (!File::exists(filename))

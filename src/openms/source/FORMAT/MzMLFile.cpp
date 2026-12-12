@@ -21,6 +21,7 @@
 #include <OpenMS/FORMAT/HANDLERS/IndexedMzMLDecoder.h>
 #include <OpenMS/FORMAT/FileNameUtils.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <fstream>
@@ -97,7 +98,7 @@ namespace OpenMS
     // Split the document: everything before the first spectrum is the header (prolog, mzML/run metadata and the
     // spectrumList start tag); each chunk is header + a contiguous run of <spectrum> elements + closing tags, so a
     // normal MzMLHandler parses metadata and peaks exactly as in the serial load.
-    std::ifstream in(filename, std::ios::binary);
+    std::ifstream in(to_path(filename), std::ios::binary);
     const std::streamoff first = spectrum_offsets.front().second;
     const std::string header = readRange(in, 0, first);
     const bool wrapped = header.find("<indexedmzML") != std::string::npos;
@@ -144,7 +145,7 @@ namespace OpenMS
     startProgress(0, parts.size(), "loading mzML");
     #pragma omp parallel num_threads(std::min<int>(threads, static_cast<int>(parts.size())))
     {
-      std::ifstream part_in(filename, std::ios::binary);
+      std::ifstream part_in(to_path(filename), std::ios::binary);
       // One buffer per thread, reused across chunks: freeing large buffers in a process with many threads
       // costs a TLB shootdown on every core, which dominated with several concurrent loads.
       std::string buffer;

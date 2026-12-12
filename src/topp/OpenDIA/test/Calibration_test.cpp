@@ -36,6 +36,22 @@ namespace
     }
   }
 
+  /// Uniform and normal draws from the raw std::mt19937 output, which the C++ standard fixes. The standard library
+  /// distributions are implementation-defined (libc++ and libstdc++ give other values), and std::normal_distribution
+  /// keeps a cached variate that a second engine would read. With this source, simulate() gives the same run on every
+  /// platform, and the MS1 stream does not change the MS2 stream.
+  struct PortableRandom
+  {
+    explicit PortableRandom(unsigned seed) : engine(seed) {}
+    double uniform() { return (static_cast<double>(engine()) + 0.5) / 4294967296.0; }
+    double normal()
+    {
+      const double u1 = uniform(), u2 = uniform();
+      return std::sqrt(-2.0 * std::log(u1)) * std::cos(6.283185307179586 * u2);
+    }
+    std::mt19937 engine;
+  };
+
   // Known truth: run RT = 300 + 5 x library RT + 0.02 x library RT^2 (s), fragments +4 ppm, 1/K0 +0.02.
   double trueRT(double library_rt) { return 300.0 + 5.0 * library_rt + 0.02 * library_rt * library_rt; }
   constexpr double PPM_SHIFT = 4.0;
@@ -44,14 +60,22 @@ namespace
   /// A synthetic run: @p pairs target-decoy pairs (80 % of the targets present), run RT = trueRT + N(0, rt_scatter_s),
   /// Gaussian peaks of sigma 4 s, fragment intensities x @p signal_scale over @p interference random peaks per spectrum
   /// (intensity up to 50). Spectra every second from 250 to 1050 s.
-  OpenDIA::CalibrationResult simulate(std::size_t pairs, double rt_scatter_s, double signal_scale, int interference, unsigned seed)
+  /// MS1 (with_ms1): per present target, its precursor at library m/z x (1 + N(ms1_offset, ms1_sigma) x 1e-6), intensity
+  /// 1000 x a log-normal factor per target x the peak shape; and per target and spectrum ms1_background peaks uniform
+  /// within +-30 ppm of its m/z, intensity up to 300 (so weak precursors lose the strongest-centroid test at times).
+  struct Ms1Simulation
   {
-    std::mt19937 rng(seed);
-    std::uniform_real_distribution<double> uniform(0.0, 1.0);
-    std::normal_distribution<double> noise(0.0, 1.0);
+    double offset = 3.0, sigma = 1.5;
+    int background = 0;
+  };
+  OpenDIA::CalibrationResult simulate(std::size_t pairs, double rt_scatter_s, double signal_scale, int interference, unsigned seed,
+                                      bool with_ms1 = false, Ms1Simulation ms1_sim = {})
+  {
+    PortableRandom rng(seed);
+    PortableRandom ms1_rng(seed + 1000); // MS1 draws: the MS2 values stay those of the run without MS1
     struct Target
     {
-      double library_rt, run_rt, precursor_mz;
+      double library_rt, run_rt, precursor_mz, ms1_scale;
       std::array<double, 6> fragments, intensities;
       bool present;
     };
@@ -62,12 +86,13 @@ namespace
     {
       Target t;
       t.library_rt = 100.0 * static_cast<double>(p) / pairs;
-      t.run_rt = trueRT(t.library_rt) + rt_scatter_s * noise(rng);
-      t.precursor_mz = 450.0 + 100.0 * uniform(rng);
+      t.run_rt = trueRT(t.library_rt) + rt_scatter_s * rng.normal();
+      t.precursor_mz = 450.0 + 100.0 * rng.uniform();
       t.present = p % 5 != 0;
+      t.ms1_scale = std::exp(1.2 * ms1_rng.normal());
       for (std::size_t f = 0; f < 6; ++f)
       {
-        t.fragments[f] = 200.0 + 700.0 * uniform(rng);
+        t.fragments[f] = 200.0 + 700.0 * rng.uniform();
         t.intensities[f] = 100.0 * (6.0 - static_cast<double>(f));
       }
       targets.push_back(t);
@@ -112,13 +137,38 @@ namespace
         if (shape < 1e-3) continue;
         for (std::size_t f = 0; f < 6; ++f)
         {
-          spectrum.emplace_back(t.fragments[f] * (1.0 + (PPM_SHIFT + noise(rng)) * 1e-6),
-                                static_cast<float>(signal_scale * t.intensities[f] * shape * (1.0 + 0.05 * noise(rng))));
+          const double intensity = signal_scale * t.intensities[f] * shape * (1.0 + 0.05 * rng.normal());
+          spectrum.emplace_back(t.fragments[f] * (1.0 + (PPM_SHIFT + rng.normal()) * 1e-6), static_cast<float>(intensity));
         }
       }
-      for (int k = 0; k < interference; ++k) spectrum.emplace_back(200.0 + 710.0 * uniform(rng), static_cast<float>(50.0 * uniform(rng)));
+      for (int k = 0; k < interference; ++k)
+      {
+        const float intensity = static_cast<float>(50.0 * rng.uniform());
+        spectrum.emplace_back(200.0 + 710.0 * rng.uniform(), intensity);
+      }
       spectrum.sortByPosition();
       collector.consumeSpectrum(spectrum);
+      if (with_ms1)
+      {
+        MSSpectrum ms1;
+        ms1.setMSLevel(1);
+        ms1.setRT(rt);
+        for (const auto& t : targets)
+        {
+          if (!t.present) continue;
+          const double shape = std::exp(-0.5 * std::pow((rt - t.run_rt) / 4.0, 2));
+          if (shape >= 1e-3)
+            ms1.emplace_back(t.precursor_mz * (1.0 + (ms1_sim.offset + ms1_sim.sigma * ms1_rng.normal()) * 1e-6), static_cast<float>(1000.0 * t.ms1_scale * shape));
+        }
+        for (const auto& t : targets)
+          for (int k = 0; k < ms1_sim.background; ++k)
+          {
+            const float intensity = static_cast<float>(300.0 * ms1_rng.uniform());
+            ms1.emplace_back(t.precursor_mz * (1.0 + 60.0 * (ms1_rng.uniform() - 0.5) * 1e-6), intensity);
+          }
+        ms1.sortByPosition();
+        collector.consumeSpectrum(ms1);
+      }
     }
     return collector.calibrate();
   }
@@ -135,6 +185,49 @@ int main()
       require(std::fabs(r.runRT(library_rt) - trueRT(library_rt)) < 10.0, "low signal: RT map at " + std::to_string(library_rt));
     require(r.anchor_targets >= 100 && r.anchor_decoys * 10 <= r.anchor_targets,
             "low signal: anchors " + std::to_string(r.anchor_targets) + " decoys " + std::to_string(r.anchor_decoys));
+  }
+  {
+    // Precursor mass model without MS1 background: the fit has no background, the half width is the window edge.
+    const auto r = simulate(400, 5.0, 1.0, 400, 2, true);
+    require(r.has_ms1, "synthetic MS1 model is available");
+    require(std::fabs(r.ms1_offset_ppm - 3.0) < 0.5, "synthetic MS1 offset " + std::to_string(r.ms1_offset_ppm));
+    require(r.ms1_points == [&] { std::size_t n = 0; for (const auto& m : r.members) n += m.ms1_ppm.size(); return n; }(), "synthetic MS1 point count");
+    std::cout << "Synthetic MS1 fit: offset=" << r.ms1_offset_ppm << " sigma=" << r.ms1_sigma_ppm << " tolerance=" << r.ms1_tolerance_ppm << " points=" << r.ms1_points << '\n';
+    // JSON round trip: the search reads the precursor mass model back from the JSON.
+    std::ostringstream json;
+    OpenDIA::writeCalibrationJSON(r, OpenDIA::CalibrationOptions{}, json);
+    std::istringstream in(json.str());
+    const OpenDIA::CalibrationRT read = OpenDIA::readCalibrationRT(in, "ms1");
+    const auto near = [](double a, double b) { return std::fabs(a - b) <= 1e-6 * std::max(1.0, std::fabs(b)); };
+    require(read.has_ms1 && near(read.ms1_offset_ppm, r.ms1_offset_ppm) && near(read.ms1_tolerance_ppm, r.ms1_tolerance_ppm) &&
+            read.ms1_points == r.ms1_points && read.ms1_window_limited == r.ms1_window_limited, "JSON round trip of the precursor mass model");
+    require(near(read.ms1Tolerance(), r.ms1_tolerance_ppm) && near(read.ms1Offset(), r.ms1_offset_ppm), "the search uses the model");
+  }
+  {
+    // With MS1 background the half width is where the signal density meets the background density. The signal is one
+    // Gaussian (sigma 2 ppm); the background is uniform over the +-search_ppm measurement window.
+    const double sigma = 2.0, window = 2.0 * OpenDIA::CalibrationOptions{}.search_ppm;
+    for (const double offset : {0.0, 3.0})
+    {
+      const auto r = simulate(400, 5.0, 1.0, 400, 3, true, {offset, sigma, 2});
+      const double b = r.ms1_fit.background_share;
+      const double expected = sigma * std::sqrt(2.0 * std::log((1.0 - b) * window / (b * sigma * std::sqrt(2.0 * 3.141592653589793))));
+      std::cout << "Synthetic MS1 fit with background: true offset=" << offset << " offset=" << r.ms1_offset_ppm << " tolerance=" << r.ms1_tolerance_ppm
+                << " background_share=" << b << " expected tolerance=" << expected << " points=" << r.ms1_points << '\n';
+      require(r.has_ms1 && std::fabs(r.ms1_offset_ppm - offset) < 0.5, "MS1 offset with background " + std::to_string(r.ms1_offset_ppm));
+      require(b > 0.02 && b < 0.6, "MS1 background share " + std::to_string(b));
+      // The expected value is the crossing of one Gaussian with the true sigma. fitMassTolerance_ fits two Gaussians, and
+      // the second can absorb background near the centre, which moves the crossing out: in a Monte Carlo of 1000 random
+      // streams per offset (review of #11072), the fitted half width was 0.93 to 1.64 x this value (99th percentile 1.36),
+      // never below 2.7 sigma.
+      require(r.ms1_tolerance_ppm > 0.8 * expected && r.ms1_tolerance_ppm < 1.7 * expected && r.ms1_tolerance_ppm >= 2.5 * sigma,
+              "MS1 tolerance " + std::to_string(r.ms1_tolerance_ppm) + " vs the signal-background crossing " + std::to_string(expected));
+      require(!r.ms1_window_limited, "MS1 window not limited at offset " + std::to_string(offset));
+    }
+    // An offset of 12 ppm: the edge of the +-15 ppm measurement window sets the half width, and the result says so.
+    const auto far = simulate(400, 5.0, 1.0, 400, 3, true, {12.0, sigma, 2});
+    std::cout << "Synthetic MS1 fit at 12 ppm: offset=" << far.ms1_offset_ppm << " tolerance=" << far.ms1_tolerance_ppm << '\n';
+    require(far.has_ms1 && far.ms1_window_limited, "MS1 window limited at 12 ppm");
   }
   // Wide RT scatter: run RT = trueRT + N(0, sigma). The pooled map's excess width and the final RT spread recover sigma
   // (before, the stage-3 window came from a spread truncated by the stage-1 window).
@@ -488,6 +581,9 @@ int main()
     std::istringstream one(file("[59.5]", "[99.4]"));
     const OpenDIA::CalibrationRT read = OpenDIA::readCalibrationRT(one, "single knot");
     require(read.map.library_rt.size() == 1 && std::fabs(read.map(10.0) - 99.4) < 1e-9, "single-knot RT map reads back");
+    require(!read.has_ms1, "a file without a precursor mass model reads without one");
+    require(read.ms1Tolerance() == OpenDIA::CalibrationRT::FALLBACK_MS1_PPM && read.ms1Offset() == 0.0,
+            "without a precursor mass model the MS1 evidence uses the library m/z and the fallback width");
     const std::vector<std::pair<std::string, std::string>> bad_knots{{"[]", "[]"}, {"[1.0]", "[1.0,2.0]"}};
     for (const auto& [kx, ky] : bad_knots)
     {
@@ -522,7 +618,11 @@ int main()
   }
 
   // Windowed second pass: collect only inside +-60 s of a supplied stage-1 map, skip stages 1 and 2.
+  // MS1 spectra too: a member's MS1 entries then start at its window (ms1_first > 0). Each MS1 spectrum has the
+  // precursor at +3 ppm and 2 weaker background peaks per target within +-15 ppm, so MS1 entries read away from the
+  // apex would lose the offset. Every 10th RT has a second, stronger MS1 spectrum at the same RT (the merge branch).
   {
+    constexpr double MS1_SHIFT = 3.0;
     OpenDIA::CalibrationWindow window;
     for (double library_rt = 0.0; library_rt <= 100.0; library_rt += 2.0)
     {
@@ -536,6 +636,8 @@ int main()
     window.peak_fwhm_s = result.peak_fwhm_s;
     OpenDIA::CalibrationCollector windowed(library, traml_ids, options, window);
     std::mt19937 rng2(11);
+    PortableRandom ms1_rng(12);
+    std::size_t ms1_index = 0;
     for (double rt = run_start; rt <= run_end; rt += 1.0)
     {
       MSSpectrum spectrum;
@@ -564,9 +666,48 @@ int main()
       }
       spectrum.sortByPosition();
       windowed.consumeSpectrum(spectrum);
+      for (int copy = 0; copy < (ms1_index % 10 == 0 ? 2 : 1); ++copy)
+      {
+        MSSpectrum ms1;
+        ms1.setMSLevel(1);
+        ms1.setRT(rt);
+        for (const auto& t : truth)
+        {
+          const double shape = std::exp(-0.5 * std::pow((rt - t.run_rt) / 4.0, 2));
+          if (t.present && shape >= 1e-3)
+          {
+            const double ppm = MS1_SHIFT + 0.5 * ms1_rng.normal();
+            ms1.emplace_back(t.precursor_mz * (1.0 + ppm * 1e-6), static_cast<float>((copy + 1) * 1000.0 * shape));
+          }
+          for (int k = 0; k < 2; ++k)
+          {
+            const double where = ms1_rng.uniform(), height = ms1_rng.uniform();
+            ms1.emplace_back(t.precursor_mz * (1.0 + 30.0 * (where - 0.5) * 1e-6), static_cast<float>(100.0 * height));
+          }
+        }
+        ms1.sortByPosition();
+        windowed.consumeSpectrum(ms1);
+      }
+      ++ms1_index;
     }
     const auto windowed_result = windowed.calibrate();
     require(windowed_result.windowed, "windowed flag");
+    require(windowed_result.has_ms1 && std::fabs(windowed_result.ms1_offset_ppm - MS1_SHIFT) < 0.5,
+            "windowed MS1 offset " + std::to_string(windowed_result.ms1_offset_ppm));
+    {
+      // Every MS1 point is the precursor at the apex (+-1 spectrum), not background: with a wrong ms1_first, most points
+      // come from spectra away from the apex (a 30-spectrum shift gave 195 of 720 near the offset).
+      std::size_t points = 0, near = 0;
+      for (const auto& m : windowed_result.members)
+        for (const float ppm : m.ms1_ppm)
+        {
+          ++points;
+          near += std::fabs(ppm - MS1_SHIFT) < 2.0;
+        }
+      require(windowed_result.ms1_points == points, "windowed MS1 point count");
+      require(points > 0 && near >= 0.95 * static_cast<double>(points),
+              "windowed MS1 points at the apex: " + std::to_string(near) + " of " + std::to_string(points));
+    }
     require(windowed_result.anchor_targets >= 150, "windowed anchor count " + std::to_string(windowed_result.anchor_targets));
     require(windowed_result.anchor_decoys <= 3, "windowed decoy anchors " + std::to_string(windowed_result.anchor_decoys));
     for (double library_rt : {10.0, 50.0, 90.0})

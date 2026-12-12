@@ -12,6 +12,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <cassert>
 #include <fstream>
@@ -90,7 +91,7 @@ namespace OpenMS
     std::vector<double> & swath_prec_lower_,
     std::vector<double> & swath_prec_upper_ )
   {
-    std::ifstream data(filename.c_str());
+    std::ifstream data(to_path(filename));
     if (!data)
     {
       throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

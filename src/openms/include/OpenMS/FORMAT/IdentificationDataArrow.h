@@ -11,6 +11,8 @@
 #include <map>
 #include <memory>
 
+struct ArrowArrayStream;
+
 namespace arrow
 {
 class RecordBatchReader;
@@ -71,5 +73,9 @@ public:
   static PatchResult applyPatch(IdentificationData& data, const arrow::Table& patch, const PatchOptions& options);
   /// The same for a stream of record batches (e.g. from the Arrow C stream interface); the batches are read first.
   static PatchResult applyPatch(IdentificationData& data, arrow::RecordBatchReader& patch, const PatchOptions& options);
+  /// The same for an Arrow C stream (e.g. from another Arrow runtime such as pyarrow, pandas or polars). The stream is
+  /// consumed (not its storage), also when the patch is rejected.
+  /// @throw Exception::ConversionError if the stream is already consumed or cannot be read
+  static PatchResult applyPatch(IdentificationData& data, ::ArrowArrayStream* patch, const PatchOptions& options);
 };
 } // namespace OpenMS

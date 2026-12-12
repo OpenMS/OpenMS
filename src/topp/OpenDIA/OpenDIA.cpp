@@ -7,20 +7,26 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
+#include <workflow/CrossRunRT.h>
+#include <workflow/RunPool.h>
+#include <workflow/RunLog.h>
 #include <scoring/Scorer.h>
 #include <workflow/FastaWorkflow.h>
+#include <library/openswath/OpenSwathFormats.h>
 #include <library/preparation/Preparation.h>
 #include <results/Annotations.h>
 #include <results/QpxExport.h>
 #include <results/ReportExport.h>
+#include <ipf/Report.h>
 
-#include <OpenMS/ANALYSIS/OPENSWATH/TransitionPQPFile.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/ParamXMLFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
@@ -29,9 +35,14 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -41,105 +52,6 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
-
-  // The PQP reader/writer is the only preparation boundary using external assay records.
-  template <typename To, typename From>
-  void moveCompoundMetadata(To& to, From& from)
-  {
-    to.id = std::move(from.id);
-    to.sequence = std::move(from.sequence);
-    to.charge = from.charge;
-    to.rt = from.rt;
-    to.rt_start = from.rt_start;
-    to.rt_end = from.rt_end;
-    to.drift_time = from.drift_time;
-    to.protein_refs = std::move(from.protein_refs);
-    to.peptide_group_label = std::move(from.peptide_group_label);
-    to.gene_name = std::move(from.gene_name);
-    to.sum_formula = std::move(from.sum_formula);
-    to.compound_name = std::move(from.compound_name);
-    to.label_type = std::move(from.label_type);
-    to.smiles = std::move(from.smiles);
-    to.adducts = std::move(from.adducts);
-    to.modifications.reserve(from.modifications.size());
-    for (const auto& mod : from.modifications) to.modifications.push_back({mod.location, mod.unimod_id});
-  }
-
-  template <typename To, typename From>
-  void moveTransitionMetadata(To& to, From& from)
-  {
-    to.transition_name = std::move(from.transition_name);
-    to.peptide_ref = std::move(from.peptide_ref);
-    to.library_intensity = from.library_intensity;
-    to.product_mz = from.product_mz;
-    to.precursor_mz = from.precursor_mz;
-    to.precursor_im = from.precursor_im;
-    to.fragment_charge = from.fragment_charge;
-    to.fragment_nr = from.fragment_nr;
-    to.peptidoforms = std::move(from.peptidoforms);
-  }
-
-  Preparation::Assays fromPQP(OpenSwath::LightTargetedExperiment&& source)
-  {
-    Preparation::Assays result;
-    result.compounds.reserve(source.compounds.size());
-    result.transitions.reserve(source.transitions.size());
-    result.proteins.reserve(source.proteins.size());
-    for (auto& c : source.compounds)
-    {
-      Preparation::Compound compound;
-      moveCompoundMetadata(compound, c);
-      result.compounds.push_back(std::move(compound));
-    }
-    for (auto& t : source.transitions)
-    {
-      Preparation::Transition transition;
-      moveTransitionMetadata(transition, t);
-      transition.fragment_type = t.getFragmentType();
-      transition.decoy = t.getDecoy();
-      transition.detecting = t.isDetectingTransition();
-      transition.quantifying = t.isQuantifyingTransition();
-      transition.identifying = t.isIdentifyingTransition();
-      result.transitions.push_back(std::move(transition));
-    }
-    for (auto& p : source.proteins)
-      result.proteins.push_back({std::move(p.id), std::move(p.sequence), std::move(p.uniprot_id)});
-    return result;
-  }
-
-  OpenSwath::LightTargetedExperiment toPQP(Preparation::Assays&& source)
-  {
-    OpenSwath::LightTargetedExperiment result;
-    result.compounds.reserve(source.compounds.size());
-    result.transitions.reserve(source.transitions.size());
-    result.proteins.reserve(source.proteins.size());
-    for (auto& c : source.compounds)
-    {
-      OpenSwath::LightCompound compound;
-      moveCompoundMetadata(compound, c);
-      result.compounds.push_back(std::move(compound));
-    }
-    for (auto& t : source.transitions)
-    {
-      OpenSwath::LightTransition transition;
-      moveTransitionMetadata(transition, t);
-      transition.setFragmentType(t.fragment_type);
-      transition.setDecoy(t.decoy);
-      transition.setDetectingTransition(t.detecting);
-      transition.setQuantifyingTransition(t.quantifying);
-      transition.setIdentifyingTransition(t.identifying);
-      result.transitions.push_back(std::move(transition));
-    }
-    for (auto& p : source.proteins)
-    {
-      OpenSwath::LightProtein protein;
-      protein.id = std::move(p.id);
-      protein.sequence = std::move(p.sequence);
-      protein.uniprot_id = std::move(p.uniprot_id);
-      result.proteins.push_back(std::move(protein));
-    }
-    return result;
-  }
 }
 
 /**
@@ -157,8 +69,9 @@ namespace
     <li><b>Read the run and library.</b> Input spectra are read from supported DIA formats, and the library is loaded
         from PQP or OpenDIA Parquet. With @p -fasta, one fixed target-decoy library is prepared once and reused for
         every input run.</li>
-    <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a fixed panel of target-decoy pairs to
-        estimate the retention-time mapping, fragment m/z offset and tolerance, ion-mobility mapping when available,
+    <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a panel of target-decoy pairs (with @p -fasta: the pairs with the
+        best survey evidence) to
+        estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
         and peak-boundary limits. The fitted values are written to a per-run calibration JSON sidecar.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
         are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
@@ -172,6 +85,14 @@ namespace
         sequence-composition RT
         correction is fitted from the run's own results. Search, evidence extraction and scoring are then repeated with
         corrected RTs and a narrower RT window. Use @p -calibration:no_rt_refine to skip this optional second pass.</li>
+    <li><b>Align runs (two or more runs).</b> After every run is analysed, run-to-run RT maps are fitted on the
+        precursors confident (run q <= 0.01) in both runs. A precursor (target or decoy) confident in another run is
+        searched again in this run around its mapped apex RT, in a window sized from the runs and the number of runs
+        that identified it. A pair member without a mapped apex of its own is searched in its partner's window. Search,
+        evidence extraction and scoring are then repeated for each run that has a fitted map and precursors to transfer;
+        the other runs keep their result, as does a run whose new search cannot be scored. A
+        transferred target is accepted at a fixed q <= 0.01, independent of @p -report:q. Use
+        @p -calibration:no_cross_run_rt to skip this pass.</li>
     <li><b>Infer peptides and proteins.</b> Precursor winners are mapped to modified peptide sequences and supplied
         proteins. Peptide and protein-group statistics are calculated in run-specific, experiment-wide and global
         contexts, subject to their configured q-value thresholds.</li>
@@ -230,12 +151,15 @@ protected:
     registerTOPPSubsection_("extraction", "Candidate extraction and spectrum-cache options");
     registerTOPPSubsection_("scoring", "Scoring and rescoring options");
     registerTOPPSubsection_("report", "Reporting and optional evidence-export options");
+    registerTOPPSubsection_("ipf", "Inference of peptidoforms (site localization of modifications)");
 
     registerInputFileList_("in", "<files>", {}, "DIA runs (Thermo raw, mzML, ...)");
-    registerInputFile_("lib", "<file>", "", "Library (PQP or OpenDIA .parquet) with decoys named DECOY_<target TRAML_ID> (search fragments, "
-                       "up to 6 per precursor). A PQP is converted once to <stem>.opendia.parquet next to it, which later runs read instead. "
+    registerInputFile_("lib", "<file>", "", "Library (PQP, OpenSWATH TSV or OpenDIA .parquet) with decoys named DECOY_<target TRAML_ID> (search fragments, "
+                       "up to 6 per precursor). A PQP is converted once to <stem>.opendia.parquet next to it, a TSV to <file>.opendia.parquet "
+                       "(in out_dir if the directory of the TSV is not writable). Later runs read the Parquet copy while the source keeps its "
+                       "size and modification time. Gene annotations are read from a PQP only. "
                        "Either -lib or -fasta", false);
-    setValidFormats_("lib", {"pqp", "parquet"});
+    setValidFormats_("lib", {"pqp", "tsv", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
                        "two-stage survey of every run (the top 6 predicted fragments of every pair, then all survey fragments and the MS1 "
@@ -295,6 +219,18 @@ protected:
                        "(same precursor IDs); default: the search fragments", false);
     setValidFormats_("library:scoring_lib", {"pqp", "parquet"});
     registerOutputDir_("out_dir", "<dir>", "", "Output directory");
+    registerIntOption_("parallel_runs", "<n>", 0,
+                       "Runs analysed at the same time, each with an equal share of -threads. 0: automatic. The automatic "
+                       "number uses the cores of the job (at most -threads, about " + std::to_string(OpenDIA::RunPool::THREADS_PER_RUN) +
+                       " threads per run) and its memory: the largest run runs first and alone, and its measured peak sets how "
+                       "many runs fit in the available memory (see -memory_limit). The spectrum cache needs room for one cache per concurrent run. "
+                       "The results do not depend on this number.", false);
+    setMinInt_("parallel_runs", 0);
+    registerDoubleOption_("memory_limit", "<GB>", 0.0,
+                          "Memory for the whole process (GB), for the automatic -parallel_runs. 0: automatic (the smallest of "
+                          "the cgroup memory limit of the job, SLURM's memory request and the free system memory). Set it if a "
+                          "container hides the limit of the job (the log names the source of the limit).", false);
+    setMinFloat_("memory_limit", 0.0);
     registerDoubleOption_("report:q", "<q>", 0.01, "Run and global peak-group q-value cut for quantification matrices", false);
     setMinFloat_("report:q", 0.0);
     setMaxFloat_("report:q", 1.0);
@@ -316,6 +252,32 @@ protected:
     setMinFloat_("report:peakmaps_rt_padding", 0.0);
     registerFlag_("report:peakmaps_decoys", "Include decoys passing report:peakmaps_q in optional XIPM export");
     registerFlag_("report:features_out", "Also write <run>.features.tsv with every scored window and its features");
+    registerFlag_("ipf:enable", "Infer the site of the inferable modifications (IPF, Rosenberger et al. 2017) after scoring; writes "
+                  "the peptidoforms and peptidoform_matrix tables (format of report:output_format). Hypotheses and site-determining ions are computed at analysis time, "
+                  "not stored in the library");
+    registerStringList_("ipf:modifications", "<mods>", {"Phospho (STY)"}, "Advanced: inferable modifications as 'Name (RESIDUES)'", false, true);
+    registerIntOption_("ipf:max_alternatives", "<n>", 64, "Advanced: isomer classes with more placements are not inferred", false, true);
+    setMinInt_("ipf:max_alternatives", 1);
+    setMaxInt_("ipf:max_alternatives", 64);
+    registerFlag_("ipf:no_neutral_losses", "Advanced: no neutral-loss site-determining ions", true);
+    registerDoubleOption_("ipf:max_peakgroup_pep", "<pep>", 0.7, "Advanced: only precursors with a peak-group PEP at or below this are inferred", false, true);
+    setMinFloat_("ipf:max_peakgroup_pep", 0.0);
+    setMaxFloat_("ipf:max_peakgroup_pep", 1.0);
+    registerDoubleOption_("ipf:max_ion_pep", "<pep>", 0.6, "Advanced: site-determining ions with a larger PEP are not evidence", false, true);
+    setMinFloat_("ipf:max_ion_pep", 0.0);
+    setMaxFloat_("ipf:max_ion_pep", 1.0);
+    registerFlag_("ipf:no_propagate", "Advanced: no cross-run transfer of ion evidence between aligned windows", true);
+    registerDoubleOption_("ipf:transfer_pep", "<pep>", 0.5, "Advanced: aligned windows of other runs with a peak-group PEP at or below this add their ion evidence", false, true);
+    setMinFloat_("ipf:transfer_pep", 0.0);
+    setMaxFloat_("ipf:transfer_pep", 1.0);
+    registerFlag_("ipf:keep_native", "Advanced: after the cross-run step, keep the within-run ion PEP when it is smaller than the combined PEP (more identifications, higher false localization rate)", true);
+    registerDoubleOption_("ipf:max_report_pep", "<pep>", 0.4, "Advanced: peptidoforms table rows with a peptidoform PEP at or below this", false, true);
+    setMinFloat_("ipf:max_report_pep", 0.0);
+    setMaxFloat_("ipf:max_report_pep", 1.0);
+    registerDoubleOption_("ipf:align_tolerance", "<library RT>", 0.0, "Advanced: cross-run alignment tolerance in library RT units (0 = estimated)", false, true);
+    setMinFloat_("ipf:align_tolerance", 0.0);
+    registerStringOption_("ipf:decoy_residues", "<residues>", "", "Advanced: residues that also get placements of each inferable "
+                          "modification, as decoy hypotheses for a false localization rate check (e.g. A)", false, true);
     registerIntOption_("scoring:seed", "<n>", 0, "Scorer seed", false);
     setMinInt_("scoring:seed", 0);
     registerFlag_("calibration:im_array_as_vssc", "Interpret a spectrum ion-mobility array whose unit is not CCS as 1/K0");
@@ -332,15 +294,22 @@ protected:
     registerDoubleOption_("scoring:trace_tolerance_ppm", "<ppm>", 10.0, "Advanced: fragment m/z half width of the 6-fragment trace tensor in ppm "
                           "(default 10; +18 % IDs at 1 % true FDP on the r ~ 7 HeLa entrapment)", false, true);
     setMinFloat_("scoring:trace_tolerance_ppm", 0.0);
-    registerIntOption_("scoring:gbm_rounds", "<n>", 3, "Advanced, experimental: hard-negative GBM rescore rounds", false, true);
+    registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
+                       "chosen by the target count; a degenerate round stops early)", false, true);
     setMinInt_("scoring:gbm_rounds", 1);
-    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this pooled q", false, true);
+    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold)", false, true);
     setMinFloat_("scoring:gbm_positive_q", 0.0001);
     setMaxFloat_("scoring:gbm_positive_q", 1.0);
     registerIntOption_("scoring:trace_tensor_gb", "<GiB>", 64, "Advanced: hard cap on the 6-fragment trace tensor in GiB (about 6.1 KiB per candidate window with ion mobility); "
                        "raise it for very large libraries, memory permitting", false, true);
     setMinInt_("scoring:trace_tensor_gb", 1);
     registerFlag_("calibration:no_rt_refine", "Advanced: skip the per-run RT refinement: by default a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed q <= 0.01 (independent of -report:q) after a first pass, then search, extraction and scoring run again with corrected RTs and a narrower RT window (about 1.8-1.9x wall time)", true);
+    registerFlag_("calibration:no_cross_run_rt", "Advanced: skip the cross-run RT pass: by default, with two or more runs, each run can be "
+                  "searched, extracted and scored once more after all runs. A precursor (target or decoy) confident (run q <= 0.01) in "
+                  "another run is searched around its apex RT there, mapped to this run by run-to-run RT maps, in a narrow window "
+                  "fitted from the runs. A run is searched again only if a map to it could be fitted (enough precursors confident in "
+                  "both runs) and it has precursors to transfer (not confident in this run); otherwise it keeps its earlier result. "
+                  "A transferred target is accepted at a fixed q <= 0.01 (independent of -report:q) (about 1.3-1.6x run time)", true);
     registerIntOption_("calibration:rt_refine_min_ids", "<n>", 500, "Advanced: skip the RT refinement with fewer training IDs", false, true);
     setMinInt_("calibration:rt_refine_min_ids", 1);
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
@@ -404,10 +373,10 @@ protected:
     return startsWith_(line, "Decoy prediction:") || startsWith_(line, "Predicting decoys") || startsWith_(line, "FASTA library:") ||
            startsWith_(line, "FASTA:") || startsWith_(line, "FASTA candidates:") || startsWith_(line, "FASTA RT:") ||
            startsWith_(line, "FASTA 1/K0:") || startsWith_(line, "FASTA survey library:") || startsWith_(line, "FASTA final library:") ||
-           startsWith_(line, "Survey only:") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
-           startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") ||
+           startsWith_(line, "Survey only:") || startsWith_(line, "Cross-run RT") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
+           startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") || startsWith_(line, "IPF") ||
            startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summary:") ||
-           startsWith_(line, "Overall:");
+           startsWith_(line, "Overall:") || startsWith_(line, "Parallel runs:");
   }
 
   void logInfo_(const std::string& line)
@@ -425,56 +394,28 @@ protected:
   /// so two libraries with the same file name in different directories do not collide. A library with a matching .key is
   /// reused. The library and its key are written to unique temporary names (process ID and clock tick) and renamed, so a
   /// concurrent or interrupted call never leaves a partial library or key under the final name.
-  /// TransitionPQPFile remains the format boundary; sequence generation and inference use OpenDIA-owned records.
+  /// The PQP reader/writer is the format boundary (library/openswath). Sequence generation and inference use OpenDIA-owned records.
   std::string predictDecoys_(const std::string& lib, const std::string& cache_dir)
   {
     const std::string stem = stem_(lib);
     std::error_code path_error;
-    std::filesystem::path absolute = std::filesystem::weakly_canonical(lib, path_error);
-    if (path_error) absolute = std::filesystem::absolute(lib);
-    const std::string key = "lib=" + absolute.generic_string() + "\nlib_sha1=" + FileHandler::computeFileHash(lib) + "\nmodel_dir=" +
+    std::filesystem::path absolute = std::filesystem::weakly_canonical(to_path(lib), path_error);
+    if (path_error) absolute = std::filesystem::absolute(to_path(lib));
+    const std::string key = "lib=" + from_path_generic(absolute) + "\nlib_sha1=" + FileHandler::computeFileHash(lib) + "\nmodel_dir=" +
                             getStringOption_("library:decoy_model_dir") + "\nopenms=" + VersionInfo::getVersion() + " " +
                             VersionInfo::getRevision() + "\n";
     const std::string out = cache_dir + "/" + stem + ".predicted_decoys." + std::to_string(OpenDIA::CrossFitScorer::fnv1a(key)) + ".pqp";
     const std::string key_file = out + ".key";
     {
-      std::ifstream in(key_file, std::ios::binary);
+      std::ifstream in(to_path(key_file), std::ios::binary);
       const std::string cached((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-      if (cached == key && std::filesystem::is_regular_file(out))
+      if (cached == key && std::filesystem::is_regular_file(to_path(out)))
       {
         logInfo_("Decoy prediction: reusing " + out + " (same input library, models and OpenMS revision)");
         return out;
       }
     }
-    std::filesystem::create_directories(cache_dir);
-    OpenSwath::LightTargetedExperiment all;
-    // The written library has canonical precursor IDs (the output's precursor_id refers to it); sequence, charge and
-    // proteins are those of the input.
-    TransitionPQPFile().convertPQPToTargetedExperiment(lib.c_str(), all);
-    OpenSwath::LightTargetedExperiment targets;
-    std::set<std::string> decoy_ids;
-    for (const auto& t : all.transitions)
-    {
-      if (t.getDecoy()) decoy_ids.insert(t.peptide_ref);
-    }
-    for (auto& c : all.compounds)
-    {
-      if (!decoy_ids.contains(c.id)) targets.compounds.push_back(std::move(c));
-    }
-    for (auto& t : all.transitions)
-    {
-      if (!t.getDecoy()) targets.transitions.push_back(std::move(t));
-    }
-    std::set<std::string> used;
-    for (const auto& c : targets.compounds) used.insert(c.protein_refs.begin(), c.protein_refs.end());
-    for (auto& p : all.proteins)
-    {
-      if (used.contains(p.id)) targets.proteins.push_back(std::move(p));
-    }
-    all = OpenSwath::LightTargetedExperiment();
-    logInfo_("Predicting decoys for " + std::to_string(targets.compounds.size()) + " target precursors (" +
-             std::to_string(decoy_ids.size()) + " library decoys dropped)");
-
+    std::filesystem::create_directories(to_path(cache_dir));
     // Unique temporary suffix (same scheme as the Parquet library writer): process ID and clock tick.
     const std::string tag = "." + std::to_string(SysInfo::getProcessId()) + "." +
                             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
@@ -490,36 +431,33 @@ protected:
       ~Cleanup()
       {
         std::error_code ignored;
-        for (const auto& p : paths) std::filesystem::remove(p, ignored);
+        for (const auto& p : paths) std::filesystem::remove(to_path(p), ignored);
       }
     } cleanup{{targets_pqp, partial, partial_key}};
-    TransitionPQPFile().convertLightTargetedExperimentToPQP(targets_pqp.c_str(), targets);
-    targets = OpenSwath::LightTargetedExperiment();
-
-    // Preserve the canonical-ID and numeric round trip of the previous preparation path.
-    TransitionPQPFile().convertPQPToTargetedExperiment(targets_pqp.c_str(), targets);
-    auto assays = fromPQP(std::move(targets));
-    targets = OpenSwath::LightTargetedExperiment();
+    // The written library has canonical precursor IDs (the output's precursor_id refers to it); sequence, charge and
+    // proteins are those of the input.
+    auto targets = OpenDIA::readLibraryTargets(lib, targets_pqp);
+    logInfo_("Predicting decoys for " + std::to_string(targets.target_precursors) + " target precursors (" +
+             std::to_string(targets.decoys_dropped) + " library decoys dropped)");
     Preparation::PredictionOptions options;
     options.model_directory = getStringOption_("library:decoy_model_dir");
     options.threads = std::max(1, getIntOption_("threads"));
     options.log_type = log_type_;
-    auto predicted = toPQP(Preparation::predictDecoys(std::move(assays), options));
-    TransitionPQPFile().convertLightTargetedExperimentToPQP(partial.c_str(), predicted);
-    std::filesystem::rename(partial, out);
+    OpenDIA::writePQPAssays(Preparation::predictDecoys(std::move(targets.assays), options), partial);
+    std::filesystem::rename(to_path(partial), to_path(out));
     {
-      std::ofstream key_out(partial_key, std::ios::binary);
+      std::ofstream key_out(to_path(partial_key), std::ios::binary);
       key_out << key;
       key_out.close();
       if (!key_out) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, partial_key);
     }
-    std::filesystem::rename(partial_key, key_file);
+    std::filesystem::rename(to_path(partial_key), to_path(key_file));
     // Check the final names after the renames. The library is published before its key, so a reader that finds the key
     // also finds a complete library. A concurrent writer for the same entry renames an equal library and key, so only a
     // missing library or a different key is an error.
-    std::ifstream check(key_file, std::ios::binary);
+    std::ifstream check(to_path(key_file), std::ios::binary);
     const std::string written((std::istreambuf_iterator<char>(check)), std::istreambuf_iterator<char>());
-    if (!std::filesystem::is_regular_file(out) || (check.is_open() && written != key))
+    if (!std::filesystem::is_regular_file(to_path(out)) || (check.is_open() && written != key))
     {
       throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);
     }
@@ -549,7 +487,7 @@ protected:
       writeLogError_("Peak-map RT padding must be finite.");
       return ILLEGAL_PARAMETERS;
     }
-    std::filesystem::create_directories(out_dir);
+    std::filesystem::create_directories(to_path(out_dir));
     std::map<std::string, int> stems;
     for (const auto& in : inputs)
     {
@@ -592,7 +530,47 @@ protected:
     }
     options.trace_tensor_gb = static_cast<std::size_t>(getIntOption_("scoring:trace_tensor_gb"));
     options.rt_refine = !getFlag_("calibration:no_rt_refine");
+    options.ipf.enabled = getFlag_("ipf:enable");
+    options.ipf.peptidoforms.modifications = getStringList_("ipf:modifications");
+    options.ipf.peptidoforms.max_alternatives = static_cast<std::size_t>(getIntOption_("ipf:max_alternatives"));
+    options.ipf.peptidoforms.neutral_losses = !getFlag_("ipf:no_neutral_losses");
+    options.ipf.peptidoforms.decoy_residues = getStringOption_("ipf:decoy_residues");
+    options.ipf.max_peakgroup_pep = getDoubleOption_("ipf:max_peakgroup_pep");
+    options.ipf.max_ion_pep = getDoubleOption_("ipf:max_ion_pep");
+    options.ipf.propagate = !getFlag_("ipf:no_propagate");
+    options.ipf.transfer_pep = getDoubleOption_("ipf:transfer_pep");
+    options.ipf.align_tolerance = getDoubleOption_("ipf:align_tolerance");
+    options.ipf.max_report_pep = getDoubleOption_("ipf:max_report_pep");
+    options.ipf.keep_native = getFlag_("ipf:keep_native");
+    options.ipf.grid_half_width_s = options.grid_half_width_s;
+    if (options.ipf.enabled)
+    {
+      for (const double v : {options.ipf.max_peakgroup_pep, options.ipf.max_ion_pep, options.ipf.transfer_pep, options.ipf.align_tolerance,
+                             options.ipf.max_report_pep})
+        if (!std::isfinite(v))
+        {
+          writeLogError_("-ipf: PEP thresholds and -ipf:align_tolerance must be finite.");
+          return ILLEGAL_PARAMETERS;
+        }
+      // Columns of the peptidoform matrix besides the run columns.
+      for (const auto& in : inputs)
+        if (stem_(in) == "peptidoform" || stem_(in) == "charge" || stem_(in) == "global_q")
+        {
+          writeLogError_("The run name " + stem_(in) + " is a column of the peptidoform matrix. Rename the input file.");
+          return ILLEGAL_PARAMETERS;
+        }
+      try
+      {
+        OpenDIA::IPF::PeptidoformEnumerator check(options.ipf.peptidoforms);
+      }
+      catch (const Exception::BaseException& e)
+      {
+        writeLogError_(std::string("-ipf:modifications: ") + e.what());
+        return ILLEGAL_PARAMETERS;
+      }
+    }
     options.rt_refine_min_ids = static_cast<std::size_t>(getIntOption_("calibration:rt_refine_min_ids"));
+    options.cross_run_rt = !getFlag_("calibration:no_cross_run_rt");
     options.calibration.panel_targets = 40000;
     if (!getFlag_("extraction:no_spectrum_cache"))
     {
@@ -614,6 +592,14 @@ protected:
     {
       writeLogError_("-fasta_library:survey_only needs -fasta. The survey runs only on a FASTA library.");
       return ILLEGAL_PARAMETERS;
+    }
+    const auto log_line = [this](const std::string& line) { logInfo_(line); };
+    std::string tsv_source;
+    if (FileHandler::getTypeByFileName(lib_path) == FileTypes::TSV && getStringOption_("library:decoys") != "predict")
+    {
+      // An OpenSWATH TSV is read into a Parquet copy, which is the library from then on (the PQP copy contract).
+      tsv_source = lib_path;
+      lib_path = OpenDIA::tsvParquetLibrary(lib_path, out_dir, log_line);
     }
     OpenDIA::FastaLibraryOptions fasta_options;
     OpenDIA::FastaLibraryPaths fasta_paths;
@@ -649,7 +635,7 @@ protected:
         std::string name = run;
         while (!name.empty() && (name.back() == '/' || name.back() == '\\')) name.pop_back();
         if (FileHandler::getTypeByFileName(name) == FileTypes::BRUKER_TDF) return std::string("timsTOF");
-        std::string e = std::filesystem::path(name).extension().string();
+        std::string e = from_path(to_path(name).extension());
         std::transform(e.begin(), e.end(), e.begin(), [](unsigned char x) { return static_cast<char>(std::tolower(x)); });
         return e == ".wiff" || e == ".wiff2" ? std::string("SciexTOF") : std::string("QE");
       };
@@ -709,15 +695,28 @@ protected:
       }
       if (OpenDIA::isParquetLibrary(lib_path))
       {
-        writeLogError_("-library:decoys predict needs a PQP -lib (the prediction format boundary uses the PQP reader/writer).");
+        writeLogError_("-library:decoys predict needs a PQP or OpenSWATH TSV -lib (the prediction format boundary uses the PQP reader/writer).");
         return ILLEGAL_PARAMETERS;
       }
       const std::string cache = getStringOption_("library:decoy_cache");
       lib_path = predictDecoys_(lib_path, cache.empty() ? out_dir : cache);
     }
     logInfo_("Reading library " + lib_path);
-    OpenDIA::AnalysisLibrary library =
-      OpenDIA::AnalysisLibrary::read(lib_path, scoring_path, [this](const std::string& line) { logInfo_(line); });
+    OpenDIA::AnalysisLibrary library = [&] {
+      // A TSV copy whose data cannot be read (a damaged page under a valid footer) is written again from the TSV, as the
+      // PQP path does for its copy.
+      try
+      {
+        return OpenDIA::AnalysisLibrary::read(lib_path, scoring_path, log_line);
+      }
+      catch (const std::exception& e)
+      {
+        if (tsv_source.empty()) throw;
+        logInfo_("Library: cannot read " + lib_path + " (" + e.what() + "); reading " + tsv_source + " again");
+        lib_path = OpenDIA::tsvParquetLibrary(tsv_source, out_dir, log_line, true);
+        return OpenDIA::AnalysisLibrary::read(lib_path, scoring_path, log_line);
+      }
+    }();
     if (!fasta.empty())
     {
       // As in the survey: only the panel pairs (the leading precursors of the FASTA library) calibrate.
@@ -733,7 +732,7 @@ protected:
     const auto genes = OpenDIA::readGeneAnnotations(lib_path);
     const OpenDIA::ReportingOptions reporting{q_cut, getDoubleOption_("report:peptide_q"), getDoubleOption_("report:protein_q"), getStringOption_("report:inference_context")};
     const std::string qpx_dir = out_dir + "/qpx";
-    std::filesystem::create_directories(qpx_dir);
+    std::filesystem::create_directories(to_path(qpx_dir));
     ParamXMLFile().store(out_dir + "/parameters.ini", getParam_());
 
     // The survey keyed the library to the runs. Stop if a run changed since then (size and mtime only).
@@ -742,46 +741,192 @@ protected:
     std::vector<OpenDIA::RunResult> results;
     std::vector<double> run_seconds;
     std::vector<std::string> analyzed;
-    run_seconds.reserve(inputs.size());
-    const auto file_name = [&](std::size_t r) { return std::filesystem::path(inputs[r]).filename().string(); };
-    // A run whose data cannot support the analysis (OpenDIA::RunDataError, for example too few calibration anchors) is
-    // skipped. Every other error stops the job.
-    const auto failures = OpenDIA::analyzeEach(inputs.size(), [&](std::size_t r)
+    const std::size_t run_count = inputs.size();
+    const auto file_name = [&](std::size_t r) { return from_path(to_path(inputs[r]).filename()); };
+    // Several runs can be analysed at the same time (OpenDIA::RunPool). Thus each run has its own result slot and its
+    // own options copy, the options are read here once, and every log line goes through one mutex. A run that runs
+    // alone logs directly. A run beside others logs one line when it starts, and its whole block when it ends.
+    std::vector<std::optional<OpenDIA::RunResult>> slots(run_count);
+    std::vector<double> slot_seconds(run_count, 0.0);
+    const bool peakmaps_out = getFlag_("report:peakmaps_out");
+    const bool features_out = getFlag_("report:features_out");
+    options.peakmaps_q = getDoubleOption_("report:peakmaps_q");
+    options.peakmaps_rt_padding_s = getDoubleOption_("report:peakmaps_rt_padding");
+    options.peakmaps_include_decoys = getFlag_("report:peakmaps_decoys");
+    // With two or more runs the cross-run RT pass gives the final result of every run. Its outputs (and peak maps) are
+    // written after that pass.
+    const bool cross_pass = options.cross_run_rt && run_count >= 2;
+    std::mutex log_mutex;
+    // A captured line is replayed at the level it was logged at. The -debug 0 filter (logInfo_) applies to info lines
+    // only; warnings and errors were visible before the capture and stay visible.
+    const auto logLines = [&](const std::vector<OpenDIA::RunLogLine>& lines)
     {
-      const std::string name = stem_(inputs[r]);
-      // A blank line separates the library steps and each run.
-      logInfo_("");
-      logInfo_("Run " + std::to_string(r + 1) + "/" + std::to_string(inputs.size()) + ": " + file_name(r));
-      options.peakmaps_path = getFlag_("report:peakmaps_out") ? out_dir + "/" + name + ".xipm" : "";
-      options.peakmaps_q = getDoubleOption_("report:peakmaps_q");
-      options.peakmaps_rt_padding_s = getDoubleOption_("report:peakmaps_rt_padding");
-      options.peakmaps_include_decoys = getFlag_("report:peakmaps_decoys");
-      options.peakmaps_run_id = r;
-      const auto run_start = std::chrono::steady_clock::now();
-      OpenDIA::RunAnalysis analysis(library, options, [&](const std::string& line) { logInfo_(line); });
-      OpenDIA::RunResult result = analysis.run(inputs[r]);
-      analyzed.push_back(inputs[r]);
-      run_seconds.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count());
-      OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
-                                       out_dir + "/" + name + ".calibration.parquet");
-      result.calibration_result = {};  // The rows are written: free them.
+      std::lock_guard<std::mutex> lock(log_mutex);
+      for (const auto& line : lines)
+      {
+        switch (line.level)
+        {
+          case OpenDIA::RunLogLine::Level::WARN: writeLogWarn_(line.text); break;
+          case OpenDIA::RunLogLine::Level::ERROR: writeLogError_(line.text); break;
+          case OpenDIA::RunLogLine::Level::DEBUG: writeDebug_(line.text, 1); break;
+          case OpenDIA::RunLogLine::Level::INFO: logInfo_(line.text); break;
+        }
+      }
+    };
+    const auto logLine = [&](const std::string& line) { logLines({{OpenDIA::RunLogLine::Level::INFO, line}}); };
+    std::mutex capture_mutex;
+    std::shared_ptr<OpenDIA::RunLogCapture> capture;
+    OpenDIA::OrderedRunBlocks ordered_blocks;
+    const auto acquire_capture = [&]()
+    {
+      std::lock_guard<std::mutex> lock(capture_mutex);
+      if (!capture) capture = std::make_shared<OpenDIA::RunLogCapture>(std::cout, std::cerr);
+      return capture;
+    };
+    std::vector<std::uint64_t> sizes;
+    for (const auto& in : inputs) sizes.push_back(OpenDIA::RunPool::inputSize(in));
+    OpenDIA::RunPool::Options pool;
+    pool.threads = options.threads;
+    pool.parallel_runs = getIntOption_("parallel_runs");
+    pool.memory_limit_gb = getDoubleOption_("memory_limit");
+    using Say = std::function<void(const std::string&)>;
+    // Per-run outputs of a final result: optional features and the candidate evidence.
+    const auto writeRun = [&](const std::string& name, OpenDIA::RunResult& result, double seconds, int threads, const Say& say)
+    {
       const std::string features_path = out_dir + "/" + name + ".features.tsv";
-      if (getFlag_("report:features_out") && !writeFeatures_(features_path, library, result))
+      if (features_out && !writeFeatures_(features_path, library, result))
       {
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
       }
       const auto evidence_start = std::chrono::steady_clock::now();
       OpenDIA::writeCandidateEvidence(qpx_dir, library, result);
-      logInfo_("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
-               std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
-      logInfo_("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(run_seconds.back()));
-      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting.
+      say("Candidate evidence: windows=" + std::to_string(result.windows.size()) + " seconds=" +
+          std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
+      say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
+          " threads=" + std::to_string(threads));
+      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting. The search RTs and anchors
+      // only serve a later pass of this run: free them.
       std::vector<float>().swap(result.features);
-      results.push_back(std::move(result));
-    });
+      std::vector<double>().swap(result.rt_correction);
+      std::vector<std::pair<std::string, double>>().swap(result.anchors);
+    };
+    // One job of a run pool (the first passes, then the cross-run pass): the log block of the job (see above) around
+    // @p work(r, threads, say), which returns the job's seconds. @p title(r) heads the block.
+    const auto pooled = [&](const std::function<std::string(std::size_t)>& title,
+                            const std::function<double(std::size_t, int, const Say&)>& work)
+    {
+      return [&, title, work](std::size_t r, int threads, bool alone)
+      {
+        const std::string header = title(r);
+        // With other runs at the same time, the log lines of this run (its own and those of libOpenMS on this thread)
+        // form a block that is printed whole, in the order in which the runs started.
+        const std::size_t sequence = alone ? 0 : ordered_blocks.start();
+        std::vector<OpenDIA::RunLogLine> block{{OpenDIA::RunLogLine::Level::INFO, ""}, {OpenDIA::RunLogLine::Level::INFO, header}};
+        std::shared_ptr<OpenDIA::RunLogCapture> capture_scope;
+        std::unique_ptr<OpenDIA::RunLogCaptureScope> run_log_scope;
+        if (!alone)
+        {
+          capture_scope = acquire_capture();
+          run_log_scope = std::make_unique<OpenDIA::RunLogCaptureScope>(block);
+        }
+        const Say say = [&](const std::string& line)
+        {
+          if (alone) logLine(line);
+          else block.push_back({OpenDIA::RunLogLine::Level::INFO, line});
+        };
+        // Progress lines (started, finished, failed) are printed now, once, not in the block.
+        const auto liveLine = [&](const std::string& line)
+        {
+          const OpenDIA::SuspendRunLogCapture live;
+          logLine(line);
+        };
+        // Ends the capture first: the block (and the blocks it releases) are printed through the console sinks.
+        const auto publish = [&]()
+        {
+          if (alone) return;
+          run_log_scope.reset();
+          ordered_blocks.finish(sequence, std::move(block), logLines);
+        };
+        if (alone)
+        {
+          // A blank line separates the library steps and each run.
+          logLines(block);
+        }
+        else
+        {
+          liveLine(header + " started (threads=" + std::to_string(threads) + ")");
+        }
+        try
+        {
+          const double seconds = work(r, threads, say);
+          if (!alone) liveLine(header + " finished (seconds=" + std::to_string(seconds) + ")");
+        }
+        catch (const OpenDIA::RunDataError& e)
+        {
+          if (!alone)
+          {
+            say("Run failed: " + std::string(e.what()));
+            liveLine(header + " failed");
+          }
+          publish();
+          throw;
+        }
+        catch (...)
+        {
+          // The job stops. Print what the run logged, but a failure to print must not replace the original error.
+          try
+          {
+            publish();
+          }
+          catch (...)
+          {
+          }
+          throw;
+        }
+        publish();
+      };
+    };
+    // A run whose data cannot support the analysis (OpenDIA::RunDataError, for example too few calibration anchors) is
+    // skipped. Every other error stops the job.
+    const auto failures = OpenDIA::RunPool::run(sizes, pool, pooled(
+      [&](std::size_t r) { return "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r); },
+      [&](std::size_t r, int threads, const Say& say)
+      {
+        const std::string name = stem_(inputs[r]);
+        OpenDIA::RunOptions run_options = options;
+        run_options.threads = threads;
+        run_options.peakmaps_path = peakmaps_out && !cross_pass ? out_dir + "/" + name + ".xipm" : "";
+        // The final steps (IPF, peak maps) run on the final result: after the cross-run RT pass when there is one.
+        run_options.ipf.enabled = options.ipf.enabled && !cross_pass;
+        run_options.peakmaps_run_id = r;
+        const auto run_start = std::chrono::steady_clock::now();
+        OpenDIA::RunAnalysis analysis(library, run_options, say);
+        OpenDIA::RunResult result = analysis.run(inputs[r]);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_start).count();
+        OpenDIA::writeCalibrationParquet(result.calibration_result, result.calibration_json, file_name(r),
+                                         out_dir + "/" + name + ".calibration.parquet");
+        result.calibration_result = {};  // The rows are written: free them.
+        // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
+        if (!cross_pass) writeRun(name, result, seconds, threads, say);
+        slots[r] = std::move(result);
+        slot_seconds[r] = seconds;
+        return seconds;
+      }), logLine);
+    capture.reset(); // The console sinks are back for the cross-run steps.
+    // The cross-run steps get the analysed runs in input order, whatever order they ran in.
+    std::vector<std::size_t> analyzed_index;
+    for (std::size_t r = 0; r < run_count; ++r)
+    {
+      if (!slots[r]) continue;
+      analyzed.push_back(inputs[r]);
+      analyzed_index.push_back(r);
+      run_seconds.push_back(slot_seconds[r]);
+      results.push_back(std::move(*slots[r]));
+    }
+    slots.clear();
     {
       // failed_runs.tsv: one line per skipped run (header only when every run was analyzed), for workflow managers.
-      std::ofstream failed_tsv(out_dir + "/failed_runs.tsv");
+      std::ofstream failed_tsv(to_path(out_dir + "/failed_runs.tsv"));
       failed_tsv << "run\tfile\treason\n";
       for (const auto& failure : failures)
       {
@@ -799,6 +944,68 @@ protected:
       writeLogError_("No run could be analyzed. See the warnings above.");
       return UNKNOWN_ERROR;
     }
+    if (cross_pass)
+    {
+      // Cross-run RT pass: every centre comes from the earlier results of all runs, so all are computed before any run
+      // is searched again. With one analysed run there is no other run: its result is kept. The runs of this pass run
+      // in a run pool as the first passes did.
+      std::vector<const OpenDIA::RunResult*> view;
+      for (const auto& result : results) view.push_back(&result);
+      const auto align_start = std::chrono::steady_clock::now();
+      const OpenDIA::CrossRunAligner aligner(library, view);
+      logInfo_("");
+      logInfo_("Cross-run RT: runs=" + std::to_string(results.size()) + " hits_s=" +
+               std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - align_start).count()));
+      std::vector<std::uint64_t> cross_sizes;
+      for (const std::size_t r : analyzed_index) cross_sizes.push_back(sizes[r]);
+      const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
+        [&](std::size_t k)
+        { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
+                 std::filesystem::path(analyzed[k]).filename().string(); },
+        [&](std::size_t k, int threads, const Say& say)
+        {
+          const std::string name = stem_(analyzed[k]);
+          const auto start = std::chrono::steady_clock::now();
+          const OpenDIA::CrossRunRT cross = aligner.forRun(k);
+          std::string bins;
+          for (std::size_t b = 0; b < cross.bins.size(); ++b)
+          {
+            const auto& bin = cross.bins[b];
+            bins += " bin" + std::to_string(OpenDIA::CrossRunRT::BIN_LOW[b]) + "=" + std::to_string(bin.residuals) + "/" +
+                    std::to_string(bin.p50_s) + "/" + std::to_string(bin.quantile_s) + "/" + std::to_string(bin.window_s) +
+                    (bin.pooled ? "p" : "");
+          }
+          say("Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
+              std::filesystem::path(analyzed[k]).filename().string() + " sources=" + std::to_string(cross.sources) +
+              " rejected=" + std::to_string(cross.rejected) + " min_rho=" + std::to_string(cross.min_correlation) +
+              " targets=" + std::to_string(cross.targets) + " decoys=" + std::to_string(cross.decoys) + " partners=" +
+              std::to_string(cross.partners) + " map_mad_s=" + std::to_string(cross.map_mad_s) + " residual_points=" +
+              std::to_string(cross.residual_points) + " residual_p50_s=" + std::to_string(cross.residual_p50_s) +
+              " residual_q_s=" + std::to_string(cross.residual_quantile_s) + " fwhm_s=" + std::to_string(cross.fwhm_s) +
+              " align_s=" + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()) +
+              " bins(n/p50/q/window)=" + bins);
+          OpenDIA::RunOptions run_options = options;
+          run_options.threads = threads;
+          run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
+          run_options.peakmaps_run_id = analyzed_index[k];
+          OpenDIA::RunAnalysis analysis(library, run_options, say);
+          if (!analysis.crossRunPass(analyzed[k], results[k], cross))
+            say("Cross-run RT pass " + std::to_string(k + 1) + ": skipped, the earlier result is kept");
+          const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+          run_seconds[k] += seconds;
+          writeRun(name, results[k], run_seconds[k], threads, say);
+          return seconds;
+        }), logLine);
+      capture.reset();
+      if (!cross_failures.empty())
+      {
+        // crossRunPass keeps the earlier result when its data fail (RunDataError), so a run cannot get here with an
+        // incomplete result. Stop rather than report one.
+        writeLogError_("Cross-run RT pass failed for " + std::filesystem::path(analyzed[cross_failures.front().run]).filename().string() +
+                       ": " + cross_failures.front().reason);
+        return UNKNOWN_ERROR;
+      }
+    }
     const auto since = [](std::chrono::steady_clock::time_point start)
     { return std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()); };
     logInfo_("");
@@ -813,6 +1020,8 @@ protected:
     const std::string qpx_seconds = since(qpx_start);
     const auto reports_start = std::chrono::steady_clock::now();
     OpenDIA::writeReports(out_dir, library, results, quantification, genes, reporting, getStringOption_("report:output_format"));
+    if (options.ipf.enabled)
+      OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, getStringOption_("report:output_format"), [this](const std::string& line) { logInfo_(line); });
     logInfo_("QPX and reports: seconds=" + since(reporting_start) + " quantify_s=" + quantify_seconds + " qpx_s=" + qpx_seconds +
              " reports_s=" + since(reports_start));
 
@@ -868,7 +1077,7 @@ protected:
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       run_total_seconds += run_seconds[r];
-      logInfo_("Run " + std::filesystem::path(analyzed[r]).filename().string() + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
+      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
                " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
                " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
                " seconds=" + std::to_string(run_seconds[r]));
@@ -894,7 +1103,7 @@ protected:
   /// Every scored window with its features (candidate_row = search feature table row).
   static bool writeFeatures_(const std::string& path, const OpenDIA::AnalysisLibrary& library, const OpenDIA::RunResult& result)
   {
-    std::ofstream out(path);
+    std::ofstream out(to_path(path));
     out << "candidate_row\tprecursor_id\tis_decoy\tfold\trt_apex";
     for (const auto& n : result.feature_names) out << '\t' << n;
     out << "\tscore\tq_value\tnetwork_score\tnetwork_q_value\n";

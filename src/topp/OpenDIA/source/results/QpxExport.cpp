@@ -14,6 +14,8 @@
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
 #include <OpenMS/FORMAT/QPXDatasetExport.h>
 #include <OpenMS/FORMAT/QPXIdentity.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
+#include <OpenMS/SYSTEM/SysInfo.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -27,6 +29,7 @@
 #include <results/QpxExport.h>
 #include <set>
 #include <stdexcept>
+#include <thread>
 #include <unordered_set>
 
 #ifdef _OPENMP
@@ -44,13 +47,10 @@ namespace
   constexpr std::size_t BATCH_SIZE = 4096;
   constexpr const char* IDENTITY = "run_file_name,opendia_precursor_id,opendia_candidate_row";
 
+  /// The thread share of this run (RunPool sets it per worker; without a share: the OpenMP maximum).
   int threads()
   {
-#ifdef _OPENMP
-    return std::max(1, omp_get_max_threads());
-#else
-    return 1;
-#endif
+    return SysInfo::ompThreadsOfThisThread();
   }
 
   /// A column of @p name without values.
@@ -237,7 +237,7 @@ namespace
       config.row_group_size = static_cast<int64_t>(BATCH_SIZE);
       config.threads = threads();
       config.validated = true; // (see the class documentation)
-      stream_.emplace(temporary_.string(), config, footer);
+      stream_.emplace(from_path(temporary_), config, footer);
     }
     ~Writer()
     {
@@ -252,8 +252,14 @@ namespace
 
     /**
       Append @p rows rows column by column: a column is filled by fills.at(its name), or null when it has no
-      filler. The rows are filled and written in batches of at most BATCH_SIZE rows (the memory of one batch), the
-      columns of a batch in parallel.
+      filler. The rows are filled and written in batches of at most BATCH_SIZE rows (the memory of one batch).
+
+      One thread fills and converts a whole batch (all its columns): one column of one batch is too little work for
+      a thread, so the threads would mostly wait. Up to threads() batches (a wave) are made at the same time. Writing
+      a batch (Parquet encoding and compression, mostly on one thread) is the slow part, so one wave is written on a
+      second thread while the next wave is made. The batches are written in their order, so the file does not depend
+      on the number of threads. The first failing batch (in row order) throws, after the batches before it are
+      written.
     */
     void appendColumns(std::size_t rows, const std::map<std::string, Fill>& fills)
     {
@@ -266,36 +272,67 @@ namespace
         found += it != fills.end();
       }
       if (found != fills.size()) throw std::logic_error("OpenDIA QPX: a column filler names no column");
-      std::size_t begin = 0;
-      do
+      // The threads of the calling thread: the writing thread has OpenMP's default number, not the caller's.
+      const int thread_count = threads();
+      // At least one batch: an empty call writes a typed empty table (see close()).
+      const std::size_t batches = std::max<std::size_t>(1, (rows + BATCH_SIZE - 1) / BATCH_SIZE);
+      const std::size_t wave = std::min<std::size_t>(batches, static_cast<std::size_t>(thread_count));
+      std::vector<std::shared_ptr<arrow::Table>> made(wave), writing(wave);
+      std::vector<std::exception_ptr> errors(wave);
+      std::exception_ptr write_error;
+      struct Joined // the writing thread ends before this call returns or throws
       {
-        const std::size_t end = std::min(rows, begin + BATCH_SIZE);
-        std::vector<ParquetColumn> columns;
-        columns.reserve(columns_.size());
-        for (const auto& skeleton : columns_)
-          columns.push_back(column(skeleton.name, skeleton.type, skeleton.nullable, skeleton.struct_fields));
-        std::exception_ptr error;
-#pragma omp parallel for schedule(dynamic, 1)
-        for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(columns.size()); ++i)
+        std::thread thread;
+        ~Joined() { if (thread.joinable()) thread.join(); }
+      } writer;
+      const auto waitForWriter = [&] {
+        if (writer.thread.joinable()) writer.thread.join();
+        if (write_error) std::rethrow_exception(write_error);
+      };
+      for (std::size_t first = 0; first < batches; first += wave)
+      {
+        const std::size_t count = std::min(wave, batches - first);
+        std::fill(errors.begin(), errors.end(), nullptr);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(thread_count)
+        for (std::ptrdiff_t b = 0; b < static_cast<std::ptrdiff_t>(count); ++b)
         {
+          const std::size_t begin = (first + b) * BATCH_SIZE;
           try
           {
-            if (by_column[i]) (*by_column[i])(columns[i], begin, end);
-            else
-              nullRows(columns[i], end - begin);
+            made[b] = batch(by_column, begin, std::min(rows, begin + BATCH_SIZE));
           }
           catch (...)
           {
-#pragma omp critical(OpenDIA_QpxWriter_error)
-            if (! error) error = std::current_exception();
+            errors[b] = std::current_exception();
           }
         }
-        if (error) std::rethrow_exception(error);
-        const auto table = base_ ? ArrowIOHelpers::tableOfColumns(base_, columns, end - begin, threads())
-                                 : ArrowIOHelpers::tableOfColumns(columns, end - begin, threads());
-        append(table);
-        begin = end;
-      } while (begin < rows);
+        waitForWriter(); // the previous wave is written
+        const std::size_t good = static_cast<std::size_t>(std::find_if(errors.begin(), errors.begin() + count,
+                                                                       [](const auto& e) { return e != nullptr; }) - errors.begin());
+        made.swap(writing);
+        const auto write = [&, good] {
+          try
+          {
+            for (std::size_t b = 0; b < good; ++b)
+            {
+              append(writing[b], thread_count);
+              writing[b].reset();
+            }
+          }
+          catch (...)
+          {
+            write_error = std::current_exception();
+          }
+        };
+        if (thread_count == 1) write();
+        else writer.thread = std::thread(write);
+        if (good < count)
+        {
+          waitForWriter();
+          std::rethrow_exception(errors[good]);
+        }
+      }
+      waitForWriter();
     }
     /// Append the rows of @p table (a view built by libOpenMS).
     void appendTable(const std::shared_ptr<arrow::Table>& table)
@@ -307,7 +344,7 @@ namespace
     {
       // An empty dataset must still contain a typed, readable Parquet file.
       if (! appended_) appendColumns(0, {});
-      if (! stream_->close()) throw std::runtime_error("OpenDIA QPX: cannot write " + path_.string());
+      if (! stream_->close()) throw std::runtime_error("OpenDIA QPX: cannot write " + from_path(path_));
       if (generation_) generation_->stage(temporary_, path_);
       else
         std::filesystem::rename(temporary_, path_);
@@ -315,9 +352,27 @@ namespace
     }
 
   private:
-    void append(const std::shared_ptr<arrow::Table>& table)
+    /// The Arrow table of rows [begin, end) of an appendColumns() call, made on the calling thread.
+    std::shared_ptr<arrow::Table> batch(const std::vector<const Fill*>& by_column, std::size_t begin, std::size_t end) const
     {
-      if (! table || ! stream_->append(table, threads())) throw std::runtime_error("OpenDIA QPX: cannot write " + path_.string());
+      std::vector<ParquetColumn> columns;
+      columns.reserve(columns_.size());
+      for (std::size_t i = 0; i < columns_.size(); ++i)
+      {
+        const auto& skeleton = columns_[i];
+        columns.push_back(column(skeleton.name, skeleton.type, skeleton.nullable, skeleton.struct_fields));
+        if (by_column[i]) (*by_column[i])(columns.back(), begin, end);
+        else
+          nullRows(columns.back(), end - begin);
+      }
+      auto table = base_ ? ArrowIOHelpers::tableOfColumns(base_, columns, end - begin, 1)
+                         : ArrowIOHelpers::tableOfColumns(columns, end - begin, 1);
+      if (! table) throw std::runtime_error("OpenDIA QPX: cannot write " + from_path(path_));
+      return table;
+    }
+    void append(const std::shared_ptr<arrow::Table>& table, int thread_count = threads())
+    {
+      if (! table || ! stream_->append(table, thread_count)) throw std::runtime_error("OpenDIA QPX: cannot write " + from_path(path_));
       appended_ = true;
     }
     std::filesystem::path path_;
@@ -349,8 +404,9 @@ namespace
             column("opendia_winner", Type::BOOL, false)};
   }
 
-  /// Windows are written in chunks of this many: feature IDs are derived in parallel per chunk.
-  constexpr std::size_t CHUNK_SIZE = 8 * BATCH_SIZE;
+  /// Windows are written in chunks of this many: feature IDs are derived in parallel per chunk, and a chunk has enough
+  /// batches for every thread (Writer::appendColumns()).
+  constexpr std::size_t CHUNK_SIZE = 256 * BATCH_SIZE;
 
   /// Feature IDs of windows [begin, end) of @p run (derived in parallel), each checked for uniqueness in window order.
   std::vector<std::int64_t> featureIds(const AnalysisLibrary& library, const RunResult& run, std::size_t begin, std::size_t end,
@@ -358,7 +414,7 @@ namespace
   {
     std::vector<std::int64_t> out(end - begin);
     std::exception_ptr error;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(SysInfo::ompThreadsOfThisThread())
     for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(out.size()); ++i)
     {
       try
@@ -560,7 +616,7 @@ void writeCandidateEvidence(const std::string& directory, const AnalysisLibrary&
   for (const auto* key : {"opendia_peakgroup_fdr", "opendia_peptide_fdr", "opendia_protein_fdr", "opendia_entity_inference_context"})
     meta.erase(key);
   meta["opendia_calibration_json"] = run.calibration_json.empty() ? "null" : run.calibration_json;
-  Writer writer(std::filesystem::path(directory) / "opendia" / (runName(run.run) + ".candidates.parquet"), std::move(fields), "candidates", meta);
+  Writer writer(to_path(directory) / "opendia" / to_path(runName(run.run) + ".candidates.parquet"), std::move(fields), "candidates", meta);
   const auto best = winners(library, run);
   const std::string run_file_name = runName(run.run);
   std::unordered_set<std::int64_t> ids;
@@ -657,7 +713,7 @@ void writeQpxDataset(const std::string& directory,
   auto feature_metadata = datasetMetadata("feature");
   feature_metadata["opendia_decoy_accession_prefix"] = decoy_prefix;
   Generation generation;
-  Writer feature(std::filesystem::path(directory) / "opendia.feature.parquet", std::move(fields), "feature", feature_metadata, &generation,
+  Writer feature(to_path(directory) / "opendia.feature.parquet", std::move(fields), "feature", feature_metadata, &generation,
                  QPXFeatureSchema::schema());
   // Per precursor and per protein group values, derived once (in parallel) instead of once per window.
   struct PrecursorValues
@@ -911,7 +967,7 @@ void writeQpxDataset(const std::string& directory,
     column("x_opendia_experiment_qvalue", Type::UTF8)};
   auto pg_metadata = datasetMetadata("pg");
   pg_metadata["opendia_decoy_accession_prefix"] = decoy_prefix;
-  Writer pg(std::filesystem::path(directory) / "opendia.pg.parquet", std::move(pg_fields), "pg", pg_metadata, &generation,
+  Writer pg(to_path(directory) / "opendia.pg.parquet", std::move(pg_fields), "pg", pg_metadata, &generation,
             QPXPgSchema::schema());
   struct PgRow
   {
@@ -968,7 +1024,7 @@ void writeQpxDataset(const std::string& directory,
 
   // Producer companion keeps every context's full-precision statistics without duplicating
   // them across millions of candidate features. A null run denotes the global context.
-  Writer inference(std::filesystem::path(directory) / "opendia" / "inference.parquet",
+  Writer inference(to_path(directory) / "opendia" / "inference.parquet",
                    {column("level", Type::UTF8, false),
                     column("entity_id", Type::UTF8, false),
                     column("is_decoy", Type::BOOL, false),
@@ -1044,7 +1100,7 @@ void writeQpxDataset(const std::string& directory,
     QPXDatasetExport::Run row;
     row.accession = runName(run.run);
     row.run_file_name = runName(run.run);
-    row.file_name = std::filesystem::path(run.run).filename().string();
+    row.file_name = from_path(to_path(run.run).filename());
     row.acquisition_method = "DIA";
     const std::string sample_accession = "opendia_run:" + runName(run.run);
     QPXDatasetExport::RunSample sample;
@@ -1071,19 +1127,19 @@ void writeQpxDataset(const std::string& directory,
     step.parameters.emplace_back(key, value);
   auto run_metadata = datasetMetadata("run");
   run_metadata["opendia_sample_accession_source"] = "producer-generated technical run identifier; biological sample unknown";
-  Writer run_writer(std::filesystem::path(directory) / "opendia.run.parquet", {}, "run", run_metadata, &generation);
+  Writer run_writer(to_path(directory) / "opendia.run.parquet", {}, "run", run_metadata, &generation);
   run_writer.appendTable(run_table);
   run_writer.close();
   auto sample_table = QPXDatasetExport::sampleView(sample_rows);
   if (! sample_table) throw std::runtime_error("OpenDIA QPX: cannot create sample view");
   auto sample_metadata = datasetMetadata("sample");
   sample_metadata["opendia_sample_accession_source"] = "producer-generated technical run identifier; biological sample unknown";
-  Writer sample_writer(std::filesystem::path(directory) / "opendia.sample.parquet", {}, "sample", sample_metadata, &generation);
+  Writer sample_writer(to_path(directory) / "opendia.sample.parquet", {}, "sample", sample_metadata, &generation);
   sample_writer.appendTable(sample_table);
   sample_writer.close();
   auto provenance_table = QPXDatasetExport::provenanceView({step});
   if (! provenance_table) throw std::runtime_error("OpenDIA QPX: cannot create provenance view");
-  Writer provenance_writer(std::filesystem::path(directory) / "opendia.provenance.parquet", {}, "provenance",
+  Writer provenance_writer(to_path(directory) / "opendia.provenance.parquet", {}, "provenance",
                            datasetMetadata("provenance"), &generation);
   provenance_writer.appendTable(provenance_table);
   provenance_writer.close();

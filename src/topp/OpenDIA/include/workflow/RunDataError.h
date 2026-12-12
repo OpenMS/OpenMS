@@ -16,7 +16,7 @@ namespace OpenMS::OpenDIA
     @brief The data of one run cannot support the analysis: for example too few calibration anchors or too few
     scoring rows.
 
-    A multi-run job skips such a run and records it (analyzeEach). Every other error (an unreadable input, bad options,
+    A multi-run job skips such a run and records it (RunPool). Every other error (an unreadable input, bad options,
     a library that no run can calibrate, a program error) stops the job.
   */
   class RunDataError : public std::runtime_error

@@ -14,26 +14,62 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
+#include <algorithm>
+#include <cstdlib>
+#include <map>
+
 namespace OpenMS
 {
-  ConsensusFeature::ConsensusFeature() :
-    BaseFeature(), handles_(), ratios_()
+  namespace
   {
+    /// Throws if inserting a feature handle failed because @p existing already has its key.
+    void throwIfNotInserted(bool inserted, const FeatureHandle& existing)
+    {
+      if (!inserted)
+      {
+        std::string key = std::string("map") + existing.getMapIndex() + "/feature" + existing.getUniqueId();
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The set already contained an element with this key.", key);
+      }
+    }
+
+    /// Majority vote on the charge states: the most frequent charge wins, ties prefer the smaller absolute charge.
+    struct ChargeVote
+    {
+      void add(Int charge)
+      {
+        const UInt occ = ++occurrences[charge];
+        if (occ > winner_occ)
+        {
+          winner_occ = occ;
+          winner = charge;
+        }
+        else if (occ == winner_occ && std::abs(charge) < std::abs(winner))
+        {
+          winner = charge;
+        }
+      }
+
+      std::map<Int, UInt> occurrences;
+      Int winner = 0;
+      UInt winner_occ = 0;
+    };
   }
 
+  ConsensusFeature::ConsensusFeature() = default;
+
   ConsensusFeature::ConsensusFeature(const BaseFeature& feature) :
-    BaseFeature(feature), handles_(), ratios_()
+    BaseFeature(feature)
   {
   }
 
   ConsensusFeature::ConsensusFeature(UInt64 map_index, const Peak2D& element, UInt64 element_index) :
-    BaseFeature(element), handles_(), ratios_()
+    BaseFeature(element)
   {
     insert(map_index, element, element_index);
   }
 
   ConsensusFeature::ConsensusFeature(UInt64 map_index, const BaseFeature& element) :
-    BaseFeature(element, map_index), handles_(), ratios_()
+    BaseFeature(element, map_index)
   {
     insert(FeatureHandle(map_index, element));
   }
@@ -50,7 +86,7 @@ namespace OpenMS
 
   void ConsensusFeature::insert(ConsensusFeature&& cf)
   {
-    handles_.insert(make_move_iterator(cf.handles_.begin()), make_move_iterator(cf.handles_.end()));
+    handles_.merge(cf.handles_); // relinks the nodes; handles already present stay in cf
     peptides_.insert(peptides_.end(), make_move_iterator(cf.getPeptideIdentifications().begin()), make_move_iterator(cf.getPeptideIdentifications().end()));
     id_queries_.merge(cf.id_queries_);
     id_matches_.merge(cf.id_matches_);
@@ -58,27 +94,19 @@ namespace OpenMS
 
   void ConsensusFeature::insert(const FeatureHandle& handle)
   {
-    if (!(handles_.insert(handle).second))
-    {
-      std::string key =std::string("map") + handle.getMapIndex() + "/feature" + handle.getUniqueId();
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The set already contained an element with this key.", key);
-    }
+    const auto [pos, inserted] = handles_.insert(handle);
+    throwIfNotInserted(inserted, *pos);
   }
 
   void ConsensusFeature::insert(FeatureHandle&& handle)
   {
-    auto map_index = handle.getMapIndex();
-    auto unique_id = handle.getUniqueId();
-    if (!(handles_.insert(std::move(handle)).second))
-    {
-      std::string key =std::string("map") + map_index + "/feature" + unique_id;
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The set already contained an element with this key.", key);
-    }
+    const auto [pos, inserted] = handles_.insert(std::move(handle));
+    throwIfNotInserted(inserted, *pos);
   }
 
   void ConsensusFeature::insert(const HandleSetType& handle_set)
   {
-    for (auto& handle : handle_set)
+    for (const auto& handle : handle_set)
     {
       insert(handle);
     }
@@ -86,9 +114,17 @@ namespace OpenMS
 
   void ConsensusFeature::insert(HandleSetType&& handle_set)
   {
-    for (auto& handle : handle_set)
+    // set elements are const, so move them over node by node instead of copying them.
+    // Check for a duplicate key before extracting, so a rejected handle stays in @p handle_set.
+    while (!handle_set.empty())
     {
-      insert(std::move(handle));
+      const auto next = handle_set.begin();
+      const auto existing = handles_.find(*next);
+      if (existing != handles_.end())
+      {
+        throwIfNotInserted(false, *existing);
+      }
+      handles_.insert(handle_set.extract(next));
     }
   }
 
@@ -100,13 +136,13 @@ namespace OpenMS
   void ConsensusFeature::insert(UInt64 map_index, const BaseFeature& element)
   {
     insert(FeatureHandle(map_index, element));
-    // annotate map index to peptide identification
+    // annotate map index to peptide identification; copy first so that @p element may be *this
     PeptideIdentificationList ids(element.getPeptideIdentifications());
-    for (PeptideIdentification& it : ids)
+    for (PeptideIdentification& id : ids)
     {
-      it.setMetaValue("map_index", map_index);
+      id.setMetaValue("map_index", map_index);
     }
-    peptides_.insert(peptides_.end(), ids.begin(), ids.end());
+    peptides_.insert(peptides_.end(), std::make_move_iterator(ids.begin()), std::make_move_iterator(ids.end()));
     // links to native identifications (their map index is set where the identification data is merged)
     id_queries_.insert(element.getIDQueries().begin(), element.getIDQueries().end());
     id_matches_.insert(element.getIDMatches().begin(), element.getIDMatches().end());
@@ -124,36 +160,19 @@ namespace OpenMS
 
   std::vector<FeatureHandle> ConsensusFeature::getFeatureList() const
   {
-    std::vector<FeatureHandle> tmp;
-    for (ConsensusFeature::HandleSetType::const_iterator it = handles_.begin(); it != handles_.end(); ++it)
-    {
-      tmp.push_back(*it);
-    }
-    return tmp;
+    return {handles_.begin(), handles_.end()};
   }
 
   DRange<2> ConsensusFeature::getPositionRange() const
   {
     DPosition<2> min = DPosition<2>::maxPositive();
     DPosition<2> max = DPosition<2>::minNegative();
-    for (ConsensusFeature::HandleSetType::const_iterator it = handles_.begin(); it != handles_.end(); ++it)
+    for (const FeatureHandle& handle : handles_)
     {
-      if (it->getRT() < min[0])
-      {
-        min[0] = it->getRT();
-      }
-      if (it->getRT() > max[0])
-      {
-        max[0] = it->getRT();
-      }
-      if (it->getMZ() < min[1])
-      {
-        min[1] = it->getMZ();
-      }
-      if (it->getMZ() > max[1])
-      {
-        max[1] = it->getMZ();
-      }
+      min[0] = std::min(min[0], handle.getRT());
+      max[0] = std::max(max[0], handle.getRT());
+      min[1] = std::min(min[1], handle.getMZ());
+      max[1] = std::max(max[1], handle.getMZ());
     }
     return DRange<2>(min, max);
   }
@@ -162,16 +181,10 @@ namespace OpenMS
   {
     DPosition<1> min = DPosition<1>::maxPositive();
     DPosition<1> max = DPosition<1>::minNegative();
-    for (ConsensusFeature::HandleSetType::const_iterator it = handles_.begin(); it != handles_.end(); ++it)
+    for (const FeatureHandle& handle : handles_)
     {
-      if (it->getIntensity() < min[0])
-      {
-        min[0] = it->getIntensity();
-      }
-      if (it->getIntensity() > max[0])
-      {
-        max[0] = it->getIntensity();
-      }
+      min[0] = std::min(min[0], double(handle.getIntensity()));
+      max[0] = std::max(max[0], double(handle.getIntensity()));
     }
     return DRange<1>(min, max);
   }
@@ -182,39 +195,21 @@ namespace OpenMS
     double rt = 0.0;
     double mz = 0.0;
     double intensity = 0.0;
+    ChargeVote charge_vote;
 
-    // The most frequent charge state wins.  Tie breaking prefers smaller charge.
-    std::map<Int, UInt> charge_occ;
-    Int charge_most_frequent = 0;
-    UInt charge_most_frequent_occ = 0;
-
-    for (ConsensusFeature::HandleSetType::const_iterator it = handles_.begin(); it != handles_.end(); ++it)
+    for (const FeatureHandle& handle : handles_)
     {
-      rt += it->getRT();
-      mz += it->getMZ();
-      intensity += it->getIntensity();
-      const Int it_charge = it->getCharge();
-      const UInt it_charge_occ = ++charge_occ[it_charge];
-      if (it_charge_occ > charge_most_frequent_occ)
-      {
-        charge_most_frequent_occ = it_charge_occ;
-        charge_most_frequent = it_charge;
-      }
-      else
-      {
-        if (it_charge_occ >= charge_most_frequent_occ && abs(it_charge) < abs(charge_most_frequent))
-        {
-          charge_most_frequent = it_charge;
-        }
-      }
+      rt += handle.getRT();
+      mz += handle.getMZ();
+      intensity += handle.getIntensity();
+      charge_vote.add(handle.getCharge());
     }
 
     // compute the average position and intensity
     setRT(rt / size());
     setMZ(mz / size());
     setIntensity(intensity / size());
-    setCharge(charge_most_frequent);
-    return;
+    setCharge(charge_vote.winner);
   }
 
   void ConsensusFeature::computeMonoisotopicConsensus()
@@ -223,42 +218,21 @@ namespace OpenMS
     double rt = 0.0;
     double mz = std::numeric_limits<double>::max();
     double intensity = 0.0;
+    ChargeVote charge_vote;
 
-    // The most frequent charge state wins.  Tie breaking prefers smaller charge.
-    std::map<Int, UInt> charge_occ;
-    Int charge_most_frequent = 0;
-    UInt charge_most_frequent_occ = 0;
-
-    for (ConsensusFeature::HandleSetType::const_iterator it = handles_.begin(); it != handles_.end(); ++it)
+    for (const FeatureHandle& handle : handles_)
     {
-      rt += it->getRT();
-      if (it->getMZ() < mz)
-      {
-        mz = it->getMZ();
-      }
-      intensity += it->getIntensity();
-      const Int it_charge = it->getCharge();
-      const UInt it_charge_occ = ++charge_occ[it_charge];
-      if (it_charge_occ > charge_most_frequent_occ)
-      {
-        charge_most_frequent_occ = it_charge_occ;
-        charge_most_frequent = it_charge;
-      }
-      else
-      {
-        if (it_charge_occ >= charge_most_frequent_occ && abs(it_charge) < abs(charge_most_frequent))
-        {
-          charge_most_frequent = it_charge;
-        }
-      }
+      rt += handle.getRT();
+      mz = std::min(mz, handle.getMZ());
+      intensity += handle.getIntensity();
+      charge_vote.add(handle.getCharge());
     }
 
     // compute the position and intensity
     setRT(rt / size());
     setMZ(mz);
     setIntensity(intensity / size());
-    setCharge(charge_most_frequent);
-    return;
+    setCharge(charge_vote.winner);
   }
 
   void ConsensusFeature::computeDechargeConsensus(const FeatureMap& fm, bool intensity_weighted_averaging)
@@ -268,12 +242,10 @@ namespace OpenMS
     double m = 0.0;
     double intensity = 0.0;
 
-    double proton_mass = Constants::PROTON_MASS_U;
-
     // intensity sum (for weighting)
-    for (ConsensusFeature::HandleSetType::const_iterator it = handles_.begin(); it != handles_.end(); ++it)
+    for (const FeatureHandle& handle : handles_)
     {
-      intensity += it->getIntensity();
+      intensity += handle.getIntensity();
     }
 
     // unweighted averaging by default
@@ -282,34 +254,29 @@ namespace OpenMS
     double weighting_factor = 1.0 / size();
 
     // RT and Mass
-    for (ConsensusFeature::HandleSetType::const_iterator it = handles_.begin(); it != handles_.end(); ++it)
+    for (const FeatureHandle& handle : handles_)
     {
-      Int q = it->getCharge();
+      const Int q = handle.getCharge();
       if (q == 0)
       {
         OPENMS_LOG_WARN << "ConsensusFeature::computeDechargeConsensus() WARNING: Feature's charge is 0! This will lead to M=0!\n";
       }
-      double adduct_mass;
-      Size index = fm.uniqueIdToIndex(it->getUniqueId());
+      const Size index = fm.uniqueIdToIndex(handle.getUniqueId());
       if (index > fm.size())
       {
         throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, index, fm.size());
       }
-      if (fm[index].metaValueExists("dc_charge_adduct_mass"))
-      {
-        adduct_mass = (double)fm[index].getMetaValue("dc_charge_adduct_mass");
-      }
-      else
-      {
-        adduct_mass = q * proton_mass;
-      }
+      const Feature& feature = fm[index];
+      const double adduct_mass = feature.metaValueExists("dc_charge_adduct_mass")
+                                   ? (double)feature.getMetaValue("dc_charge_adduct_mass")
+                                   : q * Constants::PROTON_MASS_U;
 
       if (intensity_weighted_averaging)
       {
-        weighting_factor = it->getIntensity() / intensity;
+        weighting_factor = handle.getIntensity() / intensity;
       }
-      rt += it->getRT() * weighting_factor;
-      m += (it->getMZ() * abs(q) - adduct_mass) * weighting_factor;
+      rt += handle.getRT() * weighting_factor;
+      m += (handle.getMZ() * abs(q) - adduct_mass) * weighting_factor;
     }
 
     // compute the average position and intensity
@@ -317,7 +284,6 @@ namespace OpenMS
     setMZ(m);
     setIntensity(intensity);
     setCharge(0);
-    return;
   }
 
   void ConsensusFeature::addRatio(const ConsensusFeature::Ratio& r)
@@ -403,13 +369,13 @@ namespace OpenMS
     os << "Quality " << precisionWrapper(cons.getQuality()) << '\n';
     os << "Grouped features: \n";
 
-    for (ConsensusFeature::HandleSetType::const_iterator it = cons.begin(); it != cons.end(); ++it)
+    for (const FeatureHandle& handle : cons)
     {
-      os << " - Map index: " << it->getMapIndex() << '\n'
-         << "   Feature id: " << it->getUniqueId() << '\n'
-         << "   RT: " << precisionWrapper(it->getRT()) << '\n'
-         << "   m/z: " << precisionWrapper(it->getMZ()) << '\n'
-         << "   Intensity: " << precisionWrapper(it->getIntensity()) << '\n';
+      os << " - Map index: " << handle.getMapIndex() << '\n'
+         << "   Feature id: " << handle.getUniqueId() << '\n'
+         << "   RT: " << precisionWrapper(handle.getRT()) << '\n'
+         << "   m/z: " << precisionWrapper(handle.getMZ()) << '\n'
+         << "   Intensity: " << precisionWrapper(handle.getIntensity()) << '\n';
     }
 
     os << "Meta information: \n";

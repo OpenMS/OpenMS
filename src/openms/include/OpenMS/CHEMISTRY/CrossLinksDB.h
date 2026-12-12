@@ -97,9 +97,8 @@ namespace OpenMS
       /// Called once via #getInstance.
       CrossLinksDB();
 
-      /// @brief Private copy constructor (singleton — copying is not
-      /// permitted).
-      CrossLinksDB(const CrossLinksDB& residue_db);
+      /// @brief Copying is not permitted (singleton).
+      CrossLinksDB(const CrossLinksDB& residue_db) = delete;
 
       /// @brief Destructor. Never invoked in practice because the
       /// singleton is allocated with @c new and outlives the process.
@@ -109,9 +108,8 @@ namespace OpenMS
       /** @name Assignment
        */
       //@{
-      /// @brief Private assignment operator (singleton — assignment is
-      /// not permitted).
-      CrossLinksDB & operator=(const CrossLinksDB& aa);
+      /// @brief Assignment is not permitted (singleton).
+      CrossLinksDB & operator=(const CrossLinksDB& aa) = delete;
       //@}
 
       /// @brief Builds the OBO data provider list used by the base-class

@@ -41,7 +41,9 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <string>
 #include <utility>
+#include <vector>
 
 #ifdef _OPENMP
   #include <omp.h>
@@ -57,6 +59,16 @@ namespace OpenMS
 {
   namespace Internal::ProSEAlgorithmHelpers
   {
+    /// The FragmentIndex parameters that ProSEAlgorithm does not share with it: it sets them itself when it passes its
+    /// parameters on (fragmentIndexParameters_()). 'decoys' is ProSE's own enum (auto/generate/ignore), the FragmentIndex
+    /// gets 'false'; 'ions:electron_ions' follows from the spectra of the index. Every other FragmentIndex parameter is
+    /// one of ProSE's, defined in the same way (checked in the constructor, FragmentIndex::checkSharedParameters()).
+    inline const std::vector<std::string>& fragmentIndexParametersNotShared()
+    {
+      static const std::vector<std::string> names{"decoys", "ions:electron_ions"};
+      return names;
+    }
+
 #ifdef _OPENMP
 /// omp_get_level(), which the OpenMP 2.0 of MSVC lacks: there an inactive enclosing region (if(false), one thread)
 /// counts as none, which only makes the thread lending of BackgroundSpectra a no-op inside such a region.

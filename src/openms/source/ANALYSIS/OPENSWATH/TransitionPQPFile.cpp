@@ -13,11 +13,13 @@
 #include <OpenMS/FORMAT/SqliteConnector_impl.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <boost/range/algorithm.hpp>
 #include <boost/range/algorithm_ext/erase.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <sstream>
 #include <string_view>
 #include <unordered_map>
@@ -839,7 +841,8 @@ namespace OpenMS
   void TransitionPQPFile::writePQPOutput_(const char* filename, OpenMS::TargetedExperiment& targeted_exp)
   {
     // delete file if present
-    remove(filename);
+    std::error_code remove_error;
+    std::filesystem::remove(to_path(filename), remove_error);
 
     // Open database
     SqliteConnector conn(filename);
@@ -1302,7 +1305,8 @@ namespace OpenMS
     OpenSwathLibraryIDNormalizer::validateCanonicalIDs(targeted_exp);
 
     // delete file if present
-    remove(filename);
+    std::error_code remove_error;
+    std::filesystem::remove(to_path(filename), remove_error);
 
     // Open database
     SqliteConnector conn(filename);

@@ -57,27 +57,19 @@ public:
       }
 
       /// Copy constructor
-      DIntervalBase(const DIntervalBase& rhs) :
-        min_(rhs.min_),
-        max_(rhs.max_)
-      {
-      }
+      DIntervalBase(const DIntervalBase&) = default;
 
       /// Move constructor
       DIntervalBase(DIntervalBase&&) noexcept = default;
 
       /// Assignment operator
-      DIntervalBase& operator=(const DIntervalBase& rhs)
-      {
-        min_ = rhs.min_;
-        max_ = rhs.max_;
-        return *this;
-      }
+      DIntervalBase& operator=(const DIntervalBase&) = default;
+
+      /// Move assignment operator
+      DIntervalBase& operator=(DIntervalBase&&) noexcept = default;
 
       /// Destructor
-      ~DIntervalBase()
-      {
-      }
+      ~DIntervalBase() = default;
 
       /**
           @brief This constructor sets min_ and max_ directly.
@@ -152,7 +144,7 @@ public:
           Only the dimensions 0 up to min(D,D2)-1 are copied.
       */
       template <UInt D2>
-      void assign(const DIntervalBase<D2> rhs)
+      void assign(const DIntervalBase<D2>& rhs)
       {
         for (UInt i = 0; i < std::min(D, D2); ++i)
         {
@@ -221,7 +213,7 @@ public:
       /// Is the dimension @p dim empty? If min==max, the interval is NOT empty!
       bool isEmpty(UInt dim) const
       {
-        return DIntervalBase<1>(std::make_pair(min_[dim], max_[dim])) == DIntervalBase<1>::empty;
+        return min_[dim] == empty.min_[dim] && max_[dim] == empty.max_[dim];
       }
 
       /// only set interval for a single dimension 

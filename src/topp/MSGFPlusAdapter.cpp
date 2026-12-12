@@ -24,6 +24,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/SpectrumMetaDataLookup.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/SYSTEM/JavaInfo.h>
 
@@ -365,7 +366,7 @@ protected:
 
   void writeModificationsFile_(const std::string& out_path, const vector<std::string>& fixed_mods, const vector<std::string>& variable_mods, Size max_mods)
   {
-    ofstream output(out_path.c_str());
+    ofstream output(to_path(out_path));
     if (!output)
     {
       throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_path);
@@ -431,7 +432,7 @@ protected:
 
     // Create the lock file if it doesn't exist (needed by boost::interprocess::file_lock)
     {
-      std::ofstream touch(lockfile_path.c_str(), std::ios::app);
+      std::ofstream touch(to_path(lockfile_path), std::ios::app);
       if (!touch.is_open())
       {
         // Cannot create lock file - check if index already exists
@@ -448,7 +449,8 @@ protected:
 
     try
     {
-      boost::interprocess::file_lock lock_db(lockfile_path.c_str());
+      // native path: const wchar_t* on Windows (boost's wide overload), the unchanged UTF-8 bytes elsewhere
+      boost::interprocess::file_lock lock_db(to_path(lockfile_path).c_str());
       if (!lock_db.try_lock())
       {
         // Could not acquire lock - another process holds it. Wait for it (blocking).

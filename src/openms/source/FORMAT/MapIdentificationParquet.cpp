@@ -11,6 +11,7 @@
 #include <OpenMS/CONCEPT/UniqueIdGenerator.h>
 #include <OpenMS/CONCEPT/UniqueIdInterface.h>
 #include <OpenMS/FORMAT/IdentificationDataFile.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <arrow/api.h>
 #include <arrow/io/file.h>
@@ -35,7 +36,7 @@ namespace
   [[noreturn]] void invalid(const std::string& message)
   { throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, message, "identification links"); }
   [[noreturn]] void fileError(const fs::path& path, const std::string& message)
-  { throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path.string(), message); }
+  { throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, from_path(path), message); }
   void check(const arrow::Status& status)
   {
     if (! status.ok()) invalid(status.ToString());
@@ -147,12 +148,12 @@ void store(const fs::path& directory, const IdentificationData& data, const std:
   // Store the Arrow schema so that readers get the dictionary type back.
   const auto arrow_properties = parquet::ArrowWriterProperties::Builder().store_schema()->build();
   const auto file = directory / LINKS_FILE;
-  auto sink = value(arrow::io::FileOutputStream::Open(file.string()));
+  auto sink = value(arrow::io::FileOutputStream::Open(from_path(file)));
   check(parquet::arrow::WriteTable(*table, arrow::default_memory_pool(), sink, std::max<int64_t>(1, table->num_rows()), properties,
                                    arrow_properties));
   check(sink->Close());
   // The nested bundle is written even when empty so that its presence states the map's model.
-  IdentificationDataFile::store((directory / IDENTIFICATIONS_DIRECTORY).string(), data);
+  IdentificationDataFile::store(from_path(directory / IDENTIFICATIONS_DIRECTORY), data);
 }
 
 void load(const fs::path& directory, IdentificationData& data, const std::vector<BaseFeature*>& features)
@@ -165,7 +166,7 @@ void load(const fs::path& directory, IdentificationData& data, const std::vector
   if (! has_data && ! has_links) return;
   if (! has_data) invalid("Identification links exist without the map's identification data");
   IdentificationData loaded;
-  IdentificationDataFile::load(nested.string(), loaded);
+  IdentificationDataFile::load(from_path(nested), loaded);
 
   // Decode the links first; apply them only after everything validated.
   struct Links
@@ -177,7 +178,7 @@ void load(const fs::path& directory, IdentificationData& data, const std::vector
   std::map<UInt64, Links> by_feature;
   if (has_links)
   {
-    auto input = value(arrow::io::ReadableFile::Open(links_file.string()));
+    auto input = value(arrow::io::ReadableFile::Open(from_path(links_file)));
     auto reader = value(parquet::arrow::OpenFile(input, arrow::default_memory_pool()));
     std::shared_ptr<arrow::Table> table;
 #if ARROW_VERSION_MAJOR >= 24
@@ -256,7 +257,7 @@ void load(const fs::path& directory, IdentificationData& data, const std::vector
   data.swap(loaded);
 }
 
-StagedBundle::StagedBundle(const std::string& target, const std::string& main_file): target_(target), main_file_(main_file)
+StagedBundle::StagedBundle(const std::string& target, const std::string& main_file): target_(to_path(target)), main_file_(main_file)
 {
   if (! target_.empty() && ! target_.has_filename()) target_ = target_.parent_path(); // "out.featureparquet/"
   if (target_.empty()) invalid("Output destination is empty");
@@ -312,7 +313,7 @@ fs::path StagedBundle::sibling_(const std::string& infix) const
 {
   fs::path parent = target_.parent_path();
   if (parent.empty()) parent = ".";
-  return parent / (target_.filename().string() + infix + std::to_string(UniqueIdGenerator::getUniqueId()));
+  return parent / to_path(from_path(target_.filename()) + infix + std::to_string(UniqueIdGenerator::getUniqueId()));
 }
 
 bool StagedBundle::replaceable_() const

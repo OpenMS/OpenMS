@@ -215,6 +215,7 @@ target_link_libraries(FeatureMapArrowIO_test
   ${OPENMS_ARROW_TARGET}
   ${OPENMS_PARQUET_TARGET}
 )
+target_link_libraries(ArrowTableStream_test ${OPENMS_ARROW_TARGET})
 target_link_libraries(ConsensusMapArrowIO_test
   ${OPENMS_ARROW_TARGET}
   ${OPENMS_PARQUET_TARGET}

@@ -139,85 +139,8 @@ public:
     */
     static void toLower(StringList& sl);
 
-private:
-    /// @cond INTERNAL
-    struct TrimmableStringPredicate_
-    {
-      TrimmableStringPredicate_(const std::string& target, const bool trim) :
-        trim_(trim),
-        target_(target)
-      {
-        if (trim_) StringUtils::trim(target_);
-      }
-
-      inline std::string getValue(const std::string& value) const
-      {
-        if (trim_)
-        {
-          // trim is not a const function so we need to create a copy first
-          std::string cp = value;
-          return StringUtils::trim(cp);
-        }
-        else
-        {
-          return value;
-        }
-      }
-
-protected:
-      /// Should the strings be trimmed.
-      bool trim_;
-      /// The target value that should be found.
-      std::string target_;
-    };
-
-    /// Predicate to search in a StringList for a specific prefix.
-    struct PrefixPredicate_ :
-      TrimmableStringPredicate_
-    {
-      PrefixPredicate_(const std::string& target, const bool trim) :
-        TrimmableStringPredicate_(target, trim)
-      {}
-
-      /**
-        @brief Returns true if the (trimmed) value has the prefix @p target_.
-
-        @param[in] value The value to test.
-        @return true if value has prefix target, false otherwise.
-      */
-      inline bool operator()(const std::string& value)
-      {
-        return StringUtils::hasPrefix(getValue(value), target_);
-      }
-
-    };
-
-    /// Predicate to search in a StringList for a specific suffix.
-    struct SuffixPredicate_ :
-      TrimmableStringPredicate_
-    {
-      SuffixPredicate_(const std::string& target, const bool trim) :
-        TrimmableStringPredicate_(target, trim)
-      {}
-
-      /**
-       @brief Returns true if the (trimmed) value has the suffix @p target_.
-
-       @param[in] value The value to test.
-       @return true if value has suffix target, false otherwise.
-       */
-      inline bool operator()(const std::string& value)
-      {
-        return StringUtils::hasSuffix(getValue(value), target_);
-      }
-
-    };
-    /// @endcond INTERNAL
-
-    /// hide c'tors to avoid instantiation of utils class
-    StringListUtils() {}
-    StringListUtils(const StringListUtils&){}
-    StringListUtils& operator=(StringListUtils&){return *this; }
+    /// Utility class with static methods only; not instantiable
+    StringListUtils() = delete;
   };
 
 } // namespace OPENMS

@@ -198,11 +198,8 @@ public:
     /// Equality operator
     bool operator==(const Peak2D& rhs) const = default;
 
-    /// Equality operator
-    bool operator!=(const Peak2D & rhs) const
-    {
-      return !(operator==(rhs));
-    }
+    /// Inequality operator
+    bool operator!=(const Peak2D& rhs) const = default;
 
     /**
       @name	Comparator classes.

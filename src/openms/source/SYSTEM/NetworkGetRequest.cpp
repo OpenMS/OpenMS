@@ -55,6 +55,7 @@ namespace OpenMS
       return;
     }
 
+    CurlInit::setUpCACertificates(curl); // libcurl's built-in CA bundle may not exist here (e.g. in the Linux wheels)
     curl_easy_setopt(curl, CURLOPT_URL, url_.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response_bytes_);

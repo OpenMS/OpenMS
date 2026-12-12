@@ -22,8 +22,9 @@
 
   The graphical tools TOPPView (viewer for mass spectrometry data), TOPPAS (GUI-driven workflow
   design), INIFileEditor (editor for %OpenMS configuration files) and the GUI-based tools
-  ExecutePipeline (runs TOPPAS workflows) and ImageCreator are developed, documented and
-  distributed separately in <a href="https://github.com/OpenMS/OpenMS-TOPP-GUI">OpenMS-TOPP-GUI</a>.
+  ExecutePipeline (runs TOPPAS workflows) and ImageCreator are developed and distributed
+  separately in <a href="https://github.com/OpenMS/OpenMS-TOPP-GUI">OpenMS-TOPP-GUI</a>, with
+  <a href="../html-gui/index.html">their own documentation</a> next to this one.
   They are installed on top of an %OpenMS installation of the same version.
 
   <b>File Converter</b>
@@ -65,10 +66,7 @@
   - @subpage TOPP_NoiseFilterGaussian - Removes noise from profile spectra using a Gaussian smoothing.
   - @subpage TOPP_NoiseFilterSGolay - Removes noise from profile spectra using Savitzky-Golay smoothing.
   - @subpage TOPP_MapNormalizer - Normalizes peak intensities in an MS run.
-  - @subpage TOPP_SpectraFilterNLargest - Keeps only the n largest peaks per spectrum.
-  - @subpage TOPP_SpectraFilterNormalizer - Scale intensities per spectrum to either sum to 1 or have a maximum of 1.
-  - @subpage TOPP_SpectraFilterThresholdMower - Removes all peaks below an intensity threshold.
-  - @subpage TOPP_SpectraFilterWindowMower - Retains the highest peaks in a sliding or jumping window.
+  - @subpage TOPP_SpectraFilter - Filters (WindowMower, NLargest, ThresholdMower) or normalizes the peaks of each spectrum.
   
 
   <b>Spectrum processing: Misc / Helpers</b>
@@ -96,7 +94,7 @@
   - @subpage TOPP_IsobaricWorkflow - Complete workflow for quantification with isobaric labeling (TMT, iTRAQ) combining several OpenMS tools.
   - @subpage TOPP_MassTraceExtractor - Annotates mass traces in centroided LC-MS maps.
   - @subpage TOPP_MetaboliteAdductDecharger - Decharges and merges different feature charge variants of the same small molecule; optionally detects multimers (dimers, trimers, etc.).
-  - <a href="https://github.com/OpenMS/OpenMS-MetaProSIP">MetaProSIP</a> - Detect labeled peptides from protein-SIP experiments (add-on in the separate repository OpenMS-MetaProSIP).
+  - <a href="../html-metaprosip/TOPP_MetaProSIP.html">MetaProSIP</a> - Detect labeled peptides from protein-SIP experiments (add-on in the separate repository <a href="https://github.com/OpenMS/OpenMS-MetaProSIP">OpenMS-MetaProSIP</a>, documented next to this documentation).
   - @subpage TOPP_MS1LabeledWorkflow - Complete workflow for quantification with MS1 labeling (SILAC, Dimethyl) combining several OpenMS tools.
   - @subpage TOPP_MultiplexResolver - Resolves conflicts between identifications and quantifications in multiplex data.
   - @subpage TOPP_ProteinQuantifier - Computes protein abundances from annotated feature/consensus maps.
@@ -117,14 +115,12 @@
 
 
   <b>Identification Processing</b>
-  - @subpage TOPP_Digestor - Digests a protein database in-silico.
-  - @subpage TOPP_DigestorMotif - Digests a protein database in-silico (optionally allowing only peptides with a specific motif) and produces statistical data for all peptides.
+  - @subpage TOPP_Digestor - Digests a protein database in-silico (optionally reporting only peptides with a specific motif).
   - @subpage TOPP_Epifany - Bayesian protein inference based on PSM probabilities.
   - @subpage TOPP_EntrapmentEvaluator - Measures the false discovery proportion of identifications with an entrapment database.
   - @subpage TOPP_FalseDiscoveryRate - Estimates the false discovery rate on peptide and protein level using decoy searches.
   - @subpage TOPP_IDConflictResolver - Resolves ambiguous annotations of features with peptide identifications.
   - @subpage TOPP_IDDecoyProbability - Estimates peptide probabilities using a decoy search strategy. WARNING: This utility is deprecated.
-  - @subpage TOPP_IDExtractor - Extracts n peptides randomly or best n from idXML files.
   - @subpage TOPP_IDMapper - Assigns protein/peptide identifications to feature or consensus features.
   - @subpage TOPP_IDPosteriorErrorProbability - Estimates posterior error probabilities using target-decoy information or a mixture model.
   - @subpage TOPP_IDScoreSwitcher - Switches between different scores of peptide or protein hits in identification data.
@@ -179,7 +175,6 @@
   <b>Cross-linking</b>
   - @subpage TOPP_OpenNuXL - Annotate RNA/DNA-peptide cross-links in MS/MS spectra.
   - @subpage TOPP_OpenPepXL - Search for peptide pairs linked with a labeled cross-linker.
-  - @subpage TOPP_RNPxlXICFilter - Removes MS2 spectra from treatment based on the fold change between control and treatment for RNA-to-peptide cross-linking experiments.
   - @subpage TOPP_XFDR - Calculates false discovery rate estimates on cross-link identifications.
 
   <b>Top down</b>
@@ -198,12 +193,11 @@
 
   <b>RNA</b>
   - @subpage TOPP_NucleicAcidSearchEngine - Search MzML files for oligonucleotides and their modifications.
-  - @subpage TOPP_RNADigestor - Digests an RNA sequence database in-silico.
+  - @subpage TOPP_RNADigestor - (deprecated) Digests an RNA sequence database in-silico.
   - @subpage TOPP_RNAMassCalculator - Calculates masses and mass-to-charge ratios of RNA sequences.
 
   <b>Misc / Helpers</b>
   - @subpage TOPP_ClusterMassTraces - Cluster mass traces occurring in the same map together.
-  - @subpage TOPP_DeMeanderize - Orders the spectra of MALDI spotting plates correctly.
   - @subpage TOPP_INIUpdater - Updates INI and TOPPAS files from previous versions of %OpenMS as parameters and storage method might have change
   - @subpage TOPP_MassCalculator - Calculates masses and mass-to-charge ratios of peptide sequences.
   - @subpage TOPP_OpenMSInfo - Print system information.

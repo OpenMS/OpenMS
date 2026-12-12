@@ -16,6 +16,7 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/ML/SVM/SimpleSVM.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <fstream>
@@ -526,7 +527,7 @@ namespace OpenMS
     }
     isotope_filt_svm_->loadModel(model_filename); // throws on failure
 
-    std::ifstream ifs(scale_filename.c_str());
+    std::ifstream ifs(to_path(scale_filename));
 
     std::string line;
     std::stringstream str_buf;

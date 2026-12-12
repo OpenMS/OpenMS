@@ -158,6 +158,17 @@ if(WITH_ONNX)
       # components by name and never install the unnamed default component.
       if(WIN32)
           install(PROGRAMS "${ORT_LIB_PATH}" DESTINATION "${INSTALL_BIN_DIR}" COMPONENT Dependencies)
+      elseif(OPENMS_USE_VCPKG AND "${PACKAGE_TYPE}" STREQUAL "none")
+          # Not installed. A plain vcpkg installation takes every dependency from the vcpkg
+          # tree through its install RPATH (top-level CMakeLists.txt) and installs no runtime
+          # dependency set (cmake/package_general.cmake, which the top-level CMakeLists.txt
+          # includes only with a package type). On Linux, a copy of the vcpkg libonnxruntime
+          # in lib/ would come before the vcpkg one, but the linker looks for its own
+          # dependencies (protobuf, re2, cpuinfo, ...) through its RUNPATH, $ORIGIN, and does
+          # not find them there: linking against the installed libOpenMS (an add-on such as
+          # OpenMS-MetaProSIP) failed with undefined references. On macOS the copy would work
+          # (dyld also searches the LC_RPATHs of libOpenMS, which hold the vcpkg lib dir), but
+          # it would only duplicate the vcpkg library, so it is left out there as well.
       else()
           # ORT_LIB_PATH is usually the unversioned symlink (libonnxruntime.so/.dylib), which
           # install() copies as a symlink, i.e. dangling without its target; and libOpenMS records
@@ -184,19 +195,22 @@ if(WITH_ONNX)
   set(OPENMS_PEPTDEEP_MODEL_DIR "${PROJECT_BINARY_DIR}/share/OpenMS/models" CACHE INTERNAL
       "Build-tree directory containing downloaded PeptDeep ONNX models")
 
-  set(OPENMS_PEPTDEEP_MODELS
-      peptdeep_ccs_dynamic.onnx
-      peptdeep_ms2_dynamic.onnx
-      peptdeep_rt_dynamic.onnx
-      CACHE INTERNAL "PeptDeep ONNX models required by OpenMS"
-  )
-
-  set(OPENMS_PEPTDEEP_MODEL_SHA256S
-      41816f325cdd838897b7e7dcaf291da5d4d3903a1532fc5dc9db7e0725015801
-      4141ea233d663b6f5b98ad80b8923ee685dae5cfdbe12243e2e30cd9c44ecf00
-      3f3b847ea37a9333ac163409f3d4b343d021471548091c61aed6cfa398ce62fd
-      CACHE INTERNAL "SHA256 checksums for PeptDeep ONNX models"
-  )
+  # The models and their checksums are listed once, in share/OpenMS/models/peptdeep_models.tsv
+  # (file<TAB>sha256), which pyOpenMS reads too, to download them on first use.
+  set(_peptdeep_manifest "${OPENMS_HOST_DIRECTORY}/share/OpenMS/models/peptdeep_models.tsv")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_peptdeep_manifest}")
+  file(STRINGS "${_peptdeep_manifest}" _peptdeep_manifest_lines REGEX "^[^#]")
+  set(_peptdeep_models)
+  set(_peptdeep_sha256s)
+  foreach(_line IN LISTS _peptdeep_manifest_lines)
+    if(NOT _line MATCHES "^([^\t]+)\t([0-9a-f]+)$")
+      message(FATAL_ERROR "Malformed line in ${_peptdeep_manifest}: '${_line}' (expected file<TAB>sha256)")
+    endif()
+    list(APPEND _peptdeep_models "${CMAKE_MATCH_1}")
+    list(APPEND _peptdeep_sha256s "${CMAKE_MATCH_2}")
+  endforeach()
+  set(OPENMS_PEPTDEEP_MODELS ${_peptdeep_models} CACHE INTERNAL "PeptDeep ONNX models required by OpenMS")
+  set(OPENMS_PEPTDEEP_MODEL_SHA256S ${_peptdeep_sha256s} CACHE INTERNAL "SHA256 checksums for PeptDeep ONNX models")
 
   file(MAKE_DIRECTORY "${OPENMS_PEPTDEEP_MODEL_DIR}")
 
@@ -469,19 +483,96 @@ if (OPENMS_ARROW_DATASET_TARGET)
   target_compile_definitions(OpenMS PRIVATE WITH_ARROW_DATASET)
 endif()
 
-# When Arrow is statically linked, hide its bundled third-party symbols from
+if(OPENMS_PYTHON_WHEEL)
+  if(NOT WITH_ARROW_S3)
+    message(FATAL_ERROR "The pyOpenMS wheel requires Arrow S3 support.")
+  endif()
+  foreach(_arrow_lib IN ITEMS "${OPENMS_ARROW_TARGET}" "${OPENMS_PARQUET_TARGET}"
+                              "${OPENMS_ARROW_COMPUTE_TARGET}" "${OPENMS_ARROW_DATASET_TARGET}"
+                              "${OPENMS_ARROW_S3_TARGET}")
+    if(NOT _arrow_lib)
+      continue()
+    endif()
+    if(TARGET "${_arrow_lib}")
+      get_target_property(_arrow_lib_type "${_arrow_lib}" TYPE)
+      if(NOT _arrow_lib_type STREQUAL "STATIC_LIBRARY")
+        message(FATAL_ERROR "The pyOpenMS wheel requires static Arrow libraries, but ${_arrow_lib} has type ${_arrow_lib_type}.")
+      endif()
+    elseif(WIN32 OR NOT _arrow_lib MATCHES "\\.a$")
+      message(FATAL_ERROR "Cannot verify that ${_arrow_lib} is static. Use an Arrow CMake package with a STATIC_LIBRARY target; Windows .lib files may be import libraries.")
+    endif()
+  endforeach()
+
+  # Keep the C++ ABI needed by the bindings, but never export static dependency
+  # definitions (including weak definitions instantiated in OpenMS objects).
+  # Mach-O two-level namespaces do not prevent dyld weak coalescing.
+  set(_openms_exports)
+  foreach(_abi_namespace IN ITEMS 6OpenMS 9OpenSwath)
+    list(APPEND _openms_exports "_ZT[VISCT]N${_abi_namespace}*" "_ZGVN${_abi_namespace}*")
+    foreach(_prefix IN ITEMS N NK NR NKR NO NKO)
+      # Inline functions' local statics and guards must be shared with the bindings.
+      list(APPEND _openms_exports
+        "_Z${_prefix}${_abi_namespace}*" "_ZT[hvc]*_${_prefix}${_abi_namespace}*"
+        "_ZZ${_prefix}${_abi_namespace}*" "_ZGVZ${_prefix}${_abi_namespace}*")
+    endforeach()
+  endforeach()
+  set(_export_file "${CMAKE_CURRENT_BINARY_DIR}/OpenMS_wheel_exports.txt")
+  if(APPLE)
+    list(TRANSFORM _openms_exports PREPEND "_")
+    string(JOIN "\n" _export_lines ${_openms_exports})
+    file(CONFIGURE OUTPUT "${_export_file}" CONTENT "@_export_lines@\n" @ONLY)
+    target_link_options(OpenMS PRIVATE "LINKER:-exported_symbols_list,${_export_file}")
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    string(JOIN ";\n    " _export_lines ${_openms_exports})
+    file(CONFIGURE OUTPUT "${_export_file}" CONTENT "{\n  global:\n    @_export_lines@;\n  local: *;\n};\n" @ONLY)
+    target_link_options(OpenMS PRIVATE "LINKER:--version-script,${_export_file}" "LINKER:--exclude-libs,ALL")
+    target_sources(OpenMS PRIVATE source/CONCEPT/WheelPrivateWeakSymbols.cpp)
+  elseif(MSVC)
+    # PE symbols are reached by DLL name; only explicit dllexport declarations
+    # may enter OpenMS.dll's export table.
+    set_property(TARGET OpenMS PROPERTY WINDOWS_EXPORT_ALL_SYMBOLS OFF)
+    if(NOT USE_EXTERNAL_ISOSPEC)
+      target_compile_definitions(OpenMS PRIVATE OPENMS_WHEEL_PRIVATE_ISOSPEC)
+    endif()
+  else()
+    message(FATAL_ERROR "No native dependency isolation for this pyOpenMS wheel platform.")
+  endif()
+  if(NOT MSVC)
+    set_property(TARGET OpenMS APPEND PROPERTY LINK_DEPENDS "${_export_file}")
+  endif()
+endif()
+
+# When Arrow is statically linked outside the wheel, hide its bundled third-party symbols from
 # libOpenMS.so's dynamic symbol table to avoid conflicts with system libraries.
 # NOTE: We intentionally do NOT hide libarrow.a or libparquet.a symbols because
 # the OpenMS public API exposes arrow::Table etc., and downstream consumers
 # (including test executables) need to resolve those symbols from libOpenMS.so.
-if(ARROW_USE_STATIC AND NOT MSVC AND NOT APPLE)
+if(ARROW_USE_STATIC AND NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
   target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libarrow_bundled_dependencies.a")
+endif()
+
+# When Arrow and its AWS SDK (S3) are statically linked on macOS, keep the AWS SDK's
+# symbols out of libOpenMS.dylib's exports. The AWS SDK is never part of the OpenMS API.
+# dyld merges weak definitions (inline functions, template instances, their static
+# locals) of the same name across all loaded images, whatever library they came from.
+# So with another AWS SDK in the process, e.g. pyarrow's in the pyOpenMS wheel, one
+# copy's S3 client would run the other version's code and data, and the S3 setup aborted
+# with "mutex lock failed: Invalid argument" (#11033). Unexported, the copy linked here
+# is bound to itself. For the SDK, keep Arrow visible and only hide AWS here.
+# The patterns match the C++ namespaces Aws and smithy and the aws-c-*
+# libraries' C functions and globals.
+if(APPLE AND OPENMS_ARROW_TARGET STREQUAL "Arrow::arrow_static" AND NOT OPENMS_PYTHON_WHEEL)
+  set(_openms_unexported "${CMAKE_CURRENT_BINARY_DIR}/OpenMS_unexported_symbols.txt")
+  file(WRITE "${_openms_unexported}" "*3Aws*\n*6smithy*\n_aws_*\n_g_aws_*\n")
+  target_link_options(OpenMS PRIVATE "LINKER:-unexported_symbols_list,${_openms_unexported}")
+  set_property(TARGET OpenMS APPEND PROPERTY LINK_DEPENDS "${_openms_unexported}")
+  unset(_openms_unexported)
 endif()
 
 # Keep a statically linked libxml2 private on ELF, so another XML library loaded
 # by the application cannot interpose parser functions or global state. This
 # option has no effect when LibXml2::LibXml2 resolves to a shared library.
-if(NOT MSVC AND NOT APPLE)
+if(NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
   target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libxml2.a")
 endif()
 
@@ -512,6 +603,10 @@ if (WITH_ARROW_S3)
     # only S3InputSource.cpp uses Arrow's S3 filesystem
     set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/source/FORMAT/DATAACCESS/S3InputSource.cpp
                  APPEND PROPERTY COMPILE_DEFINITIONS OPENMS_WITH_ARROW_S3)
+    if (OPENMS_PYTHON_WHEEL)
+        set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/source/FORMAT/DATAACCESS/S3InputSource.cpp
+                     APPEND PROPERTY COMPILE_DEFINITIONS OPENMS_WHEEL_PRIVATE_S3)
+    endif()
 endif()
 
 if (WITH_THERMO_RAW)

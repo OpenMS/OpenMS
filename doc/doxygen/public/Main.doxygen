@@ -37,7 +37,10 @@
         </UL>
 
         The graphical tools (TOPPView, TOPPAS, INIFileEditor) and the TOPPAS tutorial are documented in
-        <a href="https://github.com/OpenMS/OpenMS-TOPP-GUI">OpenMS-TOPP-GUI</a>.
+        <a href="../html-gui/index.html">the documentation of OpenMS-TOPP-GUI</a> next to this one
+        (repository <a href="https://github.com/OpenMS/OpenMS-TOPP-GUI">OpenMS-TOPP-GUI</a>), and the
+        add-on tool MetaProSIP in <a href="../html-metaprosip/index.html">the documentation of
+        OpenMS-MetaProSIP</a> (repository <a href="https://github.com/OpenMS/OpenMS-MetaProSIP">OpenMS-MetaProSIP</a>).
 
         Misc:
         <UL>

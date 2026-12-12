@@ -116,6 +116,7 @@ option(MT_REQUIRE_OPENMP "With MT_ENABLE_OPENMP, fail the configuration if no Op
 option(HAS_XSERVER "Build the full documentation with the default target (OFF: only a minimal documentation)." ON)
 option(ENABLE_DOCS "Indicates whether documentation should be built." ON)
 option(BUILD_TOPP_TOOLS "Build the TOPP command-line applications." ON)
+option(OPENMS_PYTHON_WHEEL "Build a wheel-only core with private static native dependencies" OFF)
 option(INSTALL_OPENMS_EXAMPLES "Install the OpenMS example data." ON)
 ## WITH_GUI was removed when the Qt GUI moved to OpenMS-TOPP-GUI. Stop instead of
 ## ignoring it: a build that asked for the GUI would otherwise succeed without it.
@@ -149,6 +150,9 @@ option(ENABLE_CWL_GENERATION "Build and validate the CWL description files for a
 ## installation. Tests, documentation and pyOpenMS need the library targets of this build
 ## and are not built in this mode. The GUI layer is built by OpenMS-TOPP-GUI.
 option(OPENMS_USE_INSTALLED_LIBRARY "Build the TOPP tools against an installed OpenMS library instead of building the libraries." OFF)
+if(OPENMS_PYTHON_WHEEL AND (BUILD_TOPP_TOOLS OR OPENMS_USE_INSTALLED_LIBRARY))
+  message(FATAL_ERROR "OPENMS_PYTHON_WHEEL requires building the core with BUILD_TOPP_TOOLS=OFF.")
+endif()
 if(OPENMS_USE_INSTALLED_LIBRARY AND ENABLE_CWL_GENERATION)
   message(FATAL_ERROR "ENABLE_CWL_GENERATION is not supported together with OPENMS_USE_INSTALLED_LIBRARY.")
 endif()
@@ -487,7 +491,9 @@ include(cmake/min_compiler_versions.cmake)
 # package needs to compile against OpenMS is a usage requirement of the library
 # targets (target_compile_features/definitions/options with PUBLIC or INTERFACE
 # scope), which the exported targets in OpenMSTargets.cmake carry;
-# OpenMSConfig.cmake exports no flag variables.
+# OpenMSConfig.cmake exports no flag variables. A project that wants the flags of the
+# OpenMS build itself (an add-on such as OpenMS-TOPP-GUI) includes this file, as installed
+# with the package, through OPENMS_BUILD_SETTINGS_FILE (cmake/OpenMSBuildSettings.cmake).
 include(cmake/compiler_flags.cmake)
 
 # Visibility settings
@@ -804,6 +810,12 @@ if(WITH_ONNX AND NOT OPENMS_USE_INSTALLED_LIBRARY)
   # 1. Tell CMake to look for the package ONLY if the switch is ON.
   if(OPENMS_USE_VCPKG)
     find_package(onnxruntime CONFIG REQUIRED)
+    # vcpkg's onnxruntimeConfig.cmake find_dependency()s nlohmann_json, which imports the target the
+    # vendored copy would otherwise add_library() again (a configure error). cmake_findExternalLibs.cmake
+    # switches to the imported target when it exists, but runs before this lookup, so check again here.
+    if(TARGET nlohmann_json::nlohmann_json AND NOT USE_EXTERNAL_JSON)
+      set(USE_EXTERNAL_JSON ON CACHE BOOL "Use an external nlohmann::json library" FORCE)
+    endif()
   else()
     find_package(ONNXRuntime REQUIRED)
   endif() 
