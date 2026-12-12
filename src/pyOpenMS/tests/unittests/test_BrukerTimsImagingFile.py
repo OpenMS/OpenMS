@@ -136,3 +136,18 @@ def test_load_non_imaging_strict_raises(tmp_path):
     d_dd = _make_fake_d(tmp_path, "rej", "SingleSpectra", [(1, 0, 0, 0), (2, 1, 0, 0)])
     _load_both_ways(d_dd, "Not a MALDI imaging dataset")
     _load_both_ways(d_dd, "Not a MALDI imaging dataset", pyopenms.BrukerTimsImagingFile.Config())
+
+
+def test_reader_on_folder_without_frame_data_raises(tmp_path):
+    # the fake .d has GlobalMetadata and MaldiFrameInfo but no Frames table
+    d = _make_fake_d(tmp_path, "noframes", "Imaging", [(1, 0, 0, 0), (2, 1, 0, 0)])
+    with pytest.raises(RuntimeError, match="Cannot read analysis.tdf or analysis.tsf"):
+        pyopenms.BrukerTimsImagingReader(d)
+
+
+def test_reader_rejected_option_raises(tmp_path):
+    d = _make_fake_d(tmp_path, "rejected", "Imaging", [(1, 0, 0, 0), (2, 1, 0, 0)])
+    config = pyopenms.BrukerTimsImagingFile.Config()
+    config.inner_config.calibrate = True
+    with pytest.raises(RuntimeError, match="does not apply these BrukerTimsFile options: calibrate"):
+        pyopenms.BrukerTimsImagingReader(d, config)

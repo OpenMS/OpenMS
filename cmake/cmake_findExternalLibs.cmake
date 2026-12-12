@@ -548,10 +548,11 @@ if (WITH_OPENTIMS)
   endforeach()
 
   # Try to find a system-installed (or vcpkg) opentims first.
-  # 1.2.1 is the first release that leaves the locale of the process alone when it opens a TDF (before, it set the
-  # global locale to "C" while it read the Frames table). An installation without opentims's CMake package carries
-  # no version and is not used.
-  find_package(opentims 1.2.1 QUIET CONFIG)
+  # 1.2.3 is the first release with the const TimsFrame::save_to_buffs() overload that takes a caller-owned
+  # decompression buffer and zstd context, with which BrukerTimsImagingReader decodes frames on several threads at
+  # once (1.2.1 is the first that leaves the locale of the process alone when it opens a TDF). An installation without
+  # opentims's CMake package carries no version and is not used.
+  find_package(opentims 1.2.3 QUIET CONFIG)
 
   if(opentims_FOUND)
     message(STATUS "opentims: using system installation ${opentims_VERSION} (${opentims_DIR})")

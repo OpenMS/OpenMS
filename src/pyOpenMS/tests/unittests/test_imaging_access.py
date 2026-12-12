@@ -614,7 +614,7 @@ def test_open_imaging_experiment_on_disc_and_in_memory():
         assert len(part) == 2
         assert list(part) == [in_memory[k] for k in on_disc.getSpectrumIndices(region)]
         assert list(part) == list(pyopenms.MSImagingExperiment.fromExperiment(in_memory, region))
-    with pytest.raises(RuntimeError):  # not imzML: cannot be opened on disc
+    with pytest.raises(RuntimeError):  # mzML: cannot be opened on disc
         pyopenms.FileHandler().openImagingExperiment(os.path.join(os.path.dirname(path), "MzMLFile_1.mzML"))
 
 

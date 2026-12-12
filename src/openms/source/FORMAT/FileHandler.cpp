@@ -73,6 +73,7 @@
 #ifdef WITH_OPENTIMS
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
 #include <OpenMS/FORMAT/BrukerTimsImagingFile.h>
+#include <OpenMS/FORMAT/BrukerTimsImagingReader.h>
 #endif
 
 #ifdef WITH_THERMO_RAW
@@ -1336,6 +1337,12 @@ namespace OpenMS
                                           const std::vector<FileTypes::Type> allowed_types,
                                           ProgressLogger::LogType log)
   {
+    // a missing path would otherwise be reported as a file of unknown type; a path that cannot be looked at goes on
+    std::error_code ec;
+    if (!std::filesystem::exists(to_path(filename), ec) && !ec)
+    {
+      throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
+    }
     FileTypes::Type type = getType(filename);
     if (!allowed_types.empty() && !FileTypeList(allowed_types).contains(type))
     {
@@ -1377,14 +1384,30 @@ namespace OpenMS
 
   OnDiscMSImagingExperiment FileHandler::openImagingExperiment(const std::string& filename) const
   {
+    // a missing path would otherwise be reported as a file of unknown type; a path that cannot be looked at goes on
+    std::error_code ec;
+    if (!std::filesystem::exists(to_path(filename), ec) && !ec)
+    {
+      throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
+    }
     const FileTypes::Type type = getType(filename);
     if (type == FileTypes::IMZML)
     {
       return OnDiscMSImagingExperiment(std::make_shared<const ImzMLImagingReader>(filename, options_));
     }
-    // Bruker timsTOF imaging data has no on-disc reader yet
+#ifdef WITH_OPENTIMS
+    if (type == FileTypes::BRUKER_TDF)
+    {
+      // the default Config; the handler's PeakFileOptions are not applied, as in loadImagingExperiment()
+      return OnDiscMSImagingExperiment(std::make_shared<const BrukerTimsImagingReader>(filename));
+    }
     throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
-                                     "type " + FileTypes::typeToName(type) + " cannot be opened on disc; only imzML can (Bruker imaging data: loadImagingExperiment)");
+                                     "type " + FileTypes::typeToName(type) + " cannot be opened on disc; only imzML and Bruker timsTOF imaging data can");
+#else
+    throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                     "type " + FileTypes::typeToName(type) + " cannot be opened on disc; only imzML can "
+                                     "(Bruker timsTOF data needs an OpenMS built with opentims, WITH_OPENTIMS)");
+#endif
   }
 
   void FileHandler::applyPostLoadOptions_(MSExperiment& exp) const

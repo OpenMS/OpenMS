@@ -281,6 +281,7 @@ public:
       @param[in] allowed_types A vector of supported filetypes. If the vector is empty, load from any imaging type that we have a handler for.
       @param[in] log Progress logging mode
 
+      @exception Exception::FileNotFound is thrown if @p filename does not exist
       @exception Exception::InvalidFileType is thrown if the file is not an imaging format
       @exception Exception::ParseError is thrown if the type is not in @p allowed_types
       @exception Exception::InvalidValue is thrown for a .d folder that is not MALDI imaging
@@ -294,17 +295,21 @@ public:
       @brief Opens a mass spectrometry imaging file on disc
 
       Detects the type and builds the reader of the format: an ImzMLImagingReader with the handler's
-      PeakFileOptions for imzML. The spectra stay on disc and are read through cursors; see
+      PeakFileOptions for imzML; for a Bruker timsTOF imaging .d directory or '.d.zip' archive (in a build with
+      opentims) a BrukerTimsImagingReader with the default BrukerTimsImagingFile::Config, without the handler's
+      PeakFileOptions, as loadImagingExperiment() reads it. The spectra stay on disc and are read through cursors; see
       OnDiscMSImagingExperiment. To load a file into memory, use loadImagingExperiment().
-      Bruker timsTOF imaging data cannot be opened on disc yet.
       This header only declares OnDiscMSImagingExperiment: a caller includes
       @c OpenMS/IMAGING/OnDiscMSImagingExperiment.h to call this function.
 
       @param[in] filename The file name of the file to open.
       @return The on-disc imaging experiment.
 
-      @exception Exception::InvalidFileType is thrown if the type is not imzML
-      @exception Exception::FileNotFound is thrown if the file or its @c .ibd cannot be opened
+      @exception Exception::InvalidFileType is thrown if the type is not imzML or (in a build with opentims) Bruker .d
+      @exception Exception::FileNotFound is thrown if @p filename does not exist, or if the imzML file or its @c .ibd
+                 cannot be opened
+      @exception Exception::FileNotReadable is thrown if the Bruker data cannot be opened
+      @exception Exception::InvalidValue is thrown for a .d folder that is not MALDI imaging
       @exception Exception::ParseError is thrown if an error occurs during parsing
     */
     OnDiscMSImagingExperiment openImagingExperiment(const std::string& filename) const;

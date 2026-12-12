@@ -6,6 +6,7 @@
 #ifdef WITH_OPENTIMS
 
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
+#include <OpenMS/FORMAT/BrukerTimsFrameIO.h>
 #include <OpenMS/FORMAT/DATAACCESS/SwathFileConsumer.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/HANDLERS/PASEFHillCentroider.h>
@@ -25,6 +26,16 @@
 #include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
+// Default visibility for bruker_api_mutex() (OpenMS compiles with hidden visibility), so that OpenMS and a shared opentims
+// lock one mutex and not one copy each. The Windows builds link opentims statically. This must be the first inclusion
+// of bruker_api.h: the opentims headers below include it as well.
+#ifdef __GNUC__
+#pragma GCC visibility push(default)
+#endif
+#include <opentims++/bruker_api.h>
+#ifdef __GNUC__
+#pragma GCC visibility pop
+#endif
 #include <opentims++/opentims.h>
 #include <opentims++/tof2mz_converter.h>
 #include <opentims++/scan2inv_ion_mobility_converter.h>
@@ -2331,6 +2342,16 @@ namespace OpenMS
     auto& tof_factory = OpenSourceTof2MzConverterFactory::instance();
     auto& im_factory = OpenSourceScan2ImConverterFactory::instance();
 
+    // the file that opentims could not open, if it is missing (opentims maps analysis.tdf_bin first), else the folder
+    const auto failed = [&path]()
+    {
+      for (const char* name : {"/analysis.tdf_bin", "/analysis.tdf"})
+      {
+        std::error_code ec; // a file that cannot be looked at is not called missing
+        if (!std::filesystem::exists(to_path(path + name), ec) && !ec) return path + name;
+      }
+      return path;
+    };
     std::unique_ptr<TimsDataHandle> handle;
     try
     {
@@ -2340,12 +2361,12 @@ namespace OpenMS
     catch (const std::exception& e)
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        path + " (opentims: " + std::string(e.what()) + ")");
+        failed() + " (opentims: " + std::string(e.what()) + ")");
     }
     catch (...)
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        path + " (opentims: unknown error)");
+        failed() + " (opentims: unknown error)");
     }
 
     using Strategy = Config::TimsCalibrationStrategy;
@@ -2634,11 +2655,38 @@ namespace OpenMS
       {
         frame.save_to_buffs(nullptr, scan_ids.data(), tofs.data(), intensities.data(), mzs.data(), nullptr, nullptr);
       }
+      convertAndOrder_(handle, frame, order_by_mz, true);
+    }
 
-      const uint32_t n_scans = std::max(frame.num_scans, *std::max_element(scan_ids.begin(), scan_ids.end()) + 1);
-      for (uint32_t scan = static_cast<uint32_t>(scan_numbers_.size()); scan < n_scans; ++scan) scan_numbers_.push_back(scan);
-      scan_im.resize(n_scans);
-      handle.scan2inv_ion_mobility_converter->convert(frame.id, scan_im.data(), scan_numbers_.data(), n_scans);
+    /// As decode(), with the const TimsFrame::save_to_buffs() of opentims, which does not modify @p frame and uses
+    /// only @p context and @p buffer (at least frame.data_size_bytes() bytes, owned by the calling thread): several
+    /// threads can decode at the same time, also the same frame (with the converters of the Bruker SDK as well: they hold
+    /// opentims' bruker_api_mutex() around each call into the SDK).
+    /// @p with_mobility false: scan_im is not filled.
+    void decodeConst(TimsDataHandle& handle, const TimsFrame& frame, bool order_by_mz, bool with_mobility, ZSTD_DCtx* context,
+                     char* buffer)
+    {
+      const uint32_t n = frame.num_peaks;
+      scan_ids.resize(n);
+      tofs.resize(n);
+      intensities.resize(n);
+      mzs.resize(n);
+      frame.save_to_buffs(nullptr, scan_ids.data(), tofs.data(), intensities.data(), mzs.data(), nullptr, nullptr, buffer, context);
+      convertAndOrder_(handle, frame, order_by_mz, with_mobility);
+    }
+
+  private:
+    /// The part of decode() and decodeConst() after the peaks are read: the 1/K0 of the scans (@p with_mobility) and mz_order
+    void convertAndOrder_(TimsDataHandle& handle, const TimsFrame& frame, bool order_by_mz, bool with_mobility)
+    {
+      const uint32_t n = frame.num_peaks;
+      if (with_mobility)
+      {
+        const uint32_t n_scans = std::max(frame.num_scans, *std::max_element(scan_ids.begin(), scan_ids.end()) + 1);
+        for (uint32_t scan = static_cast<uint32_t>(scan_numbers_.size()); scan < n_scans; ++scan) scan_numbers_.push_back(scan);
+        scan_im.resize(n_scans);
+        handle.scan2inv_ion_mobility_converter->convert(frame.id, scan_im.data(), scan_numbers_.data(), n_scans);
+      }
 
       if (!order_by_mz) return;
       // m/z grows with the TOF index, so the order by m/z is the order by (TOF index, scan)
@@ -2654,42 +2702,60 @@ namespace OpenMS
       }
     }
 
-  private:
     std::vector<uint32_t> scan_numbers_; // 0, 1, 2, ...
     std::vector<uint32_t> scratch_;
   };
 
-  static void frameToSpectrum(TimsDataHandle& handle, TimsFrame& frame, MSSpectrum& spec, int ms_level,
-                              DecodedFrame& decoded, ZSTD_DCtx* context = nullptr, char* buffer = nullptr)
+  // The metadata of the spectrum of a frame, as every loader sets it: RT, MS level, spectrum type and native ID. The
+  // drift-time unit is set by the callers for TDF data only.
+  static void initFrameSpectrum(MSSpectrum& spec, uint32_t frame_id, double time, int ms_level)
   {
     spec.clear(true);
-    spec.setRT(frame.time);
+    spec.setRT(time);
     spec.setMSLevel(ms_level);
-    spec.setDriftTimeUnit(DriftTimeUnit::VSSC);
     // TDF peaks are detector-centroided in m/z (peak-list format); label as
     // centroid so downstream tools (e.g. CometAdapter) don't reject as profile.
     spec.setType(SpectrumSettings::SpectrumType::CENTROID);
-    spec.setNativeID("frame=" + StringUtils::toStr(frame.id));
+    spec.setNativeID("frame=" + StringUtils::toStr(frame_id));
+  }
 
-    if (frame.num_peaks == 0) return;
-
-    decoded.decode(handle, frame, /*order_by_mz=*/true, context, buffer);
-
-    // Fill spectrum peaks and the IM float data array, in m/z order
-    spec.resize(frame.num_peaks);
-    DataArrays::FloatDataArray im_array;
-    im_array.resize(frame.num_peaks);
-    for (uint32_t i = 0; i < frame.num_peaks; ++i)
+  // Fills @p spec with the @p num_peaks peaks of @p decoded in m/z order and, with @p with_mobility, the IM float data
+  // array. The IM peak type is IM_PROFILE either way: it describes the frame, not the arrays delivered.
+  static void fillFrameSpectrum(MSSpectrum& spec, uint32_t num_peaks, const DecodedFrame& decoded, bool with_mobility)
+  {
+    spec.resize(num_peaks);
+    for (uint32_t i = 0; i < num_peaks; ++i)
     {
       const uint32_t peak = decoded.mz_order[i];
       spec[i].setMZ(decoded.mzs[peak]);
       spec[i].setIntensity(static_cast<double>(decoded.intensities[peak]));
-      im_array[i] = static_cast<float>(decoded.scan_im[decoded.scan_ids[peak]]);
     }
-    // Set IM float data array with correct CV term
-    IMDataConverter::setIMUnit(im_array, DriftTimeUnit::VSSC);
-    spec.getFloatDataArrays().push_back(std::move(im_array));
+    if (with_mobility)
+    {
+      DataArrays::FloatDataArray im_array;
+      im_array.resize(num_peaks);
+      for (uint32_t i = 0; i < num_peaks; ++i)
+      {
+        const uint32_t peak = decoded.mz_order[i];
+        im_array[i] = static_cast<float>(decoded.scan_im[decoded.scan_ids[peak]]);
+      }
+      // Set IM float data array with correct CV term
+      IMDataConverter::setIMUnit(im_array, DriftTimeUnit::VSSC);
+      spec.getFloatDataArrays().push_back(std::move(im_array));
+    }
     spec.setIMPeakType(IMPeakType::IM_PROFILE);
+  }
+
+  static void frameToSpectrum(TimsDataHandle& handle, TimsFrame& frame, MSSpectrum& spec, int ms_level,
+                              DecodedFrame& decoded, ZSTD_DCtx* context = nullptr, char* buffer = nullptr)
+  {
+    initFrameSpectrum(spec, frame.id, frame.time, ms_level);
+    spec.setDriftTimeUnit(DriftTimeUnit::VSSC);
+
+    if (frame.num_peaks == 0) return;
+
+    decoded.decode(handle, frame, /*order_by_mz=*/true, context, buffer);
+    fillFrameSpectrum(spec, frame.num_peaks, decoded, /*with_mobility=*/true);
   }
 
   // =====================================================================
@@ -3803,7 +3869,8 @@ namespace OpenMS
       "apply (they concern ion mobility or DDA-PASEF precursors): " + names + ". Leave them at their defaults");
   }
 
-  // m/z of TSF data from the Bruker SDK (timsdata.dll / libtimsdata.so), whose TSF functions open the .d directory
+  // m/z of TSF data from the Bruker SDK (timsdata.dll / libtimsdata.so), whose TSF functions open the .d directory. Every
+  // call into the SDK holds opentims' bruker_api_mutex(), which opentims holds around its own calls into the SDK
   class TsfSdkTof2MzConverter final : public Tof2MzConverter
   {
   public:
@@ -3816,17 +3883,20 @@ namespace OpenMS
       tsf_get_last_error_string_ = lib_.symbol_lookup<ErrorFunction>("tsf_get_last_error_string");
       tsf_index_to_mz_ = lib_.symbol_lookup<ConvertFunction>("tsf_index_to_mz");
       tsf_mz_to_index_ = lib_.symbol_lookup<ConvertFunction>("tsf_mz_to_index");
+      std::lock_guard<std::mutex> lock(bruker_api_mutex());
       handle_ = tsf_open_(d_path.c_str(), 1); // the recalibrated state, as BrukerTof2MzConverter opens TDF data
       if (handle_ == 0) throw std::runtime_error("tsf_open(" + d_path + ") failed: " + lastError_());
     }
 
     ~TsfSdkTof2MzConverter() override
     {
+      std::lock_guard<std::mutex> lock(bruker_api_mutex());
       if (handle_ != 0) tsf_close_(handle_);
     }
 
     void convert(uint32_t frame_id, double* mzs, const double* tofs, uint32_t size) override
     {
+      std::lock_guard<std::mutex> lock(bruker_api_mutex()); // until the error of this call is read
       if (size > 0 && tsf_index_to_mz_(handle_, frame_id, tofs, mzs, size) == 0)
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, d_path_,
@@ -3843,6 +3913,7 @@ namespace OpenMS
     void inverse_convert(uint32_t frame_id, uint32_t* tofs, const double* mzs, uint32_t size) override
     {
       std::vector<double> indices(size);
+      std::lock_guard<std::mutex> lock(bruker_api_mutex()); // until the error of this call is read
       if (size > 0 && tsf_mz_to_index_(handle_, frame_id, mzs, indices.data(), size) == 0)
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, d_path_,
@@ -3862,6 +3933,7 @@ namespace OpenMS
     using ErrorFunction = uint32_t(char*, uint32_t);
     using ConvertFunction = uint32_t(uint64_t, int64_t, const double*, double*, uint32_t);
 
+    /// Call with bruker_api_mutex() held: the error belongs to the preceding call into the SDK
     std::string lastError_() const
     {
       std::array<char, 1024> buffer{};
@@ -4102,6 +4174,70 @@ namespace OpenMS
     }
   }
 
+  // The scratch buffers of readTsfPeaks(), kept from frame to frame
+  struct TsfPeakBuffers
+  {
+    std::string compressed, line;
+    std::vector<double> indices, mzs;
+    std::vector<float> intensities;
+  };
+
+  // Reads the @p num_peaks (> 0) peaks of the line spectrum of TSF frame @p frame_id at byte @p offset of @p bin (the
+  // analysis.tsf_bin @p bin_path of @p bin_size bytes) into @p spec, with m/z from @p converter.
+  static void readTsfPeaks(std::ifstream& bin, const std::string& bin_path, std::uintmax_t bin_size, uint64_t offset,
+                           uint32_t frame_id, uint32_t num_peaks, Tof2MzConverter& converter, TsfPeakBuffers& buffers,
+                           MSSpectrum& spec)
+  {
+    const auto corrupt = [&bin_path, frame_id](const std::string& what)
+    {
+      return Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, bin_path,
+                                   "frame " + std::to_string(frame_id) + ": " + what + " (does not match analysis.tsf)");
+    };
+    const uint32_t n = num_peaks;
+    uint32_t header[2] = {0, 0}; // block size, line spectrum size
+    bin.seekg(static_cast<std::streamoff>(offset));
+    bin.read(reinterpret_cast<char*>(header), sizeof(header));
+    if (!bin || header[1] == 0 || header[0] < sizeof(header) || header[1] > header[0] - sizeof(header))
+    {
+      throw corrupt("no line spectrum block at offset " + std::to_string(offset));
+    }
+    // the block lies in the file: a corrupt size cannot take more memory than the file has
+    if (header[0] > bin_size - offset)
+    {
+      throw corrupt("a block of " + std::to_string(header[0]) + " bytes at offset " + std::to_string(offset)
+                              + " ends behind the end of the file (" + std::to_string(bin_size) + " bytes)");
+    }
+    buffers.compressed.resize(header[1]);
+    bin.read(buffers.compressed.data(), header[1]);
+    if (!bin) throw corrupt("truncated line spectrum block");
+    const size_t expected = static_cast<size_t>(n) * (sizeof(double) + sizeof(float));
+    try
+    {
+      // at most the size of NumPeaks peaks: a corrupt block cannot take more memory
+      ZstdCompression::uncompressData(buffers.compressed.data(), buffers.compressed.size(), buffers.line, expected, expected);
+    }
+    catch (const Exception::ConversionError& e)
+    {
+      throw corrupt(std::string("line spectrum for ") + std::to_string(n) + " peaks: " + e.what());
+    }
+    if (buffers.line.size() != expected)
+    {
+      throw corrupt("line spectrum of " + std::to_string(buffers.line.size()) + " bytes for " + std::to_string(n) + " peaks");
+    }
+    buffers.indices.resize(n);
+    buffers.intensities.resize(n);
+    buffers.mzs.resize(n);
+    std::memcpy(buffers.indices.data(), buffers.line.data(), n * sizeof(double));
+    std::memcpy(buffers.intensities.data(), buffers.line.data() + n * sizeof(double), n * sizeof(float));
+    converter.convert(frame_id, buffers.mzs.data(), buffers.indices.data(), n);
+    spec.resize(n);
+    for (uint32_t k = 0; k < n; ++k)
+    {
+      spec[k].setMZ(buffers.mzs[k]);
+      spec[k].setIntensity(buffers.intensities[k]);
+    }
+  }
+
   void BrukerTimsFile::loadTSF_(TSFRun& run, const SpectrumSink& sink)
   {
     const std::string bin_path = run.d_path + "/analysis.tsf_bin";
@@ -4116,14 +4252,7 @@ namespace OpenMS
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, bin_path);
     }
-    const auto corrupt = [&bin_path](uint32_t frame_id, const std::string& what)
-    {
-      return Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, bin_path,
-                                   "frame " + std::to_string(frame_id) + ": " + what + " (does not match analysis.tsf)");
-    };
-    std::string compressed, line;
-    std::vector<double> indices, mzs;
-    std::vector<float> intensities;
+    TsfPeakBuffers buffers;
     const FramePolarity polarity(run.d_path + "/analysis.tsf"); // the same table as in analysis.tdf
     const FrameSpotNames spot_names(run.d_path + "/analysis.tsf");
 
@@ -4144,51 +4273,9 @@ namespace OpenMS
       }
       spot_names.apply(spec);
 
-      const uint32_t n = frame.num_peaks;
-      if (n > 0)
+      if (frame.num_peaks > 0)
       {
-        uint32_t header[2] = {0, 0}; // block size, line spectrum size
-        bin.seekg(static_cast<std::streamoff>(frame.offset));
-        bin.read(reinterpret_cast<char*>(header), sizeof(header));
-        if (!bin || header[1] == 0 || header[0] < sizeof(header) || header[1] > header[0] - sizeof(header))
-        {
-          throw corrupt(frame.id, "no line spectrum block at offset " + std::to_string(frame.offset));
-        }
-        // the block lies in the file: a corrupt size cannot take more memory than the file has
-        if (header[0] > bin_size - frame.offset)
-        {
-          throw corrupt(frame.id, "a block of " + std::to_string(header[0]) + " bytes at offset " + std::to_string(frame.offset)
-                                  + " ends behind the end of the file (" + std::to_string(bin_size) + " bytes)");
-        }
-        compressed.resize(header[1]);
-        bin.read(compressed.data(), header[1]);
-        if (!bin) throw corrupt(frame.id, "truncated line spectrum block");
-        const size_t expected = static_cast<size_t>(n) * (sizeof(double) + sizeof(float));
-        try
-        {
-          // at most the size of NumPeaks peaks: a corrupt block cannot take more memory
-          ZstdCompression::uncompressData(compressed.data(), compressed.size(), line, expected, expected);
-        }
-        catch (const Exception::ConversionError& e)
-        {
-          throw corrupt(frame.id, std::string("line spectrum for ") + std::to_string(n) + " peaks: " + e.what());
-        }
-        if (line.size() != expected)
-        {
-          throw corrupt(frame.id, "line spectrum of " + std::to_string(line.size()) + " bytes for " + std::to_string(n) + " peaks");
-        }
-        indices.resize(n);
-        intensities.resize(n);
-        mzs.resize(n);
-        std::memcpy(indices.data(), line.data(), n * sizeof(double));
-        std::memcpy(intensities.data(), line.data() + n * sizeof(double), n * sizeof(float));
-        run.mz_converter->convert(frame.id, mzs.data(), indices.data(), n);
-        spec.resize(n);
-        for (uint32_t k = 0; k < n; ++k)
-        {
-          spec[k].setMZ(mzs[k]);
-          spec[k].setIntensity(intensities[k]);
-        }
+        readTsfPeaks(bin, bin_path, bin_size, frame.offset, frame.id, frame.num_peaks, *run.mz_converter, buffers, spec);
       }
       sink(spec);
       setProgress(i);
@@ -5697,6 +5784,218 @@ namespace OpenMS
     if (config.load_ms1 && frames.size() > n_ms2)
       centroider.reportCapSummary(static_cast<size_t>(config.ms1_centroid_max_peaks));
   }
+
+  // =====================================================================
+  // Internal::BrukerFrameSource: frame-by-frame reads for BrukerTimsImagingReader
+  // =====================================================================
+  namespace Internal
+  {
+    // Rejects a frame id (Frames.Id of the SQLite file @p db_path of the data in @p path) that is negative or above
+    // INT_MAX, as BrukerTimsImagingFile::load() does: opentims and TSFRun read the ids as unsigned 32-bit numbers, and
+    // FrameInfo::id is an Int. Also rejects an id not stored as an integer: MIN and MAX order text after numbers, so the
+    // range check would not see it
+    static void checkFrameIds(const std::string& path, const std::string& db_path)
+    {
+      SQLite::Database db(db_path, SQLite::OPEN_READONLY);
+      SQLite::Statement query(db, "SELECT MIN(Id), MAX(Id), SUM(typeof(Id) <> 'integer') FROM Frames");
+      if (!query.executeStep()) return;
+      if (query.getColumn(2).getInt64() > 0)
+      {
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+          "a Frames.Id is not stored as an integer (number of such rows: " + std::to_string(query.getColumn(2).getInt64())
+          + ")");
+      }
+      if (query.getColumn(0).isNull()) return; // no frames
+      const int64_t min_id = query.getColumn(0).getInt64(), max_id = query.getColumn(1).getInt64();
+      if (min_id >= 0 && max_id <= std::numeric_limits<Int>::max()) return;
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+        "Frames.Id ranges from " + std::to_string(min_id) + " to " + std::to_string(max_id) + ", outside the supported range 0 to "
+        + std::to_string(std::numeric_limits<Int>::max()));
+    }
+
+    struct FreeZstdContext
+    {
+      void operator()(ZSTD_DCtx* context) const { ZSTD_freeDCtx(context); }
+    };
+
+    struct BrukerFrameSource::State
+    {
+      // TDF: the decompression context and buffer of the const decode, and the decoded peaks
+      std::unique_ptr<ZSTD_DCtx, FreeZstdContext> context;
+      std::vector<char> buffer;
+      DecodedFrame decoded;
+      // TSF: a stream on analysis.tsf_bin, opened at the first read of a frame with peaks, and scratch buffers
+      std::ifstream bin;
+      TsfPeakBuffers tsf;
+    };
+
+    struct BrukerFrameSource::Impl
+    {
+      std::string path;   ///< the path given, made absolute, for the errors of read()
+      std::string d_path; ///< the absolute .d directory (the unpacked one of a '.d.zip')
+      bool tsf = false;
+      Config config;      ///< as given; read() applies its ion-mobility range
+      bool im_range = false;
+      BrukerTimsFile file;   ///< for loadExperimentalSettings_()
+      std::shared_ptr<BrukerTimsFile::UnpackedArchive> unpacked; ///< a '.d.zip', unpacked while the object lives
+      std::unique_ptr<TimsDataHandle> handle;                    ///< TDF
+      std::unique_ptr<BrukerTimsFile::TSFRun> tsf_run;           ///< TSF: every frame, the converter, the precursors
+      std::vector<BrukerTimsFile::TSFRun::Frame> tsf_frames;     ///< TSF: the frames of tsf_run in frame-id order
+      std::string bin_path;      ///< TSF: analysis.tsf_bin
+      std::uintmax_t bin_size = 0; ///< TSF: its size at construction
+      std::vector<FrameInfo> frames; ///< in frame-id order
+      std::optional<FramePolarity> polarity;
+      std::optional<FrameSpotNames> spot_names;
+      ExperimentalSettings settings;
+    };
+
+    BrukerFrameSource::BrukerFrameSource(const std::string& path, const BrukerTimsFile::Config& config) :
+      impl_(std::make_unique<Impl>())
+    {
+      Impl& d = *impl_;
+      rethrowAsParseError(path, [&] {
+        d.path = File::absolutePath(path);
+        d.config = config;
+        BrukerTimsFile::checkDataFormat(path);
+        d.unpacked = BrukerTimsFile::unpack_(path);
+        // absolute: a TSF read opens analysis.tsf_bin per state, also after a change of the working directory
+        d.d_path = File::absolutePath(d.unpacked ? d.unpacked->d_path : path);
+        d.tsf = BrukerTimsFile::detectFormat(d.d_path) == BrukerTimsFile::DataFormat::TSF;
+        const std::string db_path = analysisDatabase(d.d_path);
+        if (File::exists(db_path)) checkFrameIds(path, db_path); // without it, opening the data below reports the error
+        if (d.tsf)
+        {
+          // TSFRun holds every frame with its offset and number of peaks: the ranges are decided below, as TSFRun decides them
+          Config all_frames = config;
+          all_frames.frame_id_min = Config().frame_id_min;
+          all_frames.frame_id_max = Config().frame_id_max;
+          all_frames.rt_min_sec = Config().rt_min_sec;
+          all_frames.rt_max_sec = Config().rt_max_sec;
+          all_frames.load_ms1 = true;
+          all_frames.load_ms2 = true;
+          d.tsf_run = std::make_unique<BrukerTimsFile::TSFRun>(path, d.d_path, all_frames);
+          d.file.loadExperimentalSettings_(path, d.d_path, d.settings);
+          recordCalibration(d.settings, d.tsf_run->mz_calibration, "");
+          // TSFRun orders the frames by time
+          d.tsf_frames = d.tsf_run->frames;
+          std::stable_sort(d.tsf_frames.begin(), d.tsf_frames.end(),
+                           [](const BrukerTimsFile::TSFRun::Frame& a, const BrukerTimsFile::TSFRun::Frame& b) { return a.id < b.id; });
+          Config eff = config;
+          if (!d.tsf_frames.empty())
+          {
+            SQLite::Database db(db_path, SQLite::OPEN_READONLY);
+            eff = resolveEffectiveConfig(db, config, d.tsf_frames.front().id, d.tsf_frames.back().id);
+          }
+          const bool rt_set = config.rt_min_sec > 0.0 || std::isfinite(config.rt_max_sec);
+          for (const BrukerTimsFile::TSFRun::Frame& frame : d.tsf_frames)
+          {
+            // the ids were checked by checkFrameIds()
+            d.frames.push_back({static_cast<Int>(frame.id), frame.time, frame.ms_level,
+                                frameInRange(frame.id, eff) && (!rt_set || rtInRange(frame.time, config))});
+          }
+          d.bin_path = d.d_path + "/analysis.tsf_bin";
+          std::error_code ec;
+          d.bin_size = std::filesystem::file_size(to_path(d.bin_path), ec);
+          if (ec) throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, d.bin_path);
+        }
+        else
+        {
+          d.handle = openTimsDataHandle(d.d_path, config, &d.settings);
+          d.file.loadExperimentalSettings_(path, d.d_path, d.settings);
+          d.im_range = imRangeSet(config);
+          SQLite::Database db(db_path, SQLite::OPEN_READONLY);
+          const Config eff = resolveEffectiveConfig(db, config, d.handle->min_frame_id(), d.handle->max_frame_id());
+          SQLite::Statement query(db, "SELECT Id, Time, MsMsType FROM Frames ORDER BY Id");
+          while (query.executeStep())
+          {
+            // the ids were checked by checkFrameIds()
+            const Int id = static_cast<Int>(query.getColumn(0).getInt64());
+            d.frames.push_back({id, query.getColumn(1).getDouble(), query.getColumn(2).getInt64() == 0 ? 1 : 2,
+                                frameInRange(static_cast<uint32_t>(id), eff)});
+          }
+        }
+        d.polarity.emplace(db_path);
+        d.spot_names.emplace(db_path);
+      });
+    }
+
+    BrukerFrameSource::~BrukerFrameSource() = default;
+
+    Size BrukerFrameSource::frameCount() const
+    {
+      return impl_->frames.size();
+    }
+
+    const BrukerFrameSource::FrameInfo& BrukerFrameSource::frame(Size k) const
+    {
+      return impl_->frames[k];
+    }
+
+    const ExperimentalSettings& BrukerFrameSource::settings() const
+    {
+      return impl_->settings;
+    }
+
+    std::shared_ptr<BrukerFrameSource::State> BrukerFrameSource::makeState() const
+    {
+      auto state = std::make_shared<State>();
+      if (!impl_->tsf)
+      {
+        state->context.reset(ZSTD_createDCtx());
+      }
+      return state;
+    }
+
+    void BrukerFrameSource::read(Size k, bool with_mobility, State& state, MSSpectrum& out) const
+    {
+      const Impl& d = *impl_;
+      const FrameInfo& info = d.frames[k];
+      rethrowAsParseError(d.path, [&] {
+        initFrameSpectrum(out, static_cast<uint32_t>(info.id), info.time, info.ms_level);
+        if (!info.in_range) return; // not decoded, and without the metadata below, as the imaging loader keeps such a frame
+        if (!d.tsf) out.setDriftTimeUnit(DriftTimeUnit::VSSC);
+        d.polarity->apply(out);
+        if (d.tsf && info.ms_level == 2)
+        {
+          const auto precursor = d.tsf_run->precursors.find(static_cast<uint32_t>(info.id));
+          if (precursor != d.tsf_run->precursors.end()) out.setPrecursors({precursor->second});
+        }
+        d.spot_names->apply(out);
+        if (d.tsf)
+        {
+          const BrukerTimsFile::TSFRun::Frame& frame = d.tsf_frames[k];
+          if (frame.num_peaks == 0) return;
+          if (!state.bin.is_open())
+          {
+            state.bin.open(to_path(d.bin_path), std::ios::binary);
+            if (!state.bin) throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, d.bin_path);
+          }
+          state.bin.clear(); // a read that failed before leaves the stream failed
+          readTsfPeaks(state.bin, d.bin_path, d.bin_size, frame.offset, frame.id, frame.num_peaks, *d.tsf_run->mz_converter,
+                       state.tsf, out);
+        }
+        else
+        {
+          const TimsFrame& frame = d.handle->get_frame(static_cast<uint32_t>(info.id));
+          if (frame.num_peaks == 0) return;
+          // an ion-mobility range needs the 1/K0 of the peaks, whatever the caller asked for
+          const bool decode_im = with_mobility || d.im_range;
+          // grown to the frame's decompressed size, as opentims sizes its own buffer per frame; never shrunk
+          if (state.buffer.size() < frame.data_size_bytes()) state.buffer.resize(frame.data_size_bytes());
+          state.decoded.decodeConst(*d.handle, frame, /*order_by_mz=*/true, decode_im, state.context.get(),
+                                    state.buffer.empty() ? nullptr : state.buffer.data());
+          fillFrameSpectrum(out, frame.num_peaks, state.decoded, decode_im);
+          if (d.im_range)
+          {
+            applyIMRange(out, d.config);
+            if (!with_mobility) out.getFloatDataArrays().clear();
+          }
+        }
+        // the loaders sort every spectrum at the end of a load; a frame is not sorted when the calibration has a step
+        out.sortByPosition();
+      });
+    }
+  } // namespace Internal
 
 } // namespace OpenMS
 
