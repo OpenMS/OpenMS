@@ -11,6 +11,7 @@
 
 ///////////////////////////
 #include <OpenMS/CHEMISTRY/MASSDECOMPOSITION/IMS/IMSAlphabetTextParser.h>
+#include <sstream>
 ///////////////////////////
 
 using namespace OpenMS;
@@ -70,6 +71,33 @@ START_SECTION((virtual ContainerType& getElements()))
   TEST_EQUAL(parser->getElements().size(), 2)
   TEST_REAL_SIMILAR(parser->getElements()["A"], 71.03711)
   TEST_REAL_SIMILAR(parser->getElements()["R"], 156.10111)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] parse() with a line that has a name but no mass))
+{
+  // #11160: the mass was read uninitialised (first line) or taken from the previous line
+  IMSAlphabetTextParser p;
+  std::istringstream first("H\nC 12.0\n");
+  TEST_EXCEPTION(Exception::ParseError, p.parse(first))
+  std::istringstream later("C 12.0\nH\n");
+  TEST_EXCEPTION(Exception::ParseError, p.parse(later))
+  std::istringstream not_a_number("C twelve\n");
+  TEST_EXCEPTION(Exception::ParseError, p.parse(not_a_number))
+}
+END_SECTION
+
+START_SECTION(([EXTRA] parse() skips whitespace-only lines, incl. CRLF line endings))
+{
+  IMSAlphabetTextParser p;
+  std::istringstream crlf("C 12\r\n\r\n \t\r\n\v\f\nH 1\r\n");
+  p.parse(crlf);
+  TEST_EQUAL(p.getElements().size(), 2)
+  TEST_REAL_SIMILAR(p.getElements()["C"], 12.0)
+  TEST_REAL_SIMILAR(p.getElements()["H"], 1.0)
+  std::istringstream crlf_comment("\r\n  # comment\r\nC 12\r\n");
+  p.parse(crlf_comment);
+  TEST_EQUAL(p.getElements().size(), 1)
 }
 END_SECTION
 

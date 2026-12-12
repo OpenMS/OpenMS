@@ -43,6 +43,7 @@ public:
         Parses the input stream @c is.
 
         @param[in] is The input stream to be parsed
+        @exception Exception::ParseError if a non-comment line does not contain a name and a mass
       */
       void parse(std::istream & is) override;
     };
