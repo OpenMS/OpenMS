@@ -66,7 +66,7 @@ public:
   /// Constructor that fills all dimensions with the value @p x
   DPosition(CoordinateType x)
   {
-    std::fill(coordinate_.begin(), coordinate_.end(), x);
+    coordinate_.fill(x);
   }
 
   /// Constructor only for DPosition<2> that takes two Coordinates.
@@ -216,14 +216,11 @@ public:
     return coordinate_ >= point.coordinate_;
   }
 
-    /// Addition (a bit inefficient)
+    /// Addition
     DPosition operator+(const DPosition& point) const
     {
       DPosition result(*this);
-      for (Size i = 0; i < D; ++i)
-      {
-        result.coordinate_[i] += point.coordinate_[i];
-      }
+      result += point;
       return result;
     }
 
@@ -237,14 +234,11 @@ public:
       return *this;
     }
 
-    /// Subtraction (a bit inefficient)
+    /// Subtraction
     DPosition operator-(const DPosition& point) const
     {
       DPosition result(*this);
-      for (Size i = 0; i < D; ++i)
-      {
-        result.coordinate_[i] -= point.coordinate_[i];
-      }
+      result -= point;
       return result;
     }
 
@@ -347,25 +341,25 @@ public:
     /// Non-mutable begin iterator
     const_iterator begin() const
     {
-      return &coordinate_[0];
+      return coordinate_.data();
     }
 
     /// Non-mutable end iterator
     const_iterator end() const
     {
-      return &coordinate_[0] + D;
+      return coordinate_.data() + D;
     }
 
     /// Mutable begin iterator
     iterator begin()
     {
-      return &coordinate_[0];
+      return coordinate_.data();
     }
 
     /// Mutable end iterator
     iterator end()
     {
-      return &coordinate_[0] + D;
+      return coordinate_.data() + D;
     }
 
     //@}
@@ -374,36 +368,27 @@ protected:
     DataType coordinate_{};
   }; // DPosition
 
-  /// Scalar multiplication (a bit inefficient)
+  /// Scalar multiplication
   template <UInt D, typename TCoordinateType>
   DPosition<D, TCoordinateType> operator*(DPosition<D, TCoordinateType> position, typename DPosition<D, TCoordinateType>::CoordinateType scalar)
   {
-    for (Size i = 0; i < D; ++i)
-    {
-      position[i] *= scalar;
-    }
+    position *= scalar;
     return position;
   }
 
-  /// Scalar multiplication (a bit inefficient)
+  /// Scalar multiplication
   template <UInt D, typename TCoordinateType>
   DPosition<D, TCoordinateType> operator*(typename DPosition<D, TCoordinateType>::CoordinateType scalar, DPosition<D, TCoordinateType> position)
   {
-    for (Size i = 0; i < D; ++i)
-    {
-      position[i] *= scalar;
-    }
+    position *= scalar;
     return position;
   }
 
-  /// Scalar multiplication (a bit inefficient)
+  /// Scalar division
   template <UInt D, typename TCoordinateType>
   DPosition<D, TCoordinateType> operator/(DPosition<D, TCoordinateType> position, typename DPosition<D, TCoordinateType>::CoordinateType scalar)
   {
-    for (Size i = 0; i < D; ++i)
-    {
-      position[i] /= scalar;
-    }
+    position /= scalar;
     return position;
   }
 
