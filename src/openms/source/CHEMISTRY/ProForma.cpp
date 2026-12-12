@@ -85,8 +85,7 @@ namespace detail
 
     explicit ProFormaTokenizer(std::string_view input, size_t start_pos = 0)
       : input_(input),
-        pos_(std::min(start_pos, input.size())),
-        peeked_(std::nullopt)
+        pos_(std::min(start_pos, input.size()))
     {
     }
 
@@ -123,42 +122,6 @@ namespace detail
     size_t position() const
     {
       return pos_;
-    }
-
-    std::string_view getContext(size_t pos, size_t before = 20, size_t after = 20) const
-    {
-      size_t start = (pos > before) ? (pos - before) : 0;
-      size_t end = std::min(pos + after, input_.size());
-      return input_.substr(start, end - start);
-    }
-
-    static const char* tokenTypeName(TokenType type)
-    {
-      switch (type)
-      {
-        case TokenType::LBRACKET:   return "LBRACKET";
-        case TokenType::RBRACKET:   return "RBRACKET";
-        case TokenType::LPAREN:     return "LPAREN";
-        case TokenType::RPAREN:     return "RPAREN";
-        case TokenType::LBRACE:     return "LBRACE";
-        case TokenType::RBRACE:     return "RBRACE";
-        case TokenType::LANGLE:     return "LANGLE";
-        case TokenType::RANGLE:     return "RANGLE";
-        case TokenType::PLUS:       return "PLUS";
-        case TokenType::MINUS:      return "MINUS";
-        case TokenType::SLASH:      return "SLASH";
-        case TokenType::PIPE:       return "PIPE";
-        case TokenType::HASH:       return "HASH";
-        case TokenType::COLON:      return "COLON";
-        case TokenType::COMMA:      return "COMMA";
-        case TokenType::CARET:      return "CARET";
-        case TokenType::QUESTION:   return "QUESTION";
-        case TokenType::AT:         return "AT";
-        case TokenType::NUMBER:     return "NUMBER";
-        case TokenType::IDENTIFIER: return "IDENTIFIER";
-        case TokenType::END:        return "END";
-        default:                    return "UNKNOWN";
-      }
     }
 
   private:
@@ -292,6 +255,8 @@ namespace detail
   using ConversionIssue = ProForma::ConversionIssue;
   using ConversionIssueType = ProForma::ConversionIssueType;
 
+  const char* cvDatabaseToString(CvDatabase db);
+
   class ProFormaWriter
   {
   public:
@@ -321,7 +286,6 @@ namespace detail
     static void writeAmbiguousRegion_(std::ostream& os, const AmbiguousRegion& region, WriteMode mode);
     static void writeModifiedRange_(std::ostream& os, const ModifiedRange& range, WriteMode mode);
     static void writeChargeState_(std::ostream& os, const ChargeState& charge);
-    static const char* cvDatabaseToString_(CvDatabase db);
     static const char* cvDatabaseToHint_(CvDatabase db);
     static const char* massSourceToString_(MassDelta::Source source);
   };
@@ -420,7 +384,7 @@ namespace detail
 
   void ProFormaWriter::writeCvAccession_(std::ostream& os, const CvAccession& cv)
   {
-    os << cvDatabaseToString_(cv.database) << ':' << cv.accession;
+    os << cvDatabaseToString(cv.database) << ':' << cv.accession;
   }
 
   void ProFormaWriter::writeNamedMod_(std::ostream& os, const NamedMod& named)
@@ -450,10 +414,7 @@ namespace detail
       std::visit([&os](auto&& mono) {
         using T = std::decay_t<decltype(mono)>;
         if constexpr (std::is_same_v<T, std::string>) os << mono;
-        else if constexpr (std::is_same_v<T, FormulaTag>) {
-          os << "Formula:" << mono.formula_string;
-          if (mono.charge.has_value()) { os << ":z"; int c = mono.charge.value(); if (c >= 0) os << '+'; os << c; }
-        }
+        else if constexpr (std::is_same_v<T, FormulaTag>) writeFormulaTag_(os, mono);
       }, component.first);
       os << component.second;
     }
@@ -577,7 +538,8 @@ namespace detail
     }, charge);
   }
 
-  const char* ProFormaWriter::cvDatabaseToString_(CvDatabase db)
+  /// CV prefix as written in ProForma accessions and used as ModificationsDB id prefix (e.g. "UNIMOD")
+  const char* cvDatabaseToString(CvDatabase db)
   {
     switch (db) {
       case CvDatabase::UNIMOD: return "UNIMOD";
@@ -710,7 +672,7 @@ ProForma::Peptidoform ProForma::peptidoformFromJSON(const std::string& json_str)
 {
   try
   {
-    nlohmann::json j = nlohmann::json::parse(static_cast<std::string>(json_str));
+    nlohmann::json j = nlohmann::json::parse(json_str);
     return j.get<Peptidoform>();
   }
   catch (const nlohmann::json::exception& e)
@@ -733,7 +695,7 @@ ProForma::PeptidoformIon ProForma::peptidoformIonFromJSON(const std::string& jso
 {
   try
   {
-    nlohmann::json j = nlohmann::json::parse(static_cast<std::string>(json_str));
+    nlohmann::json j = nlohmann::json::parse(json_str);
     return j.get<PeptidoformIon>();
   }
   catch (const nlohmann::json::exception& e)
@@ -751,40 +713,9 @@ ProForma::PeptidoformIon ProForma::peptidoformIonFromJSON(const std::string& jso
 //============================================================================
 namespace detail
 {
-  using TokenType = detail::TokenType;
-  using Token = detail::Token;
   using Tokenizer = detail::ProFormaTokenizer;
-
-  // Type aliases for convenience within detail namespace
-  using Peptidoform = ProForma::Peptidoform;
-  using PeptidoformIon = ProForma::PeptidoformIon;
-  using WriteMode = ProForma::WriteMode;
+  // the remaining ProForma:: aliases are declared above the ProFormaWriter (same namespace)
   using ErrorCode = ProForma::ErrorCode;
-  using GlobalModEntry = ProForma::GlobalModEntry;
-  using IsotopeReplacement = ProForma::IsotopeReplacement;
-  using GlobalModification = ProForma::GlobalModification;
-  using Modification = ProForma::Modification;
-  using ModificationTag = ProForma::ModificationTag;
-  using CvAccession = ProForma::CvAccession;
-  using NamedMod = ProForma::NamedMod;
-  using MassDelta = ProForma::MassDelta;
-  using FormulaTag = ProForma::FormulaTag;
-  using GlycanComposition = ProForma::GlycanComposition;
-  using InfoTag = ProForma::InfoTag;
-  using PositionConstraint = ProForma::PositionConstraint;
-  using Label = ProForma::Label;
-  using UnlocalisedMod = ProForma::UnlocalisedMod;
-  using LabileModification = ProForma::LabileModification;
-  using SequenceSection = ProForma::SequenceSection;
-  using SequenceElement = ProForma::SequenceElement;
-  using AmbiguousRegion = ProForma::AmbiguousRegion;
-  using ModifiedRange = ProForma::ModifiedRange;
-  using ChargeState = ProForma::ChargeState;
-  using CvDatabase = ProForma::CvDatabase;
-  using AdductIon = ProForma::AdductIon;
-  using ConversionIssue = ProForma::ConversionIssue;
-  using ConversionIssueType = ProForma::ConversionIssueType;
-  using ConversionPolicy = ProForma::ConversionPolicy;
 
   class ProFormaParserImpl
   {
@@ -811,10 +742,8 @@ namespace detail
     std::vector<UnlocalisedMod> parseUnlocalisedMods_();
     std::vector<LabileModification> parseLabileModifications_();
     std::vector<SequenceSection> parseSequence_();
-    SequenceElement parseSequenceElement_();
     AmbiguousRegion parseAmbiguousRegion_();
     ModifiedRange parseModifiedRange_();
-    std::vector<Modification> parseTerminalMods_();
     std::vector<Modification> parseModificationList_();
     Modification parseModification_();
     std::pair<ModificationTag, std::optional<Label>> parseModificationTagWithLabel_();
@@ -838,6 +767,10 @@ namespace detail
     bool match_(TokenType type);
     Token expect_(TokenType type, const char* expected_desc);
     bool isAtEnd_();
+    static bool skipBracketGroup_(Tokenizer& lookahead);
+    template <typename Container>
+    void appendResidues_(const Token& tok, Container& out, const char* message, bool per_char_position);
+    std::string parseGlobalModLocation_();
     void error_(ErrorCode code, const char* message);
     void errorAt_(ErrorCode code, size_t pos, const char* message);
     static bool isAminoAcid_(char c);
@@ -879,7 +812,7 @@ namespace detail
       if (next.type == TokenType::SLASH) return pf;
       if (next.type == TokenType::PLUS || next.type == TokenType::MINUS || next.type == TokenType::NUMBER || next.type == TokenType::LBRACKET)
       {
-        if (next.type == TokenType::LBRACKET) { int depth = 1; lookahead.next(); while (lookahead.hasMore() && depth > 0) { Token tok = lookahead.next(); if (tok.type == TokenType::LBRACKET) depth++; else if (tok.type == TokenType::RBRACKET) depth--; } }
+        if (next.type == TokenType::LBRACKET) skipBracketGroup_(lookahead);
         else { if (next.type == TokenType::PLUS || next.type == TokenType::MINUS) lookahead.next(); if (lookahead.peek().type == TokenType::NUMBER) lookahead.next(); }
         Token after_charge = lookahead.peek();
         bool followed_by_chimeric = (after_charge.type == TokenType::PLUS);
@@ -906,27 +839,27 @@ namespace detail
       while (!isAtEnd_())
       {
         Token tok = current_();
-        if (tok.type == TokenType::LPAREN) { paren_depth++; name += std::string(tok.text); advance_(); }
-        else if (tok.type == TokenType::RPAREN) { if (paren_depth > 0) { paren_depth--; name += std::string(tok.text); advance_(); } else break; }
-        else { name += std::string(tok.text); advance_(); }
+        if (tok.type == TokenType::LPAREN) { paren_depth++; name += tok.text; advance_(); }
+        else if (tok.type == TokenType::RPAREN) { if (paren_depth > 0) { paren_depth--; name += tok.text; advance_(); } else break; }
+        else { name += tok.text; advance_(); }
       }
       expect_(TokenType::RPAREN, "')' to close gene/protein prefix");
       if (!combined_name.empty()) combined_name += " / ";
       combined_name += name;
     }
-    if (!combined_name.empty()) pf.name =std::string(combined_name);
+    if (!combined_name.empty()) pf.name = std::move(combined_name);
     while (check_(TokenType::LANGLE)) { auto mods = parseGlobalMods_(); for (auto& m : mods) pf.global_mods.push_back(std::move(m)); }
     pf.unlocalised_mods = parseUnlocalisedMods_();
     pf.labile_mods = parseLabileModifications_();
     if (check_(TokenType::LBRACKET))
     {
-      if (hasNTerminalModPattern_()) { pf.n_term_mods = parseTerminalMods_(); expect_(TokenType::MINUS, "'-' after N-terminal modification"); }
+      if (hasNTerminalModPattern_()) { pf.n_term_mods = parseModificationList_(); expect_(TokenType::MINUS, "'-' after N-terminal modification"); }
     }
     pf.sequence = parseSequence_();
     if (pf.sequence.empty()) error_(ErrorCode::EMPTY_SEQUENCE, "Empty sequence");
     if (match_(TokenType::MINUS))
     {
-      pf.c_term_mods = parseTerminalMods_();
+      pf.c_term_mods = parseModificationList_();
       if (pf.c_term_mods.empty()) error_(ErrorCode::UNEXPECTED_CHARACTER, "Expected modification after '-' for C-terminal modification");
     }
     return pf;
@@ -944,9 +877,7 @@ namespace detail
     if (lookahead.peek().type != TokenType::LBRACKET) return false;
     while (lookahead.peek().type == TokenType::LBRACKET)
     {
-      int depth = 1; lookahead.next();
-      while (lookahead.hasMore() && depth > 0) { Token tok = lookahead.next(); if (tok.type == TokenType::LBRACKET) depth++; else if (tok.type == TokenType::RBRACKET) depth--; }
-      if (depth != 0) return false;
+      if (!skipBracketGroup_(lookahead)) return false;
     }
     return lookahead.peek().type == TokenType::MINUS;
   }
@@ -971,10 +902,10 @@ namespace detail
   {
     IsotopeReplacement ir;
     std::string isotope_str;
-    if (check_(TokenType::NUMBER)) { Token num = advance_(); isotope_str = std::string(num.text); }
-    if (check_(TokenType::IDENTIFIER)) { Token id = advance_(); isotope_str += std::string(id.text); }
+    if (check_(TokenType::NUMBER)) { Token num = advance_(); isotope_str = num.text; }
+    if (check_(TokenType::IDENTIFIER)) { Token id = advance_(); isotope_str += id.text; }
     if (isotope_str.empty()) error_(ErrorCode::INVALID_FORMULA, "Expected isotope specification");
-    ir.isotope = isotope_str;
+    ir.isotope = std::move(isotope_str);
     return ir;
   }
 
@@ -986,32 +917,25 @@ namespace detail
     expect_(TokenType::RBRACKET, "']'");
     for (const auto& alt : gm.modification.alternatives) { if (alt.second.has_value()) error_(ErrorCode::UNEXPECTED_CHARACTER, "Labels are not allowed on global modifications"); }
     expect_(TokenType::AT, "'@' for global modification locations");
-    std::string location;
-    if (check_(TokenType::IDENTIFIER))
-    {
-      Token id = advance_();
-      location = std::string(id.text);
-      if (match_(TokenType::MINUS)) { Token term = expect_(TokenType::IDENTIFIER, "term identifier"); location += "-" + std::string(term.text); }
-      if (match_(TokenType::COLON)) { Token suffix = expect_(TokenType::IDENTIFIER, "location suffix"); location += ":" + std::string(suffix.text); }
-      gm.locations.push_back(location);
-    }
+    if (check_(TokenType::IDENTIFIER)) gm.locations.push_back(parseGlobalModLocation_());
     while (check_(TokenType::COMMA))
     {
       Tokenizer lookahead = tokenizer_;
       Token after_comma = lookahead.peek();
       if (after_comma.type == TokenType::LBRACKET || after_comma.type == TokenType::NUMBER) break;
       advance_();
-      location.clear();
-      if (check_(TokenType::IDENTIFIER))
-      {
-        Token id = advance_();
-        location = std::string(id.text);
-        if (match_(TokenType::MINUS)) { Token term = expect_(TokenType::IDENTIFIER, "term identifier"); location += "-" + std::string(term.text); }
-        if (match_(TokenType::COLON)) { Token suffix = expect_(TokenType::IDENTIFIER, "location suffix"); location += ":" + std::string(suffix.text); }
-        gm.locations.push_back(location);
-      }
+      if (check_(TokenType::IDENTIFIER)) gm.locations.push_back(parseGlobalModLocation_());
     }
     return gm;
+  }
+
+  /// Parses one global modification location: an identifier with optional "-term" and ":suffix" parts
+  std::string ProFormaParserImpl::parseGlobalModLocation_()
+  {
+    std::string location(advance_().text);
+    if (match_(TokenType::MINUS)) { location += '-'; location += expect_(TokenType::IDENTIFIER, "term identifier").text; }
+    if (match_(TokenType::COLON)) { location += ':'; location += expect_(TokenType::IDENTIFIER, "location suffix").text; }
+    return location;
   }
 
   std::vector<UnlocalisedMod> ProFormaParserImpl::parseUnlocalisedMods_()
@@ -1026,11 +950,8 @@ namespace detail
       {
         Token tok = lookahead.peek();
         if (tok.type != TokenType::LBRACKET) break;
-        int depth = 0;
-        tok = lookahead.next();
-        depth = 1;
         group_count++;
-        while (lookahead.hasMore() && depth > 0) { tok = lookahead.next(); if (tok.type == TokenType::LBRACKET) depth++; else if (tok.type == TokenType::RBRACKET) depth--; }
+        skipBracketGroup_(lookahead);
         tok = lookahead.peek();
         if (tok.type == TokenType::CARET) { lookahead.next(); tok = lookahead.peek(); if (tok.type == TokenType::NUMBER) { lookahead.next(); tok = lookahead.peek(); } }
         if (tok.type == TokenType::QUESTION) { found_question = true; break; }
@@ -1088,32 +1009,12 @@ namespace detail
       }
       if (tok.type == TokenType::IDENTIFIER)
       {
-        std::string_view text = tok.text;
-        advance_();
-        for (size_t i = 0; i < text.size(); ++i)
-        {
-          char c = text[i];
-          if (!isAminoAcid_(c)) errorAt_(ErrorCode::INVALID_AMINO_ACID, tok.position, "Invalid amino acid character");
-          SequenceElement elem;
-          elem.amino_acid = c;
-          if (i == text.size() - 1 && check_(TokenType::LBRACKET)) elem.modifications = parseModificationList_();
-          sections.push_back(elem);
-        }
+        appendResidues_(tok, sections, "Invalid amino acid character", false);
         continue;
       }
       break;
     }
     return sections;
-  }
-
-  SequenceElement ProFormaParserImpl::parseSequenceElement_()
-  {
-    SequenceElement elem;
-    Token tok = expect_(TokenType::IDENTIFIER, "amino acid");
-    if (tok.text.size() != 1 || !isAminoAcid_(tok.text[0])) errorAt_(ErrorCode::INVALID_AMINO_ACID, tok.position, "Expected single amino acid letter");
-    elem.amino_acid = tok.text[0];
-    if (check_(TokenType::LBRACKET)) elem.modifications = parseModificationList_();
-    return elem;
   }
 
   AmbiguousRegion ProFormaParserImpl::parseAmbiguousRegion_()
@@ -1124,20 +1025,7 @@ namespace detail
     while (!check_(TokenType::RPAREN) && !isAtEnd_())
     {
       Token tok = current_();
-      if (tok.type == TokenType::IDENTIFIER)
-      {
-        std::string_view text = tok.text;
-        advance_();
-        for (size_t i = 0; i < text.size(); ++i)
-        {
-          char c = text[i];
-          if (!isAminoAcid_(c)) errorAt_(ErrorCode::INVALID_AMINO_ACID, tok.position, "Invalid amino acid in ambiguous region");
-          SequenceElement elem;
-          elem.amino_acid = c;
-          if (i == text.size() - 1 && check_(TokenType::LBRACKET)) elem.modifications = parseModificationList_();
-          region.elements.push_back(elem);
-        }
-      }
+      if (tok.type == TokenType::IDENTIFIER) appendResidues_(tok, region.elements, "Invalid amino acid in ambiguous region", false);
       else break;
     }
     expect_(TokenType::RPAREN, "')'");
@@ -1151,20 +1039,7 @@ namespace detail
     while (!check_(TokenType::RPAREN) && !isAtEnd_())
     {
       Token tok = current_();
-      if (tok.type == TokenType::IDENTIFIER)
-      {
-        std::string_view text = tok.text;
-        advance_();
-        for (size_t i = 0; i < text.size(); ++i)
-        {
-          char c = text[i];
-          if (!isAminoAcid_(c)) errorAt_(ErrorCode::INVALID_AMINO_ACID, tok.position + i, "Invalid amino acid in range");
-          SequenceElement elem;
-          elem.amino_acid = c;
-          if (i == text.size() - 1 && check_(TokenType::LBRACKET)) elem.modifications = parseModificationList_();
-          range.elements.push_back(elem);
-        }
-      }
+      if (tok.type == TokenType::IDENTIFIER) appendResidues_(tok, range.elements, "Invalid amino acid in range", true);
       else if (tok.type == TokenType::LBRACKET)
       {
         if (!range.elements.empty()) { auto mods = parseModificationList_(); for (auto& m : mods) range.elements.back().modifications.push_back(std::move(m)); }
@@ -1176,13 +1051,6 @@ namespace detail
     if (range.elements.empty()) error_(ErrorCode::UNEXPECTED_CHARACTER, "Empty range is not allowed");
     if (check_(TokenType::LBRACKET)) range.modifications = parseModificationList_();
     return range;
-  }
-
-  std::vector<Modification> ProFormaParserImpl::parseTerminalMods_()
-  {
-    std::vector<Modification> mods;
-    while (check_(TokenType::LBRACKET)) { expect_(TokenType::LBRACKET, "'['"); mods.push_back(parseModification_()); expect_(TokenType::RBRACKET, "']'"); }
-    return mods;
   }
 
   std::vector<Modification> ProFormaParserImpl::parseModificationList_()
@@ -1224,8 +1092,8 @@ namespace detail
     {
       advance_(); expect_(TokenType::COLON, "':' after Cation");
       NamedMod nm; std::string cation_str;
-      if (check_(TokenType::IDENTIFIER)) { Token elem = advance_(); cation_str = std::string(elem.text); }
-      if (match_(TokenType::LBRACKET)) { cation_str += "["; while (!check_(TokenType::RBRACKET) && !isAtEnd_()) { Token t = advance_(); cation_str += std::string(t.text); } expect_(TokenType::RBRACKET, "']' for cation charge"); cation_str += "]"; }
+      if (check_(TokenType::IDENTIFIER)) { Token elem = advance_(); cation_str = elem.text; }
+      if (match_(TokenType::LBRACKET)) { cation_str += "["; while (!check_(TokenType::RBRACKET) && !isAtEnd_()) { Token t = advance_(); cation_str += t.text; } expect_(TokenType::RBRACKET, "']' for cation charge"); cation_str += "]"; }
       nm.name = "Cation:" + cation_str;
       return nm;
     }
@@ -1263,8 +1131,8 @@ namespace detail
     while (!isAtEnd_())
     {
       Token tok = current_();
-      if (tok.type == TokenType::IDENTIFIER) { name += std::string(tok.text); advance_(); }
-      else if (tok.type == TokenType::NUMBER) { name += std::string(tok.text); advance_(); }
+      if (tok.type == TokenType::IDENTIFIER) { name += tok.text; advance_(); }
+      else if (tok.type == TokenType::NUMBER) { name += tok.text; advance_(); }
       else if (tok.type == TokenType::MINUS)
       {
         Tokenizer lookahead = tokenizer_;
@@ -1282,7 +1150,7 @@ namespace detail
       else break;
     }
     if (name.empty()) error_(ErrorCode::UNEXPECTED_CHARACTER, "Expected modification name");
-    nm.name =std::string(name);
+    nm.name = std::move(name);
     return nm;
   }
 
@@ -1312,15 +1180,15 @@ namespace detail
       while (!isAtEnd_())
       {
         Token tok = current_();
-        if (tok.type == TokenType::IDENTIFIER || tok.type == TokenType::NUMBER) { accession += std::string(tok.text); advance_(); }
+        if (tok.type == TokenType::IDENTIFIER || tok.type == TokenType::NUMBER) { accession += tok.text; advance_(); }
         else if (tok.type == TokenType::LBRACKET) { accession += "["; bracket_depth++; advance_(); }
         else if (tok.type == TokenType::RBRACKET) { if (bracket_depth > 0) { accession += "]"; bracket_depth--; advance_(); } else break; }
         else break;
       }
       if (accession.empty()) error_(ErrorCode::INVALID_CV_ACCESSION, "Expected accession");
-      cv.accession = accession;
+      cv.accession = std::move(accession);
     }
-    else { Token num = expect_(TokenType::NUMBER, "accession number"); cv.accession =std::string(num.text); }
+    else { Token num = expect_(TokenType::NUMBER, "accession number"); cv.accession = num.text; }
     return cv;
   }
 
@@ -1332,7 +1200,7 @@ namespace detail
     Token tok = current_();
     if (tok.type == TokenType::PLUS) { original = "+"; advance_(); tok = current_(); }
     else if (tok.type == TokenType::MINUS) { original = "-"; advance_(); tok = current_(); }
-    if (tok.type == TokenType::NUMBER) { original += std::string(tok.text); advance_(); }
+    if (tok.type == TokenType::NUMBER) { original += tok.text; advance_(); }
     else error_(ErrorCode::INVALID_MASS_VALUE, "Expected mass value");
     md.original_text = original;
     try { md.mass = std::stod(original); }
@@ -1348,8 +1216,8 @@ namespace detail
     while (!isAtEnd_())
     {
       Token tok = current_();
-      if (tok.type == TokenType::IDENTIFIER) { formula += std::string(tok.text); advance_(); }
-      else if (tok.type == TokenType::NUMBER) { formula += std::string(tok.text); advance_(); }
+      if (tok.type == TokenType::IDENTIFIER) { formula += tok.text; advance_(); }
+      else if (tok.type == TokenType::NUMBER) { formula += tok.text; advance_(); }
       else if (tok.type == TokenType::LPAREN) { formula += "("; advance_(); }
       else if (tok.type == TokenType::RPAREN) { formula += ")"; advance_(); }
       else if (tok.type == TokenType::LBRACKET) { formula += "["; bracket_depth++; advance_(); }
@@ -1381,7 +1249,7 @@ namespace detail
       else break;
     }
     if (formula.empty()) error_(ErrorCode::INVALID_FORMULA, "Empty formula");
-    ft.formula_string = formula;
+    ft.formula_string = std::move(formula);
     return ft;
   }
 
@@ -1401,7 +1269,7 @@ namespace detail
         try { count = std::stoi(std::string(num.text)); }
         catch (const std::exception&) { errorAt_(ErrorCode::INVALID_MASS_VALUE, num.position, "Invalid monosaccharide count"); }
       }
-      gc.components.emplace_back(std::string(mono_name), count);
+      gc.components.emplace_back(std::move(mono_name), count);
     }
     if (gc.components.empty()) error_(ErrorCode::UNKNOWN_MONOSACCHARIDE, "Empty glycan composition");
     return gc;
@@ -1415,10 +1283,10 @@ namespace detail
     {
       Token tok = current_();
       if (tok.type == TokenType::RBRACKET || tok.type == TokenType::PIPE || tok.type == TokenType::HASH || tok.type == TokenType::COMMA) break;
-      text += std::string(tok.text);
+      text += tok.text;
       advance_();
     }
-    it.text = text;
+    it.text = std::move(text);
     return it;
   }
 
@@ -1464,10 +1332,10 @@ namespace detail
     Label label;
     expect_(TokenType::HASH, "'#'");
     std::string label_str;
-    if (check_(TokenType::IDENTIFIER)) { Token id = advance_(); label_str = std::string(id.text); if (check_(TokenType::NUMBER)) { Token num = advance_(); label_str += std::string(num.text); } }
-    else if (check_(TokenType::NUMBER)) { Token num = advance_(); label_str = std::string(num.text); }
+    if (check_(TokenType::IDENTIFIER)) { Token id = advance_(); label_str = id.text; if (check_(TokenType::NUMBER)) { Token num = advance_(); label_str += num.text; } }
+    else if (check_(TokenType::NUMBER)) { Token num = advance_(); label_str = num.text; }
     else error_(ErrorCode::UNEXPECTED_CHARACTER, "Expected label identifier");
-    label.identifier =std::string(label_str);
+    label.identifier = std::move(label_str);
     if (label.identifier == "BRANCH") label.type = Label::Type::BRANCH;
     else if (StringUtils::hasPrefix(label.identifier, "XL")) label.type = Label::Type::CROSSLINK;
     else label.type = Label::Type::AMBIGUOUS;
@@ -1522,11 +1390,11 @@ namespace detail
       if (check_(TokenType::COLON)) { Tokenizer lookahead = createLookahead_(); lookahead.next(); Token next = lookahead.peek(); if (next.type == TokenType::IDENTIFIER && next.text == "z") break; }
       Token tok = current_();
       if (tok.type == TokenType::RBRACKET || tok.type == TokenType::COMMA) error_(ErrorCode::UNEXPECTED_CHARACTER, "Unexpected token in adduct formula, expected ':z'");
-      formula += std::string(tok.text);
+      formula += tok.text;
       advance_();
     }
     if (formula.empty()) error_(ErrorCode::UNEXPECTED_CHARACTER, "Expected adduct formula");
-    adduct.formula =std::string(formula);
+    adduct.formula = std::move(formula);
     expect_(TokenType::COLON, "':'");
     expect_(TokenType::IDENTIFIER, "'z'");
     int sign = 1;
@@ -1553,6 +1421,38 @@ namespace detail
   void ProFormaParserImpl::error_(ErrorCode code, const char* message) { errorAt_(code, current_().position, message); }
   void ProFormaParserImpl::errorAt_(ErrorCode code, size_t pos, const char* message) { throw ProForma::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, code, pos, std::string(input_), std::string(message)); }
   bool ProFormaParserImpl::isAminoAcid_(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+
+  /// Consumes a '[' ... ']' group (lookahead must be at the '['); returns false if the input ends before it closes
+  bool ProFormaParserImpl::skipBracketGroup_(Tokenizer& lookahead)
+  {
+    int depth = 1;
+    lookahead.next();
+    while (lookahead.hasMore() && depth > 0)
+    {
+      Token tok = lookahead.next();
+      if (tok.type == TokenType::LBRACKET) depth++;
+      else if (tok.type == TokenType::RBRACKET) depth--;
+    }
+    return depth == 0;
+  }
+
+  /// Consumes the IDENTIFIER @p tok (the current token) as a run of residues; modifications attach to the last one.
+  /// Errors are reported at the token start, or at the offending letter if @p per_char_position is set.
+  template <typename Container>
+  void ProFormaParserImpl::appendResidues_(const Token& tok, Container& out, const char* message, bool per_char_position)
+  {
+    std::string_view text = tok.text;
+    advance_();
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+      char c = text[i];
+      if (!isAminoAcid_(c)) errorAt_(ErrorCode::INVALID_AMINO_ACID, per_char_position ? tok.position + i : tok.position, message);
+      SequenceElement elem;
+      elem.amino_acid = c;
+      if (i == text.size() - 1 && check_(TokenType::LBRACKET)) elem.modifications = parseModificationList_();
+      out.push_back(std::move(elem));
+    }
+  }
 
 } // namespace detail
 
@@ -1761,23 +1661,16 @@ namespace
   {
     const ModificationsDB* mod_db = ModificationsDB::getInstance();
 
+    const std::string residue_str = (residue != '\0') ? std::string(1, residue) : "";
+
     return std::visit([&](auto&& arg) -> const ResidueModification* {
       using T = std::decay_t<decltype(arg)>;
 
       if constexpr (std::is_same_v<T, CvAccession>)
       {
-        std::string full_accession;
-        switch (arg.database)
-        {
-          case CvDatabase::UNIMOD: full_accession = "UNIMOD:" + arg.accession; break;
-          case CvDatabase::MOD:    full_accession = "MOD:" + arg.accession; break;
-          case CvDatabase::RESID:  full_accession = "RESID:" + arg.accession; break;
-          case CvDatabase::XLMOD:  full_accession = "XLMOD:" + arg.accession; break;
-          case CvDatabase::GNO:    full_accession = "GNO:" + arg.accession; break;
-        }
+        const std::string full_accession = std::string(detail::cvDatabaseToString(arg.database)) + ":" + arg.accession;
         try
         {
-          std::string residue_str = (residue != '\0') ? std::string(1, residue) : "";
           return mod_db->getModification(full_accession, residue_str, term_spec);
         }
         catch (const Exception::BaseException&)
@@ -1788,12 +1681,10 @@ namespace
       else if constexpr (std::is_same_v<T, NamedMod>)
       {
         bool multiple_matches = false;
-        std::string residue_str = (residue != '\0') ? std::string(1, residue) : "";
         return mod_db->searchModificationsFast(arg.name, multiple_matches, residue_str, term_spec);
       }
       else if constexpr (std::is_same_v<T, MassDelta>)
       {
-        std::string residue_str = (residue != '\0') ? std::string(1, residue) : "";
         return mod_db->getBestModificationByDiffMonoMass(arg.mass, 0.01, residue_str, term_spec);
       }
       else if constexpr (std::is_same_v<T, FormulaTag>) { return resolveFormulaTag_(arg, residue, term_spec); }
@@ -1968,7 +1859,8 @@ namespace
       }
     }
 
-    mass += EmpiricalFormula("H2O").getMonoWeight();
+    static const double h2o_mass = EmpiricalFormula("H2O").getMonoWeight();
+    mass += h2o_mass;
 
     for (const auto& mod : pf_resolved.n_term_mods) addModMass(mod);
     for (const auto& mod : pf_resolved.c_term_mods) addModMass(mod);
@@ -2045,13 +1937,7 @@ namespace
 
   std::vector<ConversionIssue> collectPeptidoformSpectrumIssues(const Peptidoform& pf)
   {
-    std::vector<ConversionIssue> issues;
-    if (!ProForma::isRepresentableAsAASequence(pf))
-    {
-      auto conv_issues = ProForma::getAASequenceConversionIssues(pf);
-      for (auto& issue : conv_issues) issues.push_back(std::move(issue));
-    }
-    return issues;
+    return ProForma::getAASequenceConversionIssues(pf);
   }
 
   std::vector<ConversionIssue> collectPeptidoformIonSpectrumIssues(const PeptidoformIon& pfi)
@@ -2487,14 +2373,14 @@ ProForma::Peptidoform ProForma::fromAASequence(const AASequence& seq)
 // Mass calculation methods
 //============================================================================
 
-std::vector<ProForma::ConversionIssue> ProForma::getMassCalculationIssues(const Peptidoform& pf)
+namespace
+{
+/// Mass issues of an already resolved peptidoform; lets the mass functions resolve each chain only once
+std::vector<ConversionIssue> collectMassIssues_(const Peptidoform& pf_resolved)
 {
   std::vector<ConversionIssue> issues;
-  Peptidoform pf_copy = pf;
-  resolveModifications(pf_copy);
-
   size_t position = 0;
-  for (const auto& section : pf_copy.sequence)
+  for (const auto& section : pf_resolved.sequence)
   {
     if (const auto* elem = std::get_if<SequenceElement>(&section))
     {
@@ -2535,29 +2421,72 @@ std::vector<ProForma::ConversionIssue> ProForma::getMassCalculationIssues(const 
     }
   }
 
-  for (const auto& mod : pf_copy.n_term_mods) checkModificationForMass_(mod, 0, issues);
-  for (const auto& mod : pf_copy.c_term_mods) checkModificationForMass_(mod, position > 0 ? position - 1 : 0, issues);
-  for (const auto& um : pf_copy.unlocalised_mods)
+  for (const auto& mod : pf_resolved.n_term_mods) checkModificationForMass_(mod, 0, issues);
+  for (const auto& mod : pf_resolved.c_term_mods) checkModificationForMass_(mod, position > 0 ? position - 1 : 0, issues);
+  for (const auto& um : pf_resolved.unlocalised_mods)
     for (const auto& mod : um.modifications) checkModificationForMass_(mod, SIZE_MAX, issues);
-  for (const auto& lm : pf_copy.labile_mods) checkModificationForMass_(lm.modification, SIZE_MAX, issues);
-  for (const auto& entry : pf_copy.global_mods)
+  for (const auto& lm : pf_resolved.labile_mods) checkModificationForMass_(lm.modification, SIZE_MAX, issues);
+  for (const auto& entry : pf_resolved.global_mods)
     if (const auto* gm = std::get_if<GlobalModification>(&entry)) checkModificationForMass_(gm->modification, SIZE_MAX, issues);
 
   return issues;
 }
 
-std::vector<ProForma::ConversionIssue> ProForma::getMassCalculationIssues(const PeptidoformIon& pfi)
+/// Resolves every chain once, appending each chain's mass issues (prefixed with "Chain i: ") to @p issues
+std::vector<Peptidoform> resolveChainsForMass_(const PeptidoformIon& pfi, std::vector<ConversionIssue>& issues)
 {
-  std::vector<ConversionIssue> issues;
+  std::vector<Peptidoform> resolved_chains;
+  resolved_chains.reserve(pfi.chains.size());
   for (size_t i = 0; i < pfi.chains.size(); ++i)
   {
-    auto chain_issues = getMassCalculationIssues(pfi.chains[i]);
-    for (auto& issue : chain_issues)
+    Peptidoform& chain = resolved_chains.emplace_back(pfi.chains[i]);
+    ProForma::resolveModifications(chain);
+    for (auto& issue : collectMassIssues_(chain))
     {
       issue.description = "Chain " + std::to_string(i) + ": " + issue.description;
       issues.push_back(std::move(issue));
     }
   }
+  return resolved_chains;
+}
+
+double sumChainMasses_(const std::vector<Peptidoform>& resolved_chains)
+{
+  std::set<std::string> counted_crosslinks;
+  double total = 0.0;
+  for (const auto& chain : resolved_chains) total += calculateChainMass_(chain, counted_crosslinks);
+  return total;
+}
+
+/// Net charge of a charge state: the plain charge, or the sum of adduct charges times their occurrence
+int totalCharge_(const ProForma::ChargeState& charge_state)
+{
+  int charge = 0;
+  if (const int* simple_charge = std::get_if<int>(&charge_state)) charge = *simple_charge;
+  else if (const auto* adducts = std::get_if<std::vector<ProForma::AdductIon>>(&charge_state))
+  {
+    for (const auto& adduct : *adducts) charge += adduct.charge * adduct.occurrence.value_or(1);
+  }
+  return charge;
+}
+
+double mzFromMass_(double mass, int charge)
+{
+  return (mass + charge * Constants::PROTON_MASS_U) / std::abs(charge);
+}
+} // namespace
+
+std::vector<ProForma::ConversionIssue> ProForma::getMassCalculationIssues(const Peptidoform& pf)
+{
+  Peptidoform pf_copy = pf;
+  resolveModifications(pf_copy);
+  return collectMassIssues_(pf_copy);
+}
+
+std::vector<ProForma::ConversionIssue> ProForma::getMassCalculationIssues(const PeptidoformIon& pfi)
+{
+  std::vector<ConversionIssue> issues;
+  resolveChainsForMass_(pfi, issues);
   return issues;
 }
 
@@ -2566,20 +2495,21 @@ bool ProForma::canCalculateMass(const PeptidoformIon& pfi) { return getMassCalcu
 
 double ProForma::getMonoWeight(const Peptidoform& pf)
 {
-  auto issues = getMassCalculationIssues(pf);
+  Peptidoform pf_copy = pf;
+  resolveModifications(pf_copy);
+  auto issues = collectMassIssues_(pf_copy);
   if (!issues.empty())
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate mass: " + issues[0].description, "");
 
-  Peptidoform pf_copy = pf;
-  resolveModifications(pf_copy);
   std::set<std::string> counted_crosslinks;
   return calculateChainMass_(pf_copy, counted_crosslinks);
 }
 
 double ProForma::getMonoWeight(const PeptidoformIon& pfi)
 {
-  auto issues = getMassCalculationIssues(pfi);
+  std::vector<ConversionIssue> issues;
+  const std::vector<Peptidoform> resolved_chains = resolveChainsForMass_(pfi, issues);
   if (!issues.empty())
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate mass: " + issues[0].description, "");
@@ -2590,15 +2520,7 @@ double ProForma::getMonoWeight(const PeptidoformIon& pfi)
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate single mass for chimeric spectra.", "");
 
-  std::set<std::string> counted_crosslinks;
-  double total = 0.0;
-  for (const auto& chain : pfi.chains)
-  {
-    Peptidoform chain_copy = chain;
-    resolveModifications(chain_copy);
-    total += calculateChainMass_(chain_copy, counted_crosslinks);
-  }
-  return total;
+  return sumChainMasses_(resolved_chains);
 }
 
 double ProForma::getMZ(const PeptidoformIon& pfi)
@@ -2607,19 +2529,12 @@ double ProForma::getMZ(const PeptidoformIon& pfi)
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate m/z: no charge state specified", "");
 
-  int charge = 0;
-  if (const int* simple_charge = std::get_if<int>(&pfi.charge.value())) charge = *simple_charge;
-  else if (const auto* adducts = std::get_if<std::vector<AdductIon>>(&pfi.charge.value()))
-  {
-    for (const auto& adduct : *adducts) charge += adduct.charge * adduct.occurrence.value_or(1);
-  }
-
+  int charge = totalCharge_(pfi.charge.value());
   if (charge == 0)
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate m/z: charge state is zero", "");
 
-  double mass = getMonoWeight(pfi);
-  return (mass + charge * Constants::PROTON_MASS_U) / std::abs(charge);
+  return mzFromMass_(getMonoWeight(pfi), charge);
 }
 
 double ProForma::getMZ(const Peptidoform& pf, int charge)
@@ -2628,8 +2543,7 @@ double ProForma::getMZ(const Peptidoform& pf, int charge)
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate m/z: charge state is zero", "");
 
-  double mass = getMonoWeight(pf);
-  return (mass + charge * Constants::PROTON_MASS_U) / std::abs(charge);
+  return mzFromMass_(getMonoWeight(pf), charge);
 }
 
 std::optional<double> ProForma::tryGetMonoWeight(const Peptidoform& pf)
@@ -2640,10 +2554,9 @@ std::optional<double> ProForma::tryGetMonoWeight(const Peptidoform& pf)
 
 std::optional<double> ProForma::tryGetMonoWeight(const Peptidoform& pf, std::vector<ConversionIssue>& issues_out)
 {
-  issues_out.clear();
   Peptidoform pf_copy = pf;
   resolveModifications(pf_copy);
-  issues_out = getMassCalculationIssues(pf_copy);
+  issues_out = collectMassIssues_(pf_copy);
   if (!issues_out.empty()) return std::nullopt;
   std::set<std::string> counted_crosslinks;
   return calculateChainMass_(pf_copy, counted_crosslinks);
@@ -2667,28 +2580,9 @@ std::optional<double> ProForma::tryGetMonoWeight(const PeptidoformIon& pfi, std:
     return std::nullopt;
   }
 
-  for (size_t i = 0; i < pfi.chains.size(); ++i)
-  {
-    Peptidoform chain_copy = pfi.chains[i];
-    resolveModifications(chain_copy);
-    auto chain_issues = getMassCalculationIssues(chain_copy);
-    for (auto& issue : chain_issues)
-    {
-      issue.description = "Chain " + std::to_string(i) + ": " + issue.description;
-      issues_out.push_back(std::move(issue));
-    }
-  }
+  const std::vector<Peptidoform> resolved_chains = resolveChainsForMass_(pfi, issues_out);
   if (!issues_out.empty()) return std::nullopt;
-
-  std::set<std::string> counted_crosslinks;
-  double total = 0.0;
-  for (const auto& chain : pfi.chains)
-  {
-    Peptidoform chain_copy = chain;
-    resolveModifications(chain_copy);
-    total += calculateChainMass_(chain_copy, counted_crosslinks);
-  }
-  return total;
+  return sumChainMasses_(resolved_chains);
 }
 
 std::optional<double> ProForma::tryGetMZ(const Peptidoform& pf, int charge)
@@ -2707,7 +2601,7 @@ std::optional<double> ProForma::tryGetMZ(const Peptidoform& pf, int charge, std:
   }
   auto mass = tryGetMonoWeight(pf, issues_out);
   if (!mass.has_value()) return std::nullopt;
-  return (*mass + charge * Constants::PROTON_MASS_U) / std::abs(charge);
+  return mzFromMass_(*mass, charge);
 }
 
 std::optional<double> ProForma::tryGetMZ(const PeptidoformIon& pfi)
@@ -2725,13 +2619,7 @@ std::optional<double> ProForma::tryGetMZ(const PeptidoformIon& pfi, std::vector<
     return std::nullopt;
   }
 
-  int charge = 0;
-  if (const int* simple_charge = std::get_if<int>(&pfi.charge.value())) charge = *simple_charge;
-  else if (const auto* adducts = std::get_if<std::vector<AdductIon>>(&pfi.charge.value()))
-  {
-    for (const auto& adduct : *adducts) charge += adduct.charge * adduct.occurrence.value_or(1);
-  }
-
+  int charge = totalCharge_(pfi.charge.value());
   if (charge == 0)
   {
     issues_out.push_back({ConversionIssueType::UNSUPPORTED_FEATURE, "Charge state is zero", 0});
@@ -2740,7 +2628,7 @@ std::optional<double> ProForma::tryGetMZ(const PeptidoformIon& pfi, std::vector<
 
   auto mass = tryGetMonoWeight(pfi, issues_out);
   if (!mass.has_value()) return std::nullopt;
-  return (*mass + charge * Constants::PROTON_MASS_U) / std::abs(charge);
+  return mzFromMass_(*mass, charge);
 }
 
 //============================================================================
