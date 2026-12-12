@@ -25,7 +25,7 @@ namespace OpenMS
   void OSWData::clear()
   {
     transitions_.clear();
-    proteins_.clear();
+    clearProteins();
   }
 
   void OSWData::clearProteins()
@@ -44,14 +44,13 @@ namespace OpenMS
                                     "Please use a recent version of OpenSwathWorkflow to create matching data.");
     }
     
-    Size chrom_count = chrom_traces.getChromatograms().size();
-    for (Size i = 0; i < chrom_count; ++i)
+    const auto& chroms = chrom_traces.getChromatograms();
+    for (Size i = 0; i < chroms.size(); ++i)
     {
-      const auto& chrom = chrom_traces.getChromatograms()[i];
       UInt32 nid;
       try
       {
-        nid = StringUtils::toInt32(chrom.getNativeID());
+        nid = StringUtils::toInt32(chroms[i].getNativeID());
       }
       catch (...)
       {
@@ -60,9 +59,9 @@ namespace OpenMS
       }
       if (!transitions_.contains(nid))
       {
-        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Transition with nativeID " + (StringUtils::toStr(nid)) + " not found in OSW data. Make sure the OSW data was loaded!");
+        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Transition with nativeID " + StringUtils::toStr(nid) + " not found in OSW data. Make sure the OSW data was loaded!");
       }
-      transID_to_index_[nid] = (UInt32)i;
+      transID_to_index_[nid] = static_cast<UInt32>(i);
     }
   }
 

@@ -13,43 +13,15 @@ using namespace std;
 namespace OpenMS
 {
   // CV term implementation
-  CVMappingTerm::CVMappingTerm() :
-    use_term_name_(false),
-    use_term_(false),
-    is_repeatable_(false),
-    allow_children_(false)
-  {
-  }
+  CVMappingTerm::CVMappingTerm() = default;
 
   CVMappingTerm::CVMappingTerm(const CVMappingTerm& rhs) = default;
 
   CVMappingTerm::~CVMappingTerm() = default;
 
-  CVMappingTerm& CVMappingTerm::operator=(const CVMappingTerm& rhs)
-  {
-    if (this != &rhs)
-    {
-      accession_ = rhs.accession_;
-      use_term_name_ = rhs.use_term_name_;
-      use_term_ = rhs.use_term_;
-      term_name_ = rhs.term_name_;
-      is_repeatable_ = rhs.is_repeatable_;
-      allow_children_ = rhs.allow_children_;
-      cv_identifier_ref_ = rhs.cv_identifier_ref_;
-    }
-    return *this;
-  }
+  CVMappingTerm& CVMappingTerm::operator=(const CVMappingTerm& rhs) = default;
 
-  bool CVMappingTerm::operator==(const CVMappingTerm& rhs) const
-  {
-    return accession_ == rhs.accession_ &&
-           use_term_name_ == rhs.use_term_name_ &&
-           use_term_ == rhs.use_term_ &&
-           term_name_ == rhs.term_name_ &&
-           is_repeatable_ == rhs.is_repeatable_ &&
-           allow_children_ == rhs.allow_children_ &&
-           cv_identifier_ref_ == rhs.cv_identifier_ref_;
-  }
+  bool CVMappingTerm::operator==(const CVMappingTerm& rhs) const = default;
 
   bool CVMappingTerm::operator!=(const CVMappingTerm& rhs) const
   {

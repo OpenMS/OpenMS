@@ -336,13 +336,15 @@ namespace OpenMS::OpenDIA
   std::size_t applyTransferQ(const AnalysisLibrary& lib, std::vector<RunWindow>& windows, const std::vector<char>& transferred, double q)
   {
     const std::size_t np = lib.precursors.size();
-    // Best window (lowest q, then highest score) per precursor.
+    // Best window (lowest q, then highest score) per precursor. Windows the scorer did not keep (NOT_KEPT) have no q of
+    // their own: they cannot make a pair winner.
     std::vector<std::uint32_t> best(np, UINT32_MAX);
     const auto better = [&](std::uint32_t a, std::uint32_t b)
     { return windows[a].q_value < windows[b].q_value || (windows[a].q_value == windows[b].q_value && windows[a].score > windows[b].score); };
     for (std::uint32_t i = 0; i < windows.size(); ++i)
     {
       const std::uint32_t p = windows[i].precursor;
+      if (windows[i].score == CrossFitScorer::NOT_KEPT || !std::isfinite(windows[i].score)) continue;
       if (p < np && (best[p] == UINT32_MAX || better(i, best[p]))) best[p] = i;
     }
     // Pair winners of the transferred pairs: (window, target of the pair).

@@ -263,8 +263,9 @@ Example::
         .def_static("isAvailable", &OpenMS::S3InputSource::isAvailable,
              "Whether OpenMS can read S3 URIs: it was built with an Arrow library that has S3 support")
         .def_static("finalize", &OpenMS::S3InputSource::finalize, nb::call_guard<nb::gil_scoped_release>(),
-             "Shuts down Arrow's S3 APIs, which OpenMS sets up when it opens its first S3 URI; no S3 URI can be opened "
-             "afterwards. pyOpenMS calls it when Python exits, so there is no need to call it");
+             "Shuts down Arrow's S3 APIs if OpenMS initialized them. "
+             "If Arrow is shared, this also ends S3 access for other users of that runtime. "
+             "pyOpenMS calls this at Python exit; callers normally do not need to call it");
 
 #ifdef WITH_SCIEX_WIFF
     // -----------------------------------------------------------------------
@@ -494,6 +495,8 @@ runtime.
         .def_rw("tims_calibration_strategy", &OpenMS::BrukerTimsFile::Config::tims_calibration_strategy, "Strategy for converting TIMS scan indices to 1/K0 values; every strategy except LINEAR also takes m/z from the MzCalibration table")
         .def_rw("pressure_compensation", &OpenMS::BrukerTimsFile::Config::pressure_compensation, "Pressure compensation strategy (only effective with BRUKER_SDK calibration)")
         .def_rw("bruker_sdk_path", &OpenMS::BrukerTimsFile::Config::bruker_sdk_path, "Path to Bruker SDK library (empty = discover from OPENMS_BRUKER_SDK_PATH env var)")
+        .def_rw("calibration_state", &OpenMS::BrukerTimsFile::Config::calibration_state, "Calibration state of calibration.sqlite applied instead of the acquisition calibration: -1 = the latest (default), 0 = the acquisition calibration, N > 0 = the state with CalibrationState Id N")
+        .def_rw("calibration_state_precursors", &OpenMS::BrukerTimsFile::Config::calibration_state_precursors, "Move the m/z of DDA-PASEF precursors into the calibration state applied to m/z (default True); False keeps the values the acquisition software stored")
         ;
 
     nb::enum_<OpenMS::BrukerTimsFile::Config::CentroidAlgo>(brukertimsfile_config, "CentroidAlgo")

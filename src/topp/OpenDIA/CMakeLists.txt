@@ -45,6 +45,12 @@ add_library(OpenDIA_impl STATIC
   source/results/Quantification.cpp
   source/results/QpxExport.cpp
   source/results/ReportExport.cpp
+  source/ipf/Inference.cpp
+  source/ipf/Peptidoforms.cpp
+  source/ipf/RunInference.cpp
+  source/ipf/CrossRun.cpp
+  source/ipf/Report.cpp
+  source/extraction/IonGrid.cpp
   source/io/PeakMapExport.cpp
   include/results/Annotations.h
   include/results/EntityInference.h
@@ -52,6 +58,13 @@ add_library(OpenDIA_impl STATIC
   include/results/QpxExport.h
   include/results/ReportExport.h
   include/io/PeakMapExport.h
+  include/ipf/Inference.h
+  include/ipf/Peptidoforms.h
+  include/ipf/Evidence.h
+  include/ipf/RunInference.h
+  include/ipf/CrossRun.h
+  include/ipf/Report.h
+  include/extraction/IonGrid.h
   include/library/preparation/Assay.h
   include/library/preparation/DecoySequences.h
   include/library/preparation/AssayPrediction.h
