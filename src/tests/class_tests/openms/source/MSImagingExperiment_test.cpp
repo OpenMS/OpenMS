@@ -87,6 +87,24 @@ START_SECTION((explicit MSImagingExperiment(MSExperiment exp)))
 }
 END_SECTION
 
+START_SECTION((MSImagingExperiment(MSExperiment exp, MSImagingGeometry geometry)))
+{
+  MSExperiment exp;
+  exp.addSpectrum(makeSpec({{500.0, 1.0}}));
+  exp.addSpectrum(makeSpec({{500.0, 2.0}}));
+  const vector<MSImagingGeometry::Pixel> pixels {{0, 0, 0}, {1, 0, 1}};
+  const MSImagingGeometry geom = MSImagingGeometry::fromPixels(pixels, PixelSize {});
+
+  MSImagingExperiment mie(exp, geom);
+  TEST_EQUAL(mie.getMSExperiment().getNrSpectra(), 2u)
+  TEST_EQUAL(mie.getGeometry().find({1, 0}) == SpectrumIndex(1), true)
+
+  const vector<MSImagingGeometry::Pixel> out_of_range {{0, 0, 0}, {1, 0, 2}};
+  TEST_EXCEPTION(Exception::InvalidValue,
+                 MSImagingExperiment(exp, MSImagingGeometry::fromPixels(out_of_range, PixelSize {})))
+}
+END_SECTION
+
 START_SECTION((MSImagingExperiment & operator=(MSExperiment exp)))
 {
   MSImagingExperiment mie = makeFixture();
