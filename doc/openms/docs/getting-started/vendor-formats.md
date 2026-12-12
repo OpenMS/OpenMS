@@ -71,14 +71,16 @@ directory while the tool runs, so that directory needs space for the unpacked da
 
 TSF data (`analysis.tsf` and `analysis.tsf_bin`), which timsTOF instruments write without ion
 mobility separation (e.g. MALDI spot runs, most MALDI imaging runs and LC-MS runs with TIMS
-off), is read without opentims. Every frame gives one spectrum: the line spectrum that the
-acquisition stored, which is centroided and has no ion mobility; the spectra of MS/MS frames
+off), is read by OpenMS's own TSF reader, not through opentims (the reader is part of the build
+with opentims, `WITH_OPENTIMS`, which is the default). Every frame gives one spectrum: the line
+spectrum that the acquisition stored, which is centroided and has no ion mobility; the spectra of MS/MS frames
 are MS2 spectra with the precursor that the `FrameMsMsInfo` table stores for the frame. Profile
 spectra in `analysis.tsf_bin` are not read.
 TSF data with a `TimsCompressionType` other than 3 cannot be read. For TSF data, the tool stops
-with an error if a `bruker:` option for ion mobility, centroiding or frame aggregation, or
-`-bruker:calibrate` or `-bruker:calibration_tolerance` (the m/z recalibration from DDA-PASEF
-precursors), is set to a value other than its default. OpenSwathWorkflow,
+with an error if a `bruker:` option other than `calibration_state`, `load_ms1`, `load_ms2` and
+`export_mode` is set to a value other than its default: these options concern ion mobility,
+centroiding, denoising and frame aggregation, or the m/z recalibration from DDA-PASEF precursors
+(`-bruker:calibrate`, `-bruker:calibration_tolerance`). OpenSwathWorkflow,
 OpenSwathPeakMapExtractor and TransitionListEvidenceFilter read DIA-PASEF data only and do not
 read TSF data.
 
@@ -86,10 +88,10 @@ Other Bruker data in `.d` directories cannot be read, and the tools say so: BAF 
 (`analysis.baf`, QTOF instruments), and TDF data of early timsTOF software whose frames are not
 zstd-compressed. Convert such runs to mzML with another tool first.
 
-Bruker's SDK is not needed: OpenMS computes m/z and ion mobility (1/K0) from the calibration
-stored in the file. If Bruker's SDK library (`timsdata.dll` or `libtimsdata.so`) is
+Bruker's SDK is not needed: OpenMS computes m/z and, for TDF data, ion mobility (1/K0) from the
+calibration stored in the file. If Bruker's SDK library (`timsdata.dll` or `libtimsdata.so`) is
 installed, set the environment variable `OPENMS_BRUKER_SDK_PATH` to the library's path to
-convert ion mobility with Bruker's own code instead. OpenMS opens the SDK with the run's latest
+convert m/z and ion mobility (for TSF data: m/z) with Bruker's own code instead. OpenMS opens the SDK with the run's latest
 calibration state only, so it is used only when that is what is requested: for a run with
 calibration states read with `-bruker:calibration_state 0` (the calibration of the acquisition)
 or an older state, OpenMS uses its own calibration models instead, and the log says so.
@@ -138,7 +140,8 @@ The acquisition type is detected from the file:
   one MS2 spectrum per precursor with a single ion mobility value.
 - **DIA-PASEF**: MS1 as above, and one MS2 spectrum per frame and isolation window, which
   stores the ion mobility of every peak.
-- **Without PASEF precursors or isolation windows** (e.g. MS1-only MALDI runs): MS1 as above.
+- **Without PASEF precursors or isolation windows** (e.g. MS1-only MALDI runs of TDF data): MS1
+  as above. TSF data is read as described above, one spectrum per frame without ion mobility.
 
 MALDI imaging runs (`.d` or `.d.zip`) are not read by these tools: as a list of spectra they
 would lose their pixel positions. (Only PeakPickerIM, which reads raw frames by default, reads
@@ -158,11 +161,11 @@ lists which options it applies, accepts without effect and rejects.
 
 FileConverter, CometAdapter and PeakPickerIM have `bruker:` options to change this, for
 example `-bruker:export_mode` to force the per-precursor layout (`spectrum`) or raw frames
-(`frame`). FileConverter can also skip the MS1 or the MS2 spectra (`-bruker:load_ms1 false`,
+(`frame`) of TDF data (TSF data gives one spectrum per frame in every mode). FileConverter can also skip the MS1 or the MS2 spectra (`-bruker:load_ms1 false`,
 `-bruker:load_ms2 false`),
 recalibrate m/z, aggregate neighbouring frames and centroid along the ion mobility axis; see
 its documentation. ProteomicsLFQ
-centroids the MS1 frames along the ion mobility axis before feature detection. The other
+centroids the MS1 frames of TDF data along the ion mobility axis before feature detection. The other
 tools read with the default settings.
 
 To convert a `.d` directory to mzML:
