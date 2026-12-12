@@ -1190,4 +1190,39 @@ delete ptr;
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 
+START_SECTION(([EXTRA] isotope_model peaks start at the same m/z as the non-isotope peaks))
+{
+  // #11165: isotope peaks were computed from the formula + charge * H atoms, i.e. they included the
+  // electron masses, and were shifted by +1 electron mass in m/z
+  AASequence pep = AASequence::fromString("PEPTIDE");
+  TheoreticalSpectrumGenerator tsg_none, tsg_iso;
+  Param p = tsg_none.getParameters();
+  p.setValue("add_b_ions", "true");
+  p.setValue("add_y_ions", "false");
+  p.setValue("add_losses", "true");
+  p.setValue("add_precursor_peaks", "true");
+  p.setValue("add_all_precursor_charges", "true");
+  p.setValue("isotope_model", "none");
+  tsg_none.setParameters(p);
+  for (const std::string model : {"coarse", "fine"})
+  {
+    p.setValue("isotope_model", model);
+    p.setValue("max_isotope", 1); // coarse: monoisotopic peak only
+    p.setValue("max_isotope_probability", 0.5); // fine: (mostly) monoisotopic peak only
+    tsg_iso.setParameters(p);
+    PeakSpectrum spec_none, spec_iso;
+    tsg_none.getSpectrum(spec_none, pep, 1, 2);
+    tsg_iso.getSpectrum(spec_iso, pep, 1, 2);
+    // every peak of the non-isotope spectrum (fragments, losses, precursor + losses) is matched exactly
+    Size matched = 0;
+    for (const auto& peak : spec_none)
+    {
+      Int idx = spec_iso.findNearest(peak.getMZ());
+      if (std::fabs(spec_iso[idx].getMZ() - peak.getMZ()) < 1e-6) ++matched;
+    }
+    TEST_EQUAL(matched, spec_none.size())
+  }
+}
+END_SECTION
+
 END_TEST
