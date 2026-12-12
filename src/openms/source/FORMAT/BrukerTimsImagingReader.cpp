@@ -153,6 +153,24 @@ struct BrukerTimsImagingReader::Impl
 
 namespace
 {
+  /// Reads frame @p i of @p source into @p out with @p state, and sets the metadata of BrukerTimsImagingFile::load()
+  void readSpectrum(const BrukerFrameSource& source, const std::vector<std::optional<FileCoord>>& coords, Size i, bool with_mobility,
+                    BrukerFrameSource::State& state, MSSpectrum& out)
+  {
+    source.read(i, with_mobility, state, out);
+    // as BrukerTimsImagingFile::load(): the frame time is the acquisition time of the pixel, not a retention time
+    const BrukerFrameSource::FrameInfo& frame = source.frame(i);
+    out.setRT(-1.0);
+    if (frame.time >= 0.0) out.setMetaValue(MSImagingKeys::SCAN_START_TIME, frame.time);
+    if (coords[i])
+    {
+      out.setMetaValue(MSImagingKeys::COORDINATE_X, coords[i]->x);
+      out.setMetaValue(MSImagingKeys::COORDINATE_Y, coords[i]->y);
+      out.setMetaValue(MSImagingKeys::COORDINATE_Z, coords[i]->z);
+    }
+    if (! frame.in_range) out.setMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION, true);
+  }
+
   /// A cursor backend: one state of the frame source (decompression context and buffers, or a stream on analysis.tsf_bin)
   /// and one spectrum buffer.
   class BrukerBackend final : public SpectrumCursor::Backend
@@ -165,19 +183,7 @@ namespace
 
     const MSSpectrum& read(SpectrumIndex k) override
     {
-      const Size i = k.value();
-      source_.read(i, with_mobility_, *state_, spectrum_);
-      // as BrukerTimsImagingFile::load(): the frame time is the acquisition time of the pixel, not a retention time
-      const BrukerFrameSource::FrameInfo& frame = source_.frame(i);
-      spectrum_.setRT(-1.0);
-      if (frame.time >= 0.0) spectrum_.setMetaValue(MSImagingKeys::SCAN_START_TIME, frame.time);
-      if (coords_[i])
-      {
-        spectrum_.setMetaValue(MSImagingKeys::COORDINATE_X, coords_[i]->x);
-        spectrum_.setMetaValue(MSImagingKeys::COORDINATE_Y, coords_[i]->y);
-        spectrum_.setMetaValue(MSImagingKeys::COORDINATE_Z, coords_[i]->z);
-      }
-      if (! frame.in_range) spectrum_.setMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION, true);
+      readSpectrum(source_, coords_, k.value(), with_mobility_, *state_, spectrum_);
       return spectrum_;
     }
 
@@ -215,6 +221,14 @@ PixelSize BrukerTimsImagingReader::getPixelSize() const
 const ExperimentalSettings& BrukerTimsImagingReader::getExperimentalSettings() const
 {
   return impl_->source.settings();
+}
+
+MSSpectrum BrukerTimsImagingReader::getSpectrum(SpectrumIndex k) const
+{
+  // the spectrum of a Full backend's read() (the default of IMSImagingReader), read into the result: no backend to copy from
+  MSSpectrum spectrum;
+  readSpectrum(impl_->source, impl_->coords, k.value(), true, *impl_->source.makeState(), spectrum);
+  return spectrum;
 }
 
 std::unique_ptr<SpectrumCursor::Backend> BrukerTimsImagingReader::makeCursorBackend(SpectrumContent content) const

@@ -132,6 +132,15 @@ namespace OpenMS
     const ExperimentalSettings& getExperimentalSettings() const override;
 
     /**
+      @brief An owned copy of spectrum @p k, with every array: the spectrum a SpectrumContent::Full backend reads.
+      @param[in] k Spectrum index; the caller has checked that it is below getNrSpectra().
+      @return The spectrum.
+      @throws Exception::ParseError if the frame data cannot be read or decoded
+      @throws Exception::FileNotReadable if @c analysis.tsf_bin cannot be opened
+    */
+    MSSpectrum getSpectrum(SpectrumIndex k) const override;
+
+    /**
       @brief A new cursor backend; it borrows the reader.
       @param[in] content What the caller needs (see class description).
       @return The backend. Its read() throws Exception::ParseError if the frame data cannot be read or decoded, and
