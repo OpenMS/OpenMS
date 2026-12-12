@@ -21,6 +21,8 @@
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
+#include "BrukerTimsTestData.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -28,103 +30,12 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 
 using namespace OpenMS;
 using namespace std;
-
-namespace
-{
-  // Build a fake .d directory with only an analysis.tdf SQLite file inside.
-  // Optional MaldiApplicationType + MaldiFrameInfo rows.
-  // Returns the path to the .d folder (a subdir of @p parent).
-  // Build a fake .d directory with only an analysis.tdf SQLite file inside
-  // (@p db_file "analysis.tsf": TSF data, timsTOF without ion mobility).
-  // Each row in @p xyz_rows is (frame, x, y, z); pass z<0 to omit the
-  // ZIndexPos column from the schema entirely.
-  std::string createFakeD(const std::string& parent,
-                     const std::string& name,
-                     const std::string& maldi_application_type,
-                     const std::vector<std::tuple<int,int,int,int>>& xyz_rows,
-                     bool with_z_column = false,
-                     const std::string& spot_size_um = "",
-                     const std::string& db_file = "analysis.tdf")
-  {
-    const std::string d_path = parent + "/" + name + ".d";
-    std::filesystem::create_directories(d_path.c_str());
-    const std::string tdf_path = d_path + "/" + db_file;
-
-    SqliteConnector conn(tdf_path, SqliteConnector::SqlOpenMode::READWRITE_OR_CREATE);
-
-    conn.executeStatement("CREATE TABLE GlobalMetadata (Key TEXT PRIMARY KEY, Value TEXT);");
-    if (!maldi_application_type.empty())
-    {
-      conn.executeStatement("INSERT INTO GlobalMetadata (Key, Value) VALUES ('MaldiApplicationType', '"
-                             + maldi_application_type + "');");
-    }
-    if (!spot_size_um.empty())
-    {
-      conn.executeStatement("INSERT INTO GlobalMetadata (Key, Value) VALUES ('MaldiSpotSize_um', '"
-                             + spot_size_um + "');");
-    }
-
-    if (with_z_column)
-    {
-      conn.executeStatement("CREATE TABLE MaldiFrameInfo (Frame INTEGER, XIndexPos INTEGER, YIndexPos INTEGER, ZIndexPos INTEGER);");
-    }
-    else
-    {
-      conn.executeStatement("CREATE TABLE MaldiFrameInfo (Frame INTEGER, XIndexPos INTEGER, YIndexPos INTEGER);");
-    }
-    for (const auto& r : xyz_rows)
-    {
-      const int frame = std::get<0>(r);
-      const int x     = std::get<1>(r);
-      const int y     = std::get<2>(r);
-      const int z     = std::get<3>(r);
-      std::string sql = "INSERT INTO MaldiFrameInfo VALUES (" + StringUtils::toStr(frame) + ", "
-                   + StringUtils::toStr(x) + ", " + StringUtils::toStr(y);
-      if (with_z_column) { sql += ", " + StringUtils::toStr(z); }
-      sql += ");";
-      conn.executeStatement(sql);
-    }
-
-    return d_path;
-  }
-
-  // Adds frames 1..@p n_frames to the TSF .d directory @p d_path (made by createFakeD() with "analysis.tsf"): the
-  // MzCalibration and Frames tables, and analysis.tsf_bin with one peak per frame, of intensity 100 * frame id, at a TOF
-  // index whose m/z is 379.09864007179004 by the Bruker SDK (MassIVE MSV000088438, rs17e_1mgml_no_tims_1_0_C2_MS.d)
-  void addTsfFrames(const std::string& d_path, int n_frames)
-  {
-    SqliteConnector conn(d_path + "/analysis.tsf", SqliteConnector::SqlOpenMode::READWRITE);
-    conn.executeStatement("INSERT INTO GlobalMetadata (Key, Value) VALUES ('TimsCompressionType', '3');");
-    conn.executeStatement("CREATE TABLE MzCalibration (Id INTEGER PRIMARY KEY, ModelType INTEGER, DigitizerTimebase REAL, "
-                          "DigitizerDelay REAL, T1 REAL, T2 REAL, dC1 REAL, dC2 REAL, C0 REAL, C1 REAL, C2 REAL, C3 REAL, C4 REAL);");
-    conn.executeStatement("INSERT INTO MzCalibration VALUES (1, 1, 0.19999999999999998, 25627.6, 25.661657387366994, "
-                          "27.37440317917224, 20.0, 0.0, 314.2024623155012, 156059.18973537948, -0.0020587980315838962, 0.0, 0.0);");
-    conn.executeStatement("CREATE TABLE Frames (Id INTEGER PRIMARY KEY, Time REAL, Polarity CHAR(1), MsMsType INTEGER, TimsId INTEGER, "
-                          "NumPeaks INTEGER, MzCalibration INTEGER, T1 REAL, T2 REAL);");
-    std::ofstream bin((d_path + "/analysis.tsf_bin").c_str(), std::ios::binary);
-    uint64_t offset = 0;
-    for (int id = 1; id <= n_frames; ++id)
-    {
-      const double index = 119863.65367102693;
-      const float intensity = 100.0f * static_cast<float>(id);
-      std::string line(sizeof(double) + sizeof(float), '\0');
-      std::memcpy(&line[0], &index, sizeof(double));
-      std::memcpy(&line[sizeof(double)], &intensity, sizeof(float));
-      std::string line_zstd;
-      ZstdCompression::compressData(line.data(), line.size(), line_zstd);
-      const uint32_t header[2] = {static_cast<uint32_t>(8 + line_zstd.size()), static_cast<uint32_t>(line_zstd.size())};
-      bin.write(reinterpret_cast<const char*>(header), sizeof(header));
-      bin.write(line_zstd.data(), line_zstd.size());
-      conn.executeStatement("INSERT INTO Frames VALUES (" + std::to_string(id) + ", " + std::to_string(id) + ".5, '+', 0, " +
-                            std::to_string(offset) + ", 1, 1, 25.69411772046709, 27.491792202523506);");
-      offset += header[0];
-    }
-  }
-}
+using namespace BrukerTimsTestData;
 
 START_TEST(BrukerTimsImagingFile, "$Id$")
 
@@ -214,6 +125,33 @@ START_SECTION(static std::vector<MaldiPixel> readMaldiFrameInfo(const String& d_
   TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_negative_frame),
                               "MaldiFrameInfo.Frame of frame -1 is -1, outside the supported range 0 to 2147483647 in: "
                               + d_negative_frame + "/analysis.tdf")
+}
+END_SECTION
+
+START_SECTION(static PixelSize readPixelSize(const std::string& d_folder))
+{
+  // MaldiSpotSize_um: the value on both axes, in micrometer
+  const std::string d = createFakeD(tmp.getPath(), "pixel_size", "Imaging", {{1, 0, 0, 0}}, false, "50");
+  const PixelSize size = BrukerTimsImagingFile::readPixelSize(d);
+  TEST_REAL_SIMILAR(size.x, 50.0)
+  TEST_REAL_SIMILAR(size.y, 50.0)
+  TEST_EQUAL(size.unit, "micrometer")
+
+  // neither MaldiSpotSize_um nor ImagingAreaSpotSize_um: -1 and "unknown"
+  const std::string d_none = createFakeD(tmp.getPath(), "pixel_size_none", "Imaging", {{1, 0, 0, 0}});
+  const PixelSize none = BrukerTimsImagingFile::readPixelSize(d_none);
+  TEST_REAL_SIMILAR(none.x, -1.0)
+  TEST_REAL_SIMILAR(none.y, -1.0)
+  TEST_EQUAL(none.unit, "unknown")
+
+  // without MaldiSpotSize_um: ImagingAreaSpotSize_um
+  const std::string d_area = createFakeD(tmp.getPath(), "pixel_size_area", "Imaging", {{1, 0, 0, 0}});
+  SqliteConnector(d_area + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE)
+    .executeStatement("INSERT INTO GlobalMetadata (Key, Value) VALUES ('ImagingAreaSpotSize_um', '30');");
+  const PixelSize area = BrukerTimsImagingFile::readPixelSize(d_area);
+  TEST_REAL_SIMILAR(area.x, 30.0)
+  TEST_REAL_SIMILAR(area.y, 30.0)
+  TEST_EQUAL(area.unit, "micrometer")
 }
 END_SECTION
 
@@ -663,6 +601,33 @@ START_SECTION([EXTRA] an experiment with ZIndexPos 0 or above 1 is stored to imz
     TEST_EQUAL(reloaded.getGeometry().getPixels().size(), 3)
     TEST_EQUAL(reloaded.getGeometry().getRasterStamp().z, z < 1 ? 1 : z)
     std::filesystem::remove(imzml.substr(0, imzml.size() - 6) + ".ibd");
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] TDF data: one spectrum per frame, a frame with peaks has a mobility array))
+{
+  // the generated TDF imaging run (BrukerTimsTestData.h): six frames, frame 2 without peaks
+  const std::string d = makeTdfImagingRun(tmp.getPath() + "/tdf_imaging.d");
+  MSImagingExperiment exp;
+  BrukerTimsImagingFile().load(d, exp);
+  TEST_EQUAL(exp.getMSExperiment().getNrSpectra(), 6)
+  TEST_EQUAL(exp.getGeometry().getPixels().size(), 6)
+  TEST_EQUAL(exp.getGeometry().getWidth(), 2)
+  TEST_EQUAL(exp.getGeometry().getHeight(), 3)
+  const Size expected_peaks[6] = {4, 0, 3, 2, 2, 2};
+  for (Size i = 0; i < exp.getMSExperiment().getNrSpectra(); ++i)
+  {
+    const MSSpectrum& spec = exp.getMSExperiment()[i];
+    TEST_STRING_EQUAL(spec.getNativeID(), "frame=" + StringUtils::toStr(i + 1))
+    TEST_EQUAL(spec.size(), expected_peaks[i])
+    TEST_EQUAL(spec.getMSLevel(), i == 3 ? 2 : 1)
+    // the frame without peaks has no data arrays; every other frame has its 1/K0 array, with distinct values
+    TEST_EQUAL(spec.containsIMData(), !spec.empty())
+    if (!spec.containsIMData()) continue;
+    const auto& im = spec.getFloatDataArrays()[spec.getIMData().first];
+    TEST_EQUAL(im.size(), spec.size())
+    TEST_EQUAL(std::set<float>(im.begin(), im.end()).size() > 1, true)
   }
 }
 END_SECTION

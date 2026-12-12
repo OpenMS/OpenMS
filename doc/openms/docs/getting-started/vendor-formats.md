@@ -69,18 +69,40 @@ file) with the [opentims](https://github.com/michalsta/opentims) library. A `.d`
 packed into a ZIP archive (`.d.zip`) can be given instead; it is unpacked into a temporary
 directory while the tool runs, so that directory needs space for the unpacked data.
 
-Other Bruker data in `.d` directories cannot be read, and the tools say so: TSF data
-(`analysis.tsf`, timsTOF without ion mobility separation, e.g. most MALDI imaging runs), BAF
-data (`analysis.baf`, QTOF instruments), and TDF data of early timsTOF software whose frames
-are not zstd-compressed. Convert such runs to mzML with another tool first.
+TSF data (`analysis.tsf` and `analysis.tsf_bin`), which timsTOF instruments write without ion
+mobility separation (e.g. MALDI spot runs, most MALDI imaging runs and LC-MS runs with TIMS
+off), is read by OpenMS's own TSF reader, not through opentims (the reader is part of the build
+with opentims, `WITH_OPENTIMS`, which is the default). Every frame gives one spectrum: the line
+spectrum that the acquisition stored, which is centroided and has no ion mobility; the spectra of MS/MS frames
+are MS2 spectra with the precursor that the `FrameMsMsInfo` table stores for the frame. Profile
+spectra in `analysis.tsf_bin` are not read.
+TSF data with a `TimsCompressionType` other than 3 cannot be read. For TSF data, the tool stops
+with an error if a `bruker:` option other than `calibration_state`, `load_ms1`, `load_ms2` and
+`export_mode` is set to a value other than its default: these options concern ion mobility,
+centroiding, denoising and frame aggregation, or the m/z recalibration from DDA-PASEF precursors
+(`-bruker:calibrate`, `-bruker:calibration_tolerance`). OpenSwathWorkflow,
+OpenSwathPeakMapExtractor and TransitionListEvidenceFilter read DIA-PASEF data only and do not
+read TSF data.
 
-Bruker's SDK is not needed: OpenMS computes m/z and ion mobility (1/K0) from the calibration
-stored in the file. If Bruker's SDK library (`timsdata.dll` or `libtimsdata.so`) is
+Other Bruker data in `.d` directories cannot be read, and the tools say so: BAF data
+(`analysis.baf`, QTOF instruments), and TDF data of early timsTOF software whose frames are not
+zstd-compressed. Convert such runs to mzML with another tool first.
+
+Bruker's SDK is not needed: OpenMS computes m/z and, for TDF data, ion mobility (1/K0) from the
+calibration stored in the file. If Bruker's SDK library (`timsdata.dll` or `libtimsdata.so`) is
 installed, set the environment variable `OPENMS_BRUKER_SDK_PATH` to the library's path to
-convert ion mobility with Bruker's own code instead. OpenMS opens the SDK with the run's latest
+convert m/z and ion mobility (for TSF data: m/z) with Bruker's own code instead. OpenMS opens the SDK with the run's latest
 calibration state only, so it is used only when that is what is requested: for a run with
 calibration states read with `-bruker:calibration_state 0` (the calibration of the acquisition)
 or an older state, OpenMS uses its own calibration models instead, and the log says so.
+When the SDK is used, the vendor library opens `analysis.tdf` (or `analysis.tsf`) and, if present,
+`calibration.sqlite` for reading and writing, so it does not treat the `.d` directory as read-only.
+For a `calibration.sqlite` in SQLite's WAL mode it creates `calibration.sqlite-wal` and
+`calibration.sqlite-shm` in the `.d` directory and removes them again, which changes the modification
+time of the directory; a process that is killed while the SDK has the run open can leave both files
+behind. Without the SDK, OpenMS opens the files of the `.d` directory read-only. (If `analysis.tdf`
+is in SQLite's WAL mode, SQLite creates `analysis.tdf-wal` and `analysis.tdf-shm` next to it and
+leaves them there.)
 
 If the run was recalibrated, by timsControl during acquisition (online lock mass calibration)
 or later by DataAnalysis, MetaboScape or TASQ, the recalibration is stored as a calibration
@@ -96,8 +118,8 @@ tools apply the latest state: to process a run with the calibration of the acqui
 them, convert it to mzML first with `FileConverter -bruker:calibration_state 0`. The m/z of DDA
 precursors, which the acquisition software stores in the calibration of the acquisition, follow the
 state applied to m/z (their isolation windows, a setting of the quadrupole, keep their stored limits),
-except for an online lock mass state of timsControl, for which it is not known; TSF precursors keep their
-stored values. `bruker_precursor_mz_calibration` records it.
+except for an online lock mass state of timsControl, for which it is not known; for TDF data
+`bruker_precursor_mz_calibration` records it. TSF precursors keep their stored values.
 
 The calibration used for each axis is recorded: mzML files written from `.d` input have the
 userParams `bruker_mz_calibration` and `bruker_im_calibration` in their `run` element, with
@@ -107,10 +129,13 @@ values such as `calibration state 2 (DataAnalysis)`, `acquisition (MzCalibration
 only.
 
 These tools accept `.d` and `.d.zip` input:
-CometAdapter, FeatureFinderIdentification, FeatureFinderLFQ, FeatureFinderMetaboIdent,
-FileConverter, IonMobilityBinning, MetaboliteSpectralMatcher, NucleicAcidSearchEngine,
-OpenSwathPeakMapExtractor, OpenSwathWorkflow, PeakPickerIM, ProSE, ProteomicsLFQ,
-SageAdapter, SimpleSearchEngine and TransitionListEvidenceFilter.
+CometAdapter, DIAuditor, FeatureFinderIdentification, FeatureFinderLFQ, FeatureFinderMetaboIdent,
+FileConverter, IonMobilityBinning, IsobaricWorkflow, MetaboliteSpectralMatcher,
+NucleicAcidSearchEngine, OpenDIA, OpenNuXL, OpenSwathPeakMapExtractor, OpenSwathWorkflow,
+PeakPickerIM, ProSE, ProteomicsLFQ, SimpleSearchEngine and TransitionListEvidenceFilter.
+SageAdapter accepts both as well, but passes the path unchanged to Sage, which reads the data
+itself; OpenMS does not unpack a `.d.zip` archive for it, so whether a `.d.zip` can be searched
+depends on Sage.
 
 The acquisition type is detected from the file:
 
@@ -118,23 +143,38 @@ The acquisition type is detected from the file:
   one MS2 spectrum per precursor with a single ion mobility value.
 - **DIA-PASEF**: MS1 as above, and one MS2 spectrum per frame and isolation window, which
   stores the ion mobility of every peak.
-- **Without PASEF precursors or isolation windows** (e.g. MS1-only MALDI runs): MS1 as above.
+- **Without PASEF precursors or isolation windows** (e.g. MS1-only MALDI runs of TDF data): MS1
+  as above. TSF data is read as described above, one spectrum per frame without ion mobility.
 
-MALDI imaging runs (`.d` or `.d.zip`) are not read by these tools: as a list of spectra they
-would lose their pixel positions. (Only PeakPickerIM, which reads raw frames by default, reads
+MALDI imaging runs (`.d` or `.d.zip`) are not read by the tools listed above: as a list of spectra
+they would lose their pixel positions. SageAdapter does not check for them and passes them to Sage
+like any other `.d` input. (Only PeakPickerIM, which reads raw frames by default, reads
 their frames, without the positions.) In the library and in pyOpenMS,
-`FileHandler::loadImagingExperiment` loads them into an `MSImagingExperiment`. For imzML,
-`FileHandler::openImagingExperiment` opens a file on disc instead, as an `OnDiscMSImagingExperiment`
-that reads each spectrum when it is needed; Bruker imaging data cannot be opened on disc yet.
+`FileHandler::loadImagingExperiment` loads them into an `MSImagingExperiment`.
+`FileHandler::openImagingExperiment` opens them, and imzML files, on disc instead, as an
+`OnDiscMSImagingExperiment` that reads each spectrum when it is needed; for Bruker data it uses a
+`BrukerTimsImagingReader`.
+A `.d.zip` archive is unpacked into the temporary directory of OpenMS (the directory in the environment
+variable `OPENMS_TMPDIR`, if it is set) when it is opened and takes disc
+space until the reader is destroyed: the `OnDiscMSImagingExperiment`, its copies and its cursors keep the
+reader alive. The `PeakFileOptions` of the `FileHandler` are not applied to Bruker imaging data, neither by
+`loadImagingExperiment` nor by `openImagingExperiment`: both read it with the default
+`BrukerTimsImagingFile::Config`. For other options, construct a `BrukerTimsImagingReader` with a
+`BrukerTimsImagingFile::Config` and pass it to `OnDiscMSImagingExperiment`; the reader's documentation
+lists which options it applies, accepts without effect and rejects.
 
-FileConverter, CometAdapter and PeakPickerIM have `bruker:` options to change this, for
-example `-bruker:export_mode` to force the per-precursor layout (`spectrum`) or raw frames
-(`frame`). FileConverter can also skip the MS1 or the MS2 spectra (`-bruker:load_ms1 false`,
+FileConverter, CometAdapter and PeakPickerIM have `bruker:` options to change how they read `.d` input, for
+example `-bruker:export_mode` to force the per-precursor layout (`spectrum`, FileConverter and
+CometAdapter) or raw frames (`frame`, FileConverter and PeakPickerIM) of TDF data (TSF data gives
+one spectrum per frame in every mode). FileConverter can also skip the MS1 or the MS2 spectra (`-bruker:load_ms1 false`,
 `-bruker:load_ms2 false`),
 recalibrate m/z, aggregate neighbouring frames and centroid along the ion mobility axis; see
 its documentation. ProteomicsLFQ
-centroids the MS1 frames along the ion mobility axis before feature detection. The other
-tools read with the default settings.
+centroids the MS1 frames of TDF data along the ion mobility axis before feature detection, and
+IsobaricWorkflow centroids them with the same settings. The other tools read with the default
+settings for the layout, the calibration state and centroiding; tools that read through
+`FileHandler` pass the MS levels and the retention time and ion mobility ranges of their
+`PeakFileOptions` to the reader, so that it does not decode the frames these exclude.
 
 To convert a `.d` directory to mzML:
 

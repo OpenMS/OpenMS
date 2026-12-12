@@ -42,6 +42,9 @@
 #ifdef WITH_SCIEX_WIFF
 #include <OpenMS/SciexWiffTestFixture.h>
 #endif
+#ifdef WITH_OPENTIMS
+#include "BrukerTimsTestData.h"
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -466,6 +469,8 @@ START_SECTION((void loadImagingExperiment(const std::string& filename, MSImaging
   // Non-imaging formats are rejected; allowed_types is honored.
   TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().loadImagingExperiment(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML"), img))
   TEST_EXCEPTION(Exception::ParseError, FileHandler().loadImagingExperiment(imzml_path, img, {FileTypes::BRUKER_TDF}))
+  // a path that does not exist
+  TEST_EXCEPTION(Exception::FileNotFound, FileHandler().loadImagingExperiment(OPENMS_GET_TEST_DATA_PATH("FileHandler_missing.d"), img))
 }
 END_SECTION
 
@@ -500,6 +505,8 @@ START_SECTION((OnDiscMSImagingExperiment openImagingExperiment(const std::string
 
   // a file that is not imaging data
   TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().openImagingExperiment(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML")))
+  // a path that does not exist
+  TEST_EXCEPTION(Exception::FileNotFound, FileHandler().openImagingExperiment(OPENMS_GET_TEST_DATA_PATH("FileHandler_missing.d")))
 }
 END_SECTION
 
@@ -526,8 +533,8 @@ START_SECTION(([Bruker .d] MALDI imaging is rejected by loadExperiment and trans
   MSDataStoringConsumer streamed;
   TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().transformExperiment(imaging, &streamed))
   TEST_EQUAL(streamed.getData().size(), 0)
-  // Bruker imaging data has no on-disc reader yet
-  TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().openImagingExperiment(imaging))
+  // Bruker imaging data is opened on disc by BrukerTimsImagingReader: this folder has no Frames table
+  TEST_EXCEPTION(Exception::ParseError, FileHandler().openImagingExperiment(imaging))
 
   // A non-imaging .d reaches BrukerTimsImagingFile, whose strict imaging check rejects it.
   MSImagingExperiment img;
@@ -550,6 +557,33 @@ START_SECTION(([Bruker .d] MALDI imaging is rejected by loadExperiment and trans
   TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().transformExperiment(imaging_zip, &streamed))
   TEST_EQUAL(streamed.getData().size(), 0)
   TEST_EXCEPTION(Exception::InvalidValue, FileHandler().loadImagingExperiment(zip_d(tmp_dir.getPath() + "/SingleSpectra.d"), img))
+}
+END_SECTION
+
+START_SECTION(([Bruker .d] openImagingExperiment gives the number of spectra and the geometry of loadImagingExperiment))
+{
+  TempDir tmp_dir;
+  for (const std::string& d : {BrukerTimsTestData::makeTdfImagingRun(tmp_dir.getPath() + "/tdf.d"),
+                               BrukerTimsTestData::makeTsfImagingRun(tmp_dir.getPath() + "/tsf.d")})
+  {
+    MSImagingExperiment mem;
+    FileHandler().loadImagingExperiment(d, mem);
+    const OnDiscMSImagingExperiment disc = FileHandler().openImagingExperiment(d);
+    TEST_EQUAL(disc.getNrSpectra(), mem.getNrSpectra())
+    const MSImagingGeometry& dg = disc.getGeometry();
+    const MSImagingGeometry& mg = mem.getGeometry();
+    TEST_TRUE(dg.getRasterStamp() == mg.getRasterStamp())
+    TEST_REAL_SIMILAR(dg.getPixelSizeX(), mg.getPixelSizeX())
+    TEST_REAL_SIMILAR(dg.getPixelSizeY(), mg.getPixelSizeY())
+    TEST_EQUAL(dg.getPixelSizeUnit(), mg.getPixelSizeUnit())
+    TEST_EQUAL(dg.getNumberOfPixels(), mg.getNumberOfPixels())
+    for (Size i = 0; i < std::min(dg.getPixels().size(), mg.getPixels().size()); ++i)
+    {
+      TEST_EQUAL(dg.getPixels()[i].x, mg.getPixels()[i].x)
+      TEST_EQUAL(dg.getPixels()[i].y, mg.getPixels()[i].y)
+      TEST_EQUAL(dg.getPixels()[i].spectrum_index.value(), mg.getPixels()[i].spectrum_index.value())
+    }
+  }
 }
 END_SECTION
 

@@ -178,8 +178,8 @@ Opening a file on disc
 A data set that does not fit into memory can be opened on disc. ``FileHandler().openImagingExperiment(path)``
 returns an :py:class:`~.OnDiscMSImagingExperiment`, which reads the index of the ``.imzML`` file and builds the
 geometry, but reads a spectrum from the ``.ibd`` file only when it is needed. With ``in_memory=True`` the same call
-returns a new :py:class:`~.MSImagingExperiment` that holds every spectrum, as ``loadImagingExperiment()`` does. Only
-imzML can be opened on disc; Bruker timsTOF imaging data is loaded into memory.
+returns a new :py:class:`~.MSImagingExperiment` that holds every spectrum, as ``loadImagingExperiment()`` does. Bruker
+timsTOF imaging data can be opened on disc as well (see `Bruker timsTOF imaging data`_ below).
 
 .. code-block:: python
     :linenos:
@@ -213,14 +213,17 @@ Several threads can read one on-disc experiment at the same time, for example on
 The calls that release Python's interpreter lock are ``disc[i]``, ``disc[y, x]``, ``getSpectrum``,
 ``getCoordinates``, ``getSpectrumIndices``, ``get_peaks``, ``next()`` on an iterator, the constructor from a reader,
 and the free functions ``extractIonImage``, ``extractIonImages`` and ``validate``. Opening a file
-(``openImagingExperiment``, ``ImzMLImagingReader(...)``) also releases it. The other calls, such as
-``len(disc)``, ``getGeometry``, ``getNrSpectra``, ``getExperimentalSettings`` and creating an iterator, hold it.
+(``openImagingExperiment``, ``ImzMLImagingReader(...)``, ``BrukerTimsImagingReader(...)``) also releases it. The
+other calls, such as ``len(disc)``, ``getGeometry``, ``getNrSpectra``, ``getExperimentalSettings`` and creating an
+iterator, hold it.
 ``MSImagingExperiment.fromExperiment(disc, ...)`` reads the file with the lock held. Each iterator reads through a
-cursor of its own and must be used by one thread only.
+cursor of its own and must be used by one thread only. To run one extraction over an on-disc experiment in several
+threads, split the raster into regions, one thread per region, and not the list of windows: each call reads every
+spectrum of its region.
 
-``openImagingExperiment`` applies the :py:class:`~.PeakFileOptions` of the :py:class:`~.FileHandler` as the
-in-memory imaging load does: the MS-level, retention-time and precursor filters are applied; an m/z, intensity or
-ion mobility range is not applied. Options can also be given to a reader, which is then passed to the on-disc
+``openImagingExperiment`` applies the :py:class:`~.PeakFileOptions` of the :py:class:`~.FileHandler` to an imzML
+file as the in-memory imaging load does: the MS-level, retention-time and precursor filters are applied; an m/z,
+intensity or ion mobility range is not applied. Options can also be given to a reader, which is then passed to the on-disc
 class; ``ImzMLImagingReader`` also takes the path of an ``.ibd`` file that is not next to the ``.imzML`` file
 (``ibd_path=...``). A spectrum that an MS-level, retention-time or precursor filter rejects is kept without peaks,
 as when the file is loaded into memory, so spectrum indices stay the positions in the file:
@@ -237,6 +240,53 @@ as when the file is loaded into memory, so spectrum indices stay the positions i
 .. code-block:: output
 
     9 0
+
+Bruker timsTOF imaging data
+---------------------------
+
+``openImagingExperiment`` also opens a Bruker timsTOF MALDI imaging ``.d`` directory or ``.d.zip`` archive on disc,
+in a pyOpenMS that has :py:class:`~.BrukerTimsFile` (see :doc:`vendor_formats`). Spectrum ``i`` is the frame at
+position ``i`` of the frame table in frame-id order. A data set with more than one ``z`` plane gives the geometry of
+the lowest plane, with one warning. The :py:class:`~.PeakFileOptions` of the :py:class:`~.FileHandler` are not
+applied: the data is read with the default :py:class:`~.BrukerTimsImagingFile.Config`, as ``loadImagingExperiment()``
+reads it. For other options, construct a :py:class:`~.BrukerTimsImagingReader` with a ``BrukerTimsImagingFile.Config``
+and pass it to :py:class:`~.OnDiscMSImagingExperiment`. The reader applies the frame and retention-time ranges, the
+calibration state, the calibration strategy and the Bruker SDK path, and for TDF data the ion-mobility range and
+pressure compensation. A frame outside the frame or retention-time range is kept without peaks. Some options are
+accepted without effect, such as ``export_mode`` (the reader uses ``FRAME``) and ``load_ms1`` and ``load_ms2`` (the
+reader reads MS1 and MS2 frames, as with ``True``). Options that the reader rejects, such as centroiding, raise
+``RuntimeError`` at construction when they are not at their default. The documentation of the class lists every
+option. A ``.d.zip`` archive is unpacked into the temporary directory of OpenMS (the directory in the environment
+variable ``OPENMS_TMPDIR``, if it is set) when it is opened, and the unpacked copy takes disc space until the reader
+is destroyed: the on-disc experiment, its copies and its iterators keep the reader alive.
+
+Opening a Bruker run on disc reads the frame table and the coordinates, and no peak data. This took 4 to 31 ms and
+about 0.3 to 1.4 kB per frame on runs of 276 to 3,579 frames, plus about 18 MB once for the first Bruker run a process
+opens. Every pass over TDF data on disc decodes the frames again: one extraction over a run of 3,579 frames took
+1.5 s with 20 windows and 1.6 s with 200 windows on disc, against 0.03 s and 0.2 s in memory. For repeated extractions on a
+run that fits in memory, the in-memory experiment is therefore faster. For TDF data the reader maps
+``analysis.tdf_bin`` into memory: as frames are read, the resident memory of the process grows by up to the size of
+that file, in file-backed pages that the operating system can drop; no peaks are kept.
+
+TDF data stores the ion mobility (1/K0) of every peak, so an ion image can be extracted for a window in m/z and ion
+mobility. ``PeakWindow.fromPpm`` and ``PeakWindow`` take the ion mobility range as ``im_lo`` and ``im_hi``:
+
+.. code-block:: python
+    :linenos:
+
+    disc = oms.FileHandler().openImagingExperiment("my_tissue.d")
+    window = oms.PeakWindow.fromPpm(760.585, 5.0, im_lo=1.40, im_hi=1.45)
+    ion = oms.extractIonImage(disc, window)
+    print(ion.get_data().shape)
+
+    config = oms.BrukerTimsImagingFile.Config()
+    config.inner_config.frame_id_min = 1
+    config.inner_config.frame_id_max = 1000
+    first_frames = oms.OnDiscMSImagingExperiment(oms.BrukerTimsImagingReader("my_tissue.d", config))
+
+The example reads ``my_tissue.d``; use a data set of your own instead. TSF data has no ion mobility: there,
+``extractIonImage`` and ``extractIonImages`` with a window that bounds the ion mobility raise ``RuntimeError`` for a
+spectrum that has peaks.
 
 Writing imzML
 *************

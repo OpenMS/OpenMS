@@ -192,11 +192,37 @@ namespace OpenMS
       }
       return rows;
     }
+
+    // The pixel size of the analysis.tdf @p tdf: MaldiSpotSize_um, else ImagingAreaSpotSize_um of GlobalMetadata, in
+    // micrometer on both axes; -1 and "unknown" if neither holds a finite positive number
+    PixelSize pixelSize(const std::string& tdf)
+    {
+      std::string spot_size_str = globalMetadataValue(tdf, "MaldiSpotSize_um");
+      if (spot_size_str.empty()) { spot_size_str = globalMetadataValue(tdf, "ImagingAreaSpotSize_um"); }
+      double spot_size = -1.0;
+      std::string spot_unit = "unknown";
+      if (!spot_size_str.empty())
+      {
+        try
+        {
+          const double parsed = StringUtils::toDouble(spot_size_str);
+          if (std::isfinite(parsed) && parsed > 0)
+          {
+            spot_size = parsed;
+            spot_unit = "micrometer";
+          }
+        }
+        catch (...) {}
+      }
+      return PixelSize{spot_size, spot_size, spot_unit};
+    }
   }
 
   std::string BrukerTimsImagingFile::resolveTdfPath_(const std::string& path, std::unique_ptr<TempDir>& temp_dir)
   {
-    if (File::exists(path) && !File::isDirectory(path) && StringUtils::hasSuffix(StringUtils::toLowered(path), ".zip"))
+    // the error_code overloads: a path that cannot be looked at is reported as FileNotReadable below
+    std::error_code ec;
+    if (std::filesystem::exists(to_path(path), ec) && !File::isDirectory(path) && StringUtils::hasSuffix(StringUtils::toLowered(path), ".zip"))
     {
       // Only analysis.tdf (analysis.tsf) is extracted: the frame data in analysis.tdf_bin (analysis.tsf_bin) is not
       // needed for the metadata
@@ -209,7 +235,7 @@ namespace OpenMS
       return ZipArchiveFile::extractEntryToTempFile(path, entry, temp_dir);
     }
     const std::string tdf = path + "/" + sqliteFileName(path);
-    if (!File::exists(tdf))
+    if (!std::filesystem::exists(to_path(tdf), ec))
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, tdf);
     }
@@ -242,6 +268,12 @@ namespace OpenMS
     return maldiFrameInfo(resolveTdfPath_(d_folder, temp_dir));
   }
 
+  PixelSize BrukerTimsImagingFile::readPixelSize(const std::string& d_folder)
+  {
+    std::unique_ptr<TempDir> temp_dir; // holds the analysis.tdf of a .d.zip
+    return pixelSize(resolveTdfPath_(d_folder, temp_dir));
+  }
+
   void BrukerTimsImagingFile::load(const std::string& path, MSImagingExperiment& exp)
   {
     load(path, exp, Config{});
@@ -249,7 +281,8 @@ namespace OpenMS
 
   void BrukerTimsImagingFile::load(const std::string& path, MSImagingExperiment& exp, const Config& config)
   {
-    if (!File::exists(path))
+    std::error_code ec; // a path that cannot be looked at is not readable either
+    if (!std::filesystem::exists(to_path(path), ec))
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
     }
@@ -355,23 +388,7 @@ namespace OpenMS
       spec.setMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION, true);
     }
 
-    std::string spot_size_str = globalMetadataValue(tdf, "MaldiSpotSize_um");
-    if (spot_size_str.empty()) { spot_size_str = globalMetadataValue(tdf, "ImagingAreaSpotSize_um"); }
-    double spot_size = -1.0;
-    std::string spot_unit = "unknown";
-    if (!spot_size_str.empty())
-    {
-      try
-      {
-        const double parsed = StringUtils::toDouble(spot_size_str);
-        if (std::isfinite(parsed) && parsed > 0)
-        {
-          spot_size = parsed;
-          spot_unit = "micrometer";
-        }
-      }
-      catch (...) {}
-    }
+    const PixelSize pixel_size = pixelSize(tdf);
 
     // The raster comes from every MaldiFrameInfo row whose frame exists; an emptied frame owns no pixel
     std::vector<CoordinateRecord> records;
@@ -397,7 +414,7 @@ namespace OpenMS
     ms_exp.getSpectra() = std::move(spectra);
     ms_exp.updateRanges(); // BrukerTimsFile computed the RT range from the frame times
 
-    MSImagingGeometry geometry = MSImagingGeometry::fromCoordinates(records, BuildOptions{PixelSize{spot_size, spot_size, spot_unit}});
+    MSImagingGeometry geometry = MSImagingGeometry::fromCoordinates(records, BuildOptions{pixel_size});
     exp = MSImagingExperiment(std::move(ms_exp), std::move(geometry));
   }
 

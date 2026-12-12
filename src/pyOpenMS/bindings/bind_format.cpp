@@ -10,6 +10,7 @@
 #include <OpenMS/FORMAT/Base64.h>
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
 #include <OpenMS/FORMAT/BrukerTimsImagingFile.h>
+#include <OpenMS/FORMAT/BrukerTimsImagingReader.h>
 #ifdef WITH_THERMO_RAW
 #include <OpenMS/FORMAT/OnDiscThermoRawExperiment.h>
 #include <OpenMS/FORMAT/ThermoRawFile.h>
@@ -614,6 +615,69 @@ feature-detect at runtime.
         .def_rw("strict_imaging_only", &OpenMS::BrukerTimsImagingFile::Config::strict_imaging_only,
         "Reject datasets whose MaldiApplicationType is not 'Imaging' (default True)")
         ;
+
+    // -----------------------------------------------------------------------
+    // BrukerTimsImagingReader (after BrukerTimsImagingFile.Config, the type of its default argument)
+    // -----------------------------------------------------------------------
+    nb::class_<OpenMS::BrukerTimsImagingReader, OpenMS::IMSImagingReader>(m, "BrukerTimsImagingReader",
+        R"doc(
+The reader of a Bruker timsTOF MALDI imaging .d directory or .d.zip archive (TDF
+data with ion mobility, or TSF data without) for OnDiscMSImagingExperiment.
+
+Construct it with a BrukerTimsImagingFile.Config to open the data on disc with
+options other than the defaults, and pass it to OnDiscMSImagingExperiment:
+
+    config = BrukerTimsImagingFile.Config()
+    config.inner_config.frame_id_max = 1000
+    exp = OnDiscMSImagingExperiment(BrukerTimsImagingReader("tissue.d", config))
+
+Spectrum k is the frame at position k of the Frames table in frame-id order. A
+frame outside the frame or retention-time range is kept without peaks and with
+the meta value filtered_by_load_option, so the spectrum index does not depend on
+the options. A .d.zip archive is unpacked at construction into the temporary
+directory of OpenMS (OPENMS_TMPDIR if it is set). The unpacked copy takes disc
+space until the reader is destroyed; an OnDiscMSImagingExperiment and its
+iterators keep the reader alive.
+
+Each field of BrukerTimsImagingFile.Config and of its inner_config
+(BrukerTimsFile.Config) is in one of three lists:
+
+- Applied: strict_imaging_only, tims_calibration_strategy, bruker_sdk_path,
+  calibration_state, the frame range (frame_id_min, frame_id_max) and the
+  retention-time range (rt_min_sec, rt_max_sec). For TDF data also
+  pressure_compensation and the ion-mobility range (im_min, im_max), which
+  removes the peaks outside it; for TSF data these raise RuntimeError at
+  construction, as does tims_calibration_strategy RATIONAL.
+- Accepted without effect: export_mode (FRAME is used), load_ms1 and load_ms2
+  (True is used), the decode thread counts (ms1_decode_threads,
+  dia_ms2_decode_threads) and calibration_state_precursors.
+- Rejected when not at their default, with RuntimeError at construction:
+  calibrate, calibration_tolerance, rt_selects_spectra, the centroiding options
+  (ms1_centroid_algo, ms2_centroid_algo, ms1_centroid_mz_ppm,
+  ms1_centroid_im_pct, ms1_centroid_max_peaks, ms2_centroid_mz_ppm,
+  centroid_valley_factor, ms1_centroid_min_hill_length,
+  ms2_centroid_min_hill_length, centroid_max_scan_gap, dia_ms2_centroid),
+  expose_hill_bounds, the isotopic prefilter (isotopic_prefilter,
+  isotopic_prefilter_tol_ppm), the neighbour aggregation (ms1_n_neighbors,
+  dia_ms2_n_neighbors, ms1_max_rt_distance_sec) and the denoising
+  (ms1_min_support, dia_ms2_min_support).
+
+The reader cannot be changed after construction and has no other methods. This
+class is only available when OpenMS is built with WITH_OPENTIMS=ON.
+)doc")
+        .def("__init__", [](OpenMS::BrukerTimsImagingReader* self, const std::string& path,
+                            const OpenMS::BrukerTimsImagingFile::Config& config) {
+            const OpenMS::BrukerTimsImagingFile::Config cfg = config; // a copy: no other thread can change it while the lock is released
+            nb::gil_scoped_release release;
+            new (self) OpenMS::BrukerTimsImagingReader(path, cfg);
+        }, "path"_a, "config"_a = OpenMS::BrukerTimsImagingFile::Config(),
+           nb::sig("def __init__(self, path: str, config: pyopenms._pyopenms_format.BrukerTimsImagingFile.Config = "
+                   "pyopenms._pyopenms_format.BrukerTimsImagingFile.Config()) -> None"),
+           "Opens the .d directory or .d.zip archive at path: reads the frame table, MaldiFrameInfo, the pixel size and the "
+           "experimental settings; no peaks are held. The config is copied. Releases the interpreter lock. Raises RuntimeError "
+           "if path does not exist or its status cannot be read, for an option that is rejected (see the class description), "
+           "if strict_imaging_only is set and the data is not MALDI imaging, and if the data cannot be read (for example a .d without frame data, or a "
+           "missing or empty MaldiFrameInfo table).");
 #endif // WITH_OPENTIMS
 
     // -----------------------------------------------------------------------
@@ -907,11 +971,12 @@ Computes a SHA-1 hash of the file content
         }, "filename"_a, "in_memory"_a = false,
            nb::sig("def openImagingExperiment(self, filename: str, in_memory: bool = False) -> "
                    "pyopenms._pyopenms_experiment.OnDiscMSImagingExperiment | pyopenms._pyopenms_experiment.MSImagingExperiment"),
-           "Opens an imaging file with this handler's PeakFileOptions. By default the spectra stay on disc: the result is an "
-           "OnDiscMSImagingExperiment, which reads each spectrum from the file when it is needed; only imzML can be opened on disc "
-           "(Bruker timsTOF imaging data cannot be opened on disc yet). With in_memory=True the result is a new MSImagingExperiment "
-           "filled by loadImagingExperiment(), which accepts every imaging format. Releases the interpreter lock. Raises RuntimeError "
-           "for a file that is not imzML (on disc) or not imaging data (in memory), a missing file or .ibd, and a parse error.")
+           "Opens an imaging file. By default the spectra stay on disc: the result is an OnDiscMSImagingExperiment, which reads "
+           "each spectrum from the file when it is needed. imzML is read with this handler's PeakFileOptions; a Bruker timsTOF "
+           "imaging .d directory or .d.zip archive (in a build with opentims) is read with the default BrukerTimsImagingFile.Config, "
+           "without the handler's PeakFileOptions, as loadImagingExperiment() reads it. With in_memory=True the result is a new "
+           "MSImagingExperiment filled by loadImagingExperiment(). Releases the interpreter lock. Raises RuntimeError for a file "
+           "that is not imzML or Bruker timsTOF imaging data, a missing file or .ibd, and a parse error.")
 
         .def("storeExperiment", [](OpenMS::FileHandler& self, const std::string& filename, const OpenMS::MSExperiment& exp) {
             nb::gil_scoped_release release;
