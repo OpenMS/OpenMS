@@ -30,6 +30,48 @@ def string_dtype(count: int):
     return object if count else 'U1'
 
 
+def meta_value_columns(fixed_columns, meta_columns):
+    """Names the meta value columns of a DataFrame export so that none repeats the name of another column.
+
+    A meta value can be named like a fixed column (MS-GF+ writes 'start' and 'end', for example;
+    an mzML userParam can be named 'intensity') or, once decoded, like another meta value. Such a
+    column is prefixed with 'meta_' (and numbered if that is taken, too), so that it neither
+    replaces the fixed column nor is lost.
+    """
+    # names that collide with nothing are kept, and are reserved before any renamed column is named;
+    # numpy names a field without a name (the score of an empty score type) 'f<position>'
+    fixed = {name or f"f{i}" for i, name in enumerate(fixed_columns)}
+    kept = [name not in fixed and name not in meta_columns[:i] for i, name in enumerate(meta_columns)]
+    taken = fixed | {name for name, keep in zip(meta_columns, kept) if keep}
+    names = []
+    for name, keep in zip(meta_columns, kept):
+        unique = name
+        if not keep:
+            unique = "meta_" + name
+            number = 2
+            while unique in taken:
+                unique = f"meta_{name}_{number}"
+                number += 1
+            taken.add(unique)
+        names.append(unique)
+    return names
+
+
+def meta_value_array(value, count: int):
+    """numpy column of ``count`` rows that repeats one meta value, typed by its Python type."""
+    import numpy as np
+    try:
+        if type(value) is bool:
+            return np.full(count, value, dtype=np.bool_)
+        if isinstance(value, int):
+            return np.full(count, value, dtype=np.int64)
+        if isinstance(value, float):
+            return np.full(count, value, dtype=np.float64)
+        return np.full(count, value if isinstance(value, str) else str(value), dtype=string_dtype(count))
+    except Exception:
+        return np.full(count, str(value), dtype='object')
+
+
 def addon(class_name: str, method_name: str | None = None):
     """
     Decorator to register an addon method for a class.

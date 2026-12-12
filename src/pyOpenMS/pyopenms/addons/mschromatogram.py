@@ -3,12 +3,22 @@
 from __future__ import annotations
 import warnings
 import numpy as np
-from . import addon, register_element_views, string_dtype
+from . import addon, meta_value_array, meta_value_columns, register_element_views, string_dtype
+
+
+# every column get_data_dict() fills itself: a meta value named like one of them is exported as
+# 'meta_<name>' (see meta_value_columns), whether or not the column is filled for this chromatogram
+_CHROMATOGRAM_COLUMNS = ('rt', 'intensity', 'precursor_mz', 'precursor_charge', 'product_mz', 'native_id',
+                         'chromatogram_type', 'comment')
 
 
 @addon("MSChromatogram")
 def df_columns(self, columns='default', export_meta_values=True):
-    """Returns a list of column names that to_df() would produce."""
+    """Returns a list of column names that to_df() would produce.
+
+    Metadata names that collide with built-in column names are prefixed
+    with ``meta_`` and numbered if needed.
+    """
     cols = ['rt', 'intensity', 'precursor_mz', 'precursor_charge',
             'product_mz', 'native_id']
     if columns == 'all':
@@ -16,13 +26,17 @@ def df_columns(self, columns='default', export_meta_values=True):
     if export_meta_values:
         mvs = []
         self.getKeys(mvs)
-        cols.extend(mvs)
+        cols.extend(meta_value_columns(_CHROMATOGRAM_COLUMNS, mvs))
     return cols
 
 
 @addon("MSChromatogram")
 def get_data_dict(self, columns=None, export_meta_values=True):
     """Returns a dictionary of NumPy arrays with RT, intensities, and metadata."""
+    return _chromatogram_data_dict(self, columns, export_meta_values)
+
+
+def _chromatogram_data_dict(self, columns, export_meta_values, meta_columns=None):
     rts, intensities = self.get_peaks()
     cnt = len(rts)
 
@@ -68,51 +82,29 @@ def get_data_dict(self, columns=None, export_meta_values=True):
     if want_explicit('comment'):
         data_dict['comment'] = np.full(cnt, self.getComment(), dtype=string_dtype(cnt))
 
-    # Meta values
-    if requested is None and export_meta_values:
+    # Meta values, all of them by default, the requested ones otherwise
+    if requested is not None or export_meta_values:
         mvs = []
         self.getKeys(mvs)
-        for k in mvs:
-            if not self.metaValueExists(k):
-                continue
-            v = self.getMetaValue(k)
-            try:
-                if type(v) is type(True):
-                    data_dict[k] = np.full(cnt, v, dtype=np.bool_)
-                elif isinstance(v, int):
-                    data_dict[k] = np.full(cnt, v, dtype=np.int64)
-                elif isinstance(v, float):
-                    data_dict[k] = np.full(cnt, v, dtype=np.float64)
-                else:
-                    data_dict[k] = np.full(cnt, v if isinstance(v, str) else str(v), dtype=string_dtype(cnt))
-            except Exception:
-                data_dict[k] = np.full(cnt, str(v), dtype='object')
-    elif requested is not None:
-        mvs = []
-        self.getKeys(mvs)
-        mv_names = set(mvs)
-        for col in requested:
-            if col in mv_names:
-                if self.metaValueExists(col):
-                    v = self.getMetaValue(col)
-                    try:
-                        if type(v) is type(True):
-                            data_dict[col] = np.full(cnt, v, dtype=np.bool_)
-                        elif isinstance(v, int):
-                            data_dict[col] = np.full(cnt, v, dtype=np.int64)
-                        elif isinstance(v, float):
-                            data_dict[col] = np.full(cnt, v, dtype=np.float64)
-                        else:
-                            data_dict[col] = np.full(cnt, v if isinstance(v, str) else str(v), dtype=string_dtype(cnt))
-                    except Exception:
-                        data_dict[col] = np.full(cnt, str(v), dtype='object')
+        if meta_columns is None:
+            names = meta_value_columns(_CHROMATOGRAM_COLUMNS, mvs)
+        else:
+            names = [meta_columns[key] for key in mvs]
+        for key, col in zip(mvs, names):
+            if want(col) and self.metaValueExists(key):
+                data_dict[col] = meta_value_array(self.getMetaValue(key), cnt)
 
     return data_dict
 
 
 @addon("MSChromatogram")
 def to_df(self, columns=None, export_meta_values=True):
-    """Returns a pandas DataFrame representation."""
+    """Returns a pandas DataFrame representation.
+
+    Metadata names that collide with built-in column names are prefixed
+    with ``meta_`` and numbered if needed. Use the renamed column in
+    ``columns`` to select that metadata.
+    """
     import pandas as pd
     return pd.DataFrame(self.get_data_dict(columns=columns, export_meta_values=export_meta_values))
 
