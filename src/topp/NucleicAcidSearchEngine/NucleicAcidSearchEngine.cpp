@@ -537,8 +537,16 @@ protected:
   /// sequence that contains it (appended to @p synthetic_entries, once per accession). If no permutation is found,
   /// the product stays shared, as without repair.
   ///
+  /// @param[in,out] candidates The candidate oligos (by sequence) that get the product, or its permutation
+  /// @param[in,out] synthetic_entries The synthetic database sequences of the permutations
+  /// @param[in] entry The database sequence of the product
   /// @param[in] rna The sequence of @p entry without the modifications of the search (for the neighbors)
   /// @param[in] parent The digested sequence: @p rna with the fixed internal modifications
+  /// @param[in] product The decoy product and its position in @p parent
+  /// @param[in] target_oligos The sequences of the target oligos
+  /// @param[in] max_attempts The number of permutations to try
+  /// @param[in] rnase The name of the RNase (to keep the cleavage sites)
+  /// @param[in,out] stats Counts of the collisions with target oligos and of the repaired products
   void registerDecoyOligo_(map<NASequence, RNaseDigestion::DigestedOligo>& candidates,
                            vector<IdentificationData::DatabaseSequence>& synthetic_entries,
                            const IdentificationData::DatabaseSequence& entry,
