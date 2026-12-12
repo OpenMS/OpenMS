@@ -27,9 +27,10 @@ class ConsensusMap;
 class OPENMS_DLLAPI IdentificationDataAdapter
 {
 public:
+  /// REJECT, not STRICT: <windows.h> defines STRICT as a macro
   enum class LossPolicy
   {
-    STRICT,
+    REJECT,
     ALLOW
   };
   enum class MissingLinkPolicy
@@ -39,7 +40,7 @@ public:
   };
   struct OPENMS_DLLAPI ExportOptions
   {
-    LossPolicy loss_policy = LossPolicy::STRICT;
+    LossPolicy loss_policy = LossPolicy::REJECT;
     bool include_inference = true;
     std::optional<std::string> inference_result;
     /// false: only the protein runs, e.g. for protein-level steps (the losses of the peptide identifications are not reported)

@@ -802,7 +802,7 @@ inline void bind(nb::module_& m)
 
   // --- IdentificationDataAdapter ---
   auto adapter = valueClass<Adapter>(m, "IdentificationDataAdapter");
-  nb::enum_<Adapter::LossPolicy>(adapter, "LossPolicy").value("STRICT", Adapter::LossPolicy::STRICT).value("ALLOW", Adapter::LossPolicy::ALLOW);
+  nb::enum_<Adapter::LossPolicy>(adapter, "LossPolicy").value("REJECT", Adapter::LossPolicy::REJECT).value("ALLOW", Adapter::LossPolicy::ALLOW);
   nb::enum_<Adapter::MissingLinkPolicy>(adapter, "MissingLinkPolicy")
     .value("REJECT", Adapter::MissingLinkPolicy::REJECT)
     .value("PRUNE", Adapter::MissingLinkPolicy::PRUNE);
