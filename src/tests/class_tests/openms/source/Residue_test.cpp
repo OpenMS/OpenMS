@@ -221,6 +221,12 @@ START_SECTION(const std::vector<std::string>& getLossNames() const)
   vector<std::string> names;
   names.push_back("Waesserchen");
   TEST_EQUAL(e_ptr->getLossNames() == names, true)
+
+  // a modification with a neutral loss names it by its formula, one name per loss formula (#11157)
+  const Residue* met_ox = ResidueDB::getInstance()->getModifiedResidue(ResidueDB::getInstance()->getResidue('M'), "Oxidation");
+  TEST_EQUAL(met_ox->getLossFormulas().size(), 1)
+  TEST_EQUAL(met_ox->getLossNames().size(), 1)
+  TEST_EQUAL(met_ox->getLossNames()[0], met_ox->getLossFormulas()[0].toString())
 }
 END_SECTION
 
