@@ -273,7 +273,8 @@ namespace OpenMS
       with a coordinate of 0 or below on an axis (e.g. raw Bruker @c XIndexPos and
       @c YIndexPos that start at 0) is written shifted on that axis.
       Dataset-level imzML metadata already present on
-      the wrapped experiment (imaging mode, data types, scan geometry, ...) is preserved;
+      the wrapped experiment (scan geometry, ...) is preserved; the imaging mode and the binary
+      data types are chosen as in the @p MSExperiment overload;
       pixel size is taken from the geometry. The declared grid (@p imzml:max_count_x/y) is
       first set to the width and height of the geometry and then raised on each axis to the
       largest coordinate written, as in the @p MSExperiment overload. It can therefore be larger
@@ -286,7 +287,8 @@ namespace OpenMS
               the experiment, or if pixel coordinates are invalid; also, before any file is
               written, if a coordinate to be written (after the shift of an axis that starts
               below 1) is above INT_MAX, the largest coordinate imzML export supports.
-      @throws Exception::ConversionError if a coordinate_x/y/z MetaValue is not an integer.
+      @throws Exception::ConversionError if a coordinate_x/y/z MetaValue is not of integer type,
+              e.g. the double 1.0 or a string.
       @throws Exception::UnableToCreateFile if output files cannot be written.
     */
     void store(const std::string& filename, const MSImagingExperiment& exp) const;
