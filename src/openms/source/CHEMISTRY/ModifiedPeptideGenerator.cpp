@@ -315,9 +315,14 @@ namespace OpenMS
   {
     Size end = original_sequences.size();
     original_sequences.reserve(end * mods.size());
+    // append (mods.size() - 1) copies of the first 'end' sequences; index-based because
+    // vector::insert with a source range into the vector itself violates insert's precondition
     for (Size s(1); s < mods.size(); ++s)
     {
-      original_sequences.insert(original_sequences.end(),original_sequences.begin(), original_sequences.begin()+end);
+      for (Size i(0); i < end; ++i)
+      {
+        original_sequences.push_back(original_sequences[i]);
+      }
     }
     for (Size cnt(0); cnt < mods.size(); ++cnt)
     {
