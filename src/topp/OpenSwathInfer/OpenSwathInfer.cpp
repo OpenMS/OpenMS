@@ -341,7 +341,8 @@ protected:
     setValidStrings_("error_estimation:lfdr_monotone", {"true", "false"});
     registerStringOption_("error_estimation:lfdr_transformation", "<choice>", error_defaults.lfdr_transformation, "Transformation used by local FDR estimation.", false, true);
     setValidStrings_("error_estimation:lfdr_transformation", {"probit", "logit"});
-    registerDoubleOption_("error_estimation:lfdr_adj", "<num>", error_defaults.lfdr_adj, "Adjustment factor for local FDR estimation bandwidth.", false, true);
+    registerDoubleOption_("error_estimation:lfdr_adj", "<num>", error_defaults.lfdr_adj, "Positive adjustment factor for local FDR estimation bandwidth.", false, true);
+    setMinFloat_("error_estimation:lfdr_adj", std::numeric_limits<double>::min());
     registerDoubleOption_("error_estimation:lfdr_eps", "<num>", error_defaults.lfdr_eps, "Epsilon used to clip p-values before local FDR estimation.", false, true);
   }
 

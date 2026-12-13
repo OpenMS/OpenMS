@@ -490,6 +490,27 @@ START_SECTION("kdeFFTEval matches spline-interpolated grid density at sample poi
 }
 END_SECTION
 
+START_SECTION("lfdr rejects invalid adjustments before density estimation")
+{
+  for (auto transf : {MultipleTesting::LfdrTransform::Probit, MultipleTesting::LfdrTransform::Logit})
+  {
+    for (double adj : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()})
+    {
+      TEST_EXCEPTION_WITH_MESSAGE(std::invalid_argument, MultipleTesting::lfdr({0.3, 0.7}, 1.0, true, true, transf, adj),
+                                  "lfdr: adj must be positive")
+    }
+  }
+}
+END_SECTION
+
+START_SECTION("lfdr reports non-finite logit values when eps is zero")
+{
+  TEST_EXCEPTION_WITH_MESSAGE(std::invalid_argument,
+                              MultipleTesting::lfdr({0.0, 0.5}, 1.0, true, true, MultipleTesting::LfdrTransform::Logit, 1.5, 0.0),
+                              "gridKdeFFT: input values must be finite")
+}
+END_SECTION
+
 START_SECTION("lfdr with fewer than two finite p-values (issue #11203)")
 {
   // Used to segfault: one finite value gives a zero bandwidth and a zero-width KDE grid.

@@ -395,7 +395,17 @@ START_SECTION((gridKdeFFT))
   std::vector<double> empty;
   result = KernelDensityEstimation::gridKdeFFT(empty, 1.0, 32, 3.0);
   TEST_EQUAL(result.first.size() >= 32, true)
-  // Should return uniform or zero density
+
+  const double inf = std::numeric_limits<double>::infinity();
+  for (double value : {inf, -inf, std::numeric_limits<double>::quiet_NaN()})
+  {
+    TEST_EXCEPTION_WITH_MESSAGE(std::invalid_argument, KernelDensityEstimation::gridKdeFFT({0.0, value, 1.0}, 1.0),
+                                "gridKdeFFT: input values must be finite")
+  }
+  TEST_EXCEPTION_WITH_MESSAGE(std::invalid_argument, KernelDensityEstimation::gridKdeFFT(data, 1.0, 64, inf),
+                              "gridKdeFFT: grid bounds and width must be finite")
+  TEST_EXCEPTION_WITH_MESSAGE(std::invalid_argument, KernelDensityEstimation::gridKdeFFT(single, 1.0, 64, 0.0),
+                              "gridKdeFFT: grid has zero width, check bw and cut")
 }
 END_SECTION
 
@@ -473,6 +483,7 @@ START_SECTION((kdeFFTEval))
   std::vector<double> empty;
   densities = KernelDensityEstimation::kdeFFTEval(empty, 1.0, 64, 3.0);
   TEST_EQUAL(densities.size(), 0)
+  TEST_TRUE(KernelDensityEstimation::kdeFFTEval(empty, KernelDensityEstimation::bwNrd0(empty)).empty())
 
   // A zero or negative bandwidth, or a zero-width grid around a single point, is rejected
   // instead of reading out of bounds in the spline (issue #11203).

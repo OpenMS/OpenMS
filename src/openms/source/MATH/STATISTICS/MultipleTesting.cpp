@@ -423,6 +423,11 @@ std::vector<double> MultipleTesting::lfdr(const std::vector<double>& p_values,
                                           std::size_t gridsize,
                                           double cut)
 {
+  if (!(adj > 0.0))
+  {
+    throw std::invalid_argument("lfdr: adj must be positive");
+  }
+
   const std::size_t m_total = p_values.size();
   std::vector<double> lfdr_out(m_total, std::numeric_limits<double>::quiet_NaN());
 
