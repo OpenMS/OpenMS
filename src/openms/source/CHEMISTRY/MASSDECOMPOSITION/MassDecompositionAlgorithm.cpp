@@ -11,6 +11,7 @@
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
 #include <OpenMS/CHEMISTRY/ModificationDefinition.h>
 #include <OpenMS/CHEMISTRY/ModificationDefinitionsSet.h>
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
 #include <iostream>
@@ -101,7 +102,12 @@ namespace OpenMS
       }
     }
 
-    // variable modifications are encoded as the lower-case letters 'a', 'b', ...
+    // variable modifications are encoded as the lower-case letters 'a' to 'z'
+    if (mod_set.getVariableModifications().size() > 26)
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "MassDecompositionAlgorithm supports at most 26 variable modifications, but " + std::to_string(mod_set.getVariableModifications().size()) + " were given.");
+    }
     char next_mod_name = 'a';
     for (const ModificationDefinition& mod_def : mod_set.getVariableModifications())
     {

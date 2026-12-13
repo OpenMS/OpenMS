@@ -53,6 +53,12 @@ START_SECTION((MassDecomposition(const std::string &deco)))
   MassDecomposition md("C3 M4 S200");
 	TEST_EQUAL(md.getNumberOfMaxAA(), 200)
 	TEST_STRING_EQUAL(md.toString(), "C3 M4 S200")
+
+  // additional info in parentheses is ignored (and the remainder trimmed)
+  MassDecomposition md2("C3 M4 (some info)");
+  TEST_EQUAL(md2.getNumberOfMaxAA(), 4)
+  TEST_STRING_EQUAL(md2.toString(), "C3 M4")
+  TEST_EQUAL(md2 == "C3 M4", true)
 }
 END_SECTION
 

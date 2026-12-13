@@ -12,6 +12,7 @@
 ///////////////////////////
 #include <OpenMS/CHEMISTRY/MASSDECOMPOSITION/MassDecompositionAlgorithm.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CHEMISTRY/ModificationsDB.h>
 
 #include <set>
 ///////////////////////////
@@ -77,6 +78,23 @@ START_SECTION((void getDecompositions(std::vector<MassDecomposition>& decomps, d
   TEST_EQUAL(decomps.size(), 108)
   TEST_EQUAL(decomp_strings.count("C1 E1 K1 P2 T1 a1"), 1)
   TEST_EQUAL(decomp_strings.count("C1 E1 K1 M1 P2 T1"), 0)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] more than 26 variable modifications are rejected))
+{
+  std::vector<std::string> all_mods;
+  ModificationsDB::getInstance()->getAllSearchModifications(all_mods);
+  TEST_EQUAL(all_mods.size() > 27, true)
+
+  MassDecompositionAlgorithm mda;
+  Param p(mda.getParameters());
+  p.setValue("variable_modifications", std::vector<std::string>(all_mods.begin(), all_mods.begin() + 26));
+  mda.setParameters(p); // 26 is fine
+  NOT_TESTABLE
+
+  p.setValue("variable_modifications", std::vector<std::string>(all_mods.begin(), all_mods.begin() + 27));
+  TEST_EXCEPTION(Exception::InvalidParameter, mda.setParameters(p))
 }
 END_SECTION
 
