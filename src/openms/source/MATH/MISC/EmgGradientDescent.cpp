@@ -541,6 +541,10 @@ namespace OpenMS
     double& best_tau
   ) const
   {
+    if (xs.empty()) // e.g. an empty position range in fitEMGPeakModel
+    {
+      throw Exception::SizeUnderflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 0);
+    }
     // Initial parameters
     double h { *std::max_element(ys.begin(), ys.end()) };
     double mu { computeInitialMean(xs, ys) };
@@ -711,15 +715,17 @@ namespace OpenMS
     const double right_pos
   ) const
   {
+    // Reject an inverted range based on the positions (an empty inverted range would give a distance of 0)
+    if (left_pos && right_pos && left_pos > right_pos)
+    {
+      throw Exception::InvalidRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
+    }
+
     // Extract points
     typename PeakContainerT::const_iterator start_it = left_pos ? input_peak.PosBegin(left_pos) : input_peak.begin();
     typename PeakContainerT::const_iterator end_it = right_pos ? input_peak.PosEnd(right_pos) : input_peak.end();
     std::vector<double> xs, ys;
-    const auto n_points = std::distance(start_it, end_it);
-    if (n_points < 0) // inverted range (left_pos > right_pos): reject instead of iterating past the end
-    {
-      throw Exception::InvalidRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
-    }
+    const auto n_points = std::distance(start_it, end_it); // >= 0, inverted ranges are rejected above
     xs.reserve(n_points);
     ys.reserve(n_points);
     for (typename PeakContainerT::const_iterator it = start_it; it != end_it; ++it)
