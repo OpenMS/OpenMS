@@ -2311,7 +2311,7 @@ state0:
       if (s.prt_hit_id_ == 0 && s.PRT_STATE_ == 0) 
       { // Processing new protein identification run?
         // Map (indist.)protein groups to their protein hits (by index) in this run.
-        // (only the indistinguishable groups need the mapping; pg2prot_ is unused)
+        // (only the indistinguishable groups need the mapping)
         s.ind2prot_ = MzTab::mapGroupsToProteins_(pid.getIndistinguishableProteins(), protein_hits);
       }
 
