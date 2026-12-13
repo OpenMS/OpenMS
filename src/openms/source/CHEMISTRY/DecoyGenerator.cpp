@@ -327,8 +327,9 @@ std::vector<AASequence> DecoyGenerator::digestForDecoy_(const AASequence& protei
 // static
 double DecoyGenerator::SequenceIdentity_(const std::string& decoy, const std::string& target)
 {
-  // Two separate passes on purpose: called up to max_attempts times per peptide in shufflePeptides(), and a fused
-  // forward/reverse loop measured ~8% slower (it vectorizes worse).
+  // Two separate passes on purpose: called up to max_attempts times per peptide in shufflePeptides(), which measured
+  // faster this way than with a fused forward/reverse loop in a GCC -O3 Release build (the effect depends on the
+  // compiler and its flags).
   int match = 0;
   for (Size i = 0; i < target.size(); ++i)
   {
