@@ -769,7 +769,7 @@ namespace detail
     bool isAtEnd_();
     static bool skipBracketGroup_(Tokenizer& lookahead);
     template <typename Container>
-    void appendResidues_(const Token& tok, Container& out, const char* message, bool per_char_position);
+    void appendResidues_(const Token& tok, Container& out, const char* message);
     std::string parseGlobalModLocation_();
     void error_(ErrorCode code, const char* message);
     void errorAt_(ErrorCode code, size_t pos, const char* message);
@@ -1009,7 +1009,7 @@ namespace detail
       }
       if (tok.type == TokenType::IDENTIFIER)
       {
-        appendResidues_(tok, sections, "Invalid amino acid character", false);
+        appendResidues_(tok, sections, "Invalid amino acid character");
         continue;
       }
       break;
@@ -1025,7 +1025,7 @@ namespace detail
     while (!check_(TokenType::RPAREN) && !isAtEnd_())
     {
       Token tok = current_();
-      if (tok.type == TokenType::IDENTIFIER) appendResidues_(tok, region.elements, "Invalid amino acid in ambiguous region", false);
+      if (tok.type == TokenType::IDENTIFIER) appendResidues_(tok, region.elements, "Invalid amino acid in ambiguous region");
       else break;
     }
     expect_(TokenType::RPAREN, "')'");
@@ -1039,7 +1039,7 @@ namespace detail
     while (!check_(TokenType::RPAREN) && !isAtEnd_())
     {
       Token tok = current_();
-      if (tok.type == TokenType::IDENTIFIER) appendResidues_(tok, range.elements, "Invalid amino acid in range", true);
+      if (tok.type == TokenType::IDENTIFIER) appendResidues_(tok, range.elements, "Invalid amino acid in range");
       else if (tok.type == TokenType::LBRACKET)
       {
         if (!range.elements.empty()) { auto mods = parseModificationList_(); for (auto& m : mods) range.elements.back().modifications.push_back(std::move(m)); }
@@ -1437,16 +1437,17 @@ namespace detail
   }
 
   /// Consumes the IDENTIFIER @p tok (the current token) as a run of residues; modifications attach to the last one.
-  /// Errors are reported at the token start, or at the offending letter if @p per_char_position is set.
+  /// Errors are reported at the token start: multi-letter tokens hold only letters (all accepted by isAminoAcid_),
+  /// so an invalid residue is always a one-character token.
   template <typename Container>
-  void ProFormaParserImpl::appendResidues_(const Token& tok, Container& out, const char* message, bool per_char_position)
+  void ProFormaParserImpl::appendResidues_(const Token& tok, Container& out, const char* message)
   {
     std::string_view text = tok.text;
     advance_();
     for (size_t i = 0; i < text.size(); ++i)
     {
       char c = text[i];
-      if (!isAminoAcid_(c)) errorAt_(ErrorCode::INVALID_AMINO_ACID, per_char_position ? tok.position + i : tok.position, message);
+      if (!isAminoAcid_(c)) errorAt_(ErrorCode::INVALID_AMINO_ACID, tok.position, message);
       SequenceElement elem;
       elem.amino_acid = c;
       if (i == text.size() - 1 && check_(TokenType::LBRACKET)) elem.modifications = parseModificationList_();

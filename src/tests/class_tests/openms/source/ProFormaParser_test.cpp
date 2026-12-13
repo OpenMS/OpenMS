@@ -3137,6 +3137,8 @@ END_SECTION
 
 START_SECTION([EXTRA] invalid residue error positions in sequence and ambiguous region and range)
 {
+  // an invalid residue is always a one-character token, so the error points at that character
+  // in all three contexts
   auto errorOf = [](const std::string& input) -> std::pair<ErrorCode, size_t>
   {
     try { ProForma::parse(input); }
