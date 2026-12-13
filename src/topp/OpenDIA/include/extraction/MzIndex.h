@@ -33,33 +33,47 @@ namespace OpenMS::OpenDIA
     void build(const MSSpectrum& spectrum)
     {
       spectrum_ = &spectrum;
-      offsets_.clear();
-      if (spectrum.empty()) return;
-      origin_ = std::floor(spectrum.front().getMZ() / BUCKET_TH) * BUCKET_TH;
-      const double top = spectrum.back().getMZ();
-      if (!std::isfinite(origin_) || !std::isfinite(top) || top < origin_) return;
-      const auto buckets = static_cast<std::size_t>((top - origin_) / BUCKET_TH) + 2;
-      offsets_.resize(buckets + 1);
-      std::size_t i = 0;
-      for (std::size_t b = 0; b <= buckets; ++b)
+      if (spectrum.empty() || spectrum.size() > UINT32_MAX)
       {
-        const double start = origin_ + static_cast<double>(b) * BUCKET_TH;
-        while (i < spectrum.size() && spectrum[i].getMZ() < start) ++i;
-        offsets_[b] = static_cast<std::uint32_t>(i);
+        offsets_.clear();
+        return;
       }
+      origin_ = spectrum.front().getMZ();
+      const double span = (spectrum.back().getMZ() - origin_) / BUCKET_TH;
+      // Sparse data with extreme m/z outliers should use the ordinary binary search instead of a huge table.
+      if (!(span >= 0.0 && span < 65536.0))
+      {
+        offsets_.clear();
+        return;
+      }
+      offsets_.resize(static_cast<std::size_t>(span) + 2);
+      std::size_t next = 0;
+      for (std::size_t i = 0; i < spectrum.size(); ++i)
+      {
+        // Use the same monotone mapping for peaks and queries. Even if subtraction rounds at a boundary,
+        // two values in different buckets are ordered, and tied values always land in the same bucket.
+        const double bin = (spectrum[i].getMZ() - origin_) / BUCKET_TH;
+        while (next < offsets_.size() && next <= bin) offsets_[next++] = static_cast<std::uint32_t>(i);
+      }
+      offsets_.back() = static_cast<std::uint32_t>(spectrum.size());
     }
 
     MSSpectrum::ConstIterator lowerBound(double mz) const
     {
       const MSSpectrum& s = *spectrum_;
       if (offsets_.empty() || !(mz >= origin_)) return s.MZBegin(mz);
-      const auto b = static_cast<std::size_t>((mz - origin_) / BUCKET_TH);
-      if (b + 1 >= offsets_.size()) return s.end();
-      // Guard against rounding at a bucket edge: widen by one bucket on each side.
-      const std::size_t lo = offsets_[b == 0 ? 0 : b - 1];
-      const std::size_t hi = offsets_[std::min(offsets_.size() - 1, b + 2)];
-      return std::lower_bound(s.begin() + static_cast<std::ptrdiff_t>(lo), s.begin() + static_cast<std::ptrdiff_t>(hi), mz,
-                              [](const Peak1D& p, double v) { return p.getMZ() < v; });
+      const double bin = (mz - origin_) / BUCKET_TH;
+      if (bin >= offsets_.size() - 1) return s.end();
+      const auto b = static_cast<std::size_t>(bin);
+      auto first = s.begin() + offsets_[b];
+      const auto last = s.begin() + offsets_[b + 1];
+      // Most centroided buckets are empty or contain one point.
+      if (last - first <= 4)
+      {
+        while (first != last && first->getMZ() < mz) ++first;
+        return first;
+      }
+      return std::lower_bound(first, last, mz, [](const Peak1D& p, double v) { return p.getMZ() < v; });
     }
 
   private:
