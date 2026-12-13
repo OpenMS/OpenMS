@@ -494,7 +494,7 @@ namespace OpenMS
 
   ConsensusFeature MultiplexResolverAlgorithm::completeConsensus_(const ConsensusFeature& consensus,
                                                                   const std::vector<MultiplexDeltaMasses::DeltaMass>& pattern,
-                                                                  const std::vector<bool>& delta_mass_matched, int index_label_set,
+                                                                  const std::vector<bool>& delta_mass_matched,
                                                                   const MSExperiment& blacklist, const OwnerPeptides* peptides,
                                                                   OwnerCheckCounts_* counts) const
   {
@@ -794,7 +794,7 @@ namespace OpenMS
       if (index >= 0)
       {
         const std::vector<MultiplexDeltaMasses::DeltaMass>& pattern = theoretical_masses[index].getDeltaMasses();
-        map_out.push_back(completeConsensus_(cf, pattern, delta_mass_matched, index_label_set, blacklist, owners ? &peptides : nullptr, &counts));
+        map_out.push_back(completeConsensus_(cf, pattern, delta_mass_matched, blacklist, owners ? &peptides : nullptr, &counts));
         if (cf.size() != pattern.size())
         {
           // the new map index of the identified feature

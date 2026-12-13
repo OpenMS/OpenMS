@@ -347,7 +347,6 @@ namespace OpenMS
       @param[in] consensus Possibly incomplete multiplet
       @param[in] pattern Matching theoretical pattern
       @param[in] delta_mass_matched Which delta masses of the pattern were matched
-      @param[in] index_label_set Index within the pattern at which the label set was matched
       @param[in] blacklist Blacklisted spectral peaks (may be empty)
       @param[in] peptides If not null, the owners of the blacklisted peaks are used and these are the ownerPeptides() of the
                  map: owner-aware check of dummy features and of channels added for an identification
@@ -355,7 +354,7 @@ namespace OpenMS
       @return The complete multiplet
     */
     ConsensusFeature completeConsensus_(const ConsensusFeature& consensus, const std::vector<MultiplexDeltaMasses::DeltaMass>& pattern,
-                                        const std::vector<bool>& delta_mass_matched, int index_label_set,
+                                        const std::vector<bool>& delta_mass_matched,
                                         const MSExperiment& blacklist, const OwnerPeptides* peptides = nullptr,
                                         OwnerCheckCounts_* counts = nullptr) const;
 
