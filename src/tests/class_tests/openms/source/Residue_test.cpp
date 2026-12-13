@@ -226,6 +226,7 @@ START_SECTION(const std::vector<std::string>& getLossNames() const)
   const Residue* met_ox = ResidueDB::getInstance()->getModifiedResidue(ResidueDB::getInstance()->getResidue('M'), "Oxidation");
   TEST_EQUAL(met_ox->getLossFormulas().size(), 1)
   TEST_EQUAL(met_ox->getLossNames().size(), 1)
+  ABORT_IF(met_ox->getLossNames().size() != 1 || met_ox->getLossFormulas().size() != 1)
   TEST_EQUAL(met_ox->getLossNames()[0], met_ox->getLossFormulas()[0].toString())
 }
 END_SECTION
