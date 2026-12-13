@@ -117,6 +117,13 @@ START_SECTION((decompositions_type getDecompositions(double mass, double error, 
   const RealMassDecomposer::decompositions_type constrained = decomposer.getDecompositions(mass, error, constraints);
   TEST_EQUAL(constrained.size(), 5)
   TEST_EQUAL(constrained == expected, true)
+
+  // a constraint on an alphabet index beyond the alphabet size is skipped
+  RealMassDecomposer::constraints_type out_of_range;
+  out_of_range[static_cast<unsigned int>(weights.size()) + 10] = std::make_pair(1u, 1u);
+  TEST_EQUAL(decomposer.getDecompositions(mass, error, out_of_range) == all, true)
+  constraints[static_cast<unsigned int>(weights.size())] = std::make_pair(5u, 5u);
+  TEST_EQUAL(decomposer.getDecompositions(mass, error, constraints) == expected, true)
 }
 END_SECTION
 

@@ -55,7 +55,9 @@ namespace OpenMS::ims
     {
       return std::any_of(constraints.begin(), constraints.end(), [&decomposition](const constraints_type::value_type & c)
       {
-        return decomposition[c.first] < c.second.first || decomposition[c.first] > c.second.second;
+        // constraints on alphabet indices outside the decomposition are skipped (as documented)
+        return c.first < decomposition.size() &&
+               (decomposition[c.first] < c.second.first || decomposition[c.first] > c.second.second);
       });
     };
 
