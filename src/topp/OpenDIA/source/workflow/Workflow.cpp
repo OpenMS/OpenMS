@@ -1355,35 +1355,6 @@ namespace OpenMS::OpenDIA
         local_precursors.push_back(w.precursor);
       }
     }
-    std::vector<FragmentGridCollector::Precursor> grid_precursors(local_precursors.size());
-    std::vector<InterferenceResolver::Precursor> resolver_precursors(local_precursors.size());
-    // Calibrated precursor 1/K0 (0 without a library value or a mobility calibration), for the mobility-resolved grid.
-    std::vector<double> calibrated_im(lib.precursors.size(), 0.0);
-    if (cal.has_im)
-    {
-      for (std::size_t pi = 0; pi < lib.precursors.size(); ++pi)
-      {
-        const auto& p = lib.precursors[pi];
-        if (std::isfinite(p.library_im) && p.library_im > 0.0)
-          calibrated_im[pi] = cal.im_intercept + cal.im_slope * p.library_im;
-      }
-    }
-    for (std::size_t l = 0; l < local_precursors.size(); ++l)
-    {
-      const auto& p = lib.precursors[local_precursors[l]];
-      auto& g = grid_precursors[l];
-      g.mz = p.mz;
-      g.im = calibrated_im[local_precursors[l]];
-      resolver_precursors[l].im = g.im;
-      for (std::size_t s = 0; s < K12; ++s)
-      {
-        g.extraction_mz[s] = p.scoring_mz[s] > 0.0 ? p.scoring_mz[s] * (1.0 + cal.ms2_offset_ppm * 1e-6) : 0.0;
-        g.library[s] = p.scoring_library[s];
-        g.search[s] = p.scoring_in_search[s];
-        resolver_precursors[l].fragment_mz[s] = p.scoring_mz[s];
-        resolver_precursors[l].library[s] = p.scoring_library[s];
-      }
-    }
     // Per window, only the 12-fragment central areas outlive its extraction group (fragment deficit and noise floor);
     // the grid profile is used by the interference features, computed inside the group.
     std::vector<FragmentGrid::Values> core_areas(n);
@@ -1414,20 +1385,12 @@ namespace OpenMS::OpenDIA
       }
       say("Claim competition: claimant windows=" + std::to_string(claim_windows) + " of " + std::to_string(n));
     }
-    std::vector<TracePrecursor> trace_precursors(local_precursors.size());
-    for (std::size_t l = 0; l < local_precursors.size(); ++l)
+    // Validate in input order before dispatch. Build the three extraction views only in the group that uses them.
+    const double factor = 1.0 + cal.ms2_offset_ppm * 1e-6;
+    for (const auto pi : local_precursors)
     {
-      const auto pi = local_precursors[l];
       const auto& p = lib.precursors[pi];
       if (!p.trace_safe) invalid("Invalid candidate identity or group", std::string(p.id));
-      auto& t = trace_precursors[l];
-      t.precursor_mz = p.mz;
-      t.precursor_im = p.library_im;
-      if (cal.has_im && std::isfinite(t.precursor_im) && t.precursor_im > 0.0)
-        t.precursor_im = cal.im_intercept + cal.im_slope * t.precursor_im;
-      t.charge = p.charge;
-      t.is_decoy = p.decoy;
-      const double factor = 1.0 + cal.ms2_offset_ppm * 1e-6;
       for (auto f = lib.fragment_offset[pi]; f < lib.fragment_offset[pi + 1]; ++f)
       {
         const auto& fragment = lib.fragments[f];
@@ -1436,8 +1399,6 @@ namespace OpenMS::OpenDIA
             !std::isfinite(fragment.library_intensity) || fragment.library_intensity < 0.0)
           invalid("Invalid or inconsistent library fragment", std::string(p.id));
       }
-      // The 6-fragment tensor uses calibrated m/z and precursor 1/K0, resolved here without a Library copy.
-      topFragments(lib, pi, factor, t.fragment_mz, t.library_intensity);
     }
     // Streaming tensors: a window's 6-fragment tensor is held only while its RT range is being read. The tensor-derived
     // features are computed when the window closes and the tensor is released, so tensor memory follows the windows
@@ -1463,13 +1424,7 @@ namespace OpenMS::OpenDIA
     // spectrum with a finite RT. With the cache they are known before extraction (from its index); otherwise the single
     // group's collector reports them.
     std::vector<std::pair<double, double>> isolation_keys;
-    const auto set_isolation = [&]()
-    {
-      std::vector<double> mz(local_precursors.size());
-      for (std::size_t l = 0; l < local_precursors.size(); ++l) mz[l] = lib.precursors[local_precursors[l]].mz;
-      const auto isolation = FragmentGridCollector::isolationIndices(isolation_keys, mz);
-      for (std::size_t l = 0; l < resolver_precursors.size(); ++l) resolver_precursors[l].isolation = isolation[l];
-    };
+    std::vector<std::int32_t> isolation_of(local_precursors.size(), -1);
     if (partition)
     {
       std::set<std::pair<double, double>> keys;
@@ -1484,7 +1439,9 @@ namespace OpenMS::OpenDIA
         }
       }
       isolation_keys.assign(keys.begin(), keys.end());
-      set_isolation();
+      std::vector<double> mz(local_precursors.size());
+      for (std::size_t l = 0; l < local_precursors.size(); ++l) mz[l] = lib.precursors[local_precursors[l]].mz;
+      isolation_of = FragmentGridCollector::isolationIndices(isolation_keys, mz);
     }
     std::size_t group_count = partition ? (options_.extraction_groups == 0 ? 16 : options_.extraction_groups) : 1;
     group_count = std::clamp<std::size_t>(group_count, 1, std::max<std::size_t>(1, local_precursors.size()));
@@ -1508,7 +1465,7 @@ namespace OpenMS::OpenDIA
       std::vector<std::size_t> last_at;
       for (std::size_t r = 0; r < by_mz.size(); ++r)
       {
-        const std::int32_t iso = resolver_precursors[by_mz[r]].isolation;
+        const std::int32_t iso = isolation_of[by_mz[r]];
         if (iso < 0) continue;
         if (last_at.size() <= static_cast<std::size_t>(iso)) last_at.resize(static_cast<std::size_t>(iso) + 1, 0);
         last_at[static_cast<std::size_t>(iso)] = r;
@@ -1519,7 +1476,7 @@ namespace OpenMS::OpenDIA
       for (std::size_t r = 0; r < by_mz.size(); ++r)
       {
         const std::uint32_t l = by_mz[r];
-        const std::int32_t iso = resolver_precursors[l].isolation;
+        const std::int32_t iso = isolation_of[l];
         const bool may_cut = iso >= 0 && iso != last_isolation && (!any_isolation || reach < r);
         if (may_cut && g + 1 < group_count && acc * group_count >= (g + 1) * n) ++g;
         if (iso >= 0)
@@ -1577,10 +1534,35 @@ namespace OpenMS::OpenDIA
       }
       std::vector<FragmentGridCollector::Precursor> gp(group_precursors.size());
       std::vector<TracePrecursor> tp(group_precursors.size());
+      std::vector<InterferenceResolver::Precursor> rp(group_precursors.size());
       for (std::size_t k = 0; k < group_precursors.size(); ++k)
       {
-        gp[k] = grid_precursors[group_precursors[k]];
-        tp[k] = trace_precursors[group_precursors[k]];
+        const auto l = group_precursors[k];
+        const auto pi = local_precursors[l];
+        const auto& p = lib.precursors[pi];
+        auto& g = gp[k];
+        g.mz = p.mz;
+        g.library = p.scoring_library;
+        g.search = p.scoring_in_search;
+        for (std::size_t s = 0; s < K12; ++s)
+          g.extraction_mz[s] = p.scoring_mz[s] > 0.0 ? p.scoring_mz[s] * factor : 0.0;
+
+        auto& t = tp[k];
+        t.precursor_mz = p.mz;
+        t.charge = p.charge;
+        t.is_decoy = p.decoy;
+        topFragments(lib, pi, factor, t.fragment_mz, t.library_intensity);
+        // Traces keep the library mobility without calibration. The grid and interference then pool all points.
+        t.precursor_im = p.library_im;
+        if (cal.has_im && std::isfinite(p.library_im) && p.library_im > 0.0)
+        {
+          g.im = cal.im_intercept + cal.im_slope * p.library_im;
+          t.precursor_im = g.im;
+        }
+        rp[k].im = g.im;
+        rp[k].isolation = isolation_of[l];
+        rp[k].fragment_mz = p.scoring_mz;
+        rp[k].library = p.scoring_library;
       }
       std::vector<InterferenceResolver::Window> gw(members.size());
       std::vector<double> apex(members.size());
@@ -1596,8 +1578,6 @@ namespace OpenMS::OpenDIA
         precursor_of[j] = gw[j].precursor;
       }
       std::vector<std::uint32_t>().swap(group_local);
-      std::vector<InterferenceResolver::Precursor> rp(group_precursors.size());
-      for (std::size_t k = 0; k < group_precursors.size(); ++k) rp[k] = resolver_precursors[group_precursors[k]];
       FragmentGridCollector grids(gp, gw, options_.grid_half_width_s, options_.grid_extraction_ppm);
       // With a mobility calibration the 12-fragment grid (and with it the interference inputs) is extracted within the
       // calibrated 1/K0 tolerance of each precursor, as the search is; without one it pools all points.
@@ -1759,12 +1739,7 @@ namespace OpenMS::OpenDIA
       for (const auto& e : errors)
         if (e) std::rethrow_exception(e);
     }
-    std::vector<TracePrecursor>().swap(trace_precursors);
-    if (!partition)
-    {
-      isolation_keys = std::move(group_stats[0].isolation);
-      set_isolation();
-    }
+    if (!partition) isolation_keys = std::move(group_stats[0].isolation);
     std::string extract_io;
     std::size_t peak_open = 0, peak_held = 0;
     for (const auto& st : group_stats)
@@ -1812,7 +1787,7 @@ namespace OpenMS::OpenDIA
       std::vector<double> v;
       for (std::size_t i = 0; i < n; ++i)
       {
-        const auto& lib12 = resolver_precursors[local_of[windows[i].precursor]].library;
+        const auto& lib12 = lib.precursors[windows[i].precursor].scoring_library;
         for (std::size_t f = 0; f < K12; ++f)
           if (core_areas[i][f] > 0.0 && lib12[f] > 0.0) v.push_back(core_areas[i][f]);
       }
@@ -1838,8 +1813,8 @@ namespace OpenMS::OpenDIA
         for (std::size_t k = 0; k < BOUNDARY_FEATURES; ++k) f[o++] = boundary[i * BOUNDARY_FEATURES + k];
         for (const auto v : byions[i]) f[o++] = static_cast<float>(static_cast<double>(v));
         for (float v : grid_evidence[i]) f[o++] = v;
-        const auto& gp = grid_precursors[local_of[w.precursor]];
-        for (float v : FragmentGrid::deficit(core_areas[i], gp.library, gp.search, noise)) f[o++] = v;
+        const auto& p = lib.precursors[w.precursor];
+        for (float v : FragmentGrid::deficit(core_areas[i], p.scoring_library, p.scoring_in_search, noise)) f[o++] = v;
         for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k) f[o++] = interference[i * InterferenceResolver::FEATURES + k];
         for (std::size_t k = 0; k < EVIDENCE_FEATURES; ++k) f[o++] = evidence_block[i * EVIDENCE_FEATURES + k];
         for (std::size_t k = 0; k < MATCHED_FILTER_FEATURES; ++k) f[o++] = mf_block[i * MATCHED_FILTER_FEATURES + k];
@@ -1850,14 +1825,19 @@ namespace OpenMS::OpenDIA
     say("Features: " + std::to_string(d) + " per window, noise=" + std::to_string(noise) + " seconds=" + std::to_string(seconds(t_features)) +
         " interference_seconds_sum=" + std::to_string(interference_s));
     // Everything below reads only result.features, windows and the library. Release the extraction state now (about
-    // about 180 bytes per window) instead of holding it through scoring.
+    // 240 bytes per window) instead of holding it through scoring.
     std::vector<std::array<std::uint16_t, 2>>().swap(byions);
     std::vector<std::array<float, FragmentGrid::EVIDENCE>>().swap(grid_evidence);
     std::vector<FragmentGrid::Values>().swap(core_areas);
     std::vector<float>().swap(interference);
     std::vector<float>().swap(claim_block);
-    std::vector<FragmentGridCollector::Precursor>().swap(grid_precursors);
-    std::vector<InterferenceResolver::Precursor>().swap(resolver_precursors);
+    std::vector<std::vector<std::uint32_t>>().swap(group_members);
+    std::vector<std::uint32_t>().swap(local_of);
+    std::vector<std::uint32_t>().swap(local_precursors);
+    std::vector<std::int32_t>().swap(isolation_of);
+    std::vector<double>().swap(window_rank);
+    std::vector<double>().swap(window_own);
+    std::vector<std::uint64_t>().swap(window_family);
     std::vector<float>().swap(boundary);
     std::vector<float>().swap(evidence_block);
     std::vector<float>().swap(mf_block);
