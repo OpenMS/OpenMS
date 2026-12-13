@@ -217,7 +217,7 @@ namespace OpenMS::OpenDIA
       float intensity = 0.0f;
     };
 
-    /// A match found by a worker, merged serially into entries_.
+    /// A match found by a worker, appended in cell order to entries_.
     struct Match
     {
       std::uint32_t candidate = 0;
@@ -287,6 +287,8 @@ namespace OpenMS::OpenDIA
     /// @p ms1: the MS1 lane (every candidate, isotope queries at slots fragments + 0..2; candidate_lanes_ unchanged).
     void prepareLane_(GridLane& lane, std::uint32_t lane_index, bool ms1 = false);
     void flushBatch_();
+    void matchIndependentChunks_();
+    void matchSharedChunks_();
     void matchChunk_(const GridCell& cell, const Chunk& chunk, std::vector<Match>& matches) const;
     /// Picks close_order_[close_cursor_, end).
     void closeCandidates_(std::size_t end);
@@ -308,7 +310,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::size_t> candidates_by_mz_;
     std::vector<GridCell> batch_cells_;
     std::vector<std::pair<std::size_t, std::size_t>> units_;  ///< (batch cell, lane chunk) work units of a batch.
-    std::vector<std::vector<Match>> unit_matches_;  ///< Per unit, grouped by merge bucket (candidate modulo buckets).
+    std::vector<std::vector<Match>> unit_matches_;  ///< Per unit, grouped by merge bucket (blocks of adjacent candidates).
     std::vector<std::vector<std::uint32_t>> unit_bucket_begin_;  ///< Per unit, start of every bucket in unit_matches_ (buckets + 1).
     std::vector<GridPoint, DefaultInitAllocator<GridPoint>> grid_points_;
     std::vector<GridLane> grid_lanes_;
@@ -320,6 +322,7 @@ namespace OpenMS::OpenDIA
     double last_consumed_rt_ = -std::numeric_limits<double>::infinity();
     std::size_t ms1_lane_ = SIZE_MAX;  ///< Index of the MS1 lane in grid_lanes_, SIZE_MAX before the first MS1 spectrum.
     std::uint32_t next_cell_id_ = 0;
+    bool shared_precursors_ = false;  ///< A precursor may receive matches from more than one lane.
     bool finished_ = false;
     std::vector<std::vector<SearchCandidate>> picked_;  ///< Reused staging buffers, in closing order.
     std::vector<SearchCandidate> kept_;

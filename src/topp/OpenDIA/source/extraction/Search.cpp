@@ -447,6 +447,7 @@ namespace OpenMS::OpenDIA
       for (; candidate != candidates_by_mz_.end() && candidates_[*candidate].precursor_mz <= high_mz; ++candidate)
       {
         members.push_back(*candidate);
+        if (!candidate_lanes_[*candidate].empty()) shared_precursors_ = true;
         candidate_lanes_[*candidate].push_back(lane_index);
       }
     }
@@ -555,6 +556,8 @@ namespace OpenMS::OpenDIA
                                    [](const GridPoint& point, double mz) { return point.mz < mz; });
     for (const LaneQuery& query : chunk.queries)
     {
+      // For adjacent points a single increment usually suffices. Gallop only across longer gaps.
+      if (cursor != points_end && cursor->mz < query.low_mz) ++cursor;
       // Galloping search: a chunk's queries can be sparse against a dense spectrum (MS1, timsTOF frames).
       if (cursor != points_end && cursor->mz < query.low_mz)
       {
@@ -661,13 +664,72 @@ namespace OpenMS::OpenDIA
         units_.emplace_back(cell_order, c);
       }
     }
+    if (!shared_precursors_ && ms1_lane_ == SIZE_MAX)
+    {
+      matchIndependentChunks_();
+    }
+    else
+    {
+      matchSharedChunks_();
+    }
+    lap(match_s_);
+
+    // Spectra arrive in RT order: no later cell can match a candidate whose RT window ended before this one.
+    const double last_rt = batch_cells_.back().rt;
+    batch_cells_.clear();
+    grid_points_.clear();
+    std::size_t end = close_cursor_;
+    while (end < close_order_.size())
+    {
+      const Candidate& candidate = candidates_[close_order_[end]];
+      if (!(candidate.has_library_rt && candidate.library_rt + candidate.rt_window < last_rt))
+      {
+        break;
+      }
+      ++end;
+    }
+    closeCandidates_(end);
+  }
+
+  void StreamSearch::matchIndependentChunks_()
+  {
+    // Each precursor belongs to a single chunk. Process its cells in acquisition order on one worker.
+    // No other worker can append to the same trace, even across repeated cycles in a batch.
+    const auto key = [&](const auto& unit) { return std::pair{batch_cells_[unit.first].lane, unit.second}; };
+    std::stable_sort(units_.begin(), units_.end(), [&](const auto& a, const auto& b) { return key(a) < key(b); });
+    const auto count = static_cast<std::ptrdiff_t>(units_.size());
+#ifdef _OPENMP
+#pragma omp parallel if(count > 1)
+#endif
+    {
+      std::vector<Match> matches;
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic, 1)
+#endif
+      for (std::ptrdiff_t i = 0; i < count; ++i)
+      {
+        const auto group = key(units_[i]);
+        if (i > 0 && key(units_[i - 1]) == group) continue;
+        const Chunk& chunk = grid_lanes_[group.first].chunks[group.second];
+        for (auto j = i; j < count && key(units_[j]) == group; ++j)
+        {
+          matches.clear();
+          matchChunk_(batch_cells_[units_[j].first], chunk, matches);
+          for (const Match& match : matches) entries_[match.candidate].push_back(match.entry);
+        }
+      }
+    }
+  }
+
+  void StreamSearch::matchSharedChunks_()
+  {
     if (unit_matches_.size() < units_.size())
     {
       unit_matches_.resize(units_.size());
       unit_bucket_begin_.resize(units_.size());
     }
     const std::ptrdiff_t unit_count = static_cast<std::ptrdiff_t>(units_.size());
-    // Merge buckets: candidate modulo buckets. Each unit groups its matches by bucket (stable), so the merge thread of a
+    // Merge buckets: blocks of adjacent candidates. Avoid false sharing of neighbouring trace vectors. Each unit groups its matches by bucket (stable), so the merge thread of a
     // bucket reads only the matches of its own candidates.
 #ifdef _OPENMP
     const std::uint32_t buckets = static_cast<std::uint32_t>(std::max(1, omp_get_max_threads()));
@@ -698,15 +760,15 @@ namespace OpenMS::OpenDIA
           continue;
         }
         // Counting sort by bucket, stable: the matches of a candidate keep their order.
-        for (const Match& match : matches) ++begin[match.candidate % buckets + 1];
+        for (const Match& match : matches) ++begin[(match.candidate / 16) % buckets + 1];
         for (std::uint32_t b = 0; b < buckets; ++b) begin[b + 1] += begin[b];
         scratch.resize(matches.size());
         next.assign(begin.begin(), begin.end() - 1);
-        for (const Match& match : matches) scratch[next[match.candidate % buckets]++] = match;
+        for (const Match& match : matches) scratch[next[(match.candidate / 16) % buckets]++] = match;
         matches.swap(scratch);
       }
     }
-    lap(match_s_);
+    const auto merged = std::chrono::steady_clock::now();
     // Merge in unit order, one bucket per iteration: every candidate gets its matches in unit order, as in a serial
     // merge, and a thread reads only the matches of its bucket. A (cell, fragment) has at most one match, so the order
     // within a candidate does not change any result anyway.
@@ -726,28 +788,12 @@ namespace OpenMS::OpenDIA
         }
       }
     }
-    lap(merge_s_);
-
-    // Spectra arrive in RT order: no later cell can match a candidate whose RT window ended before this one.
-    const double last_rt = batch_cells_.back().rt;
-    batch_cells_.clear();
-    grid_points_.clear();
-    std::size_t end = close_cursor_;
-    while (end < close_order_.size())
-    {
-      const Candidate& candidate = candidates_[close_order_[end]];
-      if (!(candidate.has_library_rt && candidate.library_rt + candidate.rt_window < last_rt))
-      {
-        break;
-      }
-      ++end;
-    }
-    closeCandidates_(end);
+    merge_s_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - merged).count();
   }
 
   std::string StreamSearch::timing() const
   {
-    return " points_s=" + std::to_string(points_s_) + " sort_s=" + std::to_string(sort_s_) + " match_s=" + std::to_string(match_s_) +
+    return " points_s=" + std::to_string(points_s_) + " sort_s=" + std::to_string(sort_s_) + " match_s=" + std::to_string(match_s_ - merge_s_) +
            " merge_s=" + std::to_string(merge_s_) + " pick_s=" + std::to_string(pick_s_) + " lanes_s=" + std::to_string(lanes_s_);
   }
 
@@ -940,6 +986,7 @@ namespace OpenMS::OpenDIA
         first = std::lower_bound(lane.cell_rts.begin(), lane.cell_rts.end(), candidate.library_rt - candidate.rt_window);
         last = std::upper_bound(first, lane.cell_rts.end(), candidate.library_rt + candidate.rt_window);
       }
+      if (cells.empty()) cells.reserve(static_cast<std::size_t>(last - first));
       for (auto it = first; it != last; ++it)
       {
         cells.emplace_back(lane.cell_ids[static_cast<std::size_t>(it - lane.cell_rts.begin())], *it);

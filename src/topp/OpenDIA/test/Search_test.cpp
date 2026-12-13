@@ -726,7 +726,7 @@ int main()
     const auto serial = run(queries, options, spectra);
     omp_set_num_threads(4);
     const auto parallel = run(queries, options, spectra);
-    // An odd thread count: other merge buckets (candidate modulo the thread count).
+    // An odd worker count exercises a different assignment of chunks.
     omp_set_num_threads(3);
     const auto odd = run(queries, options, spectra);
     // timsTOF frames are not sorted by m/z: the same scans in reverse peak order go through the per-cell sort of
@@ -736,6 +736,17 @@ int main()
     require(!reversed.front().isSorted(), "the reversed scans are not sorted by m/z");
     omp_set_num_threads(4);
     const auto unsorted = run(queries, options, reversed);
+    // Change the isolation boundaries after three batches without changing which precursors each scan
+    // isolates. A second lane now shares precursors with the first. Compare the entire peak evidence
+    // across the switch from exclusive chunk ownership to the shared merge, also on an odd worker count.
+    OpenDIA::StreamSearch direct(queries, options);
+    const auto id = [](std::uint32_t i) { return i; };
+    const auto direct_peaks = consume(direct, spectra, id);
+    for (std::size_t scan = 96; scan < spectra.size(); scan += 4)
+      spectra[scan].getPrecursors().front().setIsolationWindowLowerOffset(51.0);
+    omp_set_num_threads(3);
+    OpenDIA::StreamSearch shared(queries, options);
+    require(direct_peaks == consume(shared, spectra, id), "overlapping lanes changed the ordered peak evidence");
     omp_set_num_threads(original);
     require(serial == parallel, "candidates changed with the thread count");
     require(serial == odd, "candidates changed with 3 threads");
