@@ -41,6 +41,7 @@ set(tool_headers
   include/NuXLFragmentIonGenerator.h
   include/NuXLIonLikelihood.h
   include/NuXLIsobaricQuantification.h
+  include/NuXLLabelFreeQuantification.h
   include/NuXLMarkerIonExtractor.h
   include/NuXLModificationsGenerator.h
   include/NuXLParameterParsing.h
@@ -59,6 +60,7 @@ set(tool_sources
   source/NuXLFragmentIonGenerator.cpp
   source/NuXLIonLikelihood.cpp
   source/NuXLIsobaricQuantification.cpp
+  source/NuXLLabelFreeQuantification.cpp
   source/NuXLMarkerIonExtractor.cpp
   source/NuXLModificationsGenerator.cpp
   source/NuXLParameterParsing.cpp
