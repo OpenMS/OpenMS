@@ -107,6 +107,8 @@ public:
       @param[out] output_peak Output peak
       @param[in] left_pos RT or MZ value of the first point of interest
       @param[in] right_pos RT or MZ value of the last point of interest
+
+      @exception Exception::InvalidRange if @p left_pos and @p right_pos select an inverted range (first point after the last one)
     */
     template <typename PeakContainerT>
     void fitEMGPeakModel(

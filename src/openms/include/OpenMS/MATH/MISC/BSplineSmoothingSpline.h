@@ -61,7 +61,7 @@ namespace OpenMS
        * @param x Data points (must be sorted)
        * @param y Values at data points  
        * @param s Smoothing parameter (RSS target). If negative, uses automatic: s = m - sqrt(2*m)
-       * @param k Spline degree (default: 3 for cubic)
+       * @param k Ignored; the fit is always cubic (kept for API compatibility)
        * 
        * The smoothing parameter s controls the trade-off between fit and smoothness:
        * - s = 0: Interpolating spline (passes through all points)

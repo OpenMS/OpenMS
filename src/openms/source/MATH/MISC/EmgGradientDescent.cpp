@@ -716,6 +716,10 @@ namespace OpenMS
     typename PeakContainerT::const_iterator end_it = right_pos ? input_peak.PosEnd(right_pos) : input_peak.end();
     std::vector<double> xs, ys;
     const auto n_points = std::distance(start_it, end_it);
+    if (n_points < 0) // inverted range (left_pos > right_pos): reject instead of iterating past the end
+    {
+      throw Exception::InvalidRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
+    }
     xs.reserve(n_points);
     ys.reserve(n_points);
     for (typename PeakContainerT::const_iterator it = start_it; it != end_it; ++it)
