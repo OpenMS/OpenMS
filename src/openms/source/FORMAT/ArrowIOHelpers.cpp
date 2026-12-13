@@ -1961,8 +1961,15 @@ std::shared_ptr<arrow::Array> getColumn(
   }
   if (column->num_chunks() == 0)
   {
-    OPENMS_LOG_ERROR << context << ": Column '" << name << "' has no chunks" << std::endl;
-    return nullptr;
+    // An empty C stream can supply the schema without any record batches.
+    auto empty = arrow::MakeArrayOfNull(column->type(), 0);
+    if (!empty.ok())
+    {
+      OPENMS_LOG_ERROR << context << ": Failed to materialize empty column '" << name
+                       << "': " << empty.status().ToString() << '\n';
+      return nullptr;
+    }
+    return *std::move(empty);
   }
   if (column->num_chunks() == 1)
   {

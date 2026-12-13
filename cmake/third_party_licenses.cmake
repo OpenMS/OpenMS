@@ -479,6 +479,8 @@ function(openms_install_vendored_licenses)
                                    "${_texts}/libkdtree/README.txt"
                                    "${_texts}/libkdtree/Artistic-2.0.txt")
   _openms_install_vendored_license(MSNumpress "${_texts}/MSNumpress/LICENSE.txt")
+  ## xxHash, header-only in the OpenDIA tool (src/topp/OpenDIA/extern/xxhash, prediction store).
+  _openms_install_vendored_license(xxhash "${OPENMS_HOST_DIRECTORY}/src/topp/OpenDIA/extern/xxhash/LICENSE")
   if(OPENMS_ENABLE_MZPEAK)
     _openms_install_vendored_license(mzpeak "${_openms}/thirdparty/mzpeak/LICENSE")
   endif()

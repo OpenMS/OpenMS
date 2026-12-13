@@ -522,6 +522,23 @@ protected:
     */
     void merge(const Param& toMerge);
 
+    /**
+      @brief Sets the value of every parameter of this param that @p source has under the same name
+
+      For example, a class can pass another class (e.g. an algorithm it uses) only the parameters that this other class
+      defines: start from its defaults, call updateExisting() with the own parameters, and pass the result on.
+
+      Unlike update(), parameters are matched by their full name only (no matching by the name without the sections), and
+      nothing is logged. Parameters of @p source that this param does not have are ignored, and parameters of this param
+      that @p source does not have keep their value.
+
+      Only the values are taken from @p source: the descriptions, tags and restrictions of this param are kept. The values
+      are not checked against the restrictions (as with setValue()); DefaultParamHandler::setParameters() checks them.
+
+      @param[in] source The param object whose values are taken
+    */
+    void updateExisting(const Param& source);
+
     //@}
 
 
