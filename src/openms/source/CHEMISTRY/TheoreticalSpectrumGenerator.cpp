@@ -21,6 +21,16 @@ using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// m/z of an isotope peak of an ion with @p charge protons, whose isotope distribution was computed from the
+    /// neutral sum formula including @p charge H atoms: the electrons of these H atoms are not part of the ion.
+    /// (Matches the non-isotope path, which adds protons via getMonoWeight(type, charge).)
+    double isotopeMZ_(double mass_with_h_atoms, int charge)
+    {
+      return (mass_with_h_atoms - charge * Constants::ELECTRON_MASS_U) / charge;
+    }
+  }
 
   TheoreticalSpectrumGenerator::TheoreticalSpectrumGenerator() :
     DefaultParamHandler("TheoreticalSpectrumGenerator")
@@ -576,7 +586,7 @@ namespace OpenMS
         ion_names.push_back(ion_name);
         charges.push_back(charge);
       }
-      spectrum.emplace_back(it.getMZ() / charge, intensity * it.getIntensity());
+      spectrum.emplace_back(isotopeMZ_(it.getMZ(), charge), intensity * it.getIntensity());
     }
   }
 
@@ -686,7 +696,7 @@ namespace OpenMS
             ion_names.push_back(ion_name);
             charges.push_back(charge);
           }
-          spectrum.emplace_back(iso.getMZ() / (double)charge, static_cast<float>(intensity * rel_loss_intensity_ * iso.getIntensity()));
+          spectrum.emplace_back(isotopeMZ_(iso.getMZ(), charge), static_cast<float>(intensity * rel_loss_intensity_ * iso.getIntensity()));
         }
       }
       else
@@ -1188,7 +1198,7 @@ namespace OpenMS
           ion_names.push_back(ion_name);
           charges.push_back(charge);
         }
-        spectrum.emplace_back(it->getMZ() / (double)charge, static_cast<float>(pre_int_ * it->getIntensity()));
+        spectrum.emplace_back(isotopeMZ_(it->getMZ(), charge), static_cast<float>(pre_int_ * it->getIntensity()));
       }
     }
     else
@@ -1237,7 +1247,7 @@ namespace OpenMS
           ion_names.push_back(ion_name);
           charges.push_back(charge);
         }
-        spectrum.emplace_back(it->getMZ() / charge, static_cast<float>(pre_int_H2O_ * it->getIntensity()));
+        spectrum.emplace_back(isotopeMZ_(it->getMZ(), charge), static_cast<float>(pre_int_H2O_ * it->getIntensity()));
       }
     }
     else
@@ -1296,7 +1306,7 @@ namespace OpenMS
           ion_names.push_back(ion_name);
           charges.push_back(charge);
         }
-        spectrum.emplace_back(it->getMZ() / (double)charge, static_cast<float>(pre_int_NH3_ * it->getIntensity()));
+        spectrum.emplace_back(isotopeMZ_(it->getMZ(), charge), static_cast<float>(pre_int_NH3_ * it->getIntensity()));
       }
     }
     else
