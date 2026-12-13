@@ -64,7 +64,7 @@ namespace OpenMS
       a precursor are silently dropped and appear in neither container). @c identification_data
       holds, for each assigned feature, the identification data of its map (non-owning as well).
     */
-    class FeatureToMs2Indices
+    class OPENMS_DLLAPI FeatureToMs2Indices
     {
     public:
        /// MS2 spectrum indices grouped by the feature they were assigned to

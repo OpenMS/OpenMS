@@ -390,7 +390,7 @@ namespace OpenMS
 
     */
 
-    class PeptideDigestionFilter
+    class OPENMS_DLLAPI PeptideDigestionFilter
     {
     private:
       EnzymaticDigestion& digestion_;
@@ -443,7 +443,7 @@ namespace OpenMS
 
        Keeps all valid products
      */
-    struct DigestionFilter {
+    struct OPENMS_DLLAPI DigestionFilter {
       typedef PeptideEvidence argument_type;
 
       // Build an accession index to avoid the linear search cost
