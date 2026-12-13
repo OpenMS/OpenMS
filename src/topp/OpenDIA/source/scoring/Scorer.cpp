@@ -203,6 +203,33 @@ namespace OpenMS::OpenDIA
         out[j] = sum;
       }
     }
+
+    // Two full rows share each weight. The caller checks that width is a multiple of 16.
+    // Keep the original input order for each sum (including across the positive/negative boundary).
+    template <typename T>
+    OPENDIA_SIMD_CLONES void densePair(const T* in1, const T* in2, std::size_t n, const double* weights,
+                                      const double* bias, std::size_t width, double* out1, double* out2)
+    {
+      constexpr std::size_t BLOCK = 16;
+      for (std::size_t start = 0; start < width; start += BLOCK)
+      {
+        double a[BLOCK], b[BLOCK];
+        std::copy_n(bias + start, BLOCK, a);
+        std::copy_n(a, BLOCK, b);
+        for (std::size_t i = 0; i < n; ++i)
+        {
+          const double x = in1[i], y = in2[i];
+          const double* col = weights + i * width + start;
+          for (std::size_t j = 0; j < BLOCK; ++j)
+          {
+            a[j] += col[j] * x;
+            b[j] += col[j] * y;
+          }
+        }
+        std::copy_n(a, BLOCK, out1 + start);
+        std::copy_n(b, BLOCK, out2 + start);
+      }
+    }
   }
 
   OPENDIA_SIMD_CLONES void WhitenedNetwork::embed(const Transposed& t, const float* z, double* h, double* act, double* u) const
@@ -290,12 +317,29 @@ namespace OpenMS::OpenDIA
 
 #pragma omp parallel num_threads(threads)
     {
-      std::vector<double> scratch(hidden_ + embed_);
+      std::vector<double> scratch(2 * (hidden_ + embed_));
+      const double* c1 = w2 - hidden_;
+      const double* c2 = w2 + embed_ * hidden_;
 #pragma omp for schedule(static)
-      for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
+      for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); r += 2)
       {
         double* a = gradient ? act.data() + r * hidden_ : scratch.data();
-        embed(t, row(static_cast<std::size_t>(r)), embedding(static_cast<std::size_t>(r)), a, scratch.data() + hidden_);
+        double* u = scratch.data() + 2 * hidden_;
+        if (hidden_ % 16 != 0 || embed_ % 16 != 0 || static_cast<std::size_t>(r + 1) == n)
+        {
+          embed(t, row(r), embedding(r), a, u);
+          if (static_cast<std::size_t>(r + 1) < n) embed(t, row(r + 1), embedding(r + 1), a + hidden_, u);
+          continue;
+        }
+        densePair(row(r), row(r + 1), dimension_, t.w1.data(), c1, hidden_, a, a + hidden_);
+        for (std::size_t j = 0; j < 2 * hidden_; ++j) a[j] = a[j] > 0.0 ? a[j] : 0.0;
+        densePair(a, a + hidden_, hidden_, t.w2.data(), c2, embed_, u, u + embed_);
+        for (std::size_t l = 0; l < 2; ++l)
+        {
+          double* h = embedding(r + l);
+          std::copy_n(row(r + l), dimension_, h);
+          for (std::size_t j = 0; j < embed_; ++j) h[dimension_ + j] = std::tanh(u[l * embed_ + j]);
+        }
       }
     }
 
@@ -320,36 +364,38 @@ namespace OpenMS::OpenDIA
 
     // Back-propagate per chunk of rows into its own buffer, then sum the chunks in order.
     const std::size_t chunks = (n + CHUNK - 1) / CHUNK, size = parameters_.size();
-    std::vector<double> partial(chunks * size, 0.0);
+    // A single worker can reduce each chunk immediately, in the same order as the parallel reduction.
+    // Reuse its buffer across chunks instead of allocating one full parameter vector per chunk.
+    const bool serial = threads == 1;
+    std::vector<double> partial((serial ? 1 : chunks) * size, 0.0);
+    gradient->assign(size, 0.0);
 #pragma omp parallel for num_threads(threads) schedule(static)
     for (std::ptrdiff_t ch = 0; ch < static_cast<std::ptrdiff_t>(chunks); ++ch)
     {
-      double* g = partial.data() + ch * size;
+      double* g = partial.data() + (serial ? 0 : ch * size);
+      if (serial) std::fill_n(g, size, 0.0);
       double* g_w1 = g;
       double* g_c1 = g_w1 + hidden_ * dimension_;
       double* g_w2 = g_c1 + hidden_;
       double* g_c2 = g_w2 + embed_ * hidden_;
-      std::vector<double> gu2(embed_), ga(hidden_), zd(dimension_);
+      // Small networks use only the local array. Larger user-selected widths retain the dynamic path.
+      double local[64];
+      std::vector<double> storage;
+      if (hidden_ > 64) storage.resize(hidden_);
+      double* const ga = hidden_ <= 64 ? local : storage.data();
       for (std::size_t r = ch * CHUNK; r < std::min(n, (ch + 1) * CHUNK); ++r)
       {
-        const float* zf = row(r);
-        for (std::size_t i = 0; i < dimension_; ++i) zd[i] = zf[i];
-        const double* z = zd.data();
         const double* hr = embedding(r);
         const double* a = act.data() + r * hidden_;
-        for (std::size_t e = 0; e < embed_; ++e)
-        {
-          const double t = hr[dimension_ + e];
-          gu2[e] = coef[r] * w[dimension_ + e] * (1.0 - t * t);
-          g_c2[e] += gu2[e];
-        }
-        std::fill(ga.begin(), ga.end(), 0.0);
+        std::fill_n(ga, hidden_, 0.0);
         // Element-wise in j (each element keeps its order over e and r); restrict lets the compiler vectorise.
-        double* __restrict const gap = ga.data();
+        double* __restrict const gap = ga;
         const double* __restrict const ap = a;
         for (std::size_t e = 0; e < embed_; ++e)
         {
-          const double ge = gu2[e];
+          const double t = hr[dimension_ + e];
+          const double ge = coef[r] * w[dimension_ + e] * (1.0 - t * t);
+          g_c2[e] += ge;
           if (ge == 0.0) continue;
           double* __restrict const gw = g_w2 + e * hidden_;
           const double* __restrict const we = w2 + e * hidden_;
@@ -365,11 +411,13 @@ namespace OpenMS::OpenDIA
           g_c1[j] += ga[j];
           double* __restrict const gw = g_w1 + j * dimension_;
           const double gj = ga[j];
-          for (std::size_t i = 0; i < dimension_; ++i) gw[i] += gj * z[i];
+          for (std::size_t i = 0; i < dimension_; ++i) gw[i] += gj * hr[i];  // The embedding starts with the input row.
         }
       }
+      if (serial)
+        for (std::size_t p = 0; p < size; ++p) (*gradient)[p] += g[p];
     }
-    gradient->assign(size, 0.0);
+    if (serial) return obj;
     for (std::size_t ch = 0; ch < chunks; ++ch)
       for (std::size_t p = 0; p < size; ++p) (*gradient)[p] += partial[ch * size + p];
     return obj;

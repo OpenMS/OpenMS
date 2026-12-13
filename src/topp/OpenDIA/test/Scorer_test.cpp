@@ -113,6 +113,29 @@ int main()
     }
     check(same, "transposed forward pass bit-identical");
 
+    // Pairing straddles the positive/negative split and leaves an odd final row. Compare both paths
+    // to scalar embeddings, and reduce multiple gradient chunks in serial and with three workers.
+    for (std::size_t hidden : {64, 80, 65})
+    {
+      WhitenedNetwork m(49, hidden, 16, 51);
+      std::vector<float> input(101 * 49);
+      for (float& x : input) x = nd(rng);
+      std::vector<const float*> p, n;
+      std::vector<double> hp(33 * m.outputs()), hn(68 * m.outputs());
+      for (std::size_t r = 0; r < 101; ++r)
+      {
+        const auto* x = input.data() + r * 49;
+        (r < 33 ? p : n).push_back(x);
+        m.embed(x, r < 33 ? hp.data() + r * m.outputs() : hn.data() + (r - 33) * m.outputs());
+      }
+      double expected = 0.0;
+      WhitenedNetwork::readout(hp, hn, m.outputs(), 1e-2, expected);
+      std::vector<double> serial, parallel;
+      check(m.objective(p, n, 1e-2, nullptr, 1) == expected, "paired validation and scalar objective differ");
+      check(m.objective(p, n, 1e-2, &serial, 1) == expected, "paired training and scalar objective differ");
+      check(m.objective(p, n, 1e-2, &parallel, 3) == expected && serial == parallel, "gradient chunk reuse changed the result");
+    }
+
     // The readout (decoy covariance) does not depend on the thread count, also above the parallel threshold.
     {
       const std::size_t k = 21, rows_n = 5003;
