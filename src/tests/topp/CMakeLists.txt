@@ -3107,6 +3107,18 @@ if(NOT DISABLE_OPENSWATH)
   set(OPENSWATH_SHARED_INFERENCE_OSW ${OPENMS_HOST_DIRECTORY}/src/tests/class_tests/openms/data/PyProphet_inference_test.osw)
   set(OPENSWATH_SHARED_PERCOLATOR_OSWPQ ${OPENMS_HOST_DIRECTORY}/src/tests/class_tests/openms/data/OpenSwathWorkflow_tworuns_1_17.output.oswpq)
 
+  # Invalid settings must leave an existing output intact, even for peptidoform-only inference.
+  set(existing_osw ${OPENMS_HOST_DIRECTORY}/src/tests/class_tests/openms/data/OSWFile_test.osw)
+  set(invalid_adj_out ${TESTS_TEMP_DIR}/OpenSwathInfer_invalid_adj.osw)
+  add_test("TOPP_OpenSwathInfer_invalid_adj_prepare" ${CMAKE_COMMAND} -E copy ${existing_osw} ${invalid_adj_out})
+  add_test("TOPP_OpenSwathInfer_invalid_adj" ${TOPP_BIN_PATH}/OpenSwathInfer -test
+    -in ${OPENSWATH_SHARED_INFERENCE_OSW} -out ${invalid_adj_out}
+    -peptidoform:run true -peptide:global false -protein:global false -error_estimation:lfdr_adj nan)
+  set_tests_properties("TOPP_OpenSwathInfer_invalid_adj" PROPERTIES DEPENDS "TOPP_OpenSwathInfer_invalid_adj_prepare"
+    PASS_REGULAR_EXPRESSION "error_estimation:lfdr_adj must be finite and positive")
+  add_test("TOPP_OpenSwathInfer_invalid_adj_output" ${CMAKE_COMMAND} -E compare_files ${existing_osw} ${invalid_adj_out})
+  set_tests_properties("TOPP_OpenSwathInfer_invalid_adj_output" PROPERTIES DEPENDS "TOPP_OpenSwathInfer_invalid_adj")
+
   add_test("TOPP_OpenSwathInfer_1_prepare" ${CMAKE_COMMAND} -E copy_if_different ${OPENSWATH_SHARED_INFERENCE_OSW} ${TESTS_TEMP_DIR}/OpenSwathInfer_1_input.osw)
   add_test("TOPP_OpenSwathInfer_1" ${TOPP_BIN_PATH}/OpenSwathInfer -test -in ${TESTS_TEMP_DIR}/OpenSwathInfer_1_input.osw
     -peptidoform:run true
