@@ -34,58 +34,61 @@ namespace OpenMS::Math
       init_param_ = param;
     }
 
-    struct GaussFunctor
+    namespace // anonymous namespace to prevent name clashes across translation units (cf. #5632)
     {
-      int inputs() const { return m_inputs; }
-      int values() const { return m_values; }
-
-      GaussFunctor(int dimensions, const std::vector<DPosition<2> >* data)
-      : m_inputs(dimensions), 
-        m_values(static_cast<int>(data->size())),
-        m_data(data)
-      {}
-
-      int operator()(const Eigen::VectorXd &x, Eigen::VectorXd &fvec) const
+      struct GaussFunctor
       {
-        const double A = x(0);
-        const double x0 = x(1);
-        const double sig = x(2);
-        const double sig2 = 2 * sig * sig;
+        int inputs() const { return m_inputs; }
+        int values() const { return m_values; }
 
-        for (int i = 0; i < m_values; ++i)
+        GaussFunctor(int dimensions, const std::vector<DPosition<2> >* data)
+        : m_inputs(dimensions), 
+          m_values(static_cast<int>(data->size())),
+          m_data(data)
+        {}
+
+        int operator()(const Eigen::VectorXd &x, Eigen::VectorXd &fvec) const
         {
-          const DPosition<2>& point = (*m_data)[i];
-          const double xd = point.getX() - x0;
-          fvec(i) = A * std::exp(- xd * xd / sig2) - point.getY();
+          const double A = x(0);
+          const double x0 = x(1);
+          const double sig = x(2);
+          const double sig2 = 2 * sig * sig;
+
+          for (int i = 0; i < m_values; ++i)
+          {
+            const DPosition<2>& point = (*m_data)[i];
+            const double xd = point.getX() - x0;
+            fvec(i) = A * std::exp(- xd * xd / sig2) - point.getY();
+          }
+
+          return 0;
+        }
+        // compute Jacobian matrix for the different parameters
+        int df(const Eigen::VectorXd &x, Eigen::MatrixXd &J) const
+        {
+          const double A = x(0);
+          const double x0 = x(1);
+          const double sig = x(2);
+          const double sig2 = 2 * sig * sig;
+          const double sig3 = 2 * sig2 * sig;
+
+          for (int i = 0; i < m_values; ++i)
+          {
+            const double the_x = (*m_data)[i].getX();
+            const double xd = (the_x - x0);
+            const double xd2 = xd*xd;
+            double j0 = std::exp(-1.0 * xd2 / sig2);
+            J(i,0) = j0;
+            J(i,1) = (A * j0 * (-(-2 * the_x + 2.0 * x0) / sig2));
+            J(i,2) = (A * j0 * (xd2 / sig3));
+          }
+          return 0;
         }
 
-        return 0;
-      }
-      // compute Jacobian matrix for the different parameters
-      int df(const Eigen::VectorXd &x, Eigen::MatrixXd &J) const
-      {
-        const double A = x(0);
-        const double x0 = x(1);
-        const double sig = x(2);
-        const double sig2 = 2 * sig * sig;
-        const double sig3 = 2 * sig2 * sig;
-
-        for (int i = 0; i < m_values; ++i)
-        {
-          const double the_x = (*m_data)[i].getX();
-          const double xd = (the_x - x0);
-          const double xd2 = xd*xd;
-          double j0 = std::exp(-1.0 * xd2 / sig2);
-          J(i,0) = j0;
-          J(i,1) = (A * j0 * (-(-2 * the_x + 2.0 * x0) / sig2));
-          J(i,2) = (A * j0 * (xd2 / sig3));
-        }
-        return 0;
-      }
-
-      const int m_inputs, m_values;
-      const std::vector<DPosition<2> >* m_data;
-    };
+        const int m_inputs, m_values;
+        const std::vector<DPosition<2> >* m_data;
+      };
+    }
 
     GaussFitter::GaussFitResult GaussFitter::fit(vector<DPosition<2> > & input) const
     {
