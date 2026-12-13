@@ -835,17 +835,14 @@ namespace OpenMS::OpenDIA
     return anchors;
   }
 
-  std::pair<std::vector<SearchCandidate>, std::vector<std::uint32_t>> RunAnalysis::search_(const std::string& path, const CalibrationRT& cal,
-                                                                                           const std::vector<double>& rt_correction,
-                                                                                           double rt_tolerance_s, const Log& say,
-                                                                                           bool normalized_coelution, std::string_view pass,
-                                                                                           std::size_t max_fragments, const std::vector<double>* fixed_rt,
-                                                                                           bool ms1, const std::vector<double>& rt_window)
+  void RunAnalysis::search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
+                            double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
+                            bool normalized_coelution, std::string_view pass, std::size_t max_fragments,
+                            const std::vector<double>* fixed_rt, bool ms1, const std::vector<double>& rt_window)
   {
     auto& lib = library_;
     const auto t_search = std::chrono::steady_clock::now();
-    std::vector<std::uint32_t> search_to_library;
-    std::vector<SearchCandidate> candidates;
+    std::size_t count = 0;
     std::string search_io;
     {
       SearchOptions so;
@@ -861,25 +858,26 @@ namespace OpenMS::OpenDIA
       so.ms1_evidence = ms1;
       so.ms1_tolerance_ppm = cal.ms1Tolerance();
       so.ms1_offset_ppm = cal.ms1Offset();
-      // Candidates are kept in memory.
+      // Only the second survey stage uses per-fragment, mobility and MS1 evidence.
+      so.fragment_evidence = ms1;
       const auto t_q = std::chrono::steady_clock::now();
       SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt, options_.threads, rt_window);
       const double queries_s = seconds(t_q);
       const std::size_t query_count = search_library.fragment_mz.size();
       const auto t_c = std::chrono::steady_clock::now();
-      StreamSearch search(std::move(search_library), so);
+      StreamSearch search(std::move(search_library), so, [&](std::uint32_t pi, std::span<const SearchCandidate> peaks)
+      {
+        count += peaks.size();
+        consume(pi, peaks);
+      });
       search_io = " queries=" + std::to_string(query_count) + " queries_s=" + std::to_string(queries_s) + " construct_s=" + std::to_string(seconds(t_c));
       search_io += readSpectra(path, search, so.ms1_evidence ? std::vector<Int>{1, 2} : std::vector<Int>{2}, cache_.get());
       const auto t_finish = std::chrono::steady_clock::now();
       search.finish();
       search_io += " finish_s=" + std::to_string(seconds(t_finish)) + search.timing();
-      candidates = search.takeCandidates();
-      search_to_library.resize(search.precursorCount());
-      for (std::size_t p = 0; p < search.precursorCount(); ++p) search_to_library[p] = search.precursorKey(p);
     }
-    say("Search: pass=" + std::string(pass) + " candidates=" + std::to_string(candidates.size()) + " seconds=" +
+    say("Search: pass=" + std::string(pass) + " candidates=" + std::to_string(count) + " seconds=" +
         std::to_string(seconds(t_search)) + search_io);
-    return {std::move(candidates), std::move(search_to_library)};
   }
 
   RunAnalysis::Survey RunAnalysis::survey(const std::string& path)
@@ -900,24 +898,28 @@ namespace OpenMS::OpenDIA
     openCache_(say);
     calibrate_(path, result, say, t_run);
     // Stage 1: the first fragments of each precursor in the calibrated RT tolerance.
-    const auto [candidates, search_to_library] =
-      search_(path, result.calibration, {}, result.calibration.tolerance_s, say, options_.survey_normalized_coelution, "survey",
-              options_.survey_stage1_fragments);
     Survey survey;
     const std::size_t np = library_.precursors.size();
-    SearchCandidate none;
+    SearchPeak none;
     none.precursor = UINT32_MAX;
     survey.coelution.assign(np, 0.0);
     survey.best.assign(np, none);
-    survey.stage2.assign(np, none);
     survey.rt_tolerance_s = result.calibration.tolerance_s;
-    for (const auto& c : candidates)
+    const auto keep_best = [&](std::uint32_t i, std::span<const SearchCandidate> peaks)
     {
-      const auto i = search_to_library[c.precursor];
       auto& best = survey.best[i];
-      if (best.precursor == UINT32_MAX || c.coelution > best.coelution) best = c, best.precursor = i;
-      survey.coelution[i] = std::max(survey.coelution[i], c.coelution);
-    }
+      for (const auto& c : peaks)
+      {
+        if (best.precursor == UINT32_MAX || c.coelution > best.coelution)
+        {
+          best = c;
+          best.precursor = i;
+        }
+        survey.coelution[i] = std::max(survey.coelution[i], c.coelution);
+      }
+    };
+    search_(path, result.calibration, {}, survey.rt_tolerance_s, say, keep_best, options_.survey_normalized_coelution,
+            "survey", options_.survey_stage1_fragments);
     // Stage 2: every fragment and the MS1 isotopes, only around the apex of the best stage-1 peak (spectrum cache).
     std::vector<double> apex(np, std::numeric_limits<double>::quiet_NaN());
     for (std::size_t i = 0; i < np; ++i)
@@ -933,26 +935,34 @@ namespace OpenMS::OpenDIA
       std::vector<std::uint32_t> order(pairs);
       std::iota(order.begin(), order.end(), 0u);
       const std::size_t keep = std::min(pairs, options_.survey_stage2_pairs);
-      std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(keep), order.end(),
-                        [&](std::uint32_t a, std::uint32_t b) { return stat[a] != stat[b] ? stat[a] > stat[b] : a < b; });
+      // Only membership is used. Pair index breaks ties, so a partition selects exactly the sorted prefix.
+      if (keep < pairs)
+      {
+        std::nth_element(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(keep), order.end(),
+                         [&](std::uint32_t a, std::uint32_t b) { return stat[a] != stat[b] ? stat[a] > stat[b] : a < b; });
+      }
       std::vector<char> kept(pairs, 0);
       for (std::size_t k = 0; k < keep; ++k) kept[order[k]] = 1;
       for (std::size_t i = 0; i < np; ++i)
         if (!kept[library_.precursors[i].pair]) apex[i] = std::numeric_limits<double>::quiet_NaN();
     }
-    if (std::none_of(apex.begin(), apex.end(), [](double rt) { return std::isfinite(rt); }))
+    survey.stage2_index.assign(np, UINT32_MAX);
+    const auto selected = std::count_if(apex.begin(), apex.end(), [](double rt) { return std::isfinite(rt); });
+    if (selected > 0)
     {
-      survey.calibration_json = std::move(result.calibration_json);
-      survey.log = std::move(result.log);
-      return survey;
-    }
-    const auto [second, second_to_library] =
-      search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, false, "survey2", SIZE_MAX, &apex, true);
-    for (const auto& c : second)
-    {
-      const auto i = second_to_library[c.precursor];
-      auto& near = survey.stage2[i];
-      if (near.precursor == UINT32_MAX || std::abs(c.apex_rt_error_seconds) < std::abs(near.apex_rt_error_seconds)) near = c, near.precursor = i;
+      survey.stage2.reserve(static_cast<std::size_t>(selected));
+      const auto keep_nearest = [&](std::uint32_t i, std::span<const SearchCandidate> peaks)
+      {
+        // Keep the first peak in search order on ties, as for the stage-1 maximum.
+        const auto nearest = std::min_element(peaks.begin(), peaks.end(), [](const auto& a, const auto& b)
+        {
+          return std::abs(a.apex_rt_error_seconds) < std::abs(b.apex_rt_error_seconds);
+        });
+        survey.stage2_index[i] = static_cast<std::uint32_t>(survey.stage2.size());
+        survey.stage2.push_back(*nearest);
+        survey.stage2.back().precursor = i;
+      };
+      search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, keep_nearest, false, "survey2", SIZE_MAX, &apex, true);
     }
     survey.calibration_json = std::move(result.calibration_json);
     survey.log = std::move(result.log);
@@ -1282,27 +1292,41 @@ namespace OpenMS::OpenDIA
     const CalibrationRT& cal = result.calibration;
 
     // 2. Search with the calibrated library (RTs shifted by the per-precursor correction when given).
-    auto [candidates, search_to_library] = search_(path, cal, rt_correction, rt_tolerance_s, say, false, pass, SIZE_MAX, nullptr, false, rt_window);
+    {
+      struct IndexedPeak
+      {
+        std::uint32_t precursor;  // Library index. The peak itself keeps its search index.
+        SearchPeak peak;
+      };
+      std::vector<IndexedPeak> candidates;
+      std::vector<std::uint32_t> pair_support(lib.pairs, 0);
+      const auto collect = [&](std::uint32_t pi, std::span<const SearchCandidate> peaks)
+      {
+        auto& support = pair_support[lib.precursors[pi].pair];
+        for (const auto& c : peaks)
+        {
+          support = std::max(support, c.transition_support);
+          candidates.push_back({pi, c});
+        }
+      };
+      search_(path, cal, rt_correction, rt_tolerance_s, say, collect, false, pass, SIZE_MAX, nullptr, false, rt_window);
 
-    // 3. Population: every candidate of pairs whose best candidate has enough supporting fragments.
-    std::vector<std::uint32_t> pair_support(lib.pairs, 0);
-    for (const auto& c : candidates)
-    {
-      auto& s = pair_support[lib.precursors[search_to_library[c.precursor]].pair];
-      s = std::max(s, c.transition_support);
+      // 3. Population: keep every peak of a supported pair, including its original row number.
+      const auto supported = [&](const IndexedPeak& c)
+      {
+        return pair_support[lib.precursors[c.precursor].pair] >= options_.population_min_support;
+      };
+      result.windows.reserve(static_cast<std::size_t>(std::count_if(candidates.begin(), candidates.end(), supported)));
+      for (std::size_t row = 0; row < candidates.size(); ++row)
+      {
+        const auto& c = candidates[row];
+        if (!supported(c)) continue;
+        auto& w = result.windows.emplace_back();
+        w.precursor = c.precursor;
+        w.candidate = static_cast<std::uint32_t>(row);
+        w.peak = c.peak;
+      }
     }
-    for (std::uint32_t row = 0; row < candidates.size(); ++row)
-    {
-      const auto& c = candidates[row];
-      const std::uint32_t pi = search_to_library[c.precursor];
-      if (pair_support[lib.precursors[pi].pair] < options_.population_min_support) continue;
-      RunWindow w;
-      w.precursor = pi;
-      w.candidate = row;
-      w.peak = c;
-      result.windows.push_back(w);
-    }
-    std::vector<SearchCandidate>().swap(candidates);
     auto& windows = result.windows;
     const std::size_t n = windows.size();
     if (n == 0)
