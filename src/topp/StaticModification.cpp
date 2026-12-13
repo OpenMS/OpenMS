@@ -38,7 +38,8 @@ Given peptide sequences from an idXML file, this TOPP tool applies a set of stat
 modifications to all AA's of a peptide sequences which have a matching origin (i.e. amino acid), and to the C/N-term.
 A terminal modification is only applied if the terminal residue matches its origin (e.g. <em>Lys-loss (Protein C-term K)</em>
 only to peptides ending in K), and a protein-terminal modification only if a peptide evidence of the hit places the peptide
-at that protein terminus (i.e. the residue before/after it is the protein N-/C-terminus).
+at that protein terminus (i.e. the residue before/after it is the protein N-/C-terminus). A peptide that starts right
+after a cleaved initiator methionine (residue before it is the protein's first residue, M) also counts as protein N-terminal.
 The modifications supported are the usual ones from UniMod.
 
 The user can provide modification(s) explicitly, e.g. <em>Carbamidomethyl (C)</em>, or use predefined sets.
@@ -178,8 +179,13 @@ protected:
         // terminal mods only apply if the terminal residue matches their origin and, for protein-terminal mods,
         // if the peptide is located at that protein terminus
         const auto& evidences = hit.getPeptideEvidences();
+        // a peptide right after a cleaved initiator Met (aa_before 'M' at position 0, i.e. start 1) also counts as
+        // protein N-terminal, as in FragmentIndex and ProSE: that is where most protein N-terminal acetylation occurs
         const bool at_protein_nterm = std::any_of(evidences.begin(), evidences.end(),
-          [](const PeptideEvidence& pe) { return pe.getAABefore() == PeptideEvidence::N_TERMINAL_AA; });
+          [](const PeptideEvidence& pe)
+          {
+            return pe.getAABefore() == PeptideEvidence::N_TERMINAL_AA || (pe.getAABefore() == 'M' && pe.getStart() == 1);
+          });
         const bool at_protein_cterm = std::any_of(evidences.begin(), evidences.end(),
           [](const PeptideEvidence& pe) { return pe.getAAAfter() == PeptideEvidence::C_TERMINAL_AA; });
         auto applicableTermMods = [](const std::set<const ResidueModification*>& mods, char terminal_aa, bool at_protein_term)

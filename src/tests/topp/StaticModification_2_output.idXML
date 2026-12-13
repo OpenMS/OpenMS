@@ -20,5 +20,13 @@
 			<PeptideHit score="1.0" sequence="TESTK" charge="2" aa_before="K" aa_after="A" protein_refs="PH_0" >
 			</PeptideHit>
 		</PeptideIdentification>
+		<PeptideIdentification score_type="score" higher_score_better="true" significance_threshold="0.0" MZ="550.0" RT="400.0" >
+			<PeptideHit score="1.0" sequence=".(Acetyl)AMPLER" charge="2" aa_before="M" aa_after="K" start="1" end="6" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="score" higher_score_better="true" significance_threshold="0.0" MZ="600.0" RT="500.0" >
+			<PeptideHit score="1.0" sequence="AMPLEK" charge="2" aa_before="M" aa_after="A" start="7" end="12" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
 	</IdentificationRun>
 </IdXML>

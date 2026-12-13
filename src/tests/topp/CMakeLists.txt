@@ -2000,6 +2000,9 @@ set_tests_properties("TOPP_StaticModification_1_out1" PROPERTIES DEPENDS "TOPP_S
 add_test("TOPP_StaticModification_2" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_2_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_2_output.tmp.idXML -mods "Lys-loss (Protein C-term K)" "Acetyl (Protein N-term)")
 add_test("TOPP_StaticModification_2_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_2_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_2_output.idXML )
 set_tests_properties("TOPP_StaticModification_2_out1" PROPERTIES DEPENDS "TOPP_StaticModification_2")
+add_test("TOPP_StaticModification_3" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_3_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_3_output.tmp.idXML -mods "Gln->pyro-Glu (N-term Q)")
+add_test("TOPP_StaticModification_3_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_3_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_3_output.idXML )
+set_tests_properties("TOPP_StaticModification_3_out1" PROPERTIES DEPENDS "TOPP_StaticModification_3")
 
 # IDFilter tests
 add_test("TOPP_IDFilter_1" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_1_output.tmp.idXML -whitelist:proteins ${DATA_DIR_TOPP}/IDFilter_1_input.fas)

@@ -19,5 +19,13 @@
 			<PeptideHit score="1" sequence="TESTK" charge="2" protein_refs="PH_0" aa_before="K" aa_after="A" >
 			</PeptideHit>
 		</PeptideIdentification>
+		<PeptideIdentification score_type="score" higher_score_better="true" significance_threshold="0" MZ="550" RT="400" >
+			<PeptideHit score="1" sequence="AMPLER" charge="2" protein_refs="PH_0" aa_before="M" aa_after="K" start="1" end="6" >
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="score" higher_score_better="true" significance_threshold="0" MZ="600" RT="500" >
+			<PeptideHit score="1" sequence="AMPLEK" charge="2" protein_refs="PH_0" aa_before="M" aa_after="A" start="7" end="12" >
+			</PeptideHit>
+		</PeptideIdentification>
 	</IdentificationRun>
 </IdXML>
