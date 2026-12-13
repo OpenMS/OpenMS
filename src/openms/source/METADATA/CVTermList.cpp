@@ -51,6 +51,13 @@ namespace OpenMS
 
   void CVTermList::consumeCVTerms(const std::map<std::string, vector<CVTerm> >& cv_term_map)
   {
+    if (&cv_term_map == &cv_terms_)
+    {
+      // consuming our own map: vector::insert must not get iterators into the target vector
+      const std::map<std::string, vector<CVTerm> > copy = cv_term_map;
+      consumeCVTerms(copy);
+      return;
+    }
     for (const auto& [accession, terms] : cv_term_map)
     {
       std::vector<CVTerm>& target = cv_terms_[accession];

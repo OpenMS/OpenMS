@@ -341,6 +341,10 @@ START_SECTION((CVTermListInterface(CVTermListInterface &&rhs) noexcept))
   // moved-from object holds no list
   TEST_EQUAL(cv_term_list2.empty(), true)
   TEST_TRUE(cv_term_list2 == CVTermListInterface())
+
+  // consuming its own map duplicates every term
+  cv_term_list3.consumeCVTerms(cv_term_list3.getCVTerms());
+  TEST_EQUAL(cv_term_list3.getCVTerms().at("my_accession").size(), 2)
 }
 END_SECTION
 

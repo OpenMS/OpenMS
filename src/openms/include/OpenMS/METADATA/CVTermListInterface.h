@@ -77,13 +77,13 @@ namespace OpenMS
     /// merges the given map into the member map, no duplicate checking
     void consumeCVTerms(const std::map<std::string, std::vector<CVTerm> >& cv_term_map);
 
-    /// returns the accession string of the term
+    /// returns all CV terms, keyed by accession
     const std::map<std::string, std::vector<CVTerm> >& getCVTerms() const;
 
     /// adds a CV term
     void addCVTerm(const CVTerm& term);
 
-    /// checks whether the term has a value
+    /// checks whether at least one CV term with the given accession is stored
     bool hasCVTerm(const std::string& accession) const;
 
     bool empty() const;

@@ -176,6 +176,13 @@ START_SECTION((void consumeCVTerms(const std::map<std::string, std::vector<CVTer
   TEST_EQUAL(cv_term_list.getCVTerms().at("acc_b").size(), 1)
   cv_term_list.consumeCVTerms({});
   TEST_EQUAL(cv_term_list.getCVTerms().size(), 2)
+  // consuming its own map duplicates every term
+  cv_term_list.consumeCVTerms(cv_term_list.getCVTerms());
+  TEST_EQUAL(cv_term_list.getCVTerms().size(), 2)
+  TEST_EQUAL(cv_term_list.getCVTerms().at("acc_a").size(), 4)
+  TEST_EQUAL(cv_term_list.getCVTerms().at("acc_a")[2].getValue(), "1.0")
+  TEST_EQUAL(cv_term_list.getCVTerms().at("acc_a")[3].getValue(), "2.0")
+  TEST_EQUAL(cv_term_list.getCVTerms().at("acc_b").size(), 2)
 }
 END_SECTION
 

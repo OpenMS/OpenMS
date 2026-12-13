@@ -122,7 +122,7 @@ namespace OpenMS
     list_().addCVTerm(term);
   }
 
-  /// checks whether the term has a value
+  /// checks whether at least one CV term with the given accession is stored
   bool CVTermListInterface::hasCVTerm(const std::string& accession) const
   {
     return cvt_ptr_ && cvt_ptr_->hasCVTerm(accession);

@@ -80,7 +80,7 @@ public:
     /// inequality operator
     bool operator!=(const CVTermList& cv_term_list) const;
 
-    /// checks whether the term has a value
+    /// checks whether at least one CV term with the given accession is stored
     bool hasCVTerm(const std::string& accession) const;
 
     /// return true if no terms are available
