@@ -36,11 +36,21 @@ namespace OpenMS
       at the cleavage site: d = a + H - loss, v = y - complete side chain, w = z+1 - loss (see
       Residue::getSatelliteLossFormula() and Residue::getVLossFormula()). Residues without such a loss (e.g. Gly, Ala or
       Pro for d and w) or carrying a modification give no peak. A residue-specific terminal modification suppresses
-      d1 at the N terminus or v1/w1 at the C terminus. Longer fragments retain the terminal mass shift.
+      d1 at the N terminus or v1/w1 at the C terminus. Longer fragments retain the terminal mass shift
+      when its composition is known or isotope generation is disabled.
       For Ile and Thr both subtypes are emitted explicitly (da/db and wa/wb). As in mzPAF 1.0.1, 'a' is the
       heavier product. Protein Prospector uses the reverse ordering. The w mass follows z radical minus the
       side-chain loss (see HUPO-PSI/mzPAF issue 22 concerning the hydrogen count). No neutral losses are added
       to satellite ions.
+
+      @note With add_metainfo enabled, the doubly charged wa5 ion is labeled `wa5++`.
+            In isotope mode all members of that cluster are labeled `wa5`. Read the charge from
+            the "Charges" array in either mode. The corresponding mzPAF ion is `wa5^2` before
+            adding any isotope offset.
+
+      @warning Isotope clusters are computed from elemental formulas. A modification specified
+               only by its mass contributes no shift to the isotope peaks. For such modifications
+               use the non-isotope mode to obtain the monoisotopic m/z.
 
       @note The generation of neutral loss peaks is very slow in this class.
       Something similar to the neutral loss precalculation used in TheoreticalSpectrumGeneratorXLMS
