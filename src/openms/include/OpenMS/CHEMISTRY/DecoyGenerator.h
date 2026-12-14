@@ -134,6 +134,7 @@ namespace OpenMS
       // portable shuffle
       Math::RandomShuffler shuffler_;
       UInt64 seed_ = 0;
+      bool shuffler_seeded_ = false; ///< whether shuffler_ is seeded with seed_ (done when it is first used)
 
       // ensures that shuffling same peptide (in different proteins) leads to same decoy
       std::unordered_map<std::string, std::string> td_cache_;

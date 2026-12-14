@@ -187,7 +187,9 @@ DecoyGenerator::DecoyGenerator()
 void DecoyGenerator::setSeed(UInt64 seed)
 {
   seed_ = seed;
-  shuffler_.seed(seed);
+  // Seeding the engine is about as costly as shuffling a short peptide, and callers often create a generator per
+  // peptide and set its seed right away: so the engine is seeded with seed_ only when it is first used.
+  shuffler_seeded_ = false;
 }
 
 AASequence DecoyGenerator::reverseProtein(const AASequence& protein) const
@@ -266,6 +268,11 @@ AASequence DecoyGenerator::shufflePeptides(
   OPENMS_PRECONDITION(!protein.isModified(), "Decoy generation only supports unmodified proteins.");
   if (protein.empty()) return protein;
 
+  if (!shuffler_seeded_)
+  {
+    shuffler_.seed(seed_);
+    shuffler_seeded_ = true;
+  }
   return AASequence::fromString(shuffleDigest_(digestForDecoy_(protein, protease), shuffler_, td_cache_, max_attempts));
 }
 
