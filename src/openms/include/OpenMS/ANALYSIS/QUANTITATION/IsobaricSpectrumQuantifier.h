@@ -105,8 +105,8 @@ public:
       std::vector<double> baseline;       ///< per channel: the baseline B at the reporter m/z (NaN if the spectrum has no baseline array); empty if the spectrum has no S/N
       std::vector<double> uncorrected_sn; ///< per channel: the S/N of the uncorrected intensities; empty if the spectrum has no S/N
       std::vector<double> sn;             ///< per channel: the S/N, isotope-corrected like @p intensities (by its own NNLS: not proportional to them), zero for channels below @p min_reporter_intensity; empty if the spectrum has no S/N
-      double quant_purity = -1.0;      ///< precursor purity of the quantification spectrum; -1: unknown
-      double id_purity = -1.0;         ///< MS1 precursor purity of the MS2 spectrum; -1: unknown (for SPS-MS3: only with @p calculate_id_purity)
+      double quant_purity = -1.0;      ///< precursor purity of the quantification spectrum; -1: unknown (e.g. no survey scan); 0: no precursor signal in the isolation window (only interference, or no signal at all)
+      double id_purity = -1.0;         ///< MS1 precursor purity of the MS2 spectrum; -1, 0: as for @p quant_purity (for SPS-MS3: only with @p calculate_id_purity)
     };
 
     /// Counts and reporter ion statistics of one or more calls of quantify() or quantifyPairs()

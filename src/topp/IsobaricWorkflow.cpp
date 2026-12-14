@@ -172,7 +172,8 @@ using namespace std;
   <B>Reporter ion table.</B> @p out_tsv is a tab-separated table in long format, with one row per quantified spectrum
   (consensus feature) and channel, after the filtering above. Its columns: the spectrum file, the native ID of the
   quantification scan, RT, precursor m/z and charge, the peptidoform credited with the spectrum, its protein
-  accessions, score and score type, the precursor purities, the channel name and m/z, and the reporter values
+  accessions, score and score type, the precursor purities (0: no precursor signal in the isolation window, only
+  interference or nothing; 'NA': unknown, e.g. without a preceding survey scan), the channel name and m/z, and the reporter values
   'intensity_uncorrected' (as extracted), 'intensity' (isotope-corrected, channels below
   @p extraction:min_reporter_intensity zero), 'noise', 'baseline', 'sn_uncorrected', 'sn' (isotope-corrected) and
   'value' (the value of the consensus feature: intensity or S/N, see @p quantification:quant_value, normalized with
@@ -448,8 +449,8 @@ protected:
         ++map_index;
       } // ! channel_iterator
 
-      // add purity information if we could compute it (-1: unknown; 0 is a measurement: no precursor signal in the
-      // isolation window, only interference)
+      // add purity information if we could compute it (-1: unknown, e.g. no survey scan; 0 is a measurement: no
+      // precursor signal in the isolation window, only interference or nothing, as on filtering with min_precursor_purity)
       // TODO we should reuse the faster and more efficient quality field of ConsensusFeature
       if (id_purity >= 0.0)
       {

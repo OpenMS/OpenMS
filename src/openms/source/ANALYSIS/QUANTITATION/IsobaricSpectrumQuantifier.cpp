@@ -259,12 +259,6 @@ namespace OpenMS
       else if (!purity_interpolation_)
       {
         ms1_purity = PrecursorPurity::computeSingleScanPrecursorPurities(id_index, ms1_index, exp, precursor_isotope_deviation_)[0];
-        // an isolation window without any signal holds nothing to measure the purity of: unknown, not 0 (which is
-        // that of a window with only interference)
-        if (!PrecursorPurity::isolationWindowHasSignal(exp[ms1_index], id_spec.getPrecursors()[0], precursor_isotope_deviation_))
-        {
-          ms1_purity = -1.;
-        }
       }
       else
       {
@@ -287,13 +281,6 @@ namespace OpenMS
           }
         } while (next_ms1_spec < exp.size());
         ms1_purity = PrecursorPurity::computeInterpolatedPrecursorPurity(id_index, ms1_index, next_ms1_spec, exp, precursor_isotope_deviation_)[0];
-        // unknown if neither survey scan has signal in the isolation window (see above)
-        const Precursor& precursor = id_spec.getPrecursors()[0];
-        if (!PrecursorPurity::isolationWindowHasSignal(exp[ms1_index], precursor, precursor_isotope_deviation_) &&
-            !PrecursorPurity::isolationWindowHasSignal(exp[next_ms1_spec], precursor, precursor_isotope_deviation_))
-        {
-          ms1_purity = -1.;
-        }
       }
 
       if (has_ms3)

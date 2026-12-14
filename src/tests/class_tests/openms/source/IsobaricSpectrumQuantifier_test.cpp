@@ -23,7 +23,7 @@
 #include <cmath>
 #include <limits>
 #include <sstream>
-#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace OpenMS;
@@ -331,8 +331,9 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     TEST_REAL_SIMILAR(results[0].quant_purity, 0.75)
   }
 
-  // a measured purity of 0 (only interference in the isolation window) and an unknown one (-1: nothing in the window,
-  // nothing to measure), also with the interpolation (unknown only if neither survey scan has signal in the window)
+  // a purity of 0, not unknown (-1), if the isolation window holds no precursor signal: only interference or nothing at
+  // all (as before: e.g. the precursor purity filters of IsobaricChannelExtractor remove such spectra), also with the
+  // interpolation
   {
     const auto survey = [](const std::string& native_id, double rt, const std::vector<Peak1D>& peaks)
     {
@@ -352,17 +353,16 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
       Param p = withoutCorrection(q);
       p.setValue("purity_interpolation", interpolation ? "true" : "false");
       q.setParameters(p);
-      for (const auto& [first, next, expected] : std::vector<std::tuple<std::vector<Peak1D>, std::vector<Peak1D>, double>>{
-             {interference, interference, 0.0}, {empty, empty, -1.0}, {empty, interference, interpolation ? 0.0 : -1.0},
-             {interference, empty, 0.0}})
+      for (const auto& [first, next] : std::vector<std::pair<std::vector<Peak1D>, std::vector<Peak1D>>>{
+             {interference, interference}, {empty, empty}, {empty, interference}, {interference, empty}})
       {
         MSExperiment exp;
         exp.addSpectrum(survey("scan=1", 1.0, first));
         exp.addSpectrum(ms2("scan=2", 2.0, REPORTERS, &tmt6));
         exp.addSpectrum(survey("scan=3", 3.0, next));
         const auto results = q.quantify(exp, {1});
-        TEST_REAL_SIMILAR(results[0].quant_purity, expected)
-        TEST_REAL_SIMILAR(results[0].id_purity, expected)
+        TEST_REAL_SIMILAR(results[0].quant_purity, 0.0)
+        TEST_REAL_SIMILAR(results[0].id_purity, 0.0)
       }
     }
   }
