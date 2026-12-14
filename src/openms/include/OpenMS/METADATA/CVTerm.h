@@ -48,9 +48,7 @@ public:
       Unit(Unit&&) = default;
 
       /// Destructor
-      virtual ~Unit()
-      {
-      }
+      virtual ~Unit() = default;
 
       /// Assignment operator
       Unit& operator=(const Unit&) = default;
@@ -144,7 +142,7 @@ public:
 
     /// checks whether the term has a unit
     bool hasUnit() const;
-    //}
+    //@}
 
 protected:
 
