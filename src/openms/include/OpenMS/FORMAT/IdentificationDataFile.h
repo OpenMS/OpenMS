@@ -140,11 +140,12 @@ public:
 
     Runs are written one after another: beginRun() with a run that holds the settings, sources, databases,
     score definitions, primary score, database sequences and ID counters but no identifications, then add()
-    for each query with its matches (the records of scan()), then endRun(). Inference results can be added
-    at any time. close() writes the manifest and publishes the bundle like store(); a writer destroyed
-    before close() leaves the destination unchanged.
+    for each query with its matches (the records of scan()), in the order of their sources, then endRun().
+    Inference results can be added at any time. close() writes the manifest and publishes the bundle like
+    store(); a writer destroyed before close() leaves the destination unchanged.
 
-    Records are checked as they are added, as IdentificationData::Run::importMatch() checks them; endRun()
+    Records are checked as they are added, as IdentificationData::Run::importIdentification() and
+    importMatch() check them, and so is the order of their sources; endRun()
     reports duplicate IDs, and close() checks the bundle as load() does before publishing it. The ID counters
     of a run are raised above its largest IDs.
 
@@ -162,7 +163,9 @@ public:
     Writer& operator=(const Writer&) = delete;
     /// Starts a run; @p run must not hold identifications. A run that is still open is ended first.
     void beginRun(const IdentificationData::Run& run);
-    /// Adds a query of the current run with its matches, in this order (as scan() reads them back).
+    /// Adds a query of the current run with its matches, in this order (as scan() reads them back). The queries of a
+    /// run come in the order of their sources (QueryRecord::source_id does not decrease), as a bundle stores them;
+    /// records from interleaved sources have to be sorted by source first.
     void add(const QueryRecord& query, const std::vector<MatchRecord>& matches);
     void endRun();
     void addInferenceResult(const IdentificationData::InferenceResult& result);
