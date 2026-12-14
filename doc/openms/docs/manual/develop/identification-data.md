@@ -86,9 +86,9 @@ shared Parquet tables:
 
 | Path | Contents |
 | --- | --- |
-| `manifest.json` | Format and schema version, score column names, run descriptors (UUID, settings, sources, databases, score definitions, metadata descriptors, ID counters) and table slices |
-| `queries.parquet` | Queries of all runs |
-| `matches.parquet` | Matches with one column per score definition (`score_pep`, `score_q_value`, …) |
+| `manifest.json` | Format and schema version, score and typed metadata columns, run descriptors (UUID, settings, sources, databases, score definitions, metadata descriptors, ID counters) and table slices |
+| `queries.parquet` | Queries of all runs, with typed metadata columns (`meta_…`) |
+| `matches.parquet` | Matches with typed metadata columns (`meta_…`) and one column per score definition (`score_pep`, `score_q_value`, …) |
 | `database_sequences.parquet` | Optional database sequences (`database` is the index of a database of the run) |
 | `inputs.parquet`, `proteins.parquet`, `groups.parquet` | Inference provenance, protein hits and groups (members stored inline) |
 
@@ -109,6 +109,19 @@ alias followed by a number, and treats names that differ only in case as the sam
 records the names (`score_columns`, in score schema order), readers locate scores by them, and
 `IdentificationDataFile::inspect` returns them per run. Because equal definitions get equal names,
 DuckDB's `union_by_name` combines the same score across bundles.
+
+Metadata of queries and matches is stored the same way where it is frequent: every name with a string,
+integer or floating-point value of one unit that at least a tenth of the queries (or matches) of the
+dataset have gets a typed column (at most 256, the most frequent), named `meta_` plus the name as for
+scores (`MS:1001975` → `meta_ms_1001975`), ordered by name, and numbered if one name has several types
+or units. A null cell means that the record has no such value. The other entries (lists, rare names)
+are stored in the `metadata` column, a list of entries that refer to the metadata descriptors of their
+run by index. The descriptors of a run list every name, type and unit of its values, typed or not, in
+the order of first occurrence. The manifest describes the typed columns (`metadata_columns`: column,
+name, value type, unit ontology and unit), so `SELECT meta_ms_1001975 FROM
+'x.idparquet/matches.parquet'` reads a value directly. Bundles without typed columns may omit the
+declaration. All tables are written with a Parquet page index (column and offset indexes), with which
+readers such as DuckDB skip pages.
 
 Run UUIDs are random version-4 UUIDs written as 36-character lowercase strings
 (`4ee928b7-e4ed-4925-8899-133a43050310`). Every table that carries them, including
@@ -140,8 +153,9 @@ must be converted to idXML with OpenMS 3.6. OpenMS 3.6 does not read native bund
 `IdentificationDataArrow` gives the matches of an in-memory dataset to columnar code and takes edits
 back. `matchTable()` returns an `arrow::Table` with one row per match and the columns of
 `matches.parquet` (`run_uuid` last, a projection like that of `scan` keeps the key columns). The
-schema metadata describes the table: `openms:score_definitions` and `openms:metadata_descriptors`
-(JSON, as in the manifest; the `metadata` column refers to the descriptors by index),
+schema metadata describes the table: `openms:score_definitions`, `openms:metadata_columns` (the typed
+`meta_` columns) and `openms:metadata_descriptors` (JSON, as in the manifest; the `metadata` column
+refers to the descriptors by index),
 `openms:primary_score` and `openms:revisions` (run UUID → `Run::getRevision()`).
 
 `applyPatch()` takes a table (or a stream of record batches) keyed by `run_uuid` and `match_id`, with

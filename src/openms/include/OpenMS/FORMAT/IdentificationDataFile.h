@@ -16,7 +16,8 @@ namespace OpenMS
 
   One manifest contains configuration and row ranges in shared query/match files.
   Compatible runs share row groups; a run_uuid (or inference_identifier) column records which run (or inference
-  result) owns each row. Scores stay in match rows. Growing inference values use typed tables.
+  result) owns each row. Scores stay in match rows. Frequent scalar metadata of queries and matches has
+  typed columns (meta_<name>), other metadata a generic list. Growing inference values use typed tables.
   Persistent UUIDs and record IDs survive filtering. No revision or freshness policy
   is implicit. Publication rejects an existing destination unless Options::replace_existing
   allows replacing a native bundle; owning load is transactional.

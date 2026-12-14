@@ -221,6 +221,12 @@ void Dictionary::load(const Json& descriptors)
     values_.push_back(std::move(desc));
   }
 }
+const Dictionary::Descriptor* Dictionary::find(const std::string& name, DataValue::DataType type, DataValue::UnitType unit_type, Int32 unit) const
+{
+  for (const auto& d : values_)
+    if (d.name == name && d.type == type && d.unit_type == unit_type && d.unit == unit) return &d;
+  return nullptr;
+}
 const Dictionary::Descriptor& Dictionary::at(UInt32 index) const
 {
   if (index >= values_.size()) invalid("Unknown metadata descriptor ID");
@@ -236,18 +242,14 @@ std::shared_ptr<arrow::DataType> metadataType()
                                                   arrow::field("double_list_bits", arrow::list(arrow::field("item", arrow::uint64(), false)))}),
                                   false));
 }
-Size appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metadata, const Dictionary& dictionary)
+namespace
 {
-  auto& list = static_cast<arrow::ListBuilder&>(builder);
-  auto& entry = *static_cast<arrow::StructBuilder*>(list.value_builder());
-  check(list.Append());
-  Size bytes = 0;
-  for (auto it = metadata.metaBegin(); it != metadata.metaEnd(); ++it)
+  /// Appends one entry of the generic metadata list; returns its payload bytes.
+  Size appendEntry(arrow::StructBuilder& entry, UInt32 descriptor, const DataValue& item)
   {
-    const auto& item = it->second;
-    bytes += 32;
+    Size bytes = 32;
     check(entry.Append());
-    append<arrow::UInt32Builder>(*entry.field_builder(0), dictionary.find(it->first, item));
+    append<arrow::UInt32Builder>(*entry.field_builder(0), descriptor);
     const int active = item.valueType() == DataValue::EMPTY_VALUE ? 0 : static_cast<int>(item.valueType()) + 1;
     for (int field = 1; field < 7; ++field)
     {
@@ -305,11 +307,112 @@ Size appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metad
           invalid("Unsupported metadata value type");
       }
     }
+    return bytes;
+  }
+  /// Appends a value to a typed metadata column; returns its payload bytes.
+  Size appendTyped(arrow::ArrayBuilder& builder, const DataValue& item)
+  {
+    switch (item.valueType())
+    {
+      case DataValue::STRING_VALUE: {
+        const auto text = static_cast<std::string>(item);
+        appendText(builder, text);
+        return 32 + text.size();
+      }
+      case DataValue::INT_VALUE:
+        append<arrow::Int64Builder>(builder, static_cast<int64_t>(item));
+        return 32;
+      case DataValue::DOUBLE_VALUE:
+        append<arrow::DoubleBuilder>(builder, static_cast<double>(item));
+        return 32;
+      default:
+        invalid("Unsupported typed metadata value");
+    }
+  }
+  bool scalar(DataValue::DataType type)
+  { return type == DataValue::STRING_VALUE || type == DataValue::INT_VALUE || type == DataValue::DOUBLE_VALUE; }
+  std::shared_ptr<arrow::DataType> scalarType(DataValue::DataType type)
+  {
+    switch (type)
+    {
+      case DataValue::STRING_VALUE:
+        return arrow::utf8();
+      case DataValue::INT_VALUE:
+        return arrow::int64();
+      case DataValue::DOUBLE_VALUE:
+        return arrow::float64();
+      default:
+        invalid("Typed metadata columns hold strings, integers or floating-point values");
+    }
+  }
+  /// A metadata integer as the model holds it.
+  long long metadataInteger(int64_t value)
+  {
+    if (value < std::numeric_limits<SignedSize>::min() || value > std::numeric_limits<SignedSize>::max())
+      invalid("Metadata integer exceeds platform range");
+    return static_cast<long long>(value);
+  }
+} // namespace
+Size appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metadata, const Dictionary& dictionary)
+{
+  auto& list = static_cast<arrow::ListBuilder&>(builder);
+  auto& entry = *static_cast<arrow::StructBuilder*>(list.value_builder());
+  check(list.Append());
+  Size bytes = 0;
+  for (auto it = metadata.metaBegin(); it != metadata.metaEnd(); ++it)
+    bytes += appendEntry(entry, dictionary.find(it->first, it->second), it->second);
+  return bytes;
+}
+MetadataWriter::MetadataWriter(arrow::ArrayBuilder& list, std::vector<arrow::ArrayBuilder*> typed, const MetadataColumns& columns, Dictionary& dictionary):
+    list_(&list),
+    typed_(std::move(typed)),
+    columns_(&columns),
+    dictionary_(&dictionary),
+    slots_(typed_.size(), nullptr),
+    listed_(typed_.size(), 0)
+{
+  if (typed_.size() != columns.size()) invalid("Typed metadata builders do not match their columns");
+}
+Size MetadataWriter::append(const MetaInfoInterface& metadata)
+{
+  auto& list = static_cast<arrow::ListBuilder&>(*list_);
+  auto& entry = *static_cast<arrow::StructBuilder*>(list.value_builder());
+  check(list.Append());
+  Size bytes = 0;
+  for (auto it = metadata.metaBegin(); it != metadata.metaEnd(); ++it)
+  {
+    const Size column = columns_->find(it->first, it->second);
+    if (column == MetadataColumns::npos)
+    {
+      bytes += appendEntry(entry, dictionary_->add(it->first, it->second), it->second);
+      continue;
+    }
+    slots_[column] = &it->second;
+    // The dictionary lists every descriptor of the run in the order of first occurrence (see MetadataColumns).
+    if (! listed_[column])
+    {
+      dictionary_->add(it->first, it->second);
+      listed_[column] = 1;
+    }
+  }
+  for (Size column = 0; column < typed_.size(); ++column)
+  {
+    if (! slots_[column])
+    {
+      check(typed_[column]->AppendNull());
+      continue;
+    }
+    bytes += appendTyped(*typed_[column], *slots_[column]);
+    slots_[column] = nullptr;
   }
   return bytes;
 }
-MetadataReader::MetadataReader(const arrow::Array& array): list_(&static_cast<const arrow::ListArray&>(array))
+MetadataReader::MetadataReader(const arrow::Array& list, std::vector<const arrow::Array*> typed, const MetadataColumns* columns):
+    list_(&static_cast<const arrow::ListArray&>(list)),
+    typed_(std::move(typed)),
+    columns_(columns)
 {
+  if (typed_.size() != (columns_ ? columns_->size() : 0)) invalid("Typed metadata arrays do not match their columns");
   const auto& entries = static_cast<const arrow::StructArray&>(*list_->values());
   for (int f = 0; f < 7; ++f)
     fields_[f] = entries.field(f).get();
@@ -321,11 +424,14 @@ Size MetadataReader::read(int64_t row, MetaInfoInterface& metadata, const Dictio
   if (list_->IsNull(row)) invalid("Null metadata list");
   const auto& entries = *list_->values();
   const int64_t first = list_->value_offset(row), end = first + list_->value_length(row);
-  if (first == end) return 0;
+  Size count = static_cast<Size>(end - first);
+  for (const auto* typed : typed_)
+    count += typed && ! typed->IsNull(row);
+  if (! count) return 0;
   // Entries are collected with room for exactly these entries, then moved: values set one by one into a
   // container without that room would leave it with spare capacity.
   MetaInfoInterface values;
-  values.reserveMetaValues(static_cast<Size>(end - first));
+  values.reserveMetaValues(count);
   Size bytes = 0;
   for (int64_t i = first; i < end; ++i)
   {
@@ -345,13 +451,9 @@ Size MetadataReader::read(int64_t row, MetaInfoInterface& metadata, const Dictio
         item = std::move(value);
         break;
       }
-      case DataValue::INT_VALUE: {
-        int64_t v = number<arrow::Int64Array>(*fields_[2], i);
-        if (v < std::numeric_limits<SignedSize>::min() || v > std::numeric_limits<SignedSize>::max())
-          invalid("Metadata integer exceeds platform range");
-        item = static_cast<long long>(v);
+      case DataValue::INT_VALUE:
+        item = metadataInteger(number<arrow::Int64Array>(*fields_[2], i));
         break;
-      }
       case DataValue::DOUBLE_VALUE:
         item = std::bit_cast<double>(number<arrow::UInt64Array>(*fields_[3], i));
         break;
@@ -392,6 +494,36 @@ Size MetadataReader::read(int64_t row, MetaInfoInterface& metadata, const Dictio
         break;
       default:
         invalid("Unsupported metadata value type");
+    }
+    item.setUnitType(descriptor.unit_type);
+    item.setUnit(descriptor.unit);
+    values.setMetaValue(descriptor.registry_index, item);
+  }
+  for (Size column = 0; column < typed_.size(); ++column)
+  {
+    const auto* typed = typed_[column];
+    if (! typed || typed->IsNull(row)) continue;
+    if (! columns_->resolved(column)) invalid("A typed metadata value has no descriptor in the metadata descriptors of its run");
+    const auto& descriptor = columns_->descriptor(column);
+    if (values.metaValueExists(descriptor.registry_index)) invalid("Duplicate metadata name in record");
+    bytes += 32;
+    DataValue item;
+    switch (descriptor.type)
+    {
+      case DataValue::STRING_VALUE: {
+        auto value = text(*typed, row);
+        bytes += value.size();
+        item = std::move(value);
+        break;
+      }
+      case DataValue::INT_VALUE:
+        item = metadataInteger(number<arrow::Int64Array>(*typed, row));
+        break;
+      case DataValue::DOUBLE_VALUE:
+        item = number<arrow::DoubleArray>(*typed, row);
+        break;
+      default:
+        invalid("Unsupported typed metadata value");
     }
     item.setUnitType(descriptor.unit_type);
     item.setUnit(descriptor.unit);
@@ -615,6 +747,135 @@ std::vector<std::string> scoreColumns(const std::vector<ID::ScoreDefinition>& sc
   return names;
 }
 
+void MetadataColumns::count(const MetaInfoInterface& metadata)
+{
+  ++records_;
+  for (auto entry = metadata.metaBegin(); entry != metadata.metaEnd(); ++entry)
+  {
+    const auto& item = entry->second;
+    if (scalar(item.valueType())) ++counts_[Key {entry->first, item.valueType(), item.getUnitType(), item.getUnit()}];
+  }
+}
+void MetadataColumns::choose()
+{
+  constexpr Size max_columns = 256;
+  std::vector<std::pair<Size, Key>> frequent;
+  for (const auto& [key, count] : counts_)
+    if (count >= (records_ + 9) / 10) frequent.emplace_back(count, key);
+  // the most frequent; equally frequent ones in key order
+  std::stable_sort(frequent.begin(), frequent.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  if (frequent.size() > max_columns) frequent.resize(max_columns);
+  columns_.clear();
+  for (const auto& [count, key] : frequent)
+  {
+    const auto& [index, type, unit_type, unit] = key;
+    Column column;
+    column.descriptor = {MetaInfoInterface::metaRegistry().getName(index), static_cast<DataValue::DataType>(type),
+                         static_cast<DataValue::UnitType>(unit_type), unit, index};
+    column.resolved = true;
+    validateText(column.descriptor.name);
+    columns_.push_back(std::move(column));
+  }
+  std::sort(columns_.begin(), columns_.end(), [](const Column& a, const Column& b) {
+    const auto& x = a.descriptor;
+    const auto& y = b.descriptor;
+    return std::tie(x.name, x.type, x.unit_type, x.unit) < std::tie(y.name, y.type, y.unit_type, y.unit);
+  });
+  // Named as score columns; a name shared by several types or units is numbered.
+  std::set<std::string> used;
+  for (auto& column : columns_)
+  {
+    const auto word = columnWord(column.descriptor.name);
+    const std::string name = word.empty() ? "meta" : "meta_" + word;
+    column.name = name;
+    for (Size suffix = 2; ! used.insert(column.name).second; ++suffix)
+      column.name = name + "_" + std::to_string(suffix);
+  }
+  counts_.clear();
+  records_ = 0;
+  index_();
+}
+Json MetadataColumns::toJson() const
+{
+  Json out = Json::array();
+  for (const auto& column : columns_)
+  {
+    const auto& d = column.descriptor;
+    out.push_back({{"column", column.name}, {"name", d.name}, {"type", d.type}, {"unit_type", d.unit_type}, {"unit", d.unit}});
+  }
+  return out;
+}
+void MetadataColumns::load(const Json& columns)
+{
+  if (! columns.is_array()) invalid("Typed metadata columns must be an array");
+  columns_.clear();
+  for (const auto& entry : columns)
+  {
+    Column column;
+    column.name = entry.at("column").get<std::string>();
+    auto& d = column.descriptor;
+    d.name = entry.at("name").get<std::string>();
+    validateText(column.name);
+    validateText(d.name);
+    if (column.name.empty()) invalid("Empty typed metadata column name");
+    const auto type = integer<unsigned>(entry.at("type"));
+    const auto unit_type = integer<unsigned>(entry.at("unit_type"));
+    if (type >= DataValue::SIZE_OF_DATATYPE || ! scalar(static_cast<DataValue::DataType>(type)) || unit_type > DataValue::OTHER)
+      invalid("Typed metadata columns hold strings, integers or floating-point values of a known unit ontology");
+    d.type = static_cast<DataValue::DataType>(type);
+    d.unit_type = static_cast<DataValue::UnitType>(unit_type);
+    d.unit = integer<Int32>(entry.at("unit"));
+    columns_.push_back(std::move(column));
+  }
+  // Descriptors (name, type and unit) are unique, so no record can hold two columns of one descriptor.
+  std::vector<std::tuple<std::string, unsigned, unsigned, Int32>> keys;
+  for (const auto& column : columns_)
+    keys.emplace_back(column.descriptor.name, column.descriptor.type, column.descriptor.unit_type, column.descriptor.unit);
+  std::sort(keys.begin(), keys.end());
+  if (std::adjacent_find(keys.begin(), keys.end()) != keys.end()) invalid("Duplicate typed metadata column descriptor");
+  index_();
+}
+MetadataColumns MetadataColumns::resolve(const Dictionary& run) const
+{
+  MetadataColumns resolved = *this;
+  for (auto& column : resolved.columns_)
+  {
+    auto& d = column.descriptor;
+    const auto* listed = run.find(d.name, d.type, d.unit_type, d.unit);
+    column.resolved = listed != nullptr;
+    d.registry_index = listed ? listed->registry_index : 0;
+  }
+  resolved.index_();
+  return resolved;
+}
+void MetadataColumns::index_()
+{
+  index_entries_.clear();
+  for (Size column = 0; column < columns_.size(); ++column)
+  {
+    if (! columns_[column].resolved) continue;
+    const auto& d = columns_[column].descriptor;
+    index_entries_.emplace_back(Key {d.registry_index, d.type, d.unit_type, d.unit}, column);
+  }
+  std::sort(index_entries_.begin(), index_entries_.end());
+  for (Size i = 1; i < index_entries_.size(); ++i)
+    if (index_entries_[i].first == index_entries_[i - 1].first) invalid("Duplicate typed metadata column descriptor");
+}
+Size MetadataColumns::find(UInt registry_index, const DataValue& value) const
+{
+  if (index_entries_.empty()) return npos;
+  const Key key {registry_index, value.valueType(), value.getUnitType(), value.getUnit()};
+  const auto found = std::lower_bound(index_entries_.begin(), index_entries_.end(), key, [](const auto& entry, const Key& k) { return entry.first < k; });
+  return found != index_entries_.end() && found->first == key ? found->second : npos;
+}
+std::vector<std::shared_ptr<arrow::Field>> MetadataColumns::fields() const
+{
+  std::vector<std::shared_ptr<arrow::Field>> fields;
+  for (const auto& column : columns_)
+    fields.push_back(arrow::field(column.name, scalarType(column.descriptor.type)));
+  return fields;
+}
+
 TableWriter::TableWriter(const std::filesystem::path& path, std::shared_ptr<arrow::Schema> schema, const Options& options):
     schema_(std::move(schema)),
     options_(options)
@@ -632,6 +893,8 @@ TableWriter::TableWriter(const std::filesystem::path& path, std::shared_ptr<arro
   sink_ = value(arrow::io::FileOutputStream::Open(from_path(path)));
   parquet::WriterProperties::Builder properties_builder;
   properties_builder.compression(parquet::Compression::ZSTD);
+  // Column and offset indexes let readers such as DuckDB skip pages, e.g. of other runs or out-of-range scores.
+  properties_builder.enable_write_page_index();
   properties_builder.max_row_group_length(static_cast<int64_t>(options_.row_group_rows));
   // Floating-point dictionary equality can collapse -0/+0. Plain encoding keeps the
   // original bits while finite analytical columns remain directly queryable doubles.
@@ -903,4 +1166,18 @@ const arrow::Array& TableReader::column(const std::string& name) const
 }
 bool TableReader::hasColumn(const std::string& name) const
 { return batch_ && batch_->schema()->GetFieldIndex(name) >= 0; }
+Size BoundMetadata::read(const TableReader& reader, MetaInfoInterface& metadata, const Dictionary& dictionary)
+{
+  if (! reader.hasColumn(column_)) return 0;
+  if (batch_ != reader.batch())
+  {
+    std::vector<const arrow::Array*> typed;
+    if (typed_)
+      for (Size i = 0; i < typed_->size(); ++i)
+        typed.push_back(reader.hasColumn(column_ + 1 + i) ? &reader.column(column_ + 1 + i) : nullptr);
+    reader_ = MetadataReader(reader.column(column_), std::move(typed), typed_);
+    batch_ = reader.batch();
+  }
+  return reader_.read(reader.row(), metadata, dictionary);
+}
 } // namespace OpenMS::Internal::IdentificationDataIO

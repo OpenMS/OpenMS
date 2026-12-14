@@ -141,6 +141,28 @@ namespace
     bool replace_ = false;
     bool published_ = false;
   };
+  /// Columns of queries.parquet before the typed metadata columns.
+  constexpr Size QUERY_FIXED_COLUMNS = 7;
+  /// The columns of queries.parquet: fixed columns, then typed metadata columns (the run_uuid column of a shared table follows).
+  std::shared_ptr<arrow::Schema> querySchema(const IO::MetadataColumns& metadata)
+  {
+    std::vector<std::shared_ptr<arrow::Field>> fields {
+      arrow::field("query_id", arrow::uint64(), false), arrow::field("source_id", arrow::uint32(), false), arrow::field("data_id", arrow::utf8(), false),
+      arrow::field("rt", arrow::float64()),           arrow::field("mz", arrow::float64()),              arrow::field("selected_match_id", arrow::uint64()),
+      arrow::field("metadata", IO::metadataType(), false)};
+    for (const auto& field : metadata.fields())
+      fields.push_back(field);
+    return arrow::schema(fields);
+  }
+  /// The typed metadata columns of a table ("queries" or "matches") that a manifest declares.
+  std::shared_ptr<const IO::MetadataColumns> metadataColumns(const Json& manifest, const char* table)
+  {
+    auto columns = std::make_shared<IO::MetadataColumns>();
+    if (manifest.contains("metadata_columns")) columns->load(manifest.at("metadata_columns").at(table));
+    return columns;
+  }
+  /// Reader options with the layout of the shared tables of a manifest.
+  void readLayout(const Json& manifest, IO::Options& io);
   using IO::validateJsonText;
   Json readManifest(const std::string& path)
   try
@@ -220,10 +242,20 @@ namespace
     const auto& columns = manifest.at("score_columns");
     if (! columns.is_array() || columns.size() != (expected_scores ? expected_scores->size() : 0))
       invalid("Score columns do not match the score schema");
-    std::set<std::string> names {IO::partitionColumn("matches")};
-    const auto schema = matchSchema(columns.get<std::vector<std::string>>());
-    for (const auto& field : schema->fields())
-      if (field->name().empty() || ! names.insert(field->name()).second) invalid("Empty or duplicate match column name: " + field->name());
+    // Typed metadata columns are optional (none: every entry is in the generic metadata list).
+    if (manifest.contains("metadata_columns"))
+    {
+      const auto& typed = manifest.at("metadata_columns");
+      if (! typed.is_object() || typed.size() != 2 || ! typed.contains("queries") || ! typed.contains("matches"))
+        invalid("Typed metadata columns must be declared for queries and matches");
+    }
+    for (const auto& [table, schema] : {std::pair {"queries", querySchema(*metadataColumns(manifest, "queries"))},
+                                        std::pair {"matches", matchSchema(columns.get<std::vector<std::string>>(), *metadataColumns(manifest, "matches"))}})
+    {
+      std::set<std::string> names {IO::partitionColumn(table)};
+      for (const auto& field : schema->fields())
+        if (field->name().empty() || ! names.insert(field->name()).second) invalid(std::string("Empty or duplicate column name in ") + table + ": " + field->name());
+    }
     std::set<std::string> uuids, identifiers;
     for (const auto& run : manifest.at("runs"))
     {
@@ -238,6 +270,12 @@ namespace
   }
   std::vector<std::string> scoreColumns(const Json& manifest)
   { return manifest.at("score_columns").get<std::vector<std::string>>(); }
+  void readLayout(const Json& manifest, IO::Options& io)
+  {
+    io.score_columns = scoreColumns(manifest);
+    io.query_metadata = metadataColumns(manifest, "queries");
+    io.match_metadata = metadataColumns(manifest, "matches");
+  }
   void writeManifest(const fs::path& directory, const Json& manifest)
   {
     validateJsonText(manifest);
@@ -246,12 +284,6 @@ namespace
     out << manifest.dump(2) << '\n';
     out.close();
     if (! out) invalid("Failed to close manifest");
-  }
-  std::shared_ptr<arrow::Schema> querySchema()
-  {
-    return arrow::schema({arrow::field("query_id", arrow::uint64(), false), arrow::field("source_id", arrow::uint32(), false),
-                          arrow::field("data_id", arrow::utf8(), false), arrow::field("rt", arrow::float64()), arrow::field("mz", arrow::float64()),
-                          arrow::field("selected_match_id", arrow::uint64()), arrow::field("metadata", IO::metadataType(), false)});
   }
   struct QueryView
   {
@@ -273,8 +305,16 @@ namespace
   /// Estimated bytes of a query, given those of its metadata (see IO::metadataBytes()).
   Size queryBytes(const ID::Observation& data, Size metadata_bytes)
   { return 64 + data.data_id.size() + metadata_bytes; }
+  /// The writer of the metadata columns of queries.parquet.
+  IO::MetadataWriter queryMetadataWriter(IO::TableWriter& writer, const IO::MetadataColumns& columns, IO::Dictionary& dictionary)
+  {
+    std::vector<arrow::ArrayBuilder*> typed;
+    for (Size i = 0; i < columns.size(); ++i)
+      typed.push_back(&writer.column(QUERY_FIXED_COLUMNS + i));
+    return IO::MetadataWriter(writer.column(QUERY_FIXED_COLUMNS - 1), std::move(typed), columns, dictionary);
+  }
   template<class Query>
-  void writeQuery(IO::TableWriter& writer, const Query& q, const IO::Dictionary& dictionary)
+  void writeQuery(IO::TableWriter& writer, const Query& q, IO::MetadataWriter& metadata)
   {
     append<arrow::UInt64Builder>(writer.column(0), q.query_id);
     append<arrow::UInt32Builder>(writer.column(1), q.source_id);
@@ -282,7 +322,7 @@ namespace
     appendOptional<arrow::DoubleBuilder>(writer.column(3), q.data.rt);
     appendOptional<arrow::DoubleBuilder>(writer.column(4), q.data.mz);
     appendOptional<arrow::UInt64Builder>(writer.column(5), q.selected_match_id);
-    const Size metadata_bytes = IO::appendMetadata(writer.column(6), q.data, dictionary);
+    const Size metadata_bytes = metadata.append(q.data);
     writer.finishRow(queryBytes(q.data, metadata_bytes));
   }
   /// Number of items of a list cell, to reserve the container it is read into.
@@ -317,7 +357,8 @@ namespace
     return queryBytes(q.data, metadata_bytes);
   }
   /// Reads the match at the reader's row into @p m, reusing its score buffer; returns its estimated bytes.
-  Size readMatch(const IO::TableReader& reader, IO::BoundMetadata& metadata, const IO::Dictionary& dictionary, Size score_count, File::MatchRecord& m)
+  Size readMatch(const IO::TableReader& reader, IO::BoundMetadata& metadata, const IO::Dictionary& dictionary, Size first_score, Size score_count,
+                 File::MatchRecord& m)
   {
     const auto row = reader.row();
     m.match_id = number<arrow::UInt64Array>(reader.column(Size {0}), row);
@@ -378,9 +419,9 @@ namespace
     m.scores.assign(score_count, std::nullopt);
     for (Size i = 0; i < score_count; ++i)
     {
-      if (reader.hasColumn(14 + i))
+      if (reader.hasColumn(first_score + i))
       {
-        m.scores[i] = optionalNumber<arrow::DoubleArray>(reader.column(14 + i), row);
+        m.scores[i] = optionalNumber<arrow::DoubleArray>(reader.column(first_score + i), row);
         if (m.scores[i] && ! std::isfinite(*m.scores[i])) invalid("Nonfinite score");
       }
     }
@@ -488,19 +529,6 @@ namespace
       if (selection.empty() || selected.contains(j.at("uuid").get<std::string>())) runs.push_back(&j);
     return runs;
   }
-  void collectDictionary(const ID::Run& run, IO::Dictionary& dictionary)
-  {
-    for (const auto& source : run.getSources())
-      for (const auto& query : source.identifications)
-      {
-        dictionary.collect(query);
-        for (const auto& match : query.getMatches())
-          dictionary.collect(match);
-      }
-    if (run.getDatabaseSequences())
-      for (const auto& sequence : *run.getDatabaseSequences())
-        dictionary.collect(sequence);
-  }
   // Both tables retain scientific ordering. A single match row is sufficient lookahead.
   // begin and consume receive a record and its estimated bytes; consume may move the record.
   template<class Begin, class Match, class End>
@@ -512,15 +540,23 @@ namespace
     const auto& tables = j.at("tables");
     std::vector<std::string> query_columns {"query_id", "source_id", "data_id", "rt", "mz", "selected_match_id"};
     if (options.projection.metadata) query_columns.emplace_back("metadata");
-    IO::TableReader queries(root, tables.at("queries"), querySchema(), io, query_columns);
-    IO::TableReader matches(root, tables.at("matches"), matchSchema(io.score_columns), io, projectedMatchColumns(options.projection, io.score_columns));
+    // Typed metadata columns with the registry indices of the descriptors of this run.
+    const auto query_layout = io.query_metadata->resolve(dictionary);
+    const auto match_layout = io.match_metadata->resolve(dictionary);
+    if (options.projection.metadata)
+      for (Size i = 0; i < query_layout.size(); ++i)
+        query_columns.push_back(query_layout.name(i));
+    IO::TableReader queries(root, tables.at("queries"), querySchema(query_layout), io, query_columns);
+    IO::TableReader matches(root, tables.at("matches"), matchSchema(io.score_columns, match_layout), io,
+                            projectedMatchColumns(options.projection, io.score_columns, match_layout));
+    const Size first_score = IO::MATCH_FIXED_COLUMNS + match_layout.size();
     if (queries.rows() != d.query_count || matches.rows() != d.match_count) invalid("Manifest and table row counts disagree");
     std::set<UInt64> query_ids, match_ids;
-    IO::BoundMetadata query_metadata(6), match_metadata(13);
+    IO::BoundMetadata query_metadata(QUERY_FIXED_COLUMNS - 1, &query_layout), match_metadata(IO::MATCH_FIXED_COLUMNS - 1, &match_layout);
     bool has_match = matches.next();
     File::MatchRecord pending;
     Size pending_bytes = 0;
-    if (has_match) pending_bytes = readMatch(matches, match_metadata, dictionary, d.scores.size(), pending);
+    if (has_match) pending_bytes = readMatch(matches, match_metadata, dictionary, first_score, d.scores.size(), pending);
     UInt64 seen_queries = 0, seen_matches = 0;
     UInt32 prior_source = 0;
     File::QueryRecord q;
@@ -559,13 +595,13 @@ namespace
         if (options.validate_unique_ids && ! match_ids.insert(pending.match_id).second) invalid("Duplicate match ID");
         if (d.primary_score)
         {
-          if (matches.hasColumn(14 + *d.primary_score) && ! pending.scores[*d.primary_score]) invalid("Primary score is missing");
+          if (matches.hasColumn(first_score + *d.primary_score) && ! pending.scores[*d.primary_score]) invalid("Primary score is missing");
         }
         found_selected = found_selected || selected_match_id == pending.match_id;
         consume(pending, pending_bytes);
         ++seen_matches;
         has_match = matches.next();
-        if (has_match) pending_bytes = readMatch(matches, match_metadata, dictionary, d.scores.size(), pending);
+        if (has_match) pending_bytes = readMatch(matches, match_metadata, dictionary, first_score, d.scores.size(), pending);
       }
       if (! found_selected) invalid("Selected match does not belong to its query");
       end(q);
@@ -657,17 +693,37 @@ void File::store(const std::string& path, const ID& data, const Options& options
   IO::Options io(options);
   io.output = std::make_shared<IO::WritePool>(output.path);
   io.score_columns = IO::scoreColumns(data.getScoreDefinitions());
-  Json manifest {
-    {"format", FORMAT}, {"schema_version", 1}, {"score_columns", io.score_columns}, {"runs", Json::array()}, {"inference", Json::array()}};
+  // Frequent scalar metadata of the queries and matches of all runs get typed columns.
+  auto query_layout = std::make_shared<IO::MetadataColumns>(), match_layout = std::make_shared<IO::MetadataColumns>();
+  for (const auto& run : data.getRuns())
+    for (const auto& source : run.getSources())
+      for (const auto& query : source.identifications)
+      {
+        query_layout->count(query);
+        for (const auto& match : query.getMatches())
+          match_layout->count(match);
+      }
+  query_layout->choose();
+  match_layout->choose();
+  io.query_metadata = query_layout;
+  io.match_metadata = match_layout;
+  Json manifest {{"format", FORMAT},
+                 {"schema_version", 1},
+                 {"score_columns", io.score_columns},
+                 {"metadata_columns", {{"queries", query_layout->toJson()}, {"matches", match_layout->toJson()}}},
+                 {"runs", Json::array()},
+                 {"inference", Json::array()}};
   for (const auto& run : data.getRuns())
   {
     io.partition = run.getUuid();
+    // Descriptors of the generic metadata lists, added as the tables are written.
     IO::Dictionary dictionary;
-    collectDictionary(run, dictionary);
     Json j = runJson(run);
     Json tables {{"queries", "queries.parquet"}, {"matches", "matches.parquet"}};
-    IO::TableWriter queries(output.path / tables.at("queries").get<std::string>(), querySchema(), io);
-    IO::TableWriter matches(output.path / tables.at("matches").get<std::string>(), matchSchema(io.score_columns), io);
+    IO::TableWriter queries(output.path / tables.at("queries").get<std::string>(), querySchema(*query_layout), io);
+    IO::TableWriter matches(output.path / tables.at("matches").get<std::string>(), matchSchema(io.score_columns, *match_layout), io);
+    auto query_metadata = queryMetadataWriter(queries, *query_layout, dictionary);
+    auto match_metadata = IO::matchMetadataWriter(matches, *match_layout, dictionary);
     // The scores of a match are read from the run's columns through bound views, into one reused buffer.
     std::vector<ID::ScoreView> views;
     for (UInt32 i = 0; i < run.getScoreDefinitions().size(); ++i)
@@ -678,12 +734,12 @@ void File::store(const std::string& path, const ID& data, const Options& options
       {
         QueryView q {query.getId().value, source.id.value, query.getObservation(), std::nullopt};
         if (query.getSelectedMatch()) q.selected_match_id = query.getSelectedMatch()->value;
-        writeQuery(queries, q, dictionary);
+        writeQuery(queries, q, query_metadata);
         for (const auto& match : query.getMatches())
         {
           for (Size i = 0; i < views.size(); ++i)
             scores[i] = views[i](match);
-          writeMatch(matches, MatchView {match.getId().value, query.getId().value, match.getData(), scores}, dictionary);
+          writeMatch(matches, MatchView {match.getId().value, query.getId().value, match.getData(), scores}, match_metadata);
         }
       }
     queries.close();
@@ -719,7 +775,7 @@ try
   {
     IO::Options io(options);
     io.input = std::make_shared<IO::ReadPool>();
-    io.score_columns = scoreColumns(manifest);
+    readLayout(manifest, io);
     for (const auto& j : manifest.at("runs"))
       temporary.addRun(readRun(to_path(path), j, io));
     for (const auto& j : manifest.at("inference"))
@@ -749,7 +805,7 @@ try
   auto result = [&] {
     IO::Options io(options);
     io.input = std::make_shared<IO::ReadPool>();
-    io.score_columns = scoreColumns(manifest);
+    readLayout(manifest, io);
     return readRun(to_path(path), *selected.front(), io);
   }();
   releaseDecodedTables();
@@ -767,7 +823,7 @@ try
   const auto manifest = readManifest(path);
   IO::Options io(options.buffering);
   io.input = std::make_shared<IO::ReadPool>();
-  io.score_columns = scoreColumns(manifest);
+  readLayout(manifest, io);
   ScanStatistics statistics;
   std::error_code size_error;
   statistics.descriptor_bytes = fs::file_size(to_path(path) / "manifest.json", size_error);
@@ -839,7 +895,7 @@ try
   StagedDirectory staged(output, options.replace_existing);
   IO::Options io(options);
   io.input = std::make_shared<IO::ReadPool>();
-  io.score_columns = scoreColumns(manifest);
+  readLayout(manifest, io);
   io.output = std::make_shared<IO::WritePool>(staged.path);
   const auto copyTable = [&](const Json& reference) {
     const auto name = reference.at("path").get<std::string>();
@@ -858,8 +914,13 @@ try
     io.partition = uuid;
     IO::Dictionary dictionary;
     dictionary.load(j.at("metadata_descriptors"));
-    IO::TableWriter queries(staged.path / "queries.parquet", querySchema(), io);
-    IO::TableWriter matches(staged.path / "matches.parquet", matchSchema(io.score_columns), io);
+    // The subset keeps the layout of the input, so each entry stays in its typed column or the generic list.
+    const auto query_layout = io.query_metadata->resolve(dictionary);
+    const auto match_layout = io.match_metadata->resolve(dictionary);
+    IO::TableWriter queries(staged.path / "queries.parquet", querySchema(query_layout), io);
+    IO::TableWriter matches(staged.path / "matches.parquet", matchSchema(io.score_columns, match_layout), io);
+    auto query_metadata = queryMetadataWriter(queries, query_layout, dictionary);
+    auto match_metadata = IO::matchMetadataWriter(matches, match_layout, dictionary);
     File::ScanOptions scan;
     scan.buffering = options;
     bool kept_any = false, kept_selection = false;
@@ -874,7 +935,7 @@ try
       [&](const MatchRecord& m, Size) {
         if (keep(uuid, m))
         {
-          writeMatch(matches, m, dictionary);
+          writeMatch(matches, m, match_metadata);
           kept_any = true;
           if (selected == m.match_id) kept_selection = true;
         }
@@ -882,7 +943,7 @@ try
       [&](const QueryRecord& original) {
         QueryRecord q = original;
         if (q.selected_match_id && !kept_selection) q.selected_match_id.reset();
-        if (kept_any || keep_empty_queries) writeQuery(queries, q, dictionary);
+        if (kept_any || keep_empty_queries) writeQuery(queries, q, query_metadata);
       }, io);
     queries.close();
     matches.close();
@@ -890,6 +951,7 @@ try
     j["match_count"] = matches.rows();
     j["tables"]["queries"] = queries.reference();
     j["tables"]["matches"] = matches.reference();
+    j["metadata_descriptors"] = dictionary.toJson();
     if (j.at("tables").contains("database_sequences"))
     {
       const auto& reference = j.at("tables").at("database_sequences");

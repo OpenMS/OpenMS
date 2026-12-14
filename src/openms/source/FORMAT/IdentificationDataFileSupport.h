@@ -24,6 +24,7 @@ using ID = IdentificationData;
 using Json = nlohmann::ordered_json;
 class WritePool;
 class ReadPool;
+class MetadataColumns;
 struct Options : IdentificationDataFile::Options
 {
   Options() = default;
@@ -36,6 +37,8 @@ struct Options : IdentificationDataFile::Options
   std::string partition;
   /// Names of the score columns of the shared matches table, in score schema order.
   std::vector<std::string> score_columns;
+  /// Typed metadata columns of the shared queries and matches tables.
+  std::shared_ptr<const MetadataColumns> query_metadata, match_metadata;
 };
 [[noreturn]] void invalid(const std::string& message);
 /// Inline: called for every appended value, and almost always with an OK status.
@@ -124,6 +127,8 @@ public:
     UInt registry_index = 0;
   };
   const Descriptor& at(UInt32 index) const;
+  /// The descriptor with this name, value type and unit, if any.
+  const Descriptor* find(const std::string& name, DataValue::DataType type, DataValue::UnitType unit_type, Int32 unit) const;
 
 private:
   using Key = std::tuple<UInt, unsigned, unsigned, Int32>;
@@ -133,13 +138,89 @@ private:
 std::shared_ptr<arrow::DataType> metadataType();
 /// Returns the payload bytes of the appended entries, as metadataBytes() counts them.
 Size appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metadata, const Dictionary& dictionary);
-/// Reads the metadata of many rows of one column: the child arrays are looked up once, not per row
+
+/**
+  Frequent scalar metadata of the queries or the matches of a dataset, stored in typed columns (as scores are):
+  one column per descriptor (name, string/integer/floating-point type and unit) that at least a tenth of the
+  records have, at most 256 (the most frequent). Columns are named "meta_" plus the name as for score columns
+  (scoreColumns(); "MS:1002252" -> meta_ms_1002252), ordered by name. A null cell: the record has no such value.
+  Other entries stay in the generic metadata list column. The Dictionary of a run lists every descriptor of its
+  values, typed or not, in the order of first occurrence: loading registers the names in that order, as before
+  typed columns existed (the order of meta values follows the registry, e.g. that of idXML UserParams).
+*/
+class MetadataColumns
+{
+public:
+  static constexpr Size npos = std::numeric_limits<Size>::max();
+  /// Counts the entries of one record; choose() then selects the columns.
+  void count(const MetaInfoInterface& metadata);
+  void choose();
+  Json toJson() const;
+  /// Columns described by a manifest or table (toJson()), without registering their names (see resolve()).
+  void load(const Json& columns);
+  /// The columns with the registry indices of the descriptors of a run; values of a column whose descriptor the
+  /// run does not list are rejected when read. Columns that are counted and chosen are resolved already.
+  MetadataColumns resolve(const Dictionary& run) const;
+  Size size() const
+  { return columns_.size(); }
+  const std::string& name(Size column) const
+  { return columns_[column].name; }
+  const Dictionary::Descriptor& descriptor(Size column) const
+  { return columns_[column].descriptor; }
+  /// The column of an entry, or npos if it stays in the generic list (only for resolved columns).
+  Size find(UInt registry_index, const DataValue& value) const;
+  /// Whether the descriptor of @p column has a registry index (see resolve()).
+  bool resolved(Size column) const
+  { return columns_[column].resolved; }
+  /// Nullable typed fields, in column order.
+  std::vector<std::shared_ptr<arrow::Field>> fields() const;
+
+private:
+  using Key = std::tuple<UInt, unsigned, unsigned, Int32>;
+  struct Column
+  {
+    std::string name;
+    Dictionary::Descriptor descriptor;
+    bool resolved = false;
+  };
+  void index_();
+  std::vector<Column> columns_;
+  /// (key, column), sorted by key
+  std::vector<std::pair<Key, Size>> index_entries_;
+  std::map<Key, Size> counts_;
+  Size records_ = 0;
+};
+
+/// Writes the metadata of records: typed columns (MetadataColumns) and the generic list, whose descriptors are
+/// added to the dictionary of the run as they occur.
+class MetadataWriter
+{
+public:
+  /// @p typed: the builders of the columns of @p columns, in column order
+  MetadataWriter(arrow::ArrayBuilder& list, std::vector<arrow::ArrayBuilder*> typed, const MetadataColumns& columns, Dictionary& dictionary);
+  /// Appends the metadata of one record; returns its payload bytes, as metadataBytes() counts them.
+  Size append(const MetaInfoInterface& metadata);
+  Size typedColumns() const
+  { return typed_.size(); }
+
+private:
+  arrow::ArrayBuilder* list_;
+  std::vector<arrow::ArrayBuilder*> typed_;
+  const MetadataColumns* columns_;
+  Dictionary* dictionary_;
+  std::vector<const DataValue*> slots_;
+  /// Whether the descriptor of a typed column is in the dictionary already
+  std::vector<char> listed_;
+};
+
+/// Reads the metadata of many rows: the child arrays are looked up once, not per row
 /// (StructArray::field() loads a shared pointer atomically on every call).
 class MetadataReader
 {
 public:
   MetadataReader() = default;
-  explicit MetadataReader(const arrow::Array& array);
+  /// @p typed: the arrays of the columns of @p columns, in column order (null: not read)
+  explicit MetadataReader(const arrow::Array& list, std::vector<const arrow::Array*> typed = {}, const MetadataColumns* columns = nullptr);
   /// Adds the entries of @p row to @p metadata; returns their payload bytes, as metadataBytes() counts them.
   Size read(int64_t row, MetaInfoInterface& metadata, const Dictionary& dictionary) const;
 
@@ -148,6 +229,8 @@ private:
   std::array<const arrow::Array*, 7> fields_ {};
   /// Items of the string, integer and floating-point list fields
   std::array<const arrow::Array*, 3> items_ {};
+  std::vector<const arrow::Array*> typed_;
+  const MetadataColumns* columns_ = nullptr;
 };
 void readMetadata(const arrow::Array& array, int64_t row, MetaInfoInterface& metadata, const Dictionary& dictionary);
 /// Estimated payload: 32 bytes per entry (descriptor ID, offsets and validity) plus its strings and list items.
@@ -267,25 +350,18 @@ private:
   UInt64 total_rows_ = 0;
 };
 
-/// A metadata column of a TableReader, bound once per batch of the reader.
+/// The metadata columns of a TableReader (a generic list column, then the typed columns of a MetadataColumns),
+/// bound once per batch of the reader.
 class BoundMetadata
 {
 public:
-  explicit BoundMetadata(Size column): column_(column) {}
+  explicit BoundMetadata(Size column, const MetadataColumns* typed = nullptr): column_(column), typed_(typed) {}
   /// Reads the metadata of the reader's row into @p metadata, if projected; returns its bytes (metadataBytes()).
-  Size read(const TableReader& reader, MetaInfoInterface& metadata, const Dictionary& dictionary)
-  {
-    if (! reader.hasColumn(column_)) return 0;
-    if (batch_ != reader.batch())
-    {
-      reader_ = MetadataReader(reader.column(column_));
-      batch_ = reader.batch();
-    }
-    return reader_.read(reader.row(), metadata, dictionary);
-  }
+  Size read(const TableReader& reader, MetaInfoInterface& metadata, const Dictionary& dictionary);
 
 private:
   Size column_;
+  const MetadataColumns* typed_;
   UInt64 batch_ = 0; // TableReader counts its batches from 1
   MetadataReader reader_;
 };

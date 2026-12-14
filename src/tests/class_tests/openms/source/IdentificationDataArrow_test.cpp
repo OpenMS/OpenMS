@@ -183,7 +183,12 @@ START_SECTION((static std::shared_ptr<arrow::Table> matchTable(const Identificat
   TEST_TRUE(contains("openms:score_definitions", "{\"name\":\"score\""))
   TEST_TRUE(contains("openms:score_definitions", "{\"name\":\"q-value\""))
   TEST_EQUAL(metadata.Get("openms:primary_score").ValueOrDie(), "0")
+  // Frequent scalar metadata has typed columns, as in a bundle; the metadata column keeps the other entries.
+  // The descriptors list every metadata descriptor, typed or not.
+  TEST_TRUE(contains("openms:metadata_columns", "[{\"column\":\"meta_rank\",\"name\":\"rank\",\"type\":1"))
   TEST_TRUE(contains("openms:metadata_descriptors", "[{\"name\":\"rank\""))
+  const auto ranks = std::static_pointer_cast<arrow::Int64Array>(table->GetColumnByName("meta_rank")->chunk(0));
+  TEST_EQUAL(ranks->Value(2), 2)
   for (const auto& run : fixture.data.getRuns())
     TEST_TRUE(contains("openms:revisions", "\"" + run.getUuid() + "\":" + std::to_string(run.getRevision())))
 
