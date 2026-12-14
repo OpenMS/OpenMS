@@ -21,19 +21,6 @@ namespace OpenMS
 {
   namespace
   {
-    // whether the isolation window of @p precursor (with its fuzzy border) holds any signal in @p spec
-    bool windowHasSignal(const MSSpectrum& spec, const Precursor& precursor, double max_precursor_isotope_deviation)
-    {
-      const double center = PrecursorPurity::isolationWindowCenter(precursor);
-      const double lower = (center - precursor.getIsolationWindowLowerOffset()) * (1 - max_precursor_isotope_deviation / 1e6);
-      const double upper = (center + precursor.getIsolationWindowUpperOffset()) * (1 + max_precursor_isotope_deviation / 1e6);
-      for (auto it = spec.MZBegin(lower); it != spec.end() && it->getMZ() < upper; ++it)
-      {
-        if (it->getIntensity() > 0) return true;
-      }
-      return false;
-    }
-
     // the charge magnitude for the isotope spacing (negative mode: negative charges), 1 for an unknown charge (0);
     // computed as a double: the magnitude of the most negative int is not an int
     double chargeMagnitude(int charge)
@@ -50,6 +37,18 @@ namespace OpenMS
       if (target > 0.0) return target;
     }
     return precursor.getMZ();
+  }
+
+  bool PrecursorPurity::isolationWindowHasSignal(const MSSpectrum& spec, const Precursor& precursor, double max_precursor_isotope_deviation)
+  {
+    const double center = isolationWindowCenter(precursor);
+    const double lower = (center - precursor.getIsolationWindowLowerOffset()) * (1 - max_precursor_isotope_deviation / 1e6);
+    const double upper = (center + precursor.getIsolationWindowUpperOffset()) * (1 + max_precursor_isotope_deviation / 1e6);
+    for (auto it = spec.MZBegin(lower); it != spec.end() && it->getMZ() < upper; ++it)
+    {
+      if (it->getIntensity() > 0) return true;
+    }
+    return false;
   }
 
   std::vector<double> PrecursorPurity::computeSingleScanPrecursorPurities(int ms2_spec_idx, int precursor_spec_idx, const MSExperiment & exp, double max_precursor_isotope_deviation)
@@ -263,8 +262,8 @@ namespace OpenMS
       // a survey scan without signal in the window (e.g. the precursor eluted before the next one) tells nothing about
       // the purity: take the other scan's
       const Precursor& precursor = ms2_spec.getPrecursors()[i];
-      const bool early_signal = windowHasSignal(precursor_spec, precursor, max_precursor_isotope_deviation);
-      const bool late_signal = windowHasSignal(next_ms1_spec, precursor, max_precursor_isotope_deviation);
+      const bool early_signal = isolationWindowHasSignal(precursor_spec, precursor, max_precursor_isotope_deviation);
+      const bool late_signal = isolationWindowHasSignal(next_ms1_spec, precursor, max_precursor_isotope_deviation);
       if (early_signal != late_signal)
       {
         interpolated_purity.push_back(early_signal ? early_scan_purity[i] : late_scan_purity[i]);
