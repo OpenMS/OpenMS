@@ -1585,6 +1585,27 @@ add_test("TOPP_IsobaricWorkflow_decoy_unassigned" ${TOPP_BIN_PATH}/IsobaricWorkf
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_unassigned_out.tmp.consensusXML)
 add_test("TOPP_IsobaricWorkflow_decoy_unassigned_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_unassigned_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_unassigned_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_decoy_unassigned_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_unassigned")
+# The PSM-level FDR is calibrated on all PSMs, not on those left after protein inference. The input is that of
+# TOPP_IsobaricWorkflow_decoy_unassigned with the decoy's PEP (0.90 there) between those of the targets (0.01-0.04):
+# 0.035. Protein inference removes the decoy's hit (its protein has no peptide of a feature), but the q-values count
+# it: 1/3 for the three better targets, 1/2 for GIRAFFERK (PEP 0.04), which -psmFDR 0.4 removes. Without the decoy (as
+# before), all four had q-value 1/4 and passed. Also with the peptide-level FDR.
+add_test("TOPP_IsobaricWorkflow_decoy_interleaved" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_interleaved_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -psmFDR 0.4
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_interleaved_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_decoy_interleaved_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_interleaved_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_interleaved_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_decoy_interleaved_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_interleaved")
+add_test("TOPP_IsobaricWorkflow_decoy_interleaved_peptide" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_interleaved_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -FDR_type PSM+peptide -psmFDR 0.4
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_interleaved_peptide_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_decoy_interleaved_peptide_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_interleaved_peptide_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_interleaved_peptide_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_decoy_interleaved_peptide_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_interleaved_peptide")
 # An identified spectrum that is not in the mzML: the identification and spectrum files do not belong
 # together, so the tool fails instead of quantifying what it can.
 add_test(NAME "TOPP_IsobaricWorkflow_missing_spectrum" COMMAND ${CMAKE_COMMAND}
