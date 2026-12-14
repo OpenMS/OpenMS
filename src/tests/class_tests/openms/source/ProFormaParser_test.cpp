@@ -3202,6 +3202,26 @@ START_SECTION([EXTRA] mass of multi-chain ions with per-chain issues)
 }
 END_SECTION
 
+START_SECTION([EXTRA] mass results do not depend on Formula tags registered by an earlier call)
+{
+  // resolving a Formula tag registers it in ModificationsDB, which can change how a nearby mass delta resolves;
+  // repeated calls must give the same mass (the formula is not used elsewhere in this test)
+  Peptidoform pf = ProForma::parse("M[+88.0500]M[Formula:C4H8O2]");
+  double first = ProForma::getMonoWeight(pf);
+  double second = ProForma::getMonoWeight(pf);
+  TEST_EQUAL(first == second, true)
+
+  PeptidoformIon ion = ProForma::parseIon("PEPM[+88.0500]K//PEPM[Formula:C4H8O2]K");
+  double ion_first = ProForma::getMonoWeight(ion);
+  double ion_second = ProForma::getMonoWeight(ion);
+  TEST_EQUAL(ion_first == ion_second, true)
+  double try_first = *ProForma::tryGetMonoWeight(ion);
+  double try_second = *ProForma::tryGetMonoWeight(ion);
+  TEST_EQUAL(try_first == try_second, true)
+  TEST_EQUAL(try_first == ion_first, true)
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

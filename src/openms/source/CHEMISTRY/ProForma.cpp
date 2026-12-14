@@ -2433,8 +2433,62 @@ std::vector<ConversionIssue> collectMassIssues_(const Peptidoform& pf_resolved)
   return issues;
 }
 
-/// Resolves every chain once, appending each chain's mass issues (prefixed with "Chain i: ") to @p issues
-std::vector<Peptidoform> resolveChainsForMass_(const PeptidoformIon& pfi, std::vector<ConversionIssue>& issues)
+/**
+  @brief Can resolving @p pf change ModificationsDB?
+
+  Resolving a Formula tag registers it in ModificationsDB (resolveFormulaTag_), which can change how later lookups
+  resolve, e.g. a mass delta. Only then can a second resolution pass give a different result than the first. The mass
+  functions resolve once when this is false, and otherwise repeat the passes of the original implementation, so their
+  results (including results that depend on earlier calls) stay unchanged. Conservative: any Formula tag counts.
+*/
+bool resolutionMayRegister_(const Peptidoform& pf)
+{
+  auto has_formula = [](const Modification& mod)
+  {
+    return std::any_of(mod.alternatives.begin(), mod.alternatives.end(),
+                       [](const auto& alt) { return std::holds_alternative<FormulaTag>(alt.first); });
+  };
+  auto any_formula = [&](const std::vector<Modification>& mods) { return std::any_of(mods.begin(), mods.end(), has_formula); };
+
+  for (const auto& section : pf.sequence)
+  {
+    if (const auto* elem = std::get_if<SequenceElement>(&section))
+    {
+      if (any_formula(elem->modifications)) return true;
+    }
+    else if (const auto* region = std::get_if<AmbiguousRegion>(&section))
+    {
+      for (const auto& e : region->elements) if (any_formula(e.modifications)) return true;
+    }
+    else if (const auto* range = std::get_if<ModifiedRange>(&section))
+    {
+      if (any_formula(range->modifications)) return true;
+      for (const auto& e : range->elements) if (any_formula(e.modifications)) return true;
+    }
+  }
+  if (any_formula(pf.n_term_mods) || any_formula(pf.c_term_mods)) return true;
+  for (const auto& um : pf.unlocalised_mods) if (any_formula(um.modifications)) return true;
+  for (const auto& lm : pf.labile_mods) if (has_formula(lm.modification)) return true;
+  for (const auto& entry : pf.global_mods)
+  {
+    if (const auto* gm = std::get_if<GlobalModification>(&entry); gm != nullptr && has_formula(gm->modification)) return true;
+  }
+  return false;
+}
+
+bool resolutionMayRegister_(const PeptidoformIon& pfi)
+{
+  return std::any_of(pfi.chains.begin(), pfi.chains.end(), [](const Peptidoform& c) { return resolutionMayRegister_(c); });
+}
+
+/**
+  @brief Resolves every chain in order, appending each chain's mass issues (prefixed with "Chain i: ") to @p issues
+
+  With @p issues_from_second_pass, the issues of each chain come from resolving a copy of the resolved chain once more
+  (as tryGetMonoWeight(PeptidoformIon) did); the returned chains are those of the first pass.
+*/
+std::vector<Peptidoform> resolveChainsForMass_(const PeptidoformIon& pfi, std::vector<ConversionIssue>& issues,
+                                              bool issues_from_second_pass = false)
 {
   std::vector<Peptidoform> resolved_chains;
   resolved_chains.reserve(pfi.chains.size());
@@ -2442,12 +2496,31 @@ std::vector<Peptidoform> resolveChainsForMass_(const PeptidoformIon& pfi, std::v
   {
     Peptidoform& chain = resolved_chains.emplace_back(pfi.chains[i]);
     ProForma::resolveModifications(chain);
-    for (auto& issue : collectMassIssues_(chain))
+    std::vector<ConversionIssue> chain_issues;
+    if (issues_from_second_pass)
+    {
+      Peptidoform again = chain;
+      ProForma::resolveModifications(again);
+      chain_issues = collectMassIssues_(again);
+    }
+    else
+    {
+      chain_issues = collectMassIssues_(chain);
+    }
+    for (auto& issue : chain_issues)
     {
       issue.description = "Chain " + std::to_string(i) + ": " + issue.description;
       issues.push_back(std::move(issue));
     }
   }
+  return resolved_chains;
+}
+
+/// Resolves fresh copies of all chains in order (a further pass over an updated ModificationsDB)
+std::vector<Peptidoform> resolveChainsAgain_(const PeptidoformIon& pfi)
+{
+  std::vector<Peptidoform> resolved_chains(pfi.chains.begin(), pfi.chains.end());
+  for (auto& chain : resolved_chains) ProForma::resolveModifications(chain);
   return resolved_chains;
 }
 
@@ -2503,6 +2576,12 @@ double ProForma::getMonoWeight(const Peptidoform& pf)
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate mass: " + issues[0].description, "");
 
+  // the mass comes from a second resolution pass, which differs from the first only if that one registered formulas
+  if (resolutionMayRegister_(pf))
+  {
+    pf_copy = pf;
+    resolveModifications(pf_copy);
+  }
   std::set<std::string> counted_crosslinks;
   return calculateChainMass_(pf_copy, counted_crosslinks);
 }
@@ -2510,7 +2589,7 @@ double ProForma::getMonoWeight(const Peptidoform& pf)
 double ProForma::getMonoWeight(const PeptidoformIon& pfi)
 {
   std::vector<ConversionIssue> issues;
-  const std::vector<Peptidoform> resolved_chains = resolveChainsForMass_(pfi, issues);
+  std::vector<Peptidoform> resolved_chains = resolveChainsForMass_(pfi, issues);
   if (!issues.empty())
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate mass: " + issues[0].description, "");
@@ -2521,6 +2600,8 @@ double ProForma::getMonoWeight(const PeptidoformIon& pfi)
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate single mass for chimeric spectra.", "");
 
+  // the mass comes from a second resolution pass, which differs from the first only if that one registered formulas
+  if (resolutionMayRegister_(pfi)) resolved_chains = resolveChainsAgain_(pfi);
   return sumChainMasses_(resolved_chains);
 }
 
@@ -2557,7 +2638,17 @@ std::optional<double> ProForma::tryGetMonoWeight(const Peptidoform& pf, std::vec
 {
   Peptidoform pf_copy = pf;
   resolveModifications(pf_copy);
-  issues_out = collectMassIssues_(pf_copy);
+  // the issues come from resolving the resolved copy once more, which matters only if the first pass registered formulas
+  if (resolutionMayRegister_(pf))
+  {
+    Peptidoform again = pf_copy;
+    resolveModifications(again);
+    issues_out = collectMassIssues_(again);
+  }
+  else
+  {
+    issues_out = collectMassIssues_(pf_copy);
+  }
   if (!issues_out.empty()) return std::nullopt;
   std::set<std::string> counted_crosslinks;
   return calculateChainMass_(pf_copy, counted_crosslinks);
@@ -2581,8 +2672,11 @@ std::optional<double> ProForma::tryGetMonoWeight(const PeptidoformIon& pfi, std:
     return std::nullopt;
   }
 
-  const std::vector<Peptidoform> resolved_chains = resolveChainsForMass_(pfi, issues_out);
+  // with formulas, repeat the passes of the original implementation: per-chain issues from a second pass, mass from a third
+  const bool may_register = resolutionMayRegister_(pfi);
+  std::vector<Peptidoform> resolved_chains = resolveChainsForMass_(pfi, issues_out, may_register);
   if (!issues_out.empty()) return std::nullopt;
+  if (may_register) resolved_chains = resolveChainsAgain_(pfi);
   return sumChainMasses_(resolved_chains);
 }
 
