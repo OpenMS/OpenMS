@@ -20,6 +20,7 @@
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <cstdio>
 
@@ -163,7 +164,7 @@ START_SECTION(mode 5: ImzMLSpectrumDecoder random access)
   TEST_EQUAL(decoder.getMeta().max_count_y, k_grid)
   TEST_EQUAL(decoder.getMeta().imaging_mode, "continuous")
 
-  FILE* ibd = std::fopen(decoder.getIbdPath().c_str(), "rb");
+  FILE* ibd = PathUtils::fopen(decoder.getIbdPath(), "rb");
   TEST_TRUE(ibd != nullptr)
   if (ibd != nullptr && decoder.size() > 0)
   {
@@ -214,7 +215,7 @@ START_SECTION(cross-mode consistency: full load vs decoder vs RAM lookup)
   ImzMLFile().load(continuous_path, imaging);
 
   const Internal::ImzMLSpectrumDecoder decoder = Internal::ImzMLSpectrumDecoder::open(continuous_path, PeakFileOptions());
-  FILE* ibd = std::fopen(decoder.getIbdPath().c_str(), "rb");
+  FILE* ibd = PathUtils::fopen(decoder.getIbdPath(), "rb");
   TEST_TRUE(ibd != nullptr)
 
   const Int px = 2;
@@ -248,7 +249,7 @@ START_SECTION(processed imzML encoding)
 
   const Internal::ImzMLSpectrumDecoder decoder = Internal::ImzMLSpectrumDecoder::open(processed_path, PeakFileOptions());
   TEST_EQUAL(decoder.getMeta().imaging_mode, "processed")
-  FILE* ibd = std::fopen(decoder.getIbdPath().c_str(), "rb");
+  FILE* ibd = PathUtils::fopen(decoder.getIbdPath(), "rb");
   TEST_TRUE(ibd != nullptr)
   if (ibd != nullptr && decoder.size() > 0)
   {

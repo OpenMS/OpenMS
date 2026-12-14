@@ -55,8 +55,9 @@ from the end: a negative index raises ``IndexError``, in square brackets (``img[
 A pixel has two coordinates, and pyOpenMS keeps their order apart from the order of NumPy arrays by two rules:
 
 * **Square brackets follow array order**, ``[y, x]``: ``img[y, x]`` is the spectrum at column ``x`` and row ``y``,
-  as ``image[y, x]`` is the value of an ion image there. The output of ``np.nonzero`` on an image can be used as it
-  is.
+  as ``image[y, x]`` is the value of an ion image there. ``np.nonzero`` on an image returns the rows first and the
+  columns second, in the same order: ``ys, xs = np.nonzero(data)``, then ``img[y, x]`` for each pair in
+  ``zip(ys, xs)``. Square brackets take two integers, not arrays.
 * **Calls take** ``x`` **and** ``y`` **as keywords**: ``img.getSpectrum(x=..., y=...)``,
   ``geometry.find(x=..., y=...)``, ``region.contains(x=..., y=...)``, and the region factories take their bounds as
   keywords (``min_x=...``, ``origin_x=...``). No call takes two bare integers as a position, and a single integer is
@@ -85,8 +86,9 @@ transposed cell; write ``img[p.y, p.x]`` or ``img.getSpectrum(x=p.x, y=p.y)``.
 The geometry cannot be changed. ``getGeometry()`` returns an object that shares it with the experiment, and
 ``pixels_struct()`` a read-only array of all pixels with the fields ``x``, ``y`` and ``spectrum_index``. A geometry
 for spectra you assemble yourself is built with ``MSImagingGeometry.fromPixels(x, y, spectrum_index, width=...,
-height=...)`` and set with ``setGeometry()``. ``getCoordinates()`` returns the file coordinate of every spectrum as a
-structured array.
+height=...)`` and set with ``setGeometry()``. ``getCoordinates()`` returns the file coordinate of every spectrum that
+has one as a structured array; it can be shorter than ``len(img)``, so match a row to its spectrum by the field
+``spectrum_index``, not by the row number.
 
 ``get_peaks(indices)`` returns the peaks of a list of spectra as three flat arrays ``(mz, intensity, offsets)``:
 the peaks of entry ``i`` of the list are ``mz[offsets[i]:offsets[i + 1]]``. This takes about 12 bytes per peak
@@ -141,10 +143,11 @@ The axes of ``stack.data_view()`` are (image, y, x): ``cube[k, y, x]`` is the va
 and ``cube[k]`` is image ``k`` in the layout of ``get_data()``. ``stack.image(k)`` is image ``k`` as an
 :py:class:`~.IonImage` that shares the memory of the stack. For work per pixel, such as clustering pixels by their
 ion intensities, move the image axis to the end: ``np.moveaxis(cube, 0, -1)`` is a (y, x, image) view without a
-copy, and ``np.moveaxis(cube, 0, -1).reshape(-1, len(stack))`` one row per pixel, which makes a contiguous copy
-(84 ms for a stack of 320 MB and 155 ms for 400 MB in the author's test). The array is read-only and stays valid as
-long as you hold it. A stack above 4 GiB emits a ``ResourceWarning`` before it is allocated, which Python hides by
-default (see ``get_peaks`` above for how to show it).
+copy, and ``np.moveaxis(cube, 0, -1).reshape(-1, len(stack))`` one row per pixel, also a view without a copy. With
+more than one image and more than one pixel this view is not C-contiguous; ``np.ascontiguousarray`` of it then makes
+a contiguous copy, which is writable. The stack and its views are read-only and stay valid as long as you hold them.
+A stack above 4 GiB emits a ``ResourceWarning`` before it is allocated, which Python hides by default (see
+``get_peaks`` above for how to show it).
 
 Regions
 *******

@@ -21,6 +21,7 @@
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <cmath>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 using namespace OpenMS;
@@ -80,7 +81,7 @@ START_SECTION((~MSImagingExperiment()))
 { delete ptr; }
 END_SECTION
 
-START_SECTION((MSImagingExperiment(MSImagingExperiment&& other)))
+START_SECTION((MSImagingExperiment(MSImagingExperiment&& other) noexcept(std::is_nothrow_move_constructible_v<MSExperiment>)))
 {
   // a moved-from experiment has an empty 0 x 0 geometry and stays usable
   MSImagingExperiment source = makeFixture();
@@ -100,6 +101,17 @@ START_SECTION((MSImagingExperiment(MSImagingExperiment&& other)))
   target.validate();
   target = makeFixture();
   TEST_EQUAL(target.getGeometry().getNumberOfPixels(), 3u)
+
+  // the moves are noexcept exactly when those of MSExperiment are (true with libstdc++, false with MSVC's library)
+  static_assert(std::is_nothrow_move_constructible_v<MSImagingExperiment> == std::is_nothrow_move_constructible_v<MSExperiment>);
+  static_assert(std::is_nothrow_move_assignable_v<MSImagingExperiment> == std::is_nothrow_move_assignable_v<MSExperiment>);
+
+  // a growing vector moves its elements if the move constructor is noexcept and copies them otherwise
+  std::vector<MSImagingExperiment> v(1);
+  v[0].getMSExperiment().addSpectrum(MSSpectrum());
+  const MSSpectrum* before = &v[0].getMSExperiment()[0];
+  v.reserve(v.capacity() + 1);
+  TEST_EQUAL(before == &v[0].getMSExperiment()[0], std::is_nothrow_move_constructible_v<MSExperiment>)
 }
 END_SECTION
 

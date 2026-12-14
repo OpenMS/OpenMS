@@ -41,8 +41,9 @@ ImzMLSpectrumDecoder ImzMLSpectrumDecoder::open(const std::string& imzml_path, c
     const bool filtered = d.spectra_[i].metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION);
     for (const ImzMLSpectrumIndex::AuxArray& aux : e.aux)
     {
-      // decode() runs in several threads and does not log: report a skipped array here, once
-      if (!filtered)
+      // decode() runs in several threads and does not log: report a skipped array here, once;
+      // nothing is reported for a compressed array: decode() throws when the requested arrays include it
+      if (!filtered && !aux.compressed)
       {
         ImzMLSpectrumRules::isLoadableAuxArray(aux.name, aux.length, aux.type, e.mz_length, true, e.x, e.y, e.z);
       }

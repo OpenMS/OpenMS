@@ -95,9 +95,11 @@ namespace
   }
 
   /// One shared empty 0 x 0 geometry, for default-constructed and moved-from experiments; copying it cannot throw.
+  /// No call allocates (an empty geometry holds empty vectors and a short string), so a noexcept move can call it.
   const std::shared_ptr<const MSImagingGeometry>& emptyGeometry()
   {
-    static const std::shared_ptr<const MSImagingGeometry> empty = std::make_shared<const MSImagingGeometry>();
+    static const MSImagingGeometry geometry;
+    static const std::shared_ptr<const MSImagingGeometry> empty(std::shared_ptr<const MSImagingGeometry>(), &geometry); // no control block
     return empty;
   }
 
@@ -117,12 +119,12 @@ MSImagingExperiment::MSImagingExperiment() : geometry_(emptyGeometry())
 {
 }
 
-MSImagingExperiment::MSImagingExperiment(MSImagingExperiment&& other) :
+MSImagingExperiment::MSImagingExperiment(MSImagingExperiment&& other) noexcept(std::is_nothrow_move_constructible_v<MSExperiment>) :
   IMSImagingExperiment(std::move(other)), experiment_(std::move(other.experiment_)), geometry_(std::exchange(other.geometry_, emptyGeometry()))
 {
 }
 
-MSImagingExperiment& MSImagingExperiment::operator=(MSImagingExperiment&& other)
+MSImagingExperiment& MSImagingExperiment::operator=(MSImagingExperiment&& other) noexcept(std::is_nothrow_move_assignable_v<MSExperiment>)
 {
   if (this != &other)
   {
