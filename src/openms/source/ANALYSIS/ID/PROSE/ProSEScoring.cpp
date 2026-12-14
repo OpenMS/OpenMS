@@ -78,6 +78,11 @@ namespace OpenMS
     // for electron-activated spectra go into a set of their own, which the other spectra are not
     // matched against (see scoreSpectraAgainstIndex_).
     p.setValue("ions:electron_ions", electron_ions ? "true" : "false");
+    // ProSE's fragment:min_matched_ions counts the matched ions of the scoring (min_matched_ions_), as Sage's
+    // min_matched_peaks does. The index leaves out the ions of fragment:min_ion_index and those outside the fragment
+    // m/z range, so the same minimum on the index matches asked for that many matches among fewer ions and dropped
+    // sparse spectra before they were scored. The index only ranks the candidates by their matched index ions.
+    p.setValue("fragment:min_matched_ions", 1);
     return p;
   }
 
@@ -1078,6 +1083,9 @@ namespace OpenMS
         pool_stats[scan_index].add(score);
 
         if (score == 0) continue;
+        // fragment:min_matched_ions over all scored ions (the index matched only some of them; see
+        // fragmentIndexParameters_())
+        if (detail.matched_prefix_ions + detail.matched_suffix_ions < min_matched_ions_) continue;
 
         AnnotatedHit_ ah;
         ah.sequence = std::move(mod_candidate);

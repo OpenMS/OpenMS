@@ -1660,6 +1660,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     int scoring_max_charge_{2};            ///< Upper fragment charge bound (fragment:max_charge)
     bool mass_accuracy_score_{false};      ///< Resolved scoring:method: mass-accuracy weighted HyperScore
     double mass_error_sd_ppm_{7.0};        ///< Width of the mass-accuracy kernel in ppm (scoring:mass_error_sd)
+    /// fragment:min_matched_ions: the matched fragment ions a scored candidate needs (all ions of the scoring, not
+    /// only those of the fragment index; see fragmentIndexParameters_())
+    UInt min_matched_ions_{5};
 
     /// Fragment charges that score a candidate of the given precursor charge; also used by the calibration pass.
     int scoringMaxCharge_(int precursor_charge) const

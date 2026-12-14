@@ -5261,6 +5261,76 @@ START_SECTION(([EXTRA] peptidoform deduplication preserves protein evidence and 
 }
 END_SECTION
 
+START_SECTION(([EXTRA] fragment:min_matched_ions counts the ions of the scoring, not only those of the fragment index))
+{
+  // A sparse spectrum of five ions: b2, y1 and y2, which fragment:min_ion_index 2 keeps out of the index, and b5 and y5.
+  // The index matches two of them; scored, the candidate matches all five. As Sage's min_matched_peaks, the minimum
+  // applies to the five: with 4 the peptide is found, with 6 it is not. (Applied to the two index matches, 4 would
+  // have dropped the candidate before it was scored.)
+  const AASequence peptide = AASequence::fromString("THQPSANLDIK");
+  const vector<FASTAFile::FASTAEntry> db = {{"P1", "", peptide.toString()}};
+  MSSpectrum full;
+  TheoreticalSpectrumGenerator generator;
+  Param gp = generator.getParameters();
+  gp.setValue("add_metainfo", "true");
+  generator.setParameters(gp);
+  generator.getSpectrum(full, peptide, 1, 1);
+  const set<std::string> kept_ions = {"b2+", "y1+", "y2+", "b5+", "y5+"};
+  MSSpectrum spectrum;
+  ABORT_IF(full.getStringDataArrays().empty())
+  const auto& names = full.getStringDataArrays()[0];
+  for (Size i = 0; i < full.size(); ++i)
+  {
+    if (kept_ions.count(names[i]) > 0) spectrum.push_back(full[i]);
+  }
+  TEST_EQUAL(spectrum.size(), kept_ions.size())
+  spectrum.setMSLevel(2);
+  spectrum.setNativeID("scan=1");
+  Precursor precursor;
+  precursor.setMZ(peptide.getMZ(2));
+  precursor.setCharge(2);
+  spectrum.setPrecursors({precursor});
+
+  ProSEAlgorithm algo;
+  Param p = algo.getParameters();
+  p.setValue("fragment:mass_tolerance", 20.0);
+  p.setValue("fragment:mass_tolerance_unit", "ppm");
+  p.setValue("fragment:deisotope", "false");
+  p.setValue("fragment:min_mz", 0);
+  p.setValue("fragment:min_ion_index", 2);
+  p.setValue("peptide:missed_cleavages", 0);
+  p.setValue("decoys", "ignore");
+  p.setValue("rescore", "false");
+  p.setValue("calibration:enabled", "false");
+  p.setValue("FDR:PSM", 0.0);
+  p.setValue("FDR:protein", 0.0);
+  p.setValue("modifications:fixed", vector<string> {});
+  p.setValue("modifications:variable", vector<string> {});
+  p.setValue("annotate:PSM", vector<string> {"ALL"});
+  for (int min_matched : {4, 6})
+  {
+    p.setValue("fragment:min_matched_ions", min_matched);
+    algo.setParameters(p);
+    PeakMap spectra;
+    spectra.addSpectrum(spectrum);
+    vector<ProteinIdentification> proteins;
+    PeptideIdentificationList ids;
+    algo.search(spectra, db, proteins, ids);
+    Size hits = 0;
+    for (const auto& id : ids)
+    {
+      for (const auto& hit : id.getHits())
+      {
+        ++hits;
+        TEST_EQUAL(hit.getSequence(), peptide)
+        TEST_EQUAL(static_cast<int>(hit.getMetaValue(Constants::UserParam::NUM_MATCHED_PEAKS)), 5)
+      }
+    }
+    TEST_EQUAL(hits, min_matched == 4 ? 1 : 0)
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] every hit gets its own delta score and z-score, not those of the best hit of its spectrum))
 {
   // The z-score of any score against the pool; zScore() is that of the best one. Pool 9, 6, 3: mean 6, population
@@ -5560,7 +5630,21 @@ START_SECTION(([EXTRA] raw retrieval recovers a candidate removed by scoring pea
   const AASequence peptide = AASequence::fromString("THQPSANLDIK");
   const vector<FASTAFile::FASTAEntry> db = {{"P01", "", peptide.toString()}, {"P02", "", "VLVLDTDYK"}};
   MSSpectrum spectrum;
-  TheoreticalSpectrumGenerator().getSpectrum(spectrum, peptide, 1, 1);
+  TheoreticalSpectrumGenerator generator;
+  Param gp = generator.getParameters();
+  gp.setValue("add_metainfo", "true");
+  generator.setParameters(gp);
+  generator.getSpectrum(spectrum, peptide, 1, 1);
+  // The most intense peak is y2, which fragment:min_ion_index 2 keeps out of the fragment index: the one peak that
+  // peaks:keep_n 1 leaves cannot retrieve the candidate, the raw spectrum can.
+  ABORT_IF(spectrum.getStringDataArrays().empty())
+  Size y2_peaks = 0;
+  for (Size i = 0; i < spectrum.size(); ++i)
+  {
+    if (spectrum.getStringDataArrays()[0][i] == "y2+") { spectrum[i].setIntensity(2.0f); ++y2_peaks; }
+  }
+  TEST_EQUAL(y2_peaks, 1)
+  spectrum.getStringDataArrays().clear();
   spectrum.setMSLevel(2);
   spectrum.setNativeID("scan=1");
   Precursor precursor;
@@ -5578,7 +5662,9 @@ START_SECTION(([EXTRA] raw retrieval recovers a candidate removed by scoring pea
   TEST_EQUAL(p.getValue("fragment:query_spectrum").toString(), "auto")
   TEST_EQUAL(p.getValue("peaks:window_type").toString(), "auto")
   p.setValue("peaks:keep_n", 1);
-  p.setValue("fragment:min_matched_ions", 3);
+  // fragment:min_matched_ions counts the scored ions: the one scoring peak must suffice
+  p.setValue("fragment:min_matched_ions", 1);
+  p.setValue("fragment:min_ion_index", 2);
   p.setValue("fragment:deisotope", "false");
   p.setValue("fragment:mass_tolerance", 20.0);
   p.setValue("fragment:mass_tolerance_unit", "ppm");
@@ -5588,7 +5674,7 @@ START_SECTION(([EXTRA] raw retrieval recovers a candidate removed by scoring pea
   p.setValue("modifications:fixed", vector<string> {});
   p.setValue("modifications:variable", vector<string> {});
   {
-    // keep_n=1 leaves one scoring peak; HyperScore of one matched peak of intensity 1 is ln(1 + 1).
+    // keep_n=1 leaves one scoring peak, y2; HyperScore of one matched peak of (normalized) intensity 1 is ln(1 + 1).
     const double expected_score = std::log1p(1.0);
     for (const std::string mode : {"processed", "raw", "auto"}) // 'auto' resolves to 'raw' at 20 ppm
     {

@@ -674,7 +674,11 @@ namespace OpenMS
     defaults_.setValue("peptide:max_mass", 9000, "Maximal peptide mass for database");
 
     // Fragment-level filtering
-    defaults_.setValue("fragment:min_matched_ions", 5, "Minimal number of matched ions to report a PSM");
+    defaults_.setValue("fragment:min_matched_ions", 5,
+                       "Minimal number of matched fragment ions to report a PSM, counted when the candidate is scored, "
+                       "over all ions of the scoring (including those that fragment:min_ion_index and the fragment m/z "
+                       "range keep out of the fragment index). The fragment index only preselects the candidates: the "
+                       "scoring:max_candidates_per_spectrum with the most matched index ions, at least one.");
 
     // Precursor isotope error handling. The search convention (theoretical minus observed) is kept for these two
     // parameters; the reported isotope_error follows report:isotope_error_convention.
@@ -941,6 +945,7 @@ namespace OpenMS
     const bool high_resolution_ppm = fragment_mass_tolerance_unit_ == "ppm" && deisotope_supported;
     mass_accuracy_score_ = scoring_method == "mass_accuracy" || (scoring_method == "auto" && high_resolution_ppm);
     mass_error_sd_ppm_ = param_.getValue("scoring:mass_error_sd");
+    min_matched_ions_ = static_cast<UInt>(static_cast<int>(param_.getValue("fragment:min_matched_ions")));
     if (mass_accuracy_score_ && (! std::isfinite(mass_error_sd_ppm_) || mass_error_sd_ppm_ <= 0.0))
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, paramName_("scoring:mass_error_sd") + " must be finite and positive.");
