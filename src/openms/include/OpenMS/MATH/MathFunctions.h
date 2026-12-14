@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <limits>
 #include <random>
+#include <string>
 #include <utility> // for std::pair
 #include <vector>
 
@@ -493,6 +494,9 @@ namespace Math
         std::iter_swap(first + i - 1, first + randomIndex_(i - 1));
       }
     }
+
+    /// The same shuffle for strings (e.g. decoy sequences), defined out of line so that drawing the index is inlined
+    void portable_random_shuffle(std::string::iterator first, std::string::iterator last);
 
     void seed(uint64_t value)
     {
