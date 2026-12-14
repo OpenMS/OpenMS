@@ -375,12 +375,12 @@ namespace OpenMS::OpenDIA::PredStore
     return std::to_string(ns) + "-" + hostname() + "-" + std::to_string(processId()) + "-" + std::to_string(seq++);
   }
   /// @p absolute (an absolute Windows path with backslashes, as std::filesystem::absolute() gives it on Windows) in the
-  /// extended-length form: \\?\C:\dir, or \\?\UNC\server\share\dir for a network path. Windows hands a path in that form
+  /// extended-length form: `\\?\C:\dir`, or `\\?\UNC\server\share\dir` for a network path. Windows hands a path in that form
   /// to the file system unchanged, so it may be longer than MAX_PATH (260 characters) also where long paths are not
   /// enabled (registry value LongPathsEnabled and the longPathAware manifest entry of the executable, which programs
-  /// that load libOpenMS, e.g. Python, may not have). A path in the extended-length form already keeps it, with / turned
-  /// into \ and repeated separators after the prefix collapsed: Windows does neither for such a path, and the store
-  /// appends its components with / (e.g. \\?\C:\store/v1/...). A device path (\\.\ prefix, which Windows normalizes
+  /// that load libOpenMS, e.g. Python, may not have). A path in the extended-length form already keeps it, with `/` turned
+  /// into `\` and repeated separators after the prefix collapsed: Windows does neither for such a path, and the store
+  /// appends its components with `/` (e.g. `\\?\C:\store/v1/...`). A device path (`\\.\` prefix, which Windows normalizes
   /// itself), or one that is not an absolute Windows path, is returned unchanged. Only string operations (std::string
   /// or std::wstring), on every platform.
   template <class Str>
