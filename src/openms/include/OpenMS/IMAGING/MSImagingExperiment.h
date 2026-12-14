@@ -18,6 +18,7 @@
 
 #include <memory>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 namespace OpenMS
@@ -61,10 +62,10 @@ public:
   MSImagingExperiment& operator=(const MSImagingExperiment&) = default;
 
   /// @brief Move constructor; @p other is left with an empty 0 x 0 geometry.
-  MSImagingExperiment(MSImagingExperiment&& other);
+  MSImagingExperiment(MSImagingExperiment&& other) noexcept(std::is_nothrow_move_constructible_v<MSExperiment>);
 
   /// @brief Move assignment; @p other is left with an empty 0 x 0 geometry.
-  MSImagingExperiment& operator=(MSImagingExperiment&& other);
+  MSImagingExperiment& operator=(MSImagingExperiment&& other) noexcept(std::is_nothrow_move_assignable_v<MSExperiment>);
 
   ~MSImagingExperiment() override = default;
 

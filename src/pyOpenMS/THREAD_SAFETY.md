@@ -32,7 +32,7 @@ The current bindings contain 83 GIL-releasing sites: 79 `nb::gil_scoped_release`
 
 `grep` also matches one line of `bind_experiment.cpp` that is not counted above: the release branch of `callWithGil`, the helper through which the methods shared by the imaging experiment classes are bound. It is compiled only for a class that is bound with release, and no class is bound so in this version.
 
-Every call on an in-memory imaging experiment (`MSImagingExperiment`), including the free functions `extractIonImage()`, `extractIonImages()` and `validate()` when they are given one, holds the GIL: the experiment can be edited, also through a view such as `spectrum_view()` or `experiment_view()`, so a released call could race with such an edit.
+Every method of an in-memory imaging experiment (`MSImagingExperiment`), and the free functions `extractIonImage()`, `extractIonImages()` and `validate()` when they are given one, hold the GIL: the experiment can be edited, also through a view such as `spectrum_view()` or `experiment_view()`, so a released call could race with such an edit. The file functions that take an in-memory experiment as an argument release the GIL: `ImzMLFile.load(filename, exp)` and `ImzMLFile.store(filename, exp)`, `FileHandler.loadImagingExperiment(filename, exp, ...)` (both overloads) and, in builds with opentims, `BrukerTimsImagingFile.load(path, exp[, config])` (both overloads). While one of them runs, no other thread may read or change `exp`, also not through a view.
 
 When adding a GIL-releasing binding, document any API-specific concurrency guarantee in the binding's docstring and update this inventory. Do not infer a thread-safety guarantee merely because the GIL is released.
 
