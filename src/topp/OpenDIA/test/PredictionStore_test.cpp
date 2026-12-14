@@ -19,6 +19,12 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace S = OpenMS::OpenDIA::PredStore;
 namespace fs = std::filesystem;
@@ -169,7 +175,13 @@ int main(int argc, char** argv)
       require(S::extendedLengthForm(std::string("\\\\?\\C:\\store/v1//ns\\\\rt/")) == "\\\\?\\C:\\store\\v1\\ns\\rt\\",
               "extended path with store components: backslashes, no repeated separators");
       require(S::extendedLengthForm(std::wstring(L"\\\\?\\UNC\\s\\h/v1")) == L"\\\\?\\UNC\\s\\h\\v1", "wide extended network path");
-      for (const std::string p : {"", "/home/u/store", "rel\\x", "C:rel", "C:/a", "\\a", "\\\\", "1:\\a"})
+      require(S::extendedLengthForm(std::string("c:\\x/y//z")) == "\\\\?\\c:\\x\\y\\z", "drive path with / and repeated separators");
+      require(S::extendedLengthForm(std::string("C:/a")) == "\\\\?\\C:\\a", "drive path with /");
+      require(S::extendedLengthForm(std::string("//srv/sh/x")) == "\\\\?\\UNC\\srv\\sh\\x", "network path with /");
+      require(S::extendedLengthForm(std::string("\\\\?\\c:/")) == "\\\\?\\c:\\", "extended drive root with /");
+      require(S::extendedLengthForm(std::string("//?/C:/a")) == "\\\\?\\C:\\a", "extended path written with /");
+      require(S::extendedLengthForm(std::string("\\\\?\\C:\\a\\..\\b")) == "\\\\?\\C:\\a\\..\\b", ". and .. are kept");
+      for (const std::string p : {"", "/home/u/store", "rel\\x", "C:rel", "\\a", "\\\\", "1:\\a", "//./pipe/x"})
         require(S::extendedLengthForm(p) == p, "not an absolute Windows path, unchanged: " + p);
       require(S::extendedLengthForm(std::wstring(L"C:\\a")) == L"\\\\?\\C:\\a", "wide drive path");
       require(S::extendedLengthForm(std::wstring(L"\\\\srv\\s")) == L"\\\\?\\UNC\\srv\\s", "wide network path");
@@ -319,6 +331,18 @@ int main(int argc, char** argv)
       require(fs::is_regular_file(S::fsPath(deep + "/v1/.locks/" + S::hex(ns.id) + "-rt.lock")), "deep store lock file");
       require(fs::exists(S::fsPath(deep + "/v1/" + S::hex(ns.id) + "/NAMESPACE.json")), "deep store NAMESPACE.json");
       require(fetchRT(deep, ns, 0, 100, l) == 0, "a full deep store predicts nothing");
+      {
+        // a model with an external data file below the deep directory: the same namespace as the same bytes elsewhere
+        const std::string initializer = field(5, field(1, "W") + field(13, pair("location", "w.bin")));
+        const std::string bytes = field(7, initializer);
+        const std::string deep_model = deep + "/model/model.onnx", flat_model = (dir / "flat_model.onnx").string();
+        S::mkdirs(deep + "/model");
+        std::ofstream(S::fsPath(deep_model), std::ios::binary) << bytes;
+        std::ofstream(S::fsPath(deep + "/model/w.bin"), std::ios::binary) << "weights";
+        std::ofstream(S::fsPath(flat_model), std::ios::binary) << bytes;
+        std::ofstream(S::fsPath((dir / "w.bin").string()), std::ios::binary) << "weights";
+        require(S::namespaceOf(deep_model).id == S::namespaceOf(flat_model).id, "a model below a deep directory");
+      }
       for (int pass = 0; pass < 2; ++pass)
       {
         std::size_t predicted = 0;
@@ -347,6 +371,37 @@ int main(int argc, char** argv)
       require(l.find("WARNING") == std::string::npos, "extended root without warnings:\n" + l);
       require(S::listSegments(deep_rt).size() <= S::MAX_SEGMENTS, "extended root: compacted");
     }
+
+#ifdef _WIN32
+    // Network path: a store below the administrative share of the drive of the scratch directory
+    // (\\localhost\C$\...), which fsPath() turns into \\?\UNC\localhost\C$\.... Skipped where the share is not available.
+    {
+      const fs::path abs = fs::absolute(dir);
+      const std::wstring drive = abs.root_name().native();  // e.g. L"C:"
+      if (drive.size() == 2 && drive[1] == L':')
+      {
+        const std::wstring share = L"\\\\localhost\\" + std::wstring(1, drive[0]) + L"$";
+        std::error_code ec;
+        if (fs::is_directory(fs::path(share + L"\\"), ec))
+        {
+          const std::string unc = OpenMS::from_path(fs::path(share) / abs.relative_path()) + "/unc/store";
+          std::string l;
+          for (std::size_t r = 0; r < 10; ++r) require(fetchRT(unc, ns, r * 10, r * 10 + 10, l) == 10, "network path cold run " + std::to_string(r));
+          require(fetchRT(unc, ns, 0, 100, l) == 0, "a full store below a network path predicts nothing");
+          require(l.find("WARNING") == std::string::npos && l.find("compacted") != std::string::npos, "network path store:\n" + l);
+          std::cout << "PredictionStore_test: store below " << unc << " checked\n";
+        }
+        else std::cout << "PredictionStore_test: no " << OpenMS::from_path(fs::path(share)) << ", network path store not checked\n";
+      }
+    }
+    // Which case the deep-path checks covered: with long paths enabled (registry value LongPathsEnabled, and the
+    // longPathAware manifest that this test embeds), Windows takes long paths also without the extended-length form.
+    {
+      using Fn = BOOLEAN(NTAPI*)();
+      const auto fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "RtlAreLongPathsEnabled")));
+      std::cout << "PredictionStore_test: long paths enabled in this process: " << (fn ? (fn() ? "yes" : "no") : "unknown") << '\n';
+    }
+#endif
 
     std::cout << "PredictionStore_test: all checks passed\n";
     return 0;
