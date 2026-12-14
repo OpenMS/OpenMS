@@ -63,6 +63,11 @@ namespace P = OpenMS::Internal::Percolator;
 
 static void rethrowFirstError(const std::vector<std::exception_ptr>& errors);
 
+/// The SVM score of a row missing from Percolator's output, e.g. one that lost the target-decoy competition of its
+/// spectrum (post_processing_tdc): as the executable path gives PSMs missing from Percolator's output (with q-value
+/// and PEP 1: confidently not identified). Not 0: after the normalization that is the score at the FDR threshold.
+static constexpr double NOT_SCORED_SVM = -100.0;
+
 namespace
 {
   // The weights file of a trained cross-validation, as the percolator executable writes it with -w
@@ -1558,7 +1563,7 @@ RescoreOutput Percolator::score_(const RescoreInput& input,
   }
 
   RescoreOutput out;
-  out.scores.assign(n_rows, 0.0);
+  out.scores.assign(n_rows, NOT_SCORED_SVM);
   out.q_values.assign(n_rows, 1.0);
   out.peps.assign(n_rows, 1.0);
 
@@ -2251,7 +2256,7 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
   }
 
   RescoreOutput out;
-  out.scores.assign(n_rows, 0.0);
+  out.scores.assign(n_rows, NOT_SCORED_SVM);
   out.q_values.assign(n_rows, 1.0);
   out.peps.assign(n_rows, 1.0);
 
@@ -3032,7 +3037,7 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
                old_is_pep = old_score_type == "percolator_pep";
     auto scores_of = [&](size_t j, double& svm, double& qval, double& pep)
     {
-      svm = -100.0; qval = 1.0; pep = 1.0;
+      svm = NOT_SCORED_SVM; qval = 1.0; pep = 1.0;
       const size_t row = row_of[i][j];
       if (row != NO_ROW)
       {
@@ -3047,23 +3052,26 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
       if (score_type == "pep") return pep;
       return svm;
     };
-    // best_only: the hit that the stable sort by the new score puts first (the first of the lowest q-values or PEPs,
-    // highest SVM scores); with a NaN score that order is not defined: all hits are written
+    // best_only: the hit with the best new score (the lowest q-value or PEP, the highest SVM score), of tied ones the
+    // one with the highest SVM score, else the first (as the stable sort by the new score keeps it). The SVM score
+    // breaks the ties that target-decoy competition leaves: its loser has q-value and PEP 1 (and SVM score
+    // NOT_SCORED_SVM), as a winner at q-value or PEP 1. With a NaN score that order is not defined: all hits are written.
     size_t best = NO_ROW;
     if (best_only && !index.empty() && !hits.empty())
     {
       bool nan = false;
-      double best_score = 0.0;
+      double best_score = 0.0, best_svm = 0.0;
       for (size_t j = 0; j < hits.size() && !nan; ++j)
       {
         double svm, qval, pep;
         scores_of(j, svm, qval, pep);
         const double score = new_score(svm, qval, pep);
         if (std::isnan(score)) { nan = true; break; }
-        if (j == 0 || (score_type == "svm" ? score > best_score : score < best_score))
+        if (j == 0 || (score_type == "svm" ? score > best_score : score < best_score) || (score == best_score && svm > best_svm))
         {
           best = j;
           best_score = score;
+          best_svm = svm;
         }
       }
       if (nan)

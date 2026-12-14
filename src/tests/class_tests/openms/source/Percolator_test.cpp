@@ -1446,6 +1446,57 @@ START_SECTION([EXTRA] report_as_main_score promotes a Percolator output to hit.g
 }
 END_SECTION
 
+START_SECTION([EXTRA] post_processing_tdc: the loser of the target-decoy competition of a spectrum is not scored)
+{
+  // Target i and decoy i share a spectrum: the competition keeps the better of the two. The other row is missing from
+  // Percolator's output; it gets SVM score -100, q-value 1 and PEP 1, below every scored row. (It used to get SVM score
+  // 0, which after the normalization is the score at the FDR threshold: a losing target kept by a caller ranked there.)
+  std::srand(11);
+  auto rand01 = []() { return static_cast<double>(std::rand()) / RAND_MAX; };
+  auto randn = [&]() {
+    double u1 = std::max(1e-9, rand01());
+    return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * M_PI * rand01());
+  };
+  RescoreInput input;
+  input.feature_names = StringList{"f0"};
+  for (size_t i = 0; i < 1200; ++i)
+  {
+    const bool decoy = i >= 600;
+    input.features.push_back({(decoy ? 0.0 : 1.5) + randn()});
+    input.is_decoy.push_back(decoy);
+    input.scan_numbers.push_back(static_cast<int>(i % 600));
+  }
+  Percolator p;
+  Param par = p.getDefaults();
+  par.setValue("seed", 17);
+  par.setValue("test_fdr", 0.05);
+  par.setValue("train_fdr", 0.05);
+  par.setValue("post_processing_tdc", "true");
+  p.setParameters(par);
+  const RescoreOutput out = p.rescore(input);
+  ABORT_IF(out.scores.size() != input.features.size())
+  Size pairs_with_one_loser = 0, losers_below_scored = 0;
+  double lowest_scored = std::numeric_limits<double>::infinity();
+  for (size_t i = 0; i < 1200; ++i)
+  {
+    if (out.scores[i] != -100.0) lowest_scored = std::min(lowest_scored, out.scores[i]);
+  }
+  for (size_t i = 0; i < 600; ++i)
+  {
+    for (const auto& [loser, winner] : {std::pair{i, i + 600}, std::pair{i + 600, i}})
+    {
+      if (out.scores[loser] == -100.0 && out.q_values[loser] == 1.0 && out.peps[loser] == 1.0 && out.scores[winner] != -100.0)
+      {
+        ++pairs_with_one_loser;
+        losers_below_scored += out.scores[loser] < lowest_scored;
+      }
+    }
+  }
+  TEST_EQUAL(pairs_with_one_loser, 600)
+  TEST_EQUAL(losers_below_scored, 600)
+}
+END_SECTION
+
 START_SECTION([EXTRA] use_pi0: true or false forces pi0 and auto decides as the executable)
 {
   // Build a dataset where pi0 correction clearly matters: plenty of well-
@@ -2988,9 +3039,10 @@ END_SECTION
 
 START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const StringList& feature_set, const std::string& enzyme, int min_charge, int max_charge, const std::string& score_type, bool best_hit_only)))
 {
-  // best_hit_only: the best hit of each identification (after PeptideIdentification::sort()) is the same hit with the
-  // same score and meta values as without; the others carry no Percolator meta values. Three hits per spectrum, one of
-  // them without peptide evidence in some spectra (not rescored), an identification without hits first.
+  // best_hit_only: the best hit of each identification (the first after PeptideIdentification::sort(), of hits tied with
+  // it the one with the highest SVM score) is the same hit with the same score and meta values as without; the others
+  // carry no Percolator meta values. Three hits per spectrum, one of them without peptide evidence in some spectra (not
+  // rescored), an identification without hits first.
   const std::string aas = "ACDEFGHILMNPQSTVWY";
   auto makeIds = [&]()
   {
@@ -3030,6 +3082,23 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
   feature_set.push_back("score");
   feature_set.push_back("Peptide");
   feature_set.push_back("Proteins");
+  // the best hit as a caller that keeps one finds it: the first after sort(), of the hits tied with it the one with the
+  // highest SVM score (without best_hit_only all hits have one; with it only the best)
+  const auto svm_of = [](const PeptideHit& hit)
+  {
+    return hit.metaValueExists("MS:1001492") ? double(hit.getMetaValue("MS:1001492")) : -std::numeric_limits<double>::infinity();
+  };
+  const auto best_of = [&](PeptideIdentification& pid) -> const PeptideHit&
+  {
+    pid.sort();
+    const std::vector<PeptideHit>& hits = pid.getHits();
+    size_t b = 0;
+    for (size_t j = 1; j < hits.size() && hits[j].getScore() == hits[0].getScore(); ++j)
+    {
+      if (svm_of(hits[j]) > svm_of(hits[b])) b = j;
+    }
+    return hits[b];
+  };
   for (const std::string score_type : {"q-value", "pep", "svm"})
   {
     PeptideIdentificationList all = makeIds(), best = makeIds();
@@ -3038,23 +3107,38 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
     const Size n_best = perc.rescorePSMs(best, feature_set, "trypsin", 2, 2, score_type, true);
     TEST_EQUAL(n_all, n_best)
     bool same = all.size() == best.size();
-    Size without_meta = 0;
+    Size without_meta = 0, loser_ties = 0, loser_best = 0;
     for (Size i = 0; same && i < all.size(); ++i)
     {
       same = all[i].getScoreType() == best[i].getScoreType() && all[i].isHigherScoreBetter() == best[i].isHigherScoreBetter();
       if (all[i].getHits().empty()) continue;
-      all[i].sort();
-      best[i].sort();
-      same = same && all[i].getHits()[0] == best[i].getHits()[0];
-      for (Size j = 1; j < best[i].getHits().size(); ++j)
+      const PeptideHit& chosen = best_of(best[i]);
+      same = same && best_of(all[i]) == chosen;
+      for (Size j = 0; j < best[i].getHits().size(); ++j)
       {
         const PeptideHit& other = best[i].getHits()[j];
+        if (&other == &chosen) continue;
         if (!other.metaValueExists("MS:1001491") && !other.metaValueExists("percolator_score")) ++without_meta;
-        same = same && other.getScore() == all[i].getHits()[j].getScore();
+      }
+      for (Size j = 0; j < all[i].getHits().size(); ++j) same = same && best[i].getHits()[j].getScore() == all[i].getHits()[j].getScore();
+      // a loser of the target-decoy competition (SVM score -100, q-value and PEP 1) tied at the top with a scored hit:
+      // never the best
+      const std::vector<PeptideHit>& hits = all[i].getHits();
+      bool loser = false, scored = false;
+      for (Size j = 0; j < hits.size() && hits[j].getScore() == hits[0].getScore(); ++j)
+      {
+        (svm_of(hits[j]) == -100.0 ? loser : scored) = true;
+      }
+      if (loser && scored)
+      {
+        ++loser_ties;
+        loser_best += svm_of(chosen) == -100.0;
       }
     }
     TEST_EQUAL(same, true)
     TEST_EQUAL(without_meta, 800)
+    TEST_EQUAL(loser_best, 0)
+    if (score_type == "q-value") { TEST_EQUAL(loser_ties > 0, true) } // (the fixture has such ties)
   }
 
   // ties: a copy of the first hit after it (same features, same new score, different sequence-free identity): the first
@@ -3079,18 +3163,17 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
     Size tied = 0;
     for (Size i = 1; i < all.size(); ++i)
     {
-      all[i].sort();
-      best[i].sort();
-      same = same && all[i].getHits()[0] == best[i].getHits()[0];
+      const PeptideHit& chosen = best_of(best[i]);
+      same = same && best_of(all[i]) == chosen;
       // a tie for the best score between the original and its copy: the original (first) of the two is the best one.
       // (Not every tie at the top is theirs: in target-decoy competition the original, whose row comes first, wins the
-      // tie with its copy, which Percolator breaks by the input line since 3.09; the hits that lose get an SVM score of 0
-      // and a q-value of 1, so with a winner below 0 or at a q-value of 1 the copy can tie with another losing hit.)
+      // tie with its copy, which Percolator breaks by the input line since 3.09; the hits that lose get an SVM score of
+      // -100 and a q-value of 1, so with a winner at a q-value of 1 the copy can tie with another losing hit.)
       if (all[i].getHits()[0].getScore() == all[i].getHits()[1].getScore() &&
           all[i].getHits()[0].getSequence() == all[i].getHits()[1].getSequence())
       {
         ++tied;
-        original_first = original_first && !best[i].getHits()[0].metaValueExists("tie_marker");
+        original_first = original_first && !chosen.metaValueExists("tie_marker");
       }
     }
     TEST_EQUAL(same, true)
@@ -3163,9 +3246,8 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
           if (old_type == "percolator_q_value") kept = kept && hit.getScore() == original[i][j];
         }
       }
-      all[i].sort();
-      best[i].sort();
-      same = same && all[i].getHits()[0] == best[i].getHits()[0];
+      const PeptideHit& chosen = best_of(best[i]);
+      same = same && best_of(all[i]) == chosen;
     }
     TEST_EQUAL(kept, true)
     TEST_EQUAL(same, true)
@@ -3268,13 +3350,13 @@ START_SECTION(([EXTRA] peptide_level: Percolator peptide-level q-values and PEPs
   bad_keys.peptide_keys.pop_back();
   TEST_EXCEPTION(Exception::InvalidValue, p.rescore(bad_keys))
 
-  // reference: the TDC winners (losers: score 0, q-value 1, PEP 1), best score per (label, key), q-values
+  // reference: the TDC winners (losers: score -100, q-value 1, PEP 1), best score per (label, key), q-values
   // (D + 1) / max(T, 1) per group of tied scores (pi0 = 1), the minimum over the lower ranks, at most 1
   std::vector<bool> winner(n);
   size_t losers = 0;
   for (size_t i = 0; i < n; ++i)
   {
-    winner[i] = !(on.scores[i] == 0.0 && on.q_values[i] == 1.0 && on.peps[i] == 1.0);
+    winner[i] = !(on.scores[i] == -100.0 && on.q_values[i] == 1.0 && on.peps[i] == 1.0);
     losers += winner[i] ? 0 : 1;
   }
   TEST_EQUAL(losers, 40)

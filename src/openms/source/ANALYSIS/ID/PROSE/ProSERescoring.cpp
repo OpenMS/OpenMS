@@ -950,6 +950,8 @@ namespace OpenMS
       catch (...) { dropped = nullptr; }
     }
     std::vector<std::exception_ptr> errors(peptide_ids.size());
+    // (the index: looking the name up takes a lock on the registry, which the threads would contend for)
+    const UInt svm_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001492");
 #pragma omp parallel for schedule(dynamic, 256) num_threads(trim_threads)
     for (SignedSize i = 0; i < static_cast<SignedSize>(peptide_ids.size()); ++i)
     {
@@ -958,6 +960,17 @@ namespace OpenMS
         PeptideIdentification& pid = peptide_ids[i];
         pid.sort();
         std::vector<PeptideHit>& hits = pid.getHits();
+        // Of the hits tied with the first, Percolator's best one (best_hit_only): the one with its SVM score, the highest.
+        // A tie at q-value 1 can pit the loser of a spectrum's target-decoy competition against its winner.
+        for (size_t j = 1; j < hits.size() && hits[j].getScore() == hits[0].getScore(); ++j)
+        {
+          if (hits[j].metaValueExists(svm_index)
+              && (!hits[0].metaValueExists(svm_index)
+                  || double(hits[j].getMetaValue(svm_index)) > double(hits[0].getMetaValue(svm_index))))
+          {
+            std::swap(hits[0], hits[j]);
+          }
+        }
         if (hits.size() > 1)
         {
           if (dropped != nullptr)
