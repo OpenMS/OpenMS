@@ -9,10 +9,26 @@
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/FORMAT/HANDLERS/UnimodXMLHandler.h>
 
+#include <algorithm>
+#include <array>
+
 using namespace std;
 
 namespace OpenMS::Internal
 {
+    namespace
+    {
+      // Unimod records that describe fragment-ion series formed "inside the mass spectrometer" (b-, c-, x- and
+      // z-type-ion), not modifications of the analyte. As modifications they would win mass-based lookups of
+      // terminal mass deltas that match nothing else (e.g. -17.026549 at any N-terminus as 'z-type-ion'), so they
+      // are not read.
+      constexpr std::array<Int, 4> fragment_ion_record_ids{2132, 2141, 2142, 2143};
+
+      bool isFragmentIonRecord(Int record_id)
+      {
+        return std::find(fragment_ion_record_ids.begin(), fragment_ion_record_ids.end(), record_id) != fragment_ion_record_ids.end();
+      }
+    }
 
 
     UnimodXMLHandler::UnimodXMLHandler(vector<ResidueModification*>& mods, const std::string& filename) :
@@ -94,6 +110,22 @@ namespace OpenMS::Internal
           warning(LOAD,std::string("Don't know allowed position called: '") + pos  + "' - setting to anywhere");
         }
 
+        // Some Unimod entries combine a terminal site with position "Anywhere"
+        // (e.g. Methyl:2H(3), Methyl:13C(1)2H(2)). A terminus cannot be "anywhere",
+        // so treat these as "Any N-term"/"Any C-term" instead of as a modification
+        // of any residue.
+        if (position == ResidueModification::ANYWHERE)
+        {
+          if (site == "N-term")
+          {
+            position = ResidueModification::N_TERM;
+          }
+          else if (site == "C-term")
+          {
+            position = ResidueModification::C_TERM;
+          }
+        }
+
         was_valid_peptide_modification_ = true;
         term_specs_.push_back(position);
         if (site.size() > 1)
@@ -168,7 +200,9 @@ namespace OpenMS::Internal
         modification_->setDiffAverageMass(avge_mass_);
         modification_->setDiffMonoMass(mono_mass_);
         modification_->setDiffFormula(diff_formula_);
-        for (Size i = 0; i != sites_.size(); ++i)
+        // a fragment-ion record gives no modification (see isFragmentIonRecord)
+        const Size n_sites = isFragmentIonRecord(modification_->getUniModRecordId()) ? 0 : sites_.size();
+        for (Size i = 0; i != n_sites; ++i)
         {
           ResidueModification* new_mod = new ResidueModification(*modification_);
           new_mod->setOrigin(sites_[i]);

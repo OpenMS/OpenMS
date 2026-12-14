@@ -541,6 +541,26 @@ int main()
       ms1_seen = ms1_seen || (c.ms1_area[0] > 0.0f && c.ms1_area[1] > 0.0f && c.ms1_area[2] > 0.0f && c.ms1_scans > 0 && c.ms1_apex > 0.0f);
     }
     require(ms1_seen, "MS1 isotope evidence missing");
+    // The survey sink must receive complete evidence in closing order, including the original library keys.
+    std::vector<std::vector<double>> delivered;
+    std::vector<bool> received(ids.size(), false);
+    auto streamed_options = options;
+    streamed_options.fragment_evidence = false;  // MS1 still requires all evidence
+    OpenDIA::StreamSearch streamed(library, streamed_options, [&](std::uint32_t key, std::span<const OpenDIA::SearchCandidate> peaks)
+    {
+      require(!peaks.empty() && key >= 1000 && key - 1000 < ids.size(), "invalid candidate batch");
+      require(!received[key - 1000], "one precursor delivered twice");
+      received[key - 1000] = true;
+      for (const auto& c : peaks)
+      {
+        require(key == 1000 + c.precursor, "wrong precursor key");
+        delivered.push_back(fields(c, key - 1000));
+      }
+    });
+    for (auto& s : spectra) streamed.consumeSpectrum(s);
+    streamed.finish();
+    streamed.finish();
+    require(streamed.candidates().empty() && delivered == b, "streaming changed candidate order or evidence");
     const auto taken = by_library.takeCandidates();
     require(taken.size() == b.size() && by_library.candidates().empty(), "takeCandidates moves the candidates out");
 
@@ -598,6 +618,51 @@ int main()
     options.ms1_evidence = true;
     { OpenDIA::StreamSearch search(wide(65532), options); }
     require(throws([&] { OpenDIA::StreamSearch search(wide(65533), options); }), "MS1 isotope slots past the 16-bit slot range accepted");
+  }
+
+  // Untimed precursors all close at finish(), over more than one picking batch. Check the compact path
+  // against the full peak including mobility filtering, overlapping lanes and a missing scan.
+  {
+    OpenDIA::SearchLibrary library;
+    OpenDIA::SearchPrecursor p;
+    p.precursor_mz = 500.0;
+    p.has_precursor_im = true;
+    p.precursor_im = 1.0;
+    for (std::uint32_t i = 0; i < 8201; ++i)
+    {
+      p.key = i + 71;
+      library.precursors.push_back(p);
+      library.fragment_mz.insert(library.fragment_mz.end(), {100.0, 200.0});
+      library.fragment_offsets.push_back(library.fragment_mz.size());
+    }
+    std::vector<MSSpectrum> spectra;
+    for (int i = 0; i < 15; ++i)
+    {
+      const auto y = static_cast<float>(bell(i, 7.0));
+      const double centre = i % 2 == 0 ? 490.0 : 510.0;
+      if (i == 1) spectra.push_back(spectrum(i, centre, {}));
+      else spectra.push_back(spectrumWithIM(i, centre, {{200.0, y}, {100.0, y}, {100.0, 1e6f}}, {1.01f, 0.99f, 1.1f}));
+    }
+    auto options = defaults();
+    OpenDIA::StreamSearch reference(library, options);
+    for (auto& s : spectra) reference.consumeSpectrum(s);
+    reference.finish();
+    const auto& expected = reference.candidates();
+    require(expected.size() == library.precursors.size() && std::isfinite(expected[0].im_error), "missing reference peaks or mobility");
+    std::size_t next = 0;
+    options.fragment_evidence = false;
+    OpenDIA::StreamSearch compact(library, options, [&](std::uint32_t key, std::span<const OpenDIA::SearchCandidate> peaks)
+    {
+      require(next < expected.size() && peaks.size() == 1 && key == next + 71, "wrong order across picking batches");
+      OpenDIA::SearchCandidate summary;
+      static_cast<OpenDIA::SearchPeak&>(summary) = expected[next];
+      require(fields(peaks[0], peaks[0].precursor) == fields(summary, summary.precursor), "compact peak or omitted evidence differs");
+      ++next;
+    });
+    for (auto& s : spectra) compact.consumeSpectrum(s);
+    require(next == 0, "untimed precursor closed before finish");
+    compact.finish();
+    require(next == expected.size() && compact.candidates().empty(), "compact search lost or retained candidates");
   }
 
   // parallelSort: equals std::sort for a total order, with any thread count, also on blocks of unequal size.
@@ -661,7 +726,7 @@ int main()
     const auto serial = run(queries, options, spectra);
     omp_set_num_threads(4);
     const auto parallel = run(queries, options, spectra);
-    // An odd thread count: other merge buckets (candidate modulo the thread count).
+    // An odd worker count exercises a different assignment of chunks.
     omp_set_num_threads(3);
     const auto odd = run(queries, options, spectra);
     // timsTOF frames are not sorted by m/z: the same scans in reverse peak order go through the per-cell sort of
@@ -671,6 +736,17 @@ int main()
     require(!reversed.front().isSorted(), "the reversed scans are not sorted by m/z");
     omp_set_num_threads(4);
     const auto unsorted = run(queries, options, reversed);
+    // Change the isolation boundaries after three batches without changing which precursors each scan
+    // isolates. A second lane now shares precursors with the first. Compare the entire peak evidence
+    // across the switch from exclusive chunk ownership to the shared merge, also on an odd worker count.
+    OpenDIA::StreamSearch direct(queries, options);
+    const auto id = [](std::uint32_t i) { return i; };
+    const auto direct_peaks = consume(direct, spectra, id);
+    for (std::size_t scan = 96; scan < spectra.size(); scan += 4)
+      spectra[scan].getPrecursors().front().setIsolationWindowLowerOffset(51.0);
+    omp_set_num_threads(3);
+    OpenDIA::StreamSearch shared(queries, options);
+    require(direct_peaks == consume(shared, spectra, id), "overlapping lanes changed the ordered peak evidence");
     omp_set_num_threads(original);
     require(serial == parallel, "candidates changed with the thread count");
     require(serial == odd, "candidates changed with 3 threads");

@@ -18,11 +18,32 @@
 #include <OpenMS/test_config.h>
 
 #include <list>
+#include <cstdint>
 
 using namespace OpenMS;
 using namespace OpenMS::Math;
 
 /////////////////////////////////////////////////////////////
+
+
+namespace
+{
+  /// forward iterator over doubles with a 16-bit difference_type (to test length checks across difference types)
+  struct ShortDiffIterator
+  {
+    using iterator_category = std::forward_iterator_tag;
+    using value_type = double;
+    using difference_type = std::int16_t;
+    using pointer = const double*;
+    using reference = const double&;
+    const double* p = nullptr;
+    reference operator*() const { return *p; }
+    ShortDiffIterator& operator++() { ++p; return *this; }
+    ShortDiffIterator operator++(int) { ShortDiffIterator t = *this; ++p; return t; }
+    bool operator==(const ShortDiffIterator& o) const { return p == o.p; }
+    bool operator!=(const ShortDiffIterator& o) const { return p != o.p; }
+  };
+}
 
 START_TEST( StatisticFunctions, "$Id$" );
 
@@ -367,6 +388,14 @@ START_SECTION([EXTRA](static void computeRank(std::vector<double>& w)))
   TEST_REAL_SIMILAR(numbers1[7], 5.5);
   TEST_REAL_SIMILAR(numbers1[8], 5.5);
   TEST_REAL_SIMILAR(numbers1[9], 5.5);
+
+  // empty and single-element input (#11163: an empty vector crashed)
+  std::vector<double> empty;
+  Math::computeRank(empty);
+  TEST_EQUAL(empty.size(), 0)
+  std::vector<double> single{4.2};
+  Math::computeRank(single);
+  TEST_REAL_SIMILAR(single[0], 1)
 }
 END_SECTION
 
@@ -684,5 +713,25 @@ END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+
+START_SECTION([EXTRA](template <typename IteratorType1, typename IteratorType2> static double covariance(IteratorType1 begin_a, IteratorType1 end_a, IteratorType2 begin_b, IteratorType2 end_b)))
+{
+  std::vector<double> a{1.0, 2.0, 3.0}, b{2.0, 4.0, 6.0};
+  TEST_REAL_SIMILAR(Math::covariance(a.begin(), a.end(), b.begin(), b.end()), 2.0)
+
+  // #11162: a shorter second range was read past its end; with a std::list the iterator wrapped around
+  std::vector<double> longer{1.0, 2.0, 3.0, 4.0, 5.0};
+  std::list<double> shorter{1.0, 2.0};
+  TEST_EXCEPTION(Exception::InvalidRange, Math::covariance(longer.begin(), longer.end(), shorter.begin(), shorter.end()))
+  // longer second range
+  TEST_EXCEPTION(Exception::InvalidRange, Math::covariance(a.begin(), a.end(), longer.begin(), longer.end()))
+  // lengths are compared without narrowing: 65538 elements must not match 2 elements of a 16-bit-difference range
+  std::vector<double> two{1.0, 2.0};
+  std::vector<double> many(65538, 1.0);
+  ShortDiffIterator short_begin{two.data()}, short_end{two.data() + two.size()};
+  TEST_EXCEPTION(Exception::InvalidRange, Math::covariance(short_begin, short_end, many.begin(), many.end()))
+  TEST_EXCEPTION(Exception::InvalidRange, Math::covariance(many.begin(), many.end(), short_begin, short_end))
+}
+END_SECTION
 
 END_TEST

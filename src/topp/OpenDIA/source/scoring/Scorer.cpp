@@ -174,28 +174,72 @@ namespace OpenMS::OpenDIA
     return t;
   }
 
+  namespace
+  {
+    /// Accumulate independent units in register-sized blocks. Every unit still sees its inputs in order.
+    /// Both default widths (64 and 16) use full blocks. Other widths may need a scalar tail.
+    template <typename T>
+    OPENDIA_SIMD_CLONES void denseLayer(const T* in, std::size_t n, const double* weights, const double* bias,
+                                        std::size_t width, double* out)
+    {
+      constexpr std::size_t BLOCK = 16;
+      std::size_t start = 0;
+      for (; start + BLOCK <= width; start += BLOCK)
+      {
+        double sums[BLOCK];
+        std::copy_n(bias + start, BLOCK, sums);
+        for (std::size_t i = 0; i < n; ++i)
+        {
+          const double x = in[i];
+          const double* col = weights + i * width + start;
+          for (std::size_t j = 0; j < BLOCK; ++j) sums[j] += col[j] * x;
+        }
+        std::copy_n(sums, BLOCK, out + start);
+      }
+      for (std::size_t j = start; j < width; ++j)
+      {
+        double sum = bias[j];
+        for (std::size_t i = 0; i < n; ++i) sum += weights[i * width + j] * in[i];
+        out[j] = sum;
+      }
+    }
+
+    // Two full rows share each weight. The caller checks that width is a multiple of 16.
+    // Keep the original input order for each sum (including across the positive/negative boundary).
+    template <typename T>
+    OPENDIA_SIMD_CLONES void densePair(const T* in1, const T* in2, std::size_t n, const double* weights,
+                                      const double* bias, std::size_t width, double* out1, double* out2)
+    {
+      constexpr std::size_t BLOCK = 16;
+      for (std::size_t start = 0; start < width; start += BLOCK)
+      {
+        double a[BLOCK], b[BLOCK];
+        std::copy_n(bias + start, BLOCK, a);
+        std::copy_n(a, BLOCK, b);
+        for (std::size_t i = 0; i < n; ++i)
+        {
+          const double x = in1[i], y = in2[i];
+          const double* col = weights + i * width + start;
+          for (std::size_t j = 0; j < BLOCK; ++j)
+          {
+            a[j] += col[j] * x;
+            b[j] += col[j] * y;
+          }
+        }
+        std::copy_n(a, BLOCK, out1 + start);
+        std::copy_n(b, BLOCK, out2 + start);
+      }
+    }
+  }
+
   OPENDIA_SIMD_CLONES void WhitenedNetwork::embed(const Transposed& t, const float* z, double* h, double* act, double* u) const
   {
-    // Same sums as embed(z, h), each accumulated over its inputs in the same order; the loops are only interchanged
-    // so that independent units sit in the inner loop and vectorise.
     const double* c1 = parameters_.data() + hidden_ * dimension_;
     const double* c2 = c1 + hidden_ + embed_ * hidden_;
-    for (std::size_t j = 0; j < hidden_; ++j) act[j] = c1[j];
-    for (std::size_t i = 0; i < dimension_; ++i)
-    {
-      const double x = z[i];
-      const double* col = t.w1.data() + i * hidden_;
-      for (std::size_t j = 0; j < hidden_; ++j) act[j] += col[j] * x;
-    }
+    denseLayer(z, dimension_, t.w1.data(), c1, hidden_, act);
     for (std::size_t j = 0; j < hidden_; ++j) act[j] = act[j] > 0.0 ? act[j] : 0.0;
     for (std::size_t i = 0; i < dimension_; ++i) h[i] = z[i];
-    for (std::size_t e = 0; e < embed_; ++e) u[e] = c2[e];
-    for (std::size_t j = 0; j < hidden_; ++j)
-    {
-      const double a = act[j];
-      const double* col = t.w2.data() + j * embed_;
-      for (std::size_t e = 0; e < embed_; ++e) u[e] += col[e] * a;
-    }
+    denseLayer(act, hidden_, t.w2.data(), c2, embed_, u);
     for (std::size_t e = 0; e < embed_; ++e) h[dimension_ + e] = std::tanh(u[e]);
   }
 
@@ -263,24 +307,43 @@ namespace OpenMS::OpenDIA
                                     std::vector<double>* gradient, int threads) const
   {
     const std::size_t k = outputs(), np = positive.size(), nn = negative.size(), n = np + nn;
-    std::vector<double> h(n * k), act(gradient ? n * hidden_ : 0);
+    // Write directly to the two readout matrices. Training reuses them for the gradient and validation needs
+    // no second copy of the embeddings either.
+    std::vector<double> hp(np * k), hn(nn * k), act(gradient ? n * hidden_ : 0);
+    const auto embedding = [&](std::size_t r) { return r < np ? hp.data() + r * k : hn.data() + (r - np) * k; };
     const double* w2 = parameters_.data() + hidden_ * dimension_ + hidden_;
     const auto row = [&](std::size_t r) { return r < np ? positive[r] : negative[r - np]; };
     const Transposed t = transposed();
 
 #pragma omp parallel num_threads(threads)
     {
-      std::vector<double> scratch(hidden_ + embed_);
+      std::vector<double> scratch(2 * (hidden_ + embed_));
+      const double* c1 = w2 - hidden_;
+      const double* c2 = w2 + embed_ * hidden_;
 #pragma omp for schedule(static)
-      for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
+      for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); r += 2)
       {
         double* a = gradient ? act.data() + r * hidden_ : scratch.data();
-        embed(t, row(static_cast<std::size_t>(r)), h.data() + r * k, a, scratch.data() + hidden_);
+        double* u = scratch.data() + 2 * hidden_;
+        if (hidden_ % 16 != 0 || embed_ % 16 != 0 || static_cast<std::size_t>(r + 1) == n)
+        {
+          embed(t, row(r), embedding(r), a, u);
+          if (static_cast<std::size_t>(r + 1) < n) embed(t, row(r + 1), embedding(r + 1), a + hidden_, u);
+          continue;
+        }
+        densePair(row(r), row(r + 1), dimension_, t.w1.data(), c1, hidden_, a, a + hidden_);
+        for (std::size_t j = 0; j < 2 * hidden_; ++j) a[j] = a[j] > 0.0 ? a[j] : 0.0;
+        densePair(a, a + hidden_, hidden_, t.w2.data(), c2, embed_, u, u + embed_);
+        for (std::size_t l = 0; l < 2; ++l)
+        {
+          double* h = embedding(r + l);
+          std::copy_n(row(r + l), dimension_, h);
+          for (std::size_t j = 0; j < embed_; ++j) h[dimension_ + j] = std::tanh(u[l * embed_ + j]);
+        }
       }
     }
 
     // Readout on the batch.
-    const std::vector<double> hp(h.begin(), h.begin() + np * k), hn(h.begin() + np * k, h.end());
     double obj = 0.0;
     const auto w = readout(hp, hn, k, lambda, obj, threads);
     if (!gradient) return obj;
@@ -301,36 +364,38 @@ namespace OpenMS::OpenDIA
 
     // Back-propagate per chunk of rows into its own buffer, then sum the chunks in order.
     const std::size_t chunks = (n + CHUNK - 1) / CHUNK, size = parameters_.size();
-    std::vector<double> partial(chunks * size, 0.0);
+    // A single worker can reduce each chunk immediately, in the same order as the parallel reduction.
+    // Reuse its buffer across chunks instead of allocating one full parameter vector per chunk.
+    const bool serial = threads == 1;
+    std::vector<double> partial((serial ? 1 : chunks) * size, 0.0);
+    gradient->assign(size, 0.0);
 #pragma omp parallel for num_threads(threads) schedule(static)
     for (std::ptrdiff_t ch = 0; ch < static_cast<std::ptrdiff_t>(chunks); ++ch)
     {
-      double* g = partial.data() + ch * size;
+      double* g = partial.data() + (serial ? 0 : ch * size);
+      if (serial) std::fill_n(g, size, 0.0);
       double* g_w1 = g;
       double* g_c1 = g_w1 + hidden_ * dimension_;
       double* g_w2 = g_c1 + hidden_;
       double* g_c2 = g_w2 + embed_ * hidden_;
-      std::vector<double> gu2(embed_), ga(hidden_), zd(dimension_);
+      // Small networks use only the local array. Larger user-selected widths retain the dynamic path.
+      double local[64];
+      std::vector<double> storage;
+      if (hidden_ > 64) storage.resize(hidden_);
+      double* const ga = hidden_ <= 64 ? local : storage.data();
       for (std::size_t r = ch * CHUNK; r < std::min(n, (ch + 1) * CHUNK); ++r)
       {
-        const float* zf = row(r);
-        for (std::size_t i = 0; i < dimension_; ++i) zd[i] = zf[i];
-        const double* z = zd.data();
-        const double* hr = h.data() + r * k;
+        const double* hr = embedding(r);
         const double* a = act.data() + r * hidden_;
-        for (std::size_t e = 0; e < embed_; ++e)
-        {
-          const double t = hr[dimension_ + e];
-          gu2[e] = coef[r] * w[dimension_ + e] * (1.0 - t * t);
-          g_c2[e] += gu2[e];
-        }
-        std::fill(ga.begin(), ga.end(), 0.0);
+        std::fill_n(ga, hidden_, 0.0);
         // Element-wise in j (each element keeps its order over e and r); restrict lets the compiler vectorise.
-        double* __restrict const gap = ga.data();
+        double* __restrict const gap = ga;
         const double* __restrict const ap = a;
         for (std::size_t e = 0; e < embed_; ++e)
         {
-          const double ge = gu2[e];
+          const double t = hr[dimension_ + e];
+          const double ge = coef[r] * w[dimension_ + e] * (1.0 - t * t);
+          g_c2[e] += ge;
           if (ge == 0.0) continue;
           double* __restrict const gw = g_w2 + e * hidden_;
           const double* __restrict const we = w2 + e * hidden_;
@@ -346,11 +411,13 @@ namespace OpenMS::OpenDIA
           g_c1[j] += ga[j];
           double* __restrict const gw = g_w1 + j * dimension_;
           const double gj = ga[j];
-          for (std::size_t i = 0; i < dimension_; ++i) gw[i] += gj * z[i];
+          for (std::size_t i = 0; i < dimension_; ++i) gw[i] += gj * hr[i];  // The embedding starts with the input row.
         }
       }
+      if (serial)
+        for (std::size_t p = 0; p < size; ++p) (*gradient)[p] += g[p];
     }
-    gradient->assign(size, 0.0);
+    if (serial) return obj;
     for (std::size_t ch = 0; ch < chunks; ++ch)
       for (std::size_t p = 0; p < size; ++p) (*gradient)[p] += partial[ch * size + p];
     return obj;
@@ -638,20 +705,44 @@ namespace OpenMS::OpenDIA
       double criterion = 0.0;
     };
 
+    /// The fold statistics are fitted on all its training windows. Only the rows used to fit a model need
+    /// persistent standardised values. Scoring other windows needs one row of scratch space per thread.
+    struct StandardizedRows
+    {
+      const std::vector<float>& features;
+      const std::vector<double>& mu;
+      const std::vector<double>& sd;
+
+      void get(std::size_t r, float* z) const
+      {
+        const float* x = features.data() + r * mu.size();
+        for (std::size_t j = 0; j < mu.size(); ++j) z[j] = static_cast<float>((x[j] - mu[j]) / sd[j]);
+      }
+    };
+
     /// Adam on -objective with early stopping on the validation objective; final readout on the training rows.
-    Fit fit(const std::vector<float>& z, std::size_t d, const std::vector<std::uint32_t>& rows, const std::vector<std::uint8_t>& label,
+    Fit fit(const StandardizedRows& source, const std::vector<std::uint32_t>& rows, const std::vector<std::uint8_t>& label,
             const std::vector<bool>& valid, std::uint64_t seed, const CrossFitScorer::Options& o)
     {
+      // Index the compact table in selection order, including repeated seeds. The shuffles therefore draw
+      // exactly the same examples in the same order as with the original window indices.
       std::vector<std::uint32_t> tp, tn, vp, vn;
       for (std::size_t i = 0; i < rows.size(); ++i)
       {
         auto& target = valid[i] ? (label[i] ? vp : vn) : (label[i] ? tp : tn);
-        target.push_back(rows[i]);
+        target.push_back(static_cast<std::uint32_t>(i));
       }
       if (tp.empty() || tn.size() < 2 || vp.empty() || vn.size() < 2)
       {
         throw RunDataError("CrossFitScorer: too few training or validation rows (" + std::to_string(tp.size()) + "/" +
                            std::to_string(tn.size()) + "/" + std::to_string(vp.size()) + "/" + std::to_string(vn.size()) + ").");
+      }
+      const std::size_t d = source.mu.size();
+      std::vector<float> z(rows.size() * d);
+#pragma omp parallel for num_threads(o.threads) schedule(static)
+      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(rows.size()); ++i)
+      {
+        source.get(rows[i], z.data() + i * d);
       }
       Random rng(seed * 0x9e3779b97f4a7c15ULL + 1);
       Fit f{WhitenedNetwork(d, o.hidden, o.embed, rng.next()), {}, 0, 0.0};
@@ -723,20 +814,22 @@ namespace OpenMS::OpenDIA
     }
 
     /// Full and linear scores of the given rows.
-    void scoreRows(const Fit& f, const std::vector<float>& z, std::size_t d, const std::vector<std::uint32_t>& rows,
+    void scoreRows(const Fit& f, const StandardizedRows& source, const std::vector<std::uint32_t>& rows,
                    std::vector<float>& full, std::vector<float>* linear, int threads)
     {
-      const std::size_t k = f.net.outputs();
+      const std::size_t d = source.mu.size(), k = f.net.outputs();
       const auto t = f.net.transposed();
       const std::size_t hid = f.net.hidden();
 #pragma omp parallel num_threads(threads)
       {
+        std::vector<float> z(d);
         std::vector<double> h(k), scratch(hid + f.net.embedded());
 #pragma omp for schedule(static)
         for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(rows.size()); ++i)
         {
           const std::uint32_t r = rows[i];
-          f.net.embed(t, z.data() + static_cast<std::size_t>(r) * d, h.data(), scratch.data(), scratch.data() + hid);
+          source.get(r, z.data());
+          f.net.embed(t, z.data(), h.data(), scratch.data(), scratch.data() + hid);
           double lin = 0.0, s = 0.0;
           for (std::size_t j = 0; j < d; ++j) lin += h[j] * f.w[j];
           s = lin;
@@ -779,7 +872,7 @@ namespace OpenMS::OpenDIA
       if (log) log(line);
     };
     std::vector<float> raw(n, 0.0f), linear(n, 0.0f);
-    // Folds are independent: each standardises by its own training rows into its own z, draws from its own seed and
+    // Folds are independent: each standardises by its own training rows, draws from its own seed and
     // writes raw/linear only for its own test rows. They run concurrently, each on an equal share of the threads; every
     // fold computes the same values as when run alone (all kernels are thread-count invariant), and the log lines are
     // emitted in fold order afterwards.
@@ -790,7 +883,7 @@ namespace OpenMS::OpenDIA
     {
       CrossFitScorer::Options fo = o;
       fo.threads = threads;
-      std::vector<float> z(n * d), round_score(n, 0.0f);
+      std::vector<float> round_score(n, 0.0f);
       std::vector<std::uint32_t> train, test;
       for (std::uint32_t r = 0; r < n; ++r) (in.fold[r] == k ? test : train).push_back(r);
       // Standardise by the training folds (population SD; constant columns keep SD 1).
@@ -809,9 +902,7 @@ namespace OpenMS::OpenDIA
         v = std::sqrt(v / static_cast<double>(train.size()));
         if (v == 0.0) v = 1.0;
       }
-#pragma omp parallel for num_threads(threads) schedule(static)
-      for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
-        for (std::size_t j = 0; j < d; ++j) z[r * d + j] = static_cast<float>((in.features[r * d + j] - mu[j]) / sd[j]);
+      const StandardizedRows source{in.features, mu, sd};
 
       // Round 0: seed rows of the training folds.
       std::vector<std::uint32_t> rows;
@@ -824,12 +915,12 @@ namespace OpenMS::OpenDIA
         label.push_back(s.positive);
         valid.push_back(s.group_hash % 100 < o.validation_percent);
       }
-      Fit model = fit(z, d, rows, label, valid, o.seed + 100 + k, fo);
+      Fit model = fit(source, rows, label, valid, o.seed + 100 + k, fo);
       std::string line = "fold " + std::to_string(k) + ": r0 " + std::to_string(rows.size()) + " " + std::to_string(model.epochs) +
                          " ep crit " + std::to_string(model.criterion);
       for (std::size_t r = 0; r < o.self_q.size(); ++r)
       {
-        scoreRows(model, z, d, train, round_score, nullptr, threads);
+        scoreRows(model, source, train, round_score, nullptr, threads);
         const auto comp = pooledPairedTDC(in, round_score, train);
         rows.clear();
         label.clear();
@@ -848,11 +939,11 @@ namespace OpenMS::OpenDIA
         label.assign(rows.size(), 0);
         std::fill(label.begin(), label.begin() + positives, 1);
         for (std::uint32_t row : rows) valid.push_back(in.pair_hash[row] % 100 < o.validation_percent);
-        model = fit(z, d, rows, label, valid, o.seed + 200 + 10 * k + r + 1, fo);
+        model = fit(source, rows, label, valid, o.seed + 200 + 10 * k + r + 1, fo);
         line += " | r" + std::to_string(r + 1) + " pos " + std::to_string(positives) + " neg " + std::to_string(rows.size() - positives) +
                 " " + std::to_string(model.epochs) + " ep crit " + std::to_string(model.criterion);
       }
-      scoreRows(model, z, d, test, raw, &linear, threads);
+      scoreRows(model, source, test, raw, &linear, threads);
       fold_lines[k] = std::move(line);
     };
     {

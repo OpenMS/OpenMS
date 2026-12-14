@@ -17,9 +17,11 @@
 #include <cstddef>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
+#include <span>
 #include <type_traits>
 #include <string>
 #include <string_view>
@@ -69,10 +71,12 @@ namespace OpenMS::OpenDIA
     std::vector<double> fragment_mz;
   };
 
-  /// One candidate peak found by StreamSearch.
-  struct SearchCandidate
+  /// Peak summary used by the regular search and the first FASTA survey stage.
+  struct SearchPeak
   {
     std::uint32_t precursor = 0;    ///< Index of the precursor in the StreamSearch order (SearchLibrary order, or first appearance).
+    std::uint16_t peak_rank = 0;
+    std::uint16_t peaks_in_window = 0;
     double rt_start = 0.0;
     double rt_apex = 0.0;
     double rt_end = 0.0;
@@ -83,8 +87,11 @@ namespace OpenMS::OpenDIA
     double apex_rt_error_seconds = 0.0; ///< apex - (calibrated) library RT; 0 without a library RT.
     double fwhm_seconds = 0.0;
     double coelution = 0.0;
-    std::uint16_t peak_rank = 0;
-    std::uint16_t peaks_in_window = 0;
+  };
+
+  /// A picked peak with the additional evidence used by the second FASTA survey stage.
+  struct SearchCandidate : SearchPeak
+  {
     /// Per search fragment slot (ascending fragment m/z), the largest value at the apex scan or next to it,
     /// and the sum over the peak. Slots past 12 are not kept.
     std::array<float, 12> fragment_apex{};
@@ -120,6 +127,8 @@ namespace OpenMS::OpenDIA
     double ms1_offset_ppm = 0.0;
     /// Peak picker settings.
     XicPickerOptions picker;
+    /// Also compute per-fragment apex and area and the apex mobility error. MS1 evidence always includes these.
+    bool fragment_evidence = true;
   };
 
   /**
@@ -139,10 +148,14 @@ namespace OpenMS::OpenDIA
     /// @throws Exception::InvalidParameter for non-positive tolerances or RT window, or a library without fragments
     /// @throws Exception::InvalidValue if transitions of one precursor disagree on the decoy label
     StreamSearch(std::vector<TransitionQuery> queries, SearchOptions options);
-    /// Precursors are numbered in library order.
+    /// Called once per precursor with peaks, on the consuming thread in candidate order. The key is
+    /// SearchPrecursor::key. The span is valid only for the duration of the call.
+    using CandidateSink = std::function<void(std::uint32_t, std::span<const SearchCandidate>)>;
+
+    /// Precursors are numbered in library order. With a sink, deliver peaks as they close and leave candidates() empty.
     /// @throws Exception::InvalidParameter for non-positive tolerances or RT window, an empty library, a precursor
     /// without fragments, a non-positive m/z or fragments out of m/z order
-    StreamSearch(SearchLibrary library, SearchOptions options);
+    StreamSearch(SearchLibrary library, SearchOptions options, CandidateSink sink = {});
 
     void consumeSpectrum(MSSpectrum& spectrum) override;
     void consumeChromatogram(MSChromatogram&) override;
@@ -168,29 +181,31 @@ namespace OpenMS::OpenDIA
   private:
     struct Candidate
     {
-      std::uint32_t key = 0;
       double precursor_mz = 0.0;
       double library_rt = 0.0;
-      bool has_library_rt = false;
       double rt_window = 0.0;  ///< RT window half width (seconds).
       double precursor_im = 0.0;
-      bool has_precursor_im = false;
-      bool is_decoy = false;
+      std::uint32_t key = 0;
       int charge = 0;
+      bool has_library_rt = false;
+      bool has_precursor_im = false;
     };
 
-    /// A fragment query as matched inside a lane: everything the inner loop reads, contiguous.
+    /// Shared by all fragments of a precursor in one chunk.
+    struct LaneMember
+    {
+      double first_rt, last_rt;
+      double im;  ///< 0 without a mobility constraint.
+      std::uint32_t candidate;
+    };
+
+    /// A query reads the member only if a scan point falls inside its m/z window.
     struct LaneQuery
     {
       double low_mz = 0.0;
       double high_mz = 0.0;
-      double library_rt = 0.0;
-      double rt_window = 0.0;
-      double precursor_im = 0.0;
-      std::uint32_t candidate = 0;
-      std::uint32_t slot = 0;
-      bool has_library_rt = false;
-      bool has_precursor_im = false;
+      std::uint16_t member = 0;
+      std::uint16_t slot = 0;
     };
 
     /// One matched fragment intensity (the sum of the points of the scan in the m/z and 1/K0 window).
@@ -202,7 +217,7 @@ namespace OpenMS::OpenDIA
       float intensity = 0.0f;
     };
 
-    /// A match found by a worker, merged serially into entries_.
+    /// A match found by a worker, appended in cell order to entries_.
     struct Match
     {
       std::uint32_t candidate = 0;
@@ -217,6 +232,7 @@ namespace OpenMS::OpenDIA
       /// Timed chunks: max of last_rt over this and all earlier timed chunks, min of first_rt over this and all later
       /// timed chunks. Both are nondecreasing in chunk order, also when the members' RT windows differ.
       double reach_last_rt = 0.0, reach_first_rt = 0.0;
+      std::vector<LaneMember> members;
       std::vector<LaneQuery> queries; ///< low_mz ascending.
     };
 
@@ -224,7 +240,7 @@ namespace OpenMS::OpenDIA
     struct GridPoint
     {
       double mz;
-      double intensity;
+      Peak1D::IntensityType intensity;  ///< Keep the input precision. Accumulate in double.
       float ion_mobility;  ///< -1: none.
     };
 
@@ -262,6 +278,7 @@ namespace OpenMS::OpenDIA
     };
 
     static constexpr std::size_t CANDIDATES_PER_CHUNK = 256;
+    static_assert(CANDIDATES_PER_CHUNK - 1 <= UINT16_MAX);
     static constexpr std::size_t MAX_BATCH_CELLS = 32;
     static constexpr std::size_t MAX_BATCH_POINTS = 1'000'000;
 
@@ -270,6 +287,8 @@ namespace OpenMS::OpenDIA
     /// @p ms1: the MS1 lane (every candidate, isotope queries at slots fragments + 0..2; candidate_lanes_ unchanged).
     void prepareLane_(GridLane& lane, std::uint32_t lane_index, bool ms1 = false);
     void flushBatch_();
+    void matchIndependentChunks_();
+    void matchSharedChunks_();
     void matchChunk_(const GridCell& cell, const Chunk& chunk, std::vector<Match>& matches) const;
     /// Picks close_order_[close_cursor_, end).
     void closeCandidates_(std::size_t end);
@@ -281,6 +300,7 @@ namespace OpenMS::OpenDIA
     double halfWidth_(double mz) const;
 
     SearchOptions options_;
+    CandidateSink sink_;
     std::vector<Candidate> candidates_;
     std::vector<std::string> ids_;  ///< TransitionQuery input only: id by candidate.
     /// Fragments of candidate c: fragment_mz_[candidate_query_offsets_[c], candidate_query_offsets_[c + 1]), m/z
@@ -290,7 +310,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::size_t> candidates_by_mz_;
     std::vector<GridCell> batch_cells_;
     std::vector<std::pair<std::size_t, std::size_t>> units_;  ///< (batch cell, lane chunk) work units of a batch.
-    std::vector<std::vector<Match>> unit_matches_;  ///< Per unit, grouped by merge bucket (candidate modulo buckets).
+    std::vector<std::vector<Match>> unit_matches_;  ///< Per unit, grouped by merge bucket (blocks of adjacent candidates).
     std::vector<std::vector<std::uint32_t>> unit_bucket_begin_;  ///< Per unit, start of every bucket in unit_matches_ (buckets + 1).
     std::vector<GridPoint, DefaultInitAllocator<GridPoint>> grid_points_;
     std::vector<GridLane> grid_lanes_;
@@ -302,7 +322,9 @@ namespace OpenMS::OpenDIA
     double last_consumed_rt_ = -std::numeric_limits<double>::infinity();
     std::size_t ms1_lane_ = SIZE_MAX;  ///< Index of the MS1 lane in grid_lanes_, SIZE_MAX before the first MS1 spectrum.
     std::uint32_t next_cell_id_ = 0;
+    bool shared_precursors_ = false;  ///< A precursor may receive matches from more than one lane.
     bool finished_ = false;
+    std::vector<std::vector<SearchCandidate>> picked_;  ///< Reused staging buffers, in closing order.
     std::vector<SearchCandidate> kept_;
     double lanes_s_ = 0.0, points_s_ = 0.0, sort_s_ = 0.0, match_s_ = 0.0, merge_s_ = 0.0, pick_s_ = 0.0;
   };

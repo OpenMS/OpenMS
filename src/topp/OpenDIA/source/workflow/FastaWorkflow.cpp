@@ -429,9 +429,9 @@ namespace OpenMS::OpenDIA
           {
             const auto& c = s.best[i];
             if (c.precursor == UINT32_MAX) continue;
-            if (s.stage2[i].precursor != UINT32_MAX)
+            if (const auto* second = s.secondPeak(i))
             {
-              const auto x = SurveyModel::stage2Features(lib, static_cast<std::uint32_t>(i), c, s.stage2[i], s.rt_tolerance_s, pair_mass[pair_of[i]]);
+              const auto x = SurveyModel::stage2Features(lib, static_cast<std::uint32_t>(i), c, *second, s.rt_tolerance_s, pair_mass[pair_of[i]]);
               learn_precursor.push_back(static_cast<std::uint32_t>(i));
               learn_x.insert(learn_x.end(), x.begin(), x.end());
               learn_s1.push_back(static_cast<float>(c.coelution));
