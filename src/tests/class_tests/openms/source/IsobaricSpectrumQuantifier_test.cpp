@@ -176,6 +176,15 @@ START_SECTION(static bool interpolateSampledNoise(const MSSpectrum& spec, const 
   TEST_TRUE(std::isnan(baseline[4]))
   TEST_TRUE(std::isnan(noise[5]))
 
+  // a non-finite m/z is not on the grid
+  TEST_TRUE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum()), {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()}, noise, baseline))
+  TEST_EQUAL(noise.size(), 3)
+  for (Size i = 0; i < 3; ++i)
+  {
+    TEST_TRUE(std::isnan(noise[i]))
+    TEST_TRUE(std::isnan(baseline[i]))
+  }
+
   // a grid in descending m/z is sorted with its values
   TEST_TRUE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum(), {160.0, 130.0, 100.0}, {70.0, 40.0, 10.0}, {7.0, 4.0, 1.0}), {115.0}, noise, baseline))
   TEST_REAL_SIMILAR(noise[0], 25.0)
@@ -703,6 +712,23 @@ START_SECTION(([EXTRA] signal-to-noise ratios from the noise sampled by the inst
       TEST_REAL_SIMILAR(results[0].uncorrected_sn[i], (REPORTERS[i] - baselineAt(mz)) / noiseAt(mz))
       TEST_REAL_SIMILAR(results[0].sn[i], results[0].uncorrected_sn[i])
     }
+  }
+
+  // a negative baseline: (I - B) / N for the reporter ions found, zero for a channel without a reporter ion
+  {
+    std::vector<double> reporters = REPORTERS;
+    reporters[2] = 0.0;
+    MSExperiment exp;
+    exp.addSpectrum(withNoise(ms2("scan=1", 1.0, reporters, &tmt6), NOISE_MZ, NOISE, {-50.0, -50.0, -50.0}));
+    IsobaricSpectrumQuantifier q(tmt6);
+    q.setParameters(withoutCorrection(q));
+    const auto results = q.quantify(exp, {0});
+    TEST_EQUAL(results[0].uncorrected_sn.size(), 6)
+    TEST_REAL_SIMILAR(results[0].uncorrected_intensities[2], 0.0)
+    TEST_REAL_SIMILAR(results[0].baseline[2], -50.0)
+    TEST_REAL_SIMILAR(results[0].uncorrected_sn[2], 0.0)
+    TEST_REAL_SIMILAR(results[0].sn[2], 0.0)
+    TEST_REAL_SIMILAR(results[0].uncorrected_sn[0], (REPORTERS[0] + 50.0) / noiseAt(channels[0].center))
   }
 
   // sn_subtract_baseline false: I / N, also without a baseline array (whose baseline is NaN)

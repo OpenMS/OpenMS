@@ -659,8 +659,8 @@ protected:
     const auto& channels = quant_method.getChannelInformation();
     const Size n_channels = channels.size();
     // writes through the buffer of os, but has a state of its own: write errors show up here
+    // (a tab in a text field, e.g. in a file name, is written as '_', so that every row keeps its columns)
     SVOutStream out(os, "\t", "_", QuotingMethod::NONE);
-    out.modifyStrings(false);
     out << "file" << "scan" << "rt" << "precursor_mz" << "charge" << "sequence" << "proteins" << "score" << "score_type"
         << "precursor_purity" << "quant_precursor_purity" << "channel" << "channel_mz"
         << "intensity_uncorrected" << "intensity" << "noise" << "baseline" << "sn_uncorrected" << "sn" << "value" << nl;

@@ -60,7 +60,7 @@ namespace OpenMS
     grid at the theoretical reporter m/z (the grid is sampled every few Th: the shift of the observed reporter ion does
     not matter), and the S/N of a channel with the uncorrected intensity I is (I - B) / N (with @p sn_subtract_baseline;
     else I / N), at least zero: the baseline-corrected signal height over the noise height, as Thermo defines it. A
-    channel without a reporter ion has an S/N of zero. The isotope correction is applied to the S/N like to the
+    channel without a reporter ion has an S/N of zero (also if the baseline is negative). The isotope correction is applied to the S/N like to the
     intensities (as Proteome Discoverer does), and a channel set to zero by @p min_reporter_intensity also has a
     corrected S/N of zero.
     A spectrum has no S/N at all (empty vectors in the Result) if any of its channels has no valid noise: the noise
@@ -203,8 +203,8 @@ public:
       @param[in] spec the spectrum with the meta values "sampled noise m/z array" and "sampled noise intensity array"
                  (and optionally "sampled noise baseline array")
       @param[in] mzs the m/z values to interpolate at
-      @param[out] noise per m/z: the noise amplitude, linearly interpolated (NaN outside the sampled grid)
-      @param[out] baseline per m/z: the baseline, linearly interpolated (NaN outside the sampled grid or without baseline array)
+      @param[out] noise per m/z: the noise amplitude, linearly interpolated (NaN outside the sampled grid and for a non-finite m/z)
+      @param[out] baseline per m/z: the baseline, linearly interpolated (NaN outside the sampled grid, for a non-finite m/z or without baseline array)
       @return false (and empty @p noise and @p baseline) if the spectrum has no usable noise arrays: missing, empty,
               of different lengths or with non-finite values
     */

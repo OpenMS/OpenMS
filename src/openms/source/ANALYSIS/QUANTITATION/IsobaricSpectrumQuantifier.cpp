@@ -35,10 +35,11 @@ namespace OpenMS
     const std::string NOISE_INTENSITY = "sampled noise intensity array";
     const std::string NOISE_BASELINE = "sampled noise baseline array";
 
-    // linear interpolation of @p values (on the ascending grid @p grid) at @p mz; NaN outside the grid
+    // linear interpolation of @p values (on the ascending grid @p grid) at @p mz; NaN outside the grid and for a
+    // non-finite @p mz (written so that a NaN fails the range check instead of reaching lower_bound)
     double interpolate(const std::vector<double>& grid, const std::vector<double>& values, double mz)
     {
-      if (grid.empty() || mz < grid.front() || mz > grid.back()) return std::numeric_limits<double>::quiet_NaN();
+      if (grid.empty() || !(mz >= grid.front() && mz <= grid.back())) return std::numeric_limits<double>::quiet_NaN();
       const auto upper = std::lower_bound(grid.begin(), grid.end(), mz);
       const Size right = std::distance(grid.begin(), upper);
       if (*upper == mz || right == 0) return values[right];
@@ -444,8 +445,9 @@ namespace OpenMS
           result.uncorrected_sn.resize(n_channels);
           for (Size channel = 0; channel < n_channels; ++channel)
           {
+            // a channel without a reporter ion has an S/N of zero, also below a negative baseline
             const double signal = extracted[channel] - (sn_subtract_baseline_ ? baseline[channel] : 0.0);
-            result.uncorrected_sn[channel] = std::max(0.0, signal / noise[channel]);
+            result.uncorrected_sn[channel] = extracted[channel] > 0.0 ? std::max(0.0, signal / noise[channel]) : 0.0;
           }
           result.noise = std::move(noise);
           result.baseline = std::move(baseline);
