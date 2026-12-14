@@ -530,13 +530,15 @@ protected:
 
   /**
    * @brief The population of the PSM-level FDR: a copy of the identifications of @p cmap (those of the features and
-   * the unassigned ones) as they are now, i.e. before protein inference.
+   * the unassigned ones) as they are now, i.e. before the features without reporter signal are dropped and before
+   * protein inference.
    *
-   * Protein inference removes hits: those of the proteins it drops (e.g. the hit of an unassigned decoy identification,
-   * the only one of its protein, as it counts the peptides of the features only) or whose peptides it assigns to other
-   * proteins. A PSM-level FDR after it would be calibrated on the targets and decoys left, not on all of them. Its
-   * q-values are therefore computed on this copy (applyPSMFDR_()). The identifications and hits of @p cmap and of the
-   * copy are numbered with temporary meta values for that.
+   * Dropping a feature without reporter signal drops its identifications, a decoy's too. Protein inference removes
+   * hits: those of the proteins it drops (e.g. the hit of an unassigned decoy identification, the only one of its
+   * protein, as it counts the peptides of the features only) or whose peptides it assigns to other proteins. A
+   * PSM-level FDR after either would be calibrated on the targets and decoys left, not on all of them. Its q-values are
+   * therefore computed on this copy (applyPSMFDR_()); identifications no longer in @p cmap get none. The
+   * identifications and hits of @p cmap and of the copy are numbered with temporary meta values for that.
    *
    * @param[in,out] cmap the consensus map (its identifications and hits get the numbers)
    * @return a map with the protein identifications of @p cmap, one feature with the identifications of its features and
@@ -1118,12 +1120,6 @@ protected:
     
     addDataProcessing_(cmap, dp);
 
-    // Drop features that carry no reporter signal (zero total intensity). Structurally empty
-    // (unquantified) features were already removed per input file before merging above; this remaining
-    // filter only affects real, identified features whose reporter channels were all below threshold.
-    // TODO expose this as a proper min-intensity filtering setting.
-    const auto empty_feat = [](const ConsensusFeature& c){return c.getIntensity() <= 0.;};
-    cmap.erase(remove_if(cmap.begin(), cmap.end(), empty_feat), cmap.end());
     // unique IDs for the map and for every consensus feature (consensusElement/@id is xs:ID)
     cmap.applyMemberFunction(&UniqueIdInterface::ensureUniqueId);
     std::vector<ProteinIdentification> merged_prot_ids;
@@ -1132,6 +1128,18 @@ protected:
     merger.returnResultsAndClear(merged_prot_ids[0], _);
     std::cout << "Merged " << merged_prot_ids[0].getHits().size() << " proteins." << std::endl;
     cmap.setProteinIdentifications(merged_prot_ids);
+
+    // the population of the PSM-level FDR: all targets and decoys, before the features without reporter signal and
+    // the hits protein inference removes are gone
+    ConsensusMap psm_population = snapshotPSMs_(cmap);
+
+    // Drop features that carry no reporter signal (zero total intensity). Structurally empty
+    // (unquantified) features were already removed per input file before merging above; this remaining
+    // filter only affects real, identified features whose reporter channels were all below threshold.
+    // Their identifications still count in the PSM-level FDR (psm_population).
+    // TODO expose this as a proper min-intensity filtering setting.
+    const auto empty_feat = [](const ConsensusFeature& c){return c.getIntensity() <= 0.;};
+    cmap.erase(remove_if(cmap.begin(), cmap.end(), empty_feat), cmap.end());
 
     // Only fall back to deriving a design from the map when none was supplied. Calling
     // fromConsensusMap() unconditionally logged "No fractions annotated in consensusXML.
@@ -1153,9 +1161,6 @@ protected:
 
     bool groups = getStringOption_("protein_quantification") != "strictly_unique_peptides";
     bool greedy_group_resolution = getStringOption_("protein_quantification") == "shared_peptides";
-
-    // the population of the PSM-level FDR: all targets and decoys, before protein inference removes hits
-    ConsensusMap psm_population = snapshotPSMs_(cmap);
 
     if (!bayesian) {
       BasicProteinInferenceAlgorithm prot_inference;
@@ -1197,7 +1202,8 @@ protected:
     
     // Unassigned identifications (e.g. of an MS2 without MS3) are PSMs too: -psmFDR filters them below
     // and they are exported, so they get FDRs/q-values like the others (as in ProteomicsLFQ). The FDR is
-    // computed on the PSMs as they were before protein inference, which removed hits (see snapshotPSMs_()).
+    // computed on the PSMs as they were before the features without reporter signal were dropped and
+    // before protein inference, which removed hits (see snapshotPSMs_()).
     applyPSMFDR_(cmap, psm_population, fdr, getStringOption_("FDR_type") == "PSM+peptide");
     
 
