@@ -152,6 +152,24 @@ START_SECTION(static PixelSize readPixelSize(const std::string& d_folder))
   TEST_REAL_SIMILAR(area.x, 30.0)
   TEST_REAL_SIMILAR(area.y, 30.0)
   TEST_EQUAL(area.unit, "micrometer")
+
+  // MaldiSpotSize_um not a positive number: ImagingAreaSpotSize_um
+  const std::string d_zero = createFakeD(tmp.getPath(), "pixel_size_zero", "Imaging", {{1, 0, 0, 0}}, false, "0");
+  SqliteConnector(d_zero + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE)
+    .executeStatement("INSERT INTO GlobalMetadata (Key, Value) VALUES ('ImagingAreaSpotSize_um', '30');");
+  const PixelSize zero = BrukerTimsImagingFile::readPixelSize(d_zero);
+  TEST_REAL_SIMILAR(zero.x, 30.0)
+  TEST_REAL_SIMILAR(zero.y, 30.0)
+  TEST_EQUAL(zero.unit, "micrometer")
+
+  // neither key a positive number: -1 and "unknown"
+  const std::string d_invalid = createFakeD(tmp.getPath(), "pixel_size_invalid", "Imaging", {{1, 0, 0, 0}}, false, "0");
+  SqliteConnector(d_invalid + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE)
+    .executeStatement("INSERT INTO GlobalMetadata (Key, Value) VALUES ('ImagingAreaSpotSize_um', '-5');");
+  const PixelSize invalid = BrukerTimsImagingFile::readPixelSize(d_invalid);
+  TEST_REAL_SIMILAR(invalid.x, -1.0)
+  TEST_REAL_SIMILAR(invalid.y, -1.0)
+  TEST_EQUAL(invalid.unit, "unknown")
 }
 END_SECTION
 

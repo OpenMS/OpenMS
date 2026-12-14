@@ -116,6 +116,12 @@ struct BrukerTimsImagingReader::Impl
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
     }
     BrukerTimsFile::checkDataFormat(path);
+    if (BrukerTimsFile::detectFormat(path) == BrukerTimsFile::DataFormat::UNREADABLE_ARCHIVE)
+    {
+      // the error and text of load() for an archive whose list of entries cannot be read
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+                                  "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf");
+    }
     rejectOptions(config.inner_config);
     if (config.strict_imaging_only && ! BrukerTimsImagingFile::isImagingDataset(path))
     {

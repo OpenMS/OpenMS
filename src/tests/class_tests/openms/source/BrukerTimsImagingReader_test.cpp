@@ -253,6 +253,12 @@ START_SECTION((explicit BrukerTimsImagingReader(const std::string& path, const B
   const std::string text_zip = zipped_(text_only);
   TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, BrukerTimsImagingReader {text_zip}, "the value '" + text_zip
     + "' was used but is not valid; No analysis.tdf or analysis.tsf in the path, so it is not Bruker timsTOF data")
+  // a truncated archive: the ParseError of BrukerTimsImagingFile::load
+  const std::string truncated_zip = zipped_(makeTdfImagingRun(tmp.getPath() + "/truncated.d"));
+  std::filesystem::resize_file(to_path(truncated_zip), std::filesystem::file_size(to_path(truncated_zip)) / 2);
+  MSImagingExperiment truncated_exp;
+  TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(truncated_zip, truncated_exp))
+  TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingReader {truncated_zip})
   // a TDF run without analysis.tdf_bin: the message names the missing file
   const std::string no_bin = makeTdfImagingRun(tmp.getPath() + "/no_bin.d");
   std::filesystem::remove(to_path(no_bin + "/analysis.tdf_bin"));

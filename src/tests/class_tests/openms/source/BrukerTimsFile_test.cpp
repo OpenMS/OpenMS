@@ -1765,9 +1765,11 @@ START_SECTION([EXTRA] a Frames table with a duplicate id is reported as ParseErr
   const std::string expected = "Frames.Id has duplicate values (number of rows beyond the distinct ids: 1)";
   const std::string tdf = makeSyntheticTdf(tmp.getPath() + "/tdf.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
   duplicateFrame1(tdf + "/analysis.tdf");
+  TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tdf, exp))
   TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tdf, exp); }), expected), true)
   const std::string tsf = writeFakeTsf(tmp.getPath() + "/tsf.d", {{1.0, 0, {0, 1}, {1206.0f, 1197486.0f}}});
   duplicateFrame1(tsf + "/analysis.tsf");
+  TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tsf, exp))
   TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tsf, exp); }), expected), true)
 }
 END_SECTION

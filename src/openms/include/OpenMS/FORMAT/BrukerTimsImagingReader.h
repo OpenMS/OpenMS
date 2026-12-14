@@ -102,8 +102,10 @@ namespace OpenMS
               @c calibration.sqlite-wal.
       @throws Exception::InvalidValue if @p strict_imaging_only is set (the default) and
               BrukerTimsImagingFile::isImagingDataset() returns false: the data is not marked as MALDI imaging, or its
-              analysis database (@c analysis.tdf or @c analysis.tsf) is missing or cannot be read.
-      @throws Exception::ParseError for BAF data; when @p strict_imaging_only is off, for an analysis database that
+              analysis database (@c analysis.tdf or @c analysis.tsf) is missing or cannot be read. A @c .d.zip archive
+              whose list of entries cannot be read gives Exception::ParseError instead.
+      @throws Exception::ParseError for BAF data; for a @c .d.zip archive whose list of entries cannot be read, with
+              either value of @p strict_imaging_only; when @p strict_imaging_only is off, for an analysis database that
               exists but that SQLite cannot open or read (also not a SQLite file) and for TSF data without
               @c analysis.tsf; for other data that BrukerTimsFile::load() cannot read; for a frame id that is negative,
               above INT_MAX or not stored as an integer; for a @c Frames.Id that occurs in more than one row; for a
@@ -133,6 +135,9 @@ namespace OpenMS
 
     /**
       @brief An owned copy of spectrum @p k, with every array: the spectrum a SpectrumContent::Full backend reads.
+
+      Each call makes a new decode state (TDF: a decompression context and the decode buffers; TSF: a stream on
+      @c analysis.tsf_bin), so a cursor (makeCursorBackend()) reads many spectra faster.
       @param[in] k Spectrum index; the caller has checked that it is below getNrSpectra().
       @return The spectrum.
       @throws Exception::ParseError if the frame data cannot be read or decoded

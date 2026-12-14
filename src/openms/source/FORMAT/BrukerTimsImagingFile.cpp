@@ -197,24 +197,18 @@ namespace OpenMS
     // micrometer on both axes; -1 and "unknown" if neither holds a finite positive number
     PixelSize pixelSize(const std::string& tdf)
     {
-      std::string spot_size_str = globalMetadataValue(tdf, "MaldiSpotSize_um");
-      if (spot_size_str.empty()) { spot_size_str = globalMetadataValue(tdf, "ImagingAreaSpotSize_um"); }
-      double spot_size = -1.0;
-      std::string spot_unit = "unknown";
-      if (!spot_size_str.empty())
+      for (const char* key : {"MaldiSpotSize_um", "ImagingAreaSpotSize_um"})
       {
+        const std::string spot_size_str = globalMetadataValue(tdf, key);
+        if (spot_size_str.empty()) { continue; }
         try
         {
           const double parsed = StringUtils::toDouble(spot_size_str);
-          if (std::isfinite(parsed) && parsed > 0)
-          {
-            spot_size = parsed;
-            spot_unit = "micrometer";
-          }
+          if (std::isfinite(parsed) && parsed > 0) { return PixelSize{parsed, parsed, "micrometer"}; }
         }
         catch (...) {}
       }
-      return PixelSize{spot_size, spot_size, spot_unit};
+      return PixelSize{-1.0, -1.0, "unknown"};
     }
   }
 
