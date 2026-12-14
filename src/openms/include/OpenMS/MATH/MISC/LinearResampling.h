@@ -8,12 +8,14 @@
 
 #pragma once
 
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/Macros.h>
 #include <atomic>
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace OpenMS
@@ -44,6 +46,7 @@ namespace Internal
     /**
       @brief Resample a peak container onto a grid spanning its first and last points.
       @param[in,out] container Container to resample, with the same requirements as LinearResamplerAlign::raster().
+      @throws Exception::InvalidValue with ppm spacing if the first position or the spacing is <= 0 (see populateRaster()).
     */
     template<class PeakContainerT>
     void raster(PeakContainerT& container)
@@ -132,6 +135,7 @@ namespace Internal
       @param[in] start_pos First grid position.
       @param[in] end_pos End position for ppm grids.
       @param[in] number_resampled_points Number of points for absolute grids.
+      @throws Exception::InvalidValue for a ppm grid with start_pos < end_pos and a start position or spacing <= 0, which would never reach end_pos.
     */
     template<typename PeakType>
     void populateRaster(std::vector<PeakType>& resampled_peak_container, double start_pos, double end_pos, int number_resampled_points)
@@ -148,6 +152,14 @@ namespace Internal
       else
       {
         // generate resampled peaks with ppm distance (not fixed)
+        // Each step is current_mz * spacing_ / 1e6, so with start_pos <= 0 or spacing_ <= 0 the grid
+        // would never reach end_pos and the loop below would append points until memory runs out.
+        if (start_pos < end_pos && (start_pos <= 0.0 || spacing_ <= 0.0))
+        {
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "A ppm resampling grid needs a positive start position and a positive spacing (start position, spacing in ppm)",
+                                        std::to_string(start_pos) + ", " + std::to_string(spacing_));
+        }
         // The start point is always emitted (like the absolute grid does), so the grid is never
         // empty when end_pos <= start_pos, e.g. for a single peak; raster() needs a nonempty grid.
         double current_mz = start_pos;
