@@ -1869,6 +1869,25 @@ START_SECTION((Satellite ion absolute formulas and unsupported cleavage residues
       TEST_EXCEPTION(Exception::InvalidValue, seq.getAverageWeight(type))
     }
   }
+  // A terminal modification has its own pointer. The terminal residue itself
+  // still looks unmodified, even when its side chain has cyclized or changed.
+  for (const auto* peptide : {".(Glu->pyro-Glu)ELK", ".(Gln->pyro-Glu)QLK"})
+  {
+    const auto pyro = AASequence::fromString(peptide);
+    const auto first = pyro.getPrefix(1);
+    TEST_EXCEPTION(Exception::InvalidValue, first.getFormula(Residue::DIon))
+    TEST_EXCEPTION(Exception::InvalidValue, first.getMZ(1, Residue::DIon))
+    TEST_REAL_SIMILAR(pyro.getPrefix(2).getMZ(1, Residue::DIon), 155.081505)
+  }
+  const auto hse = AASequence::fromString("ALM.(UniMod:10)");
+  for (const auto type : {Residue::VIon, Residue::WIon})
+  {
+    const auto last = hse.getSuffix(1);
+    TEST_EXCEPTION(Exception::InvalidValue, last.getFormula(type))
+    TEST_EXCEPTION(Exception::InvalidValue, last.getMonoWeight(type))
+    TEST_EXCEPTION(Exception::InvalidValue, last.getAverageWeight(type))
+    TEST_REAL_SIMILAR(hse.getSuffix(2).getMonoWeight(type), hse.getSuffix(2).getFormula(type).getMonoWeight())
+  }
   // Modifications away from the cleavage residue remain supported.
   const auto oxidized = AASequence::fromString("M(Oxidation)L");
   TEST_REAL_SIMILAR(oxidized.getMonoWeight(Residue::DIon), oxidized.getFormula(Residue::DIon).getMonoWeight())

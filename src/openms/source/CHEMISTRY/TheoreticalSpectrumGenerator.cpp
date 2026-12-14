@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CHEMISTRY/TheoreticalSpectrumGenerator.h>
+#include "SatelliteIonHelpers.h"
 
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/CoarseIsotopePatternGenerator.h>
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/FineIsotopePatternGenerator.h>
@@ -160,7 +161,7 @@ namespace OpenMS
     defaults_.setValidStrings("add_zp2_ions", {"true","false"});
 
     // satellite ions: side-chain losses at the residue of the cleavage site
-    defaults_.setValue("add_d_ions", "false", "Add peaks of d-ions to the spectrum: a-ions with partial loss of the side chain of their C-terminal residue (seen e.g. in EThcD, HECD, EAD and UVPD). Ile and Thr give two d-ions each (da and db).");
+    defaults_.setValue("add_d_ions", "false", "Add peaks of d-ions to the spectrum: a-ions plus H minus a partial side-chain loss from their C-terminal residue (seen e.g. in EThcD, HECD, EAD and UVPD). Ile and Thr give two d-ions each (da and db).");
     defaults_.setValidStrings("add_d_ions", {"true","false"});
 
     defaults_.setValue("add_v_ions", "false", "Add peaks of v-ions to the spectrum: y-ions with complete loss of the side chain of their N-terminal residue (seen e.g. in high-energy CID and UVPD)");
@@ -1300,14 +1301,8 @@ namespace OpenMS
 
     // running mass of the fragment, as in addPeaks_()
     double mono_weight(Constants::PROTON_MASS_U * charge);
-    if (prefix && peptide.hasNTerminalModification())
-    {
-      mono_weight += peptide.getNTerminalModification()->getDiffMonoMass();
-    }
-    if (!prefix && peptide.hasCTerminalModification())
-    {
-      mono_weight += peptide.getCTerminalModification()->getDiffMonoMass();
-    }
+    const auto* terminal_mod = prefix ? peptide.getNTerminalModification() : peptide.getCTerminalModification();
+    if (terminal_mod != nullptr) mono_weight += terminal_mod->getDiffMonoMass();
 
     // the fragments of the other series: never the full peptide, and prefix ions of length 1 only with add_first_prefix_ion
     for (Size ordinal = 1; ordinal < n; ++ordinal)
@@ -1318,20 +1313,22 @@ namespace OpenMS
 
       for (const SatelliteLoss& loss : satelliteLosses(cleavage_residue, v_ion, scratch))
       {
+        const char subtype = loss.label.empty() ? '\0' : loss.label.front();
+        if (!Internal::supportsSatelliteTerminus(peptide, res_type, ordinal, subtype)) continue;
         if (add_isotopes_)
         {
           const AASequence fragment = prefix ? peptide.getPrefix(ordinal) : peptide.getSuffix(ordinal);
-          addIsotopeCluster_(spectrum, fragment.getFormula(parent_type, charge) + *parent_to_ion - loss.formula,
-                             ion_letter + loss.label + StringUtils::toStr(ordinal), ion_names, charges, charge, intensity);
+          const EmpiricalFormula formula = fragment.getFormula(parent_type, charge) + *parent_to_ion - loss.formula;
+          if (Internal::hasNegativeElementCount(formula)) continue;
+          addIsotopeCluster_(spectrum, formula, ion_letter + loss.label + StringUtils::toStr(ordinal),
+                             ion_names, charges, charge, intensity);
+          continue;
         }
-        else
+        spectrum.emplace_back((mono_weight + offset - loss.mass) / charge, static_cast<float>(intensity));
+        if (add_metainfo_)
         {
-          spectrum.emplace_back((mono_weight + offset - loss.mass) / charge, static_cast<float>(intensity));
-          if (add_metainfo_)
-          {
-            ion_names.push_back(ion_letter + loss.label + StringUtils::toStr(ordinal) + charge_str);
-            charges.push_back(charge);
-          }
+          ion_names.push_back(ion_letter + loss.label + StringUtils::toStr(ordinal) + charge_str);
+          charges.push_back(charge);
         }
       }
     }

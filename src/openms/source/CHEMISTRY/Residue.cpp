@@ -691,7 +691,7 @@ namespace OpenMS
     if (!hasSatelliteLoss(subtype)) { return EmpiricalFormula(); }
     char olc = one_letter_code_[0];
     // Ile and Thr carry two different groups on the beta carbon, so they form two d/w ions.
-    // mzPAF v1.0 names the heavier one 'a' and the lighter one 'b': the 'a' ion keeps the larger
+    // mzPAF 1.0.1 names the heavier one 'a' and the lighter one 'b': the 'a' ion keeps the larger
     // group (Ile: ethyl, Thr: hydroxyl) and loses CH3. The default (no subtype) is 'a'.
     switch (olc)
     {

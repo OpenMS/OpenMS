@@ -700,6 +700,24 @@ START_SECTION(calculateTheoreticalMZ)
   // d3 on PEPTIDER (cleavage at Proline, which has no satellite loss) should return nullopt
   TEST_FALSE(MzPAF::calculateTheoreticalMZ(MzPAF::parse("d3"), seq).has_value())
 
+  // Bare annotations round-trip, but neither a charge nor an isotope offset resolves
+  // the two side-chain losses at Ile (d5/w4) and Thr (d4/w5).
+  for (const std::string name : {"d5", "w4", "d4", "w5", "d5^2", "w5+1i"})
+  {
+    const auto ann = MzPAF::parse(name);
+    TEST_EQUAL(MzPAF::toString(ann), name)
+    TEST_FALSE(MzPAF::calculateTheoreticalMZ(ann, seq).has_value())
+  }
+  // An explicit subtype selects the heavier (a) or lighter (b) Thr product.
+  for (const std::string series : {"d", "w"})
+  {
+    const std::string ordinal = series == "d" ? "4" : "5";
+    const auto a = MzPAF::calculateTheoreticalMZ(MzPAF::parse(series + "a" + ordinal), seq);
+    const auto b = MzPAF::calculateTheoreticalMZ(MzPAF::parse(series + "b" + ordinal), seq);
+    ABORT_IF(!a || !b)
+    TEST_REAL_SIMILAR(*a - *b, EmpiricalFormula("OH").getMonoWeight() - EmpiricalFormula("CH3").getMonoWeight())
+  }
+
   // d5 on PEPTIDER (cleavage at Isoleucine): da5 (-CH3) and db5 (-C2H5)
   auto mz_da5 = MzPAF::calculateTheoreticalMZ(MzPAF::parse("da5"), seq);
   auto mz_db5 = MzPAF::calculateTheoreticalMZ(MzPAF::parse("db5"), seq);
@@ -745,6 +763,19 @@ START_SECTION(calculateTheoreticalMZ)
     TEST_TRUE(mz_v.has_value())
     TEST_REAL_SIMILAR(mz_d.value(), (115.086589785771 + (charge - 1) * Constants::PROTON_MASS_U) / charge)
     TEST_REAL_SIMILAR(mz_v.value(), (145.060769721971 + (charge - 1) * Constants::PROTON_MASS_U) / charge)
+  }
+
+  for (const auto* peptide : {".(Gln->pyro-Glu)QLK", ".(Glu->pyro-Glu)ELK"})
+  {
+    const auto pyro = AASequence::fromString(peptide);
+    TEST_FALSE(MzPAF::calculateTheoreticalMZ(MzPAF::parse("d1"), pyro).has_value())
+    TEST_TRUE(MzPAF::calculateTheoreticalMZ(MzPAF::parse("d2"), pyro).has_value())
+  }
+  const auto hse = AASequence::fromString("ALM.(UniMod:10)");
+  for (const std::string series : {"v", "w"})
+  {
+    TEST_FALSE(MzPAF::calculateTheoreticalMZ(MzPAF::parse(series + "1"), hse).has_value())
+    TEST_TRUE(MzPAF::calculateTheoreticalMZ(MzPAF::parse(series + "2"), hse).has_value())
   }
 
   // Modified residue at satellite cleavage site should return nullopt

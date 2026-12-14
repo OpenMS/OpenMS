@@ -17,6 +17,7 @@
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CHEMISTRY/MzPAF.h>
+#include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/CONCEPT/Constants.h>
@@ -1216,28 +1217,96 @@ START_SECTION(([EXTRA] satellite ions d, v and w))
   p.setValue("max_isotope", 2);
   generator.setParameters(p);
   spec.clear(true);
-  generator.getSpectrum(spec, peptide, 1, 1);
-  TEST_EQUAL(spec.size(), 32) // 5 d, 5 v and 6 w ions with two isotope peaks each
+  generator.getSpectrum(spec, peptide, 1, 2);
+  TEST_EQUAL(spec.size(), 64) // (5 d + 5 v + 6 w) * two isotope peaks * two charges
   TEST_TRUE(spec.isSorted())
-  ABORT_IF(spec.getStringDataArrays().empty())
+  ABORT_IF(spec.getStringDataArrays().empty() || spec.getIntegerDataArrays().empty())
+  ABORT_IF(spec.getStringDataArrays()[0].size() != spec.size() || spec.getIntegerDataArrays()[0].size() != spec.size())
   for (const auto& c : cases)
   {
     for (const auto& [name, mz] : c.ions)
     {
-      double first = std::numeric_limits<double>::max();
-      Size count = 0;
-      for (Size i = 0; i < spec.size(); ++i)
+      for (Int charge : {1, 2})
       {
-        if (spec.getStringDataArrays()[0][i] != name) continue;
-        first = std::min(first, spec[i].getMZ());
-        ++count;
+        double first = std::numeric_limits<double>::max();
+        Size count = 0;
+        for (Size i = 0; i < spec.size(); ++i)
+        {
+          if (spec.getStringDataArrays()[0][i] != name || spec.getIntegerDataArrays()[0][i] != charge) continue;
+          first = std::min(first, spec[i].getMZ());
+          ++count;
+        }
+        TEST_EQUAL(count, 2)
+        TEST_REAL_SIMILAR(first, (mz + (charge - 1) * Constants::PROTON_MASS_U) / charge)
       }
-      TEST_EQUAL(count, 2)
-      TEST_REAL_SIMILAR(first, mz)
     }
   }
   TOLERANCE_ABSOLUTE(1e-5)
   TOLERANCE_RELATIVE(1.0 + 1e-5)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] satellite ions at modified termini))
+{
+  TheoreticalSpectrumGenerator generator;
+  Param p(generator.getParameters());
+  p.setValue("add_b_ions", "false");
+  p.setValue("add_y_ions", "false");
+  p.setValue("add_first_prefix_ion", "true");
+  p.setValue("add_metainfo", "true");
+  p.setValue("max_isotope", 2);
+
+  for (const std::string model : {"none", "coarse"})
+  {
+    p.setValue("isotope_model", model);
+    const Size peaks_per_ion = model == "none" ? 1 : 2;
+    const std::string suffix = model == "none" ? "+" : "";
+    p.setValue("add_d_ions", "true");
+    p.setValue("add_v_ions", "false");
+    p.setValue("add_w_ions", "false");
+    generator.setParameters(p);
+
+    // Both routes to pyro-Glu must suppress d1, even though subtracting the
+    // unmodified Gln loss would leave a formula with no negative atom counts.
+    for (const auto* peptide : {".(Glu->pyro-Glu)ELK", ".(Gln->pyro-Glu)QLK"})
+    {
+      PeakSpectrum spec;
+      generator.getSpectrum(spec, AASequence::fromString(peptide), 1, 1);
+      ABORT_IF(spec.size() != peaks_per_ion || spec.getStringDataArrays().empty())
+      TEST_EQUAL(spec.getStringDataArrays()[0][0], "d2" + suffix)
+      TEST_REAL_SIMILAR(spec[0].getMZ(), 155.081505)
+    }
+
+    // A generic terminal water loss leaves enough oxygen for da1 of Thr, but
+    // subtracting OH for db1 would require one more oxygen than is present.
+    ResidueModification dehydration;
+    dehydration.setTermSpecificity(ResidueModification::N_TERM);
+    dehydration.setDiffFormula(EmpiricalFormula("H-2O-1"));
+    dehydration.setDiffMonoMass(dehydration.getDiffFormula().getMonoWeight());
+    auto thr = AASequence::fromString("TA");
+    thr.setNTerminalModification(&dehydration);
+    TEST_TRUE(MzPAF::calculateTheoreticalMZ(MzPAF::parse("da1"), thr).has_value())
+    TEST_FALSE(MzPAF::calculateTheoreticalMZ(MzPAF::parse("db1"), thr).has_value())
+    PeakSpectrum dehydrated;
+    generator.getSpectrum(dehydrated, thr, 1, 1);
+    ABORT_IF(dehydrated.size() != peaks_per_ion || dehydrated.getStringDataArrays().empty())
+    TEST_EQUAL(dehydrated.getStringDataArrays()[0][0], "da1" + suffix)
+
+    p.setValue("add_d_ions", "false");
+    p.setValue("add_v_ions", "true");
+    p.setValue("add_w_ions", "true");
+    generator.setParameters(p);
+    for (const auto* peptide : {"ALM.(UniMod:10)", "ALR.(Arg-loss)"})
+    {
+      PeakSpectrum spec;
+      generator.getSpectrum(spec, AASequence::fromString(peptide), 1, 1);
+      ABORT_IF(spec.size() != 2 * peaks_per_ion || spec.getStringDataArrays().empty())
+      const auto& names = spec.getStringDataArrays()[0];
+      TEST_EQUAL(std::count(names.begin(), names.end(), "v2" + suffix), peaks_per_ion)
+      TEST_EQUAL(std::count(names.begin(), names.end(), "w2" + suffix), peaks_per_ion)
+      TEST_TRUE(spec[0].getMZ() > 0.0)
+    }
+  }
 }
 END_SECTION
 

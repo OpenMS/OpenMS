@@ -1367,7 +1367,7 @@ Examples:
         }, "c"_a, "Parse ion series from character (returns None if invalid)")
         .def_static("calculateTheoreticalMZ", [](const OpenMS::MzPAFAnnotation& ann, const OpenMS::AASequence& seq) {
             return OpenMS::MzPAF::calculateTheoreticalMZ(ann, seq);
-        }, "ann"_a, "sequence"_a, "Calculate theoretical m/z for an annotation and peptide sequence, or None if unsupported")
+        }, "ann"_a, "sequence"_a, "Calculate theoretical m/z, or None for unsupported ions or d/w at Ile or Thr without an explicit a/b subtype")
         ;
 
     // -----------------------------------------------------------------------
@@ -2013,7 +2013,7 @@ Sets the modification by monoisotopic mass difference in Da; checks if present i
         .def("getSatelliteLossFormula", [](const OpenMS::Residue& self, const std::string& subtype) {
             char sub = subtype.empty() ? '\0' : subtype[0];
             return self.getSatelliteLossFormula(sub);
-        }, "subtype"_a = "", "Returns the formula of the satellite side-chain loss (for d/w ions)")
+        }, "subtype"_a = "", "Returns the d/w side-chain loss. Ile and Thr default to mzPAF subtype 'a' (loss of CH3, heavier ion)")
         .def("getHydrophobicity", [](const OpenMS::Residue& self, OpenMS::HydrophobicityScaleMethod scale) { return self.getHydrophobicity(scale); }, "scale"_a, "Returns the hydrophobicity value of the residue for the given scale (throws for non-standard residues)")
         .def(nb::self == nb::self)
         .def(nb::self != nb::self)

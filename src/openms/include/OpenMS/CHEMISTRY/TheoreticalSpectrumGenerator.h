@@ -35,8 +35,12 @@ namespace OpenMS
       The satellite ions d, v and w (add_d_ions, add_v_ions, add_w_ions) lose (part of) the side chain of the residue
       at the cleavage site: d = a + H - loss, v = y - complete side chain, w = z+1 - loss (see
       Residue::getSatelliteLossFormula() and Residue::getVLossFormula()). Residues without such a loss (e.g. Gly, Ala or
-      Pro for d and w) or carrying a modification give no peak. Ile and Thr give two d and two w ions, named with the
-      mzPAF subtype (e.g. wa5 and wb5). Satellite ions are added without neutral losses.
+      Pro for d and w) or carrying a modification give no peak. A residue-specific terminal modification suppresses
+      d1 at the N terminus or v1/w1 at the C terminus. Longer fragments retain the terminal mass shift.
+      For Ile and Thr both subtypes are emitted explicitly (da/db and wa/wb). As in mzPAF 1.0.1, 'a' is the
+      heavier product. Protein Prospector uses the reverse ordering. The w mass follows z radical minus the
+      side-chain loss (see HUPO-PSI/mzPAF issue 22 concerning the hydrogen count). No neutral losses are added
+      to satellite ions.
 
       @note The generation of neutral loss peaks is very slow in this class.
       Something similar to the neutral loss precalculation used in TheoreticalSpectrumGeneratorXLMS

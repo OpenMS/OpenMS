@@ -461,8 +461,11 @@ public:
 
     /// returns the radical side-chain loss: d = a + H - loss; w = z+1 - loss
     /// @param subtype '\0' for default, 'a' for subtype a, 'b' for subtype b.
-    ///        Only Ile and Thr have two different losses. As in mzPAF v1.0, 'a' is the heavier ion
-    ///        (Ile and Thr: -CH3) and 'b' the lighter one (Ile: -C2H5, Thr: -OH); the default is 'a'.
+    ///        Only Ile and Thr have two different losses. In mzPAF 1.0.1, 'a' is the heavier ion
+    ///        (both lose CH3) and 'b' is the lighter one (Ile loses C2H5, Thr loses OH).
+    /// @note This single-loss API defaults to 'a'. Earlier OpenMS code reversed the Thr labels
+    ///       and defaulted to loss of OH. An omitted subtype in an imported mzPAF annotation
+    ///       remains unspecified. See MzPAF::calculateTheoreticalMZ().
     EmpiricalFormula getSatelliteLossFormula(char subtype = '\0') const;
     //@}
 

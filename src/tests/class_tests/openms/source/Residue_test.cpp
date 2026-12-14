@@ -927,8 +927,7 @@ START_SECTION((Satellite ion methods and types))
   TEST_EQUAL(ile->getSatelliteLossFormula('b'), EmpiricalFormula("C2H5"))
   TEST_EQUAL(ile->getSatelliteLossFormula(), ile->getSatelliteLossFormula('a'))
 
-  // Thr subtype a (-CH3, keeps the OH) vs subtype b (-OH, keeps the CH3). mzPAF v1.0: "a is the
-  // heaviest of the two options. For Threonine da has an additional group of OH and db a group of CH3."
+  // mzPAF 1.0.1 assigns the heavier Thr product (retains OH) to subtype a.
   TEST_EQUAL(thr->hasSatelliteLoss('a'), true)
   TEST_EQUAL(thr->hasSatelliteLoss('b'), true)
   TEST_EQUAL(thr->getSatelliteLossFormula('a'), EmpiricalFormula("CH3"))
