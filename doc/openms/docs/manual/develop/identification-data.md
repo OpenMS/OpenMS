@@ -202,6 +202,29 @@ data.apply_patch(frame[["run_uuid", "match_id", "score_rescored"]],
                  expected_revisions=revisions)
 ```
 
+`matchStream(path, ScanOptions)` reads the same table from a bundle without loading it: an
+`arrow::RecordBatchReader` (or an exported Arrow C stream) over `matches.parquet` that yields batches
+of at most `batch_rows` matches of the selected runs, with the projected columns. The descriptor
+indices of the `metadata` column are mapped from the dictionary of their run to one dictionary for the
+stream; `openms:revisions` is missing, since stored runs have no revision. The manifest is checked
+first, the tables as they are read (schema, owning run, ID ranges, primary score; the matches are not
+checked against their queries as `scan` does), and an error ends the stream. `filter(input, output,
+keys, ...)` writes the subset of a bundle with the matches listed in a table of `run_uuid` and
+`match_id` keys, like `IdentificationDataFile::filter` with a predicate; unknown and repeated keys are
+rejected before anything is published. Together they let a query engine select matches of a bundle
+that does not fit in memory. In pyOpenMS, `IdentificationDataFile.match_stream(path, options=None)`
+returns a `pyarrow.RecordBatchReader` and `IdentificationDataFile.filter_by_keys(input, output, keys,
+inference_policy, keep_empty_queries=False, options=None)` takes any Arrow table or stream:
+
+```python
+import duckdb
+
+matches = oms.IdentificationDataFile.match_stream("search.idparquet")
+keys = duckdb.sql("SELECT run_uuid, match_id FROM matches WHERE score_q_value <= 0.01").arrow()
+oms.IdentificationDataFile.filter_by_keys("search.idparquet", "filtered.idparquet", keys,
+                                          oms.IdentificationData.InferencePolicy.DISCARD)
+```
+
 ## Feature and consensus maps
 
 `FeatureMap` and `ConsensusMap` own an `IdentificationData` value (`getIdentificationData()`).

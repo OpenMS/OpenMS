@@ -316,6 +316,11 @@ public:
               const std::shared_ptr<arrow::Schema>& expected, const Options& options,
               const std::vector<std::string>& columns = {});
   bool next();
+  /// Advances to the next batch, skipping the remaining rows of the current one; false at the end of the slice.
+  bool nextBatch();
+  /// The current batch: the projected columns and the partition column, in the order of the table.
+  const std::shared_ptr<arrow::RecordBatch>& currentBatch() const
+  { return batch_; }
   const arrow::Array& column(const std::string& name) const;
   /// Index in the expected schema, independent of the physical projection order.
   const arrow::Array& column(Size index) const;
@@ -377,4 +382,13 @@ void validateInferenceTables(const std::filesystem::path& directory, const Json&
 void validateDatabaseSequences(const std::filesystem::path& root, const Json& reference, Size databases, const Dictionary& dictionary, const Options& options);
 Json writeDatabaseSequences(const std::filesystem::path& path, const std::vector<ID::DatabaseSequence>& sequences, Dictionary& dictionary, const Options& options);
 std::vector<ID::DatabaseSequence> readDatabaseSequences(const std::filesystem::path& root, const Json& reference, const Dictionary& dictionary, const Options& options);
+
+/// The matches of the selected runs of a bundle as record batches (IdentificationDataArrow::matchStream()).
+/// Errors of the bundle are thrown here (manifest) or returned by ReadNext() (tables).
+std::shared_ptr<arrow::RecordBatchReader> matchBatches(const std::string& path, const IdentificationDataFile::ScanOptions& options);
+/// IdentificationDataFile::filter(), with @p check called after the subset is written and before it is published:
+/// an exception from it leaves the destination unchanged.
+void filterBundle(const std::string& input, const std::string& output, const IdentificationDataFile::MatchPredicate& keep,
+                  ID::InferencePolicy policy, bool keep_empty_queries, const IdentificationDataFile::Options& options,
+                  const std::function<void()>& check);
 } // namespace OpenMS::Internal::IdentificationDataIO

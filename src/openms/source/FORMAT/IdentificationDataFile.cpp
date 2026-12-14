@@ -18,6 +18,7 @@
 #include <set>
 #include <system_error>
 #include <thread>
+#include <unordered_set>
 
 namespace OpenMS
 {
@@ -970,6 +971,9 @@ void File::filter(const std::string& input,
                   ID::InferencePolicy policy,
                   bool keep_empty_queries,
                   const Options& options)
+{ IO::filterBundle(input, output, keep, policy, keep_empty_queries, options, {}); }
+void IO::filterBundle(const std::string& input, const std::string& output, const File::MatchPredicate& keep, ID::InferencePolicy policy,
+                      bool keep_empty_queries, const File::Options& options, const std::function<void()>& check)
 try
 {
   IO::validateOptions(options);
@@ -1011,12 +1015,12 @@ try
     std::optional<UInt64> selected;
     walkRun(
       to_path(input), j, scan,
-      [&](const QueryRecord& q, Size) {
+      [&](const File::QueryRecord& q, Size) {
         kept_any = false;
         kept_selection = false;
         selected = q.selected_match_id;
       },
-      [&](const MatchRecord& m, Size) {
+      [&](const File::MatchRecord& m, Size) {
         if (keep(uuid, m))
         {
           writeMatch(matches, m, match_metadata);
@@ -1024,8 +1028,8 @@ try
           if (selected == m.match_id) kept_selection = true;
         }
       },
-      [&](const QueryRecord& original) {
-        QueryRecord q = original;
+      [&](const File::QueryRecord& original) {
+        File::QueryRecord q = original;
         if (q.selected_match_id && !kept_selection) q.selected_match_id.reset();
         if (kept_any || keep_empty_queries) writeQuery(queries, q, query_metadata);
       }, io);
@@ -1052,6 +1056,7 @@ try
     }
   io.output->close();
   writeManifest(staged.path, manifest);
+  if (check) check();
   staged.publish();
 }
 catch (const Json::exception& error)
@@ -1284,4 +1289,208 @@ void File::Writer::addInferenceResult(const ID::InferenceResult& result)
 { impl_->guarded([&] { impl_->addInferenceResult(result); }); }
 void File::Writer::close()
 { impl_->guarded([&] { impl_->close(); }); }
+namespace
+{
+  /// The matches of the selected runs of a bundle, read batch by batch from the shared matches table (see
+  /// IdentificationDataArrow::matchStream()). The rows are passed on as stored, with the descriptor indices of the
+  /// generic metadata column mapped from the dictionary of their run to one dictionary for the stream.
+  class MatchBatchReader : public arrow::RecordBatchReader
+  {
+  public:
+    MatchBatchReader(const std::string& path, const File::ScanOptions& options): root_(to_path(path)), options_(options), io_(options.buffering)
+    {
+      manifest_ = readManifest(path);
+      io_.input = std::make_shared<IO::ReadPool>();
+      readLayout(manifest_, io_);
+      columns_ = IO::projectedMatchColumns(options.projection, io_.score_columns, *io_.match_metadata);
+      // The score schema of the dataset: the definitions of the runs with scores (sequence catalogs have none).
+      Json scores = Json::array(), primary = nullptr;
+      for (const auto& j : manifest_.at("runs"))
+        if (! j.at("scores").empty())
+        {
+          scores = j.at("scores");
+          primary = j.at("primary_score");
+          break;
+        }
+      if (scores.size() != io_.score_columns.size()) invalid("Score definitions and score columns disagree");
+      const auto stored = IO::matchSchema(io_.score_columns, *io_.match_metadata);
+      std::vector<std::shared_ptr<arrow::Field>> fields;
+      for (const auto& name : columns_)
+        fields.push_back(stored->GetFieldByName(name));
+      fields.push_back(arrow::field(IO::partitionColumn("matches"), IO::keyType(), false));
+      // One dictionary of metadata descriptors for the stream, in the order of the runs.
+      std::map<std::tuple<std::string, unsigned, unsigned, Int32>, UInt32> ids;
+      Json descriptors = Json::array();
+      arrow::StringBuilder uuids;
+      for (const auto* j : selectRuns(manifest_, options.runs))
+      {
+        const auto d = descriptor(*j);
+        Run run {j, d.next_query_id, d.next_match_id, d.match_count, -1, {}, true};
+        if (d.primary_score)
+          run.primary_column = static_cast<int>(std::find(columns_.begin(), columns_.end(), io_.score_columns.at(*d.primary_score)) - columns_.begin());
+        if (run.primary_column == static_cast<int>(columns_.size())) run.primary_column = -1; // not projected
+        if (! j->at("metadata_descriptors").is_array()) invalid("Metadata dictionary must be an array");
+        std::set<UInt32> listed;
+        for (const auto& entry : j->at("metadata_descriptors"))
+        {
+          const auto name = entry.at("name").get<std::string>();
+          const auto type = IO::integer<unsigned>(entry.at("type"));
+          const auto unit_type = IO::integer<unsigned>(entry.at("unit_type"));
+          const auto unit = IO::integer<Int32>(entry.at("unit"));
+          if (type >= DataValue::SIZE_OF_DATATYPE || unit_type > DataValue::OTHER) invalid("Unknown metadata type or unit ontology");
+          IO::validateText(name);
+          if (descriptors.size() >= std::numeric_limits<UInt32>::max()) invalid("Too many metadata descriptors");
+          const auto [found, added] = ids.emplace(std::make_tuple(name, type, unit_type, unit), static_cast<UInt32>(descriptors.size()));
+          if (added) descriptors.push_back({{"name", name}, {"type", type}, {"unit_type", unit_type}, {"unit", unit}});
+          if (! listed.insert(found->second).second) invalid("Duplicate metadata descriptor");
+          run.identity = run.identity && found->second == run.descriptors.size();
+          run.descriptors.push_back(found->second);
+        }
+        IO::check(uuids.Append(d.uuid));
+        runs_.push_back(std::move(run));
+      }
+      uuids_ = IO::value(uuids.Finish());
+      metadata_column_ = static_cast<int>(std::find(columns_.begin(), columns_.end(), "metadata") - columns_.begin());
+      if (metadata_column_ == static_cast<int>(columns_.size())) metadata_column_ = -1;
+      auto metadata = std::make_shared<arrow::KeyValueMetadata>(
+        std::vector<std::string> {"openms:score_definitions", "openms:metadata_descriptors", "openms:metadata_columns", "openms:primary_score"},
+        std::vector<std::string> {scores.dump(), descriptors.dump(), io_.match_metadata->toJson().dump(), primary.dump()});
+      schema_ = arrow::schema(fields, metadata);
+    }
+    std::shared_ptr<arrow::Schema> schema() const override
+    { return schema_; }
+    arrow::Status ReadNext(std::shared_ptr<arrow::RecordBatch>* batch) override
+    {
+      batch->reset();
+      if (! error_.ok()) return error_;
+      try
+      {
+        while (next_ < runs_.size())
+        {
+          if (! reader_)
+          {
+            reader_ = std::make_unique<IO::TableReader>(root_, runs_[next_].json->at("tables").at("matches"),
+                                                        IO::matchSchema(io_.score_columns, *io_.match_metadata), io_, columns_);
+            if (reader_->rows() != runs_[next_].match_count) invalid("Manifest and table row counts disagree");
+            rows_ = 0;
+            match_ids_.clear();
+          }
+          if (reader_->nextBatch())
+          {
+            *batch = convert_(*reader_->currentBatch(), runs_[next_]);
+            return arrow::Status::OK();
+          }
+          if (rows_ != reader_->rows()) invalid("Manifest and table row counts disagree");
+          reader_.reset();
+          ++next_;
+        }
+      }
+      catch (const Json::exception& e)
+      {
+        error_ = arrow::Status::Invalid(e.what());
+      }
+      catch (const std::exception& e)
+      {
+        error_ = arrow::Status::Invalid(e.what());
+      }
+      return error_;
+    }
+
+  private:
+    struct Run
+    {
+      const Json* json;
+      UInt64 next_query_id, next_match_id, match_count;
+      /// The primary score column in the stream, or -1
+      int primary_column;
+      /// Stream descriptor of each descriptor of the run
+      std::vector<UInt32> descriptors;
+      /// Whether the descriptors keep their indices
+      bool identity;
+    };
+    std::shared_ptr<arrow::RecordBatch> convert_(const arrow::RecordBatch& stored, const Run& run)
+    {
+      const int count = schema_->num_fields() - 1; // without run_uuid
+      if (stored.num_columns() != count + 1) invalid("Unexpected projected match columns");
+      std::vector<std::shared_ptr<arrow::Array>> columns;
+      for (int i = 0; i < count; ++i)
+      {
+        if (stored.schema()->field(i)->name() != schema_->field(i)->name() || ! stored.column(i)->type()->Equals(*schema_->field(i)->type()))
+          invalid("Unexpected projected match columns");
+        columns.push_back(stored.column(i));
+      }
+      const auto rows = stored.num_rows();
+      rows_ += static_cast<UInt64>(rows);
+      // match_id and query_id come first in every projection.
+      const auto& match_ids = static_cast<const arrow::UInt64Array&>(*columns[0]);
+      const auto& query_ids = static_cast<const arrow::UInt64Array&>(*columns[1]);
+      if (match_ids.null_count() || query_ids.null_count()) invalid("Unexpected null in required column");
+      for (int64_t row = 0; row < rows; ++row)
+      {
+        const auto match = match_ids.Value(row), query = query_ids.Value(row);
+        if (! match || match >= run.next_match_id) invalid("Invalid match ID or allocation counter");
+        if (! query || query >= run.next_query_id) invalid("Invalid query ID");
+        if (options_.validate_unique_ids && ! match_ids_.insert(match).second) invalid("Duplicate match ID");
+      }
+      if (run.primary_column >= 0 && columns[run.primary_column]->null_count()) invalid("Primary score is missing");
+      if (metadata_column_ >= 0) columns[metadata_column_] = mapDescriptors_(*columns[metadata_column_], run);
+      const auto run_index = static_cast<int32_t>(&run - runs_.data());
+      auto indices = IO::value(arrow::MakeArrayFromScalar(arrow::Int32Scalar(run_index), rows));
+      columns.push_back(IO::value(arrow::DictionaryArray::FromArrays(IO::keyType(), indices, uuids_)));
+      return arrow::RecordBatch::Make(schema_, rows, std::move(columns));
+    }
+    /// The metadata list column with the descriptor indices of the stream (the column itself if they are the same).
+    std::shared_ptr<arrow::Array> mapDescriptors_(const arrow::Array& column, const Run& run) const
+    {
+      const auto& list = static_cast<const arrow::ListArray&>(column);
+      if (list.null_count()) invalid("Null required list");
+      const auto begin = list.value_offset(0), end = list.value_offset(list.length());
+      const auto entries = std::static_pointer_cast<arrow::StructArray>(list.values()->Slice(begin, end - begin));
+      if (entries->null_count()) invalid("Null list item");
+      const auto& indices = static_cast<const arrow::UInt32Array&>(*entries->field(0));
+      if (indices.null_count()) invalid("Unexpected null in required column");
+      for (int64_t i = 0; i < indices.length(); ++i)
+        if (indices.Value(i) >= run.descriptors.size()) invalid("Unknown metadata descriptor");
+      if (run.identity) return list.Slice(0); // a shallow copy that shares the buffers
+      arrow::UInt32Builder mapped;
+      IO::check(mapped.Reserve(indices.length()));
+      for (int64_t i = 0; i < indices.length(); ++i)
+        mapped.UnsafeAppend(run.descriptors[indices.Value(i)]);
+      auto children = entries->fields();
+      children[0] = IO::value(mapped.Finish());
+      const auto items = IO::value(arrow::StructArray::Make(children, entries->struct_type()->fields()));
+      arrow::Int32Builder offsets;
+      IO::check(offsets.Reserve(list.length() + 1));
+      for (int64_t i = 0; i <= list.length(); ++i)
+        offsets.UnsafeAppend(list.value_offset(i) - begin);
+      const auto relative = std::static_pointer_cast<arrow::Int32Array>(IO::value(offsets.Finish()));
+      return std::make_shared<arrow::ListArray>(list.type(), list.length(), relative->values(), items);
+    }
+
+    fs::path root_;
+    File::ScanOptions options_;
+    IO::Options io_;
+    Json manifest_;
+    std::vector<std::string> columns_;
+    std::shared_ptr<arrow::Schema> schema_;
+    std::vector<Run> runs_;
+    std::shared_ptr<arrow::Array> uuids_;
+    int metadata_column_ = -1;
+    Size next_ = 0;
+    std::unique_ptr<IO::TableReader> reader_;
+    UInt64 rows_ = 0;
+    std::unordered_set<UInt64> match_ids_;
+    arrow::Status error_;
+  };
+} // namespace
+
+std::shared_ptr<arrow::RecordBatchReader> IO::matchBatches(const std::string& path, const File::ScanOptions& options)
+try
+{
+  return std::make_shared<MatchBatchReader>(path, options);
+}
+catch (const Json::exception& error)
+{
+  invalid(error.what());
+}
 } // namespace OpenMS

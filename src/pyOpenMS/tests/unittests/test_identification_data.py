@@ -878,3 +878,48 @@ def test_native_writer_streams_scanned_records_into_a_new_bundle(tmp_path):
         with File.Writer(str(failed), data.getScoreDefinitions()) as writer:
             writer.add(queries[0], [])  # no run begun
     assert not failed.exists()
+
+
+def test_native_match_stream_and_filter_by_keys(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    pc = pytest.importorskip("pyarrow.compute")
+    data = ID()
+    for name in ("A", "B"):
+        data.addRun(make_run(name)[0])
+    path = str(tmp_path / "bundle")
+    File.store(path, data)
+    # The matches of the bundle, batch by batch, with the columns and values of to_arrow() of the dataset.
+    options = File.ScanOptions()
+    buffering = File.Options()
+    buffering.batch_rows = 1
+    options.buffering = buffering
+    reader = File.match_stream(path, options)
+    assert isinstance(reader, pa.RecordBatchReader)
+    batches = list(reader)
+    assert [batch.num_rows for batch in batches] == [1, 1, 1, 1]
+    table = pa.Table.from_batches(batches)
+    assert table.equals(data.to_arrow())
+    assert b"openms:revisions" not in table.schema.metadata
+    selection = File.ScanOptions()
+    selection.runs = ["B"]
+    assert File.match_stream(path, selection).read_all()["run_uuid"].to_pylist() == [data.getRun("B").getUuid()] * 2
+    selection.runs = ["missing"]
+    with pytest.raises(RuntimeError):
+        File.match_stream(path, selection)
+
+    # Matches selected by a query engine (here pyarrow.compute) make a new bundle.
+    pep = "score_posterior_error_probability"
+    selected = table.filter(pc.less(table[pep], 0.05))
+    subset_path = str(tmp_path / "subset")
+    File.filter_by_keys(path, subset_path, selected.select(["run_uuid", "match_id"]), ID.InferencePolicy.DISCARD)
+    subset = File.load(subset_path)
+    assert [run.getNumberOfMatches() for run in subset.getRuns()] == [1, 1]
+    assert subset.to_arrow()["representation"].to_pylist() == ["PEPTIDE", "PEPTIDE"]
+    # Unknown matches are rejected; nothing is written then.
+    failed = tmp_path / "failed"
+    unknown = pa.table({"run_uuid": [data.getRun("A").getUuid()], "match_id": pa.array([999], pa.uint64())})
+    with pytest.raises(ValueError, match="has no match 999"):
+        File.filter_by_keys(path, str(failed), unknown, ID.InferencePolicy.DISCARD)
+    assert not failed.exists()
+    with pytest.raises(TypeError):
+        File.filter_by_keys(path, str(failed), [1, 2], ID.InferencePolicy.DISCARD)

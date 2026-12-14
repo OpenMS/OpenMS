@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <unordered_set>
 
 namespace OpenMS
 {
@@ -25,8 +26,9 @@ namespace
   using ID = IdentificationData;
   using Arrow = IdentificationDataArrow;
 
-  [[noreturn]] void invalidPatch(const std::string& message)
-  { throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Identification data patch: " + message); }
+  /// @p input: what the keys belong to ("patch" or "filter")
+  [[noreturn]] void invalidPatch(const std::string& message, const char* input = "patch")
+  { throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, std::string("Identification data ") + input + ": " + message); }
 
   /// Builds one record batch of a schema; the writer interface of IO::writeMatch().
   class BatchWriter
@@ -58,9 +60,9 @@ namespace
   { return ! isCatalog(run) && (! run.getScoreDefinitions().empty() || run.getNumberOfMatches() > 0); }
 
   /// A run UUID of a key column: a string (large, view) or a dictionary of strings.
-  std::string keyText(const arrow::Array& array, int64_t row)
+  std::string keyText(const arrow::Array& array, int64_t row, const char* input = "patch")
   {
-    if (array.IsNull(row)) invalidPatch("run_uuid must not be null");
+    if (array.IsNull(row)) invalidPatch("run_uuid must not be null", input);
     switch (array.type_id())
     {
       case arrow::Type::STRING:
@@ -72,16 +74,16 @@ namespace
       case arrow::Type::DICTIONARY:
       {
         const auto& dictionary = static_cast<const arrow::DictionaryArray&>(array);
-        return keyText(*dictionary.dictionary(), dictionary.GetValueIndex(row));
+        return keyText(*dictionary.dictionary(), dictionary.GetValueIndex(row), input);
       }
       default:
-        invalidPatch("run_uuid must be a string column");
+        invalidPatch("run_uuid must be a string column", input);
     }
   }
   /// A non-negative integer of a key or value column.
-  UInt64 unsignedValue(const arrow::Array& array, int64_t row, const std::string& column)
+  UInt64 unsignedValue(const arrow::Array& array, int64_t row, const std::string& column, const char* input = "patch")
   {
-    if (array.IsNull(row)) invalidPatch(column + " must not be null");
+    if (array.IsNull(row)) invalidPatch(column + " must not be null", input);
     Int64 value = 0;
     switch (array.type_id())
     {
@@ -106,9 +108,9 @@ namespace
         value = static_cast<const arrow::Int8Array&>(array).Value(row);
         break;
       default:
-        invalidPatch(column + " must be an integer column");
+        invalidPatch(column + " must be an integer column", input);
     }
-    if (value < 0) invalidPatch(column + " must not be negative");
+    if (value < 0) invalidPatch(column + " must not be negative", input);
     return static_cast<UInt64>(value);
   }
   /// A score value: null or NaN is a missing value.
@@ -209,6 +211,70 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
   selected.push_back(table->num_columns() - 1);
   if (static_cast<int>(selected.size()) == table->num_columns()) return table;
   return IO::value(table->SelectColumns(selected));
+}
+
+std::shared_ptr<arrow::RecordBatchReader> IdentificationDataArrow::matchStream(const std::string& path, const IdentificationDataFile::ScanOptions& options)
+{ return IO::matchBatches(path, options); }
+
+void IdentificationDataArrow::matchStream(const std::string& path, const IdentificationDataFile::ScanOptions& options, ::ArrowArrayStream* out)
+{
+  if (out == nullptr) throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Expected storage for an Arrow C stream");
+  const auto status = arrow::ExportRecordBatchReader(matchStream(path, options), out);
+  if (! status.ok()) throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Failed to export Arrow stream: " + status.ToString());
+}
+
+void IdentificationDataArrow::filter(const std::string& input, const std::string& output, const arrow::Table& keys, ID::InferencePolicy inference_policy)
+{ filter(input, output, keys, inference_policy, false, IdentificationDataFile::Options {}); }
+
+void IdentificationDataArrow::filter(const std::string& input, const std::string& output, const arrow::Table& keys, ID::InferencePolicy inference_policy,
+                                     bool keep_empty_queries, const IdentificationDataFile::Options& options)
+{
+  const auto* context = "filter";
+  // The match IDs to keep by run UUID; kept matches are removed, so the IDs that remain name no match.
+  std::map<std::string, std::unordered_set<UInt64>> selected;
+  std::map<std::string, std::string> identifiers;
+  for (const auto& run : IdentificationDataFile::inspect(input))
+  {
+    selected[run.uuid];
+    identifiers[run.uuid] = run.identifier;
+  }
+  const int uuid_column = keys.schema()->GetFieldIndex("run_uuid"), id_column = keys.schema()->GetFieldIndex("match_id");
+  if (uuid_column < 0 || id_column < 0) invalidPatch("the keys need one run_uuid and one match_id column", context);
+  const auto batch = IO::value(IO::value(keys.SelectColumns({uuid_column, id_column}))->CombineChunksToBatch());
+  for (int64_t row = 0; row < batch->num_rows(); ++row)
+  {
+    const auto uuid = keyText(*batch->column(0), row, context);
+    const auto run = selected.find(uuid);
+    if (run == selected.end()) invalidPatch("unknown run " + uuid, context);
+    const auto match = unsignedValue(*batch->column(1), row, "match_id", context);
+    if (! run->second.insert(match).second)
+      invalidPatch("match " + std::to_string(match) + " of run " + identifiers[uuid] + " appears more than once", context);
+  }
+  IO::filterBundle(
+    input, output,
+    [&](const std::string& uuid, const IdentificationDataFile::MatchRecord& match) { return selected.at(uuid).erase(match.match_id) > 0; },
+    inference_policy, keep_empty_queries, options, [&] {
+      for (const auto& [uuid, ids] : selected)
+        if (! ids.empty()) invalidPatch("run " + identifiers[uuid] + " has no match " + std::to_string(*ids.begin()), context);
+    });
+}
+
+void IdentificationDataArrow::filter(const std::string& input, const std::string& output, arrow::RecordBatchReader& keys, ID::InferencePolicy inference_policy,
+                                     bool keep_empty_queries, const IdentificationDataFile::Options& options)
+{
+  const auto table = IO::value(arrow::Table::FromRecordBatchReader(&keys));
+  filter(input, output, *table, inference_policy, keep_empty_queries, options);
+}
+
+void IdentificationDataArrow::filter(const std::string& input, const std::string& output, ::ArrowArrayStream* keys, ID::InferencePolicy inference_policy,
+                                     bool keep_empty_queries, const IdentificationDataFile::Options& options)
+{
+  if (keys == nullptr || keys->release == nullptr)
+    throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Expected an unconsumed Arrow C stream");
+  auto reader = arrow::ImportRecordBatchReader(keys);
+  if (! reader.ok())
+    throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Failed to import Arrow stream: " + reader.status().ToString());
+  filter(input, output, **reader, inference_policy, keep_empty_queries, options);
 }
 
 IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, const arrow::Table& patch)
