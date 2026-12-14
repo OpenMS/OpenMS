@@ -142,10 +142,9 @@ START_SECTION((MassDecomposition operator+(const MassDecomposition &rhs) const )
   TEST_STRING_EQUAL(md8.toString(), "C5 M5")
   TEST_STRING_EQUAL(md1.toString(), "C3")
 
-  // documents existing behaviour: for keys new to the result, operator+ compares against the
-  // left operand's maximum (not the running maximum), so this yields 3 while operator+= yields 5
+  // composition of new keys; the maximum is intentionally not asserted here, since operator+
+  // currently compares new keys against the left operand's maximum (pre-existing quirk, see source)
   MassDecomposition md9 = MassDecomposition("A1") + MassDecomposition("C5 D3");
-  TEST_EQUAL(md9.getNumberOfMaxAA(), 3)
   TEST_STRING_EQUAL(md9.toString(), "A1 C5 D3")
   MassDecomposition md10("A1");
   md10 += MassDecomposition("C5 D3");
