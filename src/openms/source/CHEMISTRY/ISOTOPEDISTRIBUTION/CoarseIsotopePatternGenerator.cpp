@@ -17,17 +17,46 @@
 
 #include <atomic>
 #include <cmath>
-#include <iostream>
-#include <cstdlib>
 #include <algorithm>
 #include <limits>
-#include <functional>
-#include <numeric>
 
 using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    using Container = IsotopeDistribution::ContainerType;
+
+    /// Convolves two gapless distributions whose masses are integer (atomic numbers) and keeps the first @p r_max entries.
+    /// Loops backwards because then the small products tend to come first, for better numerics.
+    Container convolveGapless(const Container& left, const Container& right, Container::size_type r_max)
+    {
+      if (left.empty() || right.empty())
+      {
+        return {};
+      }
+
+      // pre-fill result with masses
+      Container result(r_max);
+      for (Container::size_type i = 0; i != r_max; ++i)
+      {
+        result[i] = Peak1D(left[0].getMZ() + right[0].getMZ() + i, 0);
+      }
+
+      // fill result with probabilities
+      for (SignedSize i = left.size() - 1; i >= 0; --i)
+      {
+        for (SignedSize j = min<SignedSize>(r_max - i, right.size()) - 1; j >= 0; --j)
+        {
+          Peak1D& peak = result[i + j];
+          peak.setIntensity(peak.getIntensity() + left[i].getIntensity() * right[j].getIntensity());
+        }
+      }
+      return result;
+    }
+  }
+
   CoarseIsotopePatternGenerator::CoarseIsotopePatternGenerator(const Size max_isotope, const bool round_masses) :
     IsotopePatternGenerator(),
     max_isotope_(max_isotope),
@@ -111,17 +140,18 @@ namespace OpenMS
 
     IsotopeDistribution result;
 
-    auto it = formula.begin();
-    for (; it != formula.end(); ++it)
+    for (const auto& [element, count] : formula)
     {
-      const IsotopeDistribution& tmp = isotopesOf(it->first);
-      result.set(convolve(result.getContainer(),
-                          convolvePow_(tmp.getContainer(), it->second)));
+      result.set(convolve(result.getContainer(), convolvePow_(isotopesOf(element).getContainer(), count)));
     }
 
     // charged adducts are assumed to be H+, but are not part of the actual formula, yet are used in EmpiricalFormula::getMonoWeight();
-    const IsotopeDistribution& proton_charge = isotopesOf(ElementDB::getInstance()->getElement("H"));
-    result.set(convolve(result.getContainer(), convolvePow_(proton_charge.getContainer(), formula.getCharge())));
+    // (for charge 0 this would be a convolution with the neutral element {(0, 1.0)}, which leaves the result unchanged)
+    if (formula.getCharge() != 0)
+    {
+      const IsotopeDistribution& proton_charge = isotopesOf(ElementDB::getInstance()->getElement("H"));
+      result.set(convolve(result.getContainer(), convolvePow_(proton_charge.getContainer(), formula.getCharge())));
+    }
 
     // replace atomic numbers with masses.
     result.set(correctMass_(result.getContainer(), formula.getLightestIsotopeWeight()));
@@ -199,12 +229,13 @@ namespace OpenMS
     UInt max_depth = *std::max_element(precursor_isotopes.begin(), precursor_isotopes.end())+1;
 
     double average_weight_comp_fragment = average_weight_precursor - average_weight_fragment;
-    double S_comp_fragment = S_precursor - S_fragment;
+    UInt S_comp_fragment = S_precursor - S_fragment;
 
-    // We need the solver to return atomic numbers to be compatible with calcFragmentIsotopeDist
-    CoarseIsotopePatternGenerator solver(max_depth, false);
-    // honor any per-element isotope overrides set on this generator (e.g. isotope labeling)
-    for (const auto& ov : isotope_overrides_) { solver.setIsotopeOverride(ov.first, ov.second); }
+    // We need the solver to return atomic numbers to be compatible with calcFragmentIsotopeDist.
+    // Copying *this keeps any per-element isotope overrides (e.g. isotope labeling).
+    CoarseIsotopePatternGenerator solver(*this);
+    solver.setMaxIsotope(max_depth);
+    solver.setRoundMasses(false);
 
     EmpiricalFormula ef_fragment;
     ef_fragment.estimateFromWeightAndCompAndS(average_weight_fragment, S_fragment, 4.9384, 7.7583, 1.3577, 1.4773, 0);
@@ -212,9 +243,7 @@ namespace OpenMS
     IsotopeDistribution id_fragment(ef_fragment.getIsotopeDistribution(solver));
     IsotopeDistribution id_comp_fragment(solver.estimateFromPeptideWeightAndS(average_weight_comp_fragment, S_comp_fragment));
 
-    IsotopeDistribution result = calcFragmentIsotopeDist(id_fragment, id_comp_fragment, precursor_isotopes, ef_fragment.getLightestIsotopeWeight());
-
-    return result;
+    return calcFragmentIsotopeDist(id_fragment, id_comp_fragment, precursor_isotopes, ef_fragment.getLightestIsotopeWeight());
   }
 
   // static
@@ -236,7 +265,7 @@ namespace OpenMS
 
       // at some point, curr_intensity will become too small for float (which is the intensity type of Peak1D)
       result[k] = Peak1D(mass + (k * OpenMS::Constants::NEUTRON_MASS_U / charge),
-                         curr_intensity != curr_intensity ? 0.0f : curr_intensity);
+                         std::isnan(curr_intensity) ? 0.0f : curr_intensity);
     }
 
     result.renormalize();
@@ -258,14 +287,14 @@ namespace OpenMS
       curr_intensity *= factor / k; // represents (m * lambda)^k / k!
 
       // at some point, curr_intensity will become too small for float (which is the intensity type of Peak1D)
-      result[k] = curr_intensity != curr_intensity ? 0.0: curr_intensity;
+      result[k] = std::isnan(curr_intensity) ? 0.0 : curr_intensity;
       sum += result[k];
     }
 
     // normalize
-    for (UInt k = 0; k != result.size(); ++k)
+    for (double& intensity : result)
     {
-      result[k] /= sum;
+      intensity /= sum;
     }
 
     return result;
@@ -285,10 +314,11 @@ namespace OpenMS
   {
     UInt max_depth = *std::max_element(precursor_isotopes.begin(), precursor_isotopes.end()) + 1;
 
-    // We need the solver to return atomic numbers to be compatible with calcFragmentIsotopeDist
-    CoarseIsotopePatternGenerator solver(max_depth, false);
-    // honor any per-element isotope overrides set on this generator (e.g. isotope labeling)
-    for (const auto& ov : isotope_overrides_) { solver.setIsotopeOverride(ov.first, ov.second); }
+    // We need the solver to return atomic numbers to be compatible with calcFragmentIsotopeDist.
+    // Copying *this keeps any per-element isotope overrides (e.g. isotope labeling).
+    CoarseIsotopePatternGenerator solver(*this);
+    solver.setMaxIsotope(max_depth);
+    solver.setRoundMasses(false);
 
     EmpiricalFormula ef_fragment;
     ef_fragment.estimateFromWeightAndComp(average_weight_fragment, C, H, N, O, S, P);
@@ -298,9 +328,7 @@ namespace OpenMS
     ef_comp_frag.estimateFromWeightAndComp(average_weight_precursor-average_weight_fragment, C, H, N, O, S, P);
     IsotopeDistribution id_comp_fragment = ef_comp_frag.getIsotopeDistribution(solver);
 
-    IsotopeDistribution result = calcFragmentIsotopeDist(id_fragment, id_comp_fragment, precursor_isotopes, ef_fragment.getLightestIsotopeWeight());
-
-    return result;
+    return calcFragmentIsotopeDist(id_fragment, id_comp_fragment, precursor_isotopes, ef_fragment.getLightestIsotopeWeight());
   }
 
   IsotopeDistribution CoarseIsotopePatternGenerator::calcFragmentIsotopeDist(const IsotopeDistribution& fragment_isotope_dist, const IsotopeDistribution& comp_fragment_isotope_dist, const std::set<UInt>& precursor_isotopes, const double fragment_lightest_iso_mass) const
@@ -315,59 +343,34 @@ namespace OpenMS
 
   IsotopeDistribution::ContainerType CoarseIsotopePatternGenerator::convolve(const IsotopeDistribution::ContainerType& left, const IsotopeDistribution::ContainerType& right) const
   {
-    IsotopeDistribution::ContainerType result;
-
     if (left.empty() || right.empty())
     {
-      result.clear();
-      return result;
+      return {};
     }
 
     // ensure the isotope cluster has no gaps
     // (e.g. from Bromine there is only Bromine-79 & Bromine-81, so we need to insert Bromine-80 with zero probability)
-    IsotopeDistribution::ContainerType left_l = fillGaps_(left);
-    IsotopeDistribution::ContainerType right_l = fillGaps_(right);
+    const Container left_l = fillGaps_(left);
+    const Container right_l = fillGaps_(right);
 
-    IsotopeDistribution::ContainerType::size_type r_max = left_l.size() + right_l.size() - 1;
-
-    if ((IsotopeDistribution::ContainerType::size_type)max_isotope_ != 0 && r_max > (IsotopeDistribution::ContainerType::size_type)max_isotope_)
+    Container::size_type r_max = left_l.size() + right_l.size() - 1;
+    if (max_isotope_ != 0)
     {
-      r_max = (IsotopeDistribution::ContainerType::size_type)max_isotope_;
+      r_max = std::min<Container::size_type>(r_max, max_isotope_);
     }
-
-    // pre-fill result with masses
-    result.resize(r_max);
-    for (IsotopeDistribution::ContainerType::size_type i = 0; i != r_max; ++i)
-    {
-      result[i] = Peak1D(left_l[0].getMZ() + right_l[0].getMZ() + i, 0);
-    }
-
-    // fill result with probabilities
-    // (we loop backwards because then the small products tend to come first, for better numerics)
-    for (SignedSize i = left_l.size() - 1; i >= 0; --i)
-    {
-      for (SignedSize j = min<SignedSize>(r_max - i, right_l.size()) - 1; j >= 0; --j)
-      {
-        Peak1D& peak = result[i + j];
-        Peak1D::IntensityType p_intensity = peak.getIntensity();
-        peak.setIntensity( p_intensity + left_l[i].getIntensity() * right_l[j].getIntensity());
-      }
-    }
-    return result;
+    return convolveGapless(left_l, right_l, r_max);
   }
 
   IsotopeDistribution::ContainerType CoarseIsotopePatternGenerator::convolvePow_(const IsotopeDistribution::ContainerType& input, Size n) const
   {
-    IsotopeDistribution::ContainerType result;
     if (input.empty())
     {
-      return result;
+      return {};
     }
     // TODO: use FFT convolve?
     if (n == 1)
     {
-      result = input; // Not needed copy
-      return result;
+      return input;
     }
 
     Size log2n = 0;
@@ -387,13 +390,13 @@ namespace OpenMS
     IsotopeDistribution::ContainerType input_l = fillGaps_(input);
 
     // get started
+    Container result;
     if (n & 1)
     {
       result = input_l;
     }
     else
     {
-      result.clear();
       result.emplace_back(0, 1.0);
     }
 
@@ -405,7 +408,13 @@ namespace OpenMS
     {
       if (n & (Size(1) << i))
       {
-        result = convolve(result, convolution_power);
+        // both operands are already gapless with integer masses, so convolve() would only copy them in fillGaps_()
+        Container::size_type r_max = result.size() + convolution_power.size() - 1;
+        if (max_isotope_ != 0)
+        {
+          r_max = std::min<Container::size_type>(r_max, max_isotope_);
+        }
+        result = convolveGapless(result, convolution_power, r_max);
       }
       // check the loop condition
       if (i >= log2n)
@@ -420,31 +429,13 @@ namespace OpenMS
 
   IsotopeDistribution::ContainerType CoarseIsotopePatternGenerator::convolveSquare_(const IsotopeDistribution::ContainerType& input) const
   {
-    IsotopeDistribution::ContainerType result;
-    IsotopeDistribution::ContainerType::size_type r_max = 2 * input.size() - 1;
-
-    if ((IsotopeDistribution::ContainerType::size_type)max_isotope_ != 0 && (IsotopeDistribution::ContainerType::size_type)(max_isotope_ + 1) < r_max)
+    Container::size_type r_max = 2 * input.size() - 1;
+    // note: squares are capped at max_isotope_ + 1 entries (one more than convolve())
+    if (max_isotope_ != 0 && max_isotope_ + 1 < r_max)
     {
-      r_max = (IsotopeDistribution::ContainerType::size_type)(max_isotope_ + 1);
+      r_max = max_isotope_ + 1;
     }
-
-    result.resize(r_max);
-    for (IsotopeDistribution::ContainerType::size_type i = 0; i != r_max; ++i)
-    {
-      result[i] = Peak1D(2 * input[0].getMZ() + i, 0);
-    }
-
-    // we loop backwards because then the small products tend to come first
-    // (for better numerics)
-    for (SignedSize i = input.size() - 1; i >= 0; --i)
-    {
-      for (SignedSize j = min<SignedSize>(r_max - i, input.size()) - 1; j >= 0; --j)
-      {
-        result[i + j].setIntensity( result[i + j].getIntensity() + input[i].getIntensity() * input[j].getIntensity());
-      }
-    }
-
-    return result;
+    return convolveGapless(input, input, r_max);
   }
 
   IsotopeDistribution CoarseIsotopePatternGenerator::calcFragmentIsotopeDist_(const IsotopeDistribution::ContainerType& fragment_isotope_dist, const IsotopeDistribution::ContainerType& comp_fragment_isotope_dist, const std::set<UInt>& precursor_isotopes) const
@@ -458,11 +449,10 @@ namespace OpenMS
       return result;
     }
 
-    IsotopeDistribution::ContainerType::size_type r_max = fragment_isotope_dist.size();
-
-    if ((IsotopeDistribution::ContainerType::size_type)max_isotope_ != 0 && r_max > (IsotopeDistribution::ContainerType::size_type)max_isotope_)
+    Container::size_type r_max = fragment_isotope_dist.size();
+    if (max_isotope_ != 0)
     {
-      r_max = (IsotopeDistribution::ContainerType::size_type)max_isotope_;
+      r_max = std::min<Container::size_type>(r_max, max_isotope_);
     }
 
     // pre-fill result with masses
@@ -509,12 +499,11 @@ namespace OpenMS
     // result holds r_max entries: max_isotope_ may have truncated it below the length of the input
     for (IsotopeDistribution::ContainerType::size_type i = 0; i < r_max; ++i)
     {
-      for (std::set<UInt>::const_iterator precursor_itr = precursor_isotopes.begin(); precursor_itr != precursor_isotopes.end(); ++precursor_itr)
+      for (UInt precursor_isotope : precursor_isotopes)
       {
-        if (*precursor_itr >= i &&
-            (*precursor_itr-i) < comp_fragment_isotope_dist.size())
+        if (precursor_isotope >= i && (precursor_isotope - i) < comp_fragment_isotope_dist.size())
         {
-          result[i].setIntensity( result[i].getIntensity() + comp_fragment_isotope_dist[*precursor_itr-i].getIntensity());
+          result[i].setIntensity(result[i].getIntensity() + comp_fragment_isotope_dist[precursor_isotope - i].getIntensity());
         }
       }
       result[i].setIntensity(result[i].getIntensity() * fragment_isotope_dist[i].getIntensity());
@@ -526,16 +515,12 @@ namespace OpenMS
   IsotopeDistribution::ContainerType CoarseIsotopePatternGenerator::fillGaps_(const IsotopeDistribution::ContainerType& id) const
   {
     if (id.empty()) return id;
-    IsotopeDistribution::ContainerType id_gapless;
-    Size mass = round(id.begin()->getMZ());
-    Size massend = round((--id.end())->getMZ());
-    id_gapless.resize(massend - mass + 1);
-
-    Size mass_cnt = mass;
-    for (auto& peak : id_gapless)
+    const Size mass = round(id.front().getMZ());
+    const Size massend = round(id.back().getMZ());
+    Container id_gapless(massend - mass + 1);
+    for (Size k = 0; k < id_gapless.size(); ++k)
     {
-      peak.setMZ(mass_cnt);
-      mass_cnt++;
+      id_gapless[k].setMZ(mass + k);
     }
 
     for (const auto& peak : id)
@@ -557,7 +542,7 @@ namespace OpenMS
       // and therefore use the mass difference between carbon-13 and carbon-12
       // to determine the expected mass of a coarse isotopic peak.
       double mass = lighest_iso_weight + (i * Constants::C13C12_MASSDIFF_U);
-      if (getRoundMasses())
+      if (round_masses_)
       {
         mass = round(mass);
       }

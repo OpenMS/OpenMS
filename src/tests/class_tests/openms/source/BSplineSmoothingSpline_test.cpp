@@ -113,6 +113,11 @@ START_SECTION((bool ok() const))
   std::vector<double> y_four = {1.0, 2.0, 3.0, 4.0};
   BSplineSmoothingSpline invalid3(x_unsorted, y_four);
   TEST_EQUAL(invalid3.ok(), false)
+
+  // Test invalid input: duplicate x (x must be strictly increasing)
+  std::vector<double> x_duplicate = {0.0, 1.0, 1.0, 3.0};
+  BSplineSmoothingSpline invalid4(x_duplicate, y_four);
+  TEST_EQUAL(invalid4.ok(), false)
 }
 END_SECTION
 

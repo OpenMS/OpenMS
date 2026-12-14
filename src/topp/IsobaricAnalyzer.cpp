@@ -60,6 +60,8 @@ The @p select_activation filter is only applied within that quantification level
 (e.g. setting CID while the MS3 reporter scans are HCD/"beam-type CID"), the tool fails with an error instead of silently quantifying the MS2 scans.
 Set @p select_activation to "auto" (HCD/HCID) or "any" (disable filtering) if in doubt.
 For intensity, the closest non-zero m/z signal to the theoretical position is taken as reporter ion abundance.
+A signal is the reporter ion of the channel it is closest to only, even if it lies within @p reporter_mass_shift of a
+neighbouring channel too (the closest channels of TMT 32plex and 35plex are only 0.0029 Th apart).
 The position (RT, m/z) of the consensus centroid is the precursor position in MS1 (from the MS2 spectrum);
 the consensus sub-elements correspond to the theoretical channel m/z (with m/z values of 113-121 Th for iTRAQ and 126-131 Th for TMT, respectively).
 

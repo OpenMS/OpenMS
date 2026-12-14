@@ -37,7 +37,7 @@ namespace OpenMS::OpenDIA::SurveyModel
     MS1 M0 area, MS1 M0 apex, MS1 correlation, cosine of M0..M2 with the isotope shape of @p pair_mass.
     @p s1: the best stage-1 peak, @p s2: the stage-2 peak nearest its apex.
   */
-  std::vector<float> stage2Features(const AnalysisLibrary& lib, std::uint32_t pi, const SearchCandidate& s1, const SearchCandidate& s2,
+  std::vector<float> stage2Features(const AnalysisLibrary& lib, std::uint32_t pi, const SearchPeak& s1, const SearchCandidate& s2,
                                     double rt_tolerance_s, double pair_mass);
 
   /// Logistic regression by Newton steps (L2 @p l2 on the slopes): b[0] intercept, b[1..d] slopes. @p x is n x d (row

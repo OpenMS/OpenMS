@@ -253,6 +253,44 @@ START_SECTION(ConstReverseIterator rend() const)
   NOT_TESTABLE
 END_SECTION
 
+START_SECTION(void merge(double resolution, double min_prob))
+{
+  IsotopeDistribution merged;
+  merged.clear();
+  merged.insert(102.2, 0.1f);
+  merged.insert(100.0, 0.5f);
+  merged.insert(101.1, 0.3f);
+  merged.insert(100.4, 0.1f);
+  IsotopeDistribution failing(merged);
+  merged.merge(1.0, 0.01);
+  ABORT_IF(merged.size() != 3)
+  TEST_REAL_SIMILAR(merged[0].getMZ(), 100.0)
+  TEST_REAL_SIMILAR(merged[0].getIntensity(), 0.6)
+  TEST_REAL_SIMILAR(merged[1].getMZ(), 100.0 + 2.2 / 3)
+  TEST_REAL_SIMILAR(merged[1].getIntensity(), 0.3)
+  TEST_REAL_SIMILAR(merged[2].getMZ(), 100.0 + 2 * 2.2 / 3)
+  TEST_REAL_SIMILAR(merged[2].getIntensity(), 0.1)
+  // more output bins than points: throws and leaves the distribution sorted by mass and trimmed
+  TEST_EXCEPTION(Exception::IllegalArgument, failing.merge(0.1, 0.01))
+  TEST_EQUAL(failing.size(), 4)
+  TEST_REAL_SIMILAR(failing[0].getMZ(), 100.0)
+  TEST_REAL_SIMILAR(failing[3].getMZ(), 102.2)
+}
+END_SECTION
+
+START_SECTION([EXTRA] trimLeft/trimRight if no entry reaches the cutoff)
+{
+  IsotopeDistribution low;
+  low.clear();
+  low.insert(100.0, 0.1f);
+  low.insert(101.0, 0.05f);
+  low.trimLeft(0.5);  // keeps everything
+  TEST_EQUAL(low.size(), 2)
+  low.trimRight(0.5); // removes everything
+  TEST_EQUAL(low.size(), 0)
+}
+END_SECTION
+
 delete iso;
 
 /////////////////////////////////////////////////////////////

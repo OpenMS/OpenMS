@@ -31,35 +31,26 @@ namespace OpenMS
 public:
 
     /// Default constructor
-    RichPeak2D() :
-      Peak2D(),
-      MetaInfoInterface(),
-      UniqueIdInterface()
-    {}
+    RichPeak2D() = default;
 
     /// Copy constructor
     RichPeak2D(const RichPeak2D& p) = default;
 
     /// Constructor from Peak2D
     explicit RichPeak2D(const Peak2D& p) :
-      Peak2D(p),
-      MetaInfoInterface()
-    {
-      UniqueIdInterface::clearUniqueId();
-    }
+      Peak2D(p)
+    {}
 
     /// Member constructor
     explicit RichPeak2D(const PositionType& pos, const IntensityType in) :
-      Peak2D(pos, in),
-      MetaInfoInterface()
+      Peak2D(pos, in)
     {}
 
     /// Move constructor
     RichPeak2D(RichPeak2D&& p) = default;
 
     /// Destructor
-    ~RichPeak2D() override
-    {}
+    ~RichPeak2D() override = default;
 
     /// Assignment operator
     RichPeak2D & operator=(const RichPeak2D& rhs) = default;
@@ -80,12 +71,7 @@ public:
     }
 
     /// Equality operator
-    bool operator==(const RichPeak2D& rhs) const
-    {
-      return Peak2D::operator==(rhs) &&
-             MetaInfoInterface::operator==(rhs) &&
-             UniqueIdInterface::operator==(rhs);
-    }
+    bool operator==(const RichPeak2D& rhs) const = default;
 
     /// Equality operator
     bool operator!=(const RichPeak2D& rhs) const

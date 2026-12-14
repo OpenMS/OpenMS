@@ -58,34 +58,17 @@ namespace OpenMS
 
   void ModificationDefinitionsSet::addModification(const ModificationDefinition& mod_def)
   {
-    if (mod_def.isFixedModification())
-    {
-      fixed_mods_.insert(mod_def);
-    }
-    else
-    {
-      variable_mods_.insert(mod_def);
-    }
-    return;
+    (mod_def.isFixedModification() ? fixed_mods_ : variable_mods_).insert(mod_def);
   }
 
   void ModificationDefinitionsSet::setModifications(const set<ModificationDefinition>& mods)
   {
     fixed_mods_.clear();
     variable_mods_.clear();
-
-    for (set<ModificationDefinition>::const_iterator it = mods.begin(); it != mods.end(); ++it)
+    for (const ModificationDefinition& mod_def : mods)
     {
-      if (it->isFixedModification())
-      {
-        fixed_mods_.insert(*it);
-      }
-      else
-      {
-        variable_mods_.insert(*it);
-      }
+      addModification(mod_def);
     }
-    return;
   }
 
   void ModificationDefinitionsSet::setModifications(const std::string& fixed_modifications, const std::string& variable_modifications)
@@ -97,42 +80,40 @@ namespace OpenMS
   {
     fixed_mods_.clear();
     variable_mods_.clear();
-
-    for (StringList::const_iterator it = fixed_modifications.begin(); it != fixed_modifications.end(); ++it)
+    for (const std::string& name : fixed_modifications)
     {
-      ModificationDefinition def(*it, true);
-      fixed_mods_.insert(def);
+      fixed_mods_.emplace(name, true);
     }
-
-    for (StringList::const_iterator it = variable_modifications.begin(); it != variable_modifications.end(); ++it)
+    for (const std::string& name : variable_modifications)
     {
-      ModificationDefinition def(*it, false);
-      variable_mods_.insert(def);
+      variable_mods_.emplace(name, false);
     }
   }
 
   set<ModificationDefinition> ModificationDefinitionsSet::getModifications() const
   {
     set<ModificationDefinition> mods = fixed_mods_;
-    for (set<ModificationDefinition>::const_iterator it = variable_mods_.begin(); it != variable_mods_.end(); ++it)
-    {
-      mods.insert(*it);
-    }
-
+    mods.insert(variable_mods_.begin(), variable_mods_.end());
     return mods;
+  }
+
+  namespace
+  {
+    set<std::string> namesOf_(const set<ModificationDefinition>& mod_defs)
+    {
+      set<std::string> names;
+      for (const ModificationDefinition& mod_def : mod_defs)
+      {
+        names.insert(mod_def.getModificationName());
+      }
+      return names;
+    }
   }
 
   set<std::string> ModificationDefinitionsSet::getModificationNames() const
   {
-    set<std::string> mod_names;
-    for (set<ModificationDefinition>::const_iterator it = variable_mods_.begin(); it != variable_mods_.end(); ++it)
-    {
-      mod_names.insert(it->getModificationName());
-    }
-    for (set<ModificationDefinition>::const_iterator it = fixed_mods_.begin(); it != fixed_mods_.end(); ++it)
-    {
-      mod_names.insert(it->getModificationName());
-    }
+    set<std::string> mod_names = namesOf_(variable_mods_);
+    mod_names.merge(namesOf_(fixed_mods_));
     return mod_names;
   }
 
@@ -140,15 +121,15 @@ namespace OpenMS
   {
     fixed_modifications.clear();
     fixed_modifications.reserve(fixed_mods_.size());
-    for (set<ModificationDefinition>::const_iterator it = fixed_mods_.begin(); it != fixed_mods_.end(); ++it)
+    for (const ModificationDefinition& mod_def : fixed_mods_)
     {
-      fixed_modifications.push_back(it->getModificationName());
+      fixed_modifications.push_back(mod_def.getModificationName());
     }
     variable_modifications.clear();
     variable_modifications.reserve(variable_mods_.size());
-    for (set<ModificationDefinition>::const_iterator it = variable_mods_.begin(); it != variable_mods_.end(); ++it)
+    for (const ModificationDefinition& mod_def : variable_mods_)
     {
-      variable_modifications.push_back(it->getModificationName());
+      variable_modifications.push_back(mod_def.getModificationName());
     }
   }
 
@@ -164,38 +145,19 @@ namespace OpenMS
 
   set<std::string> ModificationDefinitionsSet::getFixedModificationNames() const
   {
-    set<std::string> mod_names;
-    for (set<ModificationDefinition>::const_iterator it = fixed_mods_.begin(); it != fixed_mods_.end(); ++it)
-    {
-      mod_names.insert(it->getModificationName());
-    }
-    return mod_names;
+    return namesOf_(fixed_mods_);
   }
 
   set<std::string> ModificationDefinitionsSet::getVariableModificationNames() const
   {
-    set<std::string> mod_names;
-    for (set<ModificationDefinition>::const_iterator it = variable_mods_.begin(); it != variable_mods_.end(); ++it)
-    {
-      mod_names.insert(it->getModificationName());
-    }
-    return mod_names;
+    return namesOf_(variable_mods_);
   }
 
-  ModificationDefinitionsSet& ModificationDefinitionsSet::operator=(const ModificationDefinitionsSet& rhs)
-  {
-    if (this != &rhs)
-    {
-      variable_mods_ = rhs.variable_mods_;
-      fixed_mods_ = rhs.fixed_mods_;
-      max_mods_per_peptide_ = rhs.max_mods_per_peptide_;
-    }
-    return *this;
-  }
+  ModificationDefinitionsSet& ModificationDefinitionsSet::operator=(const ModificationDefinitionsSet& rhs) = default;
 
   bool ModificationDefinitionsSet::isCompatible(const AASequence& peptide) const
   {
-    set<std::string> var_names(getVariableModificationNames()), fixed_names(getFixedModificationNames());
+    const set<std::string> fixed_names = getFixedModificationNames();
     // no modifications present and needed
     if (fixed_names.empty() && !peptide.isModified())
     {
@@ -203,23 +165,17 @@ namespace OpenMS
     }
 
     // check whether the fixed modifications are fulfilled
-    for (set<std::string>::const_iterator it1 = fixed_names.begin(); it1 != fixed_names.end(); ++it1)
+    for (const std::string& fixed_name : fixed_names)
     {
-      std::string origin(1, ModificationsDB::getInstance()->getModification(*it1)->getOrigin());
-      // only single 1lc amino acids are allowed
-      if (origin.size() != 1) continue;
-     
-      for (AASequence::ConstIterator it2 = peptide.begin(); it2 != peptide.end(); ++it2)
+      const ResidueModification* fixed_mod = ModificationsDB::getInstance()->getModification(fixed_name);
+      const char origin = fixed_mod->getOrigin();
+      for (const Residue& residue : peptide)
       {
-        if (origin == it2->getOneLetterCode())
+        const std::string& code = residue.getOneLetterCode();
+        if (code.size() == 1 && code[0] == origin)
         {
-          // check whether the residue is modified (has to be)
-          if (!it2->isModified())
-          {
-            return false;
-          }
-          // check whether the modification is the same
-          if (ModificationsDB::getInstance()->getModification(*it1)->getId() != it2->getModificationName())
+          // the residue has to carry the same modification
+          if (!residue.isModified() || fixed_mod->getId() != residue.getModificationName())
           {
             return false;
           }
@@ -227,40 +183,28 @@ namespace OpenMS
       }
     }
 
-    // check whether other modifications than the variable are present
-    for (AASequence::ConstIterator it = peptide.begin(); it != peptide.end(); ++it)
+    // check whether other modifications than the defined ones are present
+    const set<std::string> var_names = getVariableModificationNames();
+    auto is_defined = [&](const ResidueModification* mod)
     {
-      if (it->isModified())
-      {
-        std::string mod = it->getModification()->getFullId();
-        if (!var_names.contains(mod) &&
-            !fixed_names.contains(mod))
-        {
-          return false;
-        }
-      }
-    }
-
-    if (peptide.hasNTerminalModification())
+      const std::string& full_id = mod->getFullId();
+      return var_names.contains(full_id) || fixed_names.contains(full_id);
+    };
+    for (const Residue& residue : peptide)
     {
-      std::string mod = peptide.getNTerminalModification()->getFullId();
-      if (!var_names.contains(mod) &&
-          !fixed_names.contains(mod))
+      if (residue.isModified() && !is_defined(residue.getModification()))
       {
         return false;
       }
     }
-
-    if (peptide.hasCTerminalModification())
+    if (peptide.hasNTerminalModification() && !is_defined(peptide.getNTerminalModification()))
     {
-      std::string mod = peptide.getCTerminalModification()->getFullId();
-      if (!var_names.contains(mod) &&
-          !fixed_names.contains(mod))
-      {
-        return false;
-      }
+      return false;
     }
-
+    if (peptide.hasCTerminalModification() && !is_defined(peptide.getCTerminalModification()))
+    {
+      return false;
+    }
     return true;
   }
 
@@ -278,10 +222,9 @@ namespace OpenMS
 
   void ModificationDefinitionsSet::addMatches_(multimap<double, ModificationDefinition>& matches, double mass, const std::string& residue, ResidueModification::TermSpecificity term_spec, const set<ModificationDefinition>& source, bool is_delta, double tolerance)
   {
-    for (set<ModificationDefinition>::const_iterator it = source.begin();
-         it != source.end(); ++it)
+    for (const ModificationDefinition& mod_def : source)
     {
-      const ResidueModification& mod = it->getModification();
+      const ResidueModification& mod = mod_def.getModification();
       // do the residues match?
       char origin = mod.getOrigin();
       if (!(residue.empty() || (origin == 'X') || (residue[0] == origin) ||
@@ -290,29 +233,24 @@ namespace OpenMS
       if (!((term_spec == ResidueModification::NUMBER_OF_TERM_SPECIFICITY) ||
             (term_spec == mod.getTermSpecificity()))) continue;
       // do the masses match?
-      double mass_error = tolerance;
-      if (is_delta)
+      double mod_mass = mod.getDiffMonoMass();
+      if (!is_delta)
       {
-        mass_error = fabs(mod.getDiffMonoMass() - mass);
-        if (mass_error > tolerance) continue;
-      }
-      else
-      {
-        double mod_mass = mod.getMonoMass();
+        mod_mass = mod.getMonoMass();
         if ((mod_mass <= 0) && !residue.empty())
         {
           // no absolute mass stored? - calculate it based on the residue
           // (see 'ModificationsDB::getBestModificationByMonoMass'):
           const Residue* res = ResidueDB::getInstance()->getResidue(residue);
           if (res == nullptr) continue;
-          double weight = (res->getMonoWeight() - 
+          double weight = (res->getMonoWeight() -
                            res->getInternalToFull().getMonoWeight());
           mod_mass = mod.getDiffMonoMass() + weight;
         }
-        mass_error = fabs(mod_mass - mass);
-        if (mass_error > tolerance) continue;
       }
-      matches.insert(make_pair(mass_error, *it));
+      const double mass_error = fabs(mod_mass - mass);
+      if (mass_error > tolerance) continue;
+      matches.insert(make_pair(mass_error, mod_def));
     }
   }
 
@@ -347,40 +285,33 @@ namespace OpenMS
         const AASequence& seq = hit.getSequence();
         mod_map["N-term"].insert(seq.getNTerminalModification());
         mod_map["C-term"].insert(seq.getCTerminalModification());
-        for (AASequence::ConstIterator seq_it = seq.begin();
-             seq_it != seq.end(); ++seq_it)
+        for (const Residue& residue : seq)
         {
-          mod_map[seq_it->getOneLetterCode()].insert(seq_it->getModification());
+          mod_map[residue.getOneLetterCode()].insert(residue.getModification());
         }
       }
     }
 
     fixed_mods_.clear();
     variable_mods_.clear();
-    for (map<std::string, set<const ResidueModification*> >::const_iterator map_it =
-           mod_map.begin(); map_it != mod_map.end(); ++map_it)
+    for (const auto& [aa, mods] : mod_map)
     {
-      set<const ResidueModification*>::const_iterator set_it =
-        map_it->second.begin();
       // if there's only one mod, it's probably a fixed one:
-      if ((map_it->second.size() == 1) && (*set_it != 0))
+      if ((mods.size() == 1) && (*mods.begin() != nullptr))
       {
-        ModificationDefinition mod_def(**set_it, true);
-        fixed_mods_.insert(mod_def);
+        fixed_mods_.emplace(**mods.begin(), true);
       }
       else // variable mod(s)
       {
-        for (; set_it != map_it->second.end(); ++set_it)
+        for (const ResidueModification* mod : mods)
         {
-          if (*set_it != 0)
+          if (mod != nullptr)
           {
-            ModificationDefinition mod_def(**set_it, false);
-            variable_mods_.insert(mod_def);
+            variable_mods_.emplace(*mod, false);
           }
         }
       }
     }
   }
-
 
 } // namespace OpenMS

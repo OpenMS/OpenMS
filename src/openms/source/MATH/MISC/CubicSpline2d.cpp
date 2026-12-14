@@ -13,10 +13,28 @@
 #include <algorithm>
 #include <functional>
 
-using namespace std;
-
 namespace OpenMS
 {
+  namespace
+  {
+    /// Index of the spline segment containing @p x (closest knot left of or exactly at @p x).
+    /// Throws if @p x lies outside [knots.front(), knots.back()].
+    unsigned segmentIndex(const std::vector<double>& knots, double x)
+    {
+      if (x < knots.front() || x > knots.back())
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Argument out of range of spline interpolation.");
+      }
+      unsigned i = static_cast<unsigned>(std::lower_bound(knots.begin(), knots.end(), x) - knots.begin());
+      // also, i must not point to the last knot, since all coefficient vectors are one element shorter
+      if (knots[i] > x || knots.back() == x)
+      {
+        --i;
+      }
+      return i;
+    }
+  }
+
   CubicSpline2d::CubicSpline2d(const std::vector<double>& x, const std::vector<double>& y)
   {
     if (x.size() != y.size())
@@ -51,11 +69,10 @@ namespace OpenMS
     x.reserve(m.size());
     y.reserve(m.size());
 
-    std::map<double, double>::const_iterator map_it;
-    for (map_it = m.begin(); map_it != m.end(); ++map_it)
+    for (const auto& [key, value] : m)
     {
-      x.push_back(map_it->first);
-      y.push_back(map_it->second);
+      x.push_back(key);
+      y.push_back(value);
     }
 
     init_(x, y);
@@ -63,18 +80,7 @@ namespace OpenMS
 
   double CubicSpline2d::eval(double x) const
   {
-    if (x < x_.front() || x > x_.back())
-    {
-      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Argument out of range of spline interpolation.");
-    }
-
-    // determine index of closest node left of (or exactly at) x
-    unsigned i = static_cast<unsigned>(std::lower_bound(x_.begin(), x_.end(), x) - x_.begin());
-    if (x_[i] > x || x_.back() == x)
-    {
-        --i;
-    }
-    
+    const unsigned i = segmentIndex(x_, x);
     const double xx = x - x_[i];
     return ((d_[i] * xx + c_[i]) * xx + b_[i]) * xx + a_[i];
   }
@@ -86,23 +92,14 @@ namespace OpenMS
 
   double CubicSpline2d::derivatives(double x, unsigned order) const
   {
-    if (x < x_.front() || x > x_.back())
-    {
-      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Argument out of range of spline interpolation.");
-    }
+    // an out-of-range x is reported before an invalid order
+    const unsigned i = segmentIndex(x_, x);
 
     if (order < 1 || order > 3)
     {
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Only first, second and third derivative defined on cubic spline");
     }
 
-    // determine index of closest node left of (or exactly at) x
-    unsigned i = static_cast<unsigned>(std::lower_bound(x_.begin(), x_.end(), x) - x_.begin());
-    if (x_[i] > x || x_.back() == x) // also, i must not point to last index in 'x_', since all other vectors are one element shorter
-    {
-      --i;
-    }
-    
     const double xx = x - x_[i];
     if (order == 1)
     {
@@ -139,7 +136,7 @@ namespace OpenMS
       const double l = 2 * (x[i + 1] - x[i - 1]) - h[i - 1] * mu[i - 1];
       mu[i] = h[i] / l;
       z[i] = (3 * (y[i + 1] * h[i - 1] - y[i] * (x[i + 1] - x[i - 1]) + y[i - 1] * h[i]) / (h[i - 1] * h[i]) - h[i - 1] * z[i - 1]) / l;
-      // store x,y -- required for evaluation later on
+      // store x,y -- required for evaluation later on (filled in this loop on purpose: fused loop is faster, see b96e1c92e)
       x_.push_back(x[i]);
       a_.push_back(y[i]);
     }

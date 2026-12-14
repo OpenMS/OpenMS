@@ -55,10 +55,11 @@ START_SECTION(std::vector<MSChromatogram> collectIrtChromatogramsForIrt(...))
   // Add multiple spectra at different RT points (required for DIA chromatogram extraction)
   for (double rt = 100.0; rt <= 300.0; rt += 50.0)
   {
-    MSSpectrum spec;
+    MSSpectrum spec{
+      {500.0, 1000.0}, // Peak at precursor m/z
+      {550.0, 800.0} // Peak at product m/z
+    };
     spec.setRT(rt);
-    spec.push_back(Peak1D(500.0, 1000.0));  // Peak at precursor m/z
-    spec.push_back(Peak1D(550.0, 800.0));   // Peak at product m/z
     exp.addSpectrum(spec);
   }
   
@@ -132,10 +133,11 @@ START_SECTION(std::vector<MSChromatogram> extractAndMapChromatogramsForTransitio
   // Add multiple spectra at different RT points (required for DIA chromatogram extraction)
   for (double rt = 100.0; rt <= 300.0; rt += 50.0)
   {
-    MSSpectrum spec;
+    MSSpectrum spec{
+      {500.0, 1000.0}, // Peak at precursor m/z
+      {550.0, 800.0} // Peak at product m/z
+    };
     spec.setRT(rt);
-    spec.push_back(Peak1D(500.0, 1000.0));  // Peak at precursor m/z
-    spec.push_back(Peak1D(550.0, 800.0));   // Peak at product m/z
     exp.addSpectrum(spec);
   }
   
@@ -205,10 +207,8 @@ START_SECTION(DIA_edge_case_no_matches)
   MSExperiment exp;
   for (double rt = 100.0; rt <= 300.0; rt += 50.0)
   {
-    MSSpectrum spec;
+    MSSpectrum spec{{500.0, 1000.0}, {550.0, 800.0}};
     spec.setRT(rt);
-    spec.push_back(Peak1D(500.0, 1000.0));
-    spec.push_back(Peak1D(550.0, 800.0));
     exp.addSpectrum(spec);
   }
   auto mock_spectrum_access = std::make_shared<SpectrumAccessOpenMS>(std::make_shared<MSExperiment>(exp));
@@ -272,12 +272,13 @@ START_SECTION(DIA_edge_case_partial_matches)
   MSExperiment exp;
   for (double rt = 100.0; rt <= 300.0; rt += 50.0)
   {
-    MSSpectrum spec;
+    MSSpectrum spec{
+      {500.0, 1000.0},
+      {550.0, 800.0},
+      {700.0, 600.0}, // For outside transition
+      {750.0, 400.0}
+    };
     spec.setRT(rt);
-    spec.push_back(Peak1D(500.0, 1000.0));
-    spec.push_back(Peak1D(550.0, 800.0));
-    spec.push_back(Peak1D(700.0, 600.0));  // For outside transition
-    spec.push_back(Peak1D(750.0, 400.0));
     exp.addSpectrum(spec);
   }
   auto mock_spectrum_access = std::make_shared<SpectrumAccessOpenMS>(std::make_shared<MSExperiment>(exp));
@@ -379,12 +380,13 @@ START_SECTION(DIA_edge_case_multiple_chromatograms)
   MSExperiment exp;
   for (double rt = 100.0; rt <= 300.0; rt += 50.0)
   {
-    MSSpectrum spec;
+    MSSpectrum spec{
+      {500.0, 1000.0},
+      {550.0, 800.0},
+      {700.0, 600.0}, // For matching transition
+      {750.0, 400.0} // For non-matching transition
+    };
     spec.setRT(rt);
-    spec.push_back(Peak1D(500.0, 1000.0));
-    spec.push_back(Peak1D(550.0, 800.0));
-    spec.push_back(Peak1D(700.0, 600.0));  // For matching transition
-    spec.push_back(Peak1D(750.0, 400.0));  // For non-matching transition
     exp.addSpectrum(spec);
   }
   auto mock_spectrum_access = std::make_shared<SpectrumAccessOpenMS>(std::make_shared<MSExperiment>(exp));

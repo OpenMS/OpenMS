@@ -148,6 +148,6 @@ file(REMOVE "${OPENMS_TOOL_REGISTRY_BUILD_DIR}/OpenMS-GUI.tsv")
 #------------------------------------------------------------------------------
 # Tests (they need the library targets of this build)
 #------------------------------------------------------------------------------
-if(NOT OPENMS_USE_INSTALLED_LIBRARY)
+if(NOT OPENMS_USE_INSTALLED_LIBRARY AND NOT OPENMS_PYTHON_WHEEL)
   add_subdirectory(tests)
 endif()

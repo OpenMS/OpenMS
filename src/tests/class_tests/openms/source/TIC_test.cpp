@@ -48,35 +48,27 @@ START_SECTION(void compute(const MSExperiment& exp, float bin_size))
 // build an experiment with a few MS1 spectra to verify the computed TIC metrics
 MSExperiment exp;
 {
-  MSSpectrum spec;
+  MSSpectrum spec{{100.0, 30.0f}, {150.0, 70.0f}};
   spec.setMSLevel(1);
   spec.setRT(0.5);
-  spec.emplace_back(100.0, 30.0f);
-  spec.emplace_back(150.0, 70.0f);
   exp.addSpectrum(spec);
 }
 {
-  MSSpectrum spec;
+  MSSpectrum spec{{200.0, 500.0f}, {250.0, 2000.0f}};
   spec.setMSLevel(1);
   spec.setRT(1.0);
-  spec.emplace_back(200.0, 500.0f);
-  spec.emplace_back(250.0, 2000.0f);
   exp.addSpectrum(spec);
 }
 {
-  MSSpectrum spec;
+  MSSpectrum spec{{300.0, 5.0f}, {350.0, 15.0f}};
   spec.setMSLevel(1);
   spec.setRT(1.5);
-  spec.emplace_back(300.0, 5.0f);
-  spec.emplace_back(350.0, 15.0f);
   exp.addSpectrum(spec);
 }
 {
-  MSSpectrum spec;
+  MSSpectrum spec{{400.0, 1000.0f}, {450.0, 3000.0f}};
   spec.setMSLevel(1);
   spec.setRT(2.0);
-  spec.emplace_back(400.0, 1000.0f);
-  spec.emplace_back(450.0, 3000.0f);
   exp.addSpectrum(spec);
 }
 

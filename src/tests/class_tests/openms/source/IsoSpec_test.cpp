@@ -16,6 +16,8 @@
 #include <OpenMS/CHEMISTRY/Element.h>
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 
+#include <cmath>
+
 using namespace OpenMS;
 using namespace std;
 
@@ -333,6 +335,15 @@ START_SECTION(( bool IsoSpecOrderedGeneratorWrapper::nextConf() ))
   // human insulin
   IsoSpecOrderedGeneratorWrapper IOGW4(EmpiricalFormula("C520H817N139O147S8"));
   TEST_EQUAL(compare_generator_to_reference(IOGW4, std::vector<Peak1D>(), 10000), true);
+
+  // call the methods directly on the concrete type (not through the base class):
+  // they must be exported from the library (they used to be declared 'inline' and did not link)
+  IsoSpecOrderedGeneratorWrapper IOGW5(EmpiricalFormula("C6H12O6"));
+  TEST_EQUAL(IOGW5.nextConf(), true);
+  TEST_REAL_SIMILAR(IOGW5.getMass(), fructose_expected_oms[0].getMZ());
+  TEST_REAL_SIMILAR(IOGW5.getIntensity(), fructose_expected_oms[0].getIntensity());
+  TEST_REAL_SIMILAR(IOGW5.getLogIntensity(), std::log(IOGW5.getIntensity()));
+  TEST_REAL_SIMILAR(IOGW5.getConf().getMZ(), IOGW5.getMass());
 }
 END_SECTION
 

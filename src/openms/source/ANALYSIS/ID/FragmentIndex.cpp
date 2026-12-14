@@ -221,6 +221,55 @@ namespace OpenMS
     }
   }
 
+  void FragmentIndex::checkSharedParameters(const Param& defaults, const std::vector<std::string>& not_shared)
+  {
+    const Param own = FragmentIndex().getDefaults();
+    const std::set<std::string> skipped(not_shared.begin(), not_shared.end());
+    std::vector<std::string> mismatches;
+    for (const std::string& name : skipped)
+    {
+      if (!own.exists(name))
+      {
+        mismatches.push_back("'" + name + "' is listed as not shared, but is no FragmentIndex parameter");
+      }
+    }
+    for (Param::ParamIterator it = own.begin(); it != own.end(); ++it)
+    {
+      const std::string name = it.getName();
+      if (skipped.count(name) > 0)
+      {
+        continue;
+      }
+      if (!defaults.exists(name))
+      {
+        mismatches.push_back("'" + name + "' is missing");
+        continue;
+      }
+      const Param::ParamEntry& entry = defaults.getEntry(name);
+      if (entry.value.valueType() != it->value.valueType())
+      {
+        mismatches.push_back("'" + name + "' has another value type");
+        continue;
+      }
+      if (std::set<std::string>(entry.valid_strings.begin(), entry.valid_strings.end())
+          != std::set<std::string>(it->valid_strings.begin(), it->valid_strings.end()))
+      {
+        mismatches.push_back("'" + name + "' has other valid strings");
+      }
+      if (entry.min_int != it->min_int || entry.max_int != it->max_int
+          || entry.min_float != it->min_float || entry.max_float != it->max_float)
+      {
+        mismatches.push_back("'" + name + "' has other bounds");
+      }
+    }
+    if (!mismatches.empty())
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The parameters shared with the FragmentIndex differ from its own: " + ListUtils::concatenate(mismatches, "; ")
+        + ". Define them as the FragmentIndex does, or list them as not shared.");
+    }
+  }
+
   void FragmentIndex::checkSearchParameters(const Param& param, const std::string& name_prefix)
   {
     checkSearchRanges(param, name_prefix);

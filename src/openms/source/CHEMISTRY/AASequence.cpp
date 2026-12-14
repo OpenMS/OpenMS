@@ -21,91 +21,156 @@
 #include <cmath>
 #include <algorithm>
 #include <map>
+#include <optional>
 
 using namespace std;
 
 namespace OpenMS
 {
 
-  const ResidueModification* proteinTerminalResidueHelper( const ModificationsDB* mod_db,
-      const char term,
-      const std::string& str,
+namespace
+{
+  // Look up a terminal modification, trying each specificity in turn (e.g.
+  // peptide terminus first, then protein terminus); throws if none matches.
+  const ResidueModification* lookupTerminalMod_(const std::string& str,
       const std::string& mod,
-      const std::string& res)
+      const std::string& res,
+      std::initializer_list<ResidueModification::TermSpecificity> specificities)
   {
-    ResidueModification::TermSpecificity protein_term_spec = ResidueModification::NUMBER_OF_TERM_SPECIFICITY;
-
-    if (term == 'c')
+    const ModificationsDB* mod_db = ModificationsDB::getInstance();
+    for (const auto spec : specificities)
     {
-      protein_term_spec = ResidueModification::PROTEIN_C_TERM;
-    }
-    else if (term == 'n')
-    {
-      protein_term_spec = ResidueModification::PROTEIN_N_TERM;
-    }
-
-    const ResidueModification* m;
-    try
-    {
-      m = mod_db->getModification(mod, res, protein_term_spec);
-    }
-    catch (...)
-    {
-      // catch and rethrow with some additional information on term
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, str,
-          "Cannot convert string to peptide modification. No terminal modification matches to term specificity and origin.");
-    }
-    return m;
-  }
-
-  const ResidueModification* terminalResidueHelper( const ModificationsDB* mod_db,
-      const char term,
-      bool protein_term,
-      const std::string& str,
-      const std::string& mod,
-      const std::string& res)
-  {
-    ResidueModification::TermSpecificity term_spec = ResidueModification::NUMBER_OF_TERM_SPECIFICITY;
-    ResidueModification::TermSpecificity protein_term_spec = ResidueModification::NUMBER_OF_TERM_SPECIFICITY;;
-
-    if (term == 'c')
-    {
-      term_spec = ResidueModification::C_TERM;
-      protein_term_spec = ResidueModification::PROTEIN_C_TERM;
-    }
-    else if (term == 'n')
-    {
-      term_spec = ResidueModification::N_TERM;
-      protein_term_spec = ResidueModification::PROTEIN_N_TERM;
-    }
-
-    const ResidueModification* m;
-    try
-    {
-      m = mod_db->getModification(mod, res, term_spec);
-    }
-    catch (...)
-    {
-      if (!protein_term)
-      {
-        // catch and rethrow with some additional information on term
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, str,
-            "Cannot convert string to peptide modification. No terminal modification matches to term specificity and origin.");
-      }
-
       try
       {
-        m = mod_db->getModification(mod, res, protein_term_spec);
+        return mod_db->getModification(mod, res, spec);
       }
-      catch (...)
+      catch (...) {}
+    }
+    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, str,
+        "Cannot convert string to peptide modification. No terminal modification matches to term specificity and origin.");
+  }
+
+  // Residue code embedded in a modification name ending in "(...X)", e.g. "Acetyl (N-term C)" -> "C"
+  std::string residueFromModName_(const std::string& modification)
+  {
+    std::string residue;
+    if (modification.size() > 3 && StringUtils::hasSuffix(modification, ")"))
+    {
+      char last_char_no_parentheses = modification[modification.length() - 2];
+      if (isupper(last_char_no_parentheses))
       {
-        // catch and rethrow with some additional information on term
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, str,
-            "Cannot convert string to peptide modification. No terminal modification matches to term specificity and origin.");
+        residue = last_char_no_parentheses;
       }
     }
-    return m;
+    return residue;
   }
+
+  // Resolve a terminal modification by name. Since the setters are called without further
+  // specification we look for both the general and the protein terminus; for backwards
+  // compatibility the general terminus is tried first (unless the name says "Protein X-term").
+  const ResidueModification* terminalModByName_(const std::string& modification,
+      const std::string& protein_term_tag,
+      ResidueModification::TermSpecificity term_spec,
+      ResidueModification::TermSpecificity protein_term_spec)
+  {
+    const std::string residue = residueFromModName_(modification);
+    const ModificationsDB* mod_db = ModificationsDB::getInstance();
+    if (!StringUtils::hasSubstring(modification, protein_term_tag))
+    {
+      // getModification unfortunately throws if nothing is found
+      try
+      {
+        return mod_db->getModification(modification, residue, term_spec);
+      }
+      catch (...) {}
+    }
+    return mod_db->getModification(modification, residue, protein_term_spec);
+  }
+
+  // Resolve a terminal modification by its monoisotopic mass difference, creating an unknown
+  // modification if nothing matches. @p fast_prefix is ".n" or ".c".
+  const ResidueModification* terminalModByDiffMonoMass_(double diffMonoMass,
+      const std::string& fast_prefix,
+      ResidueModification::TermSpecificity term)
+  {
+    const double tol = 0.002;
+    const ModificationsDB* mod_db = ModificationsDB::getInstance();
+    bool multimatch = false;
+    // quickly check for user-defined modification added by createUnknownFromMassString (e.g. M[+12321])
+    const std::string diffMonoMassStr = ResidueModification::getDiffMonoMassWithBracket(diffMonoMass);
+    // TODO make a distinction in the FullID about protein vs peptide term??
+    const ResidueModification* mod = mod_db->searchModificationsFast(fast_prefix + diffMonoMassStr, multimatch);
+    if (mod == nullptr)
+    {
+      mod = mod_db->getBestModificationByDiffMonoMass(diffMonoMass, tol, "", term);
+    }
+    if (mod == nullptr)
+    {
+      OPENMS_LOG_WARN << "Modification with monoisotopic mass diff. of " << diffMonoMassStr << " not found in databases with tolerance " << tol << ". Adding unknown modification.\n";
+      mod = ResidueModification::createUnknownFromMassString(ResidueModification::getDiffMonoMassString(diffMonoMass),
+                                                             diffMonoMass,
+                                                             true,
+                                                             term);
+    }
+    return mod;
+  }
+
+  // does the given ion/residue type include the N-/C-terminus (and thus its modification)?
+  bool includesNTerm_(Residue::ResidueType type)
+  {
+    return type == Residue::Full || type == Residue::AIon ||
+           type == Residue::BIon || type == Residue::CIon ||
+           type == Residue::DIon ||
+           type == Residue::NTerminal;
+  }
+
+  bool includesCTerm_(Residue::ResidueType type)
+  {
+    return type == Residue::Full || type == Residue::XIon ||
+           type == Residue::YIon || type == Residue::ZIon ||
+           type == Residue::Zp1Ion || type == Residue::Zp2Ion ||
+           type == Residue::VIon || type == Residue::WIon ||
+           type == Residue::CTerminal;
+  }
+
+  // Formula to add to an internal fragment to obtain the given (non-satellite) type,
+  // or nullptr for Internal and the satellite ions (D/V/W) and unknown types.
+  const EmpiricalFormula* internalToType_(Residue::ResidueType type)
+  {
+    switch (type)
+    {
+      case Residue::Full:      return &Residue::getInternalToFull();
+      case Residue::NTerminal: return &Residue::getInternalToNTerm();
+      case Residue::CTerminal: return &Residue::getInternalToCTerm();
+      case Residue::AIon:      return &Residue::getInternalToAIon();
+      case Residue::BIon:      return &Residue::getInternalToBIon();
+      case Residue::CIon:      return &Residue::getInternalToCIon();
+      case Residue::XIon:      return &Residue::getInternalToXIon();
+      case Residue::YIon:      return &Residue::getInternalToYIon();
+      case Residue::ZIon:      return &Residue::getInternalToZIon();
+      case Residue::Zp1Ion:    return &Residue::getInternalToZp1Ion();
+      case Residue::Zp2Ion:    return &Residue::getInternalToZp2Ion();
+      default:                 return nullptr;
+    }
+  }
+
+  // While PEPTIX[123]DE makes sense and represents an unknown mass of 123.0 Da, the
+  // sequence PEPTIXDE does not, as the mass of a single, unknown residue is undefined.
+  void throwIfUnknownResidue_(const Residue* r, const AASequence& seq, const char* message)
+  {
+    static const Residue* const rx = ResidueDB::getInstance()->getResidue("X");
+    if (r == rx)
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, message, seq.toString());
+    }
+  }
+
+  const EmpiricalFormula& hydrogen_()
+  {
+    static const EmpiricalFormula h("H");
+    return h;
+  }
+}
 
   AASequence::AASequence(const std::string& s)
   {
@@ -155,42 +220,40 @@ namespace OpenMS
 
   std::string AASequence::toUniModString() const
   {
-    const AASequence & seq = *this;
-
     std::string bs;
-    if (seq.empty()) return bs;
+    if (empty()) return bs;
 
-    if (seq.hasNTerminalModification())
+    // terminal modification: UniMod accession if available, otherwise the terminal mass
+    auto append_terminal = [&bs](const ResidueModification& mod, const EmpiricalFormula& internal_to_term)
     {
-      const ResidueModification& mod = *(seq.getNTerminalModification());
-      double nominal_mass = Residue::getInternalToNTerm().getMonoWeight() + mod.getDiffMonoMass();
-
       if (mod.getUniModRecordId() > -1)
       {
         bs += ".(" + mod.getUniModAccession() + ")";
       }
       else
       {
-        bs += ".[" + StringUtils::toStr(nominal_mass) + "]";
+        bs += ".[" + StringUtils::toStr(internal_to_term.getMonoWeight() + mod.getDiffMonoMass()) + "]";
       }
+    };
+
+    if (hasNTerminalModification())
+    {
+      append_terminal(*n_term_mod_, Residue::getInternalToNTerm());
     }
 
-    for (Size i = 0; i != seq.size(); ++i)
+    for (const Residue* r : peptide_)
     {
-      const Residue& r = seq[i];
-      const std::string& aa = r.getOneLetterCode();
-      if (r.isModified())
+      const std::string& aa = r->getOneLetterCode();
+      if (r->isModified())
       {
-        const ResidueModification& mod = *(r.getModification());
-        double nominal_mass = r.getMonoWeight(Residue::Internal);
-
+        const ResidueModification& mod = *(r->getModification());
         if (mod.getUniModRecordId() > -1)
         {
           bs += aa + "(" + mod.getUniModAccession() + ")";
         }
         else
         {
-          bs += aa + "[" + StringUtils::toStr(nominal_mass) + "]";
+          bs += aa + "[" + StringUtils::toStr(r->getMonoWeight(Residue::Internal)) + "]";
         }
       }
       else  // amino acid not modified
@@ -199,128 +262,76 @@ namespace OpenMS
       }
     }
 
-    if (seq.hasCTerminalModification())
+    if (hasCTerminalModification())
     {
-      const ResidueModification& mod = *(seq.getCTerminalModification());
-      double nominal_mass = Residue::getInternalToCTerm().getMonoWeight() + mod.getDiffMonoMass();
-
-      if (mod.getUniModRecordId() > -1)
-      {
-        bs += ".(" + mod.getUniModAccession() + ")";
-      }
-      else
-      {
-        bs += ".[" + StringUtils::toStr(nominal_mass) + "]";
-      }
+      append_terminal(*c_term_mod_, Residue::getInternalToCTerm());
     }
     return bs;
   }
 
   std::string AASequence::toBracketString(bool integer_mass, bool mass_delta, const vector<std::string> & fixed_modifications) const
   {
-    const AASequence& seq = *this;
-
     std::string bs;
-    if (seq.empty())
+    if (empty())
     {
       return bs;
     }
-    if (seq.hasNTerminalModification())
-    {
-      const ResidueModification& mod = *(seq.getNTerminalModification());
-      const std::string & nterm_mod_name = mod.getFullId(); // e.g. "Acetyl (N-term)"
 
-      // only add to string if not a fixed modification
-      if (std::find(fixed_modifications.begin(), fixed_modifications.end(), nterm_mod_name) == fixed_modifications.end())
+    auto is_fixed = [&fixed_modifications](const ResidueModification& mod)
+    {
+      return std::find(fixed_modifications.begin(), fixed_modifications.end(), mod.getFullId()) != fixed_modifications.end();
+    };
+
+    // "[<sign><mass>]"; the '-' will be printed automatically by conversion to string
+    auto mass_tag = [integer_mass](const std::string& sign, double mass)
+    {
+      if (integer_mass)
       {
-        double nominal_mass = mod.getDiffMonoMass();
-       if (!mass_delta)
-        {
-          nominal_mass += Residue::getInternalToNTerm().getMonoWeight();
-        }
-        std::string sign = (mass_delta && nominal_mass > 0) ? "+" : ""; // the '-' will be printed automatically by conversion to string
-        if (integer_mass)
-        {
-          bs +=std::string("n[") + sign + static_cast<int>(std::round(nominal_mass)) + "]";
-        }
-        else
-        {
-          bs += "n[" + sign + StringUtils::toStr(nominal_mass) + "]";
-        }
+        return std::string("[") + sign + static_cast<int>(std::round(mass)) + "]";
+      }
+      return "[" + sign + StringUtils::toStr(mass) + "]";
+    };
+
+    // terminal modification (e.g. "Acetyl (N-term)"), only added to string if not a fixed modification
+    auto append_terminal = [&](char prefix, const ResidueModification& mod, const EmpiricalFormula& internal_to_term)
+    {
+      if (is_fixed(mod)) return;
+      double nominal_mass = mod.getDiffMonoMass();
+      if (!mass_delta)
+      {
+        nominal_mass += internal_to_term.getMonoWeight();
+      }
+      bs += prefix + mass_tag((mass_delta && nominal_mass > 0) ? "+" : "", nominal_mass);
+    };
+
+    if (hasNTerminalModification())
+    {
+      append_terminal('n', *n_term_mod_, Residue::getInternalToNTerm());
+    }
+
+    for (const Residue* r : peptide_)
+    {
+      const std::string aa = !r->getOneLetterCode().empty() ? r->getOneLetterCode() : "X";
+      bs += aa;
+      if (!r->isModified() || is_fixed(*r->getModification()))
+      {
+        continue; // don't print fixed modification
+      }
+
+      if (aa == "X" || !mass_delta) // cannot have delta mass for X
+      {
+        bs += mass_tag("", r->getMonoWeight(Residue::Internal));
+      }
+      else
+      {
+        const double nominal_mass = r->getModification()->getDiffMonoMass();
+        bs += mass_tag(nominal_mass > 0 ? "+" : "", nominal_mass);
       }
     }
 
-    for (Size i = 0; i != seq.size(); ++i)
+    if (hasCTerminalModification())
     {
-      const Residue& r = seq[i];
-      const std::string aa = !r.getOneLetterCode().empty() ? r.getOneLetterCode() : "X";
-      if (r.isModified())
-      {
-        const ResidueModification& mod = *(r.getModification());
-
-        const std::string & mod_name = mod.getFullId();
-        if (std::find(fixed_modifications.begin(), fixed_modifications.end(), mod_name) == fixed_modifications.end())
-        {
-          double nominal_mass;
-          if (mass_delta)
-          {
-            nominal_mass = mod.getDiffMonoMass();
-          }
-          else
-          {
-            nominal_mass = r.getMonoWeight(Residue::Internal);
-          }
-          std::string sign = (mass_delta && nominal_mass > 0) ? "+" : "";
-          if (aa == "X")
-          {
-            // cannot have delta mass for X
-            nominal_mass = r.getMonoWeight(Residue::Internal);
-            sign = "";
-          }
-
-          if (integer_mass)
-          {
-            bs += aa + std::string("[") + sign + static_cast<int>(std::round(nominal_mass)) + "]";
-          }
-          else
-          {
-            bs += aa + "[" + sign + StringUtils::toStr(nominal_mass) + "]";
-          }
-        }
-        else
-        {
-          bs += aa; // don't print fixed modification
-        }
-      }
-      else  // amino acid not modified
-      {
-        bs += aa;
-      }
-    }
-
-    if (seq.hasCTerminalModification())
-    {
-      const ResidueModification& mod = *(seq.getCTerminalModification());
-      const std::string & cterm_mod_name = mod.getFullId();
-
-      // only add to string if not a fixed modification
-      if (std::find(fixed_modifications.begin(), fixed_modifications.end(), cterm_mod_name) == fixed_modifications.end())
-      {
-        double nominal_mass = mod.getDiffMonoMass();
-        if (!mass_delta)
-        {
-          nominal_mass += Residue::getInternalToCTerm().getMonoWeight();
-        }
-        std::string sign = (mass_delta && nominal_mass > 0) ? "+" : "";
-        if (integer_mass)
-        {
-          bs +=std::string("c[") + sign + static_cast<int>(std::round(nominal_mass)) + "]";
-        }
-        else
-        {
-          bs += "c[" + sign + StringUtils::toStr(nominal_mass) + "]";
-        }
-      }
+      append_terminal('c', *c_term_mod_, Residue::getInternalToCTerm());
     }
     return bs;
   }
@@ -333,51 +344,35 @@ namespace OpenMS
       return (peptide_.size() < rhs.peptide_.size());
     }
 
-    // when checking terminal mods, "no mod" is less than "any mod"
-    if (n_term_mod_ && !rhs.n_term_mod_)
+    // compare terminal mods: "no mod" is less than "any mod"; std::nullopt if identical
+    auto term_mod_less = [](const ResidueModification* a, const ResidueModification* b) -> std::optional<bool>
     {
-      return false;
-    }
-    else if (!n_term_mod_ && rhs.n_term_mod_)
-    {
-      return true;
-    }
-    else if (n_term_mod_ && rhs.n_term_mod_ && (n_term_mod_ != rhs.n_term_mod_))
-    {
-      return (n_term_mod_->getId() < rhs.n_term_mod_->getId());
-    }
+      if (a == b) return std::nullopt;
+      if (a == nullptr) return true;
+      if (b == nullptr) return false;
+      return a->getId() < b->getId();
+    };
 
-    ConstIterator a = begin();
-    ConstIterator b = rhs.begin();
+    if (const auto less = term_mod_less(n_term_mod_, rhs.n_term_mod_))
+    {
+      return *less;
+    }
 
     // check one letter codes
-    for (; a != end(); ++a, ++b)
+    for (ConstIterator a = begin(), b = rhs.begin(); a != end(); ++a, ++b)
     {
       if (a->getOneLetterCode() != b->getOneLetterCode())
       {
         return (a->getOneLetterCode() < b->getOneLetterCode());
       }
-      else if (a->getModification() != b->getModification())
+      if (a->getModification() != b->getModification())
       {
         return (a->getModification() < b->getModification());
       }
     }
 
     // c-term
-    if (c_term_mod_ && !rhs.c_term_mod_)
-    {
-      return false;
-    }
-    else if (!c_term_mod_ && rhs.c_term_mod_)
-    {
-      return true;
-    }
-    else if (c_term_mod_ && rhs.c_term_mod_ && (c_term_mod_ != rhs.c_term_mod_))
-    {
-      return (c_term_mod_->getId() < rhs.c_term_mod_->getId());
-    }
-
-    return false;
+    return term_mod_less(c_term_mod_, rhs.c_term_mod_).value_or(false);
   }
 
   void AASequence::validateSatelliteIon_(Residue::ResidueType type) const
@@ -395,119 +390,50 @@ namespace OpenMS
   EmpiricalFormula AASequence::getFormula(Residue::ResidueType type, Int charge) const
   {
     validateSatelliteIon_(type);
-    if (!peptide_.empty())
-    {
-      // Initialize with the missing/additional protons
-      EmpiricalFormula ef; // = EmpiricalFormula("H") * charge; ??
-      ef.setCharge(charge);
-
-      // terminal modifications
-      if (n_term_mod_ != nullptr &&
-        (type == Residue::Full || type == Residue::AIon ||
-         type == Residue::BIon || type == Residue::CIon ||
-         type == Residue::DIon ||
-         type == Residue::NTerminal))
-      {
-        ef += n_term_mod_->getDiffFormula();
-      }
-
-
-      if (c_term_mod_ != nullptr &&
-        (type == Residue::Full || type == Residue::XIon ||
-         type == Residue::YIon || type == Residue::ZIon ||
-         type == Residue::Zp1Ion || type == Residue::Zp2Ion ||
-         type == Residue::VIon || type == Residue::WIon ||
-         type == Residue::CTerminal))
-      {
-        ef += c_term_mod_->getDiffFormula();
-      }
-
-      static auto const rx = ResidueDB::getInstance()->getResidue("X");
-      for (auto const& e : peptide_)
-      {
-        // While PEPTIX[123]DE makes sense and represents an unknown mass of 123.0
-        // Da, the sequence PEPTIXDE does not make sense as it is unclear what a
-        // standard internal residue including named modifications
-        if (e == rx)
-        {
-          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot get EF of sequence with unknown AA 'X'.", toString());
-        }
-        ef += e->getFormula(Residue::Internal);
-      }
-
-      // add the missing formula part
-      switch (type)
-      {
-        case Residue::Full:
-        {
-          return ef + Residue::getInternalToFull();
-        }
-        case Residue::Internal:
-        {
-          return ef;
-        }
-        case Residue::NTerminal:
-        {
-          return ef + Residue::getInternalToNTerm();
-        }
-        case Residue::CTerminal:
-        {
-          return ef + Residue::getInternalToCTerm();
-        }
-        case Residue::AIon:
-        {
-          return ef + Residue::getInternalToAIon();
-        }
-        case Residue::BIon:
-        {
-          return ef + Residue::getInternalToBIon();
-        }
-        case Residue::CIon:
-        {
-          return ef + Residue::getInternalToCIon();
-        }
-        case Residue::XIon:
-        {
-          return ef + Residue::getInternalToXIon();
-        }
-        case Residue::YIon:
-        {
-          return ef + Residue::getInternalToYIon();
-        }
-        case Residue::ZIon:
-        {
-          return ef + Residue::getInternalToZIon();
-        }
-        case Residue::Zp1Ion:
-        {
-          return ef + Residue::getInternalToZp1Ion();
-        }
-        case Residue::Zp2Ion:
-        {
-          return ef + Residue::getInternalToZp2Ion();
-        }
-        case Residue::DIon:
-        {
-          return ef + Residue::getInternalToAIon() + EmpiricalFormula("H") - peptide_.back()->getSatelliteLossFormula();
-        }
-        case Residue::VIon:
-        {
-          return ef + Residue::getInternalToYIon() - peptide_.front()->getVLossFormula();
-        }
-        case Residue::WIon:
-        {
-          return ef + Residue::getInternalToZp1Ion() - peptide_.front()->getSatelliteLossFormula();
-        }
-        default:
-          OPENMS_LOG_ERROR << "AASequence::getFormula: unknown ResidueType\n";
-      }
-
-      return ef;
-    }
-    else
+    if (peptide_.empty())
     {
       OPENMS_LOG_ERROR << "AASequence::getFormula: Formula for ResidueType " << type << " not defined for sequences of length 0.\n";
       return EmpiricalFormula("");
+    }
+
+    // Initialize with the missing/additional protons
+    EmpiricalFormula ef;
+    ef.setCharge(charge);
+
+    // terminal modifications
+    if (n_term_mod_ != nullptr && includesNTerm_(type))
+    {
+      ef += n_term_mod_->getDiffFormula();
+    }
+    if (c_term_mod_ != nullptr && includesCTerm_(type))
+    {
+      ef += c_term_mod_->getDiffFormula();
+    }
+
+    for (auto const& e : peptide_)
+    {
+      throwIfUnknownResidue_(e, *this, "Cannot get EF of sequence with unknown AA 'X'.");
+      ef += e->getFormula(Residue::Internal);
+    }
+
+    // add the missing formula part
+    if (const EmpiricalFormula* to_type = internalToType_(type))
+    {
+      return ef + *to_type;
+    }
+    switch (type)
+    {
+      case Residue::Internal:
+        return ef;
+      case Residue::DIon:
+        return ef + Residue::getInternalToAIon() + hydrogen_() - peptide_.back()->getSatelliteLossFormula();
+      case Residue::VIon:
+        return ef + Residue::getInternalToYIon() - peptide_.front()->getVLossFormula();
+      case Residue::WIon:
+        return ef + Residue::getInternalToZp1Ion() - peptide_.front()->getSatelliteLossFormula();
+      default:
+        OPENMS_LOG_ERROR << "AASequence::getFormula: unknown ResidueType\n";
+        return ef;
     }
   }
 
@@ -515,13 +441,9 @@ namespace OpenMS
   {
     // check whether tags are present
     double tag_offset(0);
-    static auto const rx = ResidueDB::getInstance()->getResidue("X");
     for (auto const& e : peptide_)
     {
-      // While PEPTIX[123]DE makes sense and represents an unknown mass of 123.0
-      // Da, the sequence PEPTIXDE does not make sense as it is unclear what a
-      // standard internal residue including named modifications
-      if (e == rx) throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot get weight of sequence with unknown AA 'X' with unknown mass.", toString());
+      throwIfUnknownResidue_(e, *this, "Cannot get weight of sequence with unknown AA 'X' with unknown mass.");
       if (e->getOneLetterCode().empty())
       {
         tag_offset += e->getAverageWeight(Residue::Internal);
@@ -543,192 +465,68 @@ namespace OpenMS
   double AASequence::getMonoWeight(Residue::ResidueType type, Int charge) const
   {
     validateSatelliteIon_(type);
-    if (!peptide_.empty())
-    {
-      double mono_weight(Constants::PROTON_MASS_U * charge);
-
-      // terminal modifications
-      if (n_term_mod_ != nullptr &&
-          (type == Residue::Full || type == Residue::AIon ||
-           type == Residue::BIon || type == Residue::CIon ||
-           type == Residue::DIon ||
-           type == Residue::NTerminal))
-      {
-        mono_weight += n_term_mod_->getDiffMonoMass();
-      }
-
-      if (c_term_mod_ != nullptr &&
-          (type == Residue::Full || type == Residue::XIon ||
-           type == Residue::YIon || type == Residue::ZIon ||
-           type == Residue::Zp1Ion || type == Residue::Zp2Ion ||
-           type == Residue::VIon || type == Residue::WIon ||
-           type == Residue::CTerminal))
-      {
-        mono_weight += c_term_mod_->getDiffMonoMass();
-      }
-      static auto const rx = ResidueDB::getInstance()->getResidue("X");
-      for (auto const& e : peptide_)
-      {
-        // While PEPTIX[123]DE makes sense and represents an unknown mass of 123.0
-        // Da, the sequence PEPTIXDE does not make sense as it is unclear what a
-        // standard internal residue including named modifications
-        if (e == rx)
-        {
-          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot get weight of sequence with unknown AA 'X' with unknown mass.", toString());
-        }
-        // single, unknown residue should represent.
-        mono_weight += e->getMonoWeight(Residue::Internal);
-      }
-
-      // add the missing formula part
-      switch (type)
-      {
-        case Residue::Full:
-        {
-          return mono_weight + Residue::getInternalToFull().getMonoWeight();
-        }
-        case Residue::Internal:
-        {
-          return mono_weight;
-        }
-        case Residue::NTerminal:
-        {
-          return mono_weight + Residue::getInternalToNTerm().getMonoWeight();
-        }
-        case Residue::CTerminal:
-        {
-          return mono_weight + Residue::getInternalToCTerm().getMonoWeight();
-        }
-        case Residue::AIon:
-        {
-          return mono_weight + Residue::getInternalToAIon().getMonoWeight();
-        }
-        case Residue::BIon:
-        {
-          return mono_weight + Residue::getInternalToBIon().getMonoWeight();
-        }
-        case Residue::CIon:
-        {
-          return mono_weight + Residue::getInternalToCIon().getMonoWeight();
-        }
-        case Residue::XIon:
-        {
-          return mono_weight + Residue::getInternalToXIon().getMonoWeight();
-        }
-        case Residue::YIon:
-        {
-          return mono_weight + Residue::getInternalToYIon().getMonoWeight();
-        }
-        case Residue::ZIon:
-        {
-          return mono_weight + Residue::getInternalToZIon().getMonoWeight();
-        }
-        case Residue::Zp1Ion:
-        {
-          return mono_weight + Residue::getInternalToZp1Ion().getMonoWeight();
-        }
-        case Residue::Zp2Ion:
-        {
-          return mono_weight + Residue::getInternalToZp2Ion().getMonoWeight();
-        }
-        case Residue::DIon:
-        {
-          return mono_weight + Residue::getInternalToAIon().getMonoWeight() + EmpiricalFormula("H").getMonoWeight() - peptide_.back()->getSatelliteLossFormula().getMonoWeight();
-        }
-        case Residue::VIon:
-        {
-          return mono_weight + Residue::getInternalToYIon().getMonoWeight() - peptide_.front()->getVLossFormula().getMonoWeight();
-        }
-        case Residue::WIon:
-        {
-          return mono_weight + Residue::getInternalToZp1Ion().getMonoWeight() - peptide_.front()->getSatelliteLossFormula().getMonoWeight();
-        }
-        default:
-          OPENMS_LOG_ERROR << "AASequence::getMonoWeight: unknown ResidueType\n";
-      }
-
-      return mono_weight;
-    }
-    else
+    if (peptide_.empty())
     {
       OPENMS_LOG_ERROR << "AASequence::getMonoWeight: Mass for ResidueType " << type << " not defined for sequences of length 0.\n";
       return 0.0;
     }
-}
 
+    double mono_weight(Constants::PROTON_MASS_U * charge);
 
+    // terminal modifications
+    if (n_term_mod_ != nullptr && includesNTerm_(type))
+    {
+      mono_weight += n_term_mod_->getDiffMonoMass();
+    }
+    if (c_term_mod_ != nullptr && includesCTerm_(type))
+    {
+      mono_weight += c_term_mod_->getDiffMonoMass();
+    }
 
+    for (auto const& e : peptide_)
+    {
+      throwIfUnknownResidue_(e, *this, "Cannot get weight of sequence with unknown AA 'X' with unknown mass.");
+      mono_weight += e->getMonoWeight(Residue::Internal);
+    }
 
-/*void AASequence::getNeutralLosses(Map<const EmpiricalFormula, UInt) const
-  {
-      // the following losses are from the Zhang paper (AC, 76, 14, 2004)
-      // charge directed*/
-/*
-  static const EmpiricalFormula R_44("NH2CHNH");
-  static const EmpiricalFormula R_59("CN3H5"); // guanidine
-  static const EmpiricalFormula R_61("N2H4CH");
-  // charge remote
-  static const EmpiricalFormula R_60("N2H4CO"); // combination of NH=C=NH + C-terminal H2O
-  static const EmpiricalFormula H2O("H2O"); // loss from the C-terminus
-  static const EmpiricalFormula NH3("NH3");
-  Map<const EmpiricalFormula*, UInt> losses;
-
-  for (Size i=0;i!=peptide_.size();++i)
-  {
-      if (peptide_[i]->hasNeutralLoss())
-      {
-          const EmpiricalFormula* loss = peptide_[i]->getLossFormulas();
-          if (losses.find(loss) != losses.end())
-          {
-              losses[loss]++;
-          }
-          else
-          {
-              losses[loss] = 1;
-          }
-      }
-
-
-      // TODO: hack this should be in the data file
-      if (peptide_[i]->getOneLetterCode() == "R")
-      {
-          losses[&R_44] = 1;
-          losses[&R_59] = 1;
-          losses[&R_61] = 1;
-          losses[&R_60] = 1;
-      }
-      losses[&H2O] = 1;
-      losses[&NH3] = 1;
+    // add the missing formula part
+    if (const EmpiricalFormula* to_type = internalToType_(type))
+    {
+      return mono_weight + to_type->getMonoWeight();
+    }
+    switch (type)
+    {
+      case Residue::Internal:
+        return mono_weight;
+      case Residue::DIon:
+        return mono_weight + Residue::getInternalToAIon().getMonoWeight() + hydrogen_().getMonoWeight() - peptide_.back()->getSatelliteLossFormula().getMonoWeight();
+      case Residue::VIon:
+        return mono_weight + Residue::getInternalToYIon().getMonoWeight() - peptide_.front()->getVLossFormula().getMonoWeight();
+      case Residue::WIon:
+        return mono_weight + Residue::getInternalToZp1Ion().getMonoWeight() - peptide_.front()->getSatelliteLossFormula().getMonoWeight();
+      default:
+        OPENMS_LOG_ERROR << "AASequence::getMonoWeight: unknown ResidueType\n";
+        return mono_weight;
+    }
   }
-  return losses;
-}*/
 
   const Residue& AASequence::operator[](Size index) const
   {
-    if (index >= size())
-    {
-      throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, index, size());
-    }
-    return *peptide_[index];
+    return getResidue(index);
   }
 
   AASequence& AASequence::operator+=(const AASequence& sequence)
   {
-    for (Size i = 0; i != sequence.peptide_.size(); ++i)
-    {
-      peptide_.push_back(sequence.peptide_[i]);
-    }
+    peptide_.insert(peptide_.end(), sequence.peptide_.begin(), sequence.peptide_.end());
     return *this;
   }
 
   AASequence AASequence::operator+(const AASequence& sequence) const
   {
     AASequence seq;
-    seq.peptide_ = peptide_;
-    for (Size i = 0; i != sequence.peptide_.size(); ++i)
-    {
-      seq.peptide_.push_back(sequence.peptide_[i]);
-    }
+    seq.peptide_.reserve(peptide_.size() + sequence.peptide_.size());
+    seq.peptide_.assign(peptide_.begin(), peptide_.end());
+    seq.peptide_.insert(seq.peptide_.end(), sequence.peptide_.begin(), sequence.peptide_.end());
     return seq;
   }
 
@@ -739,7 +537,7 @@ namespace OpenMS
       throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "given residue");
     }
     AASequence seq = *this;
-    seq += residue;
+    seq.peptide_.push_back(residue); // already validated above
     return seq;
   }
 
@@ -830,11 +628,7 @@ namespace OpenMS
 
   bool AASequence::has(const Residue& residue) const
   {
-    for (const Residue* rp : peptide_)
-    {
-      if (*rp == residue) return true;
-    }
-    return false;
+    return std::any_of(peptide_.begin(), peptide_.end(), [&residue](const Residue* rp) { return *rp == residue; });
   }
 
   bool AASequence::hasSubsequence(const AASequence& sub) const
@@ -843,33 +637,7 @@ namespace OpenMS
     {
       return true;
     }
-    Size full_size = peptide_.size();
-    Size sub_size = sub.peptide_.size();
-    if (sub_size > full_size)
-    {
-      return false;
-    }
-
-    for (Size i = 0; i < full_size - sub_size + 1; ++i)
-    {
-      if (peptide_[i] == sub.peptide_[0])
-      {
-        Size j = 1;
-        for (; j < sub_size; ++j)
-        {
-          if (peptide_[j + i] != sub.peptide_[j])
-          {
-            break;
-          }
-        }
-        // check if we reached last position
-        if (j == sub_size)
-        {
-          return true;
-        }
-      }
-    }
-    return false;
+    return std::search(peptide_.begin(), peptide_.end(), sub.peptide_.begin(), sub.peptide_.end()) != peptide_.end();
   }
 
   bool AASequence::hasPrefix(const AASequence& sequence) const
@@ -891,14 +659,7 @@ namespace OpenMS
       return false;
     }
 
-    for (Size i = 0; i != sequence.size(); ++i)
-    {
-      if (sequence.peptide_[i] != peptide_[i])
-      {
-        return false;
-      }
-    }
-    return true;
+    return std::equal(sequence.peptide_.begin(), sequence.peptide_.end(), peptide_.begin());
   }
 
   bool AASequence::hasSuffix(const AASequence& sequence) const
@@ -920,47 +681,15 @@ namespace OpenMS
       return false;
     }
 
-    for (Size i = 0; i != sequence.size(); ++i)
-    {
-      if (sequence.peptide_[sequence.size() - 1 - i] != peptide_[size() - 1 - i])
-      {
-        return false;
-      }
-    }
-    return true;
+    return std::equal(sequence.peptide_.rbegin(), sequence.peptide_.rend(), peptide_.rbegin());
   }
 
   bool AASequence::operator==(const AASequence& peptide) const
   {
-    if (peptide_.size() != peptide.peptide_.size())
-    {
-      return false;
-    }
-
-    for (Size i = 0; i != size(); ++i)
-    {
-      if (peptide_[i] != peptide.peptide_[i])
-      {
-        return false;
-      }
-      // if AA sequence equal, check if modifications (if available) are equal
-      else if (peptide_.at(i)->getModification() != peptide.peptide_.at(i)->getModification())
-      {
-        return false;
-      }
-    }
-
-    if (n_term_mod_ != peptide.n_term_mod_)
-    {
-      return false;
-    }
-
-    if (c_term_mod_ != peptide.c_term_mod_)
-    {
-      return false;
-    }
-
-    return true;
+    // identical Residue pointers imply identical (modified) residues
+    return peptide_ == peptide.peptide_ &&
+           n_term_mod_ == peptide.n_term_mod_ &&
+           c_term_mod_ == peptide.c_term_mod_;
   }
 
   bool AASequence::operator!=(const AASequence& peptide) const
@@ -980,14 +709,7 @@ namespace OpenMS
       return true;
     }
 
-    for (std::vector<const Residue*>::const_iterator it = peptide_.begin(); it != peptide_.end(); ++it)
-    {
-      if ((*it)->isModified())
-      {
-        return true;
-      }
-    }
-    return false;
+    return std::any_of(peptide_.begin(), peptide_.end(), [](const Residue* r) { return r->isModified(); });
   }
 
   std::ostream& operator<<(std::ostream& os, const AASequence& peptide)
@@ -1024,7 +746,6 @@ namespace OpenMS
     std::string::const_iterator mod_start = str_it;
     std::string::const_iterator mod_end = ++mod_start;
     Size open_brackets = 1;
-    const ModificationsDB* mod_db = ModificationsDB::getInstance();
 
     while (mod_end != str.end())
     {
@@ -1062,30 +783,30 @@ namespace OpenMS
       ++next_aa;
       if (*next_aa == '.') ++next_aa;
 
+      const std::string res(1, *next_aa);
       if (specificity == ResidueModification::PROTEIN_N_TERM)
       {
-        aas.n_term_mod_ = proteinTerminalResidueHelper(mod_db, 'n', str, mod,StringUtils::toStr(*next_aa));
-        return mod_end;
+        aas.n_term_mod_ = lookupTerminalMod_(str, mod, res, {ResidueModification::PROTEIN_N_TERM});
       }
       else
       {
         //TODO why are we allowing Protein Term here?
-        aas.n_term_mod_ = terminalResidueHelper(mod_db, 'n', true, str, mod,StringUtils::toStr(*next_aa));
-        return mod_end;
+        aas.n_term_mod_ = lookupTerminalMod_(str, mod, res, {ResidueModification::N_TERM, ResidueModification::PROTEIN_N_TERM});
       }
+      return mod_end;
     }
 
     // get one letter code of unmodified version
     const std::string& res = aas.peptide_.back()->getOneLetterCode();
     if (specificity == ResidueModification::PROTEIN_C_TERM)
     {
-      aas.c_term_mod_ = proteinTerminalResidueHelper(mod_db, 'c', str, mod, res);
+      aas.c_term_mod_ = lookupTerminalMod_(str, mod, res, {ResidueModification::PROTEIN_C_TERM});
       return mod_end;
     }
     else if (specificity == ResidueModification::C_TERM)
     {
       //TODO why are we allowing Protein Term here?
-      aas.c_term_mod_ = terminalResidueHelper(mod_db, 'c', true, str, mod, res);
+      aas.c_term_mod_ = lookupTerminalMod_(str, mod, res, {ResidueModification::C_TERM, ResidueModification::PROTEIN_C_TERM});
       return mod_end;
     }
 
@@ -1101,12 +822,12 @@ namespace OpenMS
       if (std::distance(str_it, str.begin()) == -1)
       {
         // old ambiguous notation: Modification might be at first amino acid or at N-terminus
-        aas.n_term_mod_ = terminalResidueHelper(mod_db, 'n', true, str, mod, res);
+        aas.n_term_mod_ = lookupTerminalMod_(str, mod, res, {ResidueModification::N_TERM, ResidueModification::PROTEIN_N_TERM});
       }
       else if (std::distance(mod_end, str.end()) == 1) // potentially a C-terminal mod without explicitly declaring it using dot notation?
       {
         // old ambiguous notation: Modification might be at last amino acid or at C-terminus
-        aas.c_term_mod_ = terminalResidueHelper(mod_db, 'c', true, str, mod, res);
+        aas.c_term_mod_ = lookupTerminalMod_(str, mod, res, {ResidueModification::C_TERM, ResidueModification::PROTEIN_C_TERM});
       }
       else
       {
@@ -1154,7 +875,22 @@ namespace OpenMS
     const ModificationsDB* mod_db = ModificationsDB::getInstance();
 
     const Residue* residue = nullptr;
-    const ResidueModification* residue_mod = nullptr;
+
+    // look up a terminal modification for @p res: for non-integer masses pick the closest one
+    // inside the tolerance, for integer masses take the first one inside the tolerance
+    // (absolute masses are converted to mass differences using @p internal_to_term)
+    auto findTerminalMod = [&](const std::string& res, const EmpiricalFormula& internal_to_term,
+                               ResidueModification::TermSpecificity term) -> const ResidueModification*
+    {
+      const double mod_mass = delta_mass ? mass : mass - internal_to_term.getMonoWeight();
+      if (!integer_mass)
+      {
+        return mod_db->getBestModificationByDiffMonoMass(mod_mass, tolerance, res, term);
+      }
+      std::vector<std::string> term_mods;
+      mod_db->searchModificationsByDiffMonoMass(term_mods, mod_mass, tolerance, res, term);
+      return term_mods.empty() ? nullptr : mod_db->getModification(term_mods[0], res, term);
+    };
 
     // handle N-term modification
     if (specificity == ResidueModification::N_TERM)
@@ -1164,40 +900,10 @@ namespace OpenMS
       std::string::const_iterator next_aa = mod_end;
       ++next_aa;
       if (*next_aa == '.') ++next_aa;
-      std::vector<std::string> term_mods;
-      if (!integer_mass) // for non-integer mass we just pick the closest inside the tolerance
+      if (const ResidueModification* term_mod = findTerminalMod(std::string(1, *next_aa), Residue::getInternalToNTerm(), ResidueModification::N_TERM))
       {
-        if (delta_mass) // N-terminal mod specified by delta mass [+123.4]
-        {
-          residue_mod = mod_db->getBestModificationByDiffMonoMass(mass, tolerance,StringUtils::toStr(*next_aa), ResidueModification::N_TERM);
-        }
-        else // N-terminal mod specified by absolute mass [123.4]
-        {
-          double mod_mass = mass - Residue::getInternalToNTerm().getMonoWeight(); // here we need to subtract the N-Term mass
-          residue_mod = mod_db->getBestModificationByDiffMonoMass(mod_mass, tolerance,StringUtils::toStr(*next_aa), ResidueModification::N_TERM);
-        }
-        if (residue_mod != nullptr)
-        {
-          aas.n_term_mod_ = residue_mod;
-          return mod_end;
-        }
-      }
-      else // for integer mass we report on the modification in the tolerance and report which we picked.
-      {
-        if (delta_mass) // N-terminal mod specified by delta mass [+123.4]
-        {
-          mod_db->searchModificationsByDiffMonoMass(term_mods, mass, tolerance,StringUtils::toStr(*next_aa), ResidueModification::N_TERM);
-        }
-        else // N-terminal mod specified by absolute mass [123.4]
-        {
-          double mod_mass = mass - Residue::getInternalToNTerm().getMonoWeight(); // here we need to subtract the N-Term mass
-          mod_db->searchModificationsByDiffMonoMass(term_mods, mod_mass, tolerance,StringUtils::toStr(*next_aa), ResidueModification::N_TERM);
-        }
-        if (!term_mods.empty())
-        {
-          aas.n_term_mod_ = mod_db->getModification(term_mods[0],StringUtils::toStr(*next_aa), ResidueModification::N_TERM);
-          return mod_end;
-        }
+        aas.n_term_mod_ = term_mod;
+        return mod_end;
       }
 
       OPENMS_LOG_WARN << "Warning: unknown N-terminal modification '" + mod + "' - adding it to the database\n";
@@ -1220,42 +926,20 @@ namespace OpenMS
         delta_mass = true; // in case we need to create a new residue below
       }
 
+      const std::string& res = residue->getOneLetterCode();
       if (integer_mass) // use first modification that matches approximately
       {
         std::vector<std::string> res_mods;
-
-        mod_db->searchModificationsByDiffMonoMass(res_mods, mass, tolerance, residue->getOneLetterCode(), ResidueModification::ANYWHERE);
+        mod_db->searchModificationsByDiffMonoMass(res_mods, mass, tolerance, res, ResidueModification::ANYWHERE);
         if (!res_mods.empty())
         {
           aas.peptide_.back() = ResidueDB::getInstance()->getModifiedResidue(residue, res_mods[0]);
           return mod_end;
         }
-        else if (aas.size() == 1) // N-terminal mod.?
-        {
-          std::vector<std::string> term_mods;
-          mod_db->searchModificationsByDiffMonoMass(term_mods, mass, tolerance, residue->getOneLetterCode(), ResidueModification::N_TERM);
-          if (!term_mods.empty())
-          {
-            aas.n_term_mod_ = mod_db->getModification(term_mods[0], residue->getOneLetterCode(), ResidueModification::N_TERM);
-            return mod_end;
-          }
-        }
-        else if (std::distance(mod_end, str.end()) == 1) // C-terminal mod.?
-        {
-          mod_db->searchModificationsByDiffMonoMass(res_mods, mass, tolerance, residue->getOneLetterCode(), ResidueModification::C_TERM);
-          if (!res_mods.empty())
-          {
-            aas.c_term_mod_ = mod_db->getModification(res_mods[0], residue->getOneLetterCode(), ResidueModification::C_TERM);
-            return mod_end;
-          }
-        }
       }
       else // float mass -> use best-matching modification
       {
-        const ResidueModification* res_mod = mod_db->getBestModificationByDiffMonoMass(
-          mass, tolerance, residue->getOneLetterCode(),
-          ResidueModification::ANYWHERE);
-
+        const ResidueModification* res_mod = mod_db->getBestModificationByDiffMonoMass(mass, tolerance, res, ResidueModification::ANYWHERE);
         if (res_mod)
         {
           std::string id = res_mod->getId();
@@ -1263,23 +947,23 @@ namespace OpenMS
           aas.peptide_.back() = ResidueDB::getInstance()->getModifiedResidue(residue, id);
           return mod_end;
         }
-        else if (aas.size() == 1) // N-terminal mod.?
+      }
+
+      // no internal modification found: try terminal ones (delta_mass is set, so the terminal offsets are not used)
+      if (aas.size() == 1) // N-terminal mod.?
+      {
+        if (const ResidueModification* term_mod = findTerminalMod(res, Residue::getInternalToNTerm(), ResidueModification::N_TERM))
         {
-          res_mod = mod_db->getBestModificationByDiffMonoMass(mass, tolerance, residue->getOneLetterCode(), ResidueModification::N_TERM);
-          if (res_mod)
-          {
-            aas.n_term_mod_ = res_mod;
-            return mod_end;
-          }
+          aas.n_term_mod_ = term_mod;
+          return mod_end;
         }
-        else if (std::distance(mod_end, str.end()) == 1) // C-terminal mod.?
+      }
+      else if (std::distance(mod_end, str.end()) == 1) // C-terminal mod.?
+      {
+        if (const ResidueModification* term_mod = findTerminalMod(res, Residue::getInternalToCTerm(), ResidueModification::C_TERM))
         {
-          res_mod = mod_db->getBestModificationByDiffMonoMass(mass, tolerance, residue->getOneLetterCode(), ResidueModification::C_TERM);
-          if (res_mod)
-          {
-            aas.c_term_mod_ = res_mod;
-            return mod_end;
-          }
+          aas.c_term_mod_ = term_mod;
+          return mod_end;
         }
       }
       if (residue->getOneLetterCode() != "X") // don't warn for mass tags
@@ -1291,41 +975,10 @@ namespace OpenMS
     else if (specificity == ResidueModification::C_TERM)
     {
       residue = aas.peptide_.back();
-      std::vector<std::string> term_mods;
-
-      if (!integer_mass) // for non-integer mass we just pick the closest inside the tolerance
+      if (const ResidueModification* term_mod = findTerminalMod(residue->getOneLetterCode(), Residue::getInternalToCTerm(), ResidueModification::C_TERM))
       {
-        if (delta_mass) // C-terminal mod specified by delta mass [+123.4]
-        {
-          residue_mod = mod_db->getBestModificationByDiffMonoMass(mass, tolerance, residue->getOneLetterCode(), ResidueModification::C_TERM);
-        }
-        else // C-terminal mod specified by absolute mass [123.4]
-        {
-          double mod_mass = mass - Residue::getInternalToCTerm().getMonoWeight(); // here we need to subtract the N-Term mass
-          residue_mod = mod_db->getBestModificationByDiffMonoMass(mod_mass, tolerance, residue->getOneLetterCode(), ResidueModification::C_TERM);
-        }
-        if (residue_mod != nullptr)
-        {
-          aas.c_term_mod_ = residue_mod;
-          return mod_end;
-        }
-      }
-      else // for integer mass we report on the modification in the tolerance and report which we picked.
-      {
-        if (delta_mass) // C-terminal mod specified by delta mass [+123]
-        {
-          mod_db->searchModificationsByDiffMonoMass(term_mods, mass, tolerance, residue->getOneLetterCode(), ResidueModification::C_TERM);
-        }
-        else // C-terminal mod specified by absolute mass [123]
-        {
-          double mod_mass = mass - Residue::getInternalToCTerm().getMonoWeight(); // here we need to subtract the N-Term mass
-          mod_db->searchModificationsByDiffMonoMass(term_mods, mod_mass, tolerance, residue->getOneLetterCode(), ResidueModification::C_TERM);
-        }
-        if (!term_mods.empty())
-        {
-          aas.c_term_mod_ = mod_db->getModification(term_mods[0], residue->getOneLetterCode(), ResidueModification::C_TERM);
-          return mod_end;
-        }
+        aas.c_term_mod_ = term_mod;
+        return mod_end;
       }
 
       OPENMS_LOG_WARN << "Warning: unknown C-terminal modification '" + mod + "' - adding it to the database\n";
@@ -1521,13 +1174,7 @@ namespace OpenMS
     {
       throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, index, peptide_.size());
     }
-    const auto& db = ModificationsDB::getInstance();
-    const ResidueModification* modindb = db->searchModification(modification);
-    if (modindb == nullptr)
-    {
-      modindb = db->addNewModification_(modification);
-    }
-    peptide_[index] = ResidueDB::getInstance()->getModifiedResidue(peptide_[index], modindb);
+    peptide_[index] = ResidueDB::getInstance()->getModifiedResidue(peptide_[index], findOrAddModification_(modification));
   }
 
   void AASequence::setModificationByDiffMonoMass(Size index, double diffMonoMass)
@@ -1574,95 +1221,32 @@ namespace OpenMS
 
   void AASequence::setNTerminalModification(const std::string& modification)
   {
-    if (modification.empty())
-    {
-      n_term_mod_ = nullptr;
-      return;
-    }
-
-    std::string residue;
-    if (modification.size() > 3 && StringUtils::hasSuffix(modification, ")"))
-    {
-      char last_char_no_parentheses = modification[modification.length()-2];
-      if (isupper(last_char_no_parentheses))
-      {
-        residue = last_char_no_parentheses;
-      }
-    }
-
-    // For strings in our most common UniMod format
-    if (!StringUtils::hasSubstring(modification, "Protein N-term"))
-    {
-      // since this method is called setNTerminalModification without further specification
-      // we have to look for both general terminus and Protein terminus.
-      // For backwards compatibility we look for the general terminus first
-      // We have to use try-catch since getModification unfortunately throws Exceptions.
-      try
-      {
-        n_term_mod_ = ModificationsDB::getInstance()
-            ->getModification(modification, residue, ResidueModification::N_TERM);
-        return; // we found a mod. return
-      }
-      catch (...) {}
-    }
-    n_term_mod_ = ModificationsDB::getInstance()->getModification(modification, residue, ResidueModification::PROTEIN_N_TERM);
+    n_term_mod_ = modification.empty() ? nullptr :
+      terminalModByName_(modification, "Protein N-term", ResidueModification::N_TERM, ResidueModification::PROTEIN_N_TERM);
   }
 
   void AASequence::setCTerminalModification(const std::string& modification)
   {
-    if (modification.empty())
-    {
-      c_term_mod_ = nullptr;
-      return;
-    }
-
-    std::string residue;
-    if (modification.size() > 3 && StringUtils::hasSuffix(modification, ")"))
-    {
-      char last_char_no_parentheses = modification[modification.length()-2];
-      if (isupper(last_char_no_parentheses))
-      {
-        residue = last_char_no_parentheses;
-      }
-    }
-
-    // For strings in our most common UniMod format
-    if (!StringUtils::hasSubstring(modification, "Protein C-term"))
-    {
-      // since this method is called setCTerminalModification without further specification
-      // we have to look for both general terminus and Protein terminus.
-      // For backwards compatibility we look for the general terminus first
-      // We have to use try-catch since getModification unfortunately throws Exceptions.
-      try
-      {
-        c_term_mod_ = ModificationsDB::getInstance()->getModification(modification, residue, ResidueModification::C_TERM);
-        return; // we found a mod. return
-      }
-      catch (...) {}
-    }
-    c_term_mod_ = ModificationsDB::getInstance()->getModification(modification, residue, ResidueModification::PROTEIN_C_TERM);
+    c_term_mod_ = modification.empty() ? nullptr :
+      terminalModByName_(modification, "Protein C-term", ResidueModification::C_TERM, ResidueModification::PROTEIN_C_TERM);
   }
 
   void AASequence::setCTerminalModification(const ResidueModification& mod)
   {
-    const ModificationsDB* mod_db = ModificationsDB::getInstance();
-    //TODO think again. Most functions here or in ModificationsDB only check for fullID
-    c_term_mod_ = mod_db->searchModification(mod);
-    if (c_term_mod_ == nullptr)
-    {
-      c_term_mod_ = mod_db->addNewModification_(mod);
-    }
+    c_term_mod_ = findOrAddModification_(mod);
   }
 
   void AASequence::setNTerminalModification(const ResidueModification& mod)
   {
+    n_term_mod_ = findOrAddModification_(mod);
+  }
+
+  const ResidueModification* AASequence::findOrAddModification_(const ResidueModification& mod)
+  {
     const ModificationsDB* mod_db = ModificationsDB::getInstance();
     //TODO think again. Most functions here or in ModificationsDB only check for fullID
-    n_term_mod_ = mod_db->searchModification(mod);
-    if (n_term_mod_ == nullptr)
-    {
-      n_term_mod_ = mod_db->addNewModification_(mod);
-    }
+    const ResidueModification* modindb = mod_db->searchModification(mod);
+    return modindb != nullptr ? modindb : mod_db->addNewModification_(mod);
   }
 
   void AASequence::setCTerminalModification(const ResidueModification* modification)
@@ -1677,62 +1261,14 @@ namespace OpenMS
 
   void AASequence::setCTerminalModificationByDiffMonoMass(double diffMonoMass, bool protein_term)
   {
-    // since this method is called setCTerminalModification without further specification
-    // we have to look for both general terminus and Protein terminus.
-    // For backwards compatibility we look for the general terminus first
-    ResidueModification::TermSpecificity term = protein_term ? ResidueModification::PROTEIN_C_TERM : ResidueModification::C_TERM;
-    double tol = 0.002;
-    const ModificationsDB* mod_db = ModificationsDB::getInstance();
-    bool multimatch = false;
-    // quickly check for user-defined modification added by createUnknownFromMassString (e.g. M[+12321])
-    std::string diffMonoMassStr = ResidueModification::getDiffMonoMassWithBracket(diffMonoMass);
-    // TODO make a distinction in the FullID about protein vs peptide term??
-    c_term_mod_ = mod_db->searchModificationsFast(".c"+diffMonoMassStr, multimatch);
-    std::string residue;
-    if (c_term_mod_ == nullptr)
-    {
-        c_term_mod_ = ModificationsDB::getInstance()
-          ->getBestModificationByDiffMonoMass(diffMonoMass, tol, residue, term);
-    }
-    if (c_term_mod_ == nullptr)
-    {
-
-      OPENMS_LOG_WARN << "Modification with monoisotopic mass diff. of " << diffMonoMassStr << " not found in databases with tolerance " << tol << ". Adding unknown modification.\n";
-      c_term_mod_ = ResidueModification::createUnknownFromMassString(ResidueModification::getDiffMonoMassString(diffMonoMass),
-                                                                        diffMonoMass,
-                                                                        true,
-                                                                        term);
-    }
+    c_term_mod_ = terminalModByDiffMonoMass_(diffMonoMass, ".c",
+      protein_term ? ResidueModification::PROTEIN_C_TERM : ResidueModification::C_TERM);
   }
 
   void AASequence::setNTerminalModificationByDiffMonoMass(double diffMonoMass, bool protein_term)
   {
-    // since this method is called setNTerminalModification without further specification
-    // we have to look for both general terminus and Protein terminus.
-    // For backwards compatibility we look for the general terminus first
-    ResidueModification::TermSpecificity term = protein_term ? ResidueModification::PROTEIN_N_TERM : ResidueModification::N_TERM;
-    double tol = 0.002;
-    const ModificationsDB* mod_db = ModificationsDB::getInstance();
-    bool multimatch = false;
-    // quickly check for user-defined modification added by createUnknownFromMassString (e.g. M[+12321])
-    std::string diffMonoMassStr = ResidueModification::getDiffMonoMassWithBracket(diffMonoMass);
-    // TODO make a distinction in the FullID about protein vs peptide term??
-    n_term_mod_ = mod_db->searchModificationsFast(".n"+diffMonoMassStr, multimatch);
-    std::string residue;
-    if (n_term_mod_ == nullptr)
-    {
-        n_term_mod_ = ModificationsDB::getInstance()
-          ->getBestModificationByDiffMonoMass(diffMonoMass, tol, residue, term);
-    }
-    if (n_term_mod_ == nullptr)
-    {
-
-      OPENMS_LOG_WARN << "Modification with monoisotopic mass diff. of " << diffMonoMassStr << " not found in databases with tolerance " << tol << ". Adding unknown modification.\n";
-      n_term_mod_ = ResidueModification::createUnknownFromMassString(ResidueModification::getDiffMonoMassString(diffMonoMass),
-                                                                        diffMonoMass,
-                                                                        true,
-                                                                        term);
-    }
+    n_term_mod_ = terminalModByDiffMonoMass_(diffMonoMass, ".n",
+      protein_term ? ResidueModification::PROTEIN_N_TERM : ResidueModification::N_TERM);
   }
 
   const std::string& AASequence::getNTerminalModificationName() const

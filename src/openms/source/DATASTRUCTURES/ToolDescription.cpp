@@ -9,8 +9,6 @@
 #include <OpenMS/DATASTRUCTURES/ToolDescription.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
-using namespace std;
-
 namespace OpenMS
 {
 
@@ -25,28 +23,14 @@ namespace OpenMS
     }
 
     ToolDescriptionInternal::ToolDescriptionInternal(const std::string& p_name, const StringList& p_types) :
-      
-      name(p_name),
-      category(),
-      types(p_types)
+      ToolDescriptionInternal(p_name, std::string(), p_types)
     {
     }
 
-    bool ToolDescriptionInternal::operator==(const ToolDescriptionInternal& rhs) const
-    {
-      if (this == &rhs)
-        return true;
-
-      return name == rhs.name
-             && category == rhs.category
-             && types == rhs.types;
-    }
+    bool ToolDescriptionInternal::operator==(const ToolDescriptionInternal& rhs) const = default;
 
     bool ToolDescriptionInternal::operator<(const ToolDescriptionInternal& rhs) const
     {
-      if (this == &rhs)
-        return false;
-
       return name + "." + ListUtils::concatenate(types, ",") < rhs.name + "." + ListUtils::concatenate(rhs.types, ",");
     }
     

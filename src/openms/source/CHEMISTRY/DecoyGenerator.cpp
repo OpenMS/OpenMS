@@ -21,6 +21,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 using namespace OpenMS;
 
@@ -35,7 +36,7 @@ namespace
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         "RNA decoy generation requires a non-negative budget and an identity target in [0,1].");
     }
-    if (rnase == "unspecific cleavage")
+    if (rnase == EnzymaticDigestion::UnspecificCleavage)
     {
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         "Unspecific RNase products overlap and cannot define a parent-preserving decoy.");
@@ -65,7 +66,7 @@ namespace
       fixed.front() = keep_five;
       fixed.back() = keep_three;
     }
-    if (rnase != "no cleavage" && !rna.empty())
+    if (rnase != EnzymaticDigestion::NoCleavage && !rna.empty())
     {
       const auto* enzyme = RNaseDB::getInstance()->getEnzyme(rnase);
       StringList after, before;
@@ -203,25 +204,17 @@ AASequence DecoyGenerator::reversePeptides(const AASequence& protein, const std:
   // 'unspecific cleavage' cuts after every residue: there are no enzymatic termini to keep, and its digest is every
   // subsequence of the protein, not a partition of it. So the whole protein is reversed, as for a non-specific search.
   if (protease == EnzymaticDigestion::UnspecificCleavage) return reverseProtein(protein);
-  std::vector<AASequence> peptides;
-  ProteaseDigestion ed;
-  ed.setMissedCleavages(0); // important as we want to reverse between all cutting sites
-  ed.setEnzyme(protease);
-  ed.setSpecificity(EnzymaticDigestion::SPEC_FULL);
-  ed.digest(protein, peptides);    
+  const std::vector<AASequence> peptides = digestForDecoy_(protein, protease);
   if (peptides.empty()) return protein; // empty protein
   std::string pseudo_reversed;
-  for (int i = 0; i < static_cast<int>(peptides.size()) - 1; ++i)
+  for (Size i = 0; i < peptides.size(); ++i)
   {
     std::string s = peptides[i].toUnmodifiedString();
-    auto last = --s.end(); // don't reverse enzymatic cutting site
-    std::reverse(s.begin(), last);
+    // don't reverse the enzymatic cutting site; the last peptide of a protein has none, so it is fully reversed
+    const bool is_last = (i + 1 == peptides.size());
+    std::reverse(s.begin(), is_last ? s.end() : std::prev(s.end()));
     pseudo_reversed += s;
   }
-  // the last peptide of a protein is not an enzymatic cutting site so we do a full reverse
-  std::string s = peptides[peptides.size() - 1 ].toUnmodifiedString();
-  std::reverse(s.begin(), s.end());
-  pseudo_reversed += s;
   return AASequence::fromString(pseudo_reversed);
 }
 
@@ -229,24 +222,15 @@ AASequence DecoyGenerator::reversePeptides(const AASequence& protein, const std:
 std::vector<AASequence> DecoyGenerator::shuffle(const AASequence& protein, const std::string& protease, int decoy_factor)
 {
   OPENMS_PRECONDITION(!protein.isModified(), "Decoy generation only supports unmodified proteins.");
-  
-  ProteaseDigestion digestor;
-  digestor.setEnzyme(protease);
-  digestor.setMissedCleavages(0);  // for decoy generation disable missed cleavages
-  digestor.setSpecificity(EnzymaticDigestion::SPEC_FULL);
 
-  std::vector<AASequence> output;
-  // 'unspecific cleavage': its digest is every subsequence of the protein, not a partition of it, so the whole
-  // protein is shuffled as one sequence (as with 'no cleavage')
-  if (protease == EnzymaticDigestion::UnspecificCleavage) output.push_back(protein);
-  else digestor.digest(protein, output);
+  const std::vector<AASequence> peptides = digestForDecoy_(protein, protease);
 
   // generate decoy_factor number of complete decoy proteins
   std::vector<AASequence> decoy_proteins;
   for (int variant = 0; variant < decoy_factor; ++variant)
   {
     std::string decoy_sequence;
-    for (const auto & aas : output)
+    for (const auto & aas : peptides)
     {
       if (aas.size() <= 2)
       {
@@ -263,7 +247,7 @@ std::vector<AASequence> DecoyGenerator::shuffle(const AASequence& protein, const
     }
     decoy_proteins.push_back(AASequence::fromString(decoy_sequence));
   }
-  
+
   return decoy_proteins;
 }
 
@@ -271,27 +255,13 @@ AASequence DecoyGenerator::shufflePeptides(
         const AASequence& protein,
         const std::string& protease,
         const int max_attempts)
-{  
+{
   OPENMS_PRECONDITION(!protein.isModified(), "Decoy generation only supports unmodified proteins.");
   if (protein.empty()) return protein;
 
-  std::vector<AASequence> peptides;
-  // 'unspecific cleavage': no enzymatic termini to keep, and its digest is every subsequence of the protein, not a
-  // partition of it. So the whole protein is shuffled as one sequence, as for a non-specific search.
-  if (protease == EnzymaticDigestion::UnspecificCleavage)
-  {
-    peptides.push_back(protein);
-  }
-  else
-  {
-    ProteaseDigestion ed;
-    ed.setMissedCleavages(0); // important as we want to reverse between all cutting sites
-    ed.setEnzyme(protease);
-    ed.setSpecificity(EnzymaticDigestion::SPEC_FULL);
-    ed.digest(protein, peptides);
-  }
+  const std::vector<AASequence> peptides = digestForDecoy_(protein, protease);
   std::string protein_shuffled;
-  for (int i = 0; i < static_cast<int>(peptides.size()) - 1; ++i)
+  for (Size i = 0; i < peptides.size(); ++i)
   {
     const std::string peptide_string = peptides[i].toUnmodifiedString();
 
@@ -308,23 +278,25 @@ AASequence DecoyGenerator::shufflePeptides(
     }
     if (cached) continue;
 
+    // The enzymatic cutting site (last AA) of a peptide stays in place; a perfect shuffle then only matches there.
+    // The last peptide of a protein has no cutting site, so it is fully shuffled and a perfect shuffle has no match.
+    const bool is_last = (i + 1 == peptides.size());
     std::string peptide_string_shuffled = peptide_string;
-    auto last = --peptide_string_shuffled.end();
+    const auto shuffle_end = is_last ? peptide_string_shuffled.end() : std::prev(peptide_string_shuffled.end());
+    const double perfect_identity = is_last ? 0.0 : 1.0 / peptide_string_shuffled.size() + 1e-6;
     double lowest_identity(1.0);
     std::string lowest_identity_string(peptide_string_shuffled);
-    for (int i = 0; i < max_attempts; ++i) // try to find sequence with low identity
+    for (int attempt = 0; attempt < max_attempts; ++attempt) // try to find sequence with low identity
     {
-      shuffler_.portable_random_shuffle(std::begin(peptide_string_shuffled), last);
-
+      shuffler_.portable_random_shuffle(peptide_string_shuffled.begin(), shuffle_end);
       double identity = SequenceIdentity_(peptide_string_shuffled, peptide_string);
       if (identity < lowest_identity)
       {
         lowest_identity = identity;
         lowest_identity_string = peptide_string_shuffled;
-
-        if (identity <= (1.0/peptide_string_shuffled.size() + 1e-6)) 
+        if (identity <= perfect_identity)
         {
-          break; // found perfect shuffle (only 1 (=cutting site) of all AAs match)
+          break; // found perfect shuffle
         }
       }
     }
@@ -334,63 +306,34 @@ AASequence DecoyGenerator::shufflePeptides(
       td_cache_[peptide_string] = lowest_identity_string;
     }
   }
-  // the last peptide of a protein is not an enzymatic cutting site so we do a full shuffle
-  const std::string peptide_string = peptides[peptides.size() - 1 ].toUnmodifiedString();
-  bool cached(false);
-  #pragma omp critical (td_cache_)
-  {
-    auto it = td_cache_.find(peptide_string);
-    if (it != td_cache_.end())
-    {
-      protein_shuffled += it->second; // add if cached
-      cached = true;
-    }
-  }
-  if (cached) return AASequence::fromString(protein_shuffled);
-
-  std::string peptide_string_shuffled = peptide_string;
-  double lowest_identity(1.0);
-  std::string lowest_identity_string(peptide_string_shuffled);
-  for (int i = 0; i < max_attempts; ++i) // try to find sequence with low identity
-  {
-    shuffler_.portable_random_shuffle(std::begin(peptide_string_shuffled), std::end(peptide_string_shuffled));
-    double identity = SequenceIdentity_(peptide_string_shuffled, peptide_string);
-    if (identity < lowest_identity)
-    {
-      lowest_identity = identity;
-      lowest_identity_string = peptide_string_shuffled;
-      if (identity == 0)
-      {
-        break; // found best shuffle
-      }
-    }
-  }
-  protein_shuffled += lowest_identity_string;
-  #pragma omp critical (td_cache_)
-  {
-    td_cache_[peptide_string] = lowest_identity_string;
-  }
   return AASequence::fromString(protein_shuffled);
+}
+
+// static
+std::vector<AASequence> DecoyGenerator::digestForDecoy_(const AASequence& protein, const std::string& protease)
+{
+  // 'unspecific cleavage': no enzymatic termini to keep, and its digest is every subsequence of the protein, not a
+  // partition of it. So the whole protein is used as one sequence, as for a non-specific search.
+  if (protease == EnzymaticDigestion::UnspecificCleavage) return {protein};
+  ProteaseDigestion ed;
+  ed.setMissedCleavages(0); // decoys are generated between all cutting sites
+  ed.setEnzyme(protease);
+  ed.setSpecificity(EnzymaticDigestion::SPEC_FULL);
+  std::vector<AASequence> peptides;
+  ed.digest(protein, peptides);
+  return peptides;
 }
 
 // static
 double DecoyGenerator::SequenceIdentity_(const std::string& decoy, const std::string& target)
 {
-  int match = 0;
-  for (Size i = 0; i < target.size(); ++i)
+  // matching AAs, compared both forward and against the reversed decoy
+  const Size n = target.size();
+  Size match = 0, rev_match = 0;
+  for (Size i = 0; i < n; ++i)
   {
     if (target[i] == decoy[i]) { ++match; }
+    if (target[i] == decoy[n - 1 - i]) { ++rev_match; }
   }
-  double identity = (double) match / target.size();
-
-  // also compare against reverse
-  match = 0;
-  for (int i = (int)target.size() - 1; i >= 0; --i)
-  {
-    int j = (int)target.size() - 1 - i;
-    if (target[j] == decoy[i]) { ++match; }
-  }
-  double rev_identity = (double) match / target.size();
-   
-  return std::max(identity, rev_identity);
+  return (double) std::max(match, rev_match) / n;
 }

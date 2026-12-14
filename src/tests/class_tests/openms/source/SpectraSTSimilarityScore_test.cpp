@@ -264,20 +264,7 @@ START_SECTION(double dot_bias(const BinnedSpectrum &bin1, const BinnedSpectrum &
   TEST_REAL_SIMILAR(ptr->dot_bias(orthogonal_bin1, orthogonal_bin2), 0.0);
 END_SECTION
 START_SECTION(BinnedSpectrum transform(const PeakSpectrum& spec))
-  PeakSpectrum s1;
-  Peak1D peak;
-  peak.setIntensity(1);
-  peak.setMZ(0.5);
-  s1.push_back(peak);
-  peak.setIntensity(0);
-  peak.setMZ(1.5);
-  s1.push_back(peak);
-  peak.setIntensity(2);
-  peak.setMZ(2.5);
-  s1.push_back(peak);
-  peak.setIntensity(3);
-  peak.setMZ(3.5);
-  s1.push_back(peak);
+  PeakSpectrum s1{{0.5, 1}, {1.5, 0}, {2.5, 2}, {3.5, 3}};
   BinnedSpectrum bin = ptr->transform(s1);
   
   SparseVectorIteratorType iter(*bin.getBins());
