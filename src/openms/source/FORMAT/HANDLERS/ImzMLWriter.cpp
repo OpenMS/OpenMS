@@ -1387,6 +1387,11 @@ namespace
 
 } // namespace
 
+void ImzMLWriter::applyStoreOptions(MSExperiment& exp, const PeakFileOptions& options)
+{
+  applyStoreOptions_(exp, options);
+}
+
 void ImzMLWriter::store(const std::string& imzml_path,
                           const MSExperiment& exp,
                           const PeakFileOptions& options,

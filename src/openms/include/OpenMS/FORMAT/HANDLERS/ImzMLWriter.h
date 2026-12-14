@@ -81,6 +81,18 @@ namespace Internal
                       const MSExperiment& exp,
                       const PeakFileOptions& options,
                       ProgressLogger& logger);
+
+    /**
+      @brief Apply the @p PeakFileOptions spectrum and peak filters of store() to @p exp.
+
+      These are the filters that store() applies to its copy (MS level, RT, precursor m/z,
+      m/z and intensity ranges, metadata-only, sort-by-m/z). A second application does not
+      change @p exp.
+
+      @param[in,out] exp     Experiment to filter in place.
+      @param[in] options     Peak file options (filtering, sort).
+    */
+    static void applyStoreOptions(MSExperiment& exp, const PeakFileOptions& options);
   };
 
 } // namespace Internal
