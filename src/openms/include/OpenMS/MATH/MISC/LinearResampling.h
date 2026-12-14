@@ -147,8 +147,10 @@ namespace Internal
       else
       {
         // generate resampled peaks with ppm distance (not fixed)
+        // The start point is always emitted (like the absolute grid does), so the grid is never
+        // empty when end_pos <= start_pos, e.g. for a single peak; raster() needs a nonempty grid.
         double current_mz = start_pos;
-        while (current_mz < end_pos)
+        do
         {
           PeakType p;
           p.setIntensity(0);
@@ -158,6 +160,7 @@ namespace Internal
           // increment current_mz
           current_mz += current_mz * (spacing_ / 1e6);
         }
+        while (current_mz < end_pos);
       }
     }
 
