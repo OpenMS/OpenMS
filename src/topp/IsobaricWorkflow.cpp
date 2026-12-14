@@ -45,6 +45,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include <algorithm> // for std::all_of
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -162,8 +163,9 @@ using namespace std;
   (ThermoRawFileParser '-N', or @ref TOPP_FileConverter '-RawToMzML:include_noise'); a .raw file passed to @p in is
   read with them when they are needed. With @p quantification:quant_value 'sn', the consensus features carry the S/N
   instead of the intensities, and the normalization and the peptide and protein quantification use them. A spectrum
-  without S/N (e.g. without noise arrays) is then not quantified (its identifications become unassigned): S/N values
-  are never mixed with intensities. A spectrum file without any S/N is an error.
+  without S/N (e.g. without noise arrays), or with an S/N of zero in every channel, is then not quantified (its
+  identifications become unassigned): S/N values are never mixed with intensities. A spectrum file without any S/N is
+  an error.
 
   <B>Reporter ion table.</B> @p out_tsv is a tab-separated table in long format, with one row per quantified spectrum
   (consensus feature) and channel, after the filtering above. Its columns: the spectrum file, the native ID of the
@@ -284,7 +286,7 @@ protected:
     setValidFormats_("out_tsv", {"tsv"});
     registerFlag_("store_reporter_values", "Store the per-channel reporter values of 'out_tsv' (uncorrected and corrected intensity, noise, baseline, "
                   "uncorrected and corrected signal-to-noise ratio) as list meta values on the consensus features of 'out' "
-                  "(and thus in 'out_mzTab' and 'out_qpx' too). Off by default: they make large files much larger.", true);
+                  "(and thus as optional columns in 'out_mzTab'). Off by default: they make large files much larger.", true);
     registerFlag_("calculate_id_purity", "Calculate the purity of the precursor ion based on the MS1 spectrum. Only used for MS3, otherwise it is the same as the quant. precursor purity.");
     registerFlag_("count_sps_matches", "For SPS-MS3: count how many of the co-isolated MS3 precursors (SPS ions) match a b/y fragment ion of the identified peptide. The count is stored as meta value 'sps_matched_ions' on the consensus feature; a spectrum whose identifications name different peptides is not annotated. Off by default.", true);
     registerDoubleOption_("sps_fragment_mass_tolerance", "<tolerance>", 20.0, "Mass tolerance for matching MS3 SPS precursors to theoretical b/y fragment ions of the identified peptide (only used with 'count_sps_matches').", false, true);
@@ -401,11 +403,13 @@ protected:
    *            channels zero), the uncorrected ones, noise, baseline and the precursor purities
    * @param[in] quant_method the quantification method used (for channel information), e.g. TMT10plex
    * @param[in] use_sn whether the channels carry the S/N (@p quant must have it) instead of the intensities
+   * @param[in] keep_reporter_values whether to store the per-channel reporter values as meta values (for -out_tsv or
+   *            -store_reporter_values)
    * @param[in] file_idx index of the file in the input list
    */
   void inline fillConsensusFeature_(ConsensusFeature & cf, PeptideIdentificationList& peps,
    const MSExperiment& exp, Size id_spec_idx, Size quant_spec_idx, const IsobaricSpectrumQuantifier::Result& quant,
-   const std::unique_ptr<IsobaricQuantitationMethod>& quant_method, bool use_sn, Size file_idx)
+   const std::unique_ptr<IsobaricQuantitationMethod>& quant_method, bool use_sn, bool keep_reporter_values, Size file_idx)
   {
       const std::vector<double>& itys = use_sn ? quant.sn : quant.intensities;
       const double quant_purity = quant.quant_purity;
@@ -458,10 +462,14 @@ protected:
       // ...as well as additional meta information
       cf.setMetaValue("precursor_intensity", id_spec.getPrecursors()[0].getIntensity());
 
-      // the reporter values of all kinds, for -out_tsv (and -store_reporter_values); removed before writing otherwise
-      cf.setMetaValue(REPORTER_INTENSITY_UNCORRECTED, quant.uncorrected_intensities);
-      cf.setMetaValue(REPORTER_INTENSITY, quant.intensities);
-      if (!quant.sn.empty())
+      // the reporter values of all kinds, for -out_tsv (removed before writing the other outputs without
+      // -store_reporter_values); not set at all if neither is requested: they take memory for each feature
+      if (keep_reporter_values)
+      {
+        cf.setMetaValue(REPORTER_INTENSITY_UNCORRECTED, quant.uncorrected_intensities);
+        cf.setMetaValue(REPORTER_INTENSITY, quant.intensities);
+      }
+      if (keep_reporter_values && !quant.sn.empty())
       {
         cf.setMetaValue(REPORTER_NOISE, quant.noise);
         cf.setMetaValue(REPORTER_BASELINE, quant.baseline);
@@ -767,8 +775,10 @@ protected:
     const bool normalization = getParam_().getValue("quantification:normalization").toBool();
     // the channels carry the S/N instead of the intensities
     const bool use_sn = getParam_().getValue("quantification:quant_value").toString() == "sn";
+    // the per-channel reporter values are only kept on the features if they are written
+    const bool keep_reporter_values = !out_tsv.empty() || getFlag_("store_reporter_values");
     // a .raw file is read with the noise arrays only if the S/N is used or reported
-    const bool need_noise = use_sn || !out_tsv.empty() || getFlag_("store_reporter_values");
+    const bool need_noise = use_sn || keep_reporter_values;
     if (!isotope_correction)
     {
       OPENMS_LOG_WARN << "Warning: Isotope correction is disabled ('quantification:isotope_correction false'), "
@@ -1011,6 +1021,7 @@ protected:
                         << " have signal-to-noise ratios." << std::endl;
       }
 
+      Size zero_sn_spectra = 0; // with S/N, but zero in every channel
       #pragma omp parallel for
       for (int64_t spec_idx = 0; spec_idx < static_cast<int64_t>(ids_per_spectrum.size()); ++spec_idx)
       {
@@ -1042,9 +1053,16 @@ protected:
         }
         // (Status::NOT_MS2 cannot occur: the indices are those of MS2 spectra)
 
-        // S/N values are not mixed with intensities: without S/N, the spectrum is not quantified (counted above)
-        if (use_sn && quant.sn.empty())
+        // S/N values are not mixed with intensities: without S/N, the spectrum is not quantified (counted above).
+        // Neither is one whose S/N is zero in every channel (e.g. all reporters at or below the baseline): its feature
+        // would be removed with its identifications below, as one without reporter signal.
+        if (use_sn && (quant.sn.empty() || std::all_of(quant.sn.begin(), quant.sn.end(), [](double v) { return v <= 0.0; })))
         {
+          if (!quant.sn.empty())
+          {
+            #pragma omp atomic
+            ++zero_sn_spectra;
+          }
           #pragma omp critical(unassigned_pep_ids_collection)
           {
             for (auto& pep : peps) { keep_unassigned(pep); }
@@ -1085,12 +1103,19 @@ protected:
         // Like ProteomeDiscoverer, the tool reports the reporter S/N from the noise sampled by the instrument
         // ('quantification:quant_value', 'out_tsv') and, for SPS-MS3, the number of precursor windows that surround a
         // fragment of the identified peptide (opt-in 'count_sps_matches', meta value 'sps_matched_ions').
-        fillConsensusFeature_(cur_cmap[spec_idx], peps, exp, quant.id_index, quant.quant_index, quant, quant_method, use_sn, i);
+        fillConsensusFeature_(cur_cmap[spec_idx], peps, exp, quant.id_index, quant.quant_index, quant, quant_method, use_sn,
+                              keep_reporter_values, i);
         if (sps_matched_ions >= 0)
         {
           cur_cmap[spec_idx].setMetaValue("sps_matched_ions", sps_matched_ions);
           cur_cmap[spec_idx].setMetaValue("sps_precursor_count", sps_precursor_count);
         }
+      }
+      if (zero_sn_spectra > 0)
+      {
+        OPENMS_LOG_WARN << "Warning: " << zero_sn_spectra << " spectra of " << mz_file << " have a signal-to-noise ratio of zero"
+                           " in every channel (no reporter ion above the baseline). They are not quantified; their"
+                           " identifications are kept as unassigned ones." << std::endl;
       }
       // the reporter intensities are in the consensus features now: free them before the statistics are computed
       std::vector<IsobaricSpectrumQuantifier::Result>().swap(quants);
@@ -1397,9 +1422,18 @@ protected:
     prot_quantifier.annotateQuantificationsToProteins(
       protein_quants, inferred_proteins, false);
 
+    // The table is written here, while the features still carry the reporter values; if a later output fails, it is
+    // removed again (as the QPX export removes its files), so no complete-looking table is left behind.
+    struct RemoveUnlessKept
+    {
+      std::string file;
+      bool keep = false;
+      ~RemoveUnlessKept() { if (!keep && !file.empty()) { File::remove(file); } }
+    } tsv_guard;
     if (!out_tsv.empty())
     {
       writeReporterTable_(out_tsv, cmap, *quant_method);
+      tsv_guard.file = out_tsv;
     }
     if (!getFlag_("store_reporter_values"))
     {
@@ -1516,6 +1550,7 @@ protected:
                         report_not_only_best_psm_per_spectrum);
     }
 
+    tsv_guard.keep = true;
     return EXECUTION_OK;
   }
 

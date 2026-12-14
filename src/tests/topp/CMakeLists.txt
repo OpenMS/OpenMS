@@ -1507,8 +1507,9 @@ set_tests_properties("TOPP_IsobaricWorkflow_normalization_out1" PROPERTIES DEPEN
 
 # Reporter signal-to-noise ratios. TMTTenPlexMethod_noise_test.mzML is TMTTenPlexMethod_test.mzML with synthetic
 # sampled-noise arrays (MS:1002743-MS:1002745, on a grid of their own every 50 Th, noise and baseline linear in m/z)
-# in its MS2 spectra, except in scan=24219. With 'quant_value sn' the channels carry the S/N; scan=24219 has none, so
-# it is not quantified (its identification becomes unassigned) instead of mixing in its intensities. -out_tsv lists
+# in its MS2 spectra, except in scan=24219; in scan=24217 the baseline is above every reporter ion. With 'quant_value sn'
+# the channels carry the S/N; scan=24219 has none and scan=24217 has zero in every channel, so they are not quantified
+# (their identifications become unassigned) instead of mixing in intensities or losing the identification. -out_tsv lists
 # the uncorrected and corrected intensities and S/N, noise and baseline of every channel; -store_reporter_values also
 # keeps them in the consensusXML.
 add_test("TOPP_IsobaricWorkflow_sn" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex

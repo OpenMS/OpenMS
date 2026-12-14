@@ -6045,7 +6045,7 @@ ConsensusMap are needed.
         .def_rw("uncorrected_sn", &OpenMS::IsobaricSpectrumQuantifier::Result::uncorrected_sn,
             "Per channel: the signal-to-noise ratio of the uncorrected intensities; empty if the spectrum has no S/N")
         .def_rw("sn", &OpenMS::IsobaricSpectrumQuantifier::Result::sn,
-            "Per channel: the signal-to-noise ratio, isotope-corrected like intensities, zero where intensities is; empty if the spectrum has no S/N")
+            "Per channel: the signal-to-noise ratio, isotope-corrected like intensities (by its own NNLS: not proportional to them), zero for channels below min_reporter_intensity; empty if the spectrum has no S/N")
         .def_rw("quant_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::quant_purity,
             "Precursor purity of the quantification spectrum; -1: unknown")
         .def_rw("id_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::id_purity,
