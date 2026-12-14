@@ -160,6 +160,7 @@ public:
   using ProSEAlgorithm::last_run_stats_;
   using ProSEAlgorithm::scoringMaxCharge_;
   using ProSEAlgorithm::last_mod_match_tolerance_used_;
+  using ProSEAlgorithm::bestRescoredHitFirst_;
   using ProSEAlgorithm::CalibrationResult_;
   using ProSEAlgorithm::MzRecalibration_;
   using ProSEAlgorithm::OBSERVED_PRECURSOR_MZ;
@@ -7825,6 +7826,46 @@ START_SECTION(([EXTRA] a file too small for its own Percolator model gets the sc
     }
     TEST_EQUAL(with_peptide_q, 0)
   }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] bestRescoredHitFirst_: of hits tied under the new score, the one Percolator scored best))
+{
+  MetaInfoRegistry& registry = MetaInfoInterface::metaRegistry();
+  const UInt svm = registry.registerName("MS:1001492"), q = registry.registerName("MS:1001491"), pep = registry.registerName("MS:1001493");
+  // a hit with new score (q-value) @p score; with @p with_values, Percolator's SVM score, q-value and PEP
+  const auto hit = [&](const std::string& sequence, double score, bool with_values, double svm_score, double q_value, double pep_value)
+  {
+    PeptideHit h(score, 0, 2, AASequence::fromString(sequence));
+    if (with_values)
+    {
+      h.setMetaValue(svm, svm_score);
+      h.setMetaValue(q, q_value);
+      h.setMetaValue(pep, pep_value);
+    }
+    return h;
+  };
+  const auto first = [&](std::vector<PeptideHit> hits)
+  {
+    PeptideIdentification id;
+    id.setScoreType("q-value");
+    id.setHigherScoreBetter(false);
+    id.setHits(hits);
+    ProSEAlgorithm_test::bestRescoredHitFirst_(id, svm, q, pep);
+    return id.getHits()[0].getSequence().toString();
+  };
+  // the loser of target-decoy competition (not scored: -100, 1, 1) first, tied with its winner at q-value 1: the winner
+  TEST_STRING_EQUAL(first({hit("LSSERK", 1.0, true, -100.0, 1.0, 1.0), hit("WINNERK", 1.0, true, -2.0, 1.0, 0.99)}), "WINNERK")
+  // ... also when the winner's SVM score is below the placeholder's
+  TEST_STRING_EQUAL(first({hit("LSSERK", 1.0, true, -100.0, 1.0, 1.0), hit("WINNERK", 1.0, true, -150.0, 1.0, 1.0)}), "WINNERK")
+  // a hit without Percolator values (best_hit_only wrote them to the best hit only): the one with them
+  TEST_STRING_EQUAL(first({hit("ATHERK", 1.0, false, 0.0, 0.0, 0.0), hit("VESTK", 1.0, true, -3.0, 1.0, 1.0)}), "VESTK")
+  // two scored hits tied: the higher SVM score
+  TEST_STRING_EQUAL(first({hit("LAWK", 0.5, true, -1.0, 0.5, 0.9), hit("HIGHK", 0.5, true, 1.0, 0.5, 0.8)}), "HIGHK")
+  // not tied: the best new score, whatever the rest
+  TEST_STRING_EQUAL(first({hit("LSSERK", 1.0, true, -100.0, 1.0, 1.0), hit("MTTERK", 0.01, false, 0.0, 0.0, 0.0)}), "MTTERK")
+  // nothing to break: the order of the sort (stable)
+  TEST_STRING_EQUAL(first({hit("FIRSTK", 1.0, false, 0.0, 0.0, 0.0), hit("SECNDK", 1.0, false, 0.0, 0.0, 0.0)}), "FIRSTK")
 }
 END_SECTION
 
