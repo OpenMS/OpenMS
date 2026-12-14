@@ -9,10 +9,7 @@
 #pragma once
  
 #include <OpenMS/CHEMISTRY/AASequence.h>
-#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/Types.h>
-#include <functional>
-#include <sstream>
  
 namespace OpenMS
 {

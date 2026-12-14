@@ -371,8 +371,6 @@ namespace OpenMS
     */
     IsotopeDistribution calcFragmentIsotopeDist(const IsotopeDistribution& fragment_isotope_dist, const IsotopeDistribution& comp_fragment_isotope_dist, const std::set<UInt>& precursor_isotopes, const double fragment_mono_mass) const;
 
-    CoarseIsotopePatternGenerator& operator=(const CoarseIsotopePatternGenerator& iso);
-
     /// convolves the distributions @p left and @p right and stores the result in @p result
     IsotopeDistribution::ContainerType convolve(const IsotopeDistribution::ContainerType& left, const IsotopeDistribution::ContainerType& right) const;
 

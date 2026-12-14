@@ -396,6 +396,11 @@ namespace OpenMS
         {
           mod_found = false;
         }
+        // e.g. a name with "-term " but neither N-term nor C-term: no lookup was done
+        if (mod == nullptr)
+        {
+          mod_found = false;
+        }
 
         if (mod_found)
         {

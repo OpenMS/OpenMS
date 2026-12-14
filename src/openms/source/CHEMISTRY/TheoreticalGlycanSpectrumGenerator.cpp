@@ -11,6 +11,7 @@
 #include <OpenMS/CHEMISTRY/MzPAF.h>
 #include <OpenMS/CHEMISTRY/TheoreticalGlycanSpectrumGenerator.h>
 #include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <algorithm>
 #include <cctype>
@@ -135,11 +136,6 @@ namespace
     }
     return true;
   }
-
-  void sortFragments(std::vector<Fragment>& fragments)
-  {
-    std::stable_sort(fragments.begin(), fragments.end(), [](const auto& a, const auto& b) { return a.getMZ() < b.getMZ(); });
-  }
 } // namespace
 
 double TheoreticalGlycanSpectrumGenerator::Fragment::getMZ() const
@@ -256,6 +252,12 @@ std::vector<Fragment> TheoreticalGlycanSpectrumGenerator::generate_(const Compos
   };
   const std::string residue = peptide ? peptide->getResidue(site).getOneLetterCode() : "";
   const std::string site_name = peptide ? ";site=" + residue + std::to_string(site + 1) : "";
+  // Resolve residue-specific loss rules once; setOptions() has already validated their symbols.
+  std::vector<std::pair<std::string, const std::vector<EmpiricalFormula>*>> specific_losses;
+  for (const auto& [symbol, specific] : options_.specific_neutral_losses)
+  {
+    specific_losses.emplace_back(MonosaccharideDB::getInstance()->getMonosaccharideOrThrow(symbol).symbol, &specific);
+  }
 
   // Each loss is checked against the retained material, not the precursor glycan.
   auto emit = [&](Fragment fragment, const Components& retained, const EmpiricalFormula& formula, double mass, bool losses, bool attach = true) {
@@ -270,11 +272,10 @@ std::vector<Fragment> TheoreticalGlycanSpectrumGenerator::generate_(const Compos
     if (losses)
     {
       loss_formulas.insert(options_.neutral_losses.begin(), options_.neutral_losses.end());
-      for (const auto& [symbol, specific] : options_.specific_neutral_losses)
+      for (const auto& [canonical, specific] : specific_losses)
       {
-        const auto& canonical = MonosaccharideDB::getInstance()->getMonosaccharideOrThrow(symbol).symbol;
         const auto it = retained.find(canonical);
-        if (it != retained.end() && it->second.count > 0) { loss_formulas.insert(specific.begin(), specific.end()); }
+        if (it != retained.end() && it->second.count > 0) { loss_formulas.insert(specific->begin(), specific->end()); }
       }
     }
     const bool diagnostic = fragment.ion_type == IonType::DIAGNOSTIC;
@@ -429,12 +430,7 @@ std::vector<Fragment> TheoreticalGlycanSpectrumGenerator::generate_(const Compos
                 if (included[i]) { kept.components.emplace_back(nodes[i].monosaccharide, 1); }
               }
               const auto retained = normalize(kept);
-              std::string cut_names;
-              for (Size cut : cuts)
-              {
-                cut_names += (cut_names.empty() ? "" : ",") + std::to_string(cut);
-              }
-              const auto label = "tree:root=" + std::to_string(root) + ";cuts=" + cut_names + ";retained=" + nameOf(retained);
+              const auto label = "tree:root=" + std::to_string(root) + ";cuts=" + ListUtils::concatenate(cuts, ",") + ";retained=" + nameOf(retained);
               if (cuts.size() < options_.max_cleavages && (cuts.empty() || options_.add_internal_fragments))
               {
                 series(retained, false, label, root, cuts);
@@ -498,15 +494,16 @@ std::vector<Fragment> TheoreticalGlycanSpectrumGenerator::generate_(const Compos
         if (! isSubset(normalized, all)) { invalid("Peptide glycan stub exceeds the attached composition"); }
         retained_forms.push_back(normalized);
       }
+      const std::vector<Components> unglycosylated(1);
+      const bool prefix = series == 'b' || series == 'c';
       for (Size ordinal = 1; ordinal < peptide->size(); ++ordinal)
       {
         visit();
-        const bool prefix = series == 'b' || series == 'c';
         const auto part = prefix ? peptide->getPrefix(ordinal) : peptide->getSuffix(ordinal);
         const auto part_formula = part.getFormula(type);
         const double part_mass = part.getMonoWeight(type);
         const bool contains_site = prefix ? site < ordinal : site >= peptide->size() - ordinal;
-        const auto forms = contains_site ? retained_forms : std::vector<Components> {{}};
+        const auto& forms = contains_site ? retained_forms : unglycosylated;
         for (const auto& retained : forms)
         {
           Fragment fragment;
@@ -519,7 +516,7 @@ std::vector<Fragment> TheoreticalGlycanSpectrumGenerator::generate_(const Compos
       }
     }
   }
-  sortFragments(result);
+  std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.getMZ() < b.getMZ(); });
   return result;
 }
 
