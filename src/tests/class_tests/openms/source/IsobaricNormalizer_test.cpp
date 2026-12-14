@@ -18,6 +18,12 @@
 
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <vector>
+
 using namespace OpenMS;
 using namespace std;
 
@@ -184,7 +190,7 @@ START_SECTION([EXTRA] void normalize(ConsensusMap &consensus_map) with a referen
 {
   // Without signal in the reference channel, the ratio of every other channel is the stand-in for x/0
   // (the largest float). Dividing by that turned all intensities into (almost) 0, without a warning.
-  // The channels are now left as they are (the reference channel is set to 1, as always).
+  // The channels are now left as they are, the reference channel too (it was set to 1 before).
   const Size ref_map = 0; // channel 114, the default reference of iTRAQ 4-plex
   ConsensusMap cm_in;
   ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricNormalizer.consensusXML"), cm_in);
@@ -212,12 +218,87 @@ START_SECTION([EXTRA] void normalize(ConsensusMap &consensus_map) with a referen
     {
       if (it->getMapIndex() == ref_map)
       {
-        TEST_EQUAL(it_normalized->getIntensity(), 1)
+        TEST_EQUAL(it_normalized->getIntensity(), 0)
       }
       else
       {
         TEST_REAL_SIMILAR(it_normalized->getIntensity(), it->getIntensity())
       }
+    }
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] void normalize(ConsensusMap &consensus_map): every channel divided by its median ratio to the reference channel)
+{
+  // The reference channel keeps its intensities (it was set to 1, off the scale of the other channels); every other
+  // channel is divided by the median of its ratios to the reference channel (recomputed here; without signal in the
+  // reference channel, a channel with signal has an infinite ratio, and one without has none).
+  const Size ref_map = 0; // channel 114, the default reference of iTRAQ 4-plex
+  ConsensusMap cm_in;
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricNormalizer.consensusXML"), cm_in);
+  std::map<Size, std::vector<double>> ratios;
+  for (const ConsensusFeature& cf : cm_in)
+  {
+    double ref = 0;
+    for (const FeatureHandle& handle : cf) { if (handle.getMapIndex() == ref_map) { ref = handle.getIntensity(); } }
+    for (const FeatureHandle& handle : cf)
+    {
+      if (ref > 0) { ratios[handle.getMapIndex()].push_back(handle.getIntensity() / ref); }
+      else if (handle.getIntensity() > 0) { ratios[handle.getMapIndex()].push_back(std::numeric_limits<double>::infinity()); }
+    }
+  }
+  std::map<Size, double> factors;
+  for (auto& [map, values] : ratios)
+  {
+    std::sort(values.begin(), values.end());
+    factors[map] = values[values.size() / 2];
+    // no usable median ratio: the channel is left as it is
+    if (factors[map] == 0 || std::isinf(factors[map])) { factors[map] = 1.0; }
+  }
+  TEST_REAL_SIMILAR(factors[ref_map], 1.0)
+
+  ConsensusMap cm_normalized = cm_in;
+  IsobaricNormalizer(&quant_meth).normalize(cm_normalized);
+  for (Size i = 0; i < cm_in.size(); ++i)
+  {
+    auto it_normalized = cm_normalized[i].begin();
+    for (auto it = cm_in[i].begin(); it != cm_in[i].end(); ++it, ++it_normalized)
+    {
+      TEST_REAL_SIMILAR(it_normalized->getIntensity(), it->getIntensity() / factors[it->getMapIndex()])
+    }
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] void normalize(ConsensusMap &consensus_map): intensities that are zero up to rounding)
+{
+  // The isotope correction (NNLS) leaves remainders such as 1e-13 instead of 0. In most features here, the reference
+  // channel (map 0) is such a remainder, and so is channel map 3. As ratios, they gave about 1e17 and 1e-17: the
+  // median picked them, and the channels were divided by them. Counted as zero, they leave both channels without a
+  // usable median ratio, so the channels are left as they are.
+  ConsensusMap cm_in;
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricNormalizer.consensusXML"), cm_in);
+  for (Size i = 0; i < cm_in.size(); ++i)
+  {
+    ConsensusFeature& cf = cm_in[i];
+    ConsensusFeature::HandleSetType handles = cf.getFeatures();
+    cf.clear();
+    for (FeatureHandle handle : handles)
+    {
+      if (handle.getMapIndex() == 0 && i % 4 != 0) { handle.setIntensity(4.3e-13); }
+      if (handle.getMapIndex() == 3) { handle.setIntensity(5.9e-16); }
+      cf.insert(handle);
+    }
+  }
+  ConsensusMap cm_normalized = cm_in;
+  IsobaricNormalizer(&quant_meth).normalize(cm_normalized);
+  for (Size i = 0; i < cm_in.size(); ++i)
+  {
+    auto it_normalized = cm_normalized[i].begin();
+    for (auto it = cm_in[i].begin(); it != cm_in[i].end(); ++it, ++it_normalized)
+    {
+      TEST_REAL_SIMILAR(it_normalized->getIntensity(), it->getIntensity())
     }
   }
 }

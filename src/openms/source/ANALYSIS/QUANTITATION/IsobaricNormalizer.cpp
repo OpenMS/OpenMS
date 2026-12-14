@@ -12,6 +12,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 
+#include <algorithm>
 #include <map>
 
 namespace OpenMS
@@ -79,15 +80,25 @@ namespace OpenMS
     }
   }
 
-  void IsobaricNormalizer::collectRatios_(const ConsensusFeature& cf, const Peak2D::IntensityType& ref_intensity)
+  void IsobaricNormalizer::collectRatios_(const ConsensusFeature& cf, const Peak2D::IntensityType& ref_intensity_in)
   {
+    // An intensity that is zero up to rounding counts as zero: the isotope correction (NNLS) leaves remainders such as
+    // 1e-13 next to intensities of 1e4. Divided by such a reference, a channel got a ratio of about 1e17; with few
+    // features, the median picked it and the whole channel was divided by it (and likewise the other way round).
+    Peak2D::IntensityType max_intensity = 0;
+    for (const FeatureHandle& handle : cf) { max_intensity = std::max(max_intensity, handle.getIntensity()); }
+    const Peak2D::IntensityType negligible = max_intensity * 1e-9;
+    const auto cleaned = [negligible](Peak2D::IntensityType intensity) { return intensity <= negligible ? 0 : intensity; };
+    const Peak2D::IntensityType ref_intensity = cleaned(ref_intensity_in);
+
     for (ConsensusFeature::HandleSetType::const_iterator it_elements = cf.begin();
          it_elements != cf.end();
          ++it_elements)
     {
+      const Peak2D::IntensityType intensity = cleaned(it_elements->getIntensity());
       if (ref_intensity == 0) //avoid nan's and inf's
       {
-        if (it_elements->getIntensity() == 0) // 0/0 will give 'nan'
+        if (intensity == 0) // 0/0 will give 'nan'
         {
           //so leave it out completely (there is no information to be gained)
         }
@@ -98,7 +109,7 @@ namespace OpenMS
       }
       else // everything seems fine
       {
-        peptide_ratios_[map_to_vec_index_[it_elements->getMapIndex()]].push_back(it_elements->getIntensity() / ref_intensity);
+        peptide_ratios_[map_to_vec_index_[it_elements->getMapIndex()]].push_back(intensity / ref_intensity);
       }
 
       // control
@@ -222,20 +233,15 @@ namespace OpenMS
         continue;
       }
 
-      // now adjust the ratios, in place: the intensity does not take part in the order of the handles, and
-      // copying the whole feature (with its peptide identifications) would be expensive
+      // now adjust the intensities, in place: the intensity does not take part in the order of the handles, and
+      // copying the whole feature (with its peptide identifications) would be expensive. Every channel is divided by
+      // its median ratio to the reference channel, which puts it on the scale of the reference channel; the reference
+      // channel itself (median ratio 1) keeps its intensity. It was set to 1 before, off the scale of the others.
       for (ConsensusFeature::HandleSetType::iterator it_elements = consensus_map[i].begin();
            it_elements != consensus_map[i].end();
            ++it_elements)
       {
-        if (it_elements == ref_it)
-        {
-          it_elements->asMutable().setIntensity(1);
-        }
-        else // divide current intensity by normalization factor (which was stored at position 0)
-        {
-          it_elements->asMutable().setIntensity(it_elements->getIntensity() / normalization_factors[map_to_vec_index_[it_elements->getMapIndex()]]);
-        }
+        it_elements->asMutable().setIntensity(it_elements->getIntensity() / normalization_factors[map_to_vec_index_[it_elements->getMapIndex()]]);
       }
     } // ! adjust ratios
   }

@@ -39,6 +39,12 @@ public:
     /**
       @brief Normalizes the intensity ratios in the given input map (using median).
 
+      Each channel is divided by the median of its ratios to the reference channel over all features that have the
+      reference channel. That puts every channel on the scale of the reference channel, which keeps its intensities
+      (its median ratio is 1). A channel without a usable median ratio (no signal in it or in the reference channel in
+      most features) is left as it is. Intensities that are zero up to rounding (at most 1e-9 times the highest one of
+      the feature, e.g. remainders of the isotope correction) count as zero in the ratios.
+
       @param[in] consensus_map The map to normalize.
     */
     void normalize(ConsensusMap& consensus_map);

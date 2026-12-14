@@ -1476,8 +1476,9 @@ add_test("TOPP_IsobaricWorkflow_shared_peptide_requantified_out1" ${DIFF} -white
 set_tests_properties("TOPP_IsobaricWorkflow_shared_peptide_requantified_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_shared_peptide_requantified")
 
 # Same run as TOPP_IsobaricWorkflow_1 without isotope correction, so the channels carry the reporter
-# intensities as extracted, and with normalization to the reference channel (126), which then has
-# intensity 1 in every feature. The tool used to ignore both settings of the 'quantification' section.
+# intensities as extracted, and with normalization to the reference channel (126): every channel is divided by its
+# median ratio to it, and the reference channel keeps its intensities (it was set to 1 in every feature before, off
+# the scale of the other channels). The tool used to ignore both settings of the 'quantification' section.
 add_test("TOPP_IsobaricWorkflow_no_isotope_correction" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
   -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
   -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
