@@ -972,7 +972,31 @@ START_SECTION(([EXTRA] Writer: records of scan() written run by run give the sto
   }
   ID loaded;
   Native::load(written, loaded);
-  TEST_TRUE(loaded == fixture.data)
+  // DataValue never compares NaN as equal, so the NaN metadata of the fixture is compared bit by bit, and the
+  // datasets without it by value.
+  Size checked = 0;
+  for (const auto& source : loaded.getRun("search-one").getSources())
+    for (const auto& query : source.identifications)
+      for (const auto& match : query.getMatches())
+      {
+        ++checked;
+        TEST_EQUAL(std::bit_cast<UInt64>(static_cast<double>(match.getMetaValue("nan"))), UInt64 {0x7ff8000000000031})
+        const auto values = match.getMetaValue("double-list").toDoubleList();
+        TEST_EQUAL(values.size(), 4)
+        TEST_EQUAL(std::bit_cast<UInt64>(values[1]), UInt64 {0x8000000000000000})
+        TEST_EQUAL(std::bit_cast<UInt64>(values[2]), UInt64 {0x7ff8000000000042})
+        TEST_EQUAL(match.getMetaValue("double-list").getUnit(), 1000001)
+      }
+  TEST_EQUAL(checked, 3)
+  const auto withoutNaN = [](ID data) {
+    for (const auto* identifier : {"search-one", "empty-compounds"})
+      data.getRun(identifier).transformMatches([](ID::MatchData& match) {
+        match.removeMetaValue("nan");
+        match.removeMetaValue("double-list");
+      });
+    return data;
+  };
+  TEST_TRUE(withoutNaN(loaded) == withoutNaN(fixture.data))
   fs::remove_all(stored);
   fs::remove_all(written);
 }
