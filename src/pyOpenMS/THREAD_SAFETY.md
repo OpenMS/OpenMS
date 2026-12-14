@@ -19,14 +19,16 @@ In particular, an Arrow table or Python buffer that aliases OpenMS storage is sh
 
 ## GIL-releasing binding inventory
 
-The current bindings contain 85 GIL-releasing sites: 83 `nb::gil_scoped_release` scopes and two `nb::call_guard<nb::gil_scoped_release>()` (`BedRModFile.store()` and `ThermoRawFile.load()`). Nine of them are only compiled in builds with Thermo RAW support and two only in builds with Bruker timsTOF (opentims) support. Recount with `grep -o gil_scoped_release src/pyOpenMS/bindings/*.cpp | sort | uniq -c`. This is an implementation inventory, not an endorsement of calling the listed operations concurrently.
+The current bindings contain 93 GIL-releasing sites: 83 `nb::gil_scoped_release` scopes and ten `nb::call_guard<nb::gil_scoped_release>()` (`BedRModFile.store()`, `ThermoRawFile.load()`, `S3InputSource.finalize()`, `SciexWiffFile.load()`, `IdentificationDataFile.inspect()` and the five methods of `IdentificationDataFile.Writer`). Nine of them are only compiled in builds with Thermo RAW support and six only in builds with Bruker timsTOF (opentims) support. Recount with `grep -o gil_scoped_release src/pyOpenMS/bindings/*.cpp src/pyOpenMS/bindings/*.h | sort | uniq -c`. This is an implementation inventory, not an endorsement of calling the listed operations concurrently.
 
 | Binding source | Calls | Covered operations |
 | --- | ---: | --- |
-| `bindings/arrow_zerocopy.cpp` | 18 | Arrow import/export, including experimental zero-copy paths, and the match table and patches of identification data (`IdentificationData.to_arrow()`, `apply_patch()`) |
+| `bindings/arrow_zerocopy.cpp` | 5 | Arrow table export and import (one shared site each), and for identification data the match table and patches (`IdentificationData.to_arrow()`, `apply_patch()`), the match stream of a native bundle (`IdentificationDataFile.match_stream()`) and subsets of a bundle by keys (`IdentificationDataFile.filter_by_keys()`) |
 | `bindings/bind_experiment.cpp` | 2 | `MSExperiment.sortSpectra()` and `sortChromatograms()` |
-| `bindings/bind_format.cpp` | 29 | bedRMod file I/O; `ThermoRawFile.load()`/`transform()` and `OnDiscThermoRawExperiment` access (only in builds with Thermo RAW support); `BrukerTimsFile.transform()` (only in builds with opentims support); FileHandler (including `loadIdentificationData()`/`storeIdentificationData()`), imzML, and indexed mzML load/store/validation operations |
+| `bindings/bind_format.cpp` | 36 | bedRMod file I/O; `ThermoRawFile.load()`/`transform()` and `OnDiscThermoRawExperiment` access (only in builds with Thermo RAW support); `BrukerTimsFile.transform()` and `BrukerTimsImagingFile` loading (only in builds with opentims support); `S3InputSource.finalize()`; `SciexWiffFile.load()`/`transform()`; FileHandler (including `loadIdentificationData()`/`storeIdentificationData()`), imzML, and indexed mzML load/store/validation operations |
+| `bindings/bind_identification_data.h` (compiled into `bind_metadata.cpp`) | 10 | `IdentificationDataFile.store()`, `load()`, `loadRun()` and `inspect()`, and `IdentificationDataFile.Writer` (`beginRun()`, `add()`, `endRun()`, `addInferenceResult()`, `close()`) |
 | `bindings/bind_misc.cpp` | 36 | File I/O, including the streaming `MzMLFile.transform()` and `MzXMLFile.transform()`, and long-running feature-finding, multiplet resolution (`MultiplexResolverAlgorithm.resolve()`), deconvolution, indexing, search, and transition-list filtering operations |
+| `bindings/bind_ml.cpp` | 4 | PeptDeep predictions (`predictSpectra()`, `predictMS2()`, `predictRT()`, `predictCCS()`) |
 
 **Note:** one `bind_misc.cpp` site (`TransitionListEvidenceFilter.filter`) additionally parallelizes internally via a `threads` argument; the active SWATH maps and their spectra, plus derived `candidates`/`precursor_index`, are read by multiple worker threads during the threaded scan. `transition_exp` is read before that phase to build `candidates`.
 
