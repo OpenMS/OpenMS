@@ -26,9 +26,6 @@ namespace OpenMS
         This class fits a Gaussian distribution to a number of data points.
         The results as well as the initial guess are specified using the struct GaussFitResult.
 
-        The complete Gaussian formula with the fitted parameters can be transformed into a
-        gnuplot formula using getGnuplotFormula after fitting.
-
         @ingroup Math
     */
     class OPENMS_DLLAPI GaussFitter
@@ -71,9 +68,6 @@ public:
           or after fitting.
         */
         double log_eval_no_normalize(double x) const;
-
-      private:
-        double halflogtwopi = 0.5*log(2.0*Constants::PI);
       };
 
       /// Constructor
@@ -81,6 +75,9 @@ public:
 
       /// Destructor
       virtual ~GaussFitter();
+
+      GaussFitter(const GaussFitter&) = delete;
+      GaussFitter& operator=(const GaussFitter&) = delete;
 
       /// sets the initial parameters used by the fit method as initial guess for the Gaussian
       void setInitialParameters(const GaussFitResult& result);
@@ -107,13 +104,6 @@ public:
 protected:
 
       GaussFitResult init_param_;
-
-private:
-     /// Copy constructor (not implemented)
-      GaussFitter(const GaussFitter & rhs);
-
-      /// Assignment operator (not implemented)
-      GaussFitter & operator=(const GaussFitter & rhs);
     };
   }
 }
