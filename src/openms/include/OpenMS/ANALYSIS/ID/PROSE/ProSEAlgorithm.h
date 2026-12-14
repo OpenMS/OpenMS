@@ -2262,6 +2262,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// postProcessHits_()); changes nothing if no spectrum has more.
     static void keepTopHits_(PeptideIdentificationList& peptide_ids, Size n);
 
+    /// Helper: sorts the hits of @p pid by their (new) score and puts Percolator's best hit first among those tied with
+    /// the first: one with Percolator scores, a scored one before one Percolator did not score (SVM score -100, q-value
+    /// and PEP 1, e.g. the loser of target-decoy competition), then the highest SVM score. The indices are those of
+    /// MS:1001492, MS:1001491 and MS:1001493 in the meta registry (looked up once by the caller: that takes a lock).
+    static void bestRescoredHitFirst_(PeptideIdentification& pid, UInt svm_index, UInt q_index, UInt pep_index);
+
     /// Helper: the PSM-level FDR of one search run, the last step of every search path. With
     /// 'rescore' on, rescores the PSMs with Percolator first (rescoreWithPercolator()). Then applies
     /// FDR:PSM to Percolator's q-values, or to target-decoy q-values of the search engine scores

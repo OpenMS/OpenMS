@@ -129,11 +129,10 @@ namespace OpenMS
       @note Target-Decoy Competition (enabled by default via
             `post_processing_tdc`) deduplicates PSMs by (scan, expMass).
             Rows that lose competition are dropped from the internal score
-            set and returned with `score = 0.0`, `q_value = 1.0`,
-            `pep = 1.0`. To distinguish a TDC-eliminated row from a row
-            that genuinely scored zero, either disable TDC or populate
-            scan_numbers / exp_masses so that the deduplication key is
-            informative.
+            set and returned as not scored: `score = -100.0`, `q_value = 1.0`,
+            `pep = 1.0` (as the executable path gives PSMs missing from
+            Percolator's output). Populate scan_numbers / exp_masses so that
+            the deduplication key is informative, or disable TDC.
 
       @throws Exception::InvalidValue if sanity checks fail (too few decoys, no
               discriminative feature, malformed input dimensions).
@@ -164,7 +163,9 @@ namespace OpenMS
       feature are not rescored (see buildPSMRescoreInput()). Like PSMs missing from the
       executable's output, they get q-value = PEP = 1 and SVM score = -100 (meta values and main
       score), so that they rank last under the new score type; their original score is kept as
-      a meta value as well.
+      a meta value as well. So does a hit that lost the target-decoy competition of its spectrum
+      (Percolator parameter 'post_processing_tdc'); under q-value or PEP it can tie with the
+      winner (at 1), which has the higher SVM score.
 
       @param[in,out] peptide_ids  Target and decoy PSMs (annotated with 'target_decoy' and peptide evidences)
       @param[in] feature_set      PIN feature columns, e.g. PercolatorInfile::getStandardFeatureSet()
@@ -174,9 +175,13 @@ namespace OpenMS
       @param[in] max_charge       Highest charge of the charge{N} one-hot features
       @param[in] score_type       New main score: "q-value", "pep" or "svm"
       @param[in] best_hit_only    For callers that keep only the best hit of each identification: the meta values
-                                  above (the original score, the Percolator scores) are written only to the hit that
-                                  PeptideIdentification::sort() puts first under the new score; the others get only
-                                  their new main score. (Identifications with a NaN score: all hits, as without.)
+                                  above (the original score, the Percolator scores) are written only to the best hit:
+                                  the one with the best new score, of tied ones a scored one before one Percolator did
+                                  not score (e.g. the loser of the target-decoy competition), then the one with the
+                                  highest SVM score, else the first, as PeptideIdentification::sort() keeps it. The
+                                  others get only their new main score (Percolator scores of an earlier rescoring are
+                                  removed from them).
+                                  (Identifications with a NaN score: all hits, as without.)
 
       @return The number of rescored hits
 
@@ -475,8 +480,8 @@ namespace OpenMS
 
       Target-Decoy Competition (enabled by default via `post_processing_tdc`)
       deduplicates rows by (scan, expMass). Rows that lose competition are
-      returned with the defaults `score = 0.0`, `q_value = 1.0`,
-      `pep = 1.0`. See the rescore(RescoreInput) note for mitigation.
+      returned as not scored: `score = -100.0`, `q_value = 1.0`, `pep = 1.0`.
+      See the rescore(RescoreInput) note.
 
       @param input Scoring data. Target/decoy labels required for q-value
                    and PEP computation. feature_names must be populated.
