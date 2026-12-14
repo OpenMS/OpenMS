@@ -73,35 +73,22 @@ void unmap_block(void* p, int64_t bytes)
 #endif
 }
 
-#if defined(MZPEAK_HUGE_PAGES) && defined(MREMAP_MAYMOVE) && defined(MREMAP_FIXED)
+#if defined(MZPEAK_HUGE_PAGES) && defined(MREMAP_MAYMOVE)
 #define MZPEAK_REMAP 1
 /// A block of its own mapping, @p p of @p old_bytes, as one of @p new_bytes:
-/// shrunk in place, or grown by moving its pages to a fresh 2 MB-aligned place
-/// (the kernel moves the page tables; nothing is copied or faulted in again,
-/// and the moved mapping keeps its huge-page advice).  Null when the kernel
-/// refuses; the block is then unchanged.
+/// shrunk in place, or grown by letting the kernel move its pages where it
+/// likes (the page tables move; nothing is copied or faulted in again, and
+/// the moved mapping keeps its huge-page advice; only the 2 MB start alignment
+/// of map_block() may be lost).  Null when the kernel refuses; the block is
+/// then unchanged.  No fixed destination: with MREMAP_FIXED the kernel unmaps
+/// the destination first, so a late failure (ENOMEM from RLIMIT_DATA, strict
+/// overcommit or a memcg limit) would leave a hole another thread may map
+/// before this one could clean it up.
 uint8_t* remap_block(uint8_t* p, int64_t old_bytes, int64_t new_bytes)
 {
-  if (new_bytes <= old_bytes) {
-    void* q = mremap(p, static_cast<size_t>(old_bytes), static_cast<size_t>(new_bytes), 0);
-    return q == MAP_FAILED ? nullptr : static_cast<uint8_t*>(q);
-  }
-  // Reserve an aligned place as map_block() does, then move the block onto it.
-  const auto huge = static_cast<size_t>(DecodePool::kHugePage);
-  const auto len = static_cast<size_t>(new_bytes);
-  void* raw = mmap(nullptr, len + huge, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-  if (raw == MAP_FAILED) return nullptr;
-  const auto base = reinterpret_cast<uintptr_t>(raw);
-  const uintptr_t aligned = (base + huge - 1) & ~(huge - 1);
-  if (aligned > base) munmap(raw, aligned - base);
-  munmap(reinterpret_cast<void*>(aligned + len), base + huge - aligned);
-  void* q = mremap(p, static_cast<size_t>(old_bytes), len, MREMAP_MAYMOVE | MREMAP_FIXED,
-                   reinterpret_cast<void*>(aligned));
-  if (q == MAP_FAILED) {
-    munmap(reinterpret_cast<void*>(aligned), len);
-    return nullptr;
-  }
-  return static_cast<uint8_t*>(q);
+  void* q = mremap(p, static_cast<size_t>(old_bytes), static_cast<size_t>(new_bytes),
+                   new_bytes <= old_bytes ? 0 : MREMAP_MAYMOVE);
+  return q == MAP_FAILED ? nullptr : static_cast<uint8_t*>(q);
 }
 #endif
 
