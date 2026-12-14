@@ -129,9 +129,9 @@ namespace OpenMS
     defaults_.setValue("fragment:min_ion_index", 2, "Ions with index less than or equal to this value are not added to the fragment index (use 0 to include all ions; 2 skips b1/b2/y1/y2). Low-index ions are often noisy and unreliable.");
     defaults_.setMinInt("fragment:min_ion_index", 0);
 
-    defaults_.setValue("peaks:keep_n", 0, "Maximum number of MS2 peaks kept per spectrum (NLargest) before scoring. 0 = auto: a resolution-aware cap (~400 for high-res, ~80 at 0.5 Da, floor 60) that avoids the spurious low-resolution fragment matching which otherwise inflates HyperScore for targets and decoys alike. Set an explicit value to override (e.g. 400 for the legacy behavior).", {"advanced"});
+    defaults_.setValue("peaks:keep_n", 0, "Maximum number of MS2 peaks kept per spectrum (NLargest) before scoring. 0 = auto: a resolution-aware cap (~400 for high-res, ~80 at 0.5 Da, floor 60) that avoids the spurious low-resolution fragment matching which otherwise inflates HyperScore for targets and decoys alike. Set an explicit value to override (e.g. 400 for the legacy behavior). fragment:min_matched_ions counts the matches among the kept peaks: a small value (e.g. 25-50) reports fewer PSMs.", {"advanced"});
     defaults_.setMinInt("peaks:keep_n", 0);
-    defaults_.setValue("peaks:window_top", 20, "Maximum number of MS2 peaks kept per 100 Da window (WindowMower) before scoring.", {"advanced"});
+    defaults_.setValue("peaks:window_top", 20, "Maximum number of MS2 peaks kept per 100 Da window (WindowMower) before scoring. fragment:min_matched_ions counts the matches among the kept peaks.", {"advanced"});
     defaults_.setMinInt("peaks:window_top", 1);
     defaults_.setValue(
       "fragment:query_spectrum", "auto",
@@ -139,7 +139,8 @@ namespace OpenMS
       "deisotoping and local/top-N filtering, so that spectra whose matching fragments are not among the retained peaks still get "
       "candidates; it costs an additional peak list per spectrum and more fragment matches. 'processed' queries with the scoring peak "
       "list. 'auto' uses 'raw' for high-resolution fragments (<= 0.1 Da / <= 100 ppm) and 'processed' otherwise: at low resolution, "
-      "the unfiltered peaks match many random fragments and crowd out the correct candidates. Scoring always uses the processed spectrum.",
+      "the unfiltered peaks match many random fragments and crowd out the correct candidates. Scoring always uses the processed spectrum, "
+      "and a retrieved candidate still needs fragment:min_matched_ions matches among its peaks.",
       {"advanced"});
     defaults_.setValidStrings("fragment:query_spectrum", {"auto", "raw", "processed"});
     defaults_.setValue("peaks:window_type", "auto",
@@ -675,10 +676,12 @@ namespace OpenMS
 
     // Fragment-level filtering
     defaults_.setValue("fragment:min_matched_ions", 5,
-                       "Minimal number of matched fragment ions to report a PSM, counted when the candidate is scored, "
+                       "Minimal number of matched fragment ions to report a PSM, counted when the candidate is scored: "
                        "over all ions of the scoring (including those that fragment:min_ion_index and the fragment m/z "
-                       "range keep out of the fragment index). The fragment index only preselects the candidates: the "
-                       "scoring:max_candidates_per_spectrum with the most matched index ions, at least one.");
+                       "range keep out of the fragment index), in the peaks left after peak selection (peaks:window_top, "
+                       "peaks:keep_n), also when the candidate was retrieved with the raw peaks (fragment:query_spectrum). "
+                       "The fragment index only preselects the candidates: the scoring:max_candidates_per_spectrum with "
+                       "the most matched index ions, at least one.");
 
     // Precursor isotope error handling. The search convention (theoretical minus observed) is kept for these two
     // parameters; the reported isotope_error follows report:isotope_error_convention.

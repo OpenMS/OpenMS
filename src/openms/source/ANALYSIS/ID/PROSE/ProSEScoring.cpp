@@ -82,6 +82,9 @@ namespace OpenMS
     // min_matched_peaks does. The index leaves out the ions of fragment:min_ion_index and those outside the fragment
     // m/z range, so the same minimum on the index matches asked for that many matches among fewer ions and dropped
     // sparse spectra before they were scored. The index only ranks the candidates by their matched index ions.
+    // With raw retrieval (fragment:query_spectrum), the minimum is not also accepted on the index matches in the raw
+    // peaks: on sparse low-input spectra such candidates, which match few scored peaks, are mostly wrong (on a 250 pg
+    // Astral run, accepting them as well gave 1,067 PSMs at 1% FDR instead of 1,337).
     p.setValue("fragment:min_matched_ions", 1);
     return p;
   }
@@ -1080,12 +1083,13 @@ namespace OpenMS
         // space, so a candidate that scored 0 (no fragment matched) still counts
         // and still belongs in the null distribution the z-score is measured against.
         // Each scan_index is owned by exactly one thread, so this needs no guard.
-        pool_stats[scan_index].add(score);
-
-        if (score == 0) continue;
         // fragment:min_matched_ions over all scored ions (the index matched only some of them; see
-        // fragmentIndexParameters_())
-        if (detail.matched_prefix_ions + detail.matched_suffix_ions < min_matched_ions_) continue;
+        // fragmentIndexParameters_()). A candidate below it stays in the pool's distribution but is not its best or
+        // runner-up: it cannot be reported.
+        const bool reportable = detail.matched_prefix_ions + detail.matched_suffix_ions >= min_matched_ions_;
+        pool_stats[scan_index].add(score, reportable);
+
+        if (score == 0 || ! reportable) continue;
 
         AnnotatedHit_ ah;
         ah.sequence = std::move(mod_candidate);

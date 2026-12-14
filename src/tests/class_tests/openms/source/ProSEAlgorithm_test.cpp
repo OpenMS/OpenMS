@@ -5420,6 +5420,107 @@ START_SECTION(([EXTRA] every hit gets its own delta score and z-score, not those
 }
 END_SECTION
 
+START_SECTION(([EXTRA] a candidate that fragment:min_matched_ions drops is in its pool, but not its best or runner-up))
+{
+  // Pool 9 (not reportable), 6, 3: mean, SD and count over all three, best and runner-up over the other two
+  ProSEAlgorithm_test::CandidatePoolStats_ stats;
+  stats.add(9.0, false);
+  stats.add(6.0);
+  stats.add(3.0);
+  TEST_EQUAL(stats.count, 3)
+  TEST_EQUAL(stats.best, 6.0)
+  TEST_EQUAL(stats.second_best, 3.0)
+  TEST_REAL_SIMILAR(stats.deltaScore(), 3.0)
+  TEST_EQUAL(stats.zScore(), 0.0) // 6 is the mean of the pool
+
+  // Two peptides of the same mass. GASPVTLK matches four intense peaks (b3, b4, y3, y4), VTLGASPK five weak ones
+  // (b3, b4, y3, y4, y5); every ion belongs to one of them. With fragment:min_matched_ions 4 both are reported,
+  // GASPVTLK first; with 5 only VTLGASPK: its delta score is its own score (GASPVTLK is not its runner-up), and the
+  // pool still counts both candidates.
+  const AASequence strong = AASequence::fromString("GASPVTLK");
+  const AASequence weak = AASequence::fromString("VTLGASPK");
+  const vector<FASTAFile::FASTAEntry> db = {{"P1", "", strong.toString()}, {"P2", "", weak.toString()}};
+  TheoreticalSpectrumGenerator generator;
+  Param gp = generator.getParameters();
+  gp.setValue("add_metainfo", "true");
+  generator.setParameters(gp);
+  MSSpectrum spectrum;
+  for (const auto& [sequence, ions, intensity] : {std::make_tuple(strong, set<std::string> {"b3+", "b4+", "y3+", "y4+"}, 100.0f),
+                                                  std::make_tuple(weak, set<std::string> {"b3+", "b4+", "y3+", "y4+", "y5+"}, 1.0f)})
+  {
+    MSSpectrum full;
+    generator.getSpectrum(full, sequence, 1, 1);
+    ABORT_IF(full.getStringDataArrays().empty())
+    for (Size i = 0; i < full.size(); ++i)
+    {
+      if (ions.count(full.getStringDataArrays()[0][i]) == 0) continue;
+      Peak1D peak = full[i];
+      peak.setIntensity(intensity);
+      spectrum.push_back(peak);
+    }
+  }
+  TEST_EQUAL(spectrum.size(), 9)
+  spectrum.sortByPosition();
+  spectrum.setMSLevel(2);
+  spectrum.setNativeID("scan=1");
+  Precursor precursor;
+  precursor.setMZ(strong.getMZ(2));
+  precursor.setCharge(2);
+  spectrum.setPrecursors({precursor});
+
+  ProSEAlgorithm algo;
+  Param p = algo.getParameters();
+  p.setValue("fragment:mass_tolerance", 20.0);
+  p.setValue("fragment:mass_tolerance_unit", "ppm");
+  p.setValue("fragment:deisotope", "false");
+  p.setValue("fragment:min_mz", 0);
+  p.setValue("fragment:min_ion_index", 0);
+  p.setValue("peptide:missed_cleavages", 0);
+  p.setValue("report:top_hits", 5);
+  p.setValue("rescore", "false");
+  p.setValue("decoys", "ignore");
+  p.setValue("calibration:enabled", "false");
+  p.setValue("FDR:PSM", 0.0);
+  p.setValue("FDR:protein", 0.0);
+  p.setValue("modifications:fixed", vector<string> {});
+  p.setValue("modifications:variable", vector<string> {});
+  p.setValue("annotate:PSM", vector<string> {"ALL"});
+  auto feature = [](const PeptideHit& hit, const std::string& name) { return static_cast<double>(hit.getMetaValue(name)); };
+  double strong_score = 0.0;
+  for (int min_matched : {4, 5})
+  {
+    p.setValue("fragment:min_matched_ions", min_matched);
+    algo.setParameters(p);
+    PeakMap spectra;
+    spectra.addSpectrum(spectrum);
+    vector<ProteinIdentification> proteins;
+    PeptideIdentificationList ids;
+    algo.search(spectra, db, proteins, ids);
+    ABORT_IF(ids.size() != 1)
+    const vector<PeptideHit>& hits = ids[0].getHits();
+    TEST_EQUAL(hits.size(), min_matched == 4 ? 2 : 1)
+    ABORT_IF(hits.empty())
+    if (min_matched == 4)
+    {
+      ABORT_IF(hits.size() != 2)
+      TEST_EQUAL(hits[0].getSequence(), strong)
+      TEST_EQUAL(hits[1].getSequence(), weak)
+      strong_score = hits[0].getScore();
+      TEST_REAL_SIMILAR(feature(hits[0], Constants::UserParam::DELTA_SCORE), hits[0].getScore() - hits[1].getScore())
+      continue;
+    }
+    const PeptideHit& hit = hits[0];
+    TEST_EQUAL(hit.getSequence(), weak)
+    TEST_TRUE(hit.getScore() < strong_score)
+    // no reportable runner-up: best minus 0
+    TEST_REAL_SIMILAR(feature(hit, Constants::UserParam::DELTA_SCORE), hit.getScore())
+    // the pool still holds both candidates, and the reported one is the lower of two: z-score -1
+    TEST_REAL_SIMILAR(feature(hit, Constants::UserParam::LN_NUM_CANDIDATES), std::log1p(2.0))
+    TEST_REAL_SIMILAR(feature(hit, Constants::UserParam::HYPERSCORE_ZSCORE), -1.0)
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] peptidoform deduplication keeps separate charge and isotope hypotheses))
 {
   const AASequence peptide = AASequence::fromString("THQPSANLDIK");
@@ -5662,8 +5763,6 @@ START_SECTION(([EXTRA] raw retrieval recovers a candidate removed by scoring pea
   TEST_EQUAL(p.getValue("fragment:query_spectrum").toString(), "auto")
   TEST_EQUAL(p.getValue("peaks:window_type").toString(), "auto")
   p.setValue("peaks:keep_n", 1);
-  // fragment:min_matched_ions counts the scored ions: the one scoring peak must suffice
-  p.setValue("fragment:min_matched_ions", 1);
   p.setValue("fragment:min_ion_index", 2);
   p.setValue("fragment:deisotope", "false");
   p.setValue("fragment:mass_tolerance", 20.0);
@@ -5673,6 +5772,21 @@ START_SECTION(([EXTRA] raw retrieval recovers a candidate removed by scoring pea
   p.setValue("FDR:PSM", 0.0);
   p.setValue("modifications:fixed", vector<string> {});
   p.setValue("modifications:variable", vector<string> {});
+  // fragment:min_matched_ions counts the matches among the scored peaks, also for a candidate of raw retrieval: at the
+  // default (5), the raw spectrum retrieves the candidate (more than five index matches), but its one scoring peak
+  // matches one ion, so it is not reported.
+  TEST_EQUAL(static_cast<int>(p.getValue("fragment:min_matched_ions")), 5)
+  p.setValue("fragment:query_spectrum", "raw");
+  algo.setParameters(p);
+  {
+    PeakMap spectra = input;
+    vector<ProteinIdentification> proteins;
+    PeptideIdentificationList peptides;
+    algo.search(spectra, db, proteins, peptides);
+    TEST_EQUAL(peptides.size(), 0)
+  }
+  // With 1, the one scoring peak suffices.
+  p.setValue("fragment:min_matched_ions", 1);
   {
     // keep_n=1 leaves one scoring peak, y2; HyperScore of one matched peak of (normalized) intensity 1 is ln(1 + 1).
     const double expected_score = std::log1p(1.0);
