@@ -992,6 +992,7 @@ namespace OpenMS
     }
     if (reuse != nullptr ? reuse->note->used_default_direction : perc.usedDefaultDirection())
     {
+      outcome.used_default_direction = true;
       outcome.warning = "Percolator's sanity check rejected the learned model (on the held-out folds it found no target "
                         "PSM at q < " + StringUtils::toStr(static_cast<double>(pp.getValue("test_fdr")))
                         + ", or fewer than the best single feature; typical for blank runs and runs with few confident "
@@ -1620,8 +1621,10 @@ namespace OpenMS
       takeBackThreadsOfEndedRead();
       applyRescoredPsmFDR_(protein_ids, peptide_ids, has_decoys, stats, rescoring.applied, inference_only);
       // A file rescored on its own needs of its copy only what the model for the files too small for one of their own
-      // may train on (rescoreFilesTogether_()): its sample, not the whole copy until the search ends.
-      if (pre_fdr_psms != nullptr && pool_rescoring_ && !keep_pre_fdr_psms_ && rescoring.applied)
+      // may train on (rescoreFilesTogether_()): its sample, not the whole copy until the search ends. A file whose own
+      // model Percolator rejected keeps the whole copy: that model of the other files scores all its PSMs.
+      if (pre_fdr_psms != nullptr && pool_rescoring_ && !keep_pre_fdr_psms_ && rescoring.applied
+          && !rescoring.used_default_direction)
       {
         const std::vector<Size> rows = transferSample_(*pre_fdr_psms, transferQuota_(),
                                                        rescore_top_hits_ > 0 ? rescoreTopHits_() : std::numeric_limits<Size>::max());

@@ -2671,10 +2671,12 @@ namespace OpenMS
         if (reuse_defer_) { reuse_deferred.push_back(mfres.per_file.size()); }
         mfres.per_file.push_back(std::move(result));
         // (per_file holds all files' places, reserved above: the consumer's result stays where it is)
-        // (with pool_rescoring_, a file that Percolator did not rescore on its own may still change: rescoreFilesTogether_())
+        // (with pool_rescoring_, a file that Percolator did not rescore on its own, or whose own model it rejected, may
+        // still change: rescoreFilesTogether_())
         if (file_result_consumer_ && !reuse_defer_ && i + 1 < in_spectra_files.size()
             && mfres.per_file.back().exit_code == ExitCodes::EXECUTION_OK
-            && (!pool_rescoring_ || mfres.per_file.back().percolator.applied))
+            && (!pool_rescoring_ || (mfres.per_file.back().percolator.applied
+                                     && !mfres.per_file.back().percolator.used_default_direction)))
         {
           file_results.start(file_result_consumer_, i, mfres.per_file.back());
         }
