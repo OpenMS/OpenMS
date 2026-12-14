@@ -846,6 +846,7 @@ namespace OpenMS
               else if (no_peaks)
               {
                 s.clear(false);
+                s.shrink_to_fit(); // (clear(false) keeps the capacity of peaks decoded for an ion mobility range)
               }
             }
             catch (...)
