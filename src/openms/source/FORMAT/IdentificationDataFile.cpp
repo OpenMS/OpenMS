@@ -13,6 +13,7 @@
 #include <deque>
 #include <exception>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <optional>
 #include <set>
@@ -675,42 +676,39 @@ namespace
     }
     std::vector<std::optional<ID::Run>> loaded(count);
     std::vector<std::exception_ptr> errors(count);
+    // Threads claim blocks of consecutive runs, which mostly share their row groups, so a decoded row group is
+    // mostly read by one thread. A reader caches its decoded row group, so each thread opens its own files.
+    const Size block = std::max<Size>(1, count / (workers * 4));
     std::atomic<Size> next {0};
-    // A reader caches its decoded row group, so each thread opens its own files.
-    std::vector<IO::Options> local(workers, io);
-    for (auto& options : local)
+    const auto work = [&] {
+      auto options = io;
       options.input = std::make_shared<IO::ReadPool>();
-    const auto work = [&](Size worker) {
-      for (Size i; (i = next++) < count;)
-      {
-        try
+      for (Size first; (first = next.fetch_add(block)) < count;)
+        for (Size i = first; i < std::min(first + block, count); ++i)
         {
-          loaded[i].emplace(readRun(root, runs[i], local[worker]));
+          try
+          {
+            loaded[i].emplace(readRun(root, runs[i], options));
+          }
+          catch (...)
+          {
+            errors[i] = std::current_exception();
+            next = count;
+            break;
+          }
         }
-        catch (...)
-        {
-          errors[i] = std::current_exception();
-          next = count;
-        }
-      }
     };
     {
-      std::vector<std::thread> threads;
-      // Joins the started threads also if starting another one fails (a thread destroyed unjoined terminates).
-      struct Join
-      {
-        std::vector<std::thread>& threads;
-        ~Join()
-        {
-          for (auto& thread : threads)
-            if (thread.joinable()) thread.join();
-        }
-      } join {threads};
+      // The future of std::async waits for its task when it is destroyed, also if launching another task fails.
+      std::vector<std::future<void>> tasks;
       for (Size w = 1; w < workers; ++w)
-        threads.emplace_back(work, w);
-      work(0);
+        tasks.push_back(std::async(std::launch::async, work));
+      work();
+      for (auto& task : tasks)
+        task.get();
     }
-    // Runs before a failed one were all claimed, so this is the error that a sequential read reports.
+    // The blocks before a failed run were all claimed and are read completely, so the first error is the one
+    // that a sequential read reports.
     for (const auto& error : errors)
       if (error) std::rethrow_exception(error);
     for (auto& run : loaded)
@@ -1152,25 +1150,18 @@ struct File::Writer::Impl
     runs.emplace_back(run);
     if (laid_out) openTables(runs.back());
   }
-  static void checkId(UInt64 id)
-  {
-    if (! id || id == std::numeric_limits<UInt64>::max()) invalid("ID is zero or its allocation counter would overflow");
-  }
   void add(const QueryRecord& query, const std::vector<MatchRecord>& matches)
   {
     auto* run = current();
     if (! run) invalid("No run is open; call beginRun() first");
     const auto& shell = run->shell;
     if (query.source_id >= shell.getSources().size()) invalid("Query refers to an unknown source of its run");
-    for (const auto& value : {query.data.rt, query.data.mz})
-      if (value && ! std::isfinite(*value)) invalid("Scores and observation coordinates must be finite");
-    checkId(query.query_id);
+    shell.checkIdentification(ID::QueryId {query.query_id}, query.data);
     bool selected = ! query.selected_match_id;
     for (const auto& match : matches)
     {
       if (match.query_id != query.query_id) invalid("A match does not belong to the query it is added with");
-      checkId(match.match_id);
-      shell.checkMatch(match.data, match.scores);
+      shell.checkMatch(ID::MatchId {match.match_id}, match.data, match.scores);
       selected = selected || *query.selected_match_id == match.match_id;
     }
     if (! selected) invalid("Selected match does not belong to its query");
@@ -1308,51 +1299,48 @@ namespace
   class MatchBatchReader : public arrow::RecordBatchReader
   {
   public:
-    MatchBatchReader(const std::string& path, const File::ScanOptions& options): root_(to_path(path)), options_(options), io_(options.buffering)
+    MatchBatchReader(const std::string& path, const File::ScanOptions& options):
+        root_(to_path(path)), validate_unique_ids_(options.validate_unique_ids), io_(options.buffering)
     {
-      manifest_ = readManifest(path);
+      const auto manifest = readManifest(path);
       io_.input = std::make_shared<IO::ReadPool>();
-      readLayout(manifest_, io_);
+      readLayout(manifest, io_);
+      stored_ = IO::matchSchema(io_.score_columns, *io_.match_metadata);
       columns_ = IO::projectedMatchColumns(options.projection, io_.score_columns, *io_.match_metadata);
-      // The score schema of the dataset: the definitions of the runs with scores (sequence catalogs have none).
+      // The score schema of the dataset: the definitions of the runs with scores (sequence catalogs have none),
+      // which readManifest() checked against the score columns.
       Json scores = Json::array(), primary = nullptr;
-      for (const auto& j : manifest_.at("runs"))
+      for (const auto& j : manifest.at("runs"))
         if (! j.at("scores").empty())
         {
           scores = j.at("scores");
           primary = j.at("primary_score");
           break;
         }
-      if (scores.size() != io_.score_columns.size()) invalid("Score definitions and score columns disagree");
-      const auto stored = IO::matchSchema(io_.score_columns, *io_.match_metadata);
       std::vector<std::shared_ptr<arrow::Field>> fields;
       for (const auto& name : columns_)
-        fields.push_back(stored->GetFieldByName(name));
+        fields.push_back(stored_->GetFieldByName(name));
       fields.push_back(arrow::field(IO::partitionColumn("matches"), IO::keyType(), false));
+      const auto projected = arrow::schema(fields);
+      metadata_column_ = projected->GetFieldIndex("metadata"); // -1 if not projected
       // One dictionary of metadata descriptors for the stream, in the order of the runs.
       std::map<std::tuple<std::string, unsigned, unsigned, Int32>, UInt32> ids;
       Json descriptors = Json::array();
       arrow::StringBuilder uuids;
-      for (const auto* j : selectRuns(manifest_, options.runs))
+      for (const auto* j : selectRuns(manifest, options.runs))
       {
         const auto d = descriptor(*j);
-        Run run {j, d.next_query_id, d.next_match_id, d.match_count, -1, {}, true};
-        if (d.primary_score)
-          run.primary_column = static_cast<int>(std::find(columns_.begin(), columns_.end(), io_.score_columns.at(*d.primary_score)) - columns_.begin());
-        if (run.primary_column == static_cast<int>(columns_.size())) run.primary_column = -1; // not projected
+        Run run {j->at("tables").at("matches"), d.next_query_id, d.next_match_id, d.match_count, -1, {}, true};
+        if (d.primary_score) run.primary_column = projected->GetFieldIndex(io_.score_columns.at(*d.primary_score));
         if (! j->at("metadata_descriptors").is_array()) invalid("Metadata dictionary must be an array");
         std::set<UInt32> listed;
         for (const auto& entry : j->at("metadata_descriptors"))
         {
-          const auto name = entry.at("name").get<std::string>();
-          const auto type = IO::integer<unsigned>(entry.at("type"));
-          const auto unit_type = IO::integer<unsigned>(entry.at("unit_type"));
-          const auto unit = IO::integer<Int32>(entry.at("unit"));
-          if (type >= DataValue::SIZE_OF_DATATYPE || unit_type > DataValue::OTHER) invalid("Unknown metadata type or unit ontology");
-          IO::validateText(name);
+          const auto desc = IO::Dictionary::parse(entry);
           if (descriptors.size() >= std::numeric_limits<UInt32>::max()) invalid("Too many metadata descriptors");
-          const auto [found, added] = ids.emplace(std::make_tuple(name, type, unit_type, unit), static_cast<UInt32>(descriptors.size()));
-          if (added) descriptors.push_back({{"name", name}, {"type", type}, {"unit_type", unit_type}, {"unit", unit}});
+          const auto [found, added] = ids.emplace(
+            std::make_tuple(desc.name, static_cast<unsigned>(desc.type), static_cast<unsigned>(desc.unit_type), desc.unit), static_cast<UInt32>(descriptors.size()));
+          if (added) descriptors.push_back(IO::Dictionary::toJson(desc));
           if (! listed.insert(found->second).second) invalid("Duplicate metadata descriptor");
           run.identity = run.identity && found->second == run.descriptors.size();
           run.descriptors.push_back(found->second);
@@ -1361,12 +1349,7 @@ namespace
         runs_.push_back(std::move(run));
       }
       uuids_ = IO::value(uuids.Finish());
-      metadata_column_ = static_cast<int>(std::find(columns_.begin(), columns_.end(), "metadata") - columns_.begin());
-      if (metadata_column_ == static_cast<int>(columns_.size())) metadata_column_ = -1;
-      auto metadata = std::make_shared<arrow::KeyValueMetadata>(
-        std::vector<std::string> {"openms:score_definitions", "openms:metadata_descriptors", "openms:metadata_columns", "openms:primary_score"},
-        std::vector<std::string> {scores.dump(), descriptors.dump(), io_.match_metadata->toJson().dump(), primary.dump()});
-      schema_ = arrow::schema(fields, metadata);
+      schema_ = projected->WithMetadata(IO::matchTableMetadata(scores, descriptors, io_.match_metadata->toJson(), primary));
     }
     std::shared_ptr<arrow::Schema> schema() const override
     { return schema_; }
@@ -1380,11 +1363,11 @@ namespace
         {
           if (! reader_)
           {
-            reader_ = std::make_unique<IO::TableReader>(root_, runs_[next_].json->at("tables").at("matches"),
-                                                        IO::matchSchema(io_.score_columns, *io_.match_metadata), io_, columns_);
+            reader_ = std::make_unique<IO::TableReader>(root_, runs_[next_].matches, stored_, io_, columns_);
             if (reader_->rows() != runs_[next_].match_count) invalid("Manifest and table row counts disagree");
             rows_ = 0;
             match_ids_.clear();
+            run_indices_.reset();
           }
           if (reader_->nextBatch())
           {
@@ -1396,11 +1379,7 @@ namespace
           ++next_;
         }
       }
-      catch (const Json::exception& e)
-      {
-        error_ = arrow::Status::Invalid(e.what());
-      }
-      catch (const std::exception& e)
+      catch (const std::exception& e) // also Json::exception
       {
         error_ = arrow::Status::Invalid(e.what());
       }
@@ -1410,7 +1389,8 @@ namespace
   private:
     struct Run
     {
-      const Json* json;
+      /// The slice of the run in matches.parquet
+      Json matches;
       UInt64 next_query_id, next_match_id, match_count;
       /// The primary score column in the stream, or -1
       int primary_column;
@@ -1441,13 +1421,14 @@ namespace
         const auto match = match_ids.Value(row), query = query_ids.Value(row);
         if (! match || match >= run.next_match_id) invalid("Invalid match ID or allocation counter");
         if (! query || query >= run.next_query_id) invalid("Invalid query ID");
-        if (options_.validate_unique_ids && ! match_ids_.insert(match).second) invalid("Duplicate match ID");
+        if (validate_unique_ids_ && ! match_ids_.insert(match).second) invalid("Duplicate match ID");
       }
       if (run.primary_column >= 0 && columns[run.primary_column]->null_count()) invalid("Primary score is missing");
       if (metadata_column_ >= 0) columns[metadata_column_] = mapDescriptors_(*columns[metadata_column_], run);
-      const auto run_index = static_cast<int32_t>(&run - runs_.data());
-      auto indices = IO::value(arrow::MakeArrayFromScalar(arrow::Int32Scalar(run_index), rows));
-      columns.push_back(IO::value(arrow::DictionaryArray::FromArrays(IO::keyType(), indices, uuids_)));
+      // The dictionary indices of the run, shared by its batches.
+      if (! run_indices_ || run_indices_->length() < rows)
+        run_indices_ = IO::value(arrow::MakeArrayFromScalar(arrow::Int32Scalar(static_cast<int32_t>(&run - runs_.data())), rows));
+      columns.push_back(std::make_shared<arrow::DictionaryArray>(IO::keyType(), run_indices_->Slice(0, rows), uuids_));
       return arrow::RecordBatch::Make(schema_, rows, std::move(columns));
     }
     /// The metadata list column with the descriptor indices of the stream (the column itself if they are the same).
@@ -1479,11 +1460,11 @@ namespace
     }
 
     fs::path root_;
-    File::ScanOptions options_;
+    bool validate_unique_ids_;
     IO::Options io_;
-    Json manifest_;
     std::vector<std::string> columns_;
-    std::shared_ptr<arrow::Schema> schema_;
+    /// The columns of matches.parquet, and those of the stream
+    std::shared_ptr<arrow::Schema> stored_, schema_;
     std::vector<Run> runs_;
     std::shared_ptr<arrow::Array> uuids_;
     int metadata_column_ = -1;
@@ -1491,6 +1472,7 @@ namespace
     std::unique_ptr<IO::TableReader> reader_;
     UInt64 rows_ = 0;
     std::unordered_set<UInt64> match_ids_;
+    std::shared_ptr<arrow::Array> run_indices_;
     arrow::Status error_;
   };
 } // namespace

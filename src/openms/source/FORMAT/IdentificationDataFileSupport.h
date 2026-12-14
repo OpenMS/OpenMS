@@ -126,6 +126,9 @@ public:
     Int32 unit;
     UInt registry_index = 0;
   };
+  /// A checked descriptor of a manifest, without registering its name (registry_index stays 0).
+  static Descriptor parse(const Json& descriptor);
+  static Json toJson(const Descriptor& descriptor);
   const Descriptor& at(UInt32 index) const;
   /// The descriptor with this name, value type and unit, if any.
   const Descriptor* find(const std::string& name, DataValue::DataType type, DataValue::UnitType unit_type, Int32 unit) const;

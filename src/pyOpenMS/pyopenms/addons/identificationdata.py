@@ -15,6 +15,19 @@ def _zerocopy():
     return zerocopy
 
 
+def _from_pandas(obj, columns=None):
+    """A pandas frame as a ``pyarrow.Table`` without its index, optionally with only those of ``columns`` it has;
+    other objects unchanged. (pandas exports the index as a column once it is not a range.)"""
+    module = type(obj).__module__ or ""
+    if module.split(".")[0] != "pandas":
+        return obj
+    import pyarrow as pa
+
+    if columns is not None:
+        obj = obj[[name for name in columns if name in obj.columns]]
+    return pa.Table.from_pandas(obj, preserve_index=False)
+
+
 @addon("IdentificationData")
 def to_arrow(self, columns=None):
     """
@@ -95,10 +108,4 @@ def apply_patch(self, patch, add_scores=None, expected_revisions=None):
         For an invalid patch: an unknown column, run or match, a repeated key, a value that is not finite,
         a missing primary score, a target_decoy out of range or a changed revision. Nothing changes then.
     """
-    module = type(patch).__module__ or ""
-    if module.split(".")[0] == "pandas":
-        import pyarrow as pa
-
-        # The index of a frame is not a column of the patch (pandas would export it once it is not a range).
-        patch = pa.Table.from_pandas(patch, preserve_index=False)
-    return _zerocopy().identification_data_apply_patch(self, patch, list(add_scores or []), dict(expected_revisions or {}))
+    return _zerocopy().identification_data_apply_patch(self, _from_pandas(patch), list(add_scores or []), dict(expected_revisions or {}))

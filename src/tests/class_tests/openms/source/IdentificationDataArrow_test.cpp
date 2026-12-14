@@ -140,15 +140,6 @@ Arrow::PatchOptions expecting(const std::string& run, UInt64 revision)
 }
 std::optional<double> score(const ID::Run& run, ID::MatchId match, UInt32 index)
 { return run.getScore(match, run.getScoreId(index)); }
-/// Reads a stream to its end; @p status is the status of the last read.
-std::vector<std::shared_ptr<arrow::RecordBatch>> readAll(arrow::RecordBatchReader& reader, arrow::Status& status)
-{
-  std::vector<std::shared_ptr<arrow::RecordBatch>> batches;
-  std::shared_ptr<arrow::RecordBatch> batch;
-  while ((status = reader.ReadNext(&batch)).ok() && batch)
-    batches.push_back(batch);
-  return batches;
-}
 /// A bundle of the fixture whose runs have generic metadata entries (lists) with different descriptors, so that
 /// the descriptor indices of run B differ from those of a table of the whole dataset.
 std::string storedFixture(Fixture& fixture)
@@ -245,9 +236,9 @@ START_SECTION((static std::shared_ptr<arrow::RecordBatchReader> matchStream(cons
   IdentificationDataFile::ScanOptions options;
   options.buffering.batch_rows = 2;
   const auto stream = Arrow::matchStream(path, options);
-  arrow::Status status;
-  const auto batches = readAll(*stream, status);
-  TEST_TRUE(status.ok())
+  const auto read = stream->ToRecordBatches();
+  TEST_TRUE(read.ok())
+  const auto batches = read.ok() ? *read : arrow::RecordBatchVector {};
   // Batches of at most two rows, within a run.
   TEST_EQUAL(batches.size(), 6)
   for (const auto& batch : batches)
@@ -287,8 +278,7 @@ START_SECTION((static std::shared_ptr<arrow::RecordBatchReader> matchStream(cons
   options.projection.score_ids.clear();
   const auto broken = Arrow::matchStream(path, options);
   std::filesystem::remove(path + "/matches.parquet");
-  readAll(*broken, status);
-  TEST_EQUAL(status.ok(), false)
+  TEST_EQUAL(broken->ToRecordBatches().ok(), false)
   std::shared_ptr<arrow::RecordBatch> batch;
   TEST_EQUAL(broken->ReadNext(&batch).ok(), false)
   std::filesystem::remove_all(path);
