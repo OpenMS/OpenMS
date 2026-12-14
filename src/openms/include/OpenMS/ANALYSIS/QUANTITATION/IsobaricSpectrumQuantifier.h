@@ -60,9 +60,11 @@ namespace OpenMS
     grid at the theoretical reporter m/z (the grid is sampled every few Th: the shift of the observed reporter ion does
     not matter), and the S/N of a channel with the uncorrected intensity I is (I - B) / N (with @p sn_subtract_baseline;
     else I / N), at least zero: the baseline-corrected signal height over the noise height, as Thermo defines it. A
-    channel without a reporter ion has an S/N of zero (also if the baseline is negative). The isotope correction is applied to the S/N like to the
-    intensities (as Proteome Discoverer does), and a channel set to zero by @p min_reporter_intensity also has a
-    corrected S/N of zero.
+    channel without a reporter ion has an S/N of zero (also if the baseline is negative). The isotope correction of the S/N uses the same impurities as that
+    of the intensities. They describe how the ions of a label spread over the channels (I = A x), and the S/N divides
+    each channel by its own noise, so the S/N is corrected with D^-1 A D (D: the noise of the channels on its
+    diagonal): a channel without ions keeps an S/N of zero also if the noise differs between the channels. A channel
+    set to zero by @p min_reporter_intensity also has a corrected S/N of zero.
     A spectrum has no S/N at all (empty vectors in the Result) if any of its channels has no valid noise: the noise
     arrays are missing, differ in length or hold non-finite values, a reporter m/z lies outside the sampled grid (no
     extrapolation), or the interpolated noise is not positive; with @p sn_subtract_baseline also if the baseline is

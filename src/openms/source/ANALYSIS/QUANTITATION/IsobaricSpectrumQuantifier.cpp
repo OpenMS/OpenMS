@@ -464,7 +464,17 @@ namespace OpenMS
         NonNegativeLeastSquaresSolver::solve(m, extracted, result.intensities);
         if (!result.uncorrected_sn.empty())
         {
+          // the correction matrix A describes how the ions of a label spread over the channels (I = A x). The S/N
+          // divides each channel by its own noise N: with D = diag(N), it mixes by D^-1 A D, not by A (else the
+          // ions of one label leave an S/N in a channel without ions whenever the noise differs between channels)
           Matrix<double> m_sn = correction_matrix_;
+          for (Size i = 0; i < m_sn.rows(); ++i)
+          {
+            for (Size j = 0; j < m_sn.cols(); ++j)
+            {
+              m_sn(i, j) *= result.noise[j] / result.noise[i];
+            }
+          }
           std::vector<double> uncorrected_sn = result.uncorrected_sn;
           NonNegativeLeastSquaresSolver::solve(m_sn, uncorrected_sn, result.sn);
         }

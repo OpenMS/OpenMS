@@ -749,21 +749,59 @@ START_SECTION(([EXTRA] signal-to-noise ratios from the noise sampled by the inst
     TEST_EQUAL(with_baseline.quantify(exp, {0})[0].sn.size(), 0)
   }
 
-  // isotope correction: the S/N is corrected like the intensities (NNLS with the correction matrix)
+  // isotope correction: the impurities describe how the ions of a label spread over the channels (I = A x); the
+  // S/N divides each channel by its own noise (here unequal: 10 + (m/z - 100)), so the corrected S/N is x / N.
+  // Observed intensities made from known x (zero baseline): the corrected S/N must give x / N back
   {
-    MSExperiment exp;
-    exp.addSpectrum(withNoise(ms2("scan=1", 1.0, REPORTERS, &tmt6)));
-    IsobaricSpectrumQuantifier q(tmt6);
-    const auto results = q.quantify(exp, {0});
-    Matrix<double> m = tmt6.getIsotopeCorrectionMatrix();
-    std::vector<double> b = results[0].uncorrected_sn, expected = b;
-    NonNegativeLeastSquaresSolver::solve(m, b, expected);
-    for (Size i = 0; i < 6; ++i)
+    const Matrix<double> A = tmt6.getIsotopeCorrectionMatrix();
+    const auto observed = [&A](const std::vector<double>& x)
     {
-      TEST_REAL_SIMILAR(results[0].uncorrected_intensities[i], REPORTERS[i])
-      TEST_REAL_SIMILAR(results[0].sn[i], expected[i])
+      std::vector<double> intensities(x.size(), 0.0);
+      for (Size i = 0; i < x.size(); ++i)
+      {
+        for (Size j = 0; j < x.size(); ++j) { intensities[i] += A(i, j) * x[j]; }
+      }
+      return intensities;
+    };
+    Param p = IsobaricSpectrumQuantifier(tmt6).getParameters();
+    p.setValue("purity_interpolation", "false");
+    // the reporter peaks are single precision: compare to an absolute tolerance far below the S/N of the label
+    TOLERANCE_ABSOLUTE(1e-2)
+    // the ions of one label only (1,000,000 in 126), with noise falling with m/z (from about 104 at 126 Th to 99 at
+    // 131 Th): the other channels keep an S/N of zero (with A instead of D^-1 A D, 127 would get an S/N of about 9)
+    {
+      const std::vector<double> x = {1.0e6, 0.0, 0.0, 0.0, 0.0, 0.0};
+      MSExperiment exp;
+      exp.addSpectrum(withNoise(ms2("scan=1", 1.0, observed(x), &tmt6), NOISE_MZ, {130.0, 100.0, 70.0}, {0.0, 0.0, 0.0}));
+      IsobaricSpectrumQuantifier q(tmt6);
+      q.setParameters(p);
+      const auto results = q.quantify(exp, {0});
+      TEST_EQUAL(results[0].sn.size(), 6)
+      TEST_REAL_SIMILAR(results[0].intensities[1], 0.0)
+      for (Size i = 0; i < 6; ++i)
+      {
+        const double noise = 130.0 - (channels[i].center - 100.0);
+        TEST_REAL_SIMILAR(results[0].noise[i], noise)
+        TEST_REAL_SIMILAR(results[0].sn[i], x[i] / noise)
+      }
+      TEST_TRUE(results[0].uncorrected_sn[1] > 800.0) // the impurity of 126 in 127 is there before the correction
     }
-    TEST_NOT_EQUAL(results[0].sn[0], results[0].uncorrected_sn[0])
+    // all labels
+    {
+      const std::vector<double> x = {1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0};
+      MSExperiment exp;
+      exp.addSpectrum(withNoise(ms2("scan=1", 1.0, observed(x), &tmt6), NOISE_MZ, NOISE, {0.0, 0.0, 0.0}));
+      IsobaricSpectrumQuantifier q(tmt6);
+      q.setParameters(p);
+      const auto results = q.quantify(exp, {0});
+      for (Size i = 0; i < 6; ++i)
+      {
+        TEST_REAL_SIMILAR(results[0].intensities[i], x[i])
+        TEST_REAL_SIMILAR(results[0].sn[i], x[i] / noiseAt(channels[i].center))
+      }
+      TEST_NOT_EQUAL(results[0].sn[0], results[0].uncorrected_sn[0])
+    }
+    TOLERANCE_ABSOLUTE(1e-5)
   }
 
   // a channel without reporter ion has S/N zero (not negative); one set to zero by min_reporter_intensity too
