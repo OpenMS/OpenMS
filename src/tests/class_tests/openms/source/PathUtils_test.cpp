@@ -128,4 +128,38 @@ START_SECTION(std::filesystem::path to_path(const std::string& s))
 }
 END_SECTION
 
+START_SECTION(std::FILE* PathUtils::fopen(const std::filesystem::path& file, const char* mode))
+{
+  // write through the path overload, read back through the std::string and the C string overload
+  std::string tmp;
+  NEW_TMP_FILE(tmp);
+  const std::string utf8_ae{'\xC3', '\xA4'};
+  const std::string name = tmp + "_" + utf8_ae + ".txt"; // a non-ASCII name: _wfopen on Windows
+  std::FILE* out = PathUtils::fopen(to_path(name), "wb");
+  TEST_EQUAL(out != nullptr, true)
+  if (out != nullptr)
+  {
+    TEST_EQUAL(std::fputs("path overload", out) >= 0, true)
+    TEST_EQUAL(std::fclose(out), 0)
+  }
+  for (std::FILE* in : {PathUtils::fopen(name, "rb"), PathUtils::fopen(name.c_str(), "rb")})
+  {
+    TEST_EQUAL(in != nullptr, true)
+    if (in != nullptr)
+    {
+      char buf[32] = {};
+      TEST_EQUAL(std::fread(buf, 1, sizeof(buf) - 1, in), 13)
+      TEST_STRING_EQUAL(buf, "path overload")
+      std::fclose(in);
+    }
+  }
+  std::FILE* exclusive = PathUtils::fopen(to_path(name), "wbx"); // the file exists
+  TEST_EQUAL(exclusive == nullptr, true)
+  if (exclusive != nullptr) std::fclose(exclusive);
+  TEST_EQUAL(PathUtils::fopen(to_path(name + ".missing"), "rb") == nullptr, true)
+  std::error_code ec;
+  std::filesystem::remove(to_path(name), ec);
+}
+END_SECTION
+
 END_TEST
