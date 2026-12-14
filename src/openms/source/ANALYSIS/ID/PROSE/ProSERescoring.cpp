@@ -1532,6 +1532,12 @@ namespace OpenMS
       // Percolator gets all target and decoy PSMs; the PSM FDR follows on its q-values (or, if it
       // skipped the run, on the search engine scores).
       startDeferredRead(); // the next file of a multi-file search, with threads Percolator leaves idle
+      if (pool_rescoring_ && reuse_mode_ == "pooled")
+      {
+        // Keep every file in the all-input branch of rescoreFilesTogether_(), even if it could train on its own.
+        rescoring.skipped_reason = "Waiting for pooled Percolator rescoring and PSM q-values.";
+        return rescoring;
+      }
       if (reuse_defer_)
       {
         // rescore_reuse joint/static: rescored (and FDR:PSM applied) by finishDeferredRescoring_() once the models are trained

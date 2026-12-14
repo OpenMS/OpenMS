@@ -366,7 +366,7 @@ namespace OpenMS
                        "the main score (the SVM score and PEP are kept as meta values), Percolator rescores the top "
                        "'rescoring:top_hits' hits of each spectrum and only its best one per spectrum is kept, "
                        "and FDR:PSM and FDR:protein are applied to the rescored PSMs. Needs decoys (see 'decoys') and at least "
-                       "100 PSMs: a run without them, or for which Percolator fails, is not rescored and keeps its search engine "
+                       "100 PSMs. In the default per_file mode, a run without them, or for which Percolator fails, is not rescored and keeps its search engine "
                        "scores, which the FDR filters then use (the ProSE tool warns). If that happens to some files of a "
                        "multi-file search, the files rescored on their own keep their results, and the others get the "
                        "scores of a model trained on the PSMs of those (on the scale of its training PSMs, with their PEP "
@@ -596,7 +596,10 @@ namespace OpenMS
                        {"advanced"});
     defaults_.setValue("rescore_reuse:mode", "per_file",
                        "Which PSMs train the Percolator model of a run ('rescore'). 'per_file': the run itself, with Percolator's "
-                       "three-fold cross-validation. The other modes cross-fit: the spectra are split into two halves at random "
+                       "three-fold cross-validation. 'pooled': in a multi-file closed search, run Percolator once across all inputs "
+                       "and filter on the resulting joint PSM q-values. Use only for comparable fractions. This controls error across "
+                       "the pool and keeps all candidates in memory. If Percolator cannot rescore a nonempty pool, the search fails. "
+                       "The remaining modes cross-fit: the spectra are split into two halves at random "
                        "(by Percolator's seed), one model is trained per half on about 'rescore_reuse:max_train' PSMs, and every PSM is "
                        "scored by the model of the other half, so that no PSM is scored by a model that was trained on it (5 % of the "
                        "spectra of each half are not trained on: their decoys put the scores of their own half's model on one scale; they are scored by the other model). 'joint' (a "
@@ -604,12 +607,12 @@ namespace OpenMS
                        "rescored once all are searched (mokapot's joint model). 'static' (a multi-file search): they are drawn from the first "
                        "'rescore_reuse:static_files' files, and every later file is rescored with these models after its search, unless "
                        "the features of its PSMs differ from those of the training PSMs by more than 'rescore_reuse:max_shift': "
-                       "then it is rescored as with 'per_file'. 'own': every file trains its two models on its own PSMs. In every mode the "
+                       "then it is rescored as with 'per_file'. 'own': every file trains its two models on its own PSMs. Except in 'pooled', the "
                        "q-values and PEPs of a file come from its own target-decoy competition (Percolator's, as with 'per_file'). 'joint' and "
                        "'static' need an unchunked closed search of several files and keep all files' PSMs in memory until they are "
                        "rescored; otherwise 'per_file' applies.",
                        {"advanced"});
-    defaults_.setValidStrings("rescore_reuse:mode", {"per_file", "joint", "static", "own"});
+    defaults_.setValidStrings("rescore_reuse:mode", {"per_file", "joint", "static", "own", "pooled"});
     defaults_.setValue("rescore_reuse:max_train", 250000,
                        "Training PSMs per model of 'rescore_reuse:mode' (0: all PSMs of the half but the calibration spectra). The spectra are "
                        "drawn at random, all PSMs of a drawn spectrum together, so the number is met on average; the files share it "
@@ -674,7 +677,9 @@ namespace OpenMS
     defaults_.setValue("peptide:max_mass", 9000, "Maximal peptide mass for database");
 
     // Fragment-level filtering
-    defaults_.setValue("fragment:min_matched_ions", 5, "Minimal number of matched ions to report a PSM");
+    defaults_.setValue("fragment:min_matched_ions", 5, "Minimum fragment matches for candidate retrieval in the fragment index. "
+                       "Counts matches on fragment:query_spectrum (raw peaks before deisotoping or processed peaks after filtering). "
+                       "The subsequent score uses processed peaks and can have fewer matches.");
 
     // Precursor isotope error handling. The search convention (theoretical minus observed) is kept for these two
     // parameters; the reported isotope_error follows report:isotope_error_convention.
@@ -1102,6 +1107,11 @@ namespace OpenMS
     reuse_max_train_ = static_cast<Size>(static_cast<int>(param_.getValue("rescore_reuse:max_train")));
     reuse_static_files_ = static_cast<Size>(static_cast<int>(param_.getValue("rescore_reuse:static_files")));
     reuse_max_shift_ = param_.getValue("rescore_reuse:max_shift");
+    if (reuse_mode_ == "pooled" && (!rescore_ || percolator_extra_.exists("algorithm") || decoy_mode_ == DecoyMode_::IGNORE || isOpenSearchMode_()))
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "rescore_reuse:mode pooled requires a closed search with rescore true, rescore_method percolator and decoys auto or generate.");
+    }
     if (percolator_extra_.exists("algorithm") && reuse_mode_ != "per_file")
     {
       OPENMS_LOG_WARN << "[ProSE] rescore_reuse:mode '" << reuse_mode_ << "' does not apply with rescore_method 'reset' (the "

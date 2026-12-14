@@ -7872,6 +7872,41 @@ START_SECTION(([EXTRA] files all too small for their own Percolator model are re
     TEST_EQUAL(peptide_q_values(file.peptide_ids, q_of_peptide), has_hits)
   }
   TEST_TRUE(with_psms > 0)
+
+  // Keep the joint model's PSM q-values. With at most 80 spectra per file, the per-file
+  // (decoys + 1) / targets estimate above cannot reach 1%, even with no decoys ahead.
+  Param params = algo.getParameters();
+  params.setValue("rescore_reuse:mode", "pooled");
+  params.setValue("FDR:PSM", 0.01);
+  params.setValue("FDR:protein", 0.0);
+  algo.setParameters(params);
+  auto joint = algo.searchWithModificationAnalysis(files, merge_database_file);
+  ABORT_IF(joint.per_file.size() != files.size())
+  Size accepted = 0;
+  for (const auto& file : joint.per_file)
+  {
+    TEST_TRUE(file.percolator.applied)
+    ABORT_IF(file.protein_ids.empty())
+    TEST_EQUAL(file.protein_ids.front().getSearchParameters().getMetaValue("Percolator:rescore_reuse_mode").toString(), "pooled")
+    for (const auto& id : file.peptide_ids)
+    {
+      TEST_FALSE(id.metaValueExists(Constants::UserParam::ID_MERGE_INDEX))
+      for (const auto& hit : id.getHits())
+      {
+        TEST_TRUE(hit.getScore() <= 0.01)
+        TEST_REAL_SIMILAR(hit.getScore(), static_cast<double>(hit.getMetaValue("percolator_q_value")))
+        if (!hit.isDecoy()) ++accepted;
+      }
+    }
+  }
+  TEST_TRUE(accepted > 0)
+
+  // A requested pooled analysis must not silently return unfiltered search scores.
+  params.setValue("rescore", "false");
+  TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))
+  params.setValue("rescore", "true");
+  params.setValue("decoys", "ignore");
+  TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))
 }
 END_SECTION
 
