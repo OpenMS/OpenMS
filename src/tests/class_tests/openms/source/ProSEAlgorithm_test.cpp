@@ -7828,6 +7828,91 @@ START_SECTION(([EXTRA] a file too small for its own Percolator model gets the sc
 }
 END_SECTION
 
+START_SECTION(([EXTRA] a file whose own Percolator model is rejected by the sanity check gets the model of the other files))
+{
+  // Percolator's sanity check replaces a model it rejects by its best single feature (e.g. the precursor mass), which
+  // can rank the second hits of the spectra above the first and pass no PSM (PXD000865 Lys-C runs, reanalysis PXD089020: about 240 target and
+  // 2-5 decoy PSMs). In a multi-file search such a file is rescored like a file too small for a model of its own: with
+  // a model trained on the other files. The small file: spectra with a PSM in the large one, nearly all targets.
+  PeakMap all;
+  FileHandler().loadExperiment(merge_spectra_file, all, {FileTypes::MZML});
+  ProSEAlgorithm probe;
+  configure_merge(probe, "generate");
+  Param p = probe.getParameters();
+  p.setValue("rescoring:top_hits", 2);
+  probe.setParameters(p);
+  ProSEAlgorithm::MultiFileSearchResult large = probe.searchWithModificationAnalysis(StringList{merge_spectra_file}, merge_database_file);
+  ABORT_IF(large.per_file.size() != 1)
+  std::vector<std::string> target_refs, decoy_refs;
+  for (const PeptideIdentification& id : large.per_file[0].peptide_ids)
+  {
+    if (id.getHits().empty()) continue;
+    (id.getHits()[0].isDecoy() ? decoy_refs : target_refs).push_back(id.getSpectrumReference());
+  }
+  bool found = false;
+  for (const Size n : {250, 300, 400}) // fewer: under 100 PSMs, no Percolator at all
+  {
+    for (const Size decoys : {0, 1})
+    {
+      if (n > target_refs.size() || decoys > decoy_refs.size()) continue;
+      std::set<std::string> keep(target_refs.begin(), target_refs.begin() + n);
+      keep.insert(decoy_refs.begin(), decoy_refs.begin() + decoys);
+      PeakMap some;
+      for (const MSSpectrum& spectrum : all) { if (keep.count(spectrum.getNativeID())) some.addSpectrum(spectrum); }
+      std::string small_file;
+      NEW_TMP_FILE_EXT(small_file, ".mzML")
+      FileHandler().storeExperiment(small_file, some, {FileTypes::MZML});
+      ProSEAlgorithm alone;
+      configure_merge(alone, "generate");
+      alone.setParameters(p);
+      ProSEAlgorithm::MultiFileSearchResult own = alone.searchWithModificationAnalysis(StringList{small_file}, merge_database_file);
+      ABORT_IF(own.per_file.size() != 1)
+      if (!own.per_file[0].percolator.warning.starts_with("Percolator's sanity check rejected")) continue;
+      found = true;
+      ProSEAlgorithm algo;
+      configure_merge(algo, "generate");
+      algo.setParameters(p);
+      ProSEAlgorithm::MultiFileSearchResult result = algo.searchWithModificationAnalysis(StringList{merge_spectra_file, small_file}, merge_database_file);
+      ABORT_IF(result.per_file.size() != 2)
+      TEST_TRUE(result.per_file[0].percolator.applied)
+      TEST_TRUE(result.per_file[1].percolator.applied)
+      TEST_TRUE(result.per_file[1].percolator.warning.starts_with(
+        "Percolator could not rescore this input on its own (Percolator's sanity check rejected"))
+      TEST_TRUE(result.per_file[1].percolator.skipped_reason.empty())
+      TEST_EQUAL(result.per_file[0].peptide_ids.size(), large.per_file[0].peptide_ids.size())
+      const auto& rescued = result.per_file[1].peptide_ids;
+      TEST_FALSE(rescued.empty())
+      TEST_TRUE(rescued.size() >= own.per_file[0].peptide_ids.size())
+      for (const auto& id : rescued)
+      {
+        ABORT_IF(id.getHits().empty())
+        TEST_FALSE(id.getHits()[0].getPeakAnnotations().empty())
+      }
+
+      // A shared model can also fail its sanity check (PXD000865, 1834 FTMS). Keep its cross-fitted
+      // scores and per-file q-values even when Percolator chose the single-feature direction.
+      ProSEAlgorithm joint;
+      configure_merge(joint, "generate");
+      p.setValue("rescore_reuse:mode", "joint");
+      joint.setParameters(p);
+      const auto shared = joint.searchWithModificationAnalysis(StringList{small_file, small_file}, merge_database_file);
+      ABORT_IF(shared.per_file.size() != 2)
+      for (const auto& file : shared.per_file)
+      {
+        TEST_TRUE(file.percolator.applied)
+        TEST_FALSE(file.percolator.model.empty())
+        TEST_TRUE(file.percolator.skipped_reason.empty())
+        TEST_FALSE(file.percolator.warning.starts_with("Percolator could not rescore"))
+      }
+      break;
+    }
+    if (found) break;
+  }
+  TEST_TRUE(found) // the fixture still has a subset whose own model is rejected
+}
+END_SECTION
+
+
 START_SECTION(([EXTRA] files all too small for their own Percolator model are rescored together))
 {
   // Eight inputs of 80 spectra each: none has PSMs enough for a model of its own, together they have. One model for the
@@ -7876,7 +7961,8 @@ START_SECTION(([EXTRA] files all too small for their own Percolator model are re
   // Keep the joint model's PSM q-values. With at most 80 spectra per file, the per-file
   // (decoys + 1) / targets estimate above cannot reach 1%, even with no decoys ahead.
   Param params = algo.getParameters();
-  params.setValue("rescore_reuse:mode", "pooled");
+  TEST_EQUAL(params.getValue("FDR:PSM_scope").toString(), "per_file")
+  params.setValue("FDR:PSM_scope", "pooled");
   params.setValue("FDR:PSM", 0.01);
   params.setValue("FDR:protein", 0.0);
   algo.setParameters(params);
@@ -7887,7 +7973,7 @@ START_SECTION(([EXTRA] files all too small for their own Percolator model are re
   {
     TEST_TRUE(file.percolator.applied)
     ABORT_IF(file.protein_ids.empty())
-    TEST_EQUAL(file.protein_ids.front().getSearchParameters().getMetaValue("Percolator:rescore_reuse_mode").toString(), "pooled")
+    TEST_EQUAL(file.protein_ids.front().getSearchParameters().getMetaValue("FDR:PSM_scope").toString(), "pooled")
     for (const auto& id : file.peptide_ids)
     {
       TEST_FALSE(id.metaValueExists(Constants::UserParam::ID_MERGE_INDEX))
@@ -7901,6 +7987,35 @@ START_SECTION(([EXTRA] files all too small for their own Percolator model are re
   }
   TEST_TRUE(accepted > 0)
 
+  std::map<std::string, double> before, after;
+  PeptideIdentificationList combined;
+  for (const auto& file : joint.per_file)
+  {
+    combined.insert(combined.end(), file.peptide_ids.begin(), file.peptide_ids.end());
+  }
+  TEST_TRUE(peptide_q_values(combined, before))
+  auto merged_pool = algo.mergeFileResults(joint, files, false);
+  TEST_TRUE(peptide_q_values(merged_pool.peptide_ids, after))
+  TEST_TRUE(before == after)
+  ABORT_IF(merged_pool.protein_ids.empty())
+  TEST_EQUAL(merged_pool.protein_ids.front().getSearchParameters().getMetaValue("FDR:PSM_scope").toString(), "pooled")
+
+  // With no PSM filter, independently recompute peptide q-values over the complete competition.
+  params.setValue("FDR:PSM", 0.0);
+  algo.setParameters(params);
+  auto unfiltered = algo.searchWithModificationAnalysis(files, merge_database_file);
+  combined.clear();
+  for (const auto& file : unfiltered.per_file)
+  {
+    combined.insert(combined.end(), file.peptide_ids.begin(), file.peptide_ids.end());
+  }
+  TEST_TRUE(run_peptide_q_values(combined))
+  for (const std::string mode : {"joint", "static", "own"})
+  {
+    params.setValue("rescore_reuse:mode", mode);
+    TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))
+  }
+  params.setValue("rescore_reuse:mode", "per_file");
   // A requested pooled analysis must not silently return unfiltered search scores.
   params.setValue("rescore", "false");
   TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))

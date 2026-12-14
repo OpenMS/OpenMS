@@ -992,6 +992,7 @@ namespace OpenMS
     }
     if (reuse != nullptr ? reuse->note->used_default_direction : perc.usedDefaultDirection())
     {
+      outcome.used_default_direction = true;
       outcome.warning = "Percolator's sanity check rejected the learned model (on the held-out folds it found no target "
                         "PSM at q < " + StringUtils::toStr(static_cast<double>(pp.getValue("test_fdr")))
                         + ", or fewer than the best single feature; typical for blank runs and runs with few confident "
@@ -1532,7 +1533,7 @@ namespace OpenMS
       // Percolator gets all target and decoy PSMs; the PSM FDR follows on its q-values (or, if it
       // skipped the run, on the search engine scores).
       startDeferredRead(); // the next file of a multi-file search, with threads Percolator leaves idle
-      if (pool_rescoring_ && reuse_mode_ == "pooled")
+      if (pool_rescoring_ && pooled_psm_fdr_)
       {
         // Keep every file in the all-input branch of rescoreFilesTogether_(), even if it could train on its own.
         rescoring.skipped_reason = "Waiting for pooled Percolator rescoring and PSM q-values.";
@@ -1626,8 +1627,9 @@ namespace OpenMS
       takeBackThreadsOfEndedRead();
       applyRescoredPsmFDR_(protein_ids, peptide_ids, has_decoys, stats, rescoring.applied, inference_only);
       // A file rescored on its own needs of its copy only what the model for the files too small for one of their own
-      // may train on (rescoreFilesTogether_()): its sample, not the whole copy until the search ends.
-      if (pre_fdr_psms != nullptr && pool_rescoring_ && !keep_pre_fdr_psms_ && rescoring.applied)
+      // may train on (rescoreFilesTogether_()): its sample, not the whole copy until the search ends. A file whose own
+      // model Percolator rejected keeps the whole copy: that model of the other files scores all its PSMs.
+      if (pre_fdr_psms != nullptr && pool_rescoring_ && !keep_pre_fdr_psms_ && !needsFallbackRescoring_(rescoring))
       {
         const std::vector<Size> rows = transferSample_(*pre_fdr_psms, transferQuota_(),
                                                        rescore_top_hits_ > 0 ? rescoreTopHits_() : std::numeric_limits<Size>::max());

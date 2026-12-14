@@ -187,6 +187,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// A caveat of an applied rescoring, as a sentence to show to the user (empty if none): Percolator's
       /// sanity check replaced the learned model by the best single feature (Percolator::usedDefaultDirection())
       std::string warning;
+      /// True if the final scoring model used the best single feature after a failed sanity check (see @c warning).
+      bool used_default_direction = false;
       /// With 'rescore_reuse:mode' other than per_file: the models that scored the PSMs, as a phrase to show to the user (empty: trained
       /// on the run itself)
       std::string model;
@@ -1695,6 +1697,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     PercolatorTraining percolator_training_; ///< rescoring:...: options of Percolator's training
     Param percolator_extra_; ///< rescore_method 'reset': Percolator's RESET parameters (empty: Percolator)
     mutable std::string reset_run_name_; ///< spectra file of the run being rescored (names its RESET stem table)
+    bool pooled_psm_fdr_ = false; ///< FDR:PSM_scope pooled keeps the all-input Percolator q-values
     std::string reuse_mode_{"per_file"}; ///< rescore_reuse:mode
     Size reuse_max_train_{250000};       ///< rescore_reuse:max_train
     Size reuse_static_files_{1};         ///< rescore_reuse:static_files
@@ -2285,11 +2288,18 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     static void tdcQValues_(PeptideIdentificationList& peptide_ids, bool plus_one = false);
 
 
+    /// The pre-FDR copy may replace the final PSMs. Retry rejected models only for ordinary per-file
+    /// Percolator. Explicit reuse modes and RESET must keep their selected scoring procedure.
+    bool needsFallbackRescoring_(const PercolatorRescoring& result) const
+    {
+      return !result.applied || (result.used_default_direction && reuse_mode_ == "per_file" && !percolator_extra_.exists("algorithm"));
+    }
+
     /**
       @brief The end of a multi-file search with 'rescore' (with pool_rescoring_), for the files with PSMs that Percolator
-      could not rescore on their own (e.g. fewer than 100 PSMs, or no decoy PSM).
+      could not rescore on their own (e.g. fewer than 100 PSMs, or no decoy PSM) or whose individual model failed the sanity check.
 
-      The files that Percolator rescored on their own keep their results. If there are some, a Percolator model is
+      Files for which needsFallbackRescoring_() is false keep their results. If there are some, a Percolator model is
       trained (Percolator::trainPSMs()) on their PSMs before the rescoring (SearchResult::pre_fdr_peptide_ids), at most
       at most 'percolator:max_train_psms' / (the input files) of each (transferQuota_(), transferSample_(): reproducible
       random spectra; a file rescored on its own keeps only these after its rescoring, unless setKeepPreFdrPsms()), and
@@ -2299,7 +2309,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       Back in its file, each PSM gets the q-value of target-decoy competition of the file's PSMs on the model's SVM
       score, (D + 1) / T as Percolator's own (tdcQValues_(); FDR per run), on which FDR:PSM filters (and FDR:protein_inference_PSM collects); the runs are
       marked as rescored by Percolator, and @c percolator.warning of each such file says how it was rescored. If that
-      fails (e.g. fewer than 100 PSMs in all), the files keep their search engine scores (see mergeFileResults()). In
+      fails (e.g. fewer than 100 PSMs in all), the files keep their previous scores, including any single-feature fallback (see mergeFileResults()). In
       any case the copies are released (unless setKeepPreFdrPsms()); the proteins of each file stay as the search
       produced them.
     */

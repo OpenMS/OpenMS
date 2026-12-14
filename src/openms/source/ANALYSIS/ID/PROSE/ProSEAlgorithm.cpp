@@ -596,10 +596,7 @@ namespace OpenMS
                        {"advanced"});
     defaults_.setValue("rescore_reuse:mode", "per_file",
                        "Which PSMs train the Percolator model of a run ('rescore'). 'per_file': the run itself, with Percolator's "
-                       "three-fold cross-validation. 'pooled': in a multi-file closed search, run Percolator once across all inputs "
-                       "and filter on the resulting joint PSM q-values. Use only for comparable fractions. This controls error across "
-                       "the pool and keeps all candidates in memory. If Percolator cannot rescore a nonempty pool, the search fails. "
-                       "The remaining modes cross-fit: the spectra are split into two halves at random "
+                       "three-fold cross-validation. The remaining modes cross-fit: the spectra are split into two halves at random "
                        "(by Percolator's seed), one model is trained per half on about 'rescore_reuse:max_train' PSMs, and every PSM is "
                        "scored by the model of the other half, so that no PSM is scored by a model that was trained on it (5 % of the "
                        "spectra of each half are not trained on: their decoys put the scores of their own half's model on one scale; they are scored by the other model). 'joint' (a "
@@ -607,12 +604,12 @@ namespace OpenMS
                        "rescored once all are searched (mokapot's joint model). 'static' (a multi-file search): they are drawn from the first "
                        "'rescore_reuse:static_files' files, and every later file is rescored with these models after its search, unless "
                        "the features of its PSMs differ from those of the training PSMs by more than 'rescore_reuse:max_shift': "
-                       "then it is rescored as with 'per_file'. 'own': every file trains its two models on its own PSMs. Except in 'pooled', the "
+                       "then it is rescored as with 'per_file'. 'own': every file trains its two models on its own PSMs. By default, the "
                        "q-values and PEPs of a file come from its own target-decoy competition (Percolator's, as with 'per_file'). 'joint' and "
                        "'static' need an unchunked closed search of several files and keep all files' PSMs in memory until they are "
                        "rescored; otherwise 'per_file' applies.",
                        {"advanced"});
-    defaults_.setValidStrings("rescore_reuse:mode", {"per_file", "joint", "static", "own", "pooled"});
+    defaults_.setValidStrings("rescore_reuse:mode", {"per_file", "joint", "static", "own"});
     defaults_.setValue("rescore_reuse:max_train", 250000,
                        "Training PSMs per model of 'rescore_reuse:mode' (0: all PSMs of the half but the calibration spectra). The spectra are "
                        "drawn at random, all PSMs of a drawn spectrum together, so the number is met on average; the files share it "
@@ -647,6 +644,12 @@ namespace OpenMS
                        "0.01), a loose evidence threshold of the intermediates with FDR:protein 0 (e.g. 0.1; see there).");
     defaults_.setMinFloat("FDR:PSM", 0.0);
     defaults_.setMaxFloat("FDR:PSM", 1.0);
+    defaults_.setValue("FDR:PSM_scope", "per_file",
+                       "Scope of PSM and peptide q-values. 'per_file' controls error within each input. 'pooled' runs "
+                       "Percolator once over comparable fractions before filtering. The FDR applies across all inputs, "
+                       "with no guarantee for any one fraction. Requires the default rescore_reuse:mode, a closed search "
+                       "and decoys. All candidates must fit in memory.", {"advanced"});
+    defaults_.setValidStrings("FDR:PSM_scope", {"per_file", "pooled"});
     defaults_.setValue("FDR:PSM_groups", "scored_charges",
                        "Target-decoy competitions of FDR:PSM. 'pooled' ranks all PSMs together. 'scored_charges' computes q-values "
                        "separately for PSMs scored with different numbers of fragment charges (scoring:fragment_charges): HyperScore "
@@ -1107,10 +1110,11 @@ namespace OpenMS
     reuse_max_train_ = static_cast<Size>(static_cast<int>(param_.getValue("rescore_reuse:max_train")));
     reuse_static_files_ = static_cast<Size>(static_cast<int>(param_.getValue("rescore_reuse:static_files")));
     reuse_max_shift_ = param_.getValue("rescore_reuse:max_shift");
-    if (reuse_mode_ == "pooled" && (!rescore_ || percolator_extra_.exists("algorithm") || decoy_mode_ == DecoyMode_::IGNORE || isOpenSearchMode_()))
+    pooled_psm_fdr_ = param_.getValue("FDR:PSM_scope").toString() == "pooled";
+    if (pooled_psm_fdr_ && (reuse_mode_ != "per_file" || !rescore_ || percolator_extra_.exists("algorithm") || decoy_mode_ == DecoyMode_::IGNORE || isOpenSearchMode_()))
     {
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "rescore_reuse:mode pooled requires a closed search with rescore true, rescore_method percolator and decoys auto or generate.");
+        "FDR:PSM_scope pooled requires a closed search with rescore_reuse:mode per_file, rescore true, rescore_method percolator and decoys auto or generate.");
     }
     if (percolator_extra_.exists("algorithm") && reuse_mode_ != "per_file")
     {
@@ -1648,9 +1652,8 @@ namespace OpenMS
       sw_annotations.start();
       annotateFragmentPeaks_(spectra, peptide_ids, effective_fragment_tol, fragment_mass_tolerance_unit_,
                              last_calibration_result_.appliedFragmentRecalibration());
-      // A file that Percolator did not rescore on its own may end with its PSMs of before the rescoring
-      // (rescoreFilesTogether_()): they get theirs too.
-      if (pool_rescoring_ && !last_percolator_.applied)
+      // Annotate the pre-FDR copy too when rescoreFilesTogether_() may promote it to the final result.
+      if (pool_rescoring_ && needsFallbackRescoring_(last_percolator_))
       {
         annotateFragmentPeaks_(spectra, pre_fdr_peptide_ids_, effective_fragment_tol, fragment_mass_tolerance_unit_,
                                last_calibration_result_.appliedFragmentRecalibration());
@@ -2681,10 +2684,11 @@ namespace OpenMS
         if (reuse_defer_) { reuse_deferred.push_back(mfres.per_file.size()); }
         mfres.per_file.push_back(std::move(result));
         // (per_file holds all files' places, reserved above: the consumer's result stays where it is)
-        // (with pool_rescoring_, a file that Percolator did not rescore on its own may still change: rescoreFilesTogether_())
+        // (with pool_rescoring_, a file that Percolator did not rescore on its own, or whose own model it rejected, may
+        // still change: rescoreFilesTogether_())
         if (file_result_consumer_ && !reuse_defer_ && i + 1 < in_spectra_files.size()
             && mfres.per_file.back().exit_code == ExitCodes::EXECUTION_OK
-            && (!pool_rescoring_ || mfres.per_file.back().percolator.applied))
+            && (!pool_rescoring_ || !needsFallbackRescoring_(mfres.per_file.back().percolator)))
         {
           file_results.start(file_result_consumer_, i, mfres.per_file.back());
         }

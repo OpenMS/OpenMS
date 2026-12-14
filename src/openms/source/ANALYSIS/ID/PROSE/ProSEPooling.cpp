@@ -241,16 +241,24 @@ namespace OpenMS
     };
     std::vector<Size> searched, own, alone; // files searched; rescored on their own; with PSMs, but not rescored
     StringList alone_names;
+    const auto reason = [](const PercolatorRescoring& result) -> std::string
+    {
+      return result.applied ? "Percolator's sanity check rejected the model learned on it alone" : result.skipped_reason;
+    };
     for (Size i = 0; i < mfres.per_file.size(); ++i)
     {
       const SearchResult& pf = mfres.per_file[i];
       if (!searched_(pf)) { continue; }
       searched.push_back(i);
-      if (pf.percolator.applied) { own.push_back(i); }
+      // A file whose own model Percolator's sanity check rejected was scored with one feature that the check chose on
+      // its few decoys (e.g. the peptide mass; per fold, and the folds only shifted, not rescaled): that score can rank
+      // a lower hit above the search engine's best of a spectrum, and a decoy among the first PSMs leaves no PSM at
+      // 1 % FDR. Such a file gets the model of the other files, as a file too small for a model of its own.
+      if (!needsFallbackRescoring_(pf.percolator)) { own.push_back(i); }
       else if (hasPSMs_(pf.pre_fdr_peptide_ids))
       {
         alone.push_back(i);
-        alone_names.push_back(File::basename(in_spectra_files[i]) + " (" + pf.percolator.skipped_reason + ")");
+        alone_names.push_back(File::basename(in_spectra_files[i]) + " (" + reason(pf.percolator) + ")");
       }
     }
     // in parallel over the files (27 HeLa runs: their proteins and copies one after another took 12 s)
@@ -283,12 +291,11 @@ namespace OpenMS
 
     // In pooled mode preserve Percolator's joint PSM q-values when splitting the results. The default
     // small-file fallback instead recomputes target-decoy q-values within each file on the model scores.
-    const bool joint_psm_fdr = reuse_mode_ == "pooled";
     const std::string svm_score = "MS:1001492";
-    const auto adopt = [&](Size i, PeptideIdentificationList&& ids, const std::string& warning)
+    const auto adopt = [&](Size i, PeptideIdentificationList&& ids, const std::string& warning, bool used_default_direction)
     {
       SearchResult& pf = mfres.per_file[i];
-      if (!joint_psm_fdr)
+      if (!pooled_psm_fdr_)
       {
         for (PeptideIdentification& id : ids)
         {
@@ -305,6 +312,7 @@ namespace OpenMS
           hit.removeMetaValue(svm_score + "_score"); // (FalseDiscoveryRate's copy of the SVM score)
           hit.setMetaValue("MS:1001491", hit.getScore());
           hit.setMetaValue("percolator_q_value", hit.getScore());
+          if (pooled_psm_fdr_) { continue; }
           // No Percolator peptide-level values of this run: those of a rescoring of all files together are an FDR of
           // all files' peptides, not of this run's (and the run records none, markRescoredByPercolator_() below)
           hit.removeMetaValue("percolator_peptide_q_value");
@@ -313,18 +321,19 @@ namespace OpenMS
       }
       // The run's own peptide-level q-values, as for a file rescored on its own (rescoreWithPercolator_()): on the PEPs
       // of the model, before FDR:PSM; not with RESET
-      if (!percolator_extra_.exists("algorithm")) { annotatePeptideQValues(ids); }
-      else
+      if (percolator_extra_.exists("algorithm"))
       {
         for (PeptideIdentification& id : ids)
         {
           for (PeptideHit& hit : id.getHits()) { hit.removeMetaValue(Constants::UserParam::PEPTIDE_Q_VALUE); }
         }
       }
+      // rescoreWithPercolator_ already annotated the full pool before the split.
+      else if (!pooled_psm_fdr_) { annotatePeptideQValues(ids); }
       // rescoring:stratum_q_values: as for a file rescored on its own (applyRescoredPsmFDR_()), before FDR:PSM
       if (stratum_q_values_ && !ids.empty())
       {
-        annotateStratumQValues(ids);
+        if (!pooled_psm_fdr_) { annotateStratumQValues(ids); }
         for (ProteinIdentification& run : pf.protein_ids) run.getSearchParameters().setMetaValue("rescoring:stratum_q_values", "true");
       }
       pf.inference_only_peptide_ids = PeptideIdentificationList();
@@ -337,16 +346,22 @@ namespace OpenMS
       }
       pf.peptide_ids = std::move(ids);
       markRescoredByPercolator_(pf.protein_ids, pp, percolator_training_);
-      if (joint_psm_fdr)
+      if (pooled_psm_fdr_)
       {
         pf.percolator.model = "Pooled Percolator rescoring and PSM q-values across " + StringUtils::toStr(searched.size()) + " inputs";
         for (auto& run : pf.protein_ids)
         {
-          run.getSearchParameters().setMetaValue("Percolator:rescore_reuse_mode", "pooled");
-          run.getSearchParameters().setMetaValue("Percolator:rescore_reuse_model", pf.percolator.model);
+          auto& sp = run.getSearchParameters();
+          sp.setMetaValue("FDR:PSM_scope", "pooled");
+          sp.setMetaValue("FDR:PSM_scope_inputs", static_cast<int>(searched.size()));
+          if (percolator_training_.peptide_level)
+          {
+            sp.setMetaValue("Percolator:peptide_q_values", "percolator_peptide_q_value, percolator_peptide_pep");
+          }
         }
       }
       pf.percolator.applied = true;
+      pf.percolator.used_default_direction = used_default_direction;
       pf.percolator.skipped_reason.clear();
       pf.percolator.warning = warning;
       updateFinalStats(pf.stats, pf.peptide_ids, enzyme_, filtered);
@@ -458,13 +473,13 @@ namespace OpenMS
         for (Size i : alone)
         {
           adopt(i, std::move(parts[i]), "Percolator could not rescore this input on its own ("
-                                        + mfres.per_file[i].percolator.skipped_reason + "): " + transferred);
+                                        + reason(mfres.per_file[i].percolator) + "): " + transferred, perc.usedDefaultDirection());
         }
       }
       catch (const Exception::BaseException& e)
       {
-        OPENMS_LOG_WARN << "[ProSE] Percolator cannot score the files too small for a model of their own with a model "
-                        << "of the other files either (" << e.what() << "); they keep their search engine scores."
+        OPENMS_LOG_WARN << "[ProSE] Percolator cannot score the remaining files with a model "
+                        << "of the other files either (" << e.what() << "); they keep their previous scores."
                         << std::endl;
       }
       finish_all();
@@ -486,13 +501,13 @@ namespace OpenMS
         file_of.push_back(i);
       }
     }
-    if (!joint_psm_fdr)
+    if (!pooled_psm_fdr_)
     {
       OPENMS_LOG_INFO << "[ProSE] Percolator could not rescore any of the " << searched.size()
                       << " input files on its own: " << ListUtils::concatenate(alone_names, ", ") << std::endl;
     }
     OPENMS_LOG_INFO << "[ProSE] Rescoring " << pooled.size() << " PSMs of all files together with "
-                    << (joint_psm_fdr ? "pooled" : "per-file") << " PSM q-values." << std::endl;
+                    << (pooled_psm_fdr_ ? "pooled" : "per-file") << " PSM q-values." << std::endl;
     // (rescore_method 'reset': without a stem table, which names one run)
     Param extra = percolator_extra_;
     if (extra.exists("reset:stem_table")) { extra.setValue("reset:stem_table", ""); }
@@ -500,28 +515,29 @@ namespace OpenMS
     const PercolatorRescoring outcome = rescoreWithPercolator_(runs, pooled, threads, nullptr, percolator_training_, extra);
     if (!outcome.applied)
     {
-      if (joint_psm_fdr)
+      if (pooled_psm_fdr_)
       {
         // No per-file scoring or filtering has taken place. Never return unfiltered candidates as discoveries.
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
           "Percolator could not rescore the pooled inputs", outcome.skipped_reason);
       }
       OPENMS_LOG_WARN << "[ProSE] Percolator cannot rescore the PSMs of all input files together either ("
-                      << outcome.skipped_reason << "); they keep their search engine scores." << std::endl;
+                      << outcome.skipped_reason << "); they keep their previous scores." << std::endl;
       finish_all();
       return;
     }
     std::vector<PeptideIdentificationList> parts(mfres.per_file.size());
+    if (pooled_psm_fdr_ && stratum_q_values_) { annotateStratumQValues(pooled); }
     for (Size k = 0; k < pooled.size(); ++k)
     {
       pooled[k].removeMetaValue(Constants::UserParam::ID_MERGE_INDEX);
       parts[file_of[k]].push_back(std::move(pooled[k]));
     }
     pooled = PeptideIdentificationList();
-    const std::string warning = joint_psm_fdr ? outcome.warning : "Percolator could not rescore any input on its own (too few PSMs or decoys); the PSMs of "
+    const std::string warning = pooled_psm_fdr_ ? outcome.warning : "Percolator could not rescore any input on its own (too few PSMs or decoys, or rejected models); the PSMs of "
       "all " + StringUtils::toStr(searched.size()) + " inputs are rescored together, with one model; the q-values are "
       "those of target-decoy competition of this input's PSMs on that model's score." + (outcome.warning.empty() ? std::string() : " " + outcome.warning);
-    for (Size i : searched) { adopt(i, std::move(parts[i]), warning); }
+    for (Size i : searched) { adopt(i, std::move(parts[i]), warning, outcome.used_default_direction); }
     finish_all();
   }
 
@@ -601,6 +617,12 @@ namespace OpenMS
     // IDMergerAlgorithm carries over search engine/params but not a run date; set one so the
     // merged idXML is schema-valid (matches the single-file path).
     merged_protein_ids[0].setDateTime(DateTime::now());
+    if (pooled_psm_fdr_)
+    {
+      auto& sp = merged_protein_ids[0].getSearchParameters();
+      sp.setMetaValue("FDR:PSM_scope", "pooled");
+      sp.setMetaValue("FDR:PSM_scope_inputs", static_cast<int>(std::count_if(result.per_file.begin(), result.per_file.end(), searched_)));
+    }
 
     // If the evaluation fails, the files get the PSMs moved out of them back (as far as it changed them: at most the
     // best hit of each kept, or q-values as below), so that their own outputs can still be written.
@@ -636,7 +658,9 @@ namespace OpenMS
       // false ones rarely do, so the union of the files' peptide lists at an FDR has a higher FDR. The same target-decoy
       // competition of the pooled peptides instead, before the protein FDR removes the decoys. A file's own value is one
       // per peptide of the file: kept per file and peptide, the files get them back (splitMergedPsms()).
-      if (rescore_)
+      // Pooled peptide q-values already cover the full pre-filter population. Recomputing them
+      // from the surviving PSMs here would change the competition in the merged output.
+      if (rescore_ && !pooled_psm_fdr_)
       {
         merged.file_peptide_q_values = filePeptideQValues_(merged_peptides, result.per_file.size());
         file_values_kept = true;
