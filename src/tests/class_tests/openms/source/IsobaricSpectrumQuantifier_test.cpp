@@ -23,6 +23,8 @@
 #include <cmath>
 #include <limits>
 #include <sstream>
+#include <tuple>
+#include <vector>
 
 using namespace OpenMS;
 using namespace std;
@@ -327,6 +329,42 @@ START_SECTION(std::vector<Result> quantify(const MSExperiment& exp, const std::v
     q.setParameters(p);
     results = q.quantify(exp, {1});
     TEST_REAL_SIMILAR(results[0].quant_purity, 0.75)
+  }
+
+  // a measured purity of 0 (only interference in the isolation window) and an unknown one (-1: nothing in the window,
+  // nothing to measure), also with the interpolation (unknown only if neither survey scan has signal in the window)
+  {
+    const auto survey = [](const std::string& native_id, double rt, const std::vector<Peak1D>& peaks)
+    {
+      MSSpectrum s;
+      s.setMSLevel(1);
+      s.setNativeID(native_id);
+      s.setRT(rt);
+      for (const Peak1D& peak : peaks) { s.push_back(peak); }
+      return s;
+    };
+    // the precursor (500 Th) without intensity and an interferent inside the window (+-1 Th); a peak outside it only
+    const std::vector<Peak1D> interference = {Peak1D(500.0, 0.0f), Peak1D(500.3, 100.0f)};
+    const std::vector<Peak1D> empty = {Peak1D(400.0, 100.0f)};
+    for (const bool interpolation : {false, true})
+    {
+      IsobaricSpectrumQuantifier q(tmt6);
+      Param p = withoutCorrection(q);
+      p.setValue("purity_interpolation", interpolation ? "true" : "false");
+      q.setParameters(p);
+      for (const auto& [first, next, expected] : std::vector<std::tuple<std::vector<Peak1D>, std::vector<Peak1D>, double>>{
+             {interference, interference, 0.0}, {empty, empty, -1.0}, {empty, interference, interpolation ? 0.0 : -1.0},
+             {interference, empty, 0.0}})
+      {
+        MSExperiment exp;
+        exp.addSpectrum(survey("scan=1", 1.0, first));
+        exp.addSpectrum(ms2("scan=2", 2.0, REPORTERS, &tmt6));
+        exp.addSpectrum(survey("scan=3", 3.0, next));
+        const auto results = q.quantify(exp, {1});
+        TEST_REAL_SIMILAR(results[0].quant_purity, expected)
+        TEST_REAL_SIMILAR(results[0].id_purity, expected)
+      }
+    }
   }
 
   // FAIMS: the survey scan of the same compensation voltage, not the preceding one of another

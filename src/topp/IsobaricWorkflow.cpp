@@ -1456,7 +1456,15 @@ protected:
     {
       std::string file;
       bool keep = false;
-      ~RemoveUnlessKept() { if (!keep && !file.empty()) { File::remove(file); } }
+      ~RemoveUnlessKept()
+      {
+        if (keep || file.empty()) return;
+        if (!File::remove(file))
+        {
+          OPENMS_LOG_ERROR << "Error: could not remove the incomplete reporter ion table '" << file
+                           << "'. Delete it: its contents are not valid." << std::endl;
+        }
+      }
     } tsv_guard;
     if (!out_tsv.empty())
     {

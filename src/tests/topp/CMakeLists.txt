@@ -1507,8 +1507,9 @@ set_tests_properties("TOPP_IsobaricWorkflow_normalization_out1" PROPERTIES DEPEN
 
 # Precursor purities in -out_tsv: a measured purity of 0 is written as 0, an unknown one as NA. In the copy of
 # TMTTenPlexMethod_test.mzML, the isolation window of scan=24218 is moved off its precursor (544.813) onto another MS1
-# peak (551.850), so it isolates only interference (purity 0); scan=24215, which gets a PSM here, is the first spectrum
-# and has no preceding MS1 (purity unknown).
+# peak (551.850), so it isolates only interference (purity 0); that of scan=24221 onto 548.0, where the MS1 has no
+# signal (nothing isolated: unknown); scan=24215, which gets a PSM here, is the first spectrum and has no preceding MS1
+# (unknown).
 add_test("TOPP_IsobaricWorkflow_tsv_purity" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
   -in ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_in.mzML
   -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_input.idXML
