@@ -58,6 +58,9 @@ public:
       /// Destructor
       virtual ~GammaDistributionFitter();
 
+      GammaDistributionFitter(const GammaDistributionFitter&) = delete;
+      GammaDistributionFitter& operator=(const GammaDistributionFitter&) = delete;
+
       /// sets the gamma distribution start parameters b and p for the fitting
       void setInitialParameters(const GammaDistributionFitResult& result);
 
@@ -73,12 +76,6 @@ public:
 protected:
 
       GammaDistributionFitResult init_param_;
-
-private:
-      /// Copy constructor (not implemented to prevent usage)
-      GammaDistributionFitter(const GammaDistributionFitter& rhs);
-      /// assignment operator (not implemented to prevent usage)
-      GammaDistributionFitter& operator=(const GammaDistributionFitter& rhs);
     };
   }
 }

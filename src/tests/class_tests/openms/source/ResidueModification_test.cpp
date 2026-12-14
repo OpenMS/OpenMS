@@ -484,6 +484,16 @@ START_SECTION(static const ResidueModification* combineMods(const ResidueModific
 	addons.insert(mod_DB->getModification("Label:15N(1) (T)"));
 	TEST_EXCEPTION(Exception::Precondition, ResidueModification::combineMods(base, addons, false, res_DB->getResidue('S'));)
 
+	// empty base + 2 addons: each addon is counted once (#11153)
+	const ResidueModification* label = mod_DB->getModification("Label:15N(1) (S)");
+	res = ResidueModification::combineMods(nullptr, {base, label}, false, res_DB->getResidue('S'));
+	TEST_REAL_SIMILAR(res->getDiffMonoMass(), base->getDiffMonoMass() + label->getDiffMonoMass())
+
+	// base contained in addons: it is not added again
+	res = ResidueModification::combineMods(base, {base, label}, false, res_DB->getResidue('S'));
+	TEST_REAL_SIMILAR(res->getDiffMonoMass(), base->getDiffMonoMass() + label->getDiffMonoMass())
+	TEST_EQUAL(ResidueModification::combineMods(base, {base}, false, res_DB->getResidue('S')), base)
+
 	// both empty
 	TEST_EQUAL(ResidueModification::combineMods(nullptr, {}, true) == nullptr, true)
 END_SECTION

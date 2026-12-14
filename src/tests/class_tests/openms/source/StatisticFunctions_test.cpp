@@ -389,7 +389,7 @@ START_SECTION([EXTRA](static void computeRank(std::vector<double>& w)))
   TEST_REAL_SIMILAR(numbers1[8], 5.5);
   TEST_REAL_SIMILAR(numbers1[9], 5.5);
 
-  // tie runs at the start and at the end, and a single element
+  // tie runs at the start and at the end
   std::vector<double> numbers2{2.0, 1.0, 3.0, 1.0, 3.0};
   Math::computeRank(numbers2);
   TEST_REAL_SIMILAR(numbers2[0], 3)
@@ -397,7 +397,12 @@ START_SECTION([EXTRA](static void computeRank(std::vector<double>& w)))
   TEST_REAL_SIMILAR(numbers2[2], 4.5)
   TEST_REAL_SIMILAR(numbers2[3], 1.5)
   TEST_REAL_SIMILAR(numbers2[4], 4.5)
-  std::vector<double> single{7.0};
+
+  // empty and single-element input (#11163: an empty vector crashed)
+  std::vector<double> empty;
+  Math::computeRank(empty);
+  TEST_EQUAL(empty.size(), 0)
+  std::vector<double> single{4.2};
   Math::computeRank(single);
   TEST_REAL_SIMILAR(single[0], 1)
 }

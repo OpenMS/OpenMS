@@ -814,6 +814,10 @@ namespace OpenMS
     template <typename Value>
     static void computeRank(std::vector<Value> & w)
     {
+      if (w.empty())
+      {
+        return; // nothing to rank (n below would wrap around)
+      }
       Size i = 0; // main index
       Size n = (w.size() - 1);
       //store original indices for later

@@ -724,11 +724,18 @@ namespace OpenMS
       mod_merged = *it_addon;
       ++it_addon; // start adding at the second element
     }
-    if (it_addon == addons.end()) return mod_merged; // only one mod in total given
-    
-    // compute combined mass ...    
+
+    // the mods to add on top of mod_merged: the remaining addons, without base (added only once)
+    std::vector<const ResidueModification*> mods_to_add;
+    for (; it_addon != addons.end(); ++it_addon)
+    {
+      if (*it_addon != base) mods_to_add.push_back(*it_addon);
+    }
+    if (mods_to_add.empty()) return mod_merged; // only one mod in total given
+
+    // compute combined mass ...
     double new_mass{ mod_merged->getDiffMonoMass() };
-    for (const auto& mod_new : addons)
+    for (const auto& mod_new : mods_to_add)
     { // build a new mod, combining the existing and the new one
       if (mod_merged->getTermSpecificity() != mod_new->getTermSpecificity())
       {

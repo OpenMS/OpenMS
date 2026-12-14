@@ -355,4 +355,12 @@ END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+START_SECTION(([EXTRA] configure() with a log file that cannot be written))
+{
+  // #11154: registerStream reported success for streams that could not be opened, so this never threw
+  Param p = LogConfigHandler::getInstance()->parse({"INFO add /nonexistent_dir_openms_test/sub/LogConfigHandler_test.log"});
+  TEST_EXCEPTION(Exception::FileNotWritable, LogConfigHandler::getInstance()->configure(p))
+}
+END_SECTION
+
 END_TEST
