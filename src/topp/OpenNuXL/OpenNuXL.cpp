@@ -843,6 +843,23 @@ struct ImmoniumIonsInPeptide
       starts with "-out_qpx:" and says why), leaves no mz view behind and still exits successfully with all its other
       outputs.
 
+    @note Label-free quantification (-lfq:enabled true): OpenNuXL quantifies the precursor ions of the identified
+    spectra (top hits, targets only) in the MS1 spectra of the input with FeatureFinderIdentification, without a
+    separate feature detection run. A precursor ion is the peptide with its modifications, its nucleic acid adduct and
+    its charge: the adduct becomes a modification of the sequence (named by its sum formula, so that adducts of the same
+    composition, e.g. U-H2O and C-NH3, are one precursor), and hits that differ only in where they localize the
+    cross-link are one precursor. The hits of each identification mapped to its precursor's feature are annotated with the
+    feature's intensity ('lfq_intensity'), the precursor ('lfq_precursor') and the feature's number in the run
+    ('lfq_feature'; hits with the same number share one measured intensity, so count it once in a summary). The idXML
+    outputs and the TSV reports carry these values, also after score recalibration: only the hits of the quantified
+    precursor carry them, so a hit of another precursor that the rescoring ranks first has none. With FAIMS data, each
+    precursor is quantified in the compensation voltage group of its spectrum. A precursor that cannot be modelled
+    (e.g. no place left for its adduct, as both termini and every residue are modified) is not quantified, with a
+    warning. The MS1 spectra are read from the input as searched (for a .raw file converted with
+    ThermoRawFileParser, from its mzML). Bruker timsTOF (.d) input is not quantified (a warning is written). The
+    intensities are neither normalized nor summarized over runs, and identifications are not transferred between runs
+    (no match between runs): that is left to the downstream analysis.
+
 
     <B>The command line parameters of this tool are:</B>
     @verbinclude TOPP_OpenNuXL.cli
