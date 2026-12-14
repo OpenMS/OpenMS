@@ -996,11 +996,16 @@ namespace OpenMS
     }
     if (reuse != nullptr ? reuse->note->used_default_direction : perc.usedDefaultDirection())
     {
-      outcome.used_default_direction = true;
-      outcome.warning = "Percolator's sanity check rejected the learned model (on the held-out folds it found no target "
-                        "PSM at q < " + StringUtils::toStr(static_cast<double>(pp.getValue("test_fdr")))
-                        + ", or fewer than the best single feature; typical for blank runs and runs with few confident "
-                          "PSMs), so the PSMs are scored with that feature alone.";
+      // Out-of-fold capped training checks each fold on its own and may replace only some fold models: the others
+      // keep their learned models, so that is no rejection of the model (rescoreFilesTogether_() does not retry it).
+      outcome.used_default_direction = reuse != nullptr || perc.rejectedLearnedModel();
+      outcome.warning = outcome.used_default_direction
+        ? "Percolator's sanity check rejected the learned model (on the held-out folds it found no target "
+          "PSM at q < " + StringUtils::toStr(static_cast<double>(pp.getValue("test_fdr")))
+          + ", or fewer than the best single feature; typical for blank runs and runs with few confident "
+            "PSMs), so the PSMs are scored with that feature alone."
+        : std::string("Percolator's sanity check replaced the learned models of some cross-validation folds by the "
+                      "best single feature of their training PSMs; the PSMs of these folds are scored with that feature.");
     }
 
     markRescoredByPercolator_(protein_ids, pp, training, &perc, reuse);

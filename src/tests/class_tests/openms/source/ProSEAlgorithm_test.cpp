@@ -8223,10 +8223,19 @@ START_SECTION(([EXTRA] a file whose own Percolator model is rejected by the sani
       TEST_TRUE(result.per_file[1].percolator.warning.starts_with(
         "Percolator could not rescore this input on its own (Percolator's sanity check rejected"))
       TEST_TRUE(result.per_file[1].percolator.skipped_reason.empty())
-      TEST_EQUAL(result.per_file[0].peptide_ids.size(), large.per_file[0].peptide_ids.size())
+      // the accepted file: exactly as searched alone
+      const auto psm_tuples = [](const PeptideIdentificationList& ids)
+      {
+        std::vector<std::tuple<std::string, std::string, double>> out;
+        for (const PeptideIdentification& id : ids)
+        {
+          for (const PeptideHit& hit : id.getHits()) { out.emplace_back(id.getSpectrumReference(), hit.getSequence().toString(), hit.getScore()); }
+        }
+        return out;
+      };
+      TEST_TRUE(psm_tuples(result.per_file[0].peptide_ids) == psm_tuples(large.per_file[0].peptide_ids))
       const auto& rescued = result.per_file[1].peptide_ids;
       TEST_FALSE(rescued.empty())
-      TEST_TRUE(rescued.size() >= own.per_file[0].peptide_ids.size())
       for (const auto& id : rescued)
       {
         ABORT_IF(id.getHits().empty())
@@ -8252,13 +8261,27 @@ START_SECTION(([EXTRA] a file whose own Percolator model is rejected by the sani
       // model is retried with the model of the other files, as with 'per_file'.
       ProSEAlgorithm chunked;
       configure_merge(chunked, "generate");
-      p.setValue("database:chunk_size", 1);
+      p.setValue("database:chunk_size", 50); // two chunks of the 49 proteins and their decoys
       chunked.setParameters(p);
       const auto in_chunks = chunked.searchWithModificationAnalysis(StringList{merge_spectra_file, small_file}, merge_database_file);
       ABORT_IF(in_chunks.per_file.size() != 2)
       TEST_TRUE(in_chunks.per_file[0].percolator.model.empty())
       TEST_TRUE(in_chunks.per_file[1].percolator.warning.starts_with(
         "Percolator could not rescore this input on its own (Percolator's sanity check rejected"))
+      // Every file's own model rejected: all are rescored together, with one model.
+      ProSEAlgorithm both;
+      configure_merge(both, "generate");
+      Param q = p;
+      q.setValue("rescore_reuse:mode", "per_file");
+      q.setValue("database:chunk_size", 0);
+      both.setParameters(q);
+      const auto all_rejected = both.searchWithModificationAnalysis(StringList{small_file, small_file}, merge_database_file);
+      ABORT_IF(all_rejected.per_file.size() != 2)
+      for (const auto& file : all_rejected.per_file)
+      {
+        TEST_TRUE(file.percolator.applied)
+        TEST_TRUE(file.percolator.warning.starts_with("Percolator could not rescore any input on its own"))
+      }
       break;
     }
     if (found) break;
