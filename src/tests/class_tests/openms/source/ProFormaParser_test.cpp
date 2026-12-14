@@ -3174,6 +3174,35 @@ START_SECTION([EXTRA] PeptidoformIon charge state round trip: parse -> toString 
       }
     }
   }
+
+  // chimeric ions carry a charge per chain; an adduct charge followed by "+" must also round-trip
+  const std::vector<std::string> chimeric_inputs = {
+    "PEPTIDE/[Na:z+1]+EMEVK/2",
+    "PEPTIDE/[Na:z+1,H:z+1]+EMEVK/[Cl:z-1]",
+  };
+  for (const auto& input : chimeric_inputs)
+  {
+    PeptidoformIon ion = ProForma::parseIon(input);
+    TEST_EQUAL(ion.is_chimeric, true)
+    TEST_EQUAL(ion.chains.size(), 2)
+    for (WriteMode mode : {WriteMode::LOSSLESS, WriteMode::CANONICAL})
+    {
+      std::string written = ProForma::toString(ion, mode);
+      TEST_STRING_EQUAL(written, input)
+      PeptidoformIon reparsed = ProForma::parseIon(written);
+      TEST_EQUAL(reparsed.is_chimeric, true)
+      TEST_EQUAL(reparsed.chains.size(), ion.chains.size())
+      for (size_t c = 0; c < reparsed.chains.size() && c < ion.chains.size(); ++c)
+      {
+        TEST_EQUAL(reparsed.chains[c].charge.has_value(), ion.chains[c].charge.has_value())
+        if (reparsed.chains[c].charge.has_value() && ion.chains[c].charge.has_value())
+        {
+          TEST_EQUAL(reparsed.chains[c].charge.value().index(), ion.chains[c].charge.value().index())
+        }
+      }
+      TEST_STRING_EQUAL(ProForma::toString(reparsed, mode), input)
+    }
+  }
 }
 END_SECTION
 
