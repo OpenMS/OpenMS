@@ -560,10 +560,8 @@ START_SECTION((static bool hasBlacklistOwners(const MSExperiment& blacklist)))
 {
   MSExperiment blacklist;
   TEST_FALSE(MultiplexResolverAlgorithm::hasBlacklistOwners(blacklist)) // no peaks
-  MSSpectrum spectrum;
+  MSSpectrum spectrum{{500.0, 1000.0}, {501.0, 1000.0}};
   spectrum.setRT(10.0);
-  spectrum.push_back(Peak1D(500.0, 1000.0));
-  spectrum.push_back(Peak1D(501.0, 1000.0));
   blacklist.addSpectrum(spectrum);
   TEST_FALSE(MultiplexResolverAlgorithm::hasBlacklistOwners(blacklist)) // anonymous
   MultiplexResolverAlgorithm::setBlacklistOwners(blacklist[0], {1, 2});

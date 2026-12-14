@@ -1185,9 +1185,92 @@ START_SECTION(bool getIonSeriesSpectrum(PeakSpectrum& spectrum, std::vector<uint
 }
 END_SECTION
 
+START_SECTION([EXTRA] precursor isotope peaks are annotated and appended to existing data arrays)
+{
+  TheoreticalSpectrumGenerator gen;
+  Param p = gen.getParameters();
+  p.setValue("isotope_model", "coarse");
+  p.setValue("add_metainfo", "true");
+  p.setValue("add_b_ions", "false");
+  p.setValue("add_y_ions", "false");
+  p.setValue("add_precursor_peaks", "true");
+  p.setValue("add_all_precursor_charges", "true");
+  gen.setParameters(p);
+  PeakSpectrum spec;
+  spec.getIntegerDataArrays().resize(1);
+  spec.getStringDataArrays().resize(1);
+  spec.getStringDataArrays()[0].push_back("existing");
+  spec.getIntegerDataArrays()[0].push_back(7);
+  spec.emplace_back(1000.0, 1.0f);
+  gen.getSpectrum(spec, AASequence::fromString("AK"), 1, 2);
+  // 3 precursor ions (intact, -H2O, -NH3) x 2 isotopes x 2 charges, plus the pre-existing peak
+  TEST_EQUAL(spec.size(), 13)
+  TEST_EQUAL(spec.getIntegerDataArrays().size(), 1)
+  TEST_EQUAL(spec.getStringDataArrays().size(), 1)
+  TEST_EQUAL(spec.getStringDataArrays()[0].size(), 13)
+  TEST_EQUAL(spec.getIntegerDataArrays()[0].size(), 13)
+  std::map<std::string, Size> names;
+  for (const auto& n : spec.getStringDataArrays()[0]) ++names[n];
+  TEST_EQUAL(names["existing"], 1)
+  for (const std::string n : {"[M+H]+", "[M+H-H2O]+", "[M+H-NH3]+", "[M+2H]++", "[M+2H-H2O]++", "[M+2H-NH3]++"})
+  {
+    TEST_EQUAL(names[n], 2)
+  }
+  // monoisotopic peaks at the m/z of the protonated ion: formula + 2 H atoms minus 2 electrons (#11165), / 2
+  auto has_mono_peak = [&](EmpiricalFormula f) {
+    f += EmpiricalFormula("H2");
+    f.setCharge(0);
+    const double mz = (f.getMonoWeight() - 2 * Constants::ELECTRON_MASS_U) / 2.0;
+    return std::any_of(spec.begin(), spec.end(), [&](const Peak1D& pk) { return std::fabs(pk.getMZ() - mz) < 1e-6; });
+  };
+  const EmpiricalFormula precursor = AASequence::fromString("AK").getFormula(Residue::Full, 2);
+  TEST_EQUAL(has_mono_peak(precursor), true)
+  TEST_EQUAL(has_mono_peak(precursor - EmpiricalFormula("H2O")), true)
+  TEST_EQUAL(has_mono_peak(precursor - EmpiricalFormula("NH3")), true)
+  // the intact precursor coincides with the non-isotope precursor m/z
+  const double mh2 = AASequence::fromString("AK").getMZ(2, Residue::Full);
+  TEST_EQUAL(std::any_of(spec.begin(), spec.end(), [&](const Peak1D& pk) { return std::fabs(pk.getMZ() - mh2) < 1e-6; }), true)
+}
+END_SECTION
+
 delete ptr;
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+
+START_SECTION(([EXTRA] isotope_model peaks start at the same m/z as the non-isotope peaks))
+{
+  // #11165: isotope peaks were computed from the formula + charge * H atoms, i.e. they included the
+  // electron masses, and were shifted by +1 electron mass in m/z
+  AASequence pep = AASequence::fromString("PEPTIDE");
+  TheoreticalSpectrumGenerator tsg_none, tsg_iso;
+  Param p = tsg_none.getParameters();
+  p.setValue("add_b_ions", "true");
+  p.setValue("add_y_ions", "false");
+  p.setValue("add_losses", "true");
+  p.setValue("add_precursor_peaks", "true");
+  p.setValue("add_all_precursor_charges", "true");
+  p.setValue("isotope_model", "none");
+  tsg_none.setParameters(p);
+  for (const std::string model : {"coarse", "fine"})
+  {
+    p.setValue("isotope_model", model);
+    p.setValue("max_isotope", 1); // coarse: monoisotopic peak only
+    p.setValue("max_isotope_probability", 0.5); // fine: (mostly) monoisotopic peak only
+    tsg_iso.setParameters(p);
+    PeakSpectrum spec_none, spec_iso;
+    tsg_none.getSpectrum(spec_none, pep, 1, 2);
+    tsg_iso.getSpectrum(spec_iso, pep, 1, 2);
+    // every peak of the non-isotope spectrum (fragments, losses, precursor + losses) is matched exactly
+    Size matched = 0;
+    for (const auto& peak : spec_none)
+    {
+      Int idx = spec_iso.findNearest(peak.getMZ());
+      if (std::fabs(spec_iso[idx].getMZ() - peak.getMZ()) < 1e-6) ++matched;
+    }
+    TEST_EQUAL(matched, spec_none.size())
+  }
+}
+END_SECTION
 
 END_TEST

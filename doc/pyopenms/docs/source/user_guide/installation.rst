@@ -46,7 +46,9 @@ when you name the matching extra:
    * - ``arrow``
      - pyarrow
      - ``to_arrow()`` and the other Arrow table functions (see :doc:`arrow_parquet`);
-       reading and writing Parquet bundles with ``FileHandler`` works without it
+       reading and writing Parquet bundles with ``FileHandler`` works without it.
+       The wheels keep their own copy of the Arrow C++ library private, so the
+       PyArrow version need not match the Arrow version of pyOpenMS
    * - ``plotting``
      - matplotlib
      - the functions in ``pyopenms.plotting``, e.g. ``plot_spectrum()``

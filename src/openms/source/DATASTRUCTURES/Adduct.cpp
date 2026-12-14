@@ -8,36 +8,40 @@
 
 #include <OpenMS/DATASTRUCTURES/Adduct.h>
 
-#include <OpenMS/CHEMISTRY/Element.h>
-
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 
 #include <iostream>
 
-#include <map>
-
 namespace OpenMS
 {
-
-  Adduct::Adduct() :
-    charge_(0),
-    amount_(0),
-    singleMass_(0),
-    log_prob_(0),
-    formula_(),
-    rt_shift_(0),
-    label_()
+  namespace
   {
+    /// Validate and canonicalise @p formula. Warns on empty, charged, or
+    /// ambiguous single-element inputs. Returns the canonical form.
+    std::string checkFormula(const std::string& formula)
+    {
+      EmpiricalFormula ef(formula);
+      if (ef.getCharge() != 0)
+      {
+        std::cerr << "Warning: Adduct contains explicit charge (alternating mass)! (" << formula << ")\n";
+      }
+      if (ef.isEmpty())
+      {
+        std::cerr << "Warning: Adduct was given empty formula! (" << formula << ")\n";
+      }
+      if ((ef.getNumberOfAtoms() > 1) && (std::distance(ef.begin(), ef.end()) == 1))
+      {
+        std::cerr << "Warning: Adduct was given only a single element but with an abundance>1. This might lead to errors! (" << formula << ")\n";
+      }
+
+      return ef.toString();
+    }
   }
 
+  Adduct::Adduct() = default;
+
   Adduct::Adduct(Int charge) :
-    charge_(charge),
-    amount_(0),
-    singleMass_(0),
-    log_prob_(0),
-    formula_(),
-    rt_shift_(0),
-    label_()
+    charge_(charge)
   {
   }
 
@@ -53,7 +57,7 @@ namespace OpenMS
     {
       std::cerr << "Attention: Adduct received negative amount! (" << amount << ")\n";
     }
-    formula_ = checkFormula_(formula);
+    formula_ = checkFormula(formula);
   }
 
   Adduct Adduct::operator*(const Int m) const
@@ -65,7 +69,7 @@ namespace OpenMS
 
   Adduct Adduct::operator+(const Adduct& rhs)
   {
-    if (this->formula_ != rhs.formula_)
+    if (formula_ != rhs.formula_)
     {
       throw "Adduct::Operator +()  tried to add incompatible adduct!";
     }
@@ -76,11 +80,11 @@ namespace OpenMS
 
   void Adduct::operator+=(const Adduct& rhs)
   {
-    if (this->formula_ != rhs.formula_)
+    if (formula_ != rhs.formula_)
     {
       throw "Adduct::Operator +=()  tried to add incompatible adduct!";
     }
-    this->amount_ += rhs.amount_;
+    amount_ += rhs.amount_;
   }
 
   //@{ Accessors
@@ -135,7 +139,7 @@ namespace OpenMS
 
   void Adduct::setFormula(const std::string& formula)
   {
-    formula_ = checkFormula_(formula);
+    formula_ = checkFormula(formula);
   }
 
   const double& Adduct::getRTShift() const
@@ -155,65 +159,42 @@ namespace OpenMS
 
   std::string Adduct::toAdductString(const std::string& ion_string, const Int& charge, Int mol_multiplier)
   {
-    EmpiricalFormula ef(ion_string);
-    std::string charge_sign = charge >= 0 ? "+" : "-";
     std::string s("[");
-
     if (mol_multiplier > 1)
     {
-      s +=StringUtils::toStr(mol_multiplier);
+      s += StringUtils::toStr(mol_multiplier);
     }
     s += "M";
 
-    // elements sorted canonically (by string)
-    std::map<std::string, std::string> sorted_elem_map;
-    for (const auto& element_count : ef)
+    // elements sorted canonically (by symbol)
+    for (const auto& [symbol, count] : EmpiricalFormula(ion_string).toMap())
     {
-      std::string e_symbol(element_count.first->getSymbol());
-      std::string tmp = element_count.second > 0 ? "+" : "-";
-      tmp += std::abs(element_count.second) > 1 ? StringUtils::toStr(std::abs(element_count.second)) : "";
-      tmp += e_symbol;
-      sorted_elem_map[e_symbol] = std::move(tmp);
+      s += count > 0 ? '+' : '-';
+      if (std::abs(count) > 1)
+      {
+        s += StringUtils::toStr(std::abs(count));
+      }
+      s += symbol;
     }
-    for (const auto& sorted_e_cnt : sorted_elem_map)
+    s += ']';
+    if (std::abs(charge) > 1)
     {
-      s += sorted_e_cnt.second;
+      s += StringUtils::toStr(std::abs(charge));
     }
-    s +=std::string("]");
-    s += std::abs(charge) > 1 ? StringUtils::toStr(std::abs(charge)) : "";
-    s += charge_sign;
+    s += charge >= 0 ? '+' : '-';
 
     return s;
-  }
-
-  std::string Adduct::checkFormula_(const std::string& formula)
-  {
-    EmpiricalFormula ef(formula);
-    if (ef.getCharge() != 0)
-    {
-      std::cerr << "Warning: Adduct contains explicit charge (alternating mass)! (" << formula << ")\n";
-    }
-    if (ef.isEmpty())
-    {
-      std::cerr << "Warning: Adduct was given empty formula! (" << formula << ")\n";
-    }
-    if ((ef.getNumberOfAtoms() > 1) && (std::distance(ef.begin(), ef.end()) == 1))
-    {
-      std::cerr << "Warning: Adduct was given only a single element but with an abundance>1. This might lead to errors! (" << formula << ")\n";
-    }
-
-    return ef.toString();
   }
 
   ///Print the contents of an Adduct to a stream.
   OPENMS_DLLAPI std::ostream& operator<<(std::ostream& os, const Adduct& a)
   {
     os << "---------- Adduct -----------------\n";
-    os << "Charge: " << a.charge_ << std::endl;
-    os << "Amount: " << a.amount_ << std::endl;
-    os << "MassSingle: " << a.singleMass_ << std::endl;
-    os << "Formula: " << a.formula_ << std::endl;
-    os << "log P: " << a.log_prob_ << std::endl;
+    os << "Charge: " << a.charge_ << '\n';
+    os << "Amount: " << a.amount_ << '\n';
+    os << "MassSingle: " << a.singleMass_ << '\n';
+    os << "Formula: " << a.formula_ << '\n';
+    os << "log P: " << a.log_prob_ << '\n';
     return os;
   }
 

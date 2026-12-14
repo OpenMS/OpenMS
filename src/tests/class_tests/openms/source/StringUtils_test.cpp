@@ -645,6 +645,33 @@ START_SECTION([EXTRA] number parsing is independent of the global C locale)
 END_SECTION
 
 
+START_SECTION([EXTRA] strict parsing: whitespace / sign / NaN / messages)
+{
+  TEST_REAL_SIMILAR(StringUtils::toDouble(std::string(20, ' ') + "1.5" + std::string(20, '\t')), 1.5)
+  TEST_EQUAL(StringUtils::toInt32(std::string(17, '\n') + "+42"), 42)
+  TEST_EQUAL(StringUtils::toInt64(" +42 "), 42)
+  TEST_REAL_SIMILAR(StringUtils::toFloat(" +1.5 "), 1.5)
+  TEST_TRUE(std::isnan(StringUtils::toDouble("  nan  ")))
+  TEST_TRUE(std::isnan(StringUtils::toDouble("nan(123)")))
+  TEST_TRUE(std::isnan(StringUtils::toFloat(" NaN\t")))
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ConversionError, StringUtils::toDouble("nan x"),
+    "Prefix of string 'nan x' successfully converted to a double value. Additional characters found at position 5")
+  TEST_EXCEPTION(Exception::ConversionError, StringUtils::toDouble("nan(1"))
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ConversionError, StringUtils::toInt32(" 12x"),
+    "Prefix of string ' 12x' successfully converted to an int32 value. Additional characters found at position 4")
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ConversionError, StringUtils::toInt64(" 12x"),
+    "Prefix of string ' 12x' successfully converted to an integer value. Additional characters found at position 4")
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ConversionError, StringUtils::toFloat("1.5 y"),
+    "Prefix of string '1.5 y' successfully converted to a float value. Additional characters found at position 5")
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ConversionError, StringUtils::toInt64("   "),
+    "Could not convert string '   ' to an integer value")
+  std::vector<std::string> parts;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ConversionError, StringUtils::split("a, \"b", ',', parts, true),
+    "Could not dequote string '\"b' due to wrongly placed '\"'.")
+}
+END_SECTION
+
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

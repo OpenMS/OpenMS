@@ -3789,12 +3789,9 @@ START_SECTION(([EXTRA] local fragment evidence - density, ambiguity, charge and 
   PeakMap search_spectra, evidence_spectra;
   for (int i : {2, 1})
   {
-    MSSpectrum spectrum;
+    MSSpectrum spectrum{{100.0 * i, 10.0}, {100.0 * i + 25.0, 0.0}, {100.0 * i + 50.0, 1.0}};
     spectrum.setRT(10.0 * i);
     spectrum.setNativeID("scan=" + std::to_string(i));
-    spectrum.emplace_back(100.0 * i, 10.0);
-    spectrum.emplace_back(100.0 * i + 25.0, 0.0);
-    spectrum.emplace_back(100.0 * i + 50.0, 1.0);
     search_spectra.addSpectrum(spectrum);
   }
   ProSEAlgorithm_test::preprocessSpectra_(search_spectra, 0.5, false, false, 1, 20, "auto", ProSEAlgorithm_test::DeisotopingSettings_{}, nullptr, false, &evidence_spectra);

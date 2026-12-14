@@ -41,9 +41,6 @@ namespace OpenMS
       /// short C'Tor
       ToolDescriptionInternal(const std::string& p_name, const StringList& p_types);
 
-      /// Copy assignment
-      ToolDescriptionInternal& operator=(const ToolDescriptionInternal& rhs) = default;
-
       bool operator==(const ToolDescriptionInternal& rhs) const;
 
       bool operator<(const ToolDescriptionInternal& rhs) const;
@@ -58,15 +55,8 @@ namespace OpenMS
       /// default CTor
       ToolDescription() = default;
 
-      /// Copy C'Tor
-      ToolDescription(const ToolDescription& other) = default;
-
       /// C'Tor from a registry entry
       ToolDescription(const std::string& p_name, const std::string& p_category, const StringList& p_types = StringList());
-
-      /// Copy assignment
-      ToolDescription& operator=(const ToolDescription& rhs) = default;
-
     };
   } // namespace Internal
 } // namespace OPENMS

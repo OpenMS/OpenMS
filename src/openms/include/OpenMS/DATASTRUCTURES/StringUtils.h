@@ -175,58 +175,37 @@ namespace OpenMS
     inline bool extractInt(const char*& begin, const char* end, int& target)
     { return StringUtilsHelper::extractInt(begin, end, target); }
 
+    namespace detail
+    {
+      /// Runs the pointer-based @p parse on the iterator range [begin, end) and advances @p begin
+      /// by the number of consumed characters.
+      template <typename It, typename T>
+      inline bool extractViaPtr(It& begin, const It& end, T& target, bool (*parse)(const char*&, const char*, T&))
+      {
+        if (begin == end) return false; // also avoids dereferencing begin below
+        const char* const p_start = &(*begin);
+        const char* p = p_start;
+        // compute the end pointer from the range length -- dereferencing the
+        // past-the-end iterator is UB and asserts under debug iterators
+        const char* const e = p_start + (end - begin);
+        bool ok = parse(p, e, target);
+        begin += (p - p_start); // advance iterator by number of consumed chars (MSVC iterators cannot be built from a raw pointer)
+        return ok;
+      }
+    } // namespace detail
+
     /// Overloads for std::string iterators (converts to const char* internally)
     inline bool extractDouble(std::string::const_iterator& begin, const std::string::const_iterator& end, double& target)
-    {
-      if (begin == end) return false; // also avoids dereferencing begin below
-      const char* const p_start = &(*begin);
-      const char* p = p_start;
-      // compute the end pointer from the range length -- dereferencing the
-      // past-the-end iterator is UB and asserts under debug iterators
-      const char* const e = p_start + (end - begin);
-      bool ok = StringUtilsHelper::extractDouble(p, e, target);
-      begin += (p - p_start); // advance iterator by number of consumed chars (MSVC iterators cannot be built from a raw pointer)
-      return ok;
-    }
+    { return detail::extractViaPtr(begin, end, target, &StringUtilsHelper::extractDouble); }
 
     inline bool extractDouble(std::string::iterator& begin, const std::string::iterator& end, double& target)
-    {
-      if (begin == end) return false; // also avoids dereferencing begin below
-      const char* const p_start = &(*begin);
-      const char* p = p_start;
-      // compute the end pointer from the range length -- dereferencing the
-      // past-the-end iterator is UB and asserts under debug iterators
-      const char* const e = p_start + (end - begin);
-      bool ok = StringUtilsHelper::extractDouble(p, e, target);
-      begin += (p - p_start); // advance iterator by number of consumed chars (MSVC iterators cannot be built from a raw pointer)
-      return ok;
-    }
+    { return detail::extractViaPtr(begin, end, target, &StringUtilsHelper::extractDouble); }
 
     inline bool extractInt(std::string::const_iterator& begin, const std::string::const_iterator& end, int& target)
-    {
-      if (begin == end) return false; // also avoids dereferencing begin below
-      const char* const p_start = &(*begin);
-      const char* p = p_start;
-      // compute the end pointer from the range length -- dereferencing the
-      // past-the-end iterator is UB and asserts under debug iterators
-      const char* const e = p_start + (end - begin);
-      bool ok = StringUtilsHelper::extractInt(p, e, target);
-      begin += (p - p_start); // advance iterator by number of consumed chars (MSVC iterators cannot be built from a raw pointer)
-      return ok;
-    }
+    { return detail::extractViaPtr(begin, end, target, &StringUtilsHelper::extractInt); }
 
     inline bool extractInt(std::string::iterator& begin, const std::string::iterator& end, int& target)
-    {
-      if (begin == end) return false; // also avoids dereferencing begin below
-      const char* const p_start = &(*begin);
-      const char* p = p_start;
-      // compute the end pointer from the range length -- dereferencing the
-      // past-the-end iterator is UB and asserts under debug iterators
-      const char* const e = p_start + (end - begin);
-      bool ok = StringUtilsHelper::extractInt(p, e, target);
-      begin += (p - p_start); // advance iterator by number of consumed chars (MSVC iterators cannot be built from a raw pointer)
-      return ok;
-    }
+    { return detail::extractViaPtr(begin, end, target, &StringUtilsHelper::extractInt); }
 
 
     // -----------------------------------------------------------------------
@@ -273,22 +252,14 @@ namespace OpenMS
     // -----------------------------------------------------------------------
 
     inline bool hasPrefix(const std::string& s, const std::string& prefix)
-    {
-      if (prefix.size() > s.size()) return false;
-      if (prefix.empty())           return true;
-      return s.compare(0, prefix.size(), prefix) == 0;
-    }
+    { return s.starts_with(prefix); }
     inline bool hasPrefix(const std::string& s, char c)
-    { return !s.empty() && s.front() == c; }
+    { return s.starts_with(c); }
 
     inline bool hasSuffix(const std::string& s, const std::string& sfx)
-    {
-      if (sfx.size() > s.size()) return false;
-      if (sfx.empty())           return true;
-      return s.compare(s.size() - sfx.size(), sfx.size(), sfx) == 0;
-    }
+    { return s.ends_with(sfx); }
     inline bool hasSuffix(const std::string& s, char c)
-    { return !s.empty() && s.back() == c; }
+    { return s.ends_with(c); }
 
     inline bool hasSubstring(const std::string& s, const std::string& sub)
     {
@@ -373,9 +344,9 @@ namespace OpenMS
 
     /// hasPrefix / hasSuffix / hasSubstring for string_view
     inline bool hasPrefix(std::string_view s, const std::string& prefix)
-    { return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix; }
+    { return s.starts_with(prefix); }
     inline bool hasSuffix(std::string_view s, const std::string& sfx)
-    { return s.size() >= sfx.size() && s.substr(s.size() - sfx.size()) == sfx; }
+    { return s.ends_with(sfx); }
     inline bool hasSubstring(std::string_view s, const std::string& sub)
     { return s.find(sub) != std::string_view::npos; }
 
@@ -439,23 +410,17 @@ namespace OpenMS
 
     inline std::string& simplify(std::string& s)
     {
-      std::string result;
-      result.reserve(s.size());
+      // compact in place: the output is never longer than the input
+      auto dest = s.begin();
       bool last_ws = false;
       for (char c : s)
       {
-        if (c == ' ' || c == '\n' || c == '\t' || c == '\r')
-        {
-          if (!last_ws) result += ' ';
-          last_ws = true;
-        }
-        else
-        {
-          result += c;
-          last_ws = false;
-        }
+        const bool ws = (c == ' ' || c == '\n' || c == '\t' || c == '\r');
+        if (!ws) *dest++ = c;
+        else if (!last_ws) *dest++ = ' ';
+        last_ws = ws;
       }
-      s.swap(result);
+      s.erase(dest, s.end());
       return s;
     }
 
@@ -483,11 +448,12 @@ namespace OpenMS
     inline std::string& substitute(std::string& s, const std::string& from, const std::string& to)
     {
       if (from.empty()) return s;
+      size_t pos = s.find(from);
+      if (pos == std::string::npos) return s; // nothing to replace: avoid the copy
       std::string result;
       result.reserve(s.size());
       size_t start = 0;
-      size_t pos;
-      while ((pos = s.find(from, start)) != std::string::npos)
+      for (; pos != std::string::npos; pos = s.find(from, start))
       {
         result.append(s, start, pos - start);
         result += to;
@@ -611,6 +577,24 @@ namespace OpenMS
 
       if (quote_protect)
       {
+        // trim the block [b, e), strip enclosing quotes and append it
+        auto push_block = [&substrings](std::string::const_iterator b, std::string::const_iterator e)
+        {
+          std::string block(b, e);
+          trim(block);
+          bool has_start = block.size() >= 1 && block.front() == '"';
+          bool has_end   = block.size() >= 1 && block.back()  == '"';
+          if (block.size() >= 2 && (has_start ^ has_end))
+            throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+              "Could not dequote string '" + block + "' due to wrongly placed '\"'.");
+          if (block.size() >= 2 && has_start && has_end)
+          {
+            block.pop_back();
+            block.erase(0, 1);
+          }
+          substrings.push_back(std::move(block));
+        };
+
         int quote_count = 0;
         auto begin = s.cbegin();
         auto end   = s.cbegin();
@@ -619,30 +603,12 @@ namespace OpenMS
           if (*end == '"') ++quote_count;
           if ((quote_count % 2 == 0) && (*end == splitter))
           {
-            std::string block(begin, end);
-            trim(block);
-            bool has_start = block.size() >= 1 && block.front() == '"';
-            bool has_end   = block.size() >= 1 && block.back()  == '"';
-            if (block.size() >= 2 && (has_start ^ has_end))
-              throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                "Could not dequote string '" + block + "' due to wrongly placed '\"'.");
-            if (block.size() >= 2 && has_start && has_end)
-              block = block.substr(1, block.size() - 2);
-            substrings.push_back(std::move(block));
+            push_block(begin, end);
             begin = end + 1;
           }
         }
         if (substrings.empty()) { substrings.push_back(s); return false; }
-        std::string block(begin, end);
-        trim(block);
-        bool has_start = block.size() >= 1 && block.front() == '"';
-        bool has_end   = block.size() >= 1 && block.back()  == '"';
-        if (block.size() >= 2 && (has_start ^ has_end))
-          throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-            "Could not dequote string '" + block + "' due to wrongly placed '\"'.");
-        if (block.size() >= 2 && has_start && has_end)
-          block = block.substr(1, block.size() - 2);
-        substrings.push_back(std::move(block));
+        push_block(begin, end);
       }
       else
       {
@@ -697,7 +663,6 @@ namespace OpenMS
 
       bool   in_quote = false;
       char   targets[2] = {q, splitter[0]};
-      std::string rest = splitter.substr(1);
       size_t start = 0;
 
       for (size_t i = 0; i < s.size(); ++i)
@@ -734,7 +699,7 @@ namespace OpenMS
           i = s.find_first_of(targets, i, 2);
           if (i == std::string::npos) break;
           if (s[i] == q) { in_quote = true; }
-          else if (s.compare(i + 1, rest.size(), rest) == 0)
+          else if (s.compare(i + 1, splitter.size() - 1, splitter, 1) == 0)
           {
             substrings.push_back(s.substr(start, i - start));
             start = i + splitter.size();

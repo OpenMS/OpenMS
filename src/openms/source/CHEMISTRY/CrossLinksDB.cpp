@@ -33,11 +33,11 @@ namespace OpenMS
   {
     modifications.clear();
 
-    for (vector<ResidueModification*>::const_iterator it = mods_.begin(); it != mods_.end(); ++it)
+    for (const ResidueModification* mod : mods_)
     {
-      if (!(*it)->getPSIMODAccession().empty())
+      if (!mod->getPSIMODAccession().empty())
       {
-        modifications.push_back((*it)->getFullId());
+        modifications.push_back(mod->getFullId());
       }
     }
     sort(modifications.begin(), modifications.end());

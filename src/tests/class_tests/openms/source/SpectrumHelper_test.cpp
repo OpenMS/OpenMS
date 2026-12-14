@@ -380,10 +380,7 @@ START_SECTION(void makePeakPositionUnique(PeakContainerT& p, const int m) )
 
   // the ion mobility array is removed with the other data arrays, so the IM annotation
   // describing it must not survive; a spectrum-level drift time is kept
-  MSSpectrum im_template;
-  im_template.push_back(Peak1D(100.0, 1.0f));
-  im_template.push_back(Peak1D(100.0, 3.0f));
-  im_template.push_back(Peak1D(200.0, 5.0f));
+  MSSpectrum im_template{{100.0, 1.0f}, {100.0, 3.0f}, {200.0, 5.0f}};
   im_template.getFloatDataArrays().resize(1);
   im_template.getFloatDataArrays()[0].assign({0.8f, 0.9f, 1.0f});
   IMDataArrayUtils::setIMUnit(im_template.getFloatDataArrays()[0], DriftTimeUnit::VSSC);

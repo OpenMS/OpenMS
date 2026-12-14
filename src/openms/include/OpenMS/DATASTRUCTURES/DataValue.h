@@ -397,13 +397,13 @@ public:
 protected:
 
     /// Type of the currently stored value
-    DataType value_type_;
+    DataType value_type_ = EMPTY_VALUE;
 
     /// Type of the currently stored unit
-    UnitType unit_type_;
+    UnitType unit_type_ = OTHER;
 
     /// The unit of the data value (if it has one) using UO identifier, otherwise -1.
-    int32_t unit_;
+    int32_t unit_ = -1;
 
     /// Space to store the data
     union

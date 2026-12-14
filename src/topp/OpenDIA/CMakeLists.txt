@@ -70,6 +70,7 @@ add_library(OpenDIA_impl STATIC
   include/library/preparation/AssayPrediction.h
   include/library/preparation/Preparation.h
   include/library/preparation/FastaLibrary.h
+  include/library/preparation/PredictionStore.h
   include/library/Library.h
   include/library/openswath/OpenSwathFormats.h
   include/extraction/MzIndex.h
@@ -102,6 +103,23 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
   find_package(nlohmann_json CONFIG REQUIRED)
 endif()
 target_link_libraries(OpenDIA_impl PRIVATE nlohmann_json::nlohmann_json)
+# The prediction store (PredictionStore.h) writes zstd frames with a checksum, which ZstdCompression does not offer,
+# and keys its entries with XXH3-128 from the vendored header-only xxHash (extern/xxhash). The OpenMS tree sets
+# OPENMS_ZSTD_TARGET (cmake_findExternalLibs.cmake); a build against an installed OpenMS looks zstd up itself.
+if(NOT OPENMS_ZSTD_TARGET)
+  find_package(zstd CONFIG REQUIRED)
+  foreach(_opendia_zstd IN ITEMS zstd::libzstd zstd::libzstd_shared zstd::libzstd_static)
+    if(TARGET ${_opendia_zstd})
+      set(OPENMS_ZSTD_TARGET ${_opendia_zstd})
+      break()
+    endif()
+  endforeach()
+  if(NOT OPENMS_ZSTD_TARGET)
+    message(FATAL_ERROR "zstd: no target zstd::libzstd, zstd::libzstd_shared or zstd::libzstd_static")
+  endif()
+endif()
+target_link_libraries(OpenDIA_impl PUBLIC ${OPENMS_ZSTD_TARGET})
+target_include_directories(OpenDIA_impl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/extern)
 if(COMMAND openms_add_library_compiler_flags)
   openms_add_library_compiler_flags(OpenDIA_impl)
 endif()
