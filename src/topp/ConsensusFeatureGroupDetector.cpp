@@ -109,24 +109,32 @@ protected:
 
   struct ConsensusFeatureGroup
   {
-    double avg_mass; /// median of MonoisotopicMass from FLASHQuant
-    double avg_apex_rt; /// MedianApexRetentionTime from FLASHQuant
+    double avg_mass; /// mean of observed MonoisotopicMass values from FLASHQuant
+    double avg_apex_rt; /// mean of observed apex retention times
     double cv;
     std::vector<Int64> fgroup_indices; /// FeatureGroupIndex in FLASHQuant. Sorted by rep_index
     std::vector<double> abundances; /// values of QUANT_METHOD in FLASHQuant. Sorted by rep_index
 
     void calculate_cv()
     {
+      cv = std::numeric_limits<double>::quiet_NaN();
       std::vector<double> observed;
+      observed.reserve(abundances.size());
       for (double abundance : abundances)
       {
-        if (std::isfinite(abundance)) observed.push_back(abundance);
+        if (std::isfinite(abundance))
+        {
+          observed.push_back(abundance);
+        }
       }
-      cv = std::numeric_limits<double>::quiet_NaN();
-      if (observed.size() > 1)
+      if (observed.size() < 2)
       {
-        const double mean = Math::mean(observed.begin(), observed.end());
-        if (mean != 0.0) cv = Math::sd(observed.begin(), observed.end(), mean) / mean;
+        return;
+      }
+      const double mean = Math::mean(observed.begin(), observed.end());
+      if (mean != 0.0)
+      {
+        cv = Math::sd(observed.begin(), observed.end(), mean) / mean;
       }
     }
   };
@@ -259,19 +267,25 @@ protected:
       fg.fgroup_index = (Size) tmp_line[fg_index].toInt();
       fg.mass = tmp_line[mass_index].toDouble();
       fg.apex_rt = tmp_line[rt_index].toDouble();
-      std::vector<double> masses;
+      std::vector<double> observed_abundances;
       for (auto const &index : abundance_index_set)
       {
-        if (tmp_line.at(index) == "NA") continue;
+        if (tmp_line.at(index) == "NA")
+        {
+          continue;
+        }
         const double abundance = tmp_line.at(index).toDouble();
-        if (std::isfinite(abundance)) masses.push_back(abundance);
+        if (std::isfinite(abundance))
+        {
+          observed_abundances.push_back(abundance);
+        }
       }
       // Average observed abundances; an entirely missing group is invalid.
-      if (masses.empty())
+      if (observed_abundances.empty())
       {
         throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Consensus group has no observed abundances.");
       }
-      fg.abundance = std::accumulate(masses.begin(), masses.end(), 0.0) / masses.size();
+      fg.abundance = std::accumulate(observed_abundances.begin(), observed_abundances.end(), 0.0) / observed_abundances.size();
       fgroups.push_back(fg);
     }
     OPENMS_LOG_INFO << ", #FeatureGroup " << fgroups.size() << std::endl;
@@ -336,7 +350,10 @@ protected:
       while (iter != fgroup_pointers.begin())
       {
         --iter;
-        if (reference_mass - (*iter)->mass > mass_tolerance) break;
+        if (reference_mass - (*iter)->mass > mass_tolerance)
+        {
+          break;
+        }
         if (std::abs((*iter)->apex_rt - reference_fg->apex_rt) > RT_TOL_)
         {
           continue;
@@ -395,7 +412,6 @@ protected:
         cfg.abundances.push_back(collected_fgs[i]->abundance);
         accum_mass += collected_fgs[i]->mass;
         accum_rt += collected_fgs[i]->apex_rt;
-
       }
       for (Size index : collected_indices)
       {
@@ -464,7 +480,10 @@ protected:
     QUANT_METHOD_ = getStringOption_("quant_method");
     REP_COUNT_ = ins.size();
     min_required_replicates_ = getIntOption_("min_required_replicates");
-    if (min_required_replicates_ == 0) min_required_replicates_ = REP_COUNT_;
+    if (min_required_replicates_ == 0)
+    {
+      min_required_replicates_ = REP_COUNT_;
+    }
     if (REP_COUNT_ == 0 || min_required_replicates_ > REP_COUNT_)
     {
       OPENMS_LOG_ERROR << "Minimum coverage exceeds the number of input files." << std::endl;
