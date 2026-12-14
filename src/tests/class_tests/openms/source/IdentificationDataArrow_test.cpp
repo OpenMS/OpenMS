@@ -274,12 +274,18 @@ START_SECTION((static std::shared_ptr<arrow::RecordBatchReader> matchStream(cons
   options.runs.clear();
   options.projection.score_ids = {2};
   TEST_EXCEPTION(Exception::InvalidValue, Arrow::matchStream(path, options))
-  // A table error ends the stream with an error status.
   options.projection.score_ids.clear();
+  // A stream read to its end or closed keeps no file of the bundle open, so that the bundle can be removed or
+  // replaced while the reader is kept (Windows refuses to remove open files; `stream` above is still alive).
+  const auto closed = Arrow::matchStream(path, options);
+  std::shared_ptr<arrow::RecordBatch> batch;
+  TEST_TRUE(closed->ReadNext(&batch).ok() && batch)
+  TEST_TRUE(closed->Close().ok())
+  TEST_TRUE(closed->ReadNext(&batch).ok() && ! batch)
+  // A table error ends the stream with an error status.
   const auto broken = Arrow::matchStream(path, options);
   std::filesystem::remove(path + "/matches.parquet");
   TEST_EQUAL(broken->ToRecordBatches().ok(), false)
-  std::shared_ptr<arrow::RecordBatch> batch;
   TEST_EQUAL(broken->ReadNext(&batch).ok(), false)
   std::filesystem::remove_all(path);
 }
