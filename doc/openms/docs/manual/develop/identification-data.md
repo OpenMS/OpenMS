@@ -139,8 +139,9 @@ into a temporary dataset and leave the destination unchanged on failure.
 Besides owning load and store, the API offers projected streaming scans (`scan`), single-run loading
 (`loadRun`), descriptor inspection (`inspect`) and streaming subset export into a new bundle
 (`filter`), which keeps IDs and either preserves or discards inference results. `Options::threads`
-enables a private Arrow thread pool per operation; the default is serial. `FileHandler` passes the
-threads of the calling tool (`-threads`), as for the XML formats.
+enables a private Arrow thread pool per operation; the default is serial. `load` also reads up to that
+many runs concurrently, each with its own readers. `FileHandler` passes the threads of the calling tool
+(`-threads`), as for the XML formats.
 
 `.idparquet` is the native format only. The `FileHandler` overloads for the established classes
 import and export through `IdentificationDataAdapter` (below), so every tool that reads or writes

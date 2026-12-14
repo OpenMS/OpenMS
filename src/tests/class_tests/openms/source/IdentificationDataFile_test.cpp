@@ -3,6 +3,7 @@
 // $Maintainer: Timo Sachsenberg $
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/FORMAT/IdentificationDataFile.h>
+#include <OpenMS/METADATA/MetaInfoRegistry.h>
 #include <arrow/api.h>
 #include <arrow/io/file.h>
 #include <arrow/util/thread_pool.h>
@@ -264,6 +265,14 @@ START_SECTION((shared row groups preserve run boundaries, metadata and nullable 
     TEST_EQUAL(run.getScore(match.getId(), run.getScoreId(1)).has_value(), index != 3)
     if (index != 3) TEST_REAL_SIMILAR(*run.getScore(match.getId(), run.getScoreId(1)), 100)
   }
+  // With 4 threads, the runs are read concurrently: the dataset equals a sequential read.
+  {
+    auto serial_options = options;
+    serial_options.threads = 1;
+    ID serial;
+    Native::load(path, serial, serial_options);
+    TEST_TRUE(serial == loaded)
+  }
   auto selected = Native::loadRun(path, "run1", options);
   TEST_EQUAL(selected.getNumberOfMatches(), 3)
   Native::filter(path, filtered, [](const auto&, const Native::MatchRecord& match) { return *match.scores[0] >= 20; },
@@ -276,8 +285,62 @@ START_SECTION((shared row groups preserve run boundaries, metadata and nullable 
   const auto first = data.getRuns()[0].getUuid();
   replaceText(fs::path(path) / "manifest.json", "\"partition\": \"" + first + "\"", "\"partition\": \"" + data.getRuns()[1].getUuid() + "\"");
   TEST_EXCEPTION(Exception::InvalidValue, Native::scan(path, {}, {}, {}))
+  // The error of a run read by another thread reaches the caller.
+  TEST_EXCEPTION(Exception::InvalidValue, Native::load(path, loaded, options))
   fs::remove_all(path);
   fs::remove_all(filtered);
+}
+END_SECTION
+
+START_SECTION([EXTRA] a concurrent load registers metadata names in the order of a sequential load)
+{
+  // The registry order of names orders the UserParams of idXML output, so it must not depend on which
+  // thread reads its run first.
+  ID data;
+  ID::ScoreDefinition primary;
+  primary.name = "score";
+  for (Size index = 0; index < 3; ++index)
+  {
+    auto& run = data.addRun("ordered" + std::to_string(index));
+    run.setPrimaryScore(run.addScore(primary));
+    auto source = run.addSource({});
+    ID::Observation observation;
+    observation.data_id = "scan=1";
+    auto query = run.addIdentification(source, observation);
+    ID::MatchData match;
+    match.representation = "PEPTIDE";
+    match.setMetaValue("registry_order_stored_" + std::to_string(index), static_cast<int>(index));
+    run.addMatch(query, match, {1.0});
+  }
+  std::string path;
+  NEW_TMP_FILE(path)
+  Native::Options options;
+  options.threads = 3;
+  Native::store(path, data, options);
+  // Names that this process has not registered yet: every occurrence, in typed column declarations and descriptors.
+  for (Size index = 0; index < 3; ++index)
+  {
+    const auto stored = "registry_order_stored_" + std::to_string(index), fresh = "registry_order_loaded_" + std::to_string(index);
+    const auto manifest = fs::path(path) / "manifest.json";
+    while (true)
+    {
+      try
+      {
+        replaceText(manifest, "\"" + stored + "\"", "\"" + fresh + "\"");
+      }
+      catch (const std::runtime_error&)
+      {
+        break;
+      }
+    }
+  }
+  ID loaded;
+  Native::load(path, loaded, options);
+  const auto& registry = MetaInfoInterface::metaRegistry();
+  TEST_TRUE(registry.getIndex("registry_order_loaded_0") < registry.getIndex("registry_order_loaded_1"))
+  TEST_TRUE(registry.getIndex("registry_order_loaded_1") < registry.getIndex("registry_order_loaded_2"))
+  TEST_EQUAL(loaded.getRuns()[2].getSources()[0].identifications[0].getMatches()[0].getMetaValue("registry_order_loaded_2"), 2)
+  fs::remove_all(path);
 }
 END_SECTION
 

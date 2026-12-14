@@ -35,6 +35,7 @@ public:
     Size row_group_bytes = 64 * 1024 * 1024;
     Size max_record_bytes = 64 * 1024 * 1024;
     /// Positive CPU worker limit per operation; 1 is serial. Does not change Arrow's global pool.
+    /// load() also reads up to this many runs concurrently.
     Size threads = 1;
     /// Writing replaces an existing native identification bundle at the destination (moved aside,
     /// then deleted after publication). Any other existing file or directory is still rejected.

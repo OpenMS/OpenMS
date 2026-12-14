@@ -7,9 +7,12 @@
 #include <OpenMS/FORMAT/IdentificationDataFile.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <system_error>
 #include <thread>
@@ -647,6 +650,59 @@ namespace
     run.restoreIdentity(j.at("uuid").get<std::string>(), IO::integer<UInt64>(j.at("next_query_id")), IO::integer<UInt64>(j.at("next_match_id")));
     return run;
   }
+  /// Reads the runs of a manifest in order; with several threads, runs are read concurrently, each by one thread.
+  std::vector<ID::Run> readRuns(const fs::path& root, const Json& runs, const IO::Options& io)
+  {
+    const Size count = runs.size(), workers = std::min(io.threads, count);
+    std::vector<ID::Run> result;
+    result.reserve(count);
+    if (workers <= 1)
+    {
+      for (const auto& j : runs)
+        result.push_back(readRun(root, j, io));
+      return result;
+    }
+    // Names get their registry indices in the order of a sequential read, which orders the UserParams of
+    // idXML output; reading a run then only looks them up.
+    for (const auto& j : runs)
+    {
+      runShell(j);
+      IO::Dictionary dictionary;
+      dictionary.load(j.at("metadata_descriptors"));
+    }
+    std::vector<std::optional<ID::Run>> loaded(count);
+    std::vector<std::exception_ptr> errors(count);
+    std::atomic<Size> next {0};
+    const auto work = [&] {
+      IO::Options local = io;
+      // A reader caches its decoded row group, so each thread opens its own.
+      local.input = std::make_shared<IO::ReadPool>();
+      for (Size i; (i = next++) < count;)
+      {
+        try
+        {
+          loaded[i].emplace(readRun(root, runs[i], local));
+        }
+        catch (...)
+        {
+          errors[i] = std::current_exception();
+          next = count;
+        }
+      }
+    };
+    {
+      std::vector<std::jthread> threads;
+      for (Size w = 1; w < workers; ++w)
+        threads.emplace_back(work);
+      work();
+    }
+    // Runs before a failed one were all claimed, so this is the error that a sequential read reports.
+    for (const auto& error : errors)
+      if (error) std::rethrow_exception(error);
+    for (auto& run : loaded)
+      result.push_back(std::move(*run));
+    return result;
+  }
 } // namespace
 
 bool File::isNativeFile(const std::string& path)
@@ -776,8 +832,8 @@ try
     IO::Options io(options);
     io.input = std::make_shared<IO::ReadPool>();
     readLayout(manifest, io);
-    for (const auto& j : manifest.at("runs"))
-      temporary.addRun(readRun(to_path(path), j, io));
+    for (auto& run : readRuns(to_path(path), manifest.at("runs"), io))
+      temporary.addRun(std::move(run));
     for (const auto& j : manifest.at("inference"))
     {
       auto result = IO::readInference(to_path(path), j, io);
