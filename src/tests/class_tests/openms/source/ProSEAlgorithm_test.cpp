@@ -8175,7 +8175,7 @@ END_SECTION
 START_SECTION(([EXTRA] a file whose own Percolator model is rejected by the sanity check gets the model of the other files))
 {
   // Percolator's sanity check replaces a model it rejects by its best single feature (e.g. the precursor mass), which
-  // can rank the second hits of the spectra above the first and pass no PSM (PXD089020 Lys-C runs: about 240 target and
+  // can rank the second hits of the spectra above the first and pass no PSM (PXD000865 Lys-C runs, reanalysis PXD089020: about 240 target and
   // 2-5 decoy PSMs). In a multi-file search such a file is rescored like a file too small for a model of its own: with
   // a model trained on the other files. The small file: spectra with a PSM in the large one, nearly all targets.
   PeakMap all;
@@ -8196,7 +8196,7 @@ START_SECTION(([EXTRA] a file whose own Percolator model is rejected by the sani
   bool found = false;
   for (const Size n : {250, 300, 400}) // fewer: under 100 PSMs, no Percolator at all
   {
-    for (const Size decoys : {0, 2})
+    for (const Size decoys : {0, 1})
     {
       if (n > target_refs.size() || decoys > decoy_refs.size()) continue;
       std::set<std::string> keep(target_refs.begin(), target_refs.begin() + n);
@@ -8222,6 +8222,32 @@ START_SECTION(([EXTRA] a file whose own Percolator model is rejected by the sani
       TEST_TRUE(result.per_file[1].percolator.applied)
       TEST_TRUE(result.per_file[1].percolator.warning.starts_with(
         "Percolator could not rescore this input on its own (Percolator's sanity check rejected"))
+      TEST_TRUE(result.per_file[1].percolator.skipped_reason.empty())
+      TEST_EQUAL(result.per_file[0].peptide_ids.size(), large.per_file[0].peptide_ids.size())
+      const auto& rescued = result.per_file[1].peptide_ids;
+      TEST_FALSE(rescued.empty())
+      TEST_TRUE(rescued.size() >= own.per_file[0].peptide_ids.size())
+      for (const auto& id : rescued)
+      {
+        ABORT_IF(id.getHits().empty())
+        TEST_FALSE(id.getHits()[0].getPeakAnnotations().empty())
+      }
+
+      // A shared model can also fail its sanity check (PXD000865, 1834 FTMS). Keep its cross-fitted
+      // scores and per-file q-values even when Percolator chose the single-feature direction.
+      ProSEAlgorithm joint;
+      configure_merge(joint, "generate");
+      p.setValue("rescore_reuse:mode", "joint");
+      joint.setParameters(p);
+      const auto shared = joint.searchWithModificationAnalysis(StringList{small_file, small_file}, merge_database_file);
+      ABORT_IF(shared.per_file.size() != 2)
+      for (const auto& file : shared.per_file)
+      {
+        TEST_TRUE(file.percolator.applied)
+        TEST_FALSE(file.percolator.model.empty())
+        TEST_TRUE(file.percolator.skipped_reason.empty())
+        TEST_FALSE(file.percolator.warning.starts_with("Percolator could not rescore"))
+      }
       break;
     }
     if (found) break;
