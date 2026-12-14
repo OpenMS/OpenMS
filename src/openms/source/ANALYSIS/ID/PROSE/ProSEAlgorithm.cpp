@@ -1638,9 +1638,8 @@ namespace OpenMS
       sw_annotations.start();
       annotateFragmentPeaks_(spectra, peptide_ids, effective_fragment_tol, fragment_mass_tolerance_unit_,
                              last_calibration_result_.appliedFragmentRecalibration());
-      // A file that Percolator did not rescore on its own may end with its PSMs of before the rescoring
-      // (rescoreFilesTogether_()): they get theirs too.
-      if (pool_rescoring_ && !last_percolator_.applied)
+      // Annotate the pre-FDR copy too when rescoreFilesTogether_() may promote it to the final result.
+      if (pool_rescoring_ && needsFallbackRescoring_(last_percolator_))
       {
         annotateFragmentPeaks_(spectra, pre_fdr_peptide_ids_, effective_fragment_tol, fragment_mass_tolerance_unit_,
                                last_calibration_result_.appliedFragmentRecalibration());
@@ -2675,8 +2674,7 @@ namespace OpenMS
         // still change: rescoreFilesTogether_())
         if (file_result_consumer_ && !reuse_defer_ && i + 1 < in_spectra_files.size()
             && mfres.per_file.back().exit_code == ExitCodes::EXECUTION_OK
-            && (!pool_rescoring_ || (mfres.per_file.back().percolator.applied
-                                     && !mfres.per_file.back().percolator.used_default_direction)))
+            && (!pool_rescoring_ || !needsFallbackRescoring_(mfres.per_file.back().percolator)))
         {
           file_results.start(file_result_consumer_, i, mfres.per_file.back());
         }
