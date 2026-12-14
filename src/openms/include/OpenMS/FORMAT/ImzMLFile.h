@@ -268,7 +268,9 @@ namespace OpenMS
       @p geometry.toFile(pixel) as its coordinates. Other spectra keep their coordinate keys.
       Spectra that carry @p filtered_by_load_option are not written. imzML coordinates start
       at 1: if the smallest coordinate of an axis over all written spectra is below 1, every
-      coordinate of that axis is shifted by the same amount so that the smallest becomes 1.
+      coordinate of that axis is shifted by the same amount so that the smallest becomes 1
+      (a written spectrum with coordinate_x/y and without coordinate_z has z = 1, as in the
+      @p MSExperiment overload).
       So a file whose coordinates all start at 1 or above is written back unchanged, and data
       with a coordinate of 0 or below on an axis (e.g. raw Bruker @c XIndexPos and
       @c YIndexPos that start at 0) is written shifted on that axis.
