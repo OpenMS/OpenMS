@@ -1505,6 +1505,17 @@ add_test("TOPP_IsobaricWorkflow_normalization" ${TOPP_BIN_PATH}/IsobaricWorkflow
 add_test("TOPP_IsobaricWorkflow_normalization_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_normalization_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_normalization_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_normalization")
 
+# Precursor purities in -out_tsv: a measured purity of 0 is written as 0, an unknown one as NA. In the copy of
+# TMTTenPlexMethod_test.mzML, the isolation window of scan=24218 is moved off its precursor (544.813) onto another MS1
+# peak (551.850), so it isolates only interference (purity 0); scan=24215, which gets a PSM here, is the first spectrum
+# and has no preceding MS1 (purity unknown).
+add_test("TOPP_IsobaricWorkflow_tsv_purity" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_in.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_input.idXML
+  -out_tsv ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_purity_out.tmp.tsv)
+add_test("TOPP_IsobaricWorkflow_tsv_purity_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_purity_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_out.tsv )
+set_tests_properties("TOPP_IsobaricWorkflow_tsv_purity_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv_purity")
+
 # Reporter signal-to-noise ratios. TMTTenPlexMethod_noise_test.mzML is TMTTenPlexMethod_test.mzML with synthetic
 # sampled-noise arrays (MS:1002743-MS:1002745, on a grid of their own every 50 Th, noise and baseline linear in m/z)
 # in its MS2 spectra, except in scan=24219; in scan=24220 (the decoy PSM) the baseline is above every reporter ion. With

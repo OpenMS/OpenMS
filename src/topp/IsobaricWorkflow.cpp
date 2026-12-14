@@ -160,8 +160,8 @@ using namespace std;
 
   <B>Signal-to-noise ratios.</B> Thermo Orbitrap spectra carry the noise the instrument sampled along m/z. From it, each
   reporter ion also gets a signal-to-noise ratio (S/N): the noise N and the baseline B are interpolated at the reporter
-  m/z, and S/N = (I - B) / N (I / N with @p quantification:sn_subtract_baseline false), corrected for isotopic impurities
-  like the intensities (see IsobaricSpectrumQuantifier). The noise is in mzML files converted with noise arrays
+  m/z, and S/N = (I - B) / N (I / N with @p quantification:sn_subtract_baseline false), corrected for the isotopic impurities
+  of the labels (with the noise of each channel taken into account, see IsobaricSpectrumQuantifier). The noise is in mzML files converted with noise arrays
   (ThermoRawFileParser '-N', or @ref TOPP_FileConverter '-RawToMzML:include_noise'); a .raw file passed to @p in is
   read with them when they are needed. With @p quantification:quant_value 'sn', the consensus features carry the S/N
   instead of the intensities, and the normalization and the peptide and protein quantification use them. A spectrum
@@ -448,13 +448,14 @@ protected:
         ++map_index;
       } // ! channel_iterator
 
-      // add purity information if we could compute it
+      // add purity information if we could compute it (-1: unknown; 0 is a measurement: no precursor signal in the
+      // isolation window, only interference)
       // TODO we should reuse the faster and more efficient quality field of ConsensusFeature
-      if (id_purity > 0.0)
+      if (id_purity >= 0.0)
       {
         cf.setMetaValue("precursor_purity", id_purity);
       }
-      if (quant_purity > 0.0)
+      if (quant_purity >= 0.0)
       {
         cf.setMetaValue("quant_precursor_purity", quant_purity);
       }
