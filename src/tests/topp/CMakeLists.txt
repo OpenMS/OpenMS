@@ -1505,6 +1505,46 @@ add_test("TOPP_IsobaricWorkflow_normalization" ${TOPP_BIN_PATH}/IsobaricWorkflow
 add_test("TOPP_IsobaricWorkflow_normalization_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_normalization_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_normalization_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_normalization")
 
+# Reporter signal-to-noise ratios. TMTTenPlexMethod_noise_test.mzML is TMTTenPlexMethod_test.mzML with synthetic
+# sampled-noise arrays (MS:1002743-MS:1002745, on a grid of their own every 50 Th, noise and baseline linear in m/z)
+# in its MS2 spectra, except in scan=24219. With 'quant_value sn' the channels carry the S/N; scan=24219 has none, so
+# it is not quantified (its identification becomes unassigned) instead of mixing in its intensities. -out_tsv lists
+# the uncorrected and corrected intensities and S/N, noise and baseline of every channel; -store_reporter_values also
+# keeps them in the consensusXML.
+add_test("TOPP_IsobaricWorkflow_sn" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv
+  -quantification:quant_value sn
+  -store_reporter_values
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.consensusXML
+  -out_tsv ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.tsv)
+add_test("TOPP_IsobaricWorkflow_sn_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_sn_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
+add_test("TOPP_IsobaricWorkflow_sn_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_out.tsv )
+set_tests_properties("TOPP_IsobaricWorkflow_sn_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
+# The default (intensity) quantification of the same file: -out_tsv reports the S/N next to the intensities, and the
+# spectrum without noise arrays is quantified (its noise and S/N are NA). The consensusXML is that of
+# TOPP_IsobaricWorkflow_1: the reporter values are not stored without -store_reporter_values.
+add_test("TOPP_IsobaricWorkflow_tsv" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.consensusXML
+  -out_tsv ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.tsv)
+add_test("TOPP_IsobaricWorkflow_tsv_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" "TMTTenPlexMethod" "IsobaricWorkflow_sn" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_1_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_tsv_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv")
+add_test("TOPP_IsobaricWorkflow_tsv_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_out.tsv )
+set_tests_properties("TOPP_IsobaricWorkflow_tsv_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv")
+# S/N quantification of a file without any noise arrays is an error, not a silent fallback to intensities.
+add_test("TOPP_IsobaricWorkflow_sn_without_noise" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -quantification:quant_value sn
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_without_noise_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_sn_without_noise" PROPERTIES PASS_REGULAR_EXPRESSION "has the noise sampled by the instrument")
+
 # Same run as TOPP_IsobaricWorkflow_1, but one identification appears twice (same spectrum,
 # peptidoform and charge; the copy scored worse). Without the reduction the copy would count the
 # same match twice (as a PSM in the FDR, protein inference and peptide counts).

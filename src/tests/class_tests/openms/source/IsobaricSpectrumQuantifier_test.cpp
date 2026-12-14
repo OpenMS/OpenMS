@@ -20,6 +20,8 @@
 #include <OpenMS/ML/NNLS/NonNegativeLeastSquaresSolver.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 
+#include <cmath>
+#include <limits>
 #include <sstream>
 
 using namespace OpenMS;
@@ -90,6 +92,23 @@ namespace
 
   const std::vector<double> REPORTERS = {1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0};
 
+  // the noise sampled by the instrument, on its own grid (not that of the peaks): noise 10 + (m/z - 100) and baseline
+  // 1 + (m/z - 100) / 10 between 100 and 160 Th, linear (so the interpolation is exact)
+  const std::vector<double> NOISE_MZ = {100.0, 130.0, 160.0};
+  const std::vector<double> NOISE = {10.0, 40.0, 70.0};
+  const std::vector<double> BASELINE = {1.0, 4.0, 7.0};
+  double noiseAt(double mz) { return 10.0 + (mz - 100.0); }
+  double baselineAt(double mz) { return 1.0 + (mz - 100.0) / 10.0; }
+
+  MSSpectrum withNoise(MSSpectrum s, const std::vector<double>& mz = NOISE_MZ, const std::vector<double>& noise = NOISE,
+                       const std::vector<double>& baseline = BASELINE)
+  {
+    s.setMetaValue("sampled noise m/z array", mz);
+    s.setMetaValue("sampled noise intensity array", noise);
+    if (!baseline.empty()) { s.setMetaValue("sampled noise baseline array", baseline); }
+    return s;
+  }
+
   Param withoutCorrection(const IsobaricSpectrumQuantifier& q)
   {
     Param p = q.getParameters();
@@ -113,11 +132,12 @@ START_SECTION(explicit IsobaricSpectrumQuantifier(const IsobaricQuantitationMeth
   ptr = new IsobaricSpectrumQuantifier(tmt6);
   TEST_NOT_EQUAL(ptr, null_ptr)
   const Param& p = ptr->getParameters();
-  TEST_EQUAL(p.size(), 7)
+  TEST_EQUAL(p.size(), 8)
   TEST_REAL_SIMILAR(double(p.getValue("reporter_mass_shift")), 0.002)
   TEST_EQUAL(p.getValue("isotope_correction").toString(), "true")
   TEST_EQUAL(p.getValue("calculate_id_purity").toString(), "false")
   TEST_EQUAL(p.getValue("calculate_ms3_purity").toString(), "true")
+  TEST_EQUAL(p.getValue("sn_subtract_baseline").toString(), "true")
   TEST_EQUAL(&ptr->getMethod(), &tmt6)
 }
 END_SECTION
@@ -136,6 +156,53 @@ START_SECTION(static bool hasMS3(const MSExperiment& exp))
   TEST_FALSE(IsobaricSpectrumQuantifier::hasMS3(exp))
   exp.addSpectrum(ms3("scan=3", "scan=2", 3.0, REPORTERS, tmt6));
   TEST_TRUE(IsobaricSpectrumQuantifier::hasMS3(exp))
+}
+END_SECTION
+
+START_SECTION(static bool interpolateSampledNoise(const MSSpectrum& spec, const std::vector<double>& mzs, std::vector<double>& noise, std::vector<double>& baseline))
+{
+  std::vector<double> noise, baseline;
+  // linear interpolation on the grid, at a grid point, at its ends; NaN outside (no extrapolation)
+  TEST_TRUE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum()), {115.0, 130.0, 100.0, 160.0, 99.0, 161.0}, noise, baseline))
+  TEST_EQUAL(noise.size(), 6)
+  TEST_EQUAL(baseline.size(), 6)
+  TEST_REAL_SIMILAR(noise[0], 25.0)
+  TEST_REAL_SIMILAR(baseline[0], 2.5)
+  TEST_REAL_SIMILAR(noise[1], 40.0)
+  TEST_REAL_SIMILAR(baseline[1], 4.0)
+  TEST_REAL_SIMILAR(noise[2], 10.0)
+  TEST_REAL_SIMILAR(noise[3], 70.0)
+  TEST_TRUE(std::isnan(noise[4]))
+  TEST_TRUE(std::isnan(baseline[4]))
+  TEST_TRUE(std::isnan(noise[5]))
+
+  // a grid in descending m/z is sorted with its values
+  TEST_TRUE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum(), {160.0, 130.0, 100.0}, {70.0, 40.0, 10.0}, {7.0, 4.0, 1.0}), {115.0}, noise, baseline))
+  TEST_REAL_SIMILAR(noise[0], 25.0)
+  TEST_REAL_SIMILAR(baseline[0], 2.5)
+
+  // a single grid point: only its own m/z
+  TEST_TRUE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum(), {130.0}, {40.0}, {4.0}), {130.0, 131.0}, noise, baseline))
+  TEST_REAL_SIMILAR(noise[0], 40.0)
+  TEST_TRUE(std::isnan(noise[1]))
+
+  // without (or with an unusable) baseline array: the noise, and NaN for the baseline
+  TEST_TRUE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum(), NOISE_MZ, NOISE, {}), {115.0}, noise, baseline))
+  TEST_REAL_SIMILAR(noise[0], 25.0)
+  TEST_TRUE(std::isnan(baseline[0]))
+  TEST_TRUE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum(), NOISE_MZ, NOISE, {1.0, 4.0}), {115.0}, noise, baseline))
+  TEST_TRUE(std::isnan(baseline[0]))
+
+  // no usable noise: no arrays, arrays of different lengths, empty or non-finite ones
+  TEST_FALSE(IsobaricSpectrumQuantifier::interpolateSampledNoise(MSSpectrum(), {115.0}, noise, baseline))
+  TEST_EQUAL(noise.size(), 0)
+  TEST_EQUAL(baseline.size(), 0)
+  TEST_FALSE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum(), NOISE_MZ, {10.0, 40.0}), {115.0}, noise, baseline))
+  TEST_FALSE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum(), {}, {}, {}), {115.0}, noise, baseline))
+  TEST_FALSE(IsobaricSpectrumQuantifier::interpolateSampledNoise(withNoise(MSSpectrum(), NOISE_MZ, {10.0, std::numeric_limits<double>::quiet_NaN(), 70.0}), {115.0}, noise, baseline))
+  MSSpectrum only_mz;
+  only_mz.setMetaValue("sampled noise m/z array", NOISE_MZ);
+  TEST_FALSE(IsobaricSpectrumQuantifier::interpolateSampledNoise(only_mz, {115.0}, noise, baseline))
 }
 END_SECTION
 
@@ -607,6 +674,128 @@ START_SECTION(([EXTRA] SPS-MS3: an MS3 spectrum whose precursor references a spe
   TEST_EQUAL(results[1].quant_index, 4)
   TEST_TRUE(results[2].status == Status::NO_MS3)
   TEST_EQUAL(results[2].quant_index, -1)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] signal-to-noise ratios from the noise sampled by the instrument))
+{
+  const auto& channels = tmt6.getChannelInformation();
+  // without isotope correction: S/N = (I - B) / N at the theoretical reporter m/z, the uncorrected values kept
+  {
+    MSExperiment exp;
+    exp.addSpectrum(withNoise(ms2("scan=1", 1.0, REPORTERS, &tmt6)));
+    IsobaricSpectrumQuantifier q(tmt6);
+    q.setParameters(withoutCorrection(q));
+    IsobaricSpectrumQuantifier::Summary summary;
+    const auto results = q.quantify(exp, {0}, &summary);
+    TEST_TRUE(results[0].status == Status::QUANTIFIED)
+    TEST_EQUAL(summary.with_sn, 1)
+    TEST_EQUAL(results[0].noise.size(), 6)
+    TEST_EQUAL(results[0].baseline.size(), 6)
+    TEST_EQUAL(results[0].uncorrected_sn.size(), 6)
+    TEST_EQUAL(results[0].sn.size(), 6)
+    for (Size i = 0; i < 6; ++i)
+    {
+      const double mz = channels[i].center;
+      TEST_REAL_SIMILAR(results[0].uncorrected_intensities[i], REPORTERS[i])
+      TEST_REAL_SIMILAR(results[0].noise[i], noiseAt(mz))
+      TEST_REAL_SIMILAR(results[0].baseline[i], baselineAt(mz))
+      TEST_REAL_SIMILAR(results[0].uncorrected_sn[i], (REPORTERS[i] - baselineAt(mz)) / noiseAt(mz))
+      TEST_REAL_SIMILAR(results[0].sn[i], results[0].uncorrected_sn[i])
+    }
+  }
+
+  // sn_subtract_baseline false: I / N, also without a baseline array (whose baseline is NaN)
+  {
+    MSExperiment exp;
+    exp.addSpectrum(withNoise(ms2("scan=1", 1.0, REPORTERS, &tmt6), NOISE_MZ, NOISE, {}));
+    IsobaricSpectrumQuantifier q(tmt6);
+    Param p = withoutCorrection(q);
+    p.setValue("sn_subtract_baseline", "false");
+    q.setParameters(p);
+    const auto results = q.quantify(exp, {0});
+    TEST_EQUAL(results[0].sn.size(), 6)
+    TEST_TRUE(std::isnan(results[0].baseline[0]))
+    TEST_REAL_SIMILAR(results[0].sn[0], REPORTERS[0] / noiseAt(channels[0].center))
+    // subtracting a baseline that is not there: no S/N
+    IsobaricSpectrumQuantifier with_baseline(tmt6);
+    with_baseline.setParameters(withoutCorrection(with_baseline));
+    TEST_EQUAL(with_baseline.quantify(exp, {0})[0].sn.size(), 0)
+  }
+
+  // isotope correction: the S/N is corrected like the intensities (NNLS with the correction matrix)
+  {
+    MSExperiment exp;
+    exp.addSpectrum(withNoise(ms2("scan=1", 1.0, REPORTERS, &tmt6)));
+    IsobaricSpectrumQuantifier q(tmt6);
+    const auto results = q.quantify(exp, {0});
+    Matrix<double> m = tmt6.getIsotopeCorrectionMatrix();
+    std::vector<double> b = results[0].uncorrected_sn, expected = b;
+    NonNegativeLeastSquaresSolver::solve(m, b, expected);
+    for (Size i = 0; i < 6; ++i)
+    {
+      TEST_REAL_SIMILAR(results[0].uncorrected_intensities[i], REPORTERS[i])
+      TEST_REAL_SIMILAR(results[0].sn[i], expected[i])
+    }
+    TEST_NOT_EQUAL(results[0].sn[0], results[0].uncorrected_sn[0])
+  }
+
+  // a channel without reporter ion has S/N zero (not negative); one set to zero by min_reporter_intensity too
+  {
+    MSExperiment exp;
+    exp.addSpectrum(withNoise(ms2("scan=1", 1.0, {1000.0, 50.0, 3000.0}, &tmt6)));
+    IsobaricSpectrumQuantifier q(tmt6);
+    Param p = withoutCorrection(q);
+    p.setValue("min_reporter_intensity", 100.0);
+    q.setParameters(p);
+    const auto results = q.quantify(exp, {0});
+    TEST_REAL_SIMILAR(results[0].uncorrected_sn[1], (50.0 - baselineAt(channels[1].center)) / noiseAt(channels[1].center))
+    TEST_REAL_SIMILAR(results[0].sn[1], 0.0)
+    TEST_REAL_SIMILAR(results[0].uncorrected_intensities[1], 50.0)
+    TEST_REAL_SIMILAR(results[0].intensities[1], 0.0)
+    TEST_REAL_SIMILAR(results[0].uncorrected_sn[3], 0.0)
+    TEST_REAL_SIMILAR(results[0].sn[3], 0.0)
+    TEST_REAL_SIMILAR(results[0].sn[0], (1000.0 - baselineAt(channels[0].center)) / noiseAt(channels[0].center))
+  }
+
+  // no S/N at all (never a partial one, never noise zero): without noise arrays, with a reporter m/z outside the
+  // grid, with zero noise at a reporter; the intensities are quantified all the same
+  {
+    MSExperiment exp;
+    exp.addSpectrum(ms2("scan=1", 1.0, REPORTERS, &tmt6));
+    exp.addSpectrum(withNoise(ms2("scan=2", 2.0, REPORTERS, &tmt6), {100.0, 130.0}, {10.0, 40.0}, {1.0, 4.0}));
+    exp.addSpectrum(withNoise(ms2("scan=3", 3.0, REPORTERS, &tmt6), NOISE_MZ, {0.0, 0.0, 0.0}));
+    IsobaricSpectrumQuantifier q(tmt6);
+    q.setParameters(withoutCorrection(q));
+    IsobaricSpectrumQuantifier::Summary summary;
+    const auto results = q.quantify(exp, {0, 1, 2}, &summary);
+    TEST_EQUAL(summary.quantified, 3)
+    TEST_EQUAL(summary.with_sn, 0)
+    for (const auto& result : results)
+    {
+      TEST_TRUE(result.status == Status::QUANTIFIED)
+      TEST_REAL_SIMILAR(result.intensities[0], REPORTERS[0])
+      TEST_EQUAL(result.uncorrected_intensities.size(), 6)
+      TEST_EQUAL(result.noise.size(), 0)
+      TEST_EQUAL(result.baseline.size(), 0)
+      TEST_EQUAL(result.uncorrected_sn.size(), 0)
+      TEST_EQUAL(result.sn.size(), 0)
+    }
+  }
+
+  // SPS-MS3: the noise of the MS3 spectrum, which holds the reporter ions (not that of the MS2 spectrum)
+  {
+    MSExperiment exp;
+    exp.addSpectrum(ms1("scan=1", 1.0));
+    exp.addSpectrum(withNoise(ms2("scan=2", 2.0), NOISE_MZ, {1.0, 1.0, 1.0}, {0.0, 0.0, 0.0}));
+    exp.addSpectrum(withNoise(ms3("scan=3", "scan=2", 3.0, REPORTERS, tmt6)));
+    IsobaricSpectrumQuantifier q(tmt6);
+    q.setParameters(withoutCorrection(q));
+    const auto results = q.quantify(exp, {1});
+    TEST_EQUAL(results[0].quant_index, 2)
+    TEST_REAL_SIMILAR(results[0].noise[0], noiseAt(channels[0].center))
+    TEST_REAL_SIMILAR(results[0].sn[5], (REPORTERS[5] - baselineAt(channels[5].center)) / noiseAt(channels[5].center))
+  }
 }
 END_SECTION
 

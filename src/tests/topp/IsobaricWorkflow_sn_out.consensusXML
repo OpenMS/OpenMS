@@ -1,0 +1,273 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<?xml-stylesheet type="text/xsl" href="https://www.openms.de/xml-stylesheet/ConsensusXML.xsl" ?>
+<consensusXML version="1.7" id="cm_4835329514588776807" experiment_type="label-free" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/OpenMS/OpenMS/develop/share/OpenMS/SCHEMAS/ConsensusXML_1_7.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<dataProcessing completion_time="1999-12-31T23:59:59">
+		<software name="IsobaricWorkflow" version="version_string" />
+		<processingAction name="Quantitation" />
+		<UserParam type="string" name="parameter: mode" value="test_mode"/>
+	</dataProcessing>
+	<IdentificationRun id="PI_0" date="0000-00-00T00:00:00" search_engine="" search_engine_version="">
+		<SearchParameters db="" db_version="" taxonomy="" mass_type="monoisotopic" charges="1:5" enzyme="trypsin/p" missed_cleavages="1" precursor_peak_tolerance="10" precursor_peak_tolerance_ppm="true" peak_mass_tolerance="20" peak_mass_tolerance_ppm="true" >
+				<UserParam type="string" name="InferenceEngine" value="TOPPProteinInference"/>
+				<UserParam type="string" name="InferenceEngineVersion" value="3.7.0-pre-disabled-20261214"/>
+				<UserParam type="string" name="TOPPProteinInference:aggregation_method" value="best"/>
+				<UserParam type="int" name="TOPPProteinInference:use_shared_peptides" value="1"/>
+				<UserParam type="int" name="TOPPProteinInference:treat_charge_variants_separately" value="1"/>
+				<UserParam type="int" name="TOPPProteinInference:treat_modification_variants_separately" value="1"/>
+		</SearchParameters>
+		<ProteinIdentification score_type="q-value" higher_score_better="false" significance_threshold="0">
+			<ProteinHit id="PH_0" accession="PROTA" score="0.5" sequence="">
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="int" name="nr_found_peptides" value="2"/>
+				<UserParam type="float" name="Posterior Probability_score" value="0.99"/>
+			</ProteinHit>
+			<ProteinHit id="PH_1" accession="PROTB" score="0.5" sequence="">
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="int" name="nr_found_peptides" value="1"/>
+				<UserParam type="float" name="Posterior Probability_score" value="0.97"/>
+			</ProteinHit>
+			<UserParam type="stringList" name="spectra_data" value="[TMTTenPlexMethod_test.mzML]"/>
+			<UserParam type="string" name="indistinguishable_proteins_0" value="0.5,PH_0"/>
+			<UserParam type="floatList" name="indistinguishable_proteins_0_file_channel_level_abundance" value="[49.804244995117188, 46.911941528320312, 37.651851654052734, 35.252365112304688, 31.037298202514648, 39.256153106689453, 40.157566070556641, 40.722007751464844, 44.634326934814453, 37.641674041748047]"/>
+			<UserParam type="floatList" name="indistinguishable_proteins_0_fraction_group_level_abundance" value="[49.804244995117188, 46.911941528320312, 37.651851654052734, 35.252365112304688, 31.037298202514648, 39.256153106689453, 40.157566070556641, 40.722007751464844, 44.634326934814453, 37.641674041748047]"/>
+			<UserParam type="intList" name="indistinguishable_proteins_0_file_channel_level_channel" value="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"/>
+			<UserParam type="intList" name="indistinguishable_proteins_0_fraction_group_level_fraction_group" value="[1, 1, 1, 1, 1, 1, 1, 1, 1, 1]"/>
+			<UserParam type="intList" name="indistinguishable_proteins_0_fraction_group_level_label" value="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"/>
+			<UserParam type="stringList" name="indistinguishable_proteins_0_file_channel_level_filename" value="[TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test]"/>
+			<UserParam type="stringList" name="indistinguishable_proteins_0_quantified_proteins" value="[PROTA]"/>
+			<UserParam type="string" name="indistinguishable_proteins_1" value="0.5,PH_1"/>
+			<UserParam type="floatList" name="indistinguishable_proteins_1_file_channel_level_abundance" value="[0.0, 8.461594581604004, 0.0, 5.504274368286133, 5.709693908691406, 0.0, 0.0, 5.807285785675049, 0.0, 0.0]"/>
+			<UserParam type="floatList" name="indistinguishable_proteins_1_fraction_group_level_abundance" value="[0.0, 8.461594581604004, 0.0, 5.504274368286133, 5.709693908691406, 0.0, 0.0, 5.807285785675049, 0.0, 0.0]"/>
+			<UserParam type="intList" name="indistinguishable_proteins_1_file_channel_level_channel" value="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"/>
+			<UserParam type="intList" name="indistinguishable_proteins_1_fraction_group_level_fraction_group" value="[1, 1, 1, 1, 1, 1, 1, 1, 1, 1]"/>
+			<UserParam type="intList" name="indistinguishable_proteins_1_fraction_group_level_label" value="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"/>
+			<UserParam type="stringList" name="indistinguishable_proteins_1_file_channel_level_filename" value="[TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test]"/>
+			<UserParam type="stringList" name="indistinguishable_proteins_1_quantified_proteins" value="[PROTB]"/>
+		</ProteinIdentification>
+	</IdentificationRun>
+	<UnassignedPeptideIdentification identification_run_ref="PI_0" score_type="q-value" higher_score_better="false" significance_threshold="0" MZ="489.278535890617" RT="4881.03162" spectrum_reference="controllerType=0 controllerNumber=1 scan=24219" >
+		<PeptideHit score="0.25" sequence="GIRAFFERK" charge="2" aa_before="K" aa_after="M" start="0" end="8" protein_refs="PH_1">
+			<UserParam type="string" name="target_decoy" value="target"/>
+			<UserParam type="float" name="Posterior Error Probability_score" value="0.04"/>
+		</PeptideHit>
+		<UserParam type="int" name="id_merge_index" value="0"/>
+	</UnassignedPeptideIdentification>
+	<mapList count="10">
+		<map id="0" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_126" size="0">
+			<UserParam type="string" name="channel_name" value="126"/>
+			<UserParam type="int" name="channel_id" value="0"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="126.127725999999996"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="1"/>
+		</map>
+		<map id="1" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_127N" size="0">
+			<UserParam type="string" name="channel_name" value="127N"/>
+			<UserParam type="int" name="channel_id" value="1"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="127.124761000000007"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="2"/>
+		</map>
+		<map id="2" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_127C" size="0">
+			<UserParam type="string" name="channel_name" value="127C"/>
+			<UserParam type="int" name="channel_id" value="2"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="127.131080999999995"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="3"/>
+		</map>
+		<map id="3" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_128N" size="0">
+			<UserParam type="string" name="channel_name" value="128N"/>
+			<UserParam type="int" name="channel_id" value="3"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="128.128116000000006"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="4"/>
+		</map>
+		<map id="4" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_128C" size="0">
+			<UserParam type="string" name="channel_name" value="128C"/>
+			<UserParam type="int" name="channel_id" value="4"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="128.134435999999994"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="5"/>
+		</map>
+		<map id="5" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_129N" size="0">
+			<UserParam type="string" name="channel_name" value="129N"/>
+			<UserParam type="int" name="channel_id" value="5"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="129.131471000000005"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="6"/>
+		</map>
+		<map id="6" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_129C" size="0">
+			<UserParam type="string" name="channel_name" value="129C"/>
+			<UserParam type="int" name="channel_id" value="6"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="129.137789999999995"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="7"/>
+		</map>
+		<map id="7" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_130N" size="0">
+			<UserParam type="string" name="channel_name" value="130N"/>
+			<UserParam type="int" name="channel_id" value="7"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="130.134825000000006"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="8"/>
+		</map>
+		<map id="8" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_130C" size="0">
+			<UserParam type="string" name="channel_name" value="130C"/>
+			<UserParam type="int" name="channel_id" value="8"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="130.141144999999995"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="9"/>
+		</map>
+		<map id="9" name="TMTTenPlexMethod_noise_test.mzML" label="tmt10plex_131" size="0">
+			<UserParam type="string" name="channel_name" value="131"/>
+			<UserParam type="int" name="channel_id" value="9"/>
+			<UserParam type="string" name="channel_description" value=""/>
+			<UserParam type="float" name="channel_center" value="131.138180000000006"/>
+			<UserParam type="int" name="fraction_group" value="1"/>
+			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="sample_name" value="10"/>
+		</map>
+	</mapList>
+	<consensusElementList>
+		<consensusElement id="e_17749660155506638460" quality="0.0" charge="2">
+			<centroid rt="4881.494759999999587" mz="436.70350000000002" it="175.024857"/>
+			<groupedElementList>
+				<element map="0" id="0" rt="4881.494759999999587" mz="126.127725999999996" it="21.17013"/>
+				<element map="1" id="1" rt="4881.494759999999587" mz="127.124761000000007" it="21.973221"/>
+				<element map="2" id="2" rt="4881.494759999999587" mz="127.131080999999995" it="17.036581"/>
+				<element map="3" id="3" rt="4881.494759999999587" mz="128.128116000000006" it="15.42467"/>
+				<element map="4" id="4" rt="4881.494759999999587" mz="128.134435999999994" it="19.070999"/>
+				<element map="5" id="5" rt="4881.494759999999587" mz="129.131471000000005" it="15.844958"/>
+				<element map="6" id="6" rt="4881.494759999999587" mz="129.137789999999995" it="11.451731"/>
+				<element map="7" id="7" rt="4881.494759999999587" mz="130.134825000000006" it="16.377605"/>
+				<element map="8" id="8" rt="4881.494759999999587" mz="130.141144999999995" it="15.255831"/>
+				<element map="9" id="9" rt="4881.494759999999587" mz="131.138180000000006" it="21.419147"/>
+			</groupedElementList>
+			<PeptideIdentification identification_run_ref="PI_0" score_type="q-value" higher_score_better="false" significance_threshold="0" MZ="436.7035" RT="4881.49476" spectrum_reference="controllerType=0 controllerNumber=1 scan=24221" >
+				<PeptideHit score="0.25" sequence="ELEFANTK" charge="2" aa_before="[" aa_after="I" start="0" end="7" protein_refs="PH_0">
+					<UserParam type="string" name="target_decoy" value="target"/>
+					<UserParam type="float" name="Posterior Error Probability_score" value="0.01"/>
+				</PeptideHit>
+				<UserParam type="int" name="id_merge_index" value="0"/>
+			</PeptideIdentification>
+			<UserParam type="float" name="precursor_purity" value="1.0"/>
+			<UserParam type="float" name="quant_precursor_purity" value="1.0"/>
+			<UserParam type="string" name="scan_id" value="controllerType=0 controllerNumber=1 scan=24221"/>
+			<UserParam type="float" name="precursor_intensity" value="3.4732815625e05"/>
+			<UserParam type="floatList" name="reporter_intensity_uncorrected" value="[1.12775322265625e04, 1.17013955078125e04, 9675.1103515625, 9005.5322265625, 1.0957173828125e04, 9135.64453125, 6798.111328125, 9232.1591796875, 8484.7822265625, 1.19892724609375e04]"/>
+			<UserParam type="floatList" name="reporter_intensity" value="[1.1835926059547828e04, 1.2324112046373693e04, 9583.52385615917774, 8719.399491591790138, 1.0744706472348049e04, 8983.497032863395361, 6531.520484470070187, 9318.280899009017958, 8690.838793507615264, 1.2186352031797616e04]"/>
+			<UserParam type="floatList" name="reporter_noise" value="[552.255451999999991, 554.24952200000007, 554.262161999999989, 556.256231999999954, 556.268871999999988, 558.262942000000066, 558.275579999999991, 560.269649999999956, 560.282289999999989, 562.276360000000068]"/>
+			<UserParam type="floatList" name="reporter_baseline" value="[138.063862999999998, 138.562380500000017, 138.565540499999997, 139.064057999999989, 139.067217999999997, 139.565735500000017, 139.568894999999998, 140.067412499999989, 140.070572499999997, 140.569090000000017]"/>
+			<UserParam type="floatList" name="reporter_sn_uncorrected" value="[20.170861732954879, 20.862143616449522, 17.205837715226355, 15.939539475689866, 19.447621743114542, 16.114411541488273, 11.92698135412801, 16.228064053063555, 14.893763024461293, 21.072739695009581]"/>
+			<UserParam type="floatList" name="reporter_sn" value="[21.17012915763566, 21.973220540909278, 17.036581223700722, 15.424669783353471, 19.070998643998479, 15.844958066280814, 11.451730839682472, 16.377604504381338, 15.25583073015013, 21.41914787197662]"/>
+		</consensusElement>
+		<consensusElement id="e_7804704400743266335" quality="0.0" charge="2">
+			<centroid rt="4880.568540000000212" mz="768.950003899738022" it="631.114014"/>
+			<groupedElementList>
+				<element map="0" id="0" rt="4880.568540000000212" mz="126.127725999999996" it="78.438362"/>
+				<element map="1" id="1" rt="4880.568540000000212" mz="127.124761000000007" it="71.850662"/>
+				<element map="2" id="2" rt="4880.568540000000212" mz="127.131080999999995" it="58.26712"/>
+				<element map="3" id="3" rt="4880.568540000000212" mz="128.128116000000006" it="55.080063"/>
+				<element map="4" id="4" rt="4880.568540000000212" mz="128.134435999999994" it="43.003597"/>
+				<element map="5" id="5" rt="4880.568540000000212" mz="129.131471000000005" it="62.667347"/>
+				<element map="6" id="6" rt="4880.568540000000212" mz="129.137789999999995" it="68.863403"/>
+				<element map="7" id="7" rt="4880.568540000000212" mz="130.134825000000006" it="65.066414"/>
+				<element map="8" id="8" rt="4880.568540000000212" mz="130.141144999999995" it="74.012825"/>
+				<element map="9" id="9" rt="4880.568540000000212" mz="131.138180000000006" it="53.864201"/>
+			</groupedElementList>
+			<PeptideIdentification identification_run_ref="PI_0" score_type="q-value" higher_score_better="false" significance_threshold="0" MZ="768.950003899738" RT="4880.56854" spectrum_reference="controllerType=0 controllerNumber=1 scan=24217" >
+				<PeptideHit score="0.25" sequence="IMTELLERK" charge="2" aa_before="K" aa_after="M" start="8" end="16" protein_refs="PH_0">
+					<UserParam type="string" name="target_decoy" value="target"/>
+					<UserParam type="float" name="Posterior Error Probability_score" value="0.02"/>
+				</PeptideHit>
+				<UserParam type="int" name="id_merge_index" value="0"/>
+			</PeptideIdentification>
+			<UserParam type="float" name="precursor_purity" value="1.0"/>
+			<UserParam type="float" name="quant_precursor_purity" value="1.0"/>
+			<UserParam type="string" name="scan_id" value="controllerType=0 controllerNumber=1 scan=24217"/>
+			<UserParam type="float" name="precursor_intensity" value="2.6571885e06"/>
+			<UserParam type="floatList" name="reporter_intensity_uncorrected" value="[1.890549609375e04, 1.741578515625e04, 1.50762822265625e04, 1.45719091796875e04, 1.17235029296875e04, 1.6455232421875e04, 1.790959375e04, 1.66796171875e04, 1.8962837890625e04, 1.41366376953125e04]"/>
+			<UserParam type="floatList" name="reporter_intensity" value="[1.985201297675063e04, 1.833399529864655e04, 1.4886836388019532e04, 1.4184820771651008e04, 1.1086603600391014e04, 1.6250630730141262e04, 1.784911512793424e04, 1.700279789523432e04, 1.9334299680402597e04, 1.4197196461563728e04]"/>
+			<UserParam type="floatList" name="reporter_noise" value="[252.255451999999991, 254.249522000000013, 254.262161999999989, 256.256232000000011, 256.268871999999988, 258.26294200000001, 258.275579999999991, 260.269650000000013, 260.282289999999989, 262.276360000000011]"/>
+			<UserParam type="floatList" name="reporter_baseline" value="[63.063862999999998, 63.562380500000003, 63.565540499999997, 64.064058000000003, 64.067217999999997, 64.565735500000002, 64.568894999999998, 65.067412500000003, 65.070572499999997, 65.569090000000003]"/>
+			<UserParam type="floatList" name="reporter_sn_uncorrected" value="[74.695837419402935, 68.24879212850594, 59.044242241842106, 56.614604095511325, 45.496886222246687, 63.46503512832669, 69.092962079496644, 63.835909315588651, 72.604891090073778, 53.649778444814842]"/>
+			<UserParam type="floatList" name="reporter_sn" value="[78.4383586569013, 71.850661507075387, 58.267118735066404, 55.080061825381264, 43.003598522729973, 62.667347561440586, 68.863402553545299, 65.066414148484938, 74.012826618409861, 53.864200307157795]"/>
+		</consensusElement>
+		<consensusElement id="e_15004869347769368353" quality="0.0" charge="2">
+			<centroid rt="4880.800140000000283" mz="544.812999999999988" it="25.482849"/>
+			<groupedElementList>
+				<element map="0" id="0" rt="4880.800140000000283" mz="126.127725999999996" it="0.0"/>
+				<element map="1" id="1" rt="4880.800140000000283" mz="127.124761000000007" it="8.461595"/>
+				<element map="2" id="2" rt="4880.800140000000283" mz="127.131080999999995" it="0.0"/>
+				<element map="3" id="3" rt="4880.800140000000283" mz="128.128116000000006" it="5.504274"/>
+				<element map="4" id="4" rt="4880.800140000000283" mz="128.134435999999994" it="5.709694"/>
+				<element map="5" id="5" rt="4880.800140000000283" mz="129.131471000000005" it="0.0"/>
+				<element map="6" id="6" rt="4880.800140000000283" mz="129.137789999999995" it="0.0"/>
+				<element map="7" id="7" rt="4880.800140000000283" mz="130.134825000000006" it="5.807286"/>
+				<element map="8" id="8" rt="4880.800140000000283" mz="130.141144999999995" it="0.0"/>
+				<element map="9" id="9" rt="4880.800140000000283" mz="131.138180000000006" it="0.0"/>
+			</groupedElementList>
+			<PeptideIdentification identification_run_ref="PI_0" score_type="q-value" higher_score_better="false" significance_threshold="0" MZ="544.813" RT="4880.80014" spectrum_reference="controllerType=0 controllerNumber=1 scan=24218" >
+				<PeptideHit score="0.25" sequence="MYFINGERK" charge="2" aa_before="K" aa_after="[" start="17" end="25" protein_refs="PH_1">
+					<UserParam type="string" name="target_decoy" value="target"/>
+					<UserParam type="float" name="Posterior Error Probability_score" value="0.03"/>
+				</PeptideHit>
+				<UserParam type="int" name="id_merge_index" value="0"/>
+			</PeptideIdentification>
+			<UserParam type="float" name="precursor_purity" value="1.0"/>
+			<UserParam type="float" name="quant_precursor_purity" value="1.0"/>
+			<UserParam type="string" name="scan_id" value="controllerType=0 controllerNumber=1 scan=24218"/>
+			<UserParam type="float" name="precursor_intensity" value="2.60765953125e05"/>
+			<UserParam type="floatList" name="reporter_intensity_uncorrected" value="[0.0, 2933.0263671875, 0.0, 2117.542236328125, 2051.44091796875, 0.0, 0.0, 2049.765869140625, 0.0, 0.0]"/>
+			<UserParam type="floatList" name="reporter_intensity" value="[0.0, 3090.578066001379284, 0.0, 2050.120713272026023, 2126.512753972405335, 0.0, 0.0, 2188.385927862753761, 0.0, 0.0]"/>
+			<UserParam type="floatList" name="reporter_noise" value="[352.255451999999991, 354.249522000000013, 354.262161999999989, 356.256232000000011, 356.268871999999988, 358.26294200000001, 358.275579999999991, 360.269650000000013, 360.282289999999989, 362.276360000000011]"/>
+			<UserParam type="floatList" name="reporter_baseline" value="[88.063862999999998, 88.562380500000003, 88.565540499999997, 89.064058000000003, 89.067217999999997, 89.565735500000002, 89.568894999999998, 90.067412500000003, 90.070572499999997, 90.569090000000003]"/>
+			<UserParam type="floatList" name="reporter_sn_uncorrected" value="[0.0, 8.029549258467313, 0.0, 5.693874229063661, 5.508125615781415, 0.0, 0.0, 5.439532463088758, 0.0, 0.0]"/>
+			<UserParam type="floatList" name="reporter_sn" value="[0.0, 8.461594609526333, 0.0, 5.504274587037125, 5.709693742503247, 0.0, 0.0, 5.80728598930197, 0.0, 0.0]"/>
+		</consensusElement>
+		<consensusElement id="e_3332699010107892018" quality="0.0" charge="2">
+			<centroid rt="4881.263160000000425" mz="479.744303406725976" it="7.236899"/>
+			<groupedElementList>
+				<element map="0" id="0" rt="4881.263160000000425" mz="126.127725999999996" it="5.8879833e-16"/>
+				<element map="1" id="1" rt="4881.263160000000425" mz="127.124761000000007" it="0.0"/>
+				<element map="2" id="2" rt="4881.263160000000425" mz="127.131080999999995" it="0.0"/>
+				<element map="3" id="3" rt="4881.263160000000425" mz="128.128116000000006" it="0.0"/>
+				<element map="4" id="4" rt="4881.263160000000425" mz="128.134435999999994" it="0.0"/>
+				<element map="5" id="5" rt="4881.263160000000425" mz="129.131471000000005" it="3.355828"/>
+				<element map="6" id="6" rt="4881.263160000000425" mz="129.137789999999995" it="0.0"/>
+				<element map="7" id="7" rt="4881.263160000000425" mz="130.134825000000006" it="0.0"/>
+				<element map="8" id="8" rt="4881.263160000000425" mz="130.141144999999995" it="3.881072"/>
+				<element map="9" id="9" rt="4881.263160000000425" mz="131.138180000000006" it="0.0"/>
+			</groupedElementList>
+			<PeptideIdentification identification_run_ref="PI_0" score_type="q-value" higher_score_better="false" significance_threshold="0" MZ="479.744303406726" RT="4881.26316" spectrum_reference="controllerType=0 controllerNumber=1 scan=24220" >
+				<UserParam type="int" name="id_merge_index" value="0"/>
+			</PeptideIdentification>
+			<UserParam type="float" name="precursor_purity" value="1.0"/>
+			<UserParam type="float" name="quant_precursor_purity" value="1.0"/>
+			<UserParam type="string" name="scan_id" value="controllerType=0 controllerNumber=1 scan=24220"/>
+			<UserParam type="float" name="precursor_intensity" value="4.4369828125e05"/>
+			<UserParam type="floatList" name="reporter_intensity_uncorrected" value="[0.0, 0.0, 0.0, 0.0, 0.0, 1595.7197265625, 0.0, 0.0, 1824.738037109375, 0.0]"/>
+			<UserParam type="floatList" name="reporter_intensity" value="[4.3099749443213456e-13, 0.0, 0.0, 0.0, 0.0, 1656.802688831151499, 0.0, 0.0, 1906.62299007134834, 0.0]"/>
+			<UserParam type="floatList" name="reporter_noise" value="[452.255451999999991, 454.249522000000013, 454.262161999999989, 456.256232000000011, 456.268871999999988, 458.26294200000001, 458.275579999999991, 460.269650000000013, 460.282289999999989, 462.276360000000011]"/>
+			<UserParam type="floatList" name="reporter_baseline" value="[113.063862999999998, 113.562380500000003, 113.565540499999997, 114.064058000000003, 114.067217999999997, 114.565735500000002, 114.568894999999998, 115.067412500000003, 115.070572499999997, 115.569090000000003]"/>
+			<UserParam type="floatList" name="reporter_sn_uncorrected" value="[0.0, 0.0, 0.0, 0.0, 0.0, 3.232105097999611, 0.0, 0.0, 3.714388977706214, 0.0]"/>
+			<UserParam type="floatList" name="reporter_sn" value="[5.887983262504156e-16, 0.0, 0.0, 0.0, 0.0, 3.355827673125459, 0.0, 0.0, 3.881071844252781, 0.0]"/>
+		</consensusElement>
+	</consensusElementList>
+</consensusXML>

@@ -20,6 +20,7 @@ namespace OpenMS
 {
   class IsobaricQuantitationMethod;
   class MSExperiment;
+  class MSSpectrum;
 
   /**
     @brief Quantifies the isobaric reporter ions of MS2 spectra, given by their index in an experiment.
@@ -47,7 +48,25 @@ namespace OpenMS
     - extracts the reporter intensities (the non-zero peak closest to each reporter m/z within
       @p reporter_mass_shift, IsobaricChannelExtractor::extractSingleSpec()), corrects them for isotopic impurities
       by non-negative least squares with the correction matrix of the quantitation method (with
-      @p isotope_correction) and sets channels below @p min_reporter_intensity to zero.
+      @p isotope_correction) and sets channels below @p min_reporter_intensity to zero;
+    - computes the signal-to-noise ratio (S/N) of each reporter ion from the noise measured by the instrument, if the
+      quantification spectrum carries it (see below), and corrects it for isotopic impurities like the intensities.
+
+    <b>Signal-to-noise ratio.</b> Thermo Orbitrap spectra carry the noise the instrument sampled along m/z: OpenMS keeps
+    it as the spectrum meta values "sampled noise m/z array", "sampled noise intensity array" (the noise amplitude) and
+    "sampled noise baseline array" (PSI-MS MS:1002743 to MS:1002745). They are in an mzML converted with
+    ThermoRawFileParser (option '-N') or FileConverter ('-RawToMzML:include_noise'), and in a .raw file loaded with
+    ThermoRawFile::Options::noise_data. The noise N and the baseline B of a channel are interpolated linearly in this
+    grid at the theoretical reporter m/z (the grid is sampled every few Th: the shift of the observed reporter ion does
+    not matter), and the S/N of a channel with the uncorrected intensity I is (I - B) / N (with @p sn_subtract_baseline;
+    else I / N), at least zero: the baseline-corrected signal height over the noise height, as Thermo defines it. A
+    channel without a reporter ion has an S/N of zero. The isotope correction is applied to the S/N like to the
+    intensities (as Proteome Discoverer does), and a channel set to zero by @p min_reporter_intensity also has a
+    corrected S/N of zero.
+    A spectrum has no S/N at all (empty vectors in the Result) if any of its channels has no valid noise: the noise
+    arrays are missing, differ in length or hold non-finite values, a reporter m/z lies outside the sampled grid (no
+    extrapolation), or the interpolated noise is not positive; with @p sn_subtract_baseline also if the baseline is
+    missing. A missing noise measurement is never taken for zero noise, and S/N values are never mixed with intensities.
 
     Pass the whole experiment, not only its MS2 spectra: without MS1 spectra there is no precursor purity, and
     without MS3 spectra an SPS-MS3 experiment is quantified from its MS2 spectra. The spectra must be centroided.
@@ -78,7 +97,12 @@ public:
       Status status = Status::NOT_MS2;
       Size id_index = 0;               ///< the MS2 spectrum, as passed
       int quant_index = -1;            ///< the spectrum the reporter ions were read from (the MS2 or its MS3 spectrum); -1: none
-      std::vector<double> intensities; ///< per channel, in the order of IsobaricQuantitationMethod::getChannelInformation(); empty unless QUANTIFIED
+      std::vector<double> intensities; ///< per channel, in the order of IsobaricQuantitationMethod::getChannelInformation(), isotope-corrected (with @p isotope_correction), channels below @p min_reporter_intensity zero; empty unless QUANTIFIED
+      std::vector<double> uncorrected_intensities; ///< per channel: the extracted reporter intensities, before isotope correction and @p min_reporter_intensity; empty unless QUANTIFIED
+      std::vector<double> noise;          ///< per channel: the noise amplitude N at the reporter m/z; empty if the spectrum has no S/N (see the class description)
+      std::vector<double> baseline;       ///< per channel: the baseline B at the reporter m/z (NaN if the spectrum has no baseline array); empty if the spectrum has no S/N
+      std::vector<double> uncorrected_sn; ///< per channel: the S/N of the uncorrected intensities; empty if the spectrum has no S/N
+      std::vector<double> sn;             ///< per channel: the S/N, isotope-corrected like @p intensities, zero where @p intensities is; empty if the spectrum has no S/N
       double quant_purity = -1.0;      ///< precursor purity of the quantification spectrum; -1: unknown
       double id_purity = -1.0;         ///< MS1 precursor purity of the MS2 spectrum; -1: unknown (for SPS-MS3: only with @p calculate_id_purity)
     };
@@ -91,6 +115,7 @@ public:
       Size not_ms2 = 0;              ///< spectra with Status::NOT_MS2
       Size no_ms3 = 0;               ///< spectra with Status::NO_MS3
       Size scan_window_incomplete = 0; ///< spectra with Status::SCAN_WINDOW_INCOMPLETE
+      Size with_sn = 0;              ///< spectra with Status::QUANTIFIED that have S/N values
       /// per channel: the m/z deviation of the observed reporter ion from its theoretical m/z for each spectrum
       /// passed (NaN: none found or not quantified), and how often more than one peak was within @p reporter_mass_shift
       std::vector<ChannelQC> channel_qc;
@@ -165,6 +190,20 @@ public:
     /// Whether @p exp has MS3 spectra (and is thus quantified from them)
     static bool hasMS3(const MSExperiment& exp);
 
+    /**
+      @brief Interpolates the noise sampled by the instrument (see the class description) at the m/z values @p mzs.
+
+      @param[in] spec the spectrum with the meta values "sampled noise m/z array" and "sampled noise intensity array"
+                 (and optionally "sampled noise baseline array")
+      @param[in] mzs the m/z values to interpolate at
+      @param[out] noise per m/z: the noise amplitude, linearly interpolated (NaN outside the sampled grid)
+      @param[out] baseline per m/z: the baseline, linearly interpolated (NaN outside the sampled grid or without baseline array)
+      @return false (and empty @p noise and @p baseline) if the spectrum has no usable noise arrays: missing, empty,
+              of different lengths or with non-finite values
+    */
+    static bool interpolateSampledNoise(const MSSpectrum& spec, const std::vector<double>& mzs,
+                                        std::vector<double>& noise, std::vector<double>& baseline);
+
 protected:
     /// @throws Exception::InvalidParameter if @p reporter_mass_shift is too large for TMT 10-plex and 11-plex
     void updateMembers_() override;
@@ -186,6 +225,7 @@ private:
     bool calculate_id_purity_ = false;
     bool calculate_ms3_purity_ = true;
     bool purity_interpolation_ = true;
+    bool sn_subtract_baseline_ = true;
     double reporter_mass_shift_ = 0.002;
     double min_reporter_intensity_ = 0.0;
     double precursor_isotope_deviation_ = 10.0;

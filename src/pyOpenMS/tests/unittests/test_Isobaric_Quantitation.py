@@ -1,3 +1,4 @@
+import math
 import unittest
 import os
 
@@ -120,6 +121,43 @@ class TestIsobaricSpectrumQuantifier(unittest.TestCase):
         all_results = quantifier.quantifyAll(exp)
         self.assertEqual(len(all_results), 1)
         self.assertEqual(all_results[0].id_index, 1)
+
+    def test_signal_to_noise(self):
+        tmt = pyopenms.TMTSixPlexQuantitationMethod()
+        quantifier = pyopenms.IsobaricSpectrumQuantifier(tmt)
+        params = quantifier.getParameters()
+        params.setValue("isotope_correction", "false")
+        quantifier.setParameters(params)
+
+        exp = self._experiment()
+        # the noise sampled by the instrument, on a grid of its own: noise 10 + (m/z - 100), baseline 1 + (m/z - 100) / 10
+        ms2 = exp.getSpectrum(1)
+        ms2.setMetaValue("sampled noise m/z array", [100.0, 130.0, 160.0])
+        ms2.setMetaValue("sampled noise intensity array", [10.0, 40.0, 70.0])
+        ms2.setMetaValue("sampled noise baseline array", [1.0, 4.0, 7.0])
+        ok, noise, baseline = pyopenms.IsobaricSpectrumQuantifier.interpolateSampledNoise(ms2, [115.0, 170.0])
+        self.assertTrue(ok)
+        self.assertAlmostEqual(noise[0], 25.0)
+        self.assertAlmostEqual(baseline[0], 2.5)
+        self.assertTrue(math.isnan(noise[1]))
+        ok, noise, baseline = pyopenms.IsobaricSpectrumQuantifier.interpolateSampledNoise(pyopenms.MSSpectrum(), [115.0])
+        self.assertFalse(ok)
+        self.assertEqual(len(noise), 0)
+
+        new_exp = pyopenms.MSExperiment()
+        for i in range(exp.getNrSpectra()):
+            new_exp.addSpectrum(ms2 if i == 1 else exp.getSpectrum(i))
+        summary = pyopenms.IsobaricSpectrumQuantifier.Summary()
+        res = quantifier.quantify(new_exp, [1], summary)[0]
+        self.assertEqual(summary.with_sn, 1)
+        self.assertEqual(len(res.sn), 6)
+        for i, channel in enumerate(tmt.getChannelInformation()):
+            mz = channel.center
+            expected = (100.0 * (i + 1) - (1.0 + (mz - 100.0) / 10.0)) / (10.0 + (mz - 100.0))
+            self.assertAlmostEqual(res.uncorrected_intensities[i], 100.0 * (i + 1))
+            self.assertAlmostEqual(res.noise[i], 10.0 + (mz - 100.0))
+            self.assertAlmostEqual(res.uncorrected_sn[i], expected)
+            self.assertAlmostEqual(res.sn[i], expected)
 
     def test_quantify_pairs(self):
         tmt = pyopenms.TMTSixPlexQuantitationMethod()
