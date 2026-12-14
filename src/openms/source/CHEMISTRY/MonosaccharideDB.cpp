@@ -14,9 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include <filesystem>
 #include <fstream>
-#include <sstream>
 
 namespace OpenMS
 {
@@ -27,7 +25,8 @@ namespace OpenMS
 
   const MonosaccharideDB* MonosaccharideDB::getInstance()
   {
-    // Meyers' singleton - thread safe in C++11 and later
+    // Meyers' singleton - thread safe in C++11 and later. Deliberately never deleted
+    // (like ElementDB/ResidueDB) to avoid static destruction order issues at exit.
     static MonosaccharideDB* instance_ = new MonosaccharideDB();
     return instance_;
   }
@@ -36,8 +35,7 @@ namespace OpenMS
   {
     using json = nlohmann::json;
 
-    std::string path = "CHEMISTRY/monosaccharides.json";
-    std::string full_path = File::find(path);
+    std::string full_path = File::find("CHEMISTRY/monosaccharides.json");
 
     OPENMS_LOG_DEBUG << "Loading monosaccharide data from " << full_path << "\n";
 
@@ -51,9 +49,7 @@ namespace OpenMS
     json data;
     try
     {
-      std::ostringstream content;
-      content << file.rdbuf();
-      data = json::parse(content.str());
+      data = json::parse(file);
     }
     catch (const json::parse_error& e)
     {
@@ -68,53 +64,41 @@ namespace OpenMS
         full_path, "JSON file missing 'monosaccharides' key");
     }
 
-    const auto& monos = data["monosaccharides"];
+    const auto& monos = data.at("monosaccharides");
 
-    for (auto it = monos.begin(); it != monos.end(); ++it)
+    for (const auto& [symbol, entry] : monos.items())
     {
-      const std::string symbol = it.key();
-      const auto& entry = it.value();
-
-      Monosaccharide mono;
-      mono.symbol = symbol;
-
       // Required fields
       if (!entry.contains("mass"))
       {
         OPENMS_LOG_WARN << "Monosaccharide '" << symbol << "' missing 'mass' field, skipping\n";
         continue;
       }
+
+      Monosaccharide mono;
+      mono.symbol = symbol;
       mono.mass = entry["mass"].get<double>();
 
       // Optional fields with defaults
-      if (entry.contains("name"))
-      {
-        mono.name = entry["name"].get<std::string>();
-      }
-      else
-      {
-        mono.name = symbol;
-      }
+      mono.name = entry.value("name", symbol);
+      mono.formula = entry.value("formula", std::string());
 
-      if (entry.contains("formula"))
+      if (auto syns = entry.find("synonyms"); syns != entry.end() && syns->is_array())
       {
-        mono.formula = entry["formula"].get<std::string>();
-      }
-
-      if (entry.contains("synonyms") && entry["synonyms"].is_array())
-      {
-        for (const auto& syn : entry["synonyms"])
+        for (const auto& syn : *syns)
         {
-          std::string synonym = syn.get<std::string>();
-          mono.synonyms.push_back(synonym);
-          // Map synonym to primary symbol for lookup
-          synonym_to_symbol_[synonym] = symbol;
+          mono.synonyms.push_back(syn.get<std::string>());
         }
       }
 
-      monosaccharides_[symbol] = mono;
-      // Also map primary symbol to itself for uniform lookup
-      synonym_to_symbol_[symbol] = symbol;
+      // std::map nodes are stable, so the lookup index can point into monosaccharides_
+      const Monosaccharide& stored = monosaccharides_[symbol] = std::move(mono);
+      // Map synonyms and the primary symbol itself to the record for uniform lookup
+      for (const std::string& synonym : stored.synonyms)
+      {
+        lookup_[synonym] = &stored;
+      }
+      lookup_[symbol] = &stored;
     }
 
     OPENMS_LOG_DEBUG << "Loaded " << monosaccharides_.size() << " monosaccharides\n";
@@ -122,26 +106,13 @@ namespace OpenMS
 
   bool MonosaccharideDB::hasSymbol(const std::string& symbol) const
   {
-    return synonym_to_symbol_.contains(symbol);
+    return lookup_.contains(symbol);
   }
 
   const MonosaccharideDB::Monosaccharide* MonosaccharideDB::getMonosaccharide(const std::string& symbol) const
   {
-    // First check if it's a synonym
-    auto syn_it = synonym_to_symbol_.find(symbol);
-    if (syn_it == synonym_to_symbol_.end())
-    {
-      return nullptr;
-    }
-
-    // Look up by primary symbol
-    auto mono_it = monosaccharides_.find(syn_it->second);
-    if (mono_it == monosaccharides_.end())
-    {
-      return nullptr;
-    }
-
-    return &(mono_it->second);
+    auto it = lookup_.find(symbol);
+    return it == lookup_.end() ? nullptr : it->second;
   }
 
   const MonosaccharideDB::Monosaccharide& MonosaccharideDB::getMonosaccharideOrThrow(const std::string& symbol) const
