@@ -54,7 +54,8 @@ namespace MzPeak::Util {
 ///
 /// On Linux the blocks are backed by transparent huge pages: smaller ones are
 /// carved from 64 MB regions, and blocks of 2 MB and more are mapped on their
-/// own, both 2 MB-aligned and advised for huge pages.  A fresh 4 KB page costs
+/// own, both 2 MB-aligned when mapped and advised for huge pages (a block grown
+/// by mremap() may lose the alignment, see Reallocate()).  A fresh 4 KB page costs
 /// ~10 us to fault in with a hundred threads running, and 4 KB faults were
 /// what separated this pool from Arrow's jemalloc on speed: the ~4 MB column
 /// chunks Arrow's eight I/O threads read for every reader took 8x longer into

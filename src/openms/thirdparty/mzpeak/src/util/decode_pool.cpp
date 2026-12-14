@@ -77,10 +77,13 @@ void unmap_block(void* p, int64_t bytes)
 #define MZPEAK_REMAP 1
 /// A block of its own mapping, @p p of @p old_bytes, as one of @p new_bytes:
 /// shrunk in place, or grown by letting the kernel move its pages where it
-/// likes (the page tables move; nothing is copied or faulted in again, and
-/// the moved mapping keeps its huge-page advice; only the 2 MB start alignment
-/// of map_block() may be lost).  Null when the kernel refuses; the block is
-/// then unchanged.  No fixed destination: with MREMAP_FIXED the kernel unmaps
+/// likes (the page tables move; nothing is copied, and the moved mapping
+/// keeps its huge-page advice).  Where the kernel picks a place that is not
+/// 2 MB-congruent with the old one (kernels before about 6.7, or sizes that
+/// are not a multiple of 2 MB), the huge pages already written are split to
+/// 4 KB pages, which costs speed, not correctness; the grown tail still
+/// faults in huge pages.  Null when the kernel refuses; the block is then
+/// unchanged.  No fixed destination: with MREMAP_FIXED the kernel unmaps
 /// the destination first, so a late failure (ENOMEM from RLIMIT_DATA, strict
 /// overcommit or a memcg limit) would leave a hole another thread may map
 /// before this one could clean it up.
