@@ -61,13 +61,10 @@ namespace OpenMS
         /// return the end-iterator
         static Param end()
         {
-          static Param p;
+          Param p{};
           p.is_end_ = true;
           return p;
         }
-
-        /// Assignment operator
-        Param& operator=(const Param& rhs) = default;
 
         /** @name Named parameter idiom for chaining
          */
@@ -161,35 +158,12 @@ namespace OpenMS
       {
       }
 
-      /// Destructor
-      ~AreaIterator() = default;
-
-      /// Copy constructor
-      AreaIterator(const AreaIterator& rhs) = default;
-
-      /// Assignment operator
-      AreaIterator& operator=(const AreaIterator& rhs)
-      {
-        p_.is_end_ = rhs.p_.is_end_;
-        // only copy iterators, if the assigned iterator is not the end iterator
-        if (!p_.is_end_)
-        {
-          p_ = rhs.p_;
-        }
-
-        return *this;
-      }
-
       /// Test for equality
       bool operator==(const AreaIterator& rhs) const
       {
-        // Both end iterators => equal
-        if (p_.is_end_ && rhs.p_.is_end_)
-          return true;
-
-        // Normal and end iterator => not equal
-        if (p_.is_end_ ^ rhs.p_.is_end_)
-          return false;
+        // an end iterator is only equal to another end iterator
+        if (p_.is_end_ || rhs.p_.is_end_)
+          return p_.is_end_ == rhs.p_.is_end_;
 
         // Equality of pointed to peak addresses
         return &(*(p_.current_peak_)) == &(*(rhs.p_.current_peak_));
@@ -229,7 +203,7 @@ namespace OpenMS
       /// Dereferencing of this pointer yields the underlying peak
       reference operator*() const
       {
-        return p_.current_peak_.operator*();
+        return *p_.current_peak_;
       }
 
       /// Dereferencing of this pointer yields the underlying peak
@@ -257,16 +231,13 @@ namespace OpenMS
       }
 
       /// returns the PeakIndex corresponding to the current iterator position
-      inline PeakIndex getPeakIndex() const
+      PeakIndex getPeakIndex() const
       {
         if (p_.is_end_)
         {
           return {};
         }
-        else
-        {
-          return PeakIndex(p_.current_scan_ - p_.first_, p_.current_peak_ - p_.current_scan_->begin());
-        }
+        return PeakIndex(p_.current_scan_ - p_.first_, p_.current_peak_ - p_.current_scan_->begin());
       }
 
     private:
@@ -274,18 +245,13 @@ namespace OpenMS
       void nextScan_()
       {
         using MSLevelType = decltype(p_.current_scan_->getMSLevel());
-        RangeMobility mb {p_.low_im_, p_.high_im_};
-        while (true)
+        const RangeMobility mb {p_.low_im_, p_.high_im_};
+        for (; p_.current_scan_ != p_.end_scan_; ++p_.current_scan_)
         {
           // skip over invalid MS levels and Mobility
-          while (p_.current_scan_ != p_.end_scan_ && (p_.current_scan_->getMSLevel() != (MSLevelType)p_.ms_level_ || !mb.containsMobility(p_.current_scan_->getDriftTime())))
+          if (p_.current_scan_->getMSLevel() != (MSLevelType)p_.ms_level_ || !mb.containsMobility(p_.current_scan_->getDriftTime()))
           {
-            ++p_.current_scan_;
-          }
-          if (p_.current_scan_ == p_.end_scan_)
-          {
-            p_.is_end_ = true;
-            return;
+            continue;
           }
           p_.current_peak_ = p_.current_scan_->MZBegin(p_.low_mz_);
           p_.end_peak_ = p_.current_scan_->MZEnd(p_.high_mz_);
@@ -293,8 +259,8 @@ namespace OpenMS
           {
             return;
           }
-          ++p_.current_scan_;
         }
+        p_.is_end_ = true;
       }
 
       /// holds spectra iterators and area limits

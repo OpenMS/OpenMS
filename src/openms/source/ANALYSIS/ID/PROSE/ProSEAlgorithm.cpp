@@ -855,6 +855,9 @@ namespace OpenMS
       "never wider than the configured tolerances.");
 
     FragmentIndex::restrictSearchParameters(defaults_); // the bounds of the parameters it shares with the FragmentIndex
+    // ProSE defines the parameters it shares with the FragmentIndex itself and passes its values on by name
+    // (fragmentIndexParameters_()): fail if one of them is missing or defined differently, e.g. after a rename
+    FragmentIndex::checkSharedParameters(defaults_, fragmentIndexParametersNotShared());
 
     defaultsToParam_();
   }

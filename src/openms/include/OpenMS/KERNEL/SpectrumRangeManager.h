@@ -11,11 +11,11 @@
 #include <OpenMS/KERNEL/RangeManager.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <map>
+#include <ranges>
 #include <set>
 
 namespace OpenMS
 {
-  class MSSpectrum;  // Forward declaration for MSSpectrum
   /**
     @brief Advanced range manager for MS spectra with separate ranges for each MS level
     
@@ -81,7 +81,7 @@ namespace OpenMS
     */
     void extend(const BaseType& other, UInt ms_level = 0)
     {
-      ms_level == 0 ? BaseType::extend(other) : ms_level_ranges_[ms_level].extend(other);
+      rangesFor_(ms_level).extend(other);
     }
     
     /**
@@ -107,12 +107,8 @@ namespace OpenMS
     */
     std::set<UInt> getMSLevels() const
     {
-      std::set<UInt> ms_levels;
-      for (const auto& [level, _] : ms_level_ranges_)
-      {
-        ms_levels.insert(level);
-      }
-      return ms_levels;
+      const auto levels = std::views::keys(ms_level_ranges_);
+      return {levels.begin(), levels.end()};
     }
 
     /**
@@ -123,7 +119,7 @@ namespace OpenMS
     */
     void extendRT(double rt, UInt ms_level = 0)
     {
-      ms_level == 0 ? BaseType::extendRT(rt) : ms_level_ranges_[ms_level].extendRT(rt);
+      rangesFor_(ms_level).extendRT(rt);
     }
 
     /**
@@ -134,7 +130,7 @@ namespace OpenMS
     */
     void extendMZ(double mz, UInt ms_level = 0)
     {
-      ms_level == 0 ? BaseType::extendMZ(mz) : ms_level_ranges_[ms_level].extendMZ(mz);
+      rangesFor_(ms_level).extendMZ(mz);
     }
 
     /**
@@ -145,10 +141,16 @@ namespace OpenMS
     */
     void extendUnsafe(const MSSpectrum& spectrum, UInt ms_level = 0)
     {
-      ms_level == 0 ? BaseType::extendUnsafe(spectrum.getRange()) : ms_level_ranges_[ms_level].extendUnsafe(spectrum.getRange());
-   }
+      rangesFor_(ms_level).extendUnsafe(spectrum.getRange());
+    }
     
   protected:
+    /// Returns the global ranges for @p ms_level 0, otherwise the ranges of that MS level (created on demand)
+    BaseType& rangesFor_(UInt ms_level)
+    {
+      return ms_level == 0 ? static_cast<BaseType&>(*this) : ms_level_ranges_[ms_level];
+    }
+
     /// MS level-specific ranges
     std::map<UInt, BaseType> ms_level_ranges_;
   };

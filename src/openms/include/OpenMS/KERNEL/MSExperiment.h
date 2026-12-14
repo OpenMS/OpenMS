@@ -221,27 +221,10 @@ public:
     template <class Container>
     void set2DData(const Container& container, const StringList& store_metadata_names)
     {
-      // clean up the container first
-      clear(true);
-      SpectrumType* spectrum = nullptr;
-      typename PeakType::CoordinateType current_rt = -std::numeric_limits<typename PeakType::CoordinateType>::max();
-      for (typename Container::const_iterator iter = container.begin(); iter != container.end(); ++iter)
-      {
-        // check if the retention time has changed
-        if (current_rt != iter->getRT() || spectrum == nullptr)
-        {
-          // append new spectrum
-          if (current_rt > iter->getRT())
-          {
-            throw Exception::Precondition(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Input container is not sorted!");
-          }
-          current_rt =  iter->getRT();
-          spectrum = createSpec_(current_rt, store_metadata_names);
-        }
-
-        // add either data point or mass traces (depending on template argument value)
-        ContainerAdd_<typename Container::value_type, false>::addData_(spectrum, &(*iter), store_metadata_names);
-      }
+      set2DData_(container,
+        [&](CoordinateType rt) { return createSpec_(rt, store_metadata_names); },
+        [&](SpectrumType* spectrum, const typename Container::value_type* item)
+        { ContainerAdd_<typename Container::value_type, false>::addData_(spectrum, item, store_metadata_names); });
     }
 
      /**
@@ -265,27 +248,10 @@ public:
     template <bool add_mass_traces, class Container>
     void set2DData(const Container& container)
     {
-      // clean up the container first
-      clear(true);
-      SpectrumType* spectrum = nullptr;
-      typename PeakType::CoordinateType current_rt = -std::numeric_limits<typename PeakType::CoordinateType>::max();
-      for (typename Container::const_iterator iter = container.begin(); iter != container.end(); ++iter)
-      {
-        // check if the retention time has changed
-        if (current_rt != iter->getRT() || spectrum == nullptr)
-        {
-          // append new spectrum
-          if (current_rt > iter->getRT())
-          {
-            throw Exception::Precondition(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Input container is not sorted!");
-          }
-          current_rt =  iter->getRT();
-          spectrum = createSpec_(current_rt);
-        }
-
-        // add either data point or mass traces (depending on template argument value)
-        ContainerAdd_<typename Container::value_type, add_mass_traces>::addData_(spectrum, &(*iter));
-      }
+      set2DData_(container,
+        [&](CoordinateType rt) { return createSpec_(rt); },
+        [](SpectrumType* spectrum, const typename Container::value_type* item)
+        { ContainerAdd_<typename Container::value_type, add_mass_traces>::addData_(spectrum, item); });
     }
 
     //@}
@@ -565,100 +531,16 @@ std::vector<std::vector<MSExperiment::CoordinateType>> aggregate(
       return {};
     }
 
-    // Create a view of the spectra with given MS level
-    std::vector<std::reference_wrapper<const MSSpectrum>> spectra_view;
-    spectra_view.reserve(spectra_.size());
-    std::copy_if(spectra_.begin(), spectra_.end(), 
-                 std::back_inserter(spectra_view),
-                 [ms_level](const auto& spec) { 
-                     return spec.getMSLevel() == ms_level; 
-                 });
-
-    // Early exit if there are no spectra with the given MS level
-    if (spectra_view.empty()) { // could be valid use or an error -> we return an empty vector
-      return {};
-    }
-
-    // Get the indices of the spectra covered by the RT ranges by considering the MS level
-    // If start and stop are the same, the range is empty
-    auto getCoveredSpectra = [](
-        const std::vector<std::reference_wrapper<const MSSpectrum>>& spectra_view, 
-        const std::vector<std::pair<RangeMZ, RangeRT>>& mz_rt_ranges) 
-        ->  std::vector<std::pair<size_t, size_t>>
-      {
-        std::vector<std::pair<size_t, size_t>> res;
-        res.reserve(mz_rt_ranges.size());
-        
-        for (const auto & mz_rt : mz_rt_ranges) 
-        {
-          // std::cout << "rt range: " << mz_rt.second.getMin() << " - " << mz_rt.second.getMax() << std::endl;
-          // std::cout << "specs start:" << spectra_view[0].get().getRT() << " specs end:" << spectra_view[spectra_view.size() - 1].get().getRT() << std::endl;
-          auto start_it = std::lower_bound(spectra_view.begin(), spectra_view.end(), mz_rt.second.getMin(), 
-            [](const auto& spec, double rt) 
-            { return spec.get().getRT() < rt; });
-
-          auto stop_it = std::upper_bound(spectra_view.begin(), spectra_view.end(), mz_rt.second.getMax(), 
-            [](double rt, const auto& spec) 
-            { return rt < spec.get().getRT(); });
-
-            res.emplace_back(
-                std::distance(spectra_view.begin(), start_it),
-                std::distance(spectra_view.begin(), stop_it)
-            );
-            // std::cout << "start: " << std::distance(spectra_view.begin(), start_it) << " stop: " << std::distance(spectra_view.begin(), stop_it) << std::endl;
-        }
-        return res;
-      };
-
-    // For each range, gets (spectrum start index, spectrum stop index). The spectra covered by each RT range.
-    const std::vector<std::pair<size_t, size_t>> rt_ranges_idcs = getCoveredSpectra(spectra_view, mz_rt_ranges);
-
-    // Initialize result vector
     std::vector<std::vector<MSExperiment::CoordinateType>> result(mz_rt_ranges.size());
-
-    // Initialize counts per spectrum index and total mappings
-    std::vector<std::vector<size_t>> spec_idx_to_range_idx(spectra_view.size());
-
-    // Build spectrum to range index mapping
-    for (size_t i = 0; i < rt_ranges_idcs.size(); ++i) 
-    {
-        const auto& [start, stop] = rt_ranges_idcs[i];
-        result[i].resize(stop - start);
-        // std::cout << "start: " << start << " stop: " << stop << std::endl;
-        for (size_t j = start; j < stop; ++j) 
-        {
-            spec_idx_to_range_idx[j].push_back(i);
-        }
-    }
-
-   #pragma omp parallel for schedule(dynamic)
-   for (Int64 i = 0; i < (Int64)spec_idx_to_range_idx.size(); ++i) // OpenMP on windows still requires signed loop variable
-   {
-      if (spec_idx_to_range_idx[i].empty()) continue; // no ranges for this spectrum? skip it
-
-      const auto& spec = spectra_view[i].get();
-      auto spec_begin = spec.cbegin();
-      auto spec_end = spec.cend();
-
-      for (size_t range_idx : spec_idx_to_range_idx[i]) 
+    const bool has_spectra = forEachPeakRangeInRanges_(mz_rt_ranges, ms_level,
+      [&](size_t range_idx, size_t n_spectra) { result[range_idx].resize(n_spectra); },
+      [&](size_t range_idx, size_t pos, const MSSpectrum&, MSSpectrum::ConstIterator start_it, MSSpectrum::ConstIterator end_it)
       {
-        const auto& mz_range = mz_rt_ranges[range_idx].first;
-        
-        // Find data points within MZ range
-        auto start_it = spec.PosBegin(spec_begin, mz_range.getMinMZ(), spec_end);
-        auto end_it = start_it;
-        
-        while (end_it != spec_end && end_it->getPosition() <= mz_range.getMaxMZ()) 
-        {
-          ++end_it;
-        }
-
-        // std::cout << "calculating reduction on range: " << range_idx << " for spectrum: " << i << " and peaks " << std::distance(spec.begin(), start_it) << " - " << std::distance(spec.begin(), end_it) << std::endl;
-
         // Calculate result using provided reduction function
-        result[range_idx][i - rt_ranges_idcs[range_idx].first] = 
-            func_mz_reduction(start_it, end_it);
-      }
+        result[range_idx][pos] = func_mz_reduction(start_it, end_it);
+      });
+    if (!has_spectra) { // could be valid use or an error -> we return an empty vector
+      return {};
     }
     return result;
   }
@@ -696,97 +578,21 @@ std::vector<MSChromatogram> extractXICs(
       return {};
     }
 
-    // Create a view of the spectra with given MS level
-    std::vector<std::reference_wrapper<const MSSpectrum>> spectra_view;
-    spectra_view.reserve(spectra_.size());
-    std::copy_if(spectra_.begin(), spectra_.end(), 
-                 std::back_inserter(spectra_view),
-                 [ms_level](const auto& spec) { 
-                     return spec.getMSLevel() == ms_level; 
-                 });
-
-    // Early exit if there are no spectra with the given MS level
-    if (spectra_view.empty()) { // could be valid use or an error -> we return an empty vector
-      return {};
-    }
-
-    // Get the indices of the spectra covered by the RT ranges by considering the MS level
-    // If start and stop are the same, the range is empty
-    auto getCoveredSpectra = [](
-        const std::vector<std::reference_wrapper<const MSSpectrum>>& spectra_view, 
-        const std::vector<std::pair<RangeMZ, RangeRT>>& mz_rt_ranges) 
-        ->  std::vector<std::pair<size_t, size_t>>
-      {
-        std::vector<std::pair<size_t, size_t>> res;
-        res.reserve(mz_rt_ranges.size());
-
-        for (const auto & mz_rt : mz_rt_ranges) 
-        {
-          auto start_it = std::lower_bound(spectra_view.begin(), spectra_view.end(), mz_rt.second.getMin(), 
-            [](const auto& spec, double rt) 
-            { return spec.get().getRT() < rt; });
-
-          auto stop_it = std::upper_bound(spectra_view.begin(), spectra_view.end(), mz_rt.second.getMax(), 
-            [](double rt, const auto& spec) 
-            { return rt < spec.get().getRT(); });
-
-            res.emplace_back(
-                std::distance(spectra_view.begin(), start_it),
-                std::distance(spectra_view.begin(), stop_it)
-            );
-        }
-        return res;
-      };
-
-    // For each range, gets (spectrum start index, spectrum stop index). The spectra covered by each RT range.
-    const std::vector<std::pair<size_t, size_t>> rt_ranges_idcs = getCoveredSpectra(spectra_view, mz_rt_ranges);
-
-    // Initialize result vector
     std::vector<MSChromatogram> result(mz_rt_ranges.size());
-
-    // Initialize counts per spectrum index and total mappings
-    std::vector<std::vector<size_t>> spec_idx_to_range_idx(spectra_view.size());
-
-    // Build spectrum to range index mapping
-    for (size_t i = 0; i < rt_ranges_idcs.size(); ++i) 
-    {        
-        const auto& [start, stop] = rt_ranges_idcs[i];
-        result[i].resize(stop - start);
-        result[i].getProduct().setMZ(
-          (mz_rt_ranges[i].first.getMinMZ() + mz_rt_ranges[i].first.getMaxMZ()) / 2.0);
-        for (size_t j = start; j < stop; ++j) 
-        {
-          spec_idx_to_range_idx[j].push_back(i);
-        }
-    }
-
-   #pragma omp parallel for schedule(dynamic)
-   for (Int64 i = 0; i < (Int64)spec_idx_to_range_idx.size(); ++i) // OpenMP on windows still requires signed loop variable
-   {
-      if (spec_idx_to_range_idx[i].empty()) continue; // no ranges for this spectrum? skip 
-      
-      const auto& spec = spectra_view[i].get();
-      const double rt = spec.getRT();
-      auto spec_begin = spec.cbegin();
-      auto spec_end = spec.cend();
-
-      for (size_t range_idx : spec_idx_to_range_idx[i]) 
+    const bool has_spectra = forEachPeakRangeInRanges_(mz_rt_ranges, ms_level,
+      [&](size_t range_idx, size_t n_spectra)
       {
-        const auto& mz_range = mz_rt_ranges[range_idx].first;
-        
-        // Find data points within MZ range
-        auto start_it = spec.PosBegin(spec_begin, mz_range.getMinMZ(), spec_end);
-        auto end_it = start_it;
-        
-        while (end_it != spec_end && end_it->getPosition() <= mz_range.getMaxMZ()) 
-        {
-          ++end_it;
-        }
-
+        result[range_idx].resize(n_spectra);
+        result[range_idx].getProduct().setMZ(
+          (mz_rt_ranges[range_idx].first.getMinMZ() + mz_rt_ranges[range_idx].first.getMaxMZ()) / 2.0);
+      },
+      [&](size_t range_idx, size_t pos, const MSSpectrum& spec, MSSpectrum::ConstIterator start_it, MSSpectrum::ConstIterator end_it)
+      {
         // Calculate result using provided reduction function
-        result[range_idx][i - rt_ranges_idcs[range_idx].first] = 
-            ChromatogramPeak(rt, func_mz_reduction(start_it, end_it));
-      }
+        result[range_idx][pos] = ChromatogramPeak(spec.getRT(), func_mz_reduction(start_it, end_it));
+      });
+    if (!has_spectra) { // could be valid use or an error -> we return an empty vector
+      return {};
     }
 
     for (auto& r : result) r.updateRanges(); // TODO: prob.. faster to look at first and last peaks as range is sorted
@@ -815,74 +621,8 @@ std::vector<MSChromatogram> extractXICs(
       unsigned int ms_level,
       const std::string& mz_agg) const
   {
-      // Check matrix dimensions
-      if (ranges.cols() != 4)
-      {
-          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-              "Range matrix must have 4 columns [mz_min, mz_max, rt_min, rt_max]");
-      }
-
-      // Convert matrix rows to vector of pairs
-      std::vector<std::pair<RangeMZ, RangeRT>> mz_rt_ranges;
-      mz_rt_ranges.reserve((Size)ranges.rows());
-      
-      for (Size i = 0; i < (Size)ranges.rows(); ++i)
-      {
-          mz_rt_ranges.emplace_back(
-              RangeMZ(ranges(i, 0), ranges(i, 1)), // min max mz
-              RangeRT(ranges(i, 2), ranges(i, 3))  // min max rt
-          );
-          // std::cout << "mz: " << ranges(i, 0) << " - " << ranges(i, 1) << " rt: " << ranges(i, 2) << " - " << ranges(i, 3) << std::endl;
-      }
-
-      // Call appropriate aggregation function based on mz_agg parameter
-      if (mz_agg == "sum")
-      {
-          return aggregate(mz_rt_ranges, ms_level,
-              [](auto begin_it, auto end_it)
-              {
-                  return std::accumulate(begin_it, end_it, 0.0,
-                      [](double a, const Peak1D& b) { return a + b.getIntensity(); });
-              });
-      }
-      else if (mz_agg == "max")
-      {
-          return aggregate(mz_rt_ranges, ms_level,
-              [](auto begin_it, auto end_it)->double
-              {
-                  if (begin_it == end_it) return 0.0;
-                  return std::max_element(begin_it, end_it,
-                      [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); }
-                  )->getIntensity();
-              });
-      }
-      else if (mz_agg == "min")
-      {
-          return aggregate(mz_rt_ranges, ms_level,
-              [](auto begin_it, auto end_it)->double
-              {
-                  if (begin_it == end_it) return 0.0;
-                  return std::min_element(begin_it, end_it,
-                      [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); }
-                  )->getIntensity();
-              });
-      }
-      else if (mz_agg == "mean")
-      {
-          return aggregate(mz_rt_ranges, ms_level,
-              [](auto begin_it, auto end_it)
-              {
-                  if (begin_it == end_it) return 0.0;
-                  double sum = std::accumulate(begin_it, end_it, 0.0,
-                      [](double a, const Peak1D& b) { return a + b.getIntensity(); });
-                  return sum / static_cast<double>(std::distance(begin_it, end_it));
-              });
-      }
-      else
-      {
-          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-              "Invalid aggregation function", mz_agg);
-      }
+      const auto mz_rt_ranges = rangesFromMatrix_(ranges);
+      return withMzReduction_<std::vector<std::vector<MSExperiment::CoordinateType>>>(mz_agg, [&](auto func_mz_reduction) { return aggregate(mz_rt_ranges, ms_level, func_mz_reduction); });
   }
 
   /**
@@ -898,73 +638,8 @@ std::vector<MSChromatogram> extractXICs(
       unsigned int ms_level,
       const std::string& mz_agg) const
   {
-      // Check matrix dimensions
-      if (ranges.cols() != 4)
-      {
-          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-              "Range matrix must have 4 columns [mz_min, mz_max, rt_min, rt_max]");
-      }
-
-      // Convert matrix rows to vector of pairs
-      std::vector<std::pair<RangeMZ, RangeRT>> mz_rt_ranges;
-      mz_rt_ranges.reserve((Size)ranges.rows());
-      
-      for (Size i = 0; i < (Size)ranges.rows(); ++i)
-      {
-          mz_rt_ranges.emplace_back(
-              RangeMZ(ranges(i, 0), ranges(i, 1)),
-              RangeRT(ranges(i, 2), ranges(i, 3))
-          );
-      }
-
-      // Call appropriate extractXICs function based on mz_agg parameter
-      if (mz_agg == "sum")
-      {
-          return extractXICs(mz_rt_ranges, ms_level,
-              [](auto begin_it, auto end_it)
-              {
-                  return std::accumulate(begin_it, end_it, 0.0,
-                      [](double a, const Peak1D& b) { return a + b.getIntensity(); });
-              });
-      }
-      else if (mz_agg == "max")
-      {
-          return extractXICs(mz_rt_ranges, ms_level,
-              [](auto begin_it, auto end_it)->double
-              {
-                  if (begin_it == end_it) return 0.0;
-                  return std::max_element(begin_it, end_it,
-                      [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); }
-                  )->getIntensity();
-              });
-      }
-      else if (mz_agg == "min")
-      {
-          return extractXICs(mz_rt_ranges, ms_level,
-              [](auto begin_it, auto end_it)->double
-              {
-                  if (begin_it == end_it) return 0.0;
-                  return std::min_element(begin_it, end_it,
-                      [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); }
-                  )->getIntensity();
-              });
-      }
-      else if (mz_agg == "mean")
-      {
-          return extractXICs(mz_rt_ranges, ms_level,
-              [](auto begin_it, auto end_it)
-              {
-                  if (begin_it == end_it) return 0.0;
-                  double sum = std::accumulate(begin_it, end_it, 0.0,
-                      [](double a, const Peak1D& b) { return a + b.getIntensity(); });
-                  return sum / static_cast<double>(std::distance(begin_it, end_it));
-              });
-      }
-      else
-      {
-          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-              "Invalid aggregation function", mz_agg);
-      }
+      const auto mz_rt_ranges = rangesFromMatrix_(ranges);
+      return withMzReduction_<std::vector<MSChromatogram>>(mz_agg, [&](auto func_mz_reduction) { return extractXICs(mz_rt_ranges, ms_level, func_mz_reduction); });
   }
 
     /**
@@ -1409,6 +1084,187 @@ std::vector<MSChromatogram> extractXICs(
       @return Pointer to newly created spectrum
     */
     SpectrumType* createSpec_(PeakType::CoordinateType rt, const StringList& metadata_names);
+
+    /**
+      @brief Shared implementation of the set2DData overloads
+
+      Clears the experiment, then appends a spectrum created by @p create_spectrum(rt) for every new RT in @p container
+      and adds each element to it with @p add_data(spectrum, element).
+
+      @exception Exception::Precondition is thrown if the container is not sorted according to retention time
+    */
+    template <class Container, class CreateSpectrum, class AddData>
+    void set2DData_(const Container& container, CreateSpectrum create_spectrum, AddData add_data)
+    {
+      // clean up the container first
+      clear(true);
+      SpectrumType* spectrum = nullptr;
+      typename PeakType::CoordinateType current_rt = -std::numeric_limits<typename PeakType::CoordinateType>::max();
+      for (typename Container::const_iterator iter = container.begin(); iter != container.end(); ++iter)
+      {
+        // check if the retention time has changed
+        if (current_rt != iter->getRT() || spectrum == nullptr)
+        {
+          // append new spectrum
+          if (current_rt > iter->getRT())
+          {
+            throw Exception::Precondition(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Input container is not sorted!");
+          }
+          current_rt =  iter->getRT();
+          spectrum = create_spectrum(current_rt);
+        }
+
+        // add either data point or mass traces (depending on the caller)
+        add_data(spectrum, &(*iter));
+      }
+    }
+
+    /**
+      @brief Shared implementation of aggregate() and extractXICs()
+
+      For every range of @p mz_rt_ranges, finds the spectra of @p ms_level within its RT range and, in each of them, the
+      peaks within its m/z range. Calls @p init_range(range_idx, number_of_spectra) once per range (sequentially), then
+      @p on_peaks(range_idx, position_of_spectrum_in_range, spectrum, peaks_begin, peaks_end) for every spectrum of each
+      range (in parallel over spectra, each (range_idx, position) exactly once).
+
+      @return false (without calling either function) if there is no spectrum of @p ms_level, true otherwise
+    */
+    template <class InitRange, class OnPeaks>
+    bool forEachPeakRangeInRanges_(const std::vector<std::pair<RangeMZ, RangeRT>>& mz_rt_ranges, unsigned int ms_level,
+                                   InitRange init_range, OnPeaks on_peaks) const
+    {
+      // Create a view of the spectra with given MS level
+      std::vector<std::reference_wrapper<const MSSpectrum>> spectra_view;
+      spectra_view.reserve(spectra_.size());
+      std::copy_if(spectra_.begin(), spectra_.end(), 
+                   std::back_inserter(spectra_view),
+                   [ms_level](const auto& spec) { 
+                       return spec.getMSLevel() == ms_level; 
+                   });
+
+      if (spectra_view.empty())
+      {
+        return false;
+      }
+
+      // For each range, gets (spectrum start index, spectrum stop index). The spectra covered by each RT range.
+      // If start and stop are the same, the range is empty
+      std::vector<std::pair<size_t, size_t>> rt_ranges_idcs;
+      rt_ranges_idcs.reserve(mz_rt_ranges.size());
+      for (const auto& mz_rt : mz_rt_ranges)
+      {
+        auto start_it = std::lower_bound(spectra_view.begin(), spectra_view.end(), mz_rt.second.getMin(),
+          [](const auto& spec, double rt) { return spec.get().getRT() < rt; });
+        auto stop_it = std::upper_bound(spectra_view.begin(), spectra_view.end(), mz_rt.second.getMax(),
+          [](double rt, const auto& spec) { return rt < spec.get().getRT(); });
+        rt_ranges_idcs.emplace_back(std::distance(spectra_view.begin(), start_it), std::distance(spectra_view.begin(), stop_it));
+      }
+
+      // Build spectrum to range index mapping
+      std::vector<std::vector<size_t>> spec_idx_to_range_idx(spectra_view.size());
+      for (size_t i = 0; i < rt_ranges_idcs.size(); ++i) 
+      {
+        const auto& [start, stop] = rt_ranges_idcs[i];
+        init_range(i, stop - start);
+        for (size_t j = start; j < stop; ++j) 
+        {
+          spec_idx_to_range_idx[j].push_back(i);
+        }
+      }
+
+      #pragma omp parallel for schedule(dynamic)
+      for (Int64 i = 0; i < (Int64)spec_idx_to_range_idx.size(); ++i) // OpenMP on windows still requires signed loop variable
+      {
+        if (spec_idx_to_range_idx[i].empty()) continue; // no ranges for this spectrum? skip it
+
+        const auto& spec = spectra_view[i].get();
+        auto spec_begin = spec.cbegin();
+        auto spec_end = spec.cend();
+
+        for (size_t range_idx : spec_idx_to_range_idx[i]) 
+        {
+          const auto& mz_range = mz_rt_ranges[range_idx].first;
+
+          // Find data points within MZ range
+          auto start_it = spec.PosBegin(spec_begin, mz_range.getMinMZ(), spec_end);
+          // Linear scan instead of a binary search (PosEnd): m/z windows usually hold only a few peaks, where it is faster
+          // (measured); it also selects no peaks for a NaN upper bound, where upper_bound would select all remaining ones
+          auto end_it = start_it;
+          while (end_it != spec_end && end_it->getPosition() <= mz_range.getMaxMZ())
+          {
+            ++end_it;
+          }
+
+          on_peaks(range_idx, i - rt_ranges_idcs[range_idx].first, spec, start_it, end_it);
+        }
+      }
+      return true;
+    }
+
+    /// Converts a matrix with rows [mz_min, mz_max, rt_min, rt_max] into m/z and RT ranges
+    static std::vector<std::pair<RangeMZ, RangeRT>> rangesFromMatrix_(const Matrix<double>& ranges)
+    {
+      // Check matrix dimensions
+      if (ranges.cols() != 4)
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "Range matrix must have 4 columns [mz_min, mz_max, rt_min, rt_max]");
+      }
+
+      // Convert matrix rows to vector of pairs
+      std::vector<std::pair<RangeMZ, RangeRT>> mz_rt_ranges;
+      mz_rt_ranges.reserve((Size)ranges.rows());
+      for (Size i = 0; i < (Size)ranges.rows(); ++i)
+      {
+        mz_rt_ranges.emplace_back(
+            RangeMZ(ranges(i, 0), ranges(i, 1)), // min max mz
+            RangeRT(ranges(i, 2), ranges(i, 3))  // min max rt
+        );
+      }
+      return mz_rt_ranges;
+    }
+
+    /// Calls @p func with the m/z reduction function named by @p mz_agg ("sum", "max", "min" or "mean") and returns its result
+    template <class Result, class Func>
+    static Result withMzReduction_(const std::string& mz_agg, Func func)
+    {
+      const auto intensity_less = [](const Peak1D& a, const Peak1D& b) { return a.getIntensity() < b.getIntensity(); };
+      const auto sum_intensities = [](auto begin_it, auto end_it)
+      {
+        return std::accumulate(begin_it, end_it, 0.0,
+            [](double a, const Peak1D& b) { return a + b.getIntensity(); });
+      };
+      if (mz_agg == "sum")
+      {
+        return func(sum_intensities);
+      }
+      if (mz_agg == "max")
+      {
+        return func([intensity_less](auto begin_it, auto end_it) -> double
+        {
+          if (begin_it == end_it) return 0.0;
+          return std::max_element(begin_it, end_it, intensity_less)->getIntensity();
+        });
+      }
+      if (mz_agg == "min")
+      {
+        return func([intensity_less](auto begin_it, auto end_it) -> double
+        {
+          if (begin_it == end_it) return 0.0;
+          return std::min_element(begin_it, end_it, intensity_less)->getIntensity();
+        });
+      }
+      if (mz_agg == "mean")
+      {
+        return func([sum_intensities](auto begin_it, auto end_it)
+        {
+          if (begin_it == end_it) return 0.0;
+          return sum_intensities(begin_it, end_it) / static_cast<double>(std::distance(begin_it, end_it));
+        });
+      }
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "Invalid aggregation function", mz_agg);
+    }
 
   };
 

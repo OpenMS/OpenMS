@@ -755,13 +755,13 @@ namespace OpenMS
     n = std::min(n, peptides.size());
 
     auto has_better_peptidehit = [](const PeptideIdentification& l, const PeptideIdentification& r) {
-      if (r.getHits().empty())
-      {
-        return true; // right has no hit? -> left is better
-      }
       if (l.getHits().empty())
       {
-        return false; // left has no hit but right has a hit? -> right is better
+        return false; // left has no hit? -> not better (also if right has none: a strict weak ordering requires comp(x, x) == false)
+      }
+      if (r.getHits().empty())
+      {
+        return true; // left has a hit, right has none? -> left is better
       }
       const bool higher_better = l.isHigherScoreBetter();
       const double l_score = l.getHits()[0].getScore();
