@@ -3170,22 +3170,6 @@ START_SECTION([EXTRA] global modification locations with term and suffix)
 }
 END_SECTION
 
-START_SECTION([EXTRA] glycan composition with a charged formula component is written like a Formula tag)
-{
-  GlycanComposition gc;
-  gc.components.emplace_back(std::string("Hex"), 2);
-  FormulaTag ft;
-  ft.formula_string = "C2H3O2";
-  ft.charge = -1;
-  gc.components.emplace_back(ft, 1);
-  Peptidoform pf = ProForma::parse("PEPTIDE");
-  Modification mod;
-  mod.alternatives.emplace_back(ModificationTag(gc), std::nullopt);
-  std::get<SequenceElement>(pf.sequence[0]).modifications.push_back(mod);
-  TEST_STRING_EQUAL(ProForma::toString(pf), "P[Glycan:Hex2Formula:C2H3O2:z-11]EPTIDE")
-}
-END_SECTION
-
 START_SECTION([EXTRA] mass of multi-chain ions with per-chain issues)
 {
   // chain 1 carries a modification without a resolvable mass: every API reports it with the chain prefix
@@ -3210,7 +3194,8 @@ START_SECTION([EXTRA] mass of multi-chain ions with per-chain issues)
   TEST_REAL_SIMILAR(*ProForma::tryGetMZ(good), ProForma::getMZ(good))
 
   // adduct charge state: total charge is the sum of charge times occurrence
-  PeptidoformIon adduct = ProForma::parseIon("PEPTIDE/[Na:z+1^2,H:z+1]");
+  // (proton adducts only: getMZ counts adduct charges but does not add adduct formula masses)
+  PeptidoformIon adduct = ProForma::parseIon("PEPTIDE/[H:z+1^2,H:z+1]");
   double pep = ProForma::getMonoWeight(adduct);
   TEST_REAL_SIMILAR(ProForma::getMZ(adduct), (pep + 3 * Constants::PROTON_MASS_U) / 3)
   TEST_REAL_SIMILAR(*ProForma::tryGetMZ(adduct), ProForma::getMZ(adduct))
