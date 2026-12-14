@@ -781,6 +781,84 @@ START_SECTION(void store(const std::string& filename, const MSImagingExperiment&
 END_SECTION
 
 
+START_SECTION([EXTRA] store(MSImagingExperiment): the shift and the range check use the written spectra only)
+{
+  // an MS1 spectrum that owns the pixel at file (1, 1, 1) and an MS2 spectrum without a pixel at coordinate_x = ms2_x
+  auto ms1AndMs2 = [](Int64 ms2_x)
+  {
+    MSExperiment spectra;
+    spectra.addSpectrum(makePixelSpectrum_(7, 7, 100.0, 10.0f));
+    MSSpectrum ms2 = makePixelSpectrum_(1, 1, 200.0, 20.0f);
+    ms2.setMSLevel(2);
+    ms2.setMetaValue("coordinate_x", ms2_x);
+    spectra.addSpectrum(ms2);
+    const std::vector<CoordinateRecord> records{{FileCoord{1, 1, 1}, SpectrumIndex(0)}};
+    return MSImagingExperiment(std::move(spectra), MSImagingGeometry::fromCoordinates(records, BuildOptions{}));
+  };
+  auto writtenIndex = [](const std::string& path)
+  {
+    ImzMLMeta meta;
+    std::vector<ImzMLSpectrumIndex> index;
+    MSExperiment index_spectra;
+    ImzMLFile().loadSpectraIndex(path, meta, index, index_spectra);
+    return index;
+  };
+  PeakFileOptions ms1_only;
+  ms1_only.setMSLevels({1});
+  ImzMLFile ms1_file;
+  ms1_file.setOptions(ms1_only);
+
+  // excluded by the store options: the MS2 spectrum at x = 0 does not shift the MS1 spectrum
+  std::string tmp_excluded_0;
+  NEW_TMP_FILE_EXT(tmp_excluded_0, ".imzML");
+  ms1_file.store(tmp_excluded_0, ms1AndMs2(0));
+  const std::vector<ImzMLSpectrumIndex> excluded_0 = writtenIndex(tmp_excluded_0);
+  TEST_EQUAL(excluded_0.size(), 1)
+  TEST_EQUAL(excluded_0[0].x, 1u)
+
+  // excluded by the store options: the MS2 spectrum above INT_MAX does not make the store throw
+  std::string tmp_excluded_big;
+  NEW_TMP_FILE_EXT(tmp_excluded_big, ".imzML");
+  ms1_file.store(tmp_excluded_big, ms1AndMs2(2147483648LL));
+  const std::vector<ImzMLSpectrumIndex> excluded_big = writtenIndex(tmp_excluded_big);
+  TEST_EQUAL(excluded_big.size(), 1)
+  TEST_EQUAL(excluded_big[0].x, 1u)
+
+  // written: the MS2 spectrum at x = 0 shifts the x axis by 1
+  std::string tmp_written_0;
+  NEW_TMP_FILE_EXT(tmp_written_0, ".imzML");
+  ImzMLFile().store(tmp_written_0, ms1AndMs2(0));
+  const std::vector<ImzMLSpectrumIndex> written_0 = writtenIndex(tmp_written_0);
+  TEST_EQUAL(written_0.size(), 2)
+  TEST_EQUAL(written_0[0].x, 2u)
+  TEST_EQUAL(written_0[1].x, 1u)
+
+  // written: the MS2 spectrum above INT_MAX makes the store throw
+  std::string tmp_written_big;
+  NEW_TMP_FILE_EXT(tmp_written_big, ".imzML");
+  TEST_EXCEPTION(Exception::InvalidValue, ImzMLFile().store(tmp_written_big, ms1AndMs2(2147483648LL)))
+
+  // geometry on file plane z = 0; two spectra without a pixel, one without coordinate_z and one
+  // with coordinate_z = 1: the writer writes both on plane 1, so both move to plane 2 with the shift of z
+  MSExperiment z_spectra;
+  z_spectra.addSpectrum(makePixelSpectrum_(7, 7, 100.0, 10.0f));
+  MSSpectrum no_z = makePixelSpectrum_(5, 5, 100.0, 20.0f);
+  no_z.removeMetaValue("coordinate_z");
+  z_spectra.addSpectrum(no_z);
+  z_spectra.addSpectrum(makePixelSpectrum_(6, 5, 100.0, 30.0f));
+  const std::vector<CoordinateRecord> z_records{{FileCoord{1, 1, 0}, SpectrumIndex(0)}};
+  std::string tmp_z;
+  NEW_TMP_FILE_EXT(tmp_z, ".imzML");
+  ImzMLFile().store(tmp_z, MSImagingExperiment(std::move(z_spectra), MSImagingGeometry::fromCoordinates(z_records, BuildOptions{})));
+  const std::vector<ImzMLSpectrumIndex> z_index = writtenIndex(tmp_z);
+  TEST_EQUAL(z_index.size(), 3)
+  TEST_EQUAL(z_index[0].z, 1u)
+  TEST_EQUAL(z_index[1].z, 2u)
+  TEST_EQUAL(z_index[2].z, 2u)
+}
+END_SECTION
+
+
 START_SECTION(void store round-trip processed imzML)
 {
   MSExperiment original = loadImzMLExperiment_(imzml_processed_path);

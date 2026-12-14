@@ -24,6 +24,7 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/Peak1D.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <cstdio>
 #include <fstream>
@@ -224,7 +225,7 @@ namespace
   MSSpectrum decodeOne_(const ImzMLSpectrumDecoder& decoder, Size i,
                         ImzMLSpectrumDecoder::Arrays arrays = ImzMLSpectrumDecoder::Arrays::All)
   {
-    FILE* ibd = std::fopen(decoder.getIbdPath().c_str(), "rb");
+    FILE* ibd = PathUtils::fopen(decoder.getIbdPath(), "rb");
     if (ibd == nullptr)
     {
       throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, decoder.getIbdPath());
@@ -430,6 +431,39 @@ START_SECTION([EXTRA] decode rejects compressed zero-length aux arrays)
     TEST_TRUE(decoder.getIndex()[0].aux[0].compressed)
     TEST_EQUAL(decoder.getIndex()[0].aux[0].length, 0)
     TEST_EXCEPTION(Exception::ParseError, decodeOne_(decoder, 0))
+  }
+  remove(ibdPathFor_(tmp_imzml).c_str());
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] open does not report a compressed aux array of wrong length as skipped)
+{
+  MSExperiment exp;
+  MSSpectrum s = makePixelSpectrum_(1, 1, 100.0, 10.0f);
+  MSSpectrum::FloatDataArray im;
+  im.setName("mean inverse reduced ion mobility array");
+  im.push_back(0.85f);
+  s.getFloatDataArrays().push_back(im);
+  exp.addSpectrum(s);
+
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, exp);
+  TEST_TRUE(makeNamedAuxCompressedAndEmpty_(tmp_imzml, "MS:1003006"))
+  TEST_TRUE(setNamedAuxImsLength_(tmp_imzml, "MS:1003006", "2")) // one peak
+
+  {
+    std::ostringstream warnings;
+    OPENMS_LOG_WARN.insert(warnings);
+    const ImzMLSpectrumDecoder decoder = ImzMLSpectrumDecoder::open(tmp_imzml, PeakFileOptions());
+    OPENMS_LOG_WARN.flush();
+    OPENMS_LOG_WARN.remove(warnings);
+
+    TEST_TRUE(decoder.getIndex()[0].aux[0].compressed)
+    TEST_EQUAL(decoder.getIndex()[0].aux[0].length, 2)
+    TEST_EQUAL(countOf_(warnings.str(), "Skipping auxiliary array"), 0)
+    TEST_EXCEPTION(Exception::ParseError, decodeOne_(decoder, 0, ImzMLSpectrumDecoder::Arrays::All))
   }
   remove(ibdPathFor_(tmp_imzml).c_str());
 }

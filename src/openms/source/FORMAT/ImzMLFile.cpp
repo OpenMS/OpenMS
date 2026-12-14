@@ -289,6 +289,18 @@ void ImzMLFile::store(const std::string& filename, const MSImagingExperiment& ex
   spectra.erase(std::remove_if(spectra.begin(), spectra.end(),
                                [](const MSSpectrum& s) { return s.metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION); }),
                 spectra.end());
+  // the spectra that the store options exclude are not written: they take no part in the shift
+  // and the range check below (the writer applies the same options again, which changes nothing)
+  Internal::ImzMLWriter::applyStoreOptions(out, options_);
+  // the writer writes a spectrum with coordinate_x/y and without coordinate_z on plane 1
+  for (MSSpectrum& s : spectra)
+  {
+    if (s.metaValueExists(MSImagingKeys::COORDINATE_X) && s.metaValueExists(MSImagingKeys::COORDINATE_Y)
+        && !s.metaValueExists(MSImagingKeys::COORDINATE_Z))
+    {
+      s.setMetaValue(MSImagingKeys::COORDINATE_Z, 1);
+    }
+  }
 
   // imzML coordinates start at 1 and the writer rejects smaller ones: per axis, if the smallest
   // coordinate of the written spectra is below 1 (e.g. Bruker data with zero-based positions),
