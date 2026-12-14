@@ -8248,6 +8248,17 @@ START_SECTION(([EXTRA] a file whose own Percolator model is rejected by the sani
         TEST_TRUE(file.percolator.skipped_reason.empty())
         TEST_FALSE(file.percolator.warning.starts_with("Percolator could not rescore"))
       }
+      // A chunked search cannot reuse models ('joint' falls back to Percolator trained on each file): the rejected
+      // model is retried with the model of the other files, as with 'per_file'.
+      ProSEAlgorithm chunked;
+      configure_merge(chunked, "generate");
+      p.setValue("database:chunk_size", 1);
+      chunked.setParameters(p);
+      const auto in_chunks = chunked.searchWithModificationAnalysis(StringList{merge_spectra_file, small_file}, merge_database_file);
+      ABORT_IF(in_chunks.per_file.size() != 2)
+      TEST_TRUE(in_chunks.per_file[0].percolator.model.empty())
+      TEST_TRUE(in_chunks.per_file[1].percolator.warning.starts_with(
+        "Percolator could not rescore this input on its own (Percolator's sanity check rejected"))
       break;
     }
     if (found) break;

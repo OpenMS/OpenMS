@@ -295,7 +295,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *    @c aggregate.protein_ids / @c aggregate.peptide_ids are released
      *    afterwards. In closed search nothing is pooled at all.
      *  - With 'rescore', a file that Percolator cannot rescore on its own
-     *    (e.g. fewer than 100 PSMs) gets the scores of a model trained on the
+     *    (e.g. fewer than 100 PSMs, or its own model fails Percolator's sanity
+     *    check) gets the scores of a model trained on the
      *    files it rescored on their own, or if there are none, all files are
      *    rescored together (see rescoreFilesTogether_()). Only if that fails, the
      *    runs report different search engines (Percolator / ProSE): the pooled
@@ -2306,10 +2307,11 @@ class OPENMS_DLLAPI ProSEAlgorithm :
 
 
     /// The pre-FDR copy may replace the final PSMs. Retry rejected models only for ordinary per-file
-    /// Percolator. Explicit reuse modes and RESET must keep their selected scoring procedure.
+    /// Percolator, also where 'joint'/'static' fall back to it (chunked or open search): an empty
+    /// PercolatorRescoring::model. Models of a reuse mode and RESET keep their selected scoring procedure.
     bool needsFallbackRescoring_(const PercolatorRescoring& result) const
     {
-      return !result.applied || (result.used_default_direction && reuse_mode_ == "per_file" && !percolator_extra_.exists("algorithm"));
+      return !result.applied || (result.used_default_direction && result.model.empty() && !percolator_extra_.exists("algorithm"));
     }
 
     /**
