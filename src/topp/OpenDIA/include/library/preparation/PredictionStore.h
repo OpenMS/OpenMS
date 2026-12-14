@@ -18,11 +18,15 @@
 // [1e-4, 1] as 16-bit log codes (see MS2 below; channels 4-7 are not stored), in zstd blocks of 4096 entries. A run
 // uses the decoded value also for what it predicts itself, so results do not depend on what the store held.
 //
+// Paths: the store takes UTF-8 paths and hands them to the file system through fsPath(). On Windows that is the
+// extended-length form (\\?\C:\...), so a deep store directory works also where the system has no long path support.
+//
 // Log lines: failures start with "WARNING: " (shown at the default log level), statistics do not.
 #pragma once
 
 #define XXH_INLINE_ALL
 #include <xxhash/xxhash.h>  // vendored, extern/xxhash
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <zstd.h>
 
 #include <boost/interprocess/file_mapping.hpp>
@@ -370,11 +374,65 @@ namespace OpenMS::OpenDIA::PredStore
     const auto ns = std::chrono::system_clock::now().time_since_epoch().count();
     return std::to_string(ns) + "-" + hostname() + "-" + std::to_string(processId()) + "-" + std::to_string(seq++);
   }
-  inline void mkdirs(const std::string& path)
+  /// @p absolute (an absolute Windows path with backslashes, as std::filesystem::absolute() gives it on Windows) in the
+  /// extended-length form: \\?\C:\dir, or \\?\UNC\server\share\dir for a network path. Windows hands a path in that form
+  /// to the file system unchanged, so it may be longer than MAX_PATH (260 characters) also where long paths are not
+  /// enabled (registry value LongPathsEnabled and the longPathAware manifest entry of the executable, which programs
+  /// that load libOpenMS, e.g. Python, may not have). A path with a \\?\ or \\.\ prefix, or one that is not an absolute
+  /// Windows path, is returned unchanged. Only string operations (std::string or std::wstring), on every platform.
+  template <class Str>
+  Str extendedLengthForm(const Str& absolute)
+  {
+    using C = typename Str::value_type;
+    const auto ascii = [](const char* a) {
+      Str out;
+      for (; *a; ++a) out.push_back(static_cast<C>(*a));
+      return out;
+    };
+    const auto at = [&](std::size_t i, char c) { return i < absolute.size() && absolute[i] == static_cast<C>(c); };
+    if (at(0, '\\') && at(1, '\\') && (at(2, '?') || at(2, '.')) && at(3, '\\')) return absolute;  // extended or a device
+    if (at(0, '\\') && at(1, '\\') && absolute.size() > 2 && !at(2, '\\')) return ascii("\\\\?\\UNC\\") + absolute.substr(2);
+    const C d = absolute.empty() ? C(0) : absolute[0];
+    const bool drive = (d >= static_cast<C>('A') && d <= static_cast<C>('Z')) || (d >= static_cast<C>('a') && d <= static_cast<C>('z'));
+    if (drive && at(1, ':') && at(2, '\\')) return ascii("\\\\?\\") + absolute;
+    return absolute;
+  }
+  /// The path the store hands to the file system for @p p. On Windows: made absolute (a relative @p p against the
+  /// working directory), without . and .., with backslashes, in the extended-length form (see extendedLengthForm()).
+  /// Elsewhere: @p p.
+  inline std::filesystem::path fsPath(const std::filesystem::path& p)
+  {
+#ifdef _WIN32
+    const std::wstring& s = p.native();
+    if (s.empty() || s.rfind(L"\\\\?\\", 0) == 0 || s.rfind(L"\\\\.\\", 0) == 0) return p;
+    std::error_code ec;
+    const std::filesystem::path a = std::filesystem::absolute(p, ec);  // GetFullPathNameW: no MAX_PATH limit
+    if (ec) return p;
+    return std::filesystem::path(extendedLengthForm(a.lexically_normal().native()));
+#else
+    return p;
+#endif
+  }
+  /// fsPath() for the UTF-8 path @p p (see OpenMS::to_path()).
+  inline std::filesystem::path fsPath(const std::string& p) { return fsPath(OpenMS::to_path(p)); }
+  inline std::filesystem::path fsPath(const char* p) { return fsPath(std::string(p)); }
+  /// std::fopen() of @p p (a path as fsPath() gives it): on Windows through the UTF-16 name (_wfopen).
+  inline std::FILE* openFile(const std::filesystem::path& p, const char* mode)
+  {
+#ifdef _WIN32
+    const std::wstring wide_mode(mode, mode + std::strlen(mode));  // mode strings are ASCII
+    return ::_wfopen(p.c_str(), wide_mode.c_str());
+#else
+    return std::fopen(p.c_str(), mode);
+#endif
+  }
+  /// Creates the directory @p path (as fsPath() gives it) and its parents. @throws std::runtime_error if it is not a
+  /// directory then
+  inline void mkdirs(const std::filesystem::path& path)
   {
     std::error_code ec;
     std::filesystem::create_directories(path, ec);
-    if (!std::filesystem::is_directory(path, ec)) throw std::runtime_error("cannot create " + path);
+    if (!std::filesystem::is_directory(path, ec)) throw std::runtime_error("cannot create " + OpenMS::from_path(path));
   }
   /// True if @p path exists and was last written more than @p seconds ago.
   inline bool olderThan(const std::filesystem::path& path, double seconds)
@@ -383,10 +441,11 @@ namespace OpenMS::OpenDIA::PredStore
     const auto t = std::filesystem::last_write_time(path, ec);
     return !ec && std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - t).count() > seconds;
   }
-  /// Creates @p path with @p text; false if it exists (exclusive create, also over NFS v3+) or cannot be written.
-  inline bool createExclusive(const std::string& path, const std::string& text)
+  /// Creates @p path (as fsPath() gives it) with @p text; false if it exists (exclusive create, also over NFS v3+) or
+  /// cannot be written.
+  inline bool createExclusive(const std::filesystem::path& path, const std::string& text)
   {
-    std::FILE* f = std::fopen(path.c_str(), "wbx");
+    std::FILE* f = openFile(path, "wbx");
     if (!f) return false;
     const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
     if (std::fclose(f) == 0 && ok) return true;
@@ -498,9 +557,10 @@ namespace OpenMS::OpenDIA::PredStore
     }
     h.payload_hash = XXH3_64bits(body.data(), body.size());
     h.header_hash = XXH3_64bits(&h, sizeof(Header) - 8);
-    mkdirs(dir);
+    mkdirs(fsPath(dir));
     const std::string tmp = dir + "/.tmp-" + uniqueName(), fin = dir + "/seg-" + uniqueName() + ".odps";
-    std::FILE* out = std::fopen(tmp.c_str(), "wbx");
+    const std::filesystem::path tmp_fs = fsPath(tmp);
+    std::FILE* out = openFile(tmp_fs, "wbx");
     if (!out) throw std::runtime_error("cannot create " + tmp);
     bool ok = std::fwrite(&h, sizeof(h), 1, out) == 1 && std::fwrite(body.data(), 1, body.size(), out) == body.size();
     for (const auto& fr : frames) ok = ok && std::fwrite(fr.data(), 1, fr.size(), out) == fr.size();
@@ -510,10 +570,10 @@ namespace OpenMS::OpenDIA::PredStore
 #endif
     ok = std::fclose(out) == 0 && ok;
     std::error_code ec;
-    if (ok) std::filesystem::rename(tmp, fin, ec);
+    if (ok) std::filesystem::rename(tmp_fs, fsPath(fin), ec);
     if (!ok || ec)
     {
-      std::filesystem::remove(tmp, ec);
+      std::filesystem::remove(tmp_fs, ec);
       throw std::runtime_error("cannot write " + tmp);
     }
     return fin;
@@ -529,13 +589,14 @@ namespace OpenMS::OpenDIA::PredStore
       std::unique_ptr<Segment> s(new Segment(path));
       try
       {
-        bi::file_mapping file(path.c_str(), bi::read_only);
+        // the wchar_t overload on Windows (std::filesystem::path::c_str()), which takes the extended-length form
+        bi::file_mapping file(fsPath(path).c_str(), bi::read_only);
         s->region_ = bi::mapped_region(file, bi::read_only);
       }
       catch (const bi::interprocess_exception&)
       {
         std::error_code ec;
-        return why = std::filesystem::exists(path, ec) ? "cannot map" : "cannot open", nullptr;
+        return why = std::filesystem::exists(fsPath(path), ec) ? "cannot map" : "cannot open", nullptr;
       }
       s->base_ = static_cast<const unsigned char*>(s->region_.get_address());
       s->size_ = s->region_.get_size();
@@ -607,7 +668,7 @@ namespace OpenMS::OpenDIA::PredStore
   {
     std::vector<std::string> out;
     std::error_code ec;
-    for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+    for (const auto& e : std::filesystem::directory_iterator(fsPath(dir), ec))
     {
       const std::string n = e.path().filename().string();
       if (n.rfind("seg-", 0) == 0 && n.size() > 9 && n.compare(n.size() - 5, 5, ".odps") == 0) out.push_back(dir + "/" + n);
@@ -676,14 +737,15 @@ namespace OpenMS::OpenDIA::PredStore
       if (listSegments(dir_).size() <= MAX_SEGMENTS) return;
       std::error_code ec;
       // outside the namespace directory: upkeep can move a namespace away, its lock stays the same file
-      const fs::path locks = fs::path(dir_).parent_path().parent_path() / ".locks";
+      const fs::path locks = fsPath(dir_).parent_path().parent_path() / ".locks";
       fs::create_directories(locks, ec);
-      const std::string lock_path = (locks / (hex(ns_) + "-" + kindName(kind_) + ".lock")).string();
-      if (std::FILE* f = std::fopen(lock_path.c_str(), "ab")) std::fclose(f);
+      const fs::path lock_file = locks / (hex(ns_) + "-" + kindName(kind_) + ".lock");
+      const std::string lock_path = OpenMS::from_path(lock_file);
+      if (std::FILE* f = openFile(lock_file, "ab")) std::fclose(f);
       std::unique_ptr<boost::interprocess::file_lock> lock;
       try
       {
-        lock = std::make_unique<boost::interprocess::file_lock>(lock_path.c_str());
+        lock = std::make_unique<boost::interprocess::file_lock>(lock_file.c_str());
         if (!lock->try_lock()) return;
       }
       catch (const std::exception& ex)
@@ -744,19 +806,20 @@ namespace OpenMS::OpenDIA::PredStore
           for (const auto& s : all.segs_) inputs.push_back(s->path());
         }  // unmap the inputs before they are moved
         // a new batch directory: its time is the time of the move before a segment is in it
-        const fs::path batch = fs::path(dir_) / "trash" / uniqueName();
-        mkdirs(batch.string());
+        const fs::path batch = fsPath(dir_) / "trash" / uniqueName();
+        mkdirs(batch);
         std::size_t moved = 0;
         for (const auto& in : inputs)
         {
           std::error_code me_ec;
-          fs::rename(in, batch / fs::path(in).filename(), me_ec);
+          const fs::path from = fsPath(in);
+          fs::rename(from, batch / from.filename(), me_ec);
           if (!me_ec) ++moved;
         }
-        if (moved == 0) fs::remove(merged, ec), fs::remove(batch, ec);  // nothing retired: no second copy of the entries
+        if (moved == 0) fs::remove(fsPath(merged), ec), fs::remove(batch, ec);  // nothing retired: no second copy of the entries
         if (moved < inputs.size())
           throw std::runtime_error("moved " + std::to_string(moved) + " of " + std::to_string(inputs.size()) + " segments to trash");
-        removeOld(fs::path(dir_) / "trash");
+        removeOld(fsPath(dir_) / "trash");
         log_("prediction store: compacted " + std::to_string(inputs.size()) + " segments of " + dir_ + " into " +
              std::to_string(entries) + " entries");
       }
@@ -787,20 +850,20 @@ namespace OpenMS::OpenDIA::PredStore
     namespace fs = std::filesystem;
     if (root.empty()) return;
     std::error_code ec;
-    const fs::path v1 = fs::path(root) / "v1", dir = v1 / hex(ns.id);
+    const fs::path v1 = fsPath(root) / "v1", dir = v1 / hex(ns.id);
     if (!fs::exists(dir, ec)) return;
     const auto now = fs::file_time_type::clock::now();
     if (const fs::path info = dir / "NAMESPACE.json"; !fs::exists(info, ec))
     {
       const auto created = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-      createExclusive(info.string(), "{\"model\": " + jsonString(ns.model) + ", \"encoder\": " + jsonString(ENCODER_VERSION) +
+      createExclusive(info, "{\"model\": " + jsonString(ns.model) + ", \"encoder\": " + jsonString(ENCODER_VERSION) +
                                        ", \"numerics\": " + jsonString(ns.numerics) + ", \"created\": " + std::to_string(created) +
                                        ", \"host\": " + jsonString(hostname()) + "}\n");
     }
     const fs::path used = dir / "last_used";
     if (!fs::exists(used, ec) || olderThan(used, 86400))
     {
-      if (std::FILE* f = std::fopen(used.string().c_str(), "ab")) std::fclose(f);
+      if (std::FILE* f = openFile(used, "ab")) std::fclose(f);
       fs::last_write_time(used, now, ec);
     }
     for (const Kind k : {RT, CCS, MS2})
@@ -843,7 +906,7 @@ namespace OpenMS::OpenDIA::PredStore
         continue;
       }
       total -= std::min(total, size);
-      log("prediction store: over " + std::to_string(cap >> 30) + " GB, removed namespace " + p.string());
+      log("prediction store: over " + std::to_string(cap >> 30) + " GB, removed namespace " + OpenMS::from_path(p));
     }
     removeOld(trash);
   }

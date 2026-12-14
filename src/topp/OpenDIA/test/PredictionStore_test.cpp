@@ -6,7 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 // The prediction store without models: namespaces (also of external data files), the 16-bit MS2 code, scalar and
-// MS2 round trips, compaction and its trash, damaged segments and blocks, no store, and the upkeep of maintain().
+// MS2 round trips, compaction and its trash, damaged segments and blocks, no store, the upkeep of maintain(), and
+// store paths longer than MAX_PATH (260 characters, the limit of Windows without the extended-length form).
 #include <library/preparation/PredictionStore.h>
 
 #include <chrono>
@@ -124,7 +125,7 @@ int main(int argc, char** argv)
       ~Cleanup()
       {
         std::error_code ec;
-        fs::remove_all(dir, ec);
+        fs::remove_all(S::fsPath(dir), ec);  // the long store paths below need the extended-length form on Windows
       }
     } cleanup{dir};
     const auto model = [&](const std::string& name, const std::string& bytes) {
@@ -156,6 +157,28 @@ int main(int argc, char** argv)
       require(S::namespaceOf((dir / "ext" / "model.onnx").string()).id != one.id, "other external weights, other namespace");
       require_throws([&] { S::namespaceOf((dir / "missing.onnx").string()); }, "a missing model");
     }
+    // Paths: the extended-length form of Windows (string operations only, checked on every platform).
+    {
+      require(S::extendedLengthForm(std::string("C:\\a\\b")) == "\\\\?\\C:\\a\\b", "drive path");
+      require(S::extendedLengthForm(std::string("d:\\")) == "\\\\?\\d:\\", "drive root");
+      require(S::extendedLengthForm(std::string("\\\\server\\share\\x")) == "\\\\?\\UNC\\server\\share\\x", "network path");
+      require(S::extendedLengthForm(std::string("\\\\?\\C:\\a")) == "\\\\?\\C:\\a", "extended path unchanged");
+      require(S::extendedLengthForm(std::string("\\\\?\\UNC\\s\\h")) == "\\\\?\\UNC\\s\\h", "extended network path unchanged");
+      require(S::extendedLengthForm(std::string("\\\\.\\pipe\\x")) == "\\\\.\\pipe\\x", "device path unchanged");
+      for (const std::string p : {"", "/home/u/store", "rel\\x", "C:rel", "C:/a", "\\a", "\\\\", "1:\\a"})
+        require(S::extendedLengthForm(p) == p, "not an absolute Windows path, unchanged: " + p);
+      require(S::extendedLengthForm(std::wstring(L"C:\\a")) == L"\\\\?\\C:\\a", "wide drive path");
+      require(S::extendedLengthForm(std::wstring(L"\\\\srv\\s")) == L"\\\\?\\UNC\\srv\\s", "wide network path");
+#ifdef _WIN32
+      require(S::fsPath(std::string("C:/a/./b/../c")).native() == L"\\\\?\\C:\\a\\c", "fsPath: absolute, normal, extended");
+      const auto rel = S::fsPath(std::string("rel/x"));
+      require(rel.native().rfind(L"\\\\?\\", 0) == 0 && rel.filename() == "x", "fsPath: a relative path is made absolute");
+      require(S::fsPath(S::fsPath(std::string("C:/a"))) == S::fsPath(std::string("C:/a")), "fsPath is idempotent");
+#else
+      for (const std::string p : {"/a/./b/../c", "rel/x", ""}) require(S::fsPath(p) == fs::path(p), "fsPath unchanged: " + p);
+#endif
+    }
+
     require(S::jsonString("C:\\m \"q\"\n") == "\"C:\\\\m \\\"q\\\"\\u000a\"", "JSON string escaping");
 
     // 16-bit MS2 code: at most 7e-5 relative error, apex exact, zeros stay zero, mod-loss channels dropped.
@@ -274,6 +297,41 @@ int main(int argc, char** argv)
     require(!fs::exists(root + "/v1/" + S::hex(ns.id)), "the least recently used namespace is removed");
     require(fs::exists(root + "/v1/" + S::hex(other.id)), "the namespace in use stays");
     require(fs::exists(root + "/v1/.trash"), "removed namespaces go to the trash");
+
+    // A store root so deep that its file paths are over MAX_PATH (260 characters): writes (temporary file and rename),
+    // mapped reads, compaction (file lock, merged segment, trash), MS2 and upkeep. On Windows these paths only work in
+    // the extended-length form (fsPath()) where long paths are not enabled; the checks here use fsPath() for that, too.
+    {
+      std::string deep = (dir / "deep").string();
+      for (char c : {'a', 'b', 'c'}) deep += "/" + std::string(100, c);  // components below the 255-character limit
+      const std::string deep_rt = deep + "/v1/" + S::hex(ns.id) + "/rt";
+      require((deep_rt + "/seg-" + S::uniqueName() + ".odps").size() > 300, "the deep store paths are over MAX_PATH");
+      std::string l;
+      for (std::size_t r = 0; r < 10; ++r) require(fetchRT(deep, ns, r * 10, r * 10 + 10, l) == 10, "deep cold run " + std::to_string(r));
+      require(l.find("WARNING") == std::string::npos, "deep store without warnings:\n" + l);
+      require(l.find("compacted") != std::string::npos, "deep store compaction ran:\n" + l);
+      require(!S::listSegments(deep_rt).empty() && S::listSegments(deep_rt).size() <= S::MAX_SEGMENTS, "deep store segments");
+      require(fs::is_regular_file(S::fsPath(deep + "/v1/.locks/" + S::hex(ns.id) + "-rt.lock")), "deep store lock file");
+      require(fs::exists(S::fsPath(deep + "/v1/" + S::hex(ns.id) + "/NAMESPACE.json")), "deep store NAMESPACE.json");
+      require(fetchRT(deep, ns, 0, 100, l) == 0, "a full deep store predicts nothing");
+      for (int pass = 0; pass < 2; ++pass)
+      {
+        std::size_t predicted = 0;
+        S::MS2Store store(deep, ns, 2, [&](const std::string& x) { l += x + '\n'; });
+        const auto out = store.fetch(
+          50, [](std::size_t i) { return S::key(sequence(i), 2, 30.0f, 0); },
+          [&](const std::vector<std::size_t>& idx) {
+            predicted += idx.size();
+            std::vector<std::vector<float>> p;
+            for (const auto i : idx) p.push_back(ms2Of(i));
+            return p;
+          });
+        store.flush();
+        require(predicted == (pass == 0 ? 50u : 0u), "deep MS2 pass " + std::to_string(pass));
+        for (std::size_t i = 0; i < out.size(); ++i) require(out[i] == S::MS2Entry::fromPrediction(ms2Of(i)).values(), "deep MS2 values");
+      }
+      require(l.find("WARNING") == std::string::npos, "deep store MS2 without warnings:\n" + l);
+    }
 
     std::cout << "PredictionStore_test: all checks passed\n";
     return 0;
