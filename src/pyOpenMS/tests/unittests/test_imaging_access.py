@@ -6,7 +6,6 @@ regions passed to the free extraction functions.
 
 import copy
 import gc
-import resource
 import sys
 import warnings
 
@@ -14,6 +13,11 @@ import numpy as np
 import pytest
 
 import pyopenms
+
+try:
+    import resource
+except ImportError:  # not on Windows
+    resource = None
 
 
 def _spectrum(k, x, y, filtered=False):
@@ -338,7 +342,12 @@ def test_masks_and_values_need_their_dtype():
         MSImagingRegion.fromMask(0, "m", [[True, False]], origin_x=0, origin_y=0)
 
     mask = np.array([True, False])
-    for bad in (np.array([1, 2]), np.array([True, False]), np.array([1 + 0j, 0j]), np.zeros(2, dtype=np.longdouble)):
+    bad_values = [np.array([1, 2]), np.array([True, False]), np.array([1 + 0j, 0j])]
+    if np.dtype(np.longdouble).itemsize > 8:
+        bad_values.append(np.zeros(2, dtype=np.longdouble))
+    else:  # long double is a 64-bit float (Windows, macOS arm64) and is accepted
+        assert IonImage.fromData(2, 1, np.array([1.5, 2.5], dtype=np.longdouble), mask, window).get_data().tolist() == [[1.5, 2.5]]
+    for bad in bad_values:
         with pytest.raises(TypeError, match=bad.dtype.name):
             IonImage.fromData(2, 1, bad, mask, window)
     with pytest.raises(TypeError, match="NumPy array"):
@@ -477,7 +486,8 @@ def test_large_results_warn_before_allocating():
     s.set_peaks((np.arange(2**20, dtype=float), np.ones(2**20)))
     big.addSpectrum(s)
     big_exp = pyopenms.MSImagingExperiment(big, pyopenms.MSImagingGeometry.fromPixels([0], [0], [0]))
-    peak_rss_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if resource is not None:
+        peak_rss_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     with warnings.catch_warnings():
         warnings.simplefilter("error", ResourceWarning)
         with pytest.raises(ResourceWarning, match="larger than 4 GiB"):
@@ -485,7 +495,8 @@ def test_large_results_warn_before_allocating():
         with pytest.raises(ResourceWarning, match="larger than 4 GiB"):
             big_exp.get_peaks([0] * 360)
     # the 4.3 GB stack and the 4.5 GB peaks were not allocated
-    assert resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - peak_rss_kib < 1024 * 1024
+    if resource is not None:
+        assert resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - peak_rss_kib < 1024 * 1024
 
     # a small result does not warn
     with warnings.catch_warnings(record=True) as caught:
@@ -493,6 +504,36 @@ def test_large_results_warn_before_allocating():
         big_exp.get_peaks([0])
         pyopenms.extractIonImages(exp, windows[:2])
     assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
+
+
+def test_unaligned_arrays_give_the_same_results_as_aligned_ones():
+    # np.frombuffer at an odd offset gives a C-contiguous array that is not aligned
+    exp = _non_square()
+    indices = np.frombuffer(bytearray(8 * 3 + 1), dtype=np.int64, count=3, offset=1)
+    indices[:] = [0, 4, 2]
+    assert indices.flags.c_contiguous and not indices.flags.aligned
+    aligned = indices.copy()
+    assert aligned.flags.aligned
+    for a, b in zip(exp.get_peaks(indices), exp.get_peaks(aligned)):
+        assert a.tolist() == b.tolist()
+    assert [(k, s.getRT()) for k, s in exp.iter_spectra(indices)] == [(k, s.getRT()) for k, s in exp.iter_spectra(aligned)]
+    geom = exp.getGeometry()
+    assert exp.getSpectrumIndices(geom.makeRegion(indices)) == exp.getSpectrumIndices(geom.makeRegion(aligned)) == [0, 2, 4]
+
+    values = np.frombuffer(bytearray(8 * 6 + 1), dtype=np.float64, count=6, offset=1)
+    values[:] = np.arange(6) + 0.5
+    assert values.flags.c_contiguous and not values.flags.aligned
+    mask = np.array([True, False, True, True, False, True])
+    window = pyopenms.PeakWindow(1.0, 2.0)
+    expected = pyopenms.IonImage.fromData(3, 2, values.copy(), mask, window).get_data().tolist()
+    assert pyopenms.IonImage.fromData(3, 2, values, mask, window).get_data().tolist() == expected
+
+
+def test_mask_of_a_bounding_box_too_large_for_an_array():
+    # 2**32 x 2**32 cells: the cell count does not fit in 64 bits
+    region = pyopenms.MSImagingRegion.rectangle(0, "full", min_x=0, min_y=0, max_x=2**32 - 1, max_y=2**32 - 1)
+    with pytest.raises(ValueError, match="4294967296 x 4294967296 cells"):
+        region.get_mask()
 
 
 def test_index_lists_must_be_sequences():

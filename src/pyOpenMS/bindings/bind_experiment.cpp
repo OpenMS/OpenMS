@@ -76,7 +76,7 @@ namespace
     }
   }
 
-  // A 1-D int64 NumPy array from an integer sequence or array. A list is converted with NumPy first; a float,
+  // A 1-D, C-contiguous and aligned int64 NumPy array from an integer sequence or array. A list is converted with NumPy first; a float,
   // bool or object array is rejected, since casting would truncate it silently. An empty sequence is accepted.
   nb::object asInt64Array(nb::handle a, const char* name)
   {
@@ -100,7 +100,7 @@ namespace
     {
       throw nb::value_error((std::string(name) + " has a value above 2**63 - 1").c_str());
     }
-    return np.attr("ascontiguousarray")(arr, "dtype"_a = np.attr("int64"));
+    return np.attr("require")(arr, "dtype"_a = np.attr("int64"), "requirements"_a = "CA");
   }
 
   using Int64Array = nb::ndarray<const int64_t, nb::ndim<1>, nb::c_contig>;
@@ -160,7 +160,7 @@ namespace
     return x >= 0 && y >= 0 && x <= max && y <= max;
   }
 
-  // A C-contiguous NumPy array of the argument for IonImage.fromData and MSImagingRegion.fromMask, without a dtype conversion that could
+  // A C-contiguous and aligned NumPy array of the argument for IonImage.fromData and MSImagingRegion.fromMask, without a dtype conversion that could
   // change values: a mask must have dtype bool; values must have a floating-point dtype of at most 64 bits (float16, float32, float64),
   // which float64 represents exactly. TypeError for another dtype or for an argument that is not a NumPy array.
   nb::object asCheckedArray(nb::handle a, const char* name, bool floating)
@@ -180,7 +180,7 @@ namespace
                             + nb::cast<std::string>(dtype.attr("name")))
                              .c_str());
     }
-    return np.attr("ascontiguousarray")(arr, "dtype"_a = floating ? np.attr("float64") : np.attr("bool_"));
+    return np.attr("require")(arr, "dtype"_a = floating ? np.attr("float64") : np.attr("bool_"), "requirements"_a = "CA");
   }
 
   // One integer of exp[y, x]; TypeError for a non-integer, IndexError for a value outside the int64 range.
@@ -317,8 +317,10 @@ namespace
           };
           static_assert(sizeof(OpenMS::Int) == 4);
           const size_t n = records.size();
-          Row* rows = new Row[n ? n : 1];
+          std::unique_ptr<Row[]> rows_uptr(new Row[n ? n : 1]);
+          Row* rows = rows_uptr.get();
           nb::capsule owner(rows, [](void* p) noexcept { delete[] static_cast<Row*>(p); });
+          rows_uptr.release(); // owned by the capsule from here on
           for (size_t i = 0; i < n; ++i)
           {
             rows[i] = {records[i].coord.x, records[i].coord.y, records[i].coord.z, records[i].spectrum_index.value(), records[i].filtered};
@@ -409,8 +411,9 @@ namespace
         "(also for a negative index, which is not counted from the end), TypeError for an argument that is not a sequence of "
         "integers (a generator, for example: pass list(gen)), ValueError for an index above 2**63 - 1 (an unsigned array) and for "
         "a result with more peaks than an array can hold, and RuntimeError if a ResourceWarning handler changes the number of "
-        "peaks of a listed spectrum or removes spectra so that a listed index is out of range. Other changes made by the handler "
-        "are not detected: the result holds the spectra as they are after it returns.");
+        "peaks of the result (a spectrum that is listed twice counts twice) or removes spectra so that a listed index is out of "
+        "range. Other changes made by the handler, also a change of the peak counts that keeps that number, are not detected: the result holds the spectra as they "
+        "are after it returns, with offsets that match them.");
   }
 } // namespace
 
@@ -925,8 +928,10 @@ cells. Build an image from your own data with IonImage.fromData().
         return self.getIntensity(p.x, p.y);
       },
       nb::kw_only(), "x"_a, "y"_a,
-      "Intensity at (x, y); 0.0 for a cell that was not acquired. Raises IndexError for a position outside the image, also for a "
-      "negative coordinate. x and y are keyword-only.")
+      "Intensity at (x, y): the stored value, read without looking at the mask. An image from extractIonImage() or "
+      "extractIonImages() stores 0.0 in every cell whose mask entry is false: a cell without a pixel and, for an extraction "
+      "with a region, a cell outside the region. An image from fromData() stores the values passed in. hasPixel() reads the "
+      "mask. Raises IndexError for a position outside the image, also for a negative coordinate. x and y are keyword-only.")
     .def("getWindow", &OpenMS::IonImage::getWindow, "Returns the PeakWindow the image was extracted with (a copy).")
     .def(
       "data_view",
@@ -976,8 +981,9 @@ IonImage.fromData().)doc")
         const size_t n = h * w; // computed in size_t (64 bits): both factors are below 2**32
         std::unique_ptr<double[]> buf_uptr(new double[n ? n : 1]);
         std::copy(self.getData().begin(), self.getData().end(), buf_uptr.get());
-        double* buf = buf_uptr.release();  // owned by the capsule from here on
+        double* buf = buf_uptr.get();
         nb::capsule owner(buf, [](void* p) noexcept { delete[] static_cast<double*>(p); });
+        buf_uptr.release(); // owned by the capsule from here on
         size_t shape[2] = {h, w};
         return nb::ndarray<nb::numpy, double, nb::ndim<2>>(buf, 2, shape, owner);
       },
@@ -988,9 +994,11 @@ IonImage.fromData().)doc")
         const size_t h = self.getHeight();
         const size_t w = self.getWidth();
         const size_t n = h * w; // computed in size_t (64 bits)
-        bool* buf = new bool[n ? n : 1];
+        std::unique_ptr<bool[]> buf_uptr(new bool[n ? n : 1]);
+        bool* buf = buf_uptr.get();
         std::copy(self.getMask().begin(), self.getMask().end(), buf);
         nb::capsule owner(buf, [](void* p) noexcept { delete[] static_cast<bool*>(p); });
+        buf_uptr.release(); // owned by the capsule from here on
         size_t shape[2] = {h, w};
         return nb::ndarray<nb::numpy, bool, nb::ndim<2>>(buf, 2, shape, owner);
       },
@@ -1008,8 +1016,10 @@ Ion images of one raster, returned by extractIonImages(): one block of shape (n,
 The axis order is (image, y, x): data_view()[k, y, x] is the value of image k at
 pixel (x, y). For per-pixel work, such as clustering pixels by their spectra,
 np.moveaxis(stack.data_view(), 0, -1) gives the (H, W, n) view without a copy,
-and .reshape(-1, n) of it a (H * W, n) contiguous copy. The arrays are read-only;
-image(k) is an IonImage that shares the block and keeps it alive.
+and .reshape(-1, n) of it a (H * W, n) view with one row per pixel, also without a
+copy. With more than one image and more than one pixel this view is not C-contiguous;
+np.ascontiguousarray() of it then makes a contiguous copy, which is writable. The stack and its views are
+read-only; image(k) is an IonImage that shares the block and keeps it alive.
 )doc")
     .def("__len__", &OpenMS::IonImageStack::size, "Number of images.")
     .def("__copy__", [](const OpenMS::IonImageStack& self) { return OpenMS::IonImageStack(self); }, "A copy that shares the block.")
@@ -1154,8 +1164,14 @@ experiment's raster. An unstamped region is not checked.)doc")
           [](const OpenMS::MSImagingRegion& self) -> nb::ndarray<nb::numpy, bool, nb::ndim<2>> {
             const size_t h = self.getBBoxHeight();
             const size_t w = self.getBBoxWidth();
-            const size_t n = h * w; // computed in size_t (64 bits)
-            bool* buf = new bool[n ? n : 1];
+            if (w != 0 && h > std::numeric_limits<size_t>::max() / w)
+            {
+              throw nb::value_error(("the bounding box of " + std::to_string(h) + " x " + std::to_string(w)
+                                     + " cells has more cells than an array can hold").c_str());
+            }
+            const size_t n = h * w; // computed in size_t (64 bits); does not wrap after the check above
+            std::unique_ptr<bool[]> buf_uptr(new bool[n ? n : 1]);
+            bool* buf = buf_uptr.get();
             if (self.getShape() == OpenMS::MSImagingRegion::Shape::Rectangle)
             {
               std::fill_n(buf, n, true); // a rectangle has no stored mask: every cell of the bounding box is inside
@@ -1167,6 +1183,7 @@ experiment's raster. An unstamped region is not checked.)doc")
                 buf[i] = v[i];
             }
             nb::capsule owner(buf, [](void* p) noexcept { delete[] static_cast<bool*>(p); });
+            buf_uptr.release(); // owned by the capsule from here on
             size_t shape[2] = {h, w};
             return nb::ndarray<nb::numpy, bool, nb::ndim<2>>(buf, 2, shape, owner);
           },

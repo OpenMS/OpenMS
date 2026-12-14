@@ -85,7 +85,12 @@ namespace OpenMS
     bool hasPixel(UInt x, UInt y) const;
 
     /**
-      @brief Intensity at (@p x, @p y); 0.0 for a cell that was not acquired.
+      @brief Intensity at (@p x, @p y): the stored value, read without looking at the mask.
+
+      An image from extractIonImage() or extractIonImages() stores 0.0 in every cell whose mask
+      entry is false: a cell without a pixel and, for an extraction with a region, a cell outside
+      the region. An image from fromData() stores the values passed in. hasPixel() reads the mask.
+
       @param[in] x Column index.
       @param[in] y Row index.
       @return Stored intensity.
