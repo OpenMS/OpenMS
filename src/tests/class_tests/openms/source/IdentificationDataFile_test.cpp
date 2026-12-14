@@ -10,8 +10,10 @@
 #include <bit>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <limits>
+#include <map>
 #include <parquet/arrow/reader.h>
 #include <parquet/arrow/writer.h>
 #include <parquet/file_reader.h>
@@ -932,6 +934,178 @@ START_SECTION((empty datasets and absent database sequences remain distinct))
   const auto statistics = Native::scan(directory, scan, {}, {});
   TEST_EQUAL(statistics.queries, 0)
   fs::remove_all(directory);
+}
+END_SECTION
+
+START_SECTION(([EXTRA] Writer: records of scan() written run by run give the stored dataset))
+{
+  Fixture fixture;
+  std::string stored, written;
+  NEW_TMP_FILE(stored)
+  NEW_TMP_FILE(written)
+  Native::store(stored, fixture.data);
+  std::map<std::string, std::vector<Native::QueryRecord>> queries;
+  std::map<std::string, std::vector<Native::MatchRecord>> matches;
+  Native::scan(
+    stored, {}, [&](const std::string& uuid, const std::vector<Native::QueryRecord>& batch) { queries[uuid].insert(queries[uuid].end(), batch.begin(), batch.end()); },
+    [&](const std::string& uuid, const std::vector<Native::MatchRecord>& batch) { matches[uuid].insert(matches[uuid].end(), batch.begin(), batch.end()); });
+  {
+    Native::Writer writer(written, fixture.data.getScoreDefinitions(), tiny());
+    for (const auto& run : fixture.data.getRuns())
+    {
+      auto shell = run;
+      shell.eraseIdentifications([](const ID::Identification&) { return true; });
+      writer.beginRun(shell);
+      for (const auto& query : queries[run.getUuid()])
+      {
+        std::vector<Native::MatchRecord> candidates;
+        for (const auto& match : matches[run.getUuid()])
+          if (match.query_id == query.query_id) candidates.push_back(match);
+        writer.add(query, candidates);
+      }
+      writer.endRun();
+    }
+    for (const auto& result : fixture.data.getInferenceResults())
+      writer.addInferenceResult(result);
+    writer.close();
+    TEST_EXCEPTION(Exception::InvalidValue, writer.endRun())
+  }
+  ID loaded;
+  Native::load(written, loaded);
+  TEST_TRUE(loaded == fixture.data)
+  fs::remove_all(stored);
+  fs::remove_all(written);
+}
+END_SECTION
+
+START_SECTION(([EXTRA] Writer: invalid records and runs are rejected and leave no bundle))
+{
+  Fixture fixture;
+  auto shell = fixture.data.getRun("search-one");
+  shell.eraseIdentifications([](const ID::Identification&) { return true; });
+  const auto scores = fixture.data.getScoreDefinitions();
+  const auto query = [](UInt64 id, std::optional<UInt64> selected = std::nullopt) {
+    Native::QueryRecord q;
+    q.query_id = id;
+    q.data.data_id = "scan=" + std::to_string(id);
+    q.selected_match_id = selected;
+    return q;
+  };
+  const auto match = [](UInt64 id, UInt64 query_id) {
+    Native::MatchRecord m;
+    m.match_id = id;
+    m.query_id = query_id;
+    m.data.representation = "PEPTIDE";
+    m.scores = {1.0, std::nullopt};
+    return m;
+  };
+  std::string path;
+  NEW_TMP_FILE(path)
+  const auto rejected = [&](const std::function<void(Native::Writer&)>& steps) {
+    {
+      Native::Writer writer(path, scores);
+      TEST_EXCEPTION(Exception::InvalidValue, steps(writer))
+      // After an error the writer accepts nothing more.
+      TEST_EXCEPTION(Exception::InvalidValue, writer.close())
+    }
+    TEST_FALSE(fs::exists(path))
+  };
+  rejected([&](Native::Writer& w) { w.add(query(1), {}); });                          // no run
+  rejected([&](Native::Writer& w) { w.beginRun(fixture.data.getRun("search-one")); }); // a run with identifications
+  rejected([&](Native::Writer& w) {
+    auto other = shell;
+    ID::ScoreDefinition extra;
+    extra.name = "extra score";
+    other.addScore(extra);
+    w.beginRun(other); // score definitions differ from the schema of the writer
+  });
+  rejected([&](Native::Writer& w) {
+    w.beginRun(shell);
+    w.add(query(1, 2), {match(1, 1)}); // selected match not among the matches
+  });
+  rejected([&](Native::Writer& w) {
+    w.beginRun(shell);
+    w.add(query(1), {match(1, 2)}); // match of another query
+  });
+  rejected([&](Native::Writer& w) {
+    w.beginRun(shell);
+    auto q = query(1);
+    q.source_id = 7;
+    w.add(q, {});
+  });
+  rejected([&](Native::Writer& w) {
+    w.beginRun(shell);
+    auto m = match(1, 1);
+    m.scores = {std::nullopt, 1.0}; // no primary score
+    w.add(query(1), {m});
+  });
+  rejected([&](Native::Writer& w) {
+    w.beginRun(shell);
+    w.add(query(1), {match(1, 1)});
+    w.add(query(2), {match(1, 2)});
+    w.endRun(); // duplicate match ID
+  });
+  // Destroyed before close(): no bundle.
+  {
+    Native::Writer writer(path, scores);
+    writer.beginRun(shell);
+    writer.add(query(1), {match(1, 1)});
+  }
+  TEST_FALSE(fs::exists(path))
+  // Counters are raised above the written IDs.
+  {
+    Native::Writer writer(path, scores);
+    writer.beginRun(shell);
+    writer.add(query(40), {match(50, 40)});
+    writer.close();
+  }
+  const auto run = Native::loadRun(path, "search-one");
+  TEST_EQUAL(run.getNextQueryId(), 41)
+  TEST_EQUAL(run.getNextMatchId(), 51)
+  fs::remove_all(path);
+}
+END_SECTION
+
+START_SECTION(([EXTRA] Writer: typed metadata columns are chosen from the first row group))
+{
+  ID::ScoreDefinition definition;
+  definition.name = "score";
+  ID::Run shell("layout", ID::MoleculeKind::PEPTIDE);
+  shell.setPrimaryScore(shell.addScore(definition));
+  shell.addSource({});
+  Native::Options options;
+  options.row_group_rows = 10;
+  std::string path;
+  NEW_TMP_FILE(path)
+  {
+    Native::Writer writer(path, {definition}, options);
+    writer.beginRun(shell);
+    for (UInt64 i = 1; i <= 30; ++i)
+    {
+      Native::QueryRecord q;
+      q.query_id = i;
+      q.data.data_id = "scan=" + std::to_string(i);
+      Native::MatchRecord m;
+      m.match_id = i;
+      m.query_id = i;
+      m.data.representation = "PEPTIDE";
+      m.data.setMetaValue(i <= 10 ? "writer_early" : "writer_late", static_cast<int>(i));
+      m.scores = {double(i)};
+      writer.add(q, {m});
+    }
+    writer.close();
+  }
+  {
+    auto source = arrow::io::ReadableFile::Open(path + "/matches.parquet").ValueOrDie();
+    const auto schema = parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie()->schema();
+    TEST_EQUAL(schema->GetFieldIndex("meta_writer_early") >= 0, true)
+    TEST_EQUAL(schema->GetFieldIndex("meta_writer_late"), -1)
+  }
+  const auto run = Native::loadRun(path, "layout");
+  TEST_EQUAL(run.getNumberOfMatches(), 30)
+  TEST_EQUAL(run.getMatch(ID::MatchId {3}).getMetaValue("writer_early"), 3)
+  TEST_EQUAL(run.getMatch(ID::MatchId {25}).getMetaValue("writer_late"), 25)
+  fs::remove_all(path);
 }
 END_SECTION
 

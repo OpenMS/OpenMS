@@ -847,3 +847,34 @@ def test_derived_scores_record_their_producer():
     assert run.getScoreSoftware("Posterior Error Probability") == ("IDPosteriorErrorProbability", "3.7.0")
     run.clearScoreSoftware()
     assert run.getScoreSoftware("Posterior Error Probability") == ("Comet", "2024.01")
+
+
+def test_native_writer_streams_scanned_records_into_a_new_bundle(tmp_path):
+    run, _, _, _, _ = make_run()
+    data = ID()
+    data.addRun(run)
+    stored = str(tmp_path / "stored")
+    File.store(stored, data)
+    queries, matches = [], []
+    File.scan(stored, File.ScanOptions(), lambda uuid, batch: queries.extend(batch), lambda uuid, batch: matches.extend(batch))
+    # The run without its identifications: settings, sources, databases, scores and ID counters.
+    shell = copy.deepcopy(run)
+    shell.eraseMatches(lambda match: True, False)
+    assert shell.getNumberOfIdentifications() == 0
+    written = str(tmp_path / "written")
+    with File.Writer(written, data.getScoreDefinitions()) as writer:
+        writer.beginRun(shell)
+        for query in queries:
+            writer.add(query, [match for match in matches if match.query_id == query.query_id])
+    assert File.load(written) == data
+    # An exception in the with statement publishes nothing; an invalid record is rejected.
+    failed = tmp_path / "failed"
+    with pytest.raises(RuntimeError):
+        with File.Writer(str(failed), data.getScoreDefinitions()) as writer:
+            writer.beginRun(shell)
+            raise RuntimeError("stop")
+    assert not failed.exists()
+    with pytest.raises(Exception):
+        with File.Writer(str(failed), data.getScoreDefinitions()) as writer:
+            writer.add(queries[0], [])  # no run begun
+    assert not failed.exists()

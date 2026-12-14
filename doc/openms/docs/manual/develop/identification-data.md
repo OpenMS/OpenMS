@@ -143,6 +143,23 @@ enables a private Arrow thread pool per operation; the default is serial. `load`
 many runs concurrently, each with its own readers. `FileHandler` passes the threads of the calling tool
 (`-threads`), as for the XML formats.
 
+`IdentificationDataFile::Writer` writes a bundle record by record, so a search engine or a converter
+does not need to hold the dataset in memory: `beginRun()` with a run that holds the settings, sources,
+databases, score definitions and database sequences but no identifications, then `add(query, matches)`
+with the records of `scan()`, `endRun()`, and finally `close()`, which publishes the bundle. Records are
+checked as they are added (`Run::checkMatch()`), duplicate IDs at the end of the run, and the manifest
+before publishing; a writer that is destroyed before `close()` or that rejected a record leaves the
+destination unchanged. The typed metadata columns are chosen from the first row group of records,
+which the writer buffers for this; later frequent names that the first records lack stay in the generic
+list. In Python the writer is a context manager:
+
+```python
+with oms.IdentificationDataFile.Writer("out.idparquet", data.getScoreDefinitions()) as writer:
+    writer.beginRun(shell)
+    for query, matches in records:
+        writer.add(query, matches)
+```
+
 `.idparquet` is the native format only. The `FileHandler` overloads for the established classes
 import and export through `IdentificationDataAdapter` (below), so every tool that reads or writes
 `.idparquet` uses native bundles. The four-table bundle of OpenMS 3.6 (psms, proteins,

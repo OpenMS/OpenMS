@@ -434,6 +434,8 @@ void ID::Run::validateMatch_(const MatchData& data, const std::vector<std::optio
   if (primary_ && (primary_->value >= values.size() || ! values[primary_->value])) invalid("Primary score is missing on a candidate");
   validateMatchData_(data);
 }
+void ID::Run::checkMatch(const MatchData& data, const std::vector<std::optional<double>>& scores) const
+{ validateMatch_(data, scores); }
 void ID::Run::validateMatchData_(const MatchData& data) const
 {
   validNumber(data.calculated_mz);

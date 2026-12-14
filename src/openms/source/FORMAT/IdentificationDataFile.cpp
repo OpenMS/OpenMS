@@ -10,8 +10,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <exception>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <set>
 #include <system_error>
@@ -703,6 +705,52 @@ namespace
       result.push_back(std::move(*run));
     return result;
   }
+  /// The slices of one run in the shared queries and matches tables (layout of @p io), with the descriptors of
+  /// their metadata, added as records are written. Holds pointers to its members, so it is neither copied nor moved.
+  class RunTables
+  {
+  public:
+    RunTables(const fs::path& root, const IO::Options& io):
+        queries_(root / "queries.parquet", querySchema(*io.query_metadata), io),
+        matches_(root / "matches.parquet", matchSchema(io.score_columns, *io.match_metadata), io),
+        query_metadata_(queryMetadataWriter(queries_, *io.query_metadata, dictionary_)),
+        match_metadata_(IO::matchMetadataWriter(matches_, *io.match_metadata, dictionary_))
+    {
+    }
+    RunTables(const RunTables&) = delete;
+    RunTables& operator=(const RunTables&) = delete;
+    template<class Query>
+    void query(const Query& q)
+    { writeQuery(queries_, q, query_metadata_); }
+    template<class Match>
+    void match(const Match& m)
+    { writeMatch(matches_, m, match_metadata_); }
+    /// Closes the slices, writes the database sequences of @p run and completes its descriptor @p j.
+    void finish(const fs::path& root, const ID::Run& run, const IO::Options& io, Json& j)
+    {
+      queries_.close();
+      matches_.close();
+      Json tables {{"queries", queries_.reference()}, {"matches", matches_.reference()}};
+      if (run.getDatabaseSequences())
+        tables["database_sequences"] = IO::writeDatabaseSequences(root / "database_sequences.parquet", *run.getDatabaseSequences(), dictionary_, io);
+      j["metadata_descriptors"] = dictionary_.toJson();
+      j["tables"] = std::move(tables);
+    }
+
+  private:
+    IO::Dictionary dictionary_;
+    IO::TableWriter queries_, matches_;
+    IO::MetadataWriter query_metadata_, match_metadata_;
+  };
+  Json manifestJson(const IO::Options& io, Json runs, Json inference)
+  {
+    return {{"format", FORMAT},
+            {"schema_version", 1},
+            {"score_columns", io.score_columns},
+            {"metadata_columns", {{"queries", io.query_metadata->toJson()}, {"matches", io.match_metadata->toJson()}}},
+            {"runs", std::move(runs)},
+            {"inference", std::move(inference)}};
+  }
 } // namespace
 
 bool File::isNativeFile(const std::string& path)
@@ -763,23 +811,12 @@ void File::store(const std::string& path, const ID& data, const Options& options
   match_layout->choose();
   io.query_metadata = query_layout;
   io.match_metadata = match_layout;
-  Json manifest {{"format", FORMAT},
-                 {"schema_version", 1},
-                 {"score_columns", io.score_columns},
-                 {"metadata_columns", {{"queries", query_layout->toJson()}, {"matches", match_layout->toJson()}}},
-                 {"runs", Json::array()},
-                 {"inference", Json::array()}};
+  Json runs = Json::array(), inference = Json::array();
   for (const auto& run : data.getRuns())
   {
     io.partition = run.getUuid();
-    // Descriptors of the generic metadata lists, added as the tables are written.
-    IO::Dictionary dictionary;
     Json j = runJson(run);
-    Json tables {{"queries", "queries.parquet"}, {"matches", "matches.parquet"}};
-    IO::TableWriter queries(output.path / tables.at("queries").get<std::string>(), querySchema(*query_layout), io);
-    IO::TableWriter matches(output.path / tables.at("matches").get<std::string>(), matchSchema(io.score_columns, *match_layout), io);
-    auto query_metadata = queryMetadataWriter(queries, *query_layout, dictionary);
-    auto match_metadata = IO::matchMetadataWriter(matches, *match_layout, dictionary);
+    RunTables tables(output.path, io);
     // The scores of a match are read from the run's columns through bound views, into one reused buffer.
     std::vector<ID::ScoreView> views;
     for (UInt32 i = 0; i < run.getScoreDefinitions().size(); ++i)
@@ -790,32 +827,23 @@ void File::store(const std::string& path, const ID& data, const Options& options
       {
         QueryView q {query.getId().value, source.id.value, query.getObservation(), std::nullopt};
         if (query.getSelectedMatch()) q.selected_match_id = query.getSelectedMatch()->value;
-        writeQuery(queries, q, query_metadata);
+        tables.query(q);
         for (const auto& match : query.getMatches())
         {
           for (Size i = 0; i < views.size(); ++i)
             scores[i] = views[i](match);
-          writeMatch(matches, MatchView {match.getId().value, query.getId().value, match.getData(), scores}, match_metadata);
+          tables.match(MatchView {match.getId().value, query.getId().value, match.getData(), scores});
         }
       }
-    queries.close();
-    matches.close();
-    tables["queries"] = queries.reference();
-    tables["matches"] = matches.reference();
-    if (run.getDatabaseSequences())
-    {
-      tables["database_sequences"] = IO::writeDatabaseSequences(output.path / "database_sequences.parquet", *run.getDatabaseSequences(), dictionary, io);
-    }
-    j["metadata_descriptors"] = dictionary.toJson();
-    j["tables"] = std::move(tables);
-    manifest["runs"].push_back(std::move(j));
+    tables.finish(output.path, run, io, j);
+    runs.push_back(std::move(j));
   }
   for (const auto& result : data.getInferenceResults())
   {
     io.partition = result.identifier;
-    Json j = IO::writeInference(output.path, result, io);
-    manifest["inference"].push_back(std::move(j));
+    inference.push_back(IO::writeInference(output.path, result, io));
   }
+  const auto manifest = manifestJson(io, std::move(runs), std::move(inference));
   io.output->close();
   writeManifest(output.path, manifest);
   output.publish();
@@ -1030,4 +1058,230 @@ catch (const Json::exception& error)
 {
   invalid(error.what());
 }
+
+struct File::Writer::Impl
+{
+  /// A run that is not in the manifest yet: its records are buffered until the layout is chosen, then written.
+  struct RunState
+  {
+    explicit RunState(const ID::Run& run): shell(run)
+    {
+    }
+    ID::Run shell;
+    std::unique_ptr<RunTables> tables;
+    std::vector<std::pair<QueryRecord, std::vector<MatchRecord>>> buffer;
+    std::vector<UInt64> query_ids, match_ids;
+    bool ended = false;
+  };
+
+  Impl(const std::string& path, const std::vector<ID::ScoreDefinition>& definitions, const Options& options):
+      output(path, options.replace_existing),
+      io(options),
+      scores(definitions)
+  {
+    io.output = std::make_shared<IO::WritePool>(output.path);
+    io.score_columns = IO::scoreColumns(scores);
+  }
+
+  // Declared first, so it removes an unpublished staging directory after every table is closed.
+  StagedDirectory output;
+  IO::Options io;
+  std::vector<ID::ScoreDefinition> scores;
+  /// Primary score of the runs with scores.
+  std::optional<UInt32> primary;
+  /// Runs not in the manifest yet, in order; only the last one can be open.
+  std::deque<RunState> runs;
+  Json manifest_runs = Json::array(), inference = Json::array();
+  std::set<std::string> uuids, identifiers, inference_identifiers;
+  Size buffered_queries = 0, buffered_matches = 0, buffered_bytes = 0;
+  bool laid_out = false, closed = false, failed = false;
+
+  /// Runs @p operation; after an error the writer accepts nothing more and publishes nothing.
+  template<class Operation>
+  void guarded(const Operation& operation)
+  {
+    if (failed) invalid("The bundle writer stopped after an error");
+    if (closed) invalid("The bundle writer is closed");
+    try
+    {
+      operation();
+    }
+    catch (const Json::exception& error)
+    {
+      failed = true;
+      invalid(error.what());
+    }
+    catch (...)
+    {
+      failed = true;
+      throw;
+    }
+  }
+  RunState* current()
+  { return ! runs.empty() && ! runs.back().ended ? &runs.back() : nullptr; }
+  void beginRun(const ID::Run& run)
+  {
+    if (current()) endRun();
+    if (run.getNumberOfIdentifications()) invalid("A run to begin must not hold identifications; add them with add()");
+    run.validate();
+    if (! uuids.insert(run.getUuid()).second || ! identifiers.insert(run.getIdentifier()).second) invalid("Duplicate run UUID or display identifier");
+    // The score contract of IdentificationData; close() checks the runs without scores (see load()).
+    if (! run.getScoreDefinitions().empty() || run.getPrimaryScore())
+    {
+      if (run.getScoreDefinitions() != scores) invalid("The score definitions of run '" + run.getIdentifier() + "' differ from the score schema of the writer");
+      if (! run.getPrimaryScore()) invalid("Run '" + run.getIdentifier() + "' must select a primary PSM score");
+      if (primary && *primary != run.getPrimaryScore()->value) invalid("Primary PSM score selection differs between runs");
+      primary = run.getPrimaryScore()->value;
+    }
+    runs.emplace_back(run);
+    if (laid_out) openTables(runs.back());
+  }
+  static void checkId(UInt64 id)
+  {
+    if (! id || id == std::numeric_limits<UInt64>::max()) invalid("ID is zero or its allocation counter would overflow");
+  }
+  void add(const QueryRecord& query, const std::vector<MatchRecord>& matches)
+  {
+    auto* run = current();
+    if (! run) invalid("No run is open; call beginRun() first");
+    const auto& shell = run->shell;
+    if (query.source_id >= shell.getSources().size()) invalid("Query refers to an unknown source of its run");
+    for (const auto& value : {query.data.rt, query.data.mz})
+      if (value && ! std::isfinite(*value)) invalid("Scores and observation coordinates must be finite");
+    checkId(query.query_id);
+    bool selected = ! query.selected_match_id;
+    for (const auto& match : matches)
+    {
+      if (match.query_id != query.query_id) invalid("A match does not belong to the query it is added with");
+      checkId(match.match_id);
+      shell.checkMatch(match.data, match.scores);
+      selected = selected || *query.selected_match_id == match.match_id;
+    }
+    if (! selected) invalid("Selected match does not belong to its query");
+    run->query_ids.push_back(query.query_id);
+    for (const auto& match : matches)
+      run->match_ids.push_back(match.match_id);
+    if (laid_out)
+    {
+      write(*run, query, matches);
+      return;
+    }
+    run->buffer.emplace_back(query, matches);
+    ++buffered_queries;
+    buffered_matches += matches.size();
+    buffered_bytes += queryBytes(query.data, IO::metadataBytes(query.data));
+    for (const auto& match : matches)
+      buffered_bytes += matchBytes(match, IO::metadataBytes(match.data));
+    if (buffered_queries >= io.row_group_rows || buffered_matches >= io.row_group_rows || buffered_bytes >= io.row_group_bytes) layOut();
+  }
+  void endRun()
+  {
+    auto* run = current();
+    if (! run) invalid("No run is open");
+    for (auto* ids : {&run->query_ids, &run->match_ids})
+    {
+      if (! std::is_sorted(ids->begin(), ids->end())) std::sort(ids->begin(), ids->end());
+      if (std::adjacent_find(ids->begin(), ids->end()) != ids->end()) invalid("Duplicate query or match ID in run '" + run->shell.getIdentifier() + "'");
+    }
+    run->ended = true;
+    if (laid_out)
+    {
+      finish(*run);
+      runs.pop_back();
+    }
+  }
+  void addInferenceResult(const ID::InferenceResult& result)
+  {
+    if (! inference_identifiers.insert(result.identifier).second) invalid("Duplicate inference result identifier");
+    {
+      ID provenance; // checks the result as IdentificationData::addInferenceResult() does
+      provenance.addInferenceResult(result);
+    }
+    io.partition = result.identifier;
+    inference.push_back(IO::writeInference(output.path, result, io));
+  }
+  void close()
+  {
+    if (current()) endRun();
+    if (! laid_out) layOut();
+    io.output->close();
+    writeManifest(output.path, manifestJson(io, std::move(manifest_runs), std::move(inference)));
+    // The checks of load() on the manifest, e.g. of the score contract for runs without scores.
+    readManifest(from_path(output.path));
+    output.publish();
+    closed = true;
+  }
+  /// Chooses the typed metadata columns from the buffered records, then writes them.
+  void layOut()
+  {
+    auto query_layout = std::make_shared<IO::MetadataColumns>(), match_layout = std::make_shared<IO::MetadataColumns>();
+    for (const auto& run : runs)
+      for (const auto& [query, matches] : run.buffer)
+      {
+        query_layout->count(query.data);
+        for (const auto& match : matches)
+          match_layout->count(match.data);
+      }
+    query_layout->choose();
+    match_layout->choose();
+    io.query_metadata = query_layout;
+    io.match_metadata = match_layout;
+    laid_out = true;
+    while (! runs.empty())
+    {
+      auto& run = runs.front();
+      openTables(run);
+      for (const auto& [query, matches] : run.buffer)
+        write(run, query, matches);
+      run.buffer = {};
+      if (! run.ended) break;
+      finish(run);
+      runs.pop_front();
+    }
+  }
+  void openTables(RunState& run)
+  {
+    io.partition = run.shell.getUuid();
+    run.tables = std::make_unique<RunTables>(output.path, io);
+  }
+  static void write(RunState& run, const QueryRecord& query, const std::vector<MatchRecord>& matches)
+  {
+    run.tables->query(query);
+    for (const auto& match : matches)
+      run.tables->match(match);
+  }
+  /// Writes the end of an ended run and its descriptor; its ID counters exceed its IDs (sorted by endRun()).
+  void finish(RunState& run)
+  {
+    Json j = runJson(run.shell);
+    const auto following = [](UInt64 counter, const std::vector<UInt64>& ids) { return ids.empty() ? counter : std::max(counter, ids.back() + 1); };
+    j["next_query_id"] = following(run.shell.getNextQueryId(), run.query_ids);
+    j["next_match_id"] = following(run.shell.getNextMatchId(), run.match_ids);
+    j["query_count"] = run.query_ids.size();
+    j["match_count"] = run.match_ids.size();
+    io.partition = run.shell.getUuid();
+    run.tables->finish(output.path, run.shell, io, j);
+    manifest_runs.push_back(std::move(j));
+  }
+};
+
+File::Writer::Writer(const std::string& path, const std::vector<ID::ScoreDefinition>& scores): Writer(path, scores, Options {})
+{
+}
+File::Writer::Writer(const std::string& path, const std::vector<ID::ScoreDefinition>& scores, const Options& options)
+{
+  IO::validateOptions(options);
+  impl_ = std::make_unique<Impl>(path, scores, options);
+}
+File::Writer::~Writer() = default;
+void File::Writer::beginRun(const ID::Run& run)
+{ impl_->guarded([&] { impl_->beginRun(run); }); }
+void File::Writer::add(const QueryRecord& query, const std::vector<MatchRecord>& matches)
+{ impl_->guarded([&] { impl_->add(query, matches); }); }
+void File::Writer::endRun()
+{ impl_->guarded([&] { impl_->endRun(); }); }
+void File::Writer::addInferenceResult(const ID::InferenceResult& result)
+{ impl_->guarded([&] { impl_->addInferenceResult(result); }); }
+void File::Writer::close()
+{ impl_->guarded([&] { impl_->close(); }); }
 } // namespace OpenMS
