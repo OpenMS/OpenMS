@@ -641,16 +641,9 @@ Numerical Analysis, 4th ed. PWS-Kent, 1989, ISBN 0-53491-585-X, pp.
         .def("setTime", [](OpenMS::DateTime& self, unsigned int hour, unsigned int minute, unsigned int second) { return self.setTime(hour, minute, second); }, "hour"_a, "minute"_a, "second"_a)
         .def("set", [](OpenMS::DateTime& self, unsigned int month, unsigned int day, unsigned int year, unsigned int hour, unsigned int minute, unsigned int second) { return self.set(month, day, year, hour, minute, second); }, "month"_a, "day"_a, "year"_a, "hour"_a, "minute"_a, "second"_a,
             R"doc(
-Sets date and time
+Sets date and time from their components
 
-The following formats are supported:
-
-- MM/dd/yyyy hh:mm:ss
-- dd.MM.yyyy hh:mm:ss
-- yyyy-MM-dd hh:mm:ss
-- yyyy-MM-ddThh:mm:ss (ISO 8601 format)
-- yyyy-MM-ddZ (ISO 8601 format)
-- yyyy-MM-dd+hh:mm (ISO 8601 format)
+:raises: Exception if the date or time is invalid
 )doc")
         .def("getDateAndTime", [](const OpenMS::DateTime& self) { unsigned int month, day, year, hour, minute, second; self.get(month, day, year, hour, minute, second); return nb::make_tuple(month, day, year, hour, minute, second); },
             R"doc(
@@ -679,9 +672,14 @@ The following formats are supported:
 - MM/dd/yyyy hh:mm:ss
 - dd.MM.yyyy hh:mm:ss
 - yyyy-MM-dd hh:mm:ss
-- yyyy-MM-ddThh:mm:ss (ISO 8601 format)
+- yyyy-MM-ddThh:mm:ss[.zzz] (ISO 8601 format; a time zone suffix starting with '+' is ignored)
 - yyyy-MM-ddZ (ISO 8601 format)
 - yyyy-MM-dd+hh:mm (ISO 8601 format)
+
+Fractional seconds are kept as milliseconds: shorter fractions are scaled (".5" is 500 ms),
+longer ones are truncated (".1234567" is 123 ms).
+
+:raises: Exception if the string has none of these formats
 )doc")
         .def("__hash__", [](const OpenMS::DateTime& self) { return std::hash<OpenMS::DateTime>{}(self); })
         .def("isNull", [](const OpenMS::DateTime& self) { return self.isNull(); }, "Returns true if the DateTime is null (default constructed)")

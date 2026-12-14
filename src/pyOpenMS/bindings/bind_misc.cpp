@@ -6047,9 +6047,9 @@ ConsensusMap are needed.
         .def_rw("sn", &OpenMS::IsobaricSpectrumQuantifier::Result::sn,
             "Per channel: the signal-to-noise ratio, isotope-corrected like intensities (by its own NNLS: not proportional to them), zero for channels below min_reporter_intensity; empty if the spectrum has no S/N")
         .def_rw("quant_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::quant_purity,
-            "Precursor purity of the quantification spectrum; -1: unknown")
+            "Precursor purity of the quantification spectrum; -1: unknown (e.g. no survey scan); 0: no precursor signal in the isolation window (only interference, or no signal at all)")
         .def_rw("id_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::id_purity,
-            "MS1 precursor purity of the MS2 spectrum; -1: unknown (for SPS-MS3: only with calculate_id_purity)")
+            "MS1 precursor purity of the MS2 spectrum; -1, 0: as for quant_purity (for SPS-MS3: only with calculate_id_purity)")
         ;
 
     nb::class_<OpenMS::IsobaricSpectrumQuantifier::Summary>(isobaric_spectrum_quantifier_class, "Summary", "Counts and reporter ion statistics of one or more calls of quantify()")
@@ -6107,7 +6107,7 @@ ConsensusMap are needed.
             }, "spec"_a, "mzs"_a,
             "Interpolates the noise sampled by the instrument (the spectrum meta values 'sampled noise m/z array', "
             "'sampled noise intensity array' and 'sampled noise baseline array') at mzs. Returns (ok, noise, baseline): "
-            "linearly interpolated, NaN outside the sampled grid (baseline also without baseline array); ok is False "
+            "linearly interpolated, NaN outside the sampled grid and for a non-finite m/z (baseline also without baseline array); ok is False "
             "(and both lists empty) without usable noise arrays.")
         ;
 
