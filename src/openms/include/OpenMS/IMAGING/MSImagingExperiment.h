@@ -49,6 +49,22 @@ public:
   explicit MSImagingExperiment(MSExperiment exp);
 
   /**
+    @brief Constructs an MSImagingExperiment from spectra and a geometry together.
+
+    A loader replaces both at once with
+    @c exp = MSImagingExperiment(std::move(spectra), std::move(geometry)),
+    which cannot leave a half-replaced object.
+
+    Both arguments are consumed also when the constructor throws: objects the caller
+    passed with std::move are left moved-from.
+
+    @param[in] exp      MSExperiment to take ownership of (moved in).
+    @param[in] geometry Geometry of @p exp (moved in).
+    @throws Exception::InvalidValue if a spectrum index of @p geometry is not below the number of spectra of @p exp.
+  */
+  MSImagingExperiment(MSExperiment exp, MSImagingGeometry geometry);
+
+  /**
     @brief Replaces the owned MSExperiment and resets the geometry.
 
     The previous geometry's spectrum indices are tied to the previous

@@ -8,6 +8,7 @@
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
 #include <OpenMS/IMAGING/MSImagingRegion.h>
+#include <OpenMS/IMAGING/MSImagingTypes.h>
 #include <OpenMS/KERNEL/ChromatogramRangeManager.h>
 #include <OpenMS/KERNEL/MSChromatogram.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -614,6 +615,23 @@ Regions are either Rectangle based and defined by their x/y minima and maxima or
   nb::enum_<OpenMS::MSImagingRegion::Shape>(region_cls, "Shape")
     .value("Rectangle", OpenMS::MSImagingRegion::Shape::Rectangle)
     .value("Mask", OpenMS::MSImagingRegion::Shape::Mask);
+  // --- positions returned to Python: named tuples, created once ---
+  auto collections = nb::module_::import_("collections");
+  nb::object pixel_coord_type = collections.attr("namedtuple")("PixelCoord", nb::make_tuple("x", "y"), "module"_a = m.attr("__name__"));
+  nb::object file_coord_type = collections.attr("namedtuple")("FileCoord", nb::make_tuple("x", "y", "z"), "module"_a = m.attr("__name__"));
+  m.attr("PixelCoord") = pixel_coord_type;
+  m.attr("FileCoord") = file_coord_type;
+
+  // --- RasterStamp ---
+  nb::class_<OpenMS::RasterStamp>(m, "RasterStamp", "The raster a geometry describes: width, height, file origin and z plane. Compared with ==.")
+    .def_ro("width", &OpenMS::RasterStamp::width)
+    .def_ro("height", &OpenMS::RasterStamp::height)
+    .def_ro("origin_x", &OpenMS::RasterStamp::origin_x)
+    .def_ro("origin_y", &OpenMS::RasterStamp::origin_y)
+    .def_ro("z", &OpenMS::RasterStamp::z)
+    .def("__eq__", [](const OpenMS::RasterStamp& self, const OpenMS::RasterStamp& other) { return self == other; }, nb::is_operator())
+    .def("__hash__", [](const OpenMS::RasterStamp& self) { return nb::hash(nb::make_tuple(self.width, self.height, self.origin_x, self.origin_y, self.z)); });
+
   // --- MSImagingGeometry ---
   auto geom_cls
     = nb::class_<OpenMS::MSImagingGeometry>(m, "MSImagingGeometry", R"doc(
@@ -640,6 +658,108 @@ structured numpy view of all pixels at once.
         .def("getSpectrumIndex", &OpenMS::MSImagingGeometry::getSpectrumIndex, "x"_a, "y"_a)
         .def("getNumberOfPixels", &OpenMS::MSImagingGeometry::getNumberOfPixels)
         .def("clear", &OpenMS::MSImagingGeometry::clear)
+        .def_static(
+          "fromPixels",
+          [](nb::handle x_obj, nb::handle y_obj, nb::handle spectrum_index_obj,
+             std::optional<std::tuple<double, double, std::string>> pixel_size,
+             std::optional<OpenMS::UInt> width, std::optional<OpenMS::UInt> height,
+             std::tuple<OpenMS::Int, OpenMS::Int, OpenMS::Int> file_origin) {
+            // only integer arrays: a float or bool array would otherwise be truncated silently
+            auto np = nb::module_::import_("numpy");
+            auto as_int64 = [&np](nb::handle a, const char* name) -> nb::object {
+              const nb::object dtype = nb::getattr(a, "dtype", nb::none());
+              const std::string kind = dtype.is_none() ? std::string() : nb::cast<std::string>(dtype.attr("kind"));
+              if (kind != "i" && kind != "u")
+              {
+                const std::string got = dtype.is_none() ? "type " + nb::cast<std::string>(nb::type_name(a.type())) : "dtype " + nb::cast<std::string>(nb::str(dtype));
+                throw nb::type_error((std::string(name) + " must be an integer array, got " + got).c_str());
+              }
+              nb::object arr = np.attr("ascontiguousarray")(a, "dtype"_a = np.attr("int64"));
+              if (nb::cast<int>(arr.attr("ndim")) != 1) throw nb::type_error((std::string(name) + " must be a 1-D array").c_str());
+              return arr;
+            };
+            using Int64Array = nb::ndarray<const int64_t, nb::ndim<1>, nb::c_contig>;
+            const nb::object x_arr = as_int64(x_obj, "x");
+            const nb::object y_arr = as_int64(y_obj, "y");
+            const nb::object k_arr = as_int64(spectrum_index_obj, "spectrum_index");
+            const Int64Array x = nb::cast<Int64Array>(x_arr, false);
+            const Int64Array y = nb::cast<Int64Array>(y_arr, false);
+            const Int64Array spectrum_index = nb::cast<Int64Array>(k_arr, false);
+            const size_t n = x.shape(0);
+            if (y.shape(0) != n || spectrum_index.shape(0) != n)
+            {
+              throw nb::value_error("x, y and spectrum_index must have equal length");
+            }
+            std::vector<OpenMS::MSImagingGeometry::Pixel> pixels(n);
+            for (size_t i = 0; i < n; ++i)
+            {
+              const int64_t px = x.data()[i];
+              const int64_t py = y.data()[i];
+              const int64_t k = spectrum_index.data()[i];
+              if (px < 0 || py < 0 || px > std::numeric_limits<OpenMS::UInt>::max() || py > std::numeric_limits<OpenMS::UInt>::max())
+              {
+                throw nb::value_error("x and y must be in [0, 2**32)");
+              }
+              if (k < 0) throw nb::value_error("spectrum_index must be non-negative");
+              pixels[i] = {static_cast<OpenMS::UInt>(px), static_cast<OpenMS::UInt>(py), static_cast<OpenMS::Size>(k)};
+            }
+            OpenMS::PixelSize size;
+            if (pixel_size) size = {std::get<0>(*pixel_size), std::get<1>(*pixel_size), std::get<2>(*pixel_size)};
+            std::optional<OpenMS::PixelCoord> raster;
+            if (width.has_value() != height.has_value()) throw nb::value_error("give both width and height, or neither");
+            if (width) raster = OpenMS::PixelCoord {*width, *height};
+            return OpenMS::MSImagingGeometry::fromPixels(pixels, size, raster,
+                                                         {std::get<0>(file_origin), std::get<1>(file_origin), std::get<2>(file_origin)});
+          },
+          "x"_a, "y"_a, "spectrum_index"_a, nb::kw_only(), "pixel_size"_a = nb::none(), "width"_a = nb::none(), "height"_a = nb::none(),
+          "file_origin"_a = nb::make_tuple(1, 1, 1),
+          "Builds a geometry from three integer arrays of equal length: pixel x, pixel y and spectrum index. pixel_size is a tuple "
+          "(x, y, unit), width and height the raster size, given both or neither; without them the raster is the bounding box from (0, 0). file_origin is the "
+          "file coordinate (x, y, z) of pixel (0, 0). Raises on a duplicate pixel, a pixel outside the raster, or two pixels with one spectrum. "
+          "A raster whose last cell would have a file coordinate above the largest 32-bit integer (2**31 - 1) is rejected; "
+          "such an OpenMS error reaches Python as RuntimeError.")
+        .def("withPixelSize", &OpenMS::MSImagingGeometry::withPixelSize, "x"_a, "y"_a, "unit"_a, "Returns a copy with another pixel size.")
+        .def(
+          "find",
+          [](const OpenMS::MSImagingGeometry& self, int64_t x, int64_t y) -> std::optional<OpenMS::Size> {
+            if (x < 0 || y < 0 || x > std::numeric_limits<OpenMS::UInt>::max() || y > std::numeric_limits<OpenMS::UInt>::max()) return std::nullopt;
+            const auto k = self.find({static_cast<OpenMS::UInt>(x), static_cast<OpenMS::UInt>(y)});
+            if (! k) return std::nullopt;
+            return k->value();
+          },
+          nb::kw_only(), "x"_a, "y"_a, "Spectrum index acquired at pixel (x, y), or None for an empty cell or one outside the raster.")
+        .def(
+          "getPixelOfSpectrum",
+          [pixel_coord_type](const OpenMS::MSImagingGeometry& self, OpenMS::Size i) -> nb::object {
+            const auto p = self.getPixelOfSpectrum(OpenMS::SpectrumIndex(i));
+            if (! p) return nb::none();
+            return pixel_coord_type(p->x, p->y);
+          },
+          "i"_a, "Pixel of spectrum i as a named tuple (x, y), or None if the spectrum has no pixel.")
+        .def(
+          "toPixel",
+          [pixel_coord_type](const OpenMS::MSImagingGeometry& self, OpenMS::Int x, OpenMS::Int y, OpenMS::Int z) -> nb::object {
+            const auto p = self.toPixel({x, y, z});
+            if (! p) return nb::none();
+            return pixel_coord_type(p->x, p->y);
+          },
+          nb::kw_only(), "x"_a, "y"_a, "z"_a,
+          "Pixel of the file coordinate (x, y, z) as a named tuple (x, y), or None outside the raster or the z plane.")
+        .def(
+          "toFile",
+          [file_coord_type](const OpenMS::MSImagingGeometry& self, OpenMS::UInt x, OpenMS::UInt y) -> nb::object {
+            if (x >= self.getWidth() || y >= self.getHeight())
+            {
+              throw nb::index_error(("pixel (" + std::to_string(x) + ", " + std::to_string(y) + ") is outside the raster of size "
+                                     + std::to_string(self.getWidth()) + " x " + std::to_string(self.getHeight()))
+                                      .c_str());
+            }
+            const auto f = self.toFile({x, y});
+            return file_coord_type(f.x, f.y, f.z);
+          },
+          nb::kw_only(), "x"_a, "y"_a,
+          "File coordinate of pixel (x, y) as a named tuple (x, y, z). Raises IndexError if the pixel is outside the raster.")
+        .def("getRasterStamp", &OpenMS::MSImagingGeometry::getRasterStamp, "Width, height, file origin and z plane of the raster.")
 
         .def(
           "pixels_struct",
@@ -701,6 +821,8 @@ hold spectra; check getNumberOfSpectra() for those.
 )doc")
     .def(nb::init<>())
     .def(nb::init<OpenMS::MSExperiment>(), "exp"_a, "Wrap an MSExperiment with an empty geometry.")
+    .def(nb::init<OpenMS::MSExperiment, OpenMS::MSImagingGeometry>(), "exp"_a, "geometry"_a,
+         "Spectra and their geometry together. Raises if a spectrum index of the geometry is not below the number of spectra.")
     .def(nb::init<const OpenMS::MSImagingExperiment&>())
     .def("__copy__", [](const OpenMS::MSImagingExperiment& self) { return OpenMS::MSImagingExperiment(self); })
     .def(

@@ -9,6 +9,7 @@ MSImagingGeometry.h
 MSImagingExperiment.h
 MSImagingKeys.h
 MSImagingRegion.h
+MSImagingTypes.h
 )
 
 ### add path to the filenames

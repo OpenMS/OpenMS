@@ -21,6 +21,12 @@ MSImagingExperiment::MSImagingExperiment(MSExperiment exp): experiment_(std::mov
 {
 }
 
+MSImagingExperiment::MSImagingExperiment(MSExperiment exp, MSImagingGeometry geometry):
+  experiment_(std::move(exp)), geometry_(std::move(geometry))
+{
+  validate();
+}
+
 MSImagingExperiment& MSImagingExperiment::operator=(MSExperiment exp)
 {
   experiment_ = std::move(exp);
