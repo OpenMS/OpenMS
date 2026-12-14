@@ -3082,8 +3082,9 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
   feature_set.push_back("score");
   feature_set.push_back("Peptide");
   feature_set.push_back("Proteins");
-  // the best hit as a caller that keeps one finds it: the first after sort(), of the hits tied with it the one with the
-  // highest SVM score (without best_hit_only all hits have one; with it only the best)
+  // the best hit as a caller that keeps one finds it: the first after sort(), of the hits tied with it a scored one
+  // before an unscored one (SVM score -100, q-value and PEP 1), then the one with the highest SVM score (without
+  // best_hit_only all hits have one; with it only the best)
   const auto svm_of = [](const PeptideHit& hit)
   {
     return hit.metaValueExists("MS:1001492") ? double(hit.getMetaValue("MS:1001492")) : -std::numeric_limits<double>::infinity();
@@ -3093,9 +3094,15 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
     pid.sort();
     const std::vector<PeptideHit>& hits = pid.getHits();
     size_t b = 0;
+    const auto rank = [&](const PeptideHit& h)
+    {
+      const bool unscored = svm_of(h) == -100.0 && double(h.getMetaValue("MS:1001491", 0.0)) == 1.0
+                            && double(h.getMetaValue("MS:1001493", 0.0)) == 1.0;
+      return std::make_pair(h.metaValueExists("MS:1001492") ? (unscored ? 1 : 2) : 0, svm_of(h));
+    };
     for (size_t j = 1; j < hits.size() && hits[j].getScore() == hits[0].getScore(); ++j)
     {
-      if (svm_of(hits[j]) > svm_of(hits[b])) b = j;
+      if (rank(hits[j]) > rank(hits[b])) b = j;
     }
     return hits[b];
   };
@@ -3139,6 +3146,16 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
     TEST_EQUAL(without_meta, 800)
     TEST_EQUAL(loser_best, 0)
     if (score_type == "q-value") { TEST_EQUAL(loser_ties > 0, true) } // (the fixture has such ties)
+    // rescored again, with best_hit_only: the Percolator scores of the first rescoring are gone from the hits that are
+    // not the best now, so that they cannot pass for this rescoring's
+    perc.rescorePSMs(all, feature_set, "trypsin", 2, 2, score_type, true);
+    Size ids_with_hits = 0, with_svm = 0;
+    for (const PeptideIdentification& id : all)
+    {
+      ids_with_hits += !id.getHits().empty();
+      for (const PeptideHit& hit : id.getHits()) { with_svm += hit.metaValueExists("MS:1001492"); }
+    }
+    TEST_EQUAL(with_svm, ids_with_hits)
   }
 
   // ties: a copy of the first hit after it (same features, same new score, different sequence-free identity): the first

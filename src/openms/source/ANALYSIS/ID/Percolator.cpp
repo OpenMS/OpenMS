@@ -3052,26 +3052,31 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
       if (score_type == "pep") return pep;
       return svm;
     };
-    // best_only: the hit with the best new score (the lowest q-value or PEP, the highest SVM score), of tied ones the
-    // one with the highest SVM score, else the first (as the stable sort by the new score keeps it). The SVM score
-    // breaks the ties that target-decoy competition leaves: its loser has q-value and PEP 1 (and SVM score
-    // NOT_SCORED_SVM), as a winner at q-value or PEP 1. With a NaN score that order is not defined: all hits are written.
+    // best_only: the hit with the best new score (the lowest q-value or PEP, the highest SVM score), of tied ones a
+    // scored one before an unscored one (NOT_SCORED_SVM, q-value and PEP 1: e.g. the loser of target-decoy competition,
+    // which ties with its winner at q-value or PEP 1, and whose placeholder score need not be below the winner's), then
+    // the one with the highest SVM score, else the first (as the stable sort by the new score keeps it). With a NaN
+    // score that order is not defined: all hits are written.
     size_t best = NO_ROW;
     if (best_only && !index.empty() && !hits.empty())
     {
       bool nan = false;
       double best_score = 0.0, best_svm = 0.0;
+      bool best_scored = false;
       for (size_t j = 0; j < hits.size() && !nan; ++j)
       {
         double svm, qval, pep;
         scores_of(j, svm, qval, pep);
         const double score = new_score(svm, qval, pep);
         if (std::isnan(score)) { nan = true; break; }
-        if (j == 0 || (score_type == "svm" ? score > best_score : score < best_score) || (score == best_score && svm > best_svm))
+        const bool scored = !(svm == NOT_SCORED_SVM && qval == 1.0 && pep == 1.0);
+        if (j == 0 || (score_type == "svm" ? score > best_score : score < best_score)
+            || (score == best_score && (scored != best_scored ? scored : svm > best_svm)))
         {
           best = j;
           best_score = score;
           best_svm = svm;
+          best_scored = scored;
         }
       }
       if (nan)
@@ -3103,6 +3108,13 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
         hit.setMetaValue(index[4], svm);
         hit.setMetaValue(index[5], qval);
         hit.setMetaValue(index[6], pep);
+      }
+      else
+      {
+        // (Percolator values of an earlier rescoring would pass for this one's; callers find the best hit by them)
+        hit.removeMetaValue(index[4]);
+        hit.removeMetaValue(index[5]);
+        hit.removeMetaValue(index[6]);
       }
       hit.setScore(new_score(svm, qval, pep));
     }

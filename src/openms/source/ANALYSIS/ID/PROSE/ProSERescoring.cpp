@@ -952,6 +952,22 @@ namespace OpenMS
     std::vector<std::exception_ptr> errors(peptide_ids.size());
     // (the index: looking the name up takes a lock on the registry, which the threads would contend for)
     const UInt svm_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001492");
+    const UInt q_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001491");
+    const UInt pep_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001493");
+    // Of hits tied under the new score, Percolator's best one first: one with its scores (best_hit_only writes them to
+    // the best hit only), a scored one before an unscored one (SVM score -100, q-value and PEP 1: e.g. the loser of
+    // the target-decoy competition of its spectrum, which ties with its winner at q-value 1), then the highest SVM score
+    const auto better = [&](const PeptideHit& a, const PeptideHit& b)
+    {
+      const auto rank = [&](const PeptideHit& h)
+      {
+        if (!h.metaValueExists(svm_index)) return std::make_pair(0, 0.0);
+        const double svm = h.getMetaValue(svm_index);
+        const bool unscored = svm == -100.0 && double(h.getMetaValue(q_index, 0.0)) == 1.0 && double(h.getMetaValue(pep_index, 0.0)) == 1.0;
+        return std::make_pair(unscored ? 1 : 2, svm);
+      };
+      return rank(a) > rank(b);
+    };
 #pragma omp parallel for schedule(dynamic, 256) num_threads(trim_threads)
     for (SignedSize i = 0; i < static_cast<SignedSize>(peptide_ids.size()); ++i)
     {
@@ -960,16 +976,9 @@ namespace OpenMS
         PeptideIdentification& pid = peptide_ids[i];
         pid.sort();
         std::vector<PeptideHit>& hits = pid.getHits();
-        // Of the hits tied with the first, Percolator's best one (best_hit_only): the one with its SVM score, the highest.
-        // A tie at q-value 1 can pit the loser of a spectrum's target-decoy competition against its winner.
         for (size_t j = 1; j < hits.size() && hits[j].getScore() == hits[0].getScore(); ++j)
         {
-          if (hits[j].metaValueExists(svm_index)
-              && (!hits[0].metaValueExists(svm_index)
-                  || double(hits[j].getMetaValue(svm_index)) > double(hits[0].getMetaValue(svm_index))))
-          {
-            std::swap(hits[0], hits[j]);
-          }
+          if (better(hits[j], hits[0])) { std::swap(hits[0], hits[j]); }
         }
         if (hits.size() > 1)
         {
