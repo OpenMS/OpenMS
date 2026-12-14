@@ -19,11 +19,11 @@ In particular, an Arrow table or Python buffer that aliases OpenMS storage is sh
 
 ## GIL-releasing binding inventory
 
-The current bindings contain 94 GIL-releasing sites: 88 `nb::gil_scoped_release` scopes and six `nb::call_guard<nb::gil_scoped_release>()` (`OMSFile.load()`, `OMSFile.store()`, `BedRModFile.store()`, `ThermoRawFile.load()`, `S3InputSource.finalize()` and `SciexWiffFile.load()`). Nine of them are only compiled in builds with Thermo RAW support, two only in builds with SCIEX .wiff support, six only in builds with Bruker timsTOF (opentims) support and four only in builds with ONNX Runtime. Recount with `grep -o gil_scoped_release src/pyOpenMS/bindings/*.cpp | sort | uniq -c`. This is an implementation inventory, not an endorsement of calling the listed operations concurrently.
+The current bindings contain 80 GIL-releasing sites: 74 `nb::gil_scoped_release` scopes and six `nb::call_guard<nb::gil_scoped_release>()` (`OMSFile.load()`, `OMSFile.store()`, `BedRModFile.store()`, `ThermoRawFile.load()`, `S3InputSource.finalize()` and `SciexWiffFile.load()`). Nine of them are only compiled in builds with Thermo RAW support, two only in builds with SCIEX .wiff support, six only in builds with Bruker timsTOF (opentims) support and four only in builds with ONNX Runtime. Recount with `grep -o gil_scoped_release src/pyOpenMS/bindings/*.cpp | sort | uniq -c`. This is an implementation inventory, not an endorsement of calling the listed operations concurrently.
 
 | Binding source | Calls | Covered operations |
 | --- | ---: | --- |
-| `bindings/arrow_zerocopy.cpp` | 16 | Arrow import/export, including experimental zero-copy paths |
+| `bindings/arrow_zerocopy.cpp` | 2 | Arrow import/export, including experimental zero-copy paths (one shared site for export and one for import) |
 | `bindings/bind_experiment.cpp` | 2 | `MSExperiment.sortSpectra()` and `sortChromatograms()` |
 | `bindings/bind_format.cpp` | 36 | OMS and bedRMod file I/O; `ThermoRawFile.load()`/`transform()` and `OnDiscThermoRawExperiment` access (only in builds with Thermo RAW support); `SciexWiffFile.load()`/`transform()` (only in builds with SCIEX .wiff support); `BrukerTimsFile.transform()` and `BrukerTimsImagingFile.load()` (only in builds with opentims support); `S3InputSource.finalize()`; FileHandler, imzML, and indexed mzML load/store/validation operations |
 | `bindings/bind_ml.cpp` | 4 | PeptDeep prediction: `PeptDeepMS2Inference.predictSpectra()`/`predictMS2()`, `PeptDeepRTInference.predictRT()` and `PeptDeepCCSInference.predictCCS()` (only in builds with ONNX Runtime) |
@@ -33,7 +33,7 @@ The current bindings contain 94 GIL-releasing sites: 88 `nb::gil_scoped_release`
 
 When adding a GIL-releasing binding, document any API-specific concurrency guarantee in the binding's docstring and update this inventory. Do not infer a thread-safety guarantee merely because the GIL is released.
 
-`S3InputSource.finalize()` shuts down S3 access for the whole process: once it has shut down the S3 access that OpenMS set up with its first S3 URI, no S3 URI can be opened anymore, by any thread or object (it does nothing if no S3 URI was opened yet). pyOpenMS calls it when Python exits, so there is normally no need to call it.
+`S3InputSource.finalize()` shuts down Arrow's S3 runtime for the whole process, but only if OpenMS initialized it (which it does on the first attempt to open an S3 URI, also when that open then fails). After that, OpenMS can open no S3 URI anymore, from any thread or object, and other users of the same Arrow runtime lose S3 as well. It does nothing if OpenMS has not initialized S3, e.g. when another library initialized the runtime, which then stays active. pyOpenMS calls it when Python exits, so there is normally no need to call it.
 
 ## Avoiding OpenMP oversubscription
 - Many OpenMS algorithms are internally OpenMP-parallelized, invisible from Python.
