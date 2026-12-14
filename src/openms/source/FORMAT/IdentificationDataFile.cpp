@@ -676,15 +676,16 @@ namespace
     std::vector<std::optional<ID::Run>> loaded(count);
     std::vector<std::exception_ptr> errors(count);
     std::atomic<Size> next {0};
-    const auto work = [&] {
-      IO::Options local = io;
-      // A reader caches its decoded row group, so each thread opens its own.
-      local.input = std::make_shared<IO::ReadPool>();
+    // A reader caches its decoded row group, so each thread opens its own files.
+    std::vector<IO::Options> local(workers, io);
+    for (auto& options : local)
+      options.input = std::make_shared<IO::ReadPool>();
+    const auto work = [&](Size worker) {
       for (Size i; (i = next++) < count;)
       {
         try
         {
-          loaded[i].emplace(readRun(root, runs[i], local));
+          loaded[i].emplace(readRun(root, runs[i], local[worker]));
         }
         catch (...)
         {
@@ -694,10 +695,20 @@ namespace
       }
     };
     {
-      std::vector<std::jthread> threads;
+      std::vector<std::thread> threads;
+      // Joins the started threads also if starting another one fails (a thread destroyed unjoined terminates).
+      struct Join
+      {
+        std::vector<std::thread>& threads;
+        ~Join()
+        {
+          for (auto& thread : threads)
+            if (thread.joinable()) thread.join();
+        }
+      } join {threads};
       for (Size w = 1; w < workers; ++w)
-        threads.emplace_back(work);
-      work();
+        threads.emplace_back(work, w);
+      work(0);
     }
     // Runs before a failed one were all claimed, so this is the error that a sequential read reports.
     for (const auto& error : errors)
