@@ -10,6 +10,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/Types.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
@@ -389,7 +390,7 @@ double ImzMLSpectrumRules::scanStartTime(const MSSpectrum& s)
   {
     return s.getRT();
   }
-  const DataValue& v = s.getMetaValue("imzml:scan_start_time"); // DataValue::EMPTY if not set
+  const DataValue& v = s.getMetaValue(MSImagingKeys::SCAN_START_TIME); // DataValue::EMPTY if not set
   if (v.valueType() == DataValue::DOUBLE_VALUE || v.valueType() == DataValue::INT_VALUE)
   {
     const double t = static_cast<double>(v);

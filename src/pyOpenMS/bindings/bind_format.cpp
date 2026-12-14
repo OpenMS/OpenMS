@@ -589,14 +589,15 @@ feature-detect at runtime.
 
     // Nested MaldiPixel struct
     nb::class_<OpenMS::BrukerTimsImagingFile::MaldiPixel>(brukertimsimagingfile_class, "MaldiPixel",
-        "One row of the MaldiFrameInfo table (z is not exposed)")
+        "One row of the MaldiFrameInfo table")
         .def(nb::init<>())
         .def_rw("frame_id", &OpenMS::BrukerTimsImagingFile::MaldiPixel::frame_id, "Bruker frame ID (1-based)")
         .def_rw("x", &OpenMS::BrukerTimsImagingFile::MaldiPixel::x, "Raw XIndexPos")
         .def_rw("y", &OpenMS::BrukerTimsImagingFile::MaldiPixel::y, "Raw YIndexPos")
+        .def_rw("z", &OpenMS::BrukerTimsImagingFile::MaldiPixel::z, "Raw ZIndexPos; 1 if the table has no such column")
         .def("__repr__", [](const OpenMS::BrukerTimsImagingFile::MaldiPixel& self) -> std::string {
             std::ostringstream oss;
-            oss << "MaldiPixel(frame_id=" << self.frame_id << ", x=" << self.x << ", y=" << self.y << ")";
+            oss << "MaldiPixel(frame_id=" << self.frame_id << ", x=" << self.x << ", y=" << self.y << ", z=" << self.z << ")";
             return oss.str();
         })
         ;
@@ -1263,7 +1264,7 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
         .def("store", [](OpenMS::ImzMLFile& self, const std::string& filename, const OpenMS::MSExperiment& exp) {
             nb::gil_scoped_release release;
             self.store(filename, exp);
-        }, "filename"_a, "exp"_a, "Store an MSExperiment as imzML (.imzML + .ibd); spectra must carry imzml:x/y MetaValues")
+        }, "filename"_a, "exp"_a, "Store an MSExperiment as imzML (.imzML + .ibd); spectra must carry coordinate_x/y MetaValues")
         .def("store", [](OpenMS::ImzMLFile& self, const std::string& filename, const OpenMS::MSImagingExperiment& exp) {
             nb::gil_scoped_release release;
             self.store(filename, exp);
@@ -1279,7 +1280,7 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
         .def_static("buildImagingGeometry", [](const OpenMS::MSExperiment& exp, OpenMS::MSImagingGeometry& geom) {
             OpenMS::ImzMLFile::buildImagingGeometry(exp, geom);
         }, "exp"_a, "geom"_a,
-           "Build MSImagingGeometry from a loaded imzML MSExperiment (reads imzml:x/y MetaValues). Duplicate pixel coordinates are warned about: only the first spectrum per pixel is mapped into the geometry, while the later duplicates stay in the MSExperiment and remain reachable by index")
+           "Build MSImagingGeometry from a loaded imzML MSExperiment (reads coordinate_x/y MetaValues). Duplicate pixel coordinates are warned about: only the first spectrum per pixel is mapped into the geometry, while the later duplicates stay in the MSExperiment and remain reachable by index")
         .def("load", [](OpenMS::ImzMLFile& self, const std::string& filename, nb::object consumer) {
             NanobindMSDataConsumer wrapper(consumer);
             nb::gil_scoped_release release;

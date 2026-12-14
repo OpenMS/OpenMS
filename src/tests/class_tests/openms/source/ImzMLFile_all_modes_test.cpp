@@ -44,9 +44,9 @@ namespace
     for (Size i = 0; i < exp.getNrSpectra(); ++i)
     {
       const MSSpectrum& s = exp[i];
-      if (s.metaValueExists("imzml:x") && s.metaValueExists("imzml:y")
-          && static_cast<Int>(s.getMetaValue("imzml:x")) == x
-          && static_cast<Int>(s.getMetaValue("imzml:y")) == y)
+      if (s.metaValueExists("coordinate_x") && s.metaValueExists("coordinate_y")
+          && static_cast<Int>(s.getMetaValue("coordinate_x")) == x
+          && static_cast<Int>(s.getMetaValue("coordinate_y")) == y)
       {
         return i;
       }
@@ -74,8 +74,8 @@ START_SECTION(mode 1: full load into MSExperiment)
   if (!exp.empty())
   {
     TEST_EQUAL(exp[0].size() > 0, true)
-    TEST_EQUAL(static_cast<Int>(exp[0].getMetaValue("imzml:x")), 1)
-    TEST_EQUAL(static_cast<Int>(exp[0].getMetaValue("imzml:y")), 1)
+    TEST_EQUAL(static_cast<Int>(exp[0].getMetaValue("coordinate_x")), 1)
+    TEST_EQUAL(static_cast<Int>(exp[0].getMetaValue("coordinate_y")), 1)
   }
 }
 END_SECTION
@@ -231,9 +231,9 @@ START_SECTION(cross-mode consistency: full load vs on-disc vs RAM lookup)
   const Size idx = findSpectrumIndexByImzMLCoord_(exp, px, py);
   const MSSpectrum& ref = exp[idx];
   Int pz = 1;
-  if (ref.metaValueExists("imzml:z"))
+  if (ref.metaValueExists("coordinate_z"))
   {
-    pz = static_cast<Int>(ref.getMetaValue("imzml:z"));
+    pz = static_cast<Int>(ref.getMetaValue("coordinate_z"));
   }
   const Size full_size = ref.size();
   const Size ram_size = imaging.getSpectrum(static_cast<UInt>(px - 1), static_cast<UInt>(py - 1)).size();

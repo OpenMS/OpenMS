@@ -83,10 +83,10 @@ def test_config_field_assignment():
 
 def test_maldi_pixel_fields():
     px = pyopenms.BrukerTimsImagingFile.MaldiPixel()
-    assert (px.frame_id, px.x, px.y) == (0, 0, 0)
+    assert (px.frame_id, px.x, px.y, px.z) == (0, 0, 0, 1)
     px.frame_id, px.x, px.y = 3, 4, 5
     assert (px.frame_id, px.x, px.y) == (3, 4, 5)
-    assert repr(px) == "MaldiPixel(frame_id=3, x=4, y=5)"
+    assert repr(px) == "MaldiPixel(frame_id=3, x=4, y=5, z=1)"
 
 
 def test_is_imaging_dataset(tmp_path):
@@ -118,9 +118,9 @@ def test_read_maldi_frame_info(tmp_path):
     rows = pyopenms.BrukerTimsImagingFile.readMaldiFrameInfo(d)
     assert [(r.frame_id, r.x, r.y) for r in rows] == [(10, 10, 5), (11, 11, 5), (12, 10, 6), (13, 11, 6)]
 
-    # a ZIndexPos column is ignored by the 2D reader
+    # a ZIndexPos column is read: z is the value of the column (0 here), not the default 1
     d_z = _make_fake_d(tmp_path, "withz", "Imaging", [(1, 3, 4, 0), (2, 3, 5, 0)], with_z_column=True)
-    assert [(r.x, r.y) for r in pyopenms.BrukerTimsImagingFile.readMaldiFrameInfo(d_z)] == [(3, 4), (3, 5)]
+    assert [(r.x, r.y, r.z) for r in pyopenms.BrukerTimsImagingFile.readMaldiFrameInfo(d_z)] == [(3, 4, 0), (3, 5, 0)]
 
     d_empty = _make_fake_d(tmp_path, "empty", "Imaging", [])
     with pytest.raises(Exception):

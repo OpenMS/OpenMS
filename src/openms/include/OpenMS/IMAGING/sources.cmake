@@ -7,6 +7,7 @@ IonImage.h
 IonImageExtraction.h
 MSImagingGeometry.h
 MSImagingExperiment.h
+MSImagingKeys.h
 MSImagingRegion.h
 )
 

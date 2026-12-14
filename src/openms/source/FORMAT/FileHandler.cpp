@@ -1497,7 +1497,7 @@ namespace OpenMS
       {
         // imzML is a mass spectrometry imaging format; FileHandler does not store it from a
         // flat MSExperiment. Use ImzMLFile::store with an MSImagingExperiment (geometry-driven),
-        // or ImzMLFile::store(MSExperiment) directly if the spectra already carry imzml:x/y.
+        // or ImzMLFile::store(MSExperiment) directly if the spectra already carry coordinate_x/y.
         throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
           "imzML is a mass spectrometry imaging format; store it via ImzMLFile from an MSImagingExperiment");
       }

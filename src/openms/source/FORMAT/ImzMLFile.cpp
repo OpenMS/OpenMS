@@ -17,6 +17,7 @@
 #include <OpenMS/FORMAT/HANDLERS/XMLHandler.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
 
@@ -205,7 +206,7 @@ void ImzMLFile::load(const std::string& filename, MSImagingExperiment& exp)
   loadImpl_(filename, nullptr, ms_exp, &meta, &index, false);
 
   // Build the geometry directly from the parsed per-spectrum index (the source of truth),
-  // not by reading imzml:x/y MetaValues back off the spectra. index[i] corresponds to
+  // not by reading coordinate_x/y MetaValues back off the spectra. index[i] corresponds to
   // spectrum i in ms_exp (both driven by the same delivery order).
   MSImagingGeometry geom;
   buildImagingGeometry(index, meta, geom);
@@ -245,13 +246,13 @@ void ImzMLFile::buildImagingGeometry(const MSExperiment& exp, MSImagingGeometry&
   for (Size i = 0; i < n_spectra; ++i)
   {
     const MSSpectrum& spec = exp[i];
-    if (!spec.metaValueExists("imzml:x") || !spec.metaValueExists("imzml:y"))
+    if (!spec.metaValueExists(MSImagingKeys::COORDINATE_X) || !spec.metaValueExists(MSImagingKeys::COORDINATE_Y))
     {
       continue;
     }
 
-    const Int x_imz = spec.getMetaValue("imzml:x");
-    const Int y_imz = spec.getMetaValue("imzml:y");
+    const Int x_imz = spec.getMetaValue(MSImagingKeys::COORDINATE_X);
+    const Int y_imz = spec.getMetaValue(MSImagingKeys::COORDINATE_Y);
     if (x_imz < 1 || y_imz < 1)
     {
       // imzML coordinates are 1-based; a <1 value is non-conformant. Warn and skip the
@@ -263,9 +264,9 @@ void ImzMLFile::buildImagingGeometry(const MSExperiment& exp, MSImagingGeometry&
     }
 
     Int z_imz = 1;
-    if (spec.metaValueExists("imzml:z"))
+    if (spec.metaValueExists(MSImagingKeys::COORDINATE_Z))
     {
-      z_imz = spec.getMetaValue("imzml:z");
+      z_imz = spec.getMetaValue(MSImagingKeys::COORDINATE_Z);
     }
     if (z_imz != 1)
     {
@@ -310,8 +311,8 @@ void ImzMLFile::buildImagingGeometry(const MSExperiment& exp, MSImagingGeometry&
       }
       const MSSpectrum& d = exp[duplicate_spectra[k]];
       indices += StringUtils::toStr(duplicate_spectra[k])
-                 + " (x=" + d.getMetaValue("imzml:x").toString()
-                 + ",y=" + d.getMetaValue("imzml:y").toString() + ")";
+                 + " (x=" + d.getMetaValue(MSImagingKeys::COORDINATE_X).toString()
+                 + ",y=" + d.getMetaValue(MSImagingKeys::COORDINATE_Y).toString() + ")";
     }
     if (listed < duplicate_count)
     {
@@ -360,7 +361,7 @@ void ImzMLFile::buildImagingGeometry(const std::vector<ImzMLSpectrumIndex>& inde
                                      MSImagingGeometry& geom)
 {
   // Source-of-truth geometry builder: coordinates come straight from the parsed index
-  // (1-based imzML), not from imzml:x/y MetaValues. Shared by ImzMLFile::load(MSImagingExperiment&)
+  // (1-based imzML), not from coordinate_x/y MetaValues. Shared by ImzMLFile::load(MSImagingExperiment&)
   // and OnDiscImzMLExperiment so the in-memory and on-disc paths cannot diverge.
   geom.clear();
 
@@ -490,7 +491,8 @@ void ImzMLFile::store(const std::string& filename, const MSImagingExperiment& ex
 {
   // Geometry-driven store: the MSImagingGeometry is the source of truth for pixel
   // coordinates and grid dimensions, so this works for any MSImagingExperiment — including
-  // ones built without imzml:x/y MetaValues (e.g. from BrukerTimsImagingFile). We synthesize
+  // ones built without coordinate_x/y MetaValues (e.g. an experiment built by hand, whose spectra
+  // carry no coordinate keys). We synthesize
   // those MetaValues from the geometry onto a copy of the experiment and reuse the writer.
   const MSImagingGeometry& geom = exp.getGeometry();
   MSExperiment out = exp.getMSExperiment();
@@ -504,11 +506,11 @@ void ImzMLFile::store(const std::string& filename, const MSImagingExperiment& ex
         OpenMS::StringConversions::toString(px.spectrum_index));
     }
     MSSpectrum& s = out[px.spectrum_index];
-    s.setMetaValue("imzml:x", static_cast<Int>(px.x) + 1); // 0-based geometry -> 1-based imzML
-    s.setMetaValue("imzml:y", static_cast<Int>(px.y) + 1);
-    if (!s.metaValueExists("imzml:z"))
+    s.setMetaValue(MSImagingKeys::COORDINATE_X, static_cast<Int>(px.x) + 1); // 0-based geometry -> 1-based imzML
+    s.setMetaValue(MSImagingKeys::COORDINATE_Y, static_cast<Int>(px.y) + 1);
+    if (!s.metaValueExists(MSImagingKeys::COORDINATE_Z))
     {
-      s.setMetaValue("imzml:z", 1);
+      s.setMetaValue(MSImagingKeys::COORDINATE_Z, 1);
     }
   }
 

@@ -52,9 +52,9 @@ namespace
   {
     MSSpectrum spec;
     spec.push_back(Peak1D(mz, intensity));
-    spec.setMetaValue("imzml:x", x);
-    spec.setMetaValue("imzml:y", y);
-    spec.setMetaValue("imzml:z", 1);
+    spec.setMetaValue("coordinate_x", x);
+    spec.setMetaValue("coordinate_y", y);
+    spec.setMetaValue("coordinate_z", 1);
     return spec;
   }
 
@@ -378,11 +378,11 @@ START_SECTION(void load(const std::string& filename, MSExperiment& exp))
   if (!exp.empty())
   {
     TEST_EQUAL(exp[0].size() > 0, true)
-
-    if (exp[0].metaValueExists("imzml:x"))
+    TEST_TRUE(exp[0].metaValueExists("coordinate_x") && exp[0].metaValueExists("coordinate_y"))
+    if (exp[0].metaValueExists("coordinate_x"))
     {
-      TEST_EQUAL(exp[0].getMetaValue("imzml:x"), 1)
-      TEST_EQUAL(exp[0].getMetaValue("imzml:y"), 1)
+      TEST_EQUAL(exp[0].getMetaValue("coordinate_x"), 1)
+      TEST_EQUAL(exp[0].getMetaValue("coordinate_y"), 1)
     }
   }
 }
@@ -636,10 +636,10 @@ START_SECTION(dataset metadata mirrored on MSExperiment after load)
     checkMatchesIndexMeta_(exp, meta);
     TEST_EQUAL(index.size(), exp.getNrSpectra())
 
-    TEST_EQUAL(exp[0].metaValueExists("imzml:x"), true)
-    TEST_EQUAL(exp[0].getMetaValue("imzml:x"), 1)
-    TEST_EQUAL(exp[0].getMetaValue("imzml:y"), 1)
-    TEST_EQUAL(exp[0].getMetaValue("imzml:z"), 1)
+    TEST_EQUAL(exp[0].metaValueExists("coordinate_x"), true)
+    TEST_EQUAL(exp[0].getMetaValue("coordinate_x"), 1)
+    TEST_EQUAL(exp[0].getMetaValue("coordinate_y"), 1)
+    TEST_EQUAL(exp[0].getMetaValue("coordinate_z"), 1)
     TEST_REAL_SIMILAR(exp[0][0].getMZ(), 100.0)
   }
 
@@ -666,8 +666,8 @@ START_SECTION(dataset metadata mirrored on MSExperiment after load)
     checkMatchesIndexMeta_(exp, meta);
     TEST_EQUAL(index.size(), exp.getNrSpectra())
 
-    TEST_EQUAL(exp[0].getMetaValue("imzml:x"), 1)
-    TEST_EQUAL(exp[0].getMetaValue("imzml:y"), 1)
+    TEST_EQUAL(exp[0].getMetaValue("coordinate_x"), 1)
+    TEST_EQUAL(exp[0].getMetaValue("coordinate_y"), 1)
     TEST_REAL_SIMILAR(exp[0][0].getMZ(), 100.083336)
   }
 }
@@ -777,8 +777,8 @@ END_SECTION
 
 START_SECTION(void store(const std::string& filename, const MSImagingExperiment& exp))
 {
-  // Geometry-driven store: build an MSImagingExperiment whose spectra carry NO imzml:x/y
-  // MetaValues (as the BrukerTimsImagingFile path produces) — only the geometry holds the
+  // Geometry-driven store: build an MSImagingExperiment whose spectra carry NO coordinate_x/y
+  // MetaValues (an experiment built by hand, as here) — only the geometry holds the
   // coordinates — and verify store derives them from the geometry and they round-trip.
   MSExperiment ms;
   for (int i = 0; i < 4; ++i)
@@ -790,7 +790,7 @@ START_SECTION(void store(const std::string& filename, const MSImagingExperiment&
     s.push_back(p);
     ms.addSpectrum(s);
   }
-  TEST_EQUAL(ms[0].metaValueExists("imzml:x"), false) // no per-spectrum coordinates anywhere
+  TEST_EQUAL(ms[0].metaValueExists("coordinate_x"), false) // no per-spectrum coordinates anywhere
 
   MSImagingGeometry geom;
   geom.setDimensions(2, 2);
@@ -806,7 +806,7 @@ START_SECTION(void store(const std::string& filename, const MSImagingExperiment&
 
   std::string tmp_imzml;
   NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
-  ImzMLFile().store(tmp_imzml, img); // must NOT throw despite missing imzml:x/y MetaValues
+  ImzMLFile().store(tmp_imzml, img); // must NOT throw despite missing coordinate_x/y MetaValues
 
   // rewrite the stored file with the unit of one pixel size cvParam replaced (both are written in nanometer)
   std::string stored;
@@ -1129,10 +1129,10 @@ START_SECTION(void store tolerates duplicate pixel coordinates by default)
   for (Size i = 0; i < 2; ++i)
   {
     const MSSpectrum& s = img2.getMSExperiment()[i];
-    TEST_EQUAL(s.metaValueExists("imzml:x"), true)
-    TEST_EQUAL(s.metaValueExists("imzml:y"), true)
-    TEST_EQUAL((Int)s.getMetaValue("imzml:x"), 1)
-    TEST_EQUAL((Int)s.getMetaValue("imzml:y"), 1)
+    TEST_EQUAL(s.metaValueExists("coordinate_x"), true)
+    TEST_EQUAL(s.metaValueExists("coordinate_y"), true)
+    TEST_EQUAL((Int)s.getMetaValue("coordinate_x"), 1)
+    TEST_EQUAL((Int)s.getMetaValue("coordinate_y"), 1)
   }
 
   // NEW_TMP_FILE_EXT only tracks the .imzML, so drop both companion .ibd files.
@@ -1424,7 +1424,7 @@ START_SECTION(void store metadata round-trip)
   original.setInstrument(inst);
   if (!original.empty())
   {
-    original[0].setMetaValue("imzml:scan_start_time", 12.34);
+    original[0].setMetaValue("scan_start_time", 12.34);
     original[0].setMSLevel(1);
   }
 
@@ -1443,9 +1443,9 @@ START_SECTION(void store metadata round-trip)
   TEST_REAL_SIMILAR(static_cast<double>(reloaded.getMetaValue("imzml:max_dim_y")), 300.0)
   if (!reloaded.empty())
   {
-    // the stored scan start time comes back as imzml:scan_start_time, RT stays unset
+    // the stored scan start time comes back as scan_start_time, RT stays unset
     TEST_REAL_SIMILAR(reloaded[0].getRT(), -1.0)
-    TEST_REAL_SIMILAR(static_cast<double>(reloaded[0].getMetaValue("imzml:scan_start_time")), 12.34)
+    TEST_REAL_SIMILAR(static_cast<double>(reloaded[0].getMetaValue("scan_start_time")), 12.34)
     TEST_EQUAL(reloaded[0].getMSLevel(), 1)
   }
 }
@@ -1534,9 +1534,9 @@ END_SECTION
 START_SECTION(void load sorts external peaks when getSortSpectraByMZ is true)
 {
   MSSpectrum s{{131.0, 1310.0f}, {121.0, 1210.0f}};
-  s.setMetaValue("imzml:x", 1);
-  s.setMetaValue("imzml:y", 1);
-  s.setMetaValue("imzml:z", 1);
+  s.setMetaValue("coordinate_x", 1);
+  s.setMetaValue("coordinate_y", 1);
+  s.setMetaValue("coordinate_z", 1);
   MSSpectrum::FloatDataArray im;
   im.setName("mean inverse reduced ion mobility array");
   im.push_back(1.31f);
@@ -2023,10 +2023,10 @@ START_SECTION([EXTRA] in-memory and on-disc and metadata-only loads give the sam
     }
     original.addSpectrum(s);
   }
-  original[0].setMetaValue("imzml:scan_start_time", 12.34);
-  original[1].setMetaValue("imzml:scan_start_time", 13.5);
+  original[0].setMetaValue("scan_start_time", 12.34);
+  original[1].setMetaValue("scan_start_time", 13.5);
   original[1].setRT(99.0); // an RT the caller sets is written and wins over the MetaValue
-  original[3].setMetaValue("imzml:scan_start_time", -0.5); // negative: no time, not written
+  original[3].setMetaValue("scan_start_time", -0.5); // negative: no time, not written
   original.setMetaValue("imzml:imaging_mode", "processed");
 
   std::string tmp_imzml;
@@ -2077,10 +2077,10 @@ START_SECTION([EXTRA] in-memory and on-disc and metadata-only loads give the sam
   {
     TEST_REAL_SIMILAR(ram[i].getRT(), -1.0)
   }
-  TEST_REAL_SIMILAR(static_cast<double>(ram[0].getMetaValue("imzml:scan_start_time")), 12.34)
-  TEST_REAL_SIMILAR(static_cast<double>(ram[1].getMetaValue("imzml:scan_start_time")), 99.0)
-  TEST_FALSE(ram[2].metaValueExists("imzml:scan_start_time"))
-  TEST_FALSE(ram[3].metaValueExists("imzml:scan_start_time")) // the negative placeholder is no time
+  TEST_REAL_SIMILAR(static_cast<double>(ram[0].getMetaValue("scan_start_time")), 12.34)
+  TEST_REAL_SIMILAR(static_cast<double>(ram[1].getMetaValue("scan_start_time")), 99.0)
+  TEST_FALSE(ram[2].metaValueExists("scan_start_time"))
+  TEST_FALSE(ram[3].metaValueExists("scan_start_time")) // the negative placeholder is no time
   TEST_EQUAL(ram[0].getMetaValue("mz_array_note"), "calibrated")
   TEST_REAL_SIMILAR(static_cast<double>(ram[0].getMetaValue("total ion current")), 30.0)
   TEST_TRUE(ram[1].containsIMData())
@@ -2201,33 +2201,33 @@ START_SECTION([EXTRA] in-memory and on-disc and metadata-only loads give the sam
   rt_file.store(tmp_rt, ram);
   MSExperiment rt_kept = loadImzMLExperiment_(tmp_rt);
   TEST_EQUAL(rt_kept.getNrSpectra(), 3)
-  TEST_REAL_SIMILAR(static_cast<double>(rt_kept[0].getMetaValue("imzml:scan_start_time")), 12.34)
-  TEST_FALSE(rt_kept[1].metaValueExists("imzml:scan_start_time"))
-  TEST_FALSE(rt_kept[2].metaValueExists("imzml:scan_start_time"))
+  TEST_REAL_SIMILAR(static_cast<double>(rt_kept[0].getMetaValue("scan_start_time")), 12.34)
+  TEST_FALSE(rt_kept[1].metaValueExists("scan_start_time"))
+  TEST_FALSE(rt_kept[2].metaValueExists("scan_start_time"))
   remove(tmp_rt.c_str());
   remove(ibdPathFor_(tmp_rt).c_str());
 
-  // a non-numeric imzml:scan_start_time counts as no time instead of making store throw
+  // a non-numeric scan_start_time counts as no time instead of making store throw
   MSExperiment string_time = ram;
-  string_time[0].setMetaValue("imzml:scan_start_time", "12.3");
+  string_time[0].setMetaValue("scan_start_time", "12.3");
   std::string tmp_str;
   NEW_TMP_FILE_EXT(tmp_str, ".imzML");
   ImzMLFile().store(tmp_str, string_time);
   MSExperiment string_time_loaded = loadImzMLExperiment_(tmp_str);
   TEST_EQUAL(string_time_loaded.getNrSpectra(), 4)
-  TEST_FALSE(string_time_loaded[0].metaValueExists("imzml:scan_start_time"))
+  TEST_FALSE(string_time_loaded[0].metaValueExists("scan_start_time"))
   remove(tmp_str.c_str());
   remove(ibdPathFor_(tmp_str).c_str());
 
-  // a non-finite imzml:scan_start_time counts as no time instead of writing 'inf'
+  // a non-finite scan_start_time counts as no time instead of writing 'inf'
   MSExperiment inf_time = ram;
-  inf_time[0].setMetaValue("imzml:scan_start_time", std::numeric_limits<double>::infinity());
+  inf_time[0].setMetaValue("scan_start_time", std::numeric_limits<double>::infinity());
   std::string tmp_inf;
   NEW_TMP_FILE_EXT(tmp_inf, ".imzML");
   ImzMLFile().store(tmp_inf, inf_time);
   MSExperiment inf_time_loaded = loadImzMLExperiment_(tmp_inf);
   TEST_EQUAL(inf_time_loaded.getNrSpectra(), 4)
-  TEST_FALSE(inf_time_loaded[0].metaValueExists("imzml:scan_start_time"))
+  TEST_FALSE(inf_time_loaded[0].metaValueExists("scan_start_time"))
   remove(tmp_inf.c_str());
   remove(ibdPathFor_(tmp_inf).c_str());
 
@@ -2244,8 +2244,21 @@ START_SECTION([EXTRA] in-memory and on-disc and metadata-only loads give the sam
   TEST_REAL_SIMILAR(mzml[3].getRT(), -1.0)
   for (Size i = 0; i < mzml.getNrSpectra(); ++i)
   { // written as MS:1000016 only, not also as a userParam
-    TEST_FALSE(mzml[i].metaValueExists("imzml:scan_start_time"))
+    TEST_FALSE(mzml[i].metaValueExists("scan_start_time"))
   }
+  // a spectrum with an RT keeps a userParam scan_start_time (e.g. from another tool)
+  MSExperiment with_rt;
+  with_rt.addSpectrum(ram[0]);
+  with_rt[0].setRT(5.0);
+  with_rt[0].setMetaValue("scan_start_time", 7.0);
+  std::string tmp_mzml_rt;
+  NEW_TMP_FILE_EXT(tmp_mzml_rt, ".mzML");
+  MzMLFile().store(tmp_mzml_rt, with_rt);
+  MSExperiment with_rt_loaded;
+  MzMLFile().load(tmp_mzml_rt, with_rt_loaded);
+  TEST_REAL_SIMILAR(with_rt_loaded[0].getRT(), 5.0)
+  TEST_REAL_SIMILAR(static_cast<double>(with_rt_loaded[0].getMetaValue("scan_start_time")), 7.0)
+  remove(tmp_mzml_rt.c_str());
   remove(tmp_mzml.c_str());
 
   // metadata only does not need the .ibd

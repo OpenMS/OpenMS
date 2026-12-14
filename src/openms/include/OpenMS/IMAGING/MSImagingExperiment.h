@@ -28,9 +28,14 @@ namespace OpenMS
 
   Acquisition time: spectra are pixels, not chromatographic scans, so their RT is -1.
   A pixel's acquisition (scan start) time, if known, is the spectrum MetaValue
-  @p imzml:scan_start_time in seconds. ImzMLFile and BrukerTimsImagingFile load it
+  @p scan_start_time in seconds. ImzMLFile and BrukerTimsImagingFile load it
   this way; ImzMLFile::store and MzMLFile::store write it as @c scan start time
   (see ImzMLSpectrumRules::scanStartTime).
+
+  Coordinates: ImzMLFile and BrukerTimsImagingFile write each spectrum's file
+  coordinates as the spectrum MetaValues @p coordinate_x, @p coordinate_y and
+  @p coordinate_z. A Bruker spectrum whose frame has no MaldiFrameInfo row gets no
+  coordinate keys and no pixel. The key names are defined in MSImagingKeys.h (namespace MSImagingKeys).
 */
 class OPENMS_DLLAPI MSImagingExperiment final
 {
