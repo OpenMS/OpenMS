@@ -138,6 +138,14 @@ namespace OpenMS
              && spectrum.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM;
     }
 
+    /// Remove the peaks and data arrays of @p spectrum, keep its metadata, and give the peaks' memory back
+    /// (clear(false) keeps the capacity, so a loaded experiment would still hold every skipped spectrum's peaks)
+    void dropPeaks(MSSpectrum& spectrum)
+    {
+      spectrum.clear(false);
+      spectrum.shrink_to_fit();
+    }
+
     /// Apply the peak-level filters of @p options to @p spectrum: the m/z and intensity ranges, and
     /// metadata-only, fill-data off or a skipped MS level, which leave the spectrum without peaks.
     void applyPeakOptions(const PeakFileOptions& options, MSSpectrum& spectrum)
@@ -145,7 +153,7 @@ namespace OpenMS
       filterPeaks(options, spectrum);
       if (options.getMetadataOnly() || ! options.getFillData() || skipsPeaks(options, spectrum))
       {
-        spectrum.clear(false); // clear the peaks and data arrays, keep the metadata
+        dropPeaks(spectrum);
       }
     }
 
@@ -337,7 +345,7 @@ namespace OpenMS
       void consumeSpectrum(SpectrumType& spectrum) override
       {
         if (filter_ && ! filter_(spectrum)) { return; }
-        if (skipsPeaks(options_, spectrum)) { spectrum.clear(false); }
+        if (skipsPeaks(options_, spectrum)) { dropPeaks(spectrum); }
         next_->consumeSpectrum(spectrum);
       }
       void consumeChromatogram(ChromatogramType& chromatogram) override { next_->consumeChromatogram(chromatogram); }
@@ -1110,7 +1118,7 @@ namespace OpenMS
         // The ion mobility range applies to the spectra, so also to the SRM spectra before they become chromatograms
         if (options_.hasIMRange())
         {
-          filterSpectra(exp, [this](MSSpectrum& s) { if (! applyIMRange(options_, s)) { return false; } if (skipsPeaks(options_, s)) { s.clear(false); } return true; });
+          filterSpectra(exp, [this](MSSpectrum& s) { if (! applyIMRange(options_, s)) { return false; } if (skipsPeaks(options_, s)) { dropPeaks(s); } return true; });
         }
         ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
       }
@@ -1240,7 +1248,7 @@ namespace OpenMS
     {
       for (MSSpectrum& s : exp.getSpectra())
       {
-        if (skipsPeaks(options_, s)) { s.clear(false); }
+        if (skipsPeaks(options_, s)) { dropPeaks(s); }
       }
       exp.updateRanges();
     }
