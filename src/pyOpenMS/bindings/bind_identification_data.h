@@ -803,7 +803,8 @@ inline void bind(nb::module_& m)
   // --- IdentificationDataFile.Writer ---
   nb::class_<File::Writer>(file, "Writer",
                            "Write a native bundle record by record: beginRun(run) with a run without identifications, add(query, "
-                           "matches) per query (the records of scan()), endRun(), close(). Used in a with statement, a normal exit "
+                           "matches) per query (the records of scan(), with non-decreasing source_id within a run), endRun(), "
+                           "close(). Used in a with statement, a normal exit "
                            "closes and publishes the bundle; after an exception nothing is published.")
     .def(nb::init<const std::string&, const std::vector<ID::ScoreDefinition>&, const File::Options&>(), nb::arg("path"), nb::arg("scores"),
          nb::arg("options") = File::Options {})

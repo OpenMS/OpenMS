@@ -1085,6 +1085,8 @@ struct File::Writer::Impl
     std::unique_ptr<RunTables> tables;
     std::vector<std::pair<QueryRecord, std::vector<MatchRecord>>> buffer;
     std::vector<UInt64> query_ids, match_ids;
+    /// Source of the last query; a bundle stores the queries of a run in the order of their sources.
+    UInt32 last_source = 0;
     bool ended = false;
   };
 
@@ -1156,6 +1158,9 @@ struct File::Writer::Impl
     if (! run) invalid("No run is open; call beginRun() first");
     const auto& shell = run->shell;
     if (query.source_id >= shell.getSources().size()) invalid("Query refers to an unknown source of its run");
+    if (query.source_id < run->last_source)
+      invalid("Queries of a run must be added in the order of their sources (source " + std::to_string(query.source_id) + " after source "
+              + std::to_string(run->last_source) + ")");
     shell.checkIdentification(ID::QueryId {query.query_id}, query.data);
     bool selected = ! query.selected_match_id;
     for (const auto& match : matches)
@@ -1165,6 +1170,7 @@ struct File::Writer::Impl
       selected = selected || *query.selected_match_id == match.match_id;
     }
     if (! selected) invalid("Selected match does not belong to its query");
+    run->last_source = query.source_id;
     run->query_ids.push_back(query.query_id);
     for (const auto& match : matches)
       run->match_ids.push_back(match.match_id);

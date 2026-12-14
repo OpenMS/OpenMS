@@ -1024,9 +1024,9 @@ START_SECTION(([EXTRA] Writer: invalid records and runs are rejected and leave n
   };
   std::string path;
   NEW_TMP_FILE(path)
-  const auto rejected = [&](const std::function<void(Native::Writer&)>& steps) {
+  const auto rejected = [&](const std::function<void(Native::Writer&)>& steps, const Native::Options& options = Native::Options {}) {
     {
-      Native::Writer writer(path, scores);
+      Native::Writer writer(path, scores, options);
       TEST_EXCEPTION(Exception::InvalidValue, steps(writer))
       // After an error the writer accepts nothing more.
       TEST_EXCEPTION(Exception::InvalidValue, writer.close())
@@ -1068,6 +1068,32 @@ START_SECTION(([EXTRA] Writer: invalid records and runs are rejected and leave n
     w.add(query(2), {match(1, 2)});
     w.endRun(); // duplicate match ID
   });
+  // A bundle stores the queries of a run in the order of their sources, so a source after a later one is rejected:
+  // while the first row group is buffered, and after the layout is chosen.
+  auto two_sources = shell;
+  ID::SourceFile second;
+  second.identifier = "second-source";
+  two_sources.addSource(second);
+  const auto decreasing = [&](Native::Writer& w) {
+    w.beginRun(two_sources);
+    auto q = query(1);
+    q.source_id = 1;
+    w.add(q, {match(1, 1)});
+    w.add(query(2), {match(2, 2)}); // source 0 after source 1
+  };
+  Native::Options streaming;
+  streaming.row_group_rows = 1; // the layout is chosen with the first query
+  rejected(decreasing);
+  rejected(decreasing, streaming);
+  // Nor does it replace an existing bundle.
+  Native::store(path, fixture.data);
+  {
+    streaming.replace_existing = true;
+    Native::Writer writer(path, scores, streaming);
+    TEST_EXCEPTION(Exception::InvalidValue, decreasing(writer))
+  }
+  TEST_EQUAL(Native::loadRun(path, "search-one").getNumberOfIdentifications(), fixture.data.getRun("search-one").getNumberOfIdentifications())
+  fs::remove_all(path);
   // Destroyed before close(): no bundle.
   {
     Native::Writer writer(path, scores);
