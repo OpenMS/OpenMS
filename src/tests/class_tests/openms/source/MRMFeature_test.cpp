@@ -100,6 +100,14 @@ START_SECTION (Feature & getFeature(std::string key))
   mrmfeature.addFeature(f1, "chromatogram1");
   mrmfeature.addFeature(f1, "chromatogram2");
   TEST_EQUAL(mrmfeature.getFeature("chromatogram1").getMetaValue("dummy"), 1)
+
+  // an unknown key throws and is not added (#11164: it returned the first feature and inserted the key)
+  TEST_EXCEPTION(std::out_of_range, mrmfeature.getFeature("unknown"))
+  const MRMFeature& const_mrmfeature = mrmfeature;
+  TEST_EXCEPTION(std::out_of_range, const_mrmfeature.getFeature("unknown"))
+  std::vector<std::string> ids;
+  mrmfeature.getFeatureIDs(ids);
+  TEST_EQUAL(ids.size(), 2)
 }
 END_SECTION
 
@@ -205,6 +213,14 @@ START_SECTION (Feature & getPrecursorFeature(std::string key))
   mrmfeature.addPrecursorFeature(f1, "chromatogram1");
   mrmfeature.addPrecursorFeature(f1, "chromatogram2");
   TEST_EQUAL(mrmfeature.getPrecursorFeature("chromatogram1").getMetaValue("dummy"), 1)
+
+  // an unknown key throws and is not added (#11164: it returned the first feature and inserted the key)
+  TEST_EXCEPTION(std::out_of_range, mrmfeature.getPrecursorFeature("unknown"))
+  const MRMFeature& const_mrmfeature = mrmfeature;
+  TEST_EXCEPTION(std::out_of_range, const_mrmfeature.getPrecursorFeature("unknown"))
+  std::vector<std::string> ids;
+  mrmfeature.getPrecursorFeatureIDs(ids);
+  TEST_EQUAL(ids.size(), 2)
 }
 END_SECTION
 
