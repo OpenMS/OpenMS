@@ -45,7 +45,7 @@ namespace OpenMS::OpenDIA::SurveyModel
     return e;
   }
 
-  std::vector<float> stage2Features(const AnalysisLibrary& lib, std::uint32_t pi, const SearchCandidate& s1, const SearchCandidate& s2,
+  std::vector<float> stage2Features(const AnalysisLibrary& lib, std::uint32_t pi, const SearchPeak& s1, const SearchCandidate& s2,
                                     double rt_tolerance_s, double pair_mass)
   {
     const PeakEvidence e = peakEvidence(lib, pi, s2);

@@ -22,11 +22,13 @@ def to_arrow(self, columns=None):
 
     The columns are ``match_id``, ``query_id``, the molecule (``representation``, ``encoding``, ``charge``,
     ``calculated_mz``, ``target_decoy``, ``name``, ``formula``, ``identifiers``, ``adduct``),
-    ``sequence_evidence``, ``peak_annotations``, ``metadata``, one ``score_<name>`` column per score
-    definition (missing values are null), and ``run_uuid`` (dictionary-encoded). Runs follow each other,
-    and the matches of a run follow their queries.
+    ``sequence_evidence``, ``peak_annotations``, ``metadata``, one ``meta_<name>`` column per frequent
+    metadata value (a string, integer or float that at least a tenth of the matches have), one
+    ``score_<name>`` column per score definition (missing values are null), and ``run_uuid``
+    (dictionary-encoded). Runs follow each other, and the matches of a run follow their queries.
 
     The schema metadata describes the table as JSON: ``openms:score_definitions``,
+    ``openms:metadata_columns`` (name, type and unit of the ``meta_`` columns),
     ``openms:metadata_descriptors`` (which the ``metadata`` column refers to by index),
     ``openms:primary_score`` (index or null) and ``openms:revisions`` (run UUID -> ``Run.getRevision()``).
 

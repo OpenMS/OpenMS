@@ -62,8 +62,9 @@ tables instead of idXML, featureXML and consensusXML. Such a *bundle* is a direc
 | `.consensusparquet` | consensusXML | `consensus_features.parquet` and the same identification tables as `.featureparquet` |
 
 Any Parquet reader can load these tables without OpenMS, for example pandas or pyarrow in Python, the arrow package
-in R, or DuckDB. Every row of the `.idparquet` tables names its run (`run_uuid`), and the score columns of
-`matches.parquet` are named after their scores (`score_q_value`, `score_posterior_error_probability`, ...).
+in R, or DuckDB. Every row of the `.idparquet` tables names its run (`run_uuid`), the score columns of
+`matches.parquet` are named after their scores (`score_q_value`, `score_posterior_error_probability`, ...), and
+frequent metadata values of queries and matches have typed columns named after them (`meta_isotope_error`, ...).
 In pyOpenMS, `IdentificationDataFile.psm_table()` returns one row per candidate with the columns of the spectrum it
 belongs to.
 

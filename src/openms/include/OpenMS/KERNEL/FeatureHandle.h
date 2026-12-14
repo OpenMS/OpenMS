@@ -121,11 +121,11 @@ public:
 protected:
 
     /// Index of the element's container
-    UInt64 map_index_;
+    UInt64 map_index_ = 0;
     /// Charge of the feature
-    Int charge_;
+    Int charge_ = 0;
     /// Width of the feature (FWHM)
-    float width_;
+    float width_ = 0;
   };
 
   /**
@@ -148,7 +148,6 @@ private:
   inline FeatureHandle::FeatureHandleMutable_& FeatureHandle::asMutable() const
   {
     // the const cast is to remove constness, but note that FeatureHandleMutable_ lacks some mutators
-    // TODO use const_cast
     return static_cast<FeatureHandleMutable_&>(const_cast<FeatureHandle&>(*this));
   }
 
@@ -176,9 +175,7 @@ namespace std
     std::size_t operator()(const OpenMS::FeatureHandle& fh) const noexcept
     {
       // Hash Peak2D base class components
-      std::size_t seed = OpenMS::hash_float(fh.getRT());
-      OpenMS::hash_combine(seed, OpenMS::hash_float(fh.getMZ()));
-      OpenMS::hash_combine(seed, OpenMS::hash_float(fh.getIntensity()));
+      std::size_t seed = std::hash<OpenMS::Peak2D>{}(fh);
       // Hash UniqueIdInterface component
       OpenMS::hash_combine(seed, OpenMS::hash_int(fh.getUniqueId()));
       // Hash FeatureHandle-specific members

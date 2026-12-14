@@ -26,11 +26,12 @@ namespace OpenMS
 
   matchTable() returns one row per match with the columns of matches.parquet in a native bundle
   (IdentificationDataFile): match_id, query_id, the molecule, evidence, annotation and metadata columns, one
-  score column per score definition (score_q_value, ...), and run_uuid last (a dictionary-encoded string).
-  Runs follow each other, and the matches of a run follow their queries. The schema metadata describes the
-  table: "openms:score_definitions" and "openms:metadata_descriptors" (JSON, as in the manifest of a bundle;
-  the metadata column refers to the descriptors by index), "openms:primary_score" (index or null) and
-  "openms:revisions" (JSON object: run UUID -> Run::getRevision()).
+  typed column per frequent scalar metadata value (meta_<name>), one score column per score definition
+  (score_q_value, ...), and run_uuid last (a dictionary-encoded string). Runs follow each other, and the
+  matches of a run follow their queries. The schema metadata describes the table: "openms:score_definitions",
+  "openms:metadata_columns" (the descriptors of the meta_ columns) and "openms:metadata_descriptors" (those
+  that the metadata column refers to by index; JSON, as in the manifest of a bundle), "openms:primary_score"
+  (index or null) and "openms:revisions" (JSON object: run UUID -> Run::getRevision()).
 
   applyPatch() edits matches from a table keyed by run_uuid and match_id: score columns (named as in
   matchTable(); null removes a supplementary value) and target_decoy. Every key and value is checked first;

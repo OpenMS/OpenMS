@@ -281,6 +281,120 @@ START_SECTION((shared row groups preserve run boundaries, metadata and nullable 
 }
 END_SECTION
 
+START_SECTION([EXTRA] frequent scalar metadata is stored in typed columns and other metadata in the metadata list)
+{
+  ID data;
+  ID::ScoreDefinition score;
+  score.name = "score";
+  auto& run = data.addRun("typed");
+  run.setPrimaryScore(run.addScore(score));
+  const auto source = run.addSource({});
+  for (Size i = 0; i < 20; ++i)
+  {
+    ID::Observation observation;
+    observation.data_id = "scan=" + std::to_string(i);
+    observation.setMetaValue("charge state", static_cast<int>(i % 3));
+    const auto query = run.addIdentification(source, observation);
+    ID::MatchData match;
+    match.representation = "PEPTIDE";
+    DataValue error(0.5 * double(i));
+    error.setUnitType(DataValue::UNIT_ONTOLOGY);
+    error.setUnit(169);
+    match.setMetaValue("MS:1001975", error);              // every match, with a unit
+    if (i % 2 == 0) match.setMetaValue("label", "even"); // half of the matches
+    if (i == 7) match.setMetaValue("rare", "once");      // too rare for a column
+    if (i < 5) match.setMetaValue("mixed", 1);           // one name, two value types: two columns
+    else if (i < 10) match.setMetaValue("mixed", "one");
+    match.setMetaValue("list", IntList {1, 2});          // lists stay in the metadata list
+    run.addMatch(query, match, {double(i)});
+  }
+  std::string path, filtered;
+  NEW_TMP_FILE(path)
+  NEW_TMP_FILE(filtered)
+  Native::store(path, data);
+  const auto read = [&](const std::string& bundle, const std::string& table) {
+    // Scoped, so the file is closed again: Windows cannot remove an open file with the bundle.
+    auto source = arrow::io::ReadableFile::Open(bundle + "/" + table).ValueOrDie();
+    return parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie()->CombineChunks().ValueOrDie();
+  };
+  const auto matches = read(path, "matches.parquet");
+  // "meta_" plus the name as for score columns, ordered by name and then value type; before the score columns
+  const std::vector<std::string> match_columns {"metadata", "meta_ms_1001975", "meta_label", "meta_mixed", "meta_mixed_2", "score_score", "run_uuid"};
+  const auto names = matches->schema()->field_names();
+  TEST_TRUE(std::vector<std::string>(names.end() - 7, names.end()) == match_columns)
+  TEST_TRUE(matches->GetColumnByName("meta_ms_1001975")->type()->Equals(*arrow::float64()))
+  TEST_TRUE(matches->GetColumnByName("meta_label")->type()->Equals(*arrow::utf8()))
+  TEST_TRUE(matches->GetColumnByName("meta_mixed")->type()->Equals(*arrow::utf8()))
+  TEST_TRUE(matches->GetColumnByName("meta_mixed_2")->type()->Equals(*arrow::int64()))
+  const auto& errors = static_cast<const arrow::DoubleArray&>(*matches->GetColumnByName("meta_ms_1001975")->chunk(0));
+  TEST_REAL_SIMILAR(errors.Value(3), 1.5)
+  const auto& labels = static_cast<const arrow::StringArray&>(*matches->GetColumnByName("meta_label")->chunk(0));
+  TEST_EQUAL(labels.GetString(0), "even")
+  TEST_TRUE(labels.IsNull(1))
+  TEST_EQUAL(matches->GetColumnByName("meta_mixed_2")->null_count(), 15)
+  const auto queries = read(path, "queries.parquet");
+  TEST_EQUAL(queries->schema()->field(queries->num_columns() - 2)->name(), "meta_charge_state")
+  // The manifest describes the columns (name, value type and unit); the descriptors of a run list every descriptor.
+  std::ifstream in(fs::path(path) / "manifest.json", std::ios::binary);
+  const std::string manifest((std::istreambuf_iterator<char>(in)), {});
+  in.close();
+  TEST_TRUE(manifest.find("\"column\": \"meta_ms_1001975\",\n        \"name\": \"MS:1001975\",\n        \"type\": 2,\n        \"unit_type\": 0,\n        \"unit\": 169")
+            != std::string::npos)
+  TEST_TRUE(manifest.find("\"name\": \"rare\"") != std::string::npos)
+  TEST_TRUE(manifest.find("\"name\": \"label\"") != manifest.rfind("\"name\": \"label\"")) // as a column and as a descriptor
+  // Loading restores every entry with its type and unit.
+  ID loaded;
+  Native::load(path, loaded);
+  const auto& original = data.getRun("typed").getSources()[0].identifications;
+  const auto& restored = loaded.getRun("typed").getSources()[0].identifications;
+  TEST_EQUAL(restored.size(), 20)
+  for (Size i = 0; i < 20; ++i)
+  {
+    TEST_TRUE(static_cast<const MetaInfoInterface&>(restored[i]) == static_cast<const MetaInfoInterface&>(original[i]))
+    TEST_TRUE(static_cast<const MetaInfoInterface&>(restored[i].getMatches()[0]) == static_cast<const MetaInfoInterface&>(original[i].getMatches()[0]))
+  }
+  TEST_EQUAL(restored[3].getMatches()[0].getMetaValue("MS:1001975").getUnit(), 169)
+  // A scan without metadata reads neither the list nor the typed columns.
+  Native::ScanOptions options;
+  options.projection.metadata = false;
+  Size with_metadata = 0;
+  Native::scan(path, options, [&](const auto&, const auto& batch) { for (const auto& q : batch) with_metadata += ! q.data.isMetaEmpty(); },
+               [&](const auto&, const auto& batch) { for (const auto& m : batch) with_metadata += ! m.data.isMetaEmpty(); });
+  TEST_EQUAL(with_metadata, 0)
+  // A subset keeps the columns of its input, also where no kept match has a value.
+  Native::filter(path, filtered, [](const auto&, const Native::MatchRecord& m) { return m.data.metaValueExists("rare"); }, ID::InferencePolicy::DISCARD);
+  TEST_TRUE(read(filtered, "matches.parquet")->schema()->Equals(*matches->schema(), false))
+  Native::load(filtered, loaded);
+  TEST_EQUAL(loaded.getRun("typed").getNumberOfMatches(), 1)
+  TEST_TRUE(static_cast<const MetaInfoInterface&>(loaded.getRun("typed").getSources()[0].identifications[0].getMatches()[0])
+            == static_cast<const MetaInfoInterface&>(original[7].getMatches()[0]))
+  // A typed value needs a descriptor of its run.
+  replaceText(fs::path(path) / "manifest.json", "\"name\": \"label\",\n          \"type\": 0", "\"name\": \"label\",\n          \"type\": 3");
+  TEST_EXCEPTION(Exception::InvalidValue, Native::load(path, loaded))
+  replaceText(fs::path(path) / "manifest.json", "\"name\": \"label\",\n          \"type\": 3", "\"name\": \"label\",\n          \"type\": 0");
+  // The manifest must declare the columns of the tables.
+  replaceText(fs::path(path) / "manifest.json", "\"column\": \"meta_label\"", "\"column\": \"meta_other\"");
+  TEST_EXCEPTION(Exception::InvalidValue, Native::load(path, loaded))
+  replaceText(fs::path(path) / "manifest.json", "\"column\": \"meta_other\",\n        \"name\": \"label\",\n        \"type\": 0",
+              "\"column\": \"meta_label\",\n        \"name\": \"label\",\n        \"type\": 3");
+  TEST_EXCEPTION(Exception::InvalidValue, Native::inspect(path))
+  fs::remove_all(path);
+  fs::remove_all(filtered);
+  // Without typed columns (as written before they existed), the declaration may be missing.
+  ID plain;
+  auto& other = plain.addRun("plain");
+  other.setPrimaryScore(other.addScore(score));
+  ID::MatchData match;
+  match.representation = "PEPTIDE";
+  other.addMatch(other.addIdentification(other.addSource({}), {}), match, {1.0});
+  Native::store(path, plain);
+  replaceText(fs::path(path) / "manifest.json", "\"metadata_columns\": {\n    \"queries\": [],\n    \"matches\": []\n  },\n  ", "");
+  Native::load(path, loaded);
+  TEST_EQUAL(loaded.getRun("plain").getNumberOfMatches(), 1)
+  fs::remove_all(path);
+}
+END_SECTION
+
 START_SECTION([EXTRA] shared tables record the owning run UUID and inference identifier as dictionary-encoded strings)
 {
   ID data;

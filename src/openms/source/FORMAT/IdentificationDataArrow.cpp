@@ -150,15 +150,19 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
   data.validate();
   const auto& definitions = data.getScoreDefinitions();
   const auto score_columns = IO::scoreColumns(definitions);
-  // One dictionary of metadata descriptors for the whole table, which the metadata column refers to.
-  IO::Dictionary dictionary;
+  // Frequent scalar metadata in typed columns, as in a bundle. One dictionary of metadata descriptors for the
+  // whole table, which the generic metadata column refers to.
+  IO::MetadataColumns layout;
   for (const auto& run : data.getRuns())
     for (const auto& source : run.getSources())
       for (const auto& query : source.identifications)
         for (const auto& match : query.getMatches())
-          dictionary.collect(match);
-  const auto schema = IO::matchSchema(score_columns);
+          layout.count(match);
+  layout.choose();
+  IO::Dictionary dictionary;
+  const auto schema = IO::matchSchema(score_columns, layout);
   BatchWriter writer(schema);
+  auto metadata_writer = IO::matchMetadataWriter(writer, layout, dictionary);
   arrow::Int32Builder run_rows;
   arrow::StringBuilder run_uuids;
   IO::Json revisions = IO::Json::object();
@@ -177,7 +181,7 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
         {
           for (Size i = 0; i < views.size(); ++i)
             scores[i] = views[i](match);
-          IO::writeMatch(writer, IO::MatchView {match.getId().value, query.getId().value, match.getData(), scores}, dictionary);
+          IO::writeMatch(writer, IO::MatchView {match.getId().value, query.getId().value, match.getData(), scores}, metadata_writer);
           IO::check(run_rows.Append(static_cast<int32_t>(r)));
         }
   }
@@ -190,8 +194,9 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
   if (const auto definition = data.getPrimaryScoreDefinition())
     primary = static_cast<UInt64>(std::find(definitions.begin(), definitions.end(), *definition) - definitions.begin());
   auto metadata = std::make_shared<arrow::KeyValueMetadata>(
-    std::vector<std::string> {"openms:score_definitions", "openms:metadata_descriptors", "openms:primary_score", "openms:revisions"},
-    std::vector<std::string> {scores.dump(), dictionary.toJson().dump(), primary.dump(), revisions.dump()});
+    std::vector<std::string> {"openms:score_definitions", "openms:metadata_descriptors", "openms:metadata_columns", "openms:primary_score",
+                              "openms:revisions"},
+    std::vector<std::string> {scores.dump(), dictionary.toJson().dump(), layout.toJson().dump(), primary.dump(), revisions.dump()});
   auto fields = schema->fields();
   fields.push_back(arrow::field(IO::partitionColumn("matches"), IO::keyType(), false));
   auto columns = batch->columns();
@@ -199,7 +204,7 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
   auto table = arrow::Table::Make(arrow::schema(fields, metadata), columns, batch->num_rows());
   // The projection selects columns as IdentificationDataFile::scan() reads them; the keys always stay.
   std::vector<int> selected;
-  for (const auto& name : IO::projectedMatchColumns(projection, score_columns))
+  for (const auto& name : IO::projectedMatchColumns(projection, score_columns, layout))
     selected.push_back(table->schema()->GetFieldIndex(name));
   selected.push_back(table->num_columns() - 1);
   if (static_cast<int>(selected.size()) == table->num_columns()) return table;

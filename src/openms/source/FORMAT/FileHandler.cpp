@@ -75,6 +75,9 @@
 #include <OpenMS/FORMAT/SciexWiffFile.h>
 #endif
 
+#include <OpenMS/SYSTEM/SysInfo.h>
+
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <cstring>
@@ -82,6 +85,10 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 using namespace std;
 
@@ -106,6 +113,17 @@ namespace OpenMS
         "Not a native identification bundle (no manifest.json). The four-table .idparquet layout of OpenMS 3.6 "
         "(psms, proteins, protein_groups, search_params) is no longer supported; convert such bundles to idXML "
         "with IDFileConverter of OpenMS 3.6.");
+    }
+
+    /// Native bundle options with the threads of the caller (a tool's -threads), as the XML formats use them;
+    /// one thread inside a parallel region.
+    IdentificationDataFile::Options nativeOptions_()
+    {
+      IdentificationDataFile::Options options;
+#ifdef _OPENMP
+      if (! omp_in_parallel()) options.threads = static_cast<Size>(std::max(1, SysInfo::ompThreadsOfThisThread()));
+#endif
+      return options;
     }
   }
 
@@ -1848,7 +1866,7 @@ namespace OpenMS
       {
         if (!native) unsupportedLegacyBundle_(filename);
         IdentificationData data;
-        IdentificationDataFile::load(filename, data);
+        IdentificationDataFile::load(filename, data, nativeOptions_());
         auto converted = IdentificationDataAdapter::toLegacy(data);
         additional_proteins = std::move(converted.proteins);
         additional_peptides = std::move(converted.peptides);
@@ -1872,7 +1890,7 @@ namespace OpenMS
       {
         throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, "Native identification bundles require IDPARQUET");
       }
-      IdentificationDataFile::load(filename, data);
+      IdentificationDataFile::load(filename, data, nativeOptions_());
       return;
     }
     if (getTypeByFileName(filename) == FileTypes::OMS) unsupportedOMS_(filename);
@@ -1897,7 +1915,7 @@ namespace OpenMS
     if (type == FileTypes::IDPARQUET)
     {
       // Like every other output format, a tool rerun replaces its previous native bundle.
-      IdentificationDataFile::Options options;
+      auto options = nativeOptions_();
       options.replace_existing = true;
       IdentificationDataFile::store(filename, data, options);
       return;

@@ -24,7 +24,11 @@ void appendOptional(arrow::ArrayBuilder& builder, const std::optional<T>& v)
 inline std::shared_ptr<arrow::DataType> identityType()
 { return arrow::struct_({arrow::field("database", arrow::utf8(), false), arrow::field("accession", arrow::utf8(), false)}); }
 
-inline std::shared_ptr<arrow::Schema> matchSchema(const std::vector<std::string>& score_columns)
+/// Columns of matches.parquet before the typed metadata columns (MetadataColumns) and the score columns.
+constexpr Size MATCH_FIXED_COLUMNS = 14;
+
+/// The columns of matches.parquet: fixed columns, typed metadata columns, score columns (the run_uuid column of a shared table follows).
+inline std::shared_ptr<arrow::Schema> matchSchema(const std::vector<std::string>& score_columns, const MetadataColumns& metadata)
 {
   std::vector<std::shared_ptr<arrow::Field>> fields {
     arrow::field("match_id", arrow::uint64(), false),
@@ -55,6 +59,8 @@ inline std::shared_ptr<arrow::Schema> matchSchema(const std::vector<std::string>
                                false)),
       false),
     arrow::field("metadata", metadataType(), false)};
+  for (const auto& field : metadata.fields())
+    fields.push_back(field);
   for (const auto& name : score_columns)
     fields.push_back(arrow::field(name, arrow::float64()));
   return arrow::schema(fields);
@@ -71,13 +77,14 @@ struct MatchView
 inline std::string flank(char residue)
 { return residue ? std::string(1, residue) : std::string(); }
 
+/// Estimated bytes of a match, given those of its metadata (see metadataBytes()).
 template<class Match>
-Size matchBytes(const Match& m)
+Size matchBytes(const Match& m, Size metadata_bytes)
 {
   const auto& d = m.data;
   const auto& details = d.details.value_or_default();
   Size bytes = 128 + d.representation.size() + details.name.size() + (details.formula ? details.formula->size() : 0) + m.scores.size() * 9
-               + metadataBytes(d);
+               + metadata_bytes;
   for (const auto& i : details.identifiers)
     bytes += 16 + i.database.size() + i.accession.size();
   if (details.adduct) bytes += 32 + details.adduct->getName().size() + details.adduct->getEmpiricalFormula().toString().size();
@@ -88,9 +95,20 @@ Size matchBytes(const Match& m)
   return bytes;
 }
 
-/// One row of matches.parquet: @p writer has column(i), columns() (without the run_uuid column) and finishRow(bytes).
+/// The writer of the metadata columns of matches.parquet; @p writer has column(i).
+template<class Writer>
+MetadataWriter matchMetadataWriter(Writer& writer, const MetadataColumns& columns, Dictionary& dictionary)
+{
+  std::vector<arrow::ArrayBuilder*> typed;
+  for (Size i = 0; i < columns.size(); ++i)
+    typed.push_back(&writer.column(MATCH_FIXED_COLUMNS + i));
+  return MetadataWriter(writer.column(MATCH_FIXED_COLUMNS - 1), std::move(typed), columns, dictionary);
+}
+
+/// One row of matches.parquet: @p writer has column(i), columns() (without the run_uuid column) and finishRow(bytes);
+/// @p metadata writes into its metadata columns (matchMetadataWriter()).
 template<class Writer, class Match>
-void writeMatch(Writer& writer, const Match& m, const Dictionary& dictionary)
+void writeMatch(Writer& writer, const Match& m, MetadataWriter& metadata)
 {
   const auto& d = m.data;
   const auto& details = d.details.value_or_default();
@@ -148,20 +166,22 @@ void writeMatch(Writer& writer, const Match& m, const Dictionary& dictionary)
     append<arrow::DoubleBuilder>(*annotation.field_builder(2), a.mz);
     append<arrow::DoubleBuilder>(*annotation.field_builder(3), a.intensity);
   }
-  appendMetadata(writer.column(13), d, dictionary);
+  const Size metadata_bytes = metadata.append(d);
   // The shared table has the dataset's score columns; scoreless catalog runs leave them null.
-  const Size score_columns = writer.columns() - 14;
+  const Size first_score = MATCH_FIXED_COLUMNS + metadata.typedColumns();
+  const Size score_columns = writer.columns() - first_score;
   if (m.scores.size() > score_columns) invalid("Match has more scores than the dataset score schema");
   for (Size i = 0; i < score_columns; ++i)
   {
-    if (i < m.scores.size()) appendOptional<arrow::DoubleBuilder>(writer.column(14 + i), m.scores[i]);
+    if (i < m.scores.size()) appendOptional<arrow::DoubleBuilder>(writer.column(first_score + i), m.scores[i]);
     else
-      check(writer.column(14 + i).AppendNull());
+      check(writer.column(first_score + i).AppendNull());
   }
-  writer.finishRow(matchBytes(m));
+  writer.finishRow(matchBytes(m, metadata_bytes));
 }
 
-inline std::vector<std::string> projectedMatchColumns(const IdentificationDataFile::Projection& projection, const std::vector<std::string>& score_columns)
+inline std::vector<std::string> projectedMatchColumns(const IdentificationDataFile::Projection& projection, const std::vector<std::string>& score_columns,
+                                                      const MetadataColumns& metadata)
 {
   std::vector<std::string> fields {"match_id", "query_id"};
   if (projection.molecule)
@@ -169,7 +189,12 @@ inline std::vector<std::string> projectedMatchColumns(const IdentificationDataFi
       fields.emplace_back(field);
   if (projection.evidence) fields.emplace_back("sequence_evidence");
   if (projection.annotations) fields.emplace_back("peak_annotations");
-  if (projection.metadata) fields.emplace_back("metadata");
+  if (projection.metadata)
+  {
+    fields.emplace_back("metadata");
+    for (Size i = 0; i < metadata.size(); ++i)
+      fields.push_back(metadata.name(i));
+  }
   std::set<UInt32> scores(projection.score_ids.begin(), projection.score_ids.end());
   for (UInt32 score : scores)
     if (score >= score_columns.size()) invalid("Projected score ID does not exist in the run");
