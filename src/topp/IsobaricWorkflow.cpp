@@ -167,7 +167,9 @@ using namespace std;
   instead of the intensities, and the normalization and the peptide and protein quantification use them. A spectrum
   without S/N (e.g. without noise arrays), or with an S/N of zero in every channel, is then not quantified (its
   identifications become unassigned): S/N values are never mixed with intensities. A spectrum file without any S/N is
-  an error.
+  an error. The QPX feature and protein group files of @p out_qpx state the quantity of their intensities in their file
+  metadata: the key 'intensity_quantity' is 'reporter_signal_to_noise' or 'reporter_intensity' (QPX itself has no field
+  for it). The other outputs do not record it.
 
   <B>Reporter ion table.</B> @p out_tsv is a tab-separated table in long format, with one row per quantified spectrum
   (consensus feature) and channel, after the filtering above. Its columns: the spectrum file, the native ID of the
@@ -1517,9 +1519,13 @@ protected:
         // Collected while the feature rows are built, then handed to the psm view so it can fill
         // psm.feature_id. One pass produces both directions, which is what keeps them reciprocal.
         QPXIdentity::FeatureLinks feature_links;
+        // the quantity of the intensities of the feature and pg views (QPX has no field for it): reporter intensities
+        // or S/N, which a reader must not combine
+        ParquetWriteConfig quantity_config;
+        quantity_config.qpx_metadata["intensity_quantity"] = use_sn ? "reporter_signal_to_noise" : "reporter_intensity";
         if (!ConsensusMapArrowExport::exportToParquetStreaming(cmap, out_qpx + "/quantms.feature.parquet",
                                                                /*batch_size=*/1000000,
-                                                               ParquetWriteConfig{},
+                                                               quantity_config,
                                                                /*n_threads=*/0,
                                                                &feature_links))
         {
@@ -1565,7 +1571,7 @@ protected:
         // Pass the design that drove quantification: QPX 1.1 keys the pg view on the set of
         // files aggregated into one quantity, and the design is what defines that grouping and
         // the sample numbering the protein abundances are stored under.
-        if (!ProteinGroupArrowExport::exportToParquet(cmap, design, out_qpx + "/quantms.pg.parquet"))
+        if (!ProteinGroupArrowExport::exportToParquet(cmap, design, out_qpx + "/quantms.pg.parquet", quantity_config))
         {
           OPENMS_LOG_ERROR << "Failed to write protein groups Parquet file" << std::endl;
           return CANNOT_WRITE_OUTPUT_FILE;
