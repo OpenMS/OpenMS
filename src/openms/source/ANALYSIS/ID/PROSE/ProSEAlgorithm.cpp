@@ -644,12 +644,14 @@ namespace OpenMS
                        "0.01), a loose evidence threshold of the intermediates with FDR:protein 0 (e.g. 0.1; see there).");
     defaults_.setMinFloat("FDR:PSM", 0.0);
     defaults_.setMaxFloat("FDR:PSM", 1.0);
-    defaults_.setValue("FDR:PSM_scope", "per_file",
-                       "Scope of PSM and peptide q-values. 'per_file' controls error within each input. 'pooled' runs "
+    defaults_.setValue("FDR:PSM_scope", "auto",
+                       "Scope of PSM and peptide q-values. 'auto' keeps per-file FDR unless all files need the shared "
+                       "Percolator fallback and at least 10 inputs (a majority) each have 1-99 target winners, too few "
+                       "to reach FDR:PSM even without decoys. Then it pools with a warning. 'per_file' disables pooling. 'pooled' runs "
                        "Percolator once over comparable fractions before filtering. The FDR applies across all inputs, "
                        "with no guarantee for any one fraction. Requires the default rescore_reuse:mode, a closed search "
                        "and decoys. All candidates must fit in memory.", {"advanced"});
-    defaults_.setValidStrings("FDR:PSM_scope", {"per_file", "pooled"});
+    defaults_.setValidStrings("FDR:PSM_scope", {"auto", "per_file", "pooled"});
     defaults_.setValue("FDR:PSM_groups", "scored_charges",
                        "Target-decoy competitions of FDR:PSM. 'pooled' ranks all PSMs together. 'scored_charges' computes q-values "
                        "separately for PSMs scored with different numbers of fragment charges (scoring:fragment_charges): HyperScore "

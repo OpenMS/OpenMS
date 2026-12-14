@@ -7961,10 +7961,29 @@ START_SECTION(([EXTRA] files all too small for their own Percolator model are re
   // Keep the joint model's PSM q-values. With at most 80 spectra per file, the per-file
   // (decoys + 1) / targets estimate above cannot reach 1%, even with no decoys ahead.
   Param params = algo.getParameters();
-  TEST_EQUAL(params.getValue("FDR:PSM_scope").toString(), "per_file")
-  params.setValue("FDR:PSM_scope", "pooled");
+  TEST_EQUAL(params.getValue("FDR:PSM_scope").toString(), "auto")
+  TEST_FALSE(result.pooled_psm_fdr)
   params.setValue("FDR:PSM", 0.01);
   params.setValue("FDR:protein", 0.0);
+  algo.setParameters(params);
+  auto few = algo.searchWithModificationAnalysis(files, merge_database_file);
+  TEST_FALSE(few.pooled_psm_fdr)
+  StringList many = files;
+  many.insert(many.end(), files.begin(), files.end());
+  auto automatic = algo.searchWithModificationAnalysis(many, merge_database_file);
+  TEST_TRUE(automatic.pooled_psm_fdr)
+  ABORT_IF(automatic.per_file.empty())
+  TEST_TRUE(automatic.per_file.front().percolator.warning.starts_with("Automatic pooled"))
+  params.setValue("FDR:PSM_scope", "per_file");
+  algo.setParameters(params);
+  auto forced = algo.searchWithModificationAnalysis(many, merge_database_file);
+  TEST_FALSE(forced.pooled_psm_fdr)
+  for (const auto& file : forced.per_file)
+  {
+    for (const auto& id : file.peptide_ids) { TEST_TRUE(id.getHits().empty()) }
+  }
+
+  params.setValue("FDR:PSM_scope", "pooled");
   algo.setParameters(params);
   auto joint = algo.searchWithModificationAnalysis(files, merge_database_file);
   ABORT_IF(joint.per_file.size() != files.size())

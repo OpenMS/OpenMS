@@ -326,6 +326,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// Configuration / database / fragment-index facts shared across all input
       /// files (the index is built once and reused), for the end-of-search report.
       SharedSearchStats shared;
+      /// Whether all inputs shared one PSM and peptide FDR competition, including automatic pooling.
+      bool pooled_psm_fdr = false;
     };
 
     /// The pooled evaluation of a multi-file search (the ProSE tool's -out_merged).
