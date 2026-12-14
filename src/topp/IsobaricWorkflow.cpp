@@ -31,6 +31,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #ifdef WITH_OPENTIMS
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
 #endif
@@ -46,6 +47,7 @@
 #include <string>
 #include <vector>
 #include <algorithm> // for std::all_of
+#include <fstream>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -646,12 +648,18 @@ protected:
     FileHandler().loadExperiment(mz_file, exp, {FileTypes::MZML, FileTypes::BRUKER_TDF, FileTypes::RAW}, log_type_);
   }
 
-  /// Writes the reporter values of the consensus features (see fillConsensusFeature_) as a long-format table
-  void writeReporterTable_(const std::string& filename, const ConsensusMap& cmap, const IsobaricQuantitationMethod& quant_method) const
+  /**
+   * @brief Writes the reporter values of the consensus features (see fillConsensusFeature_) as a long-format table
+   *
+   * @throws Exception::UnableToCreateFile if writing to @p os fails (e.g. a full disk)
+   */
+  void writeReporterTable_(std::ostream& os, const std::string& filename, const ConsensusMap& cmap,
+                           const IsobaricQuantitationMethod& quant_method) const
   {
     const auto& channels = quant_method.getChannelInformation();
     const Size n_channels = channels.size();
-    SVOutStream out(filename, "\t", "_", QuotingMethod::NONE);
+    // writes through the buffer of os, but has a state of its own: write errors show up here
+    SVOutStream out(os, "\t", "_", QuotingMethod::NONE);
     out.modifyStrings(false);
     out << "file" << "scan" << "rt" << "precursor_mz" << "charge" << "sequence" << "proteins" << "score" << "score_type"
         << "precursor_purity" << "quant_precursor_purity" << "channel" << "channel_mz"
@@ -709,6 +717,12 @@ protected:
         write_number(handle.getIntensity());
         out << nl;
       }
+    }
+    out.flush();
+    if (!out)
+    {
+      throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                          "Writing the reporter ion table failed (e.g. the disk is full).");
     }
   }
 
@@ -1422,8 +1436,9 @@ protected:
     prot_quantifier.annotateQuantificationsToProteins(
       protein_quants, inferred_proteins, false);
 
-    // The table is written here, while the features still carry the reporter values; if a later output fails, it is
-    // removed again (as the QPX export removes its files), so no complete-looking table is left behind.
+    // The table is written here, while the features still carry the reporter values. Once created, it is removed again
+    // if writing it or a later output fails (as the QPX export removes its files), so no complete-looking or truncated
+    // table is left behind.
     struct RemoveUnlessKept
     {
       std::string file;
@@ -1432,8 +1447,19 @@ protected:
     } tsv_guard;
     if (!out_tsv.empty())
     {
-      writeReporterTable_(out_tsv, cmap, *quant_method);
+      std::ofstream tsv(to_path(out_tsv));
+      if (!tsv)
+      {
+        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_tsv);
+      }
       tsv_guard.file = out_tsv;
+      writeReporterTable_(tsv, out_tsv, cmap, *quant_method);
+      tsv.close(); // flushes what is left in the buffer: a failure shows up here
+      if (tsv.fail())
+      {
+        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_tsv,
+                                            "Writing the reporter ion table failed (e.g. the disk is full).");
+      }
     }
     if (!getFlag_("store_reporter_values"))
     {

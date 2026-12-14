@@ -1526,17 +1526,29 @@ add_test("TOPP_IsobaricWorkflow_sn_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Isobaric
 set_tests_properties("TOPP_IsobaricWorkflow_sn_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
 # The default (intensity) quantification of the same file: -out_tsv reports the S/N next to the intensities, and the
 # spectrum without noise arrays is quantified (its noise and S/N are NA). The consensusXML is that of
-# TOPP_IsobaricWorkflow_1: the reporter values are not stored without -store_reporter_values.
+# TOPP_IsobaricWorkflow_1: the reporter values are not stored without -store_reporter_values. The table's name has
+# characters outside the Windows ANSI code page (Greek, CJK): it is written and read back through a non-ASCII path.
 add_test("TOPP_IsobaricWorkflow_tsv" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
   -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML
   -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
   -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.consensusXML
-  -out_tsv ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.tsv)
+  -out_tsv "${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out_αβ_中文.tmp.tsv")
 add_test("TOPP_IsobaricWorkflow_tsv_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" "TMTTenPlexMethod" "IsobaricWorkflow_sn" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_1_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_tsv_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv")
-add_test("TOPP_IsobaricWorkflow_tsv_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_out.tsv )
+add_test("TOPP_IsobaricWorkflow_tsv_out2" ${DIFF} -in1 "${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out_αβ_中文.tmp.tsv" -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_out.tsv )
 set_tests_properties("TOPP_IsobaricWorkflow_tsv_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv")
+# A table that cannot be written completely is an error, and the partial file is removed. The file size limit (POSIX
+# 'ulimit -f', in 1024-byte blocks, with SIGXFSZ ignored so that writes fail instead) is far below the size of the
+# table: its first full write buffer fails.
+if(UNIX)
+  add_test(NAME "TOPP_IsobaricWorkflow_tsv_write_failure" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 4 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/IsobaricWorkflow;-test;-type;tmt10plex;-in;${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML;-in_id;${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML;-exp_design;${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv;-out_tsv;${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_write_failure.tmp.tsv"
+    -DEXPECTED_CODE=5
+    "-DEXPECTED_OUTPUT_REGEX=Writing the reporter ion table failed"
+    -DABSENT_FILE=${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_write_failure.tmp.tsv
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endif()
 # S/N quantification of a file without any noise arrays is an error, not a silent fallback to intensities.
 add_test("TOPP_IsobaricWorkflow_sn_without_noise" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
   -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
