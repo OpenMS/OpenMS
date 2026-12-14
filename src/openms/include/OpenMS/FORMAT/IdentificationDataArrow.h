@@ -86,6 +86,9 @@ public:
     IdentificationDataFile::scan(), the matches are not checked against the queries of their run. A table error
     ends the stream: RecordBatchReader::ReadNext() returns it.
 
+    The tables are opened as they are read. At the end of the stream, after an error and on RecordBatchReader::Close(),
+    the reader closes them, so that the bundle can be removed or replaced while the reader is kept.
+
     @throw Exception::InvalidValue for an invalid manifest, run selection or projection
   */
   static std::shared_ptr<arrow::RecordBatchReader> matchStream(const std::string& path, const IdentificationDataFile::ScanOptions& options);

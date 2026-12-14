@@ -1384,15 +1384,30 @@ namespace
           reader_.reset();
           ++next_;
         }
+        release_();
       }
       catch (const std::exception& e) // also Json::exception
       {
         error_ = arrow::Status::Invalid(e.what());
+        release_();
       }
       return error_;
     }
+    arrow::Status Close() override
+    {
+      next_ = runs_.size();
+      release_();
+      return arrow::Status::OK();
+    }
 
   private:
+    /// Closes the files of the bundle at the end of the stream, after an error and on Close(), so that a reader
+    /// kept after reading does not keep the bundle open (Windows refuses to remove or replace open files).
+    void release_()
+    {
+      reader_.reset();
+      io_.input.reset();
+    }
     struct Run
     {
       /// The slice of the run in matches.parquet
