@@ -20,8 +20,8 @@ using namespace std;
 namespace OpenMS
 {
   ResidueDB::ResidueDB()
-  { 
-    initResidues_();
+  {
+    buildResidues_();
   }
 
   const ResidueDB* ResidueDB::getInstance()
@@ -107,17 +107,31 @@ namespace OpenMS
     return s;
   }
 
-  void ResidueDB::initResidues_()
-  {
-    buildResidues_();    
-  }
-
   void ResidueDB::addModifiedResidue_(Residue* r) const
   {
     OPENMS_PRECONDITION(r->isModified(), "addModifiedResidue_ must only be called with modified residues")
     // add modified residue to const_modified_residues_, and residue_mod_names_
     const_modified_residues_.insert(r);
     addModifiedResidueNames_(r);
+  }
+
+  const Residue* ResidueDB::findOrCreateModifiedResidue_(const std::string& res_name, const std::map<std::string, const Residue*>* cached_mods,
+                                                          const ResidueModification* mod) const
+  {
+    // check if modified residue is already present in ResidueDB
+    if (cached_mods != nullptr)
+    {
+      const std::string& id = mod->getId().empty() ? mod->getFullId() : mod->getId();
+      if (auto inner = cached_mods->find(id); inner != cached_mods->end())
+      {
+        return inner->second;
+      }
+    }
+    // create and register this modified residue
+    Residue* res = new Residue(*residue_names_.at(res_name));
+    res->setModification(mod);
+    addModifiedResidue_(res);
+    return res;
   }
 
   bool ResidueDB::hasResidue(const std::string& res_name) const
@@ -143,61 +157,69 @@ namespace OpenMS
 
   void ResidueDB::buildResidues_()
   {
+    // residue sets shared by several residues
+    const StringList natural20 = {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"};
+    const StringList isoleucine_sets = {"All","Natural20","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"}; // not in Natural19WithoutI
+    const StringList leucine_sets = {"All","Natural20","Natural19WithoutI","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"}; // not in Natural19WithoutL
+    const StringList non_canonical = {"All","AmbiguousWithoutX","Ambiguous","AllNatural"}; // selenocysteine, pyrrolysine
+    const StringList ambiguous = {"All","AmbiguousWithoutX","Ambiguous"}; // B, Z, J
+    const StringList unknown = {"All","Ambiguous"}; // X
+
     Residue* alanine = new Residue("Alanine", "Ala", "A", EmpiricalFormula("C3H7NO2"), 2.35, 9.87, -1.00, 0.00, 881.82, 0.00, set<std::string>{"L-Alanine", "alanine",  "Alanin", "alanin", "ALA"});
-    insertResidueAndAssociateWithResidueSet_(alanine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"});
+    insertResidueAndAssociateWithResidueSet_(alanine, natural20);
      
     Residue* cysteine = new Residue("Cysteine", "Cys", "C", EmpiricalFormula("C3H7NO2S"), 1.92, 10.70, 8.18, 0.00, 0.12, 880.99,  set<std::string>{"CYS", "Cystine"});
-    insertResidueAndAssociateWithResidueSet_(cysteine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"});
+    insertResidueAndAssociateWithResidueSet_(cysteine, natural20);
     
     Residue* aspartate = new Residue("Aspartate", "Asp", "D", EmpiricalFormula("C4H7NO4"), 1.99, 9.90, 3.90, 784.0, 880.02, -0.63, set<std::string>{"ASP"});
     aspartate->addLossName("water");
     aspartate->addLossFormula(EmpiricalFormula("H2O"));
-    insertResidueAndAssociateWithResidueSet_(aspartate, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(aspartate, natural20 );
     
     Residue* glutamate = new Residue ( "Glutamate", "Glu", "E", EmpiricalFormula("C5H9NO4"), 2.10, 9.47, 4.07, 790.0, 880.10, -0.39, set<std::string>{"GLU"});
     glutamate->addLossName("water");
     glutamate->addLossFormula(EmpiricalFormula("H2O"));
     glutamate->addNTermLossName("water");
     glutamate->addNTermLossFormula(EmpiricalFormula("H2O"));    
-    insertResidueAndAssociateWithResidueSet_(glutamate, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(glutamate, natural20 );
     
     Residue* phenylalanine = new Residue ( "Phenylalanine", "Phe", "F", EmpiricalFormula( "C9H11NO2"), 2.20, 9.31, -1.0, 0.00, 881.08, 0.03, set<std::string>{"PHE"});
-    insertResidueAndAssociateWithResidueSet_(phenylalanine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(phenylalanine, natural20 );
     
     Residue* glycine = new Residue ( "Glycine", "Gly", "G", EmpiricalFormula( "C2H5NO2"), 2.35, 9.78, -1.0, 0.00, 881.17, 0.92, set<std::string>{"GLY"} );
-    insertResidueAndAssociateWithResidueSet_(glycine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(glycine, natural20 );
     
     Residue* histidin = new Residue ( "Histidine", "His", "H", EmpiricalFormula( "C6H9N3O2"), 1.80, 9.33, 6.04, 927.84, 881.27, -0.19, set<std::string>{"HIS"});
-    insertResidueAndAssociateWithResidueSet_(histidin,  {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"});
+    insertResidueAndAssociateWithResidueSet_(histidin,  natural20);
 
     Residue* isoleucine = new Residue ( "Isoleucine", "Ile", "I", EmpiricalFormula( "C6H13NO2"), 2.32, 9.76, -1.0, 0.00, 880.99, -1.17, set<std::string>{"ILE"});
-    insertResidueAndAssociateWithResidueSet_(isoleucine, {"All","Natural20","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"});
+    insertResidueAndAssociateWithResidueSet_(isoleucine, isoleucine_sets);
       
     Residue* lysine = new Residue ( "Lysine", "Lys", "K", EmpiricalFormula( "C6H14N2O2"), 2.16, 9.06, 10.54, 926.74, 880.06, -0.71, set<std::string>{ "LYS"});
     lysine->addLossName("ammonia");
     lysine->addLossFormula(EmpiricalFormula("NH3"));
-    insertResidueAndAssociateWithResidueSet_(lysine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(lysine, natural20 );
 	
     Residue* leucine = new Residue ( "Leucine", "Leu", "L", EmpiricalFormula( "C6H13NO2"), 2.33, 9.74, -1.0, 0.00, 881.88, -0.09, set<std::string>{ "LEU"});
-    insertResidueAndAssociateWithResidueSet_(leucine, {"All","Natural20","Natural19WithoutI","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"}  );
+    insertResidueAndAssociateWithResidueSet_(leucine, leucine_sets  );
 	
     Residue* methionine = new Residue ( "Methionine", "Met", "M", EmpiricalFormula( "C5H11NO2S"), 2.13, 9.28, -1.0, 830.0, 881.38, 0.30, set<std::string>{ "MET"});
-    insertResidueAndAssociateWithResidueSet_(methionine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(methionine, natural20 );
     
     Residue* asparagine = new Residue ( "Asparagine", "Asn", "N", EmpiricalFormula( "C4H8N2O3"), 2.14, 8.72, -1.0, 864.94, 881.18, 1.56, set<std::string>{ "ASN"});
     asparagine->addLossName("ammonia");
     asparagine->addLossFormula(EmpiricalFormula("NH3"));
-    insertResidueAndAssociateWithResidueSet_(asparagine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"});
+    insertResidueAndAssociateWithResidueSet_(asparagine, natural20);
 	
     Residue* proline = new Residue ( "Proline", "Pro", "P", EmpiricalFormula( "C5H9NO2"), 1.95, 10.64, -1.0, 0.00, 881.25, 11.75, set<std::string>{ "PRO"});
-    insertResidueAndAssociateWithResidueSet_(proline, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(proline, natural20 );
 	
     Residue* glutamine = new Residue ( "Glutamine", "Gln", "Q", EmpiricalFormula( "C5H10N2O3"), 2.17, 9.13, -1.0, 865.25, 881.50, 4.10, set<std::string>{ "GLN"});
     glutamine->addLossName("ammonia");
     glutamine->addLossFormula(EmpiricalFormula("NH3"));
     glutamine->addNTermLossName("water");
     glutamine->addNTermLossFormula(EmpiricalFormula("H2O"));
-    insertResidueAndAssociateWithResidueSet_(glutamine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(glutamine, natural20 );
 	
     Residue* arginine = new Residue ( "Arginine", "Arg", "R", EmpiricalFormula( "C6H14N4O2"), 1.82, 8.99, 12.48, 1000.0, 882.98, 6.28, set<std::string>{ "ARG"});
     arginine->addLossName("ammonia");
@@ -206,44 +228,44 @@ namespace OpenMS
     arginine->addLossFormula(EmpiricalFormula("NHCNH"));
     arginine->addLossName("");
     arginine->addLossFormula(EmpiricalFormula("CONH2"));	  
-    insertResidueAndAssociateWithResidueSet_(arginine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(arginine, natural20 );
 	
     Residue* selenocysteine = new Residue ( "Selenocysteine", "Sec", "U", EmpiricalFormula( "C3H7NO2Se"), 0.00, 0.00, 5.73, 0.00, 880.99, 0.12, set<std::string>{ "SEC"});
-    insertResidueAndAssociateWithResidueSet_(selenocysteine, {"All","AmbiguousWithoutX","Ambiguous","AllNatural"});
+    insertResidueAndAssociateWithResidueSet_(selenocysteine, non_canonical);
     
     Residue* serine = new Residue ( "Serine", "Ser", "S", EmpiricalFormula( "C3H7NO3"), 2.19, 9.21, -1.0, 775.0, 881.08, 0.98, set<std::string>{ "SER"});
     serine->addLossName("water");
     serine->addLossFormula(EmpiricalFormula("H2O"));
-    insertResidueAndAssociateWithResidueSet_(serine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(serine, natural20 );
 	
     Residue* threonine = new Residue ( "Threonine", "Thr", "T", EmpiricalFormula( "C4H9NO3"), 2.09, 9.10, -1.0, 780.0, 881.14, 1.21, set<std::string>{ "THR"});
     threonine->addLossName("water");
     threonine->addLossFormula(EmpiricalFormula("H2O"));
-    insertResidueAndAssociateWithResidueSet_(threonine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(threonine, natural20 );
 	
     Residue* valine = new Residue ( "Valine", "Val", "V", EmpiricalFormula( "C5H11NO2"), 2.39, 9.74, -1.0, 0.0, 881.17, -0.90, set<std::string>{ "VAL"});
-    insertResidueAndAssociateWithResidueSet_(valine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(valine, natural20 );
 
     Residue* tryptophan = new Residue ( "Tryptophan", "Trp", "W", EmpiricalFormula( "C11H12N2O2"), 2.46, 9.41, -1.0, 909.53, 881.31, 0.10, set<std::string>{ "TRP"});
-    insertResidueAndAssociateWithResidueSet_(tryptophan, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(tryptophan, natural20 );
 
     Residue* tyrosine = new Residue ( "Tyrosine", "Tyr", "Y", EmpiricalFormula( "C9H11NO3"), 2.20, 9.21, 10.46, 790.0, 881.20, -0.38, set<std::string>{ "TYR" });
-    insertResidueAndAssociateWithResidueSet_(tyrosine, {"All","Natural20","Natural19WithoutI","Natural19WithoutL","Natural19J","AmbiguousWithoutX","Ambiguous","AllNatural"} );
+    insertResidueAndAssociateWithResidueSet_(tyrosine, natural20 );
 
     Residue* pyrrolysine = new Residue ( "Pyrrolysine", "Pyr", "O", EmpiricalFormula( "C12H21N3O3"), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, set<std::string>{ "PYR"});
-    insertResidueAndAssociateWithResidueSet_( pyrrolysine, {"All","AmbiguousWithoutX","Ambiguous","AllNatural"});
+    insertResidueAndAssociateWithResidueSet_( pyrrolysine, non_canonical);
 	
     Residue* asparagine_aspartate = new Residue ( "Asparagine/Aspartate", "Asx", "B", EmpiricalFormula(""), 0.00, 0.00, -1.0, 0.00, 0.00, 0.00, set<std::string>{ "ASX" });
-    insertResidueAndAssociateWithResidueSet_( asparagine_aspartate , {"All","AmbiguousWithoutX","Ambiguous"});
+    insertResidueAndAssociateWithResidueSet_( asparagine_aspartate , ambiguous);
 	
     Residue* glutamine_glutamate = new Residue ( "Glutamine/Glutamate", "Glx", "Z", EmpiricalFormula(""), 0.00, 0.00, -1.0, 0.00, 0.00, 0.00, set<std::string>{ "GLX"});
-    insertResidueAndAssociateWithResidueSet_(glutamine_glutamate, {"All","AmbiguousWithoutX","Ambiguous"} );
+    insertResidueAndAssociateWithResidueSet_(glutamine_glutamate, ambiguous );
 	
     Residue* isoleucine_leucine = new Residue ( "Isoleucine/Leucine", "Xle", "J", EmpiricalFormula( "C6H13NO2"), 0.00, 0.00, -1.0, 0.00, 880.99, -1.17, set<std::string>{ "XLE"});
-    insertResidueAndAssociateWithResidueSet_( isoleucine_leucine, {"All","AmbiguousWithoutX","Ambiguous"});
+    insertResidueAndAssociateWithResidueSet_( isoleucine_leucine, ambiguous);
 
     Residue* unspecified_unknown = new Residue ( "Unspecified/Unknown", "Xaa", "X", EmpiricalFormula(""), 0.00, 0.00, -1.0, 0.00, 0.00, 0.00, set<std::string>{ "XAA", "Unk"});
-    insertResidueAndAssociateWithResidueSet_(unspecified_unknown, {"All","Ambiguous"} );
+    insertResidueAndAssociateWithResidueSet_(unspecified_unknown, unknown );
   }
   
   void ResidueDB::insertResidueAndAssociateWithResidueSet_(Residue* res_ptr, const StringList& residue_sets)
@@ -277,39 +299,25 @@ namespace OpenMS
 
   void ResidueDB::addModifiedResidueNames_(const Residue* r) const
   {
-    // get all modification names
-    vector<std::string> mod_names;
+    // all modification names (empty ones are skipped below)
     const ResidueModification* mod = r->getModification();
+    vector<std::string> mod_names{mod->getId(), mod->getFullName(), mod->getFullId()}; // ID is only set for user-defined mods
+    mod_names.insert(mod_names.end(), mod->getSynonyms().begin(), mod->getSynonyms().end());
 
-    if (!mod->getId().empty()) mod_names.push_back(mod->getId()); // for user-defined mods
-    mod_names.push_back(mod->getFullName());
-    mod_names.push_back(mod->getFullId());
-
-    for (const std::string& s : mod->getSynonyms())
+    // index the residue under its name and all synonyms, combined with every modification name
+    auto addName = [&](const std::string& n)
     {
-      mod_names.push_back(s);
-    }
-
-    vector<std::string> names;
-    // add name to lookup
-    if (!r->getName().empty()) 
-    {
-      names.push_back(r->getName());
-    }
-    // add all synonyms to lookup
-    for (const std::string & s : r->getSynonyms())
-    {
-      names.push_back(s);
-    }
-
-    for (const std::string& n : names)
-    {
-      if (n.empty()) continue;
+      if (n.empty()) return;
       for (const std::string& m : mod_names)
       {
         if (m.empty()) continue;
         residue_mod_names_[n][m] = r;
       }
+    };
+    addName(r->getName());
+    for (const std::string& s : r->getSynonyms())
+    {
+      addName(s);
     }
   }
 
@@ -353,85 +361,45 @@ namespace OpenMS
     OPENMS_PRECONDITION(!modification.empty(), "Modification cannot be empty")
     // search if the mod already exists
     const std::string & res_name = residue->getName();
-    Residue* res{};
+    const Residue* res{};
     bool residue_found(true), mod_found(true);
     #pragma omp critical (ResidueDB)
     {
-      // Perform a single lookup of the residue name in our database, we assume
-      // that if it is present in residue_mod_names_ then we have seen it
-      // before and can directly grab it. If its not present, we may have as
-      // unmodified residue in residue_names_ but need to create a new entry as
-      // modified residue. If the residue itself is unknown, we will throw (see
-      // below).
-      const auto& rm_entry = residue_mod_names_.find(res_name);
-      if (rm_entry == residue_mod_names_.end())
-      {
-        if (!residue_names_.contains(res_name))
-        {
-          residue_found = false;
-        }
-      }
+      // A residue seen before is in residue_mod_names_; an unmodified one only in residue_names_.
+      // If the residue itself is unknown, we will throw (see below).
+      const auto rm_entry = residue_mod_names_.find(res_name);
+      const auto* cached_mods = (rm_entry != residue_mod_names_.end()) ? &rm_entry->second : nullptr;
+      residue_found = cached_mods != nullptr || residue_names_.contains(res_name);
 
       if (residue_found)
       {
         const ResidueModification* mod{};
-                  
         try
         {
           static const ModificationsDB* mdb = ModificationsDB::getInstance();
+          // terminal modifications have the format "MOD_NAME ([Protein ]{N|C}-term RESIDUE_NAME)"
+          ResidueModification::TermSpecificity term = ResidueModification::ANYWHERE;
           if (StringUtils::hasSubstring(modification, "-term "))
           {
-            // handle terminal modifications of format: "MOD_NAME (Protein {N|C}-term RESIDUE_NAME)"
-            if (StringUtils::hasSubstring(modification, "Protein N-term"))
-            {
-              mod = mdb->getModification(modification, residue->getOneLetterCode(), ResidueModification::PROTEIN_N_TERM); 
-            } 
-            else if (StringUtils::hasSubstring(modification, "Protein C-term"))
-            {
-              mod = mdb->getModification(modification, residue->getOneLetterCode(), ResidueModification::PROTEIN_C_TERM); 
-            }
-            // handle terminal modifications of format: "MOD_NAME ({N|C}-term RESIDUE_NAME)"
-            else if (StringUtils::hasSubstring(modification, "N-term"))
-            {
-              mod = mdb->getModification(modification, residue->getOneLetterCode(), ResidueModification::N_TERM); 
-            } 
-            else if (StringUtils::hasSubstring(modification, "C-term"))
-            {
-              mod = mdb->getModification(modification, residue->getOneLetterCode(), ResidueModification::C_TERM); 
-            }
+            if (StringUtils::hasSubstring(modification, "Protein N-term")) term = ResidueModification::PROTEIN_N_TERM;
+            else if (StringUtils::hasSubstring(modification, "Protein C-term")) term = ResidueModification::PROTEIN_C_TERM;
+            else if (StringUtils::hasSubstring(modification, "N-term")) term = ResidueModification::N_TERM;
+            else if (StringUtils::hasSubstring(modification, "C-term")) term = ResidueModification::C_TERM;
+            else term = ResidueModification::NUMBER_OF_TERM_SPECIFICITY; // no lookup, mod stays nullptr
           }
-          else
+          if (term != ResidueModification::NUMBER_OF_TERM_SPECIFICITY)
           {
-            mod = mdb->getModification(modification, residue->getOneLetterCode(), ResidueModification::ANYWHERE);
-          }  
+            mod = mdb->getModification(modification, residue->getOneLetterCode(), term);
+          }
         }
         catch (...)
         {
           mod_found = false;
         }
 
-        // check if modification in ResidueDB
         if (mod_found)
         {
-          // check if modified residue is already present in ResidueDB
-          bool found = false;
-          if (rm_entry != residue_mod_names_.end())
-          {
-            const std::string& id = mod->getId().empty() ? mod->getFullId() : mod->getId();
-            const auto& inner = rm_entry->second.find(id);
-            if (inner != rm_entry->second.end())
-            {
-              res = const_cast<Residue*>(inner->second);
-              found = true;
-            }
-          }
-          if (!found)
-          {
-            // create and register this modified residue
-            res = new Residue(*residue_names_.at(res_name));
-            res->setModification(mod);
-            addModifiedResidue_(res);            
-          }
+          res = findOrCreateModifiedResidue_(res_name, cached_mods, mod);
         }
       }
     }
@@ -456,51 +424,19 @@ namespace OpenMS
     OPENMS_PRECONDITION(mod->getOrigin() == residue->getOneLetterCode()[0], "Mod's AA origin needs to match residues one-letter-code");
     // search if the mod already exists
     const std::string & res_name = residue->getName();
-    Residue* res{};
+    const Residue* res{};
     bool residue_found(true);
     #pragma omp critical (ResidueDB)
     {
-      // Perform a single lookup of the residue name in our database, we assume
-      // that if it is present in residue_mod_names_ then we have seen it
-      // before and can directly grab it. If its not present, we may have as
-      // unmodified residue in residue_names_ but need to create a new entry as
-      // modified residue. If the residue itself is unknown, we will throw (see
-      // below).
-      const auto& rm_entry = residue_mod_names_.find(res_name);
-      if (rm_entry == residue_mod_names_.end())
-      {
-        if (!residue_names_.contains(res_name))
-        {
-          residue_found = false;
-        }
-      }
+      // A residue seen before is in residue_mod_names_; an unmodified one only in residue_names_.
+      // If the residue itself is unknown, we will throw (see below).
+      const auto rm_entry = residue_mod_names_.find(res_name);
+      const auto* cached_mods = (rm_entry != residue_mod_names_.end()) ? &rm_entry->second : nullptr;
+      residue_found = cached_mods != nullptr || residue_names_.contains(res_name);
 
-      if (residue_found)
+      if (residue_found && mod != nullptr)
       {
-
-        // check if modification in ResidueDB
-        if (mod != nullptr)
-        {
-          // check if modified residue is already present in ResidueDB
-          bool found = false;
-          if (rm_entry != residue_mod_names_.end())
-          {
-            const std::string& id = mod->getId().empty() ? mod->getFullId() : mod->getId();
-            const auto& inner = rm_entry->second.find(id);
-            if (inner != rm_entry->second.end())
-            {
-              res = const_cast<Residue*>(inner->second);
-              found = true;
-            }
-          }
-          if (!found)
-          {
-            // create and register this modified residue
-            res = new Residue(*residue_names_.at(res_name));
-            res->setModification(mod);
-            addModifiedResidue_(res);            
-          }
-        }
+        res = findOrCreateModifiedResidue_(res_name, cached_mods, mod);
       }
     }
 

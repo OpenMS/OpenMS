@@ -13,6 +13,7 @@ set(sources_list
   ImzMLHandlerHelper.cpp
   ImzMLWriter.cpp
   IndexedMzMLHandler.cpp
+  IndexedMzMLRemote.h
   MascotXMLHandler.cpp
   MzDataHandler.cpp
   MzIdentMLHandler.cpp

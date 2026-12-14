@@ -227,7 +227,7 @@ namespace OpenMS::OpenDIA
   {
     std::uint32_t precursor = 0;  ///< AnalysisLibrary::precursors index.
     std::uint32_t candidate = 0;  ///< Search candidate row.
-    SearchCandidate peak;
+    SearchPeak peak;
     float score = CrossFitScorer::NOT_KEPT;
     /// Result of the cross-run RT pass for a transferred pair (target or decoy, mergeTransferred). Its q_value includes
     /// the transferred-subset q (applyTransferQ). The peptide and protein statistics use such a window only for an
@@ -310,9 +310,16 @@ namespace OpenMS::OpenDIA
     struct Survey
     {
       std::vector<double> coelution;  ///< Per library precursor: the largest stage-1 co-elution, 0 without a candidate.
-      /// Per library precursor: the best (largest co-elution) stage-1 peak and the stage-2 peak nearest its apex
-      /// (precursor = library index, UINT32_MAX without one).
-      std::vector<SearchCandidate> best, stage2;
+      /// Per library precursor, the best stage-1 peak (precursor = library index, UINT32_MAX without one).
+      std::vector<SearchPeak> best;
+      /// Only the selected pairs enter stage 2. Store the complete evidence only for precursors with a peak.
+      std::vector<std::uint32_t> stage2_index;
+      std::vector<SearchCandidate> stage2;
+      /// Stage-2 peak nearest the stage-1 apex of library precursor @p i, if any.
+      const SearchCandidate* secondPeak(std::size_t i) const
+      {
+        return stage2_index[i] == UINT32_MAX ? nullptr : &stage2[stage2_index[i]];
+      }
       double rt_tolerance_s = 0.0;  ///< The run's calibrated RT tolerance half width (CalibrationRT::tolerance_s).
       std::string calibration_json;
       std::vector<std::string> log;
@@ -331,16 +338,12 @@ namespace OpenMS::OpenDIA
     /// (precursor ID, run RT).
     std::vector<std::pair<std::string, double>> calibrate_(const std::string& path, RunResult& result, const Log& say,
                                                            std::chrono::steady_clock::time_point t_run);
-    /// Step 2: the candidate search with the calibrated library. Returns the candidates and, per search precursor,
-    /// its library index.
-    std::pair<std::vector<SearchCandidate>, std::vector<std::uint32_t>> search_(const std::string& path, const CalibrationRT& cal,
-                                                                                const std::vector<double>& rt_correction,
-                                                                                double rt_tolerance_s, const Log& say,
-                                                                                bool normalized_coelution = false,
-                                                                                std::string_view pass = "initial",
-                                                                                std::size_t max_fragments = SIZE_MAX,
-                                                                                const std::vector<double>* fixed_rt = nullptr,
-                                                                                bool ms1 = false, const std::vector<double>& rt_window = {});
+    /// Step 2: deliver each library precursor's candidates when its RT window closes.
+    void search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
+                 double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
+                 bool normalized_coelution = false, std::string_view pass = "initial",
+                 std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr,
+                 bool ms1 = false, const std::vector<double>& rt_window = {});
     /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set.
     void openCache_(const Log& say);
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to

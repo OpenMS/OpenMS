@@ -14,6 +14,7 @@
 #include <workflow/FastaWorkflow.h>
 #include <library/openswath/OpenSwathFormats.h>
 #include <library/preparation/Preparation.h>
+#include <library/preparation/PredictionStore.h>
 #include <results/Annotations.h>
 #include <results/QpxExport.h>
 #include <results/ReportExport.h>
@@ -210,6 +211,9 @@ protected:
                           "built earlier with the same FASTA, settings, runs, models and OpenMS revision is reused", false);
     registerStringOption_("fasta_library:model_dir", "<dir>", "", "Directory with peptdeep_{rt,ms2,ccs}_dynamic.onnx; empty uses the "
                           "installed models", false, true);
+    registerStringOption_("fasta_library:prediction_store", "<dir>", "", "Store of PeptDeep predictions shared by runs and "
+                          "experiments: only missing predictions are made. Empty: $OPENDIA_PREDICTION_STORE, else the user cache "
+                          "directory; 'none': no store", false, true);
     registerFlag_("fasta_library:survey_only", "Advanced: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
                   "(the log gives the full path)", true);
     registerFlag_("fasta_library:survey_normalized", "Advanced: survey co-elution on fragments scaled to their own maximum", true);
@@ -643,6 +647,7 @@ protected:
       for (const auto& in : inputs) kinds.insert(kind(in));
       auto& p = fo.prediction;
       p.model_directory = getStringOption_("fasta_library:model_dir");
+      p.store = OpenDIA::PredStore::root(getStringOption_("fasta_library:prediction_store"));
       p.instrument = getStringOption_("fasta_library:instrument");
       if (p.instrument == "auto")
       {

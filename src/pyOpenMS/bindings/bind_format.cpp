@@ -263,8 +263,9 @@ Example::
         .def_static("isAvailable", &OpenMS::S3InputSource::isAvailable,
              "Whether OpenMS can read S3 URIs: it was built with an Arrow library that has S3 support")
         .def_static("finalize", &OpenMS::S3InputSource::finalize, nb::call_guard<nb::gil_scoped_release>(),
-             "Shuts down Arrow's S3 APIs, which OpenMS sets up when it opens its first S3 URI; no S3 URI can be opened "
-             "afterwards. pyOpenMS calls it when Python exits, so there is no need to call it");
+             "Shuts down Arrow's S3 APIs if OpenMS initialized them. "
+             "If Arrow is shared, this also ends S3 access for other users of that runtime. "
+             "pyOpenMS calls this at Python exit; callers normally do not need to call it");
 
 #ifdef WITH_SCIEX_WIFF
     // -----------------------------------------------------------------------
