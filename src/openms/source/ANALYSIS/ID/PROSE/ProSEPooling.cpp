@@ -230,7 +230,8 @@ namespace OpenMS
     return rows;
   }
 
-  void ProSEAlgorithm::rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files) const
+  void ProSEAlgorithm::rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files,
+                                             const std::vector<std::pair<double, std::string>>& mod_analysis_of_file) const
   {
     // Each file ends as a search without pooling would leave it: no copy of its PSMs before the rescoring unless asked
     // for (setKeepPreFdrPsms()); its proteins stay as the search produced them (see applyPsmFDR_()).
@@ -339,7 +340,14 @@ namespace OpenMS
       pf.percolator.skipped_reason.clear();
       pf.percolator.warning = warning;
       updateFinalStats(pf.stats, pf.peptide_ids, enzyme_, filtered);
-      // (an open search keeps the modification analysis of the PSMs of the file's own scoring)
+      // The tolerance estimates and (open search) the modification analysis of the new PSMs, not of those they replace
+      refreshToleranceEstimates_(pf.stats, pf.peptide_ids);
+      if (pf.is_open_search && i < mod_analysis_of_file.size())
+      {
+        const auto& [tolerance, output_file] = mod_analysis_of_file[i];
+        pf.modification_analysis = OpenSearchModificationAnalysis().analyzeModificationsWithStatistics(
+          pf.peptide_ids, tolerance, precursor_mass_tolerance_unit_ == "ppm", false, output_file);
+      }
     };
 
     // Percolator gets the first rescoring:top_hits hits of a spectrum, as for a file rescored on its own (the copies

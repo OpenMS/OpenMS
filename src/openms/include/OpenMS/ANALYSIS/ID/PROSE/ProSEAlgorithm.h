@@ -2023,8 +2023,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
                               PeptideIdentificationList* inference_only_psms) const;
 
     /// rescore_reuse joint/static: trains the models on the files of @p deferred (indices into @p mfres.per_file, searched
-    /// with reuse_defer_), then rescores them and applies FDR:PSM
-    void finishDeferredRescoring_(MultiFileSearchResult& mfres, const std::vector<Size>& deferred) const;
+    /// with reuse_defer_), then rescores them and applies FDR:PSM; in an open search it redoes the modification analysis
+    /// of each on its final PSMs, with the tolerance and output file of @p mod_analysis_of_file (per file)
+    void finishDeferredRescoring_(MultiFileSearchResult& mfres, const std::vector<Size>& deferred,
+                                  const std::vector<std::pair<double, std::string>>& mod_analysis_of_file) const;
 
     /// rescore_reuse: the models of a multi-file search ('static': trained on its first files; null otherwise)
     mutable std::shared_ptr<const ReuseModel_> reuse_model_;
@@ -2319,9 +2321,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       marked as rescored by Percolator, and @c percolator.warning of each such file says how it was rescored. If that
       fails (e.g. fewer than 100 PSMs in all), the files keep their search engine scores (see mergeFileResults()). In
       any case the copies are released (unless setKeepPreFdrPsms()); the proteins of each file stay as the search
-      produced them.
+      produced them. The statistics of a rescored file (updateFinalStats(), its tolerance estimates) are those of its
+      new PSMs, and in an open search so is its modification analysis: anew, with the tolerance and output file of
+      @p mod_analysis_of_file (per file; the file's own analysis, see SearchResult::modification_analysis).
     */
-    void rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files) const;
+    void rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files,
+                               const std::vector<std::pair<double, std::string>>& mod_analysis_of_file) const;
 
     /// Helper: copies of the PSMs of @p peptide_ids whose q-values (main scores) are above @p psm_fdr and at most
     /// FDR:protein_inference_PSM, appended to @p inference_only_psms (nothing if that cutoff is not above @p psm_fdr).
@@ -2337,6 +2342,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
                                const std::vector<ProteinIdentification>& protein_ids,
                                const PeptideIdentificationList& peptide_ids,
                                RunStatistics& stats) const;
+
+    /// Helper: the tolerance estimates of @p stats (prec_err_*, frag_err_*, as collectRunStatistics_()) anew from
+    /// @p peptide_ids, e.g. after rescoreFilesTogether_() replaced a file's PSMs; without enough PSMs, none.
+    void refreshToleranceEstimates_(RunStatistics& stats, const PeptideIdentificationList& peptide_ids) const;
 
     /// The MS2 spectra of a spectrum file, those recorded as profile spectra and those that are not searched
     /// because their precursor charge lies outside of precursor:min_charge..max_charge (FragmentIndex::precursorCharges())
