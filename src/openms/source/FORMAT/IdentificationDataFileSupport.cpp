@@ -22,10 +22,6 @@ Options::Options(const IdentificationDataFile::Options& options): Identification
 }
 [[noreturn]] void invalid(const std::string& message)
 { throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid native identification data", message); }
-void check(const arrow::Status& status)
-{
-  if (! status.ok()) invalid(status.ToString());
-}
 void validateText(const std::string& input)
 {
   // Strict UTF-8: reject overlong encodings, surrogate code points and values above U+10FFFF.
@@ -194,10 +190,8 @@ UInt32 Dictionary::find(UInt registry_index, const DataValue& item) const
 }
 void Dictionary::collect(const MetaInfoInterface& metadata)
 {
-  std::vector<UInt> names;
-  metadata.getKeys(names);
-  for (const auto& name : names)
-    add(name, metadata.getMetaValue(name));
+  for (auto entry = metadata.metaBegin(); entry != metadata.metaEnd(); ++entry)
+    add(entry->first, entry->second);
 }
 Json Dictionary::toJson() const
 {
@@ -242,18 +236,18 @@ std::shared_ptr<arrow::DataType> metadataType()
                                                   arrow::field("double_list_bits", arrow::list(arrow::field("item", arrow::uint64(), false)))}),
                                   false));
 }
-void appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metadata, const Dictionary& dictionary)
+Size appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metadata, const Dictionary& dictionary)
 {
   auto& list = static_cast<arrow::ListBuilder&>(builder);
   auto& entry = *static_cast<arrow::StructBuilder*>(list.value_builder());
   check(list.Append());
-  std::vector<UInt> names;
-  metadata.getKeys(names);
-  for (const auto& name : names)
+  Size bytes = 0;
+  for (auto it = metadata.metaBegin(); it != metadata.metaEnd(); ++it)
   {
-    const auto& item = metadata.getMetaValue(name);
+    const auto& item = it->second;
+    bytes += 32;
     check(entry.Append());
-    append<arrow::UInt32Builder>(*entry.field_builder(0), dictionary.find(name, item));
+    append<arrow::UInt32Builder>(*entry.field_builder(0), dictionary.find(it->first, item));
     const int active = item.valueType() == DataValue::EMPTY_VALUE ? 0 : static_cast<int>(item.valueType()) + 1;
     for (int field = 1; field < 7; ++field)
     {
@@ -265,9 +259,12 @@ void appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metad
       }
       switch (item.valueType())
       {
-        case DataValue::STRING_VALUE:
-          appendText(child, static_cast<std::string>(item));
+        case DataValue::STRING_VALUE: {
+          const auto text = static_cast<std::string>(item);
+          bytes += text.size();
+          appendText(child, text);
           break;
+        }
         case DataValue::INT_VALUE:
           append<arrow::Int64Builder>(child, static_cast<int64_t>(item));
           break;
@@ -278,21 +275,30 @@ void appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metad
           auto& values = static_cast<arrow::ListBuilder&>(child);
           check(values.Append());
           for (const auto& v : item.toStringList())
+          {
+            bytes += v.size() + 8;
             appendText(*values.value_builder(), v);
+          }
           break;
         }
         case DataValue::INT_LIST: {
           auto& values = static_cast<arrow::ListBuilder&>(child);
           check(values.Append());
           for (const auto v : item.toIntList())
+          {
+            bytes += 8;
             append<arrow::Int64Builder>(*values.value_builder(), v);
+          }
           break;
         }
         case DataValue::DOUBLE_LIST: {
           auto& values = static_cast<arrow::ListBuilder&>(child);
           check(values.Append());
           for (const auto v : item.toDoubleList())
+          {
+            bytes += 8;
             append<arrow::UInt64Builder>(*values.value_builder(), std::bit_cast<UInt64>(v));
+          }
           break;
         }
         default:
@@ -300,67 +306,85 @@ void appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metad
       }
     }
   }
+  return bytes;
 }
-void readMetadata(const arrow::Array& array, int64_t row, MetaInfoInterface& metadata, const Dictionary& dictionary)
+MetadataReader::MetadataReader(const arrow::Array& array): list_(&static_cast<const arrow::ListArray&>(array))
 {
-  if (array.IsNull(row)) invalid("Null metadata list");
-  const auto& list = static_cast<const arrow::ListArray&>(array);
-  const auto& entries = static_cast<const arrow::StructArray&>(*list.values());
-  // StructArray::field() loads a shared pointer atomically, so the fields are looked up once per record.
-  std::array<const arrow::Array*, 7> fields;
+  const auto& entries = static_cast<const arrow::StructArray&>(*list_->values());
   for (int f = 0; f < 7; ++f)
-    fields[f] = entries.field(f).get();
-  // Entries are collected first and copied once: values set one by one leave their container with spare capacity.
+    fields_[f] = entries.field(f).get();
+  for (int f = 4; f < 7; ++f)
+    items_[f - 4] = static_cast<const arrow::ListArray&>(*fields_[f]).values().get();
+}
+Size MetadataReader::read(int64_t row, MetaInfoInterface& metadata, const Dictionary& dictionary) const
+{
+  if (list_->IsNull(row)) invalid("Null metadata list");
+  const auto& entries = *list_->values();
+  const int64_t first = list_->value_offset(row), end = first + list_->value_length(row);
+  if (first == end) return 0;
+  // Entries are collected with room for exactly these entries, then moved: values set one by one into a
+  // container without that room would leave it with spare capacity.
   MetaInfoInterface values;
-  for (int64_t i = list.value_offset(row), end = i + list.value_length(row); i < end; ++i)
+  values.reserveMetaValues(static_cast<Size>(end - first));
+  Size bytes = 0;
+  for (int64_t i = first; i < end; ++i)
   {
     if (entries.IsNull(i)) invalid("Null metadata entry");
-    const auto& descriptor = dictionary.at(number<arrow::UInt32Array>(*fields[0], i));
+    const auto& descriptor = dictionary.at(number<arrow::UInt32Array>(*fields_[0], i));
     if (values.metaValueExists(descriptor.registry_index)) invalid("Duplicate metadata name in record");
     int active = descriptor.type == DataValue::EMPTY_VALUE ? 0 : static_cast<int>(descriptor.type) + 1;
     for (int f = 1; f < 7; ++f)
-      if (fields[f]->IsNull(i) == (f == active)) invalid("Metadata value does not match its descriptor type");
+      if (fields_[f]->IsNull(i) == (f == active)) invalid("Metadata value does not match its descriptor type");
+    bytes += 32;
     DataValue item;
     switch (descriptor.type)
     {
-      case DataValue::STRING_VALUE:
-        item = text(*fields[1], i);
+      case DataValue::STRING_VALUE: {
+        auto value = text(*fields_[1], i);
+        bytes += value.size();
+        item = std::move(value);
         break;
+      }
       case DataValue::INT_VALUE: {
-        int64_t v = number<arrow::Int64Array>(*fields[2], i);
+        int64_t v = number<arrow::Int64Array>(*fields_[2], i);
         if (v < std::numeric_limits<SignedSize>::min() || v > std::numeric_limits<SignedSize>::max())
           invalid("Metadata integer exceeds platform range");
         item = static_cast<long long>(v);
         break;
       }
       case DataValue::DOUBLE_VALUE:
-        item = std::bit_cast<double>(number<arrow::UInt64Array>(*fields[3], i));
+        item = std::bit_cast<double>(number<arrow::UInt64Array>(*fields_[3], i));
         break;
       case DataValue::STRING_LIST: {
-        const auto& values = static_cast<const arrow::ListArray&>(*fields[4]);
+        const auto& values = static_cast<const arrow::ListArray&>(*fields_[4]);
         StringList target;
         for (int64_t n = values.value_offset(i), end = n + values.value_length(i); n < end; ++n)
-          target.push_back(text(*values.values(), n));
-        item = target;
-        break;
-      }
-      case DataValue::INT_LIST: {
-        const auto& values = static_cast<const arrow::ListArray&>(*fields[5]);
-        IntList target;
-        for (int64_t n = values.value_offset(i), end = n + values.value_length(i); n < end; ++n)
         {
-          const int64_t v = number<arrow::Int64Array>(*values.values(), n);
-          if (v < std::numeric_limits<Int>::min() || v > std::numeric_limits<Int>::max()) invalid("Integer-list entry exceeds model range");
-          target.push_back(static_cast<Int>(v));
+          target.push_back(text(*items_[0], n));
+          bytes += target.back().size() + 8;
         }
         item = target;
         break;
       }
+      case DataValue::INT_LIST: {
+        const auto& values = static_cast<const arrow::ListArray&>(*fields_[5]);
+        IntList target;
+        for (int64_t n = values.value_offset(i), end = n + values.value_length(i); n < end; ++n)
+        {
+          const int64_t v = number<arrow::Int64Array>(*items_[1], n);
+          if (v < std::numeric_limits<Int>::min() || v > std::numeric_limits<Int>::max()) invalid("Integer-list entry exceeds model range");
+          target.push_back(static_cast<Int>(v));
+        }
+        bytes += target.size() * 8;
+        item = target;
+        break;
+      }
       case DataValue::DOUBLE_LIST: {
-        const auto& values = static_cast<const arrow::ListArray&>(*fields[6]);
+        const auto& values = static_cast<const arrow::ListArray&>(*fields_[6]);
         DoubleList target;
         for (int64_t n = values.value_offset(i), end = n + values.value_length(i); n < end; ++n)
-          target.push_back(std::bit_cast<double>(number<arrow::UInt64Array>(*values.values(), n)));
+          target.push_back(std::bit_cast<double>(number<arrow::UInt64Array>(*items_[2], n)));
+        bytes += target.size() * 8;
         item = target;
         break;
       }
@@ -373,20 +397,20 @@ void readMetadata(const arrow::Array& array, int64_t row, MetaInfoInterface& met
     item.setUnit(descriptor.unit);
     values.setMetaValue(descriptor.registry_index, item);
   }
-  if (values.isMetaEmpty()) return;
-  if (metadata.isMetaEmpty()) metadata = values;
+  if (metadata.isMetaEmpty()) metadata = std::move(values);
   else
     metadata.addMetaValues(values);
+  return bytes;
 }
+void readMetadata(const arrow::Array& array, int64_t row, MetaInfoInterface& metadata, const Dictionary& dictionary)
+{ MetadataReader(array).read(row, metadata, dictionary); }
 Size metadataBytes(const MetaInfoInterface& metadata)
 {
   Size size = 0;
-  std::vector<std::string> names;
-  metadata.getKeys(names);
-  for (const auto& name : names)
+  for (auto entry = metadata.metaBegin(); entry != metadata.metaEnd(); ++entry)
   {
-    const auto& item = metadata.getMetaValue(name);
-    size += name.size() + 32;
+    const auto& item = entry->second;
+    size += 32;
     switch (item.valueType())
     {
       case DataValue::STRING_VALUE:
@@ -660,7 +684,8 @@ void TableWriter::flush_()
   for (auto& builder : builders_)
     arrays.push_back(value(builder->Finish()));
   auto batch = arrow::RecordBatch::Make(schema_, static_cast<int64_t>(buffered_), arrays);
-  check(batch->ValidateFull());
+  // The builders check types and nesting and appendText() every string, so a structural check suffices here.
+  check(batch->Validate());
   if (options_.threads > 1)
   {
     // Parallel column encoding is supported by buffered row groups, not WriteTable.
@@ -846,11 +871,22 @@ bool TableReader::next()
 }
 void TableReader::bindColumns_()
 {
-  // Resolve projections once per batch, not once per field of every PSM.
+  // Resolve projections and struct fields once per batch, not once per field of every PSM.
+  ++batch_count_;
+  children_.resize(columns_.size());
   for (int i = 0; i < expected_->num_fields(); ++i)
   {
     const int index = batch_->schema()->GetFieldIndex(expected_->field(i)->name());
     columns_[i] = index < 0 ? nullptr : batch_->column(index).get();
+    auto& children = children_[i];
+    children.clear();
+    if (! columns_[i]) continue;
+    const arrow::Array* items = columns_[i];
+    if (items->type_id() == arrow::Type::LIST) items = static_cast<const arrow::ListArray&>(*items).values().get();
+    if (items->type_id() != arrow::Type::STRUCT) continue;
+    const auto& entries = static_cast<const arrow::StructArray&>(*items);
+    for (int f = 0; f < entries.num_fields(); ++f)
+      children.push_back(entries.field(f).get());
   }
 }
 const arrow::Array& TableReader::column(Size index) const

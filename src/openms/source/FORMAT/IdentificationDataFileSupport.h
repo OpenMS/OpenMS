@@ -5,6 +5,7 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/FORMAT/IdentificationDataFile.h>
+#include <array>
 #include <arrow/api.h>
 #include <arrow/io/file.h>
 #include <arrow/util/thread_pool.h>
@@ -37,7 +38,11 @@ struct Options : IdentificationDataFile::Options
   std::vector<std::string> score_columns;
 };
 [[noreturn]] void invalid(const std::string& message);
-void check(const arrow::Status& status);
+/// Inline: called for every appended value, and almost always with an OK status.
+inline void check(const arrow::Status& status)
+{
+  if (! status.ok()) [[unlikely]] invalid(status.ToString());
+}
 template<class T>
 T value(arrow::Result<T> result)
 {
@@ -126,8 +131,26 @@ private:
   std::vector<Descriptor> values_;
 };
 std::shared_ptr<arrow::DataType> metadataType();
-void appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metadata, const Dictionary& dictionary);
+/// Returns the payload bytes of the appended entries, as metadataBytes() counts them.
+Size appendMetadata(arrow::ArrayBuilder& builder, const MetaInfoInterface& metadata, const Dictionary& dictionary);
+/// Reads the metadata of many rows of one column: the child arrays are looked up once, not per row
+/// (StructArray::field() loads a shared pointer atomically on every call).
+class MetadataReader
+{
+public:
+  MetadataReader() = default;
+  explicit MetadataReader(const arrow::Array& array);
+  /// Adds the entries of @p row to @p metadata; returns their payload bytes, as metadataBytes() counts them.
+  Size read(int64_t row, MetaInfoInterface& metadata, const Dictionary& dictionary) const;
+
+private:
+  const arrow::ListArray* list_ = nullptr;
+  std::array<const arrow::Array*, 7> fields_ {};
+  /// Items of the string, integer and floating-point list fields
+  std::array<const arrow::Array*, 3> items_ {};
+};
 void readMetadata(const arrow::Array& array, int64_t row, MetaInfoInterface& metadata, const Dictionary& dictionary);
+/// Estimated payload: 32 bytes per entry (descriptor ID, offsets and validity) plus its strings and list items.
 Size metadataBytes(const MetaInfoInterface& metadata);
 Json metadataJson(const MetaInfoInterface& metadata);
 void readMetadataJson(const Json& json, MetaInfoInterface& metadata);
@@ -215,6 +238,11 @@ public:
   const arrow::Array& column(Size index) const;
   bool hasColumn(Size index) const
   { return columns_.at(index) != nullptr; }
+  /// Field @p field of the struct column @p index, or of the struct items of a list column, looked up once per batch.
+  const arrow::Array& child(Size index, Size field) const
+  { return *children_[index][field]; }
+  /// Changes with every batch, so callers can bind further arrays (e.g. a MetadataReader) once per batch.
+  UInt64 batch() const { return batch_count_; }
   int64_t row() const { return row_; }
   UInt64 rows() const { return total_rows_; }
   bool hasColumn(const std::string& name) const;
@@ -232,9 +260,34 @@ private:
   std::shared_ptr<arrow::RecordBatch> batch_;
   std::shared_ptr<arrow::Schema> expected_;
   std::vector<const arrow::Array*> columns_;
+  std::vector<std::vector<const arrow::Array*>> children_;
+  UInt64 batch_count_ = 0;
   void bindColumns_();
   int64_t row_ = -1;
   UInt64 total_rows_ = 0;
+};
+
+/// A metadata column of a TableReader, bound once per batch of the reader.
+class BoundMetadata
+{
+public:
+  explicit BoundMetadata(Size column): column_(column) {}
+  /// Reads the metadata of the reader's row into @p metadata, if projected; returns its bytes (metadataBytes()).
+  Size read(const TableReader& reader, MetaInfoInterface& metadata, const Dictionary& dictionary)
+  {
+    if (! reader.hasColumn(column_)) return 0;
+    if (batch_ != reader.batch())
+    {
+      reader_ = MetadataReader(reader.column(column_));
+      batch_ = reader.batch();
+    }
+    return reader_.read(reader.row(), metadata, dictionary);
+  }
+
+private:
+  Size column_;
+  UInt64 batch_ = 0; // TableReader counts its batches from 1
+  MetadataReader reader_;
 };
 
 // Configuration JSON excludes hits/groups. Per-record protein values are typed tables.

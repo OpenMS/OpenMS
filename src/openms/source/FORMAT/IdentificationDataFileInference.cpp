@@ -641,6 +641,7 @@ std::vector<ID::DatabaseSequence> readDatabaseSequences(const std::filesystem::p
 {
   TableReader reader(root, reference, sequencesSchema(), options);
   std::vector<ID::DatabaseSequence> sequences;
+  BoundMetadata metadata(6);
   while (reader.next())
   {
     const auto row = reader.row();
@@ -653,8 +654,8 @@ std::vector<ID::DatabaseSequence> readDatabaseSequences(const std::filesystem::p
     sequence.target_decoy = static_cast<ID::TargetDecoy>(state);
     sequence.sequence = text(reader.column(4), row);
     sequence.description = text(reader.column(5), row);
-    readMetadata(reader.column(6), row, sequence, dictionary);
-    requirePayload(64 + sequence.accession.size() + sequence.sequence.size() + sequence.description.size() + metadataBytes(sequence), options);
+    const Size metadata_bytes = metadata.read(reader, sequence, dictionary);
+    requirePayload(64 + sequence.accession.size() + sequence.sequence.size() + sequence.description.size() + metadata_bytes, options);
     sequences.push_back(std::move(sequence));
   }
   return sequences;
@@ -774,6 +775,7 @@ void validateDatabaseSequences(const std::filesystem::path& root, const Json& re
 {
   TableReader reader(root, reference, sequencesSchema(), options);
   UInt64 ordinal = 0;
+  BoundMetadata metadata(6);
   while (reader.next())
   {
     const auto row = reader.row();
@@ -784,9 +786,9 @@ void validateDatabaseSequences(const std::filesystem::path& root, const Json& re
       invalid("Invalid database sequence target/decoy value");
     const auto sequence = text(reader.column(4), row);
     const auto description = text(reader.column(5), row);
-    MetaInfoInterface metadata;
-    readMetadata(reader.column(6), row, metadata, dictionary);
-    requirePayload(64 + accession.size() + sequence.size() + description.size() + metadataBytes(metadata), options);
+    MetaInfoInterface values;
+    const Size metadata_bytes = metadata.read(reader, values, dictionary);
+    requirePayload(64 + accession.size() + sequence.size() + description.size() + metadata_bytes, options);
   }
 }
 

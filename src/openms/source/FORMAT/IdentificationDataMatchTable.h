@@ -71,13 +71,14 @@ struct MatchView
 inline std::string flank(char residue)
 { return residue ? std::string(1, residue) : std::string(); }
 
+/// Estimated bytes of a match, given those of its metadata (see metadataBytes()).
 template<class Match>
-Size matchBytes(const Match& m)
+Size matchBytes(const Match& m, Size metadata_bytes)
 {
   const auto& d = m.data;
   const auto& details = d.details.value_or_default();
   Size bytes = 128 + d.representation.size() + details.name.size() + (details.formula ? details.formula->size() : 0) + m.scores.size() * 9
-               + metadataBytes(d);
+               + metadata_bytes;
   for (const auto& i : details.identifiers)
     bytes += 16 + i.database.size() + i.accession.size();
   if (details.adduct) bytes += 32 + details.adduct->getName().size() + details.adduct->getEmpiricalFormula().toString().size();
@@ -148,7 +149,7 @@ void writeMatch(Writer& writer, const Match& m, const Dictionary& dictionary)
     append<arrow::DoubleBuilder>(*annotation.field_builder(2), a.mz);
     append<arrow::DoubleBuilder>(*annotation.field_builder(3), a.intensity);
   }
-  appendMetadata(writer.column(13), d, dictionary);
+  const Size metadata_bytes = appendMetadata(writer.column(13), d, dictionary);
   // The shared table has the dataset's score columns; scoreless catalog runs leave them null.
   const Size score_columns = writer.columns() - 14;
   if (m.scores.size() > score_columns) invalid("Match has more scores than the dataset score schema");
@@ -158,7 +159,7 @@ void writeMatch(Writer& writer, const Match& m, const Dictionary& dictionary)
     else
       check(writer.column(14 + i).AppendNull());
   }
-  writer.finishRow(matchBytes(m));
+  writer.finishRow(matchBytes(m, metadata_bytes));
 }
 
 inline std::vector<std::string> projectedMatchColumns(const IdentificationDataFile::Projection& projection, const std::vector<std::string>& score_columns)
