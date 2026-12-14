@@ -165,6 +165,10 @@ int main(int argc, char** argv)
       require(S::extendedLengthForm(std::string("\\\\?\\C:\\a")) == "\\\\?\\C:\\a", "extended path unchanged");
       require(S::extendedLengthForm(std::string("\\\\?\\UNC\\s\\h")) == "\\\\?\\UNC\\s\\h", "extended network path unchanged");
       require(S::extendedLengthForm(std::string("\\\\.\\pipe\\x")) == "\\\\.\\pipe\\x", "device path unchanged");
+      require(S::extendedLengthForm(std::string("\\\\.\\pipe/x")) == "\\\\.\\pipe/x", "device path unchanged (Windows normalizes it)");
+      require(S::extendedLengthForm(std::string("\\\\?\\C:\\store/v1//ns\\\\rt/")) == "\\\\?\\C:\\store\\v1\\ns\\rt\\",
+              "extended path with store components: backslashes, no repeated separators");
+      require(S::extendedLengthForm(std::wstring(L"\\\\?\\UNC\\s\\h/v1")) == L"\\\\?\\UNC\\s\\h\\v1", "wide extended network path");
       for (const std::string p : {"", "/home/u/store", "rel\\x", "C:rel", "C:/a", "\\a", "\\\\", "1:\\a"})
         require(S::extendedLengthForm(p) == p, "not an absolute Windows path, unchanged: " + p);
       require(S::extendedLengthForm(std::wstring(L"C:\\a")) == L"\\\\?\\C:\\a", "wide drive path");
@@ -174,6 +178,7 @@ int main(int argc, char** argv)
       const auto rel = S::fsPath(std::string("rel/x"));
       require(rel.native().rfind(L"\\\\?\\", 0) == 0 && rel.filename() == "x", "fsPath: a relative path is made absolute");
       require(S::fsPath(S::fsPath(std::string("C:/a"))) == S::fsPath(std::string("C:/a")), "fsPath is idempotent");
+      require(S::fsPath(std::string("\\\\?\\C:\\store/v1/rt")).native() == L"\\\\?\\C:\\store\\v1\\rt", "fsPath: extended root with / components");
 #else
       for (const std::string p : {"/a/./b/../c", "rel/x", ""}) require(S::fsPath(p) == fs::path(p), "fsPath unchanged: " + p);
 #endif
@@ -331,6 +336,16 @@ int main(int argc, char** argv)
         for (std::size_t i = 0; i < out.size(); ++i) require(out[i] == S::MS2Entry::fromPrediction(ms2Of(i)).values(), "deep MS2 values");
       }
       require(l.find("WARNING") == std::string::npos, "deep store MS2 without warnings:\n" + l);
+
+      // the same store through a root in the extended-length form (on Windows \\?\...; elsewhere the same path), to
+      // which the store appends its components with /: reads what is there, writes new segments, compacts
+      const std::string extended = OpenMS::from_path(S::fsPath(deep));
+      require(fetchRT(extended, ns, 0, 100, l) == 0, "an extended root reads the deep store");
+      for (std::size_t r = 0; r < 10; ++r)
+        require(fetchRT(extended, ns, 1000 + r * 10, 1010 + r * 10, l) == 10, "extended root cold run " + std::to_string(r));
+      require(fetchRT(deep, ns, 1000, 1100, l) == 0, "what an extended root wrote is in the deep store");
+      require(l.find("WARNING") == std::string::npos, "extended root without warnings:\n" + l);
+      require(S::listSegments(deep_rt).size() <= S::MAX_SEGMENTS, "extended root: compacted");
     }
 
     std::cout << "PredictionStore_test: all checks passed\n";

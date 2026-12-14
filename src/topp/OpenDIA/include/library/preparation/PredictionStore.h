@@ -378,8 +378,11 @@ namespace OpenMS::OpenDIA::PredStore
   /// extended-length form: \\?\C:\dir, or \\?\UNC\server\share\dir for a network path. Windows hands a path in that form
   /// to the file system unchanged, so it may be longer than MAX_PATH (260 characters) also where long paths are not
   /// enabled (registry value LongPathsEnabled and the longPathAware manifest entry of the executable, which programs
-  /// that load libOpenMS, e.g. Python, may not have). A path with a \\?\ or \\.\ prefix, or one that is not an absolute
-  /// Windows path, is returned unchanged. Only string operations (std::string or std::wstring), on every platform.
+  /// that load libOpenMS, e.g. Python, may not have). A path in the extended-length form already keeps it, with / turned
+  /// into \ and repeated separators after the prefix collapsed: Windows does neither for such a path, and the store
+  /// appends its components with / (e.g. \\?\C:\store/v1/...). A device path (\\.\ prefix, which Windows normalizes
+  /// itself), or one that is not an absolute Windows path, is returned unchanged. Only string operations (std::string
+  /// or std::wstring), on every platform.
   template <class Str>
   Str extendedLengthForm(const Str& absolute)
   {
@@ -390,7 +393,17 @@ namespace OpenMS::OpenDIA::PredStore
       return out;
     };
     const auto at = [&](std::size_t i, char c) { return i < absolute.size() && absolute[i] == static_cast<C>(c); };
-    if (at(0, '\\') && at(1, '\\') && (at(2, '?') || at(2, '.')) && at(3, '\\')) return absolute;  // extended or a device
+    if (at(0, '\\') && at(1, '\\') && at(2, '.') && at(3, '\\')) return absolute;  // a device path
+    if (at(0, '\\') && at(1, '\\') && at(2, '?') && at(3, '\\'))
+    {
+      Str out = absolute.substr(0, 4);
+      for (std::size_t i = 4; i < absolute.size(); ++i)
+      {
+        const C c = absolute[i] == static_cast<C>('/') ? static_cast<C>('\\') : absolute[i];
+        if (c != static_cast<C>('\\') || out.back() != static_cast<C>('\\')) out.push_back(c);
+      }
+      return out;
+    }
     if (at(0, '\\') && at(1, '\\') && absolute.size() > 2 && !at(2, '\\')) return ascii("\\\\?\\UNC\\") + absolute.substr(2);
     const C d = absolute.empty() ? C(0) : absolute[0];
     const bool drive = (d >= static_cast<C>('A') && d <= static_cast<C>('Z')) || (d >= static_cast<C>('a') && d <= static_cast<C>('z'));
@@ -404,7 +417,8 @@ namespace OpenMS::OpenDIA::PredStore
   {
 #ifdef _WIN32
     const std::wstring& s = p.native();
-    if (s.empty() || s.rfind(L"\\\\?\\", 0) == 0 || s.rfind(L"\\\\.\\", 0) == 0) return p;
+    if (s.empty() || s.rfind(L"\\\\.\\", 0) == 0) return p;
+    if (s.rfind(L"\\\\?\\", 0) == 0) return std::filesystem::path(extendedLengthForm(s));  // separators only
     std::error_code ec;
     const std::filesystem::path a = std::filesystem::absolute(p, ec);  // GetFullPathNameW: no MAX_PATH limit
     if (ec) return p;
