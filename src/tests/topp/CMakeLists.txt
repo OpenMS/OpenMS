@@ -1573,6 +1573,18 @@ add_test("TOPP_IsobaricWorkflow_unassigned" ${TOPP_BIN_PATH}/IsobaricWorkflow -t
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_unassigned_out.tmp.consensusXML)
 add_test("TOPP_IsobaricWorkflow_unassigned_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_unassigned_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_unassigned_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_unassigned_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_unassigned")
+# Same run as TOPP_IsobaricWorkflow_1, but the decoy identification has no spectrum reference (see the input): it is
+# kept as an unassigned identification and is the only one of its protein, DECOY_PROTC. Protein inference (without
+# unassigned identifications) removes that protein and with it the hit of the identification, which is kept without
+# hits. The PSM FDR read the first hit of that empty identification and crashed (or threw "Meta value 'target_decoy'
+# does not exist").
+add_test("TOPP_IsobaricWorkflow_decoy_unassigned" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_unassigned_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_unassigned_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_decoy_unassigned_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_unassigned_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_unassigned_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_decoy_unassigned_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_unassigned")
 # An identified spectrum that is not in the mzML: the identification and spectrum files do not belong
 # together, so the tool fails instead of quantifying what it can.
 add_test(NAME "TOPP_IsobaricWorkflow_missing_spectrum" COMMAND ${CMAKE_COMMAND}
