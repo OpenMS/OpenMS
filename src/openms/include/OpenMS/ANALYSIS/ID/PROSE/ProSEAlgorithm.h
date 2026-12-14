@@ -187,6 +187,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// A caveat of an applied rescoring, as a sentence to show to the user (empty if none): Percolator's
       /// sanity check replaced the learned model by the best single feature (Percolator::usedDefaultDirection())
       std::string warning;
+      /// True if Percolator's sanity check replaced the learned model by the best single feature (see @c warning). A
+      /// multi-file search scores such a file with a model of the other files instead (rescoreFilesTogether_()).
+      bool used_default_direction = false;
       /// With 'rescore_reuse:mode' other than per_file: the models that scored the PSMs, as a phrase to show to the user (empty: trained
       /// on the run itself)
       std::string model;

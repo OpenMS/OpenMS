@@ -247,9 +247,17 @@ namespace OpenMS
       const SearchResult& pf = mfres.per_file[i];
       if (!searched_(pf)) { continue; }
       searched.push_back(i);
-      if (pf.percolator.applied) { own.push_back(i); }
+      // A file whose own model Percolator's sanity check rejected was scored with one feature that the check chose on
+      // its few decoys (e.g. the peptide mass; per fold, and the folds only shifted, not rescaled): that score can rank
+      // a lower hit above the search engine's best of a spectrum, and a decoy among the first PSMs leaves no PSM at
+      // 1 % FDR. Such a file gets the model of the other files, as a file too small for a model of its own.
+      if (pf.percolator.applied && !pf.percolator.used_default_direction) { own.push_back(i); }
       else if (hasPSMs_(pf.pre_fdr_peptide_ids))
       {
+        if (pf.percolator.applied)
+        {
+          mfres.per_file[i].percolator.skipped_reason = "Percolator's sanity check rejected the model learned on it alone";
+        }
         alone.push_back(i);
         alone_names.push_back(File::basename(in_spectra_files[i]) + " (" + pf.percolator.skipped_reason + ")");
       }
