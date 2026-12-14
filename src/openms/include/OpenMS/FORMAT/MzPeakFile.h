@@ -63,7 +63,8 @@ public:
     MzPeakFile();
     ~MzPeakFile() override;
 
-    /// Mutable access to the options for loading/storing
+    /// Mutable access to the options for loading/storing. load() and transform() use the options as they are when
+    /// the call starts; a change made while one runs (e.g. by its consumer) applies from the next call.
     PeakFileOptions& getOptions();
     /// Non-mutable access to the options for loading/storing
     const PeakFileOptions& getOptions() const;

@@ -1182,7 +1182,8 @@ namespace OpenMS
 
       const OpenArchive& archive_;
       const MzPeak::Index& index_;
-      const PeakFileOptions& options_;
+      /// A copy: the next batch is decoded while the consumer takes one, so the options are those of the call's start
+      const PeakFileOptions options_;
       /// The extras (MzPeak::Index::spectrum_extras()), read on a thread of their own from the start, beside the map
       /// (taken by the first batch; a reader that decodes none waits for the read when it is destroyed, and drops it)
       std::future<std::shared_ptr<const MzPeak::SpectrumExtras>> extras_ahead_;
