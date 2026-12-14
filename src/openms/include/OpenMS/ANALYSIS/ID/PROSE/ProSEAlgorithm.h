@@ -2023,10 +2023,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
                               PeptideIdentificationList* inference_only_psms) const;
 
     /// rescore_reuse joint/static: trains the models on the files of @p deferred (indices into @p mfres.per_file, searched
-    /// with reuse_defer_), then rescores them and applies FDR:PSM; in an open search it redoes the modification analysis
-    /// of each on its final PSMs, with the tolerance and output file of @p mod_analysis_of_file (per file)
-    void finishDeferredRescoring_(MultiFileSearchResult& mfres, const std::vector<Size>& deferred,
-                                  const std::vector<std::pair<double, std::string>>& mod_analysis_of_file) const;
+    /// with reuse_defer_), then rescores them and applies FDR:PSM
+    void finishDeferredRescoring_(MultiFileSearchResult& mfres, const std::vector<Size>& deferred) const;
 
     /// rescore_reuse: the models of a multi-file search ('static': trained on its first files; null otherwise)
     mutable std::shared_ptr<const ReuseModel_> reuse_model_;

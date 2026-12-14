@@ -8088,6 +8088,34 @@ START_SECTION(([EXTRA] a file rescored with the other files gets the tolerance e
   NEW_TMP_FILE_EXT(small_file, ".mzML")
   FileHandler().storeExperiment(small_file, some, {FileTypes::MZML});
   const StringList files = {merge_spectra_file, small_file};
+  // the tolerance estimates of a file are those of its final PSMs
+  const auto check_tolerances = [](const ProSEAlgorithm_test& algo, const ProSEAlgorithm::SearchResult& file)
+  {
+    ProSEAlgorithm::RunStatistics fresh;
+    algo.refreshToleranceEstimates_(fresh, file.peptide_ids);
+    TEST_EQUAL(file.stats.prec_tol_valid, fresh.prec_tol_valid)
+    TEST_REAL_SIMILAR(file.stats.prec_err_median, fresh.prec_err_median)
+    TEST_REAL_SIMILAR(file.stats.prec_err_mad, fresh.prec_err_mad)
+    TEST_EQUAL(file.stats.frag_tol_valid, fresh.frag_tol_valid)
+    TEST_REAL_SIMILAR(file.stats.frag_err_median, fresh.frag_err_median)
+    TEST_REAL_SIMILAR(file.stats.frag_err_mad, fresh.frag_err_mad)
+  };
+  // (open search) the modification analysis of a file is that of its final PSMs, with the tolerance of the file
+  const auto check_analysis = [](const ProSEAlgorithm::SearchResult& file, double tolerance)
+  {
+    PeptideIdentificationList copy = file.peptide_ids;
+    const OpenSearchModificationAnalysis::OpenSearchAnalysisResult analysis =
+      OpenSearchModificationAnalysis().analyzeModificationsWithStatistics(copy, tolerance, false);
+    const auto& have = file.modification_analysis.delta_mass_stats;
+    const auto& want = analysis.delta_mass_stats;
+    TEST_EQUAL(have.total_psms, want.total_psms)
+    TEST_EQUAL(have.entries.size(), want.entries.size())
+    for (Size k = 0; k < std::min(have.entries.size(), want.entries.size()); ++k)
+    {
+      TEST_EQUAL(have.entries[k].count, want.entries[k].count)
+      TEST_STRING_EQUAL(have.entries[k].mapped_modification, want.entries[k].mapped_modification)
+    }
+  };
   for (const bool open_search : {false, true})
   {
     ProSEAlgorithm_test algo;
@@ -8108,33 +8136,38 @@ START_SECTION(([EXTRA] a file rescored with the other files gets the tolerance e
     TEST_TRUE(small.percolator.warning.starts_with("Percolator could not rescore this input on its own"))
     TEST_EQUAL(small.is_open_search, open_search)
     ABORT_IF(small.peptide_ids.empty())
+    const double tolerance = algo.last_mod_match_tolerance_used_; // (of the last file, the small one)
+    // as the search left it (with the tolerance and output file it recorded for the file)
+    check_tolerances(algo, small);
+    if (open_search) { check_analysis(small, tolerance); }
     // the markers, and the rescoring again
     small.percolator = ProSEAlgorithm::PercolatorRescoring();
     small.percolator.skipped_reason = "test";
     small.stats.prec_tol_valid = small.stats.frag_tol_valid = true;
     small.stats.prec_err_median = small.stats.frag_err_median = 123.0;
     small.modification_analysis.delta_mass_stats.total_psms = 99999;
-    const double tolerance = algo.last_mod_match_tolerance_used_; // (of the last file, the small one)
     algo.pool_files_ = files.size();
     algo.rescoreFilesTogether_(result, files, {{0.0, std::string()}, {tolerance, std::string()}});
     TEST_TRUE(small.percolator.applied)
-    ProSEAlgorithm::RunStatistics fresh;
-    algo.refreshToleranceEstimates_(fresh, small.peptide_ids);
-    TEST_EQUAL(small.stats.prec_tol_valid, fresh.prec_tol_valid)
-    TEST_REAL_SIMILAR(small.stats.prec_err_median, fresh.prec_err_median)
-    TEST_REAL_SIMILAR(small.stats.prec_err_mad, fresh.prec_err_mad)
-    TEST_EQUAL(small.stats.frag_tol_valid, fresh.frag_tol_valid)
-    TEST_REAL_SIMILAR(small.stats.frag_err_median, fresh.frag_err_median)
-    TEST_REAL_SIMILAR(small.stats.frag_err_mad, fresh.frag_err_mad)
-    if (open_search)
-    {
-      PeptideIdentificationList copy = small.peptide_ids;
-      const OpenSearchModificationAnalysis::OpenSearchAnalysisResult analysis =
-        OpenSearchModificationAnalysis().analyzeModificationsWithStatistics(copy, tolerance, false);
-      TEST_EQUAL(small.modification_analysis.delta_mass_stats.total_psms, analysis.delta_mass_stats.total_psms)
-      TEST_EQUAL(small.modification_analysis.delta_mass_stats.entries.size(), analysis.delta_mass_stats.entries.size())
-    }
+    check_tolerances(algo, small);
+    if (open_search) { check_analysis(small, tolerance); }
     else { TEST_EQUAL(small.modification_analysis.delta_mass_stats.total_psms, 99999) } // (closed search: none)
+  }
+  // rescore_reuse joint (closed searches only): every file is rescored after all are searched
+  // (finishDeferredRescoring_()); its tolerance estimates are those of its final PSMs
+  {
+    ProSEAlgorithm_test algo;
+    configure_merge(algo, "generate");
+    Param p = algo.getParameters();
+    p.setValue("rescore_reuse:mode", "joint");
+    algo.setParameters(p);
+    ProSEAlgorithm::MultiFileSearchResult result = algo.searchWithModificationAnalysis(files, merge_database_file);
+    ABORT_IF(result.per_file.size() != 2)
+    for (const ProSEAlgorithm::SearchResult& file : result.per_file)
+    {
+      TEST_TRUE(file.percolator.applied)
+      check_tolerances(algo, file);
+    }
   }
 }
 END_SECTION

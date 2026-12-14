@@ -1343,8 +1343,7 @@ namespace OpenMS
     }
   }
 
-  void ProSEAlgorithm::finishDeferredRescoring_(MultiFileSearchResult& mfres, const std::vector<Size>& deferred,
-                                                const std::vector<std::pair<double, std::string>>& mod_analysis_of_file) const
+  void ProSEAlgorithm::finishDeferredRescoring_(MultiFileSearchResult& mfres, const std::vector<Size>& deferred) const
   {
     reuse_defer_ = false;
     if (deferred.empty()) { return; }
@@ -1395,13 +1394,6 @@ namespace OpenMS
       result.stats.missed_cleavage_histogram.clear();
       collectRunStatistics_(PeakMap(), result.protein_ids, result.peptide_ids, result.stats);
       result.stats.ms2_spectra = ms2_spectra;
-      // The search analyzed the modifications of the PSMs before this rescoring: anew, of the final PSMs
-      if (result.is_open_search && d < mod_analysis_of_file.size())
-      {
-        const auto& [tolerance, output_file] = mod_analysis_of_file[d];
-        result.modification_analysis = OpenSearchModificationAnalysis().analyzeModificationsWithStatistics(
-          result.peptide_ids, tolerance, precursor_mass_tolerance_unit_ == "ppm", false, output_file);
-      }
       sw_file.stop();
       OPENMS_LOG_INFO << "[ProSE] rescore_reuse: " << result.stats.input_file << " rescored in " << sw_file.getClockTime() << " s"
                       << std::endl;

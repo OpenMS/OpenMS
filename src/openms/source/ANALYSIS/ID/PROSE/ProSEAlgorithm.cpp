@@ -2586,7 +2586,7 @@ namespace OpenMS
         // the background mzML reader shares the static step depth of the ProgressLogger.
         if (reuse_across_files && i == reuse_files)
         {
-          finishDeferredRescoring_(mfres, reuse_deferred, mod_analysis_of_file); // 'static': the models for this file and the later ones
+          finishDeferredRescoring_(mfres, reuse_deferred); // 'static': the models for this file and the later ones
           reuse_deferred.clear();
         }
         reuse_defer_ = reuse_across_files && i < reuse_files;
@@ -2693,7 +2693,7 @@ namespace OpenMS
         }
       }
       file_results.finish();
-      finishDeferredRescoring_(mfres, reuse_deferred, mod_analysis_of_file); // 'joint': all files (nothing without rescore_reuse)
+      finishDeferredRescoring_(mfres, reuse_deferred); // 'joint': all files (nothing without rescore_reuse)
     }
 
     // 'rescore': the files that Percolator could not rescore on their own are rescored with all others, with one model.
