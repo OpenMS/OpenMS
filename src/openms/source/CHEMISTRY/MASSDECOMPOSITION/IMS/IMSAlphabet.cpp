@@ -7,16 +7,29 @@
 // --------------------------------------------------------------------------
 //
 
-#include <functional>
 #include <algorithm>
-
-#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
 #include <OpenMS/CHEMISTRY/MASSDECOMPOSITION/IMS/IMSAlphabet.h>
 #include <OpenMS/CHEMISTRY/MASSDECOMPOSITION/IMS/IMSAlphabetTextParser.h>
 
 namespace OpenMS::ims
 {
+    namespace
+    {
+      // first element named @p name (const or mutable iterator, depending on @p elements).
+      // Plain loop on purpose: std::find_if (libstdc++'s unrolled version) measured
+      // ~30% slower for these short string compares (getElement/setElement, PR #11142).
+      template <typename Container>
+      auto findByName(Container & elements, const IMSAlphabet::name_type & name)
+      {
+        auto it = elements.begin();
+        while (it != elements.end() && it->getName() != name)
+        {
+          ++it;
+        }
+        return it;
+      }
+    }
 
     const IMSAlphabet::name_type & IMSAlphabet::getName(size_type index) const
     {
@@ -35,61 +48,47 @@ namespace OpenMS::ims
 
     bool IMSAlphabet::hasName(const name_type & name) const
     {
-      return std::find_if(elements_.begin(), elements_.end(),
-                          [&name](const element_type& e) { return e.getName() == name; })
-             != elements_.end();
+      return findByName(elements_, name) != elements_.end();
     }
 
     const IMSAlphabet::element_type & IMSAlphabet::getElement(const name_type & name) const
     {
-      for (const IMSElement& cit : elements_)
+      auto it = findByName(elements_, name);
+      if (it != elements_.end())
       {
-        if (cit.getName() == name)
-        {
-          return cit;
-        }
+        return *it;
       }
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, name + " was not found in IMSAlphabet!",std::string(name));
     }
 
     void IMSAlphabet::setElement(const name_type & name, mass_type mass, bool forced)
     {
-      bool found = false;
-      for (size_type i = 0; i < elements_.size(); ++i)
+      auto it = findByName(elements_, name);
+      if (it != elements_.end())
       {
-        if (name == elements_[i].getName())
-        {
-          element_type element(name, mass);
-          elements_[i] = element;
-          found = true;
-          break;
-        }
+        *it = element_type(name, mass);
       }
-      if (!found && forced)
+      else if (forced)
       {
-        this->push_back(name, mass);
+        push_back(name, mass);
       }
     }
 
     bool IMSAlphabet::erase(const name_type & name)
     {
-      bool found = false;
-      for (iterator it = elements_.begin(); it != elements_.end(); ++it)
+      auto it = findByName(elements_, name);
+      if (it == elements_.end())
       {
-        if (it->getName() == name)
-        {
-          elements_.erase(it);
-          found = true;
-          break;
-        }
+        return false;
       }
-      return found;
+      elements_.erase(it);
+      return true;
     }
 
     IMSAlphabet::masses_type IMSAlphabet::getMasses(size_type index) const
     {
       masses_type masses;
-      
+      masses.reserve(elements_.size());
       for (const IMSElement& cit : elements_)
       {
         masses.push_back(cit.getMass(index));
@@ -100,6 +99,7 @@ namespace OpenMS::ims
     IMSAlphabet::masses_type IMSAlphabet::getAverageMasses() const
     {
       masses_type masses;
+      masses.reserve(elements_.size());
       for (const IMSElement& cit : elements_)
       {
         masses.push_back(cit.getAverageMass());
@@ -110,13 +110,15 @@ namespace OpenMS::ims
     void IMSAlphabet::sortByNames()
     {
       std::sort(elements_.begin(), elements_.end(),
-                [&](const element_type& a, const element_type& b)
+                [](const element_type& a, const element_type& b)
                 { return a.getName() < b.getName(); });
     }
 
     void IMSAlphabet::sortByValues()
     {
-      std::sort(elements_.begin(), elements_.end(), MassSortingCriteria_());
+      std::sort(elements_.begin(), elements_.end(),
+                [](const element_type& a, const element_type& b)
+                { return a.getMass() < b.getMass(); });
     }
 
     void IMSAlphabet::load(const std::string & fname)

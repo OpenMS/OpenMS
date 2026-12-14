@@ -279,20 +279,6 @@ private:
       */
       container elements_;
 
-      /**
-        @brief Private class-functor to sort out elements in mass ascending order.
-      */
-      class OPENMS_DLLAPI MassSortingCriteria_
-      {
-public:
-        bool operator()(const element_type & el1,
-                        const element_type & el2) const
-        {
-          return el1.getMass() < el2.getMass();
-        }
-
-      };
-
     };
 
     /**
