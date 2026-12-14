@@ -90,7 +90,7 @@ namespace OpenMS
       {
         const std::filesystem::path entry_path = to_path(entry).lexically_normal();
         const std::filesystem::path dir = entry_path.parent_path();
-        const std::string file_name = entry_path.filename().string();
+        const std::string file_name = from_path(entry_path.filename());
         if (dir.extension() != ".d" || (file_name != db_name && file_name != bin_name)) { continue; }
         if (std::find(entry_path.begin(), entry_path.end(), std::filesystem::path("__MACOSX")) != entry_path.end()) { continue; }
         const std::ptrdiff_t depth = std::distance(dir.begin(), dir.end());

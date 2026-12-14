@@ -231,10 +231,12 @@ namespace OpenMS
           experiment.transitions.push_back(std::move(transition));
         };
 
+        // charge 2 fragments only for precursors of charge 2 or more (peptdeep masks the others)
+        const bool doubly = PeptDeepMS2Inference::maxFragmentCharge(precursor.charge) >= 2;
         add_transition(OpenSwath::FragmentIonType::BIon, cleavage, 1, b_fragment.getMZ(1, Residue::BIon), ms2[offset]);
-        add_transition(OpenSwath::FragmentIonType::BIon, cleavage, 2, b_fragment.getMZ(2, Residue::BIon), ms2[offset + 1]);
+        if (doubly) { add_transition(OpenSwath::FragmentIonType::BIon, cleavage, 2, b_fragment.getMZ(2, Residue::BIon), ms2[offset + 1]); }
         add_transition(OpenSwath::FragmentIonType::YIon, y_ordinal, 1, y_fragment.getMZ(1, Residue::YIon), ms2[offset + 2]);
-        add_transition(OpenSwath::FragmentIonType::YIon, y_ordinal, 2, y_fragment.getMZ(2, Residue::YIon), ms2[offset + 3]);
+        if (doubly) { add_transition(OpenSwath::FragmentIonType::YIon, y_ordinal, 2, y_fragment.getMZ(2, Residue::YIon), ms2[offset + 3]); }
       }
     }
 

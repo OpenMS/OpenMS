@@ -12,6 +12,7 @@
 #include <OpenMS/FORMAT/VALIDATORS/MzMLValidator.h>
 // TODO move getVersion to Handler
 #include <OpenMS/FORMAT/MzMLFile.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <string>
 #include <utility>
@@ -43,7 +44,7 @@ namespace OpenMS
     validator_ = new Internal::MzMLValidator(this->mapping_, this->cv_);
 
     // open file in binary mode to avoid any line ending conversions
-    ofs_.open(filename.c_str(), std::ios::out | std::ios::binary);
+    ofs_.open(to_path(filename), std::ios::out | std::ios::binary);
     ofs_.precision(writtenDigits(double()));
   }
 

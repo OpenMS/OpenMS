@@ -474,6 +474,20 @@ namespace OpenMS
     NASequence getSubsequence(Size start = 0, Size length = Size(-1)) const;
 
     /**
+       @brief Calculate sequence identity between this and another NASequence
+
+       Compares ribonucleotide codes position-by-position. Only considers the internal
+       sequence (ignores 5' and 3' terminal modifications).
+
+       @param[in] other Sequence to compare against
+
+       @return Sequence identity as a fraction (0.0-1.0), where 1.0 means identical
+
+       @throws Exception::IllegalArgument The sequences have different lengths
+    */
+    float getSequenceIdentity(const NASequence& other) const;
+
+    /**
        @brief create NASequence object by parsing an OpenMS string
 
        @param[in] s Input string

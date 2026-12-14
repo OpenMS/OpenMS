@@ -23,6 +23,7 @@ BedRModFile.h
 Bzip2Ifstream.h
 CachedMzML.h
 ChromeleonFile.h
+CompoundFileReader.h
 CVMappingFile.h
 ConsensusXMLFile.h
 ControlledVocabulary.h
@@ -64,6 +65,7 @@ MsInspectFile.h
 MzDataFile.h
 MzMLFile.h
 MzPeakFile.h
+MzQC.h
 MzQCFile.h
 MzTab.h
 MzTabBase.h
@@ -121,6 +123,7 @@ list(APPEND sources_list_h MSExperimentArrowExport.h)
 list(APPEND sources_list_h ConsensusMapArrowExport.h)
 list(APPEND sources_list_h ArrowSchemaRegistry.h)
 list(APPEND sources_list_h ArrowIOHelpers.h)
+list(APPEND sources_list_h ArrowTableStream.h)
 list(APPEND sources_list_h ParquetFilter.h)
 list(APPEND sources_list_h XICParquetFile.h)
 list(APPEND sources_list_h XIMParquetFile.h)
@@ -144,6 +147,10 @@ endif()
 
 if (WITH_THERMO_RAW)
   list(APPEND sources_list_h OnDiscThermoRawExperiment.h ThermoRawFile.h)
+endif()
+
+if (WITH_SCIEX_WIFF)
+  list(APPEND sources_list_h SciexWiffFile.h)
 endif()
 
 ### add path to the filenames

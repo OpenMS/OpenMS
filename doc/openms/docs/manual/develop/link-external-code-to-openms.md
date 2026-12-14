@@ -121,6 +121,50 @@ For more information visit the website of cmake at cmake.org and consult the doc
 Have fun coding with OpenMS!
 ```
 
+## TOPP tools of an external project
+
+A program derived from `TOPPBase` is a TOPP tool and has to be listed in the tool registry, which `ToolHandler`
+assembles from the `*.tsv` files of `share/OpenMS/TOOLS` (and of a directory named by the `OPENMS_TOOL_REGISTRY_PATH`
+environment variable): `TOPPBase` refuses to start a tool it does not list. Requesting the `CLI` component provides the
+macros OpenMS registers its own tools with (`OpenMSToolMacros.cmake`, installed with the CLI layer; a project that does
+not request the component includes the file named by `OPENMS_TOOL_MACROS_FILE` itself):
+
+```cmake
+find_package(OpenMS CONFIG REQUIRED COMPONENTS CLI)
+
+openms_reset_topp_tools()                     # once, before the first declaration
+openms_topp_tool(MyTool "Utilities")          # name and TOPPAS category of each tool
+add_executable(MyTool MyTool.cpp)
+target_link_libraries(MyTool PRIVATE OpenMS::OpenMS_CLI)
+install(TARGETS MyTool RUNTIME DESTINATION bin COMPONENT Applications)
+
+## after the last declaration: the registry, installed with the tools into share/OpenMS/TOOLS
+set(registry "${PROJECT_BINARY_DIR}/share/OpenMS/TOOLS/MyProject.tsv")
+openms_write_tool_registry("${registry}")
+openms_install_tool_registry("${registry}" COMPONENT Applications)
+```
+
+- `openms_topp_tool(<Name> <Category>)` rejects a name declared twice and a category containing `/` or `;`.
+- `openms_write_tool_registry(<file>.tsv [TOOLS <name>...])` writes the declared tools, ordered by name (with `TOOLS`
+  only the given ones, e.g. for tools that go into different install components); without any tool it writes no
+  file.
+- `openms_install_tool_registry(<file>.tsv COMPONENT <component> [DESTINATION <dir>])` installs it where the OpenMS
+  installation keeps its own registries (`OPENMS_TOOL_REGISTRY_DESTINATION`, relative to the installation prefix:
+  `share/OpenMS/TOOLS` unless OpenMS was configured with another `INSTALL_SHARE_DIR`), or into `<dir>`. Installed into
+  the prefix of OpenMS, the project's registry is then next to those of OpenMS: `ToolHandler` reads only the first
+  directory that holds a registry (and the one named by `OPENMS_TOOL_REGISTRY_PATH`), so a registry anywhere else is
+  not read.
+
+Every part of an installation registers its tools with a file of its own, so the file names must not collide:
+`OpenMS.tsv` and `OpenMS-TOPP.tsv` belong to OpenMS and `OpenMS-GUI.tsv` to OpenMS-TOPP-GUI; name the file of your project
+after it (e.g. `MetaProSIP.tsv` of [OpenMS-MetaProSIP](https://github.com/OpenMS/OpenMS-MetaProSIP)). A tool name may be
+registered only once across all files: `ToolHandler` refuses to start any tool when two files register the same name.
+To run a tool from the build tree while the project's registry is not installed into the OpenMS installation the tool
+uses, point `OPENMS_TOOL_REGISTRY_PATH` at `<build>/share/OpenMS/TOOLS`. Once it is installed there, leave the variable
+unset (or run the installed tool): the build-tree copy and the installed copy register the same names, and `ToolHandler`
+then starts no tool. The project
+`src/tests/external` of the OpenMS sources is a complete example (`TestExternalCodeTool`).
+
 ## Shipping external code to a new machine
 
 If you've modified OpenMS itself and not used an external project use our installer scripts, to build your own OpenMS

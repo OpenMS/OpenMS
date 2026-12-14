@@ -23,6 +23,8 @@
 #include <arrow/util/key_value_metadata.h>
 #include <parquet/arrow/reader.h>
 
+#include <algorithm>
+#include <fstream>
 #include <limits>
 #include <set>
 
@@ -182,6 +184,17 @@ START_SECTION((std::shared_ptr<const arrow::KeyValueMetadata> qpxFileMetadata(co
   auto md3 = ArrowIOHelpers::qpxFileMetadata("psm_file", ParquetWriteConfig{}, {{"scan_format", "index"}});
   TEST_NOT_EQUAL(md3, nullptr)
   TEST_STRING_EQUAL(md3->Get("scan_format").ValueOrDie(), "index")
+
+  // An extra identity_composite replaces its value in place: one entry per key.
+  auto md4 = ArrowIOHelpers::qpxFileMetadata("feature_file", ParquetWriteConfig{}, {{"identity_composite", "run_file_name,cv_params"}});
+  TEST_NOT_EQUAL(md4, nullptr)
+  TEST_STRING_EQUAL(md4->Get("identity_composite").ValueOrDie(), "run_file_name,cv_params")
+  TEST_EQUAL(std::count(md4->keys().begin(), md4->keys().end(), std::string("identity_composite")), 1)
+  TEST_STRING_EQUAL(md4->Get("primary_key").ValueOrDie(), "feature_id")
+
+  // Another generated key cannot change: the file_type of another view is an error, the same value is not.
+  TEST_EQUAL(ArrowIOHelpers::qpxFileMetadata("feature_file", ParquetWriteConfig{}, {{"file_type", "run_file"}}), nullptr)
+  TEST_NOT_EQUAL(ArrowIOHelpers::qpxFileMetadata("feature_file", ParquetWriteConfig{}, {{"file_type", "feature_file"}}), nullptr)
 
   // compression_format vocabulary is zstd|snappy|gzip|lzo|none.
   ParquetWriteConfig cfg;
@@ -557,6 +570,52 @@ START_SECTION([EXTRA] ParquetTableStream - append and close; a failed or unfinis
     TEST_EQUAL(stream.rows(), 0)
   }
   TEST_FALSE(File::exists(empty))
+
+  // a table without rows: a typed file without rows
+  std::string typed;
+  NEW_TMP_FILE(typed)
+  {
+    ParquetTableStream stream(typed, config, footer);
+    TEST_TRUE(stream.append(values(0, 0, "value")))
+    TEST_TRUE(stream.close())
+  }
+  TEST_TRUE(File::exists(typed))
+  {
+    auto reader = open(typed);
+    const auto read = reader->ReadTable();
+    TEST_TRUE(read.ok() && (*read)->num_rows() == 0 && (*read)->schema()->GetFieldIndex("value") == 0)
+  }
+
+  // endRowGroup(): the next append starts a new row group
+  std::string ended;
+  NEW_TMP_FILE(ended)
+  {
+    ParquetTableStream stream(ended, config, footer);
+    TEST_TRUE(stream.append(values(0, 3, "value")))
+    stream.endRowGroup();
+    TEST_TRUE(stream.append(values(3, 3, "value")))
+    TEST_TRUE(stream.close())
+  }
+  TEST_TRUE(row_groups(ended) == (std::vector<int64_t>{3, 3}))
+
+  // config.validated: a QPX footer whose table the validation would refuse (no QPX columns) is written as it is
+  std::string unchecked;
+  NEW_TMP_FILE(unchecked)
+  {
+    ParquetWriteConfig validated = config;
+    validated.validated = true;
+    ParquetTableStream stream(unchecked, validated, ArrowIOHelpers::qpxFileMetadata("feature_file"));
+    TEST_TRUE(stream.append(values(0, 3, "value")))
+    TEST_TRUE(stream.close())
+  }
+  TEST_TRUE(File::exists(unchecked))
+  std::string checked;
+  NEW_TMP_FILE(checked)
+  {
+    ParquetTableStream stream(checked, config, ArrowIOHelpers::qpxFileMetadata("feature_file"));
+    TEST_FALSE(stream.append(values(0, 3, "value")))
+  }
+  TEST_FALSE(File::exists(checked))
 }
 END_SECTION
 
@@ -788,6 +847,291 @@ START_SECTION((std::shared_ptr<arrow::Table> tableOfColumns(const std::vector<Pa
   bad.struct_lists = {{{"MS:1"}}, {}};
   TEST_TRUE(ArrowIOHelpers::tableOfColumns({bad}, 2) == nullptr)
   TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns({id}, 3))
+}
+END_SECTION
+
+START_SECTION([EXTRA] tableOfColumns - int8 and list of int64 and binary columns built on threads)
+{
+  using Column = ArrowIOHelpers::ParquetColumn;
+  Column small;
+  small.name = "small";
+  small.type = Column::Type::INT8;
+  small.int64_values = {-3, 127};
+  Column ids;
+  ids.name = "ids";
+  ids.type = Column::Type::INT64_LIST;
+  ids.int64_lists = {{9000000000LL, 1}, {}};
+  ids.null_rows = {false, true};
+  Column blob;
+  blob.name = "blob";
+  blob.type = Column::Type::BINARY;
+  blob.utf8_values = {std::string("\0\1\2", 3), ""};
+  const auto table = ArrowIOHelpers::tableOfColumns({small, ids, blob}, 2, 4);
+  TEST_TRUE(table != nullptr)
+  TEST_TRUE(table->schema()->field(0)->type()->Equals(arrow::int8()))
+  TEST_TRUE(table->schema()->field(1)->type()->Equals(arrow::list(arrow::int64())))
+  TEST_TRUE(table->schema()->field(2)->type()->Equals(arrow::binary()))
+  TEST_EQUAL(std::static_pointer_cast<arrow::Int8Array>(table->column(0)->chunk(0))->Value(0), -3)
+  auto ids_out = std::static_pointer_cast<arrow::ListArray>(table->column(1)->chunk(0));
+  TEST_EQUAL(std::static_pointer_cast<arrow::Int64Array>(ids_out->values())->Value(0), 9000000000LL)
+  TEST_TRUE(ids_out->IsNull(1))
+  TEST_EQUAL(std::static_pointer_cast<arrow::BinaryArray>(table->column(2)->chunk(0))->GetView(0).size(), 3)
+  // int8 is range-checked
+  small.int64_values = {128, 0};
+  TEST_TRUE(ArrowIOHelpers::tableOfColumns({small}, 2, 4) == nullptr)
+  // A UTF8 value must be valid UTF-8 (a BINARY value can hold any bytes).
+  Column text;
+  text.name = "text";
+  text.type = Column::Type::UTF8;
+  text.utf8_values = {"ok", std::string("\xff\xfe")};
+  TEST_TRUE(ArrowIOHelpers::tableOfColumns({text}, 2, 4) == nullptr)
+  Column texts;
+  texts.name = "texts";
+  texts.type = Column::Type::UTF8_LIST;
+  texts.utf8_lists = {{"ok"}, {std::string("\xc3")}};
+  TEST_TRUE(ArrowIOHelpers::tableOfColumns({texts}, 2, 4) == nullptr)
+  blob.utf8_values = {std::string("\xff\xfe"), ""};
+  TEST_TRUE(ArrowIOHelpers::tableOfColumns({blob}, 2, 4) != nullptr)
+}
+END_SECTION
+
+START_SECTION((std::shared_ptr<arrow::Table> tableOfColumns(const std::shared_ptr<arrow::Schema>& schema, const std::vector<ParquetColumn>& columns, Size rows, int threads)))
+{
+  using Column = ArrowIOHelpers::ParquetColumn;
+  const auto schema = arrow::schema({arrow::field("id", arrow::int64(), false), arrow::field("rt", arrow::float32(), false),
+                                     arrow::field("note", arrow::utf8()), arrow::field("scores", arrow::list(arrow::float64()))});
+  Column id;
+  id.name = "id";
+  id.type = Column::Type::INT64;
+  id.nullable = false;
+  id.int64_values = {1, 2};
+  Column rt; // nullable here, unlike the field of the schema
+  rt.name = "rt";
+  rt.type = Column::Type::FLOAT;
+  rt.double_values = {1.5, 0.0};
+  rt.null_rows = {false, true};
+  Column extra;
+  extra.name = "extra";
+  extra.type = Column::Type::UTF8;
+  extra.utf8_values = {"a", "b"};
+  // the fields of the schema in its order (a field without column: null), then the other columns
+  const auto table = ArrowIOHelpers::tableOfColumns(schema, {extra, rt, id}, 2, 2);
+  TEST_TRUE(table != nullptr)
+  TEST_EQUAL(table->num_columns(), 5)
+  TEST_STRING_EQUAL(table->field(0)->name(), "id")
+  TEST_STRING_EQUAL(table->field(1)->name(), "rt")
+  TEST_TRUE(table->field(1)->nullable())
+  TEST_TRUE(table->column(1)->chunk(0)->IsNull(1))
+  TEST_TRUE(table->field(3)->type()->Equals(arrow::list(arrow::float64())))
+  TEST_EQUAL(table->column(2)->null_count(), 2)
+  TEST_EQUAL(table->column(3)->null_count(), 2)
+  TEST_STRING_EQUAL(table->field(4)->name(), "extra")
+  TEST_TRUE(table->schema()->metadata() == nullptr)
+  // a non-nullable field without column, a column twice, a null schema
+  TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(schema, {rt}, 2))
+  TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(schema, {id, id, rt}, 2))
+  TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(nullptr, {id}, 2))
+  // a column of another type than its field (double for float32, int32 for int64)
+  Column rt_double = rt;
+  rt_double.type = Column::Type::DOUBLE;
+  TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(schema, {id, rt_double}, 2))
+  Column id_int32 = id;
+  id_int32.type = Column::Type::INT32;
+  TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(schema, {id_int32, rt}, 2))
+  // a nested field may differ in nullability only: list<struct<label: utf8 not null, intensity: float32>>
+  const auto with_list = arrow::schema({arrow::field("intensities", arrow::list(arrow::struct_(
+    {arrow::field("label", arrow::utf8(), false), arrow::field("intensity", arrow::float32(), false)})))});
+  Column intensities;
+  intensities.name = "intensities";
+  intensities.type = Column::Type::STRUCT_LIST;
+  intensities.struct_fields = {{"label", Column::Type::UTF8, false}, {"intensity", Column::Type::FLOAT, true}};
+  intensities.struct_lists = {{{"LFQ", Column::StructValue()}}, {}};
+  TEST_TRUE(ArrowIOHelpers::tableOfColumns(with_list, {intensities}, 2) != nullptr)
+  Column renamed = intensities; // a struct field of another name
+  renamed.struct_fields[1].name = "area";
+  TEST_EXCEPTION(Exception::IllegalArgument, ArrowIOHelpers::tableOfColumns(with_list, {renamed}, 2))
+
+  // a null struct whose field is non-nullable (as QPX's peptide_counts): written to Parquet
+  const auto with_struct = arrow::schema({arrow::field("id", arrow::int64(), false),
+                                          arrow::field("counts", arrow::struct_({arrow::field("n", arrow::int32(), false)}))});
+  const auto struct_table = ArrowIOHelpers::tableOfColumns(with_struct, {id}, 2);
+  TEST_TRUE(struct_table != nullptr)
+  TEST_EQUAL(struct_table->column(1)->null_count(), 2)
+  std::string struct_file;
+  NEW_TMP_FILE(struct_file)
+  TEST_TRUE(ArrowIOHelpers::writeTableToParquet(struct_table, struct_file))
+}
+END_SECTION
+
+START_SECTION((std::shared_ptr<const arrow::KeyValueMetadata> keyValueMetadata(const std::vector<std::pair<std::string, std::string>>& keys)))
+{
+  const auto metadata = ArrowIOHelpers::keyValueMetadata({{"b", "2"}, {"a", "1"}});
+  TEST_EQUAL(metadata->size(), 2)
+  TEST_STRING_EQUAL(metadata->key(0), "b")
+  TEST_STRING_EQUAL(metadata->value(1), "1")
+}
+END_SECTION
+
+START_SECTION([EXTRA] ParquetColumnReader - the columns of a file written with tableOfColumns and ParquetTableStream)
+{
+  using Column = ArrowIOHelpers::ParquetColumn;
+  using ArrowIOHelpers::ParquetColumnReader;
+  const auto column = [](const std::string& name, Column::Type type)
+  {
+    Column c;
+    c.name = name;
+    c.type = type;
+    return c;
+  };
+  // rows 3i, 3i + 1, 3i + 2 of two tables, a row group each
+  const auto rows = [&](int first)
+  {
+    auto i8 = column("i8", Column::Type::INT8);
+    auto i16 = column("i16", Column::Type::INT16);
+    auto i32 = column("i32", Column::Type::INT32);
+    auto i64 = column("i64", Column::Type::INT64);
+    auto flag = column("flag", Column::Type::BOOL);
+    auto f32 = column("f32", Column::Type::FLOAT);
+    auto f64 = column("f64", Column::Type::DOUBLE);
+    auto text = column("text", Column::Type::UTF8);
+    auto blob = column("blob", Column::Type::BINARY);
+    auto texts = column("texts", Column::Type::UTF8_LIST);
+    auto other = column("other", Column::Type::INT32_LIST);
+    for (int r = first; r < first + 3; ++r)
+    {
+      i8.int64_values.push_back(-r);
+      i16.int64_values.push_back(1000 + r);
+      i32.int64_values.push_back(100000 + r);
+      i64.int64_values.push_back(9000000000LL + r);
+      flag.int64_values.push_back(r % 2);
+      f32.double_values.push_back(r + 0.5);
+      f64.double_values.push_back(r + 0.25);
+      text.utf8_values.push_back("t" + std::to_string(r));
+      blob.utf8_values.push_back(std::string("\0x", 2));
+      texts.utf8_lists.push_back(std::vector<std::string>(static_cast<size_t>(r % 3), "p" + std::to_string(r)));
+      other.int32_lists.push_back({r});
+    }
+    // the middle row of each table is null in the nullable columns
+    for (Column* c : {&i16, &f64, &text, &texts}) c->null_rows = {false, true, false};
+    return ArrowIOHelpers::tableOfColumns({i8, i16, i32, i64, flag, f32, f64, text, blob, texts, other}, 3);
+  };
+  std::string file;
+  NEW_TMP_FILE(file)
+  {
+    ParquetWriteConfig config;
+    config.row_group_size = 3;
+    ArrowIOHelpers::ParquetTableStream stream(file, config, ArrowIOHelpers::keyValueMetadata({{"producer", "test"}}));
+    TEST_TRUE(stream.append(rows(0)))
+    TEST_TRUE(stream.append(rows(3)))
+    TEST_TRUE(stream.close())
+  }
+  ParquetColumnReader reader(file);
+  TEST_EQUAL(reader.rowGroups(), 2)
+  TEST_EQUAL(reader.rows(), 6)
+  TEST_STRING_EQUAL(reader.metadata().at("producer"), "test")
+  const auto& fields = reader.fields();
+  TEST_EQUAL(fields.size(), 11)
+  TEST_TRUE(fields[0].type == Column::Type::INT8)
+  TEST_TRUE(fields[9].type == Column::Type::UTF8_LIST)
+  TEST_FALSE(fields[10].type.has_value()) // list<int32>: not read
+  TEST_EQUAL(*reader.fieldIndex("text"), 7)
+  TEST_FALSE(reader.fieldIndex("missing").has_value())
+
+  const auto values = reader.readRowGroup(1, {7, 0, 1, 2, 3, 4, 5, 6, 8, 9, 7});
+  TEST_EQUAL(values.size(), 11)
+  TEST_STRING_EQUAL(values[0].name, "text")
+  TEST_STRING_EQUAL(std::string(values[0].string(0)), "t3")
+  TEST_TRUE(values[0].isNull(1))
+  TEST_EQUAL(values[0].string(1).size(), 0)
+  TEST_STRING_EQUAL(std::string(values[0].string(2)), "t5")
+  TEST_STRING_EQUAL(std::string(values[10].string(2)), "t5") // a column requested twice
+  TEST_EQUAL(values[1].int64_values[2], -5)
+  TEST_TRUE(values[2].isNull(1))
+  TEST_EQUAL(values[2].int64_values[1], 0)
+  TEST_EQUAL(values[2].int64_values[2], 1005)
+  TEST_EQUAL(values[3].int64_values[0], 100003)
+  TEST_EQUAL(values[4].int64_values[1], 9000000004LL)
+  TEST_EQUAL(values[5].int64_values[0], 1)
+  TEST_FALSE(values[5].isNull(0))
+  TEST_REAL_SIMILAR(values[6].double_values[2], 5.5)
+  TEST_TRUE(values[7].isNull(1))
+  TEST_REAL_SIMILAR(values[7].double_values[0], 3.25)
+  TEST_EQUAL(values[8].string(0).size(), 2)
+  TEST_EQUAL(values[8].string(0)[0], '\0')
+  // list rows 3 (no element), 4 (null), 5 (two elements)
+  const auto& lists = values[9];
+  TEST_TRUE(lists.list_offsets == (std::vector<Int64>{0, 0, 0, 2}))
+  TEST_TRUE(lists.isNull(1))
+  TEST_STRING_EQUAL(std::string(lists.string(1)), "p5")
+
+  // errors: a missing file, a file that is not Parquet, a column or row group out of range, a type not read
+  TEST_EXCEPTION(Exception::FileNotFound, ParquetColumnReader{file + ".missing"})
+  std::string text_file;
+  NEW_TMP_FILE(text_file)
+  {
+    std::ofstream out(text_file);
+    out << "not a Parquet file";
+  }
+  TEST_EXCEPTION(Exception::FileNotReadable, ParquetColumnReader{text_file})
+  TEST_EXCEPTION(Exception::IndexOverflow, reader.readRowGroup(2, {0}))
+  TEST_EXCEPTION(Exception::IndexOverflow, reader.readRowGroup(0, {11}))
+  TEST_EXCEPTION(Exception::IllegalArgument, reader.readRowGroup(0, {10}))
+
+  // the same row group in batches of 2 rows: the rows of readRowGroup(1, ...) in two batches
+  std::vector<Size> batch_sizes;
+  std::vector<std::string> batch_texts;
+  std::vector<Int64> batch_i8;
+  reader.readRowGroup(1, {7, 0, 7}, 2, [&](std::vector<ArrowIOHelpers::ParquetColumnValues>& batch)
+  {
+    TEST_EQUAL(batch.size(), 3)
+    batch_sizes.push_back(batch[1].int64_values.size());
+    for (Size r = 0; r < batch[1].int64_values.size(); ++r)
+    {
+      batch_texts.push_back(batch[0].isNull(r) ? "null" : std::string(batch[0].string(r)));
+      batch_i8.push_back(batch[1].int64_values[r]);
+    }
+    TEST_TRUE(batch[2].string_offsets == batch[0].string_offsets)
+  });
+  TEST_TRUE(batch_sizes == (std::vector<Size>{2, 1}))
+  TEST_TRUE(batch_texts == (std::vector<std::string>{"t3", "null", "t5"}))
+  TEST_TRUE(batch_i8 == (std::vector<Int64>{-3, -4, -5}))
+  const auto ignore = [](std::vector<ArrowIOHelpers::ParquetColumnValues>&) {};
+  TEST_EXCEPTION(Exception::IllegalArgument, reader.readRowGroup(0, {0}, 0, ignore))
+  TEST_EXCEPTION(Exception::IndexOverflow, reader.readRowGroup(2, {0}, 2, ignore))
+  TEST_EXCEPTION(Exception::IllegalArgument, reader.readRowGroup(0, {10}, 2, ignore))
+
+  // A batch size larger than int64_t holds reads the group in one batch.
+  Size max_batches = 0;
+  reader.readRowGroup(1, {0}, std::numeric_limits<Size>::max(), [&](std::vector<ArrowIOHelpers::ParquetColumnValues>& batch)
+  {
+    ++max_batches;
+    TEST_EQUAL(batch[0].int64_values.size(), 3)
+  });
+  TEST_EQUAL(max_batches, 1)
+
+  // No columns: one call per batch of at most batch_rows rows (3 rows: 2 + 1, or 1 + 1 + 1), each without values.
+  for (const auto& [rows_per_batch, calls] : std::vector<std::pair<Size, Size>>{{2, 2}, {1, 3}})
+  {
+    Size empty_batches = 0;
+    reader.readRowGroup(1, {}, rows_per_batch, [&](std::vector<ArrowIOHelpers::ParquetColumnValues>& batch)
+    {
+      ++empty_batches;
+      TEST_EQUAL(batch.size(), 0)
+    });
+    TEST_EQUAL(empty_batches, calls)
+  }
+
+  // In a batch: a whole row group read is accepted, a batched read of the same reader is not.
+  bool nested_rejected = false;
+  reader.readRowGroup(1, {0}, 2, [&](std::vector<ArrowIOHelpers::ParquetColumnValues>&)
+  {
+    TEST_EQUAL(reader.readRowGroup(0, {0}).size(), 1)
+    try { reader.readRowGroup(0, {0}, 1, ignore); }
+    catch (const Exception::IllegalArgument&) { nested_rejected = true; }
+  });
+  TEST_TRUE(nested_rejected)
+  // After the batched read, the next one is accepted again.
+  reader.readRowGroup(0, {0}, 1, ignore);
 }
 END_SECTION
 

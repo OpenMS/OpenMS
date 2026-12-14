@@ -8,6 +8,7 @@
 
 #include <OpenMS/FORMAT/XTandemInfile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CONCEPT/LogStream.h>
@@ -58,7 +59,7 @@ namespace OpenMS
       throw (Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename));
     }
     force_default_mods_ = force_default_mods;
-    ofstream os(filename.c_str());
+    ofstream os(to_path(filename));
     writeTo_(os, ignore_member_parameters);
     return;
   }

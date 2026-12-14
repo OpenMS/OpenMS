@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Makes UTF-8 the process code page (Windows 10 version 1903 and later): the narrow argv of
+  main(), std::getenv(), fopen() and every other narrow-string ("A") Windows API, in OpenMS
+  and in the libraries it uses, then take UTF-8, which is how OpenMS treats file names.
+  Without it, characters outside the ANSI code page (e.g. Chinese characters in a file name)
+  are lost on the command line. See https://github.com/OpenMS/OpenMS/issues/11043 and
+  https://learn.microsoft.com/windows/apps/design/globalizing/use-utf8-code-page
+
+  Also opts in to paths longer than MAX_PATH (260 characters) for the file APIs, narrow and
+  wide (fopen(), std::filesystem, ...), where long paths are enabled on the system
+  (registry value LongPathsEnabled, Windows 10 version 1607 and later). Without it, files in deep
+  directories cannot be opened, e.g. the segments of the OpenDIA prediction store. See
+  https://learn.microsoft.com/windows/win32/fileio/maximum-file-path-limitation
+-->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>

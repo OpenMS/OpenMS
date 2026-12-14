@@ -841,6 +841,32 @@ START_SECTION(([EXTRA] std::hash<NASequence>))
 }
 END_SECTION
 
+START_SECTION(float getSequenceIdentity(const NASequence& other) const)
+{
+  TEST_EXCEPTION(Exception::IllegalArgument, NASequence::fromString("ACGU").getSequenceIdentity(NASequence::fromString("A")))
+  TEST_EXCEPTION(Exception::IllegalArgument, NASequence::fromString("A").getSequenceIdentity(NASequence::fromString("ACGU")))
+  NASequence seq1 = NASequence::fromString("AUGCAUGC");
+  NASequence seq2 = NASequence::fromString("AUGCAUGC");
+
+  // Identical sequences
+  TEST_REAL_SIMILAR(seq1.getSequenceIdentity(seq2), 1.0)
+
+  // Completely different
+  NASequence seq3 = NASequence::fromString("CUAGCUAG");
+  float identity = seq1.getSequenceIdentity(seq3);
+  TEST_EQUAL(identity < 1.0, true)
+
+  // Second half reversed: the first four positions match
+  TEST_REAL_SIMILAR(seq1.getSequenceIdentity(NASequence::fromString("AUGCCGUA")), 0.5)
+
+  // Empty sequences
+  NASequence empty1, empty2;
+  TEST_REAL_SIMILAR(empty1.getSequenceIdentity(empty2), 1.0)
+}
+END_SECTION
+
+
+
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////

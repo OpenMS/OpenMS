@@ -126,4 +126,13 @@ anything but OpenMS headers, the C++ standard library, operating-system headers 
 headers of the public dependencies (OpenMP), so a dependency
 added later is kept out of the installed headers too.
 
+Some readers need no third-party package at all. SciexWiffFile (OpenMS built with
+WITH_SCIEX_WIFF, the default) reads SCIEX TripleTOF SWATH .wiff/.wiff.scan files with
+OpenMS' own Compound File Binary reader (Internal::CompoundFileReader). It is a C++ port of
+the SCIEX reader of andes (https://github.com/bigbio/andes, pull request 627; Apache License
+2.0), which builds on the file format documentation of Sigilweaver's OpenSXRaw
+(https://github.com/Sigilweaver/OpenSXRaw; Apache License 2.0). An installation carries their
+notice in share/OpenMS/LICENSES/vendored/andes. External code checks for the reader with
+OpenMS_WITH_SCIEX_WIFF (from find_package(OpenMS)) or the WITH_SCIEX_WIFF macro.
+
 */

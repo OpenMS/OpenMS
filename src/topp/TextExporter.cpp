@@ -24,6 +24,7 @@
 #include <OpenMS/METADATA/IdentifierMSRunMapper.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <boost/math/special_functions/fpclassify.hpp>
 
@@ -830,7 +831,7 @@ protected:
         }
 
         // text output
-        ofstream outstr(out.c_str());
+        ofstream outstr(to_path(out));
         SVOutStream output(outstr, sep, replacement, quoting_method);
 
         bool minimal = getFlag_("feature:minimal");
@@ -1062,7 +1063,7 @@ protected:
 
         if (!consensus_centroids.empty())
         {
-          std::ofstream consensus_centroids_file(consensus_centroids.c_str());
+          std::ofstream consensus_centroids_file(to_path(consensus_centroids));
           if (!consensus_centroids_file)
           {
             throw Exception::UnableToCreateFile(__FILE__, __LINE__,
@@ -1090,7 +1091,7 @@ protected:
 
         if (!consensus_elements.empty())
         {
-          std::ofstream consensus_elements_file(consensus_elements.c_str());
+          std::ofstream consensus_elements_file(to_path(consensus_elements));
           if (!consensus_elements_file)
           {
             throw Exception::UnableToCreateFile(__FILE__, __LINE__,
@@ -1130,7 +1131,7 @@ protected:
 
         if (!consensus_features.empty())
         {
-          std::ofstream consensus_features_file(consensus_features.c_str());
+          std::ofstream consensus_features_file(to_path(consensus_features));
           if (!consensus_features_file)
           {
             throw Exception::UnableToCreateFile(__FILE__, __LINE__,
@@ -1289,7 +1290,7 @@ protected:
 
         if (!out.empty())
         {
-          std::ofstream outstr(out.c_str());
+          std::ofstream outstr(to_path(out));
           if (!outstr)
           {
             throw Exception::UnableToCreateFile(__FILE__, __LINE__,
@@ -1514,7 +1515,7 @@ protected:
             protein_hit_meta_keys = MetaInfoInterfaceUtils::findCommonMetaKeys<vector<ProteinHit>, StringList>(prot_ids[0].getHits().begin(), prot_ids[0].getHits().end(), add_id_metavalues);
         }
 
-        ofstream txt_out(out.c_str());
+        ofstream txt_out(to_path(out));
         SVOutStream output(txt_out, sep, replacement, quoting_method);
 
         bool proteins_only = getFlag_("id:proteins_only");
@@ -1605,7 +1606,7 @@ protected:
           return INCOMPATIBLE_INPUT_DATA;
         }
 
-        ofstream outstr(out.c_str());
+        ofstream outstr(to_path(out));
         if (!outstr)
         {
           throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);
@@ -1709,7 +1710,7 @@ protected:
           return EXECUTION_OK;
         }
 
-        ofstream outstr(out.c_str());
+        ofstream outstr(to_path(out));
         if (!outstr)
         {
           throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);

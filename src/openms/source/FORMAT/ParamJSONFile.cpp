@@ -9,6 +9,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/ParamJSONFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -103,7 +104,7 @@ namespace OpenMS
     auto traces = param.begin().getTrace();
     std::string toolNamespace = traces.front().name + ":1:";
 
-    std::ifstream ifs {filename};
+    std::ifstream ifs {to_path(filename)};
     if (!ifs.good())
     {
       if (!File::exists(filename))
@@ -121,7 +122,7 @@ namespace OpenMS
     }
     try
     {
-      json jsonNode = json::parse(std::ifstream {filename});
+      json jsonNode = json::parse(std::ifstream {to_path(filename)});
       auto traverseJSONTree = std::function<void(std::string currentKey, json& node)>{};
       traverseJSONTree = [&](std::string currentKey, json& node) {
         if (!node.is_object())
@@ -237,7 +238,7 @@ namespace OpenMS
     std::ostream* os_ptr;
     if (filename != "-")
     {
-      os.open(filename.c_str(), std::ofstream::out);
+      os.open(to_path(filename), std::ofstream::out);
       if (!os)
       {
         throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

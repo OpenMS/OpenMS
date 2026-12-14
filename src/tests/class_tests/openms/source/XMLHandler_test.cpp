@@ -257,6 +257,22 @@ START_SECTION((Skipping binary accumulation preserves mzML spectrum and chromato
   }
 END_SECTION
 
+START_SECTION((static std::string writeXMLEscapeASCII(const std::string& to_escape)))
+{
+  auto utf8 = [](const char8_t* s) { return std::string(reinterpret_cast<const char*>(s)); };
+  // ASCII: same as writeXMLEscape()
+  TEST_STRING_EQUAL(XMLHandler::writeXMLEscapeASCII("a<b>&\"c'"), XMLHandler::writeXMLEscape("a<b>&\"c'"))
+  // 2-, 3- and 4-byte sequences become decimal character references
+  TEST_STRING_EQUAL(XMLHandler::writeXMLEscapeASCII(utf8(u8"\u00e4<\u8c31 \U0001F600")), "&#228;&lt;&#35889; &#128512;")
+  // U+FFFD and U+10000 are valid XML characters
+  TEST_STRING_EQUAL(XMLHandler::writeXMLEscapeASCII(utf8(u8"\uFFFD\U00010000")), "&#65533;&#65536;")
+  // the noncharacters U+FFFE and U+FFFF are not allowed in XML => replacement character U+FFFD
+  TEST_STRING_EQUAL(XMLHandler::writeXMLEscapeASCII("x\xEF\xBF\xBEy\xEF\xBF\xBFz"), "x&#65533;y&#65533;z")
+  // malformed bytes are copied unchanged
+  TEST_STRING_EQUAL(XMLHandler::writeXMLEscapeASCII("a\xFF" "b"), "a\xFF" "b")
+}
+END_SECTION
+
 END_TEST
 
 

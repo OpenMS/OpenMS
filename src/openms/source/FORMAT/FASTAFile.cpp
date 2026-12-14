@@ -13,6 +13,7 @@
 #include <OpenMS/SYSTEM/File.h>
 
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 
 namespace OpenMS
@@ -164,7 +165,7 @@ namespace OpenMS
 
     if (infile_.is_open()) infile_.close(); // precaution
 
-    infile_.open(filename.c_str(), std::ios::binary | std::ios::in);
+    infile_.open(to_path(filename), std::ios::binary | std::ios::in);
     infile_.seekg(0, infile_.end);
     fileSize_ = infile_.tellg();
     infile_.seekg(0, infile_.beg);
@@ -313,7 +314,7 @@ namespace OpenMS
                                           FileTypes::typeToName(FileTypes::FASTA) + "'");
     }
 
-    outfile_.open(filename.c_str(), ofstream::out);
+    outfile_.open(to_path(filename), ofstream::out);
 
     if (!outfile_.good())
     {

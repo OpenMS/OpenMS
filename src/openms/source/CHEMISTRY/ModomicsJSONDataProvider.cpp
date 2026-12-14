@@ -10,6 +10,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
@@ -232,8 +233,8 @@ namespace OpenMS
 
     std::string full_path = File::find(filename_);
 
-    // Use std::filesystem::path to support non-ASCII paths on Windows (wide-string open)
-    std::ifstream file{std::filesystem::path{std::string(full_path)}};
+    // Open via to_path() to support non-ASCII (UTF-8) paths on Windows (wide-string open)
+    std::ifstream file{to_path(full_path)};
     if (!file.is_open())
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, full_path);

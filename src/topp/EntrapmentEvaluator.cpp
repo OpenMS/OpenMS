@@ -13,6 +13,7 @@
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <cmath>
 #include <filesystem>
@@ -161,7 +162,7 @@ protected:
     PeptideIdentificationList all;
     // label each file by its name, or by its path if two inputs share a name
     std::map<std::string, Size> name_count;
-    for (const auto& file : in) ++name_count[std::filesystem::path(file).filename().string()];
+    for (const auto& file : in) ++name_count[from_path(to_path(file).filename())];
     bool has_peptide_q = false;
     for (const auto& file : in)
     {
@@ -174,7 +175,7 @@ protected:
         if (!has_peptide_q && !pid.getHits().empty()) has_peptide_q = pid.getHits()[0].metaValueExists(Constants::UserParam::PEPTIDE_Q_VALUE);
       }
       all.insert(all.end(), peptides.begin(), peptides.end());
-      const std::string name = std::filesystem::path(file).filename().string();
+      const std::string name = from_path(to_path(file).filename());
       runs.emplace_back(name_count[name] > 1 ? std::string(file) : name, std::move(peptides));
     }
     if (runs.size() > 1) runs.emplace_back("all files", std::move(all));
@@ -221,7 +222,7 @@ protected:
     OPENMS_LOG_INFO << table.str();
     if (!out.empty())
     {
-      std::ofstream os(out);
+      std::ofstream os(to_path(out));
       if (!os) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);
       os << table.str();
     }

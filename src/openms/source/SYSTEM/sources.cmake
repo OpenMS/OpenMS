@@ -10,6 +10,7 @@ File.cpp
 JavaInfo.cpp
 Network.cpp
 NetworkGetRequest.cpp
+PathUtils.cpp
 PythonInfo.cpp
 RWrapper.cpp
 StopWatch.cpp

@@ -554,6 +554,11 @@ private:
       {
         try { std::rethrow_exception(state.exception); }
         catch (const XMLHandler::EndParsingSoftly&) { return; }
+        catch (const Exception::InvalidMetaValueName& e)
+        {
+          // a meta value name of the document (e.g. of a userParam) that OpenMS does not accept: name the file
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, e.what());
+        }
       }
       if (status)
       {
@@ -657,7 +662,12 @@ private:
         public:
           enum { BUF_SIZE = 65536 };
 
-          explicit GzipOStreambuf(const char* fn) : gz_(gzopen(fn, "wb"))
+          explicit GzipOStreambuf(const std::string& fn)
+#ifdef _WIN32
+            : gz_(gzopen_w(to_path(fn).c_str(), "wb")) // UTF-8 file name; gzopen() would use the ANSI code page
+#else
+            : gz_(gzopen(fn.c_str(), "wb"))
+#endif
           {
             if (gz_) setp(buf_, buf_ + BUF_SIZE);
           }
@@ -701,7 +711,7 @@ private:
           char buf_[BUF_SIZE];
         };
 
-        GzipOStreambuf sbuf(filename.c_str());
+        GzipOStreambuf sbuf(filename);
         if (!sbuf.is_open())
         {
           throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -718,9 +728,9 @@ private:
         public:
           enum { BUF_SIZE = 65536 };
 
-          explicit Bzip2OStreambuf(const char* fn) : file_(nullptr), bz_(nullptr)
+          explicit Bzip2OStreambuf(const std::string& fn) : file_(nullptr), bz_(nullptr)
           {
-            file_ = fopen(fn, "wb");
+            file_ = PathUtils::fopen(fn, "wb");
             if (!file_) return;
             int err = BZ_OK;
             bz_ = BZ2_bzWriteOpen(&err, file_, 9, 0, 0);
@@ -783,7 +793,7 @@ private:
           char buf_[BUF_SIZE];
         };
 
-        Bzip2OStreambuf sbuf(filename.c_str());
+        Bzip2OStreambuf sbuf(filename);
         if (!sbuf.is_open())
         {
           throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -795,7 +805,7 @@ private:
       else
       {
         // Uncompressed: open in binary mode to avoid any line ending conversions
-        std::ofstream os(filename.c_str(), std::ios::out | std::ios::binary);
+        std::ofstream os(to_path(filename), std::ios::out | std::ios::binary);
         os.precision(writtenDigits(double()));
         if (!os)
         {

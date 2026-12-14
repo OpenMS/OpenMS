@@ -37,7 +37,6 @@ namespace OpenMS
    *
    * Limitations vs Bruker SDK:
    *   - No pressure compensation (ambient gas pressure drift correction)
-   *   - No recalibrated-state awareness (uses raw calibration from acquisition)
    *   - Only ModelType=2 supported; unknown types should fall back to linear
    *
    * Thread safety: immutable after construction. convert() and inverse_convert()
@@ -90,8 +89,16 @@ namespace OpenMS
   /// Try to create a RationalScan2ImConverter by reading the TimsCalibration
   /// table from the given .d directory. Returns nullptr if the table is missing,
   /// has unknown ModelType, or any frame has a NULL/invalid TimsCalibration FK.
+  ///
+  /// With @p calibration_state > 0, the TimsCalibration rows of that calibration state of the
+  /// calibration.sqlite of the .d directory are used instead, for each frame the one its
+  /// TimsCalibrationMapping names (see BrukerTimsFile::Config::calibration_state); rows that no frame uses
+  /// are not checked. Returns nullptr (and logs a warning why) if any frame cannot be modelled from it, or if
+  /// calibration.sqlite-wal is not empty (calibrationSqliteWalNotEmpty()). What happens then is up to the
+  /// caller: BrukerTimsFile uses the acquisition calibration for the default calibration_state -1 and throws
+  /// for an explicitly requested state.
   OPENMS_DLLAPI std::unique_ptr<Scan2InvIonMobilityConverter> tryCreateRationalConverter(
-    const std::string& tims_dir_path);
+    const std::string& tims_dir_path, uint32_t calibration_state = 0);
 
 } // namespace OpenMS
 

@@ -107,6 +107,7 @@
                 "MT_REQUIRE_OPENMP": "ON",
                 "ENABLE_DOCS": "ON",
                 "WITH_THERMO_RAW":"ON",
+                "WITH_SCIEX_WIFF":"ON",
                 "ENABLE_THERMO_RAW_TESTS": "OFF",
                 "ENABLE_TUTORIALS": "OFF",
                 "WITH_ONNX": "ON",

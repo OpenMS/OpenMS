@@ -83,7 +83,7 @@ namespace OpenMS
       }
 
       // touch file to create it and set initial modification time stamp
-      std::ofstream f(version_file_name.c_str());
+      std::ofstream f(to_path(version_file_name));
       f.close();
       first_run = true;
     }
@@ -99,17 +99,30 @@ namespace OpenMS
       if (first_run || current_time > last_modified_time + std::chrono::hours(24))
       {
         // update modification time stamp
+#ifdef OPENMS_WINDOWSPLATFORM
+        // the narrow stat()/utime() interpret the name in the ANSI code page; use the UTF-16 variants
+        struct _stat64 old_stat;
+        if (_wstat64(to_path(version_file_name).c_str(), &old_stat) != 0)
+#else
         struct stat old_stat;
         if (stat(version_file_name.c_str(), &old_stat) != 0)
+#endif
         {
           OPENMS_LOG_WARN << "Warning: stat() failed for '" << version_file_name << "' (errno " << errno << ")" << std::endl;
         }
         else
         {
+#ifdef OPENMS_WINDOWSPLATFORM
+          struct __utimbuf64 new_times;
+          new_times.actime = old_stat.st_atime; // keep accession time unchanged
+          new_times.modtime = _time64(nullptr);  // mod time to current time
+          if (_wutime64(to_path(version_file_name).c_str(), &new_times) != 0)
+#else
           struct utimbuf new_times;
           new_times.actime = old_stat.st_atime; // keep accession time unchanged
           new_times.modtime = time(nullptr);  // mod time to current time
           if (utime(version_file_name.c_str(), &new_times) != 0)
+#endif
           {
             OPENMS_LOG_WARN << "Warning: utime() failed for '" << version_file_name << "' (errno " << errno << ")" << std::endl;
           }

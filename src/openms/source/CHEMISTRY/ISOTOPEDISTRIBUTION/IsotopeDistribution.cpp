@@ -8,21 +8,11 @@
 
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/IsotopeDistribution.h>
 
-#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/Exception.h>
-#include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
-#include <OpenMS/CHEMISTRY/Element.h>
-#include <OpenMS/KERNEL/Peak1D.h>
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
-#include <fstream>
-#include <functional>
-#include <iostream>
-#include <limits>
 #include <numeric>
-#include <tuple>
 #include <utility>
 
 using namespace std;
@@ -33,15 +23,6 @@ namespace OpenMS
   IsotopeDistribution::IsotopeDistribution()
   {
     distribution_.emplace_back(0, 1);
-  }
-
-  IsotopeDistribution& IsotopeDistribution::operator=(const IsotopeDistribution & iso)
-  {
-    if (this != &iso)
-    {
-      distribution_ = iso.distribution_;
-    }
-    return *this;
   }
 
   void IsotopeDistribution::set(const ContainerType & distribution)
@@ -103,38 +84,20 @@ namespace OpenMS
 
   void IsotopeDistribution::trimIntensities(double cutoff)
   {
-    distribution_.erase(
-      remove_if(distribution_.begin(),
-                distribution_.end(),
-                [&cutoff](const MassAbundance& sample)
-                {
-                  return sample.getIntensity() < cutoff;
-                }), distribution_.end());
-  }
-
-  void IsotopeDistribution::sort_(
-    function<bool(const MassAbundance& p1, const MassAbundance& p2)> sorter)
-  {
-    sort(distribution_.begin(), distribution_.end(), std::move(sorter));
+    erase_if(distribution_, [cutoff](const MassAbundance& sample) { return sample.getIntensity() < cutoff; });
   }
 
   void IsotopeDistribution::sortByIntensity()
   {
-    sort_([](const MassAbundance& p1, const MassAbundance& p2){
-        return p1.getIntensity() > p2.getIntensity();
-      });
+    sort(distribution_.begin(), distribution_.end(), [](const MassAbundance& p1, const MassAbundance& p2)
+    {
+      return p1.getIntensity() > p2.getIntensity();
+    });
   }
 
   void IsotopeDistribution::sortByMass()
   {
-    sort_([](const MassAbundance& p1, const MassAbundance& p2){
-        return p1.getMZ() < p2.getMZ();
-      });
-  }
-
-  void IsotopeDistribution::transform_(function<void(MassAbundance&)> lambda)
-  {
-    for_each(distribution_.begin(), distribution_.end(), std::move(lambda));
+    sort(distribution_.begin(), distribution_.end(), MassAbundance::MZLess());
   }
 
   bool IsotopeDistribution::operator==(const IsotopeDistribution & isotope_distribution) const
@@ -149,23 +112,13 @@ namespace OpenMS
       return distribution_.size() < rhs.distribution_.size(); 
     }
 
-    // both vectors have same size
-    auto it = distribution_.begin();
-    auto rhs_it = rhs.distribution_.begin();
-    for (; it != distribution_.end(); ++it, ++rhs_it)
+    // both vectors have same size: compare (m/z, intensity) of the first differing isotope
+    const auto [it, rhs_it] = mismatch(distribution_.begin(), distribution_.end(), rhs.distribution_.begin());
+    if (it == distribution_.end())
     {
-      if (*it != *rhs_it) 
-      { 
-        const double mz = it->getMZ();
-        const double in = it->getIntensity();
-        const double rhs_mz = rhs_it->getMZ();
-        const double rhs_in = rhs_it->getIntensity();
-        
-        return tie(mz, in) < tie(rhs_mz, rhs_in);
-      }
+      return false;
     }
-
-    return false;
+    return make_pair(it->getMZ(), it->getIntensity()) < make_pair(rhs_it->getMZ(), rhs_it->getIntensity());
   }
 
   bool IsotopeDistribution::operator!=(const IsotopeDistribution & isotope_distribution) const
@@ -175,47 +128,31 @@ namespace OpenMS
 
   void IsotopeDistribution::renormalize()
   {
-    if (!distribution_.empty())
+    // sum backwards as most distributions contain a lot of small values at the end
+    const double sum = accumulate(distribution_.rbegin(), distribution_.rend(), 0.0,
+                                  [](double total, const MassAbundance& p) { return total + p.getIntensity(); });
+    for (auto& p : distribution_)
     {
-      double sum(0);
-      // loop backwards as most distributions contains a lot of small values at the end
-      for (auto it = distribution_.rbegin(); it != distribution_.rend(); ++it)
-      {
-        sum += it->getIntensity();
-      }
-
-      for (Iterator it = distribution_.begin(); it != distribution_.end(); ++it)
-      {
-        it->setIntensity(it->getIntensity() / sum);
-      }
+      p.setIntensity(p.getIntensity() / sum);
     }
   }
 
   void IsotopeDistribution::trimRight(double cutoff)
   {
-    auto riter = distribution_.rbegin();
-
-    // loop from right to left until an entry is larger than the cutoff
-    for (; riter != distribution_.rend(); ++riter)
-    {
-      if (riter->getIntensity() >= cutoff)
-      {
-        break;
-      }
-    }
-    // trim the container
-    distribution_.resize(riter.base() - distribution_.begin());
+    // search from right to left for the first entry at or above the cutoff and drop everything after it
+    auto riter = find_if(distribution_.rbegin(), distribution_.rend(),
+                         [cutoff](const MassAbundance& p) { return p.getIntensity() >= cutoff; });
+    distribution_.erase(riter.base(), distribution_.end());
   }
 
   void IsotopeDistribution::trimLeft(double cutoff)
   {
-    for (auto iter = distribution_.begin(); iter != distribution_.end(); ++iter)
+    // if no entry reaches the cutoff, the distribution is left untouched
+    auto iter = find_if(distribution_.begin(), distribution_.end(),
+                        [cutoff](const MassAbundance& p) { return p.getIntensity() >= cutoff; });
+    if (iter != distribution_.end())
     {
-      if (iter->getIntensity() >= cutoff)
-      {
-        distribution_.erase(distribution_.begin(), iter);
-        break;
-      }
+      distribution_.erase(distribution_.begin(), iter);
     }
   }
 
@@ -244,9 +181,9 @@ namespace OpenMS
     trimLeft(min_prob);
     trimRight(min_prob);
     
-    ContainerType raw = distribution_;
-    double mass_range = (raw.back().getMZ() - raw.front().getMZ());
-    UInt output_size = ceil(mass_range / resolution);
+    const double min_mz = distribution_.front().getMZ();
+    const double mass_range = distribution_.back().getMZ() - min_mz;
+    const UInt output_size = ceil(mass_range / resolution);
     if (output_size > distribution_.size())
     {
       throw Exception::IllegalArgument(__FILE__,
@@ -256,19 +193,17 @@ namespace OpenMS
                                        "has more points than the old one.");
     }
 
-    distribution_.clear();
     ContainerType distribution(output_size, Peak1D(0, 0));
-    double delta = mass_range / output_size;
+    const double delta = mass_range / output_size;
 
-    for (auto& p : raw)
+    for (const auto& p : distribution_)
     {
-      UInt index = round((p.getMZ() - raw.front().getMZ())/resolution);
+      UInt index = round((p.getMZ() - min_mz) / resolution);
       if (index >= distribution.size()) {continue;}
-      double mass = raw.front().getMZ() + (index * delta);
-      distribution[index].setMZ(mass);
+      distribution[index].setMZ(min_mz + (index * delta));
       distribution[index].setIntensity(distribution[index].getIntensity() + p.getIntensity());
     }
-    distribution_ = distribution;
+    distribution_ = std::move(distribution);
     trimIntensities(min_prob);
   }
 

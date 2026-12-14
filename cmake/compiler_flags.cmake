@@ -10,6 +10,9 @@
 #------------------------------------------------------------------------------
 # This cmake file handles all the project specific compiler flags
 # It defines variables and options and provides functions to apply flags to targets
+# The package installs it as OpenMSCompilerFlags.cmake, which projects built against OpenMS
+# include through OPENMS_BUILD_SETTINGS_FILE (cmake/OpenMSBuildSettings.cmake) to compile with
+# the flags of OpenMS.
 
 #------------------------------------------------------------------------------
 # PART 1: Define variables and options

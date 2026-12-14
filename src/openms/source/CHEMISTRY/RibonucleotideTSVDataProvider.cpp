@@ -10,6 +10,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/FORMAT/TextFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -151,8 +152,7 @@ namespace OpenMS
 
     std::string header = "name\tshort_name\tnew_nomenclature\toriginating_base\trnamods_abbrev\thtml_abbrev\tformula\tmonoisotopic_mass\taverage_mass";
 
-    // Use std::filesystem::path to support non-ASCII paths on Windows (wide-string open)
-    std::ifstream file{std::filesystem::path{std::string(full_path)}};
+    std::ifstream file{to_path(full_path)};
     if (!file.is_open())
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, full_path);

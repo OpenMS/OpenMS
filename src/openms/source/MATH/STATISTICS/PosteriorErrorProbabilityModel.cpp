@@ -601,12 +601,12 @@ namespace OpenMS::Math
         auto parent_dir = plot_path.parent_path();
         if (parent_dir.empty())
         {
-          OPENMS_LOG_ERROR << "Could not navigate to output directory for plots from '" << plot_path.filename().string() << "'." << std::endl;
+          OPENMS_LOG_ERROR << "Could not navigate to output directory for plots from '" << from_path(plot_path.filename()) << "'." << std::endl;
           return false;
         }
-        if (!fs::exists(parent_dir) && !File::makeDir(parent_dir.generic_string()))
+        if (!fs::exists(parent_dir) && !File::makeDir(from_path_generic(parent_dir)))
         {
-          OPENMS_LOG_ERROR << "Could not create output directory for plots '" << parent_dir.generic_string() << "'." << std::endl;
+          OPENMS_LOG_ERROR << "Could not create output directory for plots '" << from_path_generic(parent_dir) << "'." << std::endl;
           return false;
         }
         //
@@ -1316,10 +1316,12 @@ namespace OpenMS::Math
       file << "set y2tics";
       file << "set key off";
       // important: use single quotes for paths, since otherwise backslashes will not be accepted on Windows!
-      file << "set output '" + out_plot + "_target_decoy.pdf'";
-      std::string plot = "plot '" + out_plot + "_target_decoy_scores.txt' using 1:2 with boxes, '"
-                         + out_plot + "_target_decoy_scores.txt' using 1:3 with boxes fill solid 0.8 noborder, '"
-                         + out_plot + "_target_decoy_scores.txt' using 1:4 with lines axes x1y2";
+      // gnuplot reads the file names in the script in the code page of the system
+      const std::string out_plot_gnuplot = PathUtils::forExternalProgram(out_plot);
+      file << "set output '" + out_plot_gnuplot + "_target_decoy.pdf'";
+      std::string plot = "plot '" + out_plot_gnuplot + "_target_decoy_scores.txt' using 1:2 with boxes, '"
+                         + out_plot_gnuplot + "_target_decoy_scores.txt' using 1:3 with boxes fill solid 0.8 noborder, '"
+                         + out_plot_gnuplot + "_target_decoy_scores.txt' using 1:4 with lines axes x1y2";
       if (mixture)
       {
         plot += ", " + ((this)->*(getNegativeGnuplotFormula_))(getIncorrectlyAssignedFitResult()) + "* " + StringUtils::toStr(getNegativePrior());
@@ -1338,7 +1340,12 @@ namespace OpenMS::Math
     {
       OPENMS_LOG_INFO << "Attempting to call 'gnuplot' ...";
       std::string cmd =std::string("gnuplot \"") + gp_file + "\"";
-      if (system(cmd.c_str()))  // 0 is success!
+#ifdef _WIN32
+      const int ret = _wsystem(to_path(cmd).c_str()); // UTF-16 command line; system() would use the ANSI code page
+#else
+      const int ret = system(cmd.c_str());
+#endif
+      if (ret)  // 0 is success!
       {
         OPENMS_LOG_WARN << "Calling 'gnuplot' on '" << gp_file << "' failed. Please create plots manually." << std::endl;
       }

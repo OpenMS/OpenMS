@@ -10,6 +10,7 @@
 #include <OpenMS/CHEMISTRY/ProteaseDB.h>
 #include <OpenMS/CHEMISTRY/BuiltInProteaseDataProvider.h>
 #include <OpenMS/CHEMISTRY/EnzymeXMLDataProvider.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <fstream>
 using namespace std;
 
@@ -81,7 +82,7 @@ namespace OpenMS
 
   void ProteaseDB::writeTSV(std::string const& filename) const
   {
-    std::ofstream ofs(filename, std::ofstream::out);
+    std::ofstream ofs(to_path(filename), std::ofstream::out);
     ofs << "OpenMS_AllowedEnzymes" << "\n";
     for (ConstEnzymeIterator it = const_enzymes_.begin(); it != const_enzymes_.end(); ++it)
     {

@@ -10,6 +10,7 @@
 #include <OpenMS/FORMAT/HANDLERS/UnimodXMLHandler.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <cctype>
@@ -269,12 +270,12 @@ namespace OpenMS
     try
     {
       std::error_code ec;
-      if (!std::filesystem::is_regular_file(file, ec)) return false;
-      const auto file_size = std::filesystem::file_size(file, ec);
+      if (!std::filesystem::is_regular_file(to_path(file), ec)) return false;
+      const auto file_size = std::filesystem::file_size(to_path(file), ec);
       if (ec || file_size < 2 * min_slice_bytes || file_size > uintmax_t(std::numeric_limits<std::streamsize>::max()) || file_size >= std::string().max_size()) return false;
       std::string text;
       {
-        std::ifstream in(file, std::ios::binary);
+        std::ifstream in(to_path(file), std::ios::binary);
         if (!in) return false;
         text.resize(size_t(file_size));
         if (!in.read(text.data(), std::streamsize(file_size)) || in.peek() != std::ifstream::traits_type::eof()) return false;

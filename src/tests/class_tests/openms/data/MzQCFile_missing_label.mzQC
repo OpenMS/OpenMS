@@ -1,0 +1,48 @@
+{
+  "mzQC": {
+    "version": "1.0.0",
+    "creationDate": "2026-12-02T10:00:00Z",
+    "runQualities": [
+      {
+        "metadata": {
+          "inputFiles": [
+            {
+              "name": "run_1.mzML",
+              "location": "file:///data/run_1.mzML",
+              "fileFormat": {
+                "accession": "MS:1000584",
+                "name": "mzML format"
+              }
+            }
+          ],
+          "analysisSoftware": [
+            {
+              "accession": "MS:1003399",
+              "name": "quality control software",
+              "version": "3.6.0",
+              "uri": "https://www.openms.de"
+            }
+          ]
+        },
+        "qualityMetrics": [
+          {
+            "accession": "MS:4000059",
+            "name": "number of MS1 spectra",
+            "value": 5074,
+            "unit": {
+              "accession": "UO:0000189",
+              "name": "count unit"
+            }
+          }
+        ]
+      }
+    ],
+    "controlledVocabularies": [
+      {
+        "name": "Proteomics Standards Initiative Mass Spectrometry Ontology",
+        "uri": "https://github.com/HUPO-PSI/psi-ms-CV/releases/download/v4.2.18/psi-ms.obo",
+        "version": "4.2.18"
+      }
+    ]
+  }
+}

@@ -203,6 +203,25 @@ START_SECTION(void load(const std::string& filename, MSExperiment& experiment) c
 }
 END_SECTION
 
+START_SECTION([EXTRA] load: a key with non-ASCII characters is reported with the file)
+{
+  // the keys of the lines that are not known become meta value names, which have to be ASCII ("Saeule" with an umlaut)
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(filename, std::ios::binary); // the same line ends on every platform
+    os << "Name: Test compound\n"
+       << "S\xC3\xA4ule: C18\n"
+       << "Num Peaks: 1\n"
+       << "100 1\n"
+       << "\n";
+  }
+  MSExperiment library;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, MSPGenericFile().load(filename, library),
+                              "the value 'S\xC3\xA4ule' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
+}
+END_SECTION
+
 START_SECTION(void store(const std::string& filename, const MSExperiment& library) const)
 {
   MSPGenericFile msp;

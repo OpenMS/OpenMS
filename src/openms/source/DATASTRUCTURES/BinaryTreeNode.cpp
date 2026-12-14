@@ -20,15 +20,6 @@ namespace OpenMS
 
   BinaryTreeNode::~BinaryTreeNode() = default;
 
-  BinaryTreeNode& BinaryTreeNode::operator=(const BinaryTreeNode& source)
-  {
-    if (this != &source)
-    {
-      left_child = source.left_child;
-      right_child = source.right_child;
-      distance = source.distance;
-    }
-    return *this;
-  }
+  BinaryTreeNode& BinaryTreeNode::operator=(const BinaryTreeNode& source) = default;
 
 }

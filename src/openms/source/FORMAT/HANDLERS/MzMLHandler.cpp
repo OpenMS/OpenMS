@@ -55,63 +55,7 @@ namespace OpenMS::Internal
       */
       std::string writeXMLAttribute_(const std::string& value)
       {
-        std::string result;
-        if (std::all_of(value.begin(), value.end(), [](unsigned char c) { return c < 128; }))
-        {
-          result = XMLHandler::writeXMLEscape(value);
-        }
-        else
-        {
-          result.reserve(value.size() + 16);
-          std::string ascii_run;
-          const auto flush_ascii = [&]() {
-            if (ascii_run.empty()) return;
-            result += XMLHandler::writeXMLEscape(ascii_run);
-            ascii_run.clear();
-          };
-          const Size n = value.size();
-          for (Size i = 0; i < n;)
-          {
-            const unsigned char c = value[i];
-            if (c < 0x80)
-            {
-              ascii_run += static_cast<char>(c);
-              ++i;
-              continue;
-            }
-            // decode one UTF-8 sequence (2-4 bytes); anything malformed is copied verbatim
-            Size length = 0;
-            unsigned int code = 0;
-            if ((c & 0xE0) == 0xC0) { length = 2; code = c & 0x1F; }
-            else if ((c & 0xF0) == 0xE0) { length = 3; code = c & 0x0F; }
-            else if ((c & 0xF8) == 0xF0) { length = 4; code = c & 0x07; }
-            bool valid = length != 0 && i + length <= n;
-            for (Size k = 1; valid && k < length; ++k)
-            {
-              const unsigned char cc = value[i + k];
-              if ((cc & 0xC0) != 0x80) { valid = false; break; }
-              code = (code << 6) | (cc & 0x3F);
-            }
-            if (valid)
-            {
-              // reject overlong encodings, surrogates and out-of-range values
-              valid = !(length == 2 && code < 0x80) && !(length == 3 && code < 0x800) && !(length == 4 && code < 0x10000)
-                      && code <= 0x10FFFF && !(code >= 0xD800 && code <= 0xDFFF);
-            }
-            flush_ascii();
-            if (valid)
-            {
-              result += "&#" + std::to_string(code) + ";";
-              i += length;
-            }
-            else
-            {
-              result += static_cast<char>(c);
-              ++i;
-            }
-          }
-          flush_ascii();
-        }
+        std::string result = XMLHandler::writeXMLEscapeASCII(value);
         StringUtils::substitute(result, "\r", "&#13;");
         StringUtils::substitute(result, "\n", "&#10;");
         StringUtils::substitute(result, "\t", "&#9;");
@@ -3873,7 +3817,7 @@ namespace OpenMS::Internal
 
     void MzMLHandler::writeSoftware_(std::ostream& os, const std::string& id, const Software& software, const Internal::MzMLValidator& validator)
     {
-      os << "\t\t<software id=\"" << id << "\" version=\"" << software.getVersion() << "\" >\n";
+      os << "\t\t<software id=\"" << id << "\" version=\"" << writeXMLAttribute_(software.getVersion()) << "\" >\n";
       ControlledVocabulary::CVTerm so_term = getChildWithName_("MS:1000531", software.getName());
       if (so_term.id.empty())
       {
@@ -3905,11 +3849,11 @@ namespace OpenMS::Internal
       //checksum
       if (source_file.getChecksumType() == SourceFile::ChecksumType::SHA1)
       {
-        os << "\t\t\t\t<cvParam cvRef=\"MS\" accession=\"MS:1000569\" name=\"SHA-1\" value=\"" << source_file.getChecksum() << "\" />\n";
+        os << "\t\t\t\t<cvParam cvRef=\"MS\" accession=\"MS:1000569\" name=\"SHA-1\" value=\"" << writeXMLAttribute_(source_file.getChecksum()) << "\" />\n";
       }
       else if (source_file.getChecksumType() == SourceFile::ChecksumType::MD5)
       {
-        os << "\t\t\t\t<cvParam cvRef=\"MS\" accession=\"MS:1000568\" name=\"MD5\" value=\"" << source_file.getChecksum() << "\" />\n";
+        os << "\t\t\t\t<cvParam cvRef=\"MS\" accession=\"MS:1000568\" name=\"MD5\" value=\"" << writeXMLAttribute_(source_file.getChecksum()) << "\" />\n";
       }
       else //FORCED
       {
@@ -5596,7 +5540,7 @@ namespace OpenMS::Internal
         os << "\t\t\t\t\t<scan "; // TODO
         if (!ac.getIdentifier().empty())
         {
-          os << "externalSpectrumID=\"" << ac.getIdentifier() << "\"";
+          os << "externalSpectrumID=\"" << writeXMLAttribute_(ac.getIdentifier()) << "\"";
         }
         if (ac.metaValueExists("instrument_configuration_ref"))
         {

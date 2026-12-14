@@ -26,52 +26,59 @@ namespace OpenMS
     return out;
   }
   
+  namespace
+  {
+    /// print a single dimension, preceded by its @p prefix (e.g. "rt: ").
+    /// The prefix is inserted as a single value, so a caller-set field width applies to all of it.
+    std::ostream& printDim(std::ostream& out, const char* prefix, const RangeBase& range)
+    {
+      return out << prefix << range << "\n";
+    }
+
+    /// convert a RangeBase into one of its derived dimension types
+    template<typename RangeDim>
+    RangeDim convertTo(const RangeBase& range)
+    {
+      RangeDim out;
+      out.RangeBase::operator=(range);
+      return out;
+    }
+  } // namespace
+
   std::ostream& operator<<(std::ostream& out, const RangeRT& range)
   {
-    out << "rt: " << (OpenMS::RangeBase) range << "\n";
-    return out;
+    return printDim(out, "rt: ", range);
   }
 
   std::ostream& operator<<(std::ostream& out, const RangeMZ& range)
   {
-    out << "mz: " << (RangeBase) range << "\n";
-    return out;
+    return printDim(out, "mz: ", range);
   }
 
   std::ostream& operator<<(std::ostream& out, const RangeIntensity& range)
   {
-    out << "intensity: " << (RangeBase) range << "\n";
-    return out;
+    return printDim(out, "intensity: ", range);
   }
 
   std::ostream& operator<<(std::ostream& out, const RangeMobility& range)
   {
-    out << "mobility: " << (RangeBase) range << "\n";
-    return out;
+    return printDim(out, "mobility: ", range);
   }
 
   RangeBase::operator RangeRT() const
   {
-    RangeRT out;
-    out.RangeBase::operator=(*this);
-    return out;
+    return convertTo<RangeRT>(*this);
   }
   RangeBase::operator RangeMZ() const
   {
-    RangeMZ out;
-    out.RangeBase::operator=(*this);
-    return out;
+    return convertTo<RangeMZ>(*this);
   }
   RangeBase::operator RangeIntensity() const
   {
-    RangeIntensity out;
-    out.RangeBase::operator=(*this);
-    return out;
+    return convertTo<RangeIntensity>(*this);
   }
   RangeBase::operator RangeMobility() const
   {
-    RangeMobility out;
-    out.RangeBase::operator=(*this);
-    return out;
+    return convertTo<RangeMobility>(*this);
   }
 } // namespace OpenMS

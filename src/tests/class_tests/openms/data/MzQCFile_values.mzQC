@@ -1,0 +1,79 @@
+{
+  "mzQC": {
+    "version": "1.0.0",
+    "creationDate": "2026-12-02T10:00:00Z",
+    "contactName": "OpenMS",
+    "contactAddress": "https://www.openms.de",
+    "description": "Synthetic file for MzQCFile_test: one metric per value shape (single value, n-tuple, table, matrix, other), non-finite numbers and a legacy QC accession. Values are made up.",
+    "runQualities": [
+      {
+        "metadata": {
+          "label": "run_1",
+          "inputFiles": [
+            {
+              "name": "run_1.mzML",
+              "location": "file:///data/run_1.mzML",
+              "fileFormat": {"accession": "MS:1000584", "name": "mzML format"},
+              "fileProperties": [
+                {"accession": "MS:1000031", "name": "instrument model", "value": "LTQ Orbitrap XL"},
+                {"accession": "MS:1000127", "name": "centroid spectrum"}
+              ]
+            }
+          ],
+          "analysisSoftware": [
+            {"accession": "MS:1003399", "name": "quality control software", "value": "OpenMS", "version": "3.6.0", "uri": "https://www.openms.de"}
+          ],
+          "cvParameters": [
+            {"accession": "MS:1000529", "name": "instrument serial number", "value": "SN1234"}
+          ]
+        },
+        "qualityMetrics": [
+          {"accession": "MS:4000059", "name": "number of MS1 spectra", "value": 5074, "unit": {"accession": "UO:0000189", "name": "count unit"}},
+          {"accession": "MS:4000067", "name": "MS run duration", "value": 49.6445, "unit": [{"accession": "UO:0000010", "name": "second"}]},
+          {"accession": "MS:1000031", "name": "instrument model", "value": "LTQ Orbitrap XL"},
+          {"accession": "MS:4000062", "name": "MS2 density quantiles", "value": [152, 211, 372], "unit": {"accession": "UO:0000189", "name": "count unit"}},
+          {"accession": "MS:4000069", "name": "m/z acquisition range", "value": [300.1573, 1778.8639]},
+          {"accession": "MS:4000114", "name": "MS2 peak density distribution low outliers", "value": []},
+          {"accession": "MS:1003169", "name": "proteoform-level identifier", "value": ["A", "B", "C"]},
+          {"accession": "MS:4000063", "name": "MS2 known precursor charges fractions",
+           "value": {"MS:1000041": [1, 2, 3], "UO:0000191": [0, 0.75, 0.25], "MS:1003169": ["a", "b", "c"]},
+           "unit": [{"accession": "UO:0000189", "name": "count unit"}, {"accession": "UO:0000191", "name": "fraction"}, {"accession": "UO:0000186", "name": "dimensionless unit"}]},
+          {"accession": "MS:4000006", "name": "table", "value": {"MS:1000041": [2, 3], "UO:0000191": [NaN, Infinity]}},
+          {"accession": "MS:4000007", "name": "matrix", "value": [[1, 2, 3], [4, 5, 6.5]]},
+          {"accession": "MS:4000127", "name": "MS2 signal-to-noise ratio mean", "value": NaN},
+          {"accession": "MS:4000128", "name": "MS2 signal-to-noise ratio sigma", "value": -Infinity},
+          {"accession": "MS:4000126", "name": "MS2 signal-to-noise ratio quantiles", "value": [1.5, NaN, Infinity, -Infinity]},
+          {"accession": "MS:4000003", "name": "single value", "value": true},
+          {"accession": "MS:4000004", "name": "n-tuple", "value": [1, "NaN", 2.5]},
+          {"accession": "MS:4000005", "name": "nested", "value": {"a": {"b": 1}}},
+          {"accession": "MS:4000008", "name": "null", "value": null},
+          {"accession": "MS:4000009", "name": "large integer", "value": 18446744073709551615},
+          {"accession": "MS:4000010", "name": "integers beyond 32 bit", "value": [1, 4294967296]},
+          {"accession": "QC:4000257", "name": "Detected compounds", "value": 812},
+          {"accession": "MS:4000012", "name": "no value"}
+        ]
+      }
+    ],
+    "setQualities": [
+      {
+        "metadata": {
+          "label": "set_1",
+          "inputFiles": [
+            {"name": "run_1.mzML", "location": "file:///data/run_1.mzML", "fileFormat": {"accession": "MS:1000584", "name": "mzML format"}},
+            {"name": "run_2.mzML", "location": "file:///data/run_2.mzML", "fileFormat": {"accession": "MS:1000584", "name": "mzML format"}}
+          ],
+          "analysisSoftware": [
+            {"accession": "MS:1003399", "name": "quality control software", "version": "3.6.0", "uri": "https://www.openms.de"}
+          ]
+        },
+        "qualityMetrics": [
+          {"accession": "MS:4000177", "name": "contaminant protein abundance fraction", "description": "The fraction of total protein abundance in a mass spectrometry run or a group of runs which can be attributed to a user-defined list of contaminant proteins (e.g. using the cRAP contaminant database).", "value": 0.25, "unit": {"accession": "UO:0000191", "name": "fraction"}}
+        ]
+      }
+    ],
+    "controlledVocabularies": [
+      {"name": "Proteomics Standards Initiative Mass Spectrometry Ontology", "uri": "https://github.com/HUPO-PSI/psi-ms-CV/releases/download/v4.2.18/psi-ms.obo", "version": "4.2.18"},
+      {"name": "Proteomics Standards Initiative Quality Control Ontology", "uri": "https://raw.githubusercontent.com/HUPO-PSI/mzQC/master/cv/qc-cv.obo"}
+    ]
+  }
+}

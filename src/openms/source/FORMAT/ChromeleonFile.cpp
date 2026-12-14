@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/ChromeleonFile.h>
 #include <OpenMS/FORMAT/TextFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <boost/regex.hpp>
 #include <fstream>
 
@@ -17,7 +18,7 @@ namespace OpenMS
   void ChromeleonFile::load(const std::string& filename, MSExperiment& experiment) const
   {
     experiment.clear(true);
-    std::ifstream ifs(filename, std::ifstream::in);
+    std::ifstream ifs(to_path(filename), std::ifstream::in);
     if (!ifs.is_open())
     {
       if (!File::exists(filename))

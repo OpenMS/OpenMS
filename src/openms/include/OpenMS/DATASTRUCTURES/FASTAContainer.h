@@ -18,6 +18,7 @@
 #include <fstream>
 #include <unordered_map>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -70,12 +71,7 @@ public:
 
   /// C'tor with FASTA filename
   FASTAContainer(const std::string& FASTA_file)
-    : f_(),
-    offsets_(),
-    data_fg_(),
-    data_bg_(),
-    chunk_offset_(0),
-    filename_(FASTA_file)
+    : filename_(FASTA_file)
   {
     f_.readStart(FASTA_file);
   }
@@ -204,7 +200,7 @@ private:
   std::vector<std::streampos> offsets_; ///< internal byte offsets into FASTA file for random access reading of previous entries.
   std::vector<FASTAFile::FASTAEntry> data_fg_; ///< active (foreground) data
   std::vector<FASTAFile::FASTAEntry> data_bg_; ///< prefetched (background) data; will become the next active data
-  size_t chunk_offset_; ///< number of entries before the current chunk
+  size_t chunk_offset_ = 0; ///< number of entries before the current chunk
   std::string filename_;///< FASTA file name
 };
 
@@ -242,12 +238,7 @@ public:
   */
   bool activateCache()
   {
-    if (!activate_count_)
-    { 
-      activate_count_ = 1;
-      return true;
-    }
-    return false; 
+    return !std::exchange(activated_, true);
   }
 
   /** @brief no-op (since data is already fully available as vector)
@@ -255,12 +246,7 @@ public:
   */
   bool cacheChunk(int /*suggested_size*/)
   {
-    if (!cache_count_)
-    { 
-      cache_count_ = 1;
-      return true;
-    }
-    return false; 
+    return !std::exchange(cached_, true);
   }
 
   /** @brief active data spans the full range, i.e. size of container
@@ -300,14 +286,14 @@ public:
   /// required for template parameters!
   void reset()
   {
-    activate_count_ = 0;
-    cache_count_ = 0;
+    activated_ = false;
+    cached_ = false;
   }
 
 private:
   const std::vector<FASTAFile::FASTAEntry>& data_; ///< reference to existing data
-  int activate_count_ = 0;
-  int cache_count_ = 0;
+  bool activated_ = false; ///< has activateCache() been called (since the last reset())?
+  bool cached_ = false; ///< has cacheChunk() been called (since the last reset())?
 };
 
 /**
@@ -322,12 +308,7 @@ public:
     std::string name; ///< on success, what was the decoy string?
     bool is_prefix; ///< on success, was it a prefix or suffix
 
-    bool operator==(const Result& rhs) const
-    {
-      return success == rhs.success
-             && name == rhs.name
-             && is_prefix == rhs.is_prefix;
-    }
+    bool operator==(const Result& rhs) const = default;
   };
 
   /**
@@ -341,14 +322,7 @@ public:
     Size all_suffix_occur{0}; ///< number of proteins with found decoy_suffix
     Size all_proteins_count{0}; ///< number of all checked proteins
 
-    bool operator==(const DecoyStatistics& rhs) const
-    {
-      return decoy_count == rhs.decoy_count
-             && decoy_case_sensitive == rhs.decoy_case_sensitive
-             && all_prefix_occur == rhs.all_prefix_occur
-             && all_suffix_occur == rhs.all_suffix_occur
-             && all_proteins_count == rhs.all_proteins_count;
-    }
+    bool operator==(const DecoyStatistics& rhs) const = default;
   };
 
   // decoy strings
@@ -397,45 +371,31 @@ public:
       return {false, "?", true};
     }
 
-    // Decoy prefix occurred at least 80% of all prefixes + observed in at least 40% of all proteins -> set it as prefix decoy
-    for (const auto& pair : decoy_stats.decoy_count)
+    // Decoy affix occurred at least 80% of all prefixes (suffixes) + observed in at least 40% of all proteins -> set it as decoy prefix (suffix)
+    const auto find_affix = [&](bool is_prefix) -> std::optional<Result>
     {
-      const std::string & case_insensitive_decoy_string = pair.first;
-      const std::pair<Size, Size>& prefix_suffix_counts = pair.second;
-      double freq_prefix = static_cast<double>(prefix_suffix_counts.first) / static_cast<double>(decoy_stats.all_prefix_occur);
-      double freq_prefix_in_proteins = static_cast<double>(prefix_suffix_counts.first) / static_cast<double>(decoy_stats.all_proteins_count);
-
-      if (freq_prefix >= 0.8 && freq_prefix_in_proteins >= 0.4)
+      const Size all_affix_occur = is_prefix ? decoy_stats.all_prefix_occur : decoy_stats.all_suffix_occur;
+      const char* affix_type = is_prefix ? "prefix" : "suffix";
+      for (const auto& [case_insensitive_decoy_string, prefix_suffix_counts] : decoy_stats.decoy_count)
       {
-        if (!quiet && prefix_suffix_counts.first != decoy_stats.all_prefix_occur)
+        const Size affix_occur = is_prefix ? prefix_suffix_counts.first : prefix_suffix_counts.second;
+        double freq_affix = static_cast<double>(affix_occur) / static_cast<double>(all_affix_occur);
+        double freq_affix_in_proteins = static_cast<double>(affix_occur) / static_cast<double>(decoy_stats.all_proteins_count);
+
+        if (freq_affix >= 0.8 && freq_affix_in_proteins >= 0.4)
         {
-          OPENMS_LOG_WARN << "More than one decoy prefix observed!" << std::endl;
-          OPENMS_LOG_WARN << "Using most frequent decoy prefix (" << (int)(freq_prefix * 100) << "%)" << std::endl;
+          if (!quiet && affix_occur != all_affix_occur)
+          {
+            OPENMS_LOG_WARN << "More than one decoy " << affix_type << " observed!" << std::endl;
+            OPENMS_LOG_WARN << "Using most frequent decoy " << affix_type << " (" << (int)(freq_affix * 100) << "%)" << std::endl;
+          }
+          return Result{true, decoy_stats.decoy_case_sensitive[case_insensitive_decoy_string], is_prefix};
         }
-
-        return { true, decoy_stats.decoy_case_sensitive[case_insensitive_decoy_string], true};
       }
-    }
-
-    // Decoy suffix occurred at least 80% of all suffixes + observed in at least 40% of all proteins -> set it as suffix decoy
-    for (const auto& pair : decoy_stats.decoy_count)
-    {
-      const std::string& case_insensitive_decoy_string = pair.first;
-      const std::pair<Size, Size>& prefix_suffix_counts = pair.second;
-      double freq_suffix = static_cast<double>(prefix_suffix_counts.second) / static_cast<double>(decoy_stats.all_suffix_occur);
-      double freq_suffix_in_proteins = static_cast<double>(prefix_suffix_counts.second) / static_cast<double>(decoy_stats.all_proteins_count);
-
-      if (freq_suffix >= 0.8 && freq_suffix_in_proteins >= 0.4)
-      {
-        if (!quiet && prefix_suffix_counts.second != decoy_stats.all_suffix_occur)
-        {
-          OPENMS_LOG_WARN << "More than one decoy suffix observed!" << std::endl;
-          OPENMS_LOG_WARN << "Using most frequent decoy suffix (" << (int)(freq_suffix * 100) << "%)" << std::endl;
-        }
-
-        return { true, decoy_stats.decoy_case_sensitive[case_insensitive_decoy_string], false};
-      }
-    }
+      return std::nullopt;
+    };
+    if (auto result = find_affix(true)) { return *result; }
+    if (auto result = find_affix(false)) { return *result; }
 
     if (!quiet) OPENMS_LOG_ERROR << "Unable to determine decoy string and its position. Please provide a decoy string and its position as parameters." << std::endl;
     return {false, "?", true};
@@ -472,48 +432,28 @@ public:
       std::string sm;
       for (SignedSize i = 0; i < prot_count; ++i)
       {
-        std::string seq = proteins.chunkAt(i).identifier;
+        const std::string& seq = proteins.chunkAt(i).identifier;
+        const std::string seq_lower = StringUtils::toLowered(seq);
 
-        std::string seq_lower = seq;
-        StringUtils::toLower(seq_lower);
-
-        // search for prefix
-        bool found_prefix = pattern_prefix.search(seq_lower, &sm);
-        if (found_prefix)
+        // search for prefix; count it and store observed (case sensitive and with special characters)
+        if (pattern_prefix.search(seq_lower, &sm))
         {
-          std::string match = sm;
-          ds.all_prefix_occur++;
-
-          // increase count of observed prefix
-          ds.decoy_count[match].first++;
-
-          // store observed (case sensitive and with special characters)
-          std::string seq_decoy = StringUtils::prefix(seq, match.length());
-          ds.decoy_case_sensitive[match] = seq_decoy;
+          ++ds.all_prefix_occur;
+          ++ds.decoy_count[sm].first;
+          ds.decoy_case_sensitive[sm] = StringUtils::prefix(seq, sm.length());
         }
 
-        // search for suffix
-        bool found_suffix = pattern_suffix.search(seq_lower, &sm);
-        if (found_suffix)
+        // search for suffix; count it and store observed (case sensitive and with special characters)
+        if (pattern_suffix.search(seq_lower, &sm))
         {
-          std::string match = sm;
-          ds.all_suffix_occur++;
-
-          // increase count of observed suffix
-          ds.decoy_count[match].second++;
-
-          // store observed (case sensitive and with special characters)
-          std::string seq_decoy = StringUtils::suffix(seq, match.length());
-          ds.decoy_case_sensitive[match] = seq_decoy;
+          ++ds.all_suffix_occur;
+          ++ds.decoy_count[sm].second;
+          ds.decoy_case_sensitive[sm] = StringUtils::suffix(seq, sm.length());
         }
       }
     }
     return ds;
   }
-
-private:
-  using DecoyStringToAffixCount = std::unordered_map<std::string, std::pair<Size, Size>>;
-  using CaseInsensitiveToCaseSensitiveDecoy = std::unordered_map<std::string, std::string>;
 };
 
 } // namespace OpenMS

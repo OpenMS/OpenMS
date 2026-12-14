@@ -12,6 +12,11 @@ cmake_minimum_required(VERSION 3.24 FATAL_ERROR)
 ### Windows), to which OpenMSConfig.cmake delegates its component GUI and whose
 ### target file it includes when the component is not requested. GUI_PACKAGE_VERSION
 ### gives the stub another version than this OpenMS, which has to be ignored.
+###
+### Like OpenMS, it writes a TOPP tool registry (OpenMS.tsv, one stub tool) and installs it
+### into <INSTALL_SHARE_DIR>/TOOLS with the component share, so the tests can check that a
+### project built against the package installs its registry next to it, also for another
+### INSTALL_SHARE_DIR.
 project("OpenMS_PackageLayersStub" CXX)
 
 option(WITH_CLI "Build the stub CLI library (the CLI layer of the package)" ON)
@@ -27,12 +32,20 @@ set(OPENMS_PACKAGE_VERSION_PRERELEASE_IDENTIFIER "")
 set(INSTALL_LIB_DIR lib)
 set(INSTALL_BIN_DIR bin)
 set(INSTALL_INCLUDE_DIR include)
-set(INSTALL_SHARE_DIR share/OpenMS)
+set(INSTALL_SHARE_DIR share/OpenMS CACHE PATH "Installation directory of the shared data (registries in <dir>/TOOLS)")
 set(INSTALL_DOC_DIR share/doc)
 set(INSTALL_CMAKE_DIR lib/cmake/OpenMS)
 
 include(${OPENMS_HOST_DIRECTORY}/cmake/install_macros.cmake)
 include(${OPENMS_HOST_DIRECTORY}/cmake/export_macros.cmake)
+include(${OPENMS_HOST_DIRECTORY}/cmake/topp_tool_macros.cmake)
+
+# the registry of the stub's tools, written and installed as src/CMakeLists.txt does it
+openms_reset_topp_tools()
+openms_topp_tool(StubTool "Utilities")
+openms_write_tool_registry("${PROJECT_BINARY_DIR}/share/OpenMS/TOOLS/OpenMS.tsv")
+openms_install_tool_registry("${PROJECT_BINARY_DIR}/share/OpenMS/TOOLS/OpenMS.tsv" COMPONENT share
+                             DESTINATION ${INSTALL_SHARE_DIR}/TOOLS)
 
 # the libraries of the two layers, registered the way openms_add_library() does it
 add_library(OpenSwathAlgo SHARED stub.cpp)

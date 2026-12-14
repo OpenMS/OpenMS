@@ -54,7 +54,7 @@ namespace OpenMS
         static std::string path;
         if (path.empty())
         {
-          path = getenv("PATH");
+          path = PathUtils::getEnv("PATH").value_or("");
         }
         ss << "  You might need to add the Python binary to your PATH variable\n"
            << "  or use an absolute path+filename pointing to Python.\n"
@@ -77,7 +77,7 @@ namespace OpenMS
       bp::ipstream pipe_out;
       bp::ipstream pipe_err;
       bp::child child(
-        bp::search_path(static_cast<std::string>(python_executable)),
+        bp::search_path(to_path(python_executable).native()),
         bp::args({"--version"}),
         bp::std_out > pipe_out,
         bp::std_err > pipe_err
@@ -111,7 +111,7 @@ namespace OpenMS
     try
     {
       bp::child child(
-        bp::search_path(static_cast<std::string>(python_executable)),
+        bp::search_path(to_path(python_executable).native()),
         bp::args({"-c", "import " + static_cast<std::string>(package_name)}),
         bp::std_out > bp::null,
         bp::std_err > bp::null
@@ -140,7 +140,7 @@ namespace OpenMS
       bp::ipstream pipe_out;
       bp::ipstream pipe_err;
       bp::child child(
-        bp::search_path(static_cast<std::string>(python_executable)),
+        bp::search_path(to_path(python_executable).native()),
         bp::args({"--version"}),
         bp::std_out > pipe_out,
         bp::std_err > pipe_err

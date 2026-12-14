@@ -21,6 +21,7 @@
 #include <OpenMS/FEATUREFINDER/FeatureFinderAlgorithmPickedHelperStructs.h>
 #include <OpenMS/FEATUREFINDER/FeatureFinderAlgorithmMetaboIdent.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
@@ -210,7 +211,7 @@ protected:
     // Base required header (optional column IonMobility may follow)
     const string header =
       "CompoundName\tSumFormula\tMass\tCharge\tRetentionTime\tRetentionTimeRange\tIsoDistribution";
-    ifstream source(in_path.c_str());
+    ifstream source(to_path(in_path));
     if (!source.is_open())
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__,

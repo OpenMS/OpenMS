@@ -28,6 +28,7 @@
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SystemSettings.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
@@ -620,7 +621,7 @@ protected:
     OPENMS_LOG_INFO << "Creating temp file name..." << std::endl;
     std::string config_file = SystemSettings::getTempDirectory() + "/" + File::getUniqueName() + ".json";
     OPENMS_LOG_INFO << "Creating Sage config file..." << config_file << std::endl;
-    ofstream config_stream(config_file.c_str());
+    ofstream config_stream(to_path(config_file));
     config_stream << config;
     config_stream.close();
 
@@ -628,7 +629,7 @@ protected:
     if (getIntOption_("debug") > 1)
     {
       std::string debug_config_file = output_folder + "/" + File::getUniqueName() + ".json";
-      ofstream debug_config_stream(debug_config_file.c_str());
+      ofstream debug_config_stream(to_path(debug_config_file));
       debug_config_stream << config;
       debug_config_stream.close();     
     }
@@ -693,6 +694,17 @@ protected:
       "longest_y_pct", "matched_peaks", "scored_candidates"}; 
     double FDR_threshhold = getDoubleOption_("q_value_threshold"); 
 
+    // Sage reports modifications as mass tags; prefer the searched modifications when resolving them
+    // (e.g. Phospho (Y) instead of MOD:00254 with almost identical mass)
+    std::vector<const ResidueModification*> searched_mods;
+    for (const auto& mod_names : {getStringList_("fixed_modifications"), getStringList_("variable_modifications")})
+    {
+      for (const auto& mod_to_residue : ModifiedPeptideGenerator::getModifications(mod_names).val)
+      {
+        searched_mods.push_back(mod_to_residue.first);
+      }
+    }
+
     PeptideIdentificationList peptide_identifications = PercolatorInfile::load(
       output_folder + "/results.sage.pin",
       true,
@@ -701,7 +713,8 @@ protected:
       filenames,
       decoy_prefix, 
       FDR_threshhold, 
-      true);
+      true,
+      searched_mods);
 
     for (auto& id : peptide_identifications)
     {

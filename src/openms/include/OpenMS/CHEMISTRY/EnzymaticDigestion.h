@@ -235,6 +235,7 @@ namespace OpenMS
        @return number of digestion products NOT matching the length restrictions
     */
     Size digestAfterTokenize_(const std::vector<int>& fragment_positions, const std::string_view& sequence, std::vector<std::string_view>& output, Size min_length = 0, Size max_length = -1) const;
+    /// As above, with the products as (start, length) pairs
     Size digestAfterTokenize_(const std::vector<int>& fragment_positions, const std::string_view& sequence, std::vector<std::pair<Size, Size>>& output, Size min_length = 0, Size max_length = -1) const;
 
     /**
@@ -259,6 +260,15 @@ namespace OpenMS
 
     /// specificity of enzyme
     Specificity specificity_;
+
+  private:
+    /// tokenize_() on a view, without copying the sequence; tokenize_() forwards to it (a distinct name, so that
+    /// tokenize_() stays callable with a string literal or a const char*)
+    std::vector<int> tokenizeView_(std::string_view sequence, int start, int end) const;
+
+    /// The body of both digestUnmodified() overloads: clears @p output, then appends make(start, length) for every product
+    template <typename T, typename Make>
+    Size digestUnmodified_(std::string_view sequence, std::vector<T>& output, Size min_length, Size max_length, Make make) const;
   };
 
 } // namespace OpenMS

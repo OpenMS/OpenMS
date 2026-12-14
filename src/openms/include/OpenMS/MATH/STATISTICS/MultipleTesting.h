@@ -121,13 +121,20 @@ struct OPENMS_DLLAPI MultipleTesting
     @param method Method for pi0 estimation: Smoother (default) or Bootstrap
     @param smooth_df Degrees of freedom for smoothing spline (default: 3)
     @param smooth_log_pi0 If true, perform smoothing in log-space (default: false)
+    @param bootstrap_quantile Bootstrap only: quantile (fraction in [0,1]) of pi0(lambda) used as the
+           MSE reference. The default 0.1 matches R qvalue::pi0est. PyProphet uses 0.001.
+    @param bootstrap_interpolate Bootstrap only: if false (default), take the nearest-rank quantile.
+           If true, interpolate linearly as numpy.percentile does.
     @return Pi0Result structure with estimation results
+    @throws std::invalid_argument if bootstrap_quantile is outside [0,1]
   */
   static Pi0Result pi0Est(const std::vector<double>& p_values,
                           const std::vector<double>& lambda_ = std::vector<double>(),
                           Pi0Method method = Pi0Method::Smoother,
                           int smooth_df = 3,
-                          bool smooth_log_pi0 = false);
+                          bool smooth_log_pi0 = false,
+                          double bootstrap_quantile = 0.1,
+                          bool bootstrap_interpolate = false);
 
   /**
     @brief Estimate local false discovery rate (local FDR) from p-values.

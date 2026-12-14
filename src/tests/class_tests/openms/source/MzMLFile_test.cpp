@@ -18,6 +18,7 @@
 #include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataWritingConsumer.h>
 #include <OpenMS/FORMAT/FileTypes.h>
+#include <OpenMS/FORMAT/HANDLERS/IndexedMzMLDecoder.h>
 #include <OpenMS/FORMAT/HANDLERS/MzMLHandler.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/OnDiscMSExperiment.h>
@@ -27,6 +28,7 @@
 #include <omp.h>
 #endif
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 
@@ -2326,6 +2328,70 @@ START_SECTION((data array names and the fraction identifier are XML-escaped))
 }
 END_SECTION
 
+START_SECTION(([EXTRA] non-ASCII software version, checksum, external spectrum ID and index IDs are written as character references))
+{
+  // The document is declared ISO-8859-1; raw UTF-8 bytes would be read back as Latin-1 (garbled).
+  auto utf8NonAscii = [](const char8_t* text) { return std::string(reinterpret_cast<const char*>(text)); };
+  const std::string native_id = utf8NonAscii(u8"scan=1 \u8c31\u00f6");
+  const std::string version = utf8NonAscii(u8"1.0-\u8c31\u00e9");
+  const std::string checksum = utf8NonAscii(u8"\u00f6\u8c31");
+  const std::string external_id = utf8NonAscii(u8"ext \u00e4\u8c31");
+  const std::string chromatogram_id = utf8NonAscii(u8"chrom \u00fc\u8c31");
+
+  PeakMap original;
+  original.getInstrument().getSoftware().setName("Xcalibur");
+  original.getInstrument().getSoftware().setVersion(version);
+  SourceFile source_file;
+  source_file.setNameOfFile("a.raw");
+  source_file.setPathToFile("file:///data");
+  source_file.setChecksum(checksum, SourceFile::ChecksumType::MD5);
+  original.getSourceFiles().push_back(source_file);
+  MSSpectrum spectrum;
+  spectrum.setNativeID(native_id);
+  spectrum.setRT(1); spectrum.setMSLevel(1);
+  spectrum.push_back(Peak1D(100.0, 1.0f));
+  Acquisition acquisition;
+  acquisition.setIdentifier(external_id);
+  spectrum.getAcquisitionInfo().push_back(acquisition);
+  original.addSpectrum(spectrum);
+  MSChromatogram chromatogram;
+  chromatogram.setNativeID(chromatogram_id);
+  chromatogram.push_back(ChromatogramPeak(1, 200));
+  original.addChromatogram(chromatogram);
+
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  MzMLFile file;
+  file.getOptions().setWriteIndex(true);
+  file.store(filename, original);
+
+  std::ifstream in(filename, std::ios::binary);
+  const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  TEST_EQUAL(std::count_if(content.begin(), content.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; }), 0)
+  TEST_TRUE(StringUtils::hasSubstring(content, "&#"))
+
+  PeakMap loaded;
+  file.load(filename, loaded);
+  ABORT_IF(loaded.size() != 1 || loaded.getChromatograms().size() != 1)
+  TEST_STRING_EQUAL(loaded.getInstrument().getSoftware().getVersion(), version)
+  ABORT_IF(loaded.getSourceFiles().empty())
+  TEST_STRING_EQUAL(loaded.getSourceFiles()[0].getChecksum(), checksum)
+  TEST_STRING_EQUAL(loaded[0].getNativeID(), native_id)
+  ABORT_IF(loaded[0].getAcquisitionInfo().empty())
+  TEST_STRING_EQUAL(loaded[0].getAcquisitionInfo()[0].getIdentifier(), external_id)
+  TEST_STRING_EQUAL(loaded.getChromatograms()[0].getNativeID(), chromatogram_id)
+
+  // the index refers to the spectrum and chromatogram by their (decoded) IDs
+  IndexedMzMLDecoder decoder;
+  IndexedMzMLDecoder::OffsetVector spectra_offsets, chromatograms_offsets;
+  const std::streampos index_offset = decoder.findIndexListOffset(filename);
+  TEST_EQUAL(decoder.parseOffsets(filename, index_offset, spectra_offsets, chromatograms_offsets), 0)
+  ABORT_IF(spectra_offsets.size() != 1 || chromatograms_offsets.size() != 1)
+  TEST_STRING_EQUAL(spectra_offsets[0].first, native_id)
+  TEST_STRING_EQUAL(chromatograms_offsets[0].first, chromatogram_id)
+}
+END_SECTION
+
 // An indexed file of several MB is loaded in parallel parts (one per thread or more, at least 1 MB each), also with the
 // spectrum filters of the options (MS levels, RT and precursor m/z range). Every load gives the experiment that the serial
 // streaming parse (one thread) gives.
@@ -2407,6 +2473,43 @@ START_SECTION(([EXTRA] load() of an indexed file in parallel, with and without f
   // the filters do filter
   TEST_EQUAL(load(cases[1].second, 4).size(), 60)
   TEST_EQUAL(load(cases[2].second, 4).size(), 180)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] load: a userParam name with non-ASCII characters is reported with the file))
+{
+  // Meta value names have to be ASCII, but a file can have another one (from another program, or written before
+  // that rule): the stored ASCII name is replaced by "Intensitaet" with an umlaut, as a character reference of
+  // the same length (the file has an index)
+  MSExperiment exp;
+  MSSpectrum spectrum;
+  spectrum.setRT(1.0);
+  spectrum.setMSLevel(1);
+  spectrum.setNativeID("scan=1");
+  spectrum.push_back(Peak1D(100.0, 1.0));
+  spectrum.setMetaValue("ascii_name_0123", 35.0);
+  exp.addSpectrum(spectrum);
+  std::string stored;
+  NEW_TMP_FILE(stored)
+  MzMLFile().store(stored, exp);
+  std::string document;
+  {
+    std::ifstream is(stored, std::ios::binary);
+    std::stringstream buffer;
+    buffer << is.rdbuf();
+    document = buffer.str();
+  }
+  TEST_EQUAL(document.find("name=\"ascii_name_0123\"") != std::string::npos, true)
+  StringUtils::substitute(document, "name=\"ascii_name_0123\"", "name=\"Intensit&#228;t\"");
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(filename, std::ios::binary);
+    os << document;
+  }
+  MSExperiment loaded;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, MzMLFile().load(filename, loaded),
+                              "the value 'Intensit\xC3\xA4t' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
 }
 END_SECTION
 

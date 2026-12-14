@@ -1,0 +1,301 @@
+{
+  "mzQC": {
+    "version": "1.0.0",
+    "creationDate": "2025-12-02T00:00:00Z",
+    "runQualities": [
+      {
+        "metadata": {
+          "label": "Ecoli_MS2_small",
+          "inputFiles": [
+            {
+              "name": "Ecoli_MS2_small.mzML",
+              "location": "file:///data/Ecoli_MS2_small.mzML",
+              "fileFormat": {
+                "accession": "MS:1000584",
+                "name": "mzML format",
+                "description": "Proteomics Standards Initiative mzML file format."
+              },
+              "fileProperties": [
+                {
+                  "accession": "MS:1000031",
+                  "name": "instrument model",
+                  "description": "Instrument model name not including the vendor's name.",
+                  "value": "LTQ Orbitrap XL"
+                },
+                {
+                  "accession": "MS:1000529",
+                  "name": "instrument serial number",
+                  "description": "Serial Number of the instrument.",
+                  "value": "01579B"
+                },
+                {
+                  "accession": "MS:1000127",
+                  "name": "centroid spectrum",
+                  "description": "A spectrum representation in which each peak is recorded as a single discrete data point at a distinct coordinate value (e.g. m/z; wavelength; drift time) with a corresponding intensity."
+                }
+              ]
+            }
+          ],
+          "analysisSoftware": [
+            {
+              "accession": "MS:1003399",
+              "name": "quality control software",
+              "description": "Software that creates or manipulates QC-related data.",
+              "value": "FASTag",
+              "version": "1.17.0",
+              "uri": "https://github.com/okohlbacher/FASTag"
+            }
+          ]
+        },
+        "qualityMetrics": [
+          {
+            "accession": "MS:4000059",
+            "name": "number of MS1 spectra",
+            "description": "The number of MS1 events in the run.",
+            "value": 0,
+            "unit": {
+              "accession": "UO:0000189",
+              "name": "count unit"
+            }
+          },
+          {
+            "accession": "MS:4000060",
+            "name": "number of MS2 spectra",
+            "description": "The number of MS2 events in the run.",
+            "value": 139,
+            "unit": {
+              "accession": "UO:0000189",
+              "name": "count unit"
+            }
+          },
+          {
+            "accession": "MS:4000063",
+            "name": "MS2 known precursor charges fractions",
+            "description": "The fraction of MS/MS precursors of the corresponding charge. The fractions [0,1] are given in the 'Fraction' column, corresponding charges in the 'Charge state' column. The highest charge state is to be interpreted as that charge state or higher.",
+            "value": {
+              "MS:1000041": [1, 2, 3, 4],
+              "UO:0000191": [0, 0.697841726618705, 0.23741007194244604, 0.06474820143884892]
+            }
+          },
+          {
+            "accession": "MS:4000064",
+            "name": "MS2 unknown and likely precursor charges fractions",
+            "description": "The fractions of inferred charge state of MS/MS precursors. The fractions [0,1] are given in the 'Fraction' column, corresponding charges in the 'Charge state' column. Charge 0 represents unknown charge states.",
+            "value": {
+              "MS:1000041": [0],
+              "UO:0000191": [0]
+            }
+          },
+          {
+            "accession": "MS:4000175",
+            "name": "median MS2 precursor charge in all spectra",
+            "description": "Median MS2 precursor charge in all spectra",
+            "value": 2
+          },
+          {
+            "accession": "MS:4000173",
+            "name": "mean MS2 precursor charge in all spectra",
+            "description": "Mean MS2 precursor charge in all spectra",
+            "value": 2.366906474820144
+          },
+          {
+            "accession": "MS:4000169",
+            "name": "ratio of 3+ over 2+ of all MS2 known precursor charges",
+            "description": "The ratio of 3+ over 2+ MS2 precursor charge count of all spectra.",
+            "value": 0.3402061855670103
+          },
+          {
+            "accession": "MS:4000100",
+            "name": "number of empty MS2 scans",
+            "description": "Number of MS2 scans where the scans' peaks intensity sums to 0 (i.e. no peaks or only 0-intensity peaks).",
+            "value": 0,
+            "unit": {
+              "accession": "UO:0000189",
+              "name": "count unit"
+            }
+          },
+          {
+            "accession": "MS:4000067",
+            "name": "MS run duration",
+            "description": "The duration of the mass spectrometry acquisition (as measured by the time between the last scan and first scan) in seconds.",
+            "value": 49.644500000000335,
+            "unit": {
+              "accession": "UO:0000010",
+              "name": "second"
+            }
+          },
+          {
+            "accession": "MS:4000225",
+            "name": "number of distinct precursor m/z values",
+            "description": "The number of distinct selected ion m/z values (MS:1000744) recorded in MS2 scan headers in a single MS run, where two values are considered identical if they agree after rounding to 2 decimal places.",
+            "value": 113,
+            "unit": {
+              "accession": "UO:0000189",
+              "name": "count unit"
+            }
+          },
+          {
+            "accession": "MS:4000224",
+            "name": "MS2 precursor isolation window median width",
+            "description": "The median width of the precursor isolation window applied during MS2 fragmentation in a single MS run, measured as the distance from the lower to the upper isolation window bound, that is the sum of the isolation window lower offset (MS:1000828) and the isolation window upper offset (MS:1000829). The width is independent of the isolation window target m/z and remains defined if the target falls outside the window bounds.",
+            "value": 2,
+            "unit": {
+              "accession": "MS:1000040",
+              "name": "m/z",
+              "description": "Three-character symbol m/z is used to denote the quantity formed by dividing the mass of an ion in unified atomic mass units by its charge number (regardless of sign). The symbol is written in italicized lower case letters with no spaces. Note 1: The term mass-to-charge-ratio is deprecated. Mass-to-charge ratio has been used for the abscissa of a mass spectrum, although the quantity measured is not the quotient of the ion's mass to its electric charge. The three-character symbol m/z is recommended for the quantity that is the independent variable in a mass spectrum Note 2: The proposed unit thomson (Th) is deprecated."
+            }
+          },
+          {
+            "accession": "MS:4000062",
+            "name": "MS2 density quantiles",
+            "description": "The first to n-th quantile of MS2 peak density (scan peak counts). A value triplet represents the original QuaMeter metrics, the quartiles of MS2 density. The number of values in the tuple implies the quantile mode.",
+            "value": [152, 211, 372],
+            "unit": {
+              "accession": "UO:0000189",
+              "name": "count unit"
+            }
+          },
+          {
+            "accession": "MS:4000112",
+            "name": "MS2 peak density distribution mean",
+            "description": "From the distribution of peak densities in MS2, the mean",
+            "value": 259.3525179856115
+          },
+          {
+            "accession": "MS:4000113",
+            "name": "MS2 peak density distribution sigma",
+            "description": "From the distribution of peak densities in MS2, the sigma value",
+            "value": 149.1189032092794
+          },
+          {
+            "accession": "MS:4000114",
+            "name": "MS2 peak density distribution low outliers",
+            "description": "From the distribution of peak densities in MS2, the list of outliers below a in-file defined threshold",
+            "value": []
+          },
+          {
+            "accession": "MS:4000115",
+            "name": "MS2 peak density distribution high outliers",
+            "description": "From the distribution of peak densities in MS2, the list of outliers above a in-file defined threshold",
+            "value": [758]
+          },
+          {
+            "accession": "MS:4000126",
+            "name": "MS2 signal-to-noise ratio quantiles",
+            "description": "From the distribution of signal-to-noise ratio in MS2, the quantiles. I.e. a value triplet represents the quartiles Q1, Q2, Q3",
+            "value": [29.135450632087817, 81.26692319261434, 156.88463474826276]
+          },
+          {
+            "accession": "MS:4000127",
+            "name": "MS2 signal-to-noise ratio mean",
+            "description": "From the distribution of signal-to-noise ratio in MS2, the mean",
+            "value": 140.3992311735879
+          },
+          {
+            "accession": "MS:4000128",
+            "name": "MS2 signal-to-noise ratio sigma",
+            "description": "From the distribution of signal-to-noise ratio in MS2, the sigma value",
+            "value": 207.41033773697427
+          },
+          {
+            "accession": "MS:4000129",
+            "name": "MS2 signal-to-noise ratio low outliers",
+            "description": "From the distribution of signal-to-noise ratio in MS2, the list of outliers below a in-file defined threshold",
+            "value": []
+          },
+          {
+            "accession": "MS:4000130",
+            "name": "MS2 signal-to-noise ratio high outliers",
+            "description": "From the distribution of signal-to-noise ratio in MS2, the list of outliers above a in-file defined threshold",
+            "value": [479.2752215346369, 506.53673382446624, 521.6477871209759, 527.4911268501567, 543.987668165061, 592.2817069460245, 700.111272324525, 739.2749593255586, 852.887481763414, 1793.1249833121542]
+          },
+          {
+            "accession": "MS:4000107",
+            "name": "MS2 frequency in equal parts of subsequent RT",
+            "description": "Average MS2 frequency  during retention time periods between adjacent retention time quantiles. (Four values implies values for 1st, 2nd, 3rd, 4th quarter.)",
+            "value": [2.5783319400940514, 3.0617691788616863, 2.6589048132219903, 2.900623432605808],
+            "unit": {
+              "accession": "UO:0000106",
+              "name": "hertz"
+            }
+          },
+          {
+            "accession": "MS:4000185",
+            "name": "MS2 quantile RT fraction",
+            "description": "The interval used for acquisition of quantiles of all MS2 events divided by retention time duration. The number of values in the tuple implies the quantile mode.",
+            "value": [0.26446434146784076, 0.2348296387313857, 0.2605585714429413, 0.2401474483578322],
+            "unit": {
+              "accession": "UO:0000191",
+              "name": "fraction"
+            }
+          },
+          {
+            "accession": "MS:4000212",
+            "name": "MS2 total ion current",
+            "description": "Tabular representation of the total ion current (TIC) of the MS2 spectra. It is a tabular representation of the total ion current detected in each of a series of mass spectra versus time (similar to the MS:1000235, but a mzQC valid table), using only the MS2 spectra.",
+            "value": {
+              "MS:1000285": [8986.035438895226, 22695.06860923767, 3884.228569984436, 5182.334639072418, 94595.95334815979, 21603.62992501259, 435.360040307045, 29126.512308597565, 11038.196894645691, 302.02250576019287, 22512.23445701599, 1397.73228764534, 25412.36957848072, 337460.7882385254, 295273.2515602112, 54564.439361572266, 1663.3965549468994, 15369.577672481537, 12630.45986866951, 30457.12342619896, 13238.04312968254, 24233.838530302048, 16902.957579791546, 93914.40555667877, 4218.128573894501, 7923.117195367813, 1244.1334592103958, 14740.74754023552, 13000.520339667797, 14178.735455036163, 4864.85515499115, 628.518203496933, 33465.780200481415, 40999.22425889969, 11857.96174955368, 12259.9172706604, 15215.484184741974, 1661.4636425971985, 437.5945496559143, 12732.550787448883, 5154.136618852615, 326267.4466981888, 3148.1499075889587, 95842.65436124802, 28220.267232894897, 2590.2444393634796, 54293.67653465271, 31352.804416179657, 11563.233161687851, 11217.471220493317, 11642.509715557098, 10089.547367572784, 37795.22907495499, 51707.810618400574, 52501.651358127594, 50675.2661819458, 34859.865763902664, 11145.209176063538, 39564.233192920685, 4308.324081420898, 291.28951466083527, 99878.5940732956, 131298.2336807251, 79424.86943531036, 41378.50812578201, 28058.12201309204, 4348.743896484375, 39328.93301200867, 35748.36756491661, 17514.524928092957, 193857.0085363388, 32984.204870700836, 994.9262418746948, 63700.43752813339, 2771.739064693451, 3458.9508185386658, 37214.57889008522, 640.5918836593628, 16579.565828680992, 45482.78290557861, 5520.53919172287, 40506.45003700256, 13440.421951293945, 33388.07418394089, 22527.688237905502, 33088.54344725609, 27860.833763360977, 2620.7783439159393, 17997.695403456688, 64820.35132741928, 20041.405794620514, 2501.7889335155487, 35367.67275619507, 13749.125254869461, 35032.68116950989, 2126.4367616176605, 563.0988879203796, 1323.3391243219376, 8160.201340436935, 37417.56268930435, 1130.1948664188385, 429.903546333313, 5444.215599060059, 2533.5647003650665, 9560.938386201859, 3533.3959062099457, 1007.7160875797272, 31528.162589788437, 1730896.9483413696, 269377.55487823486, 231623.29501342773, 290118.7275543213, 16055.561307430267, 22787.34817314148, 58895.46251487732, 109121.71730184555, 13556.153499126434, 6501.959784030914, 131847.02654075623, 30422.811997413635, 25565.082485198975, 5643.745210886002, 3793.8361788988113, 4021.0033905506134, 4181.883465647697, 600.2020243406296, 2651.825629711151, 3959.8744995594025, 1612874.0781555176, 24631.550835609436, 12356.190980911255, 21644.672391414642, 13990.677811980247, 3539.5808045864105, 3050.2185579538345, 929.5621683597565, 4487.551787853241, 52646.14746713638, 12454.219659805298],
+              "UO:0000010": [5000.0916, 5000.3859, 5000.6698, 5000.9951, 5002.0174, 5002.4746, 5002.8052, 5003.12, 5003.3956, 5003.6435, 5003.9185, 5004.1461, 5004.5108, 5005.5373, 5005.738, 5005.9969, 5006.213, 5006.447, 5006.7169, 5006.9388, 5007.2174, 5007.4732, 5007.8058, 5008.9237, 5009.384, 5009.6413, 5010.0211, 5010.3659, 5010.639, 5011.0145, 5011.2981, 5011.5949, 5012.7105, 5012.9879, 5013.2208, 5013.4861, 5013.7516, 5014.1424, 5014.3976, 5014.7296, 5015.0067, 5015.9953, 5016.2338, 5016.4918, 5016.7774, 5017.056, 5017.3295, 5017.5856, 5017.8286, 5018.0811, 5018.3451, 5019.3439, 5019.6184, 5019.8816, 5020.106, 5020.3322, 5020.5812, 5020.8727, 5021.1013, 5021.3269, 5021.6825, 5022.7586, 5023.2075, 5023.4213, 5023.6464, 5023.8974, 5024.1201, 5024.3721, 5024.6076, 5024.8788, 5025.8319, 5026.3094, 5026.5395, 5026.8539, 5027.0774, 5027.3194, 5027.5887, 5027.8581, 5028.1501, 5029.1952, 5029.4198, 5029.6715, 5029.9111, 5030.1722, 5030.4178, 5030.6776, 5030.9666, 5031.2434, 5031.5207, 5032.5505, 5032.7875, 5033.0221, 5033.3538, 5033.6078, 5033.8778, 5034.1326, 5034.4099, 5034.6511, 5034.9757, 5036.0694, 5036.5778, 5036.8583, 5037.1528, 5037.5593, 5037.8141, 5038.0809, 5038.3868, 5038.7647, 5039.7264, 5039.9308, 5040.1293, 5040.345, 5040.5717, 5040.8144, 5041.053, 5041.2671, 5041.4873, 5041.7079, 5042.7241, 5042.9341, 5043.1831, 5043.4097, 5043.6821, 5044.0506, 5044.3758, 5044.7092, 5045.0649, 5045.3189, 5046.3664, 5046.5832, 5046.8014, 5047.0505, 5047.3434, 5047.6716, 5047.9553, 5048.2759, 5048.5205, 5048.7844, 5049.7361]
+            }
+          },
+          {
+            "accession": "MS:4000030",
+            "name": "area under TIC in MS2",
+            "description": "The area under the total ion current chromatogram (MS:1000235) of all MS2 spectra.",
+            "value": 3953343.8925215513
+          },
+          {
+            "accession": "MS:4000155",
+            "name": "area under TIC",
+            "description": "The area under the total ion chromatogram.",
+            "value": 3953343.8925215513
+          },
+          {
+            "accession": "MS:4000156",
+            "name": "area under TIC RT quantiles",
+            "description": "The area under the total ion chromatogram of the retention time quantiles. Number of quantiles are given by the n-tuple.",
+            "value": [558522.9689555443, 563620.1024334444, 393973.3359038442, 2437227.4852287183]
+          },
+          {
+            "accession": "MS:4000202",
+            "name": "base peak intensity maximum",
+            "description": "The maximum base peak intensity (MS:1000505) of all spectra in a single run.",
+            "value": 443999.25,
+            "unit": {
+              "accession": "MS:1000043",
+              "name": "intensity unit",
+              "description": "Intensity units are commonly arbitrary. Detected in counts per second (cps) when using counting detectors, but measured in volts when using analog detectors."
+            }
+          },
+          {
+            "accession": "MS:4000203",
+            "name": "base peak intensity maxima per time ranges",
+            "description": "The maximum base peak intensity (MS:1000505) of all spectra in a single run in the given retention time ranges. The time windows are specified by the 2nd column defining the start time in seconds and the 3rd column defining the duration in seconds. To define a range from a starting time until the run's end, -1 may be used for the duration with 0 for the start.",
+            "value": {
+              "MS:1000505": [79911.1015625, 42401.359375, 23511.4453125, 443999.25],
+              "UO:0000010": [5000.0916, 5012.502725, 5024.91385, 5037.3249749999995],
+              "NCIT:C25330": [12.411125000000084, 12.411125000000084, 12.411125000000084, 12.411125000000084]
+            }
+          },
+          {
+            "accession": "MS:4000068",
+            "name": "spectra half-TIC",
+            "description": "The minimal proportion of peaks needed to account for at least 50% of the total ion current in each individual spectrum considered, recorded in a mandatory fraction column. Either USI or native spectrum identifier columns must be present as well.",
+            "value": {
+              "UO:0000191": [0.05384615384615385, 0.1292517006802721, 0.11560693641618497, 0.16287878787878787, 0.03551912568306011, 0.15567282321899736, 0.27692307692307694, 0.03579952267303103, 0.08484848484848485, 0.25806451612903225, 0.07936507936507936, 0.16666666666666666, 0.0625, 0.046242774566473986, 0.013333333333333334, 0.012, 0.19047619047619047, 0.060498220640569395, 0.07317073170731707, 0.05048076923076923, 0.015384615384615385, 0.04066985645933014, 0.01569506726457399, 0.016260162601626018, 0.16891891891891891, 0.1170018281535649, 0.17763157894736842, 0.0688622754491018, 0.09798270893371758, 0.04739336492890995, 0.05472636815920398, 0.047619047619047616, 0.014218009478672985, 0.07932692307692307, 0.03398058252427184, 0.037914691943127965, 0.02569593147751606, 0.08333333333333333, 0.2413793103448276, 0.11678832116788321, 0.043243243243243246, 0.019736842105263157, 0.20175438596491227, 0.039337474120082816, 0.061946902654867256, 0.18115942028985507, 0.012903225806451613, 0.05994550408719346, 0.03755868544600939, 0.13150684931506848, 0.044673539518900345, 0.03289473684210526, 0.11894273127753303, 0.05475504322766571, 0.06578947368421052, 0.03482587064676617, 0.0423572744014733, 0.06557377049180328, 0.02666666666666667, 0.0802675585284281, 0.1875, 0.01179245283018868, 0.012048192771084338, 0.035830618892508145, 0.01824817518248175, 0.05555555555555555, 0.11320754716981132, 0.044715447154471545, 0.04672897196261682, 0.01764705882352941, 0.03836317135549872, 0.046875, 0.25333333333333335, 0.058823529411764705, 0.20833333333333334, 0.16560509554140126, 0.04265402843601896, 0.25925925925925924, 0.06692913385826772, 0.06372549019607843, 0.1773049645390071, 0.04678362573099415, 0.05511811023622047, 0.056451612903225805, 0.0746987951807229, 0.008426966292134831, 0.04844290657439446, 0.018518518518518517, 0.06896551724137931, 0.024193548387096774, 0.01948051948051948, 0.20588235294117646, 0.0801781737193764, 0.022304832713754646, 0.05596107055961071, 0.056338028169014086, 0.27586206896551724, 0.125, 0.04292929292929293, 0.068, 0.19148936170212766, 0.29411764705882354, 0.1, 0.18446601941747573, 0.13015873015873017, 0.096045197740113, 0.17117117117117117, 0.02120141342756184, 0.016304347826086956, 0.010416666666666666, 0.028169014084507043, 0.05191256830601093, 0.03314917127071823, 0.03431372549019608, 0.018072289156626505, 0.01845018450184502, 0.1553398058252427, 0.02040816326530612, 0.03345724907063197, 0.051587301587301584, 0.06557377049180328, 0.09313725490196079, 0.17080745341614906, 0.1319796954314721, 0.15315315315315314, 0.18823529411764706, 0.18666666666666668, 0.11524163568773234, 0.07446808510638298, 0.044444444444444446, 0.06914893617021277, 0.10053859964093358, 0.058333333333333334, 0.21686746987951808, 0.11904761904761904, 0.16666666666666666, 0.11627906976744186, 0.0821917808219178, 0.07668711656441718],
+              "MS:1000767": ["controllerType=0 controllerNumber=1 scan=11461", "controllerType=0 controllerNumber=1 scan=11462", "controllerType=0 controllerNumber=1 scan=11463", "controllerType=0 controllerNumber=1 scan=11464", "controllerType=0 controllerNumber=1 scan=11466", "controllerType=0 controllerNumber=1 scan=11467", "controllerType=0 controllerNumber=1 scan=11468", "controllerType=0 controllerNumber=1 scan=11469", "controllerType=0 controllerNumber=1 scan=11470", "controllerType=0 controllerNumber=1 scan=11471", "controllerType=0 controllerNumber=1 scan=11472", "controllerType=0 controllerNumber=1 scan=11473", "controllerType=0 controllerNumber=1 scan=11474", "controllerType=0 controllerNumber=1 scan=11476", "controllerType=0 controllerNumber=1 scan=11477", "controllerType=0 controllerNumber=1 scan=11478", "controllerType=0 controllerNumber=1 scan=11479", "controllerType=0 controllerNumber=1 scan=11480", "controllerType=0 controllerNumber=1 scan=11481", "controllerType=0 controllerNumber=1 scan=11482", "controllerType=0 controllerNumber=1 scan=11483", "controllerType=0 controllerNumber=1 scan=11484", "controllerType=0 controllerNumber=1 scan=11485", "controllerType=0 controllerNumber=1 scan=11487", "controllerType=0 controllerNumber=1 scan=11488", "controllerType=0 controllerNumber=1 scan=11489", "controllerType=0 controllerNumber=1 scan=11490", "controllerType=0 controllerNumber=1 scan=11491", "controllerType=0 controllerNumber=1 scan=11492", "controllerType=0 controllerNumber=1 scan=11493", "controllerType=0 controllerNumber=1 scan=11494", "controllerType=0 controllerNumber=1 scan=11495", "controllerType=0 controllerNumber=1 scan=11497", "controllerType=0 controllerNumber=1 scan=11498", "controllerType=0 controllerNumber=1 scan=11499", "controllerType=0 controllerNumber=1 scan=11500", "controllerType=0 controllerNumber=1 scan=11501", "controllerType=0 controllerNumber=1 scan=11502", "controllerType=0 controllerNumber=1 scan=11503", "controllerType=0 controllerNumber=1 scan=11504", "controllerType=0 controllerNumber=1 scan=11505", "controllerType=0 controllerNumber=1 scan=11507", "controllerType=0 controllerNumber=1 scan=11508", "controllerType=0 controllerNumber=1 scan=11509", "controllerType=0 controllerNumber=1 scan=11510", "controllerType=0 controllerNumber=1 scan=11511", "controllerType=0 controllerNumber=1 scan=11512", "controllerType=0 controllerNumber=1 scan=11513", "controllerType=0 controllerNumber=1 scan=11514", "controllerType=0 controllerNumber=1 scan=11515", "controllerType=0 controllerNumber=1 scan=11516", "controllerType=0 controllerNumber=1 scan=11518", "controllerType=0 controllerNumber=1 scan=11519", "controllerType=0 controllerNumber=1 scan=11520", "controllerType=0 controllerNumber=1 scan=11521", "controllerType=0 controllerNumber=1 scan=11522", "controllerType=0 controllerNumber=1 scan=11523", "controllerType=0 controllerNumber=1 scan=11524", "controllerType=0 controllerNumber=1 scan=11525", "controllerType=0 controllerNumber=1 scan=11526", "controllerType=0 controllerNumber=1 scan=11527", "controllerType=0 controllerNumber=1 scan=11529", "controllerType=0 controllerNumber=1 scan=11530", "controllerType=0 controllerNumber=1 scan=11531", "controllerType=0 controllerNumber=1 scan=11532", "controllerType=0 controllerNumber=1 scan=11533", "controllerType=0 controllerNumber=1 scan=11534", "controllerType=0 controllerNumber=1 scan=11535", "controllerType=0 controllerNumber=1 scan=11536", "controllerType=0 controllerNumber=1 scan=11537", "controllerType=0 controllerNumber=1 scan=11539", "controllerType=0 controllerNumber=1 scan=11540", "controllerType=0 controllerNumber=1 scan=11541", "controllerType=0 controllerNumber=1 scan=11542", "controllerType=0 controllerNumber=1 scan=11543", "controllerType=0 controllerNumber=1 scan=11544", "controllerType=0 controllerNumber=1 scan=11545", "controllerType=0 controllerNumber=1 scan=11546", "controllerType=0 controllerNumber=1 scan=11547", "controllerType=0 controllerNumber=1 scan=11549", "controllerType=0 controllerNumber=1 scan=11550", "controllerType=0 controllerNumber=1 scan=11551", "controllerType=0 controllerNumber=1 scan=11552", "controllerType=0 controllerNumber=1 scan=11553", "controllerType=0 controllerNumber=1 scan=11554", "controllerType=0 controllerNumber=1 scan=11555", "controllerType=0 controllerNumber=1 scan=11556", "controllerType=0 controllerNumber=1 scan=11557", "controllerType=0 controllerNumber=1 scan=11558", "controllerType=0 controllerNumber=1 scan=11560", "controllerType=0 controllerNumber=1 scan=11561", "controllerType=0 controllerNumber=1 scan=11562", "controllerType=0 controllerNumber=1 scan=11563", "controllerType=0 controllerNumber=1 scan=11564", "controllerType=0 controllerNumber=1 scan=11565", "controllerType=0 controllerNumber=1 scan=11566", "controllerType=0 controllerNumber=1 scan=11567", "controllerType=0 controllerNumber=1 scan=11568", "controllerType=0 controllerNumber=1 scan=11569", "controllerType=0 controllerNumber=1 scan=11571", "controllerType=0 controllerNumber=1 scan=11572", "controllerType=0 controllerNumber=1 scan=11573", "controllerType=0 controllerNumber=1 scan=11574", "controllerType=0 controllerNumber=1 scan=11575", "controllerType=0 controllerNumber=1 scan=11576", "controllerType=0 controllerNumber=1 scan=11577", "controllerType=0 controllerNumber=1 scan=11578", "controllerType=0 controllerNumber=1 scan=11579", "controllerType=0 controllerNumber=1 scan=11581", "controllerType=0 controllerNumber=1 scan=11582", "controllerType=0 controllerNumber=1 scan=11583", "controllerType=0 controllerNumber=1 scan=11584", "controllerType=0 controllerNumber=1 scan=11585", "controllerType=0 controllerNumber=1 scan=11586", "controllerType=0 controllerNumber=1 scan=11587", "controllerType=0 controllerNumber=1 scan=11588", "controllerType=0 controllerNumber=1 scan=11589", "controllerType=0 controllerNumber=1 scan=11590", "controllerType=0 controllerNumber=1 scan=11592", "controllerType=0 controllerNumber=1 scan=11593", "controllerType=0 controllerNumber=1 scan=11594", "controllerType=0 controllerNumber=1 scan=11595", "controllerType=0 controllerNumber=1 scan=11596", "controllerType=0 controllerNumber=1 scan=11597", "controllerType=0 controllerNumber=1 scan=11598", "controllerType=0 controllerNumber=1 scan=11599", "controllerType=0 controllerNumber=1 scan=11600", "controllerType=0 controllerNumber=1 scan=11601", "controllerType=0 controllerNumber=1 scan=11603", "controllerType=0 controllerNumber=1 scan=11604", "controllerType=0 controllerNumber=1 scan=11605", "controllerType=0 controllerNumber=1 scan=11606", "controllerType=0 controllerNumber=1 scan=11607", "controllerType=0 controllerNumber=1 scan=11608", "controllerType=0 controllerNumber=1 scan=11609", "controllerType=0 controllerNumber=1 scan=11610", "controllerType=0 controllerNumber=1 scan=11611", "controllerType=0 controllerNumber=1 scan=11612", "controllerType=0 controllerNumber=1 scan=11614"]
+            }
+          }
+        ]
+      }
+    ],
+    "description": "Run QC by FASTag 1.17.0 (qc_version 4): the metrics with a PSI-MS term. Tag yield, MS2 redundancy, the counts per analyser class, the resolution and the isobaric kit call are in the TSV report (-qc_out <name>.tsv). Quantiles are by nearest rank (Q_k = the sorted value at rank ceil(k n / 4)); sigma is the sample standard deviation (n - 1); outliers are the values below Q1 - 1.5 IQR or above Q3 + 1.5 IQR (Tukey), ascending. MS2 peak density is the number of peaks of each MS2 as read, its TIC their summed finite intensity, empty MS2 those whose every intensity is 0. MS2 signal-to-noise: per MS2 with a peak of intensity > 0, its highest intensity divided by the median of its intensities > 0 (the median as noise estimator). Precursor intensity > 0 and isolation window width (lower + upper offset) > 0 of each MS2's first precursor, as the input states them. Distinct precursor m/z: every stated selected ion m/z of the MS2 (not an isolation target standing in for a missing one), rounded half up to 2 decimals as a binary double, as the CV term defines it. Scan times: those stated (>= 0). Run duration: the last minus the first scan time. MS2 frequency: the MS2 per second in each of four equal parts of that span (\"equal parts of subsequent RT\"); MS2 quantile RT fraction: the time from the first MS2 to the nearest-rank quartile MS2 and on to the last, each over the run duration. Ion current, from the peaks of every spectrum as read (a Thermo .raw: the vendor's centroids): a spectrum's TIC is its summed finite intensity, its base peak the highest; the areas under the TIC (MS1, MS2, every level as one chromatogram) are trapezoids over time; the base peak maximum covers every spectrum, with or without a time; the retention time quantiles of MS:4000156 and the time ranges of MS:4000203 are the four equal parts of the run's span (the area of the TIC curve, linear between spectra, inside each; the highest base peak of the spectra in each); half-TIC: the fewest peaks, most intense first, whose intensities reach half the TIC, over all the spectrum's peaks, for every spectrum with a TIC > 0. Ion injection time (ms) as the input states it for the first scan of each spectrum (mzML MS:1000927, the Thermo trailer); MS1 cycle time: the median time between consecutive MS1 scans.",
+    "controlledVocabularies": [
+      {
+        "name": "Proteomics Standards Initiative Mass Spectrometry Ontology",
+        "uri": "https://github.com/HUPO-PSI/psi-ms-CV/releases/download/v4.2.18/psi-ms.obo",
+        "version": "4.2.18"
+      }
+    ]
+  }
+}

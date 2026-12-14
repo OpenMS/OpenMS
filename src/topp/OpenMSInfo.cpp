@@ -49,7 +49,7 @@ Some of these paths can be changed; if nothing is set, the system defaults are u
 Example output:
 @code
 
-Full documentation: http://www.openms.de/doxygen/nightly/html/TOPP_OpenMSInfo.html
+Full documentation: https://www.openms.de/doxygen/nightly/latest/html/TOPP_OpenMSInfo.html
 To cite OpenMS:
  + Pfeuffer, J., Bielow, C., Wein, S. et al.. OpenMS 3 enables reproducible analysis of large-scale mass spectrometry
    data. Nat Methods (2024). doi:10.1038/s41592-024-02197-7.

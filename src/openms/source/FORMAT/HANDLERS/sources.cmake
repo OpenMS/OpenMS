@@ -13,11 +13,12 @@ set(sources_list
   ImzMLHandlerHelper.cpp
   ImzMLWriter.cpp
   IndexedMzMLHandler.cpp
+  IndexedMzMLRemote.h
   MascotXMLHandler.cpp
   MzDataHandler.cpp
   MzIdentMLHandler.cpp
-  MzIdentMLDOMHandler.cpp
   MzIdentMLProteinDetection.cpp
+  MzIdentMLSAXHandler.cpp
   MzMLHandler.cpp
   MzMLHandlerHelper.cpp
   MzMLSpectrumDecoder.cpp
@@ -38,6 +39,10 @@ set(sources_list
 
 if (WITH_THERMO_RAW)
   list(APPEND sources_list ThermoRawScanReader.cpp)
+endif()
+
+if (WITH_SCIEX_WIFF)
+  list(APPEND sources_list SciexWiffDecoder.cpp)
 endif()
 
 ### add path to the filenames

@@ -13,6 +13,7 @@
 #include <OpenMS/config.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/DATASTRUCTURES/TypeAliases.h>
+#include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
 
 #include <vector>
@@ -185,6 +186,37 @@ public:
 
 #endif
 
+#ifdef WITH_SCIEX_WIFF
+    /**
+      @brief Loads a SWATH run from a SCIEX .wiff file (TripleTOF; the .wiff.scan must lie next to it)
+
+      Like loadThermoRaw(): a first, metadata-only pass streams the spectra without their peaks to determine
+      the SWATH windows, then SciexWiffFile::transform() (through FileHandler::transformExperiment()) streams
+      the centroided spectra into the SWATH consumer (and @p plugin_consumer). The run is therefore never held
+      in memory as a whole (except with readoptions "normal", which keeps the SWATH maps in memory). The .wiff
+      metadata is read twice, but the first pass does not decode the .wiff.scan peak blocks, so the peaks are
+      decoded and centroided only once.
+
+      @param[in] file Path to a SCIEX .wiff file
+      @param[in] tmp Temporary directory (for readoptions "cache" and "split")
+      @param[out] exp_meta Run metadata and the spectra without peaks
+      @param[in] readoptions "normal" (in-memory), "cache" (disk-cached) or "split" (mzML per window)
+      @param[in] plugin_consumer Optional consumer that also receives every spectrum
+      @return Swath maps for MS2 and MS1 (empty for "split")
+
+      @throws Exception::IllegalArgument for readoptions "onDisc", which .wiff input does not support
+      @throws Exception::FileNotFound if the .wiff file or its .wiff.scan file does not exist
+      @throws Exception::FileNotReadable if the .wiff.scan file cannot be opened
+      @throws Exception::ParseError if the .wiff file is not a SCIEX .wiff (compound) file or cannot be read as one,
+              or the .wiff or .wiff.scan file is malformed or holds an unsupported acquisition (see SciexWiffFile)
+    */
+    std::vector<OpenSwath::SwathMap> loadSciexWiff(const std::string& file,
+                                                   const std::string& tmp,
+                                                   std::shared_ptr<ExperimentalSettings>& exp_meta,
+                                                   const std::string& readoptions = "normal",
+                                                   Interfaces::IMSDataConsumer* plugin_consumer = nullptr);
+#endif
+
     /**
       @brief SWATH maps that read the spectra on access from a random-access experiment ("onDisc")
 
@@ -276,6 +308,11 @@ protected:
 
     /// Only read the meta data from a file and use it to populate exp_meta
     std::shared_ptr< PeakMap > populateMetaData_(const std::string& file);
+
+    /// Two-pass streaming load (metadata, then peaks) through FileHandler for vendor formats (Thermo .raw, SCIEX .wiff)
+    std::vector<OpenSwath::SwathMap> loadStreamed_(const std::string& file, FileTypes::Type type, const std::string& tmp,
+                                                   std::shared_ptr<ExperimentalSettings>& exp_meta, const std::string& readoptions,
+                                                   Interfaces::IMSDataConsumer* plugin_consumer);
 
     /// Counts the number of scans in a full Swath file (e.g. concatenated non-split file)
     void countScansInSwath_(const std::vector<MSSpectrum>& exp,

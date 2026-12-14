@@ -12,11 +12,12 @@
 
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/MSChromatogram.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 namespace OpenMS
 {
   MSDataCachedConsumer::MSDataCachedConsumer(const std::string& filename, bool clearData) :
-    ofs_(filename.c_str(), std::ios::binary),
+    ofs_(to_path(filename), std::ios::binary),
     clearData_(clearData),
     spectra_written_(0),
     chromatograms_written_(0)

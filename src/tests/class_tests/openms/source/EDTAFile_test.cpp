@@ -18,6 +18,8 @@
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/FORMAT/FeatureXMLFile.h>
 
+#include <fstream>
+
 using namespace OpenMS;
 using namespace std;
 
@@ -68,6 +70,22 @@ START_SECTION(void load(const std::string &filename, ConsensusMap &consensus_map
   
   TEST_EXCEPTION(Exception::FileNotFound, f.load(OPENMS_GET_TEST_DATA_PATH("EDTAFile_test_3_doesnotexist.edta"), fm));
       
+}
+END_SECTION
+
+START_SECTION([EXTRA] load: a column header with non-ASCII characters is reported with the file)
+{
+  // the headers of the additional columns become meta value names, which have to be ASCII ("Intensitaet" with an umlaut)
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(filename, std::ios::binary); // the same line ends on every platform
+    os << "RT m/z Intensity charge Intensit\xC3\xA4t\n"
+       << "321 405.233 24543534 2 5\n";
+  }
+  ConsensusMap map;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, EDTAFile().load(filename, map),
+                              "the value 'Intensit\xC3\xA4t' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
 }
 END_SECTION
 

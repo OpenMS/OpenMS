@@ -12,12 +12,27 @@ include(CMakePackageConfigHelpers)
 # a collection of wrapper for export functions that allows easier usage
 # througout the OpenMS build system
 #
-# The export sets (core, CLI; see cmake/install_macros.cmake) each get one
+# The export sets (core, CLI, test; see cmake/install_macros.cmake) each get one
 # target file, <set>.cmake, in the build tree and in the installation.
 # OpenMSConfig.cmake includes the core file and then the files of the layers
 # that are present.
 set(_OPENMS_EXPORT_FILE "${OPENMS_EXPORT_SET}.cmake")
 set(_OPENMS_CLI_EXPORT_FILE "${OPENMS_CLI_EXPORT_SET}.cmake")
+set(_OPENMS_TESTFRAMEWORK_EXPORT_FILE "${OPENMS_TESTFRAMEWORK_EXPORT_SET}.cmake")
+# The TOPP tool macros (cmake/topp_tool_macros.cmake) under the name the package gives
+# them: part of the CLI layer, so OpenMSConfig.cmake finds them next to its target file.
+set(_OPENMS_TOOL_MACROS_FILE "OpenMSToolMacros.cmake")
+# The build settings of OpenMS (compiler minimums, compiler flags, AddressSanitizer), for
+# projects built against the package that compile the way OpenMS does: part of the core
+# layer. OpenMSBuildSettings.cmake includes the others under the names given here
+# (<file in cmake/>=<name in the package>).
+set(_OPENMS_BUILD_SETTINGS_FILE "OpenMSBuildSettings.cmake")
+set(_OPENMS_BUILD_SETTINGS_FILES
+  "OpenMSBuildSettings.cmake=${_OPENMS_BUILD_SETTINGS_FILE}"
+  "min_compiler_versions.cmake=OpenMSCompilerVersions.cmake"
+  "AddressSanitizer.cmake=OpenMSAddressSanitizer.cmake"
+  "compiler_flags.cmake=OpenMSCompilerFlags.cmake"
+)
 
 # clear the lists before we refill them (one list of targets per export set)
 foreach(_export_set IN LISTS OPENMS_EXPORT_SETS)
@@ -79,6 +94,40 @@ macro(openms_export_targets )
       file(REMOVE "${OPENMS_HOST_BINARY_DIRECTORY}/${_export_set}.cmake")
     endif()
   endforeach()
+
+  # The TOPP tool macros, with which projects built against this package declare and
+  # register their TOPP tools (cmake/topp_tool_macros.cmake): a part of the CLI layer, so
+  # next to its target file in the build tree and installed with it (component cmake_cli).
+  # Without the CLI layer the copy of an earlier configuration is removed, like its target
+  # file.
+  if(_OPENMS_EXPORT_TARGETS_${OPENMS_CLI_EXPORT_SET})
+    configure_file("${OPENMS_HOST_DIRECTORY}/cmake/topp_tool_macros.cmake"
+                   "${OPENMS_HOST_BINARY_DIRECTORY}/${_OPENMS_TOOL_MACROS_FILE}" COPYONLY)
+    install(FILES "${OPENMS_HOST_DIRECTORY}/cmake/topp_tool_macros.cmake"
+            DESTINATION ${INSTALL_CMAKE_DIR}
+            RENAME ${_OPENMS_TOOL_MACROS_FILE}
+            COMPONENT ${${OPENMS_CLI_EXPORT_SET}_CMAKE_COMPONENT})
+  else()
+    file(REMOVE "${OPENMS_HOST_BINARY_DIRECTORY}/${_OPENMS_TOOL_MACROS_FILE}")
+  endif()
+
+  # The build settings (cmake/OpenMSBuildSettings.cmake and the files it includes): a part of
+  # the core layer, so next to its target file in the build tree and installed with it
+  # (component cmake).
+  foreach(_build_settings_file IN LISTS _OPENMS_BUILD_SETTINGS_FILES)
+    string(REPLACE "=" ";" _build_settings_file "${_build_settings_file}")
+    list(GET _build_settings_file 0 _source)
+    list(GET _build_settings_file 1 _name)
+    configure_file("${OPENMS_HOST_DIRECTORY}/cmake/${_source}"
+                   "${OPENMS_HOST_BINARY_DIRECTORY}/${_name}" COPYONLY)
+    install(FILES "${OPENMS_HOST_DIRECTORY}/cmake/${_source}"
+            DESTINATION ${INSTALL_CMAKE_DIR}
+            RENAME ${_name}
+            COMPONENT ${${OPENMS_EXPORT_SET}_CMAKE_COMPONENT})
+  endforeach()
+  unset(_build_settings_file)
+  unset(_source)
+  unset(_name)
 
   # install the generated config file
   install_file(${PROJECT_BINARY_DIR}/OpenMSConfig.cmake

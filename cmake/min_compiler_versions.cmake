@@ -17,6 +17,10 @@
 #      (@minMSVC, @minGCC, ...) so that the install documentation quotes these
 #      exact numbers instead of hardcoding its own copy
 #
+# The package installs this file as OpenMSCompilerVersions.cmake, which projects built
+# against OpenMS include through OPENMS_BUILD_SETTINGS_FILE (cmake/OpenMSBuildSettings.cmake),
+# so their minimums are these too.
+#
 # Note that the Windows check is additionally duplicated -- deliberately and
 # with a pointer back here -- as an early guard in the top-level CMakeLists.txt
 # ahead of project(). See the comment there for why.

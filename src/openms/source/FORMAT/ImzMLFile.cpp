@@ -17,6 +17,7 @@
 #include <OpenMS/FORMAT/HANDLERS/XMLHandler.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 
 #include <algorithm>
@@ -88,7 +89,7 @@ namespace
                       << "'; cannot verify the companion .ibd UUID header." << std::endl;
       return;
     }
-    std::FILE* f = std::fopen(ibd_path.c_str(), "rb");
+    std::FILE* f = PathUtils::fopen(ibd_path, "rb");
     if (f == nullptr)
     {
       OPENMS_LOG_WARN << "imzML: cannot open companion .ibd '" << ibd_path

@@ -162,7 +162,7 @@ namespace OpenMS
     /// data-version of an OBO file (empty if not found); reads the header only
     std::string oboDataVersion(const std::string& obo_file)
     {
-      std::ifstream is(obo_file);
+      std::ifstream is(to_path(obo_file));
       std::string line;
       const std::string key = "data-version:";
       while (std::getline(is, line))
@@ -187,6 +187,7 @@ namespace OpenMS
       {
         case FileTypes::RAW: return {"MS:1000563", "Thermo RAW format"};
         case FileTypes::BRUKER_TDF: return {"MS:1002817", "Bruker TDF format"};
+        case FileTypes::WIFF: return {"MS:1000562", "ABI WIFF format"};
         default: return {"MS:1000584", "mzML format"};
       }
     }

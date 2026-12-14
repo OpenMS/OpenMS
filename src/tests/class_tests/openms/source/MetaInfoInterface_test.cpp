@@ -44,7 +44,13 @@ START_SECTION((static MetaInfoRegistry& metaRegistry()))
 END_SECTION
 
 START_SECTION((void setMetaValue(const std::string& name, const DataValue& value)))
-	NOT_TESTABLE //tested in the get method
+{
+  // setting and getting a value is tested in the get method
+  // names have to be ASCII (see MetaInfoRegistry::registerName())
+  MetaInfoInterface ascii_only;
+  TEST_EXCEPTION(Exception::InvalidValue, ascii_only.setMetaValue("gr\xC3\xB6\xC3\x9F" "e", 1))
+  TEST_EQUAL(ascii_only.isMetaEmpty(), true)
+}
 END_SECTION
 
 START_SECTION((void setMetaValue(UInt index, const DataValue& value)))

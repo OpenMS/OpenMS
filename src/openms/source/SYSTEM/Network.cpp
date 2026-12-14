@@ -11,6 +11,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/SYSTEM/NetworkGetRequest.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <filesystem>
 #include <fstream>
@@ -33,15 +34,15 @@ namespace
     auto frag_pos = path_part.find('#');
     if (frag_pos != std::string::npos) path_part = StringUtils::substr(path_part, 0, frag_pos);
 
-    std::string basename = fs::path(path_part).filename().string();
+    std::string basename = from_path(to_path(path_part).filename());
     if (basename.empty()) basename = "download";
 
-    fs::path dest(dest_folder);
-    if (!fs::exists(dest / basename)) return basename;
+    const fs::path dest = to_path(dest_folder);
+    if (!fs::exists(dest / to_path(basename))) return basename;
 
     // already exists, don't overwrite
     int i = 0;
-    while (fs::exists(dest / (basename + "." + std::to_string(i))))
+    while (fs::exists(dest / to_path(basename + "." + std::to_string(i))))
       ++i;
     return basename + "." + std::to_string(i);
   }
@@ -58,7 +59,7 @@ void Network::downloadFile(const std::string& url, const std::string& download_f
   {
     std::string folder = download_folder.empty() ? "./" : download_folder;
     std::string filename = folder + "/" + saveFileName_(url, folder);
-    std::ofstream ofs(filename, std::ios::binary);
+    std::ofstream ofs(to_path(filename), std::ios::binary);
     if (!ofs)
     {
       throw Exception::IOException(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,

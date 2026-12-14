@@ -14,6 +14,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/TextFile.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <utility>
 
@@ -426,7 +427,7 @@ namespace OpenMS
 
   void TransitionTSVFile::readUnstructuredTSVInput_(const char* filename, FileTypes::Type filetype, std::vector<TSVTransition>& transition_list)
   {
-    std::ifstream data(filename);
+    std::ifstream data(to_path(filename));
     std::string   line;
 
     // read header
@@ -671,7 +672,7 @@ namespace OpenMS
     // Map for detecting mixed sequence groups inline (peptide_group_label -> first sequence seen)
     std::map<std::string, std::string> label_to_sequence;
 
-    std::ifstream data(filename);
+    std::ifstream data(to_path(filename));
     std::string line;
 
     // Parse header
@@ -689,7 +690,7 @@ namespace OpenMS
     // Count lines for progress (seek back after)
     Size total_lines = 0;
     {
-      std::ifstream count_stream(filename);
+      std::ifstream count_stream(to_path(filename));
       std::string count_line;
       while (TextFile::getLine(count_stream, count_line)) { ++total_lines; }
       if (total_lines > 0) --total_lines; // subtract header
@@ -1544,7 +1545,7 @@ namespace OpenMS
     endProgress();
 
     // start writing
-    std::ofstream os(filename);
+    std::ofstream os(to_path(filename));
     os.precision(writtenDigits(double()));
     for (Size i = 0; i < header_names_.size(); i++)
     {
@@ -1644,7 +1645,7 @@ namespace OpenMS
     }
 
     // start writing
-    std::ofstream os(filename);
+    std::ofstream os(to_path(filename));
     os.precision(writtenDigits(double()));
 
     // Write header

@@ -18,6 +18,7 @@
 #include <OpenMS/FORMAT/ZipArchiveFile.h>
 #include <OpenMS/FORMAT/SqliteConnector_impl.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/OPENSWATHALGO/DATAACCESS/TransitionExperiment.h>
 
@@ -225,7 +226,7 @@ namespace OpenMS
                         const RunCounts& total_counts)
     {
       const std::string metadata_path = base_dir + "/metadata.json";
-      std::ofstream out(metadata_path.c_str(), std::ios::out | std::ios::trunc);
+      std::ofstream out(to_path(metadata_path), std::ios::out | std::ios::trunc);
       if (!out.is_open())
       {
         throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, metadata_path);
@@ -1306,7 +1307,7 @@ namespace OpenMS
     // robust random-access reads later.
     if (!output_is_dir)
     {
-      const std::filesystem::path dirpath = std::filesystem::u8path(std::string(base_dir));
+      const std::filesystem::path dirpath = to_path(base_dir);
       const std::string output_zip_abs = File::absolutePath(output_path);
       // If we're preserving an existing archive (we unpacked it above), don't
       // remove it here. Otherwise remove any existing file to start fresh.
@@ -1318,8 +1319,8 @@ namespace OpenMS
       {
         if (it->is_directory()) continue;
         const auto full = it->path();
-        std::string rel = std::filesystem::relative(full, dirpath).generic_string();
-        ZipArchiveFile::addOrReplaceFromFile(output_path,std::string(rel),std::string(full.string()));
+        std::string rel = from_path_generic(std::filesystem::relative(full, dirpath));
+        ZipArchiveFile::addOrReplaceFromFile(output_path,std::string(rel),from_path(full));
       }
       ZipArchiveFile::writeSidecarIndex(output_zip_abs);
     }

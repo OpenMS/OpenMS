@@ -1,10 +1,10 @@
 Vendor Formats
 ==============
 
-OpenMS reads two vendor formats directly, without a conversion to {term}`mzML` first: Thermo
-Fisher `.raw` files and Bruker timsTOF `.d` directories. The OpenMS installers and the pyOpenMS
-wheels include both readers. For all other vendor formats, convert the data to mzML first, for
-example with ProteoWizard's `msconvert`.
+OpenMS reads three vendor formats directly, without a conversion to {term}`mzML` first: Thermo
+Fisher `.raw` files, Bruker timsTOF `.d` directories and SCIEX TripleTOF SWATH `.wiff` files. The
+OpenMS installers and the pyOpenMS wheels include these readers. For all other vendor formats,
+convert the data to mzML first, for example with ProteoWizard's `msconvert`.
 
 ## Thermo Fisher `.raw`
 
@@ -77,7 +77,34 @@ are not zstd-compressed. Convert such runs to mzML with another tool first.
 Bruker's SDK is not needed: OpenMS computes m/z and ion mobility (1/K0) from the calibration
 stored in the file. If Bruker's SDK library (`timsdata.dll` or `libtimsdata.so`) is
 installed, set the environment variable `OPENMS_BRUKER_SDK_PATH` to the library's path to
-convert ion mobility with Bruker's own code instead.
+convert ion mobility with Bruker's own code instead. OpenMS opens the SDK with the run's latest
+calibration state only, so it is used only when that is what is requested: for a run with
+calibration states read with `-bruker:calibration_state 0` (the calibration of the acquisition)
+or an older state, OpenMS uses its own calibration models instead, and the log says so.
+
+If the run was recalibrated, by timsControl during acquisition (online lock mass calibration)
+or later by DataAnalysis, MetaboScape or TASQ, the recalibration is stored as a calibration
+state in `calibration.sqlite` in the `.d` directory. By default the latest state is applied, as
+by Bruker's SDK. If the SDK is used, it applies that state to both m/z and ion mobility. Without
+it (or if it cannot be loaded), m/z and ion mobility each fall back to the calibration of the
+acquisition, with a warning, if the latest state cannot be used for them, and both do if
+`calibration.sqlite-wal` holds changes not yet merged into `calibration.sqlite` (opening and
+closing the run in Bruker software merges them). FileConverter, CometAdapter and PeakPickerIM
+select another state with `-bruker:calibration_state <Id>` (an error if it cannot be applied),
+or the calibration of the acquisition with `-bruker:calibration_state 0`; the log lists the states of a run. The other
+tools apply the latest state: to process a run with the calibration of the acquisition in
+them, convert it to mzML first with `FileConverter -bruker:calibration_state 0`. The m/z of DDA
+precursors, which the acquisition software stores in the calibration of the acquisition, follow the
+state applied to m/z (their isolation windows, a setting of the quadrupole, keep their stored limits),
+except for an online lock mass state of timsControl, for which it is not known; TSF precursors keep their
+stored values. `bruker_precursor_mz_calibration` records it.
+
+The calibration used for each axis is recorded: mzML files written from `.d` input have the
+userParams `bruker_mz_calibration` and `bruker_im_calibration` in their `run` element, with
+values such as `calibration state 2 (DataAnalysis)`, `acquisition (MzCalibration table)`,
+`acquisition (TimsCalibration table)`, `acquisition (linear, GlobalMetadata)` or
+`Bruker SDK (acquisition calibration)`. TSF data (no ion mobility) gets `bruker_mz_calibration`
+only.
 
 These tools accept `.d` and `.d.zip` input:
 CometAdapter, FeatureFinderIdentification, FeatureFinderLFQ, FeatureFinderMetaboIdent,
@@ -123,8 +150,81 @@ FileConverter -in sample.d -out sample.mzML -process_lowmemory
 
 This works for cachedMzML output (`-out sample.cachedMzML`) as well.
 
+## SCIEX `.wiff` (TripleTOF SWATH)
+
+OpenMS reads the `.wiff` files of SCIEX TripleTOF instruments that were acquired in SWATH (DIA)
+mode. The reader is a port of the one of the [andes](https://github.com/bigbio/andes) project and
+needs no SCIEX software or runtime. The spectra are stored in a second file, the `.wiff.scan`,
+which must lie next to the `.wiff` file under the same name (`sample.wiff` and
+`sample.wiff.scan`). Give the `.wiff` file to the tools.
+
+These tools accept `.wiff` input:
+DIAuditor, FileConverter, OpenSwathPeakMapExtractor, OpenSwathWorkflow and
+TransitionListEvidenceFilter.
+
+The run is read as MS1 and SWATH MS2 spectra in acquisition order. The precursor of each MS2
+spectrum is the centre of its SWATH window, with the isolation window as it was acquired, and the
+activation is beam-type collision-induced dissociation (as msconvert writes it). The native IDs
+have the form `sample=1 period=1 cycle=<c> experiment=<e>`, as with msconvert.
+
+The time-of-flight profile data are always centroided, with the centroider of andes. The
+intensity of a centroid is the area of its profile peak, so it differs from the intensities that
+SCIEX software (and msconvert with vendor peak picking) report. The total ion current of a
+spectrum (meta value `total ion current`) is the one the instrument recorded, not the sum of the
+centroid intensities, so the two are on different scales: on a PXD030304 run the recorded value
+was a few hundred times the sum of the centroid intensities. An isolated profile sample, a single
+time-of-flight bin with no other signal next to it (mostly a single ion), gives no centroid, as in
+andes. On a PXD030304 run such samples hold about 42% of the MS2 and 5% of the MS1 detector counts,
+which no peak of the output represents, so very weak fragments can be missing.
+
+To convert a `.wiff` file to mzML:
+
+```bash
+FileConverter -in sample.wiff -out sample.mzML
+```
+
+The spectra are read one by one, so with `-process_lowmemory` FileConverter writes them as it
+reads them (mzML or cachedMzML output).
+
+### OpenSWATH
+
+OpenSwathWorkflow, OpenSwathPeakMapExtractor and TransitionListEvidenceFilter take the SWATH
+windows from the acquisition method. SCIEX SWATH methods usually let neighbouring windows overlap,
+typically by about 1 Th, which the window check of these tools refuses by default ("Extraction
+windows overlap"). When all neighbouring windows overlap by the same amount, set
+`-min_upper_edge_dist` to that overlap (e.g. `-min_upper_edge_dist 1` for the TripleTOF runs of
+PXD030304); the extraction of each window then ends that far below its upper edge, where the next
+window begins. Precursors within that distance of the upper edge of the highest window are then
+not extracted at all. When that matters, or when the overlaps differ, give non-overlapping
+extraction windows with `-swath_windows_file` instead. `-force` also overrides the check, but then
+the transitions in an overlap are extracted twice. `-readOptions onDisc` is not supported for
+`.wiff` input.
+
+```bash
+OpenSwathWorkflow -in sample.wiff -tr library.pqp -min_upper_edge_dist 1 -out_features sample.osw
+```
+
+### Limitations
+
+Only single-sample, single-period `.wiff` files are read. A `.wiff` file that holds several
+samples (or several acquisition periods), or whose `.wiff.scan` holds data beyond its scan index,
+is refused with an error instead of being converted with only its first sample; convert it with
+msconvert, which writes each sample to its own mzML file. The scan index of a `.wiff` file does not
+say which SWATH window a scan belongs to, only the position in the acquisition cycle does, so a
+scan index that is detected not to match the `.wiff.scan` file or the acquisition cycle (a sign of a
+missing entry, after which every scan would land in the wrong window) is refused as well. A missing entry
+of a non-empty scan, or any missing entry of a run that stores a TOF calibration per scan (as the
+PXD030304 runs do), is always detected. In a run without per-scan calibrations, a missing entry of
+an empty scan can only be seen in the retention-time pattern and may go undetected, in particular
+with fewer than five experiments per cycle (one to three SWATH windows) or after the last MS1 scan.
+Data-dependent (IDA) runs, triple quadrupole and QTRAP data, ZenoTOF `.wiff2` files and compressed `.wiff` files are not supported;
+convert them with msconvert.
+
+A build of OpenMS from source includes the reader if it was configured with `WITH_SCIEX_WIFF`
+(the default; the reader has no third-party dependencies).
+
 ## pyOpenMS
 
-pyOpenMS reads both formats as well; see
+pyOpenMS reads these formats as well; see
 [Vendor formats](https://pyopenms.readthedocs.io/en/latest/user_guide/vendor_formats.html) in
 the pyOpenMS user guide.

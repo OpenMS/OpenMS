@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/SequestInfile.h>
 #include "SearchEngineFileHelpers.h"
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <set>
@@ -160,7 +161,7 @@ namespace OpenMS
   SequestInfile::store(
     const std::string & filename)
   {
-    ofstream ofs(filename.c_str());
+    ofstream ofs(to_path(filename));
     if (!ofs)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

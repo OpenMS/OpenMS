@@ -111,6 +111,39 @@ protected:
 
   };
 
+  /**
+    @brief Starts a progress display of a ProgressLogger and ends it when the scope is left, also when an exception
+    is thrown.
+
+    @code
+    {
+      ProgressScope progress(*this, 0, n, "reading");
+      ... // may throw; endProgress() is called in any case
+    }
+    @endcode
+
+    The logger must outlive the scope.
+  */
+  class ProgressScope
+  {
+public:
+    /// Calls logger.startProgress(@p begin, @p end, @p label)
+    ProgressScope(const ProgressLogger& logger, SignedSize begin, SignedSize end, const std::string& label) :
+      logger_(logger)
+    {
+      logger_.startProgress(begin, end, label);
+    }
+
+    /// Calls endProgress() of the logger
+    ~ProgressScope() { logger_.endProgress(); }
+
+    ProgressScope(const ProgressScope&) = delete;
+    ProgressScope& operator=(const ProgressScope&) = delete;
+
+private:
+    const ProgressLogger& logger_;
+  };
+
   // Function pointer for injecting the GUI progress logger implementation
   typedef ProgressLogger::ProgressLoggerImpl* (*MakeGUIProgressLoggerFunc)();
   extern OPENMS_DLLAPI MakeGUIProgressLoggerFunc make_gui_progress_logger;

@@ -111,6 +111,43 @@ START_SECTION((void setDriftTimeUnit(double dt)))
 }
 END_SECTION
 
+START_SECTION((void copyMetaDataFrom(const Mobilogram& source)))
+{
+  Mobilogram source;
+  source.setRT(42.0);
+  source.setDriftTimeUnit(DriftTimeUnit::VSSC);
+  source.push_back(MobilityPeak1D(0.8, 1.0f));
+  source.getFloatDataArrays().resize(1);
+  source.getFloatDataArrays()[0].push_back(1.0f);
+
+  Mobilogram target;
+  target.push_back(MobilityPeak1D(0.9, 3.0f));
+  target.push_back(MobilityPeak1D(1.0, 4.0f));
+  target.getStringDataArrays().resize(1);
+  target.getStringDataArrays()[0].assign({"a", "b"});
+  target.updateRanges();
+
+  target.copyMetaDataFrom(source);
+
+  // meta data is taken from the source
+  TEST_REAL_SIMILAR(target.getRT(), 42.0)
+  TEST_EQUAL(target.getDriftTimeUnit() == DriftTimeUnit::VSSC, true)
+
+  // peaks, data arrays and ranges of the target are kept
+  TEST_EQUAL(target.size(), 2)
+  TEST_REAL_SIMILAR(target[0].getMobility(), 0.9)
+  TEST_REAL_SIMILAR(target[1].getMobility(), 1.0)
+  TEST_EQUAL(target.getFloatDataArrays().size(), 0)
+  TEST_EQUAL(target.getStringDataArrays().size(), 1)
+  TEST_REAL_SIMILAR(target.getMinMobility(), 0.9)
+  TEST_REAL_SIMILAR(target.getMaxMobility(), 1.0)
+
+  // the source is unchanged
+  TEST_EQUAL(source.size(), 1)
+  TEST_EQUAL(source.getFloatDataArrays().size(), 1)
+}
+END_SECTION
+
 
 /////////////////////////////////////////////////////////////
 // RangeManager
@@ -436,6 +473,42 @@ START_SECTION((void sortByPosition()))
     TEST_REAL_SIMILAR(it1->getIntensity(), *rit);
     ++it1;
   }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] sortByIntensity(true) without data arrays is stable; already-sorted input skips the data-array size check))
+{
+  // reverse fast path (no data arrays): descending intensity, ties keep their input order
+  Mobilogram ds;
+  ds.emplace_back(1.0, 5.0);
+  ds.emplace_back(2.0, 9.0);
+  ds.emplace_back(3.0, 5.0);
+  ds.emplace_back(4.0, 9.0);
+  ds.sortByIntensity(true);
+  ABORT_IF(ds.size() != 4)
+  TEST_EQUAL(ds[0].getMobility(), 2.0)
+  TEST_EQUAL(ds[1].getMobility(), 4.0)
+  TEST_EQUAL(ds[2].getMobility(), 1.0)
+  TEST_EQUAL(ds[3].getMobility(), 3.0)
+
+  // already sorted: returns early, so a mis-sized data array does not throw
+  Mobilogram sorted;
+  sorted.emplace_back(1.0, 1.0);
+  sorted.emplace_back(2.0, 2.0);
+  sorted.getFloatDataArrays().resize(1);
+  sorted.getFloatDataArrays()[0].push_back(0.5f); // one value for two peaks
+  sorted.sortByPosition();
+  sorted.sortByIntensity();
+  TEST_EQUAL(sorted[0].getMobility(), 1.0)
+  TEST_EQUAL(sorted[1].getMobility(), 2.0)
+
+  // unsorted with the same mis-sized array: the permutation path rejects it
+  Mobilogram unsorted;
+  unsorted.emplace_back(2.0, 2.0);
+  unsorted.emplace_back(1.0, 1.0);
+  unsorted.getFloatDataArrays().resize(1);
+  unsorted.getFloatDataArrays()[0].push_back(0.5f);
+  TEST_EXCEPTION(Exception::Precondition, unsorted.sortByPosition())
 }
 END_SECTION
 

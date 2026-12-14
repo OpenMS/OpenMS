@@ -27,6 +27,7 @@
 #include <OpenMS/FORMAT/PercolatorInfile.h>
 #include <OpenMS/METADATA/SpectrumLookup.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
 #include <algorithm>
@@ -606,7 +607,7 @@ void Percolator::storeWeights(const std::string& filename) const
     throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "No Percolator model to write: rescore()/train() has not been called or failed, or the last rescorePSMs() used RESET.");
   }
-  std::ofstream os(filename.c_str());
+  std::ofstream os(to_path(filename));
   if (!os)
   {
     throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -2462,7 +2463,7 @@ void Percolator::saveModel(const PercolatorModel& model, const std::string& file
       std::to_string(model.weights.size()) + " vs " +
       std::to_string(model.feature_names.size() + 1));
   }
-  std::ofstream os(filename.c_str());
+  std::ofstream os(to_path(filename));
   if (!os)
   {
     throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -2485,7 +2486,7 @@ void Percolator::saveModel(const PercolatorModel& model, const std::string& file
 
 PercolatorModel Percolator::loadModel(const std::string& filename)
 {
-  std::ifstream is(filename.c_str());
+  std::ifstream is(to_path(filename));
   if (!is)
   {
     throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -3212,7 +3213,7 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
     rethrowFirstError(errors);
     if (!impl_->reset_stem_table.empty())
     {
-      std::ofstream os(impl_->reset_stem_table);
+      std::ofstream os(to_path(impl_->reset_stem_table));
       if (!os)
       {
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, impl_->reset_stem_table);

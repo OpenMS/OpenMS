@@ -1,0 +1,392 @@
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// --------------------------------------------------------------------------
+// $Maintainer: Justin Sing $
+// $Authors: Justin Sing $
+// --------------------------------------------------------------------------
+
+#include <scoring/GBM.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <numeric>
+#include <random>
+
+using namespace OpenMS::OpenDIA;
+
+namespace
+{
+  int failures = 0;
+  void check(bool ok, const std::string& what)
+  {
+    if (!ok)
+    {
+      ++failures;
+      std::cerr << "FAIL: " << what << '\n';
+    }
+  }
+
+  double auc(const std::vector<double>& s, const std::vector<std::uint8_t>& y)
+  {
+    std::vector<std::size_t> o(s.size());
+    std::iota(o.begin(), o.end(), 0);
+    std::sort(o.begin(), o.end(), [&](std::size_t a, std::size_t b) { return s[a] < s[b]; });
+    double rank_sum = 0.0, np = 0.0;
+    for (std::size_t i = 0; i < o.size(); ++i)
+      if (y[o[i]])
+      {
+        rank_sum += static_cast<double>(i + 1);
+        np += 1.0;
+      }
+    const double nn = static_cast<double>(s.size()) - np;
+    return (rank_sum - np * (np + 1.0) / 2.0) / (np * nn);
+  }
+
+  float nextNoise(std::mt19937_64& rng)
+  {
+    constexpr double scale = 1.0 / 9007199254740992.0; // 2^53
+    return static_cast<float>(2.0 * static_cast<double>(rng() >> 11) * scale - 1.0);
+  }
+
+  struct Problem
+  {
+    std::size_t d = 0;
+    std::vector<float> x;
+    std::vector<std::uint8_t> y;
+    std::vector<double> w;
+  };
+
+  // Nonlinear separable problem: y = 1 iff x0 * x1 > 0 or x2 > 1.5, plus noise features.
+  Problem makeProblem(std::size_t n, std::size_t d, unsigned seed)
+  {
+    Problem p;
+    p.d = d;
+    p.x.resize(n * d);
+    p.y.resize(n);
+    p.w.assign(n, 1.0);
+    std::mt19937_64 rng(seed);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      for (std::size_t j = 0; j < d; ++j) p.x[i * d + j] = nextNoise(rng);
+      p.y[i] = (p.x[i * d] * p.x[i * d + 1] > 0.0f) || p.x[i * d + 2] > 1.5f;
+    }
+    return p;
+  }
+}
+
+int main()
+{
+  // (a) Separable synthetic problem.
+  {
+    const std::size_t n = 20000;
+    auto p = makeProblem(n, 8, 1);
+    std::vector<std::uint32_t> tr, va, te;
+    for (std::uint32_t i = 0; i < n; ++i) (i % 10 < 7 ? tr : i % 10 < 8 ? va : te).push_back(i);
+    HistGBM m;
+    HistGBM::Options o;
+    o.threads = 2;
+    m.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
+    std::vector<double> s;
+    std::vector<std::uint8_t> y;
+    for (auto i : te)
+    {
+      s.push_back(m.predict(p.x.data() + i * p.d));
+      y.push_back(p.y[i]);
+    }
+    const double a = auc(s, y);
+    std::cout << "separable AUC " << a << " trees " << m.trees.size() << '\n';
+    check(a > 0.99, "separable AUC > 0.99");
+  }
+
+  // (b) Thread-count independence.
+  {
+    const std::size_t n = 30000;
+    auto p = makeProblem(n, 12, 2);
+    for (std::size_t i = 0; i < n; ++i) p.w[i] = p.y[i] ? 2.5 : 1.0;
+    std::vector<std::uint32_t> tr, va;
+    for (std::uint32_t i = 0; i < n; ++i) (i % 10 ? tr : va).push_back(i);
+    HistGBM a, b;
+    HistGBM::Options o;
+    o.max_iter = 60;
+    o.threads = 1;
+    a.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
+    o.threads = 4;
+    b.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
+    bool same = a.trees.size() == b.trees.size() && a.init == b.init;
+    for (std::size_t i = 0; same && i < n; ++i) same = a.predict(p.x.data() + i * p.d) == b.predict(p.x.data() + i * p.d);
+    check(same, "identical model for threads 1 and 4");
+  }
+
+  // (c) End-to-end gbmRescore on synthetic windows.
+  {
+    CrossFitScorer::Input in;
+    const std::size_t pairs = 3000, wpp = 4, d = 6;
+    in.dimension = d;
+    std::mt19937_64 rng(7);
+    std::vector<float> weak;
+    for (std::uint32_t pr = 0; pr < pairs; ++pr)
+      for (int dec = 0; dec < 2; ++dec)
+        for (std::size_t w = 0; w < wpp; ++w)
+        {
+          const bool signal = !dec && w == 0 && pr % 2 == 0;  // half the targets are present
+          for (std::size_t j = 0; j < d; ++j) in.features.push_back(nextNoise(rng));
+          if (signal)
+          {
+            in.features[in.features.size() - d] += 3.0f;
+            in.features[in.features.size() - d + 1] += 2.0f;
+          }
+          in.precursor.push_back(2 * pr + dec);
+          in.pair.push_back(pr);
+          in.decoy.push_back(static_cast<std::uint8_t>(dec));
+          in.fold.push_back(static_cast<std::uint8_t>(pr % 3));
+          in.pair_hash.push_back(CrossFitScorer::fnv1a("p" + std::to_string(pr)));
+          // Weakly informative incoming score: a noisy view of feature 0.
+          weak.push_back(in.features[in.features.size() - d] + 0.7f * nextNoise(rng));
+        }
+    const auto count = [&](const std::vector<double>& q)
+    {
+      std::size_t c = 0;
+      for (std::size_t r = 0; r < q.size(); ++r) c += !in.decoy[r] && q[r] <= 0.01;
+      return c;
+    };
+    std::vector<std::uint32_t> all(in.rows());
+    std::iota(all.begin(), all.end(), 0u);
+    const auto comp = CrossFitScorer::pooledPairedTDC(in, weak, all);
+    std::vector<double> q0(in.rows(), 1.0);
+    for (std::size_t i = 0; i < comp.ranked.size(); ++i) q0[comp.ranked[i]] = comp.q[i];
+    std::vector<float> flat(in.rows());
+    for (auto& v : flat) v = nextNoise(rng);
+    const auto compf = CrossFitScorer::pooledPairedTDC(in, flat, all);
+    std::vector<double> qf(in.rows(), 1.0);
+    for (std::size_t i = 0; i < compf.ranked.size(); ++i) qf[compf.ranked[i]] = compf.q[i];
+    for (double frac : {0.02, 0.0})
+    {
+      const auto res = gbmRescore(in, weak, frac, 1, 2, [](const std::string& l) { std::cout << l << '\n'; });
+      const std::size_t c = count(res.q_value);
+      std::cout << "gbmRescore frac " << frac << ": targets at q<=0.01 " << c << " (weak input " << count(q0) << ", uninformative "
+                << count(qf) << ")\n";
+      if (frac > 0.0)
+        check(c > count(q0) && c > count(qf), "gbmRescore gains targets");
+      else
+        check(c >= count(q0), "gbmRescore retains weak-score targets");
+      std::size_t kept = 0;
+      for (float v : res.score) kept += v > -1e29f;
+      check(kept == 2 * pairs, "one kept window per precursor");
+    }
+  }
+
+  // (d) hardNegatives selects inside each fold: 100 decoy winners per fold, hard_fraction 0.02 gives 2 per fold. A
+  // shift of one fold's scores (fold models are not on one scale) leaves the selection unchanged.
+  {
+    CrossFitScorer::Input in;
+    in.dimension = 1;
+    std::vector<float> s, t;
+    std::vector<std::uint32_t> winners;
+    for (std::uint32_t p = 0; p < 300; ++p)
+    {
+      const std::uint8_t fold = static_cast<std::uint8_t>(p % 3);
+      const float base = static_cast<float>((p * 2654435761u) % 1000u) / 100.0f;
+      for (int decoy = 0; decoy < 2; ++decoy)
+      {
+        // Two windows per precursor: the first is the winner.
+        for (int w = 0; w < 2; ++w)
+        {
+          const std::uint32_t row = static_cast<std::uint32_t>(in.precursor.size());
+          in.features.push_back(0.0f);
+          in.precursor.push_back(2 * p + decoy);
+          in.pair.push_back(p);
+          in.decoy.push_back(static_cast<std::uint8_t>(decoy));
+          in.fold.push_back(fold);
+          in.pair_hash.push_back(p);
+          const float v = base - (decoy ? 1.0f : 0.0f) - static_cast<float>(w);
+          s.push_back(v);
+          t.push_back(fold == 0 ? v + 10.0f : v);
+          if (w == 0) winners.push_back(row);
+        }
+      }
+    }
+    std::size_t na = 0, nb = 0;
+    const auto a = hardNegatives(in, winners, s, 0.02, &na);
+    const auto b = hardNegatives(in, winners, t, 0.02, &nb);
+    check(a == b && na == nb, "hardNegatives is unchanged by a shift of one fold");
+    std::size_t per_fold[3] = {0, 0, 0};
+    for (std::uint32_t r : b) per_fold[in.fold[r]] += 1;
+    // 2 precursors per fold, 2 windows each.
+    check(nb == 6 && per_fold[0] == 4 && per_fold[1] == 4 && per_fold[2] == 4, "hardNegatives takes 2 decoy precursors in each fold");
+    check(std::is_sorted(b.begin(), b.end()), "hardNegatives returns rows in row order");
+    std::size_t nall = 0;
+    const auto all = hardNegatives(in, winners, t, 0.0, &nall);
+    check(all.size() == 300 && nall == 300, "hardNegatives with fraction 0 returns every decoy winner");
+  }
+
+  // (d2) foldsWithoutPassingTargets: every q of a fold is at least 1 / T_f. Fold 0 has 150 winning targets (smallest q
+  // 1/150), fold 1 has 50 (smallest q 1/50 = 0.02), fold 2 has none, fold 3 has 120 targets and no decoy (it does not
+  // compete). Fold 4 has 600 pairs, and the decoy wins every second pair: 300 target pair winners, but no target
+  // separates from the decoys. Folds 1 and 4 are reported as competing (with T_f), fold 3 as not competing.
+  {
+    CrossFitScorer::Input in;
+    in.dimension = 1;
+    std::vector<float> s;
+    const std::uint32_t per_fold[5] = {150, 50, 0, 120, 600};
+    std::uint32_t p = 0;
+    for (std::uint8_t fold = 0; fold < 5; ++fold)
+    {
+      for (std::uint32_t i = 0; i < per_fold[fold]; ++i, ++p)
+      {
+        for (int decoy = 0; decoy < (fold == 3 ? 1 : 2); ++decoy)
+        {
+          in.features.push_back(0.0f);
+          in.precursor.push_back(2 * p + decoy);
+          in.pair.push_back(p);
+          in.decoy.push_back(static_cast<std::uint8_t>(decoy));
+          in.fold.push_back(fold);
+          in.pair_hash.push_back(p);
+          if (fold == 4) // interleaved: pair i has the score 1000 - i, and the decoy wins every second pair
+            s.push_back(1000.0f - static_cast<float>(i) - ((i % 2 == 0) == (decoy == 1) ? 0.0f : 0.5f));
+          else
+            s.push_back(decoy ? -1.0f - static_cast<float>(i) : 1000.0f - static_cast<float>(i));
+        }
+      }
+    }
+    const auto comp = CrossFitScorer::perFoldCompetition(in, s);
+    const auto at1 = foldsWithoutPassingTargets(in, comp, 0.01);
+    check(at1.size() == 3 && at1[0].fold == 1 && at1[0].competed && at1[0].target_pair_winners == 50 &&
+          at1[1].fold == 3 && !at1[1].competed && at1[1].target_pair_winners == 0 &&
+          at1[2].fold == 4 && at1[2].competed && at1[2].target_pair_winners == 300,
+          "foldsWithoutPassingTargets reports the small fold, the fold without decoys and the fold without separation");
+    const auto at5 = foldsWithoutPassingTargets(in, comp, 0.05);
+    check(at5.size() == 2 && at5[0].fold == 3 && !at5[0].competed && at5[1].fold == 4,
+          "foldsWithoutPassingTargets at q 0.05: the fold without decoys and the fold without separation");
+  }
+
+  // (e) gbmRescore with a fold without decoy windows (fold 2): that fold is not calibrated and gets no accepted q.
+  // No row with a NOT_KEPT score has q < 1, and the other folds still pass targets.
+  {
+    CrossFitScorer::Input in;
+    const std::size_t pairs = 3000, wpp = 2, d = 6;
+    in.dimension = d;
+    std::mt19937_64 rng(11);
+    std::vector<float> weak;
+    for (std::uint32_t pr = 0; pr < pairs; ++pr)
+      for (int dec = 0; dec < 2; ++dec)
+      {
+        if (dec && pr % 3 == 2) continue;  // fold 2: targets only
+        for (std::size_t w = 0; w < wpp; ++w)
+        {
+          const bool signal = !dec && w == 0 && pr % 2 == 0;
+          for (std::size_t j = 0; j < d; ++j) in.features.push_back(nextNoise(rng));
+          if (signal) in.features[in.features.size() - d] += 3.0f;
+          in.precursor.push_back(2 * pr + dec);
+          in.pair.push_back(pr);
+          in.decoy.push_back(static_cast<std::uint8_t>(dec));
+          in.fold.push_back(static_cast<std::uint8_t>(pr % 3));
+          in.pair_hash.push_back(CrossFitScorer::fnv1a("f" + std::to_string(pr)));
+          weak.push_back(in.features[in.features.size() - d] + 0.7f * nextNoise(rng));
+        }
+      }
+    bool threw = false;
+    CrossFitScorer::Result res;
+    try { res = gbmRescore(in, weak, 0.02, 1, 2); } catch (const std::exception&) { threw = true; }
+    check(!threw, "gbmRescore runs with a fold without decoy windows");
+    if (!threw)
+    {
+      bool consistent = true;
+      std::size_t passing = 0, fold2 = 0;
+      for (std::size_t r = 0; r < in.rows(); ++r)
+      {
+        if (!(res.score[r] > -1e29f) && res.q_value[r] < 1.0) consistent = false;
+        fold2 += in.fold[r] == 2 && res.q_value[r] < 1.0;
+        passing += !in.decoy[r] && res.q_value[r] <= 0.01;
+      }
+      check(consistent, "gbmRescore gives no NOT_KEPT row an accepted q-value");
+      check(fold2 == 0, "gbmRescore gives the fold without decoys no q-value");
+      check(passing > 0, "gbmRescore passes targets in the other folds");
+    }
+  }
+
+  // (g) The number of rounds is fixed: the chain runs every round even if a round loses targets, and the last round
+  // gives the score. A fold whose held-out rows all have the same features gets one score from a model with splits:
+  // that round is discarded.
+  {
+    CrossFitScorer::Input in;
+    const std::size_t pairs = 1500, d = 4;
+    in.dimension = d;
+    std::mt19937_64 rng(17);
+    std::vector<float> start;
+    for (std::uint32_t pr = 0; pr < pairs; ++pr)
+      for (int dec = 0; dec < 2; ++dec)
+      {
+        const bool signal = !dec && pr % 2 == 0;
+        for (std::size_t j = 0; j < d; ++j) in.features.push_back(nextNoise(rng) + (signal && j == 0 ? 3.0f : 0.0f));
+        in.precursor.push_back(2 * pr + dec);
+        in.pair.push_back(pr);
+        in.decoy.push_back(static_cast<std::uint8_t>(dec));
+        in.fold.push_back(static_cast<std::uint8_t>(pr % 3));
+        in.pair_hash.push_back(CrossFitScorer::fnv1a("g" + std::to_string(pr)));
+        start.push_back(in.features[in.features.size() - d] + 0.7f * nextNoise(rng));
+      }
+    std::vector<std::string> lines;
+    gbmRescore(in, start, 0.02, 1, 2, [&](const std::string& l) { lines.push_back(l); }, 3);
+    std::size_t trained = 0;
+    for (const auto& l : lines) trained += l.find("GBM rescore r") == 0;
+    check(trained == 3, "gbmRescore runs the fixed number of rounds (" + std::to_string(trained) + " of 3)");
+    check(!lines.empty() && lines.back() == "GBM rescore: score of round 3 of 3", "gbmRescore uses the last round");
+    // Fold 2: one feature vector for every row.
+    auto flat = in;
+    for (std::size_t r = 0; r < flat.rows(); ++r)
+      if (flat.fold[r] == 2)
+        for (std::size_t j = 0; j < d; ++j) flat.features[r * d + j] = 0.5f;
+    bool one_score = false;
+    gbmRescore(flat, start, 0.02, 1, 2, [&](const std::string& l) { one_score = one_score || l.find("fold 2 (one held-out score)") != std::string::npos; }, 3);
+    check(one_score, "gbmRescore discards a round whose fold gets one held-out score");
+  }
+
+  // (f) gbmRescore with constant features: no fold model can split, so the first round is discarded.
+  {
+    CrossFitScorer::Input in;
+    const std::size_t pairs = 600, d = 3;
+    in.dimension = d;
+    std::mt19937_64 rng(13);
+    std::vector<float> start;
+    for (std::uint32_t pr = 0; pr < pairs; ++pr)
+      for (int dec = 0; dec < 2; ++dec)
+      {
+        for (std::size_t j = 0; j < d; ++j) in.features.push_back(1.0f);
+        in.precursor.push_back(2 * pr + dec);
+        in.pair.push_back(pr);
+        in.decoy.push_back(static_cast<std::uint8_t>(dec));
+        in.fold.push_back(static_cast<std::uint8_t>(pr % 3));
+        in.pair_hash.push_back(CrossFitScorer::fnv1a("c" + std::to_string(pr)));
+        start.push_back((dec ? 0.0f : (pr % 2 ? 3.0f : 0.0f)) + nextNoise(rng));
+      }
+    bool discarded = false;
+    gbmRescore(in, start, 0.02, 1, 2, [&](const std::string& l) { discarded = discarded || l.find("constant model in fold") != std::string::npos; });
+    check(discarded, "gbmRescore discards a round whose fold model has no split");
+  }
+
+  // Optional timing run: OPENDIA_GBM_BENCH_ROWS=<rows> (49 features, OPENDIA_GBM_BENCH_THREADS threads, default 8).
+  if (const char* env = std::getenv("OPENDIA_GBM_BENCH_ROWS"))
+  {
+    const std::size_t n = std::strtoull(env, nullptr, 10);
+    const char* te = std::getenv("OPENDIA_GBM_BENCH_THREADS");
+    auto p = makeProblem(n, 49, 3);
+    std::mt19937_64 rng(9);
+    for (auto& v : p.x) v += 0.8f * nextNoise(rng);  // label noise via feature noise, so boosting runs long
+    std::vector<std::uint32_t> tr, va;
+    for (std::uint32_t i = 0; i < n; ++i) (i % 10 ? tr : va).push_back(i);
+    HistGBM m;
+    HistGBM::Options o;
+    o.threads = te ? std::atoi(te) : 8;
+    const auto t0 = std::chrono::steady_clock::now();
+    m.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
+    const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::cout << "bench " << tr.size() << " x 49 threads " << o.threads << ": " << m.trees.size() << " trees in " << sec << " s\n";
+  }
+
+  if (failures) std::cerr << failures << " failure(s)\n";
+  else std::cout << "all OpenDIAGBM tests passed\n";
+  return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

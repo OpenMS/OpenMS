@@ -35,7 +35,7 @@ MQMsms::MQMsms(const std::string& path)
   try
   {
     std::filesystem::create_directories(to_path(path));
-    file_ = std::fstream(filename_, std::fstream::out);
+    file_ = std::fstream(to_path(filename_), std::fstream::out);
   }
   catch (...)
   {

@@ -890,6 +890,25 @@ START_SECTION((static void removePeptidesWithMatchingModifications(PeptideIdenti
 }
 END_SECTION
 
+START_SECTION((static bool hasMatchingModification(const AASequence& seq, const std::set<std::string>& modifications)))
+{
+  const AASequence unmodified = AASequence::fromString("PEPTIDEMK");
+  const AASequence oxidized = AASequence::fromString("PEPTIDEM(Oxidation)K");
+  const AASequence acetylated = AASequence::fromString(".(Acetyl)PEPTIDEMK");
+
+  TEST_FALSE(IDFilter::hasMatchingModification(unmodified, {"Oxidation (M)"}))
+  TEST_TRUE(IDFilter::hasMatchingModification(oxidized, {"Oxidation (M)"}))
+  TEST_TRUE(IDFilter::hasMatchingModification(oxidized, {"Acetyl (N-term)", "Oxidation (M)"}))
+  // the same modification with another specificity is a different modification
+  TEST_FALSE(IDFilter::hasMatchingModification(oxidized, {"Oxidation (W)"}))
+  // terminal modifications
+  TEST_TRUE(IDFilter::hasMatchingModification(acetylated, {"Acetyl (N-term)"}))
+  TEST_FALSE(IDFilter::hasMatchingModification(acetylated, {"Acetyl (K)"}))
+  // an empty set matches nothing, also for a modified sequence
+  TEST_FALSE(IDFilter::hasMatchingModification(oxidized, {}))
+}
+END_SECTION
+
 START_SECTION((static void removePeptidesWithMatchingRegEx(PeptideIdentificationList& peptides, const std::string& regex)))
 {
   PeptideIdentificationList peptides = global_peptides;
@@ -1112,6 +1131,29 @@ START_SECTION((static void keepNBestSpectra(PeptideIdentificationList& peptides,
   cout << peptides[1].getHits()[0].getSequence().toString() << endl;
   TEST_REAL_SIMILAR(peptides[0].getHits()[0].getScore(), 1000);
   TEST_REAL_SIMILAR(peptides[1].getHits()[0].getScore(), 40);
+
+  // spectra without hits (e.g. left over by keepBestPerPeptide) rank last, also among each other
+  IdXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IDFilter_test5.idXML"),
+                   proteins, peptides);
+  const Size n_with_hits = peptides.size();
+  PeptideIdentificationList with_empty;
+  for (const PeptideIdentification& pep : peptides)
+  {
+    for (Size i = 0; i < 3; ++i)
+    {
+      PeptideIdentification empty = pep;
+      empty.setHits({});
+      with_empty.push_back(empty);
+    }
+    with_empty.push_back(pep);
+  }
+  IDFilter::keepNBestSpectra(with_empty, n_with_hits);
+  TEST_EQUAL(with_empty.size(), n_with_hits);
+  for (const PeptideIdentification& pep : with_empty)
+  {
+    TEST_EQUAL(pep.getHits().empty(), false);
+  }
+  TEST_REAL_SIMILAR(with_empty[0].getHits()[0].getScore(), 1000);
 }
 END_SECTION
 

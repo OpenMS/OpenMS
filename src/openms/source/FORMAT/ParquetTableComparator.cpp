@@ -12,6 +12,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <arrow/api.h>
 #include <arrow/io/file.h>
@@ -1034,7 +1035,7 @@ namespace OpenMS
                        [](const auto& a, const auto& b) { return a.first < b.first; });
     }
 
-    std::ofstream out(out_file.c_str());
+    std::ofstream out(to_path(out_file));
     if (!out)
     {
       OPENMS_LOG_ERROR << "ParquetDiff: cannot write '" << out_file << "'" << std::endl;
