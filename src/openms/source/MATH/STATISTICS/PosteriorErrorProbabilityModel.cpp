@@ -76,8 +76,26 @@ namespace OpenMS::Math
       /// mean and (biased) standard deviation of a range
       std::pair<double, double> meanSD(std::vector<double>::const_iterator begin, std::vector<double>::const_iterator end)
       {
-        const std::vector<double> x(begin, end);
-        return weightedMeanSD(x, std::vector<double>(x.size(), 1.0));
+        const double n = double(end - begin);
+        if (!(n > 0.0))
+        {
+          return {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+        }
+        const double mean = std::accumulate(begin, end, 0.0) / n;
+        double sum_var = 0.0;
+        for (auto it = begin; it != end; ++it)
+        {
+          sum_var += (*it - mean) * (*it - mean);
+        }
+        return {mean, std::sqrt(sum_var / n)};
+      }
+
+      /// the finite values of @p scores (in the same order)
+      std::vector<double> finiteValues(const std::vector<double>& scores)
+      {
+        std::vector<double> finite;
+        std::copy_if(scores.begin(), scores.end(), std::back_inserter(finite), [](double x) { return std::isfinite(x); });
+        return finite;
       }
 
       enum class TDLabel
@@ -363,14 +381,28 @@ namespace OpenMS::Math
         }
       }
 
+      /// all PSMs as (score, is_decoy), sorted by score (ascending, or best scores first if @p best_first); the order of tied scores is unspecified
+      std::vector<std::pair<double, bool>> sortedPSMs(const std::vector<double>& targets, const std::vector<double>& decoys, bool best_first)
+      {
+        std::vector<std::pair<double, bool>> psms;
+        psms.reserve(targets.size() + decoys.size());
+        for (double t : targets) { psms.emplace_back(t, false); }
+        for (double d : decoys) { psms.emplace_back(d, true); }
+        if (best_first)
+        {
+          std::sort(psms.begin(), psms.end(), [](const std::pair<double, bool>& a, const std::pair<double, bool>& b) { return a.first > b.first; });
+        }
+        else
+        {
+          std::sort(psms.begin(), psms.end(), [](const std::pair<double, bool>& a, const std::pair<double, bool>& b) { return a.first < b.first; });
+        }
+        return psms;
+      }
+
       /// area under the ROC curve for separating targets (positives) from decoys by score (ties count half)
       double targetDecoyAUC(const std::vector<double>& targets, const std::vector<double>& decoys)
       {
-        std::vector<std::pair<double, bool>> all; // (score, is_target)
-        all.reserve(targets.size() + decoys.size());
-        for (double t : targets) { all.emplace_back(t, true); }
-        for (double d : decoys) { all.emplace_back(d, false); }
-        std::sort(all.begin(), all.end(), [](const std::pair<double, bool>& a, const std::pair<double, bool>& b) { return a.first < b.first; });
+        const std::vector<std::pair<double, bool>> all = sortedPSMs(targets, decoys, false); // (score, is_decoy)
         // Mann-Whitney U statistic with average ranks for ties
         double rank_sum_targets = 0.0;
         for (Size i = 0; i < all.size(); )
@@ -379,7 +411,7 @@ namespace OpenMS::Math
           Size n_targets_tied = 0;
           for (; j < all.size() && all[j].first == all[i].first; ++j)
           {
-            n_targets_tied += all[j].second ? 1 : 0;
+            n_targets_tied += all[j].second ? 0 : 1;
           }
           const double average_rank = 0.5 * double(i + 1 + j); // ranks i+1 .. j
           rank_sum_targets += average_rank * double(n_targets_tied);
@@ -435,8 +467,6 @@ namespace OpenMS::Math
                                                 "(PeptideProphet also requires 35 PSMs per model). IDPosteriorErrorProbability with 'split_charge' then uses the mixture model of all charge states.", {"advanced"});
       defaults_.setMinInt("min_mixture_scores", 2);
       defaultsToParam_();
-      getNegativeGnuplotFormula_ = &PosteriorErrorProbabilityModel::getGumbelGnuplotFormula;
-      getPositiveGnuplotFormula_ = &PosteriorErrorProbabilityModel::getGaussGnuplotFormula;
     }
 
     PosteriorErrorProbabilityModel::~PosteriorErrorProbabilityModel() = default;
@@ -453,6 +483,11 @@ namespace OpenMS::Math
     double PosteriorErrorProbabilityModel::logCorrectDensity_(double x) const
     {
       return logGaussDensity(x, correctly_assigned_fit_param_.x0, correctly_assigned_fit_param_.sigma);
+    }
+
+    std::string PosteriorErrorProbabilityModel::incorrectGnuplotFormula_(const GaussFitter::GaussFitResult& params) const
+    {
+      return incorrect_is_gumbel_ ? getGumbelGnuplotFormula(params) : getGaussGnuplotFormula(params);
     }
 
     double PosteriorErrorProbabilityModel::incorrectMode_() const
@@ -476,30 +511,17 @@ namespace OpenMS::Math
     {
       resetFit_();
       std::sort(search_engine_scores.begin(), search_engine_scores.end(), nanLastLess);
-      std::vector<double> finite_scores;
-      std::copy_if(search_engine_scores.begin(), search_engine_scores.end(), std::back_inserter(finite_scores), [](double x) { return std::isfinite(x); });
-      if (finite_scores.size() < 2) { return false; }
-
-      if (!fitMixture_(finite_scores, true, outlier_handling)) { return false; }
-      model_type_ = ModelType::MIXTURE;
-      return true;
+      const std::vector<double> finite_scores = finiteValues(search_engine_scores);
+      return finite_scores.size() >= 2 && fitMixture_(finite_scores, true, outlier_handling);
     }
 
     bool PosteriorErrorProbabilityModel::fit(std::vector<double>& search_engine_scores, const std::string& outlier_handling)
     {
       resetFit_();
-      // nothing to fit?
-      if (search_engine_scores.empty()) { return false; }
-
       std::sort(search_engine_scores.begin(), search_engine_scores.end(), nanLastLess);
-      std::vector<double> finite_scores;
-      std::copy_if(search_engine_scores.begin(), search_engine_scores.end(), std::back_inserter(finite_scores), [](double x) { return std::isfinite(x); });
-      if (finite_scores.size() < 2) { return false; }
-
+      const std::vector<double> finite_scores = finiteValues(search_engine_scores);
       const bool use_gumbel = (param_.getValue("incorrectly_assigned") == "Gumbel");
-      if (!fitMixture_(finite_scores, use_gumbel, outlier_handling)) { return false; }
-      model_type_ = ModelType::MIXTURE;
-      return true;
+      return finite_scores.size() >= 2 && fitMixture_(finite_scores, use_gumbel, outlier_handling);
     }
 
     bool PosteriorErrorProbabilityModel::fitMixture_(std::vector<double> scores, bool use_gumbel, const std::string& outlier_handling)
@@ -533,8 +555,6 @@ namespace OpenMS::Math
       }
 
       incorrect_is_gumbel_ = use_gumbel;
-      getNegativeGnuplotFormula_ = use_gumbel ? &PosteriorErrorProbabilityModel::getGumbelGnuplotFormula : &PosteriorErrorProbabilityModel::getGaussGnuplotFormula;
-      getPositiveGnuplotFormula_ = &PosteriorErrorProbabilityModel::getGaussGnuplotFormula;
 
       const double overall_sd = meanSD(x.cbegin(), x.cend()).second;
       const double min_sd = 1e-6 * std::max(x.back() - x.front(), 1e-6);
@@ -591,8 +611,18 @@ namespace OpenMS::Math
       //-------------------------------------------------------------
       // create files for output
       //-------------------------------------------------------------
-      bool output_plots  = (!StringUtils::trimmed(param_.getValue("out_plot").toString()).empty());
+      const bool output_plots = (!StringUtils::trimmed(param_.getValue("out_plot").toString()).empty());
+      const std::string out_plot = StringUtils::toStr(param_.getValue("out_plot"));
       TextFile file;
+      // gnuplot command for the current fit (@p prior_sep: separator before the prior of the incorrect component)
+      auto add_plot_line = [&](const std::string& prior_sep)
+      {
+        const std::string formula1 = incorrectGnuplotFormula_(incorrectly_assigned_fit_param_) + prior_sep + StringUtils::toStr(negative_prior_);
+        const std::string formula2 = getGaussGnuplotFormula(correctly_assigned_fit_param_) + "* (1 - " + StringUtils::toStr(negative_prior_) + ")";
+        const std::string formula3 = getBothGnuplotFormula(incorrectly_assigned_fit_param_, correctly_assigned_fit_param_);
+        // important: use single quotes for paths, since otherwise backslashes will not be accepted on Windows!
+        file.addLine("plot '" + out_plot + "_scores.txt' with boxes, " + formula1 + " , " + formula2 + " , " + formula3);
+      };
       if (output_plots)
       {
         // create output directory (if not already present)
@@ -620,23 +650,11 @@ namespace OpenMS::Math
       const int delta = param_.getValue("neg_log_delta");
 
       // E-step: responsibilities of the incorrect component and the log-likelihood
-      std::vector<double> incorrect_posteriors(n);
+      std::vector<double> incorrect_posteriors(n), incorrect_log_density(n), correct_log_density(n);
       auto e_step = [&]() -> double
       {
-        double loglikelihood = 0.0;
-        const double log_prior_neg = std::log(negative_prior_);
-        const double log_prior_pos = std::log(1.0 - negative_prior_);
-        for (Size i = 0; i < n; ++i)
-        {
-          const double log_resp_incorrect = log_prior_neg + logIncorrectDensity_(x[i]);
-          const double log_resp_correct = log_prior_pos + logCorrectDensity_(x[i]);
-          const double max_log_resp = std::max(log_resp_correct, log_resp_incorrect);
-          const double resp_incorrect = std::exp(log_resp_incorrect - max_log_resp);
-          const double resp_correct = std::exp(log_resp_correct - max_log_resp);
-          incorrect_posteriors[i] = resp_incorrect / (resp_incorrect + resp_correct);
-          loglikelihood += max_log_resp + std::log(resp_incorrect + resp_correct);
-        }
-        return loglikelihood;
+        fillLogDensities(x, incorrect_log_density, correct_log_density);
+        return computeLLAndIncorrectPosteriorsFromLogDensities(incorrect_log_density, correct_log_density, incorrect_posteriors);
       };
 
       double maxlike = e_step();
@@ -718,12 +736,7 @@ namespace OpenMS::Math
 
         if (output_plots)
         {
-          std::string formula1, formula2, formula3;
-          formula1 = ((this)->*(getNegativeGnuplotFormula_))(incorrectly_assigned_fit_param_) + "* " + StringUtils::toStr(negative_prior_);
-          formula2 = ((this)->*(getPositiveGnuplotFormula_))(correctly_assigned_fit_param_) + "* (1 - " + StringUtils::toStr(negative_prior_) + ")";
-          formula3 = getBothGnuplotFormula(incorrectly_assigned_fit_param_, correctly_assigned_fit_param_);
-          // important: use single quotes for paths, since otherwise backslashes will not be accepted on Windows!
-          file.addLine("plot '" + StringUtils::toStr(param_.getValue("out_plot")) + "_scores.txt' with boxes, " + formula1 + " , " + formula2 + " , " + formula3);
+          add_plot_line("* ");
         }
 
         // check termination criterion
@@ -757,31 +770,22 @@ namespace OpenMS::Math
 
       if (output_plots)
       {
-        std::string formula1 = ((this)->*(getNegativeGnuplotFormula_))(incorrectly_assigned_fit_param_) + "*" + StringUtils::toStr(negative_prior_);
-        std::string formula2 = ((this)->*(getPositiveGnuplotFormula_))(correctly_assigned_fit_param_) + "* (1 - " + StringUtils::toStr(negative_prior_) + ")";
-        std::string formula3 = getBothGnuplotFormula(incorrectly_assigned_fit_param_, correctly_assigned_fit_param_);
-        // important: use single quotes for paths, since otherwise backslashes will not be accepted on Windows!
-        file.addLine("plot '" + StringUtils::toStr(param_.getValue("out_plot")) + "_scores.txt' with boxes, " + formula1 + " , " + formula2 + " , " + formula3);
-        file.store(StringUtils::toStr(param_.getValue("out_plot")));
-        tryGnuplot(StringUtils::toStr(param_.getValue("out_plot")));
+        add_plot_line("*");
+        file.store(out_plot);
+        tryGnuplot(out_plot);
       }
+      model_type_ = ModelType::MIXTURE;
       return true;
     }
 
     bool PosteriorErrorProbabilityModel::fit(std::vector<double>& search_engine_scores, vector<double>& probabilities, const std::string& outlier_handling)
     {
-      bool return_value = fit(search_engine_scores, outlier_handling);
-
-      if (!return_value)
+      if (!fit(search_engine_scores, outlier_handling))
       {
         return false;
       }
-      probabilities = std::vector<double>(search_engine_scores);
-      for (double & p : probabilities)
-      {
-        p = computeProbability(p);
-      }
-
+      probabilities.resize(search_engine_scores.size());
+      std::transform(search_engine_scores.begin(), search_engine_scores.end(), probabilities.begin(), [this](double score) { return computeProbability(score); });
       return true;
     }
 
@@ -789,9 +793,7 @@ namespace OpenMS::Math
     {
       resetFit_();
 
-      std::vector<double> targets, decoys;
-      std::copy_if(target_scores.begin(), target_scores.end(), std::back_inserter(targets), [](double x) { return std::isfinite(x); });
-      std::copy_if(decoy_scores.begin(), decoy_scores.end(), std::back_inserter(decoys), [](double x) { return std::isfinite(x); });
+      const std::vector<double> targets = finiteValues(target_scores), decoys = finiteValues(decoy_scores);
       if (targets.empty()) { return false; }
 
       const double decoy_ratio = param_.getValue("decoy_ratio");
@@ -835,11 +837,7 @@ namespace OpenMS::Math
       const Size min_tail_size = Size(0.25 * double(decoys.size()) * (1.0 + 1.0 / decoy_ratio));
       if (decoy_handling != "ignore" && min_tail_size >= 100 && min_tail_size <= targets.size() + decoys.size())
       {
-        std::vector<std::pair<double, bool>> psms; // (score, is_decoy), worst first
-        psms.reserve(targets.size() + decoys.size());
-        for (double t : targets) { psms.emplace_back(t, false); }
-        for (double d : decoys) { psms.emplace_back(d, true); }
-        std::sort(psms.begin(), psms.end(), [](const std::pair<double, bool>& a, const std::pair<double, bool>& b) { return a.first < b.first; });
+        const std::vector<std::pair<double, bool>> psms = sortedPSMs(targets, decoys, false); // (score, is_decoy), worst first
         double n = 0.0, d = 0.0, tail_n = 0.0, tail_d = 0.0, tail_score = 0.0;
         for (Size i = 0; i < psms.size(); )
         {
@@ -888,40 +886,31 @@ namespace OpenMS::Math
       {
         std::vector<double> pooled(targets);
         pooled.insert(pooled.end(), decoys.begin(), decoys.end());
-        if (!fitMixture_(pooled, use_gumbel, outlier_handling)) { return false; }
-        model_type_ = ModelType::MIXTURE;
-        return true;
+        return fitMixture_(std::move(pooled), use_gumbel, outlier_handling);
       }
 
       if (decoys.empty())
       {
         // no decoy information: unsupervised model of the targets
         OPENMS_LOG_INFO << "No decoy PSMs: fitting the mixture model to the " << targets.size() << " target scores." << std::endl;
-        if (!fitMixture_(targets, use_gumbel, outlier_handling)) { return false; }
-        model_type_ = ModelType::MIXTURE;
-        return true;
+        return fitMixture_(targets, use_gumbel, outlier_handling);
       }
 
       // Non-parametric target-decoy estimate: no assumptions on the shape of the score distributions, and even very few decoys
       // are informative (e.g. 1 decoy: about 1 incorrect target, 1/2 of which above the decoy).
-      if (fitIsotonic_(targets, decoys))
+      if (!fitIsotonic_(targets, decoys))
       {
-        model_type_ = ModelType::TARGET_DECOY_ISOTONIC;
-        return true;
+        return false;
       }
-      return false;
+      model_type_ = ModelType::TARGET_DECOY_ISOTONIC;
+      return true;
     }
 
     bool PosteriorErrorProbabilityModel::fitIsotonic_(const std::vector<double>& target_scores, const std::vector<double>& decoy_scores)
     {
       if (target_scores.empty() || decoy_scores.empty()) { return false; }
 
-      // all PSMs, best scores first
-      std::vector<std::pair<double, bool>> psms; // (score, is_decoy)
-      psms.reserve(target_scores.size() + decoy_scores.size());
-      for (double s : target_scores) { psms.emplace_back(s, false); }
-      for (double s : decoy_scores) { psms.emplace_back(s, true); }
-      std::sort(psms.begin(), psms.end(), [](const std::pair<double, bool>& a, const std::pair<double, bool>& b) { return a.first > b.first; });
+      const std::vector<std::pair<double, bool>> psms = sortedPSMs(target_scores, decoy_scores, true); // (score, is_decoy), best scores first
 
       // groups of tied scores
       std::vector<PAVABlock> groups;
@@ -1023,6 +1012,7 @@ namespace OpenMS::Math
     std::vector<std::pair<double, double>> PosteriorErrorProbabilityModel::getIsotonicPEPCurve() const
     {
       std::vector<std::pair<double, double>> curve;
+      curve.reserve(isotonic_scores_.size());
       for (Size i = 0; i < isotonic_scores_.size(); ++i)
       {
         curve.emplace_back(isotonic_scores_[i], isotonic_peps_[i]);
@@ -1043,19 +1033,12 @@ namespace OpenMS::Math
 
     void PosteriorErrorProbabilityModel::fillLogDensitiesGumbel(const vector<double>& x_scores, vector<double>& incorrect_density, vector<double>& correct_density)
     {
-      if (incorrect_density.size() != x_scores.size())
+      incorrect_density.resize(x_scores.size());
+      correct_density.resize(x_scores.size());
+      for (Size i = 0; i < x_scores.size(); ++i)
       {
-        incorrect_density.resize(x_scores.size());
-        correct_density.resize(x_scores.size());
-      }
-      auto incorrect(incorrect_density.begin());
-      auto correct(correct_density.begin());
-      for (double const & score : x_scores)
-      {
-        *incorrect = incorrectly_assigned_fit_gumbel_param_.log_eval_no_normalize(score);
-        *correct = correctly_assigned_fit_param_.log_eval_no_normalize(score);
-        ++incorrect;
-        ++correct;
+        incorrect_density[i] = incorrectly_assigned_fit_gumbel_param_.log_eval_no_normalize(x_scores[i]);
+        correct_density[i] = correctly_assigned_fit_param_.log_eval_no_normalize(x_scores[i]);
       }
     }
 
@@ -1228,8 +1211,8 @@ namespace OpenMS::Math
       file << "set key off";
       // important: use single quotes for paths, since otherwise backslashes will not be accepted on Windows!
       file <<  "set output '" + StringUtils::toStr(param_.getValue("out_plot")) + ".pdf'";
-      std::string formula1 = ((this)->*(getNegativeGnuplotFormula_))(incorrectly_assigned_fit_param_) + "* " + StringUtils::toStr(negative_prior_); //StringUtils::toStr(incorrectly_assigned_fit_param_.A) +" * exp(-(x - " + StringUtils::toStr(incorrectly_assigned_fit_param_.x0) + ") ** 2 / 2 / (" + StringUtils::toStr(incorrectly_assigned_fit_param_.sigma) + ") ** 2)"+ "*" + StringUtils::toStr(negative_prior_);
-      std::string formula2 = ((this)->*(getPositiveGnuplotFormula_))(correctly_assigned_fit_param_) + "* (1 - " + StringUtils::toStr(negative_prior_) + ")"; //StringUtils::toStr(correctly_assigned_fit_param_.A) +" * exp(-(x - " + StringUtils::toStr(correctly_assigned_fit_param_.x0) + ") ** 2 / 2 / (" + StringUtils::toStr(correctly_assigned_fit_param_.sigma) + ") ** 2)"+ "* (1 - " + StringUtils::toStr(negative_prior_) + ")";
+      const std::string formula1 = incorrectGnuplotFormula_(incorrectly_assigned_fit_param_) + "* " + StringUtils::toStr(negative_prior_);
+      const std::string formula2 = getGaussGnuplotFormula(correctly_assigned_fit_param_) + "* (1 - " + StringUtils::toStr(negative_prior_) + ")";
       // important: use single quotes for paths, since otherwise backslashes will not be accepted on Windows!
       file << ("plot '" + StringUtils::toStr(param_.getValue("out_plot")) + "_scores.txt' with boxes, " + formula1 + " , " + formula2);
       return file;
@@ -1255,7 +1238,7 @@ namespace OpenMS::Math
     const std::string PosteriorErrorProbabilityModel::getBothGnuplotFormula(const GaussFitter::GaussFitResult& incorrect, const GaussFitter::GaussFitResult& correct) const
     {
       stringstream formula;
-      formula << negative_prior_ << "*" <<  ((this)->*(getNegativeGnuplotFormula_))(incorrect) << " + (1-" << negative_prior_ << ")*" << ((this)->*(getPositiveGnuplotFormula_))(correct);
+      formula << negative_prior_ << "*" << incorrectGnuplotFormula_(incorrect) << " + (1-" << negative_prior_ << ")*" << getGaussGnuplotFormula(correct);
       return formula.str();
     }
 
@@ -1324,7 +1307,7 @@ namespace OpenMS::Math
                          + out_plot_gnuplot + "_target_decoy_scores.txt' using 1:4 with lines axes x1y2";
       if (mixture)
       {
-        plot += ", " + ((this)->*(getNegativeGnuplotFormula_))(getIncorrectlyAssignedFitResult()) + "* " + StringUtils::toStr(getNegativePrior());
+        plot += ", " + incorrectGnuplotFormula_(getIncorrectlyAssignedFitResult()) + "* " + StringUtils::toStr(getNegativePrior());
         plot += ", " + getGaussGnuplotFormula(getCorrectlyAssignedFitResult()) + "* (1 - " + StringUtils::toStr(getNegativePrior()) + ")";
       }
       file << plot;
@@ -1378,21 +1361,11 @@ namespace OpenMS::Math
         }
         else if (outlier_handling == "set_iqr_to_closest_valid")
         {
-          auto closest_lower = std::lower_bound(x_scores.begin(), x_scores.end(), q1 - 3 * iqr);
-          auto closest_upper = --std::upper_bound(x_scores.begin(), x_scores.end(), q3 + 3 * iqr);
-
-          for (auto it = x_scores.begin(); it != closest_lower; ++it)
-          {
-            nr_outliers++;
-            *it = *closest_lower;
-          }
-          auto it = closest_upper;
-          it++;
-          for (; it != x_scores.end(); ++it)
-          {
-            nr_outliers++;
-            *it = *closest_upper;
-          }
+          const auto closest_lower = std::lower_bound(x_scores.begin(), x_scores.end(), q1 - 3 * iqr);
+          const auto above_upper = std::upper_bound(x_scores.begin(), x_scores.end(), q3 + 3 * iqr);
+          nr_outliers = (closest_lower - x_scores.begin()) + (x_scores.end() - above_upper);
+          std::fill(x_scores.begin(), closest_lower, *closest_lower);
+          std::fill(above_upper, x_scores.end(), *std::prev(above_upper)); // (after the first fill, as before)
         }
         else //"ignore_extreme_percentiles"
         {
