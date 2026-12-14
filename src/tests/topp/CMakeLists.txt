@@ -3414,6 +3414,17 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
     -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
   set_tests_properties("TOPP_OpenNuXL_isobaric_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric")
 
+  # lfq:enabled: the MS1 intensity of the precursor on the PSMs (OpenNuXL_1_input.mzML with MS1 spectra added in which
+  # the precursors elute) and as a TSV column (structural checks, see above)
+  add_test("TOPP_OpenNuXL_lfq" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_lfq_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_lfq_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_lfq_output.tmp.tsv -NuXL:decoys "false" -lfq:enabled true -lfq:peak_width 10)
+  add_test("TOPP_OpenNuXL_lfq_quantification" ${CMAKE_COMMAND}
+    -DIDXML_FILE=${TESTS_TEMP_DIR}/OpenNuXL_lfq_output.tmp.idXML
+    -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_lfq_output.tmp.tsv
+    -DMIN_QUANTIFIED=15
+    -P ${DATA_DIR_TOPP}/OpenNuXL_lfq_test.cmake)
+  set_tests_properties("TOPP_OpenNuXL_lfq_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_lfq")
+
   # report:xl_fdr_groups on: the test data have no cross-link decoys, and a group without decoys would get q-value 0
   # for all its targets, so the cross-links keep one FDR (no NuXL:fdr_group in -out_xls)
   add_test("TOPP_OpenNuXL_9" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
