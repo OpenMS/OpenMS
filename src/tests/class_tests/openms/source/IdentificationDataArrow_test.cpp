@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // $Maintainer: Timo Sachsenberg $
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/IdentificationDataArrow.h>
 #include <arrow/api.h>
+#include <arrow/c/abi.h>
+#include <arrow/c/bridge.h>
 #include <arrow/io/file.h>
 #include <filesystem>
 #include <parquet/arrow/reader.h>
@@ -137,6 +140,26 @@ Arrow::PatchOptions expecting(const std::string& run, UInt64 revision)
 }
 std::optional<double> score(const ID::Run& run, ID::MatchId match, UInt32 index)
 { return run.getScore(match, run.getScoreId(index)); }
+/// Reads a stream to its end; @p status is the status of the last read.
+std::vector<std::shared_ptr<arrow::RecordBatch>> readAll(arrow::RecordBatchReader& reader, arrow::Status& status)
+{
+  std::vector<std::shared_ptr<arrow::RecordBatch>> batches;
+  std::shared_ptr<arrow::RecordBatch> batch;
+  while ((status = reader.ReadNext(&batch)).ok() && batch)
+    batches.push_back(batch);
+  return batches;
+}
+/// A bundle of the fixture whose runs have generic metadata entries (lists) with different descriptors, so that
+/// the descriptor indices of run B differ from those of a table of the whole dataset.
+std::string storedFixture(Fixture& fixture)
+{
+  fixture.data.getRun("A").transformMatches([](ID::MatchData& match) { match.setMetaValue("labels", StringList {"x", "y"}); });
+  fixture.data.getRun("B").transformMatches([](ID::MatchData& match) { match.setMetaValue("counts", IntList {1, 2}); });
+  std::string path;
+  NEW_TMP_FILE(path)
+  IdentificationDataFile::store(path, fixture.data);
+  return path;
+}
 } // namespace
 
 START_TEST(IdentificationDataArrow, "$Id$")
@@ -212,6 +235,143 @@ START_SECTION((static std::shared_ptr<arrow::Table> matchTable(const Identificat
   TEST_TRUE(table->schema()->metadata()->Contains("openms:revisions"))
   projection.score_ids = {2};
   TEST_EXCEPTION(Exception::InvalidValue, Arrow::matchTable(fixture.data, projection))
+}
+END_SECTION
+
+START_SECTION((static std::shared_ptr<arrow::RecordBatchReader> matchStream(const std::string&, const IdentificationDataFile::ScanOptions&)))
+{
+  Fixture fixture;
+  const auto path = storedFixture(fixture);
+  IdentificationDataFile::ScanOptions options;
+  options.buffering.batch_rows = 2;
+  const auto stream = Arrow::matchStream(path, options);
+  arrow::Status status;
+  const auto batches = readAll(*stream, status);
+  TEST_TRUE(status.ok())
+  // Batches of at most two rows, within a run.
+  TEST_EQUAL(batches.size(), 6)
+  for (const auto& batch : batches)
+    TEST_TRUE(batch->num_rows() <= 2)
+  // The table of the dataset: the same columns, values and schema metadata, apart from the revisions. The
+  // metadata column of run B refers to the descriptors of the stream, not to those of its run in the bundle.
+  const auto streamed = arrow::Table::FromRecordBatches(stream->schema(), batches).ValueOrDie();
+  const auto table = Arrow::matchTable(fixture.data);
+  TEST_TRUE(streamed->schema()->Equals(*table->schema(), false))
+  for (int i = 0; i < table->num_columns(); ++i)
+    TEST_TRUE(streamed->column(i)->Equals(*table->column(i)))
+  for (const auto* key : {"openms:score_definitions", "openms:metadata_descriptors", "openms:metadata_columns", "openms:primary_score"})
+    TEST_EQUAL(stream->schema()->metadata()->Get(key).ValueOrDie(), table->schema()->metadata()->Get(key).ValueOrDie())
+  TEST_EQUAL(stream->schema()->metadata()->Contains("openms:revisions"), false)
+
+  // Projected columns of selected runs: run_uuid lists the selected runs.
+  options.runs = {"B"};
+  options.projection.molecule = options.projection.evidence = options.projection.annotations = options.projection.metadata = false;
+  options.projection.all_scores = false;
+  options.projection.score_ids = {1};
+  const auto projected = Arrow::matchStream(path, options)->ToTable().ValueOrDie();
+  TEST_TRUE(projected->schema()->field_names() == (std::vector<std::string> {"match_id", "query_id", "score_q_value", "run_uuid"}))
+  TEST_TRUE(keys(*projected->column(3)) == std::vector<std::string>(3, fixture.run("B").getUuid()))
+  const auto ids = std::static_pointer_cast<arrow::UInt64Array>(projected->column(0)->chunk(0));
+  for (Size i = 0; i < 3; ++i)
+    TEST_EQUAL(ids->Value(i), fixture.b[i].value)
+  const auto& uuids = static_cast<const arrow::DictionaryArray&>(*projected->column(3)->chunk(0));
+  TEST_EQUAL(uuids.dictionary()->length(), 1)
+
+  // The manifest, the run selection and the projection are checked first.
+  options.runs = {"missing"};
+  TEST_EXCEPTION(Exception::InvalidValue, Arrow::matchStream(path, options))
+  options.runs.clear();
+  options.projection.score_ids = {2};
+  TEST_EXCEPTION(Exception::InvalidValue, Arrow::matchStream(path, options))
+  // A table error ends the stream with an error status.
+  options.projection.score_ids.clear();
+  const auto broken = Arrow::matchStream(path, options);
+  std::filesystem::remove(path + "/matches.parquet");
+  readAll(*broken, status);
+  TEST_EQUAL(status.ok(), false)
+  std::shared_ptr<arrow::RecordBatch> batch;
+  TEST_EQUAL(broken->ReadNext(&batch).ok(), false)
+  std::filesystem::remove_all(path);
+}
+END_SECTION
+
+START_SECTION((static void matchStream(const std::string&, const IdentificationDataFile::ScanOptions&, ::ArrowArrayStream*)))
+{
+  Fixture fixture;
+  const auto path = storedFixture(fixture);
+  ArrowArrayStream exported {};
+  Arrow::matchStream(path, IdentificationDataFile::ScanOptions {}, &exported);
+  const auto imported = arrow::ImportRecordBatchReader(&exported).ValueOrDie()->ToTable().ValueOrDie();
+  TEST_TRUE(imported->Equals(*Arrow::matchStream(path, IdentificationDataFile::ScanOptions {})->ToTable().ValueOrDie(), true))
+  TEST_EQUAL(imported->num_rows(), 9)
+  TEST_EXCEPTION(Exception::ConversionError, Arrow::matchStream(path, IdentificationDataFile::ScanOptions {}, nullptr))
+  std::filesystem::remove_all(path);
+}
+END_SECTION
+
+START_SECTION((static void filter(const std::string&, const std::string&, const arrow::Table&, IdentificationData::InferencePolicy)))
+{
+  Fixture fixture;
+  const auto path = storedFixture(fixture);
+  const auto a = fixture.run("A").getUuid(), b = fixture.run("B").getUuid();
+  std::string by_keys, by_predicate;
+  NEW_TMP_FILE(by_keys)
+  NEW_TMP_FILE(by_predicate)
+  // The subset of the listed matches is the subset that IdentificationDataFile::filter() writes for them.
+  Arrow::filter(path, by_keys, *patch({a, a, b}, {fixture.a[0], fixture.a[2], fixture.b[1]}), ID::InferencePolicy::DISCARD);
+  const std::map<std::string, std::set<UInt64>> listed {{a, {fixture.a[0].value, fixture.a[2].value}}, {b, {fixture.b[1].value}}};
+  IdentificationDataFile::filter(
+    path, by_predicate,
+    [&](const std::string& run, const IdentificationDataFile::MatchRecord& match) { return listed.contains(run) && listed.at(run).contains(match.match_id); },
+    ID::InferencePolicy::DISCARD);
+  ID subset, expected;
+  IdentificationDataFile::load(by_keys, subset);
+  IdentificationDataFile::load(by_predicate, expected);
+  TEST_TRUE(subset == expected)
+  TEST_EQUAL(subset.getRun("A").getNumberOfMatches(), 2)
+  TEST_EQUAL(subset.getRun("B").getNumberOfMatches(), 1)
+  TEST_EQUAL(subset.getRun("catalog").getNumberOfIdentifications(), 0)
+
+  // Keys from a stream of the bundle (dictionary-encoded run UUIDs, other columns ignored): every match.
+  std::filesystem::remove_all(by_keys);
+  Arrow::filter(path, by_keys, *Arrow::matchStream(path, {})->ToTable().ValueOrDie(), ID::InferencePolicy::PRESERVE);
+  ID all, original;
+  IdentificationDataFile::load(by_keys, all);
+  IdentificationDataFile::load(path, original);
+  TEST_TRUE(all == original)
+
+  // Invalid keys leave the destination unchanged.
+  std::filesystem::remove_all(by_keys);
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(path, by_keys, *patch({"missing"}, {fixture.a[0]}), ID::InferencePolicy::DISCARD))
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(path, by_keys, *patch({a}, {ID::MatchId {999}}), ID::InferencePolicy::DISCARD))
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(path, by_keys, *patch({a, a}, {fixture.a[0], fixture.a[0]}), ID::InferencePolicy::DISCARD))
+  const auto unkeyed = arrow::Table::Make(arrow::schema({arrow::field("match_id", arrow::uint64())}), {numbers<arrow::UInt64Builder, UInt64>({UInt64 {1}})});
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(path, by_keys, *unkeyed, ID::InferencePolicy::DISCARD))
+  TEST_EQUAL(std::filesystem::exists(by_keys), false)
+  std::filesystem::remove_all(path);
+  std::filesystem::remove_all(by_predicate);
+}
+END_SECTION
+
+START_SECTION((static void filter(const std::string&, const std::string&, ::ArrowArrayStream*, IdentificationData::InferencePolicy, bool, const IdentificationDataFile::Options&)))
+{
+  Fixture fixture;
+  const auto path = storedFixture(fixture);
+  std::string output;
+  NEW_TMP_FILE(output)
+  // Empty queries stay with keep_empty_queries.
+  ArrowArrayStream keys {};
+  TEST_TRUE(arrow::ExportRecordBatchReader(std::make_shared<arrow::TableBatchReader>(patch({fixture.run("B").getUuid()}, {fixture.b[0]})), &keys).ok())
+  Arrow::filter(path, output, &keys, ID::InferencePolicy::DISCARD, true, {});
+  TEST_TRUE(keys.release == nullptr) // consumed
+  ID subset;
+  IdentificationDataFile::load(output, subset);
+  TEST_EQUAL(subset.getRun("B").getNumberOfMatches(), 1)
+  TEST_EQUAL(subset.getRun("B").getNumberOfIdentifications(), 3)
+  TEST_EQUAL(subset.getRun("A").getNumberOfIdentifications(), 3)
+  TEST_EXCEPTION(Exception::ConversionError, Arrow::filter(path, output, &keys, ID::InferencePolicy::DISCARD, true, {}))
+  std::filesystem::remove_all(path);
+  std::filesystem::remove_all(output);
 }
 END_SECTION
 

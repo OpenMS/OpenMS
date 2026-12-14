@@ -520,6 +520,8 @@ public:
     /// Payloads are owned by value so importers can transfer decoded records without copying.
     QueryId importIdentification(SourceId source, QueryId id, Observation observation);
     MatchId importMatch(QueryId query, MatchId id, MatchData data, const std::vector<std::optional<double>>& scores = {});
+    /// Throws Exception::InvalidValue if @p data with @p scores cannot be a candidate of this run, as importMatch() checks it.
+    void checkMatch(const MatchData& data, const std::vector<std::optional<double>>& scores) const;
     /// Restore persisted UUID and counters; counters must exceed every live ID.
     void restoreIdentity(const std::string& uuid, UInt64 next_query, UInt64 next_match);
     /// Reserve IDs appearing only in retained inference provenance.

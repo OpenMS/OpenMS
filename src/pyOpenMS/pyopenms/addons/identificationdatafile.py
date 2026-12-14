@@ -1,4 +1,4 @@
-"""IdentificationDataFile addon: a flat PSM table from a native identification bundle."""
+"""IdentificationDataFile addon: the matches of a native identification bundle as Arrow data, and subsets by keys."""
 from __future__ import annotations
 
 import json
@@ -155,3 +155,86 @@ def psm_table(path, runs=None):
     for name in score_columns:
         columns[name] = matches[name]
     return pa.table(columns)
+
+
+def _zerocopy():
+    try:
+        import pyopenms._arrow_zerocopy as zerocopy
+    except ImportError as error:  # pragma: no cover - part of every build with Arrow
+        raise ImportError("pyopenms._arrow_zerocopy is not available; Arrow support is required") from error
+    return zerocopy
+
+
+@addon("IdentificationDataFile", "match_stream")
+@staticmethod
+def match_stream(path, options=None):
+    """
+    The matches of a native identification bundle as a ``pyarrow.RecordBatchReader``, read batch by batch.
+
+    The batches have the columns of :meth:`IdentificationData.to_arrow` (``match_id``, ``query_id``, the
+    molecule, ``sequence_evidence``, ``peak_annotations``, ``metadata``, the ``meta_<name>`` and
+    ``score_<name>`` columns and ``run_uuid``), without loading the bundle. ``options.projection`` selects
+    columns (the keys always stay), ``options.runs`` selects runs (all if empty), and
+    ``options.buffering.batch_rows`` / ``batch_bytes`` limit the size of a batch. The schema metadata is that
+    of ``to_arrow()`` without ``openms:revisions``.
+
+    The reader is an Arrow stream: pass it to DuckDB, polars or ``pyarrow.dataset`` for queries, or call
+    ``read_all()`` for a table. Select matches there and write them to a new bundle with
+    :meth:`filter_by_keys`.
+
+    Parameters
+    ----------
+    path : str
+        Directory of the bundle.
+    options : IdentificationDataFile.ScanOptions, optional
+
+    Returns
+    -------
+    pyarrow.RecordBatchReader
+
+    Raises
+    ------
+    RuntimeError
+        For an invalid manifest, run selection or projection. An invalid table raises
+        ``pyarrow.ArrowInvalid`` when it is read.
+    """
+    from pyopenms import IdentificationDataFile
+
+    return _zerocopy().identification_data_file_match_stream(str(path), options if options is not None else IdentificationDataFile.ScanOptions())
+
+
+@addon("IdentificationDataFile", "filter_by_keys")
+@staticmethod
+def filter_by_keys(input, output, keys, inference_policy, keep_empty_queries=False, options=None):
+    """
+    Write the subset of a native identification bundle with the matches listed in ``keys``.
+
+    ``keys`` has the columns ``run_uuid`` and ``match_id``, e.g. rows of :meth:`match_stream` selected by a
+    query engine; other columns are ignored. As :meth:`filter`, queries keep their selected match only if it
+    is kept, queries without kept matches are dropped unless ``keep_empty_queries``, and inference results are
+    kept or dropped as ``inference_policy`` says.
+
+    Parameters
+    ----------
+    input, output : str
+        Directories of the bundle and of the subset.
+    keys : pyarrow.Table, pandas.DataFrame or any object with ``__arrow_c_stream__``
+    inference_policy : IdentificationData.InferencePolicy
+    keep_empty_queries : bool, optional
+    options : IdentificationDataFile.Options, optional
+
+    Raises
+    ------
+    ValueError
+        If a key names an unknown run or match, or appears more than once. The destination is unchanged then.
+    """
+    from pyopenms import IdentificationDataFile
+
+    module = type(keys).__module__ or ""
+    if module.split(".")[0] == "pandas":
+        import pyarrow as pa
+
+        keys = pa.Table.from_pandas(keys, preserve_index=False)
+    _zerocopy().identification_data_file_filter_by_keys(
+        str(input), str(output), keys, inference_policy, bool(keep_empty_queries),
+        options if options is not None else IdentificationDataFile.Options())

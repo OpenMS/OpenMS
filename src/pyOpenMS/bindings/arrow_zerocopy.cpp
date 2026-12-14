@@ -55,6 +55,30 @@ static nb::object to_pyarrow(Export&& export_stream)
         reinterpret_cast<std::uintptr_t>(stream.get())).attr("read_all")();
 }
 
+// A pyarrow.RecordBatchReader that reads the exported stream batch by batch.
+template <typename Export>
+static nb::object to_pyarrow_reader(Export&& export_stream)
+{
+    const auto pa = nb::module_::import_("pyarrow");
+    auto stream = [&] {
+        nb::gil_scoped_release release;
+        return export_stream();
+    }();
+    const auto reader_type = pa.attr("RecordBatchReader");
+    if (nb::hasattr(reader_type, "from_stream")) {
+        const nb::capsule capsule(stream.get(), stream_capsule_name, [](void* ptr) noexcept {
+            ArrowTableStream::destroy(static_cast<ArrowArrayStream*>(ptr));
+        });
+        stream.release();
+        const auto producer = nb::module_::import_("types").attr("SimpleNamespace")();
+        producer.attr("__arrow_c_stream__") = nb::cpp_function(
+            [capsule](nb::object) { return capsule; }, nb::arg("requested_schema") = nb::none());
+        return reader_type.attr("from_stream")(producer);
+    }
+    // Older PyArrow versions: the import moves the stream out of its storage, which is freed here.
+    return reader_type.attr("_import_from_c")(reinterpret_cast<std::uintptr_t>(stream.get()));
+}
+
 template <typename Import>
 static bool from_pyarrow(const nb::object& pa_table, Import&& import_stream)
 {
@@ -438,4 +462,44 @@ NB_MODULE(_arrow_zerocopy, m) {
         nb::arg("data"), nb::arg("patch"), nb::arg("add_scores"), nb::arg("expected_revisions"),
         "Apply a patch of match scores and target/decoy states (IdentificationDataArrow::applyPatch()); "
         "all edits or none. Raises ValueError for an invalid patch.");
+
+    m.def("identification_data_file_match_stream",
+        [](const std::string& path, nb::object options_obj) -> nb::object
+        {
+            const auto options = nb::cast<OpenMS::IdentificationDataFile::ScanOptions>(options_obj);
+            return to_pyarrow_reader([&] {
+                auto stream = ArrowTableStream::allocate();
+                OpenMS::IdentificationDataArrow::matchStream(path, options, stream.get());
+                return stream;
+            });
+        },
+        nb::arg("path"), nb::arg("options"),
+        "The matches of a native bundle as a pyarrow.RecordBatchReader (IdentificationDataArrow::matchStream()).");
+
+    m.def("identification_data_file_filter_by_keys",
+        [](const std::string& input, const std::string& output, nb::object keys, nb::object policy_obj, bool keep_empty_queries,
+           nb::object options_obj)
+        {
+            const auto policy = nb::cast<OpenMS::IdentificationData::InferencePolicy>(policy_obj);
+            const auto options = nb::cast<OpenMS::IdentificationDataFile::Options>(options_obj);
+            if (!nb::hasattr(keys, "__arrow_c_stream__"))
+                throw nb::type_error("Keys must provide the Arrow stream interface (__arrow_c_stream__), e.g. a pyarrow.Table");
+            const nb::object capsule = keys.attr("__arrow_c_stream__")();
+            auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), stream_capsule_name));
+            if (!stream) throw nb::python_error();
+            try
+            {
+                // libOpenMS consumes the stream; the capsule then only frees the struct.
+                nb::gil_scoped_release release;
+                OpenMS::IdentificationDataArrow::filter(input, output, stream, policy, keep_empty_queries, options);
+            }
+            catch (const OpenMS::Exception::InvalidParameter& e)
+            {
+                throw nb::value_error(e.what());
+            }
+        },
+        nb::arg("input"), nb::arg("output"), nb::arg("keys"), nb::arg("inference_policy"), nb::arg("keep_empty_queries"),
+        nb::arg("options"),
+        "Write the subset of a native bundle with the matches of a table of run_uuid/match_id keys "
+        "(IdentificationDataArrow::filter()). Raises ValueError for an unknown or repeated key.");
 }

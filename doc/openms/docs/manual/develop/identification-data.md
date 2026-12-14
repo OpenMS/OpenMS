@@ -139,8 +139,26 @@ into a temporary dataset and leave the destination unchanged on failure.
 Besides owning load and store, the API offers projected streaming scans (`scan`), single-run loading
 (`loadRun`), descriptor inspection (`inspect`) and streaming subset export into a new bundle
 (`filter`), which keeps IDs and either preserves or discards inference results. `Options::threads`
-enables a private Arrow thread pool per operation; the default is serial. `FileHandler` passes the
-threads of the calling tool (`-threads`), as for the XML formats.
+enables a private Arrow thread pool per operation; the default is serial. `load` also reads up to that
+many runs concurrently, each with its own readers. `FileHandler` passes the threads of the calling tool
+(`-threads`), as for the XML formats.
+
+`IdentificationDataFile::Writer` writes a bundle record by record, so a search engine or a converter
+does not need to hold the dataset in memory: `beginRun()` with a run that holds the settings, sources,
+databases, score definitions and database sequences but no identifications, then `add(query, matches)`
+with the records of `scan()`, `endRun()`, and finally `close()`, which publishes the bundle. Records are
+checked as they are added (`Run::checkMatch()`), duplicate IDs at the end of the run, and the manifest
+before publishing; a writer that is destroyed before `close()` or that rejected a record leaves the
+destination unchanged. The typed metadata columns are chosen from the first row group of records,
+which the writer buffers for this; later frequent names that the first records lack stay in the generic
+list. In Python the writer is a context manager:
+
+```python
+with oms.IdentificationDataFile.Writer("out.idparquet", data.getScoreDefinitions()) as writer:
+    writer.beginRun(shell)
+    for query, matches in records:
+        writer.add(query, matches)
+```
 
 `.idparquet` is the native format only. The `FileHandler` overloads for the established classes
 import and export through `IdentificationDataAdapter` (below), so every tool that reads or writes
@@ -182,6 +200,29 @@ frame["score_rescored"] = model.predict(frame)
 data.apply_patch(frame[["run_uuid", "match_id", "score_rescored"]],
                  add_scores=[oms.IdentificationData.ScoreDefinition(name="rescored")],
                  expected_revisions=revisions)
+```
+
+`matchStream(path, ScanOptions)` reads the same table from a bundle without loading it: an
+`arrow::RecordBatchReader` (or an exported Arrow C stream) over `matches.parquet` that yields batches
+of at most `batch_rows` matches of the selected runs, with the projected columns. The descriptor
+indices of the `metadata` column are mapped from the dictionary of their run to one dictionary for the
+stream; `openms:revisions` is missing, since stored runs have no revision. The manifest is checked
+first, the tables as they are read (schema, owning run, ID ranges, primary score; the matches are not
+checked against their queries as `scan` does), and an error ends the stream. `filter(input, output,
+keys, ...)` writes the subset of a bundle with the matches listed in a table of `run_uuid` and
+`match_id` keys, like `IdentificationDataFile::filter` with a predicate; unknown and repeated keys are
+rejected before anything is published. Together they let a query engine select matches of a bundle
+that does not fit in memory. In pyOpenMS, `IdentificationDataFile.match_stream(path, options=None)`
+returns a `pyarrow.RecordBatchReader` and `IdentificationDataFile.filter_by_keys(input, output, keys,
+inference_policy, keep_empty_queries=False, options=None)` takes any Arrow table or stream:
+
+```python
+import duckdb
+
+matches = oms.IdentificationDataFile.match_stream("search.idparquet")
+keys = duckdb.sql("SELECT run_uuid, match_id FROM matches WHERE score_q_value <= 0.01").arrow()
+oms.IdentificationDataFile.filter_by_keys("search.idparquet", "filtered.idparquet", keys,
+                                          oms.IdentificationData.InferencePolicy.DISCARD)
 ```
 
 ## Feature and consensus maps

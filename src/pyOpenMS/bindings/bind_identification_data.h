@@ -800,6 +800,28 @@ inline void bind(nb::module_& m)
       nb::arg("input"), nb::arg("output"), nb::arg("keep"), nb::arg("inference_policy"), nb::arg("keep_empty_queries") = false,
       nb::arg("options") = File::Options {});
 
+  // --- IdentificationDataFile.Writer ---
+  nb::class_<File::Writer>(file, "Writer",
+                           "Write a native bundle record by record: beginRun(run) with a run without identifications, add(query, "
+                           "matches) per query (the records of scan()), endRun(), close(). Used in a with statement, a normal exit "
+                           "closes and publishes the bundle; after an exception nothing is published.")
+    .def(nb::init<const std::string&, const std::vector<ID::ScoreDefinition>&, const File::Options&>(), nb::arg("path"), nb::arg("scores"),
+         nb::arg("options") = File::Options {})
+    .def("beginRun", &File::Writer::beginRun, nb::arg("run"), nb::call_guard<nb::gil_scoped_release>())
+    .def("add", &File::Writer::add, nb::arg("query"), nb::arg("matches") = std::vector<File::MatchRecord> {},
+         nb::call_guard<nb::gil_scoped_release>())
+    .def("endRun", &File::Writer::endRun, nb::call_guard<nb::gil_scoped_release>())
+    .def("addInferenceResult", &File::Writer::addInferenceResult, nb::arg("result"), nb::call_guard<nb::gil_scoped_release>())
+    .def("close", &File::Writer::close, nb::call_guard<nb::gil_scoped_release>())
+    .def("__enter__", [](nb::handle self) { return nb::borrow(self); })
+    .def(
+      "__exit__",
+      [](File::Writer& self, nb::handle type, nb::handle, nb::handle) {
+        if (type.is_none()) self.close();
+        return false;
+      },
+      nb::arg("type").none(), nb::arg("value").none(), nb::arg("traceback").none());
+
   // --- IdentificationDataAdapter ---
   auto adapter = valueClass<Adapter>(m, "IdentificationDataAdapter");
   nb::enum_<Adapter::LossPolicy>(adapter, "LossPolicy").value("REJECT", Adapter::LossPolicy::REJECT).value("ALLOW", Adapter::LossPolicy::ALLOW);

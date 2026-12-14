@@ -1132,6 +1132,11 @@ bool TableReader::next()
   }
   return true;
 }
+bool TableReader::nextBatch()
+{
+  if (batch_) row_ = batch_->num_rows() - 1;
+  return next();
+}
 void TableReader::bindColumns_()
 {
   // Resolve projections and struct fields once per batch, not once per field of every PSM.
