@@ -989,11 +989,10 @@ START_SECTION(([EXTRA] Writer: records of scan() written run by run give the sto
       }
   TEST_EQUAL(checked, 3)
   const auto withoutNaN = [](ID data) {
-    for (const auto* identifier : {"search-one", "empty-compounds"})
-      data.getRun(identifier).transformMatches([](ID::MatchData& match) {
-        match.removeMetaValue("nan");
-        match.removeMetaValue("double-list");
-      });
+    data.getRun("search-one").transformMatches([](ID::MatchData& match) {
+      match.removeMetaValue("nan");
+      match.removeMetaValue("double-list");
+    });
     return data;
   };
   TEST_TRUE(withoutNaN(loaded) == withoutNaN(fixture.data))

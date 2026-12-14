@@ -30,6 +30,20 @@ using OpenMS::ArrowTableStream;
 
 static constexpr char stream_capsule_name[] = "arrow_array_stream";
 
+// An object with the Arrow PyCapsule interface that hands out the exported stream, which the capsule then owns.
+template <typename Stream>
+static nb::object stream_producer(Stream& stream)
+{
+    const nb::capsule capsule(stream.get(), stream_capsule_name, [](void* ptr) noexcept {
+        ArrowTableStream::destroy(static_cast<ArrowArrayStream*>(ptr));
+    });
+    stream.release();
+    const auto producer = nb::module_::import_("types").attr("SimpleNamespace")();
+    producer.attr("__arrow_c_stream__") = nb::cpp_function(
+        [capsule](nb::object) { return capsule; }, nb::arg("requested_schema") = nb::none());
+    return producer;
+}
+
 template <typename Export>
 static nb::object to_pyarrow(Export&& export_stream)
 {
@@ -40,14 +54,7 @@ static nb::object to_pyarrow(Export&& export_stream)
     }();
 
     if (nb::hasattr(pa.attr("Table"), "__arrow_c_stream__")) {
-        const nb::capsule capsule(stream.get(), stream_capsule_name, [](void* ptr) noexcept {
-            ArrowTableStream::destroy(static_cast<ArrowArrayStream*>(ptr));
-        });
-        stream.release();
-        const auto producer = nb::module_::import_("types").attr("SimpleNamespace")();
-        producer.attr("__arrow_c_stream__") = nb::cpp_function(
-            [capsule](nb::object) { return capsule; }, nb::arg("requested_schema") = nb::none());
-        return pa.attr("table")(producer);
+        return pa.attr("table")(stream_producer(stream));
     }
 
     // Older PyArrow versions support the same C stream ABI but not PyCapsules.
@@ -66,17 +73,41 @@ static nb::object to_pyarrow_reader(Export&& export_stream)
     }();
     const auto reader_type = pa.attr("RecordBatchReader");
     if (nb::hasattr(reader_type, "from_stream")) {
-        const nb::capsule capsule(stream.get(), stream_capsule_name, [](void* ptr) noexcept {
-            ArrowTableStream::destroy(static_cast<ArrowArrayStream*>(ptr));
-        });
-        stream.release();
-        const auto producer = nb::module_::import_("types").attr("SimpleNamespace")();
-        producer.attr("__arrow_c_stream__") = nb::cpp_function(
-            [capsule](nb::object) { return capsule; }, nb::arg("requested_schema") = nb::none());
-        return reader_type.attr("from_stream")(producer);
+        return reader_type.attr("from_stream")(stream_producer(stream));
     }
     // Older PyArrow versions: the import moves the stream out of its storage, which is freed here.
     return reader_type.attr("_import_from_c")(reinterpret_cast<std::uintptr_t>(stream.get()));
+}
+
+// The Arrow C stream of an object with the Arrow PyCapsule interface (pyarrow tables and readers, pandas, polars, ...).
+// The capsule owns the struct; libOpenMS consumes the stream.
+struct ArrowStreamInput
+{
+    nb::object capsule;
+    ArrowArrayStream* stream;
+};
+static ArrowStreamInput arrow_stream_of(const nb::object& obj, const char* type_error)
+{
+    if (!nb::hasattr(obj, "__arrow_c_stream__")) throw nb::type_error(type_error);
+    nb::object capsule = obj.attr("__arrow_c_stream__")();
+    auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), stream_capsule_name));
+    if (!stream) throw nb::python_error();
+    return {std::move(capsule), stream};
+}
+
+// Runs a call into libOpenMS without the GIL; invalid input (Exception::InvalidParameter) raises ValueError.
+template <typename Call>
+static auto call_without_gil(Call&& call)
+{
+    try
+    {
+        nb::gil_scoped_release release;
+        return call();
+    }
+    catch (const OpenMS::Exception::InvalidParameter& e)
+    {
+        throw nb::value_error(e.what());
+    }
 }
 
 template <typename Import>
@@ -433,26 +464,11 @@ NB_MODULE(_arrow_zerocopy, m) {
            std::map<std::string, uint64_t> expected_revisions) -> nb::dict
         {
             auto& data = nb::cast<OpenMS::IdentificationData&>(data_obj);
-            // Any Arrow stream (Arrow PyCapsule interface): pyarrow tables and readers, pandas, polars, ...
-            if (!nb::hasattr(patch, "__arrow_c_stream__"))
-                throw nb::type_error("A patch must provide the Arrow stream interface (__arrow_c_stream__), e.g. a pyarrow.Table");
-            const nb::object capsule = patch.attr("__arrow_c_stream__")();
-            auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), stream_capsule_name));
-            if (!stream) throw nb::python_error();
+            const auto input = arrow_stream_of(patch, "A patch must provide the Arrow stream interface (__arrow_c_stream__), e.g. a pyarrow.Table");
             OpenMS::IdentificationDataArrow::PatchOptions options;
             options.add_scores = std::move(add_scores);
             options.expected_revisions.insert(expected_revisions.begin(), expected_revisions.end());
-            OpenMS::IdentificationDataArrow::PatchResult result;
-            try
-            {
-                // libOpenMS consumes the stream; the capsule then only frees the struct.
-                nb::gil_scoped_release release;
-                result = OpenMS::IdentificationDataArrow::applyPatch(data, stream, options);
-            }
-            catch (const OpenMS::Exception::InvalidParameter& e)
-            {
-                throw nb::value_error(e.what());
-            }
+            const auto result = call_without_gil([&] { return OpenMS::IdentificationDataArrow::applyPatch(data, input.stream, options); });
             nb::dict out;
             out["rows"] = result.rows;
             out["columns"] = result.columns;
@@ -482,21 +498,8 @@ NB_MODULE(_arrow_zerocopy, m) {
         {
             const auto policy = nb::cast<OpenMS::IdentificationData::InferencePolicy>(policy_obj);
             const auto options = nb::cast<OpenMS::IdentificationDataFile::Options>(options_obj);
-            if (!nb::hasattr(keys, "__arrow_c_stream__"))
-                throw nb::type_error("Keys must provide the Arrow stream interface (__arrow_c_stream__), e.g. a pyarrow.Table");
-            const nb::object capsule = keys.attr("__arrow_c_stream__")();
-            auto* stream = static_cast<ArrowArrayStream*>(PyCapsule_GetPointer(capsule.ptr(), stream_capsule_name));
-            if (!stream) throw nb::python_error();
-            try
-            {
-                // libOpenMS consumes the stream; the capsule then only frees the struct.
-                nb::gil_scoped_release release;
-                OpenMS::IdentificationDataArrow::filter(input, output, stream, policy, keep_empty_queries, options);
-            }
-            catch (const OpenMS::Exception::InvalidParameter& e)
-            {
-                throw nb::value_error(e.what());
-            }
+            const auto source = arrow_stream_of(keys, "Keys must provide the Arrow stream interface (__arrow_c_stream__), e.g. a pyarrow.Table");
+            call_without_gil([&] { OpenMS::IdentificationDataArrow::filter(input, output, source.stream, policy, keep_empty_queries, options); });
         },
         nb::arg("input"), nb::arg("output"), nb::arg("keys"), nb::arg("inference_policy"), nb::arg("keep_empty_queries"),
         nb::arg("options"),

@@ -66,6 +66,21 @@ inline std::shared_ptr<arrow::Schema> matchSchema(const std::vector<std::string>
   return arrow::schema(fields);
 }
 
+/// The schema metadata of a match table (IdentificationDataArrow::matchTable() and matchStream()), as JSON: score
+/// definitions, metadata descriptors, typed metadata columns, primary score and, if given, the run revisions.
+inline std::shared_ptr<arrow::KeyValueMetadata> matchTableMetadata(const Json& scores, const Json& descriptors, const Json& columns, const Json& primary,
+                                                                   const Json* revisions = nullptr)
+{
+  std::vector<std::string> keys {"openms:score_definitions", "openms:metadata_descriptors", "openms:metadata_columns", "openms:primary_score"};
+  std::vector<std::string> values {scores.dump(), descriptors.dump(), columns.dump(), primary.dump()};
+  if (revisions)
+  {
+    keys.emplace_back("openms:revisions");
+    values.push_back(revisions->dump());
+  }
+  return std::make_shared<arrow::KeyValueMetadata>(std::move(keys), std::move(values));
+}
+
 struct MatchView
 {
   UInt64 match_id, query_id;

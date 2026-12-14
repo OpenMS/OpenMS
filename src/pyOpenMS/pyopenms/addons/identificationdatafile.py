@@ -5,6 +5,7 @@ import json
 import os
 
 from . import addon
+from .identificationdata import _from_pandas, _zerocopy
 
 # Text of IdentificationData.TargetDecoy, by value (UNKNOWN, TARGET, DECOY, BOTH), as idXML writes it.
 _TARGET_DECOY = ["", "target", "decoy", "target+decoy"]
@@ -157,14 +158,6 @@ def psm_table(path, runs=None):
     return pa.table(columns)
 
 
-def _zerocopy():
-    try:
-        import pyopenms._arrow_zerocopy as zerocopy
-    except ImportError as error:  # pragma: no cover - part of every build with Arrow
-        raise ImportError("pyopenms._arrow_zerocopy is not available; Arrow support is required") from error
-    return zerocopy
-
-
 @addon("IdentificationDataFile", "match_stream")
 @staticmethod
 def match_stream(path, options=None):
@@ -230,11 +223,6 @@ def filter_by_keys(input, output, keys, inference_policy, keep_empty_queries=Fal
     """
     from pyopenms import IdentificationDataFile
 
-    module = type(keys).__module__ or ""
-    if module.split(".")[0] == "pandas":
-        import pyarrow as pa
-
-        keys = pa.Table.from_pandas(keys, preserve_index=False)
     _zerocopy().identification_data_file_filter_by_keys(
-        str(input), str(output), keys, inference_policy, bool(keep_empty_queries),
+        str(input), str(output), _from_pandas(keys, ("run_uuid", "match_id")), inference_policy, bool(keep_empty_queries),
         options if options is not None else IdentificationDataFile.Options())

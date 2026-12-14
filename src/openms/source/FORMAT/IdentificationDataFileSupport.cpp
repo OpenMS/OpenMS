@@ -197,8 +197,20 @@ Json Dictionary::toJson() const
 {
   Json out = Json::array();
   for (const auto& d : values_)
-    out.push_back({{"name", d.name}, {"type", d.type}, {"unit_type", d.unit_type}, {"unit", d.unit}});
+    out.push_back(toJson(d));
   return out;
+}
+Json Dictionary::toJson(const Descriptor& d)
+{ return {{"name", d.name}, {"type", d.type}, {"unit_type", d.unit_type}, {"unit", d.unit}}; }
+Dictionary::Descriptor Dictionary::parse(const Json& d)
+{
+  const auto type = integer<unsigned>(d.at("type"));
+  const auto unit_type = integer<unsigned>(d.at("unit_type"));
+  if (type >= DataValue::SIZE_OF_DATATYPE || unit_type > DataValue::OTHER) invalid("Unknown metadata type or unit ontology");
+  Descriptor desc {d.at("name").get<std::string>(), static_cast<DataValue::DataType>(type), static_cast<DataValue::UnitType>(unit_type),
+                   integer<Int32>(d.at("unit"))};
+  validateText(desc.name);
+  return desc;
 }
 void Dictionary::load(const Json& descriptors)
 {
@@ -207,14 +219,9 @@ void Dictionary::load(const Json& descriptors)
   values_.clear();
   for (const auto& d : descriptors)
   {
-    const auto type = integer<unsigned>(d.at("type"));
-    const auto unit_type = integer<unsigned>(d.at("unit_type"));
-    if (type >= DataValue::SIZE_OF_DATATYPE || unit_type > DataValue::OTHER) invalid("Unknown metadata type or unit ontology");
-    Descriptor desc {d.at("name").get<std::string>(), static_cast<DataValue::DataType>(type), static_cast<DataValue::UnitType>(unit_type),
-                     integer<Int32>(d.at("unit"))};
-    validateText(desc.name);
+    auto desc = parse(d);
     desc.registry_index = MetaInfoInterface::metaRegistry().registerName(desc.name);
-    Key key {desc.registry_index, type, unit_type, desc.unit};
+    Key key {desc.registry_index, desc.type, desc.unit_type, desc.unit};
     if (ids_.contains(key)) invalid("Duplicate metadata descriptor");
     if (values_.size() >= std::numeric_limits<UInt32>::max()) invalid("Too many metadata descriptors");
     ids_.emplace(std::move(key), static_cast<UInt32>(values_.size()));

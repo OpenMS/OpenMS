@@ -147,7 +147,7 @@ many runs concurrently, each with its own readers. `FileHandler` passes the thre
 does not need to hold the dataset in memory: `beginRun()` with a run that holds the settings, sources,
 databases, score definitions and database sequences but no identifications, then `add(query, matches)`
 with the records of `scan()`, `endRun()`, and finally `close()`, which publishes the bundle. Records are
-checked as they are added (`Run::checkMatch()`), duplicate IDs at the end of the run, and the manifest
+checked as they are added (`Run::checkIdentification()`, `Run::checkMatch()`), duplicate IDs at the end of the run, and the manifest
 before publishing; a writer that is destroyed before `close()` or that rejected a record leaves the
 destination unchanged. The typed metadata columns are chosen from the first row group of records,
 which the writer buffers for this; later frequent names that the first records lack stay in the generic
