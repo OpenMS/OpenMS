@@ -29,7 +29,8 @@ using namespace std;
   By default, groups must occur in every input file. Set @p min_required_replicates
   to retain groups observed in fewer files. Missing abundances are written as NA
   and missing feature indices as -1. Mass, retention time and coefficient of
-  variation use observed values only. CV is zero for singleton groups or zero mean.
+  variation use observed values only. CV is written as NA when fewer than two
+  abundances are observed or their mean is zero.
   With consensus input, each input file counts once and its observed abundances
   are averaged.
 **/
@@ -121,7 +122,7 @@ protected:
       {
         if (std::isfinite(abundance)) observed.push_back(abundance);
       }
-      cv = 0.0;
+      cv = std::numeric_limits<double>::quiet_NaN();
       if (observed.size() > 1)
       {
         const double mean = Math::mean(observed.begin(), observed.end());
@@ -151,7 +152,7 @@ protected:
     for (Size i = 0; i < consensus.size(); i++)
     {
       auto &tmp = consensus[i];
-      String line = to_string(i) + "\t" + to_string(tmp.avg_mass) + "\t" + to_string(tmp.avg_apex_rt) + "\t" + to_string(tmp.cv) + "\t";
+      String line = to_string(i) + "\t" + to_string(tmp.avg_mass) + "\t" + to_string(tmp.avg_apex_rt) + "\t" + (std::isfinite(tmp.cv) ? to_string(tmp.cv) : "NA") + "\t";
 
       for (auto &a : tmp.abundances)
       {
