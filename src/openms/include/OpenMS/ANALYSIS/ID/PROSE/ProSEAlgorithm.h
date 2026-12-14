@@ -1080,13 +1080,18 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * repeated peptidoform/charge/isotope hypotheses in later chunks are skipped
      * before add(). The per-chunk candidate cap still determines which distinct
      * hypotheses enter the pool; chunked and unchunked pools can therefore differ.
+     *
+     * The mean, SD and count describe every scored candidate. `best` and
+     * `second_best` only count the candidates that can be reported (those with
+     * fragment:min_matched_ions): a candidate that the minimum drops must not
+     * lend the reported best hit its margin (delta score) or its z-score.
      */
     struct OPENMS_DLLAPI CandidatePoolStats_ // exported: the class test calls zScore() (MSVC links nothing of a nested struct without it)
     {
       double sum = 0.0;         ///< sum of all candidate scores
       double sumsq = 0.0;       ///< sum of squared candidate scores
-      double best = 0.0;        ///< best candidate score (HyperScore is non-negative, so 0 doubles as "none seen")
-      double second_best = 0.0; ///< runner-up candidate score
+      double best = 0.0;        ///< best reportable candidate score (HyperScore is non-negative, so 0 doubles as "none seen")
+      double second_best = 0.0; ///< runner-up reportable candidate score
       Size count = 0;           ///< number of candidates scored
       /// Exact peptide/charge/isotope keys already scored in earlier database chunks.
       /// Empty in non-chunked searches; full keys resolve hash collisions by equality.
@@ -1094,11 +1099,15 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// OpenMP thread number that last scored this spectrum (its hits are freed on that thread: see search())
       int scoring_thread = 0;
 
-      /// Fold one freshly scored candidate into the summary.
-      void add(double score)
+      /// Fold one freshly scored candidate into the summary. A candidate that cannot be reported (@p reportable false:
+      /// fewer than fragment:min_matched_ions) counts in the pool's mean, SD and count, not in best and runner-up.
+      void add(double score, bool reportable = true)
       {
-        if (score > best) { second_best = best; best = score; }
-        else if (score > second_best) { second_best = score; }
+        if (reportable)
+        {
+          if (score > best) { second_best = best; best = score; }
+          else if (score > second_best) { second_best = score; }
+        }
         sum += score;
         sumsq += score * score;
         ++count;
@@ -1660,6 +1669,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     int scoring_max_charge_{2};            ///< Upper fragment charge bound (fragment:max_charge)
     bool mass_accuracy_score_{false};      ///< Resolved scoring:method: mass-accuracy weighted HyperScore
     double mass_error_sd_ppm_{7.0};        ///< Width of the mass-accuracy kernel in ppm (scoring:mass_error_sd)
+    /// fragment:min_matched_ions: the matched fragment ions a scored candidate needs (all ions of the scoring, in the
+    /// peaks left after peak selection, not only the matches of the fragment index; see fragmentIndexParameters_())
+    UInt min_matched_ions_{5};
 
     /// Fragment charges that score a candidate of the given precursor charge; also used by the calibration pass.
     int scoringMaxCharge_(int precursor_charge) const
@@ -2249,6 +2261,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// Helper: keeps the first @p n hits of each spectrum (the top n of the search engine score, in the order of
     /// postProcessHits_()); changes nothing if no spectrum has more.
     static void keepTopHits_(PeptideIdentificationList& peptide_ids, Size n);
+
+    /// Helper: sorts the hits of @p pid by their (new) score and puts Percolator's best hit first among those tied with
+    /// the first: one with Percolator scores, a scored one before one Percolator did not score (SVM score -100, q-value
+    /// and PEP 1, e.g. the loser of target-decoy competition), then the highest SVM score. The indices are those of
+    /// MS:1001492, MS:1001491 and MS:1001493 in the meta registry (looked up once by the caller: that takes a lock).
+    static void bestRescoredHitFirst_(PeptideIdentification& pid, UInt svm_index, UInt q_index, UInt pep_index);
 
     /// Helper: the PSM-level FDR of one search run, the last step of every search path. With
     /// 'rescore' on, rescores the PSMs with Percolator first (rescoreWithPercolator()). Then applies

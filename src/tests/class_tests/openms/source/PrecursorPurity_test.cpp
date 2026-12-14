@@ -240,6 +240,32 @@ END_SECTION
 
 
 
+START_SECTION(static bool isolationWindowHasSignal(const MSSpectrum& spec, const Precursor& precursor, double max_precursor_isotope_deviation))
+{
+  // a window of +-0.2 Th around its target (500.25), not around the selected ion (500.0); 10 ppm widen it by 0.005 Th
+  Precursor pre;
+  pre.setMZ(500.0);
+  pre.setMetaValue("isolation window target m/z", 500.25);
+  pre.setIsolationWindowLowerOffset(0.2);
+  pre.setIsolationWindowUpperOffset(0.2);
+  const auto spectrum = [](const std::vector<Peak1D>& peaks)
+  {
+    MSSpectrum s;
+    for (const Peak1D& peak : peaks) { s.push_back(peak); }
+    return s;
+  };
+  TEST_TRUE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.3, 10.0f}}), pre, 10.0))
+  TEST_FALSE(PrecursorPurity::isolationWindowHasSignal(spectrum({}), pre, 10.0))
+  // the selected ion itself lies outside the window
+  TEST_FALSE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.0, 10.0f}, {500.5, 10.0f}}), pre, 10.0))
+  // a peak without intensity is no signal
+  TEST_FALSE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.3, 0.0f}}), pre, 10.0))
+  // the fuzzy border: 0.003 Th beyond the strict window, inside at 10 ppm, outside at 1 ppm
+  TEST_TRUE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.453, 10.0f}}), pre, 10.0))
+  TEST_FALSE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.453, 10.0f}}), pre, 1.0))
+}
+END_SECTION
+
 START_SECTION(([EXTRA] computeSingleScanPrecursorPurities: only intensity inside an off-centre isolation window counts))
 {
   // The instrument isolated the second isotope (charge 2) in a +-0.2 Th window around it; the selected ion m/z is the

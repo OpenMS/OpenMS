@@ -1093,6 +1093,8 @@ namespace OpenMS
               ? HyperScore::computeMassAccuracy(pass_fragment, fragment_mass_tolerance_unit_ppm, spec, theo, mass_error_sd_ppm_, detail)
               : HyperScore::computeWithDetail(pass_fragment, fragment_mass_tolerance_unit_ppm, spec, theo, detail);
           }
+          // As the main loop: fragment:min_matched_ions over all scored ions
+          if (detail.matched_prefix_ions + detail.matched_suffix_ions < min_matched_ions_) continue;
 
           if (score > best_score)
           {

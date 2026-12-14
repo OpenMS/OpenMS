@@ -192,6 +192,21 @@ START_SECTION((std::shared_ptr<const arrow::KeyValueMetadata> qpxFileMetadata(co
   TEST_EQUAL(std::count(md4->keys().begin(), md4->keys().end(), std::string("identity_composite")), 1)
   TEST_STRING_EQUAL(md4->Get("primary_key").ValueOrDie(), "feature_id")
 
+  // The keys of the config (qpx_metadata) are added too; the exporter's own (extra) win for a key both have.
+  {
+    ParquetWriteConfig keyed;
+    keyed.qpx_metadata = {{"intensity_quantity", "reporter_signal_to_noise"}, {"scan_format", "scan"}};
+    auto md5 = ArrowIOHelpers::qpxFileMetadata("feature_file", keyed, {{"scan_format", "index"}});
+    TEST_NOT_EQUAL(md5, nullptr)
+    TEST_STRING_EQUAL(md5->Get("intensity_quantity").ValueOrDie(), "reporter_signal_to_noise")
+    TEST_STRING_EQUAL(md5->Get("scan_format").ValueOrDie(), "index")
+    TEST_EQUAL(std::count(md5->keys().begin(), md5->keys().end(), std::string("scan_format")), 1)
+    TEST_STRING_EQUAL(md5->Get("file_type").ValueOrDie(), "feature_file")
+    // a generated key of the config is checked as one of extra
+    keyed.qpx_metadata = {{"file_type", "pg_file"}};
+    TEST_EQUAL(ArrowIOHelpers::qpxFileMetadata("feature_file", keyed), nullptr)
+  }
+
   // Another generated key cannot change: the file_type of another view is an error, the same value is not.
   TEST_EQUAL(ArrowIOHelpers::qpxFileMetadata("feature_file", ParquetWriteConfig{}, {{"file_type", "run_file"}}), nullptr)
   TEST_NOT_EQUAL(ArrowIOHelpers::qpxFileMetadata("feature_file", ParquetWriteConfig{}, {{"file_type", "feature_file"}}), nullptr)

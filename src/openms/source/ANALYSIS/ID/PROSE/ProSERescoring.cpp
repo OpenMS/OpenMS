@@ -950,13 +950,17 @@ namespace OpenMS
       catch (...) { dropped = nullptr; }
     }
     std::vector<std::exception_ptr> errors(peptide_ids.size());
+    // (the index: looking the name up takes a lock on the registry, which the threads would contend for)
+    const UInt svm_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001492");
+    const UInt q_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001491");
+    const UInt pep_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001493");
 #pragma omp parallel for schedule(dynamic, 256) num_threads(trim_threads)
     for (SignedSize i = 0; i < static_cast<SignedSize>(peptide_ids.size()); ++i)
     {
       try
       {
         PeptideIdentification& pid = peptide_ids[i];
-        pid.sort();
+        bestRescoredHitFirst_(pid, svm_index, q_index, pep_index);
         std::vector<PeptideHit>& hits = pid.getHits();
         if (hits.size() > 1)
         {
@@ -1396,6 +1400,27 @@ namespace OpenMS
     }
     sw.stop();
     OPENMS_LOG_INFO << "[ProSE] rescore_reuse: " << deferred.size() << " file(s) rescored in " << sw.getClockTime() << " s" << std::endl;
+  }
+
+  // static
+  void ProSEAlgorithm::bestRescoredHitFirst_(PeptideIdentification& pid, UInt svm_index, UInt q_index, UInt pep_index)
+  {
+    // Of hits tied under the new score, Percolator's best one first: one with its scores (best_hit_only writes them to
+    // the best hit only), a scored one before an unscored one (SVM score -100, q-value and PEP 1: e.g. the loser of
+    // the target-decoy competition of its spectrum, which ties with its winner at q-value 1), then the highest SVM score
+    const auto rank = [&](const PeptideHit& h)
+    {
+      if (!h.metaValueExists(svm_index)) return std::make_pair(0, 0.0);
+      const double svm = h.getMetaValue(svm_index);
+      const bool unscored = svm == -100.0 && double(h.getMetaValue(q_index, 0.0)) == 1.0 && double(h.getMetaValue(pep_index, 0.0)) == 1.0;
+      return std::make_pair(unscored ? 1 : 2, svm);
+    };
+    pid.sort();
+    std::vector<PeptideHit>& hits = pid.getHits();
+    for (size_t j = 1; j < hits.size() && hits[j].getScore() == hits[0].getScore(); ++j)
+    {
+      if (rank(hits[j]) > rank(hits[0])) { std::swap(hits[0], hits[j]); }
+    }
   }
 
   // static

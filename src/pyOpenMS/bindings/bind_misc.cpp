@@ -6035,7 +6035,17 @@ ConsensusMap are needed.
         .def_rw("quant_index", &OpenMS::IsobaricSpectrumQuantifier::Result::quant_index,
             "The spectrum the reporter ions were read from (the MS2 or its MS3 spectrum); -1: none")
         .def_rw("intensities", &OpenMS::IsobaricSpectrumQuantifier::Result::intensities,
-            "Per channel, in the order of IsobaricQuantitationMethod.getChannelInformation(); empty unless QUANTIFIED")
+            "Per channel, in the order of IsobaricQuantitationMethod.getChannelInformation(), isotope-corrected, channels below min_reporter_intensity zero; empty unless QUANTIFIED")
+        .def_rw("uncorrected_intensities", &OpenMS::IsobaricSpectrumQuantifier::Result::uncorrected_intensities,
+            "Per channel: the extracted reporter intensities, before isotope correction and min_reporter_intensity; empty unless QUANTIFIED")
+        .def_rw("noise", &OpenMS::IsobaricSpectrumQuantifier::Result::noise,
+            "Per channel: the noise amplitude N at the reporter m/z; empty if the spectrum has no S/N")
+        .def_rw("baseline", &OpenMS::IsobaricSpectrumQuantifier::Result::baseline,
+            "Per channel: the baseline B at the reporter m/z (NaN without baseline array); empty if the spectrum has no S/N")
+        .def_rw("uncorrected_sn", &OpenMS::IsobaricSpectrumQuantifier::Result::uncorrected_sn,
+            "Per channel: the signal-to-noise ratio of the uncorrected intensities; empty if the spectrum has no S/N")
+        .def_rw("sn", &OpenMS::IsobaricSpectrumQuantifier::Result::sn,
+            "Per channel: the signal-to-noise ratio, isotope-corrected like intensities (by its own NNLS: not proportional to them), zero for channels below min_reporter_intensity; empty if the spectrum has no S/N")
         .def_rw("quant_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::quant_purity,
             "Precursor purity of the quantification spectrum; -1: unknown")
         .def_rw("id_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::id_purity,
@@ -6052,6 +6062,11 @@ ConsensusMap are needed.
         .def_rw("not_ms2", &OpenMS::IsobaricSpectrumQuantifier::Summary::not_ms2, "Spectra with status NOT_MS2")
         .def_rw("no_ms3", &OpenMS::IsobaricSpectrumQuantifier::Summary::no_ms3, "Spectra with status NO_MS3")
         .def_rw("scan_window_incomplete", &OpenMS::IsobaricSpectrumQuantifier::Summary::scan_window_incomplete, "Spectra with status SCAN_WINDOW_INCOMPLETE")
+        .def_rw("with_sn", &OpenMS::IsobaricSpectrumQuantifier::Summary::with_sn, "Spectra with status QUANTIFIED that have signal-to-noise ratios")
+        .def_rw("sn_no_noise_data", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_no_noise_data, "Quantified spectra without S/N: no usable noise arrays")
+        .def_rw("sn_outside_noise_grid", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_outside_noise_grid, "Quantified spectra without S/N: a reporter ion outside the m/z range of the sampled noise")
+        .def_rw("sn_nonpositive_noise", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_nonpositive_noise, "Quantified spectra without S/N: a noise of zero (or less) at a reporter ion")
+        .def_rw("sn_no_baseline", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_no_baseline, "Quantified spectra without S/N: no usable baseline array, with sn_subtract_baseline")
         .def_rw("channel_qc", &OpenMS::IsobaricSpectrumQuantifier::Summary::channel_qc,
             "Per channel: reporter ion statistics of the spectra passed (a copy: assign the whole list to change it)")
         ;
@@ -6085,6 +6100,15 @@ ConsensusMap are needed.
             "Logs the reporter ion statistics of summary (median m/z deviation per channel and ambiguous reporter ions)")
         .def_static("hasMS3", &OpenMS::IsobaricSpectrumQuantifier::hasMS3, "exp"_a,
             "Whether exp has MS3 spectra (and is thus quantified from them)")
+        .def_static("interpolateSampledNoise", [](const OpenMS::MSSpectrum& spec, const std::vector<double>& mzs) {
+                std::vector<double> noise, baseline;
+                const bool ok = OpenMS::IsobaricSpectrumQuantifier::interpolateSampledNoise(spec, mzs, noise, baseline);
+                return nb::make_tuple(ok, noise, baseline);
+            }, "spec"_a, "mzs"_a,
+            "Interpolates the noise sampled by the instrument (the spectrum meta values 'sampled noise m/z array', "
+            "'sampled noise intensity array' and 'sampled noise baseline array') at mzs. Returns (ok, noise, baseline): "
+            "linearly interpolated, NaN outside the sampled grid (baseline also without baseline array); ok is False "
+            "(and both lists empty) without usable noise arrays.")
         ;
 
 
