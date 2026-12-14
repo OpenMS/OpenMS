@@ -354,6 +354,28 @@ namespace OpenMS
     static void restrictSearchParameters(Param& param);
 
     /**
+     * @brief Checks that a class which passes its own parameters on to a FragmentIndex (e.g. ProSEAlgorithm) defines
+     * every FragmentIndex parameter in the same way.
+     *
+     * Such a class defines the parameters it shares with the FragmentIndex itself, under the same names (it reads most
+     * of them, too), and passes its values on (see Param::updateExisting()). A FragmentIndex parameter that the class
+     * lacks or defines differently would be set to the FragmentIndex default without notice, e.g. after a parameter
+     * was renamed in one of the two classes. Call this on the defaults of the class, once its parameters are defined
+     * (after restrictSearchParameters()): it depends on the code only, so a test that constructs the class finds
+     * every mismatch.
+     *
+     * Every FragmentIndex parameter except those in @p not_shared must exist in @p defaults with the same value type,
+     * the same valid strings (in any order) and the same bounds. Every name in @p not_shared must be a FragmentIndex
+     * parameter (so that the list does not outlive a parameter that was renamed or removed).
+     *
+     * @param[in] defaults Defaults of the class
+     * @param[in] not_shared FragmentIndex parameters that the class sets itself when it passes its parameters on
+     *                       (e.g. ProSEAlgorithm's own 'decoys', which differs from the FragmentIndex one)
+     * @throws Exception::IllegalArgument naming every parameter that does not match
+     */
+    static void checkSharedParameters(const Param& defaults, const std::vector<std::string>& not_shared);
+
+    /**
      * @brief Rejects search parameters whose combination searches nothing or cannot be searched.
      *
      * The single values are checked against the restrictions of the parameters (Param::checkDefaults()); this checks

@@ -207,24 +207,17 @@ inline std::vector<double> MultipleTesting::computeModelFDR(const std::vector<T>
 
   if (n == 0) return fdr;
 
-  auto is_nan_at = [&](std::size_t i) -> bool {
-    if constexpr (std::is_floating_point<T>::value) return std::isnan(data_in[i]);
-    else return false;
-  };
-
-  bool any_nan = false;
   if constexpr (std::is_floating_point<T>::value)
   {
-    for (std::size_t i = 0; i < n; ++i) { if (is_nan_at(i)) { any_nan = true; break; } }
-  }
-  if (any_nan)
-  {
-    return fdr; // propagate
+    if (std::any_of(data_in.begin(), data_in.end(), [](T v) { return std::isnan(v); }))
+    {
+      return fdr; // propagate
+    }
   }
 
   // argsort (stable)
   std::vector<std::size_t> order(n);
-  for (std::size_t i = 0; i < n; ++i) order[i] = i;
+  std::iota(order.begin(), order.end(), std::size_t{0});
   std::stable_sort(order.begin(), order.end(), [&](std::size_t i, std::size_t j)
                    {
                      return static_cast<D>(data_in[i]) < static_cast<D>(data_in[j]);
@@ -246,15 +239,10 @@ inline std::vector<double> MultipleTesting::computeModelFDR(const std::vector<T>
     cumsum[i] = acc;
   }
 
-  // populate fdr in original order
+  // populate fdr in original order (ranks cannot be NaN: NaN input returned early above)
   for (std::size_t i = 0; i < n; ++i)
   {
     const double r_d = ranks[i];
-    if (std::isnan(r_d))
-    {
-      fdr[order[i]] = std::numeric_limits<double>::quiet_NaN();
-      continue;
-    }
     const std::size_t r_idx = static_cast<std::size_t>(static_cast<Int64>(r_d) - 1);
     const double denom = r_d;
     const double numer = cumsum[std::min(r_idx, cumsum.size() - 1)];
@@ -279,27 +267,17 @@ inline std::vector<double> MultipleTesting::pEmp(const std::vector<T>& stat, con
   for (auto v : stat) statc.push_back(static_cast<D>(v));
   for (auto v : stat0) statc.push_back(static_cast<D>(v));
 
-  // v flags: True for stat, False for stat0
-  std::vector<char> v;
-  v.reserve(m + m0);
-  v.insert(v.end(), m, 1);
-  v.insert(v.end(), m0, 0);
-
   // argsort descending (stable)
   const std::size_t N = statc.size();
   std::vector<std::size_t> perm(N);
-  for (std::size_t i = 0; i < N; ++i) perm[i] = i;
+  std::iota(perm.begin(), perm.end(), std::size_t{0});
   std::stable_sort(perm.begin(), perm.end(), [&](std::size_t i, std::size_t j)
                    { return statc[i] > statc[j]; });
 
-  // apply permutation to v
-  std::vector<char> vperm(N);
-  for (std::size_t i = 0; i < N; ++i) vperm[i] = v[perm[i]];
-
-  // u: positions of True entries
+  // u: sorted positions of the entries of stat (= the first m entries of statc)
   std::vector<std::size_t> u;
-  for (std::size_t i = 0; i < N; ++i) if (vperm[i]) u.push_back(i);
-  if (u.size() != m) throw std::runtime_error("pemp: internal error, unexpected u size");
+  u.reserve(m);
+  for (std::size_t i = 0; i < N; ++i) if (perm[i] < m) u.push_back(i);
 
   std::vector<double> p(m);
   for (std::size_t i = 0; i < m; ++i)

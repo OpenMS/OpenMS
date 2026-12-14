@@ -57,9 +57,9 @@ namespace OpenMS
     /// destructor
     virtual ~DigestionEnzymeDB()
     {
-      for (ConstEnzymeIterator it = const_enzymes_.begin(); it != const_enzymes_.end(); ++it)
+      for (const DigestionEnzymeType* enzyme : const_enzymes_)
       {
-        delete *it;
+        delete enzyme;
       }
     }
     //@}
@@ -86,22 +86,24 @@ namespace OpenMS
     /// @throw Exception::IllegalArgument if enzyme regex  is unregistered.
     const DigestionEnzymeType* getEnzymeByRegEx(const std::string& cleavage_regex) const
     {
-      if (!hasRegEx(cleavage_regex))
+      auto pos = enzyme_regex_.find(cleavage_regex);
+      if (pos == enzyme_regex_.end())
       {
         // @TODO: why does this use a different exception than "getEnzyme"?
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                         std::string("Enzyme with regex " + cleavage_regex + " was not registered in Enzyme DB, register first!").c_str());
+                                         "Enzyme with regex " + cleavage_regex + " was not registered in Enzyme DB, register first!");
       }
-      return enzyme_regex_.at(cleavage_regex);
+      return pos->second;
     }
 
     /// returns all the enzyme names (does NOT include synonym names)
     void getAllNames(std::vector<std::string>& all_names) const
     {
       all_names.clear();
-      for (ConstEnzymeIterator it = const_enzymes_.begin(); it != const_enzymes_.end(); ++it)
+      all_names.reserve(const_enzymes_.size());
+      for (const DigestionEnzymeType* enzyme : const_enzymes_)
       {
-        all_names.push_back((*it)->getName());
+        all_names.push_back(enzyme->getName());
       }
     }
     //@}
@@ -153,7 +155,7 @@ namespace OpenMS
     /// If an enzyme with the same name already exists, it is replaced.
     void addEnzyme_(const DigestionEnzymeType* enzyme)
     {
-      std::string name = enzyme->getName();
+      const std::string& name = enzyme->getName();
 
       // if an enzyme with the same name exists, remove the old one first
       // (compare names only: a synonym or lookup key of another enzyme must not remove that enzyme)
@@ -177,24 +179,20 @@ namespace OpenMS
 
       // add to internal storage
       const_enzymes_.insert(enzyme);
-      // add to internal indices (by name and its synonyms, as written ...
+      // add to internal indices: by name and its synonyms, as written and as lookup keys (see getEnzyme();
+      // a synonym never re-points an existing key) ...
       enzyme_names_[name] = enzyme;
-      for (const auto& syn : enzyme->getSynonyms())
-      {
-        enzyme_names_[syn] = enzyme;
-      }
-      // ... and as lookup keys, see getEnzyme(); a synonym never re-points an existing key)
       enzyme_keys_[lookupKey_(name)] = enzyme;
       for (const auto& syn : enzyme->getSynonyms())
       {
+        enzyme_names_[syn] = enzyme;
         enzyme_keys_.emplace(lookupKey_(syn), enzyme);
       }
       // ... and by regex
-      if (enzyme->getRegEx() != "")
+      if (!enzyme->getRegEx().empty())
       {
         enzyme_regex_[enzyme->getRegEx()] = enzyme;
       }
-      return;
     }
 
     /// Load enzymes from a list of data providers and add them to the database.

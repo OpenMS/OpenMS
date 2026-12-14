@@ -15,6 +15,7 @@
 #include <OpenMS/DATASTRUCTURES/Param.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
 #include <type_traits>
 #include <iterator>
@@ -1307,6 +1308,58 @@ START_SECTION((void setDefaults(const Param& defaults, const std::string& prefix
 
 END_SECTION
 
+START_SECTION(([EXTRA] void setDefaults(...) copies value, description, tags and restrictions of new entries))
+{
+  Param defaults;
+  defaults.setValue("s", "b", "a string", {"advanced", "input file"});
+  defaults.setValidStrings("s", {"a", "b"});
+  defaults.setValue("i", 5, "an int", {"required"});
+  defaults.setMinInt("i", 1);
+  defaults.setMaxInt("i", 9);
+  defaults.setValue("d", 0.5, "a double");
+  defaults.setMinFloat("d", 0.0);
+  defaults.setMaxFloat("d", 1.0);
+
+  Param p;
+  p.setValue("pre:s", "a", "own"); // existing string entry: keeps value and description, takes the valid strings
+  p.setDefaults(defaults, "pre");
+
+  TEST_EQUAL(p.getValue("pre:s"), "a")
+  TEST_EQUAL(p.getDescription("pre:s"), "own")
+  TEST_EQUAL(p.hasTag("pre:s", "advanced"), false)
+  TEST_EQUAL(StringUtils::concatenate(p.getEntry("pre:s").valid_strings, ","), "a,b")
+
+  const Param::ParamEntry& i = p.getEntry("pre:i");
+  TEST_EQUAL(i.value, 5)
+  TEST_EQUAL(i.description, "an int")
+  TEST_EQUAL(p.hasTag("pre:i", "required"), true)
+  TEST_EQUAL(i.min_int, 1)
+  TEST_EQUAL(i.max_int, 9)
+
+  const Param::ParamEntry& d = p.getEntry("pre:d");
+  TEST_REAL_SIMILAR(double(d.value), 0.5)
+  TEST_REAL_SIMILAR(d.min_float, 0.0)
+  TEST_REAL_SIMILAR(d.max_float, 1.0)
+  TEST_EQUAL(p.size(), 3)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] void insert(const std::string& prefix, const Param& param) with param == *this))
+{
+  // inserting a Param into itself iterated over the nodes it was appending to (undefined behaviour)
+  Param p;
+  for (int k = 0; k < 50; ++k)
+  {
+    p.setValue("a:b" + std::to_string(k % 7) + ":e" + std::to_string(k), k, "d");
+  }
+  const Param original(p);
+  p.insert("x:", p);
+  TEST_EQUAL(p.size(), 2 * original.size())
+  TEST_EQUAL(p.copy("x:", true) == original, true)
+  TEST_EQUAL(p.getValue("x:a:b3:e10"), 10)
+}
+END_SECTION
+
 const char* a1 ="executable";
 const char* a2 ="-a";
 const char* a3 ="av";
@@ -1573,6 +1626,46 @@ START_SECTION((void merge(const Param& toMerge)))
   TEST_EQUAL(p1.getSectionDescription("algorithm"),expected_2.getSectionDescription("algorithm"))
   TEST_EQUAL(p1.getSectionDescription("algorithm:superimposer"),expected_2.getSectionDescription("algorithm:superimposer"))
   TEST_EQUAL(p1.getSectionDescription("reference"),expected_2.getSectionDescription("reference"))
+}
+END_SECTION
+
+START_SECTION((void updateExisting(const Param& source)))
+{
+  Param target;
+  target.setValue("report:top_hits", 1, "target description", {"advanced"});
+  target.setMinInt("report:top_hits", 1);
+  target.setValue("decoys", "false", "target decoys");
+  target.setValidStrings("decoys", {"true", "false"});
+  target.setValue("only_in_target", 5.0, "kept");
+
+  Param source;
+  source.setValue("report:top_hits", 4, "source description");
+  source.setValue("decoys", "auto"); // not one of the target's valid strings: taken all the same (not checked here)
+  source.setValue("only_in_source", "x");
+  // same name without the sections as 'report:top_hits': update() would take these values, updateExisting() must not
+  source.setValue("rescoring:top_hits", 2);
+  source.setValue("chimeric:top_hits", 3);
+
+  target.updateExisting(source);
+
+  // values of the parameters with the same full name are taken
+  TEST_EQUAL(static_cast<int>(target.getValue("report:top_hits")), 4)
+  TEST_EQUAL(target.getValue("decoys").toString(), "auto")
+  // parameters only in the target keep their value, those only in the source are not added
+  TEST_REAL_SIMILAR(static_cast<double>(target.getValue("only_in_target")), 5.0)
+  TEST_FALSE(target.exists("only_in_source"))
+  TEST_FALSE(target.exists("rescoring:top_hits"))
+  TEST_FALSE(target.exists("chimeric:top_hits"))
+  // description, tags and restrictions of the target are kept
+  TEST_EQUAL(target.getDescription("report:top_hits"), "target description")
+  TEST_TRUE(target.hasTag("report:top_hits", "advanced"))
+  TEST_EQUAL(target.getEntry("report:top_hits").min_int, 1)
+  TEST_EQUAL(target.getValidStrings("decoys").size(), 2)
+
+  // an empty source changes nothing
+  Param unchanged = target;
+  target.updateExisting(Param());
+  TEST_EQUAL(target, unchanged)
 }
 END_SECTION
 

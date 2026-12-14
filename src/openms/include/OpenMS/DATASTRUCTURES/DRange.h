@@ -83,10 +83,7 @@ public:
     }
 
     /// Copy constructor
-    DRange(const DRange& range) :
-      Base(range)
-    {
-    }
+    DRange(const DRange&) = default;
 
     /// Move constructor
     DRange(DRange&&) noexcept = default;
@@ -98,22 +95,17 @@ public:
     }
 
     /// Convenient constructor for DRange<2>
-    DRange(CoordinateType minx, CoordinateType miny, CoordinateType maxx, CoordinateType maxy)
+    DRange(CoordinateType minx, CoordinateType miny, CoordinateType maxx, CoordinateType maxy) :
+      Base(PositionType(minx, miny), PositionType(maxx, maxy))
     {
       static_assert(D == 2);
-      min_[0] = minx;
-      min_[1] = miny;
-      max_[0] = maxx;
-      max_[1] = maxy;
-      Base::normalize_();
     }
 
     /// Assignment operator
-    DRange& operator=(const DRange& rhs)
-    {
-      Base::operator=(rhs);
-      return *this;
-    }
+    DRange& operator=(const DRange&) = default;
+
+    /// Move assignment operator
+    DRange& operator=(DRange&&) noexcept = default;
 
     /// Assignment operator for the base class
     DRange& operator=(const Base& rhs)
@@ -123,9 +115,7 @@ public:
     }
 
     /// Destructor
-    ~DRange()
-    {
-    }
+    ~DRange() = default;
 
     //@}
 
@@ -163,15 +153,7 @@ public:
     ///@brief 2D-version of encloses for convenience only
     bool encloses(CoordinateType x, CoordinateType y) const
     {
-      if (x < min_[0]) return false;
-
-      if (x >= max_[0]) return false;
-
-      if (y < min_[1]) return false;
-
-      if (y >= max_[1]) return false;
-
-      return true;
+      return encloses(PositionType(x, y));
     }
 
     /// Returns the smallest range containing this range and @p other_range
@@ -191,7 +173,7 @@ public:
     /**
          @brief Checks how this range intersects with another @p range.
 
-         @param[in] range The max_ range.
+         @param[in] range The other range.
     */
     DRangeIntersection intersects(const DRange& range) const
     {
@@ -209,19 +191,10 @@ public:
         return Inside;
       }
       // => r.min_ is not inside this area
-      //check if any r.min_ >= max_ => Disjoint
+      // Disjoint if r starts at or after this range's max, or ends at or before its min, in any dimension
       for (Size i = 0; i != D; i++)
       {
-        if (range.min_[i] >= max_[i])
-        {
-          return Disjoint;
-        }
-      }
-      // => some coordinate of r.min_ has to be smaller than the one of min_
-      //check if all coords of r are smaller than the those of the range
-      for (Size i = 0; i != D; i++)
-      {
-        if (range.max_[i] <= min_[i])
+        if (range.min_[i] >= max_[i] || range.max_[i] <= min_[i])
         {
           return Disjoint;
         }
@@ -232,36 +205,12 @@ public:
     /**
          @brief Checks whether this range intersects with another @p range.
 
-         @param[in] range The max_ range.
+         @param[in] range The other range.
          @returns True if the areas intersect (i.e. they intersect or one contains the other).
     */
     bool isIntersected(const DRange& range) const
     {
-      //check if r.min_ is in this area
-      if (encloses(range.min_))
-      {
-        return true;
-      }
-
-      // => r.min_ is not inside this area
-      //check if any r.min_ >= max_ => Disjoint
-      for (Size i = 0; i != D; i++)
-      {
-        if (range.min_[i] >= max_[i])
-        {
-          return false;
-        }
-      }
-      // => some coordinate of r.min_ has to be smaller than the one of min_
-      //check if all coords of r are smaller than the those of the range
-      for (Size i = 0; i != D; i++)
-      {
-        if (range.max_[i] <= min_[i])
-        {
-          return false;
-        }
-      }
-      return true;
+      return intersects(range) != Disjoint;
     }
 
     /**
@@ -285,7 +234,7 @@ public:
 
       for (UInt i = 0; i != D; ++i)
       {
-        Internal::DIntervalBase<1>::CoordinateType extra = (max_[i] - min_[i]) / 2.0 * (factor - 1);
+        CoordinateType extra = (max_[i] - min_[i]) / 2.0 * (factor - 1);
         min_[i] -= extra;
         max_[i] += extra;
       }
@@ -322,10 +271,10 @@ public:
       typename Base::PositionType extend_by {};
       for (UInt i = 0; i != D; ++i)
       {
-        // invalid range --> reduce to single center point
-        if (max_[i] - min_[i] < min_span[i])
+        const CoordinateType span = max_[i] - min_[i];
+        if (span < min_span[i])
         {
-          extend_by[i] = min_span[i] - (max_[i] - min_[i]); // add whatever is missing to get to min_span
+          extend_by[i] = min_span[i] - span; // add whatever is missing to get to min_span
         }
       }
       extend(extend_by);

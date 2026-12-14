@@ -22,6 +22,7 @@
 #include <limits>
 
 #include <memory>
+#include <unordered_map>
 
 namespace OpenMS
 {
@@ -71,10 +72,6 @@ namespace OpenMS
   class OPENMS_DLLAPI OnDiscMSExperiment :
     public IMSExperimentRandomAccess
   {
-
-  typedef ChromatogramPeak ChromatogramPeakT;
-  typedef Peak1D PeakT;
-
 public:
 
     /**
@@ -140,9 +137,7 @@ public:
     */
     bool isSortedByRT() const override
     {
-      if (!meta_ms_experiment_) return false;
-
-      return meta_ms_experiment_->isSorted(false);
+      return meta_ms_experiment_ && meta_ms_experiment_->isSorted(false);
     }
 
     /// get the total number of spectra available
@@ -271,7 +266,7 @@ public:
 private:
 
     /// Private Assignment operator -> we cannot copy file streams in IndexedMzMLHandler
-    OnDiscMSExperiment& operator=(const OnDiscMSExperiment& /* source */);
+    OnDiscMSExperiment& operator=(const OnDiscMSExperiment& /* source */) = delete;
 
     void loadMetaData_(const std::string& filename);
 

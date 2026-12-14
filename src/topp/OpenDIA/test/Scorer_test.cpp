@@ -98,7 +98,7 @@ int main()
 
     // The transposed (vectorised) forward pass is bit-identical to the plain one.
     bool same = true;
-    for (const auto& [d, hid, emb] : std::vector<std::tuple<std::size_t, std::size_t, std::size_t>>{{5, 7, 3}, {45, 64, 16}, {3, 300, 5}})
+    for (const auto& [d, hid, emb] : std::vector<std::tuple<std::size_t, std::size_t, std::size_t>>{{5, 7, 3}, {45, 64, 16}, {49, 33, 17}, {3, 300, 5}})
     {
       WhitenedNetwork big(d, hid, emb, 17 + d);
       std::vector<float> x(d);
@@ -112,6 +112,29 @@ int main()
       }
     }
     check(same, "transposed forward pass bit-identical");
+
+    // Pairing straddles the positive/negative split and leaves an odd final row. Compare both paths
+    // to scalar embeddings, and reduce multiple gradient chunks in serial and with three workers.
+    for (std::size_t hidden : {64, 80, 65})
+    {
+      WhitenedNetwork m(49, hidden, 16, 51);
+      std::vector<float> input(101 * 49);
+      for (float& x : input) x = nd(rng);
+      std::vector<const float*> p, n;
+      std::vector<double> hp(33 * m.outputs()), hn(68 * m.outputs());
+      for (std::size_t r = 0; r < 101; ++r)
+      {
+        const auto* x = input.data() + r * 49;
+        (r < 33 ? p : n).push_back(x);
+        m.embed(x, r < 33 ? hp.data() + r * m.outputs() : hn.data() + (r - 33) * m.outputs());
+      }
+      double expected = 0.0;
+      WhitenedNetwork::readout(hp, hn, m.outputs(), 1e-2, expected);
+      std::vector<double> serial, parallel;
+      check(m.objective(p, n, 1e-2, nullptr, 1) == expected, "paired validation and scalar objective differ");
+      check(m.objective(p, n, 1e-2, &serial, 1) == expected, "paired training and scalar objective differ");
+      check(m.objective(p, n, 1e-2, &parallel, 3) == expected && serial == parallel, "gradient chunk reuse changed the result");
+    }
 
     // The readout (decoy covariance) does not depend on the thread count, also above the parallel threshold.
     {
@@ -220,7 +243,8 @@ int main()
     const auto a = CrossFitScorer::run(in, o);
     o.threads = 4;
     const auto b = CrossFitScorer::run(in, o);
-    check(a.score == b.score && a.q_value == b.q_value, "run independent of thread count");
+    check(a.score == b.score && a.q_value == b.q_value && a.raw_score == b.raw_score && a.linear == b.linear && a.log == b.log,
+          "run independent of thread count");
     std::size_t real = 0, passing = 0, false_hits = 0;
     for (std::size_t r = 0; r < in.rows(); ++r)
     {
@@ -234,6 +258,32 @@ int main()
     std::cerr << "synthetic: real " << real << " passing " << passing << " false " << false_hits << '\n';
     check(passing > real * 8 / 10, "finds most true windows at q <= 0.01");
     check(false_hits <= passing / 50 + 2, "false share at q <= 0.01 near the nominal level");
+  }
+
+  // 5b. The compact fit table preserves selection order and multiplicity. A repeated seed and a second
+  // window with identical features and the same split key must produce exactly the same fit.
+  {
+    std::vector<bool> truth;
+    auto in = synthetic(1200, 3, 3.0, 21, truth);
+    const auto count = in.seeds.size();
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      const auto seed = in.seeds[i]; // the first window of this precursor
+      auto* features = in.features.data() + seed.row * in.dimension;
+      std::copy_n(features, in.dimension, features + in.dimension);
+      in.seeds.push_back(seed);
+    }
+    for (std::size_t r = 0; r < in.rows(); ++r) in.features[r * in.dimension + 3] = 4.0f; // constant column
+    CrossFitScorer::Options o;
+    o.self_q.clear();
+    o.max_epochs = 1;
+    o.steps_per_epoch = 2;
+    o.hidden = 33;
+    o.embed = 17;
+    const auto a = CrossFitScorer::run(in, o);
+    for (std::size_t i = count; i < in.seeds.size(); ++i) ++in.seeds[i].row;
+    const auto b = CrossFitScorer::run(in, o);
+    check(a.raw_score == b.raw_score && a.linear == b.linear && a.log == b.log, "repeated seeds keep their weight");
   }
 
   // 5c. tailCompetition with most decoy scores tied (tree-model scores). pooledPairedTDC rejects the

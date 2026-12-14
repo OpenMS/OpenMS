@@ -43,15 +43,16 @@ namespace OpenMS
         std::vector<float> predictions(prepared.peptides.size(), 0.0f);
         model_.forEachBatch(prepared.groups, batch_size_, [&](const size_t* indices, size_t n)
         {
+            const std::vector<size_t> rows = runs.rows(indices, n, batch_size_);
             std::vector<OpenMS::AASequence> chunk_peptides;
-            chunk_peptides.reserve(n);
-            for (size_t j = 0; j < n; ++j)
+            chunk_peptides.reserve(rows.size());
+            for (const size_t i : rows)
             {
-                chunk_peptides.push_back(prepared.peptides[indices[j]]);
+                chunk_peptides.push_back(prepared.peptides[i]);
             }
             ML::PeptDeepInputBatch batch = ML::PeptDeepInputBuilder::buildPeptideBatch(chunk_peptides, prepared.config);
             auto output_tensors = runs.run(batch);
-            const float* floatarr = ML::Internal::scalarOutputs(output_tensors.front(), n);
+            const float* floatarr = ML::Internal::scalarOutputs(output_tensors.front(), rows.size());
             for (size_t j = 0; j < n; ++j)
             {
                 predictions[indices[j]] = floatarr[j];
