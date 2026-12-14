@@ -6063,6 +6063,10 @@ ConsensusMap are needed.
         .def_rw("no_ms3", &OpenMS::IsobaricSpectrumQuantifier::Summary::no_ms3, "Spectra with status NO_MS3")
         .def_rw("scan_window_incomplete", &OpenMS::IsobaricSpectrumQuantifier::Summary::scan_window_incomplete, "Spectra with status SCAN_WINDOW_INCOMPLETE")
         .def_rw("with_sn", &OpenMS::IsobaricSpectrumQuantifier::Summary::with_sn, "Spectra with status QUANTIFIED that have signal-to-noise ratios")
+        .def_rw("sn_no_noise_data", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_no_noise_data, "Quantified spectra without S/N: no usable noise arrays")
+        .def_rw("sn_outside_noise_grid", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_outside_noise_grid, "Quantified spectra without S/N: a reporter ion outside the m/z range of the sampled noise")
+        .def_rw("sn_nonpositive_noise", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_nonpositive_noise, "Quantified spectra without S/N: a noise of zero (or less) at a reporter ion")
+        .def_rw("sn_no_baseline", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_no_baseline, "Quantified spectra without S/N: no usable baseline array, with sn_subtract_baseline")
         .def_rw("channel_qc", &OpenMS::IsobaricSpectrumQuantifier::Summary::channel_qc,
             "Per channel: reporter ion statistics of the spectra passed (a copy: assign the whole list to change it)")
         ;

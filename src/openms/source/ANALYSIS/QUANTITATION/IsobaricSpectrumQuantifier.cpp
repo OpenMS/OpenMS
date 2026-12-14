@@ -368,6 +368,9 @@ namespace OpenMS
       channel.mz_deltas.assign(results.size(), std::numeric_limits<double>::quiet_NaN());
     }
 
+    // why quantified spectra have no S/N (see Summary)
+    Size sn_no_noise_data = 0, sn_outside_noise_grid = 0, sn_nonpositive_noise = 0, sn_no_baseline = 0;
+
     #pragma omp parallel for
     for (SignedSize i = 0; i < static_cast<SignedSize>(results.size()); ++i)
     {
@@ -410,11 +413,33 @@ namespace OpenMS
 
       // signal-to-noise ratios from the noise sampled by the instrument: for all channels, or for none
       std::vector<double> noise, baseline;
-      if (interpolateSampledNoise(exp[quant_index], reporter_mzs, noise, baseline))
+      if (!interpolateSampledNoise(exp[quant_index], reporter_mzs, noise, baseline))
       {
-        const bool valid = std::all_of(noise.begin(), noise.end(), [](double n) { return std::isfinite(n) && n > 0.0; })
-                           && (!sn_subtract_baseline_ || allFinite(baseline));
-        if (valid)
+        #pragma omp atomic
+        ++sn_no_noise_data;
+      }
+      else
+      {
+        // the noise is NaN exactly for the reporter ions outside the grid (the arrays are finite)
+        const bool outside_grid = !allFinite(noise);
+        const bool nonpositive_noise = !outside_grid && std::any_of(noise.begin(), noise.end(), [](double n) { return n <= 0.0; });
+        const bool no_baseline = !outside_grid && !nonpositive_noise && sn_subtract_baseline_ && !allFinite(baseline);
+        if (outside_grid)
+        {
+          #pragma omp atomic
+          ++sn_outside_noise_grid;
+        }
+        else if (nonpositive_noise)
+        {
+          #pragma omp atomic
+          ++sn_nonpositive_noise;
+        }
+        else if (no_baseline)
+        {
+          #pragma omp atomic
+          ++sn_no_baseline;
+        }
+        else
         {
           result.uncorrected_sn.resize(n_channels);
           for (Size channel = 0; channel < n_channels; ++channel)
@@ -470,6 +495,10 @@ namespace OpenMS
           case Status::SCAN_WINDOW_INCOMPLETE: ++summary->scan_window_incomplete; break;
         }
       }
+      summary->sn_no_noise_data += sn_no_noise_data;
+      summary->sn_outside_noise_grid += sn_outside_noise_grid;
+      summary->sn_nonpositive_noise += sn_nonpositive_noise;
+      summary->sn_no_baseline += sn_no_baseline;
       summary->channel_qc = std::move(qc);
     }
   }

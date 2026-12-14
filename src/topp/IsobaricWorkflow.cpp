@@ -1013,26 +1013,38 @@ protected:
 
       IsobaricSpectrumQuantifier::Summary quant_summary;
       std::vector<IsobaricSpectrumQuantifier::Result> quants = quantifier.quantify(exp, ms2_indices, &quant_summary);
+      // why spectra have no S/N, e.g. "3 without noise arrays, 2 with a reporter ion outside the sampled noise"
+      std::string sn_missing_reasons;
+      for (const auto& [count, reason] : std::vector<std::pair<Size, std::string>>{
+             {quant_summary.sn_no_noise_data, "without usable noise arrays"},
+             {quant_summary.sn_outside_noise_grid, "with a reporter ion outside the m/z range of the sampled noise"},
+             {quant_summary.sn_nonpositive_noise, "with a noise of zero at a reporter ion"},
+             {quant_summary.sn_no_baseline, "without a baseline array (see 'quantification:sn_subtract_baseline')"}})
+      {
+        if (count == 0) continue;
+        sn_missing_reasons += (sn_missing_reasons.empty() ? "" : ", ") + std::to_string(count) + " " + reason;
+      }
       if (use_sn)
       {
         if (quant_summary.quantified > 0 && quant_summary.with_sn == 0)
         {
           throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
             "'quantification:quant_value' is 'sn', but no reporter scan of " + mz_file + " has the noise sampled by the instrument"
-            " (or it does not cover all reporter ions). Convert Thermo .raw files with noise arrays (ThermoRawFileParser '-N',"
-            " FileConverter '-RawToMzML:include_noise'), or pass the .raw file itself.");
+            " at all reporter ions (" + sn_missing_reasons + "). Convert Thermo .raw files with noise arrays"
+            " (ThermoRawFileParser '-N', FileConverter '-RawToMzML:include_noise'), or pass the .raw file itself.");
         }
         if (const Size without_sn = quant_summary.quantified - quant_summary.with_sn; without_sn > 0)
         {
           OPENMS_LOG_WARN << "Warning: " << without_sn << " of " << quant_summary.quantified << " quantified spectra of " << mz_file
-                          << " have no signal-to-noise ratios (no usable noise arrays). They are not quantified; their"
+                          << " have no signal-to-noise ratios (" << sn_missing_reasons << "). They are not quantified; their"
                              " identifications are kept as unassigned ones." << std::endl;
         }
       }
       else if (!out_tsv.empty())
       {
         OPENMS_LOG_INFO << quant_summary.with_sn << " of " << quant_summary.quantified << " quantified spectra of " << mz_file
-                        << " have signal-to-noise ratios." << std::endl;
+                        << " have signal-to-noise ratios"
+                        << (sn_missing_reasons.empty() ? std::string() : " (without: " + sn_missing_reasons + ")") << "." << std::endl;
       }
 
       Size zero_sn_spectra = 0; // with S/N, but zero in every channel

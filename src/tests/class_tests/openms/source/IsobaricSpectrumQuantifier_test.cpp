@@ -759,18 +759,24 @@ START_SECTION(([EXTRA] signal-to-noise ratios from the noise sampled by the inst
   }
 
   // no S/N at all (never a partial one, never noise zero): without noise arrays, with a reporter m/z outside the
-  // grid, with zero noise at a reporter; the intensities are quantified all the same
+  // grid, with zero noise at a reporter, without a baseline array (subtracted by default); the intensities are
+  // quantified all the same, and the summary counts each reason
   {
     MSExperiment exp;
     exp.addSpectrum(ms2("scan=1", 1.0, REPORTERS, &tmt6));
     exp.addSpectrum(withNoise(ms2("scan=2", 2.0, REPORTERS, &tmt6), {100.0, 130.0}, {10.0, 40.0}, {1.0, 4.0}));
     exp.addSpectrum(withNoise(ms2("scan=3", 3.0, REPORTERS, &tmt6), NOISE_MZ, {0.0, 0.0, 0.0}));
+    exp.addSpectrum(withNoise(ms2("scan=4", 4.0, REPORTERS, &tmt6), NOISE_MZ, NOISE, {}));
     IsobaricSpectrumQuantifier q(tmt6);
     q.setParameters(withoutCorrection(q));
     IsobaricSpectrumQuantifier::Summary summary;
-    const auto results = q.quantify(exp, {0, 1, 2}, &summary);
-    TEST_EQUAL(summary.quantified, 3)
+    const auto results = q.quantify(exp, {0, 1, 2, 3}, &summary);
+    TEST_EQUAL(summary.quantified, 4)
     TEST_EQUAL(summary.with_sn, 0)
+    TEST_EQUAL(summary.sn_no_noise_data, 1)
+    TEST_EQUAL(summary.sn_outside_noise_grid, 1)
+    TEST_EQUAL(summary.sn_nonpositive_noise, 1)
+    TEST_EQUAL(summary.sn_no_baseline, 1)
     for (const auto& result : results)
     {
       TEST_TRUE(result.status == Status::QUANTIFIED)

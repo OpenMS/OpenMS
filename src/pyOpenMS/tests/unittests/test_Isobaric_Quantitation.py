@@ -159,6 +159,16 @@ class TestIsobaricSpectrumQuantifier(unittest.TestCase):
             self.assertAlmostEqual(res.uncorrected_sn[i], expected)
             self.assertAlmostEqual(res.sn[i], expected)
 
+        # without the noise arrays: quantified without S/N, and the summary says why
+        summary = pyopenms.IsobaricSpectrumQuantifier.Summary()
+        res = quantifier.quantify(exp, [1], summary)[0]
+        self.assertEqual(len(res.sn), 0)
+        self.assertEqual(summary.with_sn, 0)
+        self.assertEqual(summary.sn_no_noise_data, 1)
+        self.assertEqual(summary.sn_outside_noise_grid, 0)
+        self.assertEqual(summary.sn_nonpositive_noise, 0)
+        self.assertEqual(summary.sn_no_baseline, 0)
+
     def test_quantify_pairs(self):
         tmt = pyopenms.TMTSixPlexQuantitationMethod()
         quantifier = pyopenms.IsobaricSpectrumQuantifier(tmt)

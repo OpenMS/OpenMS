@@ -116,6 +116,13 @@ public:
       Size no_ms3 = 0;               ///< spectra with Status::NO_MS3
       Size scan_window_incomplete = 0; ///< spectra with Status::SCAN_WINDOW_INCOMPLETE
       Size with_sn = 0;              ///< spectra with Status::QUANTIFIED that have S/N values
+      /// @name Why spectra with Status::QUANTIFIED have no S/N (one reason each; they add up to quantified - with_sn)
+      /// @{
+      Size sn_no_noise_data = 0;      ///< no usable noise arrays (missing, of different lengths, or not finite)
+      Size sn_outside_noise_grid = 0; ///< a reporter ion outside the m/z range of the sampled noise
+      Size sn_nonpositive_noise = 0;  ///< a noise of zero (or less) at a reporter ion
+      Size sn_no_baseline = 0;        ///< no usable baseline array, with @p sn_subtract_baseline
+      /// @}
       /// per channel: the m/z deviation of the observed reporter ion from its theoretical m/z for each spectrum
       /// passed (NaN: none found or not quantified), and how often more than one peak was within @p reporter_mass_shift
       std::vector<ChannelQC> channel_qc;
