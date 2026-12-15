@@ -840,7 +840,8 @@ namespace OpenMS
       "the chunk-major path builds each chunk's fragment index once and queries all files "
       "against it before moving to the next chunk. Note that chunk_size bounds only the "
       "fragment-index memory: the chunk-major schedule holds ALL input files' preprocessed "
-      "MS2 spectra and retained candidates in memory, so budget for their sum as well, or split "
+      "MS2 spectra and retained candidates in memory. Allow about 24 bytes per retained candidate "
+      "(up to scoring:max_candidates_per_spectrum per spectrum), plus container overhead, or split "
       "very large cohorts across separate ProSE invocations.");
     defaults_.setMinInt("database:chunk_size", 0);
 

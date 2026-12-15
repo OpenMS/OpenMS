@@ -2225,6 +2225,8 @@ namespace OpenMS
   {
     // trimHits() breaks ties by peptide index. Expand that index into the sort key used by
     // sortPeptides_() and orderRunsByPosition() so ties are comparable across partitions.
+    // This also preserves the single-index preference for earlier FASTA entries
+    // (usually targets in an appended-decoy database) in otherwise exact ties.
     const auto better = [](const RankedPeptide& a, const RankedPeptide& b)
     {
       if (a.matches != b.matches) return a.matches > b.matches;
@@ -2236,13 +2238,16 @@ namespace OpenMS
     };
 
     const Size limit = index_.max_processed_hits_;
+    if (limit == 0) return;
     std::vector<uint32_t> lhs, rhs;
     for (const auto& hit : local.hits_)
     {
       RankedPeptide c{index_.fi_peptides_[hit.peptide_idx_], hit.num_matched_, hit.precursor_charge_, hit.isotope_error_};
       c.peptide.protein_idx += static_cast<UInt32>(offset_);
-      // No discarded candidate can re-enter: each chunk already has distinct hypotheses
-      // when deduplication is enabled, and the worst retained rank only improves.
+      // Local hits are ranked and the worst retained rank only improves. As in build(),
+      // equivalence to one index assumes peptide renderings distinguish different masses.
+      // For collisions across partitions the string fallback keeps the first retained
+      // occurrence, which need not be the lowest-mass occurrence in the full index.
       if (retained.size() == limit && !better(c, retained.back())) break;
       if (index_.deduplicate_)
       {

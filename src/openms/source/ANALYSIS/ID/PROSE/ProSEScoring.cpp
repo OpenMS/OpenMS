@@ -946,7 +946,20 @@ namespace OpenMS
       const std::vector<FASTAFile::FASTAEntry>* full_db,
       Size offset) const
   {
-    if (pool_stats.size() != annotated_hits.size())
+    if (full_db)
+    {
+      if (offset > full_db->size() || db.size() > full_db->size() - offset ||
+          (!db.empty() && (db.front().identifier != (*full_db)[offset].identifier ||
+                           db.back().identifier != (*full_db)[offset + db.size() - 1].identifier)))
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Protein partition does not match the full database");
+      }
+      if (offset == 0 && std::any_of(pool_stats.begin(), pool_stats.end(), [](const auto& stats) { return !stats.shortlist.empty(); }))
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "First protein partition requires empty candidate shortlists");
+      }
+    }
+    if (pool_stats.size() != annotated_hits.size() || pool_stats.size() != spectra.size())
     {
       throw Exception::InvalidSize(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, pool_stats.size(),
         "Candidate-pool statistics must hold one entry per spectrum.");
