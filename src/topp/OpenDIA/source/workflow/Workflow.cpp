@@ -1667,14 +1667,12 @@ namespace OpenMS::OpenDIA
         for (std::size_t k = 0; k < rp.size(); ++k) rp[k].isolation = isolation[k];
       }
       // Interference within the group: every window's partners share its isolation window, which lies in this group.
-      // Window and precursor order are those of the run restricted to the group, so the features are unchanged.
+      // Window and precursor order are those of the run restricted to the group, so the features are unchanged. With claim
+      // competition both feature sets come from one partner search.
       const auto t_i = std::chrono::steady_clock::now();
-      const auto group_interference = InterferenceResolver::compute(rp, gw, cal.ms2_tolerance_ppm,
-                                                                    2.0 * options_.grid_half_width_s / InterferenceResolver::BINS, group_threads,
-                                                                    nullptr, cal.has_im ? 2.0 * cal.im_tolerance : 0.0);
-      for (std::size_t j = 0; j < members.size(); ++j)
-        for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
-          interference[members[j] * InterferenceResolver::FEATURES + k] = group_interference[j * InterferenceResolver::FEATURES + k];
+      const double rt_bin_seconds = 2.0 * options_.grid_half_width_s / InterferenceResolver::BINS;
+      const double im_link_width = cal.has_im ? 2.0 * cal.im_tolerance : 0.0;
+      std::vector<float> group_interference, group_claims;
       if (claims_on)
       {
         std::vector<double> gr(members.size()), go(members.size());
@@ -1686,13 +1684,19 @@ namespace OpenMS::OpenDIA
           gf[j] = window_family[members[j]];
         }
         const InterferenceResolver::ClaimFilter cf{&gr, &go, &gf};
-        const auto group_claims = InterferenceResolver::compute(rp, gw, cal.ms2_tolerance_ppm,
-                                                                2.0 * options_.grid_half_width_s / InterferenceResolver::BINS, group_threads,
-                                                                nullptr, cal.has_im ? 2.0 * cal.im_tolerance : 0.0, &cf);
+        group_interference = InterferenceResolver::computeWithClaims(rp, gw, cal.ms2_tolerance_ppm, rt_bin_seconds, group_threads, nullptr,
+                                                                     im_link_width, cf, group_claims);
         for (std::size_t j = 0; j < members.size(); ++j)
           for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
             claim_block[members[j] * InterferenceResolver::FEATURES + k] = group_claims[j * InterferenceResolver::FEATURES + k];
       }
+      else
+      {
+        group_interference = InterferenceResolver::compute(rp, gw, cal.ms2_tolerance_ppm, rt_bin_seconds, group_threads, nullptr, im_link_width);
+      }
+      for (std::size_t j = 0; j < members.size(); ++j)
+        for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
+          interference[members[j] * InterferenceResolver::FEATURES + k] = group_interference[j * InterferenceResolver::FEATURES + k];
       st.interference_s = seconds(t_i);
     };
     {

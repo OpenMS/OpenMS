@@ -95,6 +95,8 @@ namespace OpenMS::OpenDIA
       std::size_t links = 0;                 ///< Directed links with at least one shared fragment.
       std::size_t used_links = 0;            ///< After keeping the nearest claimant window per precursor.
       std::size_t windows_with_claimant = 0;
+      std::size_t entries_scanned = 0;       ///< Fragment index entries visited by the partner search (search cost).
+      std::size_t entries_accepted = 0;      ///< Visited entries that passed the window tests (other precursor, RT, 1/K0).
     };
 
     /**
@@ -115,6 +117,20 @@ namespace OpenMS::OpenDIA
     static std::vector<float> compute(const std::vector<Precursor>& precursors, const std::vector<Window>& windows,
                                       double fragment_tolerance_ppm, double rt_bin_seconds, int threads = 1, Statistics* stats = nullptr,
                                       double im_link_width = 0.0, const ClaimFilter* claims = nullptr);
+
+    /**
+      @brief The features without and with a claimant filter from one partner search.
+
+      Equal to compute(..., nullptr) and compute(..., &claims) called one after the other, at about the cost of one call:
+      both need the same partner windows, and the filter only drops some of them.
+      @param[in] claims Claimant filter for the second feature set.
+      @param[out] claim_features windows.size() x FEATURES, row-major: the features with the filter.
+      @return windows.size() x FEATURES, row-major: the features without the filter. stats describe this set.
+      @throws std::invalid_argument As compute().
+    */
+    static std::vector<float> computeWithClaims(const std::vector<Precursor>& precursors, const std::vector<Window>& windows,
+                                                double fragment_tolerance_ppm, double rt_bin_seconds, int threads, Statistics* stats,
+                                                double im_link_width, const ClaimFilter& claims, std::vector<float>& claim_features);
 
     /// Claim-competition feature names (the same four quantities with the claimant filter), in output order.
     static const std::array<const char*, FEATURES>& claimFeatureNames();

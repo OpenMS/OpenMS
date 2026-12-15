@@ -110,15 +110,444 @@ namespace OpenMS::OpenDIA
       return dot / std::sqrt(xs * ls + 1e-12);
     }
 
+    /// What a claimant window contributes, copied in group order (by rt_start) so that the claimants of a window, which
+    /// all overlap it in RT, are read from a few nearby megabytes instead of the whole run's window and precursor arrays.
+    struct Packed
+    {
+      std::array<double, Resolver::BINS + 1> cumulative;  ///< Cumulative summed profile.
+      std::array<double, K> core_area;
+      std::array<double, K> library;                      ///< Library intensities of the window's precursor.
+      SortedFragments fragments;                          ///< Fragments of the window's precursor, sorted by m/z.
+      double rt_apex;
+    };
+
     struct Claim
     {
-      std::uint32_t precursor;
-      double distance;
-      std::uint32_t window;
       std::uint32_t pos;  ///< Position of the claimant window in the isolation group (index into the packed data).
       std::array<std::int8_t, K> a_to_b;
       std::array<std::int8_t, K> b_to_a;
     };
+
+    /// Partner windows of one claimant precursor of a: the nearest window (ties by window index) and their count.
+    struct Candidate
+    {
+      std::uint32_t precursor;
+      std::uint32_t window;
+      double distance;
+      std::uint32_t pos;
+      std::uint32_t windows;  ///< Distinct partner windows of this precursor.
+    };
+
+    /**
+      Partner windows of a, reduced on the fly to the nearest window per claimant precursor (ties by window index),
+      which is what sorting all partner windows by (precursor, distance, window) and taking each precursor's first
+      gave. slot[local precursor] holds the index into `best` (-1 none).
+    */
+    struct Reduction
+    {
+      std::vector<Candidate> best;
+      std::vector<std::int32_t> slot;
+
+      void add(std::uint32_t local_precursor, const Candidate& cand)
+      {
+        if (slot[local_precursor] < 0)
+        {
+          slot[local_precursor] = static_cast<std::int32_t>(best.size());
+          best.push_back(cand);
+          return;
+        }
+        Candidate& b = best[static_cast<std::size_t>(slot[local_precursor])];
+        ++b.windows;
+        if (cand.distance < b.distance || (cand.distance == b.distance && cand.window < b.window))
+        {
+          b.window = cand.window;
+          b.distance = cand.distance;
+          b.pos = cand.pos;
+        }
+      }
+
+      void clear(const std::vector<std::uint32_t>& local_pid)
+      {
+        for (const auto& b : best) slot[local_pid[b.pos]] = -1;
+        best.clear();
+      }
+    };
+
+    struct Counts
+    {
+      std::size_t pairs = 0, links = 0, used = 0, with_claimant = 0;
+    };
+
+    /**
+      The four features of window a from its reduced partners (sorted here by claimant precursor, the order of the
+      former sort, which fixes the summation order). Writes nothing when no partner shares a fragment, so the row keeps
+      its default (zeros and the plain library cosine).
+    */
+    void resolveWindow(std::vector<Candidate>& best, const Resolver::Window& a, const Resolver::Precursor& pa, const SortedFragments& sa,
+                       const std::vector<Packed>& packed, double tol, double rt_bin_seconds, std::vector<Claim>& claims, float* o, Counts& n)
+    {
+      claims.clear();
+      std::sort(best.begin(), best.end(), [](const Candidate& x, const Candidate& y) { return x.precursor < y.precursor; });
+      // Fragment sharing depends only on the two precursors, so it is tested once per claimant precursor; that
+      // precursor's nearest window is its claimant window.
+      for (const Candidate& b : best)
+      {
+        n.pairs += b.windows;
+        Claim claim;
+        if (sharedFragments(sa, packed[b.pos].fragments, tol, claim.a_to_b, claim.b_to_a))
+        {
+          n.links += b.windows;
+          claim.pos = b.pos;
+          claims.push_back(claim);
+        }
+      }
+      if (claims.empty()) return;
+      ++n.with_claimant;
+      std::array<double, K> contribution{};
+      std::size_t claimants = 0;
+      double ratios[K];
+      for (const Claim& claim : claims)
+      {
+        ++n.used;
+        const Packed& b = packed[claim.pos];
+        std::size_t count = 0;
+        for (std::size_t g = 0; g < K; ++g)
+        {
+          if (claim.b_to_a[g] < 0 && b.library[g] > 0.0 && b.core_area[g] > 0.0) ratios[count++] = b.core_area[g] / std::max(b.library[g], 1e-12);
+        }
+        if (count == 0) continue;
+        const double scale = medianInPlace(ratios, count);
+        const long shift = static_cast<long>(std::nearbyint((a.rt_apex - b.rt_apex) / rt_bin_seconds));
+        const long lo = std::clamp(static_cast<long>(C0) + shift, 0L, NB);
+        const long hi = std::clamp(static_cast<long>(C1) + shift, 0L, NB);
+        const auto& cb = b.cumulative;
+        const double own = cb[C1] - cb[C0];
+        const double frac = own > 0.0 ? (cb[hi] - cb[lo]) / std::max(own, 1e-12) : 0.0;
+        double total = 0.0;
+        for (std::size_t f = 0; f < K; ++f)
+        {
+          if (claim.a_to_b[f] < 0) continue;
+          const double e = scale * b.library[static_cast<std::size_t>(claim.a_to_b[f])] * frac;
+          contribution[f] += e;
+          total += e;
+        }
+        if (total > 0.0) ++claimants;
+      }
+      std::array<double, K> residual{};
+      double observed = 0.0, explained = 0.0;
+      for (std::size_t f = 0; f < K; ++f)
+      {
+        const double e = std::min(a.core_area[f], contribution[f]);
+        residual[f] = a.core_area[f] - e;
+        observed += a.core_area[f];
+        explained += e;
+      }
+      const double c_res = sqrtCosine(residual, pa.library);
+      const double c_obs = sqrtCosine(a.core_area, pa.library);
+      o[0] = static_cast<float>(observed > 0.0 ? explained / std::max(observed, 1e-12) : 0.0);
+      o[1] = static_cast<float>(c_res);
+      o[2] = static_cast<float>(c_res - c_obs);
+      o[3] = static_cast<float>(std::log1p(static_cast<double>(claimants)));
+    }
+
+    /**
+      One partner search over all windows, feeding up to two feature sets: `plain` (every window claims) and `filtered`
+      (only claims that pass the claim filter). Either output may be null. With only `filtered`, the index holds only
+      claimant windows, as a filtered search always did.
+    */
+    void resolve(const std::vector<Resolver::Precursor>& precursors, const std::vector<Resolver::Window>& windows, double fragment_tolerance_ppm,
+                 double rt_bin_seconds, int threads, Resolver::Statistics* stats, double im_link_width, const Resolver::ClaimFilter* claims,
+                 std::vector<float>* plain, std::vector<float>* filtered)
+    {
+      using Window = Resolver::Window;
+      using Precursor = Resolver::Precursor;
+      if (!std::isfinite(fragment_tolerance_ppm) || !(fragment_tolerance_ppm > 0.0) || !std::isfinite(rt_bin_seconds) ||
+          !(rt_bin_seconds > 0.0) || threads < 1 || !std::isfinite(im_link_width) || im_link_width < 0.0)
+      {
+        throw std::invalid_argument("InterferenceResolver: the fragment tolerance, bin width and thread count must be positive.");
+      }
+      const double tol = fragment_tolerance_ppm * 1e-6;
+      const std::size_t n = windows.size();
+      if (filtered && (!claims || !claims->rank || !claims->own || !claims->family || claims->rank->size() != n || claims->own->size() != n ||
+                       claims->family->size() != n))
+      {
+        throw std::invalid_argument("InterferenceResolver: the claim filter needs rank, own and family sized like the windows.");
+      }
+      // A claimant b may claim from a (claim competition).
+      const auto claimant = [&](std::uint32_t b) { return std::isfinite((*claims->rank)[b]); };
+      const auto may_claim = [&](std::uint32_t b, std::uint32_t a)
+      {
+        return (*claims->rank)[b] > (*claims->own)[a] && (*claims->family)[b] != (*claims->family)[a];
+      };
+      // Only a filtered set: index the claimants only.
+      const bool claimants_only = filtered && !plain;
+      for (const auto& w : windows)
+      {
+        if (w.precursor >= precursors.size()) throw std::invalid_argument("InterferenceResolver: window precursor index out of range.");
+      }
+      const double bin_width = std::log1p(tol);
+      const double lo_shift = std::log1p(-tol), hi_shift = std::log1p(tol);
+      const auto np = static_cast<std::ptrdiff_t>(precursors.size());
+      // Fragments of each precursor sorted by m/z, and the log(m/z) index bin of each sorted fragment.
+      std::vector<SortedFragments> sorted(precursors.size());
+      std::vector<std::array<std::int32_t, K>> fragment_bin(precursors.size());
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t p = 0; p < np; ++p)
+      {
+        sorted[p] = sortFragments(precursors[p]);
+        for (std::size_t k = 0; k < sorted[p].count; ++k)
+          fragment_bin[p][k] = static_cast<std::int32_t>(std::floor(std::log(sorted[p].mz[k]) / bin_width));
+      }
+
+      // Windows of linked isolation windows sorted by rt_start (groups of one isolation window). Each window computes its
+      // own features from its partners, so results are written by exactly one iteration and do not depend on the thread
+      // count or schedule. The windows are bucketed by isolation window (in window order), then each bucket is sorted by
+      // (rt_start, window index): the order of one sort by (isolation window, rt_start, window index).
+      std::int32_t max_isolation = -1;
+      for (const auto& p : precursors) max_isolation = std::max(max_isolation, p.isolation);
+      std::vector<std::uint32_t> bucket_start(static_cast<std::size_t>(max_isolation) + 2, 0);
+      for (const auto& w : windows)
+      {
+        const auto iso = precursors[w.precursor].isolation;
+        if (iso >= 0) ++bucket_start[static_cast<std::size_t>(iso) + 1];
+      }
+      for (std::size_t b = 0; b + 1 < bucket_start.size(); ++b) bucket_start[b + 1] += bucket_start[b];
+      const std::size_t m = bucket_start.back();
+      std::vector<std::uint32_t> order(m);
+      {
+        std::vector<std::uint32_t> fill(bucket_start.begin(), bucket_start.end() - 1);
+        for (std::uint32_t i = 0; i < n; ++i)
+        {
+          const auto iso = precursors[windows[i].precursor].isolation;
+          if (iso >= 0) order[fill[static_cast<std::size_t>(iso)]++] = i;
+        }
+      }
+      const auto n_buckets = static_cast<std::ptrdiff_t>(bucket_start.size()) - 1;
+#pragma omp parallel for num_threads(threads) schedule(dynamic, 1)
+      for (std::ptrdiff_t b = 0; b < n_buckets; ++b)
+      {
+        std::sort(order.begin() + bucket_start[b], order.begin() + bucket_start[b + 1], [&](std::uint32_t x, std::uint32_t y)
+        {
+          if (windows[x].rt_start != windows[y].rt_start) return windows[x].rt_start < windows[y].rt_start;
+          return x < y;
+        });
+      }
+
+      // Windows without an isolation window, or without a claimant, keep zeros and the plain library cosine.
+      for (std::vector<float>* out : {plain, filtered})
+      {
+        if (!out) continue;
+        out->assign(n * Resolver::FEATURES, 0.0f);
+        float* o = out->data();
+#pragma omp parallel for num_threads(threads) schedule(static)
+        for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i)
+          o[i * Resolver::FEATURES + 1] = static_cast<float>(sqrtCosine(windows[i].core_area, precursors[windows[i].precursor].library));
+      }
+      Counts total;
+      std::size_t scanned_total = 0, accepted_total = 0;
+
+      // Partners are looked up through a fragment index of one isolation window at a time: every window is entered once
+      // per fragment under the log(m/z) bin of width log(1 + tol), sorted by (bin, rt_start). A partner b of a must share
+      // a fragment (|m_a - m_b| <= tol x m_a, so ln m_b lies within ln m_a + [ln(1 - tol), ln(1 + tol)]), and its range
+      // must overlap a's. The lookup returns a superset of the linked windows (one spare bin on each side). The window
+      // tests (other precursor, RT overlap, 1/K0) are applied to the index entries; the fragment test depends only on the
+      // two precursors, so it runs once per claimant precursor, and each claimant precursor's nearest-apex window is its
+      // claimant window (ties by window index). pairs_tested and links count windows, as when every window pair was tested.
+      //
+      // Within a bin the scan starts at the first entry whose running maximum of rt_end reaches a.rt_start: every entry
+      // before it ends before a starts and fails the overlap test. It never starts before rt_start = a.rt_start - widest
+      // range, where the scan started before, so the visited entries that pass are the same. The index is kept as
+      // separate arrays so that the scan reads only rt_start, rt_end and the precursor of entries that fail.
+      std::vector<std::int64_t> key_bin;
+      std::vector<std::uint32_t> key_pos, cursor;
+      std::vector<double> e_rt_start, e_rt_end, e_reach, e_im, e_apex;
+      std::vector<std::uint32_t> e_pos, e_precursor;
+      std::vector<Packed> packed;
+      std::vector<std::int32_t> pid_map(precursors.size(), -1);
+      std::vector<std::uint32_t> local_pid, local_to_global;
+      // Entries of bin b are [bin_offset[b - bin_min], bin_offset[b - bin_min + 1]): a direct table over the group's bin
+      // range, so a lookup costs two loads instead of a binary search over all bins.
+      std::vector<std::uint32_t> bin_offset;
+      for (std::size_t g = 0; g < m;)
+      {
+        const auto iso = precursors[windows[order[g]].precursor].isolation;
+        std::size_t h = g;
+        while (h < m && precursors[windows[order[h]].precursor].isolation == iso) ++h;
+
+        key_bin.clear();
+        key_pos.clear();
+        // Widest indexed range: the scan start of the former search (all windows, or claimants for a filtered set).
+        double widest_all = 0.0, widest_claimants = 0.0;
+        std::int64_t bin_min = std::numeric_limits<std::int64_t>::max(), bin_max = std::numeric_limits<std::int64_t>::min();
+        for (std::size_t q = g; q < h; ++q)
+        {
+          const Window& b = windows[order[q]];
+          const bool is_claimant = filtered && claimant(order[q]);
+          if (claimants_only && !is_claimant) continue;
+          widest_all = std::max(widest_all, b.rt_end - b.rt_start);
+          if (is_claimant) widest_claimants = std::max(widest_claimants, b.rt_end - b.rt_start);
+          const SortedFragments& sb = sorted[b.precursor];
+          for (std::size_t k = 0; k < sb.count; ++k)
+          {
+            const std::int64_t bin = fragment_bin[b.precursor][k];
+            bin_min = std::min(bin_min, bin);
+            bin_max = std::max(bin_max, bin);
+            key_bin.push_back(bin);
+            key_pos.push_back(static_cast<std::uint32_t>(q));
+          }
+        }
+        // Counting sort by bin. Keys are made in group order, which is (rt_start, window index), so each bin's entries
+        // come out sorted by (rt_start, position), the order of the former comparison sort.
+        const std::size_t ne = key_bin.size();
+        if (ne == 0)
+        {
+          bin_min = 0;
+          bin_max = -1;
+        }
+        const std::size_t n_bins = static_cast<std::size_t>(bin_max - bin_min + 1);
+        bin_offset.assign(n_bins + 1, 0);
+        for (const auto bin : key_bin) ++bin_offset[static_cast<std::size_t>(bin - bin_min) + 1];
+        for (std::size_t k = 0; k < n_bins; ++k) bin_offset[k + 1] += bin_offset[k];
+        cursor.assign(bin_offset.begin(), bin_offset.end() - 1);
+        e_rt_start.resize(ne);
+        e_rt_end.resize(ne);
+        e_reach.resize(ne);
+        e_im.resize(ne);
+        e_apex.resize(ne);
+        e_pos.resize(ne);
+        e_precursor.resize(ne);
+        for (std::size_t i = 0; i < ne; ++i)
+        {
+          const std::uint32_t e = cursor[static_cast<std::size_t>(key_bin[i] - bin_min)]++;
+          const Window& b = windows[order[key_pos[i]]];
+          e_rt_start[e] = b.rt_start;
+          e_rt_end[e] = b.rt_end;
+          e_im[e] = precursors[b.precursor].im;
+          e_apex[e] = b.rt_apex;
+          e_pos[e] = key_pos[i];
+          e_precursor[e] = b.precursor;
+        }
+        for (std::size_t k = 0; k < n_bins; ++k)
+        {
+          double reach = -std::numeric_limits<double>::infinity();
+          for (std::uint32_t e = bin_offset[k]; e < bin_offset[k + 1]; ++e) e_reach[e] = reach = std::max(reach, e_rt_end[e]);
+        }
+        packed.resize(h - g);
+        // Group-local precursor ids of the group's windows (dense, first-seen order), for the per-precursor claimant slots.
+        local_pid.resize(h - g);
+        local_to_global.clear();
+        for (std::size_t q = g; q < h; ++q)
+        {
+          const std::uint32_t p = windows[order[q]].precursor;
+          if (pid_map[p] < 0)
+          {
+            pid_map[p] = static_cast<std::int32_t>(local_to_global.size());
+            local_to_global.push_back(p);
+          }
+          local_pid[q - g] = static_cast<std::uint32_t>(pid_map[p]);
+        }
+#pragma omp parallel for num_threads(threads) schedule(static)
+        for (std::ptrdiff_t q = static_cast<std::ptrdiff_t>(g); q < static_cast<std::ptrdiff_t>(h); ++q)
+        {
+          const Window& b = windows[order[q]];
+          Packed& pk = packed[static_cast<std::size_t>(q) - g];
+          pk.cumulative[0] = 0.0;
+          for (std::size_t k = 0; k < Resolver::BINS; ++k) pk.cumulative[k + 1] = pk.cumulative[k] + b.profile[k];
+          pk.core_area = b.core_area;
+          pk.library = precursors[b.precursor].library;
+          pk.fragments = sorted[b.precursor];
+          pk.rt_apex = b.rt_apex;
+        }
+        std::size_t pairs_total = 0, links_total = 0, used_total = 0, with_claimant = 0, scanned = 0, accepted = 0;
+#pragma omp parallel num_threads(threads) reduction(+ : pairs_total, links_total, used_total, with_claimant, scanned, accepted)
+        {
+          Reduction red_plain, red_filtered;
+          red_plain.slot.assign(local_to_global.size(), -1);
+          red_filtered.slot.assign(local_to_global.size(), -1);
+          std::vector<std::uint32_t> seen_window;  ///< Windows (group positions) already counted for a, to skip repeats.
+          std::vector<std::uint8_t> seen(h - g, 0);
+          std::vector<Claim> claim_buffer;
+          Counts counts, ignored;
+#pragma omp for schedule(dynamic, 512)
+          for (std::ptrdiff_t pos = static_cast<std::ptrdiff_t>(g); pos < static_cast<std::ptrdiff_t>(h); ++pos)
+          {
+            const std::uint32_t ai = order[pos];
+            const Window& a = windows[ai];
+            const Precursor& pa = precursors[a.precursor];
+            seen_window.clear();
+            const double rt_from_all = a.rt_start - widest_all;
+            const double rt_from_claimants = a.rt_start - widest_claimants;
+            // An entry passes when its window is of another precursor, its peak range overlaps a's and (with mobility)
+            // its 1/K0 is within the link width: exactly the window tests of a link.
+            const bool test_im = im_link_width > 0.0 && pa.im > 0.0;
+            for (std::size_t f = 0; f < K; ++f)
+            {
+              const double mz = pa.fragment_mz[f];
+              if (!(mz > 0.0)) continue;
+              const double l = std::log(mz);
+              const auto first_bin = static_cast<std::int64_t>(std::floor((l + lo_shift) / bin_width)) - 1;
+              const auto last_bin = static_cast<std::int64_t>(std::floor((l + hi_shift) / bin_width)) + 1;
+              for (std::int64_t bin = std::max(first_bin, bin_min); bin <= std::min(last_bin, bin_max); ++bin)
+              {
+                const std::size_t e0 = bin_offset[static_cast<std::size_t>(bin - bin_min)];
+                const std::size_t e1 = bin_offset[static_cast<std::size_t>(bin - bin_min) + 1];
+                if (e0 == e1) continue;
+                std::size_t e = static_cast<std::size_t>(std::lower_bound(e_reach.begin() + e0, e_reach.begin() + e1, a.rt_start) - e_reach.begin());
+                for (; e < e1 && e_rt_start[e] <= a.rt_end; ++e)
+                {
+                  ++scanned;
+                  if (e_precursor[e] == a.precursor || e_rt_end[e] < a.rt_start || e_rt_start[e] < rt_from_all) continue;
+                  if (test_im && e_im[e] > 0.0 && std::abs(pa.im - e_im[e]) > im_link_width) continue;
+                  const std::uint32_t q = e_pos[e] - static_cast<std::uint32_t>(g);
+                  if (seen[q]) continue;  // the same window found through another fragment
+                  ++accepted;
+                  seen[q] = 1;
+                  seen_window.push_back(q);
+                  const std::uint32_t lp = local_pid[q];
+                  const Candidate cand{e_precursor[e], order[e_pos[e]], std::abs(a.rt_apex - e_apex[e]), q, 1};
+                  if (plain) red_plain.add(lp, cand);
+                  if (filtered && e_rt_start[e] >= rt_from_claimants && may_claim(order[e_pos[e]], ai)) red_filtered.add(lp, cand);
+                }
+              }
+            }
+            for (const std::uint32_t q : seen_window) seen[q] = 0;
+            if (plain)
+            {
+              resolveWindow(red_plain.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer,
+                            plain->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, counts);
+              red_plain.clear(local_pid);
+            }
+            if (filtered)
+            {
+              resolveWindow(red_filtered.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer,
+                            filtered->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, plain ? ignored : counts);
+              red_filtered.clear(local_pid);
+            }
+          }
+          pairs_total += counts.pairs;
+          links_total += counts.links;
+          used_total += counts.used;
+          with_claimant += counts.with_claimant;
+        }
+        total.pairs += pairs_total;
+        total.links += links_total;
+        total.used += used_total;
+        total.with_claimant += with_claimant;
+        scanned_total += scanned;
+        accepted_total += accepted;
+        for (const std::uint32_t p : local_to_global) pid_map[p] = -1;
+        g = h;
+      }
+      if (stats)
+      {
+        stats->pairs_tested = total.pairs;
+        stats->links = total.links;
+        stats->used_links = total.used;
+        stats->windows_with_claimant = total.with_claimant;
+        stats->entries_scanned = scanned_total;
+        stats->entries_accepted = accepted_total;
+      }
+    }
   }
 
   const std::array<const char*, InterferenceResolver::FEATURES>& InterferenceResolver::featureNames()
@@ -137,314 +566,18 @@ namespace OpenMS::OpenDIA
                                                    double fragment_tolerance_ppm, double rt_bin_seconds, int threads, Statistics* stats,
                                                    double im_link_width, const ClaimFilter* claims)
   {
-    if (!std::isfinite(fragment_tolerance_ppm) || !(fragment_tolerance_ppm > 0.0) || !std::isfinite(rt_bin_seconds) ||
-        !(rt_bin_seconds > 0.0) || threads < 1 || !std::isfinite(im_link_width) || im_link_width < 0.0)
-    {
-      throw std::invalid_argument("InterferenceResolver: the fragment tolerance, bin width and thread count must be positive.");
-    }
-    const double tol = fragment_tolerance_ppm * 1e-6;
-    const std::size_t n = windows.size();
-    if (claims && (!claims->rank || !claims->own || !claims->family || claims->rank->size() != n || claims->own->size() != n ||
-                   claims->family->size() != n))
-    {
-      throw std::invalid_argument("InterferenceResolver: the claim filter needs rank, own and family sized like the windows.");
-    }
-    // A claimant b may claim from a (claim competition); always true without a filter.
-    const auto claimant = [&](std::uint32_t b) { return !claims || std::isfinite((*claims->rank)[b]); };
-    const auto may_claim = [&](std::uint32_t b, std::uint32_t a)
-    {
-      return !claims || ((*claims->rank)[b] > (*claims->own)[a] && (*claims->family)[b] != (*claims->family)[a]);
-    };
-    for (const auto& w : windows)
-    {
-      if (w.precursor >= precursors.size()) throw std::invalid_argument("InterferenceResolver: window precursor index out of range.");
-    }
-    std::vector<SortedFragments> sorted(precursors.size());
-    for (std::size_t p = 0; p < precursors.size(); ++p) sorted[p] = sortFragments(precursors[p]);
+    std::vector<float> out;
+    if (claims) resolve(precursors, windows, fragment_tolerance_ppm, rt_bin_seconds, threads, stats, im_link_width, claims, nullptr, &out);
+    else resolve(precursors, windows, fragment_tolerance_ppm, rt_bin_seconds, threads, stats, im_link_width, nullptr, &out, nullptr);
+    return out;
+  }
 
-    // Windows of linked isolation windows sorted by rt_start (groups of one isolation window). Each window computes its
-    // own features from its partners, so results are written by exactly one iteration and do not depend on the thread
-    // count or schedule.
-    std::vector<std::uint32_t> order;
-    order.reserve(n);
-    for (std::uint32_t i = 0; i < n; ++i)
-    {
-      if (precursors[windows[i].precursor].isolation >= 0) order.push_back(i);
-    }
-    std::sort(order.begin(), order.end(), [&](std::uint32_t x, std::uint32_t y)
-    {
-      const auto ix = precursors[windows[x].precursor].isolation, iy = precursors[windows[y].precursor].isolation;
-      if (ix != iy) return ix < iy;
-      if (windows[x].rt_start != windows[y].rt_start) return windows[x].rt_start < windows[y].rt_start;
-      return x < y;
-    });
-    const std::size_t m = order.size();
-    std::vector<std::uint32_t> group_end(m);
-    for (std::size_t g = 0; g < m;)
-    {
-      const auto iso = precursors[windows[order[g]].precursor].isolation;
-      std::size_t h = g;
-      while (h < m && precursors[windows[order[h]].precursor].isolation == iso) ++h;
-      std::fill(group_end.begin() + g, group_end.begin() + h, static_cast<std::uint32_t>(h));
-      g = h;
-    }
-
-    std::vector<float> out(n * FEATURES, 0.0f);
-    // Windows without an isolation window have no claimant.
-    for (std::size_t i = 0; i < n; ++i)
-    {
-      out[i * FEATURES + 1] = static_cast<float>(sqrtCosine(windows[i].core_area, precursors[windows[i].precursor].library));
-    }
-    std::size_t pairs_total = 0, links_total = 0, used_total = 0, with_claimant = 0;
-
-    // Partners are looked up through a fragment index of one isolation window at a time: every window is entered once
-    // per fragment under the log(m/z) bin of width log(1 + tol), sorted by (bin, rt_start). A partner b of a must share a
-    // fragment (|m_a - m_b| <= tol x m_a, so ln m_b lies within ln m_a + [ln(1 - tol), ln(1 + tol)]), and its range
-    // must overlap a's (b.rt_start in [a.rt_start - widest range of the group, a.rt_end]). The lookup returns a superset
-    // of the linked windows (one spare bin on each side). The window tests (other precursor, RT overlap, 1/K0) are
-    // applied to the index entries; the fragment test depends only on the two precursors, so it runs once per claimant
-    // precursor, and each claimant precursor's nearest-apex window is its claimant window (ties by window index).
-    // pairs_tested and links count windows, as when every window pair was tested.
-    const double bin_width = std::log1p(tol);
-    const double lo_shift = std::log1p(-tol), hi_shift = std::log1p(tol);
-    struct Entry
-    {
-      std::int64_t bin;
-      double rt_start;
-      std::uint32_t pos;
-      std::uint32_t precursor;
-      double rt_end;
-      double im;
-      double rt_apex;
-    };
-    std::vector<Entry> index;
-    // What a claimant window contributes, copied in group order (by rt_start) so that the claimants of a window, which
-    // all overlap it in RT, are read from a few nearby megabytes instead of the whole run's window and precursor arrays.
-    struct Packed
-    {
-      std::array<double, BINS + 1> cumulative;  ///< Cumulative summed profile.
-      std::array<double, K> core_area;
-      std::array<double, K> library;            ///< Library intensities of the window's precursor.
-      SortedFragments fragments;                ///< Fragments of the window's precursor, sorted by m/z.
-      double rt_apex;
-    };
-    std::vector<Packed> packed;
-    std::vector<std::int32_t> pid_map(precursors.size(), -1);
-    std::vector<std::uint32_t> local_pid, local_to_global;
-    // Distinct bins of the index and the start of each bin's entries (bin_start[k + 1] ends bin k).
-    std::vector<std::int64_t> bins;
-    std::vector<std::uint32_t> bin_start;
-    for (std::size_t g = 0; g < m;)
-    {
-      const std::size_t h = group_end[g];
-      index.clear();
-      double widest = 0.0;
-      for (std::size_t q = g; q < h; ++q)
-      {
-        const Window& b = windows[order[q]];
-        if (!claimant(order[q])) continue;  // with a claim filter only claimants are indexed
-        widest = std::max(widest, b.rt_end - b.rt_start);
-        const SortedFragments& sb = sorted[b.precursor];
-        for (std::size_t k = 0; k < sb.count; ++k)
-          index.push_back({static_cast<std::int64_t>(std::floor(std::log(sb.mz[k]) / bin_width)), b.rt_start, static_cast<std::uint32_t>(q),
-                           b.precursor, b.rt_end, precursors[b.precursor].im, b.rt_apex});
-      }
-      std::sort(index.begin(), index.end(), [](const Entry& x, const Entry& y)
-      {
-        if (x.bin != y.bin) return x.bin < y.bin;
-        if (x.rt_start != y.rt_start) return x.rt_start < y.rt_start;
-        return x.pos < y.pos;
-      });
-      bins.clear();
-      bin_start.clear();
-      for (std::size_t e = 0; e < index.size(); ++e)
-      {
-        if (e == 0 || index[e].bin != index[e - 1].bin)
-        {
-          bins.push_back(index[e].bin);
-          bin_start.push_back(static_cast<std::uint32_t>(e));
-        }
-      }
-      bin_start.push_back(static_cast<std::uint32_t>(index.size()));
-      packed.resize(h - g);
-      // Group-local precursor ids of the group's windows (dense, first-seen order), for the per-precursor claimant slots.
-      local_pid.resize(h - g);
-      local_to_global.clear();
-      for (std::size_t q = g; q < h; ++q)
-      {
-        const std::uint32_t p = windows[order[q]].precursor;
-        if (pid_map[p] < 0)
-        {
-          pid_map[p] = static_cast<std::int32_t>(local_to_global.size());
-          local_to_global.push_back(p);
-        }
-        local_pid[q - g] = static_cast<std::uint32_t>(pid_map[p]);
-      }
-#pragma omp parallel for num_threads(threads) schedule(static)
-      for (std::ptrdiff_t q = static_cast<std::ptrdiff_t>(g); q < static_cast<std::ptrdiff_t>(h); ++q)
-      {
-        const Window& b = windows[order[q]];
-        Packed& pk = packed[static_cast<std::size_t>(q) - g];
-        pk.cumulative[0] = 0.0;
-        for (std::size_t k = 0; k < BINS; ++k) pk.cumulative[k + 1] = pk.cumulative[k] + b.profile[k];
-        pk.core_area = b.core_area;
-        pk.library = precursors[b.precursor].library;
-        pk.fragments = sorted[b.precursor];
-        pk.rt_apex = b.rt_apex;
-      }
-#pragma omp parallel num_threads(threads) reduction(+ : pairs_total, links_total, used_total, with_claimant)
-    {
-      // Partner windows of a, reduced on the fly to the nearest window per claimant precursor (ties by window index),
-      // which is what sorting all partner windows by (precursor, distance, window) and taking each precursor's first
-      // gave. slot[local precursor] holds the index into `best` (-1 none); pairs counts distinct partner windows.
-      struct Candidate
-      {
-        std::uint32_t precursor;
-        std::uint32_t window;
-        double distance;
-        std::uint32_t pos;
-        std::uint32_t windows;  ///< Distinct partner windows of this precursor.
-      };
-      std::vector<Candidate> best;
-      std::vector<std::int32_t> slot(local_to_global.size(), -1);
-      std::vector<std::uint32_t> seen_window;  ///< Windows (group positions) already counted for a, to skip repeats.
-      std::vector<std::uint8_t> seen(h - g, 0);
-      std::vector<Claim> claims;
-#pragma omp for schedule(dynamic, 512)
-      for (std::ptrdiff_t pos = static_cast<std::ptrdiff_t>(g); pos < static_cast<std::ptrdiff_t>(h); ++pos)
-      {
-        const std::uint32_t ai = order[pos];
-        const Window& a = windows[ai];
-        const Precursor& pa = precursors[a.precursor];
-        claims.clear();
-        best.clear();
-        seen_window.clear();
-        const double rt_from = a.rt_start - widest;
-        const auto before = [](const Entry& x, double rt) { return x.rt_start < rt; };
-        // An entry passes when its window is of another precursor, its peak range overlaps a's and (with mobility)
-        // its 1/K0 is within the link width: exactly the window tests of a link.
-        const bool test_im = im_link_width > 0.0 && pa.im > 0.0;
-        for (std::size_t f = 0; f < K; ++f)
-        {
-          const double mz = pa.fragment_mz[f];
-          if (!(mz > 0.0)) continue;
-          const double l = std::log(mz);
-          const auto first_bin = static_cast<std::int64_t>(std::floor((l + lo_shift) / bin_width)) - 1;
-          const auto last_bin = static_cast<std::int64_t>(std::floor((l + hi_shift) / bin_width)) + 1;
-          for (std::size_t k = static_cast<std::size_t>(std::lower_bound(bins.begin(), bins.end(), first_bin) - bins.begin());
-               k < bins.size() && bins[k] <= last_bin; ++k)
-          {
-            const auto bin_end = index.begin() + bin_start[k + 1];
-            for (auto it = std::lower_bound(index.begin() + bin_start[k], bin_end, rt_from, before);
-                 it != bin_end && it->rt_start <= a.rt_end; ++it)
-            {
-              if (it->precursor == a.precursor || it->rt_end < a.rt_start) continue;
-              if (test_im && it->im > 0.0 && std::abs(pa.im - it->im) > im_link_width) continue;
-              if (!may_claim(order[it->pos], ai)) continue;
-              const std::uint32_t q = it->pos - static_cast<std::uint32_t>(g);
-              if (seen[q]) continue;  // the same window found through another fragment
-              seen[q] = 1;
-              seen_window.push_back(q);
-              const std::uint32_t lp = local_pid[q];
-              const Candidate cand{it->precursor, order[it->pos], std::abs(a.rt_apex - it->rt_apex), q, 1};
-              if (slot[lp] < 0)
-              {
-                slot[lp] = static_cast<std::int32_t>(best.size());
-                best.push_back(cand);
-                continue;
-              }
-              Candidate& b = best[static_cast<std::size_t>(slot[lp])];
-              ++b.windows;
-              if (cand.distance < b.distance || (cand.distance == b.distance && cand.window < b.window))
-              {
-                b.window = cand.window;
-                b.distance = cand.distance;
-                b.pos = cand.pos;
-              }
-            }
-          }
-        }
-        for (const std::uint32_t q : seen_window) seen[q] = 0;
-        for (const auto& b : best) slot[local_pid[b.pos]] = -1;
-        // Claimant precursors in ascending id, the order of the former sort (it fixes the summation order below).
-        std::sort(best.begin(), best.end(), [](const Candidate& x, const Candidate& y) { return x.precursor < y.precursor; });
-        // Fragment sharing depends only on the two precursors, so it is tested once per claimant precursor; that
-        // precursor's nearest window is its claimant window.
-        for (const Candidate& b : best)
-        {
-          pairs_total += b.windows;
-          Claim claim;
-          if (sharedFragments(sorted[a.precursor], packed[b.pos].fragments, tol, claim.a_to_b, claim.b_to_a))
-          {
-            links_total += b.windows;
-            claim.precursor = b.precursor;
-            claim.distance = b.distance;
-            claim.window = b.window;
-            claim.pos = b.pos;
-            claims.push_back(claim);
-          }
-        }
-        if (claims.empty()) continue;
-        ++with_claimant;
-        std::array<double, K> contribution{};
-        std::size_t claimants = 0;
-        double ratios[K];
-        for (std::size_t c = 0; c < claims.size(); ++c)
-        {
-          ++used_total;
-          const Claim& claim = claims[c];
-          const Packed& b = packed[claim.pos];
-          std::size_t count = 0;
-          for (std::size_t g = 0; g < K; ++g)
-          {
-            if (claim.b_to_a[g] < 0 && b.library[g] > 0.0 && b.core_area[g] > 0.0) ratios[count++] = b.core_area[g] / std::max(b.library[g], 1e-12);
-          }
-          if (count == 0) continue;
-          const double scale = medianInPlace(ratios, count);
-          const long shift = static_cast<long>(std::nearbyint((a.rt_apex - b.rt_apex) / rt_bin_seconds));
-          const long lo = std::clamp(static_cast<long>(C0) + shift, 0L, NB);
-          const long hi = std::clamp(static_cast<long>(C1) + shift, 0L, NB);
-          const auto& cb = b.cumulative;
-          const double own = cb[C1] - cb[C0];
-          const double frac = own > 0.0 ? (cb[hi] - cb[lo]) / std::max(own, 1e-12) : 0.0;
-          double total = 0.0;
-          for (std::size_t f = 0; f < K; ++f)
-          {
-            if (claim.a_to_b[f] < 0) continue;
-            const double e = scale * b.library[static_cast<std::size_t>(claim.a_to_b[f])] * frac;
-            contribution[f] += e;
-            total += e;
-          }
-          if (total > 0.0) ++claimants;
-        }
-        std::array<double, K> residual{};
-        double observed = 0.0, explained = 0.0;
-        for (std::size_t f = 0; f < K; ++f)
-        {
-          const double e = std::min(a.core_area[f], contribution[f]);
-          residual[f] = a.core_area[f] - e;
-          observed += a.core_area[f];
-          explained += e;
-        }
-        const double c_res = sqrtCosine(residual, pa.library);
-        const double c_obs = sqrtCosine(a.core_area, pa.library);
-        float* o = out.data() + static_cast<std::size_t>(ai) * FEATURES;
-        o[0] = static_cast<float>(observed > 0.0 ? explained / std::max(observed, 1e-12) : 0.0);
-        o[1] = static_cast<float>(c_res);
-        o[2] = static_cast<float>(c_res - c_obs);
-        o[3] = static_cast<float>(std::log1p(static_cast<double>(claimants)));
-      }
-    }
-      for (const std::uint32_t p : local_to_global) pid_map[p] = -1;
-      g = h;
-    }
-    if (stats)
-    {
-      stats->pairs_tested = pairs_total;
-      stats->links = links_total;
-      stats->used_links = used_total;
-      stats->windows_with_claimant = with_claimant;
-    }
+  std::vector<float> InterferenceResolver::computeWithClaims(const std::vector<Precursor>& precursors, const std::vector<Window>& windows,
+                                                             double fragment_tolerance_ppm, double rt_bin_seconds, int threads, Statistics* stats,
+                                                             double im_link_width, const ClaimFilter& claims, std::vector<float>& claim_features)
+  {
+    std::vector<float> out;
+    resolve(precursors, windows, fragment_tolerance_ppm, rt_bin_seconds, threads, stats, im_link_width, &claims, &out, &claim_features);
     return out;
   }
 }
