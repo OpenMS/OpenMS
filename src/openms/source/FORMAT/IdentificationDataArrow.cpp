@@ -41,24 +41,35 @@ namespace
     return *reader;
   }
 
-  /// Builds one record batch of a schema; the writer interface of IO::writeMatch().
+  /// Builds the selected columns of a schema; the writer interface of IO::writeMatch(), which skips the other columns.
   class BatchWriter
   {
   public:
-    explicit BatchWriter(std::shared_ptr<arrow::Schema> schema): schema_(std::move(schema))
-    { builder_ = IO::value(arrow::RecordBatchBuilder::Make(schema_, arrow::default_memory_pool())); }
+    /// @p selected: indices of columns of @p schema
+    BatchWriter(const arrow::Schema& schema, const std::vector<int>& selected): builders_(static_cast<Size>(schema.num_fields()))
+    {
+      for (int i : selected)
+        builders_[i] = IO::value(arrow::MakeBuilder(schema.field(i)->type(), arrow::default_memory_pool()));
+    }
     arrow::ArrayBuilder& column(Size index)
-    { return *builder_->GetField(static_cast<int>(index)); }
+    { return *builders_[index]; }
+    bool writes(Size index) const
+    { return builders_[index] != nullptr; }
     Size columns() const
-    { return static_cast<Size>(schema_->num_fields()); }
+    { return builders_.size(); }
     void finishRow(Size)
     {}
-    std::shared_ptr<arrow::RecordBatch> finish()
-    { return IO::value(builder_->Flush()); }
+    /// The selected columns, in schema order.
+    std::vector<std::shared_ptr<arrow::Array>> finish()
+    {
+      std::vector<std::shared_ptr<arrow::Array>> arrays;
+      for (const auto& builder : builders_)
+        if (builder) arrays.push_back(IO::value(builder->Finish()));
+      return arrays;
+    }
 
   private:
-    std::shared_ptr<arrow::Schema> schema_;
-    std::unique_ptr<arrow::RecordBatchBuilder> builder_;
+    std::vector<std::unique_ptr<arrow::ArrayBuilder>> builders_;
   };
 
   bool isCatalog(const ID::Run& run)
@@ -164,18 +175,28 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
   const auto& definitions = data.getScoreDefinitions();
   const auto score_columns = IO::scoreColumns(definitions);
   // Frequent scalar metadata in typed columns, as in a bundle. One dictionary of metadata descriptors for the
-  // whole table, which the generic metadata column refers to.
+  // whole table, which the generic metadata column refers to. Both only if the metadata is projected.
   IO::MetadataColumns layout;
-  for (const auto& run : data.getRuns())
-    for (const auto& source : run.getSources())
-      for (const auto& query : source.identifications)
-        for (const auto& match : query.getMatches())
-          layout.count(match);
-  layout.choose();
+  if (projection.metadata)
+  {
+    for (const auto& run : data.getRuns())
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches())
+            layout.count(match);
+    layout.choose();
+  }
   IO::Dictionary dictionary;
   const auto schema = IO::matchSchema(score_columns, layout);
-  BatchWriter writer(schema);
-  auto metadata_writer = IO::matchMetadataWriter(writer, layout, dictionary);
+  // The projection selects columns as IdentificationDataFile::scan() reads them; the keys always stay. Only these
+  // columns are built.
+  std::vector<int> selected;
+  for (const auto& name : IO::projectedMatchColumns(projection, score_columns, layout))
+    selected.push_back(schema->GetFieldIndex(name));
+  BatchWriter writer(*schema, selected);
+  std::optional<IO::MetadataWriter> metadata_writer;
+  if (projection.metadata) metadata_writer.emplace(IO::matchMetadataWriter(writer, layout, dictionary));
+  const Size first_score = IO::MATCH_FIXED_COLUMNS + layout.size();
   arrow::Int32Builder run_rows;
   arrow::StringBuilder run_uuids;
   IO::Json revisions = IO::Json::object();
@@ -184,21 +205,23 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
     const auto& run = data.getRuns()[r];
     IO::check(run_uuids.Append(run.getUuid()));
     revisions[run.getUuid()] = run.getRevision();
-    std::vector<ID::ScoreView> views;
+    // The projected scores, by index
+    std::vector<std::pair<UInt32, ID::ScoreView>> views;
     for (UInt32 i = 0; i < run.getScoreDefinitions().size(); ++i)
-      views.push_back(run.bindScore(run.getScoreId(i)));
-    std::vector<std::optional<double>> scores(views.size());
+      if (writer.writes(first_score + i)) views.emplace_back(i, run.bindScore(run.getScoreId(i)));
+    std::vector<std::optional<double>> scores(run.getScoreDefinitions().size());
     for (const auto& source : run.getSources())
       for (const auto& query : source.identifications)
         for (const auto& match : query.getMatches())
         {
-          for (Size i = 0; i < views.size(); ++i)
-            scores[i] = views[i](match);
-          IO::writeMatch(writer, IO::MatchView {match.getId().value, query.getId().value, match.getData(), scores}, metadata_writer);
+          for (const auto& [i, view] : views)
+            scores[i] = view(match);
+          IO::writeMatch(writer, IO::MatchView {match.getId().value, query.getId().value, match.getData(), scores},
+                         metadata_writer ? &*metadata_writer : nullptr);
           IO::check(run_rows.Append(static_cast<int32_t>(r)));
         }
   }
-  const auto batch = writer.finish();
+  auto columns = writer.finish();
   const auto run_uuid = IO::value(arrow::DictionaryArray::FromArrays(IO::keyType(), IO::value(run_rows.Finish()), IO::value(run_uuids.Finish())));
   IO::Json scores = IO::Json::array();
   for (const auto& definition : definitions)
@@ -207,19 +230,16 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
   if (const auto definition = data.getPrimaryScoreDefinition())
     primary = static_cast<UInt64>(std::find(definitions.begin(), definitions.end(), *definition) - definitions.begin());
   const auto metadata = IO::matchTableMetadata(scores, dictionary.toJson(), layout.toJson(), primary, &revisions);
-  auto fields = schema->fields();
+  std::vector<std::shared_ptr<arrow::Field>> fields;
+  for (int i = 0; i < schema->num_fields(); ++i)
+    if (writer.writes(i)) fields.push_back(schema->field(i));
   fields.push_back(arrow::field(IO::partitionColumn("matches"), IO::keyType(), false));
-  auto columns = batch->columns();
   columns.push_back(run_uuid);
-  auto table = arrow::Table::Make(arrow::schema(fields, metadata), columns, batch->num_rows());
-  // The projection selects columns as IdentificationDataFile::scan() reads them; the keys always stay.
-  std::vector<int> selected;
-  for (const auto& name : IO::projectedMatchColumns(projection, score_columns, layout))
-    selected.push_back(table->schema()->GetFieldIndex(name));
-  selected.push_back(table->num_columns() - 1);
-  if (static_cast<int>(selected.size()) == table->num_columns()) return table;
-  return IO::value(table->SelectColumns(selected));
+  return arrow::Table::Make(arrow::schema(fields, metadata), columns, run_uuid->length());
 }
+
+std::vector<std::string> IdentificationDataArrow::scoreColumns(const ID& data)
+{ return IO::scoreColumns(data.getScoreDefinitions()); }
 
 std::shared_ptr<arrow::RecordBatchReader> IdentificationDataArrow::matchStream(const std::string& path, const IdentificationDataFile::ScanOptions& options)
 { return IO::matchBatches(path, options); }

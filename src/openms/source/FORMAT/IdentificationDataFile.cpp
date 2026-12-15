@@ -761,7 +761,7 @@ namespace
     { writeQuery(queries_, q, query_metadata_); }
     template<class Match>
     void match(const Match& m)
-    { writeMatch(matches_, m, match_metadata_); }
+    { writeMatch(matches_, m, &match_metadata_); }
     /// Closes the slices, writes the database sequences of @p run and completes its descriptor @p j.
     void finish(const fs::path& root, const ID::Run& run, const IO::Options& io, Json& j)
     {
@@ -1072,7 +1072,7 @@ try
       [&](const File::MatchRecord& m, Size) {
         if (keep(uuid, m))
         {
-          writeMatch(matches, m, match_metadata);
+          writeMatch(matches, m, &match_metadata);
           kept_any = true;
           if (selected == m.match_id) kept_selection = true;
         }
@@ -1396,7 +1396,9 @@ namespace
         runs_.push_back(std::move(run));
       }
       uuids_ = IO::value(uuids.Finish());
-      schema_ = projected->WithMetadata(IO::matchTableMetadata(definitions, descriptors, io_.match_metadata->toJson(), manifest.at("primary_score")));
+      // The typed metadata columns are described only if they are read, as in IdentificationDataArrow::matchTable().
+      const Json typed = metadata_column_ >= 0 ? io_.match_metadata->toJson() : Json::array();
+      schema_ = projected->WithMetadata(IO::matchTableMetadata(definitions, descriptors, typed, manifest.at("primary_score")));
     }
     std::shared_ptr<arrow::Schema> schema() const override
     { return schema_; }

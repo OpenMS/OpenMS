@@ -5,6 +5,8 @@ from . import addon
 
 # The key columns of a match table, kept by every column selection.
 _KEYS = ("match_id", "query_id", "run_uuid")
+# The molecule columns, which IdentificationDataFile.Projection.molecule selects together.
+_MOLECULE = ("representation", "encoding", "charge", "calculated_mz", "target_decoy", "name", "formula", "identifiers", "adduct")
 
 
 def _zerocopy():
@@ -51,18 +53,34 @@ def to_arrow(self, columns=None):
     Parameters
     ----------
     columns : list of str, optional
-        Columns to keep besides the keys ``match_id``, ``query_id`` and ``run_uuid``; all if not given.
+        Columns to keep besides the keys ``match_id``, ``query_id`` and ``run_uuid``, in the order of the full
+        table; all if not given. Only the selected columns are built (the molecule columns as a group). Without
+        ``metadata`` and ``meta_`` columns, ``openms:metadata_columns`` and ``openms:metadata_descriptors`` are
+        empty.
 
     Returns
     -------
     pyarrow.Table
     """
-    table = _zerocopy().identification_data_matches_to_arrow(self)
+    zerocopy = _zerocopy()
     if columns is None:
-        return table
+        return zerocopy.identification_data_matches_to_arrow(self)
+    from pyopenms import IdentificationDataFile
+
+    columns = list(columns)
+    scores = zerocopy.identification_data_score_columns(self)
+    projection = IdentificationDataFile.Projection()
+    projection.molecule = any(name in _MOLECULE for name in columns)
+    projection.evidence = "sequence_evidence" in columns
+    projection.annotations = "peak_annotations" in columns
+    projection.metadata = any(name.startswith("meta") for name in columns)  # metadata and the meta_ columns
+    projection.all_scores = False
+    projection.score_ids = [index for index, name in enumerate(scores) if name in columns]
+    table = zerocopy.identification_data_matches_to_arrow(self, projection)
     unknown = [name for name in columns if name not in table.column_names]
     if unknown:
-        raise KeyError(f"Unknown match columns {unknown}; the table has {table.column_names}")
+        known = list(_KEYS[:2]) + list(_MOLECULE) + ["sequence_evidence", "peak_annotations", "metadata"] + scores + [_KEYS[2]]
+        raise KeyError(f"Unknown match columns {unknown}; the table has {known} and a meta_<name> column per frequent metadata value")
     wanted = set(columns) | set(_KEYS)
     return table.select([name for name in table.column_names if name in wanted])
 

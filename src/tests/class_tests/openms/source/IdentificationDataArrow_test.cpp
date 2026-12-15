@@ -226,6 +226,54 @@ START_SECTION((static std::shared_ptr<arrow::Table> matchTable(const Identificat
   TEST_TRUE(table->schema()->metadata()->Contains("openms:revisions"))
   projection.score_ids = {2};
   TEST_EXCEPTION(Exception::InvalidValue, Arrow::matchTable(fixture.data, projection))
+
+  // Only the projected columns are built: they are the columns of the full table that the projection selects, in the
+  // order of the full table, with the same values. Without the metadata column, the table has no metadata columns
+  // and describes none (as matchStream()); with it, the same descriptors as the full table.
+  fixture.data.getRun("B").transformMatches([](ID::MatchData& match) { match.setMetaValue("counts", IntList {1, 2}); });
+  const auto full = Arrow::matchTable(fixture.data);
+  const auto& described = *full->schema()->metadata();
+  TEST_EQUAL(described.Get("openms:metadata_descriptors").ValueOrDie().find("counts") != std::string::npos, true)
+  const auto select = [&](const std::vector<std::string>& names) {
+    std::vector<std::string> selected;
+    for (const auto& name : full->schema()->field_names())
+      if (name == "match_id" || name == "query_id" || name == "run_uuid" || std::find(names.begin(), names.end(), name) != names.end())
+        selected.push_back(name);
+    return selected;
+  };
+  const std::vector<std::string> molecule {"representation", "encoding", "charge", "calculated_mz", "target_decoy", "name", "formula", "identifiers", "adduct"};
+  for (int group = 0; group < 6; ++group)
+  {
+    IdentificationDataFile::Projection only;
+    only.molecule = group == 0;
+    only.evidence = group == 1;
+    only.annotations = group == 2;
+    only.metadata = group == 3;
+    only.all_scores = group == 4;
+    if (group == 5) only.score_ids = {1, 0}; // in schema order
+    const auto projected = Arrow::matchTable(fixture.data, only);
+    std::vector<std::string> names;
+    if (group == 0) names = molecule;
+    else if (group == 1) names = {"sequence_evidence"};
+    else if (group == 2) names = {"peak_annotations"};
+    else if (group == 3) names = {"metadata", "meta_rank"};
+    else names = {"score_score", "score_q_value"};
+    TEST_TRUE(projected->schema()->field_names() == select(names))
+    TEST_EQUAL(projected->num_rows(), 9)
+    for (const auto& name : projected->schema()->field_names())
+    {
+      TEST_TRUE(projected->schema()->GetFieldByName(name)->Equals(*full->schema()->GetFieldByName(name)))
+      TEST_TRUE(projected->GetColumnByName(name)->Equals(*full->GetColumnByName(name)))
+    }
+    const auto& metadata = *projected->schema()->metadata();
+    for (const auto* key : {"openms:score_definitions", "openms:primary_score", "openms:revisions"})
+      TEST_EQUAL(metadata.Get(key).ValueOrDie(), described.Get(key).ValueOrDie())
+    for (const auto* key : {"openms:metadata_descriptors", "openms:metadata_columns"})
+      TEST_EQUAL(metadata.Get(key).ValueOrDie(), only.metadata ? described.Get(key).ValueOrDie() : "[]")
+  }
+  // The names of the score columns, by score ID.
+  TEST_TRUE(Arrow::scoreColumns(fixture.data) == (std::vector<std::string> {"score_score", "score_q_value"}))
+  TEST_TRUE(Arrow::scoreColumns(ID {}).empty())
 }
 END_SECTION
 
@@ -278,6 +326,7 @@ START_SECTION((static std::shared_ptr<arrow::RecordBatchReader> matchStream(cons
   for (const auto& name : scored->schema()->field_names())
     TEST_TRUE(scored->GetColumnByName(name)->Equals(*streamed->GetColumnByName(name)))
   TEST_EQUAL(scores_only->schema()->metadata()->Get("openms:metadata_descriptors").ValueOrDie(), "[]")
+  TEST_EQUAL(scores_only->schema()->metadata()->Get("openms:metadata_columns").ValueOrDie(), "[]")
   options.projection.metadata = true;
   const auto with_metadata = Arrow::matchStream(path, options);
   const auto described = with_metadata->ToTable().ValueOrDie();
@@ -285,8 +334,8 @@ START_SECTION((static std::shared_ptr<arrow::RecordBatchReader> matchStream(cons
             == (std::vector<std::string> {"match_id", "query_id", "metadata", "meta_rank", "score_score", "score_q_value", "run_uuid"}))
   for (const auto& name : described->schema()->field_names())
     TEST_TRUE(described->GetColumnByName(name)->Equals(*streamed->GetColumnByName(name)))
-  TEST_EQUAL(with_metadata->schema()->metadata()->Get("openms:metadata_descriptors").ValueOrDie(),
-             stream->schema()->metadata()->Get("openms:metadata_descriptors").ValueOrDie())
+  for (const auto* key : {"openms:metadata_descriptors", "openms:metadata_columns"})
+    TEST_EQUAL(with_metadata->schema()->metadata()->Get(key).ValueOrDie(), stream->schema()->metadata()->Get(key).ValueOrDie())
   options.projection.metadata = options.projection.all_scores = false;
 
   // The manifest, the run selection and the projection are checked first.

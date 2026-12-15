@@ -207,11 +207,13 @@ must be converted to idXML with OpenMS 3.6. OpenMS 3.6 does not read native bund
 
 `IdentificationDataArrow` gives the matches of an in-memory dataset to columnar code and takes edits
 back. `matchTable()` returns an `arrow::Table` with one row per match and the columns of
-`matches.parquet` (`run_uuid` last, a projection like that of `scan` keeps the key columns). The
+`matches.parquet` (`run_uuid` last). A projection like that of `scan` selects columns and keeps the
+key columns; only the selected columns are built. The
 schema metadata describes the table: `openms:score_definitions`, `openms:metadata_columns` (the typed
 `meta_` columns) and `openms:metadata_descriptors` (JSON, as in the manifest; the `metadata` column
 refers to the descriptors by index),
-`openms:primary_score` and `openms:revisions` (run UUID → `Run::getRevision()`).
+`openms:primary_score` and `openms:revisions` (run UUID → `Run::getRevision()`). Without the
+`metadata` column, the table has no `meta_` columns and both metadata keys are empty lists.
 
 `applyPatch()` takes a table (or a stream of record batches) keyed by `run_uuid` and `match_id`, with
 score columns named as in `matchTable()` and `target_decoy`. A null or NaN removes a supplementary
@@ -224,8 +226,8 @@ or polars has lost its schema metadata, so a check cannot be the default. Patchi
 of the patched runs, so references to their queries and matches and bound score views must be taken
 again; the runs themselves stay in place.
 
-In pyOpenMS, `IdentificationData.to_arrow(columns=None)` returns the table as a `pyarrow.Table`, the
-dataset implements `__arrow_c_stream__` (so `pyarrow.table(data)` or `polars.from_arrow(data)` read it
+In pyOpenMS, `IdentificationData.to_arrow(columns=None)` returns the table as a `pyarrow.Table` (with
+`columns`, only those and the keys are built; the molecule columns as a group), the dataset implements `__arrow_c_stream__` (so `pyarrow.table(data)` or `polars.from_arrow(data)` read it
 directly), `revisions()` returns the run revisions, and `apply_patch(patch, add_scores=None,
 expected_revisions=None)` accepts a pyarrow table or reader, a pandas frame or anything else with
 `__arrow_c_stream__`; invalid patches raise `ValueError`:
@@ -243,8 +245,8 @@ data.apply_patch(frame[["run_uuid", "match_id", "score_rescored"]],
 `arrow::RecordBatchReader` (or an exported Arrow C stream) over `matches.parquet` that yields batches
 of at most `batch_rows` matches of the selected runs, with the projected columns. The descriptor
 indices of the `metadata` column are mapped from the dictionary of their run to one dictionary for the
-stream. Without that column, the reader skips the dictionary and `openms:metadata_descriptors` is
-empty. `openms:revisions` is missing, since stored runs have no revision. The manifest is checked
+stream. Without that column, the reader skips the dictionary, and `openms:metadata_descriptors` and
+`openms:metadata_columns` are empty, as for `matchTable()`. `openms:revisions` is missing, since stored runs have no revision. The manifest is checked
 first, the tables as they are read (schema, owning run, ID ranges, primary score; the matches are not
 checked against their queries as `scan` does), and an error ends the stream. `filter(input, output,
 keys, ...)` writes the subset of a bundle with the matches listed in a table of `run_uuid` and

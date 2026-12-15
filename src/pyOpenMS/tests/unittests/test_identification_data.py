@@ -773,6 +773,20 @@ def test_matches_as_arrow_table_and_patches():
     assert scores.column_names == ["match_id", "query_id", pep, "run_uuid"]
     with pytest.raises(KeyError):
         data.to_arrow(columns=["unknown"])
+    # Only the selected columns are built: those of the full table, in its order, with the same values. Without
+    # metadata columns, the schema metadata describes no metadata.
+    typed = [name for name in table.column_names if name.startswith("meta_")]
+    assert typed == ["meta_annotation"]
+    for columns in ([], [pep, "charge", "representation"], ["sequence_evidence", "peak_annotations"], ["metadata"], typed):
+        projected = data.to_arrow(columns=columns)
+        wanted = set(columns) | {"match_id", "query_id", "run_uuid"}
+        assert projected.column_names == [name for name in table.column_names if name in wanted]
+        for name in projected.column_names:
+            assert projected[name].equals(table[name])
+        described = any(name.startswith("meta") for name in columns)
+        for key in (b"openms:metadata_columns", b"openms:metadata_descriptors"):
+            assert projected.schema.metadata[key] == (table.schema.metadata[key] if described else b"[]")
+        assert projected.schema.metadata[b"openms:score_definitions"] == table.schema.metadata[b"openms:score_definitions"]
 
     # Rescoring: a new score for every run, filled from a pandas frame (filtered, so its index is no range).
     pd = pytest.importorskip("pandas")

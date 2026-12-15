@@ -31,7 +31,9 @@ namespace OpenMS
   matches of a run follow their queries. The schema metadata describes the table: "openms:score_definitions",
   "openms:metadata_columns" (the descriptors of the meta_ columns) and "openms:metadata_descriptors" (those
   that the metadata column refers to by index; JSON, as in the manifest of a bundle), "openms:primary_score"
-  (index or null) and "openms:revisions" (JSON object: run UUID -> Run::getRevision()).
+  (index or null) and "openms:revisions" (JSON object: run UUID -> Run::getRevision()). A projection
+  (IdentificationDataFile::Projection) selects columns; only those are built. Without the metadata column, the table
+  has no meta_ columns, and "openms:metadata_columns" and "openms:metadata_descriptors" are empty lists.
 
   applyPatch() edits matches from a table keyed by run_uuid and match_id: score columns (named as in
   matchTable(); null removes a supplementary value) and target_decoy. Every key and value is checked first;
@@ -69,8 +71,13 @@ public:
 
   /// One row per match, with the columns of matches.parquet (see the class description).
   static std::shared_ptr<arrow::Table> matchTable(const IdentificationData& data);
-  /// Only the columns of @p projection (the key columns match_id, query_id and run_uuid always).
+  /// Only the columns of @p projection (the key columns match_id, query_id and run_uuid always), in the order of the
+  /// full table; the other columns are not built.
+  /// @throw Exception::InvalidValue for a score ID of the projection that is not in the score schema
   static std::shared_ptr<arrow::Table> matchTable(const IdentificationData& data, const IdentificationDataFile::Projection& projection);
+  /// The names of the score columns of matchTable() and of patches (e.g. score_q_value), in the order of
+  /// IdentificationData::getScoreDefinitions(); the score ID of a projection is the index of its column here.
+  static std::vector<std::string> scoreColumns(const IdentificationData& data);
 
   /**
     @brief The matches of a native bundle (IdentificationDataFile) as a stream of record batches, read batch by batch.
@@ -79,7 +86,8 @@ public:
     of ScanOptions::runs (every run if empty) in stored order, at most ScanOptions::buffering.batch_rows rows each (fewer
     for large rows, see IdentificationDataFile::Options::batch_bytes). The schema metadata is that of matchTable(), but
     without "openms:revisions" (stored runs have no revision); "openms:metadata_descriptors" lists the descriptors of the
-    selected runs, or none if the projection leaves out the metadata column (the only column that refers to them). The
+    selected runs. If the projection leaves out the metadata column (the only column that refers to them),
+    "openms:metadata_descriptors" and "openms:metadata_columns" are empty lists, as for matchTable(). The
     dictionary of run_uuid lists the UUIDs of the selected runs.
 
     The manifest is checked first. The tables are checked as they are read: their schema, the run that owns the rows,
