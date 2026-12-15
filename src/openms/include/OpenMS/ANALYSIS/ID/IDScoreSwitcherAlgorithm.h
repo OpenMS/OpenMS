@@ -318,7 +318,8 @@ namespace OpenMS
     /**
       @brief Switches the score type of a ConsensusMap to a general score type.
 
-      Looks at the first Hit of the given ConsensusMap and according to the given score type,
+      Looks at the first Hit of the given ConsensusMap (of the first identification with hits of each feature, until
+      one has the score; identifications without hits only if none has hits) and according to the given score type,
       deduces a fitting score and score direction to be switched to.
       Then tries to switch all hits.
 
@@ -331,22 +332,35 @@ namespace OpenMS
     void switchToGeneralScoreType(ConsensusMap& cmap, ScoreType type, Size& counter, bool unassigned_peptides_too = true)
     {
       std::string new_type;
-      for (const auto& f : cmap)
+      // Looks at the first identification (with or without hits, see below) of each feature until one tells the
+      // score. Returns whether its main score is of the requested type already (nothing to switch).
+      bool any_hits = false;
+      const auto discover = [&](bool with_hits)
       {
-        const auto& ids = f.getPeptideIdentifications();
-        if (!ids.empty())
+        for (const auto& f : cmap)
         {
-          auto sr = findScoreType(ids[0], type);
-          if (sr.is_main_score_type)
+          for (const auto& id : f.getPeptideIdentifications())
           {
-            return;
-          }
-          if (!sr.score_name.empty())
-          {
-            new_type = sr.score_name;
-            break;
+            if (id.getHits().empty() == with_hits) { continue; }
+            any_hits = any_hits || with_hits;
+            auto sr = findScoreType(id, type);
+            if (sr.is_main_score_type) { return true; }
+            if (!sr.score_name.empty())
+            {
+              new_type = sr.score_name;
+              return false;
+            }
+            break; // the next feature
           }
         }
+        return false;
+      };
+      // An identification without hits has no hit to tell the score, and its score type need not be that of the
+      // hits of the others (e.g. PEP, while those have a q-value and the PEP as a meta value): it is consulted only
+      // if no identification has hits.
+      if (discover(true) || (!any_hits && discover(false)))
+      {
+        return;
       }
 
       if (new_type.empty())

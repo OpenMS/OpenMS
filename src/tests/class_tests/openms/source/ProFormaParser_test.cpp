@@ -17,6 +17,7 @@
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
@@ -3203,6 +3204,44 @@ START_SECTION([EXTRA] PeptidoformIon charge state round trip: parse -> toString 
       TEST_STRING_EQUAL(ProForma::toString(reparsed, mode), input)
     }
   }
+}
+END_SECTION
+
+START_SECTION([EXTRA] getMZ and tryGetMZ add the mass of adduct ions instead of protons)
+{
+  const double M = ProForma::getMonoWeight(ProForma::parse("PEPTIDE"));
+  const double na_ion = EmpiricalFormula("Na").getMonoWeight() - Constants::ELECTRON_MASS_U; // Na+
+  const double k_ion  = EmpiricalFormula("K").getMonoWeight() - Constants::ELECTRON_MASS_U;  // K+
+  const double cl_ion = EmpiricalFormula("Cl").getMonoWeight() + Constants::ELECTRON_MASS_U; // Cl-
+
+  struct Case { const char* input; double expected; };
+  const std::vector<Case> cases = {
+    {"PEPTIDE/[Na:z+1]",       M + na_ion},
+    {"PEPTIDE/[K:z+1]",        M + k_ion},
+    {"PEPTIDE/[Na:z+1^2]",     (M + 2 * na_ion) / 2},
+    {"PEPTIDE/[Na:z+1,H:z+1]", (M + na_ion + Constants::PROTON_MASS_U) / 2},
+    {"PEPTIDE/[Cl:z-1]",       M + cl_ion},
+  };
+  for (const auto& c : cases)
+  {
+    PeptidoformIon ion = ProForma::parseIon(c.input);
+    TEST_REAL_SIMILAR(ProForma::getMZ(ion), c.expected)
+    auto mz = ProForma::tryGetMZ(ion);
+    TEST_EQUAL(mz.has_value(), true)
+    TEST_REAL_SIMILAR(*mz, c.expected)
+  }
+
+  // protonated adduct lists give exactly the m/z of the plain charge
+  TEST_EQUAL(ProForma::getMZ(ProForma::parseIon("PEPTIDE/[H:z+1]")) == ProForma::getMZ(ProForma::parseIon("PEPTIDE/1")), true)
+  TEST_EQUAL(ProForma::getMZ(ProForma::parseIon("PEPTIDE/[H:z+1^2]")) == ProForma::getMZ(ProForma::parseIon("PEPTIDE/2")), true)
+
+  // an adduct formula that cannot be interpreted is an error, not a silent proton
+  PeptidoformIon bad = ProForma::parseIon("PEPTIDE/[Xx:z+1]");
+  TEST_EXCEPTION(Exception::InvalidValue, ProForma::getMZ(bad))
+  std::vector<ConversionIssue> issues;
+  TEST_EQUAL(ProForma::tryGetMZ(bad, issues).has_value(), false)
+  TEST_EQUAL(issues.size(), 1)
+  TEST_EQUAL(!issues.empty() && StringUtils::hasSubstring(issues[0].description, "Xx"), true)
 }
 END_SECTION
 

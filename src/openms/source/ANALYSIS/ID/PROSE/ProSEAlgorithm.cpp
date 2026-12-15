@@ -129,9 +129,9 @@ namespace OpenMS
     defaults_.setValue("fragment:min_ion_index", 2, "Ions with index less than or equal to this value are not added to the fragment index (use 0 to include all ions; 2 skips b1/b2/y1/y2). Low-index ions are often noisy and unreliable.");
     defaults_.setMinInt("fragment:min_ion_index", 0);
 
-    defaults_.setValue("peaks:keep_n", 0, "Maximum number of MS2 peaks kept per spectrum (NLargest) before scoring. 0 = auto: a resolution-aware cap (~400 for high-res, ~80 at 0.5 Da, floor 60) that avoids the spurious low-resolution fragment matching which otherwise inflates HyperScore for targets and decoys alike. Set an explicit value to override (e.g. 400 for the legacy behavior).", {"advanced"});
+    defaults_.setValue("peaks:keep_n", 0, "Maximum number of MS2 peaks kept per spectrum (NLargest) before scoring. 0 = auto: a resolution-aware cap (~400 for high-res, ~80 at 0.5 Da, floor 60) that avoids the spurious low-resolution fragment matching which otherwise inflates HyperScore for targets and decoys alike. Set an explicit value to override (e.g. 400 for the legacy behavior). fragment:min_matched_ions counts the matches among the kept peaks: a small value (e.g. 25-50) reports fewer PSMs.", {"advanced"});
     defaults_.setMinInt("peaks:keep_n", 0);
-    defaults_.setValue("peaks:window_top", 20, "Maximum number of MS2 peaks kept per 100 Da window (WindowMower) before scoring.", {"advanced"});
+    defaults_.setValue("peaks:window_top", 20, "Maximum number of MS2 peaks kept per 100 Da window (WindowMower) before scoring. fragment:min_matched_ions counts the matches among the kept peaks.", {"advanced"});
     defaults_.setMinInt("peaks:window_top", 1);
     defaults_.setValue(
       "fragment:query_spectrum", "auto",
@@ -139,7 +139,8 @@ namespace OpenMS
       "deisotoping and local/top-N filtering, so that spectra whose matching fragments are not among the retained peaks still get "
       "candidates; it costs an additional peak list per spectrum and more fragment matches. 'processed' queries with the scoring peak "
       "list. 'auto' uses 'raw' for high-resolution fragments (<= 0.1 Da / <= 100 ppm) and 'processed' otherwise: at low resolution, "
-      "the unfiltered peaks match many random fragments and crowd out the correct candidates. Scoring always uses the processed spectrum.",
+      "the unfiltered peaks match many random fragments and crowd out the correct candidates. Scoring always uses the processed spectrum, "
+      "and a retrieved candidate still needs fragment:min_matched_ions matches among its peaks.",
       {"advanced"});
     defaults_.setValidStrings("fragment:query_spectrum", {"auto", "raw", "processed"});
     defaults_.setValue("peaks:window_type", "auto",
@@ -368,11 +369,13 @@ namespace OpenMS
                        "and FDR:PSM and FDR:protein are applied to the rescored PSMs. Needs decoys (see 'decoys') and at least "
                        "100 PSMs: a run without them, or for which Percolator fails, is not rescored and keeps its search engine "
                        "scores, which the FDR filters then use (the ProSE tool warns). If that happens to some files of a "
-                       "multi-file search, the files rescored on their own keep their results, and the others get the "
+                       "multi-file search, the files rescored on their own keep their results (unless Percolator's sanity check rejected "
+                       "the model learned on the file: then it is treated as these), and the others get the "
                        "scores of a model trained on the PSMs of those (on the scale of its training PSMs, with their PEP "
                        "at the same score; q-values by target-decoy competition of each file's PSMs on that score); if "
                        "Percolator can rescore no file on its own, all files are rescored together with one model. Only "
-                       "if that fails too, the files keep their search engine scores, and the pooled evaluation of the "
+                       "if that fails too, the files keep their search engine scores (a file with a rejected model its single-feature "
+                       "Percolator scores), and the pooled evaluation of the "
                        "files (the ProSE tool's -out_merged) scores the proteins by ProSE's score 'ln(hyperscore)' of all "
                        "PSMs instead of Percolator's PEP. See percolator:max_train_psms for the training PSMs. Set to "
                        "'false' to report the search engine scores. Keep it on for intermediates (FDR:protein 0) that "
@@ -674,7 +677,13 @@ namespace OpenMS
     defaults_.setValue("peptide:max_mass", 9000, "Maximal peptide mass for database");
 
     // Fragment-level filtering
-    defaults_.setValue("fragment:min_matched_ions", 5, "Minimal number of matched ions to report a PSM");
+    defaults_.setValue("fragment:min_matched_ions", 5,
+                       "Minimal number of matched fragment ions to report a PSM, counted when the candidate is scored: "
+                       "over all ions of the scoring (including those that fragment:min_ion_index and the fragment m/z "
+                       "range keep out of the fragment index), in the peaks left after peak selection (peaks:window_top, "
+                       "peaks:keep_n), also when the candidate was retrieved with the raw peaks (fragment:query_spectrum). "
+                       "The fragment index only preselects the candidates: the scoring:max_candidates_per_spectrum with "
+                       "the most matched index ions, at least one.");
 
     // Precursor isotope error handling. The search convention (theoretical minus observed) is kept for these two
     // parameters; the reported isotope_error follows report:isotope_error_convention.
@@ -941,6 +950,7 @@ namespace OpenMS
     const bool high_resolution_ppm = fragment_mass_tolerance_unit_ == "ppm" && deisotope_supported;
     mass_accuracy_score_ = scoring_method == "mass_accuracy" || (scoring_method == "auto" && high_resolution_ppm);
     mass_error_sd_ppm_ = param_.getValue("scoring:mass_error_sd");
+    min_matched_ions_ = static_cast<UInt>(static_cast<int>(param_.getValue("fragment:min_matched_ions")));
     if (mass_accuracy_score_ && (! std::isfinite(mass_error_sd_ppm_) || mass_error_sd_ppm_ <= 0.0))
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, paramName_("scoring:mass_error_sd") + " must be finite and positive.");
@@ -1638,9 +1648,8 @@ namespace OpenMS
       sw_annotations.start();
       annotateFragmentPeaks_(spectra, peptide_ids, effective_fragment_tol, fragment_mass_tolerance_unit_,
                              last_calibration_result_.appliedFragmentRecalibration());
-      // A file that Percolator did not rescore on its own may end with its PSMs of before the rescoring
-      // (rescoreFilesTogether_()): they get theirs too.
-      if (pool_rescoring_ && !last_percolator_.applied)
+      // Annotate the pre-FDR copy too when rescoreFilesTogether_() may promote it to the final result.
+      if (pool_rescoring_ && needsFallbackRescoring_(last_percolator_))
       {
         annotateFragmentPeaks_(spectra, pre_fdr_peptide_ids_, effective_fragment_tol, fragment_mass_tolerance_unit_,
                                last_calibration_result_.appliedFragmentRecalibration());
@@ -1965,6 +1974,9 @@ namespace OpenMS
 
     MultiFileSearchResult mfres;
     mfres.aggregate.is_open_search = isOpenSearchMode_();
+    // per file: the tolerance and output file of its modification analysis (open search), to redo it on the PSMs of
+    // rescoreFilesTogether_()
+    std::vector<std::pair<double, std::string>> mod_analysis_of_file(in_spectra_files.size(), {0.0, std::string()});
     released_hits_.reset(); // the releases of a search before (see the end of the loop below), so that they do not pile up
     // 'rescore' with several files: keep each file's PSMs before the rescoring until all files are searched, for
     // rescoreFilesTogether_() (in case Percolator cannot rescore some file on its own)
@@ -2435,6 +2447,7 @@ namespace OpenMS
           result.modification_analysis = mod_analyzer.analyzeModificationsWithStatistics(
             result.peptide_ids, per_file_cal[i].mod_match_tol,
             precursor_mass_tolerance_unit_ == "ppm", false, output_file);
+          mod_analysis_of_file[mfres.per_file.size()] = {per_file_cal[i].mod_match_tol, output_file};
         }
 
         mfres.per_file.push_back(std::move(result));
@@ -2635,6 +2648,7 @@ namespace OpenMS
           result.modification_analysis = mod_analyzer.analyzeModificationsWithStatistics(
             result.peptide_ids, last_mod_match_tolerance_used_,
             precursor_mass_tolerance_unit_ == "ppm", false, output_file);
+          mod_analysis_of_file[mfres.per_file.size()] = {last_mod_match_tolerance_used_, output_file};
         }
         else
         {
@@ -2671,10 +2685,11 @@ namespace OpenMS
         if (reuse_defer_) { reuse_deferred.push_back(mfres.per_file.size()); }
         mfres.per_file.push_back(std::move(result));
         // (per_file holds all files' places, reserved above: the consumer's result stays where it is)
-        // (with pool_rescoring_, a file that Percolator did not rescore on its own may still change: rescoreFilesTogether_())
+        // (with pool_rescoring_, a file that Percolator did not rescore on its own, or whose own model it rejected, may
+        // still change: rescoreFilesTogether_())
         if (file_result_consumer_ && !reuse_defer_ && i + 1 < in_spectra_files.size()
             && mfres.per_file.back().exit_code == ExitCodes::EXECUTION_OK
-            && (!pool_rescoring_ || mfres.per_file.back().percolator.applied))
+            && (!pool_rescoring_ || !needsFallbackRescoring_(mfres.per_file.back().percolator)))
         {
           file_results.start(file_result_consumer_, i, mfres.per_file.back());
         }
@@ -2684,7 +2699,7 @@ namespace OpenMS
     }
 
     // 'rescore': the files that Percolator could not rescore on their own are rescored with all others, with one model.
-    if (pool_rescoring_) { rescoreFilesTogether_(mfres, in_spectra_files); }
+    if (pool_rescoring_) { rescoreFilesTogether_(mfres, in_spectra_files, mod_analysis_of_file); }
 
     // Build the aggregate result by pooling per-file PSMs.
     // If every per-file run failed, propagate the first non-OK exit code into the

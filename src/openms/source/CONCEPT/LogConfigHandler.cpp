@@ -45,10 +45,14 @@ namespace OpenMS
       os << name << endl;
       for (const std::string& stream_name : stream_names)
       {
-        // append stream type
-        os << "->" << "\t" << stream_name << " ("
-           << (stream_type_map.find(stream_name)->second == StreamHandler::STRING ? "STRINGSTREAM" : "FILE")
-           << ")" << std::endl;
+        os << "->" << "\t" << stream_name;
+        // append stream type; cout and cerr are not managed by the StreamHandler, hence have no type
+        const auto type_it = stream_type_map.find(stream_name);
+        if (type_it != stream_type_map.end())
+        {
+          os << " (" << (type_it->second == StreamHandler::STRING ? "STRINGSTREAM" : "FILE") << ")";
+        }
+        os << std::endl;
       }
     }
   }
