@@ -538,12 +538,13 @@ namespace
       const std::string cv_suffix = "_CV" + StringUtils::toStr(group_cv);
 
       // Annotate the features and unassigned IDs of this CV group with the FAIMS CV and move them to the combined
-      // results; the ProteinIdentifications are taken only from the first group
-      auto add_group = [&](FeatureMap& group, FeatureMap& combined)
+      // results; the ProteinIdentifications are taken only from the first group. group_cv is captured by copy:
+      // Clang < 19 cannot capture a structured binding in OpenMP-enabled code.
+      auto add_group = [&, cv = group_cv](FeatureMap& group, FeatureMap& combined)
       {
         for (auto& feat : group)
         {
-          feat.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+          feat.setMetaValue(Constants::UserParam::FAIMS_CV, cv);
           for (Feature& sub : feat.getSubordinates())
           {
             if (sub.metaValueExists("native_id")) sub.setMetaValue("native_id", StringUtils::toStr(sub.getMetaValue("native_id")) + cv_suffix);
@@ -552,7 +553,7 @@ namespace
         }
         for (auto& pep_id : group.getUnassignedPeptideIdentifications())
         {
-          pep_id.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+          pep_id.setMetaValue(Constants::UserParam::FAIMS_CV, cv);
           combined.getUnassignedPeptideIdentifications().push_back(std::move(pep_id));
         }
         if (first_group) combined.getProteinIdentifications() = std::move(group.getProteinIdentifications());
