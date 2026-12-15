@@ -335,10 +335,10 @@ bundles (`-digest_out`, `-db_out`) and reads digests (`-digest`); AccurateMassSe
   `BaseFeature::updateIDReferences()` is no longer needed.
 - In pyOpenMS, all value types compare by value (`==`), take their fields as constructor keywords and
   print them. IDs (including `DatabaseId`), references, `MoleculeIdentity` and `QualifiedAccession`
-  also hash by value; mutable records are unhashable. Getters return copies; assign edited nested
-  values back to the owning record. Runs are edited through `IdentificationData.run_view()`
-  (also returned by `addRun`), and the identification data of feature and consensus maps through
-  `identification_data_view()`; a copied run is never written back.
+  also hash by value and have read-only fields; mutable records are unhashable. Getters return copies;
+  assign edited nested values back to the owning record. Runs are edited through
+  `IdentificationData.run_view()` (also returned by `addRun`), and the identification data of feature
+  and consensus maps through `identification_data_view()`; a copied run is never written back.
 
 ## Limits
 

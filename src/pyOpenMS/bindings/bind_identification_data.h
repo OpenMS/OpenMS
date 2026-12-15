@@ -213,8 +213,9 @@ inline void finishFieldProtocols()
   pendingFieldProtocols().clear();
 }
 
+/// Registers a member for the keyword constructor, __repr__ and __eq__ of the class (see addFieldProtocols).
 template<typename Class, typename T, typename Value>
-void field(Class& cls, const char* name, Value T::* member)
+void registerField(Class& cls, const char* name, Value T::* member)
 {
   using Self = typename Class::Type;
   auto& fields = boundFields<Self>();
@@ -241,11 +242,26 @@ void field(Class& cls, const char* name, Value T::* member)
       return nb::cast(static_cast<const T&>(self).*member, nb::rv_policy::copy);
   };
   fields.push_back(std::move(bound));
+}
+
+template<typename Class, typename T, typename Value>
+void field(Class& cls, const char* name, Value T::* member)
+{
+  registerField(cls, name, member);
   // Explicit value return also protects nested structs and vector elements
   // when Python subsequently replaces the containing field.
   cls.def_prop_rw(
     name, [member](const T& self) -> Value { return self.*member; }, [member](T& self, const Value& value) { self.*member = value; },
     "Owned value; assign an edited nested record or container back to this property.");
+}
+
+/// An identity field of a hashable key (e.g. QualifiedAccession.accession): like field(), but read-only, so a key
+/// cannot change its hash after it was put into a dict or set. Set it with the keyword constructor.
+template<typename Class, typename T, typename Value>
+void keyField(Class& cls, const char* name, Value T::* member)
+{
+  registerField(cls, name, member);
+  cls.def_prop_ro(name, [member](const T& self) -> Value { return self.*member; }, "Read-only identity field of a key; construct a new key to change it.");
 }
 
 /// A field whose Python value is computed from the record (e.g. a member stored elsewhere, or converted): bound like
@@ -454,16 +470,16 @@ inline void bind(nb::module_& m)
   matchid.def("__hash__", [](const ID::MatchId& self) { return std::hash<OpenMS::UInt64> {}(self.value); })
     .def("__repr__", [](const ID::MatchId& self) { return "MatchId(" + std::to_string(self.value) + ")"; });
   auto queryreference = valueClass<ID::QueryReference>(data, "QueryReference");
-  field(queryreference, "run_uuid", &ID::QueryReference::run_uuid);
-  field(queryreference, "query", &ID::QueryReference::query);
+  keyField(queryreference, "run_uuid", &ID::QueryReference::run_uuid);
+  keyField(queryreference, "query", &ID::QueryReference::query);
   queryreference.def("__hash__", [](const ID::QueryReference& self) { return hashIdentity(self.run_uuid, self.query.value); });
   auto matchreference = valueClass<ID::MatchReference>(data, "MatchReference");
-  field(matchreference, "run_uuid", &ID::MatchReference::run_uuid);
-  field(matchreference, "match", &ID::MatchReference::match);
+  keyField(matchreference, "run_uuid", &ID::MatchReference::run_uuid);
+  keyField(matchreference, "match", &ID::MatchReference::match);
   matchreference.def("__hash__", [](const ID::MatchReference& self) { return hashIdentity(self.run_uuid, self.match.value); });
   auto moleculeidentity = valueClass<ID::MoleculeIdentity>(data, "MoleculeIdentity");
-  field(moleculeidentity, "encoding", &ID::MoleculeIdentity::encoding);
-  field(moleculeidentity, "representation", &ID::MoleculeIdentity::representation);
+  keyField(moleculeidentity, "encoding", &ID::MoleculeIdentity::encoding);
+  keyField(moleculeidentity, "representation", &ID::MoleculeIdentity::representation);
   moleculeidentity.def("__hash__", [](const ID::MoleculeIdentity& self) { return hashIdentity(self.representation, static_cast<OpenMS::UInt64>(self.encoding)); });
   auto scoreid = valueClass<ID::ScoreId>(data, "ScoreId");
   scoreid.def_ro("value", &ID::ScoreId::value);
@@ -478,8 +494,8 @@ inline void bind(nb::module_& m)
   databaseid.def("__hash__", [](const ID::DatabaseId& self) { return std::hash<OpenMS::UInt32> {}(self.value); })
     .def("__repr__", [](const ID::DatabaseId& self) { return "<DatabaseId " + std::to_string(self.value) + ">"; });
   auto qualifiedaccession = valueClass<ID::QualifiedAccession>(data, "QualifiedAccession");
-  field(qualifiedaccession, "database", &ID::QualifiedAccession::database);
-  field(qualifiedaccession, "accession", &ID::QualifiedAccession::accession);
+  keyField(qualifiedaccession, "database", &ID::QualifiedAccession::database);
+  keyField(qualifiedaccession, "accession", &ID::QualifiedAccession::accession);
   qualifiedaccession.def("__hash__", [](const ID::QualifiedAccession& self) { return hashIdentity(self.database, std::hash<std::string> {}(self.accession)); });
   auto scoredefinition = valueClass<ID::ScoreDefinition>(data, "ScoreDefinition");
   field(scoredefinition, "name", &ID::ScoreDefinition::name);

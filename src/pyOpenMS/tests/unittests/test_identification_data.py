@@ -66,10 +66,7 @@ def make_data_with_inference():
     proteins.setHigherScoreBetter(True)
     proteins.setHits([protein])
     result.proteins = proteins
-    identity = ID.QualifiedAccession()
-    identity.database = "db.fasta"
-    identity.accession = "P1"
-    result.qualified_accessions = {"P1": identity}
+    result.qualified_accessions = {"P1": ID.QualifiedAccession(database="db.fasta", accession="P1")}
     input_record = ID.InferenceInput()
     input_record.run_identifier = run.getIdentifier()
     input_record.run_uuid = run.getUuid()
@@ -784,9 +781,7 @@ def test_merge_preserves_stable_links_with_repeated_display_names():
     data.merge(other)
     assert len(data.getRuns()) == 2
     assert data.findRunByUuid(second.getUuid()).getIdentifier() == "search#2"
-    reference = ID.MatchReference()
-    reference.run_uuid = first.getUuid()
-    reference.match = match
+    reference = ID.MatchReference(run_uuid=first.getUuid(), match=match)
     assert data.findRunByUuid(reference.run_uuid).getMatch(reference.match).representation == "PEPTIDE"
     assert first.getIdentificationForMatch(match).getId() == query
     assert oms.IdentificationDataAdapter.QueryReference is ID.QueryReference
@@ -803,18 +798,27 @@ def test_identity_handles_are_hashable_value_keys():
     assert hash(ID.MatchId(first.value)) == hash(first)
     scores = {first: 0.01, second: 0.1}
     assert scores[ID.MatchId(first.value)] == 0.01
-    reference = ID.MatchReference()
-    reference.run_uuid = run.getUuid()
-    reference.match = first
-    same = ID.MatchReference()
-    same.run_uuid = run.getUuid()
-    same.match = ID.MatchId(first.value)
+    reference = ID.MatchReference(run_uuid=run.getUuid(), match=first)
+    same = ID.MatchReference(run_uuid=run.getUuid(), match=ID.MatchId(first.value))
     assert reference == same and hash(reference) == hash(same)
     assert len({reference, same}) == 1
-    query_reference = ID.QueryReference()
-    query_reference.run_uuid = run.getUuid()
-    query_reference.query = query
+    query_reference = ID.QueryReference(run_uuid=run.getUuid(), query=query)
     assert query_reference in {query_reference}
+    # The fields of a key are read-only: a key changed after insertion would no longer be found. Keys are built with
+    # keywords, and an equal, freshly built key finds the entry.
+    keys = [(ID.QueryReference, dict(run_uuid=run.getUuid(), query=query)),
+            (ID.MatchReference, dict(run_uuid=run.getUuid(), match=first)),
+            (ID.MoleculeIdentity, dict(encoding=ID.Encoding.SMILES, representation="CCO")),
+            (ID.QualifiedAccession, dict(database="uniprot.fasta", accession="P02769"))]
+    for cls, fields in keys:
+        entries = {cls(**fields): "value"}
+        assert entries[cls(**fields)] == "value"
+        key = next(iter(entries))
+        for name, value in fields.items():
+            assert getattr(key, name) == value
+            with pytest.raises(AttributeError):
+                setattr(key, name, value)
+        assert entries[cls(**fields)] == "value"
 
 
 def test_predicates_use_python_truthiness():

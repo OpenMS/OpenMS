@@ -268,7 +268,8 @@ field of a score definition. Records compare by value (``==``) and print their f
 records are unhashable; IDs (``QueryId``, ``MatchId``, ``ScoreId``, ``SourceId``, ``DatabaseId``),
 references (``QueryReference``, ``MatchReference``), ``MoleculeIdentity`` and ``QualifiedAccession``
 (an accession with the path of its database, comparable across runs: ``run.qualify(database, accession)``)
-hash by value and serve as dict keys and set members. A ``Match`` read from a run also compares its ID and
+hash by value and serve as dict keys and set members. Their fields are read-only, so a key cannot change
+after it was hashed; construct a new key instead. A ``Match`` read from a run also compares its ID and
 scores, not just its payload::
 
     observation = ID.Observation(data_id="scan=1", rt=12.5, metadata={"FWHM": 3.5})
