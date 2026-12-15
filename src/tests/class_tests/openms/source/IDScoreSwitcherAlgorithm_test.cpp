@@ -111,6 +111,18 @@ START_SECTION(void switchToGeneralScoreType(ConsensusMap& cmap, ScoreType type, 
   // only identifications without hits, with a q-value as the score type: no PEP to switch to
   hitless_only[0].getPeptideIdentifications()[0].setScoreType("q-value");
   TEST_EXCEPTION(Exception::MissingInformation, switcher.switchToGeneralScoreType(hitless_only, IDScoreSwitcherAlgorithm::ScoreType::PEP, c))
+
+  // identifications with hits, none with a PEP: a later one without hits and with a PEP as the score type does not
+  // stand in for them, there is no PEP to switch to
+  ConsensusMap no_pep;
+  ConsensusFeature f4, f5;
+  PeptideIdentification qvalue_only = qvalue_id(0.01, 0.0);
+  qvalue_only.getHits()[0].removeMetaValue("Posterior Error Probability_score");
+  f4.getPeptideIdentifications().push_back(qvalue_only);
+  f5.getPeptideIdentifications().push_back(hitless);
+  no_pep.push_back(f4);
+  no_pep.push_back(f5);
+  TEST_EXCEPTION(Exception::MissingInformation, switcher.switchToGeneralScoreType(no_pep, IDScoreSwitcherAlgorithm::ScoreType::PEP, c))
 }
 END_SECTION
 

@@ -334,6 +334,7 @@ namespace OpenMS
       std::string new_type;
       // Looks at the first identification (with or without hits, see below) of each feature until one tells the
       // score. Returns whether its main score is of the requested type already (nothing to switch).
+      bool any_hits = false;
       const auto discover = [&](bool with_hits)
       {
         for (const auto& f : cmap)
@@ -341,6 +342,7 @@ namespace OpenMS
           for (const auto& id : f.getPeptideIdentifications())
           {
             if (id.getHits().empty() == with_hits) { continue; }
+            any_hits = any_hits || with_hits;
             auto sr = findScoreType(id, type);
             if (sr.is_main_score_type) { return true; }
             if (!sr.score_name.empty())
@@ -356,7 +358,7 @@ namespace OpenMS
       // An identification without hits has no hit to tell the score, and its score type need not be that of the
       // hits of the others (e.g. PEP, while those have a q-value and the PEP as a meta value): it is consulted only
       // if no identification has hits.
-      if (discover(true) || (new_type.empty() && discover(false)))
+      if (discover(true) || (!any_hits && discover(false)))
       {
         return;
       }
