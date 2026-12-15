@@ -112,6 +112,10 @@ namespace OpenMS
     The mobility range is unbounded by default, which selects every peak, with or without
     mobility data. A bounded mobility range selects the peaks whose mobility value lies inside
     it, in the unit of the spectrum's mobility array.
+
+    Two windows that share a bound both contain a peak at exactly that value; to split a range
+    without counting such a peak twice, start the second window at the next representable value
+    above the first window's upper bound (@c std::nextafter).
   */
   struct OPENMS_DLLAPI PeakWindow
   {
@@ -120,7 +124,7 @@ namespace OpenMS
     double im_hi = std::numeric_limits<double>::infinity();
 
     /**
-      @brief The window [mz - dm, mz + dm] with dm = mz * tolerance_ppm * 1e-6.
+      @brief The window [mz - dm, mz + dm] with dm = (tolerance_ppm / 1e6) * mz.
       @param[in] mz            Centre of the m/z window.
       @param[in] tolerance_ppm Half width of the m/z window in ppm.
       @param[in] im_lo         Lower bound of the mobility range.

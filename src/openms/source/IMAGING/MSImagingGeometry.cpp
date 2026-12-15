@@ -37,10 +37,24 @@ std::span<const MSImagingGeometry::Pixel> MSImagingGeometry::getPixels() const n
 Size MSImagingGeometry::getNumberOfPixels() const
 { return pixels_.size(); }
 
-void MSImagingGeometry::allocateRaster_()
+void MSImagingGeometry::allocateRaster_(Size n_pixels)
 {
   // in Size (64 bits), so that width * height cannot wrap
-  raster_.assign(static_cast<Size>(width_) * static_cast<Size>(height_), NO_PIXEL_);
+  const Size cells = static_cast<Size>(width_) * static_cast<Size>(height_);
+  if (cells > SPARSE_MIN_CELLS_ && n_pixels * SPARSE_CELLS_PER_PIXEL_ < cells) // n_pixels counts records in memory, so the product cannot wrap
+  {
+    sparse_raster_.reserve(n_pixels);
+    return;
+  }
+  raster_.assign(cells, NO_PIXEL_);
+}
+
+bool MSImagingGeometry::setCell_(Size cell, Size spectrum_index)
+{
+  if (raster_.empty()) return sparse_raster_.try_emplace(cell, spectrum_index).second;
+  if (raster_[cell] != NO_PIXEL_) return false;
+  raster_[cell] = spectrum_index;
+  return true;
 }
 
 MSImagingGeometry MSImagingGeometry::fromCoordinates(std::span<const CoordinateRecord> records, const BuildOptions& options)
@@ -53,6 +67,12 @@ MSImagingGeometry MSImagingGeometry::fromCoordinates(std::span<const CoordinateR
                                     "Coordinate records are not in strictly ascending spectrum index",
                                     StringUtils::toStr(records[i].spectrum_index.value()));
     }
+  }
+  // the records are in ascending spectrum index, so only the last one can carry the marker
+  if (! records.empty() && records.back().spectrum_index.value() == NO_PIXEL_)
+  {
+    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Spectrum index is reserved for a raster cell without a pixel",
+                                  StringUtils::toStr(NO_PIXEL_));
   }
 
   MSImagingGeometry geometry;
@@ -68,6 +88,7 @@ MSImagingGeometry MSImagingGeometry::fromCoordinates(std::span<const CoordinateR
   Int max_x = std::numeric_limits<Int>::min();
   Int max_y = std::numeric_limits<Int>::min();
   bool several_planes = false;
+  Size n_pixels = 0; // an upper bound: a duplicate coordinate is counted
   for (const auto& r : records)
   {
     if (r.coord.z != z)
@@ -75,6 +96,7 @@ MSImagingGeometry MSImagingGeometry::fromCoordinates(std::span<const CoordinateR
       several_planes = true;
       continue;
     }
+    if (! r.filtered) ++n_pixels;
     min_x = std::min(min_x, r.coord.x);
     min_y = std::min(min_y, r.coord.y);
     max_x = std::max(max_x, r.coord.x);
@@ -103,20 +125,18 @@ MSImagingGeometry MSImagingGeometry::fromCoordinates(std::span<const CoordinateR
   geometry.file_origin_y_ = min_y;
   geometry.z_plane_ = z;
 
-  geometry.allocateRaster_();
+  geometry.allocateRaster_(n_pixels);
   bool duplicates = false;
   for (const auto& r : records)
   {
     if (r.filtered || r.coord.z != z) continue;
     const UInt x = static_cast<UInt>(static_cast<Int64>(r.coord.x) - min_x);
     const UInt y = static_cast<UInt>(static_cast<Int64>(r.coord.y) - min_y);
-    Size& cell = geometry.raster_[static_cast<Size>(y) * geometry.width_ + x];
-    if (cell != NO_PIXEL_)
+    if (! geometry.setCell_(static_cast<Size>(y) * geometry.width_ + x, r.spectrum_index.value()))
     {
       duplicates = true; // the first spectrum at a coordinate keeps the pixel
       continue;
     }
-    cell = r.spectrum_index.value();
     geometry.pixels_.push_back(Pixel {x, y, r.spectrum_index}); // records are in ascending spectrum index
   }
   if (duplicates)
@@ -175,7 +195,12 @@ MSImagingGeometry MSImagingGeometry::fromPixels(std::span<const Pixel> pixels, c
 
   std::vector<Pixel> sorted(pixels.begin(), pixels.end());
   std::ranges::sort(sorted, {}, &Pixel::spectrum_index);
-  geometry.allocateRaster_();
+  if (! sorted.empty() && sorted.back().spectrum_index.value() == NO_PIXEL_)
+  {
+    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Spectrum index is reserved for a raster cell without a pixel",
+                                  StringUtils::toStr(NO_PIXEL_));
+  }
+  geometry.allocateRaster_(sorted.size());
   for (Size i = 0; i < sorted.size(); ++i)
   {
     const Pixel& p = sorted[i];
@@ -189,12 +214,10 @@ MSImagingGeometry MSImagingGeometry::fromPixels(std::span<const Pixel> pixels, c
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Two pixels with one spectrum",
                                     StringUtils::toStr(p.spectrum_index.value()));
     }
-    Size& cell = geometry.raster_[static_cast<Size>(p.y) * geometry.width_ + p.x];
-    if (cell != NO_PIXEL_)
+    if (! geometry.setCell_(static_cast<Size>(p.y) * geometry.width_ + p.x, p.spectrum_index.value()))
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Duplicate pixel coordinate", position);
     }
-    cell = p.spectrum_index.value();
   }
   geometry.pixels_ = std::move(sorted);
   return geometry;
@@ -212,9 +235,15 @@ MSImagingGeometry MSImagingGeometry::withPixelSize(double x, double y, const std
 std::optional<SpectrumIndex> MSImagingGeometry::find(PixelCoord pixel) const noexcept
 {
   if (pixel.x >= width_ || pixel.y >= height_) return std::nullopt;
-  const Size cell = raster_[static_cast<Size>(pixel.y) * width_ + pixel.x];
-  if (cell == NO_PIXEL_) return std::nullopt;
-  return SpectrumIndex(cell);
+  const Size cell = static_cast<Size>(pixel.y) * width_ + pixel.x;
+  if (raster_.empty())
+  {
+    const auto it = sparse_raster_.find(cell);
+    if (it == sparse_raster_.end()) return std::nullopt;
+    return SpectrumIndex(it->second);
+  }
+  if (raster_[cell] == NO_PIXEL_) return std::nullopt;
+  return SpectrumIndex(raster_[cell]);
 }
 
 std::optional<PixelCoord> MSImagingGeometry::getPixelOfSpectrum(SpectrumIndex spectrum_index) const noexcept

@@ -274,6 +274,7 @@ public:
       Imaging data is always loaded into an MSImagingExperiment.
       Supported here are imzML (via ImzMLFile) and Bruker
       timsTOF MALDI imaging .d folders and .d.zip archives (via BrukerTimsImagingFile, OpenMS built with WITH_OPENTIMS).
+      For imzML, ImzMLFile::load() describes the sort option of the options of this handler.
 
       @param[in] filename The file name of the file to load.
       @param[out] exp The imaging experiment to load the data into; replaced (not appended).

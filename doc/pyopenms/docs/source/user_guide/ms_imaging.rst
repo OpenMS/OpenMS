@@ -52,6 +52,11 @@ spectrum at an occupied coordinate, is still spectrum ``i``. ``iter_spectra(indi
 pairs for a list of spectrum indices. A spectrum index is the position of the spectrum in the file, so nothing counts
 from the end: a negative index raises ``IndexError``, in square brackets (``img[-1]``), in calls and in index lists.
 
+``img[i] = spectrum``, ``img[y, x] = spectrum`` and ``setSpectrum`` store a copy of the spectrum sorted by m/z. Ion
+images need every spectrum sorted by m/z and give wrong sums without an error otherwise, so a spectrum edited in place
+through ``spectrum_view`` or ``experiment_view``, and every spectrum of an ``MSExperiment`` passed to the
+``MSImagingExperiment`` constructor, must be sorted with ``MSSpectrum.sortByPosition()``.
+
 A pixel has two coordinates, and pyOpenMS keeps their order apart from the order of NumPy arrays by two rules:
 
 * **Square brackets follow array order**, ``[y, x]``: ``img[y, x]`` is the spectrum at column ``x`` and row ``y``,

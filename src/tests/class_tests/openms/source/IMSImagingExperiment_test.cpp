@@ -15,6 +15,7 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
+#include <OpenMS/IMAGING/IonImageExtraction.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
 #include <OpenMS/IMAGING/MSImagingKeys.h>
 
@@ -45,7 +46,8 @@ namespace
   class CountingExperiment final : public IMSImagingExperiment
   {
   public:
-    explicit CountingExperiment(vector<MSSpectrum> spectra) : spectra_(std::move(spectra)) {}
+    explicit CountingExperiment(vector<MSSpectrum> spectra, MSImagingGeometry geometry = {})
+      : spectra_(std::move(spectra)), geometry_(std::move(geometry)) {}
     Size getNrSpectra() const override { return spectra_.size(); }
     vector<CoordinateRecord> getCoordinates() const override { return {}; }
     const MSImagingGeometry& getGeometry() const override { return geometry_; }
@@ -194,6 +196,14 @@ START_SECTION((std::vector<SpectrumIndex> getSpectrumIndices(const MSImagingRegi
   // a region without an acquired pixel: an empty list
   TEST_EQUAL(exp.getSpectrumIndices(MSImagingRegion::rectangle(0, "r", 1, 0, 1, 0)).size(), 0u)
   TEST_EQUAL(exp.getSpectrumIndices(MSImagingRegion::rectangle(0, "r", 10, 10, 20, 20)).size(), 0u)
+
+  // an extraction with a region reads only the region's spectra: pixel (2, 0) holds spectrum 1 (m/z 101, intensity 20)
+  const CountingExperiment counting(fixture.getMSExperiment().getSpectra(), fixture.getGeometry());
+  const MSImagingRegion one_pixel = MSImagingRegion::rectangle(0, "r", 2, 0, 2, 0, fixture.getGeometry().getRasterStamp());
+  const IonImageStack stack = extractIonImages(counting, one_pixel, vector<PeakWindow> {{99.5, 103.5}});
+  TEST_EQUAL(counting.reads, 1u)
+  TEST_REAL_SIMILAR(stack.image(0).getIntensity(2, 0), 20.0)
+  TEST_REAL_SIMILAR(stack.image(0).getIntensity(0, 0), 0.0)
 }
 END_SECTION
 
