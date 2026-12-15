@@ -1067,7 +1067,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       static bool hasBetterScore(const AnnotatedHit_& a, const AnnotatedHit_& b)
       {
         if (a.score != b.score) return a.score > b.score;
-        return a.sequence < b.sequence;
+        // AASequence can compare modifications by address. Order ties by chemical identity.
+        const auto left = a.sequence.toString();
+        const auto right = b.sequence.toString();
+        if (left != right) return left < right;
+        if (a.applied_charge != b.applied_charge) return a.applied_charge < b.applied_charge;
+        return a.isotope_error < b.isotope_error;
       }
     };
 

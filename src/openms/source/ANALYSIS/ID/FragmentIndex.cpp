@@ -522,6 +522,16 @@ namespace OpenMS
       }
     }
 
+    // The slot number also encodes a modification in the peptide mask. Pointer hash
+    // order must never decide which options survive the 31-slot limit.
+    const auto by_id = [](const VarModEntry& a, const VarModEntry& b)
+    {
+      return a.mod_ptr->getFullId() < b.mod_ptr->getFullId();
+    };
+    for (auto& slots : variable_mod_table_) std::sort(slots.begin(), slots.end(), by_id);
+    std::sort(variable_nterm_mods_.begin(), variable_nterm_mods_.end(), by_id);
+    std::sort(variable_cterm_mods_.begin(), variable_cterm_mods_.end(), by_id);
+
     mod_tables_initialized_ = true;
   }
 
