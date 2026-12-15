@@ -12,6 +12,10 @@ Loading an imzML file
 pixel and the geometry of the image. :py:class:`~.FileHandler` reads imzML with ``loadImagingExperiment()``, not
 with ``loadExperiment()``.
 
+The m/z and intensity arrays must be in the ``.ibd`` file. A load raises ``RuntimeError`` when an m/z or intensity
+array of a spectrum is not marked as external data (``IMS:1000101``), which includes files that store the arrays inline
+in the XML. A spectrum without arrays and a spectrum with external arrays of length 0 load.
+
 The geometry is two-dimensional and covers the lowest plane (the smallest ``z``) of a data set; a data set with
 several planes gives a warning. Spectra of other planes are loaded too, and ``getMSExperiment()`` returns them, but
 pixel access, regions and ion images leave them out.
@@ -99,5 +103,11 @@ Writing imzML
     :linenos:
 
     oms.ImzMLFile().store("copy.imzML", img)
+
+A spectrum that a load option emptied (meta value ``filtered_by_load_option``) is not written. The stored file then
+has fewer spectra than the experiment: in a reload, the spectra after the first one left out have lower spectrum
+indices, and the raster is computed from the written spectra only, so it can be smaller than the raster of the
+experiment and can start at another file coordinate, which changes the pixel coordinates of the reloaded spectra
+(their file coordinates stay the same).
 
 The :term:`TOPP tools` and :term:`TOPPView` do not read imzML files yet.
