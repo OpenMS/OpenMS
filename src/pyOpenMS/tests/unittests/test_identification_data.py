@@ -821,6 +821,17 @@ def test_matches_as_arrow_table_and_patches():
     assert data.to_arrow()["target_decoy"].to_pylist() == [2, 1, 1, 1]
     assert data.to_arrow()[pep].to_pylist() == table[pep].to_pylist()  # scores stay
 
+    # A stream is applied batch by batch: an invalid value in the last batch, or a key repeated in a later batch,
+    # changes nothing.
+    before = copy.deepcopy(data)
+    invalid = pa.table({"run_uuid": table["run_uuid"], "match_id": table["match_id"], pep: [0.5, 0.5, 0.5, float("inf")]})
+    with pytest.raises(ValueError, match="not finite"):
+        data.apply_patch(pa.RecordBatchReader.from_batches(invalid.schema, invalid.to_batches(max_chunksize=1)))
+    repeated = pa.concat_tables([invalid.slice(0, 2), invalid.slice(0, 1)])
+    with pytest.raises(ValueError, match="more than once"):
+        data.apply_patch(pa.RecordBatchReader.from_batches(repeated.schema, repeated.to_batches(max_chunksize=1)))
+    assert data == before
+
 
 def test_dataset_ordered_score_contract():
     first, _, _, _, _ = make_run("A")

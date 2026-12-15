@@ -36,8 +36,9 @@ namespace OpenMS
   has no meta_ columns, and "openms:metadata_columns" and "openms:metadata_descriptors" are empty lists.
 
   applyPatch() edits matches from a table keyed by run_uuid and match_id: score columns (named as in
-  matchTable(); null removes a supplementary value) and target_decoy. Every key and value is checked first;
-  then all edits are applied, or none (the patched runs are edited as copies and swapped in). A patch can add
+  matchTable(); null removes a supplementary value) and target_decoy. The patch is read batch by batch (a table chunk
+  by chunk): the keys and values of each row are checked, and its edits are made in a copy of its run. The copies are
+  swapped in after the last batch, so all edits are applied, or none (also if a later batch is invalid). A patch can add
   score definitions (PatchOptions::add_scores) to fill new columns, e.g. after rescoring, and can require the
   revisions of the runs it was computed from (PatchOptions::expected_revisions; not checked by default, since
   tables rebuilt elsewhere, e.g. by pandas or polars, lose the schema metadata of matchTable()).
@@ -133,7 +134,8 @@ public:
   /// that is not finite; a missing primary score; a target_decoy out of range; a changed revision). Nothing changes then.
   static PatchResult applyPatch(IdentificationData& data, const arrow::Table& patch);
   static PatchResult applyPatch(IdentificationData& data, const arrow::Table& patch, const PatchOptions& options);
-  /// The same for a stream of record batches (e.g. from the Arrow C stream interface); the batches are read first.
+  /// The same for a stream of record batches (e.g. from the Arrow C stream interface), read batch by batch: only the
+  /// current batch of the patch is held. Keys are unique across batches.
   static PatchResult applyPatch(IdentificationData& data, arrow::RecordBatchReader& patch, const PatchOptions& options);
   /// The same for an Arrow C stream (e.g. from another Arrow runtime such as pyarrow, pandas or polars). The stream is
   /// consumed (not its storage), also when the patch is rejected.

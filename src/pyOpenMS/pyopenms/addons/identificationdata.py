@@ -101,8 +101,9 @@ def apply_patch(self, patch, add_scores=None, expected_revisions=None):
 
     The other columns of the patch are score columns, named as in :meth:`to_arrow` (null or NaN removes a
     supplementary value; the primary score cannot be removed), and ``target_decoy`` (0 unknown, 1 target,
-    2 decoy, 3 both). Every key and value is checked before anything changes. Patched runs start a new
-    state: match and score views bound before must be taken again.
+    2 decoy, 3 both). Every key and value is checked before anything changes; a stream (e.g. a
+    ``pyarrow.RecordBatchReader``) is read batch by batch, and an invalid later batch changes nothing either.
+    Patched runs start a new state: match and score views bound before must be taken again.
 
     Parameters
     ----------

@@ -580,6 +580,44 @@ START_SECTION((static PatchResult applyPatch(IdentificationData&, arrow::RecordB
     TEST_EQUAL(Arrow::applyPatch(fixture.data, *keys).rows, 1)
     TEST_REAL_SIMILAR(*score(fixture.run("A"), fixture.a[1], 1), 0.25)
   }
+
+  // The patch is applied batch by batch: the same rows as one table or as batches of one row give the same dataset.
+  Fixture fresh;
+  const auto b = fresh.run("B").getUuid();
+  const auto run_a = fresh.run("A").getUuid();
+  const auto keyed = patch({run_a, b, b}, {fresh.a[0], fresh.b[1], fresh.b[2]},
+                           {{"score_q_value", doubles({0.5, std::nullopt, 0.25})}, {"target_decoy", numbers<arrow::Int32Builder, int>({2, 0, 1})}});
+  ID as_table(fresh.data), as_batches(fresh.data);
+  TEST_EQUAL(Arrow::applyPatch(as_table, *keyed).rows, 3)
+  arrow::TableBatchReader single_rows(*keyed);
+  single_rows.set_chunksize(1);
+  TEST_EQUAL(Arrow::applyPatch(as_batches, single_rows, {}).rows, 3)
+  TEST_TRUE(as_batches == as_table)
+  TEST_TRUE(! (as_batches == fresh.data))
+  TEST_REAL_SIMILAR(*score(as_batches.getRun("B"), fresh.b[2], 1), 0.25)
+  TEST_TRUE(as_batches.getRun("A").getMatch(fresh.a[0]).target_decoy == ID::TargetDecoy::DECOY)
+  // An invalid value in the last batch, or a key repeated in a later batch, changes nothing: not the edits of the
+  // batches before, nor added score definitions.
+  ID::ScoreDefinition rescored;
+  rescored.name = "rescored";
+  const auto unchanged = [&](const std::shared_ptr<arrow::Table>& table) {
+    ID data(fresh.data);
+    arrow::TableBatchReader reader(*table);
+    reader.set_chunksize(1);
+    try
+    {
+      Arrow::applyPatch(data, reader, adding(rescored));
+      return false;
+    }
+    catch (const Exception::InvalidParameter&)
+    {
+      return data == fresh.data && data.getRun("A").getRevision() == fresh.run("A").getRevision();
+    }
+  };
+  TEST_TRUE(unchanged(patch({run_a, b, b}, {fresh.a[0], fresh.b[1], fresh.b[2]},
+                            {{"score_rescored", doubles({0.5, 0.25, std::numeric_limits<double>::infinity()})}})))
+  TEST_TRUE(unchanged(patch({run_a, b, run_a}, {fresh.a[0], fresh.b[1], fresh.a[0]}, {{"score_rescored", doubles({0.5, 0.25, 0.75})}})))
+  TEST_TRUE(unchanged(patch({run_a, b, b}, {fresh.a[0], fresh.b[1], ID::MatchId {999}}, {{"score_rescored", doubles({0.5, 0.25, 0.75})}})))
 }
 END_SECTION
 

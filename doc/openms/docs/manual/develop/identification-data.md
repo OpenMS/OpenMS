@@ -217,9 +217,10 @@ refers to the descriptors by index),
 
 `applyPatch()` takes a table (or a stream of record batches) keyed by `run_uuid` and `match_id`, with
 score columns named as in `matchTable()` and `target_decoy`. A null or NaN removes a supplementary
-score; the primary score cannot be removed. Every key and value is checked before anything changes,
-the patched runs are edited as copies and swapped in, so a patch is applied completely or not at
-all. `PatchOptions::add_scores` adds score definitions to every run of the score schema first (the
+score; the primary score cannot be removed. The patch is read batch by batch (a table chunk by
+chunk), so only the current batch is held: the keys and values of each row are checked, its edits are
+made in a copy of its run, and the copies are swapped in after the last batch, so a patch is applied
+completely or not at all, also if a later batch is invalid. `PatchOptions::add_scores` adds score definitions to every run of the score schema first (the
 dataset keeps one ordered schema), e.g. for the output of a rescoring model. Revisions are only
 checked when the caller passes `PatchOptions::expected_revisions`: a table that went through pandas
 or polars has lost its schema metadata, so a check cannot be the default. Patching replaces the data
