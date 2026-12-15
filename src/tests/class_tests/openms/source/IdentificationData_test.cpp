@@ -6,6 +6,7 @@
 // --------------------------------------------------------------------------
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/METADATA/ID/IdentificationData.h>
+#include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -629,6 +630,45 @@ START_SECTION((merging appends runs, keeps existing run references valid and is 
   TEST_EXCEPTION(Exception::InvalidValue, data.merge(conflicting))
   TEST_EQUAL(data.getRuns().size(), 2)
   TEST_EQUAL(&data.getRun("A") == address, true)
+}
+END_SECTION
+START_SECTION(([EXTRA] repeated merges add an inference result once, also under a suffixed identifier))
+{
+  // Datasets A and B with different results named "pooled"
+  const auto dataset = [](const std::string& name, const std::string& sequence) {
+    ID data;
+    auto& run = data.addRun(name);
+    run.setPrimaryScore(run.addScore(score()));
+    run.addMatch(run.addIdentification(run.addSource({}), {}), peptide(sequence), {1.0});
+    ID::InferenceResult result;
+    result.identifier = "pooled";
+    result.inputs.push_back({name, run.getUuid(), {}, {}});
+    data.addInferenceResult(result);
+    return data;
+  };
+  const auto a = dataset("A", "PEPTIDE"), b = dataset("B", "SEQUENCE");
+  const auto identifiers = [](const ID& data) {
+    std::vector<std::string> result;
+    for (const auto& item : data.getInferenceResults())
+      result.push_back(item.identifier);
+    return result;
+  };
+  const std::vector<std::string> expected = {"pooled", "pooled#2"};
+  ID twice(a);
+  twice.merge(b);
+  TEST_TRUE(identifiers(twice) == expected)
+  twice.merge(b);
+  TEST_TRUE(identifiers(twice) == expected)
+  // B merged with A has A's result as "pooled#2".
+  ID b_and_a(b);
+  b_and_a.merge(a);
+  ID nested(a);
+  nested.merge(b_and_a);
+  TEST_TRUE(identifiers(nested) == expected)
+  TEST_TRUE(nested.getInferenceResults()[0] == a.getInferenceResults()[0])
+  // Every run has one result that applies to it, so export selects it automatically.
+  TEST_EQUAL(IdentificationDataAdapter::toLegacy(twice).proteins.size(), 2)
+  TEST_EQUAL(IdentificationDataAdapter::toLegacy(nested).proteins.size(), 2)
 }
 END_SECTION
 START_SECTION(([EXTRA] scores are per-run columns, read through the run or bound views))

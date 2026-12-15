@@ -8,6 +8,7 @@
 #include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -189,6 +190,15 @@ namespace
   {
     if (value != best_value) return higher_better ? value > best_value : value < best_value;
     return tieKey(match) < tieKey(best);
+  }
+  /// @p identifier without the numeric suffix ("#2") that merge() gives to a repeated identifier
+  std::string unsuffixed(const std::string& identifier)
+  {
+    const auto hash = identifier.rfind('#');
+    if (hash == std::string::npos || hash + 1 == identifier.size()
+        || ! std::all_of(identifier.begin() + hash + 1, identifier.end(), [](unsigned char c) { return std::isdigit(c); }))
+      return identifier;
+    return identifier.substr(0, hash);
   }
 } // namespace
 
@@ -1245,9 +1255,19 @@ void ID::merge(const IdentificationData& other)
       if (! validUuid(input.run_uuid)) invalid("Inference input needs a run UUID");
       if (const auto* identifier = find_identifier(input.run_uuid)) input.run_identifier = *identifier;
     }
-    const auto existing = std::find_if(inference_.begin(), inference_.end(), [&](const auto& r) { return r.identifier == copy.identifier; });
-    if (existing != inference_.end() && *existing == copy) continue;
+    // The result is present if it equals one with the same identifier, apart from a suffix of an earlier merge.
     const auto original = copy.identifier;
+    const auto base = unsuffixed(original);
+    bool present = false;
+    for (const auto& existing : inference_)
+    {
+      if (unsuffixed(existing.identifier) != base) continue;
+      copy.identifier = existing.identifier;
+      present = copy == existing;
+      if (present) break;
+    }
+    copy.identifier = original;
+    if (present) continue;
     Size suffix = 2;
     while (result_identifiers.contains(copy.identifier))
       copy.identifier = original + "#" + std::to_string(suffix++);
