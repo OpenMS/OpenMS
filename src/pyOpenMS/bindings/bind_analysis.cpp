@@ -3620,15 +3620,27 @@ Compute the logOccupancyProb score, similar to the match_odds, a score based on 
     // -----------------------------------------------------------------------
     // IsobaricNormalizer
     // -----------------------------------------------------------------------
-    nb::class_<OpenMS::IsobaricNormalizer>(m, "IsobaricNormalizer", "OpenMS class IsobaricNormalizer")
+    auto isobaricnormalizer_class = nb::class_<OpenMS::IsobaricNormalizer>(m, "IsobaricNormalizer", "OpenMS class IsobaricNormalizer");
+    // bound before the constructors, whose default argument needs the type
+    nb::enum_<OpenMS::IsobaricNormalizer::Reference>(isobaricnormalizer_class, "Reference",
+                                                    "What the channels are normalized to")
+        .value("CHANNEL", OpenMS::IsobaricNormalizer::Reference::CHANNEL, "The reference channel of the quantitation method")
+        .value("VIRTUAL", OpenMS::IsobaricNormalizer::Reference::VIRTUAL, "The mean of all channels of each feature")
+        ;
+    isobaricnormalizer_class
         // The quantitation method is stored by reference (IsobaricNormalizer::quant_meth_), so the new
         // object has to keep it alive. Copying is not exposed: a C++ copy would duplicate the
         // raw pointer without carrying this keep-alive edge along, and would dangle.
-        .def(nb::init<const OpenMS::ItraqFourPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
-        .def(nb::init<const OpenMS::ItraqEightPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
-        .def(nb::init<const OpenMS::TMTSixPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
-        .def(nb::init<const OpenMS::TMTTenPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
-        .def("normalize", &OpenMS::IsobaricNormalizer::normalize, "consensus_map"_a, "Normalize consensus map")
+        .def(nb::init<const OpenMS::ItraqFourPlexQuantitationMethod*, OpenMS::IsobaricNormalizer::Reference>(),
+             "quant_method"_a, "reference"_a = OpenMS::IsobaricNormalizer::Reference::CHANNEL, nb::keep_alive<1, 2>())
+        .def(nb::init<const OpenMS::ItraqEightPlexQuantitationMethod*, OpenMS::IsobaricNormalizer::Reference>(),
+             "quant_method"_a, "reference"_a = OpenMS::IsobaricNormalizer::Reference::CHANNEL, nb::keep_alive<1, 2>())
+        .def(nb::init<const OpenMS::TMTSixPlexQuantitationMethod*, OpenMS::IsobaricNormalizer::Reference>(),
+             "quant_method"_a, "reference"_a = OpenMS::IsobaricNormalizer::Reference::CHANNEL, nb::keep_alive<1, 2>())
+        .def(nb::init<const OpenMS::TMTTenPlexQuantitationMethod*, OpenMS::IsobaricNormalizer::Reference>(),
+             "quant_method"_a, "reference"_a = OpenMS::IsobaricNormalizer::Reference::CHANNEL, nb::keep_alive<1, 2>())
+        .def("normalize", &OpenMS::IsobaricNormalizer::normalize, "consensus_map"_a,
+             "Normalize consensus map: each channel is divided by the median of its ratios to the reference")
         ;
 
 
