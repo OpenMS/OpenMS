@@ -9,6 +9,7 @@ top-level directory of this repository.
 #pragma once
 
 #include <any>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <utility>
