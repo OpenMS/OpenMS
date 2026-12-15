@@ -2011,7 +2011,7 @@ namespace OpenMS::OpenDIA
         << "  \"version\": 2,\n  \"experimental\": true,\n"
         << "  \"method\": \"pooled target-minus-decoy RT map + co-elution anchors + identification-free latent peak/no-peak RT mixture + paired target-decoy anchors\",\n"
         << "  \"options\": {\"panel_targets\": " << o.panel_targets << ", \"search_ppm\": " << o.search_ppm
-        << ", \"search_im\": " << o.search_im << ", \"candidates\": " << o.candidates
+        << ", \"search_im\": " << o.search_im << ", \"search_im_slice\": " << o.search_im_slice << ", \"search_peaks\": " << o.search_peaks << ", \"search_pool\": " << o.search_pool << ", \"candidates\": " << o.candidates
         << ", \"stage1_fdr\": " << o.stage1_fdr << ", \"map_library_bins\": " << o.map_library_bins << ", \"map_run_bins\": " << o.map_run_bins
          << ", \"correlated_fragments\": " << CORRELATED_FRAGMENTS
         << ", \"presence_prior\": " << o.presence_prior << ", \"em_sigma_fraction\": " << o.em_sigma_fraction << ", \"score_beta\": " << o.score_beta << ", \"em_knots\": " << o.em_knots

@@ -14,6 +14,7 @@
 #include <scoring/GBM.h>
 #include <features/Interference.h>
 #include <calibration/RTRefine.h>
+#include <library/preparation/FastaLibrary.h>
 #include <features/PeakFeatures.h>
 #include <io/SpectrumCache.h>
 #include <ipf/RunInference.h>
@@ -173,7 +174,7 @@ namespace OpenMS::OpenDIA
   }
 
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
-                                std::size_t max_fragments, const std::vector<double>* fixed_rt, int threads,
+                                const std::vector<double>* fixed_rt, int threads,
                                 const std::vector<double>& rt_window)
   {
     const std::size_t np = lib.precursors.size();
@@ -208,10 +209,8 @@ namespace OpenMS::OpenDIA
       bool has_rt = std::isfinite(rt);
       if (fixed_rt != nullptr) rt = (*fixed_rt)[pi], has_rt = std::isfinite(rt);
       if ((fixed_rt != nullptr && !has_rt) || p.id.empty() || !usable(p.mz)) continue;
-      const std::uint64_t f_begin = lib.fragment_offset[pi];
-      const std::uint64_t f_end = std::min<std::uint64_t>(lib.fragment_offset[pi + 1], f_begin + std::min<std::uint64_t>(max_fragments, UINT32_MAX));
       std::uint32_t count = 0;
-      for (std::uint64_t f = f_begin; f < f_end; ++f)
+      for (std::uint64_t f = lib.fragment_offset[pi]; f < lib.fragment_offset[pi + 1]; ++f)
       {
         if (!usable(product(f))) continue;
         if (count == 0 || fragment_less(f, lead[pi])) lead[pi] = f;
@@ -266,10 +265,9 @@ namespace OpenMS::OpenDIA
     out.fragment_offsets.assign(order.size() + 1, 0);
     for (std::size_t k = 0; k < order.size(); ++k) out.fragment_offsets[k + 1] = out.fragment_offsets[k] + counts[order[k]];
     out.fragment_mz.resize(out.fragment_offsets.back());
-    const std::uint64_t fragment_cap = std::min<std::uint64_t>(max_fragments, UINT32_MAX);
     std::uint64_t max_fragments_used = 0;
     for (const std::uint32_t pi : order)
-      max_fragments_used = std::max(max_fragments_used, std::min(lib.fragment_offset[pi + 1] - lib.fragment_offset[pi], fragment_cap));
+      max_fragments_used = std::max(max_fragments_used, lib.fragment_offset[pi + 1] - lib.fragment_offset[pi]);
 #ifdef _OPENMP
     std::vector<std::vector<std::uint64_t>> fragment_buffers(static_cast<std::size_t>(omp_get_max_threads()));
 #else
@@ -293,10 +291,8 @@ namespace OpenMS::OpenDIA
       {
         const std::uint32_t pi = order[static_cast<std::size_t>(k)];
         out.precursors[static_cast<std::size_t>(k)] = all[pi];
-        const std::uint64_t f_begin = lib.fragment_offset[pi];
-        const std::uint64_t f_end = std::min<std::uint64_t>(lib.fragment_offset[pi + 1], f_begin + fragment_cap);
         fragments.clear();
-        for (std::uint64_t f = f_begin; f < f_end; ++f)
+        for (std::uint64_t f = lib.fragment_offset[pi]; f < lib.fragment_offset[pi + 1]; ++f)
           if (usable(product(f))) fragments.push_back(f);
         std::sort(fragments.begin(), fragments.end(), fragment_less);
         std::size_t o = out.fragment_offsets[static_cast<std::size_t>(k)];
@@ -770,23 +766,109 @@ namespace OpenMS::OpenDIA
     }
   }
 
+  bool RunAnalysis::describe_(std::uint32_t pi, CalibrationPrecursor& out) const
+  {
+    const auto& lib = library_;
+    if (pi == UINT32_MAX || pi >= lib.precursors.size()) return false;
+    const auto& p = lib.precursors[pi];
+    out.id = p.id;
+    out.precursor_mz = p.mz;
+    out.library_rt = p.library_rt;
+    out.library_im = p.library_im;
+    out.is_decoy = p.decoy;
+    out.fragments = topFragments(lib, pi, 1.0, out.fragment_mz, out.library_intensity);
+    return out.fragments != 0;
+  }
+
+  PanelSearch RunAnalysis::panelSearch_(const std::string& path, const CalibrationOptions& options, const Log& say, bool sample,
+                                        const CalibrationRT* cal)
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto& lib = library_;
+    const auto& pool = lib.search_pairs.empty() ? lib.calibration_pairs : lib.search_pairs;
+    PanelSearch::Pairs eligible;
+    for (const auto& [target, decoy] : pool)
+      if (lib.calibrates(target, options) && lib.calibrates(decoy, options)) eligible.emplace_back(target, decoy);
+    // An even sample of search_pool pairs (in pool order).
+    std::size_t search_pool = sample ? options.search_pool : 0;
+    if (search_pool > 0 && eligible.size() > search_pool)
+    {
+      PanelSearch::Pairs sample(search_pool);
+      for (std::size_t i = 0; i < search_pool; ++i) sample[i] = eligible[i * eligible.size() / search_pool];
+      eligible = std::move(sample);
+    }
+    const bool im = cal != nullptr && cal->has_im;
+    // Calibrated: the library (predicted) fragments, which rank the precursors better than every b and y ion (D3, D7,
+    // D8b: 0.4-2.0 % more DIA-NN precursors in the top 1.6M pairs). Uncalibrated: every b and y ion, so that the search
+    // needs no fragment prediction.
+    const bool predicted = cal != nullptr;
+    const auto fragments = [&lib, cal, im, predicted](std::uint32_t pi, double& precursor_mz, double& precursor_im, std::vector<double>& out)
+    {
+      const auto& p = lib.precursors[pi];
+      if (predicted)
+      {
+        for (std::uint64_t i = lib.fragment_offset[pi]; i < lib.fragment_offset[pi + 1]; ++i) out.push_back(lib.fragments[i].product_mz);
+        precursor_mz = p.mz;
+        precursor_im = im && std::isfinite(p.library_im) && p.library_im > 0.0 ? cal->im_intercept + cal->im_slope * p.library_im : p.library_im;
+        return !out.empty();
+      }
+      if (p.sequence.empty()) return false;
+      AASequence sequence;
+      try
+      {
+        sequence = AASequence::fromString(p.sequence);
+      }
+      catch (const Exception::BaseException&)
+      {
+        return false;
+      }
+      const Preparation::IonLadder ladder(sequence);
+      for (int z = 1; z <= std::max(1, std::min(2, p.charge - 1)); ++z)
+        for (const char type : {'y', 'b'})
+          for (std::size_t ordinal = 2; ordinal < ladder.size(); ++ordinal) out.push_back(ladder.ion(type, ordinal, z));
+      precursor_mz = p.mz;
+      precursor_im = im && std::isfinite(p.library_im) && p.library_im > 0.0 ? cal->im_intercept + cal->im_slope * p.library_im : p.library_im;
+      return true;
+    };
+    const double ppm = cal != nullptr && cal->has_ms2 ? cal->ms2_tolerance_ppm : options.search_ppm;
+    PanelSearch search(std::move(eligible), fragments, ppm, options.search_im_slice, im ? cal->im_tolerance : options.search_im,
+                       options_.threads, options.search_peaks);
+    if (cal != nullptr)
+    {
+      // Each member in its calibrated RT window; a member without a library RT in every spectrum.
+      const auto& pairs = search.pairs();
+      std::vector<float> lower(2 * pairs.size(), -std::numeric_limits<float>::infinity());
+      std::vector<float> upper(2 * pairs.size(), std::numeric_limits<float>::infinity());
+      for (std::size_t k = 0; k < pairs.size(); ++k)
+        for (std::size_t side = 0; side < 2; ++side)
+        {
+          const auto& p = lib.precursors[side == 0 ? pairs[k].first : pairs[k].second];
+          if (!p.has_library_rt) continue;
+          const double center = cal->map(p.library_rt);
+          lower[2 * k + side] = static_cast<float>(center - cal->tolerance_s);
+          upper[2 * k + side] = static_cast<float>(center + cal->tolerance_s);
+        }
+      search.calibrate(std::move(lower), std::move(upper), cal->has_ms2 ? cal->ms2_offset_ppm : 0.0);
+    }
+    const std::string io = readSpectra(path, search, {2}, cache_.get(), [&](const std::string& line) { say(line); });
+    search.finish();
+    const auto& w = search.stats();
+    say("Spectrum search: scored " + std::to_string(search.scoredPairs()) + " of " + std::to_string(search.pairs().size()) +
+        " pairs seconds=" + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + io +
+        " windows=" + std::to_string(w.windows) + " bands=" + std::to_string(w.bands) + " index_entries=" +
+        std::to_string(w.index_entries) + " pseudo_spectra=" + std::to_string(w.pseudo_spectra) + " clusters=" +
+        std::to_string(w.clusters) + " entries=" + std::to_string(w.entries) + " matched_members=" + std::to_string(w.members) +
+        " split_s=" + std::to_string(w.split_seconds) + " index_s=" + std::to_string(w.index_seconds) + " match_s=" +
+        std::to_string(w.match_seconds));
+    return search;
+  }
+
   std::vector<std::pair<std::string, double>> RunAnalysis::calibrate_(const std::string& path, RunResult& result, const Log& say,
                                                                       std::chrono::steady_clock::time_point t_run)
   {
     auto& lib = library_;
     // 1. Calibration (uncalibrated library).
-    const auto describe = [&lib](std::uint32_t pi, CalibrationPrecursor& out)
-    {
-      if (pi == UINT32_MAX || pi >= lib.precursors.size()) return false;
-      const auto& p = lib.precursors[pi];
-      out.id = p.id;
-      out.precursor_mz = p.mz;
-      out.library_rt = p.library_rt;
-      out.library_im = p.library_im;
-      out.is_decoy = p.decoy;
-      out.fragments = topFragments(lib, pi, 1.0, out.fragment_mz, out.library_intensity);
-      return out.fragments != 0;
-    };
+    const auto describe = [this](std::uint32_t pi, CalibrationPrecursor& out) { return describe_(pi, out); };
     std::vector<std::pair<std::string, double>> anchors;  // used anchors: precursor id, run RT
     double rt_r2 = std::numeric_limits<double>::quiet_NaN();
     {
@@ -794,9 +876,25 @@ namespace OpenMS::OpenDIA
       std::optional<CalibrationResult> calibrated;
       std::optional<CalibrationWindow> window;
       std::size_t passes = 0;
+      const auto* panel = &lib.calibration_pairs;
+      PanelSearch::Pairs searched;  // panel of the spectrum search: first (panel_search_first) or once the library panel failed
+      bool sampled = false;         // the search panel came from a sample of the pool
+      // The search chooses only from a pool larger than the panel. Otherwise its panel is the library panel without the
+      // pairs it did not score, which narrows the RT spread fit (0010R: 130 s instead of 182 s tolerance, -30% IDs).
+      const auto& pool = lib.search_pairs.empty() ? lib.calibration_pairs : lib.search_pairs;
+      if (options_.panel_search_first && pool.size() <= copt.panel_targets)
+        say("Calibration: library panel, the search pool (" + std::to_string(pool.size()) + " pairs) fits in the panel");
+      else if (options_.panel_search_first)
+      {
+        // A sample of the pool first (fast); the whole pool if its panel fails (a weak run has few found pairs).
+        sampled = copt.search_pool > 0 && pool.size() > copt.search_pool;
+        searched = panelSearch_(path, copt, say, true).panel(copt.panel_targets);
+        say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
+        if (searched.size() >= CalibrationCollector::MIN_PAIRS) panel = &searched;
+      }
       while (!calibrated)
       {
-        CalibrationCollector collector(lib.calibration_pairs, describe, copt, window);
+        CalibrationCollector collector(*panel, describe, copt, window);
         collector.setThreads(options_.threads);
         collector.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
         const std::string io = readSpectra(path, collector, {1, 2}, cache_.get(), [&](const std::string& line) { say(line); });
@@ -815,6 +913,41 @@ namespace OpenMS::OpenDIA
                 std::to_string(options_.window_panel_targets) + " targets.");
             window = retry_window;
             copt.panel_targets = options_.window_panel_targets;
+            continue;
+          }
+          // The library panel failed, also in its windowed pass (too few of its members in this run): a panel from the
+          // run's own evidence, once, calibrated from the start.
+          if (searched.empty() && options_.panel_search && dynamic_cast<const RunDataError*>(&error) != nullptr)
+          {
+            say(std::string("Calibration: library panel failed (") + error.what() + "); spectrum search for a panel.");
+            window.reset();
+            copt = options_.calibration;
+            searched = panelSearch_(path, copt, say).panel(copt.panel_targets);
+            say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
+            if (searched.size() >= CalibrationCollector::MIN_PAIRS)
+            {
+              panel = &searched;
+              continue;
+            }
+          }
+          // The search panel came first and failed: the whole pool if it was a sample, then the library panel, once.
+          if (panel == &searched && sampled && dynamic_cast<const RunDataError*>(&error) != nullptr)
+          {
+            say(std::string("Calibration: spectrum search panel of the pool sample failed (") + error.what() +
+                "); spectrum search of the whole pool.");
+            window.reset();
+            copt = options_.calibration;
+            sampled = false;
+            searched = panelSearch_(path, copt, say).panel(copt.panel_targets);
+            say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
+            if (searched.size() >= CalibrationCollector::MIN_PAIRS) continue;
+          }
+          if (panel == &searched && dynamic_cast<const RunDataError*>(&error) != nullptr)
+          {
+            say(std::string("Calibration: spectrum search panel failed (") + error.what() + "); library panel.");
+            window.reset();
+            copt = options_.calibration;
+            panel = &lib.calibration_pairs;
             continue;
           }
           throw;
@@ -867,9 +1000,8 @@ namespace OpenMS::OpenDIA
 
   void RunAnalysis::search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                             double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
-                            bool normalized_coelution, std::string_view pass, std::size_t max_fragments,
-                            const std::vector<double>* fixed_rt, bool ms1, const std::vector<double>& rt_window,
-                            std::size_t max_peaks)
+                            std::string_view pass, const std::vector<double>* fixed_rt, bool ms1,
+                            const std::vector<double>& rt_window, std::size_t max_peaks)
   {
     auto& lib = library_;
     const auto t_search = std::chrono::steady_clock::now();
@@ -884,7 +1016,6 @@ namespace OpenMS::OpenDIA
       so.picker.max_peaks = max_peaks > 0 ? max_peaks : options_.max_peaks > 0 ? options_.max_peaks : AUTO_INITIAL_PEAKS;
       so.picker.valley_fraction = options_.search_valley_fraction;
       so.picker.boundary_half_widths = cal.boundary_half_widths;
-      so.picker.normalized_coelution = normalized_coelution;
       so.min_transitions = options_.min_transitions;
       so.ms1_evidence = ms1;
       so.ms1_tolerance_ppm = cal.ms1Tolerance();
@@ -892,7 +1023,7 @@ namespace OpenMS::OpenDIA
       // Only the second survey stage uses per-fragment, mobility and MS1 evidence.
       so.fragment_evidence = ms1;
       const auto t_q = std::chrono::steady_clock::now();
-      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, max_fragments, fixed_rt, options_.threads, rt_window);
+      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, fixed_rt, options_.threads, rt_window);
       const double queries_s = seconds(t_q);
       const std::size_t query_count = search_library.fragment_mz.size();
       const auto t_c = std::chrono::steady_clock::now();
@@ -928,7 +1059,6 @@ namespace OpenMS::OpenDIA
     } cache_scope{cache_};
     openCache_(say);
     calibrate_(path, result, say, t_run);
-    // Stage 1: the first fragments of each precursor in the calibrated RT tolerance.
     Survey survey;
     const std::size_t np = library_.precursors.size();
     SearchPeak none;
@@ -936,21 +1066,24 @@ namespace OpenMS::OpenDIA
     survey.coelution.assign(np, 0.0);
     survey.best.assign(np, none);
     survey.rt_tolerance_s = result.calibration.tolerance_s;
-    const auto keep_best = [&](std::uint32_t i, std::span<const SearchCandidate> peaks)
     {
-      auto& best = survey.best[i];
-      for (const auto& c : peaks)
-      {
-        if (best.precursor == UINT32_MAX || c.coelution > best.coelution)
+      // Stage 1: the calibrated spectrum search. The best spectrum of a precursor gives its apex.
+      const CalibrationRT& cal = result.calibration;
+      const PanelSearch search = panelSearch_(path, options_.calibration, say, false, &cal);
+      for (std::size_t k = 0; k < search.pairs().size(); ++k)
+        for (std::size_t side = 0; side < 2; ++side)
         {
-          best = c;
+          const float score = search.score(k, side), rt = search.bestRT(k, side);
+          if (!(score > 0.0f) || !std::isfinite(rt)) continue;
+          const std::uint32_t i = side == 0 ? search.pairs()[k].first : search.pairs()[k].second;
+          auto& best = survey.best[i];
           best.precursor = i;
+          best.coelution = score;
+          best.rt_apex = best.rt_start = best.rt_end = rt;
+          best.apex_rt_error_seconds = library_.precursors[i].has_library_rt ? rt - cal.map(library_.precursors[i].library_rt) : 0.0;
+          survey.coelution[i] = score;
         }
-        survey.coelution[i] = std::max(survey.coelution[i], c.coelution);
-      }
-    };
-    search_(path, result.calibration, {}, survey.rt_tolerance_s, say, keep_best, options_.survey_normalized_coelution,
-            "survey", options_.survey_stage1_fragments);
+    }
     // Stage 2: every fragment and the MS1 isotopes, only around the apex of the best stage-1 peak (spectrum cache).
     std::vector<double> apex(np, std::numeric_limits<double>::quiet_NaN());
     for (std::size_t i = 0; i < np; ++i)
@@ -993,7 +1126,7 @@ namespace OpenMS::OpenDIA
         survey.stage2.push_back(*nearest);
         survey.stage2.back().precursor = i;
       };
-      search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, keep_nearest, false, "survey2", SIZE_MAX, &apex, true);
+      search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, keep_nearest, "survey2", &apex, true);
     }
     survey.calibration_json = std::move(result.calibration_json);
     survey.log = std::move(result.log);
@@ -1363,7 +1496,7 @@ namespace OpenMS::OpenDIA
           candidates.push_back({pi, c});
         }
       };
-      search_(path, cal, rt_correction, rt_tolerance_s, say, collect, false, pass, SIZE_MAX, nullptr, false, rt_window, result.max_peaks);
+      search_(path, cal, rt_correction, rt_tolerance_s, say, collect, pass, nullptr, false, rt_window, result.max_peaks);
 
       // 3. Population: keep every peak of a supported pair, including its original row number.
       const auto supported = [&](const IndexedPeak& c)

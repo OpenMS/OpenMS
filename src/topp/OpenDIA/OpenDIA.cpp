@@ -165,8 +165,9 @@ protected:
     setValidFormats_("lib", {"pqp", "tsv", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
-                       "two-stage survey of every run (the top 6 predicted fragments of every pair, then all survey fragments and the MS1 "
-                       "isotopes around the best peak of the top 2 x -fasta_library:prefilter_pairs pairs) that keeps the "
+                       "two-stage survey of every run (a calibrated spectrum-centric search of every pair on its predicted fragments, then "
+                       "all survey fragments and the MS1 isotopes around the best spectrum of the top 2 x -fasta_library:prefilter_pairs "
+                       "pairs) that keeps the "
                        "-fasta_library:prefilter_pairs best target-decoy pairs (by the larger learned survey score of target and decoy, "
                        "so both are treated alike, pooled over charge siblings plus "
                        "0.5 x the protein's top-3 mean), then the -fasta_library:fragments best PeptDeep fragments for the kept pairs. Cached in -fasta_library:library_cache. Needs a "
@@ -218,7 +219,6 @@ protected:
                           "directory; 'none': no store", false, true);
     registerFlag_("fasta_library:survey_only", "Advanced: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
                   "(the log gives the full path)", true);
-    registerFlag_("fasta_library:survey_normalized", "Advanced: survey co-elution on fragments scaled to their own maximum", true);
     registerFlag_("fasta_library:survey_features", "Advanced: also write <fasta stem>.survey.features.<key hash>.tsv (best survey candidate per "
                   "precursor and run)", true);
     registerInputFile_("library:scoring_lib", "<file>", "", "Optional library (PQP or OpenDIA .parquet) with up to 12 scoring fragments per precursor "
@@ -287,6 +287,11 @@ protected:
     registerIntOption_("scoring:seed", "<n>", 0, "Scorer seed", false);
     setMinInt_("scoring:seed", 0);
     registerFlag_("calibration:im_array_as_vssc", "Interpret a spectrum ion-mobility array whose unit is not CCS as 1/K0");
+    registerStringOption_("calibration:panel", "<mode>", "library", "Advanced: first calibration panel: 'library' (target-decoy pairs "
+                          "at an even library RT stride; a spectrum search panel if it fails) or 'search' (the pairs with the best "
+                          "spectrum-centric fragment search scores of the run, when the search pool is larger than the panel; the library "
+                          "panel if it fails)", false, true);
+    setValidStrings_("calibration:panel", {"library", "search"});
     registerIntOption_("extraction:max_peaks", "<n>", 0, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first "
                        "(0: 10 in the first pass, then from the co-elution ranks of its identifications)", false, true);
     setMinInt_("extraction:max_peaks", 0);
@@ -519,6 +524,7 @@ protected:
     options.threads = std::max(1, getIntOption_("threads"));
     options.seed = static_cast<std::uint64_t>(getIntOption_("scoring:seed"));
     options.im_array_as_vssc = getFlag_("calibration:im_array_as_vssc");
+    options.panel_search_first = getStringOption_("calibration:panel") == "search";
     options.max_peaks = static_cast<std::size_t>(getIntOption_("extraction:max_peaks"));
     options.search_valley_fraction = getDoubleOption_("extraction:valley_fraction");
     options.im_tolerance_scale = getDoubleOption_("extraction:im_tolerance_scale");
@@ -677,7 +683,6 @@ protected:
       {
         logInfo_("WARNING: -fasta_library:prefilter_pairs 0 runs no survey. -fasta_library:survey_features has no effect.");
       }
-      options.survey_normalized_coelution = getFlag_("fasta_library:survey_normalized");
       logInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
       const auto library_start = std::chrono::steady_clock::now();

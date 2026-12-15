@@ -370,14 +370,11 @@ void searchLibraryTests()
   const auto b = searchRows(by_library, [&](std::uint32_t p) { return std::string(lib.precursors[by_library.precursorKey(p)].id); });
   require(!a.empty() && a == b, "SearchLibrary from makeSearchLibrary and the former query list give other candidates");
 
-  // max_fragments takes the first library fragments. fixed_rt keeps library order and skips NaN.
-  const SearchLibrary first_two = makeSearchLibrary(lib, cal, {}, 2);
-  for (std::size_t k = 0; k < first_two.precursors.size(); ++k)
-    require(first_two.fragment_offsets[k + 1] - first_two.fragment_offsets[k] == 2, "max_fragments");
+  // fixed_rt keeps library order and skips NaN.
   std::vector<double> fixed(lib.precursors.size(), std::nan(""));
   fixed[3] = 40.0;
   fixed[1] = 30.0;
-  const SearchLibrary stage2 = makeSearchLibrary(lib, cal, {}, SIZE_MAX, &fixed);
+  const SearchLibrary stage2 = makeSearchLibrary(lib, cal, {}, &fixed);
   require(stage2.precursors.size() == 2 && stage2.precursors[0].key == 1 && stage2.precursors[1].key == 3 &&
           stage2.precursors[0].library_rt == 30.0 && stage2.precursors[1].has_library_rt, "fixed_rt");
 }

@@ -46,6 +46,9 @@ and scorer diagnostics.
 Per run:
 1. **Calibration**, identification-free: library RT to run RT map and tolerance, fragment and precursor m/z offsets and fitted ppm
    tolerance, 1/K0 line, peak-boundary cap. A windowed second pass runs when the whole-run pass finds too few anchors.
+   If the library panel also fails in that pass, a spectrum-centric search of the run (`PanelSearch`: pseudo-spectra
+   matched to the b/y ions of every target-decoy pair, binomial score) chooses a new panel: the pairs with the best
+   scores. `-calibration:panel search` uses that search panel first and the library panel as the fallback.
    The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
    the calibrated width.
@@ -120,21 +123,24 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
 2. **Coordinates.** PeptDeep RT for every peptidoform (library RT = 100 x PeptDeep RT; the calibration maps any
    monotone scale) and, with `-fasta_library:library_im` (auto: for Bruker `.d` and `.d.zip` runs), CCS converted to 1/K0 for every precursor.
 3. **Survey library** (`<stem>.candidates.<key hash>.parquet`): every pair gets PeptDeep MS2 once, with the fragment
-   rules of step 5. The survey library holds the top 6 fragments (the survey searches them), and
-   `<survey library>.fragments.parquet` the next ones up to `-fasta_library:fragments`. Up to
+   rules of step 5. The survey library holds the top 6 fragments, and
+   `<survey library>.fragments.parquet` the next ones up to `-fasta_library:fragments`. The survey searches all of them. Up to
    40,000 calibration panel pairs (charge 2, no variable modification or
    missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate. A survey run that
    fails calibration on this panel is surveyed again with a panel of the same size from the other runs: the pairs with
-   the largest stage-1 co-elution of target or decoy.
+   the largest stage-1 score of target or decoy.
 4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and a two-stage candidate
-   search, with no extraction or scoring. Stage 1 searches the top 6 fragments of every precursor in the calibrated RT
-   tolerance. The pairs of the run are ranked by the larger best stage-1 co-elution of target and decoy. For the top
+   search, with no extraction or scoring. Stage 1 is the calibrated spectrum-centric search (`PanelSearch`) of every
+   pair: pseudo-spectra (peak clusters per mobility slice) are matched to the survey fragments of each precursor with
+   the calibrated fragment m/z offset and tolerance and the calibrated 1/K0. Each precursor is scored only in its
+   calibrated RT window. Its stage-1 score is its best binomial score, and the RT of that spectrum is its apex. The pairs
+   of the run are ranked by the larger stage-1 score of target and decoy. For the top
    2 × K pairs of this ranking, stage 2 searches every survey fragment (the survey library and its side file) and the
-   MS1 isotopes M0..M2 again, only in ±10 s around the apex of the best stage-1 peak (from the spectrum cache). Each
+   MS1 isotopes M0..M2 again, only in ±10 s around the stage-1 apex (from the spectrum cache). Each
    precursor with a stage-2 peak gives one row per run of 15 features: co-elution, fragment support, matched scans, RT
    error, FWHM, peaks in the window, cosine of the apex and area intensities with the library, top-1 and top-3 library
    fragments at the apex, 1/K0 error, MS1 M0 area and apex, MS1 correlation with the fragments and MS1 isotope shape.
-   A logistic model of these features is learned on the run set in 2 rounds that start from the stage-1 co-elution:
+   A logistic model of these features is learned on the run set in 2 rounds that start from the stage-1 score:
    positives are targets at pair q-value <= 1 %, negatives are decoys, with 3 folds by pair (each fold is scored by
    the model of the other two). The statistic of a target or decoy is its largest probability over all runs, and the
    pair's raw statistic is the larger of its target and decoy statistics. Thus targets and decoys are selected alike.
