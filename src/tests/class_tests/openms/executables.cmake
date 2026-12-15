@@ -255,6 +255,7 @@ set(format_executables_list
   ThermoRawFileMetadata_test
   MzMLFile_test
   MzPeakFile_test
+  OnDiscMzPeakExperiment_test
   ImzMLFile_test
   ImzMLFile_all_modes_test
   MzMLSpectrumDecoder_test

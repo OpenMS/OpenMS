@@ -251,12 +251,17 @@ void Decoder<T>::decode_with_nulls(const ArrayIndex::Dimension& dim,
   } else {
     if (dim.is_main_axis()) {
       using Transformer = Transformer::Primary::Decoder<V>;
+      // Without raw_step() every chunk would take the slow Arrow path.
+      static_assert(!std::is_arithmetic_v<V> ||
+                    Util::Decoders::has_raw_step<Transformer, V>);
       Transformer transformer(signals_, slice_, dim);
       auto decoder = Util::Decoders::Flattened<V, std::vector<V>, N, Transformer>(
           null_decoder, std::move(transformer));
       go(decoder);
     } else {
       using Transformer = Transformer::Secondary::Decoder<V>;
+      static_assert(!std::is_arithmetic_v<V> ||
+                    Util::Decoders::has_raw_step<Transformer, V>);
       Transformer transformer(dim);
       auto decoder = Util::Decoders::Flattened<V, std::vector<V>, N, Transformer>(
           null_decoder, std::move(transformer));

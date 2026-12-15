@@ -14,6 +14,7 @@
 #include <OpenMS/KERNEL/StandardTypes.h>
 
 #include <string>
+#include <vector>
 
 namespace OpenMS
 {
@@ -21,7 +22,8 @@ namespace OpenMS
     @brief mzPeak file reader and writer (HUPO-PSI mzPeak: Parquet tables in a ZIP archive or a directory).
 
     Reads an mzPeak run into an MSExperiment or streams it into an Interfaces::IMSDataConsumer (as MzMLFile::transform()
-    does), and writes an MSExperiment as an mzPeak archive. The format is implemented by the vendored mzPeak C++ library
+    does), and writes an MSExperiment as an mzPeak archive. OnDiscMzPeakExperiment reads the same spectra by index, on
+    request, with a reader per thread. The format is implemented by the vendored mzPeak C++ library
     (src/openms/thirdparty/mzpeak, see its README.OpenMS.md for the library commit and the format version), which is
     available when OpenMS is built with OPENMS_ENABLE_MZPEAK (the WITH_MZPEAK define); without it, load(), transform()
     and store() throw Exception::NotImplemented.
@@ -36,6 +38,13 @@ namespace OpenMS
     model). The scan-level PeakFileOptions (MS levels, RT range, precursor m/z range) are applied before the peaks are
     decoded; the peak-level options (m/z, intensity, ion mobility ranges) after. The spectra are decoded in parallel with
     the OpenMP threads of the calling thread (one reader per thread, as the library's thread-safety model requires).
+    An archive file that is read again while an earlier load() or transform() of it is still running (on another thread,
+    or from that transform's consumer) is not opened a second time: the reads share the open archive, so its spectrum
+    metadata is read once. Nothing stays open once the reads end. A file replaced in between (store(), or a rename over
+    it) or whose size or modification time changed is opened anew; an archive stored as a directory is never shared.
+    A read opens parts of the archive again by its path after it started (the metadata read with the first spectra,
+    the readers of the decoding threads, the chromatograms): if the file was replaced or written to by then, the read
+    fails with Exception::ParseError rather than combine two files.
 
     Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, precursors (isolation window,
     selected ion, charge, intensity) and the spectrum's ion mobility; run-level metadata (run start time, source files
@@ -54,12 +63,34 @@ public:
     MzPeakFile();
     ~MzPeakFile() override;
 
-    /// Mutable access to the options for loading/storing
+    /// Mutable access to the options for loading/storing. load() and transform() use the options as they are when
+    /// the call starts; a change made while one runs (e.g. by its consumer) applies from the next call.
     PeakFileOptions& getOptions();
     /// Non-mutable access to the options for loading/storing
     const PeakFileOptions& getOptions() const;
     /// set options for loading/storing
     void setOptions(const PeakFileOptions&);
+
+    /**
+      @brief Restricts load() and transform() to the spectra at the positions @p indices
+
+      A position is the 0-based number of a spectrum in the run, in file order (the position at which a read without
+      options gives it). A read then gives only the spectra at these positions that the options keep as well, in file
+      order whatever the order of @p indices; a position given more than once is read once, and positions past the
+      last spectrum are ignored. Each spectrum is the one a read of the whole run gives at its position, and the
+      consumer of transform() is told their number (setExpectedSize()). The chromatograms are read as before. Only the
+      spectra selected are decoded, so this reads a sample of a large run at a fraction of the cost of reading all of it.
+    */
+    void setSpectrumIndices(const std::vector<Size>& indices);
+
+    /// Reads all spectra again (the default): undoes setSpectrumIndices()
+    void clearSpectrumIndices();
+
+    /// Whether the reads are restricted by setSpectrumIndices()
+    bool hasSpectrumIndices() const;
+
+    /// The positions set with setSpectrumIndices(), ascending and without duplicates (empty if none are set)
+    const std::vector<Size>& getSpectrumIndices() const;
 
     /**
       @brief Loads a run from an mzPeak archive or directory into @p exp
@@ -73,8 +104,11 @@ public:
     /**
       @brief Streams the spectra (and chromatograms) of an mzPeak archive or directory into @p consumer
 
-      The consumer gets the experimental settings and the expected sizes first, then the spectra in file order,
-      decoded in batches with the OpenMP threads of the calling thread, then the chromatograms.
+      The consumer gets the experimental settings and the expected sizes first, then the spectra in file order, then
+      the chromatograms, all on the calling thread. The spectra are decoded in batches, in parallel with as many OpenMP
+      threads as the calling thread has when a batch starts. A run of more than one batch is decoded on a thread of its
+      own, the next batch while the consumer takes the spectra of one, so the consumer gets them sooner; inside an
+      active parallel region the calling thread decodes them itself, between the batches it hands on.
 
       @exception Exception::FileNotFound is thrown if the file could not be opened
       @exception Exception::ParseError is thrown if an error occurs during parsing
@@ -101,6 +135,8 @@ public:
 
 private:
     PeakFileOptions options_;
+    std::vector<Size> spectrum_indices_;   ///< setSpectrumIndices(): ascending, unique
+    bool has_spectrum_indices_ = false;
   };
 
 } // namespace OpenMS

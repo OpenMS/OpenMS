@@ -73,6 +73,40 @@ the OpenMS interface.
   declaration over a 32-bit column read past the buffer, the reverse gave wrong values). `src/util/numpress.cpp`
   rejects SLOF data whose length is not 8 + 2n bytes (OpenMS' `MSNumpress::decodeSlof` wrote one value past its
   output for an odd length).
+- Reader speed, same output (`src/util/metadata_model.cpp`): the columns of a CV-parameter list, its items and value
+  arms, the term markers and the promoted activation columns are resolved once per facet (`CvParamList`,
+  `CvParamItems`, `TermMarkers`, `ActivationColumns`), not per row or per item, and so are the scan windows' columns;
+  `format_double_canonical` formats finite values with `std::to_chars(general, 17)` (the characters of the former
+  `std::ostringstream` at precision 17 in the classic locale); the scan pass runs in the four index ranges of the
+  precursor pass, on four threads of its own.
+- Chunked-layout decode without Arrow objects per chunk: `Decoders::Flattened` (`include/mzpeak/util/decoders.h`) reads
+  a chunk straight from the list's child array (values buffer and validity bitmap) when its transformer describes the
+  chunk with `raw_step()` (`Decoders::RawStep`: as is, start value prepended, or delta decoded as
+  `Algorithm::null_delta_decode` does), instead of a `value_slice()`, a builder on the default pool and a new array
+  per chunk; `Decoders::visit_rows()` visits the list without slicing it, and `guess_array_length()`
+  (`src/util/decoders.cpp`) takes `value_length()`. `Transformer::Primary::Decoder` (no compression, delta) and
+  `Transformer::Secondary::Decoder` (no transform, zero-intensity transforms) offer `raw_step()`; Numpress, grid rows,
+  and chunks with nulls under null marking (whose decoder maps the decoded chunk) keep the Arrow path. Same values,
+  in the same order, with the same null decoder calls.
+- `Spectra::metadata_map()` (`include/mzpeak/spectra.h`): the shared metadata map, so that a caller reads a
+  spectrum's metadata without making a `Spectrum` (and without a reader per thread for a metadata-only pass).
+- `MetadataDetail::Deferred` and `SpectrumExtras` (`include/mzpeak/spectrum_metadata.h`, `include/mzpeak/index.h`,
+  `include/mzpeak/util/{metadata_model,manager}.h`, `include/mzpeak/metadata/table.h`, `src/index.cpp`,
+  `src/util/{metadata_model,manager}.cpp`, `src/metadata/table.cpp`): a map with Lean's fields plus the scan windows
+  and the auxiliary arrays, whose records name the rows of their Full-only fields (`deferred_row`,
+  `deferred_scan_row`); `Index::spectrum_extras()` reads those columns once per archive (only those) and
+  `SpectrumExtras::fill()` gives a record what Full gives it, with the Full path's readers. A facet nested in the
+  primary table is read as at Full.
+- `SpectraParts` and `Index::spectra(detail, parts, source)` (`include/mzpeak/spectrum_metadata.h`,
+  `include/mzpeak/index.h`, `src/index.cpp`): a reader that keeps only the peak members open, for per-thread readers
+  that read the shared map; `Spectrum` no longer holds the metadata `Table` it never read (`include/mzpeak/spectrum.h`,
+  `src/spectrum.cpp`, `src/spectra.cpp`).
+- `read_spectrum_extras()` (`src/util/metadata_model.cpp`) reads the extras' members (primary parameters, scans,
+  precursors, selected ions) at the same time, each on a thread of its own; members that are the same Parquet reader
+  are read one after another. Same extras.
+- `DecodePool::Reallocate()` (`src/util/decode_pool.cpp`, `include/mzpeak/util/decode_pool.h`): on Linux a block of
+  2 MB or more that changes class is resized with `mremap()` (grown with `MREMAP_MAYMOVE`, the kernel picks the
+  place) instead of being copied into a new block; the copy stays as the fallback and on other systems.
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
 - `sources.cmake`, `CMakeLists.txt`, this file.
