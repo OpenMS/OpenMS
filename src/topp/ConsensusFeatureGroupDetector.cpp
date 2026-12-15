@@ -27,7 +27,11 @@ using namespace std;
   @brief Detecting ConsensusFeatureGroups from FLASHQuant outputs
 
   By default, groups must occur in every input file. Set @p min_required_replicates
-  to retain groups observed in fewer files. Missing abundances are written as NA
+  to retain groups observed in fewer files. Groups are formed in decreasing
+  order of coverage, starting with complete groups. Each pass uses the existing
+  abundance-based greedy matching on unassigned features. Lowering the minimum
+  coverage adds groups without changing groups formed at higher coverage.
+  Missing abundances are written as NA
   and missing feature indices as -1. Mass, retention time and coefficient of
   variation use observed values only. CV is written as NA when fewer than two
   abundances are observed or their mean is zero.
@@ -77,7 +81,7 @@ protected:
     registerStringOption_("quant_method", "<choice>", "FeatureGroupQuantity", "Quantity value to use from FLASHQuant result", false);
     setValidStrings_("quant_method", {"FeatureGroupQuantity", "AllAreaUnderTheCurve", "SumIntensity"});
 
-    registerIntOption_("min_required_replicates", "<integer>", 0, "Minimum number of input files with an observed feature group (0 requires all input files).", false);
+    registerIntOption_("min_required_replicates", "<integer>", 0, "Minimum number of input files with an observed feature group (0 requires all input files). Groups with higher coverage are formed first.", false);
     setMinInt_("min_required_replicates", 0);
 
     // advanced parameters
@@ -311,6 +315,16 @@ protected:
       fgroup_pointers.push_back(&f);
     }
 
+    for (Size coverage = REP_COUNT_; coverage >= min_required_replicates_ && !fgroup_pointers.empty(); --coverage)
+    {
+      computeConsensusPass_(fgroup_pointers, consensus, coverage);
+    }
+    consensus.shrink_to_fit();
+  }
+
+  void computeConsensusPass_(vector<FeatureGroup*>& fgroup_pointers, std::vector<ConsensusFeatureGroup>& consensus, Size coverage)
+  {
+    vector<FeatureGroup*> rejected;
     while(!fgroup_pointers.empty())
     {
       /// find the FeatureGroup with the maximum abundance
@@ -373,9 +387,10 @@ protected:
       {
         rep_set.insert(tmp->rep_index);
       }
-      // remove reference featgroup, if not eligible for consensus
-      if (rep_set.size() + 1 < min_required_replicates_)
+      // Defer rejected references until the next coverage pass.
+      if (rep_set.size() + 1 < coverage)
       {
+        rejected.push_back(reference_fg);
         fgroup_pointers.erase(fgroup_pointers.begin() + reference_index);
         continue;
       }
@@ -422,7 +437,10 @@ protected:
       cfg.calculate_cv();
       consensus.push_back(cfg);
     }
-    consensus.shrink_to_fit();
+    // Pointers refer to the same mass-sorted vector. Restore its original
+    // order, including equal-mass features, for deterministic matching.
+    std::sort(rejected.begin(), rejected.end());
+    fgroup_pointers.swap(rejected);
   }
 
   Size getIndexOfMaxAdundanceFromFGs(std::vector<FeatureGroup*> &candidate_fgs, Size current_rep_index)
