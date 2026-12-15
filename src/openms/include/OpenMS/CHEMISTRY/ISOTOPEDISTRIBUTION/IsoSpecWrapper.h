@@ -151,7 +151,7 @@ public:
       **/
     virtual IsotopeDistribution run() = 0;
 
-    virtual inline ~IsoSpecWrapper() = default;
+    virtual ~IsoSpecWrapper() = default;
   };
 
   //-------------------------------------------------------------------------- 
@@ -338,11 +338,11 @@ public:
 
   ~IsoSpecOrderedGeneratorWrapper();
 
-  inline bool nextConf() final;
-  inline Peak1D getConf() final;
-  inline double getMass() final;
-  inline double getIntensity() final;
-  inline double getLogIntensity() final;
+  bool nextConf() final;
+  Peak1D getConf() final;
+  double getMass() final;
+  double getIntensity() final;
+  double getLogIntensity() final;
 
 protected:
   std::unique_ptr<IsoSpec::IsoOrderedGenerator> IOG;
@@ -461,7 +461,7 @@ public:
              double threshold,
              bool absolute);
     
-    // delelte copy constructor
+    // delete copy constructor
     IsoSpecThresholdWrapper(const IsoSpecThresholdWrapper&) = delete;
     /**
       * @brief Setup the algorithm to run on an EmpiricalFormula

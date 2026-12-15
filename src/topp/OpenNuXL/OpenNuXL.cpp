@@ -17,6 +17,8 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/IONMOBILITY/FAIMSHelper.h>
+#include <OpenMS/METADATA/SpectrumMetaDataLookup.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
@@ -43,6 +45,8 @@
 #include "NuXLFragmentAnnotationHelper.h"
 #include "NuXLFragmentIonGenerator.h"
 #include "NuXLIonLikelihood.h"
+#include "NuXLIsobaricQuantification.h"
+#include "NuXLLabelFreeQuantification.h"
 #include "NuXLRescoring.h"
 
 #include "NuXLMarkerIonExtractor.h"
@@ -839,6 +843,23 @@ struct ImmoniumIonsInPeptide
       starts with "-out_qpx:" and says why), leaves no mz view behind and still exits successfully with all its other
       outputs.
 
+    @note Label-free quantification (-lfq:enabled true): OpenNuXL quantifies the precursor ions of the identified
+    spectra (top hits, targets only) in the MS1 spectra of the input with FeatureFinderIdentification, without a
+    separate feature detection run. A precursor ion is the peptide with its modifications, its nucleic acid adduct and
+    its charge: the adduct becomes a modification of the sequence (named by its sum formula, so that adducts of the same
+    composition, e.g. U-H2O and C-NH3, are one precursor), and hits that differ only in where they localize the
+    cross-link are one precursor. The hits of each identification mapped to its precursor's feature are annotated with the
+    feature's intensity ('lfq_intensity'), the precursor ('lfq_precursor') and the feature's number in the run
+    ('lfq_feature'; hits with the same number share one measured intensity, so count it once in a summary). The idXML
+    outputs and the TSV reports carry these values, also after score recalibration: only the hits of the quantified
+    precursor carry them, so a hit of another precursor that the rescoring ranks first has none. With FAIMS data, each
+    precursor is quantified in the compensation voltage group of its spectrum. A precursor that cannot be modelled
+    (e.g. no place left for its adduct, as both termini and every residue are modified) is not quantified, with a
+    warning. The MS1 spectra are read from the input as searched (for a .raw file converted with
+    ThermoRawFileParser, from its mzML). Bruker timsTOF (.d) input is not quantified (a warning is written). The
+    intensities are neither normalized nor summarized over runs, and identifications are not transferred between runs
+    (no match between runs): that is left to the downstream analysis.
+
 
     <B>The command line parameters of this tool are:</B>
     @verbinclude TOPP_OpenNuXL.cli
@@ -1177,6 +1198,49 @@ protected:
       + std::to_string(NuXLFDR::AUTO_MIN_DECOYS) + " decoys at " + std::to_string(static_cast<int>(NuXLFDR::AUTO_FDR * 100)) + "% FDR over all "
       "cross-links, enough to estimate their own FDR. 'on': whenever the short and the other cross-links both have decoys. 'off': one FDR over all cross-links.", false, false);
     setValidStrings_("report:xl_fdr_groups", {"auto", "on", "off"});
+
+    registerTOPPSubsection_("isobaric", "Isobaric (TMT, iTRAQ) quantification of the PSMs");
+    registerStringOption_("isobaric:type", "<method>", "none",
+      "Isobaric labeling method of the samples. The reporter ion intensities of each spectrum (of its MS3 spectrum for SPS-MS3 data) "
+      "are annotated to its PSMs as 'isobaric_intensity_<channel>', the precursor purity as 'isobaric_purity' (and the MS3 spectrum "
+      "as 'isobaric_quant_spectrum'). They are read from the input before any spectrum preprocessing, and are neither normalized nor "
+      "filtered. They do not depend on the modifications of the search, but the identification needs the labels as fixed or variable "
+      "modifications: usually both fixed (e.g. 'TMT6plex (K)' and 'TMT6plex (N-term)' for TMT 6/10/11-plex); the label on lysine "
+      "variable where a cross-link can occupy the lysine amine (each labelled lysine then counts against "
+      "'modifications:variable_max_per_peptide'). "
+      "'none': no quantification.", false, false);
+    setValidStrings_("isobaric:type", {"none", "tmt6plex", "tmt10plex", "tmt11plex", "tmt16plex", "tmt18plex", "tmt32plex", "tmt35plex", "itraq4plex", "itraq8plex"});
+    registerStringOption_("isobaric:isotope_correction", "<bool>", "true",
+      "Correct the reporter ion intensities for the isotopic impurities of the labels, with the default correction matrix of the method.", false, false);
+    setValidStrings_("isobaric:isotope_correction", {"true", "false"});
+    registerDoubleOption_("isobaric:reporter_mass_shift", "<Th>", 0.002,
+      "Maximal m/z deviation of a reporter ion from its theoretical m/z (at most 0.003 for TMT 10-plex and 11-plex).", false, true);
+    setMinFloat_("isobaric:reporter_mass_shift", 0.0001);
+    setMaxFloat_("isobaric:reporter_mass_shift", 0.5);
+    registerDoubleOption_("isobaric:min_reporter_intensity", "<num>", 0.0,
+      "Reporter ions below this intensity are ignored.", false, true);
+    setMinFloat_("isobaric:min_reporter_intensity", 0.0);
+
+    registerTOPPSubsection_("lfq", "Label-free (MS1) quantification of the PSMs");
+    registerStringOption_("lfq:enabled", "<bool>", "false",
+      "Quantify the precursors of the identified spectra in the MS1 spectra of the input with FeatureFinderIdentification: one feature "
+      "per precursor ion (the peptide with its modifications and nucleic acid adduct, and charge) around the retention times of its "
+      "identifications. Each PSM mapped to its precursor's feature gets the feature's intensity as 'lfq_intensity', the precursor as "
+      "'lfq_precursor' (the same for adducts of one sum formula) and the feature's number in the run as 'lfq_feature' (PSMs with "
+      "the same one share one measured intensity: count it once when summing). The intensities are "
+      "neither normalized nor summarized, and identifications are not transferred between runs. Not for Bruker timsTOF input (.d).", false, false);
+    setValidStrings_("lfq:enabled", {"true", "false"});
+    registerDoubleOption_("lfq:mz_window", "<ppm or Th>", 10.0,
+      "m/z window of the chromatogram extraction (ppm if 1 or greater, else Th).", false, true);
+    setMinFloat_("lfq:mz_window", 0.0);
+    registerDoubleOption_("lfq:peak_width", "<sec>", 60.0,
+      "Expected elution peak width in seconds (smoothing; also the retention time window of the extraction).", false, true);
+    setMinFloat_("lfq:peak_width", 0.0);
+    registerDoubleOption_("lfq:mapping_tolerance", "<sec or fraction>", 0.0,
+      "Retention time tolerance (plus/minus) for mapping identifications to features: seconds if 1 or greater, else a fraction of the feature's width.", false, true);
+    setMinFloat_("lfq:mapping_tolerance", 0.0);
+    registerIntOption_("lfq:n_isotopes", "<num>", 2, "Isotopes per precursor assay.", false, true);
+    setMinInt_("lfq:n_isotopes", 2); // FeatureFinderIdentification's minimum
 
     registerInputFile_("percolator_executable", "<executable>", 
  // choose the default value according to the platform where it will be executed
@@ -1601,11 +1665,21 @@ protected:
     }
   }
 
-  unordered_map<std::string, PrecursorPurity::PurityScores> calculatePrecursorPurities_(const std::string& in_spectra, double precursor_mass_tolerance, bool precursor_mass_tolerance_unit_ppm) const
+  /**
+    @brief The precursor purities of the MS2 spectra of @p in_spectra, by native ID (empty without MS1 spectra)
+
+    Unless the type of @p isobaric_settings is "none", also the isobaric quantification of the MS2 spectra of
+    @p quant_spectra, into @p isobaric: from the same spectra if @p quant_spectra is @p in_spectra (so that the input is
+    read only once). With 'pcrecalibration', @p in_spectra is the recalibrated file, whose MS2 peaks (the reporter ions
+    included) are shifted by the global fragment error: the reporter ions are read from the original peaks (see
+    useOriginalPeaks_()).
+  */
+  unordered_map<std::string, PrecursorPurity::PurityScores> calculatePrecursorPurities_(const std::string& in_spectra, double precursor_mass_tolerance, bool precursor_mass_tolerance_unit_ppm,
+    const NuXLIsobaricQuantification::Settings& isobaric_settings, const std::string& quant_spectra, NuXLIsobaricQuantification::Quantifications& isobaric) const
   {
     unordered_map<std::string, PrecursorPurity::PurityScores> purities;
     PeakMap tmp_spectra;
-    // Important: load both MS1 and MS2 for precursor purity annotation
+    // Important: load both MS1 and MS2 for precursor purity annotation (and MS3 for SPS-MS3 isobaric quantification)
     loadSpectra_(in_spectra, tmp_spectra);
     int nMS1 = std::count_if(tmp_spectra.begin(), tmp_spectra.end(), [](MSSpectrum& s){ return s.getMSLevel() == 1; });
     OPENMS_LOG_INFO << "Using " << nMS1 << " spectra for precursor purity calculation." << endl;
@@ -1615,7 +1689,25 @@ protected:
       checkAndCorrectIsolationWindows_(tmp_spectra);
       purities = PrecursorPurity::computePrecursorPurities(tmp_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm, true); // true = ignore missing PCs
     }
+    if (isobaric_settings.type != "none")
+    {
+      if (quant_spectra != in_spectra) { useOriginalPeaks_(tmp_spectra, quant_spectra); }
+      isobaric = NuXLIsobaricQuantification::quantify(tmp_spectra, isobaric_settings); // in the order of acquisition: an MS3 spectrum follows its MS2
+    }
     return purities;    
+  }
+
+  /// With 'pcrecalibration': the reporter ions from the peaks of @p original_file, the original of the recalibrated
+  /// spectra @p searched (see NuXLIsobaricQuantification::useOriginalPeaks())
+  static void useOriginalPeaks_(PeakMap& searched, const std::string& original_file, const PeakFileOptions& options = PeakFileOptions())
+  {
+    PeakMap original;
+    loadSpectra_(original_file, original, options);
+    if (!NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(original)))
+    {
+      OPENMS_LOG_WARN << "Warning: the spectra of '" << original_file << "' do not match the recalibrated ones; "
+                      << "the reporter ions are read from the recalibrated spectra." << endl;
+    }
   }
 
   static double matchOddsScore_(const size_t N, const size_t matches, const double p)
@@ -5001,6 +5093,20 @@ protected:
     bool fragment_mass_tolerance_unit_ppm = (getStringOption_("fragment:mass_tolerance_unit") == "ppm");
     bool generate_decoys = getStringOption_("NuXL:decoys") == "true";
     // with unspecific cleavage, the digest contains the peptides without the initial methionine already
+    NuXLIsobaricQuantification::Settings isobaric_settings;
+    isobaric_settings.type = getStringOption_("isobaric:type");
+    isobaric_settings.isotope_correction = getStringOption_("isobaric:isotope_correction") == "true";
+    isobaric_settings.reporter_mass_shift = getDoubleOption_("isobaric:reporter_mass_shift");
+    isobaric_settings.min_reporter_intensity = getDoubleOption_("isobaric:min_reporter_intensity");
+    const std::vector<std::string> isobaric_channels = NuXLIsobaricQuantification::channelNames(isobaric_settings.type);
+
+    const bool lfq = getStringOption_("lfq:enabled") == "true";
+    NuXLLabelFreeQuantification::Settings lfq_settings;
+    lfq_settings.mz_window = getDoubleOption_("lfq:mz_window");
+    lfq_settings.peak_width = getDoubleOption_("lfq:peak_width");
+    lfq_settings.mapping_tolerance = getDoubleOption_("lfq:mapping_tolerance");
+    lfq_settings.n_isotopes = static_cast<Size>(getIntOption_("lfq:n_isotopes"));
+
     const bool clip_nterm_methionine = getStringOption_("peptide:clip_nterm_methionine") == "true"
       && getStringOption_("peptide:enzyme") != EnzymaticDigestion::UnspecificCleavage;
     Size decoy_factor = static_cast<Size>(getIntOption_("NuXL:decoy_factor"));
@@ -5584,13 +5690,25 @@ protected:
     // and removed from the MS2 by filterPeakInterference_), and holding all of them in memory would take tens of GB for a
     // full run. Without purities, there is neither the 'precursor_purity' feature nor the interference filtering.
     unordered_map<std::string, PrecursorPurity::PurityScores> purities;
+    NuXLIsobaricQuantification::Quantifications isobaric_quant; // MS2 native ID -> reporter ion intensities (isobaric:type)
     if (FileHandler::getType(in) == FileTypes::BRUKER_TDF)
     {
       OPENMS_LOG_INFO << "Bruker timsTOF input: no precursor purity calculation (MS1 not collapsed over ion mobility)." << endl;
+      if (isobaric_settings.type != "none")
+      {
+        // only the MS2 (and MS3) spectra, for the reason above: no isobaric purity either. With 'pcrecalibration', the
+        // peaks of in_spectra are shifted by the global fragment error, the reporter ions included: the original peaks
+        PeakMap tmp_spectra;
+        PeakFileOptions quant_options;
+        quant_options.setMSLevels({2, 3});
+        loadSpectra_(in_spectra, tmp_spectra, quant_options);
+        if (qpx_spectra_file != in_spectra) { useOriginalPeaks_(tmp_spectra, qpx_spectra_file, quant_options); }
+        isobaric_quant = NuXLIsobaricQuantification::quantify(tmp_spectra, isobaric_settings);
+      }
     }
     else
     {
-      purities = calculatePrecursorPurities_(in_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm);
+      purities = calculatePrecursorPurities_(in_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm, isobaric_settings, qpx_spectra_file, isobaric_quant);
     }
 
     // define percolator feature set
@@ -6594,6 +6712,67 @@ protected:
     if (ion_likelihood_) { annotateIonLikelihood_(peptide_ids); }
     if (native_rescoring_) { NuXLRescoring::rescoreHits(peptide_ids); }
 
+    // isobaric quantification: annotated to all hits (the filtered outputs and the reports below carry it)
+    if (!isobaric_channels.empty())
+    {
+      const Size annotated = NuXLIsobaricQuantification::annotate(peptide_ids, isobaric_quant, isobaric_channels);
+      OPENMS_LOG_INFO << "Isobaric quantification annotated to the PSMs of " << annotated << " of " << peptide_ids.size() << " spectra." << endl;
+      for (const std::string& mv : NuXLIsobaricQuantification::metaValueNames(isobaric_settings.type)) meta_values_to_export.push_back(mv);
+    }
+
+    // label-free quantification: the precursors of the identified spectra in the MS1 spectra of the input
+    NuXLLabelFreeQuantification::Quantifications lfq_quant; // spectrum reference -> its precursor and its feature's intensity
+    NuXLLabelFreeQuantification::AdductFormulas lfq_adduct_formulas; // adduct -> sum formula
+    if (lfq)
+    {
+      if (FileHandler::getType(in) == FileTypes::BRUKER_TDF)
+      {
+        OPENMS_LOG_WARN << "Label-free quantification is not available for Bruker timsTOF input: no 'lfq_intensity'." << endl;
+      }
+      else
+      {
+        for (const auto& [formula, adducts] : mm.mod_combinations)
+        {
+          for (const std::string& adduct : adducts) { lfq_adduct_formulas[adduct] = EmpiricalFormula(formula); }
+        }
+        // the MS1 spectra of the input as read (the mzML converted from a .raw input without native support; not the
+        // 'pcrecalibration' file, which is written from the precursor-corrected spectra)
+        PeakMap ms1;
+        PeakFileOptions ms1_options;
+        ms1_options.clearMSLevels();
+        ms1_options.addMSLevel(1);
+        loadSpectra_(qpx_spectra_file, ms1, ms1_options);
+        if (ms1.empty())
+        {
+          OPENMS_LOG_WARN << "Label-free quantification: the input has no MS1 spectra, no 'lfq_intensity'." << endl;
+        }
+        else
+        {
+          // FAIMS: the compensation voltage of each identified spectrum, so that its precursor is quantified in that CV
+          // group (an identification without one would be quantified in every group)
+          if (!FAIMSHelper::getCompensationVoltages(ms1).empty())
+          {
+            // the MS1 and MS2 spectra without peaks, in acquisition order: their native IDs and compensation voltages
+            // (an MS2 spectrum without its own CV takes the one of the spectrum before it, as the MS1 of its cycle)
+            PeakMap run_meta;
+            PeakFileOptions meta_options;
+            meta_options.clearMSLevels();
+            meta_options.addMSLevel(1);
+            meta_options.addMSLevel(2);
+            meta_options.setFillData(false);
+            loadSpectra_(qpx_spectra_file, run_meta, meta_options);
+            SpectrumMetaDataLookup::addMissingFAIMSToPeptideIDs(peptide_ids, run_meta);
+          }
+          lfq_quant = NuXLLabelFreeQuantification::quantify(peptide_ids, protein_ids, std::move(ms1), lfq_adduct_formulas, lfq_settings);
+          const Size annotated = NuXLLabelFreeQuantification::annotate(peptide_ids, lfq_quant, lfq_adduct_formulas);
+          OPENMS_LOG_INFO << "Label-free quantification annotated to the PSMs of " << annotated << " of " << peptide_ids.size() << " spectra." << endl;
+        }
+      }
+      meta_values_to_export.push_back(NuXLLabelFreeQuantification::INTENSITY);
+      meta_values_to_export.push_back(NuXLLabelFreeQuantification::PRECURSOR);
+      meta_values_to_export.push_back(NuXLLabelFreeQuantification::FEATURE);
+    }
+
     // annotate NuXL related information to hits and create report
     vector<NuXLReportRow> csv_rows = NuXLReport::annotate(spectra, peptide_ids, meta_values_to_export, marker_ions_tolerance);
 
@@ -6982,6 +7161,10 @@ protected:
           // generate filtered results
           IDFilter::keepNBestHits(peptide_ids, 1);
           IDFilter::removeUnreferencedProteins(protein_ids, peptide_ids);
+
+          // the isobaric quantification again, in case the rescoring did not keep the meta values of the hits
+          if (!isobaric_channels.empty()) { NuXLIsobaricQuantification::annotate(peptide_ids, isobaric_quant, isobaric_channels); }
+          if (!lfq_quant.empty()) { NuXLLabelFreeQuantification::annotate(peptide_ids, lfq_quant, lfq_adduct_formulas); }
 
 	        // annotate NuXL related information to hits and create report
           vector<NuXLReportRow> csv_rows_percolator = NuXLReport::annotate(spectra, peptide_ids, meta_values_to_export, marker_ions_tolerance);

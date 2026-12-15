@@ -16,6 +16,8 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 
+#include <limits>
+
 
 START_TEST(PrecursorPurity, "$Id$")
 
@@ -238,6 +240,32 @@ END_SECTION
 
 
 
+START_SECTION(static bool isolationWindowHasSignal(const MSSpectrum& spec, const Precursor& precursor, double max_precursor_isotope_deviation))
+{
+  // a window of +-0.2 Th around its target (500.25), not around the selected ion (500.0); 10 ppm widen it by 0.005 Th
+  Precursor pre;
+  pre.setMZ(500.0);
+  pre.setMetaValue("isolation window target m/z", 500.25);
+  pre.setIsolationWindowLowerOffset(0.2);
+  pre.setIsolationWindowUpperOffset(0.2);
+  const auto spectrum = [](const std::vector<Peak1D>& peaks)
+  {
+    MSSpectrum s;
+    for (const Peak1D& peak : peaks) { s.push_back(peak); }
+    return s;
+  };
+  TEST_TRUE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.3, 10.0f}}), pre, 10.0))
+  TEST_FALSE(PrecursorPurity::isolationWindowHasSignal(spectrum({}), pre, 10.0))
+  // the selected ion itself lies outside the window
+  TEST_FALSE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.0, 10.0f}, {500.5, 10.0f}}), pre, 10.0))
+  // a peak without intensity is no signal
+  TEST_FALSE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.3, 0.0f}}), pre, 10.0))
+  // the fuzzy border: 0.003 Th beyond the strict window, inside at 10 ppm, outside at 1 ppm
+  TEST_TRUE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.453, 10.0f}}), pre, 10.0))
+  TEST_FALSE(PrecursorPurity::isolationWindowHasSignal(spectrum({{500.453, 10.0f}}), pre, 1.0))
+}
+END_SECTION
+
 START_SECTION(([EXTRA] computeSingleScanPrecursorPurities: only intensity inside an off-centre isolation window counts))
 {
   // The instrument isolated the second isotope (charge 2) in a +-0.2 Th window around it; the selected ion m/z is the
@@ -281,6 +309,65 @@ START_SECTION(([EXTRA] computeSingleScanPrecursorPurities: only intensity inside
   exp[0][1].setIntensity(0.0f);
   purities = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
   TEST_REAL_SIMILAR(purities[0], 0.0)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] computeSingleScanPrecursorPurities: negative precursor charge))
+{
+  // negative mode: the isotope spacing is that of the charge magnitude (regression: a negative charge made the search
+  // for isotope peaks below the precursor run forever)
+  const double d = Constants::C13C12_MASSDIFF_U / 2.0;
+  PeakMap exp;
+  MSSpectrum ms1{{500.0 - d, 40.0f}, {500.0, 100.0f}, {500.3, 60.0f}};
+  ms1.setMSLevel(1);
+  MSSpectrum ms2;
+  ms2.setMSLevel(2);
+  Precursor pre;
+  pre.setMZ(500.0);
+  pre.setCharge(-2);
+  pre.setIsolationWindowLowerOffset(1.0);
+  pre.setIsolationWindowUpperOffset(1.0);
+  ms2.setPrecursors({pre});
+  exp.addSpectrum(ms1);
+  exp.addSpectrum(ms2);
+  const std::vector<double> negative = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
+  exp[1].getPrecursors()[0].setCharge(2);
+  const std::vector<double> positive = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
+  TEST_REAL_SIMILAR(negative[0], positive[0])
+  TEST_REAL_SIMILAR(negative[0], 0.7) // 140 of 200
+}
+END_SECTION
+
+START_SECTION(([EXTRA] computeSingleScanPrecursorPurities: an isotope spacing below the tolerance))
+{
+  // charge 100: the isotope spacing (0.01 Th) is below the tolerance at m/z 1200 (10 ppm: 0.012 Th), so the peak nearest
+  // to the next expected position can be the one just matched (regression: the search never left it)
+  const double d = Constants::C13C12_MASSDIFF_U / 100.0;
+  PeakMap exp;
+  MSSpectrum ms1{{1199.4, 30.0f}, {1200.0 - d, 40.0f}, {1200.0, 100.0f}, {1200.0 + d, 50.0f}, {1200.5, 80.0f}};
+  ms1.setMSLevel(1);
+  MSSpectrum ms2;
+  ms2.setMSLevel(2);
+  Precursor pre;
+  pre.setMZ(1200.0);
+  pre.setCharge(100);
+  pre.setIsolationWindowLowerOffset(1.0);
+  pre.setIsolationWindowUpperOffset(1.0);
+  ms2.setPrecursors({pre});
+  exp.addSpectrum(ms1);
+  exp.addSpectrum(ms2);
+  std::vector<double> purities = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
+  TEST_EQUAL(purities.size(), 1)
+  // At this spacing every peak lies within the tolerance of an expected isotope position: all count, each once
+  // (counted twice, the purity would exceed 1)
+  TEST_REAL_SIMILAR(purities[0], 1.0)
+
+  // the most negative charge: its magnitude is not an int; it is as large as that of the most positive one
+  exp[1].getPrecursors()[0].setCharge(std::numeric_limits<int>::min());
+  const std::vector<double> most_negative = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
+  exp[1].getPrecursors()[0].setCharge(std::numeric_limits<int>::max());
+  const std::vector<double> most_positive = PrecursorPurity::computeSingleScanPrecursorPurities(1, 0, exp, 10.0);
+  TEST_REAL_SIMILAR(most_negative[0], most_positive[0])
 }
 END_SECTION
 

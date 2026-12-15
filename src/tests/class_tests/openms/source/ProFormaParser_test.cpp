@@ -3194,7 +3194,7 @@ START_SECTION([EXTRA] mass of multi-chain ions with per-chain issues)
   TEST_REAL_SIMILAR(*ProForma::tryGetMZ(good), ProForma::getMZ(good))
 
   // adduct charge state: total charge is the sum of charge times occurrence
-  // (proton adducts only: getMZ counts adduct charges but does not add adduct formula masses)
+  // (proton adducts, so the expected value is simple; other adducts are covered by the getMZ adduct section below)
   PeptidoformIon adduct = ProForma::parseIon("PEPTIDE/[H:z+1^2,H:z+1]");
   double pep = ProForma::getMonoWeight(adduct);
   TEST_REAL_SIMILAR(ProForma::getMZ(adduct), (pep + 3 * Constants::PROTON_MASS_U) / 3)
@@ -3219,6 +3219,44 @@ START_SECTION([EXTRA] mass results do not depend on Formula tags registered by a
   double try_second = *ProForma::tryGetMonoWeight(ion);
   TEST_EQUAL(try_first == try_second, true)
   TEST_EQUAL(try_first == ion_first, true)
+}
+END_SECTION
+
+START_SECTION([EXTRA] getMZ and tryGetMZ add the mass of adduct ions instead of protons)
+{
+  const double M = ProForma::getMonoWeight(ProForma::parse("PEPTIDE"));
+  const double na_ion = EmpiricalFormula("Na").getMonoWeight() - Constants::ELECTRON_MASS_U; // Na+
+  const double k_ion  = EmpiricalFormula("K").getMonoWeight() - Constants::ELECTRON_MASS_U;  // K+
+  const double cl_ion = EmpiricalFormula("Cl").getMonoWeight() + Constants::ELECTRON_MASS_U; // Cl-
+
+  struct Case { const char* input; double expected; };
+  const std::vector<Case> cases = {
+    {"PEPTIDE/[Na:z+1]",       M + na_ion},
+    {"PEPTIDE/[K:z+1]",        M + k_ion},
+    {"PEPTIDE/[Na:z+1^2]",     (M + 2 * na_ion) / 2},
+    {"PEPTIDE/[Na:z+1,H:z+1]", (M + na_ion + Constants::PROTON_MASS_U) / 2},
+    {"PEPTIDE/[Cl:z-1]",       M + cl_ion},
+  };
+  for (const auto& c : cases)
+  {
+    PeptidoformIon ion = ProForma::parseIon(c.input);
+    TEST_REAL_SIMILAR(ProForma::getMZ(ion), c.expected)
+    auto mz = ProForma::tryGetMZ(ion);
+    TEST_EQUAL(mz.has_value(), true)
+    TEST_REAL_SIMILAR(*mz, c.expected)
+  }
+
+  // protonated adduct lists give exactly the m/z of the plain charge
+  TEST_EQUAL(ProForma::getMZ(ProForma::parseIon("PEPTIDE/[H:z+1]")) == ProForma::getMZ(ProForma::parseIon("PEPTIDE/1")), true)
+  TEST_EQUAL(ProForma::getMZ(ProForma::parseIon("PEPTIDE/[H:z+1^2]")) == ProForma::getMZ(ProForma::parseIon("PEPTIDE/2")), true)
+
+  // an adduct formula that cannot be interpreted is an error, not a silent proton
+  PeptidoformIon bad = ProForma::parseIon("PEPTIDE/[Xx:z+1]");
+  TEST_EXCEPTION(Exception::InvalidValue, ProForma::getMZ(bad))
+  std::vector<ConversionIssue> issues;
+  TEST_EQUAL(ProForma::tryGetMZ(bad, issues).has_value(), false)
+  TEST_EQUAL(issues.size(), 1)
+  TEST_EQUAL(!issues.empty() && StringUtils::hasSubstring(issues[0].description, "Xx"), true)
 }
 END_SECTION
 

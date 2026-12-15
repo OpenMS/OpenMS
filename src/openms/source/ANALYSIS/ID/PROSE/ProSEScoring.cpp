@@ -61,23 +61,31 @@ namespace OpenMS
   // =====================================================================
   Param ProSEAlgorithm::fragmentIndexParameters_(bool electron_ions) const
   {
-    Param p = getParameters();
+    // Only the parameters the FragmentIndex defines, with ProSE's values: ProSE defines every one of them in the
+    // same way, except fragmentIndexParametersNotShared(), which are set below (checked in the constructor,
+    // FragmentIndex::checkSharedParameters()). ProSE's other parameters (calibration, rescoring, PeptDeep, ...)
+    // are its own: passed on, each FragmentIndex::setParameters() warned about every one of them as unknown, for
+    // every index built (several per spectrum file).
+    static const Param fragment_index_defaults = FragmentIndex().getDefaults();
+    Param p = fragment_index_defaults;
+    p.updateExisting(getParameters());
+    // The parameters of fragmentIndexParametersNotShared():
     // FragmentIndex has its own boolean 'decoys' flag {true,false}; ProSE's enum
     // value (auto/generate/ignore) would fail its validation. ProSE builds the
     // decoy-augmented database itself, so the FragmentIndex must never generate.
-    p.remove("decoys");
     p.setValue("decoys", "false");
-    p.remove("decoy_method"); // ProSE's own (the decoys of the database it builds)
-    p.remove("decoy_parity_report");
-    // ions:by_activation is resolved by the caller, which knows the spectra. The c and z+1 ions
+    // ProSE's ions:by_activation is resolved by the caller, which knows the spectra. The c and z+1 ions
     // for electron-activated spectra go into a set of their own, which the other spectra are not
     // matched against (see scoreSpectraAgainstIndex_).
-    p.remove("ions:by_activation");
     p.setValue("ions:electron_ions", electron_ions ? "true" : "false");
-    // annotation-only parameters of ProSE (see annotateIonPriors_)
-    p.remove("annotate:self_trained_ion_priors");
-    p.removeAll("annotate:ion_prior_");
-    p.remove("peptide:protein_mapping"); // ProSE's own (FragmentIndex::getProteinOccurrences() serves it)
+    // ProSE's fragment:min_matched_ions counts the matched ions of the scoring (min_matched_ions_), as Sage's
+    // min_matched_peaks does. The index leaves out the ions of fragment:min_ion_index and those outside the fragment
+    // m/z range, so the same minimum on the index matches asked for that many matches among fewer ions and dropped
+    // sparse spectra before they were scored. The index only ranks the candidates by their matched index ions.
+    // With raw retrieval (fragment:query_spectrum), the minimum is not also accepted on the index matches in the raw
+    // peaks: on sparse low-input spectra such candidates, which match few scored peaks, are mostly wrong (on a 250 pg
+    // Astral run, accepting them as well gave 1,067 PSMs at 1% FDR instead of 1,337).
+    p.setValue("fragment:min_matched_ions", 1);
     return p;
   }
 
@@ -1075,9 +1083,13 @@ namespace OpenMS
         // space, so a candidate that scored 0 (no fragment matched) still counts
         // and still belongs in the null distribution the z-score is measured against.
         // Each scan_index is owned by exactly one thread, so this needs no guard.
-        pool_stats[scan_index].add(score);
+        // fragment:min_matched_ions over all scored ions (the index matched only some of them; see
+        // fragmentIndexParameters_()). A candidate below it stays in the pool's distribution but is not its best or
+        // runner-up: it cannot be reported.
+        const bool reportable = detail.matched_prefix_ions + detail.matched_suffix_ions >= min_matched_ions_;
+        pool_stats[scan_index].add(score, reportable);
 
-        if (score == 0) continue;
+        if (score == 0 || ! reportable) continue;
 
         AnnotatedHit_ ah;
         ah.sequence = std::move(mod_candidate);

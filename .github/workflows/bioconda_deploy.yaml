@@ -156,17 +156,26 @@ jobs:
             # anaconda.org sometimes answers 503 ("high load") for a few minutes.
             # Retry, so that a build of more than an hour is not lost to it;
             # --force makes a repeated upload of the same files safe.
+            # Leave the loop with "break", not "exit 0": this step runs in a
+            # login shell (bash -le), where the exit builtin sources
+            # ~/.bash_logout. On the Ubuntu runners that file calls
+            # clear_console, which fails without a terminal, and errexit then
+            # turns "exit 0" into exit code 1 after a successful upload.
+            uploaded=0
             for attempt in 1 2 3 4 5; do
               if anaconda -v -t ${{ secrets.ANACONDA_TOKEN }} upload -u openms --no-progress --force "${pkgs[@]}"; then
-                exit 0
+                uploaded=1
+                break
               fi
               if [ "$attempt" -lt 5 ]; then
                 echo "::warning::Upload attempt $attempt of 5 failed, next try in $((attempt * 60)) s"
                 sleep $((attempt * 60))
               fi
             done
-            echo "::error::Upload to anaconda.org failed 5 times"
-            exit 1
+            if [ "$uploaded" -ne 1 ]; then
+              echo "::error::Upload to anaconda.org failed 5 times"
+              exit 1
+            fi
           else
             echo "No packages found to upload!"
             exit 1

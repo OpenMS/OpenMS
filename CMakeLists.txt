@@ -116,6 +116,7 @@ option(MT_REQUIRE_OPENMP "With MT_ENABLE_OPENMP, fail the configuration if no Op
 option(HAS_XSERVER "Build the full documentation with the default target (OFF: only a minimal documentation)." ON)
 option(ENABLE_DOCS "Indicates whether documentation should be built." ON)
 option(BUILD_TOPP_TOOLS "Build the TOPP command-line applications." ON)
+option(OPENMS_PYTHON_WHEEL "Build a wheel-only core with private static native dependencies" OFF)
 option(INSTALL_OPENMS_EXAMPLES "Install the OpenMS example data." ON)
 ## WITH_GUI was removed when the Qt GUI moved to OpenMS-TOPP-GUI. Stop instead of
 ## ignoring it: a build that asked for the GUI would otherwise succeed without it.
@@ -149,6 +150,9 @@ option(ENABLE_CWL_GENERATION "Build and validate the CWL description files for a
 ## installation. Tests, documentation and pyOpenMS need the library targets of this build
 ## and are not built in this mode. The GUI layer is built by OpenMS-TOPP-GUI.
 option(OPENMS_USE_INSTALLED_LIBRARY "Build the TOPP tools against an installed OpenMS library instead of building the libraries." OFF)
+if(OPENMS_PYTHON_WHEEL AND (BUILD_TOPP_TOOLS OR OPENMS_USE_INSTALLED_LIBRARY))
+  message(FATAL_ERROR "OPENMS_PYTHON_WHEEL requires building the core with BUILD_TOPP_TOOLS=OFF.")
+endif()
 if(OPENMS_USE_INSTALLED_LIBRARY AND ENABLE_CWL_GENERATION)
   message(FATAL_ERROR "ENABLE_CWL_GENERATION is not supported together with OPENMS_USE_INSTALLED_LIBRARY.")
 endif()

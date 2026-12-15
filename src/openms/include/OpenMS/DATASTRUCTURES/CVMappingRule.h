@@ -115,11 +115,11 @@ protected:
 
     std::string element_path_;
 
-    RequirementLevel requirement_level_;
+    RequirementLevel requirement_level_ = MUST;
 
     std::string scope_path_;
 
-    CombinationsLogic combinations_logic_;
+    CombinationsLogic combinations_logic_ = OR;
 
     std::vector<CVMappingTerm> cv_terms_;
   };

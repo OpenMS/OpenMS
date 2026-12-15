@@ -15,14 +15,12 @@
 #include <OpenMS/METADATA/DataArrays.h>
 
 #include <OpenMS/IONMOBILITY/IMTypes.h>
-#include <OpenMS/KERNEL/RangeManager.h>
 
 #include <algorithm>
 #include <numeric>
 
 namespace OpenMS
 {
-  enum class DriftTimeUnit;
   /**
     @brief The representation of a 1D ion mobilogram.
 
@@ -78,12 +76,6 @@ namespace OpenMS
     using ConstReverseIterator = ContainerType::const_reverse_iterator;
     using const_reverse_iterator = ConstReverseIterator;
     //@}
-    /*using typename ContainerType::const_reference;
-    using typename ContainerType::difference_type;
-    using typename ContainerType::pointer;
-    using typename ContainerType::reference;
-    using typename ContainerType::size_type;
-    using typename ContainerType::value_type;*/
 
     // rule of 6
 
@@ -109,7 +101,7 @@ namespace OpenMS
     /// Equality operator
     bool operator==(const Mobilogram& rhs) const;
 
-    /// Equality operator
+    /// Inequality operator
     bool operator!=(const Mobilogram& rhs) const
     {
       return !(operator==(rhs));
@@ -199,16 +191,16 @@ namespace OpenMS
 
     void push_back(MobilityPeak1D mb)
     {
-      data_.push_back(mb);
+      data_.push_back(std::move(mb));
     }
     MobilityPeak1D& emplace_back(MobilityPeak1D mb)
     {
-      return data_.emplace_back(mb);
+      return data_.emplace_back(std::move(mb));
     }
     template<class... Args>
     void emplace_back(Args&&... args)
     {
-      data_.emplace_back(args...);
+      data_.emplace_back(std::forward<Args>(args)...);
     }
 
     void pop_back()
@@ -223,11 +215,11 @@ namespace OpenMS
 
     void resize(size_t new_size)
     {
-      return data_.resize(new_size);
+      data_.resize(new_size);
     }
     void reserve(size_t new_size)
     {
-      return data_.reserve(new_size);
+      data_.reserve(new_size);
     }
 
     size_t size() const noexcept
@@ -283,8 +275,6 @@ namespace OpenMS
       @param[in] source The mobilogram to copy the meta data from
     */
     void copyMetaDataFrom(const Mobilogram& source) noexcept;
-
-    //@}
 
     /**
       @name Peak data array methods

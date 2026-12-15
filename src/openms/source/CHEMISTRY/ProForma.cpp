@@ -2532,18 +2532,6 @@ double sumChainMasses_(const std::vector<Peptidoform>& resolved_chains)
   return total;
 }
 
-/// Net charge of a charge state: the plain charge, or the sum of adduct charges times their occurrence
-int totalCharge_(const ProForma::ChargeState& charge_state)
-{
-  int charge = 0;
-  if (const int* simple_charge = std::get_if<int>(&charge_state)) charge = *simple_charge;
-  else if (const auto* adducts = std::get_if<std::vector<ProForma::AdductIon>>(&charge_state))
-  {
-    for (const auto& adduct : *adducts) charge += adduct.charge * adduct.occurrence.value_or(1);
-  }
-  return charge;
-}
-
 double mzFromMass_(double mass, int charge)
 {
   return (mass + charge * Constants::PROTON_MASS_U) / std::abs(charge);
@@ -2605,18 +2593,81 @@ double ProForma::getMonoWeight(const PeptidoformIon& pfi)
   return sumChainMasses_(resolved_chains);
 }
 
+namespace
+{
+  /**
+    @brief Net charge of a charge state and the mass its charge carriers add to the neutral molecule
+
+    A plain charge z is carried by z protons (a negative z removes protons). For an adduct list, each adduct adds
+    occurrence x (monoisotopic mass of its neutral formula - charge x electron mass), i.e. the mass of the adduct ion
+    (Na+, K+, Cl-, ...). "H:z+1" uses Constants::PROTON_MASS_U exactly, so protonated adduct lists give the same
+    m/z as the equivalent plain charge.
+
+    @return false if an adduct formula cannot be used; @p error then says which one and why
+  */
+  bool chargeCarriers_(const ProForma::ChargeState& charge_state, int& charge, double& carrier_mass, std::string& error)
+  {
+    charge = 0;
+    carrier_mass = 0.0;
+    if (const int* simple_charge = std::get_if<int>(&charge_state))
+    {
+      charge = *simple_charge;
+      carrier_mass = charge * Constants::PROTON_MASS_U;
+      return true;
+    }
+    for (const auto& adduct : std::get<std::vector<ProForma::AdductIon>>(charge_state))
+    {
+      const int occurrence = adduct.occurrence.value_or(1);
+      double ion_mass = 0.0;
+      if (adduct.formula == "H" && adduct.charge == 1)
+      {
+        ion_mass = Constants::PROTON_MASS_U;
+      }
+      else
+      {
+        EmpiricalFormula ef;
+        try
+        {
+          ef = EmpiricalFormula(adduct.formula);
+        }
+        catch (const Exception::BaseException&)
+        {
+          error = "Cannot interpret adduct formula '" + adduct.formula + "'";
+          return false;
+        }
+        if (ef.isEmpty() || ef.getCharge() != 0)
+        { // the charge of an adduct is given by its ":z" part, not by the formula
+          error = "Cannot interpret adduct formula '" + adduct.formula + "'";
+          return false;
+        }
+        ion_mass = ef.getMonoWeight() - adduct.charge * Constants::ELECTRON_MASS_U;
+      }
+      charge += adduct.charge * occurrence;
+      carrier_mass += ion_mass * occurrence;
+    }
+    return true;
+  }
+} // namespace
+
 double ProForma::getMZ(const PeptidoformIon& pfi)
 {
   if (!pfi.charge.has_value())
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate m/z: no charge state specified", "");
 
-  int charge = totalCharge_(pfi.charge.value());
+  int charge = 0;
+  double carrier_mass = 0.0;
+  std::string error;
+  if (!chargeCarriers_(pfi.charge.value(), charge, carrier_mass, error))
+    throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+      "Cannot calculate m/z: " + error, "");
+
   if (charge == 0)
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "Cannot calculate m/z: charge state is zero", "");
 
-  return mzFromMass_(getMonoWeight(pfi), charge);
+  double mass = getMonoWeight(pfi);
+  return (mass + carrier_mass) / std::abs(charge);
 }
 
 double ProForma::getMZ(const Peptidoform& pf, int charge)
@@ -2714,7 +2765,15 @@ std::optional<double> ProForma::tryGetMZ(const PeptidoformIon& pfi, std::vector<
     return std::nullopt;
   }
 
-  int charge = totalCharge_(pfi.charge.value());
+  int charge = 0;
+  double carrier_mass = 0.0;
+  std::string error;
+  if (!chargeCarriers_(pfi.charge.value(), charge, carrier_mass, error))
+  {
+    issues_out.push_back({ConversionIssueType::UNSUPPORTED_FEATURE, error, 0});
+    return std::nullopt;
+  }
+
   if (charge == 0)
   {
     issues_out.push_back({ConversionIssueType::UNSUPPORTED_FEATURE, "Charge state is zero", 0});
@@ -2723,7 +2782,7 @@ std::optional<double> ProForma::tryGetMZ(const PeptidoformIon& pfi, std::vector<
 
   auto mass = tryGetMonoWeight(pfi, issues_out);
   if (!mass.has_value()) return std::nullopt;
-  return mzFromMass_(*mass, charge);
+  return (*mass + carrier_mass) / std::abs(charge);
 }
 
 //============================================================================
