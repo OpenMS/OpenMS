@@ -1973,6 +1973,9 @@ namespace OpenMS
 
     MultiFileSearchResult mfres;
     mfres.aggregate.is_open_search = isOpenSearchMode_();
+    // per file: the tolerance and output file of its modification analysis (open search), to redo it on the PSMs of
+    // rescoreFilesTogether_()
+    std::vector<std::pair<double, std::string>> mod_analysis_of_file(in_spectra_files.size(), {0.0, std::string()});
     released_hits_.reset(); // the releases of a search before (see the end of the loop below), so that they do not pile up
     // 'rescore' with several files: keep each file's PSMs before the rescoring until all files are searched, for
     // rescoreFilesTogether_() (in case Percolator cannot rescore some file on its own)
@@ -2443,6 +2446,7 @@ namespace OpenMS
           result.modification_analysis = mod_analyzer.analyzeModificationsWithStatistics(
             result.peptide_ids, per_file_cal[i].mod_match_tol,
             precursor_mass_tolerance_unit_ == "ppm", false, output_file);
+          mod_analysis_of_file[mfres.per_file.size()] = {per_file_cal[i].mod_match_tol, output_file};
         }
 
         mfres.per_file.push_back(std::move(result));
@@ -2643,6 +2647,7 @@ namespace OpenMS
           result.modification_analysis = mod_analyzer.analyzeModificationsWithStatistics(
             result.peptide_ids, last_mod_match_tolerance_used_,
             precursor_mass_tolerance_unit_ == "ppm", false, output_file);
+          mod_analysis_of_file[mfres.per_file.size()] = {last_mod_match_tolerance_used_, output_file};
         }
         else
         {
@@ -2692,7 +2697,7 @@ namespace OpenMS
     }
 
     // 'rescore': the files that Percolator could not rescore on their own are rescored with all others, with one model.
-    if (pool_rescoring_) { rescoreFilesTogether_(mfres, in_spectra_files); }
+    if (pool_rescoring_) { rescoreFilesTogether_(mfres, in_spectra_files, mod_analysis_of_file); }
 
     // Build the aggregate result by pooling per-file PSMs.
     // If every per-file run failed, propagate the first non-OK exit code into the

@@ -504,6 +504,45 @@ namespace OpenMS
     }
   }
 
+  namespace
+  {
+    // -- Per-run tolerance estimate: the median of the signed errors (the bias) and their MAD (the spread; unscaled).
+    //    The recommended (symmetric) tolerance covers the bias plus three standard deviations of a normal distribution,
+    //    estimated robustly as 1.4826 * MAD: ceil(|median| + 3 * 1.4826 * MAD). Of the fragments it is an estimate
+    //    within the searched tolerance: peaks beyond it were not matched. Replaces any earlier estimate. --
+    void estimateTolerances(ProSEAlgorithm::RunStatistics& stats, TopHitSummary& summary)
+    {
+      const Size min_psms_for_estimation = 10;
+      const auto recommended_tolerance = [](double median, double mad) { return std::ceil(std::fabs(median) + 3.0 * 1.4826 * mad); };
+      stats.prec_tol_valid = false;
+      stats.prec_err_median = stats.prec_err_mad = stats.prec_err_recommended = 0.0;
+      if (summary.precursor_errors.size() >= min_psms_for_estimation)
+      {
+        const auto [med, mad] = medianAndMADBySelection(summary.precursor_errors); // = Math::median() / Math::MAD()
+        stats.prec_err_median = med;
+        stats.prec_err_mad = mad;
+        stats.prec_err_recommended = recommended_tolerance(med, mad);
+        stats.prec_tol_valid = true;
+      }
+      stats.frag_tol_valid = false;
+      stats.frag_err_median = stats.frag_err_mad = stats.frag_err_recommended = 0.0;
+      if (summary.fragment_errors_psms >= min_psms_for_estimation)
+      {
+        const auto [med, mad] = medianAndMADBySelection(summary.fragment_errors);
+        stats.frag_err_median = med;
+        stats.frag_err_mad = mad;
+        stats.frag_err_recommended = recommended_tolerance(med, mad);
+        stats.frag_tol_valid = true;
+      }
+    }
+  }
+
+  void ProSEAlgorithm::refreshToleranceEstimates_(RunStatistics& stats, const PeptideIdentificationList& peptide_ids) const
+  {
+    TopHitSummary summary = summarizeTopHits(peptide_ids, enzyme_, true, isotope_error_observed_minus_theoretical_);
+    estimateTolerances(stats, summary);
+  }
+
   void ProSEAlgorithm::updateFinalStats(RunStatistics& stats,
                                         const PeptideIdentificationList& peptide_ids,
                                         const std::string& enzyme,
@@ -644,24 +683,7 @@ namespace OpenMS
     stats.unique_proteins = summary.unique_proteins;
     stats.target_psms = summary.n_target;
     stats.decoy_psms = summary.n_decoy;
-    vector<double>& precursor_errors = summary.precursor_errors;
-    vector<double>& fragment_errors = summary.fragment_errors;
-    const Size fragment_errors_psms = summary.fragment_errors_psms;
-
-    // -- Per-run tolerance estimate: the median of the signed errors (the bias) and their MAD (the spread; unscaled).
-    //    The recommended (symmetric) tolerance covers the bias plus three standard deviations of a normal distribution,
-    //    estimated robustly as 1.4826 * MAD: ceil(|median| + 3 * 1.4826 * MAD). Of the fragments it is an estimate
-    //    within the searched tolerance: peaks beyond it were not matched. --
-    const Size min_psms_for_estimation = 10;
-    const auto recommended_tolerance = [](double median, double mad) { return std::ceil(std::fabs(median) + 3.0 * 1.4826 * mad); };
-    if (precursor_errors.size() >= min_psms_for_estimation)
-    {
-      const auto [med, mad] = medianAndMADBySelection(precursor_errors); // = Math::median() / Math::MAD()
-      stats.prec_err_median = med;
-      stats.prec_err_mad = mad;
-      stats.prec_err_recommended = recommended_tolerance(med, mad);
-      stats.prec_tol_valid = true;
-    }
+    estimateTolerances(stats, summary);
     // With a 'curve' model the fragment annotations report the m/z as searched (corrected; see
     // appliedFragmentRecalibration()), so the fragment errors are those after the curve
     stats.frag_err_after_curve = false;
@@ -670,14 +692,6 @@ namespace OpenMS
       const ProteinIdentification::SearchParameters& sp = protein_ids[0].getSearchParameters();
       stats.frag_err_after_curve = sp.getMetaValue("calibration:recalibrate", DataValue("")).toString() == "curve"
                                    && sp.getMetaValue("calibration:fragment_model", DataValue("")).toString().find("cubic") != std::string::npos;
-    }
-    if (fragment_errors_psms >= min_psms_for_estimation)
-    {
-      const auto [med, mad] = medianAndMADBySelection(fragment_errors);
-      stats.frag_err_median = med;
-      stats.frag_err_mad = mad;
-      stats.frag_err_recommended = recommended_tolerance(med, mad);
-      stats.frag_tol_valid = true;
     }
 
     // -- calibration: the records of recordRecalibration_() (measured errors; recalibration), for the run summary --
