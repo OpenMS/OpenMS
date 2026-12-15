@@ -11,6 +11,7 @@ top-level directory of this repository.
 #include <arrow/array.h>
 #include <arrow/builder.h>
 #include <boost/math/statistics/univariate_statistics.hpp>
+#include <cstdint>
 #include <functional>
 #include <iterator>
 #include <ranges>

@@ -75,6 +75,10 @@ the OpenMS interface.
   output for an odd length).
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
+- `#include <cstdint>` in the 18 headers under `include/mzpeak/` that use the fixed-width integer types
+  (`uint64_t`, `uint8_t`, ...) without including it; they relied on other standard headers to pull it in, which
+  libstdc++ of GCC 16 no longer does (`src/metadata/scans.cpp`, `src/metadata/spectrum.cpp` failed to compile).
+  Also proposed for the fork; drop this entry when an update brings it.
 - `sources.cmake`, `CMakeLists.txt`, this file.
 
 ## Updating
