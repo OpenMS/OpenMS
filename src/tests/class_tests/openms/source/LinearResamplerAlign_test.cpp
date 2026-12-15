@@ -314,6 +314,23 @@ START_SECTION([EXTRA] raster_align with ppm spacing and start_pos == end_pos)
 }
 END_SECTION
 
+START_SECTION([EXTRA] raster_align with ppm spacing rejects a non-positive start position)
+{
+  // Regression: a ppm grid starting at 0 never advanced, so raster_align() looped forever.
+  MSSpectrum spec;
+  spec.emplace_back(0.5, 2.0f);
+  spec.emplace_back(1.5, 3.0f);
+
+  LinearResamplerAlign lr;
+  Param param;
+  param.setValue("spacing", 10.0);
+  param.setValue("ppm", "true");
+  lr.setParameters(param);
+
+  TEST_EXCEPTION(Exception::InvalidValue, lr.raster_align(spec, 0.0, 2.0))
+}
+END_SECTION
+
 // it should work with alignment to -0.25, 1.8
 START_SECTION([EXTRA] test_linear_res_align_3)
 {
