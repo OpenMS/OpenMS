@@ -311,6 +311,8 @@ namespace OpenMS
     void build(const std::vector<FASTAFile::FASTAEntry>& fasta_entries,
                const std::function<const MSExperiment*(Size)>& searched_spectra);
 
+  protected:
+    friend class ProSEAlgorithm;
     /// Temporary, process-local partitions of the closed-search peptide index.
     struct MassBins
     {
@@ -330,6 +332,7 @@ namespace OpenMS
     /// Build a fragment index over a single partition with full database coordinates.
     void buildBin(const std::vector<FASTAFile::FASTAEntry>& db, const MassBins& bins, Size bin);
 
+  public:
     /** @brief Delete fragment index. Sets is_build=false*/
     void clear();
 

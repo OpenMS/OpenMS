@@ -2639,6 +2639,9 @@ namespace OpenMS
   void FragmentIndex::buildBin(const std::vector<FASTAFile::FASTAEntry>& db, const MassBins& bins, Size bin)
   {
     buildImpl_(db, {}, &bins, bin);
+    // This subset has no record of duplicate occurrences in the global FASTA.
+    // Always use full PeptideIndexing for protein provenance.
+    protein_lengths_.clear();
     if (bins.scheduled && !bucket_min_mz_.empty())
     {
       // Mark half-open spans of bucket minima. Queries outside the directory

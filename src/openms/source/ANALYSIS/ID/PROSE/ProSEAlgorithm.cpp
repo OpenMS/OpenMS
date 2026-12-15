@@ -845,7 +845,9 @@ namespace OpenMS
       "very large cohorts across separate ProSE invocations.");
     defaults_.setValue("database:partition_strategy", "protein",
       "Experimental multi-file closed-search partitioning. Mass strategies spool peptide records to temporary disk "
-      "and use chunk_size for digest batches only. Requires specific digestion, deduplication and calibration off.",
+      "and use chunk_size for digest batches only. Requires simple specific digestion, deduplication, calibration off "
+      "and no active protein-terminal variable modifications. compact adds evidence spill, exact peptide keys and "
+      "a match-count bound. scheduled adds a bucket directory and smaller scheduling blocks.",
       {"advanced"});
     defaults_.setValidStrings("database:partition_strategy", {"protein", "mass", "compact", "scheduled"});
     defaults_.setMinInt("database:chunk_size", 0);
@@ -1189,6 +1191,8 @@ namespace OpenMS
       vector<ProteinIdentification>& protein_ids,
       PeptideIdentificationList& peptide_ids) const
   {
+    if (param_.getValue("database:partition_strategy").toString() != "protein")
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires the multi-file search interface");
     // Reset per-run stats here so the chunked single-file path (searchChunked_,
     // which does not route through search(spectra, ctx, ...)) starts clean too.
     last_run_stats_ = RunStatistics{};
@@ -2116,11 +2120,16 @@ namespace OpenMS
       return in_db == nullptr ? buildDecoyAugmentedDB_(fasta_db, strategy) : buildDecoyAugmentedDB_(std::move(fasta_db_read), strategy);
     };
     std::vector<FASTAFile::FASTAEntry> full_db;
+    const std::string partition = param_.getValue("database:partition_strategy").toString();
+    const bool routed = partition != "protein";
+    if (routed && (!database_chunk_size_ || calibration_enabled_ || isOpenSearchMode_()))
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "Mass routing requires positive database:chunk_size and an uncalibrated closed search");
     bool use_chunked = false;
     if (database_chunk_size_ > 0)
     {
       full_db = augment_db();
-      use_chunked = (full_db.size() > database_chunk_size_);
+      use_chunked = routed || (full_db.size() > database_chunk_size_);
     }
 
     if (use_chunked)
@@ -2156,8 +2165,6 @@ namespace OpenMS
                       << precursor_mass_tolerance_unit_ << ")" << std::endl;
 
       // Phase 1: Load + preprocess all files.
-      const std::string partition = param_.getValue("database:partition_strategy").toString();
-      const bool routed = partition != "protein";
       std::unique_ptr<TempDir> temporary;
       const bool compact = partition == "compact" || partition == "scheduled";
       if (routed) temporary = std::make_unique<TempDir>();
@@ -2308,8 +2315,6 @@ namespace OpenMS
       std::vector<std::vector<ScanRoute_>> routes;
       if (routed)
       {
-        if (calibration_enabled_ || open_search_mode)
-          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires an uncalibrated closed search");
         StopWatch prep;
         prep.start();
         bins.compact = compact;

@@ -135,12 +135,12 @@ namespace OpenMS
       /// Bytes held by the peak lists (peak data, list headers)
       Size memoryUsage() const;
 
+    private:
+      friend class ProSEAlgorithm;
       /// Spill to a process-local scratch file and release the resident lists.
       void spill(const std::string& path);
       /// Restore the exact m/z values and ranks written by spill().
       void restore(const std::string& path);
-
-    private:
       std::vector<std::vector<float>> mz_;        ///< m/z per peak, ascending, per spectrum
       std::vector<std::vector<std::uint8_t>> rank_bins_; ///< intensity-rank bin per peak, per spectrum
     };

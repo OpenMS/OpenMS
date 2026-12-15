@@ -1092,8 +1092,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * chunked search paths, where each chunk contributes its own candidates for
      * the same spectrum. With peptide:deduplicate enabled for a fragment index,
      * repeated peptidoform/charge/isotope hypotheses in later chunks are skipped
-     * before add(). The per-chunk candidate cap still determines which distinct
-     * hypotheses enter the pool; chunked and unchunked pools can therefore differ.
+     * before add(). Fragment-index searches apply the global cap once, after merging
+     * the per-chunk shortlists. Peptide-mass mode retains per-chunk scoring.
      *
      * The mean, SD and count describe every scored candidate. `best` and
      * `second_best` only count the candidates that can be reported (those with
