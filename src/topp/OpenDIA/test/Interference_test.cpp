@@ -228,6 +228,21 @@ namespace
     bool threw = false;
     try { InterferenceResolver::compute({pb, pa}, {b, a}, 1e6, 30.0 / 32); } catch (const std::invalid_argument&) { threw = true; }
     require(threw, "10^6 ppm throws");
+    // A subnormal m/z at 750000 ppm: tol x m rounds to m, so |m - 0| <= tol x m. The unused positions of b (m/z 0) must
+    // still not match. b's slot 0 is absent, its slot 1 matches a's fragment, and its slot 2 gives the scale.
+    {
+      const double sub = std::numeric_limits<double>::denorm_min();
+      InterferenceResolver::Precursor qa, qb;
+      qa.isolation = qb.isolation = 0;
+      qa.fragment_mz[0] = sub;
+      qa.library[0] = 1.0;
+      qb.fragment_mz[1] = sub;
+      qb.fragment_mz[2] = 500.0;
+      qb.library[1] = qb.library[2] = 1.0;
+      const auto wb = window(0, qb, 100.0, prof), wa = window(1, qa, 10.0, prof);
+      const auto f = InterferenceResolver::compute({qb, qa}, {wb, wa}, 750000.0, 30.0 / 32);
+      require(f[4] > 0.0f, "subnormal m/z: b explains a through its slot 1, not an unused position");
+    }
 
     // +infinity rank: not a claimant, in the filtered-only search and in the combined search.
     std::vector<double> rank{std::numeric_limits<double>::infinity(), 1.0}, own{0.0, 0.0};

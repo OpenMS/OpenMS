@@ -65,8 +65,9 @@ namespace OpenMS::OpenDIA
       Shared-fragment maps of the ordered pair (a, b), as features_I.py: a_to_b[i] is the lowest slot of b within
       tol x mz_a[i] of a's fragment i, b_to_a[j] the lowest slot of a whose window contains b's fragment j (-1 none).
       The tolerance is always relative to a's fragment m/z. Returns whether any fragment is shared.
-      Every fragment of a is tested against all K slots of b without branches (a test on sorted lists mispredicts too
-      often, and at most 12 x 12 pairs is cheap). The maps take minima, so the visiting order does not change them.
+      Every fragment of a is tested against the sb.count sorted fragments of b without branches (a test on sorted lists
+      mispredicts too often, and at most 12 x 12 pairs is cheap). The maps take minima, so the visiting order does not
+      change them.
     */
     bool sharedFragments(const SortedFragments& sa, const SortedFragments& sb, double tol, std::array<std::int8_t, K>& a_to_b,
                          std::array<std::int8_t, K>& b_to_a)
@@ -74,7 +75,9 @@ namespace OpenMS::OpenDIA
       a_to_b.fill(-1);
       b_to_a.fill(-1);
       bool any = false;
-      // Unused slots of sb hold m/z 0, which never matches (|m - 0| = m > tol x m).
+      // Only the sb.count sorted positions take part. Unused positions hold m/z 0, which can pass the test when tol x m
+      // rounds to m (a subnormal m), so the mask drops them.
+      const std::uint32_t valid = (1U << sb.count) - 1U;
       for (std::size_t ia = 0; ia < sa.count; ++ia)
       {
         const double m = sa.mz[ia];
@@ -83,6 +86,7 @@ namespace OpenMS::OpenDIA
         for (std::size_t p = 0; p < K; ++p) hit[p] = std::abs(m - sb.mz[p]) <= half;  // exact form of the reference test
         std::uint32_t mask = 0;
         for (std::size_t p = 0; p < K; ++p) mask |= static_cast<std::uint32_t>(hit[p]) << p;
+        mask &= valid;
         if (mask == 0) continue;
         any = true;
         const auto i = static_cast<std::int8_t>(sa.slot[ia]);
