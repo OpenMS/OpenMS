@@ -1513,6 +1513,7 @@ namespace OpenMS::OpenDIA
     {
       std::size_t peak_open = 0, peak_held = 0, spectra = 0, peaks = 0;
       double consume_s = 0.0, interference_s = 0.0;
+      InterferenceResolver::Statistics interference;
       std::string io;
       std::vector<std::pair<double, double>> isolation;  ///< Isolation windows seen (single group only).
     };
@@ -1684,7 +1685,7 @@ namespace OpenMS::OpenDIA
           gf[j] = window_family[members[j]];
         }
         const InterferenceResolver::ClaimFilter cf{&gr, &go, &gf};
-        group_interference = InterferenceResolver::computeWithClaims(rp, gw, cal.ms2_tolerance_ppm, rt_bin_seconds, group_threads, nullptr,
+        group_interference = InterferenceResolver::computeWithClaims(rp, gw, cal.ms2_tolerance_ppm, rt_bin_seconds, group_threads, &st.interference,
                                                                      im_link_width, cf, group_claims);
         for (std::size_t j = 0; j < members.size(); ++j)
           for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
@@ -1692,7 +1693,8 @@ namespace OpenMS::OpenDIA
       }
       else
       {
-        group_interference = InterferenceResolver::compute(rp, gw, cal.ms2_tolerance_ppm, rt_bin_seconds, group_threads, nullptr, im_link_width);
+        group_interference = InterferenceResolver::compute(rp, gw, cal.ms2_tolerance_ppm, rt_bin_seconds, group_threads, &st.interference,
+                                                           im_link_width);
       }
       for (std::size_t j = 0; j < members.size(); ++j)
         for (std::size_t k = 0; k < InterferenceResolver::FEATURES; ++k)
@@ -1798,7 +1800,15 @@ namespace OpenMS::OpenDIA
       noise = FragmentGrid::noiseLevel(v);
     }
     double interference_s = 0.0;
-    for (const auto& st : group_stats) interference_s += st.interference_s;
+    InterferenceResolver::Statistics interference_stats;
+    for (const auto& st : group_stats)
+    {
+      interference_s += st.interference_s;
+      interference_stats.entries_scanned += st.interference.entries_scanned;
+      interference_stats.entries_accepted += st.interference.entries_accepted;
+      interference_stats.links += st.interference.links;
+      interference_stats.windows_with_claimant += st.interference.windows_with_claimant;
+    }
 #pragma omp parallel num_threads(options_.threads)
     {
 #pragma omp for schedule(dynamic, 1024)
@@ -1827,7 +1837,10 @@ namespace OpenMS::OpenDIA
       }
     }
     say("Features: " + std::to_string(d) + " per window, noise=" + std::to_string(noise) + " seconds=" + std::to_string(seconds(t_features)) +
-        " interference_seconds_sum=" + std::to_string(interference_s));
+        " interference_seconds_sum=" + std::to_string(interference_s) + " interference_entries_scanned=" +
+        std::to_string(interference_stats.entries_scanned) + " interference_partner_windows=" + std::to_string(interference_stats.entries_accepted) +
+        " interference_links=" + std::to_string(interference_stats.links) + " windows_with_claimant=" +
+        std::to_string(interference_stats.windows_with_claimant));
     // Everything below reads only result.features, windows and the library. Release the extraction state now (about
     // 240 bytes per window) instead of holding it through scoring.
     std::vector<std::array<std::uint16_t, 2>>().swap(byions);
