@@ -133,7 +133,10 @@ protected:
     {
       // one common m/z grid for all spectra, spanning the m/z range of the whole map
       // (start with even position)
-      const double start_pos = floor(exp.spectrumRanges().getMinMZ());
+      const double min_mz = exp.spectrumRanges().getMinMZ();
+      double start_pos = floor(min_mz);
+      // a ppm grid needs a positive origin: flooring a positive minimum below 1 Th would give 0
+      if (ppm && start_pos <= 0.0 && min_mz > 0.0) { start_pos = min_mz; }
       const double end_pos = exp.spectrumRanges().getMaxMZ();
 
       // resample every scan

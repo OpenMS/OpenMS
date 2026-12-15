@@ -1095,7 +1095,10 @@ namespace OpenMS
         f.load(filename, exp);
         // The ion mobility range applies to the spectra, so also to the SRM spectra before they become chromatograms
         if (options_.hasIMRange()) { filterSpectra(exp, [this](MSSpectrum& s) { return applyIMRange(options_, s); }); }
+        // SRM scans become chromatograms; the ranges MzMLFile cached still include the removed scans, so refresh them
+        const Size chromatograms = exp.getNrChromatograms();
         ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
+        if (exp.getNrChromatograms() != chromatograms) { exp.updateRanges(); }
       }
       break;
 
