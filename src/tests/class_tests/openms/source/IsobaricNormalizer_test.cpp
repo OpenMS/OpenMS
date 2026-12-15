@@ -304,6 +304,130 @@ START_SECTION([EXTRA] void normalize(ConsensusMap &consensus_map): intensities t
 }
 END_SECTION
 
+START_SECTION([EXTRA] void normalize(ConsensusMap &consensus_map) with the virtual reference)
+{
+  // With the virtual reference, every channel is divided by the median of its ratios to the mean of all channels of
+  // each feature (recomputed here), the reference channel too. The reference channel is not needed: in the second
+  // round it has no signal at all, which leaves every channel as it is with Reference::CHANNEL (see above), while the
+  // virtual reference normalizes the others. The empty channel has a median ratio of 0 and is left as it is.
+  const Size ref_map = 0; // channel 114, the default reference of iTRAQ 4-plex
+  for (bool empty_reference_channel : {false, true})
+  {
+    ConsensusMap cm_in;
+    ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricNormalizer.consensusXML"), cm_in);
+    if (empty_reference_channel)
+    {
+      for (ConsensusFeature& cf : cm_in)
+      {
+        ConsensusFeature::HandleSetType handles = cf.getFeatures();
+        cf.clear();
+        for (FeatureHandle handle : handles)
+        {
+          if (handle.getMapIndex() == ref_map) { handle.setIntensity(0); }
+          cf.insert(handle);
+        }
+      }
+    }
+    std::map<Size, std::vector<double>> ratios;
+    for (const ConsensusFeature& cf : cm_in)
+    {
+      double mean = 0;
+      for (const FeatureHandle& handle : cf) { mean += handle.getIntensity(); }
+      mean /= cf.size();
+      if (mean <= 0) { continue; }
+      for (const FeatureHandle& handle : cf) { ratios[handle.getMapIndex()].push_back(handle.getIntensity() / mean); }
+    }
+    std::map<Size, double> factors;
+    for (auto& [map, values] : ratios)
+    {
+      std::sort(values.begin(), values.end());
+      factors[map] = values[values.size() / 2];
+      if (factors[map] == 0) { factors[map] = 1.0; } // no usable median ratio: the channel is left as it is
+    }
+    TEST_EQUAL(factors.size(), 4)
+    if (empty_reference_channel) { TEST_REAL_SIMILAR(factors[ref_map], 1.0) }
+    else { TEST_NOT_EQUAL(factors[ref_map], 1.0) }
+
+    ConsensusMap cm_normalized = cm_in;
+    IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL).normalize(cm_normalized);
+    for (Size i = 0; i < cm_in.size(); ++i)
+    {
+      auto it_normalized = cm_normalized[i].begin();
+      for (auto it = cm_in[i].begin(); it != cm_in[i].end(); ++it, ++it_normalized)
+      {
+        TEST_REAL_SIMILAR(it_normalized->getIntensity(), it->getIntensity() / factors[it->getMapIndex()])
+      }
+    }
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] void normalize(ConsensusMap &consensus_map) with the virtual reference and a feature without the reference channel)
+{
+  // A feature without the reference channel is skipped with Reference::CHANNEL (neither counted nor normalized). The
+  // virtual reference needs no particular channel: such a feature is normalized like the others.
+  const Size ref_map = 0;
+  ConsensusMap cm_in;
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricNormalizer.consensusXML"), cm_in);
+  {
+    ConsensusFeature& cf = cm_in[0];
+    ConsensusFeature::HandleSetType handles = cf.getFeatures();
+    cf.clear();
+    for (const FeatureHandle& handle : handles)
+    {
+      if (handle.getMapIndex() != ref_map) { cf.insert(handle); }
+    }
+  }
+  TEST_EQUAL(cm_in[0].size(), 3)
+
+  ConsensusMap cm_channel = cm_in;
+  IsobaricNormalizer(&quant_meth).normalize(cm_channel);
+  auto it_channel = cm_channel[0].begin();
+  for (auto it = cm_in[0].begin(); it != cm_in[0].end(); ++it, ++it_channel)
+  {
+    TEST_EQUAL(it_channel->getIntensity(), it->getIntensity()) // skipped
+  }
+
+  ConsensusMap cm_virtual = cm_in;
+  IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL).normalize(cm_virtual);
+  Size changed = 0;
+  auto it_virtual = cm_virtual[0].begin();
+  for (auto it = cm_in[0].begin(); it != cm_in[0].end(); ++it, ++it_virtual)
+  {
+    if (it->getIntensity() > 0 && it_virtual->getIntensity() != it->getIntensity()) { ++changed; }
+  }
+  TEST_NOT_EQUAL(changed, 0) // normalized
+}
+END_SECTION
+
+START_SECTION([EXTRA] IsobaricNormalizer copy and assignment keep the virtual reference)
+{
+  ConsensusMap cm_in;
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricNormalizer.consensusXML"), cm_in);
+  ConsensusMap cm_expected = cm_in;
+  IsobaricNormalizer normalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL);
+  normalizer.normalize(cm_expected);
+
+  IsobaricNormalizer copy(normalizer);
+  ConsensusMap cm_copy = cm_in;
+  copy.normalize(cm_copy);
+  IsobaricNormalizer assigned(&quant_meth);
+  assigned = normalizer;
+  ConsensusMap cm_assigned = cm_in;
+  assigned.normalize(cm_assigned);
+  for (Size i = 0; i < cm_expected.size(); ++i)
+  {
+    auto it_copy = cm_copy[i].begin();
+    auto it_assigned = cm_assigned[i].begin();
+    for (auto it = cm_expected[i].begin(); it != cm_expected[i].end(); ++it, ++it_copy, ++it_assigned)
+    {
+      TEST_REAL_SIMILAR(it_copy->getIntensity(), it->getIntensity())
+      TEST_REAL_SIMILAR(it_assigned->getIntensity(), it->getIntensity())
+    }
+  }
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 /// check the temporary files written above against their XML schema (types without a validator are skipped)

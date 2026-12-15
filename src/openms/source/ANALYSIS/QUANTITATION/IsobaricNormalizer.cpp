@@ -18,15 +18,19 @@
 namespace OpenMS
 {
 
-  IsobaricNormalizer::IsobaricNormalizer(const IsobaricQuantitationMethod* const quant_method) :
-    quant_meth_(quant_method)
+  const std::vector<std::string> IsobaricNormalizer::names_of_reference = {"reference_channel", "virtual"};
+
+  IsobaricNormalizer::IsobaricNormalizer(const IsobaricQuantitationMethod* const quant_method, Reference reference) :
+    quant_meth_(quant_method),
+    reference_(reference)
   {
     reference_channel_name_ = quant_meth_->getChannelInformation()[quant_meth_->getReferenceChannel()].name;
   }
 
   IsobaricNormalizer::IsobaricNormalizer(const IsobaricNormalizer& other) :
     quant_meth_(other.quant_meth_),
-    reference_channel_name_(other.reference_channel_name_)
+    reference_channel_name_(other.reference_channel_name_),
+    reference_(other.reference_)
   {
   }
 
@@ -37,6 +41,7 @@ namespace OpenMS
 
     quant_meth_ = rhs.quant_meth_;
     reference_channel_name_ = rhs.reference_channel_name_;
+    reference_ = rhs.reference_;
 
     return *this;
   }
@@ -59,22 +64,15 @@ namespace OpenMS
   void IsobaricNormalizer::buildVectorIndex_(const ConsensusMap& consensus_map)
   {
     // clear old values
-    ref_vec_idx_ = 0;
     map_to_vec_index_.clear();
 
+    // the vector index, not the map index: they differ if the map indices do not start at 0 (e.g. the channels of a
+    // later file of a multi-file experiment)
     Size index = 0;
     for (ConsensusMap::ColumnHeaders::const_iterator file_it = consensus_map.getColumnHeaders().begin();
          file_it != consensus_map.getColumnHeaders().end();
          ++file_it)
     {
-      // TODO I think this does not work if you are normalizing a consensus map including multiple files
-      //  which all have that reference channel name.
-      if (file_it->second.getMetaValue("channel_name") == reference_channel_name_)
-      {
-        // the vector index, not the map index: they differ if the map indices do not start at 0
-        // (e.g. the channels of a later file of a multi-file experiment)
-        ref_vec_idx_ = index;
-      }
       map_to_vec_index_[file_it->first] = index;
       ++index;
     }
@@ -90,6 +88,7 @@ namespace OpenMS
     const Peak2D::IntensityType negligible = max_intensity * 1e-9;
     const auto cleaned = [negligible](Peak2D::IntensityType intensity) { return intensity <= negligible ? 0 : intensity; };
     const Peak2D::IntensityType ref_intensity = cleaned(ref_intensity_in);
+    reference_intensities_.push_back(ref_intensity_in);
 
     for (ConsensusFeature::HandleSetType::const_iterator it_elements = cf.begin();
          it_elements != cf.end();
@@ -120,9 +119,10 @@ namespace OpenMS
 
   void IsobaricNormalizer::computeNormalizationFactors_(std::vector<Peak2D::IntensityType>& normalization_factors)
   {
-    // ensure that the ref_(ratios|intensities) are sorted
-    std::sort(peptide_ratios_[ref_vec_idx_].begin(), peptide_ratios_[ref_vec_idx_].end());
-    std::sort(peptide_intensities_[ref_vec_idx_].begin(), peptide_intensities_[ref_vec_idx_].end());
+    // the median intensity of the reference, for the control (ratio of medians)
+    std::sort(reference_intensities_.begin(), reference_intensities_.end());
+    const Peak2D::IntensityType median_reference_intensity =
+      reference_intensities_.empty() ? 0 : reference_intensities_[reference_intensities_.size() / 2];
 
     // reporting
     Peak2D::IntensityType max_deviation_from_control = 0;
@@ -136,7 +136,7 @@ namespace OpenMS
       // no ratio at all (e.g. the reference channel is empty in every feature): nothing to normalize by
       if (peptide_ratios_[vec_idx].empty())
       {
-        OPENMS_LOG_WARN << "IsobaricNormalizer:  map-id " << (it_map->first) << " has no intensity ratio to the reference channel and is not normalized." << std::endl;
+        OPENMS_LOG_WARN << "IsobaricNormalizer:  map-id " << (it_map->first) << " has no intensity ratio to the reference and is not normalized." << std::endl;
         normalization_factors[vec_idx] = 1.0;
         continue;
       }
@@ -148,12 +148,12 @@ namespace OpenMS
       normalization_factors[vec_idx] = peptide_ratios_[vec_idx][peptide_ratios_[vec_idx].size() / 2];
 
       // A median ratio of 0 (the channel has no signal in most features) or of the stand-in for x/0 (the
-      // reference channel has no signal in most features, see collectRatios_) is nothing to normalize by
+      // reference has no signal in most features, see collectRatios_) is nothing to normalize by
       // either: dividing by it would turn the intensities of the channel into NaN, infinity or (almost) 0.
       if (normalization_factors[vec_idx] == 0 || normalization_factors[vec_idx] == std::numeric_limits<Peak2D::IntensityType>::max())
       {
-        OPENMS_LOG_WARN << "IsobaricNormalizer:  map-id " << (it_map->first) << " has no usable median intensity ratio to the reference channel"
-                        << " (the channel or the reference channel lacks signal in most features) and is not normalized." << std::endl;
+        OPENMS_LOG_WARN << "IsobaricNormalizer:  map-id " << (it_map->first) << " has no usable median intensity ratio to the reference"
+                        << " (the channel or the reference lacks signal in most features) and is not normalized." << std::endl;
         normalization_factors[vec_idx] = 1.0;
         continue;
       }
@@ -163,7 +163,7 @@ namespace OpenMS
 
       // find MEDIAN of control-method (intensities) for each channel
       peptide_intensities_[vec_idx][0] = peptide_intensities_[vec_idx][peptide_intensities_[vec_idx].size() / 2] /
-                                         peptide_intensities_[ref_vec_idx_][peptide_intensities_[ref_vec_idx_].size() / 2];
+                                         median_reference_intensity;
 
       OPENMS_LOG_INFO << "IsobaricNormalizer:  map-id " << (it_map->first) << " has factor " << (normalization_factors[vec_idx]) << " (control: " << (peptide_intensities_[vec_idx][0]) << ")" << std::endl;
 
@@ -179,24 +179,38 @@ namespace OpenMS
 
   void IsobaricNormalizer::normalize(ConsensusMap& consensus_map)
   {
-    // determine reference channel as vector index
+    // build mapping of map_index to ratio_array_index
     buildVectorIndex_(consensus_map);
 
-    // build mapping of map_index to ratio_array_index
     peptide_ratios_.resize(quant_meth_->getNumberOfChannels());
     peptide_intensities_.resize(quant_meth_->getNumberOfChannels());
+    reference_intensities_.clear();
 
-    //build up ratios for each peptide of non-reference channels
-    ConsensusFeature::HandleSetType::iterator ref_it;
+    // The intensity of the reference of a feature: that of the reference channel, or the mean of all channels (the
+    // virtual reference). False if the feature has none (no reference channel, or no channel at all).
+    const auto reference_intensity = [&](ConsensusFeature& cf, Peak2D::IntensityType& intensity)
+    {
+      if (reference_ == Reference::VIRTUAL)
+      {
+        if (cf.empty()) { return false; }
+        Peak2D::IntensityType sum = 0;
+        for (const FeatureHandle& handle : cf) { sum += handle.getIntensity(); }
+        intensity = sum / static_cast<Peak2D::IntensityType>(cf.size());
+        return true;
+      }
+      // find the reference channel (this is inefficient to do every time, but the most robust against anyone who
+      // tries to change the internals of ConsensusFeature)
+      const auto ref_it = findReferenceChannel_(cf, consensus_map);
+      if (ref_it == cf.end()) { return false; }
+      intensity = ref_it->getIntensity();
+      return true;
+    };
 
+    // build up the ratios of each feature
     for (ConsensusMap::Iterator cm_it = consensus_map.begin(); cm_it != consensus_map.end(); ++cm_it)
     {
-      // find reference index (this is inefficient to do every time,
-      // but the most robust against anyone who tries to change the internals of ConsensusFeature):
-      ref_it = findReferenceChannel_(*cm_it, consensus_map);
-
-      // reference channel not found in this ConsensusFeature
-      if (ref_it == cm_it->end())
+      Peak2D::IntensityType ref_intensity = 0;
+      if (!reference_intensity(*cm_it, ref_intensity))
       {
         OPENMS_LOG_WARN << "IsobaricNormalizer::normalize() WARNING: ConsensusFeature "
                  << (cm_it - consensus_map.begin())
@@ -204,8 +218,7 @@ namespace OpenMS
                  << std::endl;
         continue;
       }
-
-      collectRatios_(*cm_it, ref_it->getIntensity());
+      collectRatios_(*cm_it, ref_intensity);
     } // ! collect ratios
 
     // vector to store the channel wise normalization factors
@@ -218,25 +231,22 @@ namespace OpenMS
     // free memory
     peptide_intensities_.clear();
     peptide_ratios_.clear();
+    reference_intensities_.clear();
 
     // adjust intensity ratios
     for (size_t i = 0; i < consensus_map.size(); ++i)
     {
-      // find reference index (this is inefficient to do every time,
-      // but the most robust against anyone who tries to change the
-      // internals of ConsensusFeature):
-      ref_it = findReferenceChannel_(consensus_map[i], consensus_map);
-
-      // reference channel not found in this ConsensusFeature
-      if (ref_it == consensus_map[i].end())
+      // a feature without a reference is left as it is
+      Peak2D::IntensityType ref_intensity = 0;
+      if (!reference_intensity(consensus_map[i], ref_intensity))
       {
         continue;
       }
 
       // now adjust the intensities, in place: the intensity does not take part in the order of the handles, and
       // copying the whole feature (with its peptide identifications) would be expensive. Every channel is divided by
-      // its median ratio to the reference channel, which puts it on the scale of the reference channel; the reference
-      // channel itself (median ratio 1) keeps its intensity. It was set to 1 before, off the scale of the others.
+      // its median ratio to the reference, which puts it on the scale of the reference; the reference channel itself
+      // (median ratio 1) keeps its intensity. It was set to 1 before, off the scale of the others.
       for (ConsensusFeature::HandleSetType::iterator it_elements = consensus_map[i].begin();
            it_elements != consensus_map[i].end();
            ++it_elements)

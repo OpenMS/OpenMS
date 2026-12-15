@@ -1505,6 +1505,18 @@ add_test("TOPP_IsobaricWorkflow_normalization" ${TOPP_BIN_PATH}/IsobaricWorkflow
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_out.tmp.consensusXML)
 add_test("TOPP_IsobaricWorkflow_normalization_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_normalization_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_normalization_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_normalization")
+# The same run normalized to the virtual reference (the mean of all channels of a feature) instead of the reference
+# channel: every channel is divided by its median ratio to the mean, recomputed independently from the
+# unnormalized output of the run (factors 1.1965, 1.1249, 0.6942, 0.8704, 1.0862, 0.9971, 0.6603, 0.9420, 1.1863, 0.8711).
+add_test("TOPP_IsobaricWorkflow_normalization_virtual" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -quantification:normalization true
+  -quantification:normalization_reference virtual
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_virtual_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_normalization_virtual_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_virtual_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_normalization_virtual_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_normalization_virtual_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_normalization_virtual")
 
 # Precursor purities in -out_tsv: a measured purity of 0 is written as 0, an unknown one as NA. In the copy of
 # TMTTenPlexMethod_test.mzML, the isolation window of scan=24218 is moved off its precursor (544.813) onto another MS1
