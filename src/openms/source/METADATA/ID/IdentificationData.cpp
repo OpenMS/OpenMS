@@ -1196,15 +1196,20 @@ std::vector<ID::QueryMatches> ID::getUnlinked(const std::set<QueryReference>& qu
 void ID::merge(const IdentificationData& other)
 {
   checkMutation_();
-  validate();
   // Every run and result of a dataset is already present in itself, with equal values.
   if (this == &other) return;
   other.validate();
   // Stage only the incoming runs and results and validate them against this dataset. The
   // commit appends to the run deque, which keeps references to existing runs valid.
-  std::set<std::string> run_identifiers;
+  // This dataset is not validated again (which would make repeated merges quadratic): edits
+  // keep each run valid, and the score contract is checked below. Only restoreIdentity() of
+  // a run can repeat a UUID, so that is checked here.
+  std::set<std::string> run_identifiers, run_uuids;
   for (const auto& run : runs_)
+  {
+    if (! run_uuids.insert(run.uuid_).second) invalid("Duplicate run identity");
     run_identifiers.insert(run.identifier_);
+  }
   std::vector<Run> staged_runs;
   staged_runs.reserve(other.runs_.size());
   for (const auto& run : other.runs_)

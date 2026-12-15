@@ -630,6 +630,13 @@ START_SECTION((merging appends runs, keeps existing run references valid and is 
   TEST_EXCEPTION(Exception::InvalidValue, data.merge(conflicting))
   TEST_EQUAL(data.getRuns().size(), 2)
   TEST_EQUAL(&data.getRun("A") == address, true)
+
+  // Edits of runs are checked by the runs, so merge() does not validate this dataset again; only a run
+  // identity restored to that of another run of the dataset is caught there.
+  ID repeated(data);
+  repeated.getRun("A#2").restoreIdentity(repeated.getRun("A").getUuid(), 1000, 1000);
+  TEST_EXCEPTION(Exception::InvalidValue, repeated.validate())
+  TEST_EXCEPTION(Exception::InvalidValue, repeated.merge(ID()))
 }
 END_SECTION
 START_SECTION(([EXTRA] repeated merges add an inference result once, also under a suffixed identifier))
