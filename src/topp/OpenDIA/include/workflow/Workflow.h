@@ -190,6 +190,11 @@ namespace OpenMS::OpenDIA
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
     /// replay it (same spectra, same order; outputs unchanged). Removed after the run. Empty = read the raw file each pass.
     std::string spectrum_cache_dir;
+    /// Spectrum caches kept between the stages of the job (null: none). A run takes its kept cache instead of writing a
+    /// new one.
+    std::shared_ptr<SpectrumCacheStore> cache_store;
+    /// Give the run's complete cache to cache_store at the end, for a later stage that reads the run again.
+    bool keep_cache = false;
     /// Extraction with a spectrum cache runs per group of precursors (contiguous in m/z, about equal windows each); each
     /// group replays only the cached spectra that can isolate its precursors. Per-window results are unchanged, and
     /// extraction memory follows the groups in flight. 0 = auto (16). Without a cache extraction is one group.
@@ -377,8 +382,11 @@ namespace OpenMS::OpenDIA
                  double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
                  std::string_view pass = "initial", const std::vector<double>* fixed_rt = nullptr,
                  bool ms1 = false, const std::vector<double>& rt_window = {}, std::size_t max_peaks = 0);
-    /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set.
-    void openCache_(const Log& say);
+    /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set: the cache of @p path kept by an
+    /// earlier stage (RunOptions::cache_store), else a new one.
+    void openCache_(const std::string& path, const Log& say);
+    /// Ends the cache: kept for a later stage (RunOptions::keep_cache) or removed.
+    void closeCache_(const std::string& path);
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to
     /// the calibrated library RT. @p rt_window (seconds per precursor, empty or 0 = @p rt_tolerance_s) is the RT window
     /// half width.

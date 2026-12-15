@@ -303,4 +303,31 @@ namespace OpenMS::OpenDIA
     if (consumer_error) std::rethrow_exception(consumer_error);
     if (producer_error) std::rethrow_exception(producer_error);
   }
+
+  std::unique_ptr<SpectrumCache> SpectrumCacheStore::take(const std::string& run)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = caches_.find(run);
+    if (it == caches_.end()) return nullptr;
+    auto cache = std::move(it->second);
+    caches_.erase(it);
+    return cache;
+  }
+
+  bool SpectrumCacheStore::put(const std::string& run, std::unique_ptr<SpectrumCache> cache)
+  {
+    if (!cache || !cache->complete() || !cache->usable()) return false;
+    std::error_code ec;
+    const auto space = std::filesystem::space(to_path(cache->directory()), ec);
+    if (ec || space.available / std::max<std::uint64_t>(cache->bytes(), 1) < reserve_) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    caches_[run] = std::move(cache);  // a cache kept before for the same run is removed
+    return true;
+  }
+
+  std::size_t SpectrumCacheStore::size() const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return caches_.size();
+  }
 }

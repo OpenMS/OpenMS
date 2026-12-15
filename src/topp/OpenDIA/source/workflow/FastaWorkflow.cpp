@@ -423,6 +423,8 @@ namespace OpenMS::OpenDIA
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
           RunOptions survey_options = run_options;
           survey_options.survey_stage2_pairs = stage2_pairs;
+          // The run stage reads this run again: it replays the cache.
+          survey_options.keep_cache = !options.survey_only;
           RunAnalysis analysis(lib, survey_options, [&](const std::string& line) { say("  " + line); });
           const RunAnalysis::Survey s = analysis.survey(runs[r]);
           for (std::size_t i = 0; i < lib.precursors.size(); ++i) stage1_best[pair_of[i]] = std::max(stage1_best[pair_of[i]], s.coelution[i]);

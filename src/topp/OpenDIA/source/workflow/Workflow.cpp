@@ -40,6 +40,8 @@
 #include <limits>
 #include <fstream>
 #include <map>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <numeric>
 #include <optional>
@@ -364,6 +366,87 @@ namespace OpenMS::OpenDIA
       Interfaces::IMSDataConsumer& second;
     };
 
+    /// Runs @p inner on its own thread behind a bounded queue of spectrum copies, so the raw reader decodes the next
+    /// spectra while @p inner works. Order is kept. Call finish() after the read; it rethrows an error of @p inner.
+    struct AsyncConsumer final : Interfaces::IMSDataConsumer
+    {
+      AsyncConsumer(Interfaces::IMSDataConsumer& c, std::size_t capacity) : inner(c), capacity(capacity), worker([this] { run(); }) {}
+      ~AsyncConsumer() override { stop(); }
+      void consumeSpectrum(MSSpectrum& s) override
+      {
+        std::unique_lock<std::mutex> lock(mutex);
+        space.wait(lock, [this] { return queue.size() < capacity || error; });
+        if (error) std::rethrow_exception(error);
+        queue.push_back(s);
+        ready.notify_one();
+      }
+      // Not spectra: after the queued spectra, on the reader thread.
+      void consumeChromatogram(MSChromatogram& c) override { drain(); inner.consumeChromatogram(c); }
+      void setExpectedSize(Size s, Size c) override { drain(); inner.setExpectedSize(s, c); }
+      void setExperimentalSettings(const ExperimentalSettings& e) override { drain(); inner.setExperimentalSettings(e); }
+      void finish()
+      {
+        drain();
+        stop();
+        if (error) std::rethrow_exception(error);
+      }
+
+    private:
+      void drain()
+      {
+        std::unique_lock<std::mutex> lock(mutex);
+        space.wait(lock, [this] { return (queue.empty() && !busy) || error; });
+        if (error) std::rethrow_exception(error);
+      }
+      void stop()
+      {
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          done = true;
+        }
+        ready.notify_all();
+        if (worker.joinable()) worker.join();
+      }
+      void run()
+      {
+        for (;;)
+        {
+          MSSpectrum s;
+          {
+            std::unique_lock<std::mutex> lock(mutex);
+            ready.wait(lock, [this] { return !queue.empty() || done; });
+            if (queue.empty() || error) return;
+            s = std::move(queue.front());
+            queue.pop_front();
+            busy = true;
+          }
+          space.notify_all();
+          try
+          {
+            inner.consumeSpectrum(s);
+          }
+          catch (...)
+          {
+            std::lock_guard<std::mutex> lock(mutex);
+            error = std::current_exception();
+          }
+          {
+            std::lock_guard<std::mutex> lock(mutex);
+            busy = false;
+          }
+          space.notify_all();
+        }
+      }
+      Interfaces::IMSDataConsumer& inner;
+      std::size_t capacity;
+      std::mutex mutex;
+      std::condition_variable ready, space;
+      std::deque<MSSpectrum> queue;
+      bool busy = false, done = false;
+      std::exception_ptr error;
+      std::thread worker;  // last: starts after the other members exist
+    };
+
     /// Stream a run into @p consumer; returns " read_s=.. consume_s=.. spectra=.. peaks=.." for the stage log.
     /// With a spectrum cache, the first call reads MS1 and MS2 from the run once and writes them to the cache (spectra
     /// of the other levels are not passed on); later calls replay the cache. Both deliver the same spectra in the same
@@ -383,6 +466,11 @@ namespace OpenMS::OpenDIA
       {
         FileHandler reader;
         PeakFileOptions options;
+        // The consumer runs on its own thread, so that the reader decodes the next spectra meanwhile (as the cache
+        // replay does). timsTOF D1 and D8a: calibration read 166 s and 182 s, 248-1868 s without (same input, other
+        // nodes: the consume time depends on the node load).
+        AsyncConsumer async(timed, 64);
+        Interfaces::IMSDataConsumer& sink = async;
         if (cache != nullptr && cache->usable())
         {
           // Write-through: every MS1/MS2 spectrum is cached as read; only the requested levels reach the consumer.
@@ -413,12 +501,13 @@ namespace OpenMS::OpenDIA
             Interfaces::IMSDataConsumer& inner;
             std::vector<Int> levels;
             std::string failure;
-          } through(*cache, timed, levels);
+          } through(*cache, sink, levels);
           options.setMSLevels({1, 2});
           reader.setOptions(options);
           try
           {
             reader.transformExperiment(path, &through, {}, ProgressLogger::NONE);
+            async.finish();
             if (cache->usable())
             {
               try
@@ -453,11 +542,12 @@ namespace OpenMS::OpenDIA
         {
           options.setMSLevels(levels);
           reader.setOptions(options);
-          reader.transformExperiment(path, &timed, {}, ProgressLogger::NONE);
+          reader.transformExperiment(path, &sink, {}, ProgressLogger::NONE);
+          async.finish();
         }
       }
       const double total = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
-      return " read_s=" + std::to_string(total - timed.consume_s) + " consume_s=" + std::to_string(timed.consume_s) +
+      return " wall_s=" + std::to_string(total) + " read_s=" + std::to_string(total - timed.consume_s) + " consume_s=" + std::to_string(timed.consume_s) +
              " spectra=" + std::to_string(timed.spectra) + " peaks=" + std::to_string(timed.peaks) + source;
     }
 
@@ -748,8 +838,13 @@ namespace OpenMS::OpenDIA
   {
   }
 
-  void RunAnalysis::openCache_(const Log& say)
+  void RunAnalysis::openCache_(const std::string& path, const Log& say)
   {
+    if (options_.cache_store && (cache_ = options_.cache_store->take(path)))
+    {
+      say("Spectrum cache: " + cache_->directory() + " (kept from an earlier stage)");
+      return;
+    }
     if (!options_.spectrum_cache_dir.empty())
     {
       const std::string dir = options_.spectrum_cache_dir + "/opendia_cache_" + File::getUniqueName(false);
@@ -764,6 +859,24 @@ namespace OpenMS::OpenDIA
         say(std::string("Warning: spectrum cache disabled (") + e.what() + "). Passes read the raw file.");
       }
     }
+  }
+
+  void RunAnalysis::closeCache_(const std::string& path)
+  {
+    // Called from a destructor: an error only loses the kept cache.
+    if (options_.keep_cache && options_.cache_store && cache_ && cache_->complete())
+    {
+      try
+      {
+        const std::string dir = cache_->directory();
+        const bool kept = options_.cache_store->put(path, std::move(cache_));
+        if (log_) log_("Spectrum cache: " + dir + (kept ? " kept for a later stage" : " removed (the disk has no room to keep it)"));
+      }
+      catch (...)
+      {
+      }
+    }
+    cache_.reset();
   }
 
   bool RunAnalysis::describe_(std::uint32_t pi, CalibrationPrecursor& out) const
@@ -1054,10 +1167,11 @@ namespace OpenMS::OpenDIA
     const auto t_run = std::chrono::steady_clock::now();
     struct CacheScope
     {
-      std::unique_ptr<SpectrumCache>& cache;
-      ~CacheScope() { cache.reset(); }
-    } cache_scope{cache_};
-    openCache_(say);
+      RunAnalysis& analysis;
+      const std::string& path;
+      ~CacheScope() { analysis.closeCache_(path); }
+    } cache_scope{*this, path};
+    openCache_(path, say);
     calibrate_(path, result, say, t_run);
     Survey survey;
     const std::size_t np = library_.precursors.size();
@@ -1148,10 +1262,11 @@ namespace OpenMS::OpenDIA
     // passes, removed when the run ends (also on an exception).
     struct CacheScope
     {
-      std::unique_ptr<SpectrumCache>& cache;
-      ~CacheScope() { cache.reset(); }
-    } cache_scope{cache_};
-    openCache_(say);
+      RunAnalysis& analysis;
+      const std::string& path;
+      ~CacheScope() { analysis.closeCache_(path); }
+    } cache_scope{*this, path};
+    openCache_(path, say);
     const auto anchors = calibrate_(path, result, say, t_run);
     const CalibrationRT& cal = result.calibration;
 
@@ -1316,20 +1431,21 @@ namespace OpenMS::OpenDIA
     const auto t_run = std::chrono::steady_clock::now();
     struct CacheScope
     {
-      std::unique_ptr<SpectrumCache>& cache;
-      ~CacheScope() { cache.reset(); }
-    } cache_scope{cache_};
+      RunAnalysis& analysis;
+      const std::string& path;
+      ~CacheScope() { analysis.closeCache_(path); }
+    } cache_scope{*this, path};
     if (cross.targets == 0)
     {
       // The earlier result is kept: its final steps (deferred by the first pass) run on it now.
       if (!options_.peakmaps_path.empty() || options_.ipf.enabled)
       {
-        openCache_(say);
+        openCache_(path, say);
         finishRun_(path, result, say);
       }
       return false;
     }
-    openCache_(say);
+    openCache_(path, say);
     const CalibrationRT& cal = result.calibration;
     // A centre replaces the search RT (as a correction to the calibrated library RT) and gets its own window, at most the
     // window of the pass that gave result. The other precursors keep the RTs and window of that pass.

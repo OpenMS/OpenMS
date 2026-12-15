@@ -589,6 +589,12 @@ protected:
     {
       const std::string cache_dir = getStringOption_("extraction:spectrum_cache_dir");
       options.spectrum_cache_dir = cache_dir.empty() ? out_dir : cache_dir;
+      // A stage that reads a run again (run stage after the FASTA survey, cross-run pass) replays its kept cache. The
+      // disk keeps room for the caches of the runs at the same time.
+      const int parallel = getIntOption_("parallel_runs") > 0 ? getIntOption_("parallel_runs")
+                                                              : std::max(1, options.threads / OpenDIA::RunPool::THREADS_PER_RUN);
+      options.cache_store = std::make_shared<OpenDIA::SpectrumCacheStore>(
+        static_cast<std::size_t>(std::max<std::size_t>(1, std::min<std::size_t>(static_cast<std::size_t>(parallel), inputs.size()))));
     }
     options.extraction_groups = static_cast<std::size_t>(getIntOption_("extraction:groups"));
     options.extraction_parallel = static_cast<std::size_t>(getIntOption_("extraction:parallel"));
@@ -912,6 +918,7 @@ protected:
         // The final steps (IPF, peak maps) run on the final result: after the cross-run RT pass when there is one.
         run_options.ipf.enabled = options.ipf.enabled && !cross_pass;
         run_options.peakmaps_run_id = r;
+        run_options.keep_cache = cross_pass;
         const auto run_start = std::chrono::steady_clock::now();
         OpenDIA::RunAnalysis analysis(library, run_options, say);
         OpenDIA::RunResult result = analysis.run(inputs[r]);
