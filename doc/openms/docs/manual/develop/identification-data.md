@@ -39,7 +39,9 @@ An `IdentificationData` dataset contains analysis runs and independent inference
   (`Run::getScores()`, `Run::getScore()`, or a `ScoreView` from `Run::bindScore()`). A view shares
   ownership of the columns and belongs to one state of them: adding a score, filtering or copying the
   run starts a new state, and the view (and a copy of a match taken before) is then rejected rather
-  than reading another match's value. `Run::getRevision()` counts the edits of a run in a process.
+  than reading another match's value. `Run::getRevision()` is an opaque token of the state of a run
+  in a process: every edit gives the run a new, larger revision from a process-wide counter, so equal
+  revisions of a run and its copies mean equal values (an exact copy keeps the revision).
 - An **inference result** stores protein and group values once for any number of contributing runs,
   with run-level provenance (`InferenceInput`) and its protein and group score definitions. It does
   not store per-PSM assignments.

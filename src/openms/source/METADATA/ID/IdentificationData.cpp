@@ -313,7 +313,7 @@ void ID::Run::setSettings(const RunSettings& settings)
     invalid("The databases of a run are its own records (Run::addDatabase); the search settings must not name them");
   auto replacement = std::make_unique<RunSettings>(settings);
   settings_.swap(replacement);
-  ++revision_;
+  revision_ = token();
 }
 ID::DatabaseId ID::Run::addDatabase(const Database& database)
 {
@@ -322,7 +322,7 @@ ID::DatabaseId ID::Run::addDatabase(const Database& database)
   if (existing != databases_.end()) return {static_cast<UInt32>(existing - databases_.begin())};
   if (databases_.size() >= std::numeric_limits<UInt32>::max()) invalid("Too many databases");
   databases_.push_back(database);
-  ++revision_;
+  revision_ = token();
   return {static_cast<UInt32>(databases_.size() - 1)};
 }
 ID::DatabaseId ID::Run::getDatabaseId(UInt32 index) const
@@ -351,7 +351,7 @@ void ID::Run::setDatabaseSequences(std::optional<std::vector<DatabaseSequence>> 
     }
   }
   sequences_ = std::move(sequences);
-  ++revision_;
+  revision_ = token();
 }
 ID::SourceId ID::Run::addSource(const SourceFile& source)
 {
@@ -359,7 +359,7 @@ ID::SourceId ID::Run::addSource(const SourceFile& source)
   if (sources_.size() >= std::numeric_limits<UInt32>::max()) invalid("Too many sources");
   SourceId id {static_cast<UInt32>(sources_.size()), token()};
   sources_.push_back({id, source, {}});
-  ++revision_;
+  revision_ = token();
   return id;
 }
 ID::SourceId ID::Run::getSourceId(UInt32 index) const
@@ -392,7 +392,7 @@ ID::ScoreId ID::Run::addScore(const ScoreDefinition& definition)
       for (auto& match : query.matches_)
         match.tag_ = state;
   score_table_->tag = state;
-  ++revision_;
+  revision_ = token();
   return getScoreId(static_cast<UInt32>(scores_.size() - 1));
 }
 ID::ScoreId ID::Run::getScoreId(UInt32 index) const
@@ -431,7 +431,7 @@ void ID::Run::setPrimaryScore(std::optional<ScoreId> score)
     if (std::any_of(column.begin(), column.end(), [](double value) { return std::isnan(value); })) invalid("Primary score is missing on a candidate");
   }
   primary_ = score;
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::validateMatch_(const MatchData& data, const std::vector<std::optional<double>>& values) const
 {
@@ -616,7 +616,7 @@ ID::QueryId ID::Run::importIdentification(SourceId source, QueryId id, Observati
   ++query_count_;
   next_query_id_ = std::max(next_query_id_, next);
   last_query_ = position;
-  ++revision_;
+  revision_ = token();
   return id;
 }
 ID::MatchId ID::Run::addMatch(QueryId query, const MatchData& data, const std::vector<std::optional<double>>& values)
@@ -676,7 +676,7 @@ ID::MatchId ID::Run::importMatch(QueryId query_id, MatchId id, MatchData data, c
   ++match_count_;
   next_match_id_ = std::max(next_match_id_, next);
   last_match_ = position;
-  ++revision_;
+  revision_ = token();
   return id;
 }
 std::optional<double> ID::Run::getScore(MatchId match, ScoreId score) const
@@ -702,7 +702,7 @@ void ID::Run::setScore(MatchId match, ScoreId score, std::optional<double> value
   validNumber(value);
   if (! value && primary_ == score) invalid("Cannot clear a primary score");
   score_table_->columns[score.value][match_(match).slot_] = value.value_or(std::numeric_limits<double>::quiet_NaN());
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::setSelectedMatch(QueryId query_id, std::optional<MatchId> selected)
 {
@@ -711,7 +711,7 @@ void ID::Run::setSelectedMatch(QueryId query_id, std::optional<MatchId> selected
   if (selected && std::none_of(query.matches_.begin(), query.matches_.end(), [&](const Match& match) { return match.id_ == selected; }))
     invalid("Selected match is not owned by the query");
   query.selected_ = selected;
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::replaceObservation(QueryId query, const Observation& observation)
 {
@@ -719,7 +719,7 @@ void ID::Run::replaceObservation(QueryId query, const Observation& observation)
   validObservation(observation);
   Observation copy(observation);
   static_cast<Observation&>(query_(query)) = std::move(copy);
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::replaceMatch(MatchId match, const MatchData& data)
 {
@@ -740,7 +740,7 @@ void ID::Run::replaceMatch(MatchId match, const MatchData& data, const std::vect
   target = std::move(replacement);
   for (Size i = 0; i < score_table_->columns.size(); ++i)
     score_table_->columns[i][target.slot_] = i < values.size() && values[i] ? *values[i] : std::numeric_limits<double>::quiet_NaN();
-  ++revision_;
+  revision_ = token();
 }
 Size ID::Run::filterMatches(const std::function<bool(const Match&)>& keep, bool keep_empty_queries)
 {
@@ -800,7 +800,7 @@ Size ID::Run::filterMatches(const std::function<bool(const Match&)>& keep, bool 
   renumberRows_();
   import_finalized_ = true;
   invalidateIndexes_();
-  ++revision_;
+  revision_ = token();
   return removed;
 }
 Size ID::Run::eraseMatches(const std::function<bool(const Match&)>& remove, bool keep_empty_queries)
@@ -902,7 +902,7 @@ void ID::Run::transformMatches(const std::function<void(MatchData&)>& transform)
     for (auto& query : source.identifications)
       for (auto& match : query.matches_)
         static_cast<MatchData&>(match) = std::move(replacements[at++]);
-  ++revision_;
+  revision_ = token();
 }
 Size ID::Run::getNumberOfIdentifications() const
 { return query_count_; }
@@ -918,14 +918,14 @@ void ID::Run::restoreIdentity(const std::string& identity, UInt64 next_query, UI
   next_query_id_ = next_query;
   next_match_id_ = next_match;
   import_finalized_ = true;
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::reserveMatchId(MatchId id)
 {
   checkMutation_();
   next_match_id_ = std::max(next_match_id_, following(id.value));
   import_finalized_ = true;
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::validate() const
 {
@@ -1330,10 +1330,11 @@ void ID::setPrimaryScore(const ScoreDefinition& definition)
     selections.emplace_back(&run, score);
   }
   // Every potentially throwing operation precedes the commit.
+  const UInt64 revision = token();
   for (auto& [run, score] : selections)
   {
     run->primary_ = score;
-    ++run->revision_;
+    run->revision_ = revision;
   }
 }
 void ID::validate() const

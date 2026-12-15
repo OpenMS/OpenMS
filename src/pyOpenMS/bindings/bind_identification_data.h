@@ -356,7 +356,9 @@ void bindRunApi(Class& cls, Get get)
          "in its current state (its scores are stored in the run).")
     .def("getScores", [get](Self& self, ID::MatchId match) { return get(self).getScores(match); }, nb::arg("match"))
     .def("getRevision", [get](Self& self) { return get(self).getRevision(); },
-         "Counts the edits of the run in this process; equal revisions mean equal values.")
+         "An opaque token of the state of the run in this process (not persistent): every edit gives the run a new, larger "
+         "revision from a process-wide counter, so equal revisions of a run and its copies mean equal values. Exact copies keep "
+         "the revision.")
     .def("getPrimaryScore", [get](Self& self) { return get(self).getPrimaryScore(); })
     .def("setPrimaryScore", [get](Self& self, std::optional<ID::ScoreId> score) { get(self).setPrimaryScore(score); }, nb::arg("score"))
     .def("addIdentification", [get](Self& self, ID::SourceId source, const ID::Observation& observation) {

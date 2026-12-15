@@ -478,8 +478,8 @@ public:
     { return next_query_id_; }
     UInt64 getNextMatchId() const
     { return next_match_id_; }
-    /// Counts the edits of the run (in this process; not persistent): equal revisions of a run mean equal values.
-    /// Copies keep the revision of their original.
+    /// An opaque token of the state of the run (in this process; not persistent): every edit gives the run a new, larger revision
+    /// from a process-wide counter, so equal revisions of a run and its copies mean equal values. Exact copies keep the revision.
     UInt64 getRevision() const
     { return revision_; }
     /// Build the lazy ID lookup indexes up front (const lookups otherwise build them on first use); mutations require exclusive access.

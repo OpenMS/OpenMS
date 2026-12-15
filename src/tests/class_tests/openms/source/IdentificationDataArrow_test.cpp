@@ -513,4 +513,39 @@ START_SECTION((static PatchResult applyPatch(IdentificationData&, arrow::RecordB
 }
 END_SECTION
 
+
+START_SECTION(([EXTRA] a patch that expects the revision of a run is rejected on a copy that was changed differently))
+{
+  Fixture fixture;
+  const auto a = fixture.run("A").getUuid();
+  // Two copies, each with a different score changed once.
+  ID first(fixture.data), second(fixture.data);
+  TEST_EQUAL(first.getRun("A").getRevision(), fixture.run("A").getRevision()) // an exact copy keeps the revision
+  auto& first_run = first.getRun("A");
+  first_run.setScore(fixture.a[1], first_run.getScoreId(1), 0.5);
+  auto& second_run = second.getRun("A");
+  second_run.setScore(fixture.a[2], second_run.getScoreId(1), 0.75);
+  TEST_NOT_EQUAL(first.getRun("A").getRevision(), second.getRun("A").getRevision())
+  // A patch computed from the first copy is rejected on the second, which stays unchanged, and accepted on an exact copy.
+  const auto table = patch({a}, {fixture.a[0]}, {{"score_q_value", doubles({0.25})}});
+  const auto expected = expecting(a, first.getRun("A").getRevision());
+  const ID unchanged(second);
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::applyPatch(second, *table, expected))
+  TEST_TRUE(second == unchanged)
+  ID copy(first);
+  TEST_EQUAL(Arrow::applyPatch(copy, *table, expected).rows, 1)
+  TEST_REAL_SIMILAR(*score(copy.getRun("A"), fixture.a[0], 1), 0.25)
+  // Two loads of the same bundle are separate states.
+  std::string path;
+  NEW_TMP_FILE(path)
+  IdentificationDataFile::store(path, fixture.data);
+  ID loaded, reloaded;
+  IdentificationDataFile::load(path, loaded);
+  IdentificationDataFile::load(path, reloaded);
+  std::filesystem::remove_all(path);
+  TEST_TRUE(loaded == reloaded)
+  TEST_NOT_EQUAL(loaded.getRun("A").getRevision(), reloaded.getRun("A").getRevision())
+}
+END_SECTION
+
 END_TEST
