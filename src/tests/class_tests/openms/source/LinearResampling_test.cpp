@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/KERNEL/MSChromatogram.h>
 #include <OpenMS/MATH/MISC/LinearResampling.h>
 #include <initializer_list>
@@ -99,6 +100,62 @@ START_SECTION([EXTRA] ppm grid retains its relative spacing and exclusive upper 
   {
     TEST_EQUAL(peak.getIntensity(), 0.0f)
   }
+}
+END_SECTION
+
+START_SECTION([EXTRA] ppm grid is never empty when all points share one position)
+{
+  // Regression: end_pos == start_pos used to yield an empty ppm grid, and raster() then read past its end.
+  std::vector<ChromatogramPeak> grid;
+  Internal::LinearResampling(10.0, true).populateRaster(grid, 100.0, 100.0, 1);
+  TEST_EQUAL(grid.size(), 1)
+  ABORT_IF(grid.size() != 1)
+  TEST_REAL_SIMILAR(grid[0].getRT(), 100.0)
+  TEST_EQUAL(grid[0].getIntensity(), 0.0f)
+
+  Internal::LinearResampling resampler(10.0, true);
+  MSChromatogram chrom = makeChromatogram({{100.0, 7.0f}});
+  resampler.raster(chrom);
+  TEST_EQUAL(chrom.size(), 1)
+  ABORT_IF(chrom.size() != 1)
+  TEST_REAL_SIMILAR(chrom[0].getRT(), 100.0)
+  TEST_EQUAL(chrom[0].getIntensity(), 7.0f)
+
+  chrom = makeChromatogram({{100.0, 3.0f}, {100.0, 4.0f}, {100.0, 5.0f}});
+  resampler.raster(chrom);
+  TEST_EQUAL(chrom.size(), 1)
+  ABORT_IF(chrom.size() != 1)
+  TEST_REAL_SIMILAR(chrom[0].getRT(), 100.0)
+  TEST_EQUAL(chrom[0].getIntensity(), 12.0f)
+}
+END_SECTION
+
+START_SECTION([EXTRA] ppm grid rejects a non-positive start or spacing instead of looping forever)
+{
+  // Regression: with start_pos <= 0 or spacing <= 0 the ppm step never reached end_pos, so the loop never ended.
+  std::vector<ChromatogramPeak> grid;
+  TEST_EXCEPTION(Exception::InvalidValue, Internal::LinearResampling(10.0, true).populateRaster(grid, 0.0, 100.0, 1))
+  TEST_EXCEPTION(Exception::InvalidValue, Internal::LinearResampling(10.0, true).populateRaster(grid, -5.0, 100.0, 1))
+  TEST_EXCEPTION(Exception::InvalidValue, Internal::LinearResampling(0.0, true).populateRaster(grid, 100.0, 200.0, 1))
+  TEST_EXCEPTION(Exception::InvalidValue, Internal::LinearResampling(-10.0, true).populateRaster(grid, 100.0, 200.0, 1))
+
+  MSChromatogram chrom = makeChromatogram({{0.0, 1.0f}, {10.0, 2.0f}});
+  TEST_EXCEPTION(Exception::InvalidValue, Internal::LinearResampling(10.0, true).raster(chrom))
+
+  // a zero-width range still yields its single start point, even at position 0
+  grid.clear();
+  Internal::LinearResampling(10.0, true).populateRaster(grid, 0.0, 0.0, 1);
+  TEST_EQUAL(grid.size(), 1)
+  chrom = makeChromatogram({{0.0, 4.0f}});
+  Internal::LinearResampling(10.0, true).raster(chrom);
+  TEST_EQUAL(chrom.size(), 1)
+  ABORT_IF(chrom.size() != 1)
+  TEST_EQUAL(chrom[0].getIntensity(), 4.0f)
+
+  // the absolute grid is unaffected by non-positive positions
+  chrom = makeChromatogram({{-1.0, 1.0f}, {0.0, 2.0f}, {1.0, 3.0f}});
+  Internal::LinearResampling(1.0).raster(chrom);
+  TEST_EQUAL(chrom.size(), 3)
 }
 END_SECTION
 

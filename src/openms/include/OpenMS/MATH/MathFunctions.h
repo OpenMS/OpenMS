@@ -14,6 +14,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/KERNEL/RangeManager.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -93,12 +94,10 @@ namespace Math
     OPENMS_PRECONDITION(factor >= 0, "Factor must be >=0")
     OPENMS_PRECONDITION(align >= 0, "align must be >=0")
     OPENMS_PRECONDITION(align <= 1, "align must be <=1")
-    std::pair<double, double> res;
-    auto old_width = right - left;
-    auto offset_left = (1.0f - factor) * old_width * align;
-    res.first = left + offset_left;
-    res.second = res.first + old_width * factor;
-    return res;
+    const auto old_width = right - left;
+    const auto offset_left = (1.0f - factor) * old_width * align;
+    const double new_left = left + offset_left;
+    return {new_left, new_left + old_width * factor};
   }
 
   using BinContainer = std::vector<RangeBase>;
@@ -148,7 +147,8 @@ namespace Math
   */
   inline double ceilDecimal(double x, int decPow)
   {
-    return (ceil(x / pow(10.0, decPow))) * pow(10.0, decPow); // decimal shift right, ceiling, decimal shift left
+    const double shift = pow(10.0, decPow);
+    return ceil(x / shift) * shift; // decimal shift right, ceiling, decimal shift left
   }
 
   /**
@@ -163,9 +163,10 @@ namespace Math
   */
   inline double roundDecimal(double x, int decPow)
   {
-    if (x > 0) return (floor(0.5 + x / pow(10.0, decPow))) * pow(10.0, decPow);
+    const double shift = pow(10.0, decPow);
+    if (x > 0) return floor(0.5 + x / shift) * shift;
 
-    return -((floor(0.5 + fabs(x) / pow(10.0, decPow))) * pow(10.0, decPow));
+    return -(floor(0.5 + fabs(x) / shift) * shift); // note: returns -0.0 for x == 0
   }
 
   /**
@@ -432,20 +433,11 @@ namespace Math
   */
   inline std::pair<double, double> getTolWindow(double val, double tol, bool ppm)
   {
-    double left, right;
-
     if (ppm)
     {
-      left = val - val * tol * 1e-6;
-      right = val / (1.0 - tol * 1e-6);
+      return {val - val * tol * 1e-6, val / (1.0 - tol * 1e-6)};
     }
-    else
-    {
-      left = val - tol;
-      right = val + tol;
-    }
-
-    return std::make_pair(left, right);
+    return {val - tol, val + tol};
   }
 
   /**
@@ -455,8 +447,7 @@ namespace Math
   typename T1::value_type quantile(const T1& x, double q)
   {
     if (x.empty()) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Quantile requested from empty container.");
-    if (q < 0.0) q = 0.;
-    if (q > 1.0) q = 1.;
+    q = std::clamp(q, 0.0, 1.0); // NaN passes through unchanged
 
     const auto n = x.size();
     const auto id = std::max(0., n * q - 1); // -1 for c++ index starting at 0

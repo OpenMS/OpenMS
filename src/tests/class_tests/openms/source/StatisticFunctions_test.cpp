@@ -389,6 +389,15 @@ START_SECTION([EXTRA](static void computeRank(std::vector<double>& w)))
   TEST_REAL_SIMILAR(numbers1[8], 5.5);
   TEST_REAL_SIMILAR(numbers1[9], 5.5);
 
+  // tie runs at the start and at the end
+  std::vector<double> numbers2{2.0, 1.0, 3.0, 1.0, 3.0};
+  Math::computeRank(numbers2);
+  TEST_REAL_SIMILAR(numbers2[0], 3)
+  TEST_REAL_SIMILAR(numbers2[1], 1.5)
+  TEST_REAL_SIMILAR(numbers2[2], 4.5)
+  TEST_REAL_SIMILAR(numbers2[3], 1.5)
+  TEST_REAL_SIMILAR(numbers2[4], 4.5)
+
   // empty and single-element input (#11163: an empty vector crashed)
   std::vector<double> empty;
   Math::computeRank(empty);
@@ -538,7 +547,11 @@ START_SECTION([EXTRA](template <typename T> struct SummaryStatistics))
   std::vector<double> none;
   Math::SummaryStatistics<std::vector<double>> s0(none);
   TEST_EQUAL(s0.count, 0)
+  TEST_REAL_SIMILAR(s0.mean, 0.0)
   TEST_REAL_SIMILAR(s0.variance, 0.0)
+  TEST_REAL_SIMILAR(s0.min, 0.0)
+  TEST_REAL_SIMILAR(s0.median, 0.0)
+  TEST_REAL_SIMILAR(s0.max, 0.0)
   TEST_REAL_SIMILAR(s0.lowerq, 0.0)
   TEST_REAL_SIMILAR(s0.upperq, 0.0)
 }
@@ -552,6 +565,10 @@ START_SECTION([EXTRA](template <typename IteratorType> static double quantile(It
   // Type-7 median (even length): pos = 0.5*(n-1) = 1.5 -> 2.5
   TEST_REAL_SIMILAR(Math::quantile(v.begin(), v.end(), 0.5), 2.5);
   TEST_REAL_SIMILAR(Math::quantile(v.begin(), v.end(), 0.25), 1.75);
+  std::vector<int> empty_v;
+  TEST_EXCEPTION(Exception::InvalidRange, Math::quantile(empty_v.begin(), empty_v.end(), 0.5));
+  TEST_EXCEPTION(Exception::InvalidRange, Math::sd(empty_v.begin(), empty_v.end()));
+  TEST_EXCEPTION(Exception::InvalidRange, Math::sd(empty_v.begin(), empty_v.end(), 1.0));
   TEST_REAL_SIMILAR(Math::quantile(v.begin(), v.end(), 0.75), 3.25);
 
   std::vector<double> empty;
@@ -708,6 +725,27 @@ START_SECTION((template<typename IteratorType1, typename IteratorType2> static v
 
   // Case 4: Reverse mismatch (other one at end) --> should throw
   TEST_EXCEPTION(Exception::InvalidRange, checkIteratorsAreValid(v1.end(), v1.end(), v2.begin(), v2.end()));
+}
+END_SECTION
+
+/////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////
+
+START_SECTION([EXTRA](template <typename IteratorType1, typename IteratorType2> static double matthewsCorrelationCoefficient(IteratorType1 begin_a, IteratorType1 end_a, IteratorType2 begin_b, IteratorType2 end_b)))
+{
+  std::vector<double> a{1.0, -1.0, 1.0, -1.0}, b{1.0, -1.0, -1.0, -1.0};
+  // tp = 1, tn = 2, fp = 1, fn = 0
+  TEST_REAL_SIMILAR(Math::matthewsCorrelationCoefficient(a.begin(), a.end(), b.begin(), b.end()), 2.0 / std::sqrt(2.0 * 1.0 * 3.0 * 2.0))
+
+  // #11161: the emptiness check compared begin_a with end_b
+  // a = v[2, 4), b = v[0, 2): valid ranges of equal length, but begin_a == end_b
+  std::vector<double> v{1.0, -1.0, 1.0, -1.0};
+  TEST_REAL_SIMILAR(Math::matthewsCorrelationCoefficient(v.begin() + 2, v.end(), v.begin(), v.begin() + 2), 1.0)
+  // two empty ranges from different containers
+  std::list<double> empty_a, empty_b;
+  TEST_EXCEPTION(Exception::InvalidRange, Math::matthewsCorrelationCoefficient(empty_a.begin(), empty_a.end(), empty_b.begin(), empty_b.end()))
+  // different lengths
+  TEST_EXCEPTION(Exception::InvalidRange, Math::matthewsCorrelationCoefficient(a.begin(), a.end(), b.begin(), b.begin() + 2))
 }
 END_SECTION
 

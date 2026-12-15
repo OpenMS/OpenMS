@@ -429,7 +429,8 @@ namespace ArrowIOHelpers
     were derived from.
 
     @param[in] file_type QPX view token: @c "psm_file", @c "feature_file" or @c "pg_file"
-    @param[in] config Write configuration; supplies @c compression_format
+    @param[in] config Write configuration; supplies @c compression_format and further keys (@c qpx_metadata, which
+               @p extra overrides for a key both have)
     @param[in] extra Additional keys, e.g. <tt>{{"scan_format", "scan"}}</tt>. An @c identity_composite replaces
                the generated value in place (a producer that supplies its own ids). Another key of the ones above
                must have the generated value. The other keys follow the keys above.
