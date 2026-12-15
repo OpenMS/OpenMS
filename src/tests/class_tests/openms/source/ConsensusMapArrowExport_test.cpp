@@ -1104,6 +1104,24 @@ START_SECTION((static bool exportToParquetStreaming(const ConsensusMap& cmap, co
     TEST_TRUE(t->Equals(*ref_table))
   }
 
+  // --- the keys of ParquetWriteConfig::qpx_metadata are in the file metadata (e.g. the quantity of the intensities),
+  //     with the view's own; the values do not change ---
+  {
+    std::string keyed_file; NEW_TMP_FILE(keyed_file)
+    ParquetWriteConfig keyed;
+    keyed.qpx_metadata["intensity_quantity"] = "reporter_signal_to_noise";
+    TEST_TRUE(ConsensusMapArrowExport::exportToParquetStreaming(cmap, keyed_file, 1000, keyed, 2))
+    auto t = read_combined(keyed_file);
+    TEST_NOT_EQUAL(t, nullptr)
+    auto md = t->schema()->metadata();
+    TEST_NOT_EQUAL(md, nullptr)
+    TEST_STRING_EQUAL(md->Get("intensity_quantity").ValueOrDie(), "reporter_signal_to_noise")
+    TEST_STRING_EQUAL(md->Get("file_type").ValueOrDie(), "feature_file")
+    TEST_TRUE(t->Equals(*ref_table))
+    // without it, no such key
+    TEST_FALSE(ref_table->schema()->metadata()->Contains("intensity_quantity"))
+  }
+
   // --- batch_size == 0 guard: treated as default, valid file ---
   {
     std::string zero_batch; NEW_TMP_FILE(zero_batch)

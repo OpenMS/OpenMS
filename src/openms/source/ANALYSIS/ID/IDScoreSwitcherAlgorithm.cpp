@@ -9,6 +9,7 @@
 #include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
+#include <algorithm>
 #include <unordered_map>
 
 using namespace std;
@@ -61,15 +62,20 @@ namespace OpenMS
     auto& data = cmap.getIdentificationData();
     const auto primary = data.getPrimaryScoreDefinition();
     std::string new_type;
-    // The first identification of a feature, as a peptide identification (with its scores as meta values), tells
-    // which score to switch to; features are tried in order until one has it.
+    // The first identification with matches of a feature, as a peptide identification (with its scores as meta values),
+    // tells which score to switch to; features are tried in order until one has it.
+    bool any_linked = false, any_matches = false;
     for (const auto& feature : cmap)
     {
       if (! primary) break;
       const auto linked = feature.getLinkedIdentifications(data);
-      if (linked.empty() || linked.front().matches.empty()) continue;
-      const auto& run = *linked.front().run;
-      const auto& match = *linked.front().matches.front();
+      any_linked = any_linked || ! linked.empty();
+      const auto with_matches = std::find_if(linked.begin(), linked.end(),
+                                             [](const ID::QueryMatches& id) { return ! id.matches.empty(); });
+      if (with_matches == linked.end()) continue;
+      any_matches = true;
+      const auto& run = *with_matches->run;
+      const auto& match = *with_matches->matches.front();
       PeptideIdentification id;
       id.setScoreType(primary->name);
       id.setHigherScoreBetter(primary->higher_better);
@@ -85,6 +91,15 @@ namespace OpenMS
         new_type = sr.score_name;
         break;
       }
+    }
+    // An identification without matches has no match to tell the score: only if no identification has matches, the
+    // main score (that of the identifications without matches) is checked.
+    if (new_type.empty() && any_linked && ! any_matches)
+    {
+      PeptideIdentification id;
+      id.setScoreType(primary->name);
+      id.setHigherScoreBetter(primary->higher_better);
+      if (findScoreType(id, type).is_main_score_type) return;
     }
     if (new_type.empty())
     {

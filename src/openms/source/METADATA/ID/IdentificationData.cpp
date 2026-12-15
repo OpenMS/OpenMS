@@ -10,12 +10,15 @@
 #include <algorithm>
 #include <numeric>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <random>
 #include <set>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 
 namespace OpenMS
@@ -52,6 +55,9 @@ namespace
     const auto& processing = run.getSettings();
     return processing.metaValueExists("identification:catalog") && processing.getMetaValue("identification:catalog").toString() == "true";
   }
+  /// Whether the score contract applies to @p run: unconfigured empty runs and scoreless catalogs are exempt.
+  bool isConfigured(const ID::Run& run)
+  { return ! run.getScoreDefinitions().empty() || run.getPrimaryScore() || (run.getNumberOfMatches() != 0 && ! isCatalog(run)); }
   /// Checks the dataset-wide PSM score contract over @p runs; returns the first configured run.
   const ID::Run* checkScoreContract(const std::vector<const ID::Run*>& runs, bool check_primary = true)
   {
@@ -62,7 +68,7 @@ namespace
       const auto primary = run->getPrimaryScore();
       const bool catalog = isCatalog(*run);
       if (catalog && (! definitions.empty() || primary)) invalid("A sequence catalog cannot declare PSM scores");
-      if (definitions.empty() && ! primary && (run->getNumberOfMatches() == 0 || catalog)) continue;
+      if (! isConfigured(*run)) continue;
       if (check_primary && ! primary) invalid("Run '" + run->getIdentifier() + "' must select a primary PSM score");
       if (! expected)
       {
@@ -184,6 +190,22 @@ namespace
                            adduct ? adduct->getName() : std::string(),
                            adduct ? adduct->getEmpiricalFormula().toString() : std::string(),
                            adduct ? adduct->getCharge() : 0, adduct ? adduct->getMolMultiplier() : 0u);
+  }
+  /// Is @p match with score @p value better than @p best with @p best_value: a better value, or an equal one and first in
+  /// value order (tieKey())?
+  bool isBetter(bool higher_better, double value, const ID::MatchData& match, double best_value, const ID::MatchData& best)
+  {
+    if (value != best_value) return higher_better ? value > best_value : value < best_value;
+    return tieKey(match) < tieKey(best);
+  }
+  /// @p identifier without the numeric suffix ("#2") that merge() gives to a repeated identifier
+  std::string unsuffixed(const std::string& identifier)
+  {
+    const auto hash = identifier.rfind('#');
+    if (hash == std::string::npos || hash + 1 == identifier.size()
+        || ! std::all_of(identifier.begin() + hash + 1, identifier.end(), [](unsigned char c) { return std::isdigit(c); }))
+      return identifier;
+    return identifier.substr(0, hash);
   }
 } // namespace
 
@@ -308,7 +330,7 @@ void ID::Run::setSettings(const RunSettings& settings)
     invalid("The databases of a run are its own records (Run::addDatabase); the search settings must not name them");
   auto replacement = std::make_unique<RunSettings>(settings);
   settings_.swap(replacement);
-  ++revision_;
+  revision_ = token();
 }
 ID::DatabaseId ID::Run::addDatabase(const Database& database)
 {
@@ -317,7 +339,7 @@ ID::DatabaseId ID::Run::addDatabase(const Database& database)
   if (existing != databases_.end()) return {static_cast<UInt32>(existing - databases_.begin())};
   if (databases_.size() >= std::numeric_limits<UInt32>::max()) invalid("Too many databases");
   databases_.push_back(database);
-  ++revision_;
+  revision_ = token();
   return {static_cast<UInt32>(databases_.size() - 1)};
 }
 ID::DatabaseId ID::Run::getDatabaseId(UInt32 index) const
@@ -346,7 +368,7 @@ void ID::Run::setDatabaseSequences(std::optional<std::vector<DatabaseSequence>> 
     }
   }
   sequences_ = std::move(sequences);
-  ++revision_;
+  revision_ = token();
 }
 ID::SourceId ID::Run::addSource(const SourceFile& source)
 {
@@ -354,7 +376,7 @@ ID::SourceId ID::Run::addSource(const SourceFile& source)
   if (sources_.size() >= std::numeric_limits<UInt32>::max()) invalid("Too many sources");
   SourceId id {static_cast<UInt32>(sources_.size()), token()};
   sources_.push_back({id, source, {}});
-  ++revision_;
+  revision_ = token();
   return id;
 }
 ID::Run::AppendResult ID::Run::append(const Run& other)
@@ -438,7 +460,7 @@ ID::ScoreId ID::Run::addScore(const ScoreDefinition& definition)
       for (auto& match : query.matches_)
         match.tag_ = state;
   score_table_->tag = state;
-  ++revision_;
+  revision_ = token();
   return getScoreId(static_cast<UInt32>(scores_.size() - 1));
 }
 void ID::Run::removeScore(ScoreId score)
@@ -459,7 +481,7 @@ void ID::Run::removeScore(ScoreId score)
       for (auto& match : query.matches_)
         match.tag_ = state;
   score_table_->tag = state;
-  ++revision_;
+  revision_ = token();
 }
 ID::ScoreId ID::Run::getScoreId(UInt32 index) const
 {
@@ -497,7 +519,7 @@ void ID::Run::setPrimaryScore(std::optional<ScoreId> score)
     if (std::any_of(column.begin(), column.end(), [](double value) { return std::isnan(value); })) invalid("Primary score is missing on a candidate");
   }
   primary_ = score;
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::validateMatch_(const MatchData& data, const std::vector<std::optional<double>>& values) const
 {
@@ -682,7 +704,7 @@ ID::QueryId ID::Run::importIdentification(SourceId source, QueryId id, Observati
   ++query_count_;
   next_query_id_ = std::max(next_query_id_, next);
   last_query_ = position;
-  ++revision_;
+  revision_ = token();
   return id;
 }
 ID::MatchId ID::Run::addMatch(QueryId query, const MatchData& data, const std::vector<std::optional<double>>& values)
@@ -742,7 +764,7 @@ ID::MatchId ID::Run::importMatch(QueryId query_id, MatchId id, MatchData data, c
   ++match_count_;
   next_match_id_ = std::max(next_match_id_, next);
   last_match_ = position;
-  ++revision_;
+  revision_ = token();
   return id;
 }
 std::optional<double> ID::Run::getScore(MatchId match, ScoreId score) const
@@ -768,7 +790,7 @@ void ID::Run::setScore(MatchId match, ScoreId score, std::optional<double> value
   validNumber(value);
   if (! value && primary_ == score) invalid("Cannot clear a primary score");
   score_table_->columns[score.value][match_(match).slot_] = value.value_or(std::numeric_limits<double>::quiet_NaN());
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::setSelectedMatch(QueryId query_id, std::optional<MatchId> selected)
 {
@@ -777,7 +799,7 @@ void ID::Run::setSelectedMatch(QueryId query_id, std::optional<MatchId> selected
   if (selected && std::none_of(query.matches_.begin(), query.matches_.end(), [&](const Match& match) { return match.id_ == selected; }))
     invalid("Selected match is not owned by the query");
   query.selected_ = selected;
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::replaceObservation(QueryId query, const Observation& observation)
 {
@@ -785,7 +807,7 @@ void ID::Run::replaceObservation(QueryId query, const Observation& observation)
   validObservation(observation);
   Observation copy(observation);
   static_cast<Observation&>(query_(query)) = std::move(copy);
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::replaceMatch(MatchId match, const MatchData& data)
 {
@@ -806,7 +828,7 @@ void ID::Run::replaceMatch(MatchId match, const MatchData& data, const std::vect
   target = std::move(replacement);
   for (Size i = 0; i < score_table_->columns.size(); ++i)
     score_table_->columns[i][target.slot_] = i < values.size() && values[i] ? *values[i] : std::numeric_limits<double>::quiet_NaN();
-  ++revision_;
+  revision_ = token();
 }
 Size ID::Run::filterMatches(const std::function<bool(const Match&)>& keep, bool keep_empty_queries)
 {
@@ -866,7 +888,7 @@ Size ID::Run::filterMatches(const std::function<bool(const Match&)>& keep, bool 
   renumberRows_();
   import_finalized_ = true;
   invalidateIndexes_();
-  ++revision_;
+  revision_ = token();
   return removed;
 }
 Size ID::Run::eraseMatches(const std::function<bool(const Match&)>& remove, bool keep_empty_queries)
@@ -909,7 +931,7 @@ Size ID::Run::eraseIdentifications(const std::function<bool(const Identification
   }
   query_count_ -= erased;
   invalidateIndexes_();
-  ++revision_;
+  revision_ = token();
   return erased;
 }
 void ID::Run::sortMatches(const std::function<bool(const Match&, const Match&)>& before)
@@ -960,7 +982,22 @@ void ID::Run::sortMatches(const std::function<bool(const Match&, const Match&)>&
   score_table_->columns.swap(columns);
   renumberRows_();
   invalidateIndexes_();
-  ++revision_;
+  revision_ = token();
+}
+const ID::Match* ID::Run::getBestMatch(const Identification& query, ScoreId score) const
+{
+  checkScore_(score);
+  const auto& column = score_table_->columns[score.value];
+  const bool higher_better = scores_[score.value].higher_better;
+  const Match* best = nullptr;
+  for (const auto& match : query.matches_)
+  {
+    checkRow_(match);
+    const double value = column[match.slot_];
+    if (std::isnan(value)) continue;
+    if (! best || isBetter(higher_better, value, match, column[best->slot_], *best)) best = &match;
+  }
+  return best;
 }
 Size ID::Run::retainBest(ScoreId score, bool keep_ties, bool keep_empty_queries)
 {
@@ -968,25 +1005,13 @@ Size ID::Run::retainBest(ScoreId score, bool keep_ties, bool keep_empty_queries)
   checkScore_(score);
   std::vector<bool> retained;
   retained.reserve(match_count_);
+  const auto& column = score_table_->columns[score.value];
   for (const auto& source : sources_)
     for (const auto& query : source.identifications)
     {
-      const auto& column = score_table_->columns[score.value];
-      std::optional<double> best;
+      const Match* best = getBestMatch(query, score);
       for (const auto& match : query.matches_)
-      {
-        double value = column[match.slot_];
-        if (std::isnan(value)) continue;
-        if (! best || (scores_[score.value].higher_better ? value > *best : value < *best)) best = value;
-      }
-      // without ties, the first of the best matches in value order
-      const Match* representative = nullptr;
-      if (best && ! keep_ties)
-        for (const auto& match : query.matches_)
-          if (column[match.slot_] == *best && (! representative || tieKey(match) < tieKey(*representative)))
-            representative = &match;
-      for (const auto& match : query.matches_)
-        retained.push_back(best && column[match.slot_] == *best && (keep_ties || &match == representative));
+        retained.push_back(best && (keep_ties ? column[match.slot_] == column[best->slot_] : &match == best));
     }
   Size at = 0;
   return filterMatches([&](const Match&) { return retained[at++]; }, keep_empty_queries);
@@ -1016,7 +1041,7 @@ void ID::Run::transformMatches(const std::function<void(MatchData&)>& transform)
     for (auto& query : source.identifications)
       for (auto& match : query.matches_)
         static_cast<MatchData&>(match) = std::move(replacements[at++]);
-  ++revision_;
+  revision_ = token();
 }
 Size ID::Run::getNumberOfIdentifications() const
 { return query_count_; }
@@ -1032,14 +1057,14 @@ void ID::Run::restoreIdentity(const std::string& identity, UInt64 next_query, UI
   next_query_id_ = next_query;
   next_match_id_ = next_match;
   import_finalized_ = true;
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::reserveMatchId(MatchId id)
 {
   checkMutation_();
   next_match_id_ = std::max(next_match_id_, following(id.value));
   import_finalized_ = true;
-  ++revision_;
+  revision_ = token();
 }
 void ID::Run::validate() const
 {
@@ -1132,7 +1157,16 @@ ID::Run& ID::addRun(Run run)
   for (const auto& existing : runs_)
     if (existing.uuid_ == run.uuid_ || existing.identifier_ == run.identifier_) invalid("Duplicate run UUID or display identifier");
   run.validate();
-  checkScoreContract(runs_, &run);
+  {
+    // The runs of the dataset fulfil the contract (they were added or merged through it, and in-place edits must be
+    // followed by validate()), so the new run is compared with the first configured run only. Checking every run
+    // again made adding n runs, e.g. loading a bundle, take O(n^2) time.
+    std::vector<const Run*> pair;
+    const auto reference = std::find_if(runs_.begin(), runs_.end(), isConfigured);
+    if (reference != runs_.end()) pair.push_back(&*reference);
+    pair.push_back(&run);
+    checkScoreContract(pair);
+  }
   for (const auto& result : inference_)
   {
     for (const auto& input : result.inputs)
@@ -1140,6 +1174,34 @@ ID::Run& ID::addRun(Run run)
   }
   runs_.push_back(std::move(run));
   return runs_.back();
+}
+void ID::addRuns_(std::vector<Run>&& runs)
+{
+  checkMutation_();
+  std::unordered_set<std::string_view> uuids, identifiers, provenance;
+  for (const auto& existing : runs_)
+  {
+    uuids.insert(existing.uuid_);
+    identifiers.insert(existing.identifier_);
+  }
+  for (const auto& result : inference_)
+    for (const auto& input : result.inputs)
+      provenance.insert(input.run_uuid);
+  std::vector<const Run*> contract;
+  contract.reserve(runs.size() + 1);
+  const auto reference = std::find_if(runs_.begin(), runs_.end(), isConfigured);
+  if (reference != runs_.end()) contract.push_back(&*reference);
+  for (const auto& run : runs)
+  {
+    if (! uuids.insert(run.uuid_).second || ! identifiers.insert(run.identifier_).second) invalid("Duplicate run UUID or display identifier");
+    run.validate();
+    contract.push_back(&run);
+  }
+  checkScoreContract(contract);
+  for (const auto& run : runs)
+    if (provenance.contains(run.uuid_)) invalid("An independent run cannot reuse an unresolved provenance UUID");
+  for (auto& run : runs)
+    runs_.push_back(std::move(run));
 }
 ID::Run& ID::getRun(const std::string& identifier)
 {
@@ -1230,7 +1292,7 @@ const ID::Match* ID::QueryMatches::getBestMatch() const
   {
     const auto score = run->getScore(match->getId(), *primary);
     if (! score || std::isnan(*score)) continue;
-    if (best && ! (higher_better ? *score > best_score : *score < best_score)) continue;
+    if (best && ! isBetter(higher_better, *score, *match, best_score, *best)) continue;
     best = match;
     best_score = *score;
   }
@@ -1343,15 +1405,20 @@ std::vector<ID::QueryMatches> ID::getUnlinked(const std::set<QueryReference>& qu
 void ID::merge(const IdentificationData& other)
 {
   checkMutation_();
-  validate();
   // Every run and result of a dataset is already present in itself, with equal values.
   if (this == &other) return;
   other.validate();
   // Stage only the incoming runs and results and validate them against this dataset. The
   // commit appends to the run deque, which keeps references to existing runs valid.
-  std::set<std::string> run_identifiers;
+  // This dataset is not validated again (which would make repeated merges quadratic): edits
+  // keep each run valid, and the score contract is checked below. Only restoreIdentity() of
+  // a run can repeat a UUID, so that is checked here.
+  std::set<std::string> run_identifiers, run_uuids;
   for (const auto& run : runs_)
+  {
+    if (! run_uuids.insert(run.uuid_).second) invalid("Duplicate run identity");
     run_identifiers.insert(run.identifier_);
+  }
   std::vector<Run> staged_runs;
   staged_runs.reserve(other.runs_.size());
   for (const auto& run : other.runs_)
@@ -1402,9 +1469,19 @@ void ID::merge(const IdentificationData& other)
       if (! validUuid(input.run_uuid)) invalid("Inference input needs a run UUID");
       if (const auto* identifier = find_identifier(input.run_uuid)) input.run_identifier = *identifier;
     }
-    const auto existing = std::find_if(inference_.begin(), inference_.end(), [&](const auto& r) { return r.identifier == copy.identifier; });
-    if (existing != inference_.end() && *existing == copy) continue;
+    // The result is present if it equals one with the same identifier, apart from a suffix of an earlier merge.
     const auto original = copy.identifier;
+    const auto base = unsuffixed(original);
+    bool present = false;
+    for (const auto& existing : inference_)
+    {
+      if (unsuffixed(existing.identifier) != base) continue;
+      copy.identifier = existing.identifier;
+      present = copy == existing;
+      if (present) break;
+    }
+    copy.identifier = original;
+    if (present) continue;
     Size suffix = 2;
     while (result_identifiers.contains(copy.identifier))
       copy.identifier = original + "#" + std::to_string(suffix++);
@@ -1437,25 +1514,71 @@ void ID::clearInferenceResults()
   inference_.clear();
 }
 Size ID::filterMatches(const std::function<bool(const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries)
+{ return filterMatches([&](const Run&, const Match& match) { return keep(match); }, policy, keep_empty_queries); }
+Size ID::filterMatches(const std::function<bool(const Run&, const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries)
 {
   checkMutation_();
   if (policy != InferencePolicy::PRESERVE && policy != InferencePolicy::DISCARD) invalid("Invalid inference policy");
-  // Copy runs for an atomic operation across runs; streaming filtering avoids this owning cost.
-  ID replacement(*this);
-  Size removed = 0;
+  // Evaluate first, on the runs of this dataset, which cannot change meanwhile: an exception changes nothing.
+  std::vector<std::vector<bool>> decisions(runs_.size());
   {
     CallbackGuard guard(callback_active_);
     std::vector<std::unique_ptr<CallbackGuard>> guards;
     for (auto& run : runs_)
       guards.push_back(std::make_unique<CallbackGuard>(run.callback_active_));
-    for (auto& run : replacement.runs_)
-      removed += run.filterMatches(keep, keep_empty_queries);
+    for (Size r = 0; r < runs_.size(); ++r)
+    {
+      const auto& run = runs_[r];
+      decisions[r].reserve(run.match_count_);
+      for (const auto& source : run.sources_)
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches())
+            decisions[r].push_back(keep(run, match));
+    }
+  }
+  // Copy runs for an atomic operation across runs; streaming filtering avoids this owning cost.
+  ID replacement(*this);
+  Size removed = 0;
+  for (Size r = 0; r < replacement.runs_.size(); ++r)
+  {
+    Size at = 0;
+    removed += replacement.runs_[r].filterMatches([&](const Match&) { return decisions[r][at++]; }, keep_empty_queries);
   }
   if (policy == InferencePolicy::DISCARD) replacement.inference_.clear();
   for (Size i = 0; i < runs_.size(); ++i)
     runs_[i].swapData_(replacement.runs_[i]);
   inference_.swap(replacement.inference_);
   return removed;
+}
+Size ID::retainMatches(const std::set<MatchReference>& keys, InferencePolicy policy, bool keep_empty_queries)
+{ return selectMatches_(keys, true, policy, keep_empty_queries); }
+Size ID::eraseMatches(const std::set<MatchReference>& keys, InferencePolicy policy, bool keep_empty_queries)
+{ return selectMatches_(keys, false, policy, keep_empty_queries); }
+Size ID::selectMatches_(const std::set<MatchReference>& keys, bool retain, InferencePolicy policy, bool keep_empty_queries)
+{
+  // Every key names a match of this dataset. The keys are ordered by run UUID, then match ID: the IDs of a run are sorted.
+  std::map<std::string, std::vector<MatchId>> selected;
+  for (const auto& key : keys)
+  {
+    const auto* run = findRunByUuid(key.run_uuid);
+    if (! run) invalid("Unknown run " + key.run_uuid + " of a match key");
+    if (! run->findMatch(key.match)) invalid("Run " + run->getIdentifier() + " has no match " + std::to_string(key.match.value));
+    selected[key.run_uuid].push_back(key.match);
+  }
+  const std::vector<MatchId> none;
+  const Run* current = nullptr;
+  const std::vector<MatchId>* ids = &none;
+  return filterMatches(
+    [&](const Run& run, const Match& match) {
+      if (&run != current)
+      {
+        current = &run;
+        const auto found = selected.find(run.getUuid());
+        ids = found == selected.end() ? &none : &found->second;
+      }
+      return std::binary_search(ids->begin(), ids->end(), match.getId()) == retain;
+    },
+    policy, keep_empty_queries);
 }
 const std::vector<ID::ScoreDefinition>& ID::getScoreDefinitions() const
 {
@@ -1478,8 +1601,7 @@ void ID::setPrimaryScore(const ScoreDefinition& definition)
   for (auto& run : runs_)
   {
     run.checkMutation_();
-    // Same exemptions as the score contract: unconfigured empty runs and scoreless catalogs.
-    if (! run.primary_ && run.scores_.empty() && (run.match_count_ == 0 || isCatalog(run))) continue;
+    if (! isConfigured(run)) continue;
     const auto score = run.findScore(definition);
     const auto& column = run.score_table_->columns[score.value];
     if (std::any_of(column.begin(), column.end(), [](double value) { return std::isnan(value); }))
@@ -1487,10 +1609,11 @@ void ID::setPrimaryScore(const ScoreDefinition& definition)
     selections.emplace_back(&run, score);
   }
   // Every potentially throwing operation precedes the commit.
+  const UInt64 revision = token();
   for (auto& [run, score] : selections)
   {
     run->primary_ = score;
-    ++run->revision_;
+    run->revision_ = revision;
   }
 }
 std::map<ID::MatchReference, ID::QueryReference> ID::eraseMatches(const std::function<bool(const Run&, const Identification&, const Match&)>& remove)

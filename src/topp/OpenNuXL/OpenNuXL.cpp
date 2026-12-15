@@ -17,6 +17,9 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#ifdef WITH_THERMO_RAW
+#include <OpenMS/FORMAT/ThermoRawFile.h>
+#endif
 #include <OpenMS/IONMOBILITY/FAIMSHelper.h>
 #include <OpenMS/METADATA/SpectrumMetaDataLookup.h>
 #include <OpenMS/CONCEPT/LogStream.h>
@@ -842,6 +845,32 @@ struct ImmoniumIonsInPeptide
       starts with "-out_qpx:" and says why), leaves no mz view behind and still exits successfully with all its other
       outputs.
 
+    @note Isobaric quantification (-isobaric:type): besides the reporter ion intensities ('isobaric_intensity_<channel>'),
+    the PSMs of a spectrum whose quantification spectrum carries the noise sampled by the instrument get the
+    signal-to-noise ratio of each reporter ion ('isobaric_sn_<channel>', isotope corrected like the intensities; see
+    IsobaricSpectrumQuantifier for its definition and 'isobaric:sn_subtract_baseline'). Thermo Orbitrap spectra have it:
+    a Thermo .raw input is read with its noise arrays (natively, or converted by ThermoRawFileParser with '-N'; a
+    '\<input\>.raw.mzML' converted by an earlier run without them is reused as it is, so delete it to get the S/N), and an
+    mzML input has them if it was converted with ThermoRawFileParser '-N' or FileConverter '-RawToMzML:include_noise'.
+    Spectra without usable noise data get no 'isobaric_sn_<channel>' (never an S/N of zero); the log says how many and why.
+
+    @note Label-free quantification (-lfq:enabled true): OpenNuXL quantifies the precursor ions of the identified
+    spectra (top hits, targets only) in the MS1 spectra of the input with FeatureFinderIdentification, without a
+    separate feature detection run. A precursor ion is the peptide with its modifications, its nucleic acid adduct and
+    its charge: the adduct becomes a modification of the sequence (named by its sum formula, so that adducts of the same
+    composition, e.g. U-H2O and C-NH3, are one precursor), and hits that differ only in where they localize the
+    cross-link are one precursor. The hits of each identification mapped to its precursor's feature are annotated with the
+    feature's intensity ('lfq_intensity'), the precursor ('lfq_precursor') and the feature's number in the run
+    ('lfq_feature'; hits with the same number share one measured intensity, so count it once in a summary). The idXML
+    outputs and the TSV reports carry these values, also after score recalibration: only the hits of the quantified
+    precursor carry them, so a hit of another precursor that the rescoring ranks first has none. With FAIMS data, each
+    precursor is quantified in the compensation voltage group of its spectrum. A precursor that cannot be modelled
+    (e.g. no place left for its adduct, as both termini and every residue are modified) is not quantified, with a
+    warning. The MS1 spectra are read from the input as searched (for a .raw file converted with
+    ThermoRawFileParser, from its mzML). Bruker timsTOF (.d) input is not quantified (a warning is written). The
+    intensities are neither normalized nor summarized over runs, and identifications are not transferred between runs
+    (no match between runs): that is left to the downstream analysis.
+
 
     <B>The command line parameters of this tool are:</B>
     @verbinclude TOPP_OpenNuXL.cli
@@ -1202,6 +1231,11 @@ protected:
     registerDoubleOption_("isobaric:min_reporter_intensity", "<num>", 0.0,
       "Reporter ions below this intensity are ignored.", false, true);
     setMinFloat_("isobaric:min_reporter_intensity", 0.0);
+    registerStringOption_("isobaric:sn_subtract_baseline", "<bool>", "true",
+      "Signal-to-noise ratio of a reporter ion ('isobaric_sn_<channel>', for spectra with the noise sampled by the instrument, e.g. Thermo "
+      "Orbitrap): subtract the baseline sampled by the instrument from the reporter intensity before dividing by the noise, "
+      "(I - B) / N, as Thermo defines it ('false': I / N).", false, true);
+    setValidStrings_("isobaric:sn_subtract_baseline", {"true", "false"});
 
     registerTOPPSubsection_("lfq", "Label-free (MS1) quantification of the PSMs");
     registerStringOption_("lfq:enabled", "<bool>", "false",
@@ -1477,13 +1511,53 @@ protected:
     return {FileTypes::MZML, FileTypes::RAW, FileTypes::BRUKER_TDF, FileTypes::MZPEAK};
   }
 
-  /// Loads the input spectra @p filename (see spectraFileTypes_()) with the PeakFileOptions @p options
+  /**
+    @brief Loads the input spectra @p filename (see spectraFileTypes_()) with the PeakFileOptions @p options
+
+    With @p noise_data, a Thermo .raw file is read with the noise sampled by the instrument (the spectrum meta values
+    "sampled noise ... array", for the S/N of isobaric reporter ions), which FileHandler does not read; otherwise as
+    FileHandler reads it (Thermo's peak picking). Only the MS levels of @p options are applied to it then: OpenNuXL sets
+    no other options for these reads. An mzML carries the noise arrays if it has them. Without @p noise_data, they are
+    removed after loading: only the isobaric quantification needs them, and the reads for the search and the other
+    steps would otherwise hold them in memory (three arrays per spectrum, e.g. of a .raw converted with
+    ThermoRawFileParser '-N').
+  */
   static void loadSpectra_(const std::string& filename, PeakMap& spectra, const PeakFileOptions& options = PeakFileOptions(),
-                           ProgressLogger::LogType log = ProgressLogger::NONE)
+                           ProgressLogger::LogType log = ProgressLogger::NONE, bool noise_data = false)
   {
+#ifdef WITH_THERMO_RAW
+    if (noise_data && FileHandler::getType(filename) == FileTypes::RAW)
+    {
+      ThermoRawFile raw;
+      raw.setLogType(log);
+      ThermoRawFile::Options raw_options = raw.getOptions();
+      raw_options.centroid = true;  // as FileHandler
+      raw_options.checksum = false; // as FileHandler
+      raw_options.noise_data = true;
+      if (options.hasMSLevels()) { raw_options.ms_levels = options.getMSLevels(); }
+      raw.setOptions(raw_options);
+      raw.load(filename, spectra);
+      spectra.updateRanges();
+      return;
+    }
+#else
+    (void)noise_data;
+#endif
     FileHandler f;
     f.getOptions() = options;
     f.loadExperiment(filename, spectra, spectraFileTypes_(), log);
+    if (!noise_data)
+    {
+      for (MSSpectrum& s : spectra) { removeSampledNoise_(s); }
+    }
+  }
+
+  /// Removes the noise sampled by the instrument (the meta values of IsobaricSpectrumQuantifier) from @p spectrum
+  static void removeSampledNoise_(MSSpectrum& spectrum)
+  {
+    spectrum.removeMetaValue("sampled noise m/z array");
+    spectrum.removeMetaValue("sampled noise intensity array");
+    spectrum.removeMetaValue("sampled noise baseline array");
   }
 
   /// The rows per row group of the QPX mz view of -out_qpx (as ProSE's): a viewer reads the peaks of one PSM by decoding
@@ -1661,8 +1735,15 @@ protected:
   {
     unordered_map<std::string, PrecursorPurity::PurityScores> purities;
     PeakMap tmp_spectra;
-    // Important: load both MS1 and MS2 for precursor purity annotation (and MS3 for SPS-MS3 isobaric quantification)
-    loadSpectra_(in_spectra, tmp_spectra);
+    // Important: load both MS1 and MS2 for precursor purity annotation (and MS3 for SPS-MS3 isobaric quantification).
+    // The reporter ions are read from these spectra unless they are the recalibrated ones: then with the noise for their S/N.
+    const bool quantify = isobaric_settings.type != "none";
+    loadSpectra_(in_spectra, tmp_spectra, PeakFileOptions(), ProgressLogger::NONE, quantify && quant_spectra == in_spectra);
+    // only the reporter ions of the MS2 (or MS3) spectra need it
+    for (MSSpectrum& s : tmp_spectra)
+    {
+      if (s.getMSLevel() == 1) { removeSampledNoise_(s); }
+    }
     int nMS1 = std::count_if(tmp_spectra.begin(), tmp_spectra.end(), [](MSSpectrum& s){ return s.getMSLevel() == 1; });
     OPENMS_LOG_INFO << "Using " << nMS1 << " spectra for precursor purity calculation." << endl;
     if (nMS1 != 0)
@@ -1671,7 +1752,7 @@ protected:
       checkAndCorrectIsolationWindows_(tmp_spectra);
       purities = PrecursorPurity::computePrecursorPurities(tmp_spectra, precursor_mass_tolerance, precursor_mass_tolerance_unit_ppm, true); // true = ignore missing PCs
     }
-    if (isobaric_settings.type != "none")
+    if (quantify)
     {
       if (quant_spectra != in_spectra) { useOriginalPeaks_(tmp_spectra, quant_spectra); }
       isobaric = NuXLIsobaricQuantification::quantify(tmp_spectra, isobaric_settings); // in the order of acquisition: an MS3 spectrum follows its MS2
@@ -1684,11 +1765,11 @@ protected:
   static void useOriginalPeaks_(PeakMap& searched, const std::string& original_file, const PeakFileOptions& options = PeakFileOptions())
   {
     PeakMap original;
-    loadSpectra_(original_file, original, options);
+    loadSpectra_(original_file, original, options, ProgressLogger::NONE, true); // with the noise for the S/N (the spectra keep it)
     if (!NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(original)))
     {
       OPENMS_LOG_WARN << "Warning: the spectra of '" << original_file << "' do not match the recalibrated ones; "
-                      << "the reporter ions are read from the recalibrated spectra." << endl;
+                      << "the reporter ions are read from the recalibrated spectra (which have no noise arrays: no signal-to-noise ratios)." << endl;
     }
   }
 
@@ -4542,7 +4623,9 @@ protected:
     return count + MIC; // Morph score of matched (complete / partial) ladder
   }
 
-  std::string convertRawFile_(const std::string& in, bool no_peak_picking = false)
+  /// Converts the Thermo .raw file @p in with ThermoRawFileParser into '<in>.mzML' (reused if it exists), with
+  /// @p noise_data the noise sampled by the instrument ('-N'; for the S/N of isobaric reporter ions)
+  std::string convertRawFile_(const std::string& in, bool no_peak_picking = false, bool noise_data = false)
   {
     writeLogInfo_("RawFileReader reading tool. Copyright 2016 by Thermo Fisher Scientific, Inc. All rights reserved");
     std::string net_executable = getStringOption_("NET_executable");
@@ -4550,18 +4633,29 @@ protected:
     std::vector<std::string> arguments;
     std::string out = in + ".mzML";
     // check if this file exists and not empty so we can skip further conversions
-    if (!File::empty(out)) { return out; }
+    if (!File::empty(out))
+    {
+      if (noise_data)
+      {
+        OPENMS_LOG_WARN << "Warning: reusing '" << out << "', converted from the .raw file by an earlier run. If it was converted "
+                           "without the noise arrays (before OpenNuXL asked ThermoRawFileParser for them with '-N', or without "
+                           "isobaric:type), the reporter ions get no signal-to-noise ratios: delete it to convert the .raw file again." << endl;
+      }
+      return out;
+    }
 #ifdef OPENMS_WINDOWSPLATFORM
     if (net_executable.empty())
     { // default on Windows: if no mono executable is set use the "native" .NET one
       arguments = {"-i=" + in, "--output_file=" + out, "-f=2", "-e"};
       if (no_peak_picking)  { arguments.push_back("--noPeakPicking"); }
+      if (noise_data) { arguments.push_back("-N"); }
       exit_code = runExternalProcess_(getStringOption_("ThermoRaw_executable"), arguments);
     }
     else
     { // use e.g., mono
       arguments = {getStringOption_("ThermoRaw_executable"), "-i=" + in, "--output_file=" + out, "-f=2", "-e"};
       if (no_peak_picking)  { arguments.push_back("--noPeakPicking"); }
+      if (noise_data) { arguments.push_back("-N"); }
       exit_code = runExternalProcess_(net_executable, arguments);
     }
 #else
@@ -4569,6 +4663,7 @@ protected:
     net_executable = net_executable.empty() ? "mono" : net_executable;
     arguments = {getStringOption_("ThermoRaw_executable"), "-i=" + in, "--output_file=" + out, "-f=2", "-e"};
     if (no_peak_picking)  { arguments.push_back("--noPeakPicking"); }
+    if (noise_data) { arguments.push_back("-N"); }
     exit_code = runExternalProcess_(net_executable, arguments);
 #endif
     if (exit_code != ExitCodes::EXECUTION_OK)
@@ -5041,7 +5136,8 @@ protected:
 #ifndef WITH_THERMO_RAW
     if (FileHandler::getType(in) == FileTypes::RAW)
     {
-      in_spectra = convertRawFile_(in);
+      // with the noise arrays for the S/N of the reporter ions
+      in_spectra = convertRawFile_(in, false, getStringOption_("isobaric:type") != "none");
     }
 #endif
     // -out_qpx: the QPX mz view of the PSMs' spectra, read again from this file (before 'pcrecalibration' replaces it)
@@ -5080,6 +5176,7 @@ protected:
     isobaric_settings.isotope_correction = getStringOption_("isobaric:isotope_correction") == "true";
     isobaric_settings.reporter_mass_shift = getDoubleOption_("isobaric:reporter_mass_shift");
     isobaric_settings.min_reporter_intensity = getDoubleOption_("isobaric:min_reporter_intensity");
+    isobaric_settings.sn_subtract_baseline = getStringOption_("isobaric:sn_subtract_baseline") == "true";
     const std::vector<std::string> isobaric_channels = NuXLIsobaricQuantification::channelNames(isobaric_settings.type);
 
     const bool lfq = getStringOption_("lfq:enabled") == "true";

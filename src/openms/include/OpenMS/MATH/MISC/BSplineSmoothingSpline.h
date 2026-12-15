@@ -61,7 +61,7 @@ namespace OpenMS
        * @param x Data points (must be sorted)
        * @param y Values at data points  
        * @param s Smoothing parameter (RSS target). If negative, uses automatic: s = m - sqrt(2*m)
-       * @param k Spline degree (default: 3 for cubic)
+       * @param k Ignored; the fit is always cubic (kept for API compatibility)
        * 
        * The smoothing parameter s controls the trade-off between fit and smoothness:
        * - s = 0: Interpolating spline (passes through all points)
@@ -134,9 +134,6 @@ namespace OpenMS
       int num_interior_knots_ = 0;
       double rss_ = 0.0;
       double s_ = 0.0;
-      int k_ = 3;
-      std::vector<double> x_;
-      std::vector<double> y_;
       
       // Fit type
       enum FitType { POLYNOMIAL, BSPLINE };
@@ -166,7 +163,7 @@ namespace OpenMS
       /**
        * @brief Try polynomial fit (matches scipy when 0 interior knots)
        * 
-       * @return true if polynomial fit is acceptable (RSS <= s_target)
+       * @return true if polynomial fit is acceptable (RSS <= s_target); then poly_coeffs_, fit_type_ and rss_ are set
        */
       bool try_polynomial_fit(const std::vector<double>& x,
                               const std::vector<double>& y,
@@ -179,12 +176,6 @@ namespace OpenMS
       double compute_rss(const BSpline2d* spl,
                         const std::vector<double>& x,
                         const std::vector<double>& y) const;
-      
-      /**
-       * @brief Compute RSS for polynomial fit
-       */
-      double compute_polynomial_rss(const std::vector<double>& x,
-                                    const std::vector<double>& y) const;
       
       /**
        * @brief Evaluate polynomial at x

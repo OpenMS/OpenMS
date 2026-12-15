@@ -318,7 +318,8 @@ namespace OpenMS
     /**
       @brief Switches the score type of a ConsensusMap to a general score type.
 
-      Looks at the first Hit of the given ConsensusMap and according to the given score type,
+      Looks at the first Hit of the given ConsensusMap (of the first identification with hits of each feature, until
+      one has the score; identifications without hits only if none has hits) and according to the given score type,
       deduces a fitting score and score direction to be switched to.
       Then tries to switch all hits.
 
@@ -329,8 +330,7 @@ namespace OpenMS
       the unassigned peptides are switched as well. Kept for compatibility.
       @throws Exception::MissingInformation If the first encountered ID does not have the requested score type.
 
-      The identifications are switched in the identification data of the map; a map with peptide identifications has
-      them converted for the switch (and back).
+      The identifications are switched in the identification data of the map.
     */
     void switchToGeneralScoreType(ConsensusMap& cmap, ScoreType type, Size& counter, bool unassigned_peptides_too = true);
 

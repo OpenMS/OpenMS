@@ -8,6 +8,7 @@
 
 #include <OpenMS/CHEMISTRY/SequenceCoverage.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace OpenMS
@@ -40,25 +41,12 @@ namespace OpenMS
 
       while (pos != std::string::npos)
       {
-        for (Size i = pos; i < pos + peptide_str.size(); ++i)
-        {
-          covered[i] = true;
-        }
-
+        std::fill_n(covered.begin() + pos, peptide_str.size(), true);
         pos = protein_str.find(peptide_str, pos + 1);
       }
     }
 
-    Size covered_count = 0;
-
-    for (bool c : covered)
-    {
-      if (c)
-      {
-        ++covered_count;
-      }
-    }
-
+    const auto covered_count = std::count(covered.begin(), covered.end(), true);
     return static_cast<double>(covered_count) * 100.0 / protein_length;
   }
 

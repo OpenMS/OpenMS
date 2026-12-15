@@ -57,6 +57,7 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
@@ -102,8 +103,11 @@ namespace OpenMS
     {
       throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
         "The OpenMS SQLite format (.oms) is no longer supported. Convert existing files with OpenMS 3.6: "
-        "IDFileConverter for identifications (e.g. to idXML) and FileConverter for feature maps (to featureXML). "
-        "Use idparquet, featureparquet or consensusparquet to store identification data natively.");
+        "identifications with IDFileConverter (e.g. to idXML); feature and consensus maps, which no OpenMS 3.6 tool "
+        "reads from .oms, with the OpenMS 3.6 library (OMSFile::load, IdentificationDataConverter::exportFeatureIDs or "
+        "exportConsensusIDs, then FeatureXMLFile or ConsensusXMLFile::store; see the migration notes of the "
+        "identification data documentation). Use idparquet, featureparquet or consensusparquet to store "
+        "identification data natively.");
     }
 
     /// The four-table .idparquet layout of OpenMS 3.6 was dropped without an importer; point users to the release that reads it.
@@ -163,14 +167,30 @@ namespace OpenMS
       return true;
     }
 
+    /// Whether @p options read the spectra of the MS level of @p spectrum without peaks (SRM spectra keep theirs: they
+    /// become chromatograms)
+    bool skipsPeaks(const PeakFileOptions& options, const MSSpectrum& spectrum)
+    {
+      return options.hasSkipPeaksMSLevels() && options.containsSkipPeaksMSLevel(spectrum.getMSLevel())
+             && spectrum.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM;
+    }
+
+    /// Remove the peaks and data arrays of @p spectrum, keep its metadata, and give the peaks' memory back
+    /// (clear(false) keeps the capacity, so a loaded experiment would still hold every skipped spectrum's peaks)
+    void dropPeaks(MSSpectrum& spectrum)
+    {
+      spectrum.clear(false);
+      spectrum.shrink_to_fit();
+    }
+
     /// Apply the peak-level filters of @p options to @p spectrum: the m/z and intensity ranges, and
-    /// metadata-only or fill-data off, which leave the spectrum without peaks.
+    /// metadata-only, fill-data off or a skipped MS level, which leave the spectrum without peaks.
     void applyPeakOptions(const PeakFileOptions& options, MSSpectrum& spectrum)
     {
       filterPeaks(options, spectrum);
-      if (options.getMetadataOnly() || ! options.getFillData())
+      if (options.getMetadataOnly() || ! options.getFillData() || skipsPeaks(options, spectrum))
       {
-        spectrum.clear(false); // clear the peaks and data arrays, keep the metadata
+        dropPeaks(spectrum);
       }
     }
 
@@ -344,10 +364,11 @@ namespace OpenMS
     {
     public:
       /// @p filter: applied to each spectrum (may change it); a spectrum for which it returns false is not forwarded.
-      /// Empty: none.
+      /// Empty: none. After it, the spectra of the MS levels @p options reads without peaks lose their peaks (a no-op
+      /// for a reader that skipped them).
       ForwardingConsumer(Interfaces::IMSDataConsumer* next, std::function<void(ExperimentalSettings&)> settings,
-                         std::function<bool(MSSpectrum&)> filter) :
-        next_(next), settings_(std::move(settings)), filter_(std::move(filter))
+                         std::function<bool(MSSpectrum&)> filter, const PeakFileOptions& options) :
+        next_(next), settings_(std::move(settings)), filter_(std::move(filter)), options_(options)
       {
       }
       void setExperimentalSettings(const ExperimentalSettings& settings) override
@@ -361,6 +382,7 @@ namespace OpenMS
       void consumeSpectrum(SpectrumType& spectrum) override
       {
         if (filter_ && ! filter_(spectrum)) { return; }
+        if (skipsPeaks(options_, spectrum)) { dropPeaks(spectrum); }
         next_->consumeSpectrum(spectrum);
       }
       void consumeChromatogram(ChromatogramType& chromatogram) override { next_->consumeChromatogram(chromatogram); }
@@ -369,6 +391,7 @@ namespace OpenMS
       Interfaces::IMSDataConsumer* next_;
       std::function<void(ExperimentalSettings&)> settings_;
       std::function<bool(MSSpectrum&)> filter_;
+      const PeakFileOptions& options_;
     };
   } // namespace
 
@@ -1137,10 +1160,16 @@ namespace OpenMS
       {
         MzMLFile f;
         f.getOptions() = options_;
+        // With an ion mobility range, the peaks of the skipped MS levels are removed after it (it needs their per-peak
+        // mobilities), not skipped by the reader
+        if (options_.hasIMRange()) { f.getOptions().setSkipPeaksMSLevels({}); }
         f.setLogType(log);
         f.load(filename, exp);
         // The ion mobility range applies to the spectra, so also to the SRM spectra before they become chromatograms
-        if (options_.hasIMRange()) { filterSpectra(exp, [this](MSSpectrum& s) { return applyIMRange(options_, s); }); }
+        if (options_.hasIMRange())
+        {
+          filterSpectra(exp, [this](MSSpectrum& s) { if (! applyIMRange(options_, s)) { return false; } if (skipsPeaks(options_, s)) { dropPeaks(s); } return true; });
+        }
         ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
       }
       break;
@@ -1226,8 +1255,8 @@ namespace OpenMS
         f.setOptions(thermoRawOptions(options_, f.getOptions()));
         f.load(filename, exp);
 
-        // Only the peak-level filters (m/z, intensity, ion mobility) are left to apply post-load.
-        if (options_.hasMZRange() || options_.hasIntensityRange() || options_.hasIMRange()) { applyPostLoadOptions_(exp); }
+        // Only the peak-level filters (m/z, intensity, ion mobility, skipped MS levels) are left to apply post-load.
+        if (options_.hasMZRange() || options_.hasIntensityRange() || options_.hasIMRange() || options_.hasSkipPeaksMSLevels()) { applyPostLoadOptions_(exp); }
         // SRM scans (triple quadrupoles) become chromatograms, as for mzML
         const Size chromatograms = exp.getNrChromatograms();
         ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
@@ -1264,6 +1293,15 @@ namespace OpenMS
       if (type != FileTypes::MZML) { filterSpectra(exp, [this](MSSpectrum& s) { return applyIMRange(options_, s); }); }
       exp.updateRanges();
     }
+    // The MS levels read without peaks, which the readers of most formats ignore (a no-op where the reader skipped them)
+    if (options_.hasSkipPeaksMSLevels())
+    {
+      for (MSSpectrum& s : exp.getSpectra())
+      {
+        if (skipsPeaks(options_, s)) { dropPeaks(s); }
+      }
+      exp.updateRanges();
+    }
     if (rewrite_source_file) { rewriteSourceFile(exp, filename, type, compute_hash); }
   }
 
@@ -1291,9 +1329,11 @@ namespace OpenMS
     {
       case FileTypes::MZML:
       {
-        ForwardingConsumer forward(consumer, settings, im_filter);
+        ForwardingConsumer forward(consumer, settings, im_filter, options_);
         MzMLFile f;
         f.getOptions() = options_;
+        // (with an ion mobility range, the forwarding consumer removes the peaks of the skipped MS levels after it)
+        if (options_.hasIMRange()) { f.getOptions().setSkipPeaksMSLevels({}); }
         f.setLogType(log);
         f.transform(filename, &forward);
       }
@@ -1301,7 +1341,7 @@ namespace OpenMS
 
       case FileTypes::MZXML:
       {
-        ForwardingConsumer forward(consumer, settings, im_filter);
+        ForwardingConsumer forward(consumer, settings, im_filter, options_);
         MzXMLFile f;
         f.getOptions() = options_;
         f.setLogType(log);
@@ -1314,11 +1354,11 @@ namespace OpenMS
       {
         // The reader applies the scan-level options; the peak-level ones are applied per spectrum.
         std::function<bool(MSSpectrum&)> peak_filter;
-        if (options_.hasMZRange() || options_.hasIntensityRange() || options_.hasIMRange())
+        if (options_.hasMZRange() || options_.hasIntensityRange() || options_.hasIMRange() || options_.hasSkipPeaksMSLevels())
         {
           peak_filter = [this](MSSpectrum& s) { if (! applyIMRange(options_, s)) { return false; } applyPeakOptions(options_, s); return true; };
         }
-        ForwardingConsumer forward(consumer, settings, peak_filter);
+        ForwardingConsumer forward(consumer, settings, peak_filter, options_);
         ThermoRawFile f;
         f.setLogType(log);
         f.setOptions(thermoRawOptions(options_, f.getOptions()));
@@ -1334,7 +1374,7 @@ namespace OpenMS
 
         // The reader skips the frames the options exclude; all options are then applied to each spectrum, as
         // loadExperiment() applies them to the loaded experiment.
-        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); });
+        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); }, options_);
         BrukerTimsFile f;
         f.setLogType(log);
         f.transform(filename, &forward, brukerConfig(options_, filename));
@@ -1347,7 +1387,7 @@ namespace OpenMS
       {
         // Metadata-only (or fill-data off) is passed to the reader, which then decodes no peaks; all options are
         // applied to each spectrum, as loadExperiment() applies them to the loaded experiment.
-        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); });
+        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); }, options_);
         SciexWiffFile f;
         f.setLogType(log);
         f.setMetadataOnly(options_.getMetadataOnly() || !options_.getFillData());
@@ -1359,7 +1399,7 @@ namespace OpenMS
       case FileTypes::MZPEAK:
       {
         // The reader applies all options itself (the scan-level ones before the peaks are decoded)
-        ForwardingConsumer forward(consumer, settings, {});
+        ForwardingConsumer forward(consumer, settings, {}, options_);
         MzPeakFile f;
         f.getOptions() = options_;
         f.setLogType(log);
@@ -1897,7 +1937,9 @@ namespace OpenMS
     std::vector<ProteinIdentification> proteins;
     PeptideIdentificationList peptides;
     loadIdentifications(filename, proteins, peptides, allowed_types, log);
-    auto converted = IdentificationDataAdapter::fromLegacy(proteins, peptides);
+    // The converter also reads oligonucleotide and compound identifications (idXML 'molecule_type' and 'label').
+    IdentificationData converted;
+    IdentificationDataConverter::importIDs(converted, proteins, peptides);
     data.swap(converted);
   }
 
@@ -1973,8 +2015,11 @@ namespace OpenMS
       case FileTypes::IDPARQUET:
       {
         // .idparquet is the native format only: the identifications are imported (which keeps every value and
-        // their order, see IdentificationDataAdapter) and written as a native bundle.
-        storeIdentifications(filename, IdentificationDataAdapter::fromLegacy(additional_proteins, additional_peptides), {FileTypes::IDPARQUET}, log);
+        // their order, see IdentificationDataAdapter; oligonucleotides and compounds as IdentificationDataConverter
+        // reads them) and written as a native bundle.
+        IdentificationData converted;
+        IdentificationDataConverter::importIDs(converted, additional_proteins, additional_peptides);
+        storeIdentifications(filename, converted, {FileTypes::IDPARQUET}, log);
       }
       break;
 

@@ -706,7 +706,8 @@ namespace OpenMS
     for (const auto& run : data.getRuns())
     {
       if (run.getMoleculeKind() == ID::MoleculeKind::COMPOUND || run.getScoreDefinitions().empty()) continue;
-      const auto view = run.bindScore(run.findScore(score));
+      const auto column = run.findScore(score);
+      const auto view = run.bindScore(column);
       const auto collect = [&](const ID::Match& match) {
         auto value = view(match);
         if (! value) return;
@@ -719,23 +720,14 @@ namespace OpenMS
       for (const auto& source : run.getSources())
         for (const auto& query : source.identifications)
         {
-          const ID::Match* best = nullptr;
-          std::optional<double> best_value;
-          for (const auto& match : query.getMatches())
+          if (all_hits)
           {
-            if (all_hits)
-            {
+            for (const auto& match : query.getMatches())
               collect(match);
-              continue;
-            }
-            auto value = view(match);
-            if (value && (! best_value || (score.higher_better ? *value > *best_value : *value < *best_value)))
-            {
-              best = &match;
-              best_value = value;
-            }
           }
-          if (! all_hits && best) collect(*best);
+          // the match that best-match filtering (IDFilter::keepBestMatchPerObservation) keeps
+          else if (const auto* best = run.getBestMatch(query, column))
+            collect(*best);
         }
     }
     std::map<double, double> fdr;
@@ -749,13 +741,23 @@ namespace OpenMS
     {
       auto& run = replacement.getRun(current.getIdentifier());
       if (run.getScoreDefinitions().empty()) continue;
+      // The column of an earlier calculation is reused: every match gets its value of this one, or loses its old value.
       const auto column = run.addScore(definition);
+      const bool primary = run.getPrimaryScore() == column;
       for (const auto& source : run.getSources())
         for (const auto& query : source.identifications)
           for (const auto& match : query.getMatches())
           {
             auto found = values.find({run.getUuid(), match.getId().value});
-            if (found != values.end() && (include_decoys || ! found->second.second)) run.setScore(match.getId(), column, fdr.at(found->second.first));
+            std::optional<double> value;
+            if (found != values.end() && (include_decoys || ! found->second.second)) value = fdr.at(found->second.first);
+            if (! value && primary)
+              throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                               "The FDR score '" + definition.name + "' is the primary score of run '" + run.getIdentifier()
+                                                 + "', but this calculation gives no value to some of its matches (e.g. decoys or matches other "
+                                                   "than the best of a spectrum), and a primary score cannot be removed. Select another "
+                                                   "primary score first.");
+            run.setScore(match.getId(), column, value);
           }
     }
     replacement.validate();

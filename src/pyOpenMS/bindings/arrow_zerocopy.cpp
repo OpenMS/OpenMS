@@ -450,14 +450,24 @@ NB_MODULE(_arrow_zerocopy, m) {
     // -----------------------------------------------------------------------
 
     m.def("identification_data_matches_to_arrow",
-        [](nb::object data_obj) -> nb::object
+        [](nb::object data_obj, nb::object projection_obj) -> nb::object
         {
             const auto& data = nb::cast<const OpenMS::IdentificationData&>(data_obj);
-            return to_pyarrow([&] { return ArrowTableStream::exportMatches(data); });
+            if (projection_obj.is_none()) return to_pyarrow([&] { return ArrowTableStream::exportMatches(data); });
+            const auto projection = nb::cast<OpenMS::IdentificationDataFile::Projection>(projection_obj);
+            return to_pyarrow([&] { return ArrowTableStream::exportMatches(data, projection); });
+        },
+        nb::arg("data"), nb::arg("projection") = nb::none(),
+        "One row per match of an IdentificationData, with the columns of matches.parquet "
+        "(IdentificationDataArrow::matchTable()); only those of an IdentificationDataFile.Projection if given.");
+
+    m.def("identification_data_score_columns",
+        [](nb::object data_obj)
+        {
+            return OpenMS::IdentificationDataArrow::scoreColumns(nb::cast<const OpenMS::IdentificationData&>(data_obj));
         },
         nb::arg("data"),
-        "One row per match of an IdentificationData, with the columns of matches.parquet "
-        "(IdentificationDataArrow::matchTable()).");
+        "The names of the score columns of the match table, in score schema order (IdentificationDataArrow::scoreColumns()).");
 
     m.def("identification_data_apply_patch",
         [](nb::object data_obj, nb::object patch, std::vector<OpenMS::IdentificationData::ScoreDefinition> add_scores,
@@ -478,6 +488,18 @@ NB_MODULE(_arrow_zerocopy, m) {
         nb::arg("data"), nb::arg("patch"), nb::arg("add_scores"), nb::arg("expected_revisions"),
         "Apply a patch of match scores and target/decoy states (IdentificationDataArrow::applyPatch()); "
         "all edits or none. Raises ValueError for an invalid patch.");
+
+    m.def("identification_data_filter_by_keys",
+        [](nb::object data_obj, nb::object keys, nb::object policy_obj, bool keep_empty_queries)
+        {
+            auto& data = nb::cast<OpenMS::IdentificationData&>(data_obj);
+            const auto policy = nb::cast<OpenMS::IdentificationData::InferencePolicy>(policy_obj);
+            const auto source = arrow_stream_of(keys, "Keys must provide the Arrow stream interface (__arrow_c_stream__), e.g. a pyarrow.Table");
+            call_without_gil([&] { OpenMS::IdentificationDataArrow::filter(data, source.stream, policy, keep_empty_queries); });
+        },
+        nb::arg("data"), nb::arg("keys"), nb::arg("inference_policy"), nb::arg("keep_empty_queries"),
+        "Keep the matches of an IdentificationData listed in a table of run_uuid/match_id keys and remove the others "
+        "(IdentificationDataArrow::filter()). Raises ValueError for an unknown or repeated key.");
 
     m.def("identification_data_file_match_stream",
         [](const std::string& path, nb::object options_obj) -> nb::object

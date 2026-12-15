@@ -41,24 +41,35 @@ namespace
     return *reader;
   }
 
-  /// Builds one record batch of a schema; the writer interface of IO::writeMatch().
+  /// Builds the selected columns of a schema; the writer interface of IO::writeMatch(), which skips the other columns.
   class BatchWriter
   {
   public:
-    explicit BatchWriter(std::shared_ptr<arrow::Schema> schema): schema_(std::move(schema))
-    { builder_ = IO::value(arrow::RecordBatchBuilder::Make(schema_, arrow::default_memory_pool())); }
+    /// @p selected: indices of columns of @p schema
+    BatchWriter(const arrow::Schema& schema, const std::vector<int>& selected): builders_(static_cast<Size>(schema.num_fields()))
+    {
+      for (int i : selected)
+        builders_[i] = IO::value(arrow::MakeBuilder(schema.field(i)->type(), arrow::default_memory_pool()));
+    }
     arrow::ArrayBuilder& column(Size index)
-    { return *builder_->GetField(static_cast<int>(index)); }
+    { return *builders_[index]; }
+    bool writes(Size index) const
+    { return builders_[index] != nullptr; }
     Size columns() const
-    { return static_cast<Size>(schema_->num_fields()); }
+    { return builders_.size(); }
     void finishRow(Size)
     {}
-    std::shared_ptr<arrow::RecordBatch> finish()
-    { return IO::value(builder_->Flush()); }
+    /// The selected columns, in schema order.
+    std::vector<std::shared_ptr<arrow::Array>> finish()
+    {
+      std::vector<std::shared_ptr<arrow::Array>> arrays;
+      for (const auto& builder : builders_)
+        if (builder) arrays.push_back(IO::value(builder->Finish()));
+      return arrays;
+    }
 
   private:
-    std::shared_ptr<arrow::Schema> schema_;
-    std::unique_ptr<arrow::RecordBatchBuilder> builder_;
+    std::vector<std::unique_ptr<arrow::ArrayBuilder>> builders_;
   };
 
   bool isCatalog(const ID::Run& run)
@@ -144,15 +155,6 @@ namespace
     if (! std::isfinite(value)) invalidPatch("score column " + column + " has a value that is not finite");
     return value;
   }
-
-  /// The edits of one patch row.
-  struct Edit
-  {
-    Size run;
-    ID::MatchId match;
-    std::vector<std::pair<UInt32, std::optional<double>>> scores; ///< Score index in the schema, value
-    std::optional<ID::TargetDecoy> target_decoy;
-  };
 } // namespace
 
 std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data)
@@ -164,18 +166,28 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
   const auto& definitions = data.getScoreDefinitions();
   const auto score_columns = IO::scoreColumns(definitions);
   // Frequent scalar metadata in typed columns, as in a bundle. One dictionary of metadata descriptors for the
-  // whole table, which the generic metadata column refers to.
+  // whole table, which the generic metadata column refers to. Both only if the metadata is projected.
   IO::MetadataColumns layout;
-  for (const auto& run : data.getRuns())
-    for (const auto& source : run.getSources())
-      for (const auto& query : source.identifications)
-        for (const auto& match : query.getMatches())
-          layout.count(match);
-  layout.choose();
+  if (projection.metadata)
+  {
+    for (const auto& run : data.getRuns())
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches())
+            layout.count(match);
+    layout.choose();
+  }
   IO::Dictionary dictionary;
   const auto schema = IO::matchSchema(score_columns, layout);
-  BatchWriter writer(schema);
-  auto metadata_writer = IO::matchMetadataWriter(writer, layout, dictionary);
+  // The projection selects columns as IdentificationDataFile::scan() reads them; the keys always stay. Only these
+  // columns are built.
+  std::vector<int> selected;
+  for (const auto& name : IO::projectedMatchColumns(projection, score_columns, layout))
+    selected.push_back(schema->GetFieldIndex(name));
+  BatchWriter writer(*schema, selected);
+  std::optional<IO::MetadataWriter> metadata_writer;
+  if (projection.metadata) metadata_writer.emplace(IO::matchMetadataWriter(writer, layout, dictionary));
+  const Size first_score = IO::MATCH_FIXED_COLUMNS + layout.size();
   arrow::Int32Builder run_rows;
   arrow::StringBuilder run_uuids;
   IO::Json revisions = IO::Json::object();
@@ -184,21 +196,23 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
     const auto& run = data.getRuns()[r];
     IO::check(run_uuids.Append(run.getUuid()));
     revisions[run.getUuid()] = run.getRevision();
-    std::vector<ID::ScoreView> views;
+    // The projected scores, by index
+    std::vector<std::pair<UInt32, ID::ScoreView>> views;
     for (UInt32 i = 0; i < run.getScoreDefinitions().size(); ++i)
-      views.push_back(run.bindScore(run.getScoreId(i)));
-    std::vector<std::optional<double>> scores(views.size());
+      if (writer.writes(first_score + i)) views.emplace_back(i, run.bindScore(run.getScoreId(i)));
+    std::vector<std::optional<double>> scores(run.getScoreDefinitions().size());
     for (const auto& source : run.getSources())
       for (const auto& query : source.identifications)
         for (const auto& match : query.getMatches())
         {
-          for (Size i = 0; i < views.size(); ++i)
-            scores[i] = views[i](match);
-          IO::writeMatch(writer, IO::MatchView {match.getId().value, query.getId().value, match.getData(), scores}, metadata_writer);
+          for (const auto& [i, view] : views)
+            scores[i] = view(match);
+          IO::writeMatch(writer, IO::MatchView {match.getId().value, query.getId().value, match.getData(), scores},
+                         metadata_writer ? &*metadata_writer : nullptr);
           IO::check(run_rows.Append(static_cast<int32_t>(r)));
         }
   }
-  const auto batch = writer.finish();
+  auto columns = writer.finish();
   const auto run_uuid = IO::value(arrow::DictionaryArray::FromArrays(IO::keyType(), IO::value(run_rows.Finish()), IO::value(run_uuids.Finish())));
   IO::Json scores = IO::Json::array();
   for (const auto& definition : definitions)
@@ -207,19 +221,16 @@ std::shared_ptr<arrow::Table> IdentificationDataArrow::matchTable(const ID& data
   if (const auto definition = data.getPrimaryScoreDefinition())
     primary = static_cast<UInt64>(std::find(definitions.begin(), definitions.end(), *definition) - definitions.begin());
   const auto metadata = IO::matchTableMetadata(scores, dictionary.toJson(), layout.toJson(), primary, &revisions);
-  auto fields = schema->fields();
+  std::vector<std::shared_ptr<arrow::Field>> fields;
+  for (int i = 0; i < schema->num_fields(); ++i)
+    if (writer.writes(i)) fields.push_back(schema->field(i));
   fields.push_back(arrow::field(IO::partitionColumn("matches"), IO::keyType(), false));
-  auto columns = batch->columns();
   columns.push_back(run_uuid);
-  auto table = arrow::Table::Make(arrow::schema(fields, metadata), columns, batch->num_rows());
-  // The projection selects columns as IdentificationDataFile::scan() reads them; the keys always stay.
-  std::vector<int> selected;
-  for (const auto& name : IO::projectedMatchColumns(projection, score_columns, layout))
-    selected.push_back(table->schema()->GetFieldIndex(name));
-  selected.push_back(table->num_columns() - 1);
-  if (static_cast<int>(selected.size()) == table->num_columns()) return table;
-  return IO::value(table->SelectColumns(selected));
+  return arrow::Table::Make(arrow::schema(fields, metadata), columns, run_uuid->length());
 }
+
+std::vector<std::string> IdentificationDataArrow::scoreColumns(const ID& data)
+{ return IO::scoreColumns(data.getScoreDefinitions()); }
 
 std::shared_ptr<arrow::RecordBatchReader> IdentificationDataArrow::matchStream(const std::string& path, const IdentificationDataFile::ScanOptions& options)
 { return IO::matchBatches(path, options); }
@@ -286,19 +297,57 @@ void IdentificationDataArrow::filter(const std::string& input, const std::string
                                      bool keep_empty_queries, const IdentificationDataFile::Options& options)
 { filter(input, output, *importStream(keys), inference_policy, keep_empty_queries, options); }
 
+void IdentificationDataArrow::filter(ID& data, const arrow::Table& keys, ID::InferencePolicy inference_policy, bool keep_empty_queries)
+{
+  arrow::TableBatchReader reader(keys);
+  filter(data, reader, inference_policy, keep_empty_queries);
+}
+
+void IdentificationDataArrow::filter(ID& data, arrow::RecordBatchReader& keys, ID::InferencePolicy inference_policy, bool keep_empty_queries)
+{
+  const auto* context = "filter";
+  std::map<std::string, const ID::Run*> runs;
+  for (const auto& run : data.getRuns())
+    runs.emplace(run.getUuid(), &run);
+  const auto schema = keys.schema();
+  const int uuid_column = schema->GetFieldIndex(IO::partitionColumn("matches")), id_column = schema->GetFieldIndex("match_id");
+  if (uuid_column < 0 || id_column < 0) invalidPatch("the keys need one run_uuid and one match_id column", context);
+  std::set<ID::MatchReference> selected;
+  while (true)
+  {
+    std::shared_ptr<arrow::RecordBatch> batch;
+    IO::check(keys.ReadNext(&batch));
+    if (! batch) break;
+    for (int64_t row = 0; row < batch->num_rows(); ++row)
+    {
+      auto uuid = keyText(*batch->column(uuid_column), row, context);
+      const auto run = runs.find(uuid);
+      if (run == runs.end()) invalidPatch("unknown run " + uuid, context);
+      const ID::MatchId match {unsignedValue(*batch->column(id_column), row, "match_id", context)};
+      if (! run->second->findMatch(match)) invalidPatch("run " + run->second->getIdentifier() + " has no match " + std::to_string(match.value), context);
+      if (! selected.insert({std::move(uuid), match}).second)
+        invalidPatch("match " + std::to_string(match.value) + " of run " + run->second->getIdentifier() + " appears more than once", context);
+    }
+  }
+  data.retainMatches(selected, inference_policy, keep_empty_queries);
+}
+
+void IdentificationDataArrow::filter(ID& data, ::ArrowArrayStream* keys, ID::InferencePolicy inference_policy, bool keep_empty_queries)
+{ filter(data, *importStream(keys), inference_policy, keep_empty_queries); }
+
 IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, const arrow::Table& patch)
 { return applyPatch(data, patch, PatchOptions {}); }
 
-IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, arrow::RecordBatchReader& patch, const PatchOptions& options)
+IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, const arrow::Table& patch, const PatchOptions& options)
 {
-  const auto table = IO::value(arrow::Table::FromRecordBatchReader(&patch));
-  return applyPatch(data, *table, options);
+  arrow::TableBatchReader reader(patch);
+  return applyPatch(data, reader, options);
 }
 
 IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, ::ArrowArrayStream* patch, const PatchOptions& options)
 { return applyPatch(data, *importStream(patch), options); }
 
-IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, const arrow::Table& patch, const PatchOptions& options)
+IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, arrow::RecordBatchReader& patch, const PatchOptions& options)
 {
   for (const auto& run : data.getRuns())
     run.checkMutation_();
@@ -323,8 +372,9 @@ IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& dat
   if (const auto definition = data.getPrimaryScoreDefinition())
     primary = static_cast<UInt32>(std::find(definitions.begin(), definitions.end(), *definition) - definitions.begin());
 
-  // Columns: the keys, score columns by name, target_decoy.
-  const auto& schema = *patch.schema();
+  // Columns: the keys, score columns by name, target_decoy (the batches have the schema of the reader).
+  const auto schema_pointer = patch.schema();
+  const auto& schema = *schema_pointer;
   int uuid_column = -1, id_column = -1, target_decoy_column = -1;
   std::vector<std::pair<int, UInt32>> score_columns;
   std::set<std::string> seen_columns;
@@ -358,62 +408,67 @@ IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& dat
                    + std::to_string(revision) + ")");
   }
 
-  // Check every row before anything changes.
+  // Batch by batch, so that only one batch of the patch is held: the keys and values of each row are checked, then its
+  // edits are made in a copy of its run. The copies are swapped in after the last batch, so an invalid row in any batch
+  // changes nothing. If scores are added, every run of the score schema changes; a patch of keys only changes nothing.
   std::map<std::string, Size> runs;
   for (Size r = 0; r < data.getRuns().size(); ++r)
     runs.emplace(data.getRuns()[r].getUuid(), r);
   std::vector<std::set<UInt64>> keys(data.getRuns().size());
-  std::vector<Edit> edits;
-  edits.reserve(static_cast<Size>(patch.num_rows()));
-  const auto batch = IO::value(patch.CombineChunksToBatch());
-  for (int64_t row = 0; row < batch->num_rows(); ++row)
-  {
-    const auto uuid = keyText(*batch->column(uuid_column), row);
-    const auto run = runs.find(uuid);
-    if (run == runs.end()) invalidPatch("unknown run " + uuid);
-    const auto& target = data.getRuns()[run->second];
-    const ID::MatchId match {unsignedValue(*batch->column(id_column), row, "match_id")};
-    if (! target.findMatch(match)) invalidPatch("run " + target.getIdentifier() + " has no match " + std::to_string(match.value));
-    if (! keys[run->second].insert(match.value).second)
-      invalidPatch("match " + std::to_string(match.value) + " of run " + target.getIdentifier() + " appears more than once");
-    Edit edit {run->second, match, {}, std::nullopt};
-    for (const auto& [column, score] : score_columns)
-    {
-      if (! scored(target)) invalidPatch("run " + target.getIdentifier() + " is a sequence catalog without scores");
-      const auto value = scoreValue(*batch->column(column), row, names[score]);
-      if (! value && primary == score) invalidPatch("the primary score " + names[score] + " cannot be removed");
-      edit.scores.emplace_back(score, value);
-    }
-    if (target_decoy_column >= 0)
-    {
-      const auto value = unsignedValue(*batch->column(target_decoy_column), row, "target_decoy");
-      if (value > static_cast<UInt64>(ID::TargetDecoy::BOTH)) invalidPatch("target_decoy " + std::to_string(value) + " is out of range (0 unknown, 1 target, 2 decoy, 3 both)");
-      edit.target_decoy = static_cast<ID::TargetDecoy>(value);
-    }
-    edits.push_back(std::move(edit));
-  }
-
-  // Edit copies of the runs that change: those with edits and, if scores are added, every run of the score schema.
-  // A patch of keys only changes nothing.
-  const bool values = ! score_columns.empty() || target_decoy_column >= 0;
   std::map<Size, ID::Run> staged;
-  for (Size r = 0; r < data.getRuns().size(); ++r)
-    if ((values && ! keys[r].empty()) || (! added.empty() && scored(data.getRuns()[r]))) staged.emplace(r, data.getRuns()[r]);
-  for (auto& [index, run] : staged)
-    if (scored(run))
-      for (const auto& definition : added)
-        run.addScore(definition);
-  for (const auto& edit : edits)
+  if (! added.empty())
+    for (Size r = 0; r < data.getRuns().size(); ++r)
+      if (scored(data.getRuns()[r]))
+      {
+        auto& run = staged.emplace(r, data.getRuns()[r]).first->second;
+        for (const auto& definition : added)
+          run.addScore(definition);
+      }
+  const bool values = ! score_columns.empty() || target_decoy_column >= 0;
+  std::vector<std::pair<UInt32, std::optional<double>>> scores; // of a row: score index in the schema, value
+  while (true)
   {
-    if (edit.scores.empty() && ! edit.target_decoy) continue;
-    auto& run = staged.at(edit.run);
-    for (const auto& [score, value] : edit.scores)
-      run.setScore(edit.match, run.getScoreId(score), value);
-    if (edit.target_decoy && run.getMatch(edit.match).target_decoy != *edit.target_decoy)
+    std::shared_ptr<arrow::RecordBatch> batch;
+    IO::check(patch.ReadNext(&batch));
+    if (! batch) break;
+    for (int64_t row = 0; row < batch->num_rows(); ++row)
     {
-      auto payload = run.getMatch(edit.match).getData();
-      payload.target_decoy = *edit.target_decoy;
-      run.replaceMatch(edit.match, payload);
+      const auto uuid = keyText(*batch->column(uuid_column), row);
+      const auto run = runs.find(uuid);
+      if (run == runs.end()) invalidPatch("unknown run " + uuid);
+      const auto& target = data.getRuns()[run->second];
+      const ID::MatchId match {unsignedValue(*batch->column(id_column), row, "match_id")};
+      if (! target.findMatch(match)) invalidPatch("run " + target.getIdentifier() + " has no match " + std::to_string(match.value));
+      if (! keys[run->second].insert(match.value).second)
+        invalidPatch("match " + std::to_string(match.value) + " of run " + target.getIdentifier() + " appears more than once");
+      scores.clear();
+      for (const auto& [column, score] : score_columns)
+      {
+        if (! scored(target)) invalidPatch("run " + target.getIdentifier() + " is a sequence catalog without scores");
+        const auto value = scoreValue(*batch->column(column), row, names[score]);
+        if (! value && primary == score) invalidPatch("the primary score " + names[score] + " cannot be removed");
+        scores.emplace_back(score, value);
+      }
+      std::optional<ID::TargetDecoy> target_decoy;
+      if (target_decoy_column >= 0)
+      {
+        const auto value = unsignedValue(*batch->column(target_decoy_column), row, "target_decoy");
+        if (value > static_cast<UInt64>(ID::TargetDecoy::BOTH)) invalidPatch("target_decoy " + std::to_string(value) + " is out of range (0 unknown, 1 target, 2 decoy, 3 both)");
+        target_decoy = static_cast<ID::TargetDecoy>(value);
+      }
+      ++result.rows;
+      if (! values) continue;
+      auto copy = staged.find(run->second);
+      if (copy == staged.end()) copy = staged.emplace(run->second, target).first;
+      auto& edited = copy->second;
+      for (const auto& [score, value] : scores)
+        edited.setScore(match, edited.getScoreId(score), value);
+      if (target_decoy && edited.getMatch(match).target_decoy != *target_decoy)
+      {
+        auto payload = edited.getMatch(match).getData();
+        payload.target_decoy = *target_decoy;
+        edited.replaceMatch(match, payload);
+      }
     }
   }
   for (const auto& [index, run] : staged)
@@ -421,7 +476,6 @@ IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& dat
   // Commit: swapping run data cannot throw.
   for (auto& [index, run] : staged)
     data.findRunByUuid(run.getUuid())->swapData_(run);
-  result.rows = edits.size();
   return result;
 }
 } // namespace OpenMS

@@ -154,7 +154,7 @@ namespace OpenMS
           getScores_(scores_labels, hit, std::forward<Args>(args)...);
         }
       }
-      else
+      else if (!id.getHits().empty()) // e.g. a PSM whose hits were removed with their proteins by inference
       {
         //TODO for speed and constness I assume that they are sorted and first = best.
         //id.sort();
@@ -181,7 +181,7 @@ namespace OpenMS
             getScores_(scores_labels, hit, std::forward<Args>(args)...);
           }
         }
-        else
+        else if (!id.getHits().empty())
         {
           //TODO for speed I assume that they are sorted and first = best.
           //id.sort();
@@ -546,7 +546,7 @@ namespace OpenMS
         throw Exception::MissingInformation(__FILE__,
                                             __LINE__,
                                             OPENMS_PRETTY_FUNCTION,
-                                            "Meta value 'target_decoy' does not exist in all ProteinHits! Reindex the idXML file with 'PeptideIndexer'");
+                                            "Meta value 'target_decoy' does not exist in all protein or peptide hits! Reindex the idXML file with 'PeptideIndexer'");
       }
     }
 

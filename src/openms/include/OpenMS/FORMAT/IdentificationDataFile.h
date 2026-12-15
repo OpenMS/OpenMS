@@ -17,7 +17,9 @@ namespace OpenMS
 
   One manifest contains configuration and row ranges in shared query/match files.
   Compatible runs share row groups; a run_uuid (or inference_identifier) column records which run (or inference
-  result) owns each row. Scores stay in match rows. Frequent scalar metadata of queries and matches has
+  result) owns each row. Scores stay in match rows. The manifest declares the score schema of the dataset once, each
+  score definition with the name of its column and the primary score, and each run whether it declares that schema
+  ("scored"; scoreless sequence catalogs and empty runs without score definitions do not). Frequent scalar metadata of queries and matches has
   typed columns (meta_<name>), other metadata a generic list. Growing inference values use typed tables.
   Persistent UUIDs and record IDs survive filtering. No revision or freshness policy
   is implicit. Publication rejects an existing destination unless Options::replace_existing
@@ -65,11 +67,13 @@ public:
     std::string identifier;
     std::string uuid;
     IdentificationData::MoleculeKind molecule_kind;
+    /// The score schema of the bundle if the run is scored, else empty (scoreless catalogs, empty runs without score definitions)
     std::vector<IdentificationData::ScoreDefinition> scores;
     /// Names of the score columns in matches.parquet, parallel to @p scores (e.g. score_pep, score_q_value).
     std::vector<std::string> score_columns;
     std::vector<IdentificationData::SourceFile> sources;
     std::vector<IdentificationData::Database> databases;
+    /// The primary score of the bundle (index into @p scores) if the run is scored
     std::optional<UInt32> primary_score;
     UInt64 query_count = 0;
     UInt64 match_count = 0;
@@ -155,7 +159,8 @@ public:
   class OPENMS_DLLAPI Writer
   {
   public:
-    /// @p scores: the ordered score schema of the runs with scores (IdentificationData::getScoreDefinitions()), empty if none has scores
+    /// @p scores: the ordered score schema of the runs with scores (IdentificationData::getScoreDefinitions()), empty if none has scores.
+    /// It is the score schema of the bundle; every run with score definitions must declare it, and the first selects the primary score.
     Writer(const std::string& path, const std::vector<IdentificationData::ScoreDefinition>& scores);
     Writer(const std::string& path, const std::vector<IdentificationData::ScoreDefinition>& scores, const Options& options);
     ~Writer();

@@ -33,6 +33,8 @@
 #include <OpenMS/SYSTEM/File.h>
 
 #include <arrow/api.h>
+#include <arrow/io/file.h>
+#include <parquet/arrow/reader.h>
 
 #include <functional>
 #include <limits>
@@ -239,6 +241,40 @@ START_SECTION((static std::shared_ptr<arrow::Table> exportToArrow(const std::vec
   TEST_TRUE(groupedRuns(table)[0] == std::vector<std::string>({"SimpleSearchEngine_1"}))
   TEST_TRUE(table->GetColumnByName("label")->chunk(0)->IsNull(0))
   TEST_TRUE(table->GetColumnByName("intensity")->chunk(0)->IsNull(0))
+}
+END_SECTION
+
+START_SECTION((static bool exportToParquet(const std::shared_ptr<arrow::Table>& table, const std::string& filename, const ParquetWriteConfig& config)))
+{
+  // The keys of ParquetWriteConfig::qpx_metadata (e.g. the quantity of the intensities) are in the file metadata, with
+  // the view's own.
+  auto table = ProteinGroupArrowExport::exportToArrow({makeIdOnlyRun({"/data/SimpleSearchEngine_1.mzML"})}, makePeptides());
+  TEST_NOT_EQUAL(table, nullptr)
+  const auto footer = [](const std::string& path)
+  {
+    std::shared_ptr<const arrow::KeyValueMetadata> md;
+    auto file = arrow::io::ReadableFile::Open(path);
+    if (!file.ok()) { return md; }
+    auto reader = parquet::arrow::OpenFile(file.ValueOrDie(), arrow::default_memory_pool());
+    if (!reader.ok()) { return md; }
+    std::shared_ptr<arrow::Schema> schema;
+    if (reader.ValueOrDie()->GetSchema(&schema).ok()) { md = schema->metadata(); }
+    return md;
+  };
+  std::string keyed_file; NEW_TMP_FILE(keyed_file)
+  ParquetWriteConfig keyed;
+  keyed.qpx_metadata["intensity_quantity"] = "reporter_intensity";
+  TEST_TRUE(ProteinGroupArrowExport::exportToParquet(table, keyed_file, keyed))
+  auto md = footer(keyed_file);
+  TEST_NOT_EQUAL(md, nullptr)
+  TEST_STRING_EQUAL(md->Get("intensity_quantity").ValueOrDie(), "reporter_intensity")
+  TEST_STRING_EQUAL(md->Get("file_type").ValueOrDie(), "pg_file")
+  // without it, no such key
+  std::string plain_file; NEW_TMP_FILE(plain_file)
+  TEST_TRUE(ProteinGroupArrowExport::exportToParquet(table, plain_file))
+  md = footer(plain_file);
+  TEST_NOT_EQUAL(md, nullptr)
+  TEST_FALSE(md->Contains("intensity_quantity"))
 }
 END_SECTION
 

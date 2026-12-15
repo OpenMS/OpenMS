@@ -340,12 +340,10 @@ void IdentificationDataConverter::importIDs(ID& data, const std::vector<ProteinI
   const bool generic = std::any_of(peptides.begin(), peptides.end(), [](const auto& query) {
     return std::any_of(query.getHits().begin(), query.getHits().end(), [](const auto& hit) { return hit.metaValueExists("molecule_type"); });
   });
-  if (! generic)
-  {
-    data.merge(Adapter::fromLegacy(proteins, peptides));
-    return;
-  }
-  data.merge(importGeneric(proteins, peptides).data);
+  auto imported = generic ? importGeneric(proteins, peptides).data : Adapter::fromLegacy(proteins, peptides);
+  // Into an empty dataset, the import is the result: merging would copy it.
+  if (data.empty()) data.swap(imported);
+  else data.merge(imported);
 }
 
 void IdentificationDataConverter::exportIDs(const ID& data,
@@ -353,24 +351,55 @@ void IdentificationDataConverter::exportIDs(const ID& data,
                                             PeptideIdentificationList& peptides,
                                             bool export_ids_wo_scores)
 {
+  reportLegacyLosses(exportIDs(data, proteins, peptides, Adapter::LossPolicy::ALLOW, export_ids_wo_scores));
+}
+
+std::vector<std::string> IdentificationDataConverter::exportIDs(const ID& data,
+                                                               std::vector<ProteinIdentification>& proteins,
+                                                               PeptideIdentificationList& peptides,
+                                                               Adapter::LossPolicy policy,
+                                                               bool export_ids_wo_scores)
+{
   data.validate();
   if (std::all_of(data.getRuns().begin(), data.getRuns().end(), [](const auto& run) { return run.getMoleculeKind() == ID::MoleculeKind::PEPTIDE; }))
   {
-    auto converted = Adapter::toLegacy(data, legacyOptions());
-    reportLegacyLosses(converted.losses);
+    Adapter::ExportOptions options;
+    options.loss_policy = policy;
+    auto converted = Adapter::toLegacy(data, options);
     proteins.insert(proteins.end(), converted.proteins.begin(), converted.proteins.end());
     peptides.insert(peptides.end(), converted.peptides.begin(), converted.peptides.end());
-    return;
+    return std::move(converted.losses);
   }
   // idXML has no RNA/compound sequence type. Preserve the historical label convention
   // explicitly; native persistence retains the full molecular and ion representation.
+  // What the convention cannot hold is a loss, with the messages of IdentificationDataAdapter::toLegacy().
+  std::vector<std::string> losses;
+  const auto loss = [&](const std::string& message) {
+    if (policy == Adapter::LossPolicy::REJECT) invalid(message);
+    if (std::find(losses.begin(), losses.end(), message) == losses.end()) losses.push_back(message);
+  };
+  for (const auto& inference : data.getInferenceResults())
+  {
+    // Every input run gets the inference result as its legacy protein run, which import reads back once per run.
+    const auto inputs = std::count_if(inference.inputs.begin(), inference.inputs.end(), [&](const auto& input) { return data.findRunByUuid(input.run_uuid); });
+    if (inputs == 0) loss("Inference result has no representable input run: " + inference.identifier);
+    if (inputs > 1) loss("Legacy export of oligonucleotide or compound runs cannot represent an inference result over several runs: " + inference.identifier);
+    if (inference.protein_score || inference.group_score
+        || std::any_of(inference.inputs.begin(), inference.inputs.end(), [](const auto& input) { return input.score.has_value(); }))
+      loss("Legacy export of oligonucleotide or compound runs cannot retain the score definitions of the inference result " + inference.identifier);
+  }
   std::vector<ProteinIdentification> added_proteins;
   PeptideIdentificationList added_peptides;
   for (const auto& run : data.getRuns())
   {
     auto processing = Adapter::settingsToLegacy(run);
     processing.setIdentifier(run.getIdentifier());
-    if (run.getDatabases().size() > 1) reportLegacyLosses({"Legacy export can name only one database per run: " + run.getIdentifier()});
+    if (run.getDatabases().size() > 1) loss("Legacy export can name only one database per run: " + run.getIdentifier());
+    // A legacy run has the path, version and taxonomy of its database (see settingsToLegacy()), but no metadata of it.
+    for (const auto& database : run.getDatabases())
+      if (! database.isMetaEmpty()) loss("Legacy export cannot retain database metadata: " + run.getIdentifier());
+    if (! run.getPrimaryScore() && run.getNumberOfMatches()) loss("Run has matches but no primary score: " + run.getIdentifier());
+    if (run.getScoreDefinitions().size() > 1) loss("Legacy export cannot retain complete secondary score definitions: " + run.getIdentifier());
     // Without an inference result, the legacy run takes the primary score as its score type, as search engines write it,
     // unless the run records another one (see IdentificationDataAdapter::settingsToLegacy())
     if (run.getPrimaryScore() && ! Adapter::recordsLegacyProteinScoreType(run))
@@ -394,16 +423,27 @@ void IdentificationDataConverter::exportIDs(const ID& data,
           hit.setCoverage(static_cast<double>(sequence.getMetaValue("coverage")) * 100.0);
           hit.removeMetaValue("coverage");
         }
+        if (sequence.target_decoy == ID::TargetDecoy::BOTH) loss("Legacy proteins cannot represent a combined target/decoy database sequence");
         hit.setTargetDecoyType(sequence.target_decoy == ID::TargetDecoy::DECOY    ? ProteinHit::TargetDecoyType::DECOY
                                : sequence.target_decoy == ID::TargetDecoy::TARGET ? ProteinHit::TargetDecoyType::TARGET
                                                                                   : ProteinHit::TargetDecoyType::UNKNOWN);
         database_sequences.push_back(std::move(hit));
       }
     processing.setHits(database_sequences);
+    bool inferred = false;
     for (const auto& inference : data.getInferenceResults())
       if (std::any_of(inference.inputs.begin(), inference.inputs.end(), [&](const auto& input) { return input.run_uuid == run.getUuid(); }))
       {
+        if (inferred) loss("Legacy export can represent only one inference result per run: " + run.getIdentifier());
+        inferred = true;
         processing.setHits(Adapter::proteinHits(data, inference));
+        // The hits take the metadata of their database sequences, whose coverage is the coverage attribute (see above).
+        for (auto& hit : processing.getHits())
+          if (hit.metaValueExists("coverage"))
+          {
+            if (hit.getCoverage() == ProteinHit::COVERAGE_UNKNOWN) hit.setCoverage(static_cast<double>(hit.getMetaValue("coverage")) * 100.0);
+            hit.removeMetaValue("coverage");
+          }
         processing.setScoreType(inference.proteins.getScoreType());
         processing.setHigherScoreBetter(inference.proteins.isHigherScoreBetter());
         processing.getProteinGroups() = inference.proteins.getProteinGroups();
@@ -418,6 +458,10 @@ void IdentificationDataConverter::exportIDs(const ID& data,
       if (! definition.name.empty() && ! definition.software.empty()
           && std::make_pair(definition.software, definition.software_version) != processing.getScoreSoftware(definition.name))
         processing.setScoreSoftware(definition.name, definition.software, definition.software_version);
+      if (! definition.accession.empty() || definition.scope != ID::ScoreScope::MATCH || ! definition.calibration.empty()
+          || ! definition.aggregation.empty() || ! definition.parameters.isMetaEmpty()
+          || std::make_pair(definition.software, definition.software_version) != processing.getScoreSoftware(definition.name))
+        loss("Legacy export cannot retain the complete primary score definition: " + run.getIdentifier());
     }
     added_proteins.push_back(std::move(processing));
     // A source with a path is the next file of the legacy file list (see IdentificationDataAdapter::legacyFiles).
@@ -425,8 +469,13 @@ void IdentificationDataConverter::exportIDs(const ID& data,
     for (const auto& source : run.getSources())
     {
       const bool known = ! source.file.path.empty();
+      if (! source.file.isMetaEmpty()) loss("Legacy export cannot retain source-level metadata: " + run.getIdentifier());
+      if (! source.file.identifier.empty()) loss("Legacy export cannot retain source identifiers: " + run.getIdentifier());
+      if (! known && files.size() == 1)
+        loss("An unknown source cannot be represented in a legacy run with exactly one known source: " + run.getIdentifier());
       for (const auto& query : source.identifications)
       {
+        if (query.getSelectedMatch()) loss("Legacy export cannot preserve an explicit selected candidate: " + run.getIdentifier());
         PeptideIdentification item;
         static_cast<MetaInfoInterface&>(item) = query;
         item.setIdentifier(run.getIdentifier());
@@ -446,6 +495,7 @@ void IdentificationDataConverter::exportIDs(const ID& data,
         {
           const auto scores = run.getScores(match);
           const auto score = run.getPrimaryScore() ? scores.at(run.getPrimaryScore()->value) : std::nullopt;
+          if (! score && run.getPrimaryScore()) loss("Legacy export cannot represent a match without the primary score: " + run.getIdentifier());
           if (! score && ! export_ids_wo_scores) continue;
           PeptideHit hit;
           static_cast<MetaInfoInterface&>(hit) = match;
@@ -487,7 +537,12 @@ void IdentificationDataConverter::exportIDs(const ID& data,
                                                                                            : "target");
           for (Size i = 0; i < run.getScoreDefinitions().size() && i < scores.size(); ++i)
             if (scores[i] && (! run.getPrimaryScore() || i != run.getPrimaryScore()->value))
-              hit.setMetaValue(run.getScoreDefinitions()[i].name, *scores[i]);
+            {
+              const auto& name = run.getScoreDefinitions()[i].name;
+              if (hit.metaValueExists(name) && hit.getMetaValue(name) != DataValue(*scores[i]))
+                loss("Secondary score collides with existing metadata: " + name);
+              hit.setMetaValue(name, *scores[i]);
+            }
           item.insertHit(hit);
         }
         if (! item.getHits().empty() || query.getMatches().empty()) added_peptides.push_back(std::move(item));
@@ -497,6 +552,7 @@ void IdentificationDataConverter::exportIDs(const ID& data,
   }
   proteins.insert(proteins.end(), added_proteins.begin(), added_proteins.end());
   peptides.insert(peptides.end(), added_peptides.begin(), added_peptides.end());
+  return losses;
 }
 
 ID::DatabaseId IdentificationDataConverter::importSequences(ID::Run& run, const ID::Database& database, const std::vector<FASTAFile::FASTAEntry>& fasta,

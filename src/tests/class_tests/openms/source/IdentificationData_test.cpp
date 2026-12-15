@@ -6,6 +6,7 @@
 // --------------------------------------------------------------------------
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/METADATA/ID/IdentificationData.h>
+#include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -157,6 +158,30 @@ START_SECTION((dataset ordered score schema and atomic switching))
   TEST_EXCEPTION(Exception::InvalidValue, data.addRun(unscored))
   ID empty;
   TEST_EXCEPTION(Exception::InvalidValue, empty.addRun(unscored))
+  // addRun() compares a new run with the first configured run, also behind an unconfigured empty run and a scoreless
+  // catalog, which never set the schema.
+  ID leading;
+  leading.addRun("unconfigured");
+  ID::Run catalog("catalog");
+  ID::RunSettings catalog_settings;
+  catalog_settings.setMetaValue("identification:catalog", "true");
+  catalog.setSettings(catalog_settings);
+  catalog.addMatch(catalog.addIdentification(catalog.addSource({}), {}), peptide());
+  leading.addRun(catalog);
+  ID::Run pep_only("PEP only");
+  pep_only.setPrimaryScore(pep_only.addScore(pep));
+  leading.addRun(pep_only); // the first configured run sets the schema
+  TEST_EXCEPTION(Exception::InvalidValue, leading.addRun(a))
+  TEST_EXCEPTION(Exception::InvalidValue, leading.addRun(incompatible))
+  ID::Run second_pep("second PEP");
+  second_pep.setPrimaryScore(second_pep.addScore(pep));
+  leading.addRun(second_pep);
+  ID::Run scored_catalog("scored catalog");
+  scored_catalog.setSettings(catalog_settings);
+  scored_catalog.setPrimaryScore(scored_catalog.addScore(pep));
+  TEST_EXCEPTION(Exception::InvalidValue, leading.addRun(scored_catalog))
+  TEST_EQUAL(leading.getRuns().size(), 4)
+  leading.validate();
 }
 END_SECTION
 
@@ -542,6 +567,110 @@ START_SECTION((pooled inference is owned provenance and survives filtering))
 }
 END_SECTION
 
+START_SECTION((Size retainMatches(const std::set<MatchReference>& keys, InferencePolicy policy, bool keep_empty_queries = false)))
+{
+  // Two runs with the same match IDs: a key names the match of one run only.
+  ID data;
+  std::vector<ID::MatchId> ids;
+  for (const std::string name : {"A", "B"})
+  {
+    auto& run = data.addRun(name);
+    run.setPrimaryScore(run.addScore(score()));
+    const auto source = run.addSource({});
+    const auto query = run.addIdentification(source, {});
+    ids = {run.addMatch(query, peptide(), {1.0}), run.addMatch(query, peptide(), {name == "A" ? 2.0 : 0.5})};
+  }
+  const auto a = data.getRun("A").getUuid(), b = data.getRun("B").getUuid();
+  TEST_TRUE(data.getRun("A").findMatch(ids[0]) != nullptr)
+  ID::InferenceResult inference;
+  inference.identifier = "pooled";
+  inference.inputs.push_back({"A", a, score(), {}});
+  data.addInferenceResult(inference);
+  const ID original(data);
+
+  ID kept(original);
+  TEST_EQUAL(kept.retainMatches({{a, ids[0]}, {b, ids[1]}}, ID::InferencePolicy::PRESERVE), 2)
+  TEST_TRUE(kept.getRun("A").findMatch(ids[0]) != nullptr)
+  TEST_TRUE(kept.getRun("A").findMatch(ids[1]) == nullptr)
+  TEST_TRUE(kept.getRun("B").findMatch(ids[0]) == nullptr)
+  TEST_TRUE(kept.getRun("B").findMatch(ids[1]) != nullptr)
+  TEST_EQUAL(kept.getInferenceResults().size(), 1)
+  kept.validate();
+
+  // Queries without kept matches are removed unless keep_empty_queries; DISCARD drops inference results.
+  kept = original;
+  TEST_EQUAL(kept.retainMatches({{a, ids[1]}}, ID::InferencePolicy::DISCARD), 3)
+  TEST_EQUAL(kept.getRun("A").getNumberOfMatches(), 1)
+  TEST_EQUAL(kept.getRun("B").getNumberOfIdentifications(), 0)
+  TEST_EQUAL(kept.getInferenceResults().size(), 0)
+  kept = original;
+  TEST_EQUAL(kept.retainMatches({}, ID::InferencePolicy::PRESERVE, true), 4)
+  TEST_EQUAL(kept.getRun("B").getNumberOfIdentifications(), 1)
+
+  ID erased(original);
+  TEST_EQUAL(erased.eraseMatches({{b, ids[1]}}, ID::InferencePolicy::PRESERVE), 1)
+  TEST_EQUAL(erased.getRun("A").getNumberOfMatches(), 2)
+  TEST_TRUE(erased.getRun("B").findMatch(ids[0]) != nullptr)
+  TEST_TRUE(erased.getRun("B").findMatch(ids[1]) == nullptr)
+
+  // Unknown runs and matches are rejected, as by IdentificationDataArrow::filter(); nothing changes then.
+  TEST_EXCEPTION(Exception::InvalidValue, erased.retainMatches({{a, ids[0]}, {"missing", ids[0]}}, ID::InferencePolicy::PRESERVE))
+  TEST_EXCEPTION(Exception::InvalidValue, erased.eraseMatches({{b, ids[1]}}, ID::InferencePolicy::PRESERVE))
+  TEST_EXCEPTION(Exception::InvalidValue, erased.retainMatches({{a, ids[0]}}, static_cast<ID::InferencePolicy>(7)))
+  TEST_EQUAL(erased.getRun("A").getNumberOfMatches(), 2)
+  TEST_EQUAL(erased.getRun("B").getNumberOfMatches(), 1)
+}
+END_SECTION
+
+START_SECTION((Size filterMatches(const std::function<bool(const Run&, const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries = false)))
+{
+  ID data;
+  std::vector<ID::MatchId> ids;
+  for (const std::string name : {"A", "B"})
+  {
+    auto& run = data.addRun(name);
+    run.setPrimaryScore(run.addScore(score()));
+    const auto source = run.addSource({});
+    const auto query = run.addIdentification(source, {});
+    ids = {run.addMatch(query, peptide(), {1.0}), run.addMatch(query, peptide(), {name == "A" ? 2.0 : 0.5})};
+  }
+  const auto b = data.getRun("B").getUuid();
+  const ID original(data);
+  // The predicate reads the scores of the run of each match.
+  ID kept(original);
+  TEST_EQUAL(kept.filterMatches([](const ID::Run& run, const ID::Match& match) { return *run.getScore(match.getId(), *run.getPrimaryScore()) >= 1.0; },
+                                ID::InferencePolicy::PRESERVE),
+             1)
+  TEST_EQUAL(kept.getRun("A").getNumberOfMatches(), 2)
+  TEST_TRUE(kept.getRun("B").findMatch(ids[0]) != nullptr)
+  TEST_TRUE(kept.getRun("B").findMatch(ids[1]) == nullptr)
+  kept = original;
+  TEST_EQUAL(kept.filterMatches([&](const ID::Run& run, const ID::Match& match) { return run.getUuid() != b || match.getId() == ids[1]; },
+                                ID::InferencePolicy::PRESERVE),
+             1)
+  TEST_TRUE(kept.getRun("A").findMatch(ids[0]) != nullptr)
+  TEST_TRUE(kept.getRun("B").findMatch(ids[0]) == nullptr)
+
+  // An exception in the predicate changes nothing; the runs cannot be edited from it.
+  kept = original;
+  Size calls = 0;
+  TEST_EXCEPTION(std::runtime_error, kept.filterMatches(
+                                       [&](const ID::Run&, const ID::Match&) {
+                                         if (++calls == 3) throw std::runtime_error("stop");
+                                         return false;
+                                       },
+                                       ID::InferencePolicy::DISCARD))
+  TEST_TRUE(kept == original)
+  TEST_EXCEPTION(Exception::InvalidValue, kept.filterMatches(
+                                            [&](const ID::Run&, const ID::Match& match) {
+                                              kept.getRun("A").setScore(match.getId(), kept.getRun("A").getScoreId(0), 9.0);
+                                              return true;
+                                            },
+                                            ID::InferencePolicy::PRESERVE))
+  TEST_TRUE(kept == original)
+}
+END_SECTION
+
 START_SECTION((absent provenance runs cannot collide with later independent imports))
 {
   ID data;
@@ -770,6 +899,52 @@ START_SECTION((merging appends runs, keeps existing run references valid and is 
   TEST_EXCEPTION(Exception::InvalidValue, data.merge(conflicting))
   TEST_EQUAL(data.getRuns().size(), 2)
   TEST_EQUAL(&data.getRun("A") == address, true)
+
+  // Edits of runs are checked by the runs, so merge() does not validate this dataset again; only a run
+  // identity restored to that of another run of the dataset is caught there.
+  ID repeated(data);
+  repeated.getRun("A#2").restoreIdentity(repeated.getRun("A").getUuid(), 1000, 1000);
+  TEST_EXCEPTION(Exception::InvalidValue, repeated.validate())
+  TEST_EXCEPTION(Exception::InvalidValue, repeated.merge(ID()))
+}
+END_SECTION
+START_SECTION(([EXTRA] repeated merges add an inference result once, also under a suffixed identifier))
+{
+  // Datasets A and B with different results named "pooled"
+  const auto dataset = [](const std::string& name, const std::string& sequence) {
+    ID data;
+    auto& run = data.addRun(name);
+    run.setPrimaryScore(run.addScore(score()));
+    run.addMatch(run.addIdentification(run.addSource({}), {}), peptide(sequence), {1.0});
+    ID::InferenceResult result;
+    result.identifier = "pooled";
+    result.inputs.push_back({name, run.getUuid(), {}, {}});
+    data.addInferenceResult(result);
+    return data;
+  };
+  const auto a = dataset("A", "PEPTIDE"), b = dataset("B", "SEQUENCE");
+  const auto identifiers = [](const ID& data) {
+    std::vector<std::string> result;
+    for (const auto& item : data.getInferenceResults())
+      result.push_back(item.identifier);
+    return result;
+  };
+  const std::vector<std::string> expected = {"pooled", "pooled#2"};
+  ID twice(a);
+  twice.merge(b);
+  TEST_TRUE(identifiers(twice) == expected)
+  twice.merge(b);
+  TEST_TRUE(identifiers(twice) == expected)
+  // B merged with A has A's result as "pooled#2".
+  ID b_and_a(b);
+  b_and_a.merge(a);
+  ID nested(a);
+  nested.merge(b_and_a);
+  TEST_TRUE(identifiers(nested) == expected)
+  TEST_TRUE(nested.getInferenceResults()[0] == a.getInferenceResults()[0])
+  // Every run has one result that applies to it, so export selects it automatically.
+  TEST_EQUAL(IdentificationDataAdapter::toLegacy(twice).proteins.size(), 2)
+  TEST_EQUAL(IdentificationDataAdapter::toLegacy(nested).proteins.size(), 2)
 }
 END_SECTION
 START_SECTION((AppendResult Run::append(const Run& other)))

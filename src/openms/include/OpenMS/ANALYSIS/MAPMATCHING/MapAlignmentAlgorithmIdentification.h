@@ -77,6 +77,7 @@ public:
       use_feature_rt_ = param_.getValue("use_feature_rt").toBool();
       score_cutoff_ = param_.getValue("score_cutoff").toBool();
       score_type_ = StringUtils::toStr(param_.getValue("score_type"));
+      score_definition_.reset();
       min_score_ = param_.getValue("min_score");
       use_adducts_ = param_.getValue("use_adducts").toBool();
       bool sorted = getRetentionTimes_(data, rt_data);
@@ -191,6 +192,9 @@ protected:
 
     /// Score type to use for filtering
     std::string score_type_;
+
+    /// Score that identification data are ranked by: the first input (or the reference) selects it, the other inputs use it
+    std::optional<IdentificationData::ScoreDefinition> score_definition_;
 
     /**
       @brief Does @p hit of @p peptide pass the score cut-off ('score_cutoff', 'min_score')?
@@ -337,7 +341,15 @@ protected:
     /**
       @brief Helper function to find/define the score type for processing IdentificationData
 
-      @return Reference to the score type denoted by algorithm parameter "score_type"
+      The first input (or the reference) selects the score: the one named by parameter "score_type", or else its primary
+      score. The other inputs use the same score definition, or else the only one with its name and score direction
+      (e.g. from another version of its software).
+
+      @return The score definition to rank the matches of @p id_data by
+
+      @throw Exception::InvalidParameter if "score_type" names several score definitions of @p id_data
+      @throw Exception::IllegalArgument if several score definitions of @p id_data could be the selected one
+      @throw Exception::MissingInformation if @p id_data has no such score
      */
     IdentificationData::ScoreDefinition handleIdDataScoreType_(const IdentificationData& id_data);
 

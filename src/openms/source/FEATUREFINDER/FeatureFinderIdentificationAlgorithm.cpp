@@ -7,11 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/FEATUREFINDER/FeatureFinderIdentificationAlgorithm.h>
-#include <OpenMS/FEATUREFINDER/EGHTraceFitter.h>
 
 #include <OpenMS/FEATUREFINDER/ElutionModelFitter.h>
-#include <OpenMS/FEATUREFINDER/GaussTraceFitter.h>
-#include <OpenMS/FEATUREFINDER/TraceFitter.h>
 
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/UniqueIdGenerator.h>
@@ -28,28 +25,52 @@
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
-#include <OpenMS/CHEMISTRY/ModificationsDB.h>
-#include <OpenMS/MATH/MathFunctions.h>
+#include <OpenMS/MATH/StatisticFunctions.h>
 #include <OpenMS/PROCESSING/FEATURE/FeatureOverlapFilter.h>
 
-
 #include <vector>
-#include <numeric>
-#include <fstream>
 #include <algorithm>
-#include <random>
 #include <map>
+#include <numeric>
 #include <optional>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 using namespace std;
 using namespace OpenMS::Internal;
 
 namespace OpenMS
 {
+namespace
+{
+  // Features of different FAIMS CVs that represent the same analyte are merged if they have the same charge and are
+  // within these tolerances (parameter faims:merge_features)
+  constexpr double faims_merge_rt_tol = 5.0; // seconds
+  constexpr double faims_merge_mz_tol = 0.05; // Da
+
+  // The order of `items` by keys that are computed once per item (instead of in every comparison). std::sort of the
+  // indices gives the same order as std::sort with the comparison applied to the items themselves.
+  template <typename Items, typename GetKey>
+  std::vector<Size> orderByKey(const Items& items, GetKey get_key)
+  {
+    std::vector<decltype(get_key(items[0]))> keys;
+    keys.reserve(items.size());
+    for (const auto& item : items) keys.push_back(get_key(item));
+    std::vector<Size> order(items.size());
+    std::iota(order.begin(), order.end(), Size(0));
+    std::sort(order.begin(), order.end(), [&](Size i, Size j) { return keys[i] < keys[j]; });
+    return order;
+  }
+
+  // Put `items` in `order` (from orderByKey()), moving every item once
+  template <typename Items>
+  void applyOrder(Items& items, const std::vector<Size>& order)
+  {
+    std::vector<std::decay_t<decltype(items[0])>> sorted;
+    sorted.reserve(items.size());
+    for (Size i : order) sorted.push_back(std::move(items[i]));
+    std::move(sorted.begin(), sorted.end(), items.begin());
+  }
+} // namespace
+
   // Helper to get IM unit from first spectrum with IM data
   static DriftTimeUnit getIMUnitFromExperiment(const PeakMap& exp)
   {
@@ -185,15 +206,7 @@ namespace OpenMS
 
   void FeatureFinderIdentificationAlgorithm::setFromMS1Data(const PeakMap& ms_data)
   {
-    ms_data_ = ms_data; 
-    
-    vector<MSSpectrum>& specs = ms_data_.getSpectra();
-
-    // keep only MS1
-    specs.erase(
-      std::remove_if(specs.begin(), specs.end(),
-        [](const MSSpectrum & s) { return s.getMSLevel() != 1; }),
-      specs.end());    
+    setFromMS1Data(PeakMap(ms_data));
   }
 
   void FeatureFinderIdentificationAlgorithm::setFromMS1Data(PeakMap&& ms_data)
@@ -240,6 +253,26 @@ namespace OpenMS
   }
 
 
+  FeatureFinderIdentificationAlgorithm::IDEntry FeatureFinderIdentificationAlgorithm::makePseudoEntry_(
+    Int charge, double rt, double mz, const std::string& seed_id, bool offset_peptide) const
+  {
+    IDEntry entry;
+    entry.run_uuid = pseudo_run_uuid_;
+    entry.source = pseudo_source_;
+    entry.sequence = pseudoSequence_();
+    entry.charge = charge;
+    entry.rt = rt;
+    entry.mz = mz;
+    entry.observation.rt = rt;
+    entry.observation.mz = mz;
+    // Note: the meta values are set in this order because the order of their first registration (MetaInfoRegistry)
+    // determines the order in which they are written.
+    entry.observation.setMetaValue("FFId_category", "internal");
+    if (offset_peptide) entry.observation.setMetaValue("OffsetPeptide", "true");
+    entry.observation.setMetaValue("SeedFeatureID", seed_id);
+    return entry;
+  }
+
   Size FeatureFinderIdentificationAlgorithm::addOffsetPeptides_(double offset)
   {
     // for every identification (or seed) we add an offset peptide: a pseudo identification at the shifted m/z
@@ -249,56 +282,11 @@ namespace OpenMS
     for (Size i = 0; i < n_entries; ++i)
     {
       if (!entries_[i].match && !isPseudoID_(entries_[i].observation)) continue; // an identification without match
-      /*
-      // check if already a peptide in peptide_map_ that is close in RT and MZ
-      // if so don't add seed
-      bool peptide_already_exists = false;
-      double offset_RT = entries_[i].rt;
-      double offset_MZ = entries_[i].mz + offset;
-      double offset_charge = entries_[i].charge;
-
-      for (const auto & peptide : entries_)
-      {
-        double peptide_RT = peptide.rt;
-        double peptide_MZ = peptide.mz;
-
-        // RT or MZ values of seed match in range -> peptide already exists -> don't add seed
-        // Consider up to 5th isotopic trace (e.g., because of seed misassignment)
-        double th_tolerance = mz_window_ppm_ ? mz_window_ * 1e-6 * peptide_MZ : mz_window_;
-        if ((fabs(offset_RT - peptide_RT) <= seed_rt_window_ / 2.0) &&
-           ((fabs(offset_MZ - peptide_MZ) <= th_tolerance) ||
-             fabs(offset_MZ - (1.0/offset_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance ||
-             fabs(offset_MZ - (2.0/offset_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance ||
-             fabs(offset_MZ - (3.0/offset_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance ||
-             fabs(offset_MZ - (4.0/offset_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance ||
-             fabs(offset_MZ - (5.0/offset_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance)
-            )
-        {
-          peptide_already_exists = true;
-          break;
-        }
-      }
-
-      // prevent decoys to be extracted at other target peptide
-      if (!peptide_already_exists)
-      {
-      */
-        IDEntry entry;
-        entry.run_uuid = pseudo_run_uuid_;
-        entry.source = pseudo_source_;
-        entry.sequence = pseudoSequence_();
-        entry.charge = entries_[i].charge;
-        entry.rt = entries_[i].rt;
-        entry.mz = entries_[i].mz + offset;
-        entry.observation.rt = entry.rt;
-        entry.observation.mz = entry.mz;
-        entry.observation.setMetaValue("FFId_category", "internal");
-        entry.observation.setMetaValue("OffsetPeptide", "true");  // mark as offset peptide
-        entry.observation.setMetaValue("SeedFeatureID", StringUtils::toStr(UniqueIdGenerator::getUniqueId())); // also mark as seed so we can indicate that we have a mass without sequence
-        entries_.push_back(std::move(entry));
-        addPeptideToMap_(entries_.size() - 1, peptide_map_);
-        n_added++;
-      //}
+      // marked as offset peptide, and also as seed ("SeedFeatureID"), so we can indicate that we have a mass without sequence
+      entries_.push_back(makePseudoEntry_(entries_[i].charge, entries_[i].rt, entries_[i].mz + offset,
+                                          StringUtils::toStr(UniqueIdGenerator::getUniqueId()), true));
+      addPeptideToMap_(entries_.size() - 1, peptide_map_);
+      n_added++;
     }
 
     return n_added;
@@ -309,52 +297,34 @@ namespace OpenMS
     size_t seeds_added{};
     for (const Feature& feat : seeds)
     {
-      // check if already a peptide (or a seed added before) that is close in RT and MZ
-      // if so don't add seed
-      bool peptide_already_exists = false;
-      for (Size i = 0; i < entries_.size(); ++i)
+      const double seed_RT = feat.getRT();
+      const double seed_MZ = feat.getMZ();
+      const double seed_charge = feat.getCharge();
+      // does the seed overlap a peptide (or an earlier seed) in RT and m/z?
+      auto overlaps = [&](const IDEntry& peptide)
       {
-        const IDEntry& peptide = entries_[i];
-        double seed_RT = feat.getRT();
-        double seed_MZ = feat.getMZ();
-        double seed_charge = feat.getCharge();
-        double peptide_RT = peptide.rt;
-        double peptide_MZ = peptide.mz;
-
-        // RT or MZ values of seed match in range -> peptide already exists -> don't add seed
+        if (!(fabs(seed_RT - peptide.rt) <= seed_rt_window_ / 2.0)) return false;
         // Consider up to 5th isotopic trace (e.g., because of seed misassignment)
-        double th_tolerance = mz_window_ppm_ ? mz_window_ * 1e-6 * peptide_MZ : mz_window_;
-        if ((fabs(seed_RT - peptide_RT) <= seed_rt_window_ / 2.0) &&
-           ((fabs(seed_MZ - peptide_MZ) <= th_tolerance) ||
-             fabs(seed_MZ - (1.0/seed_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance ||
-             fabs(seed_MZ - (2.0/seed_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance ||
-             fabs(seed_MZ - (3.0/seed_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance ||
-             fabs(seed_MZ - (4.0/seed_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance ||
-             fabs(seed_MZ - (5.0/seed_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance)
-            )
+        const double peptide_MZ = peptide.mz;
+        const double th_tolerance = mz_window_ppm_ ? mz_window_ * 1e-6 * peptide_MZ : mz_window_;
+        if (fabs(seed_MZ - peptide_MZ) <= th_tolerance) return true;
+        for (int isotope = 1; isotope <= 5; ++isotope)
         {
-          peptide_already_exists = true;
-          OPENMS_LOG_DEBUG_NOFILE << "Skipping seed from FeatureID " << StringUtils::toStr(feat.getUniqueId()) << " with CHG: " << seed_charge << "; RT: " << seed_RT << "; MZ: " << seed_MZ <<
-          " due to overlap with " << peptide.sequence.toString() << "/" << peptide.charge << " at MZ: " << peptide_MZ << "; RT: " << peptide_RT << endl;
-
-          break;
+          if (fabs(seed_MZ - (isotope / seed_charge) * Constants::C13C12_MASSDIFF_U - peptide_MZ) <= th_tolerance) return true;
         }
-      }
+        return false;
+      };
 
-      if (!peptide_already_exists)
+      // if so, don't add the seed
+      auto overlap = std::find_if(entries_.begin(), entries_.end(), overlaps);
+      if (overlap != entries_.end())
       {
-        // a pseudo identification for the seed
-        IDEntry entry;
-        entry.run_uuid = pseudo_run_uuid_;
-        entry.source = pseudo_source_;
-        entry.sequence = pseudoSequence_();
-        entry.charge = feat.getCharge();
-        entry.rt = feat.getRT();
-        entry.mz = feat.getMZ();
-        entry.observation.rt = entry.rt;
-        entry.observation.mz = entry.mz;
-        entry.observation.setMetaValue("FFId_category", "internal");
-        entry.observation.setMetaValue("SeedFeatureID", StringUtils::toStr(feat.getUniqueId()));
+        OPENMS_LOG_DEBUG_NOFILE << "Skipping seed from FeatureID " << StringUtils::toStr(feat.getUniqueId()) << " with CHG: " << seed_charge << "; RT: " << seed_RT << "; MZ: " << seed_MZ <<
+        " due to overlap with " << (overlap->match ? overlap->sequence.toString() : "empty") << "/" << overlap->charge << " at MZ: " << overlap->mz << "; RT: " << overlap->rt << endl;
+      }
+      else
+      {
+        IDEntry entry = makePseudoEntry_(feat.getCharge(), seed_RT, seed_MZ, StringUtils::toStr(feat.getUniqueId()), false);
 
         // Copy IM meta value from feature if present (some feature finders annotate IM)
         // If not present, the seed will be extracted across the full IM range
@@ -413,8 +383,6 @@ namespace OpenMS
     feat_finder_.setParameters(params);
     feat_finder_.setLogType(ProgressLogger::NONE);
     feat_finder_.setStrictFlag(false);
-    // to use MS1 Swath scores:
-    feat_finder_.setMS1Map(SimpleOpenMSSpectraFactory::getSpectrumAccessOpenMSPtr(std::make_shared<MSExperiment>(ms_data_)));
   }
 
   double FeatureFinderIdentificationAlgorithm::calculateRTWindow_() const
@@ -557,8 +525,6 @@ namespace OpenMS
 
     // Clear combined outputs
     features.clear(true);
-    chrom_data_.clear(true);
-    output_library_.clear(true);
     FeatureMap candidates; // of all groups, for candidates_out
     // the FAIMS CV of the features of a group and of its identifications that no feature links; the native IDs of the
     // subordinates (mass traces) get the CV as suffix, as the chromatograms they come from, so that they stay unique
@@ -652,7 +618,7 @@ namespace OpenMS
     if (param_.getValue("faims:merge_features").toBool())
     {
       Size before_merge = features.size();
-      FeatureOverlapFilter::mergeFAIMSFeatures(features, 5.0, 0.05);
+      FeatureOverlapFilter::mergeFAIMSFeatures(features, faims_merge_rt_tol, faims_merge_mz_tol);
       if (features.size() < before_merge)
       {
         OPENMS_LOG_INFO << "Merged FAIMS features: " << before_merge << " -> " << features.size()
@@ -672,9 +638,6 @@ namespace OpenMS
     const std::string& spectra_file
     )
   {
-    // Clear output library from any previous run
-    output_library_.clear(true);
-
     // annotate mzML file
     features.setPrimaryMSRunPath({spectra_file}, ms_data_);
 
@@ -767,10 +730,14 @@ namespace OpenMS
 
     n_peptides_ = peptide_map_.size();
 
-    std::shared_ptr<PeakMap> shared = std::make_shared<PeakMap>(ms_data_);
+    // the MS1 data (not needed anymore otherwise), for the chromatogram extraction and the MS1 scores of OpenSWATH
+    std::shared_ptr<PeakMap> shared = std::make_shared<PeakMap>(std::move(ms_data_));
+    ms_data_.reset();
     OpenSwath::SpectrumAccessPtr spec_temp =
         SimpleOpenMSSpectraFactory::getSpectrumAccessOpenMSPtr(shared);
-    auto chunks = chunk_(peptide_map_.begin(), peptide_map_.end(), batch_size_);
+    feat_finder_.setMS1Map(spec_temp);
+    OpenSwath::SwathMap swath_map;
+    swath_map.sptr = spec_temp;
 
     PeptideRefRTMap ref_rt_map;
 
@@ -789,49 +756,49 @@ namespace OpenMS
     //-------------------------------------------------------------
     // run feature detection
     //-------------------------------------------------------------
+    // batches of batch_size_ peptides; the last batch also takes the remaining ones (if there are fewer peptides than
+    // batch_size_, all of them form one batch)
+    const Size n_batches = std::max<Size>(1, peptide_map_.size() / batch_size_);
     //Note: progress only works in non-debug when no logs come in-between
-    getProgressLogger().startProgress(0, chunks.size(), "Creating assay library and extracting chromatograms");
-    Size chunk_count = 0;
-    for (auto& chunk : chunks)
+    getProgressLogger().startProgress(0, n_batches, "Creating assay library and extracting chromatograms");
+    auto batch_begin = peptide_map_.begin();
+    for (Size batch = 0; batch < n_batches; ++batch)
     {
+      const auto batch_end = (batch + 1 == n_batches) ? peptide_map_.end() : std::next(batch_begin, batch_size_);
       //TODO since ref_rt_map is only used after chunking, we could create
       // maps per chunk and merge them in the end. Would help in parallelizing as well.
       // fills library_ (TargetedExperiment)
-      createAssayLibrary_(chunk.first, chunk.second, ref_rt_map);
+      createAssayLibrary_(batch_begin, batch_end, ref_rt_map);
+      batch_begin = batch_end;
       OPENMS_LOG_DEBUG << "#Transitions: " << library_.getTransitions().size() << endl;
 
+      // ChromatogramExtractor::prepare_coordinates / return_chromatogram
+      // take OpenSwath::LightTargetedExperiment (issue #7284 cleanup). The
+      // NaN window relies on rt_start/rt_end now carried on LightCompound,
+      // populated by convertTargetedExp from library_.peptides[*].rts.
+      // The feature detection below uses the same light library.
+      OpenSwath::LightTargetedExperiment light_library;
+      OpenSwathDataAccessHelper::convertTargetedExp(library_, light_library);
+
       ChromatogramExtractor extractor;
-      // extractor.setLogType(ProgressLogger::NONE);
-      PeakMap chrom_batch;
+      std::shared_ptr<PeakMap> chrom_batch = std::make_shared<PeakMap>();
       {
         vector<OpenSwath::ChromatogramPtr> chrom_temp;
         vector<ChromatogramExtractor::ExtractionCoordinates> coords;
-        // ChromatogramExtractor::prepare_coordinates / return_chromatogram now
-        // take OpenSwath::LightTargetedExperiment (issue #7284 cleanup). The
-        // NaN window relies on rt_start/rt_end now carried on LightCompound,
-        // populated by convertTargetedExp from library_.peptides[*].rts.
-        OpenSwath::LightTargetedExperiment light_library;
-        OpenSwathDataAccessHelper::convertTargetedExp(library_, light_library);
         // take entries in light_library and put to chrom_temp and coords
         extractor.prepare_coordinates(chrom_temp, coords, light_library,
                                       numeric_limits<double>::quiet_NaN(), false);
 
-        if (has_IM && IM_window > 0.0)
-        {
-          extractor.extractChromatograms(spec_temp, chrom_temp, coords, mz_window_,
-                                        mz_window_ppm_, IM_window, "tophat");
-        }
-        else
-        {
-          extractor.extractChromatograms(spec_temp, chrom_temp, coords, mz_window_,
-                                        mz_window_ppm_, "tophat");
-        }
+        // a negative IM window disables the IM filtering
+        const double im_extraction_window = (has_IM && IM_window > 0.0) ? IM_window : -1.0;
+        extractor.extractChromatograms(spec_temp, chrom_temp, coords, mz_window_,
+                                       mz_window_ppm_, im_extraction_window, "tophat");
 
         extractor.return_chromatogram(chrom_temp, coords, light_library, (*shared)[0],
-                                      chrom_batch.getChromatograms(), false);
+                                      chrom_batch->getChromatograms(), false);
       }
 
-      OPENMS_LOG_DEBUG << "Extracted " << chrom_batch.getNrChromatograms()
+      OPENMS_LOG_DEBUG << "Extracted " << chrom_batch->getNrChromatograms()
                        << " chromatogram(s)." << endl;
 
       OPENMS_LOG_DEBUG << "Detecting chromatographic peaks..." << endl;
@@ -841,65 +808,38 @@ namespace OpenMS
       {
         log_guard.emplace(getThreadLocalLogInfo(), cout);
       }
-      feat_finder_.pickExperiment(chrom_batch, features, library_,
-                                  TransformationDescription(), ms_data_);
+      MRMFeatureFinderScoring::TransitionGroupMapType transition_group_map;
+      feat_finder_.pickExperiment(SimpleOpenMSSpectraFactory::getSpectrumAccessOpenMSPtr(chrom_batch), features,
+                                  light_library, TransformationDescription(), {swath_map}, transition_group_map);
       if (keep_chromatograms_)
       {
         auto& kept = chrom_data_.getChromatograms();
-        auto& batch = chrom_batch.getChromatograms();
-        kept.insert(kept.end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
+        auto& batch_chroms = chrom_batch->getChromatograms();
+        kept.insert(kept.end(), std::make_move_iterator(batch_chroms.begin()), std::make_move_iterator(batch_chroms.end()));
       }
       // Accumulate library entries for output before clearing
-      for (const auto& pep : library_.getPeptides())
-      {
-        output_library_.addPeptide(pep);
-      }
-      for (const auto& prot : library_.getProteins())
-      {
-        output_library_.addProtein(prot);
-      }
-      for (const auto& trans : library_.getTransitions())
-      {
-        output_library_.addTransition(trans);
-      }
+      output_library_ += std::move(library_);
       library_.clear(true);
-      getProgressLogger().setProgress(++chunk_count);
+      getProgressLogger().setProgress(batch + 1);
     }
     getProgressLogger().endProgress();
+    // free up the memory of the MS1 data
+    feat_finder_.setMS1Map(nullptr);
+    swath_map.sptr.reset();
+    spec_temp.reset();
+    shared.reset();
 
     OPENMS_LOG_INFO << "Found " << features.size() << " feature candidates in total."
                     << endl;
 
-    ms_data_.reset(); // not needed anymore, free up the memory
     // complete feature annotation:
     vector<vector<Size>> feature_ids;
     vector<Size> unassigned;
     annotateFeatures_(features, ref_rt_map, feature_ids, unassigned);
 
-    // sort everything (features with the identifications assigned to them; sorting indices compares and moves
-    // like sorting the elements themselves):
-    sort(unassigned.begin(), unassigned.end(),
-         [&](Size a, Size b) { return peptide_compare_(entries_[a], entries_[b]); });
-    {
-      vector<Size> order(features.size());
-      iota(order.begin(), order.end(), 0);
-      sort(order.begin(), order.end(),
-           [&](Size a, Size b) { return feature_compare_(features[a], features[b]); });
-      vector<Feature> sorted;
-      vector<vector<Size>> sorted_ids;
-      sorted.reserve(order.size());
-      sorted_ids.reserve(order.size());
-      for (Size index : order)
-      {
-        sorted.push_back(std::move(features[index]));
-        sorted_ids.push_back(std::move(feature_ids[index]));
-      }
-      for (Size i = 0; i < sorted.size(); ++i)
-      {
-        features[i] = std::move(sorted[i]);
-      }
-      feature_ids = std::move(sorted_ids);
-    }
+    // sort everything (the features with the identifications assigned to them):
+    sortUnassigned_(unassigned);
+    sortFeatures_(features, &feature_ids);
 
     // the identifications, before the feature candidates are written
     setOutputIdentifications_(features, feature_ids, unassigned);
@@ -1002,7 +942,7 @@ namespace OpenMS
     n_peptides_ = sequences.size();
 
     // sort the features (the unassigned identifications keep the order of the candidates):
-    sort(features.begin(), features.end(), feature_compare_);
+    sortFeatures_(features);
 
     const bool faims = std::any_of(features.begin(), features.end(),
       [](const Feature& feat) { return feat.metaValueExists(Constants::UserParam::FAIMS_CV); });
@@ -1052,7 +992,7 @@ namespace OpenMS
     // candidates of FAIMS data (annotated with their CV by run()): merge across CVs as run() does
     if (param_.getValue("faims:merge_features").toBool())
     {
-      FeatureOverlapFilter::mergeFAIMSFeatures(features, 5.0, 0.05);
+      FeatureOverlapFilter::mergeFAIMSFeatures(features, faims_merge_rt_tol, faims_merge_mz_tol);
     }
   }
 
@@ -1060,6 +1000,25 @@ namespace OpenMS
   {
     // a pseudo identification (of a seed or offset peptide) has no match
     return id.matches.empty() ? pseudoSequence_().toString() : id.matches[0]->representation;
+  }
+
+  void FeatureFinderIdentificationAlgorithm::sortFeatures_(FeatureMap& features, vector<vector<Size>>* feature_ids)
+  {
+    // by peptide reference, RT
+    const vector<Size> order = orderByKey(features,
+      [](const Feature& feat) { return std::make_pair(StringUtils::toStr(feat.getMetaValue("PeptideRef")), feat.getRT()); });
+    applyOrder(features, order);
+    if (feature_ids != nullptr) applyOrder(*feature_ids, order);
+  }
+
+  void FeatureFinderIdentificationAlgorithm::sortUnassigned_(vector<Size>& unassigned) const
+  {
+    // by sequence, charge, RT
+    applyOrder(unassigned, orderByKey(unassigned, [this](Size index)
+      {
+        const IDEntry& entry = entries_[index];
+        return std::make_tuple(entry.sequence.toString(), entry.charge, entry.rt);
+      }));
   }
 
   void FeatureFinderIdentificationAlgorithm::statistics_(FeatureMap const & features) const
@@ -1096,15 +1055,15 @@ namespace OpenMS
     ms_data_.updateRanges();
 
     // Try to get IM range from MS data (will throw if no IM data available)
+    IMStats global_im_stats;
     try
     {
-      global_im_stats_.min = ms_data_.getMinMobility();
-      global_im_stats_.max = ms_data_.getMaxMobility();
+      global_im_stats.min = ms_data_.getMinMobility();
+      global_im_stats.max = ms_data_.getMaxMobility();
     }
     catch (const Exception::InvalidRange&)
     {
       OPENMS_LOG_DEBUG << "No IM data found in MS data." << endl;
-      global_im_stats_ = IMStats(); // Empty stats
       return;
     }
 
@@ -1135,68 +1094,27 @@ namespace OpenMS
     // Otherwise, use center of data range as fallback
     if (!im_values_from_ids.empty())
     {
-      std::sort(im_values_from_ids.begin(), im_values_from_ids.end());
-      Size n = im_values_from_ids.size();
-      if (n % 2 == 0)
-      {
-        global_im_stats_.median = (im_values_from_ids[n/2 - 1] + im_values_from_ids[n/2]) / 2.0;
-      }
-      else
-      {
-        global_im_stats_.median = im_values_from_ids[n/2];
-      }
+      global_im_stats.median = Math::median(im_values_from_ids.begin(), im_values_from_ids.end());
 
-      OPENMS_LOG_INFO << "Global IM statistics: median=" << global_im_stats_.median
-                      << " (from " << n << " identifications), "
-                      << "min=" << global_im_stats_.min << ", "
-                      << "max=" << global_im_stats_.max << " (from MS data range)" << endl;
+      OPENMS_LOG_INFO << "Global IM statistics: median=" << global_im_stats.median
+                      << " (from " << im_values_from_ids.size() << " identifications), "
+                      << "min=" << global_im_stats.min << ", "
+                      << "max=" << global_im_stats.max << " (from MS data range)" << endl;
     }
     else
     {
       // No IDs with IM annotation - use center of data range
-      global_im_stats_.median = (global_im_stats_.min + global_im_stats_.max) / 2.0;
+      global_im_stats.median = (global_im_stats.min + global_im_stats.max) / 2.0;
 
-      OPENMS_LOG_INFO << "Global IM statistics: median=" << global_im_stats_.median
+      OPENMS_LOG_INFO << "Global IM statistics: median=" << global_im_stats.median
                       << " (center of data range), "
-                      << "min=" << global_im_stats_.min << ", "
-                      << "max=" << global_im_stats_.max << " (from MS data range)" << endl;
+                      << "min=" << global_im_stats.min << ", "
+                      << "max=" << global_im_stats.max << " (from MS data range)" << endl;
     }
   }
 
-  /**
-   * @brief Calculate ion mobility statistics (median, min, max) for a given RT region
-   *
-   * This function computes robust statistics for ion mobility values from peptide
-   * identifications within a single RT region. The statistics are used for:
-   * 1. Setting the drift time on peptide assays (using median)
-   * 2. Extracting chromatograms with appropriate IM windows
-   * 3. Annotating features with IM QC metrics
-   *
-   * Implementation Strategy:
-   * - Collects IM values from internal peptide identifications in the RT region
-   * - Skips individual IDs that lack IM annotation (logged as debug, summary as info)
-   * - Uses MEDIAN instead of mean for robustness against outliers
-   * - Computes min/max to characterize the IM distribution spread
-   * - Returns empty stats only if NO valid IM values are available
-   *
-   * Note: Seeds from untargeted feature finders may or may not have IM annotation,
-   * depending on the feature finder. If IM is annotated, it is used; otherwise the
-   * seed is extracted across the full IM range (ChromatogramExtractor disables IM
-   * filtering when ion_mobility < 0).
-   *
-   * Note: RT region boundaries are determined from ALL IDs (including those without IM),
-   * so skipping individual IDs for IM statistics does not affect RT extraction.
-   *
-   * @param[in] r RT region containing peptide identifications (per charge state)
-   * @return IMStats structure with median, min, and max IM values
-   *         Returns {-1.0, -1.0, -1.0} only if no valid IM data is available
-   *
-   * @note The median is calculated using the standard definition:
-   *       - For odd n: middle element of sorted array
-   *       - For even n: average of two middle elements
-   */
   FeatureFinderIdentificationAlgorithm::IMStats
-  FeatureFinderIdentificationAlgorithm::getRTRegionIMStats_(const RTRegion& r)
+  FeatureFinderIdentificationAlgorithm::getRTRegionIMStats_(const RTRegion& r) const
   {
     IMStats stats;
     const ChargeMap& cm = r.ids;
@@ -1235,21 +1153,11 @@ namespace OpenMS
 
     stats.min = im_values.front();
     stats.max = im_values.back();
-
-    // Calculate median
-    Size n = im_values.size();
-    if (n % 2 == 0)
-    {
-      stats.median = (im_values[n/2 - 1] + im_values[n/2]) / 2.0;
-    }
-    else
-    {
-      stats.median = im_values[n/2];
-    }
+    stats.median = Math::median(im_values.begin(), im_values.end(), true);
 
     if (n_ids_without_im > 0)
     {
-      OPENMS_LOG_INFO << "Calculated IM statistics from " << n << " IDs with IM data "
+      OPENMS_LOG_INFO << "Calculated IM statistics from " << im_values.size() << " IDs with IM data "
                       << "(skipped " << n_ids_without_im << " IDs without IM annotation)" << endl;
     }
 
@@ -1265,6 +1173,35 @@ namespace OpenMS
     std::set<std::string> protein_accessions;
 
     Size seedcount = 0;
+
+    // isotope distributions of the assays: n_isotopes_ isotopes, or those above isotope_pmin_ (if set)
+    //TODO Why 10? Document constant?
+    const Size n_isotopes = (isotope_pmin_ > 0.0) ? 10 : n_isotopes_;
+    auto trim_isotopes = [this](IsotopeDistribution& iso_dist)
+    {
+      if (isotope_pmin_ > 0.0)
+      {
+        iso_dist.trimLeft(isotope_pmin_);
+        iso_dist.trimRight(isotope_pmin_);
+        iso_dist.renormalize();
+      }
+    };
+    // Set the drift time of the (reused) assay peptide to the median IM (more robust than the mean) and store the IM
+    // statistics for the feature annotation; without IM data reset it to -1 (no IM filtering).
+    // Checks >= 0.0 to match ChromatogramExtractor's IM filtering logic.
+    auto set_drift_time = [this](TargetedExperiment::Peptide& peptide, const IMStats& im_stats)
+    {
+      if (im_stats.median >= 0.0)
+      {
+        peptide.setDriftTime(im_stats.median);
+        im_stats_[peptide.id] = im_stats;
+      }
+      else
+      {
+        peptide.setDriftTime(-1.0);
+      }
+    };
+
     for (auto pm_it = begin;
          pm_it != end; ++pm_it)
     {
@@ -1319,17 +1256,9 @@ namespace OpenMS
             RTMap &peptide_ids = ref_rt_map[peptide_id];
 
             // get isotope distribution for peptide:
-            //TODO Why 10? Document constant?
-            Size n_isotopes = (isotope_pmin_ > 0.0) ? 10 : n_isotopes_;
-            CoarseIsotopePatternGenerator generator(n_isotopes);
-            IsotopeDistribution iso_dist = generator
+            IsotopeDistribution iso_dist = CoarseIsotopePatternGenerator(n_isotopes)
                 .estimateFromPeptideWeight(mz * charge - charge * Constants::PROTON_MASS_U);
-            if (isotope_pmin_ > 0.0)
-            {
-              iso_dist.trimLeft(isotope_pmin_);
-              iso_dist.trimRight(isotope_pmin_);
-              iso_dist.renormalize();
-            }
+            trim_isotopes(iso_dist);
 
             double rt_tolerance = seed_rt_window_ / 2.0;
 
@@ -1338,21 +1267,10 @@ namespace OpenMS
             addPeptideRT_(peptide, rt - rt_tolerance);
             addPeptideRT_(peptide, rt + rt_tolerance);
 
-            // Use IM from seed if annotated (some feature finders provide IM)
-            // If not annotated, drift time stays at default (-1) -> full IM range extraction
-            // Check >= 0.0 to match ChromatogramExtractor's IM filtering logic
+            // Use IM from seed if annotated (some feature finders provide IM) as median, min and max
+            // If not annotated -> full IM range extraction
             const double seed_im = seed.observation.getMetaValue(Constants::UserParam::IM, -1.0);
-            if (seed_im >= 0.0)
-            {
-              peptide.setDriftTime(seed_im);
-              // Store IM stats for annotation (use seed IM as median, with some tolerance for min/max)
-              im_stats_[peptide.id] = {seed_im, seed_im, seed_im};
-            }
-            else
-            {
-              // Reset drift time to -1 (no IM filtering) - peptide object is reused
-              peptide.setDriftTime(-1.0);
-            }
+            set_drift_time(peptide, {seed_im, seed_im, seed_im});
 
             library_.addPeptide(peptide);
             generateTransitions_(peptide.id, mz, charge, iso_dist);
@@ -1384,17 +1302,19 @@ namespace OpenMS
 
         // note: IM values are stored in the identifications for the different
         // peptides, charges, and regions
+        // IM statistics (median, min, max) of the peptide per region, over all charge states
+        // (Note: because it is the same peptide the IM should not differ that much)
+        std::vector<IMStats> region_im_stats;
+        region_im_stats.reserve(rt_regions.size());
+        for (const RTRegion& reg : rt_regions)
+        {
+          region_im_stats.push_back(getRTRegionIMStats_(reg));
+        }
 
         // get isotope distribution for peptide:
-        Size n_isotopes = (isotope_pmin_ > 0.0) ? 10 : n_isotopes_;
         IsotopeDistribution iso_dist =
             seq.getFormula(Residue::Full, 0).getIsotopeDistribution(CoarseIsotopePatternGenerator(n_isotopes));
-        if (isotope_pmin_ > 0.0)
-        {
-          iso_dist.trimLeft(isotope_pmin_);
-          iso_dist.trimRight(isotope_pmin_);
-          iso_dist.renormalize();
-        }
+        trim_isotopes(iso_dist);
 
         // go through different charge states:
         for (ChargeMap::const_iterator cm_it = pm_it->second.begin();
@@ -1414,45 +1334,33 @@ namespace OpenMS
           Size counter = 0;
           // accumulate IDs over multiple regions:
           RTMap &peptide_ids = ref_rt_map[peptide_id];
-          for (RTRegion& reg : rt_regions)
+          for (Size reg_index = 0; reg_index < rt_regions.size(); ++reg_index)
           {
-            if (reg.ids.contains(charge))
+            const RTRegion& reg = rt_regions[reg_index];
+            const auto ids_it = reg.ids.find(charge);
+            if (ids_it == reg.ids.end())
             {
-              OPENMS_LOG_DEBUG_NOFILE << "Charge " << charge << ", Region# " << counter + 1 << " (RT: "
-                               << float(reg.start) << "-" << float(reg.end)
-                               << ", size " << float(reg.end - reg.start) << ")"
-                               << endl;
-
-              peptide.id = peptide_id;
-              if (rt_regions.size() > 1)
-                peptide.id += ":" + StringUtils::toStr(++counter);
-
-              // store beginning and end of RT region:
-              peptide.rts.clear();
-              addPeptideRT_(peptide, reg.start);
-              addPeptideRT_(peptide, reg.end);
-
-              // determine IM statistics (median, min, max)
-              // for the peptide and current charge state in the region
-              // (Note: because it is the same peptide and charge state the IM should not differ that much)
-              // Check >= 0.0 to match ChromatogramExtractor's IM filtering logic
-              IMStats im_stats = getRTRegionIMStats_(reg);
-              if (im_stats.median >= 0.0)
-              {
-                peptide.setDriftTime(im_stats.median); // use median (more robust than mean)
-                im_stats_[peptide.id] = im_stats; // store for later annotation
-              }
-              else
-              {
-                // Reset drift time to -1 (no IM filtering) - peptide object is reused
-                peptide.setDriftTime(-1.0);
-              }
-
-              library_.addPeptide(peptide);
-              generateTransitions_(peptide.id, mz, charge, iso_dist);
+              continue;
             }
-            peptide_ids.insert(reg.ids[charge].begin(),
-                               reg.ids[charge].end());
+            OPENMS_LOG_DEBUG_NOFILE << "Charge " << charge << ", Region# " << counter + 1 << " (RT: "
+                             << float(reg.start) << "-" << float(reg.end)
+                             << ", size " << float(reg.end - reg.start) << ")"
+                             << endl;
+
+            peptide.id = peptide_id;
+            if (rt_regions.size() > 1)
+              peptide.id += ":" + StringUtils::toStr(++counter);
+
+            // store beginning and end of RT region:
+            peptide.rts.clear();
+            addPeptideRT_(peptide, reg.start);
+            addPeptideRT_(peptide, reg.end);
+
+            set_drift_time(peptide, region_im_stats[reg_index]);
+
+            library_.addPeptide(peptide);
+            generateTransitions_(peptide.id, mz, charge, iso_dist);
+            peptide_ids.insert(ids_it->second.begin(), ids_it->second.end());
           }
         }
       }
@@ -1525,7 +1433,6 @@ namespace OpenMS
     peptide.rts.push_back(te_rt);
   }
 
-  /// generate transitions (isotopic traces) for a peptide ion and add them to the library:
   void FeatureFinderIdentificationAlgorithm::generateTransitions_(
     const std::string& peptide_id, 
     double mz, 
@@ -1564,11 +1471,9 @@ namespace OpenMS
       // find the "best" feature (with the most IDs):
       Size best_index = 0;
       Size best_count = 0;
-      for (map<Size, vector<Size> >::iterator fi_it =
-             feat_ids.begin(); fi_it != feat_ids.end(); ++fi_it)
+      for (const auto& [current_index, current_ids] : feat_ids)
       {
-        Size current_index = fi_it->first;
-        Size current_count = fi_it->second.size();
+        Size current_count = current_ids.size();
         if ((current_count > best_count) ||
             ((current_count == best_count) && // break ties by intensity
              (features[current_index].getIntensity() >
@@ -1582,19 +1487,18 @@ namespace OpenMS
       if (best_count > 0)
       {
         // we define the (one) feature with most matching IDs as correct:
+        const vector<Size>& best_ids = feat_ids[best_index];
         features[best_index].setMetaValue("feature_class", "positive");
-        feature_ids[best_index] = feat_ids[best_index];
-        assigned_ids.insert(feat_ids[best_index].begin(),
-                            feat_ids[best_index].end());
+        feature_ids[best_index] = best_ids;
+        assigned_ids.insert(best_ids.begin(), best_ids.end());
       }
     }
     // store unassigned IDs from the current RT region:
-    for (RTMap::const_iterator rt_it = rt_ids.begin();
-         rt_it != rt_ids.end(); ++rt_it)
+    for (const auto& [rt, pep_id] : rt_ids)
     {
-      if (!assigned_ids.contains(rt_it->second))
+      if (!assigned_ids.contains(pep_id))
       {
-        unassigned.push_back(rt_it->second);
+        unassigned.push_back(pep_id);
       }
     }
     // clean-up:
@@ -1602,7 +1506,6 @@ namespace OpenMS
     rt_ids.clear();
   }
 
-  /// annotate identified features with m/z, isotope probabilities, etc.
   void FeatureFinderIdentificationAlgorithm::annotateFeatures_(FeatureMap& features, PeptideRefRTMap& ref_rt_map,
                                                                vector<vector<Size>>& feature_ids, vector<Size>& unassigned)
   {
@@ -1644,10 +1547,9 @@ namespace OpenMS
       // - IM_median: robust central IM value used for chromatogram extraction
       // - IM_min/max: spread of IM distribution (large spread may indicate issues)
       // Note: Uses full peptide ref (with region number) as this is the key in im_stats_
-      std::string full_peptide_ref = peptide_ref; // keep full ref with region number
-      if (im_stats_.contains(full_peptide_ref))
+      if (auto stats_it = im_stats_.find(peptide_ref); stats_it != im_stats_.end())
       {
-        const IMStats& stats = im_stats_.at(full_peptide_ref);
+        const IMStats& stats = stats_it->second;
         feat.setMetaValue("IM_median", stats.median);
         feat.setMetaValue("IM_min", stats.min);
         feat.setMetaValue("IM_max", stats.max);
@@ -1713,17 +1615,12 @@ namespace OpenMS
                                    ref_rt_map[peptide_ref], feature_ids, unassigned);
     // store unassigned peptide IDs from assays that did not generate any
     // feature candidates:
-    for (PeptideRefRTMap::iterator ref_it = ref_rt_map.begin();
-         ref_it != ref_rt_map.end(); ++ref_it)
+    // (the IDs of the other assays were cleared by '...FinalizeAssay()')
+    for (const auto& [ref, rt_ids] : ref_rt_map)
     {
-      RTMap& rt_ids = ref_it->second;
-      if (!rt_ids.empty()) // not cleared by '...FinalizeAssay()'
+      for (const auto& [rt, pep_id] : rt_ids)
       {
-        for (RTMap::const_iterator rt_it = rt_ids.begin();
-             rt_it != rt_ids.end(); ++rt_it)
-        {
-          unassigned.push_back(rt_it->second);
-        }
+        unassigned.push_back(pep_id);
       }
     }
   }
@@ -2002,11 +1899,6 @@ namespace OpenMS
   
   void FeatureFinderIdentificationAlgorithm::filterFeatures_(OpenMS::FeatureMap& features)
   {
-    if (features.empty())
-    {
-      return;
-    }
-
     // remove features without ID (or pseudo ID from seeds)
     features.eraseFeatures([](const Feature& f) { return f.getIDQueries().empty() && f.getIDMatches().empty(); });
 

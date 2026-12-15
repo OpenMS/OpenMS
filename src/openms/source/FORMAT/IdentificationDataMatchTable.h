@@ -120,74 +120,95 @@ MetadataWriter matchMetadataWriter(Writer& writer, const MetadataColumns& column
   return MetadataWriter(writer.column(MATCH_FIXED_COLUMNS - 1), std::move(typed), columns, dictionary);
 }
 
-/// One row of matches.parquet: @p writer has column(i), columns() (without the run_uuid column) and finishRow(bytes);
-/// @p metadata writes into its metadata columns (matchMetadataWriter()).
+/// Whether @p writer builds column @p index of matchSchema(): every column, unless the writer selects columns (writes()).
+template<class Writer>
+bool writes(const Writer& writer, Size index)
+{
+  if constexpr (requires { writer.writes(index); }) return writer.writes(index);
+  else
+    return true;
+}
+
+/// One row of matches.parquet: @p writer has column(i), columns() (without the run_uuid column) and finishRow(bytes).
+/// A writer that builds only some columns (writes(i), e.g. a projection) gets the values of those, and always of the
+/// key columns. @p metadata writes into its metadata columns (matchMetadataWriter()); it is null if the writer builds
+/// none of them (then the schema has no typed metadata columns).
 template<class Writer, class Match>
-void writeMatch(Writer& writer, const Match& m, MetadataWriter& metadata)
+void writeMatch(Writer& writer, const Match& m, MetadataWriter* metadata)
 {
   const auto& d = m.data;
-  const auto& details = d.details.value_or_default();
   append<arrow::UInt64Builder>(writer.column(0), m.match_id);
   append<arrow::UInt64Builder>(writer.column(1), m.query_id);
-  appendText(writer.column(2), d.representation);
-  append<arrow::UInt8Builder>(writer.column(3), static_cast<unsigned>(d.encoding));
-  append<arrow::Int32Builder>(writer.column(4), d.charge);
-  appendOptional<arrow::DoubleBuilder>(writer.column(5), d.calculated_mz);
-  append<arrow::UInt8Builder>(writer.column(6), static_cast<unsigned>(d.target_decoy));
-  appendText(writer.column(7), details.name);
-  if (details.formula) appendText(writer.column(8), *details.formula);
-  else
-    check(writer.column(8).AppendNull());
-  auto& identifiers = static_cast<arrow::ListBuilder&>(writer.column(9));
-  check(identifiers.Append());
-  auto& identity = *static_cast<arrow::StructBuilder*>(identifiers.value_builder());
-  for (const auto& i : details.identifiers)
+  if (writes(writer, 2)) // the molecule: columns 2 to 10
   {
-    check(identity.Append());
-    appendText(*identity.field_builder(0), i.database);
-    appendText(*identity.field_builder(1), i.accession);
+    const auto& details = d.details.value_or_default();
+    appendText(writer.column(2), d.representation);
+    append<arrow::UInt8Builder>(writer.column(3), static_cast<unsigned>(d.encoding));
+    append<arrow::Int32Builder>(writer.column(4), d.charge);
+    appendOptional<arrow::DoubleBuilder>(writer.column(5), d.calculated_mz);
+    append<arrow::UInt8Builder>(writer.column(6), static_cast<unsigned>(d.target_decoy));
+    appendText(writer.column(7), details.name);
+    if (details.formula) appendText(writer.column(8), *details.formula);
+    else
+      check(writer.column(8).AppendNull());
+    auto& identifiers = static_cast<arrow::ListBuilder&>(writer.column(9));
+    check(identifiers.Append());
+    auto& identity = *static_cast<arrow::StructBuilder*>(identifiers.value_builder());
+    for (const auto& i : details.identifiers)
+    {
+      check(identity.Append());
+      appendText(*identity.field_builder(0), i.database);
+      appendText(*identity.field_builder(1), i.accession);
+    }
+    auto& adduct = static_cast<arrow::StructBuilder&>(writer.column(10));
+    if (! details.adduct) check(adduct.AppendNull());
+    else
+    {
+      check(adduct.Append());
+      appendText(*adduct.field_builder(0), details.adduct->getName());
+      appendText(*adduct.field_builder(1), details.adduct->getEmpiricalFormula().toString());
+      append<arrow::Int32Builder>(*adduct.field_builder(2), details.adduct->getCharge());
+      append<arrow::UInt32Builder>(*adduct.field_builder(3), details.adduct->getMolMultiplier());
+    }
   }
-  auto& adduct = static_cast<arrow::StructBuilder&>(writer.column(10));
-  if (! details.adduct) check(adduct.AppendNull());
-  else
+  if (writes(writer, 11))
   {
-    check(adduct.Append());
-    appendText(*adduct.field_builder(0), details.adduct->getName());
-    appendText(*adduct.field_builder(1), details.adduct->getEmpiricalFormula().toString());
-    append<arrow::Int32Builder>(*adduct.field_builder(2), details.adduct->getCharge());
-    append<arrow::UInt32Builder>(*adduct.field_builder(3), details.adduct->getMolMultiplier());
+    auto& evidence = static_cast<arrow::ListBuilder&>(writer.column(11));
+    check(evidence.Append());
+    auto& entry = *static_cast<arrow::StructBuilder*>(evidence.value_builder());
+    for (const auto& e : d.sequence_evidence)
+    {
+      check(entry.Append());
+      append<arrow::UInt32Builder>(*entry.field_builder(0), e.database.value);
+      appendText(*entry.field_builder(1), e.accession);
+      appendOptional<arrow::UInt64Builder>(*entry.field_builder(2), e.start ? std::optional<UInt64>(*e.start) : std::nullopt);
+      appendOptional<arrow::UInt64Builder>(*entry.field_builder(3), e.end ? std::optional<UInt64>(*e.end) : std::nullopt);
+      appendText(*entry.field_builder(4), flank(e.before));
+      appendText(*entry.field_builder(5), flank(e.after));
+    }
   }
-  auto& evidence = static_cast<arrow::ListBuilder&>(writer.column(11));
-  check(evidence.Append());
-  auto& entry = *static_cast<arrow::StructBuilder*>(evidence.value_builder());
-  for (const auto& e : d.sequence_evidence)
+  if (writes(writer, 12))
   {
-    check(entry.Append());
-    append<arrow::UInt32Builder>(*entry.field_builder(0), e.database.value);
-    appendText(*entry.field_builder(1), e.accession);
-    appendOptional<arrow::UInt64Builder>(*entry.field_builder(2), e.start ? std::optional<UInt64>(*e.start) : std::nullopt);
-    appendOptional<arrow::UInt64Builder>(*entry.field_builder(3), e.end ? std::optional<UInt64>(*e.end) : std::nullopt);
-    appendText(*entry.field_builder(4), flank(e.before));
-    appendText(*entry.field_builder(5), flank(e.after));
+    auto& annotations = static_cast<arrow::ListBuilder&>(writer.column(12));
+    check(annotations.Append());
+    auto& annotation = *static_cast<arrow::StructBuilder*>(annotations.value_builder());
+    for (const auto& a : d.peak_annotations)
+    {
+      check(annotation.Append());
+      appendText(*annotation.field_builder(0), a.annotation);
+      append<arrow::Int32Builder>(*annotation.field_builder(1), a.charge);
+      append<arrow::DoubleBuilder>(*annotation.field_builder(2), a.mz);
+      append<arrow::DoubleBuilder>(*annotation.field_builder(3), a.intensity);
+    }
   }
-  auto& annotations = static_cast<arrow::ListBuilder&>(writer.column(12));
-  check(annotations.Append());
-  auto& annotation = *static_cast<arrow::StructBuilder*>(annotations.value_builder());
-  for (const auto& a : d.peak_annotations)
-  {
-    check(annotation.Append());
-    appendText(*annotation.field_builder(0), a.annotation);
-    append<arrow::Int32Builder>(*annotation.field_builder(1), a.charge);
-    append<arrow::DoubleBuilder>(*annotation.field_builder(2), a.mz);
-    append<arrow::DoubleBuilder>(*annotation.field_builder(3), a.intensity);
-  }
-  const Size metadata_bytes = metadata.append(d);
+  const Size metadata_bytes = metadata ? metadata->append(d) : 0;
   // The shared table has the dataset's score columns; scoreless catalog runs leave them null.
-  const Size first_score = MATCH_FIXED_COLUMNS + metadata.typedColumns();
+  const Size first_score = MATCH_FIXED_COLUMNS + (metadata ? metadata->typedColumns() : 0);
   const Size score_columns = writer.columns() - first_score;
   if (m.scores.size() > score_columns) invalid("Match has more scores than the dataset score schema");
   for (Size i = 0; i < score_columns; ++i)
   {
+    if (! writes(writer, first_score + i)) continue;
     if (i < m.scores.size()) appendOptional<arrow::DoubleBuilder>(writer.column(first_score + i), m.scores[i]);
     else
       check(writer.column(first_score + i).AppendNull());

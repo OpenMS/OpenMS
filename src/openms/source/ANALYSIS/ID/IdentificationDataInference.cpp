@@ -46,6 +46,7 @@ IdentificationDataInference::infer(const ID& data, const std::vector<Input>& inp
   std::set<ID::QualifiedAccession> referenced_proteins;
   std::set<std::string> selected_runs;
   std::optional<std::string> calibration;
+  std::map<std::string, std::string> database_versions; // by path; versions that are given
   for (const auto& input : inputs)
   {
     const auto* run = data.findRunByUuid(input.run_uuid);
@@ -67,7 +68,16 @@ IdentificationDataInference::infer(const ID& data, const std::vector<Input>& inp
     provenance.score = definition;
     provenance.selection = "All candidates in the selected run, in stored order";
     result.inputs.push_back(std::move(provenance));
-    // Proteins of different runs are the same if their database (by path) and accession agree.
+    // Proteins of different runs are the same if their database (by path) and accession agree, so the runs must not
+    // name different versions of a database (a version that is not given agrees with any).
+    for (const auto& database : run->getDatabases())
+    {
+      if (database.version.empty()) continue;
+      const auto [known, added] = database_versions.emplace(database.path, database.version);
+      if (! added && known->second != database.version)
+        invalidInference("Inference input runs name different versions of database '" + database.path + "' (" + known->second + ", "
+                         + database.version + "); proteins of different database versions cannot be pooled");
+    }
     if (run->getDatabaseSequences())
     {
       for (const auto& sequence : *run->getDatabaseSequences())

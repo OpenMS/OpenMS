@@ -21,6 +21,7 @@
 #include <concepts>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -88,6 +89,19 @@ inline void setMetadata(OpenMS::MetaInfoInterface& metadata, nb::handle values, 
       throw nb::type_error(("invalid value for metadata '" + name + "' in '" + keyword + "'").c_str());
     }
   }
+}
+
+/// The match keys of a Python iterable of MatchReference; a key may appear once (as in IdentificationDataArrow::filter()).
+inline std::set<ID::MatchReference> matchKeys(const nb::iterable& keys)
+{
+  std::set<ID::MatchReference> result;
+  for (const auto& key : keys)
+  {
+    const auto reference = nb::cast<ID::MatchReference>(key);
+    if (! result.insert(reference).second)
+      throw nb::value_error(("match " + std::to_string(reference.match.value) + " of run " + reference.run_uuid + " appears more than once").c_str());
+  }
+  return result;
 }
 
 /// Hash for a std::string plus integer identity, consistent with the bound __eq__.
@@ -206,8 +220,9 @@ inline void finishFieldProtocols()
   pendingFieldProtocols().clear();
 }
 
+/// Registers a member for the keyword constructor, __repr__ and __eq__ of the class (see addFieldProtocols).
 template<typename Class, typename T, typename Value>
-void field(Class& cls, const char* name, Value T::* member)
+void registerField(Class& cls, const char* name, Value T::* member)
 {
   using Self = typename Class::Type;
   auto& fields = boundFields<Self>();
@@ -234,11 +249,26 @@ void field(Class& cls, const char* name, Value T::* member)
       return nb::cast(static_cast<const T&>(self).*member, nb::rv_policy::copy);
   };
   fields.push_back(std::move(bound));
+}
+
+template<typename Class, typename T, typename Value>
+void field(Class& cls, const char* name, Value T::* member)
+{
+  registerField(cls, name, member);
   // Explicit value return also protects nested structs and vector elements
   // when Python subsequently replaces the containing field.
   cls.def_prop_rw(
     name, [member](const T& self) -> Value { return self.*member; }, [member](T& self, const Value& value) { self.*member = value; },
     "Owned value; assign an edited nested record or container back to this property.");
+}
+
+/// An identity field of a hashable key (e.g. QualifiedAccession.accession): like field(), but read-only, so a key
+/// cannot change its hash after it was put into a dict or set. Set it with the keyword constructor.
+template<typename Class, typename T, typename Value>
+void keyField(Class& cls, const char* name, Value T::* member)
+{
+  registerField(cls, name, member);
+  cls.def_prop_ro(name, [member](const T& self) -> Value { return self.*member; }, "Read-only identity field of a key; construct a new key to change it.");
 }
 
 /// A field whose Python value is computed from the record (e.g. a member stored elsewhere, or converted): bound like
@@ -335,7 +365,9 @@ void bindRunApi(Class& cls, Get get)
          "in its current state (its scores are stored in the run).")
     .def("getScores", [get](Self& self, ID::MatchId match) { return get(self).getScores(match); }, nb::arg("match"))
     .def("getRevision", [get](Self& self) { return get(self).getRevision(); },
-         "Counts the edits of the run in this process; equal revisions mean equal values.")
+         "An opaque token of the state of the run in this process (not persistent): every edit gives the run a new, larger "
+         "revision from a process-wide counter, so equal revisions of a run and its copies mean equal values. Exact copies keep "
+         "the revision.")
     .def("getPrimaryScore", [get](Self& self) { return get(self).getPrimaryScore(); })
     .def("setPrimaryScore", [get](Self& self, std::optional<ID::ScoreId> score) { get(self).setPrimaryScore(score); }, nb::arg("score"))
     .def("addIdentification", [get](Self& self, ID::SourceId source, const ID::Observation& observation) {
@@ -431,16 +463,16 @@ inline void bind(nb::module_& m)
   matchid.def("__hash__", [](const ID::MatchId& self) { return std::hash<OpenMS::UInt64> {}(self.value); })
     .def("__repr__", [](const ID::MatchId& self) { return "MatchId(" + std::to_string(self.value) + ")"; });
   auto queryreference = valueClass<ID::QueryReference>(data, "QueryReference");
-  field(queryreference, "run_uuid", &ID::QueryReference::run_uuid);
-  field(queryreference, "query", &ID::QueryReference::query);
+  keyField(queryreference, "run_uuid", &ID::QueryReference::run_uuid);
+  keyField(queryreference, "query", &ID::QueryReference::query);
   queryreference.def("__hash__", [](const ID::QueryReference& self) { return hashIdentity(self.run_uuid, self.query.value); });
   auto matchreference = valueClass<ID::MatchReference>(data, "MatchReference");
-  field(matchreference, "run_uuid", &ID::MatchReference::run_uuid);
-  field(matchreference, "match", &ID::MatchReference::match);
+  keyField(matchreference, "run_uuid", &ID::MatchReference::run_uuid);
+  keyField(matchreference, "match", &ID::MatchReference::match);
   matchreference.def("__hash__", [](const ID::MatchReference& self) { return hashIdentity(self.run_uuid, self.match.value); });
   auto moleculeidentity = valueClass<ID::MoleculeIdentity>(data, "MoleculeIdentity");
-  field(moleculeidentity, "encoding", &ID::MoleculeIdentity::encoding);
-  field(moleculeidentity, "representation", &ID::MoleculeIdentity::representation);
+  keyField(moleculeidentity, "encoding", &ID::MoleculeIdentity::encoding);
+  keyField(moleculeidentity, "representation", &ID::MoleculeIdentity::representation);
   moleculeidentity.def("__hash__", [](const ID::MoleculeIdentity& self) { return hashIdentity(self.representation, static_cast<OpenMS::UInt64>(self.encoding)); });
   auto scoreid = valueClass<ID::ScoreId>(data, "ScoreId");
   scoreid.def_ro("value", &ID::ScoreId::value);
@@ -455,8 +487,8 @@ inline void bind(nb::module_& m)
   databaseid.def("__hash__", [](const ID::DatabaseId& self) { return std::hash<OpenMS::UInt32> {}(self.value); })
     .def("__repr__", [](const ID::DatabaseId& self) { return "<DatabaseId " + std::to_string(self.value) + ">"; });
   auto qualifiedaccession = valueClass<ID::QualifiedAccession>(data, "QualifiedAccession");
-  field(qualifiedaccession, "database", &ID::QualifiedAccession::database);
-  field(qualifiedaccession, "accession", &ID::QualifiedAccession::accession);
+  keyField(qualifiedaccession, "database", &ID::QualifiedAccession::database);
+  keyField(qualifiedaccession, "accession", &ID::QualifiedAccession::accession);
   qualifiedaccession.def("__hash__", [](const ID::QualifiedAccession& self) { return hashIdentity(self.database, std::hash<std::string> {}(self.accession)); });
   auto scoredefinition = valueClass<ID::ScoreDefinition>(data, "ScoreDefinition");
   field(scoredefinition, "name", &ID::ScoreDefinition::name);
@@ -636,6 +668,15 @@ inline void bind(nb::module_& m)
       },
       nb::arg("uuid"))
     .def(
+      "run_views",
+      [](nb::object self) {
+        std::vector<RunView> views;
+        for (const auto& run : nb::cast<ID&>(self).getRuns())
+          views.push_back(RunView {self, run.getUuid()});
+        return views;
+      },
+      "Live views of all runs (see RunView), in run order. Nothing is copied: use this to iterate over the runs.")
+    .def(
       "getRun", [](const ID& self, const std::string& identifier) { return ID::Run(self.getRun(identifier)); }, nb::arg("identifier"),
       "Return an owned copy of a run (a snapshot). Edit runs through run_view().")
     .def(
@@ -645,7 +686,9 @@ inline void bind(nb::module_& m)
         return found ? std::optional<ID::Run>(*found) : std::nullopt;
       },
       nb::arg("uuid"))
-    .def("getRuns", [](const ID& self) { return std::vector<ID::Run>(self.getRuns().begin(), self.getRuns().end()); })
+    .def(
+      "getRuns", [](const ID& self) { return std::vector<ID::Run>(self.getRuns().begin(), self.getRuns().end()); },
+      "Return owned copies of all runs (snapshots). To read or edit the runs without copying them, use run_views().")
     .def(
       "revisions",
       [](const ID& self) {
@@ -664,11 +707,43 @@ inline void bind(nb::module_& m)
     .def("merge", &ID::merge, nb::arg("other"))
     .def(
       "filterMatches",
-      [](ID& self, nb::callable keep, ID::InferencePolicy policy, bool keep_empty) {
-        return self.filterMatches([&](const ID::Match& match) { return truthy(keep(nb::cast(match, nb::rv_policy::copy))); }, policy,
-                                  keep_empty);
+      [](nb::object self, nb::callable keep, ID::InferencePolicy policy, bool keep_empty, bool with_run) {
+        auto& data = nb::cast<ID&>(self);
+        if (! with_run)
+          return data.filterMatches([&](const ID::Match& match) { return truthy(keep(nb::cast(match, nb::rv_policy::copy))); }, policy,
+                                    keep_empty);
+        // One view per run, made when the predicate gets the first match of that run.
+        const ID::Run* current = nullptr;
+        nb::object view;
+        return data.filterMatches(
+          [&](const ID::Run& run, const ID::Match& match) {
+            if (&run != current)
+            {
+              current = &run;
+              view = nb::cast(RunView {self, run.getUuid()});
+            }
+            return truthy(keep(view, nb::cast(match, nb::rv_policy::copy)));
+          },
+          policy, keep_empty);
       },
-      nb::arg("keep"), nb::arg("inference_policy"), nb::arg("keep_empty_queries") = false)
+      nb::arg("keep"), nb::arg("inference_policy"), nb::arg("keep_empty_queries") = false, nb::kw_only(), nb::arg("with_run") = false,
+      "Keep the matches for which keep(match) is true, in every run, and return the number removed; all runs change, or none. "
+      "keep is called for every match first, so an exception changes nothing. Queries keep their selected match only if it is "
+      "kept; queries without kept matches are removed unless keep_empty_queries. With with_run=True, keep(run, match) also gets "
+      "the run of the match as a RunView (its UUID tells runs apart, since match IDs repeat between runs; "
+      "run.getScore(match.getId(), run.getPrimaryScore()) reads a score). The runs cannot be edited from keep.")
+    .def(
+      "retainMatches",
+      [](ID& self, nb::iterable keys, ID::InferencePolicy policy, bool keep_empty) { return self.retainMatches(matchKeys(keys), policy, keep_empty); },
+      nb::arg("keys"), nb::arg("inference_policy"), nb::arg("keep_empty_queries") = false,
+      "Keep the matches with the given keys (MatchReference: run UUID and match ID) and remove the others, like filterMatches(); "
+      "return the number removed. Raises ValueError for a repeated key and RuntimeError for a key of an unknown run or match; "
+      "nothing changes then.")
+    .def(
+      "eraseMatches",
+      [](ID& self, nb::iterable keys, ID::InferencePolicy policy, bool keep_empty) { return self.eraseMatches(matchKeys(keys), policy, keep_empty); },
+      nb::arg("keys"), nb::arg("inference_policy"), nb::arg("keep_empty_queries") = false,
+      "Remove the matches with the given keys (MatchReference), like retainMatches(); return the number removed.")
     .def("getScoreDefinitions", &ID::getScoreDefinitions, nb::rv_policy::copy)
     .def("getPrimaryScoreDefinition", &ID::getPrimaryScoreDefinition)
     .def("setPrimaryScore", &ID::setPrimaryScore, nb::arg("definition"))
@@ -711,6 +786,7 @@ inline void bind(nb::module_& m)
   field(rundescriptor, "scores", &File::RunDescriptor::scores);
   field(rundescriptor, "score_columns", &File::RunDescriptor::score_columns);
   field(rundescriptor, "sources", &File::RunDescriptor::sources);
+  field(rundescriptor, "databases", &File::RunDescriptor::databases);
   field(rundescriptor, "primary_score", &File::RunDescriptor::primary_score);
   field(rundescriptor, "query_count", &File::RunDescriptor::query_count);
   field(rundescriptor, "match_count", &File::RunDescriptor::match_count);

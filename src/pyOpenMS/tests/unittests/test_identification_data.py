@@ -66,10 +66,7 @@ def make_data_with_inference():
     proteins.setHigherScoreBetter(True)
     proteins.setHits([protein])
     result.proteins = proteins
-    identity = ID.QualifiedAccession()
-    identity.database = "db.fasta"
-    identity.accession = "P1"
-    result.qualified_accessions = {"P1": identity}
+    result.qualified_accessions = {"P1": ID.QualifiedAccession(database="db.fasta", accession="P1")}
     input_record = ID.InferenceInput()
     input_record.run_identifier = run.getIdentifier()
     input_record.run_uuid = run.getUuid()
@@ -127,6 +124,26 @@ def test_run_views_edit_the_live_run_and_copies_stay_snapshots():
     owner.clear()
     with pytest.raises(KeyError):
         gone.getNumberOfMatches()
+
+
+def test_run_views_iterate_the_runs_without_copies():
+    data = ID()
+    for name in ("A", "B"):
+        run, _, first, _, _ = make_run(name)
+        data.addRun(run)
+    assert ID().run_views() == []
+    views = data.run_views()
+    assert all(isinstance(view, ID.RunView) for view in views)
+    assert [view.getIdentifier() for view in views] == ["A", "B"]
+    assert [view.getUuid() for view in views] == [run.getUuid() for run in data.getRuns()]
+    assert views == [data.run_view("A"), data.run_view("B")]
+    # Edits through a view reach the dataset.
+    score = views[1].getPrimaryScore()
+    views[1].setScore(first, score, 0.5)
+    assert data.getRun("B").getScore(first, score) == 0.5
+    # The views are not copies: they see later edits of the dataset.
+    data.filterMatches(lambda match: match.representation == "PEPTIDE", ID.InferencePolicy.DISCARD)
+    assert [view.getNumberOfMatches() for view in views] == [1, 1]
 
 
 def test_map_identification_data_view_edits_the_map():
@@ -353,6 +370,105 @@ def test_filter_preserves_inference_provenance_or_explicitly_discards():
     assert result.proteins.getHits()[0].getScore() == 0.99
     data.filterMatches(lambda match: True, ID.InferencePolicy.DISCARD)
     assert data.getInferenceResults() == []
+
+
+def make_two_runs():
+    """Two runs with the same match IDs; the second match scores 0.1 in run A and 0.02 in run B."""
+    data = ID()
+    for name in ("A", "B"):
+        run, _, first, second, score = make_run(name)
+        if name == "B":
+            run.setScore(second, score, 0.02)
+        data.addRun(run)
+    return data, first, second
+
+
+def test_dataset_selects_matches_by_keys_or_run_aware_predicates():
+    data, first, second = make_two_runs()
+    a, b = data.getRun("A").getUuid(), data.getRun("B").getUuid()
+
+    def key(uuid, match):
+        return ID.MatchReference(run_uuid=uuid, match=match)
+
+    # A key names the match of one run: the match with the same ID in the other run is kept only if listed.
+    kept = copy.deepcopy(data)
+    assert kept.retainMatches([key(a, first), key(b, second)], ID.InferencePolicy.PRESERVE) == 2
+    assert kept.getRun("A").findMatch(first) is not None and kept.getRun("A").findMatch(second) is None
+    assert kept.getRun("B").findMatch(first) is None and kept.getRun("B").findMatch(second) is not None
+    erased = copy.deepcopy(data)
+    assert erased.eraseMatches({key(b, second)}, ID.InferencePolicy.PRESERVE) == 1
+    assert [run.getNumberOfMatches() for run in erased.getRuns()] == [2, 1]
+    # A repeated key raises ValueError, an unknown run or match RuntimeError; nothing changes then.
+    with pytest.raises(ValueError, match="more than once"):
+        erased.retainMatches([key(a, first), key(a, first)], ID.InferencePolicy.PRESERVE)
+    with pytest.raises(RuntimeError, match="has no match"):
+        erased.eraseMatches([key(a, first), key(b, second)], ID.InferencePolicy.PRESERVE)
+    with pytest.raises(RuntimeError, match="Unknown run"):
+        erased.retainMatches([key("missing", first)], ID.InferencePolicy.PRESERVE)
+    assert [run.getNumberOfMatches() for run in erased.getRuns()] == [2, 1]
+
+    # A predicate with the run of each match (one live view per run) reads its scores.
+    views = []
+
+    def confident(run, match):
+        views.append(run)
+        return run.getScore(match.getId(), run.getPrimaryScore()) < 0.05
+
+    kept = copy.deepcopy(data)
+    assert kept.filterMatches(confident, ID.InferencePolicy.PRESERVE, with_run=True) == 1
+    assert [run.getNumberOfMatches() for run in kept.getRuns()] == [1, 2]
+    assert [type(view).__name__ for view in views] == ["RunView"] * 4
+    assert len({id(view) for view in views}) == 2 and views[0].getUuid() == a
+    # The runs cannot be edited from the predicate; an exception changes nothing.
+    with pytest.raises(RuntimeError, match="callback"):
+        kept.filterMatches(lambda run, match: run.setScore(match.getId(), run.getPrimaryScore(), 0.5), ID.InferencePolicy.PRESERVE, with_run=True)
+    with pytest.raises(TypeError):
+        kept.filterMatches(confident, ID.InferencePolicy.PRESERVE, True, True)  # with_run is keyword-only
+    assert [run.getNumberOfMatches() for run in kept.getRuns()] == [1, 2]
+    run = kept.getRun("B")
+    assert run.getScore(second, run.getPrimaryScore()) == 0.02
+
+    # Inference results are kept or dropped as with filterMatches().
+    pooled, query, first, second = make_data_with_inference()
+    uuid = pooled.getRun("search").getUuid()
+    assert pooled.retainMatches([key(uuid, first)], ID.InferencePolicy.PRESERVE) == 1
+    assert pooled.getRun("search").getIdentification(query).getSelectedMatch() is None
+    assert len(pooled.getInferenceResults()) == 1
+    assert pooled.eraseMatches([key(uuid, first)], ID.InferencePolicy.DISCARD, keep_empty_queries=True) == 1
+    assert pooled.getInferenceResults() == []
+    assert pooled.getRun("search").getNumberOfIdentifications() == 1
+
+
+def test_dataset_filter_by_keys_keeps_the_listed_matches():
+    pa = pytest.importorskip("pyarrow")
+    pc = pytest.importorskip("pyarrow.compute")
+    data, first, second = make_two_runs()
+    pep = "score_posterior_error_probability"
+    table = data.to_arrow(columns=[pep])
+    # Matches selected by a query engine (here pyarrow.compute); the same as a run-aware predicate.
+    selected = table.filter(pc.less(table[pep], 0.05))
+    subset = copy.deepcopy(data)
+    subset.filter_by_keys(selected, ID.InferencePolicy.DISCARD)
+    expected = copy.deepcopy(data)
+    expected.filterMatches(lambda run, match: run.getScore(match.getId(), run.getPrimaryScore()) < 0.05, ID.InferencePolicy.DISCARD, with_run=True)
+    assert subset == expected
+    assert [run.getNumberOfMatches() for run in subset.getRuns()] == [1, 2]
+    # Unknown and repeated keys raise ValueError; nothing changes then.
+    before = copy.deepcopy(subset)
+    unknown = pa.table({"run_uuid": [data.getRun("A").getUuid()], "match_id": pa.array([second.value], pa.uint64())})
+    with pytest.raises(ValueError, match="has no match"):
+        subset.filter_by_keys(unknown, ID.InferencePolicy.DISCARD)
+    with pytest.raises(ValueError, match="more than once"):
+        subset.filter_by_keys(pa.concat_tables([selected, selected.slice(0, 1)]), ID.InferencePolicy.DISCARD)
+    with pytest.raises(TypeError):
+        subset.filter_by_keys([1, 2], ID.InferencePolicy.DISCARD)
+    assert subset == before
+    # Keys from pandas; empty queries stay with keep_empty_queries.
+    pytest.importorskip("pandas")
+    frame = table.to_pandas()
+    subset.filter_by_keys(frame[frame["run_uuid"] == data.getRun("B").getUuid()].iloc[1:], ID.InferencePolicy.DISCARD, keep_empty_queries=True)
+    assert [run.getNumberOfMatches() for run in subset.getRuns()] == [0, 1]
+    assert [run.getNumberOfIdentifications() for run in subset.getRuns()] == [1, 1]
 
 
 @pytest.mark.parametrize("threads", [1, 4])
@@ -665,6 +781,18 @@ def test_file_handler_loads_and_stores_native_owning_values(tmp_path, log_option
     assert loaded.getRun("search").getMatch(first).representation == "PEPTIDE"
 
 
+def test_file_handler_loads_rna_idxml_as_oligonucleotides(openms_test_data_dir):
+    # NucleicAcidSearchEngine output: an empty peptide sequence, the oligonucleotide in 'label', 'molecule_type' RNA
+    path = str(Path(openms_test_data_dir) / "NucleicAcidSearchEngine_11_out.idXML")
+    data = oms.FileHandler().loadIdentificationData(path)
+    run = data.getRuns()[0]
+    assert run.getMoleculeKind() == ID.MoleculeKind.OLIGONUCLEOTIDE
+    match = run.getSources()[0].identifications[0].getMatches()[0]
+    assert match.representation == "UGAGGUAGUAGGUUGUAUAGU"
+    assert match.encoding == ID.Encoding.NA_SEQUENCE
+    assert run.getScoreDefinition(run.getPrimaryScore()).name == "hyperscore"
+
+
 def test_psm_table_flattens_a_native_bundle(tmp_path):
     pa = pytest.importorskip("pyarrow")
     run, query, first, second, _ = make_run()
@@ -686,7 +814,7 @@ def test_psm_table_flattens_a_native_bundle(tmp_path):
     assert row["spectrum_reference"] == "scan=1"
     assert row["rt"] == 12.5 and row["observed_mz"] == 400.2
     assert row["peptidoform"] == "PEPTIDE" and row["precursor_charge"] == 2
-    assert row["protein_accessions"] == ["P1"]
+    assert row["protein_accessions"] == ["P1"] and row["protein_databases"] == ["db.fasta"]
     assert row["target_decoy"] == "" and row["is_decoy"] is False
     assert row["score_type"] == "posterior error probability" and row["higher_score_better"] is False
     assert row["score"] == 0.01 and row["score_posterior_error_probability"] == 0.01
@@ -700,6 +828,61 @@ def test_psm_table_flattens_a_native_bundle(tmp_path):
     (legacy / "psms.parquet").write_bytes(b"PAR1")
     with pytest.raises(ValueError, match="OpenMS 3.6"):
         File.psm_table(str(legacy))
+
+
+def test_psm_table_resolves_databases_per_run(tmp_path):
+    pytest.importorskip("pyarrow")
+    # The database of a sequence evidence is an index into the databases of its run. Both runs list the same two
+    # databases in a different order, and each match has the same accession from both.
+    data = ID()
+    for name, paths in (("A", ["a.fasta", "b.fasta"]), ("B", ["b.fasta", "a.fasta"])):
+        run = data.addRun(name)
+        run.setPrimaryScore(run.addScore(ID.ScoreDefinition(name="pep", higher_better=False)))
+        source = run.addSource(ID.SourceFile(path="sample.mzML"))
+        databases = {path: run.addDatabase(ID.Database(path=path)) for path in paths}
+        query = run.addIdentification(source, ID.Observation(data_id="scan=1"))
+        evidence = [ID.SequenceEvidence(database=databases[path], accession="P1") for path in ("a.fasta", "b.fasta")]
+        run.addMatch(query, ID.MatchData(representation="PEPTIDE", charge=2, sequence_evidence=evidence), [0.01])
+    path = str(tmp_path / "search.idparquet")
+    File.store(path, data)
+    descriptors = File.inspect(path)
+    assert [[database.path for database in descriptor.databases] for descriptor in descriptors] == [
+        ["a.fasta", "b.fasta"], ["b.fasta", "a.fasta"]]
+    assert descriptors[0].databases[0] == ID.Database(path="a.fasta")
+    rows = File.psm_table(path).to_pylist()
+    assert [row["run_identifier"] for row in rows] == ["A", "B"]
+    for row in rows:
+        assert row["protein_accessions"] == ["P1", "P1"]
+        assert row["protein_databases"] == ["a.fasta", "b.fasta"]
+    only = File.psm_table(path, runs=["B"]).to_pylist()
+    assert [row["protein_databases"] for row in only] == [["a.fasta", "b.fasta"]]
+
+
+def test_psm_table_reads_the_score_schema_of_the_bundle(tmp_path):
+    pytest.importorskip("pyarrow")
+    # The manifest declares the score schema once; a scoreless catalog does not declare it.
+    data = ID()
+    search = data.addRun("search")
+    search.setPrimaryScore(search.addScore(ID.ScoreDefinition(name="pep", higher_better=False)))
+    query = search.addIdentification(search.addSource(ID.SourceFile(path="sample.mzML")), ID.Observation(data_id="scan=1"))
+    search.addMatch(query, ID.MatchData(representation="PEPTIDE", charge=2), [0.01])
+    catalog = data.addRun("catalog")
+    catalog.setSettings(ID.RunSettings(metadata={"identification:catalog": "true"}))
+    entry = catalog.addIdentification(catalog.addSource(ID.SourceFile(path="db.fasta")), ID.Observation(data_id="P1"))
+    catalog.addMatch(entry, ID.MatchData(representation="EDITPEP"))
+    path = tmp_path / "search.idparquet"
+    File.store(str(path), data)
+    manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+    assert [score["column"] for score in manifest["scores"]] == ["score_pep"]
+    assert manifest["scores"][0]["definition"]["name"] == "pep"
+    assert manifest["primary_score"] == 0
+    assert [run["scored"] for run in manifest["runs"]] == [True, False]
+    assert [descriptor.score_columns for descriptor in File.inspect(str(path))] == [["score_pep"], []]
+    rows = File.psm_table(str(path)).to_pylist()
+    assert [row["score"] for row in rows] == [0.01, None]
+    assert [row["score_type"] for row in rows] == ["pep", "pep"]
+    only = File.psm_table(str(path), runs=["catalog"]).to_pylist()
+    assert only[0]["score"] is None and only[0]["score_type"] is None and only[0]["score_pep"] is None
 
 
 def test_matches_as_arrow_table_and_patches():
@@ -719,6 +902,20 @@ def test_matches_as_arrow_table_and_patches():
     assert scores.column_names == ["match_id", "query_id", pep, "run_uuid"]
     with pytest.raises(KeyError):
         data.to_arrow(columns=["unknown"])
+    # Only the selected columns are built: those of the full table, in its order, with the same values. Without
+    # metadata columns, the schema metadata describes no metadata.
+    typed = [name for name in table.column_names if name.startswith("meta_")]
+    assert typed == ["meta_annotation"]
+    for columns in ([], [pep, "charge", "representation"], ["sequence_evidence", "peak_annotations"], ["metadata"], typed):
+        projected = data.to_arrow(columns=columns)
+        wanted = set(columns) | {"match_id", "query_id", "run_uuid"}
+        assert projected.column_names == [name for name in table.column_names if name in wanted]
+        for name in projected.column_names:
+            assert projected[name].equals(table[name])
+        described = any(name.startswith("meta") for name in columns)
+        for key in (b"openms:metadata_columns", b"openms:metadata_descriptors"):
+            assert projected.schema.metadata[key] == (table.schema.metadata[key] if described else b"[]")
+        assert projected.schema.metadata[b"openms:score_definitions"] == table.schema.metadata[b"openms:score_definitions"]
 
     # Rescoring: a new score for every run, filled from a pandas frame (filtered, so its index is no range).
     pd = pytest.importorskip("pandas")
@@ -752,6 +949,17 @@ def test_matches_as_arrow_table_and_patches():
     assert data.apply_patch(pa.RecordBatchReader.from_batches(decoys.schema, decoys.to_batches(max_chunksize=1)))["rows"] == 4
     assert data.to_arrow()["target_decoy"].to_pylist() == [2, 1, 1, 1]
     assert data.to_arrow()[pep].to_pylist() == table[pep].to_pylist()  # scores stay
+
+    # A stream is applied batch by batch: an invalid value in the last batch, or a key repeated in a later batch,
+    # changes nothing.
+    before = copy.deepcopy(data)
+    invalid = pa.table({"run_uuid": table["run_uuid"], "match_id": table["match_id"], pep: [0.5, 0.5, 0.5, float("inf")]})
+    with pytest.raises(ValueError, match="not finite"):
+        data.apply_patch(pa.RecordBatchReader.from_batches(invalid.schema, invalid.to_batches(max_chunksize=1)))
+    repeated = pa.concat_tables([invalid.slice(0, 2), invalid.slice(0, 1)])
+    with pytest.raises(ValueError, match="more than once"):
+        data.apply_patch(pa.RecordBatchReader.from_batches(repeated.schema, repeated.to_batches(max_chunksize=1)))
+    assert data == before
 
 
 def test_dataset_ordered_score_contract():
@@ -802,9 +1010,7 @@ def test_merge_preserves_stable_links_with_repeated_display_names():
     data.merge(other)
     assert len(data.getRuns()) == 2
     assert data.findRunByUuid(second.getUuid()).getIdentifier() == "search#2"
-    reference = ID.MatchReference()
-    reference.run_uuid = first.getUuid()
-    reference.match = match
+    reference = ID.MatchReference(run_uuid=first.getUuid(), match=match)
     assert data.findRunByUuid(reference.run_uuid).getMatch(reference.match).representation == "PEPTIDE"
     assert first.getIdentificationForMatch(match).getId() == query
     assert oms.IdentificationDataAdapter.QueryReference is ID.QueryReference
@@ -821,18 +1027,27 @@ def test_identity_handles_are_hashable_value_keys():
     assert hash(ID.MatchId(first.value)) == hash(first)
     scores = {first: 0.01, second: 0.1}
     assert scores[ID.MatchId(first.value)] == 0.01
-    reference = ID.MatchReference()
-    reference.run_uuid = run.getUuid()
-    reference.match = first
-    same = ID.MatchReference()
-    same.run_uuid = run.getUuid()
-    same.match = ID.MatchId(first.value)
+    reference = ID.MatchReference(run_uuid=run.getUuid(), match=first)
+    same = ID.MatchReference(run_uuid=run.getUuid(), match=ID.MatchId(first.value))
     assert reference == same and hash(reference) == hash(same)
     assert len({reference, same}) == 1
-    query_reference = ID.QueryReference()
-    query_reference.run_uuid = run.getUuid()
-    query_reference.query = query
+    query_reference = ID.QueryReference(run_uuid=run.getUuid(), query=query)
     assert query_reference in {query_reference}
+    # The fields of a key are read-only: a key changed after insertion would no longer be found. Keys are built with
+    # keywords, and an equal, freshly built key finds the entry.
+    keys = [(ID.QueryReference, dict(run_uuid=run.getUuid(), query=query)),
+            (ID.MatchReference, dict(run_uuid=run.getUuid(), match=first)),
+            (ID.MoleculeIdentity, dict(encoding=ID.Encoding.SMILES, representation="CCO")),
+            (ID.QualifiedAccession, dict(database="uniprot.fasta", accession="P02769"))]
+    for cls, fields in keys:
+        entries = {cls(**fields): "value"}
+        assert entries[cls(**fields)] == "value"
+        key = next(iter(entries))
+        for name, value in fields.items():
+            assert getattr(key, name) == value
+            with pytest.raises(AttributeError):
+                setattr(key, name, value)
+        assert entries[cls(**fields)] == "value"
 
 
 def test_predicates_use_python_truthiness():

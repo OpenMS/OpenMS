@@ -272,6 +272,21 @@ START_SECTION((void fillLogDensities(std::vector<double>& x_scores,std::vector<d
 NOT_TESTABLE
 //tested in fit
 END_SECTION
+START_SECTION((void fillLogDensitiesGumbel(const std::vector<double>& x_scores, std::vector<double>& incorrect_density, std::vector<double>& correct_density)))
+{
+  // both outputs are resized to the number of scores, also if only one of them already has the right size
+  PosteriorErrorProbabilityModel model;
+  const std::vector<double> x_scores = {1.0, 2.0, 3.0};
+  std::vector<double> incorrect(3, 0.0), correct(1, 0.0);
+  model.fillLogDensitiesGumbel(x_scores, incorrect, correct);
+  TEST_EQUAL(incorrect.size(), 3)
+  TEST_EQUAL(correct.size(), 3)
+  std::vector<double> incorrect2(5, 0.0), correct2(7, 0.0);
+  model.fillLogDensitiesGumbel(x_scores, incorrect2, correct2);
+  TEST_EQUAL(incorrect2.size(), 3)
+  TEST_EQUAL(correct2.size(), 3)
+}
+END_SECTION
 START_SECTION((double computeLogLikelihood(std::vector<double>& incorrect_density, std::vector<double>& correct_density)))
 NOT_TESTABLE
 //tested in fit

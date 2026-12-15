@@ -13,13 +13,12 @@
 #include <OpenMS/ANALYSIS/OPENSWATH/MRMFeatureFinderScoring.h>
 #include <OpenMS/CONCEPT/ProgressLogger.h>
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
+#include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
-#include <OpenMS/FEATUREFINDER/FeatureFinderAlgorithmPickedHelperStructs.h>
 #include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 
 #include <vector>
-#include <fstream>
 #include <map>
 #include <optional>
 
@@ -173,9 +172,6 @@ public:
 
 protected:
 
-  typedef FeatureFinderAlgorithmPickedHelperStructs::MassTrace MassTrace;
-  typedef FeatureFinderAlgorithmPickedHelperStructs::MassTraces MassTraces;
-
   /**
     @brief An identification to quantify: the best match of an identification of the input, or a pseudo identification
     (of a seed or an offset peptide, see addSeeds_() and addOffsetPeptides_()) without a match
@@ -277,48 +273,10 @@ protected:
     double max = -1.0;    ///< Maximum IM value (upper bound of IM distribution)
   };
 
-  /// predicate for filtering features by overall quality:
-  struct FeatureFilterQuality
-  {
-    bool operator()(const Feature& feature)
-    {
-      return feature.getOverallQuality() == 0.0;
-    }
-  } feature_filter_quality_;
-
-  /// comparison functor for (unassigned) identifications: by sequence, charge and RT
-  struct PeptideCompare
-  {
-    bool operator()(const IDEntry& p1, const IDEntry& p2) const
-    {
-      const std::string seq1 = p1.sequence.toString();
-      const std::string seq2 = p2.sequence.toString();
-      if (seq1 == seq2)
-      {
-        if (p1.charge == p2.charge)
-        {
-          return p1.rt < p2.rt;
-        }
-        return p1.charge < p2.charge;
-      }
-      return seq1 < seq2;
-    }
-  } peptide_compare_;
-
-  /// comparison functor for features
-  struct FeatureCompare
-  {
-    bool operator()(const Feature& f1, const Feature& f2)
-    {
-      const std::string ref1 = StringUtils::toStr(f1.getMetaValue("PeptideRef"));
-      const std::string ref2 = StringUtils::toStr(f2.getMetaValue("PeptideRef"));
-      if (ref1 == ref2)
-      {
-        return f1.getRT() < f2.getRT();
-      }
-      return ref1 < ref2;
-    }
-  } feature_compare_;
+  /// Sort @p features by peptide reference and RT, with @p feature_ids (the identifications assigned to them) if given
+  static void sortFeatures_(FeatureMap& features, std::vector<std::vector<Size>>* feature_ids = nullptr);
+  /// Sort the @p unassigned identifications (indices in entries_) by sequence, charge and RT
+  void sortUnassigned_(std::vector<Size>& unassigned) const;
 
   PeakMap ms_data_; ///< input LC-MS data
   PeakMap chrom_data_; ///< accumulated chromatograms (XICs)
@@ -334,7 +292,7 @@ protected:
   /// identifications that addPeptideToMap_() ignores (decoys, matches below the score cutoff): unassigned in the output
   std::vector<Size> unassignedIDs_;
 
-  const double seed_rt_window_ = 60.0; ///< extraction window used for seeds (smaller than rt_window_ as we know the exact apex positions)
+  static constexpr double seed_rt_window_ = 60.0; ///< extraction window used for seeds (smaller than rt_window_ as we know the exact apex positions)
 
   std::map<std::string, double> isotope_probs_; ///< isotope probabilities of transitions
   /**
@@ -345,15 +303,6 @@ protected:
    * to add IM_median, IM_min, and IM_max meta-values to features.
    */
   std::map<std::string, IMStats> im_stats_;
-
-  /**
-   * @brief Global ion mobility statistics from all peptide identifications
-   *
-   * Calculated from peptide identifications BEFORE seeds are added (ensuring we only
-   * learn from real IDs with IM annotation). Provides context for the typical IM range
-   * in the dataset.
-   */
-  IMStats global_im_stats_;
 
   MRMFeatureFinderScoring feat_finder_; ///< OpenSWATH feature finder
 
@@ -390,15 +339,16 @@ protected:
    *
    * @see IMStats for details on the returned structure
    */
-  IMStats getRTRegionIMStats_(const RTRegion& r);
+  IMStats getRTRegionIMStats_(const RTRegion& r) const;
 
   /**
-   * @brief Calculate global IM statistics from MS data and peptide identifications
+   * @brief Log global IM statistics from MS data and peptide identifications
    *
    * Uses MSExperiment::getMinMobility()/getMaxMobility() to get the full IM range
    * from raw data (min/max), and calculates median from peptide identifications
    * for robust central tendency. Must be called BEFORE addSeeds_() to ensure
-   * global statistics are based only on identified peptides.
+   * global statistics are based only on identified peptides. Also updates the
+   * ranges of the MS data.
    *
    * Seeds may or may not have IM annotation depending on the feature finder.
    * Seeds with IM annotation use their own IM value; seeds without IM are
@@ -488,48 +438,9 @@ protected:
   // quant. decoys
   Size addOffsetPeptides_(double offset);
 
-  /// Chunks an iterator range (allowing advance and distance) into batches of size batch_size.
-  /// Last batch might be smaller.
-  template <typename It>
-  std::vector<std::pair<It,It>>
-  chunk_(It range_from, It range_to, const std::ptrdiff_t batch_size)
-  {
-    /* Aliases, to make the rest of the code more readable. */
-    using std::vector;
-    using std::pair;
-    using std::make_pair;
-    using std::distance;
-    using diff_t = std::ptrdiff_t;
-
-    /* Total item number and batch_size size. */
-    const diff_t total {distance(range_from, range_to)};
-    const diff_t num {total / batch_size};
-
-    vector<pair<It,It>> chunks(num);
-
-    It batch_end {range_from};
-
-    /* Use the 'generate' algorithm to create batches. */
-    std::generate(begin(chunks), end(chunks), [&batch_end, batch_size]()
-    {
-      It batch_start {batch_end };
-
-      std::advance(batch_end, batch_size);
-      return make_pair(batch_start, batch_end);
-    });
-
-    /* The last batch_size's end must always be 'range_to'. */
-    if (chunks.empty())
-    {
-      chunks.emplace_back(range_from, range_to);
-    }
-    else
-    {
-      chunks.back().second = range_to;
-    }
-
-    return chunks;
-  }
-}; // namespace OpenMS
+  /// A pseudo identification of a seed or an offset peptide, marked by its "SeedFeatureID" (and "OffsetPeptide" for an
+  /// offset peptide), in the run for pseudo identifications
+  IDEntry makePseudoEntry_(Int charge, double rt, double mz, const std::string& seed_id, bool offset_peptide) const;
+};
 } // namespace OpenMS
  

@@ -787,4 +787,42 @@ START_SECTION([EXTRA] the sources of a run are the files of its legacy run)
 }
 END_SECTION
 
+START_SECTION(([EXTRA] strict export rejects source identifiers and database metadata, which legacy runs cannot hold))
+{
+  // A run with one file and one database, which a legacy run can hold
+  const auto make = [](const ID::SourceFile& file, const ID::Database& database) {
+    ID data;
+    auto& run = data.addRun("search");
+    run.setPrimaryScore(run.addScore({"PEP", "", false}));
+    run.addDatabase(database);
+    ID::MatchData match;
+    match.representation = "PEPTIDE";
+    run.addMatch(run.addIdentification(run.addSource(file), {}), match, {0.1});
+    return data;
+  };
+  ID::SourceFile file;
+  file.path = "a.mzML";
+  ID::Database database;
+  database.path = "database.fasta";
+  database.version = "2024_01";
+  const auto plain = Adapter::toLegacy(make(file, database));
+  TEST_TRUE(plain.losses.empty())
+  ABORT_IF(plain.proteins.size() != 1)
+  TEST_EQUAL(plain.proteins[0].getSearchParameters().db_version, "2024_01")
+  Adapter::ExportOptions allow;
+  allow.loss_policy = Adapter::LossPolicy::ALLOW;
+  TEST_TRUE(Adapter::toLegacy(make(file, database), allow).losses.empty())
+
+  auto identified = file;
+  identified.identifier = "spectra-1";
+  TEST_EXCEPTION(Exception::InvalidParameter, Adapter::toLegacy(make(identified, database)))
+  TEST_TRUE(Adapter::toLegacy(make(identified, database), allow).losses == std::vector<std::string> {"Legacy export cannot retain source identifiers: search"})
+
+  auto annotated = database;
+  annotated.setMetaValue("release date", "2024-02-07");
+  TEST_EXCEPTION(Exception::InvalidParameter, Adapter::toLegacy(make(file, annotated)))
+  TEST_TRUE(Adapter::toLegacy(make(file, annotated), allow).losses == std::vector<std::string> {"Legacy export cannot retain database metadata: search"})
+}
+END_SECTION
+
 END_TEST

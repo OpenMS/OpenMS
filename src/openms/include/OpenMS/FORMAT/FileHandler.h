@@ -414,7 +414,7 @@ public:
     /**
       @brief Load owning identifications, dispatching native bundles by their manifest.
 
-      Established identification formats are imported through the strict owning adapter.
+      Established identification formats are imported with IdentificationDataConverter::importIDs() (also RNA and compound idXML).
       The destination is replaced only after successful loading and conversion.
       @param[in] filename Input file or native directory.
       @param[out] data Owning identification collection.
@@ -426,8 +426,8 @@ public:
     /**
       @brief Stores proteins and peptides into an Identification File
 
-      IDPARQUET imports the identifications with IdentificationDataAdapter::fromLegacy(), which keeps
-      their values and order, and writes a native bundle like the IdentificationData overload.
+      IDPARQUET imports the identifications with IdentificationDataConverter::importIDs() (peptides with IdentificationDataAdapter::fromLegacy(),
+      which keeps their values and order; also RNA and compound idXML) and writes a native bundle like the IdentificationData overload.
       @param[in] filename the file name of the file to write to.
       @param[in] additional_proteins The proteinIdentification vector to load the data from.
       @param[in] additional_peptides The peptideIdentification vector to load the data from.

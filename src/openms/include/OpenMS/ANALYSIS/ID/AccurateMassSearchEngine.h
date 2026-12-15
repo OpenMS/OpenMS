@@ -368,6 +368,9 @@ public:
     /// input map is not const, since it will get annotated with results
     void run(FeatureMap&, MzTab&) const;
 
+    /// main method of AccurateMassSearchEngine for the ID format: annotates the map with the results as identification
+    /// data (FeatureMap::getIdentificationData()), which a featureXML store converts into peptide identifications
+    /// @note Call init() before calling run!
     void run(FeatureMap&, MzTabM&) const;
 
     /// main method of AccurateMassSearchEngine

@@ -10,6 +10,7 @@
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
 #include <algorithm>
 #include <filesystem>
+#include <tuple>
 
 using namespace OpenMS;
 using ID = IdentificationData;
@@ -18,7 +19,8 @@ using Adapter = IdentificationDataAdapter;
 
 namespace
 {
-void addRun(ID& data, const std::string& name, const std::string& database, bool pep, const std::string& file = "")
+void addRun(ID& data, const std::string& name, const std::string& database, bool pep, const std::string& file = "",
+            const std::string& version = "")
 {
   auto& run = data.addRun(name);
   ID::RunSettings settings;
@@ -26,6 +28,7 @@ void addRun(ID& data, const std::string& name, const std::string& database, bool
   run.setSettings(settings);
   ID::Database search_database;
   search_database.path = database;
+  search_database.version = version;
   const auto database_id = run.addDatabase(search_database);
   ID::ScoreDefinition definition;
   definition.name = pep ? "PEP" : "Posterior Probability";
@@ -285,6 +288,28 @@ START_SECTION([EXTRA] legacy export never attaches a run to the search settings 
   addRun(unnamed, "B", "db.fasta", true);
   unnamed.addInferenceResult(Inference::infer(unnamed, inputs(unnamed), "pooled"));
   TEST_EXCEPTION(Exception::InvalidParameter, Adapter::toLegacy(unnamed))
+}
+END_SECTION
+
+START_SECTION([EXTRA] runs that name different versions of a database are not pooled)
+{
+  // {version of run A, version of run B, whether inference pools them}
+  const std::vector<std::tuple<std::string, std::string, bool>> cases {
+    {"2023_01", "2024_01", false}, {"2024_01", "2024_01", true}, {"", "2024_01", true}, {"2024_01", "", true}};
+  for (const auto& [version_a, version_b, pooled] : cases)
+  {
+    ID data;
+    addRun(data, "A", "uniprot.fasta", true, "a.mzML", version_a);
+    addRun(data, "B", "uniprot.fasta", true, "b.mzML", version_b);
+    if (! pooled)
+    {
+      TEST_EXCEPTION(Exception::InvalidParameter, Inference::infer(data, inputs(data), "pooled"))
+      continue;
+    }
+    const auto result = Inference::infer(data, inputs(data), "pooled");
+    TEST_EQUAL(result.proteins.getHits().size(), 1)
+    TEST_EQUAL(result.inputs.size(), 2)
+  }
 }
 END_SECTION
 

@@ -31,11 +31,14 @@ namespace OpenMS
   matches of a run follow their queries. The schema metadata describes the table: "openms:score_definitions",
   "openms:metadata_columns" (the descriptors of the meta_ columns) and "openms:metadata_descriptors" (those
   that the metadata column refers to by index; JSON, as in the manifest of a bundle), "openms:primary_score"
-  (index or null) and "openms:revisions" (JSON object: run UUID -> Run::getRevision()).
+  (index or null) and "openms:revisions" (JSON object: run UUID -> Run::getRevision()). A projection
+  (IdentificationDataFile::Projection) selects columns; only those are built. Without the metadata column, the table
+  has no meta_ columns, and "openms:metadata_columns" and "openms:metadata_descriptors" are empty lists.
 
   applyPatch() edits matches from a table keyed by run_uuid and match_id: score columns (named as in
-  matchTable(); null removes a supplementary value) and target_decoy. Every key and value is checked first;
-  then all edits are applied, or none (the patched runs are edited as copies and swapped in). A patch can add
+  matchTable(); null removes a supplementary value) and target_decoy. The patch is read batch by batch (a table chunk
+  by chunk): the keys and values of each row are checked, and its edits are made in a copy of its run. The copies are
+  swapped in after the last batch, so all edits are applied, or none (also if a later batch is invalid). A patch can add
   score definitions (PatchOptions::add_scores) to fill new columns, e.g. after rescoring, and can require the
   revisions of the runs it was computed from (PatchOptions::expected_revisions; not checked by default, since
   tables rebuilt elsewhere, e.g. by pandas or polars, lose the schema metadata of matchTable()).
@@ -46,7 +49,7 @@ namespace OpenMS
 
   matchStream() reads the same table from a native bundle without loading it, as a stream of record batches, and
   filter() writes the subset of a bundle with the matches of a table of keys (e.g. matches selected from that stream
-  by a query engine such as DuckDB or polars).
+  by a query engine such as DuckDB or polars), or keeps those matches of an in-memory dataset.
   @ingroup FileIO
 */
 class OPENMS_DLLAPI IdentificationDataArrow
@@ -69,8 +72,13 @@ public:
 
   /// One row per match, with the columns of matches.parquet (see the class description).
   static std::shared_ptr<arrow::Table> matchTable(const IdentificationData& data);
-  /// Only the columns of @p projection (the key columns match_id, query_id and run_uuid always).
+  /// Only the columns of @p projection (the key columns match_id, query_id and run_uuid always), in the order of the
+  /// full table; the other columns are not built.
+  /// @throw Exception::InvalidValue for a score ID of the projection that is not in the score schema
   static std::shared_ptr<arrow::Table> matchTable(const IdentificationData& data, const IdentificationDataFile::Projection& projection);
+  /// The names of the score columns of matchTable() and of patches (e.g. score_q_value), in the order of
+  /// IdentificationData::getScoreDefinitions(); the score ID of a projection is the index of its column here.
+  static std::vector<std::string> scoreColumns(const IdentificationData& data);
 
   /**
     @brief The matches of a native bundle (IdentificationDataFile) as a stream of record batches, read batch by batch.
@@ -79,7 +87,9 @@ public:
     of ScanOptions::runs (every run if empty) in stored order, at most ScanOptions::buffering.batch_rows rows each (fewer
     for large rows, see IdentificationDataFile::Options::batch_bytes). The schema metadata is that of matchTable(), but
     without "openms:revisions" (stored runs have no revision); "openms:metadata_descriptors" lists the descriptors of the
-    selected runs. The dictionary of run_uuid lists the UUIDs of the selected runs.
+    selected runs. If the projection leaves out the metadata column (the only column that refers to them),
+    "openms:metadata_descriptors" and "openms:metadata_columns" are empty lists, as for matchTable(). The
+    dictionary of run_uuid lists the UUIDs of the selected runs.
 
     The manifest is checked first. The tables are checked as they are read: their schema, the run that owns the rows,
     the match and query IDs (unique match IDs with ScanOptions::validate_unique_ids) and the primary score. Unlike
@@ -119,12 +129,24 @@ public:
   /// @throw Exception::ConversionError if the stream is already consumed or cannot be read
   static void filter(const std::string& input, const std::string& output, ::ArrowArrayStream* keys,
                      IdentificationData::InferencePolicy inference_policy, bool keep_empty_queries, const IdentificationDataFile::Options& options);
+  /// Keeps the matches of an in-memory dataset that are listed in @p keys (as above) and removes the others, like
+  /// IdentificationData::retainMatches(). @throw Exception::InvalidParameter if a key names an unknown run or match, or
+  /// appears more than once; nothing changes then.
+  static void filter(IdentificationData& data, const arrow::Table& keys, IdentificationData::InferencePolicy inference_policy,
+                     bool keep_empty_queries = false);
+  static void filter(IdentificationData& data, arrow::RecordBatchReader& keys, IdentificationData::InferencePolicy inference_policy,
+                     bool keep_empty_queries = false);
+  /// The same for an Arrow C stream, which is consumed (not its storage), also when the keys are rejected.
+  /// @throw Exception::ConversionError if the stream is already consumed or cannot be read
+  static void filter(IdentificationData& data, ::ArrowArrayStream* keys, IdentificationData::InferencePolicy inference_policy,
+                     bool keep_empty_queries = false);
 
   /// @throw Exception::InvalidParameter for an invalid patch (unknown column, run, match or a repeated key; a value
   /// that is not finite; a missing primary score; a target_decoy out of range; a changed revision). Nothing changes then.
   static PatchResult applyPatch(IdentificationData& data, const arrow::Table& patch);
   static PatchResult applyPatch(IdentificationData& data, const arrow::Table& patch, const PatchOptions& options);
-  /// The same for a stream of record batches (e.g. from the Arrow C stream interface); the batches are read first.
+  /// The same for a stream of record batches (e.g. from the Arrow C stream interface), read batch by batch: only the
+  /// current batch of the patch is held. Keys are unique across batches.
   static PatchResult applyPatch(IdentificationData& data, arrow::RecordBatchReader& patch, const PatchOptions& options);
   /// The same for an Arrow C stream (e.g. from another Arrow runtime such as pyarrow, pandas or polars). The stream is
   /// consumed (not its storage), also when the patch is rejected.

@@ -473,11 +473,19 @@ public:
     */
     void sortMatches(const std::function<bool(const Match&, const Match&)>& before);
     /**
+      @brief The match of @p query with the best value of @p score, or nullptr if none has a value
+
+      Of equally good matches, the first in value order (molecule encoding and representation, charge, adduct), so the
+      choice does not depend on the order of the matches and prefers neither targets nor decoys. Everything that picks
+      one best match per identification uses this choice (retainBest() without ties, FDR on best matches, alignment).
+      @throw Exception::InvalidValue for a foreign score handle, or an identification that is not of this state of the run
+    */
+    const Match* getBestMatch(const Identification& query, ScoreId score) const;
+    /**
       @brief Keep the matches with the best value of @p score per identification
 
-      Matches without a value of @p score are removed. Without @p keep_ties, one of equally good matches stays: the first
-      in value order (molecule encoding and representation, charge, adduct), so the choice does not depend on the order
-      of the matches and prefers neither targets nor decoys.
+      Matches without a value of @p score are removed. Without @p keep_ties, one of equally good matches stays: the one
+      that getBestMatch() selects.
       @return The number of removed matches
     */
     Size retainBest(ScoreId score, bool keep_ties = true, bool keep_empty_queries = false);
@@ -507,8 +515,8 @@ public:
     { return next_query_id_; }
     UInt64 getNextMatchId() const
     { return next_match_id_; }
-    /// Counts the edits of the run (in this process; not persistent): equal revisions of a run mean equal values.
-    /// Copies keep the revision of their original.
+    /// An opaque token of the state of the run (in this process; not persistent): every edit gives the run a new, larger revision
+    /// from a process-wide counter, so equal revisions of a run and its copies mean equal values. Exact copies keep the revision.
     UInt64 getRevision() const
     { return revision_; }
     /// Build the lazy ID lookup indexes up front (const lookups otherwise build them on first use); mutations require exclusive access.
@@ -589,7 +597,8 @@ public:
     const Identification* query = nullptr;
     /// In the order of the identification's matches
     std::vector<const Match*> matches;
-    /// The match with the best primary score (the first of equal ones; matches without a value are skipped), or nullptr
+    /// The match with the best primary score (of equal ones, the first in value order, as Run::getBestMatch() chooses;
+    /// matches without a value are skipped), or nullptr
     const Match* getBestMatch() const;
   };
 
@@ -660,6 +669,14 @@ public:
   */
   std::vector<QueryMatches> getUnlinked(const std::set<QueryReference>& queries, const std::set<MatchReference>& matches) const;
   bool operator==(const IdentificationData& other) const;
+  /**
+    @brief Keep the matches for which @p keep returns true, in every run; all runs change, or none
+
+    @p keep is called for every match first, with the runs of this dataset, which cannot be edited meanwhile: an
+    exception changes nothing. Queries keep their selected match only if it is kept; queries without kept matches are
+    removed unless @p keep_empty_queries. Inference results are kept or dropped as @p policy says.
+    @return The number of removed matches
+  */
   Size filterMatches(const std::function<bool(const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries = false);
   /**
     @brief Erase the matches for which @p remove returns true from every run; their identifications stay, also without matches
@@ -673,6 +690,18 @@ public:
     @return The erased identifications and matches, to remove links to them (see FeatureMap::eraseIdentifications())
   */
   std::pair<std::set<QueryReference>, std::set<MatchReference>> eraseIdentifications(const std::function<bool(const Run&, const Identification&)>& remove);
+  /// The same with the run of each match, e.g. for run.getUuid() (match IDs repeat between runs) or
+  /// run.getScore(match.getId(), *run.getPrimaryScore()).
+  Size filterMatches(const std::function<bool(const Run&, const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries = false);
+  /**
+    @brief Keep the matches with the given keys (run UUID and match ID) and remove the others, like filterMatches()
+
+    @throw Exception::InvalidValue if a key names an unknown run or match (rejected, as by IdentificationDataArrow::filter());
+    nothing changes then
+  */
+  Size retainMatches(const std::set<MatchReference>& keys, InferencePolicy policy, bool keep_empty_queries = false);
+  /// Remove the matches with the given keys, like retainMatches().
+  Size eraseMatches(const std::set<MatchReference>& keys, InferencePolicy policy, bool keep_empty_queries = false);
   /** Dataset-wide ordered PSM score contract.
       Configured runs have identical complete ScoreDefinitions in identical column
       order and select the same primary column. Primary values are required;
@@ -712,5 +741,11 @@ private:
   /// Whether two runs have identifications with the same ID (combined datasets, e.g. linked maps); export then orders
   /// identifications by run, then ID
   bool sharesQueryIds_() const;
+  /// addRun() for each of @p runs, in time linear in the number of runs (addRun() compares a run with every run of
+  /// the dataset); checks everything before it appends. IdentificationDataFile::load() reads bundles with it.
+  void addRuns_(std::vector<Run>&& runs);
+  friend class IdentificationDataFile;
+  /// retainMatches() (@p retain) or eraseMatches()
+  Size selectMatches_(const std::set<MatchReference>& keys, bool retain, InferencePolicy policy, bool keep_empty_queries);
 };
 } // namespace OpenMS

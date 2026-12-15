@@ -51,6 +51,9 @@ public:
     /**
     @brief Stores a consensus map to file
 
+    consensusXML holds peptide and protein identifications: the identification data of the map is written converted
+    (IdentificationDataConverter::exportMapIdentifications()).
+
     @exception Exception::UnableToCreateFile is thrown if the file name is not writable
     @exception Exception::IllegalArgument is thrown if the consensus map is not valid
     @exception Exception::MissingInformation is thrown if source files are missing/duplicated or map-IDs are referencing non-existing maps

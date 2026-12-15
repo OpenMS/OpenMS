@@ -3622,7 +3622,7 @@ Compute the logOccupancyProb score, similar to the match_odds, a score based on 
     // IsobaricNormalizer
     // -----------------------------------------------------------------------
     nb::class_<OpenMS::IsobaricNormalizer>(m, "IsobaricNormalizer", "OpenMS class IsobaricNormalizer")
-        // The quantitation method is stored by reference (IsobaricNormalizer.h:48), so the new
+        // The quantitation method is stored by reference (IsobaricNormalizer::quant_meth_), so the new
         // object has to keep it alive. Copying is not exposed: a C++ copy would duplicate the
         // raw pointer without carrying this keep-alive edge along, and would dangle.
         .def(nb::init<const OpenMS::ItraqFourPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())

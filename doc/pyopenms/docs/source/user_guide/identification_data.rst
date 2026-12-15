@@ -268,7 +268,8 @@ field of a score definition. Records compare by value (``==``) and print their f
 records are unhashable; IDs (``QueryId``, ``MatchId``, ``ScoreId``, ``SourceId``, ``DatabaseId``),
 references (``QueryReference``, ``MatchReference``), ``MoleculeIdentity`` and ``QualifiedAccession``
 (an accession with the path of its database, comparable across runs: ``run.qualify(database, accession)``)
-hash by value and serve as dict keys and set members. A ``Match`` read from a run also compares its ID and
+hash by value and serve as dict keys and set members. Their fields are read-only, so a key cannot change
+after it was hashed; construct a new key instead. A ``Match`` read from a run also compares its ID and
 scores, not just its payload::
 
     observation = ID.Observation(data_id="scan=1", rt=12.5, metadata={"FWHM": 3.5})
@@ -279,10 +280,11 @@ scores, not just its payload::
 Method names follow the C++ API (``getRun``, ``addMatch``, ``retainBest``). Getters such as
 ``getRun`` and ``getRuns`` return independent copies (snapshots). To edit a run of a dataset,
 use ``run_view``: its methods act on the run inside the dataset, so there is nothing to write
-back. ``addRun`` returns such a view as well::
+back. ``addRun`` returns such a view as well, and ``run_views()`` gives views of all runs, in
+order, without copying them::
 
     data = oms.FileHandler().loadIdentificationData("search.idXML")
-    run = data.run_view(data.getRuns()[0].getIdentifier())
+    run = data.run_views()[0]
     run.retainBest(run.getPrimaryScore())
     oms.IdentificationDataFile.store("reduced.idparquet", data)
 
@@ -344,6 +346,16 @@ their definitions (``score_pep``, ``score_q_value``); ``inspect`` lists them per
     print(oms.IdentificationDataFile.inspect("search.idparquet")[0].score_columns)
     # DuckDB: SELECT run_uuid, match_id, representation, score_q_value
     #         FROM 'search.idparquet/matches.parquet' WHERE score_q_value < 0.01
+
+A name is unique within its bundle only: the same definition can have another name in another
+bundle, and the same name can stand for another definition (e.g. ``score_pep`` of a different
+producer). Before combining bundles by column name, e.g. with DuckDB's ``union_by_name``, compare
+the definitions (``scores`` of ``inspect``, parallel to ``score_columns``) and select or rename the
+columns accordingly.
+
+The ``database`` of a sequence evidence in ``matches.parquet`` is an index into the databases of
+its run, which ``inspect`` also lists (``databases``). ``IdentificationDataFile.psm_table`` resolves
+it: its ``protein_databases`` column gives the database path of each entry of ``protein_accessions``.
 
 ``IdentificationDataAdapter`` provides explicit legacy, feature and consensus
 conversion. Strict export rejects information the target cannot express. The

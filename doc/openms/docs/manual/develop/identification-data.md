@@ -39,7 +39,9 @@ An `IdentificationData` dataset contains analysis runs and independent inference
   (`Run::getScores()`, `Run::getScore()`, or a `ScoreView` from `Run::bindScore()`). A view shares
   ownership of the columns and belongs to one state of them: adding a score, filtering or copying the
   run starts a new state, and the view (and a copy of a match taken before) is then rejected rather
-  than reading another match's value. `Run::getRevision()` counts the edits of a run in a process.
+  than reading another match's value. `Run::getRevision()` is an opaque token of the state of a run
+  in a process: every edit gives the run a new, larger revision from a process-wide counter, so equal
+  revisions of a run and its copies mean equal values (an exact copy keeps the revision).
 - An **inference result** stores protein and group values once for any number of contributing runs,
   with run-level provenance (`InferenceInput`) and its protein and group score definitions. It does
   not store per-PSM assignments.
@@ -51,6 +53,13 @@ translation. `IdentificationData::merge` appends runs; references to existing ru
 rejected merge changes nothing. Only the run inside a dataset allocates new IDs: runs are edited in
 place through `getRun()`, and `Run` is not assignable, so a stale copy cannot replace a run and
 reuse IDs that the run allocated meanwhile.
+
+`IdentificationData::filterMatches()` keeps the matches for which a predicate is true, in every run,
+and keeps or discards the inference results (`InferencePolicy`); all runs change, or none. Match IDs
+repeat between runs, so the predicate can also take the run of each match (to compare its UUID or read
+a score), and `retainMatches()` and `eraseMatches()` select matches by `MatchReference`. Keys of unknown
+runs or matches are rejected. In pyOpenMS, `filterMatches(keep, policy, with_run=True)` calls
+`keep(run, match)` with a `RunView` of each run.
 
 Concurrent const lookups by ID are safe; the first lookup builds an index per run
 (`Run::prepareLookupIndexes()` builds it up front). Mutations need exclusive access.
@@ -86,7 +95,7 @@ shared Parquet tables:
 
 | Path | Contents |
 | --- | --- |
-| `manifest.json` | Format and schema version, score and typed metadata columns, run descriptors (UUID, settings, sources, databases, score definitions, metadata descriptors, ID counters) and table slices |
+| `manifest.json` | Format and schema version, score schema (score definitions with their columns, primary score), typed metadata columns, run descriptors (UUID, settings, whether the run is scored, sources, databases, metadata descriptors, ID counters) and table slices |
 | `queries.parquet` | Queries of all runs, with typed metadata columns (`meta_…`) |
 | `matches.parquet` | Matches with typed metadata columns (`meta_…`) and one column per score definition (`score_pep`, `score_q_value`, …) |
 | `database_sequences.parquet` | Optional database sequences (`database` is the index of a database of the run) |
@@ -97,8 +106,20 @@ Runs and inference results share physical tables and row groups. The manifest re
 a row: `run_uuid` in `queries`, `matches` and `database_sequences`, and `inference_identifier` (unique within a
 dataset) in `inputs`, `proteins` and `groups`. Readers check every row against its slice, so
 `SELECT ... FROM 'x.idparquet/matches.parquet' WHERE run_uuid = '...'` needs no manifest lookup.
-Score columns follow the dataset schema; runs without scores leave them empty. Matches follow their
+Score columns follow the dataset schema; runs without scores leave them empty (null), and readers reject
+a score value in a row of such a run, also when a projection omits the scores. Matches follow their
 query, so readers stream a run without a query-to-match map.
+
+The manifest declares the score schema once for the bundle: `scores` lists the score definitions in
+schema order, each with the name of its column in `matches.parquet`
+(`{"column": "score_q_value", "definition": {"name": "q-value", ...}}`), and `primary_score` is the
+index of the primary score. Each run states whether it declares this schema (`"scored": true`). As
+the score contract requires, a run with matches is scored unless it is a scoreless sequence catalog,
+a catalog is never scored, and a run without matches is scored if it has the score definitions (an
+empty placeholder run without them is not). Readers check that `primary_score` is set exactly when
+`scores` is not empty, and `scores` is not empty exactly when a run is scored; they reject a primary
+score outside the schema, a definition that appears twice, and a column name that is empty or repeats
+another column of `matches.parquet`. They do not derive the names from the definitions.
 
 Score columns are named after their definitions: `score_` plus the name in lower case, with every
 character other than ASCII letters and digits replaced by `_` (`q-value` → `score_q_value`,
@@ -106,9 +127,32 @@ character other than ASCII letters and digits replaced by `_` (`q-value` → `sc
 (`score_pep_idposteriorerrorprobability`, `score_pep_percolator`), and a number if that is not
 enough. Such names need no quoting in SQL. DuckDB in particular reads an unquoted `MS:1002252` as an
 alias followed by a number, and treats names that differ only in case as the same. The manifest
-records the names (`score_columns`, in score schema order), readers locate scores by them, and
-`IdentificationDataFile::inspect` returns them per run. Because equal definitions get equal names,
-DuckDB's `union_by_name` combines the same score across bundles.
+records the names (`scores`, in score schema order), readers locate scores by them, and
+`IdentificationDataFile::inspect` returns them per run (none for runs without scores).
+
+The names are unique within a bundle only. They depend on the other definitions of the bundle, so
+one definition can get different names in two bundles (a PEP of IDPosteriorErrorProbability is
+`score_pep`, or `score_pep_idposteriorerrorprobability` next to a PEP of Percolator), and two bundles
+can use one name for different definitions (`score_pep` of IDPosteriorErrorProbability in one bundle,
+of Percolator in the other). Before combining the matches of several bundles by column name, e.g.
+with DuckDB's `union_by_name` or polars' `concat(how="diagonal")`, compare the score definitions of
+the bundles (`scores` in the manifests, or `inspect`) and select or rename the columns, so that a
+name stands for one definition:
+
+```python
+import json
+import duckdb
+
+def columns(bundle):  # the column of each score definition of a bundle
+    with open(f"{bundle}/manifest.json", encoding="utf-8") as stream:
+        return {json.dumps(s["definition"], sort_keys=True): s["column"] for s in json.load(stream)["scores"]}
+
+a, b = columns("a.idparquet"), columns("b.idparquet")
+shared = [(a[definition], b[definition]) for definition in a.keys() & b.keys()]
+select = lambda i: ", ".join(f"{pair[i]} AS {pair[0]}" for pair in shared)  # names of a
+duckdb.sql(f"SELECT run_uuid, match_id, {select(0)} FROM 'a.idparquet/matches.parquet' UNION ALL "
+           f"SELECT run_uuid, match_id, {select(1)} FROM 'b.idparquet/matches.parquet'")
+```
 
 Metadata of queries and matches is stored the same way where it is frequent: every name with a string,
 integer or floating-point value of one unit that at least a tenth of the queries (or matches) of the
@@ -148,7 +192,8 @@ does not need to hold the dataset in memory: `beginRun()` with a run that holds 
 databases, score definitions and database sequences but no identifications, then `add(query, matches)`
 with the records of `scan()`, `endRun()`, and finally `close()`, which publishes the bundle. Records are
 checked as they are added (`Run::checkIdentification()`, `Run::checkMatch()`), duplicate IDs at the end of the run, and the manifest
-before publishing; a writer that is destroyed before `close()` or that rejected a record leaves the
+before publishing. The score schema that the writer is created with is the schema of the bundle: every
+run with score definitions declares it, and the first of them selects the primary score; a writer that is destroyed before `close()` or that rejected a record leaves the
 destination unchanged. The typed metadata columns are chosen from the first row group of records,
 which the writer buffers for this; later frequent names that the first records lack stay in the generic
 list. In Python the writer is a context manager:
@@ -170,25 +215,28 @@ must be converted to idXML with OpenMS 3.6. OpenMS 3.6 does not read native bund
 
 `IdentificationDataArrow` gives the matches of an in-memory dataset to columnar code and takes edits
 back. `matchTable()` returns an `arrow::Table` with one row per match and the columns of
-`matches.parquet` (`run_uuid` last, a projection like that of `scan` keeps the key columns). The
+`matches.parquet` (`run_uuid` last). A projection like that of `scan` selects columns and keeps the
+key columns; only the selected columns are built. The
 schema metadata describes the table: `openms:score_definitions`, `openms:metadata_columns` (the typed
 `meta_` columns) and `openms:metadata_descriptors` (JSON, as in the manifest; the `metadata` column
 refers to the descriptors by index),
-`openms:primary_score` and `openms:revisions` (run UUID → `Run::getRevision()`).
+`openms:primary_score` and `openms:revisions` (run UUID → `Run::getRevision()`). Without the
+`metadata` column, the table has no `meta_` columns and both metadata keys are empty lists.
 
 `applyPatch()` takes a table (or a stream of record batches) keyed by `run_uuid` and `match_id`, with
 score columns named as in `matchTable()` and `target_decoy`. A null or NaN removes a supplementary
-score; the primary score cannot be removed. Every key and value is checked before anything changes,
-the patched runs are edited as copies and swapped in, so a patch is applied completely or not at
-all. `PatchOptions::add_scores` adds score definitions to every run of the score schema first (the
+score; the primary score cannot be removed. The patch is read batch by batch (a table chunk by
+chunk), so only the current batch is held: the keys and values of each row are checked, its edits are
+made in a copy of its run, and the copies are swapped in after the last batch, so a patch is applied
+completely or not at all, also if a later batch is invalid. `PatchOptions::add_scores` adds score definitions to every run of the score schema first (the
 dataset keeps one ordered schema), e.g. for the output of a rescoring model. Revisions are only
 checked when the caller passes `PatchOptions::expected_revisions`: a table that went through pandas
 or polars has lost its schema metadata, so a check cannot be the default. Patching replaces the data
 of the patched runs, so references to their queries and matches and bound score views must be taken
 again; the runs themselves stay in place.
 
-In pyOpenMS, `IdentificationData.to_arrow(columns=None)` returns the table as a `pyarrow.Table`, the
-dataset implements `__arrow_c_stream__` (so `pyarrow.table(data)` or `polars.from_arrow(data)` read it
+In pyOpenMS, `IdentificationData.to_arrow(columns=None)` returns the table as a `pyarrow.Table` (with
+`columns`, only those and the keys are built; the molecule columns as a group), the dataset implements `__arrow_c_stream__` (so `pyarrow.table(data)` or `polars.from_arrow(data)` read it
 directly), `revisions()` returns the run revisions, and `apply_patch(patch, add_scores=None,
 expected_revisions=None)` accepts a pyarrow table or reader, a pandas frame or anything else with
 `__arrow_c_stream__`; invalid patches raise `ValueError`:
@@ -206,13 +254,16 @@ data.apply_patch(frame[["run_uuid", "match_id", "score_rescored"]],
 `arrow::RecordBatchReader` (or an exported Arrow C stream) over `matches.parquet` that yields batches
 of at most `batch_rows` matches of the selected runs, with the projected columns. The descriptor
 indices of the `metadata` column are mapped from the dictionary of their run to one dictionary for the
-stream; `openms:revisions` is missing, since stored runs have no revision. The manifest is checked
+stream. Without that column, the reader skips the dictionary, and `openms:metadata_descriptors` and
+`openms:metadata_columns` are empty, as for `matchTable()`. `openms:revisions` is missing, since stored runs have no revision. The manifest is checked
 first, the tables as they are read (schema, owning run, ID ranges, primary score; the matches are not
 checked against their queries as `scan` does), and an error ends the stream. `filter(input, output,
 keys, ...)` writes the subset of a bundle with the matches listed in a table of `run_uuid` and
 `match_id` keys, like `IdentificationDataFile::filter` with a predicate; unknown and repeated keys are
 rejected before anything is published. Together they let a query engine select matches of a bundle
-that does not fit in memory. In pyOpenMS, `IdentificationDataFile.match_stream(path, options=None)`
+that does not fit in memory. `filter(data, keys, ...)` keeps the listed matches of a dataset in memory
+(`IdentificationData::retainMatches()`; in pyOpenMS `IdentificationData.filter_by_keys(keys,
+inference_policy, keep_empty_queries=False)`). In pyOpenMS, `IdentificationDataFile.match_stream(path, options=None)`
 returns a `pyarrow.RecordBatchReader` and `IdentificationDataFile.filter_by_keys(input, output, keys,
 inference_policy, keep_empty_queries=False, options=None)` takes any Arrow table or stream:
 
@@ -265,10 +316,9 @@ alone. Maps without native identification data write neither part.
 AccurateMassSearch writes its ID-format annotations (`-out_annotation *.featureparquet`) this way;
 unmatched masses are queries without candidates.
 
-featureXML and consensusXML hold legacy identifications only. A map with native identification data
-and no legacy identifications is written with the native ones converted
-(`IdentificationDataConverter::exportFeatureIDs`/`exportConsensusIDs`) instead of losing them; a map
-with legacy identifications is written as before, without its native data.
+featureXML and consensusXML hold peptide and protein identifications: the identification data of a
+map is written converted (`IdentificationDataConverter::exportMapIdentifications`), and loading
+imports them into the identification data of the map (`importMapIdentifications`).
 
 ## Conversion to and from the established classes
 
@@ -312,10 +362,18 @@ definitions of the inference result (protein, group and input score) are stored 
 `identification:inference:*` metadata of the protein run, and import restores them.
 
 `IdentificationDataConverter` keeps the RNA and compound conventions of idXML and mzTab, and
-converts feature annotations (`importFeatureIDs`, `exportFeatureIDs`).
+converts the identifications of feature and consensus maps (`importMapIdentifications`,
+`exportMapIdentifications`). `exportIDs` writes peptide runs through `toLegacy`, and oligonucleotide
+and compound runs in the idXML convention. With a
+`LossPolicy` it is strict in the same way: what the legacy classes cannot hold (e.g. the definition
+of a second score such as a q-value, whose values stay meta values of the hits; source identifiers;
+database metadata; a second database of a run) is rejected, or with `LossPolicy::ALLOW` returned as
+a list of losses. The overload without a policy logs each loss as a warning.
 
 `FileHandler::loadIdentifications(filename, IdentificationData&)` reads native bundles directly and
-imports other identification formats through the adapter.
+imports other identification formats with `IdentificationDataConverter::importIDs()`: peptide
+identifications through the adapter (`fromLegacy`), and oligonucleotide and compound identifications
+of idXML in their convention (`molecule_type`, `label`).
 `FileHandler::storeIdentifications(filename, const IdentificationData&)` writes `.idparquet` natively
 and other formats through strict export.
 
@@ -326,21 +384,61 @@ loads identification files through this import and reports such a file as not lo
 TOPP tools using the owning model: IDMerger and MapAlignerIdentification merge or align native
 bundles when all inputs are native; NucleicAcidSearchEngine writes its digest and results as native
 bundles (`-digest_out`, `-db_out`) and reads digests (`-digest`); AccurateMassSearch as above.
+IDFileConverter reads `.idparquet` natively. It writes another bundle unchanged, and converts to
+other formats with `exportIDs`. If the conversion would lose information, it fails and lists the
+losses; with the flag `-allow_loss` it converts and reports each loss as a warning.
 
 ## Migration
 
-- `.oms` files are no longer supported. Convert them with OpenMS 3.6: IDFileConverter for
-  identifications (e.g. to idXML) and FileConverter for feature maps (to featureXML).
+- `.oms` files are no longer supported. Convert them with OpenMS 3.6:
+  - Identifications: `IDFileConverter -in data.oms -out data.idXML` of OpenMS 3.6. The idXML file
+    loads with `FileHandler::loadIdentifications()` (IDFileConverter of this version converts it to
+    `.idparquet`). `IdentificationDataMigration_test` checks files converted this way: a peptide
+    search and an RNA search. A dataset has one PSM score schema, so a file whose runs, or peptide
+    identifications within a run, have different scores (name, direction, software or version)
+    loads only as legacy identifications (`IdXMLFile`) until the scores are made uniform (e.g. with
+    IDScoreSwitcher or a rescoring tool).
+  - Feature and consensus maps: no tool of OpenMS 3.6 reads them from `.oms` (FileConverter 3.6
+    lists the format as input, but only writes it), and pyOpenMS 3.6 has no `OMSFile`. Convert them
+    with a small program against the OpenMS 3.6 library:
+
+    ```cpp
+    // Built against OpenMS 3.6: oms2featurexml in.oms out.featureXML
+    #include <OpenMS/FORMAT/FeatureXMLFile.h>
+    #include <OpenMS/FORMAT/OMSFile.h>
+    #include <OpenMS/KERNEL/FeatureMap.h>
+    #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
+
+    int main(int argc, char** argv)
+    {
+      if (argc != 3) return 1;
+      OpenMS::FeatureMap features;
+      OpenMS::OMSFile().load(argv[1], features);
+      OpenMS::IdentificationDataConverter::exportFeatureIDs(features);
+      OpenMS::FeatureXMLFile().store(argv[2], features);
+      return 0;
+    }
+    ```
+
+    For a consensus map, use `ConsensusMap`, `exportConsensusIDs()` and `ConsensusXMLFile`. In this
+    version, loading the featureXML (consensusXML) with `FeatureXMLFile` (`ConsensusXMLFile`) imports
+    its identifications into the identification data of the map; `.featureparquet`
+    (`.consensusparquet`) then stores them natively. `IdentificationDataMigration_test` checks a
+    feature map with compound identifications converted this way. Their representation is the
+    database identifier; name and formula stay in the meta values that AccurateMassSearch wrote
+    (`description`, `chemical_formula`), the adduct in `adduct`, and further scores are meta values,
+    so exports that read molecule details (e.g. mzTab-M) leave them empty.
 - Code using the reference graph needs to move to IDs: `ObservationMatchRef` becomes
   `MatchReference`, iteration over `getObservationMatches()` becomes iteration over runs, sources,
   queries and matches, and score lookups go through `ScoreId` or a bound `ScoreView`.
   `BaseFeature::updateIDReferences()` is no longer needed.
 - In pyOpenMS, all value types compare by value (`==`), take their fields as constructor keywords and
   print them. IDs (including `DatabaseId`), references, `MoleculeIdentity` and `QualifiedAccession`
-  also hash by value; mutable records are unhashable. Getters return copies; assign edited nested
-  values back to the owning record. Runs are edited through `IdentificationData.run_view()`
-  (also returned by `addRun`), and the identification data of feature and consensus maps through
-  `identification_data_view()`; a copied run is never written back.
+  also hash by value and have read-only fields; mutable records are unhashable. Getters return copies;
+  assign edited nested values back to the owning record. Runs are edited through
+  `IdentificationData.run_view()` (also returned by `addRun`; `run_views()` gives all runs), and the
+  identification data of feature and consensus maps through `identification_data_view()`; a copied
+  run is never written back.
 
 ## Limits
 

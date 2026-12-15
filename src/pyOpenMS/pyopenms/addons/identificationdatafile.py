@@ -28,6 +28,31 @@ def _accessions(evidence):
     return pa.chunked_array(chunks, type=pa.list_(pa.string()))
 
 
+def _databases(evidence, run, descriptors):
+    """
+    The database paths of a sequence_evidence column, parallel to _accessions(). The database of a sequence evidence
+    is an index into the databases of its run; ``run`` is the position of each row's run in ``descriptors``.
+    """
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    paths = pa.array([database["path"] for descriptor in descriptors for database in descriptor["databases"]], pa.string())
+    counts = pa.array([len(descriptor["databases"]) for descriptor in descriptors], pa.int64())
+    # Per row: the position of the first database of its run in paths, and the number of databases of its run.
+    first = pc.subtract(pc.cumulative_sum(counts), counts).take(run)
+    count = counts.take(run)
+    chunks, start = [], 0
+    for chunk in evidence.chunks:
+        rows = pc.add(pc.list_parent_indices(chunk), start)
+        local = pc.cast(pc.struct_field(chunk.flatten(), "database"), pa.int64())
+        if pc.any(pc.greater_equal(local, count.take(rows))).as_py():
+            raise ValueError("Sequence evidence refers to an unknown database of its run")
+        offsets = pc.subtract(chunk.offsets, chunk.offsets[0])
+        chunks.append(pa.ListArray.from_arrays(offsets, paths.take(pc.add(first.take(rows), local))))
+        start += len(chunk)
+    return pa.chunked_array(chunks, type=pa.list_(pa.string()))
+
+
 @addon("IdentificationDataFile", "psm_table")
 @staticmethod
 def psm_table(path, runs=None):
@@ -47,6 +72,8 @@ def psm_table(path, runs=None):
       ``calculated_mz``
     - ``target_decoy`` (``"target"``, ``"decoy"``, ``"target+decoy"`` or ``""``) and ``is_decoy``
     - ``protein_accessions``: the accessions of the candidate's sequence evidence
+    - ``protein_databases``: the database path of each sequence evidence, parallel to ``protein_accessions``
+      (the same accession can come from different databases)
     - ``score``, ``score_type``, ``higher_score_better``: the primary score of the dataset
     - every score column of ``matches.parquet`` (``score_<name>``), unchanged
 
@@ -86,12 +113,13 @@ def psm_table(path, runs=None):
         if missing:
             raise KeyError(f"Unknown runs: {sorted(missing)}")
     uuids = [run["uuid"] for run in descriptors]
-    score_columns = list(manifest.get("score_columns", []))
-
-    # The primary score is the same column in every run with scores (one score schema per dataset).
-    primary = next((run for run in descriptors if run.get("primary_score") is not None), None)
-    primary_column = score_columns[primary["primary_score"]] if primary else None
-    primary_definition = primary["scores"][primary["primary_score"]] if primary else None
+    # The score schema of the bundle: each score column of matches.parquet with its definition, in schema order, and
+    # the primary score. The scored runs declare it; scoreless catalogs and empty runs without scores do not.
+    schema = manifest.get("scores", [])
+    score_columns = [score["column"] for score in schema]
+    primary = manifest.get("primary_score") if any(run["scored"] for run in descriptors) else None
+    primary_column = score_columns[primary] if primary is not None else None
+    primary_definition = schema[primary]["definition"] if primary is not None else None
 
     match_columns = ["run_uuid", "match_id", "query_id", "representation", "encoding", "charge", "calculated_mz",
                      "target_decoy", "sequence_evidence"] + score_columns
@@ -123,6 +151,7 @@ def psm_table(path, runs=None):
     names = names.join(runs_table, keys="run_uuid", join_type="left outer")
     names = names.join(sources_table, keys=["run_uuid", "source_id"], join_type="left outer").sort_by("__match")
 
+    run_position = pc.index_in(run_uuid, value_set=pa.array(uuids, pa.string())).combine_chunks()
     target_decoy = pa.array(_TARGET_DECOY).take(pc.cast(matches["target_decoy"], pa.int64()))
     if primary_column is not None:
         score = matches[primary_column]
@@ -149,6 +178,7 @@ def psm_table(path, runs=None):
         "target_decoy": target_decoy,
         "is_decoy": pc.equal(matches["target_decoy"], 2),
         "protein_accessions": _accessions(matches["sequence_evidence"]),
+        "protein_databases": _databases(matches["sequence_evidence"], run_position, descriptors),
         "score": score,
         "score_type": score_type,
         "higher_score_better": higher_better,
@@ -169,7 +199,8 @@ def match_stream(path, options=None):
     ``score_<name>`` columns and ``run_uuid``), without loading the bundle. ``options.projection`` selects
     columns (the keys always stay), ``options.runs`` selects runs (all if empty), and
     ``options.buffering.batch_rows`` / ``batch_bytes`` limit the size of a batch. The schema metadata is that
-    of ``to_arrow()`` without ``openms:revisions``.
+    of ``to_arrow()`` without ``openms:revisions``; ``openms:metadata_descriptors`` and
+    ``openms:metadata_columns`` are empty if the projection leaves out ``metadata``.
 
     The reader is an Arrow stream: pass it to DuckDB, polars or ``pyarrow.dataset`` for queries, or call
     ``read_all()`` for a table. Select matches there and write them to a new bundle with

@@ -118,6 +118,11 @@ namespace OpenMS
     return exportTable_(IdentificationDataArrow::matchTable(data));
   }
 
+  ArrowTableStream::Ptr ArrowTableStream::exportMatches(const IdentificationData& data, const IdentificationDataFile::Projection& projection)
+  {
+    return exportTable_(IdentificationDataArrow::matchTable(data, projection));
+  }
+
   bool ArrowTableStream::importFeatures(::ArrowArrayStream* stream, FeatureMap& map)
   {
     return FeatureMapArrowIO::importFeaturesFromArrow(importTable(stream), map);

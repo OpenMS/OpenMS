@@ -4428,7 +4428,8 @@ Retrieves a precursor feature by its native ID
 :param key: The native ID of the precursor
 :return: The Feature object for the precursor (MS1 signal)
 
-Precursor features represent the MS1 signal for the peptide, if available
+Precursor features represent the MS1 signal for the peptide, if available.
+Raises an exception if the key is not found
 )doc")
         .def("addPrecursorFeature", [](OpenMS::MRMFeature& self, const OpenMS::Feature& f, const std::string& key) { self.addPrecursorFeature(f, key); }, "f"_a, "key"_a, 
             R"doc(

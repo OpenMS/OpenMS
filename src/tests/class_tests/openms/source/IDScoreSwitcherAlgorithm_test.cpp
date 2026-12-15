@@ -14,6 +14,8 @@
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
+#include <OpenMS/KERNEL/ConsensusMap.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
 #include <vector>
 ///////////////////////////
@@ -56,6 +58,85 @@ START_SECTION(switchToGeneralScoreType)
   Size c(0);
   switcher.switchToGeneralScoreType(identifications, IDScoreSwitcherAlgorithm::ScoreType::PEP, c);
   TEST_EQUAL(identifications[0].getScoreType(), "Posterior Error Probability");
+}
+END_SECTION
+
+START_SECTION(void switchToGeneralScoreType(ConsensusMap& cmap, ScoreType type, Size& counter, bool unassigned_peptides_too = true))
+{
+  // identifications with a q-value and the PEP as a meta value (of a match)
+  const auto qvalue_id = [](double q, double pep)
+  {
+    PeptideIdentification id;
+    id.setScoreType("q-value");
+    id.setHigherScoreBetter(false);
+    PeptideHit hit;
+    hit.setSequence(AASequence::fromString("PEPTIDE"));
+    hit.setScore(q);
+    hit.setMetaValue("Posterior Error Probability_score", pep);
+    id.insertHit(hit);
+    return id;
+  };
+  const auto hitless_id = [](const std::string& score_type)
+  {
+    PeptideIdentification id;
+    id.setScoreType(score_type);
+    id.setHigherScoreBetter(false);
+    return id;
+  };
+  // a consensus map with the identifications of each feature (and unassigned ones) in the identification data
+  const auto makeMap = [](const std::vector<PeptideIdentificationList>& features, const PeptideIdentificationList& unassigned)
+  {
+    ConsensusMap cmap;
+    MapPeptideIdentifications ids;
+    ProteinIdentification run;
+    run.setIdentifier("run");
+    ids.proteins = {run};
+    for (const auto& feature_ids : features)
+    {
+      PeptideIdentificationList with_run = feature_ids;
+      for (auto& id : with_run) id.setIdentifier("run");
+      ids.features[{cmap.size()}] = with_run;
+      ConsensusFeature feature;
+      feature.setUniqueId(cmap.size() + 1);
+      cmap.push_back(feature);
+    }
+    ids.unassigned = unassigned;
+    for (auto& id : ids.unassigned) id.setIdentifier("run");
+    IdentificationDataConverter::importMapIdentifications(cmap, ids);
+    return cmap;
+  };
+
+  // the first identification of the (only) feature has no matches: the second one tells the score
+  ConsensusMap cmap = makeMap({{hitless_id("q-value"), qvalue_id(0.01, 0.02)}}, {qvalue_id(0.01, 0.5)});
+  IDScoreSwitcherAlgorithm switcher{};
+  Size c(0);
+  switcher.switchToGeneralScoreType(cmap, IDScoreSwitcherAlgorithm::ScoreType::PEP, c);
+  TEST_EQUAL(cmap.getIdentificationData().getPrimaryScoreDefinition()->name, "Posterior Error Probability")
+  MapPeptideIdentifications switched = IdentificationDataConverter::exportMapIdentifications(cmap);
+  TEST_EQUAL(switched.at({0}).size(), 2)
+  TEST_EQUAL(switched.at({0})[0].getHits().empty(), true)
+  TEST_EQUAL(switched.at({0})[1].getScoreType(), "Posterior Error Probability")
+  TEST_REAL_SIMILAR(switched.at({0})[1].getHits()[0].getScore(), 0.02)
+  TEST_REAL_SIMILAR(switched.unassigned[0].getHits()[0].getScore(), 0.5)
+  TEST_EQUAL(c, 2)
+
+  // only identifications without matches, with a PEP as the main score: nothing to switch
+  ConsensusMap hitless_only = makeMap({{hitless_id("Posterior Error Probability")}}, {});
+  c = 0;
+  switcher.switchToGeneralScoreType(hitless_only, IDScoreSwitcherAlgorithm::ScoreType::PEP, c);
+  TEST_EQUAL(hitless_only.getIdentificationData().getPrimaryScoreDefinition()->name, "Posterior Error Probability")
+  TEST_EQUAL(c, 0)
+
+  // only identifications without matches, with a q-value as the main score: no PEP to switch to
+  hitless_only = makeMap({{hitless_id("q-value")}}, {});
+  TEST_EXCEPTION(Exception::MissingInformation, switcher.switchToGeneralScoreType(hitless_only, IDScoreSwitcherAlgorithm::ScoreType::PEP, c))
+
+  // identifications with matches, none with a PEP: a later one without matches does not stand in for them, there is
+  // no PEP to switch to
+  PeptideIdentification qvalue_only = qvalue_id(0.01, 0.0);
+  qvalue_only.getHits()[0].removeMetaValue("Posterior Error Probability_score");
+  ConsensusMap no_pep = makeMap({{qvalue_only}, {hitless_id("q-value")}}, {});
+  TEST_EXCEPTION(Exception::MissingInformation, switcher.switchToGeneralScoreType(no_pep, IDScoreSwitcherAlgorithm::ScoreType::PEP, c))
 }
 END_SECTION
 

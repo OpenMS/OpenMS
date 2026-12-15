@@ -226,6 +226,54 @@ START_SECTION((static std::shared_ptr<arrow::Table> matchTable(const Identificat
   TEST_TRUE(table->schema()->metadata()->Contains("openms:revisions"))
   projection.score_ids = {2};
   TEST_EXCEPTION(Exception::InvalidValue, Arrow::matchTable(fixture.data, projection))
+
+  // Only the projected columns are built: they are the columns of the full table that the projection selects, in the
+  // order of the full table, with the same values. Without the metadata column, the table has no metadata columns
+  // and describes none (as matchStream()); with it, the same descriptors as the full table.
+  fixture.data.getRun("B").transformMatches([](ID::MatchData& match) { match.setMetaValue("counts", IntList {1, 2}); });
+  const auto full = Arrow::matchTable(fixture.data);
+  const auto& described = *full->schema()->metadata();
+  TEST_EQUAL(described.Get("openms:metadata_descriptors").ValueOrDie().find("counts") != std::string::npos, true)
+  const auto select = [&](const std::vector<std::string>& names) {
+    std::vector<std::string> selected;
+    for (const auto& name : full->schema()->field_names())
+      if (name == "match_id" || name == "query_id" || name == "run_uuid" || std::find(names.begin(), names.end(), name) != names.end())
+        selected.push_back(name);
+    return selected;
+  };
+  const std::vector<std::string> molecule {"representation", "encoding", "charge", "calculated_mz", "target_decoy", "name", "formula", "identifiers", "adduct"};
+  for (int group = 0; group < 6; ++group)
+  {
+    IdentificationDataFile::Projection only;
+    only.molecule = group == 0;
+    only.evidence = group == 1;
+    only.annotations = group == 2;
+    only.metadata = group == 3;
+    only.all_scores = group == 4;
+    if (group == 5) only.score_ids = {1, 0}; // in schema order
+    const auto projected = Arrow::matchTable(fixture.data, only);
+    std::vector<std::string> names;
+    if (group == 0) names = molecule;
+    else if (group == 1) names = {"sequence_evidence"};
+    else if (group == 2) names = {"peak_annotations"};
+    else if (group == 3) names = {"metadata", "meta_rank"};
+    else names = {"score_score", "score_q_value"};
+    TEST_TRUE(projected->schema()->field_names() == select(names))
+    TEST_EQUAL(projected->num_rows(), 9)
+    for (const auto& name : projected->schema()->field_names())
+    {
+      TEST_TRUE(projected->schema()->GetFieldByName(name)->Equals(*full->schema()->GetFieldByName(name)))
+      TEST_TRUE(projected->GetColumnByName(name)->Equals(*full->GetColumnByName(name)))
+    }
+    const auto& metadata = *projected->schema()->metadata();
+    for (const auto* key : {"openms:score_definitions", "openms:primary_score", "openms:revisions"})
+      TEST_EQUAL(metadata.Get(key).ValueOrDie(), described.Get(key).ValueOrDie())
+    for (const auto* key : {"openms:metadata_descriptors", "openms:metadata_columns"})
+      TEST_EQUAL(metadata.Get(key).ValueOrDie(), only.metadata ? described.Get(key).ValueOrDie() : "[]")
+  }
+  // The names of the score columns, by score ID.
+  TEST_TRUE(Arrow::scoreColumns(fixture.data) == (std::vector<std::string> {"score_score", "score_q_value"}))
+  TEST_TRUE(Arrow::scoreColumns(ID {}).empty())
 }
 END_SECTION
 
@@ -267,6 +315,28 @@ START_SECTION((static std::shared_ptr<arrow::RecordBatchReader> matchStream(cons
     TEST_EQUAL(ids->Value(i), fixture.b[i].value)
   const auto& uuids = static_cast<const arrow::DictionaryArray&>(*projected->column(3)->chunk(0));
   TEST_EQUAL(uuids.dictionary()->length(), 1)
+  // Only the metadata column refers to the metadata descriptors. Without it, the stream has the same values and
+  // no descriptors; with it, the descriptors of both runs and the mapped metadata column, as above.
+  options.runs.clear();
+  options.projection.all_scores = true;
+  options.projection.score_ids.clear();
+  const auto scores_only = Arrow::matchStream(path, options);
+  const auto scored = scores_only->ToTable().ValueOrDie();
+  TEST_TRUE(scored->schema()->field_names() == (std::vector<std::string> {"match_id", "query_id", "score_score", "score_q_value", "run_uuid"}))
+  for (const auto& name : scored->schema()->field_names())
+    TEST_TRUE(scored->GetColumnByName(name)->Equals(*streamed->GetColumnByName(name)))
+  TEST_EQUAL(scores_only->schema()->metadata()->Get("openms:metadata_descriptors").ValueOrDie(), "[]")
+  TEST_EQUAL(scores_only->schema()->metadata()->Get("openms:metadata_columns").ValueOrDie(), "[]")
+  options.projection.metadata = true;
+  const auto with_metadata = Arrow::matchStream(path, options);
+  const auto described = with_metadata->ToTable().ValueOrDie();
+  TEST_TRUE(described->schema()->field_names()
+            == (std::vector<std::string> {"match_id", "query_id", "metadata", "meta_rank", "score_score", "score_q_value", "run_uuid"}))
+  for (const auto& name : described->schema()->field_names())
+    TEST_TRUE(described->GetColumnByName(name)->Equals(*streamed->GetColumnByName(name)))
+  for (const auto* key : {"openms:metadata_descriptors", "openms:metadata_columns"})
+    TEST_EQUAL(with_metadata->schema()->metadata()->Get(key).ValueOrDie(), stream->schema()->metadata()->Get(key).ValueOrDie())
+  options.projection.metadata = options.projection.all_scores = false;
 
   // The manifest, the run selection and the projection are checked first.
   options.runs = {"missing"};
@@ -366,6 +436,47 @@ START_SECTION((static void filter(const std::string&, const std::string&, ::Arro
   TEST_EQUAL(subset.getRun("B").getNumberOfIdentifications(), 3)
   TEST_EQUAL(subset.getRun("A").getNumberOfIdentifications(), 3)
   TEST_EXCEPTION(Exception::ConversionError, Arrow::filter(path, output, &keys, ID::InferencePolicy::DISCARD, true, {}))
+  std::filesystem::remove_all(path);
+  std::filesystem::remove_all(output);
+}
+END_SECTION
+
+START_SECTION((static void filter(IdentificationData&, const arrow::Table&, IdentificationData::InferencePolicy, bool keep_empty_queries = false)))
+{
+  // The in-memory variant keeps what the bundle variant writes for the same keys.
+  Fixture fixture;
+  const auto path = storedFixture(fixture);
+  const auto a = fixture.run("A").getUuid(), b = fixture.run("B").getUuid();
+  const auto keys = patch({b, a}, {fixture.b[1], fixture.a[1]});
+  std::string output;
+  NEW_TMP_FILE(output)
+  Arrow::filter(path, output, *keys, ID::InferencePolicy::DISCARD);
+  ID expected, data(fixture.data);
+  IdentificationDataFile::load(output, expected);
+  Arrow::filter(data, *keys, ID::InferencePolicy::DISCARD);
+  TEST_TRUE(data == expected)
+  TEST_EQUAL(data.getRun("A").getNumberOfMatches(), 1)
+  // The same match ID in another run is kept only if listed.
+  TEST_TRUE(fixture.a[1] == fixture.b[1])
+  TEST_TRUE(data.getRun("A").findMatch(fixture.a[0]) == nullptr)
+
+  // Keys as a C stream, with empty queries kept.
+  data = fixture.data;
+  ArrowArrayStream stream {};
+  TEST_TRUE(arrow::ExportRecordBatchReader(std::make_shared<arrow::TableBatchReader>(patch({b}, {fixture.b[0]})), &stream).ok())
+  Arrow::filter(data, &stream, ID::InferencePolicy::PRESERVE, true);
+  TEST_TRUE(stream.release == nullptr) // consumed
+  TEST_EQUAL(data.getRun("B").getNumberOfMatches(), 1)
+  TEST_EQUAL(data.getRun("A").getNumberOfMatches(), 0)
+  TEST_EQUAL(data.getRun("A").getNumberOfIdentifications(), 3)
+  TEST_EXCEPTION(Exception::ConversionError, Arrow::filter(data, &stream, ID::InferencePolicy::PRESERVE))
+
+  // Unknown runs or matches and repeated keys are rejected; nothing changes then.
+  data = fixture.data;
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(data, *patch({"missing"}, {fixture.a[0]}), ID::InferencePolicy::DISCARD))
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(data, *patch({a}, {ID::MatchId {999}}), ID::InferencePolicy::DISCARD))
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(data, *patch({a, b, a}, {fixture.a[0], fixture.b[0], fixture.a[0]}), ID::InferencePolicy::DISCARD))
+  TEST_TRUE(data == fixture.data)
   std::filesystem::remove_all(path);
   std::filesystem::remove_all(output);
 }
@@ -510,6 +621,79 @@ START_SECTION((static PatchResult applyPatch(IdentificationData&, arrow::RecordB
     TEST_EQUAL(Arrow::applyPatch(fixture.data, *keys).rows, 1)
     TEST_REAL_SIMILAR(*score(fixture.run("A"), fixture.a[1], 1), 0.25)
   }
+
+  // The patch is applied batch by batch: the same rows as one table or as batches of one row give the same dataset.
+  Fixture fresh;
+  const auto b = fresh.run("B").getUuid();
+  const auto run_a = fresh.run("A").getUuid();
+  const auto keyed = patch({run_a, b, b}, {fresh.a[0], fresh.b[1], fresh.b[2]},
+                           {{"score_q_value", doubles({0.5, std::nullopt, 0.25})}, {"target_decoy", numbers<arrow::Int32Builder, int>({2, 0, 1})}});
+  ID as_table(fresh.data), as_batches(fresh.data);
+  TEST_EQUAL(Arrow::applyPatch(as_table, *keyed).rows, 3)
+  arrow::TableBatchReader single_rows(*keyed);
+  single_rows.set_chunksize(1);
+  TEST_EQUAL(Arrow::applyPatch(as_batches, single_rows, {}).rows, 3)
+  TEST_TRUE(as_batches == as_table)
+  TEST_TRUE(! (as_batches == fresh.data))
+  TEST_REAL_SIMILAR(*score(as_batches.getRun("B"), fresh.b[2], 1), 0.25)
+  TEST_TRUE(as_batches.getRun("A").getMatch(fresh.a[0]).target_decoy == ID::TargetDecoy::DECOY)
+  // An invalid value in the last batch, or a key repeated in a later batch, changes nothing: not the edits of the
+  // batches before, nor added score definitions.
+  ID::ScoreDefinition rescored;
+  rescored.name = "rescored";
+  const auto unchanged = [&](const std::shared_ptr<arrow::Table>& table) {
+    ID data(fresh.data);
+    arrow::TableBatchReader reader(*table);
+    reader.set_chunksize(1);
+    try
+    {
+      Arrow::applyPatch(data, reader, adding(rescored));
+      return false;
+    }
+    catch (const Exception::InvalidParameter&)
+    {
+      return data == fresh.data && data.getRun("A").getRevision() == fresh.run("A").getRevision();
+    }
+  };
+  TEST_TRUE(unchanged(patch({run_a, b, b}, {fresh.a[0], fresh.b[1], fresh.b[2]},
+                            {{"score_rescored", doubles({0.5, 0.25, std::numeric_limits<double>::infinity()})}})))
+  TEST_TRUE(unchanged(patch({run_a, b, run_a}, {fresh.a[0], fresh.b[1], fresh.a[0]}, {{"score_rescored", doubles({0.5, 0.25, 0.75})}})))
+  TEST_TRUE(unchanged(patch({run_a, b, b}, {fresh.a[0], fresh.b[1], ID::MatchId {999}}, {{"score_rescored", doubles({0.5, 0.25, 0.75})}})))
+}
+END_SECTION
+
+
+START_SECTION(([EXTRA] a patch that expects the revision of a run is rejected on a copy that was changed differently))
+{
+  Fixture fixture;
+  const auto a = fixture.run("A").getUuid();
+  // Two copies, each with a different score changed once.
+  ID first(fixture.data), second(fixture.data);
+  TEST_EQUAL(first.getRun("A").getRevision(), fixture.run("A").getRevision()) // an exact copy keeps the revision
+  auto& first_run = first.getRun("A");
+  first_run.setScore(fixture.a[1], first_run.getScoreId(1), 0.5);
+  auto& second_run = second.getRun("A");
+  second_run.setScore(fixture.a[2], second_run.getScoreId(1), 0.75);
+  TEST_NOT_EQUAL(first.getRun("A").getRevision(), second.getRun("A").getRevision())
+  // A patch computed from the first copy is rejected on the second, which stays unchanged, and accepted on an exact copy.
+  const auto table = patch({a}, {fixture.a[0]}, {{"score_q_value", doubles({0.25})}});
+  const auto expected = expecting(a, first.getRun("A").getRevision());
+  const ID unchanged(second);
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::applyPatch(second, *table, expected))
+  TEST_TRUE(second == unchanged)
+  ID copy(first);
+  TEST_EQUAL(Arrow::applyPatch(copy, *table, expected).rows, 1)
+  TEST_REAL_SIMILAR(*score(copy.getRun("A"), fixture.a[0], 1), 0.25)
+  // Two loads of the same bundle are separate states.
+  std::string path;
+  NEW_TMP_FILE(path)
+  IdentificationDataFile::store(path, fixture.data);
+  ID loaded, reloaded;
+  IdentificationDataFile::load(path, loaded);
+  IdentificationDataFile::load(path, reloaded);
+  std::filesystem::remove_all(path);
+  TEST_TRUE(loaded == reloaded)
+  TEST_NOT_EQUAL(loaded.getRun("A").getRevision(), reloaded.getRun("A").getRevision())
 }
 END_SECTION
 
