@@ -16,36 +16,58 @@
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/ExperimentalDesign.h>
-#include <OpenMS/DATASTRUCTURES/FASTAContainer.h>
-#include <string_view>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
-
-#include <set>
 
 using namespace std;
 using namespace OpenMS::Internal;
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// The p used for marginalization: 1 = sum product, inf (any value <= 0) = max product
+    double pNormFromParam(const Param& param)
+    {
+      double pnorm = param.getValue("loopy_belief_propagation:p_norm_inference");
+      return pnorm <= 0 ? std::numeric_limits<double>::infinity() : pnorm;
+    }
 
-  /// A functor that specifies what to do on a connected component (IDBoostGraph::FilteredGraph)
+    MessagePasserFactory<IDBoostGraph::vertex_t> createFactoryFromParam(const Param& param)
+    {
+      return MessagePasserFactory<IDBoostGraph::vertex_t>(param.getValue("model_parameters:pep_emission"),
+                                                          param.getValue("model_parameters:pep_spurious_emission"),
+                                                          param.getValue("model_parameters:prot_prior"),
+                                                          pNormFromParam(param),
+                                                          param.getValue("model_parameters:pep_prior"));
+    }
+  }
+
+  /// A functor that specifies what to do on a connected component.
+  /// All settings are read from the Param once on construction; operator() only reads them,
+  /// so a single instance can be shared by all OpenMP threads.
   class BayesianProteinInferenceAlgorithm::GraphInferenceFunctor
-      //: public std::function<unsigned long(IDBoostGraph::Graph&)>
   {
   public:
-    //TODO think about restructuring the passed params (we do not need every param from the BPI class here.
     const Param& param_;
     unsigned int debug_lvl_;
-    unsigned long cnt_;
 
     explicit GraphInferenceFunctor(const Param& param, unsigned int debug_lvl):
         param_(param),
         debug_lvl_(debug_lvl),
-        cnt_(0)
-    {}
+        mpf_(createFactoryFromParam(param)),
+        update_PSM_probabilities_(param.getValue("update_PSM_probabilities").toBool()),
+        annotate_group_posterior_(param.getValue("annotate_group_probabilities").toBool()),
+        user_defined_priors_(param.getValue("user_defined_priors").toBool()),
+        regularize_(param.getValue("model_parameters:regularize").toBool())
+    {
+      max_messages_ = param.getValue("loopy_belief_propagation:max_nr_iterations");
+      dampening_lambda_ = param.getValue("loopy_belief_propagation:dampening_lambda");
+      convergence_threshold_ = param.getValue("loopy_belief_propagation:convergence_threshold");
+      scheduler_type_ = param.getValue("loopy_belief_propagation:scheduling_type").toString();
+    }
 
-    unsigned long operator() (IDBoostGraph::Graph& fg, unsigned int idx) {
+    unsigned long operator() (IDBoostGraph::Graph& fg, unsigned int idx) const {
       //TODO do quick brute-force calculation if the cc is really small?
 
       // this skips CCs with just peps or prots. We only add edges between different types.
@@ -63,21 +85,6 @@ namespace OpenMS
         }
 
         bool graph_mp_ownership_acquired = false;
-        bool update_PSM_probabilities = param_.getValue("update_PSM_probabilities").toBool();
-        bool annotate_group_posterior = param_.getValue("annotate_group_probabilities").toBool();
-        bool user_defined_priors = param_.getValue("user_defined_priors").toBool();
-        bool regularize = param_.getValue("model_parameters:regularize").toBool();
-        double pnorm = param_.getValue("loopy_belief_propagation:p_norm_inference");
-        if (pnorm <= 0)
-        {
-          pnorm = std::numeric_limits<double>::infinity();
-        }
-
-        MessagePasserFactory<IDBoostGraph::vertex_t> mpf (param_.getValue("model_parameters:pep_emission"),
-                                                 param_.getValue("model_parameters:pep_spurious_emission"),
-                                                 param_.getValue("model_parameters:prot_prior"),
-                                                 pnorm,
-                                                 param_.getValue("model_parameters:pep_prior")); // the p used for marginalization: 1 = sum product, inf = max product
         evergreen::BetheInferenceGraphBuilder<IDBoostGraph::vertex_t> bigb;
 
         IDBoostGraph::Graph::vertex_iterator ui, ui_end;
@@ -89,7 +96,6 @@ namespace OpenMS
         // direct neighbors are proteins on the "left" side and peptides on the "right" side
         // TODO Can be sped up using directed graph. Needs some restructuring in IDBoostGraph class first tho.
         vector<IDBoostGraph::vertex_t> in{};
-        //std::vector<IDBoostGraph::vertex_t> out{};
 
         //TODO the try section could in theory be slimmed down a little bit. Start at first use of insertDependency maybe.
         // check performance impact.
@@ -101,18 +107,12 @@ namespace OpenMS
             boost::tie(nbIt, nbIt_end) = boost::adjacent_vertices(*ui, fg);
 
             in.clear();
-            //out.clear(); // we don't need out edges currently
-
             for (; nbIt != nbIt_end; ++nbIt)
             {
               if (fg[*nbIt].which() < fg[*ui].which())
               {
                 in.push_back(*nbIt);
               }
-              /*else
-              {
-                out.push_back(*nbIt);
-              }*/
             }
 
             //TODO introduce an enum for the types to make it more clear.
@@ -120,32 +120,21 @@ namespace OpenMS
 
             if (fg[*ui].which() == 6) // pep hit = psm
             {
-              if (regularize)
-              {
-                bigb.insert_dependency(mpf.createRegularizingSumEvidenceFactor(boost::get<PeptideHit *>(fg[*ui])
-                                                                                   ->getPeptideEvidences().size(), in[0], *ui));
-              }
-              else
-              {
-                bigb.insert_dependency(mpf.createSumEvidenceFactor(boost::get<PeptideHit *>(fg[*ui])
-                                                                                   ->getPeptideEvidences().size(), in[0], *ui));
-              }
-
-              bigb.insert_dependency(mpf.createPeptideEvidenceFactor(*ui,
-                                                                     boost::get<PeptideHit *>(fg[*ui])->getScore()));
-              if (update_PSM_probabilities)
+              const PeptideHit* psm = boost::get<PeptideHit*>(fg[*ui]);
+              const size_t nr_parents = psm->getPeptideEvidences().size();
+              bigb.insert_dependency(regularize_ ?
+                                     mpf_.createRegularizingSumEvidenceFactor(nr_parents, in[0], *ui) :
+                                     mpf_.createSumEvidenceFactor(nr_parents, in[0], *ui));
+              bigb.insert_dependency(mpf_.createPeptideEvidenceFactor(*ui, psm->getScore()));
+              if (update_PSM_probabilities_)
               {
                 posteriorVars.push_back({*ui});
               }
             }
-            else if (fg[*ui].which() == 2) // pep group
+            else if (fg[*ui].which() == 2 || fg[*ui].which() == 1) // pep group or prot group
             {
-              bigb.insert_dependency(mpf.createPeptideProbabilisticAdderFactor(in, *ui));
-            }
-            else if (fg[*ui].which() == 1) // prot group
-            {
-              bigb.insert_dependency(mpf.createPeptideProbabilisticAdderFactor(in, *ui));
-              if (annotate_group_posterior)
+              bigb.insert_dependency(mpf_.createPeptideProbabilisticAdderFactor(in, *ui));
+              if (fg[*ui].which() == 1 && annotate_group_posterior_)
               {
                 posteriorVars.push_back({*ui});
               }
@@ -154,15 +143,15 @@ namespace OpenMS
             {
               //TODO modify createProteinFactor to start with a modified prior based on the number of missing
               // peptides (later tweak to include conditional prob. for that peptide
-              if (user_defined_priors)
+              if (user_defined_priors_)
               {
-                bigb.insert_dependency(mpf.createProteinFactor(*ui,
-                                                               (double) boost::get<ProteinHit *>(fg[*ui])
-                                                                   ->getMetaValue("Prior")));
+                bigb.insert_dependency(mpf_.createProteinFactor(*ui,
+                                                                (double) boost::get<ProteinHit *>(fg[*ui])
+                                                                    ->getMetaValue("Prior")));
               }
               else
               {
-                bigb.insert_dependency(mpf.createProteinFactor(*ui));
+                bigb.insert_dependency(mpf_.createProteinFactor(*ui));
               }
               posteriorVars.push_back({*ui});
             }
@@ -172,47 +161,21 @@ namespace OpenMS
           evergreen::InferenceGraph <IDBoostGraph::vertex_t> ig = bigb.to_graph();
           graph_mp_ownership_acquired = true;
 
-          unsigned long maxMessages = param_
-              .getValue("loopy_belief_propagation:max_nr_iterations");
-          double initDampeningLambda = param_
-              .getValue("loopy_belief_propagation:dampening_lambda");
-          double initConvergenceThreshold = param_.getValue(
-              "loopy_belief_propagation:convergence_threshold");
-          std::string scheduler_type = param_.getValue(
-              "loopy_belief_propagation:scheduling_type");
-
           std::unique_ptr<evergreen::Scheduler<IDBoostGraph::vertex_t>> scheduler;
-          if (scheduler_type == "priority")
+          if (scheduler_type_ == "subtree")
           {
-            scheduler = std::unique_ptr<evergreen::Scheduler<IDBoostGraph::vertex_t>>(
-                new evergreen::PriorityScheduler<IDBoostGraph::vertex_t>(
-                 initDampeningLambda,
-                 initConvergenceThreshold,
-                 maxMessages));
+            scheduler = std::make_unique<evergreen::RandomSubtreeScheduler<IDBoostGraph::vertex_t>>(
+                dampening_lambda_, convergence_threshold_, max_messages_);
           }
-          else if (scheduler_type == "subtree")
+          else if (scheduler_type_ == "fifo")
           {
-            scheduler = std::unique_ptr<evergreen::Scheduler<IDBoostGraph::vertex_t>>(
-                new evergreen::RandomSubtreeScheduler<IDBoostGraph::vertex_t>(
-                    initDampeningLambda,
-                    initConvergenceThreshold,
-                    maxMessages));
+            scheduler = std::make_unique<evergreen::FIFOScheduler<IDBoostGraph::vertex_t>>(
+                dampening_lambda_, convergence_threshold_, max_messages_);
           }
-          else if (scheduler_type == "fifo")
+          else // "priority" (default)
           {
-            scheduler = std::unique_ptr<evergreen::Scheduler<IDBoostGraph::vertex_t>>(
-                new evergreen::FIFOScheduler<IDBoostGraph::vertex_t>(
-                  initDampeningLambda,
-                  initConvergenceThreshold,
-                  maxMessages));
-          }
-          else
-          {
-            scheduler = std::unique_ptr<evergreen::Scheduler<IDBoostGraph::vertex_t>>(
-                new evergreen::PriorityScheduler<IDBoostGraph::vertex_t>(
-                    initDampeningLambda,
-                    initConvergenceThreshold,
-                    maxMessages));
+            scheduler = std::make_unique<evergreen::PriorityScheduler<IDBoostGraph::vertex_t>>(
+                dampening_lambda_, convergence_threshold_, max_messages_);
           }
           scheduler->add_ab_initio_edges(ig);
 
@@ -220,19 +183,19 @@ namespace OpenMS
 
           vector<evergreen::LabeledPMF<IDBoostGraph::vertex_t>> posteriorFactors;
           unsigned long nrEdgesSq = nrEdges*nrEdges;
-          if (maxMessages < nrEdgesSq * 3ul)
+          if (max_messages_ < nrEdgesSq * 3ul)
           {
             posteriorFactors = bpie.estimate_posteriors_in_steps(posteriorVars,
             {
-                std::make_tuple(maxMessages, initDampeningLambda, initConvergenceThreshold)});
+                std::make_tuple(max_messages_, dampening_lambda_, convergence_threshold_)});
           }
           else
           {
             posteriorFactors = bpie.estimate_posteriors_in_steps(posteriorVars,
             {
-                std::make_tuple(std::max<unsigned long>(10000ul, nrEdgesSq*2ul), initDampeningLambda, initConvergenceThreshold),
-                std::make_tuple(nrEdgesSq, std::min(0.49,initDampeningLambda*10), std::min(0.01,initConvergenceThreshold*10)),
-                std::make_tuple(nrEdgesSq/2ul, std::min(0.49,initDampeningLambda*100), std::min(0.01,initConvergenceThreshold*100))
+                std::make_tuple(std::max<unsigned long>(10000ul, nrEdgesSq*2ul), dampening_lambda_, convergence_threshold_),
+                std::make_tuple(nrEdgesSq, std::min(0.49,dampening_lambda_*10), std::min(0.01,convergence_threshold_*10)),
+                std::make_tuple(nrEdgesSq/2ul, std::min(0.49,dampening_lambda_*100), std::min(0.01,convergence_threshold_*100))
             });
           }
 
@@ -284,11 +247,11 @@ namespace OpenMS
           if (debug_lvl_ > 2)
           {
             std::ofstream ofs;
-            ofs.open (std::string("failed_cc_a") + 
-                param_.getValue("model_parameters:pep_emission").toString() + "_b" + 
+            ofs.open (std::string("failed_cc_a") +
+                param_.getValue("model_parameters:pep_emission").toString() + "_b" +
                 param_.getValue("model_parameters:pep_spurious_emission").toString() + "_g" +
                 param_.getValue("model_parameters:prot_prior").toString() + "_c" +
-                param_.getValue("model_parameters:pep_prior").toString() + "_p" + StringUtils::toStr(pnorm) + "_"
+                param_.getValue("model_parameters:pep_prior").toString() + "_p" + StringUtils::toStr(pNormFromParam(param_)) + "_"
                 + StringUtils::toStr(idx) + ".dot"
                 , std::ofstream::out);
             IDBoostGraph::printGraph(ofs, fg);
@@ -305,40 +268,40 @@ namespace OpenMS
         return 0;
       }
     }
+
+  private:
+    MessagePasserFactory<IDBoostGraph::vertex_t> mpf_;
+    bool update_PSM_probabilities_;
+    bool annotate_group_posterior_;
+    bool user_defined_priors_;
+    bool regularize_;
+    unsigned long max_messages_;
+    double dampening_lambda_;
+    double convergence_threshold_;
+    std::string scheduler_type_;
   };
 
   /// A functor that specifies what to do on a connected component with additional layers (i.e. implicitly extended
   /// graph. @TODO static type checking
   class BayesianProteinInferenceAlgorithm::ExtendedGraphInferenceFunctor
-     //: public std::function<unsigned long(IDBoostGraph::Graph&)>
   {
   public:
-    const Param& param_;
-
     explicit ExtendedGraphInferenceFunctor(const Param& param):
-        param_(param)
-    {}
+        mpf_(createFactoryFromParam(param))
+    {
+      max_messages_ = param.getValue("loopy_belief_propagation:max_nr_iterations");
+      dampening_lambda_ = param.getValue("loopy_belief_propagation:dampening_lambda");
+      convergence_threshold_ = param.getValue("loopy_belief_propagation:convergence_threshold");
+    }
 
-    unsigned long operator() (IDBoostGraph::Graph& fg, unsigned int /*idx*/) {
+    unsigned long operator() (IDBoostGraph::Graph& fg, unsigned int /*idx*/) const {
       //TODO do quick brute-force calculation if the cc is really small
       //TODO make use of idx
-
-      double pnorm = param_.getValue("loopy_belief_propagation:p_norm_inference");
-      if (pnorm <= 0)
-      {
-        pnorm = std::numeric_limits<double>::infinity();
-      }
 
       // this skips CCs with just peps or prots. We only add edges between different types.
       // and if there were no edges, it would not be a CC.
       if (boost::num_vertices(fg) >= 2)
       {
-        MessagePasserFactory<IDBoostGraph::vertex_t> mpf (param_.getValue("model_parameters:pep_emission"),
-                                                 param_.getValue("model_parameters:pep_spurious_emission"),
-                                                 param_.getValue("model_parameters:prot_prior"),
-                                                 pnorm,
-                                                 param_.getValue("model_parameters:pep_prior")); // the p used for marginalization: 1 = sum product, inf = max product
-
         evergreen::BetheInferenceGraphBuilder<IDBoostGraph::vertex_t> bigb;
 
         IDBoostGraph::Graph::vertex_iterator ui, ui_end;
@@ -351,7 +314,6 @@ namespace OpenMS
         // direct neighbors are proteins on the "left" side and peptides on the "right" side
         // TODO can be sped up using directed graph. Requires some restructuring first.
         std::vector<IDBoostGraph::vertex_t> in{};
-        //std::vector<IDBoostGraph::vertex_t> out{};
 
         //TODO the try section could in theory be slimmed down a little bit. First use of insertDependency maybe.
         // check performance impact.
@@ -363,18 +325,12 @@ namespace OpenMS
             boost::tie(nbIt, nbIt_end) = boost::adjacent_vertices(*ui, fg);
 
             in.clear();
-            //out.clear(); // we don't need out edges currently
-
             for (; nbIt != nbIt_end; ++nbIt)
             {
               if (fg[*nbIt].which() < fg[*ui].which())
               {
                 in.push_back(*nbIt);
               }
-              /*else
-              {
-                out.push_back(*nbIt);
-              }*/
             }
 
             //TODO introduce an enum for the types to make it more clear.
@@ -382,23 +338,19 @@ namespace OpenMS
 
             if (fg[*ui].which() == 6) // pep hit = psm
             {
-              bigb.insert_dependency(mpf.createSumEvidenceFactor(boost::get<PeptideHit*>(fg[*ui])->getPeptideEvidences().size(), in[0], *ui));
-              bigb.insert_dependency(mpf.createPeptideEvidenceFactor(*ui, boost::get<PeptideHit*>(fg[*ui])->getScore()));
+              bigb.insert_dependency(mpf_.createSumEvidenceFactor(boost::get<PeptideHit*>(fg[*ui])->getPeptideEvidences().size(), in[0], *ui));
+              bigb.insert_dependency(mpf_.createPeptideEvidenceFactor(*ui, boost::get<PeptideHit*>(fg[*ui])->getScore()));
             }
-            else if (fg[*ui].which() == 2) // pep group
+            else if (fg[*ui].which() == 2 || fg[*ui].which() == 1) // pep group or prot group
             {
-              bigb.insert_dependency(mpf.createPeptideProbabilisticAdderFactor(in, *ui));
-            }
-            else if (fg[*ui].which() == 1) // prot group
-            {
-              bigb.insert_dependency(mpf.createPeptideProbabilisticAdderFactor(in, *ui));
+              bigb.insert_dependency(mpf_.createPeptideProbabilisticAdderFactor(in, *ui));
             }
             else if (fg[*ui].which() == 0) // prot
             {
               //TODO allow an already present prior probability here
               //TODO modify createProteinFactor to start with a modified prior based on the number of missing
               // peptides (later tweak to include conditional prob. for that peptide
-              bigb.insert_dependency(mpf.createProteinFactor(*ui));
+              bigb.insert_dependency(mpf_.createProteinFactor(*ui));
               posteriorVars.push_back({*ui});
             }
           }
@@ -407,9 +359,7 @@ namespace OpenMS
           evergreen::InferenceGraph<IDBoostGraph::vertex_t> ig = bigb.to_graph();
 
           //TODO parametrize the type of scheduler.
-          evergreen::PriorityScheduler<IDBoostGraph::vertex_t> scheduler(param_.getValue("loopy_belief_propagation:dampening_lambda"),
-                                                     param_.getValue("loopy_belief_propagation:convergence_threshold"),
-                                                     param_.getValue("loopy_belief_propagation:max_nr_iterations"));
+          evergreen::PriorityScheduler<IDBoostGraph::vertex_t> scheduler(dampening_lambda_, convergence_threshold_, max_messages_);
           scheduler.add_ab_initio_edges(ig);
 
           evergreen::BeliefPropagationInferenceEngine<IDBoostGraph::vertex_t> bpie(scheduler, ig);
@@ -454,6 +404,12 @@ namespace OpenMS
         return 0;
       }
     }
+
+  private:
+    MessagePasserFactory<IDBoostGraph::vertex_t> mpf_;
+    unsigned long max_messages_;
+    double dampening_lambda_;
+    double convergence_threshold_;
   };
 
   struct BayesianProteinInferenceAlgorithm::GridSearchEvaluator
@@ -516,11 +472,6 @@ namespace OpenMS
      * - add dependencies on peptides in same feature and psms to same peptide (so that there is competition)
      * - option to write graphfile?
      */
-    /*
-    defaults_.setValue("combine_indist_groups",
-                       "false",
-                       "Combine indistinguishable protein groups beforehand to only perform inference on them (probability for the whole group = is ANY of them present).");*/
-
     defaults_.setValue("psm_probability_cutoff",
                           0.001,
                           "Remove PSMs with probabilities less than this cutoff");
@@ -602,17 +553,12 @@ namespace OpenMS
 
     defaults_.setValue("loopy_belief_propagation:scheduling_type",
                        "priority",
-                       "(Not used yet) How to pick the next message:"
+                       "How to pick the next message:"
                            " priority = based on difference to last message (higher = more important)."
                            " fifo = first in first out."
                            " subtree = message passing follows a random spanning tree in each iteration");
     defaults_.setValidStrings("loopy_belief_propagation:scheduling_type", {"priority","fifo","subtree"});
 
-    //TODO not yet implemented
-/*    defaults_.setValue("loopy_belief_propagation:message_difference",
-                       "MSE",
-                       "How to calculate the difference of distributions in updated messages.");
-    defaults_.setValidStrings("loopy_belief_propagation:message_difference", {"MSE"});*/
     defaults_.setValue("loopy_belief_propagation:convergence_threshold",
                        1e-5,
                        "Initial threshold under which MSE difference a message is considered to be converged.");
@@ -632,8 +578,7 @@ namespace OpenMS
                        (1ul<<31)-1,
                        "(Usually auto-determined by estimated but you can set a hard limit here)."
                        " If not all messages converge, how many iterations should be done at max per connected component?");
-    //I think restricting does not work because it only works for type Int (= int), not unsigned long
-    //defaults_.setMinInt("loopy_belief_propagation:max_nr_iterations", 10);
+    // no setMinInt here: it only works for type Int (= int), not unsigned long
 
     defaults_.setValue("loopy_belief_propagation:p_norm_inference",
                        1.0,
@@ -672,33 +617,14 @@ namespace OpenMS
   void BayesianProteinInferenceAlgorithm::updateMembers_()
   {
     //Note: the following lambda function can be changed, e.g. when we want to do a extremum removal etc. beforehand
-    /*
-    double min_nonnull_obs_probability = getDoubleOption_("min_psms_extreme_probability");
-    double max_nonone_obs_probability = getDoubleOption_("max_psms_extreme_probability");
-    // Currently unused
-    bool datadependent_extrema_removal = false;
-    if (datadependent_extrema_removal)
-    {
-      pair<double,double> minmax = checkExtremePSMScores_(mergedpeps);
-      min_nonnull_obs_probability = minmax.first;
-      max_nonone_obs_probability = minmax.second;
-    }
-
-    if (min_nonnull_obs_probability > 0.0 || max_nonone_obs_probability < 1.0 )
-    {
-      removeExtremeValues_(mergedpeps, min_nonnull_obs_probability, max_nonone_obs_probability);
-    }
-    */
     //TODO also convert potential PEPs to PPs in ProteinHits? In case you want to use them as priors or
     // emergency posteriors?
     //TODO test performance of getting the probability cutoff every time vs capture free lambda
     double probability_cutoff = param_.getValue("psm_probability_cutoff");
-    checkConvertAndFilterPepHits_ = [probability_cutoff](PeptideIdentification &pep_id/*, const std::string& run_id*/)
+    checkConvertAndFilterPepHits_ = [probability_cutoff](PeptideIdentification &pep_id)
     {
-      //if (pep_id.getIdentifier() == run_id)
-      //{
       std::string score_l = pep_id.getScoreType();
-      score_l = StringUtils::toLower(score_l);
+      StringUtils::toLower(score_l);
       if (score_l == "pep" || score_l == "posterior error probability" || score_l == "ms:1001493")
       {
         for (auto &pep_hit : pep_id.getHits())
@@ -725,7 +651,6 @@ namespace OpenMS
       IDFilter::removeMatchingItems(pep_id.getHits(),
                                     [&probability_cutoff](PeptideHit &hit)
                                     { return hit.getScore() < probability_cutoff; });
-      //}
     };
   }
 
@@ -830,32 +755,30 @@ namespace OpenMS
     }
 
     // Single-run inference (ConsensusMap is expected to be merged upfront).
+    resetProteinScores_(proteinIDs[0], user_defined_priors);
+
+    // TODO try to calc AUC partial only (e.g. up to 5% FDR)
+    if (!keep_all_psms)
+      OPENMS_LOG_INFO << "Peptide FDR AUC before protein inference: " << pepFDR.rocN(cmap, 0) << '\n';
+
+    setScoreTypeAndSettings_(proteinIDs[0]);
+    IDBoostGraph ibg(proteinIDs[0], cmap, nr_top_psms, use_run_info, use_unannotated_ids, keep_all_psms, exp_des);
+    inferPosteriorProbabilities_(ibg);
+    if (greedy_group_resolution) ibg.resolveGraphPeptideCentric(true);
+
+    if (!keep_all_psms)
+      OPENMS_LOG_INFO << "Peptide FDR AUC after protein inference: " << pepFDR.rocN(cmap, 0) << '\n';
+
+    if (!use_unannotated_ids)
     {
-      resetProteinScores_(proteinIDs[0], user_defined_priors);
-
-      // TODO try to calc AUC partial only (e.g. up to 5% FDR)
-      if (!keep_all_psms)
-        OPENMS_LOG_INFO << "Peptide FDR AUC before protein inference: " << pepFDR.rocN(cmap, 0) << '\n';
-
-      setScoreTypeAndSettings_(proteinIDs[0]);
-      IDBoostGraph ibg(proteinIDs[0], cmap, nr_top_psms, use_run_info, use_unannotated_ids, keep_all_psms, exp_des);
-      inferPosteriorProbabilities_(ibg);
-      if (greedy_group_resolution) ibg.resolveGraphPeptideCentric(true);
-
-      if (!keep_all_psms)
-        OPENMS_LOG_INFO << "Peptide FDR AUC after protein inference: " << pepFDR.rocN(cmap, 0) << '\n';
-
-      if (!use_unannotated_ids)
-      {
-        auto& unassigned_for_run = unassigned.at(proteinIDs[0].getIdentifier());
-        for (auto& h : unassigned_for_run) h.setScore(0.);
-        proteinIDs[0].getHits().reserve(proteinIDs[0].getHits().size() + unassigned_for_run.size());
-        std::move(std::begin(unassigned_for_run), std::end(unassigned_for_run), std::back_inserter(proteinIDs[0].getHits()));
-        unassigned_for_run.clear();
-      }
-
-      proteinIDs[0].fillIndistinguishableGroupsWithSingletons();
+      auto& unassigned_for_run = unassigned.at(proteinIDs[0].getIdentifier());
+      for (auto& h : unassigned_for_run) h.setScore(0.);
+      proteinIDs[0].getHits().reserve(proteinIDs[0].getHits().size() + unassigned_for_run.size());
+      std::move(std::begin(unassigned_for_run), std::end(unassigned_for_run), std::back_inserter(proteinIDs[0].getHits()));
+      unassigned_for_run.clear();
     }
+
+    proteinIDs[0].fillIndistinguishableGroupsWithSingletons();
   }
 
   void BayesianProteinInferenceAlgorithm::inferPosteriorProbabilities_(
@@ -935,30 +858,14 @@ namespace OpenMS
     double beta = param_.getValue("model_parameters:pep_spurious_emission");
     double gamma = param_.getValue("model_parameters:prot_prior");
 
-    if (gamma > 1.0 || gamma < 0.0)
+    // values outside [0,1] (e.g. the default -1) request a search over the given defaults
+    auto searchValues = [](double value, std::vector<double> defaults)
     {
-      gamma_search = {0.2, 0.5, 0.7};
-    }
-    else
-    {
-      gamma_search = {gamma};
-    }
-    if (beta > 1.0 || beta < 0.0)
-    {
-      beta_search = {0.01, 0.2, 0.4};
-    }
-    else
-    {
-      beta_search = {beta};
-    }
-    if (alpha > 1.0 || alpha < 0.0)
-    {
-      alpha_search = {0.1, 0.25, 0.5, 0.65, 0.8};
-    }
-    else
-    {
-      alpha_search = {alpha};
-    }
+      return (value > 1.0 || value < 0.0) ? defaults : std::vector<double>{value};
+    };
+    gamma_search = searchValues(gamma, {0.2, 0.5, 0.7});
+    beta_search = searchValues(beta, {0.01, 0.2, 0.4});
+    alpha_search = searchValues(alpha, {0.1, 0.25, 0.5, 0.65, 0.8});
 
     return GridSearch<double,double,double>{alpha_search, beta_search, gamma_search};
   }
@@ -969,44 +876,6 @@ namespace OpenMS
       bool greedy_group_resolution,
       std::optional<const ExperimentalDesign> exp_des)
   {
-    //TODO The following is a sketch to think about how to include missing peptides
-    // Requirement: Datastructures for peptides first
-    // Options:
-    // - Require annotation from peptideindexer
-    // - Require sequence from peptideindexer
-    // - Require fasta file and annotate here
-    /*
-    // get enzyme settings from peptideID
-    const DigestionEnzymeProtein enzyme = proteinIDs[0].getSearchParameters().digestion_enzyme;
-    Size missed_cleavages = proteinIDs[0].getSearchParameters().missed_cleavages;
-    EnzymaticDigestion ed{};
-    ed.setEnzyme(&enzyme);
-    ed.setMissedCleavages(missed_cleavages);
-
-    std::vector<std::string_view> tempDigests{};
-    // if not annotated, assign max nr of digests
-    for (auto& protein : proteinIDs[0].getHits())
-    {
-      // check for existing max nr peptides metavalue annotation
-      if (!protein.metaValueExists("missingTheorDigests"))
-      {
-        if(!protein.getSequence().empty())
-        {
-          tempDigests.clear();
-          //TODO check which peptide lengths we should support. Parameter?
-          //Size nrDiscarded =
-          ed.digestUnmodified(protein.getSequence(), tempDigests);
-          //TODO add the discarded digestions products, too?
-          protein.setMetaValue("missingTheorDigests", tempDigests.size());
-        }
-        else
-        {
-          //TODO Exception
-          std::cerr << "Protein sequence not annotated" << std::endl;
-        }
-      }
-    }*/
-
     //TODO actually loop over all proteinID runs.
     if (proteinIDs.size() > 1)
     {
@@ -1071,23 +940,11 @@ namespace OpenMS
 
   void BayesianProteinInferenceAlgorithm::resetProteinScores_(ProteinIdentification& protein_id, bool keep_old_as_prior)
   {
-    // Save current scores as priors if requested
-    if (keep_old_as_prior)
+    for (auto& prot_hit : protein_id.getHits())
     {
-      // Save current protein score into a metaValue
-      for (auto& prot_hit : protein_id.getHits())
-      {
-        prot_hit.setMetaValue("Prior", prot_hit.getScore());
-        prot_hit.setScore(0.);
-      }
-    }
-    else
-    {
-      // Save current protein score into a metaValue
-      for (auto& prot_hit : protein_id.getHits())
-      {
-        prot_hit.setScore(0.);
-      }
+      // Save current scores as priors if requested
+      if (keep_old_as_prior) prot_hit.setMetaValue("Prior", prot_hit.getScore());
+      prot_hit.setScore(0.);
     }
   }
 
