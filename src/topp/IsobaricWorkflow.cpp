@@ -158,7 +158,11 @@ using namespace std;
   We thus use NNLS to get a non-negative solution, without the need to truncate negative values.
   In the (usual) case that inverse matrix multiplication yields only positive values, our NNLS will give the exact same optimal solution.
   Isotope correction can be switched off with @p quantification:isotope_correction. With @p quantification:normalization,
-  the channels of each input file are normalized to its reference channel (median of ratios, as in @ref TOPP_IsobaricAnalyzer).
+  the channels of each input file are normalized: each channel is divided by the median of its ratios to a reference (as in
+  @ref TOPP_IsobaricAnalyzer). The reference (@p quantification:normalization_reference) is the reference channel of the
+  labeling method, or 'virtual': the mean of all channels of each feature, which needs no channel with signal in every
+  feature (e.g. for designs without a pooled reference sample). This normalization equalizes the channels within a file; it
+  does not align the files (e.g. TMT plexes) with each other.
 
   <B>Signal-to-noise ratios.</B> Thermo Orbitrap spectra carry the noise the instrument sampled along m/z. From it, each
   reporter ion also gets a signal-to-noise ratio (S/N): the noise N and the baseline B are interpolated at the reporter
@@ -979,6 +983,9 @@ protected:
     // file (IsobaricNormalizer).
     const bool isotope_correction = getParam_().getValue("quantification:isotope_correction").toBool();
     const bool normalization = getParam_().getValue("quantification:normalization").toBool();
+    const IsobaricNormalizer::Reference normalization_reference =
+      getParam_().getValue("quantification:normalization_reference").toString() == "virtual" ? IsobaricNormalizer::Reference::VIRTUAL
+                                                                                           : IsobaricNormalizer::Reference::CHANNEL;
     // the channels carry the S/N instead of the intensities
     const bool use_sn = getParam_().getValue("quantification:quant_value").toString() == "sn";
     // the per-channel reporter values are only kept on the features if they are written
@@ -1366,7 +1373,7 @@ protected:
                         << "channels (their peptide identifications are kept in the unassigned IDs)." << std::endl;
       }
 
-      // Normalize the channels of this file to its reference channel (median of ratios). The
+      // Normalize the channels of this file to its reference (median of ratios). The
       // normalizer finds the channels through the column headers, which so far are only in 'cmap'.
       if (normalization && !cur_cmap.empty())
       {
@@ -1375,7 +1382,7 @@ protected:
         {
           cur_cmap.getColumnHeaders()[col_offset + channel] = cmap.getColumnHeaders().at(col_offset + channel);
         }
-        IsobaricNormalizer(quant_method.get()).normalize(cur_cmap);
+        IsobaricNormalizer(quant_method.get(), normalization_reference).normalize(cur_cmap);
       }
 
       // Always use insert (not move assignment) to preserve column headers registered at line 577.

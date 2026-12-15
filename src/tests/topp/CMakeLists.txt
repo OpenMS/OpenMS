@@ -1476,8 +1476,9 @@ add_test("TOPP_IsobaricWorkflow_shared_peptide_requantified_out1" ${DIFF} -white
 set_tests_properties("TOPP_IsobaricWorkflow_shared_peptide_requantified_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_shared_peptide_requantified")
 
 # Same run as TOPP_IsobaricWorkflow_1 without isotope correction, so the channels carry the reporter
-# intensities as extracted, and with normalization to the reference channel (126), which then has
-# intensity 1 in every feature. The tool used to ignore both settings of the 'quantification' section.
+# intensities as extracted, and with normalization to the reference channel (126): every channel is divided by its
+# median ratio to it, and the reference channel keeps its intensities (it was set to 1 in every feature before, off
+# the scale of the other channels). The tool used to ignore both settings of the 'quantification' section.
 add_test("TOPP_IsobaricWorkflow_no_isotope_correction" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
   -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
   -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
@@ -1504,6 +1505,18 @@ add_test("TOPP_IsobaricWorkflow_normalization" ${TOPP_BIN_PATH}/IsobaricWorkflow
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_out.tmp.consensusXML)
 add_test("TOPP_IsobaricWorkflow_normalization_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_normalization_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_normalization_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_normalization")
+# The same run normalized to the virtual reference (the mean of all channels of a feature) instead of the reference
+# channel: every channel is divided by its median ratio to the mean, recomputed independently from the
+# unnormalized output of the run (factors 1.1965, 1.1249, 0.6942, 0.8704, 1.0862, 0.9971, 0.6603, 0.9420, 1.1863, 0.8711).
+add_test("TOPP_IsobaricWorkflow_normalization_virtual" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -quantification:normalization true
+  -quantification:normalization_reference virtual
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_virtual_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_normalization_virtual_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_virtual_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_normalization_virtual_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_normalization_virtual_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_normalization_virtual")
 
 # Precursor purities in -out_tsv: a measured purity of 0 is written as 0, an unknown one as NA. In the copy of
 # TMTTenPlexMethod_test.mzML, the isolation window of scan=24218 is moved off its precursor (544.813) onto another MS1
@@ -1538,6 +1551,31 @@ add_test("TOPP_IsobaricWorkflow_sn_out1" ${DIFF} -whitelist "?xml-stylesheet" "s
 set_tests_properties("TOPP_IsobaricWorkflow_sn_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
 add_test("TOPP_IsobaricWorkflow_sn_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_out.tsv )
 set_tests_properties("TOPP_IsobaricWorkflow_sn_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
+# S/N quantification with normalization: in -out_tsv, 'sn' is the S/N before the normalization and 'value' the
+# normalized one, so sn/value must be one factor per channel: the median of the channel's S/N ratios to the reference
+# channel 126 (factor 1: it keeps its S/N), recomputed independently from the 'sn' column (1, 1.0379, 0.8049, 0.7288,
+# 0.9010, 0.7991, 0.8779, 0.8296, 0.9438, 1.0119). The second run normalizes to the virtual reference instead, the mean
+# of all channels of a feature (1.2094, 1.2553, 0.9236, 0.8814, 1.0897, 0.9053, 0.6543, 1.0309, 0.8716, 0.8535).
+foreach(_ref "reference_channel" "virtual")
+  if(_ref STREQUAL "virtual")
+    set(_name "IsobaricWorkflow_sn_normalization_virtual")
+  else()
+    set(_name "IsobaricWorkflow_sn_normalization")
+  endif()
+  add_test("TOPP_${_name}" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+    -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML
+    -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+    -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv
+    -quantification:quant_value sn
+    -quantification:normalization true
+    -quantification:normalization_reference ${_ref}
+    -out ${TESTS_TEMP_DIR}/${_name}_out.tmp.consensusXML
+    -out_tsv ${TESTS_TEMP_DIR}/${_name}_out.tmp.tsv)
+  add_test("TOPP_${_name}_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/${_name}_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/${_name}_out.consensusXML )
+  set_tests_properties("TOPP_${_name}_out1" PROPERTIES DEPENDS "TOPP_${_name}")
+  add_test("TOPP_${_name}_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/${_name}_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/${_name}_out.tsv )
+  set_tests_properties("TOPP_${_name}_out2" PROPERTIES DEPENDS "TOPP_${_name}")
+endforeach()
 # The default (intensity) quantification of the same file: -out_tsv reports the S/N next to the intensities, and the
 # spectrum without noise arrays is quantified (its noise and S/N are NA). The consensusXML is that of
 # TOPP_IsobaricWorkflow_1: the reporter values are not stored without -store_reporter_values. The table's name has
