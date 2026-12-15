@@ -51,6 +51,9 @@ namespace
     const auto& processing = run.getSettings();
     return processing.metaValueExists("identification:catalog") && processing.getMetaValue("identification:catalog").toString() == "true";
   }
+  /// Whether the score contract applies to @p run: unconfigured empty runs and scoreless catalogs are exempt.
+  bool isConfigured(const ID::Run& run)
+  { return ! run.getScoreDefinitions().empty() || run.getPrimaryScore() || (run.getNumberOfMatches() != 0 && ! isCatalog(run)); }
   /// Checks the dataset-wide PSM score contract over @p runs; returns the first configured run.
   const ID::Run* checkScoreContract(const std::vector<const ID::Run*>& runs, bool check_primary = true)
   {
@@ -61,7 +64,7 @@ namespace
       const auto primary = run->getPrimaryScore();
       const bool catalog = isCatalog(*run);
       if (catalog && (! definitions.empty() || primary)) invalid("A sequence catalog cannot declare PSM scores");
-      if (definitions.empty() && ! primary && (run->getNumberOfMatches() == 0 || catalog)) continue;
+      if (! isConfigured(*run)) continue;
       if (check_primary && ! primary) invalid("Run '" + run->getIdentifier() + "' must select a primary PSM score");
       if (! expected)
       {
@@ -1028,7 +1031,16 @@ ID::Run& ID::addRun(Run run)
   for (const auto& existing : runs_)
     if (existing.uuid_ == run.uuid_ || existing.identifier_ == run.identifier_) invalid("Duplicate run UUID or display identifier");
   run.validate();
-  checkScoreContract(runs_, &run);
+  {
+    // The runs of the dataset fulfil the contract (they were added or merged through it, and in-place edits must be
+    // followed by validate()), so the new run is compared with the first configured run only. Checking every run
+    // again made adding n runs, e.g. loading a bundle, take O(n^2) time.
+    std::vector<const Run*> pair;
+    const auto reference = std::find_if(runs_.begin(), runs_.end(), isConfigured);
+    if (reference != runs_.end()) pair.push_back(&*reference);
+    pair.push_back(&run);
+    checkScoreContract(pair);
+  }
   for (const auto& result : inference_)
   {
     for (const auto& input : result.inputs)
@@ -1392,8 +1404,7 @@ void ID::setPrimaryScore(const ScoreDefinition& definition)
   for (auto& run : runs_)
   {
     run.checkMutation_();
-    // Same exemptions as the score contract: unconfigured empty runs and scoreless catalogs.
-    if (! run.primary_ && run.scores_.empty() && (run.match_count_ == 0 || isCatalog(run))) continue;
+    if (! isConfigured(run)) continue;
     const auto score = run.findScore(definition);
     const auto& column = run.score_table_->columns[score.value];
     if (std::any_of(column.begin(), column.end(), [](double value) { return std::isnan(value); }))

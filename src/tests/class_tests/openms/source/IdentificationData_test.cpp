@@ -158,6 +158,30 @@ START_SECTION((dataset ordered score schema and atomic switching))
   TEST_EXCEPTION(Exception::InvalidValue, data.addRun(unscored))
   ID empty;
   TEST_EXCEPTION(Exception::InvalidValue, empty.addRun(unscored))
+  // addRun() compares a new run with the first configured run, also behind an unconfigured empty run and a scoreless
+  // catalog, which never set the schema.
+  ID leading;
+  leading.addRun("unconfigured");
+  ID::Run catalog("catalog");
+  ID::RunSettings catalog_settings;
+  catalog_settings.setMetaValue("identification:catalog", "true");
+  catalog.setSettings(catalog_settings);
+  catalog.addMatch(catalog.addIdentification(catalog.addSource({}), {}), peptide());
+  leading.addRun(catalog);
+  ID::Run pep_only("PEP only");
+  pep_only.setPrimaryScore(pep_only.addScore(pep));
+  leading.addRun(pep_only); // the first configured run sets the schema
+  TEST_EXCEPTION(Exception::InvalidValue, leading.addRun(a))
+  TEST_EXCEPTION(Exception::InvalidValue, leading.addRun(incompatible))
+  ID::Run second_pep("second PEP");
+  second_pep.setPrimaryScore(second_pep.addScore(pep));
+  leading.addRun(second_pep);
+  ID::Run scored_catalog("scored catalog");
+  scored_catalog.setSettings(catalog_settings);
+  scored_catalog.setPrimaryScore(scored_catalog.addScore(pep));
+  TEST_EXCEPTION(Exception::InvalidValue, leading.addRun(scored_catalog))
+  TEST_EQUAL(leading.getRuns().size(), 4)
+  leading.validate();
 }
 END_SECTION
 
