@@ -3018,6 +3018,9 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
     }
   }
 
+  // (UInt(-1) if never registered: then no hit has them, and removing them does nothing)
+  const UInt peptide_q_value_index = index_of("percolator_peptide_q_value"), peptide_pep_index = index_of("percolator_peptide_pep");
+
   // Canonical score fields and PSI-MS CV terms, as PercolatorAdapter writes them for the executable.
   // index: the name indices of the old score type, percolator_score, _q_value, _pep, MS:1001492, 91 and 93, or empty
   auto store_canonical = [&](size_t i, const std::vector<UInt>& index)
@@ -3106,6 +3109,21 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
       PeptideHit& hit = hits[j];
       double svm, qval, pep;
       scores_of(j, svm, qval, pep);
+      if (row_of[i][j] == NO_ROW)
+      {
+        // not scored now: percolator_score/_q_value/_pep and the peptide-level q-value and PEP of an earlier rescoring
+        // would pass for this one's (removed before the original score is kept, which may be under one of these names)
+        if (index.empty())
+        {
+          for (const char* name : {"percolator_score", "percolator_q_value", "percolator_pep"}) hit.removeMetaValue(name);
+        }
+        else
+        {
+          for (size_t k = 1; k <= 3; ++k) hit.removeMetaValue(index[k]);
+        }
+        hit.removeMetaValue(peptide_q_value_index);
+        hit.removeMetaValue(peptide_pep_index);
+      }
       if (index.empty())
       {
         hit.setMetaValue(old_score_type, hit.getScore());  // preserve original
