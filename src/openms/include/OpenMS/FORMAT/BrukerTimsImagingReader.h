@@ -32,7 +32,9 @@ namespace OpenMS
     resident memory of the process grows by up to the size of that file as frames are read, in file-backed pages that
     the operating system can drop). A '.d.zip' archive is unpacked into a temporary directory at
     construction (SystemSettings::getTempDirectory()); the unpacked copy takes disc space until the reader is destroyed
-    (an OnDiscMSImagingExperiment and its cursors keep the reader alive). Pass the reader to OnDiscMSImagingExperiment, or open a folder with
+    (an OnDiscMSImagingExperiment and its cursors keep the reader alive). The archive of a run that is not MALDI imaging
+    is also unpacked completely, with the disc space and the time of its uncompressed size, before
+    @p strict_imaging_only rejects it. Pass the reader to OnDiscMSImagingExperiment, or open a folder with
     FileHandler::openImagingExperiment().
 
     A spectrum is what BrukerTimsImagingFile::load() gives for the same frame under the same configuration: the peaks
@@ -87,11 +89,11 @@ namespace OpenMS
       @param[in] config The configuration (see the class description for the options that are applied, accepted
                         without effect and rejected).
       @throws Exception::FileNotReadable if @p path does not exist or its status cannot be read (for example without
-              search permission for a parent directory, or a name that is too long); for TDF data, if opentims cannot open the data (for
-              example without @c analysis.tdf_bin, or without @c analysis.tdf when @p strict_imaging_only is off) or
-              TimsCalibrationStrategy::RATIONAL finds no usable @c TimsCalibration table; for TSF data, if
-              @c analysis.tsf_bin is missing or not readable; and if the Bruker SDK required by
-              TimsCalibrationStrategy::BRUKER_SDK cannot be used.
+              search permission for a parent directory, or a name that is too long); for TDF data, if opentims cannot
+              open the data (for example without @c analysis.tdf_bin, or without @c analysis.tdf in a .d directory
+              when @p strict_imaging_only is off) or TimsCalibrationStrategy::RATIONAL finds no usable
+              @c TimsCalibration table; for TSF data, if @c analysis.tsf_bin is missing or not readable; and if
+              the Bruker SDK required by TimsCalibrationStrategy::BRUKER_SDK cannot be used.
       @throws Exception::InvalidParameter for an option of the rejected list that is not at its default (checked before
               the imaging check), and, when the data is opened, for an option that BrukerTimsFile::load() rejects for TSF
               data and, for TDF and TSF data, for a @p calibration_state below -1, a @p calibration_state above 0 with
@@ -101,15 +103,21 @@ namespace OpenMS
               run that has calibration states or whose @c calibration.sqlite cannot be read or has changes in
               @c calibration.sqlite-wal.
       @throws Exception::InvalidValue if @p strict_imaging_only is set (the default) and
-              BrukerTimsImagingFile::isImagingDataset() returns false: the data is not marked as MALDI imaging, or its
-              analysis database (@c analysis.tdf or @c analysis.tsf) is missing or cannot be read. A @c .d.zip archive
-              whose list of entries cannot be read gives Exception::ParseError instead.
-      @throws Exception::ParseError for BAF data; for a @c .d.zip archive whose list of entries cannot be read, with
-              either value of @p strict_imaging_only; when @p strict_imaging_only is off, for an analysis database that
-              exists but that SQLite cannot open or read (also not a SQLite file) and for TSF data without
-              @c analysis.tsf; for other data that BrukerTimsFile::load() cannot read; for a frame id that is negative,
-              above INT_MAX or not stored as an integer; for a @c Frames.Id that occurs in more than one row; for a
-              @c Frames.MsMsType outside the Int range; and for a missing or empty @c MaldiFrameInfo table.
+              BrukerTimsImagingFile::isImagingDataset() returns false: the data is not marked as MALDI imaging, or the
+              analysis database (@c analysis.tdf or @c analysis.tsf) of a .d directory is missing or cannot be read. For
+              a @c .d.zip archive the check runs in the directory it was unpacked into, after the unpacking and before
+              the data is opened, so each file of the archive is extracted once: an archive of a run that is not MALDI
+              imaging is unpacked completely, with the disc space and the time of its uncompressed size, before it is
+              rejected. With either value of @p strict_imaging_only, for an entry of a @c .d.zip archive that cannot be extracted
+              (ZipArchiveFile::unzipDirectory()).
+      @throws Exception::ParseError for BAF data; for a @c .d.zip archive whose list of entries cannot be read or that
+              holds no .d directory with @c analysis.tdf or @c analysis.tsf, with either value of
+              @p strict_imaging_only; for an analysis database that exists but that SQLite cannot open or read (also not
+              a SQLite file), when @p strict_imaging_only is off; when @p strict_imaging_only is off, for TSF data
+              without @c analysis.tsf; for other data that
+              BrukerTimsFile::load() cannot read; for a frame id that is negative, above INT_MAX or not stored as an
+              integer; for a @c Frames.Id that occurs in more than one row; for a @c Frames.MsMsType outside the Int
+              range; and for a missing or empty @c MaldiFrameInfo table.
     */
     explicit BrukerTimsImagingReader(const std::string& path, const BrukerTimsImagingFile::Config& config = BrukerTimsImagingFile::Config());
 

@@ -10,6 +10,7 @@
 #include <OpenMS/ANALYSIS/ID/PROSE/ProSEAlgorithm.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
+#include <OpenMS/FORMAT/BrukerTimsImagingFile.h>
 #include <OpenMS/FORMAT/RationalScan2ImConverter.h>
 #include <OpenMS/FORMAT/MzCalibrationTof2MzConverter.h>
 #include <OpenMS/FORMAT/SqliteConnector.h>
@@ -1771,6 +1772,114 @@ START_SECTION([EXTRA] a Frames table with a duplicate id is reported as ParseErr
   duplicateFrame1(tsf + "/analysis.tsf");
   TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tsf, exp))
   TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tsf, exp); }), expected), true)
+}
+END_SECTION
+
+START_SECTION([EXTRA] a Frames.Id not stored as an integer is reported as ParseError by both loaders)
+{
+  struct IdCase
+  {
+    std::string name;
+    std::string id;      ///< the declaration of Id that replaces Bruker's "INTEGER PRIMARY KEY"
+    std::string options; ///< appended to CREATE TABLE
+    std::string change;  ///< applied to the rebuilt table
+  };
+  // ids '1' and '01' (a copy of frame 1), which the loaders read as frame 1 twice; a text id in a table without rowid,
+  // whose INTEGER PRIMARY KEY accepts text; a real-valued id in a table without primary key
+  const std::vector<IdCase> cases = {
+    {"text_key", "TEXT PRIMARY KEY", "",
+     "CREATE TEMP TABLE x AS SELECT * FROM Frames WHERE Id = '1'; UPDATE x SET Id = '01'; INSERT INTO Frames SELECT * FROM x;"},
+    {"without_rowid", "INTEGER PRIMARY KEY", " WITHOUT ROWID", "UPDATE Frames SET Id = 'two' WHERE Id = 2;"},
+    {"real", "INTEGER", "", "UPDATE Frames SET Id = 2.5 WHERE Id = 2;"}};
+  const auto rebuildFrames = [](const std::string& database, const IdCase& c)
+  {
+    SqliteConnector conn(database, SqliteConnector::SqlOpenMode::READWRITE);
+    std::string create;
+    {
+      SqliteQuery query(conn, "SELECT sql FROM sqlite_master WHERE name = 'Frames'");
+      query.next();
+      create = std::string(query.getText(0));
+    }
+    create.replace(create.find("Id INTEGER PRIMARY KEY"), 22, "Id " + c.id);
+    create.replace(create.find("Frames"), 6, "t_");
+    conn.executeStatement(create + c.options + "; INSERT INTO t_ SELECT * FROM Frames; DROP TABLE Frames; "
+                          "ALTER TABLE t_ RENAME TO Frames; " + c.change);
+  };
+  TempDir tmp;
+  MSExperiment exp;
+  MSImagingExperiment imaging;
+  for (const IdCase& c : cases)
+  {
+    const std::string prefix = tmp.getPath() + "/" + c.name;
+    // rows not stored as an integer: all rows of a TEXT key, else the one changed row
+    const auto expected = [&c](int frames)
+    {
+      return "a Frames.Id is not stored as an integer (number of such rows: "
+             + std::to_string(c.name == "text_key" ? frames + 1 : 1) + ")";
+    };
+    const std::string tdf = makeSyntheticTdf(prefix + "_tdf.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+    rebuildFrames(tdf + "/analysis.tdf", c);
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tdf, exp))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tdf, exp); }), expected(2)), true)
+    const std::string tsf = writeFakeTsf(prefix + "_tsf.d", {{1.0, 0, {0}, {1206.0f}}, {2.0, 0, {1}, {1197486.0f}}});
+    rebuildFrames(tsf + "/analysis.tsf", c);
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tsf, exp))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tsf, exp); }), expected(2)), true)
+    const std::string tdf_imaging = makeTdfImagingRun(prefix + "_tdf_imaging.d");
+    rebuildFrames(tdf_imaging + "/analysis.tdf", c);
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(tdf_imaging, imaging))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsImagingFile().load(tdf_imaging, imaging); }), expected(6)), true)
+    const std::string tsf_imaging = makeTsfImagingRun(prefix + "_tsf_imaging.d");
+    rebuildFrames(tsf_imaging + "/analysis.tsf", c);
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(tsf_imaging, imaging))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsImagingFile().load(tsf_imaging, imaging); }), expected(6)), true)
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] a Frames.Id outside 0 to INT_MAX is reported as ParseError by every loader)
+{
+  // frame 1 gets id -1 (the smallest id) or 2^32 (the largest id); the frame loops run over unsigned 32-bit ids from the
+  // smallest to the largest, so -1 would not end
+  TempDir tmp;
+  MSExperiment exp;
+  MSImagingExperiment imaging;
+  for (const std::string id : {"-1", "4294967296"})
+  {
+    const auto setId = [&id](const std::string& database)
+    {
+      SqliteConnector conn(database, SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE Frames SET Id = " + id + " WHERE Id = 1");
+    };
+    const auto expected = [&id](int frames)
+    {
+      return "Frames.Id ranges from " + (id == "-1" ? id + " to " + std::to_string(frames) : "2 to " + id)
+             + ", outside the supported range 0 to 2147483647";
+    };
+    // BrukerTimsImagingFile::load checks each row of the Frames table itself, before the inner loader runs
+    const std::string expected_imaging = "Frames.Id of frame " + id + " is " + id + ", outside the supported range 0 to 2147483647";
+    const std::string prefix = tmp.getPath() + "/id" + id;
+    const std::string tdf = makeSyntheticTdf(prefix + "_tdf.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+    setId(tdf + "/analysis.tdf");
+    MSDataStoringConsumer tdf_consumer;
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tdf, exp))
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().transform(tdf, &tdf_consumer))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tdf, exp); }), expected(2)), true)
+    const std::string tsf = writeFakeTsf(prefix + "_tsf.d", {{1.0, 0, {0}, {1206.0f}}, {2.0, 0, {1}, {1197486.0f}}});
+    setId(tsf + "/analysis.tsf");
+    MSDataStoringConsumer tsf_consumer;
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tsf, exp))
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().transform(tsf, &tsf_consumer))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tsf, exp); }), expected(2)), true)
+    const std::string tdf_imaging = makeTdfImagingRun(prefix + "_tdf_imaging.d");
+    setId(tdf_imaging + "/analysis.tdf");
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(tdf_imaging, imaging))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsImagingFile().load(tdf_imaging, imaging); }), expected_imaging), true)
+    const std::string tsf_imaging = makeTsfImagingRun(prefix + "_tsf_imaging.d");
+    setId(tsf_imaging + "/analysis.tsf");
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(tsf_imaging, imaging))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsImagingFile().load(tsf_imaging, imaging); }), expected_imaging), true)
+  }
 }
 END_SECTION
 

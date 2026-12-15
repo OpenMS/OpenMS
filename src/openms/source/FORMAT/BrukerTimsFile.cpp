@@ -1960,27 +1960,51 @@ namespace OpenMS
       "copied or uploaded, or the acquisition was still writing it");
   }
 
-  // Rejects a Frames table that has an id in more than one row, which is possible only for a table created without
-  // Bruker's "Id INTEGER PRIMARY KEY": opentims keeps one row per id, so spectra and table rows would not match. Called
-  // by the loaders and by BrukerTimsImagingReader before they read frames. If Id is the only primary-key column of
-  // Frames, its values are unique and the table is not scanned. @p path is the path named in the message: for TSF data
+  // Rejects a Frames table that has an id not stored as an integer or an id in more than one row, which is possible
+  // only for a table created without Bruker's "Id INTEGER PRIMARY KEY": the loaders read an id as an integer (text
+  // '1' and '01' both as 1), and opentims keeps one row per id, so spectra and table rows would not match. Also rejects
+  // an id that is negative or above INT_MAX, as BrukerTimsImagingReader does: opentims and TSFRun read the ids as
+  // unsigned 32-bit numbers, and the frame loops run from the smallest to the largest id. Called by the loaders and by
+  // BrukerTimsImagingReader before they read frames. If Id is the rowid of Frames (the only primary-key column, with no
+  // primary-key index, as for "Id INTEGER PRIMARY KEY"), its values are unique integers and only its smallest and largest
+  // value are looked up in the key, without a scan of the table. @p path is the path named in the message: for TSF data
   // the path the caller gave, for TDF data the directory that openTimsDataHandle() opens (for a '.d.zip' the temporary
   // directory it was unpacked into), as in the messages of checkFrameOffsets() and checkCompression().
   static void checkDistinctFrameIds(const std::string& path, const std::string& d_path)
   {
-    int64_t extra_rows = 0;
+    int64_t extra_rows = 0, not_integer = 0, min_id = 0, max_id = 0;
     try
     {
       SQLite::Database db(analysisDatabase(d_path), SQLite::OPEN_READONLY);
-      SQLite::Statement id_is_key(db,
-        "SELECT MAX(pk) = 1 AND SUM(pk = 1 AND name = 'Id') = 1 FROM pragma_table_info('Frames')");
-      if (id_is_key.executeStep() && id_is_key.getColumn(0).getInt() == 1) return;
-      SQLite::Statement query(db, "SELECT COUNT(Id) - COUNT(DISTINCT Id) FROM Frames");
-      if (query.executeStep()) extra_rows = query.getColumn(0).getInt64();
+      SQLite::Statement id_is_rowid(db,
+        "SELECT (SELECT MAX(pk) = 1 AND SUM(pk = 1 AND name = 'Id') = 1 FROM pragma_table_info('Frames')) "
+        "AND NOT EXISTS (SELECT 1 FROM pragma_index_list('Frames') WHERE origin = 'pk')");
+      const bool rowid = id_is_rowid.executeStep() && id_is_rowid.getColumn(0).getInt() == 1;
+      // one MIN or MAX per SELECT: SQLite looks up only such a query in the key
+      SQLite::Statement query(db, rowid ? "SELECT (SELECT MIN(Id) FROM Frames), (SELECT MAX(Id) FROM Frames), 0, 0"
+        : "SELECT MIN(Id), MAX(Id), COUNT(Id) - COUNT(DISTINCT Id), SUM(typeof(Id) <> 'integer') FROM Frames");
+      if (query.executeStep())
+      {
+        min_id = query.getColumn(0).getInt64(); // 0 for no frames
+        max_id = query.getColumn(1).getInt64();
+        extra_rows = query.getColumn(2).getInt64();
+        not_integer = query.getColumn(3).getInt64();
+      }
     }
     catch (const std::exception&)
     {
       return; // no analysis database or Frames table that can be queried: reported where the data is opened
+    }
+    if (not_integer > 0)
+    {
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+        "a Frames.Id is not stored as an integer (number of such rows: " + std::to_string(not_integer) + ")");
+    }
+    if (min_id < 0 || max_id > std::numeric_limits<Int>::max())
+    {
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+        "Frames.Id ranges from " + std::to_string(min_id) + " to " + std::to_string(max_id) + ", outside the supported range 0 to "
+        + std::to_string(std::numeric_limits<Int>::max()));
     }
     if (extra_rows == 0) return;
     throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
@@ -5943,17 +5967,19 @@ namespace OpenMS
       ExperimentalSettings settings;
     };
 
-    BrukerFrameSource::BrukerFrameSource(const std::string& path, const BrukerTimsFile::Config& config) :
+    BrukerFrameSource::BrukerFrameSource(const std::string& path, const BrukerTimsFile::Config& config,
+                                         const std::function<void(const std::string& d_path)>& check_unpacked) :
       impl_(std::make_unique<Impl>())
     {
       Impl& d = *impl_;
       rethrowAsParseError(path, [&] {
         d.path = File::absolutePath(path);
         d.config = config;
-        BrukerTimsFile::checkDataFormat(path);
-        d.unpacked = BrukerTimsFile::unpack_(path);
+        d.unpacked = BrukerTimsFile::unpack_(path); // checks the data format of an archive
+        if (!d.unpacked) BrukerTimsFile::checkDataFormat(path);
         // absolute: a TSF read opens analysis.tsf_bin per state, also after a change of the working directory
         d.d_path = File::absolutePath(d.unpacked ? d.unpacked->d_path : path);
+        if (d.unpacked && check_unpacked) check_unpacked(d.d_path);
         d.tsf = BrukerTimsFile::detectFormat(d.d_path) == BrukerTimsFile::DataFormat::TSF;
         const std::string db_path = analysisDatabase(d.d_path);
         if (File::exists(db_path)) checkFrameIds(path, db_path); // without it, opening the data below reports the error
@@ -6023,6 +6049,11 @@ namespace OpenMS
     Size BrukerFrameSource::frameCount() const
     {
       return impl_->frames.size();
+    }
+
+    const std::string& BrukerFrameSource::dPath() const
+    {
+      return impl_->d_path;
     }
 
     const BrukerFrameSource::FrameInfo& BrukerFrameSource::frame(Size k) const

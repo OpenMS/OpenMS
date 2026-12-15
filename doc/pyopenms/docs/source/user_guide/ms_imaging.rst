@@ -261,7 +261,9 @@ reader reads MS1 and MS2 frames, as with ``True``). Options that the reader reje
 ``RuntimeError`` at construction when they are not at their default. The documentation of the class lists every
 option. A ``.d.zip`` archive is unpacked into the temporary directory of OpenMS (the directory in the environment
 variable ``OPENMS_TMPDIR``, if it is set) when it is opened, and the unpacked copy takes disc space until the reader
-is destroyed: the on-disc experiment, its copies and its iterators keep the reader alive.
+is destroyed: the on-disc experiment, its copies and its iterators keep the reader alive. On disc, the archive of a
+run that is not MALDI imaging is unpacked completely too, with the disc space and the time of its uncompressed size,
+before it is rejected.
 
 Opening a Bruker run on disc reads the frame table and the coordinates, and no peak data. This took 4 to 31 ms and
 about 0.3 to 1.4 kB per frame on runs of 276 to 3,579 frames, plus about 18 MB once for the first Bruker run a process

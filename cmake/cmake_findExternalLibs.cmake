@@ -586,7 +586,7 @@ if (WITH_OPENTIMS)
       message(STATUS "opentims: system installation ${opentims_CONSIDERED_VERSIONS} (${opentims_CONSIDERED_CONFIGS}) not used, 1.2.3 or newer is required")
     endif()
     # No system install found — fetch and build from source.
-    message(STATUS "opentims: system installation not found, fetching from git")
+    message(STATUS "opentims: fetching from git")
     include(FetchContent)
 
     FetchContent_Declare(

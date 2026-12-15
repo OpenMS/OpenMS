@@ -100,8 +100,8 @@ namespace OpenMS
       @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
               archive holds no .d directory with @c analysis.tdf, or if a frame id (@c Frames.Id,
               @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
-              tables does not fit an Int, or if a @c Frames.Id occurs in more than one row; checked before any
-              spectrum is read.
+              tables does not fit an Int, or if a @c Frames.Id is not stored as an integer or occurs
+              in more than one row; checked before any spectrum is read.
       @throws Exception::IllegalArgument if @c analysis.tdf has no @c Frames table (SQLite cannot prepare
               the query of the frames).
       @see load(const std::string&, MSImagingExperiment&, const Config&) for the spectra and the geometry.
@@ -133,9 +133,9 @@ namespace OpenMS
       @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
               archive holds no .d directory with @c analysis.tdf, if a frame id (@c Frames.Id,
               @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
-              tables does not fit an Int, if a @c Frames.Id occurs in more than one row (checked before
-              any spectrum is read), or if a decoded
-              spectrum's frame id has no row in the @c Frames table.
+              tables does not fit an Int, if a @c Frames.Id is not stored as an integer or occurs in
+              more than one row (checked before any spectrum is read), or if a decoded spectrum's
+              frame id has no row in the @c Frames table.
       @throws Exception::IllegalArgument if @c analysis.tdf has no @c Frames table (SQLite cannot prepare
               the query of the frames).
     */

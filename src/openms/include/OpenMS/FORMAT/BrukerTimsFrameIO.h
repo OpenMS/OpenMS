@@ -15,6 +15,7 @@
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -68,11 +69,14 @@ namespace OpenMS
 
         @param[in] path   The .d directory or '.d.zip' archive.
         @param[in] config The configuration.
+        @param[in] check_unpacked For a '.d.zip' archive, if set: called with the directory it was unpacked into, before
+                                  the data is opened; an OpenMS exception it throws passes through unchanged.
         @throws Exception::ParseError if a frame id is negative or above INT_MAX, and as BrukerTimsFile::load()
         @throws Exception::FileNotReadable as BrukerTimsFile::load()
         @throws Exception::InvalidParameter as BrukerTimsFile::load()
       */
-      BrukerFrameSource(const std::string& path, const BrukerTimsFile::Config& config);
+      BrukerFrameSource(const std::string& path, const BrukerTimsFile::Config& config,
+                        const std::function<void(const std::string& d_path)>& check_unpacked = {});
 
       ~BrukerFrameSource();
 
@@ -89,6 +93,11 @@ namespace OpenMS
       /// @param[in] k Position in the frame table.
       /// @return The frame.
       const FrameInfo& frame(Size k) const;
+
+      /// @brief The absolute .d directory the data is read from: for a '.d.zip' archive the directory it was unpacked
+      /// into, which exists while the object lives.
+      /// @return Const reference to the path; valid while the object lives.
+      const std::string& dPath() const;
 
       /// @brief The experimental settings, as BrukerTimsFile::load() fills them, with the calibration meta values.
       /// @return Const reference to the settings; valid while the object lives.

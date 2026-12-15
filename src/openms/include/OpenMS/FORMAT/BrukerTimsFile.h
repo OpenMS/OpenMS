@@ -483,9 +483,10 @@ namespace OpenMS
     ///         that is not zstd-compressed (TimsCompressionType other than 2), TSF data with a TimsCompressionType
     ///         other than 3 or frame data that does not match analysis.tsf, a '.d.zip' archive without a .d
     ///         directory, an analysis.tdf (analysis.tsf) that lacks a table or column the reader needs, a Frames.Id
-    ///         that occurs in more than one row, an analysis.tdf_bin that ends before the last of its frames (e.g. not
-    ///         completely copied), or frames that cannot be decoded. The other read functions throw the same; readDIAMetadata() and loadDIAStreaming()
-    ///         also for TSF data.
+    ///         that is not stored as an integer, is negative or above INT_MAX, or occurs in more than one row, an
+    ///         analysis.tdf_bin that ends before the last of its frames (e.g. not completely copied), or frames that
+    ///         cannot be decoded. The other read
+    ///         functions throw the same; readDIAMetadata() and loadDIAStreaming() also for TSF data.
     /// @throws Exception::InvalidFileType for a MALDI imaging run, unless the export mode is FRAME (see above), as
     ///         do transform() and, in every export mode, readDIAMetadata() and loadDIAStreaming()
     /// @throws Exception::InvalidParameter for TSF data and an option that does not apply to it (see above), as

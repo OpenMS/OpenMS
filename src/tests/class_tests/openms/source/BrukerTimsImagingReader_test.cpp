@@ -246,13 +246,16 @@ START_SECTION((explicit BrukerTimsImagingReader(const std::string& path, const B
   const std::string mzml = OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML");
   TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, BrukerTimsImagingReader {mzml}, "the value '" + mzml
     + "' was used but is not valid; No analysis.tdf or analysis.tsf in the path, so it is not Bruker timsTOF data")
-  // an archive that holds only a text file
+  // an archive that holds only a text file: the ParseError of BrukerTimsImagingFile::load
   const std::string text_only = tmp.getPath() + "/text_only.d";
   File::makeDir(text_only);
   std::ofstream(to_path(text_only + "/readme.txt")) << "not Bruker data\n";
   const std::string text_zip = zipped_(text_only);
-  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, BrukerTimsImagingReader {text_zip}, "the value '" + text_zip
-    + "' was used but is not valid; No analysis.tdf or analysis.tsf in the path, so it is not Bruker timsTOF data")
+  MSImagingExperiment text_exp;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile().load(text_zip, text_exp),
+    "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf in: " + text_zip)
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingReader {text_zip},
+    "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf in: " + text_zip)
   // a truncated archive: the ParseError of BrukerTimsImagingFile::load
   const std::string truncated_zip = zipped_(makeTdfImagingRun(tmp.getPath() + "/truncated.d"));
   std::filesystem::resize_file(to_path(truncated_zip), std::filesystem::file_size(to_path(truncated_zip)) / 2);
@@ -272,6 +275,33 @@ START_SECTION((explicit BrukerTimsImagingReader(const std::string& path, const B
     message = e.what();
   }
   TEST_EQUAL(message.find("no_bin.d/analysis.tdf_bin (opentims") != std::string::npos, true)
+  // archives: the exception of BrukerTimsImagingFile::load, from the checks between the unpacking and the opening of the data
+  MSImagingExperiment zip_exp;
+  // a run that is not MALDI imaging, with an ion-mobility range, which TSF data rejects when it is opened
+  BrukerTimsImagingFile::Config tsf_im;
+  tsf_im.inner_config.im_min = 0.5;
+  tsf_im.inner_config.im_max = 1.5;
+  const std::string not_imaging_zip = zipped_(not_imaging);
+  TEST_EXCEPTION(Exception::InvalidValue, BrukerTimsImagingFile().load(not_imaging_zip, zip_exp, tsf_im))
+  TEST_EXCEPTION(Exception::InvalidValue, (BrukerTimsImagingReader {not_imaging_zip, tsf_im}))
+  // an analysis.tdf that is not a SQLite file
+  const std::string not_sqlite = makeTdfImagingRun(tmp.getPath() + "/not_sqlite.d");
+  std::ofstream(to_path(not_sqlite + "/analysis.tdf"), std::ios::trunc) << "not a database\n";
+  const std::string not_sqlite_zip = zipped_(not_sqlite);
+  TEST_EXCEPTION(Exception::InvalidValue, BrukerTimsImagingFile().load(not_sqlite_zip, zip_exp))
+  TEST_EXCEPTION(Exception::InvalidValue, BrukerTimsImagingReader {not_sqlite_zip})
+  // only analysis.tdf_bin, with either value of strict_imaging_only
+  const std::string only_bin = makeTdfImagingRun(tmp.getPath() + "/only_bin.d");
+  std::filesystem::remove(to_path(only_bin + "/analysis.tdf"));
+  const std::string only_bin_zip = zipped_(only_bin);
+  for (const bool strict : {true, false})
+  {
+    BrukerTimsImagingFile::Config only_bin_config;
+    only_bin_config.strict_imaging_only = strict;
+    const std::string no_database = "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf in: " + only_bin_zip;
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile().load(only_bin_zip, zip_exp, only_bin_config), no_database)
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, (BrukerTimsImagingReader {only_bin_zip, only_bin_config}), no_database)
+  }
 }
 END_SECTION
 

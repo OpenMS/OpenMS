@@ -74,11 +74,12 @@ namespace
 struct BrukerTimsImagingReader::Impl
 {
   Impl(const std::string& path, const BrukerTimsImagingFile::Config& config) :
-    source(check(path, config), innerConfig(config)),
+    source(check(path, config), innerConfig(config), [&](const std::string& d_path) { checkUnpacked(path, d_path, config); }),
     coords(source.frameCount())
   {
-    const std::vector<BrukerTimsImagingFile::MaldiPixel> rows = BrukerTimsImagingFile::readMaldiFrameInfo(path);
-    pixel_size = BrukerTimsImagingFile::readPixelSize(path);
+    // read from source.dPath(), the directory a '.d.zip' archive was unpacked into, so that no file of it is extracted twice
+    const std::vector<BrukerTimsImagingFile::MaldiPixel> rows = BrukerTimsImagingFile::readMaldiFrameInfo(source.dPath());
+    pixel_size = BrukerTimsImagingFile::readPixelSize(source.dPath());
     std::unordered_map<Int, Size> frame_to_index;
     frame_to_index.reserve(source.frameCount());
     for (Size k = 0; k < source.frameCount(); ++k)
@@ -107,7 +108,36 @@ struct BrukerTimsImagingReader::Impl
     }
   }
 
-  /// The checks of BrukerTimsImagingFile::load() before it reads frames, in its order, and the rejected options; returns @p path
+  /// Whether @p path is a '.d.zip' archive (as BrukerTimsFile::unpack_() decides)
+  static bool isArchive(const std::string& path)
+  {
+    return ! File::isDirectory(path) && StringUtils::hasSuffix(StringUtils::toLowered(path), ".zip");
+  }
+
+  /**
+    The checks of BrukerTimsImagingFile::load() on the directory @p d_path that the '.d.zip' archive @p path was unpacked
+    into, which the source runs before it opens the data: no analysis database of the detected format, and with
+    @p strict_imaging_only a run that is not MALDI imaging, with the errors and texts of load().
+  */
+  static void checkUnpacked(const std::string& path, const std::string& d_path, const BrukerTimsImagingFile::Config& config)
+  {
+    if (! File::exists(d_path + (BrukerTimsFile::detectFormat(d_path) == BrukerTimsFile::DataFormat::TSF ? "/analysis.tsf" : "/analysis.tdf")))
+    {
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+                                  "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf");
+    }
+    if (config.strict_imaging_only && ! BrukerTimsImagingFile::isImagingDataset(d_path))
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                    "Not a MALDI imaging dataset (MaldiApplicationType != 'Imaging')", path);
+    }
+  }
+
+  /**
+    The checks of BrukerTimsImagingFile::load() before it reads frames, in its order, and the rejected options; returns
+    @p path. For a '.d.zip' archive, the list of entries is read once here, and BAF data and a list that cannot be read
+    are reported as load() reports them; the source unpacks the archive and runs checkUnpacked() before it opens the data.
+  */
   static const std::string& check(const std::string& path, const BrukerTimsImagingFile::Config& config)
   {
     std::error_code ec; // a path that cannot be looked at is not readable either
@@ -115,22 +145,28 @@ struct BrukerTimsImagingReader::Impl
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
     }
-    BrukerTimsFile::checkDataFormat(path);
-    if (BrukerTimsFile::detectFormat(path) == BrukerTimsFile::DataFormat::UNREADABLE_ARCHIVE)
+    const bool archive = isArchive(path);
+    if (archive)
     {
-      // the error and text of load() for an archive whose list of entries cannot be read
-      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
-                                  "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf");
+      const BrukerTimsFile::DataFormat format = BrukerTimsFile::detectFormat(path);
+      if (format == BrukerTimsFile::DataFormat::BAF) BrukerTimsFile::checkDataFormat(path); // throws
+      if (format == BrukerTimsFile::DataFormat::UNREADABLE_ARCHIVE)
+      {
+        // the error and text of load() for an archive whose list of entries cannot be read
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path,
+                                    "ZIP archive does not contain a .d directory with analysis.tdf or analysis.tsf");
+      }
+    }
+    else
+    {
+      BrukerTimsFile::checkDataFormat(path);
     }
     rejectOptions(config.inner_config);
-    if (config.strict_imaging_only && ! BrukerTimsImagingFile::isImagingDataset(path))
+    if (config.strict_imaging_only && ! archive && ! BrukerTimsImagingFile::isImagingDataset(path))
     {
-      // no analysis database at all: an archive is judged by its list of entries, as checkDataFormat() judges it, so an
-      // archive holding only frame data files keeps the message below; a file that cannot be looked at may hold a database
-      const bool archive = ! File::isDirectory(path) && StringUtils::hasSuffix(StringUtils::toLowered(path), ".zip");
-      if (archive ? BrukerTimsFile::detectFormat(path) == BrukerTimsFile::DataFormat::NONE
-                  : ! std::filesystem::exists(to_path(path + "/analysis.tdf"), ec) && ! ec
-                      && ! std::filesystem::exists(to_path(path + "/analysis.tsf"), ec) && ! ec)
+      // no analysis database at all; a file that cannot be looked at may hold a database
+      if (! std::filesystem::exists(to_path(path + "/analysis.tdf"), ec) && ! ec
+          && ! std::filesystem::exists(to_path(path + "/analysis.tsf"), ec) && ! ec)
       {
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                       "No analysis.tdf or analysis.tsf in the path, so it is not Bruker timsTOF data", path);
