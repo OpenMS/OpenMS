@@ -334,6 +334,12 @@ their definitions (``score_pep``, ``score_q_value``); ``inspect`` lists them per
     # DuckDB: SELECT run_uuid, match_id, representation, score_q_value
     #         FROM 'search.idparquet/matches.parquet' WHERE score_q_value < 0.01
 
+A name is unique within its bundle only: the same definition can have another name in another
+bundle, and the same name can stand for another definition (e.g. ``score_pep`` of a different
+producer). Before combining bundles by column name, e.g. with DuckDB's ``union_by_name``, compare
+the definitions (``scores`` of ``inspect``, parallel to ``score_columns``) and select or rename the
+columns accordingly.
+
 The ``database`` of a sequence evidence in ``matches.parquet`` is an index into the databases of
 its run, which ``inspect`` also lists (``databases``). ``IdentificationDataFile.psm_table`` resolves
 it: its ``protein_databases`` column gives the database path of each entry of ``protein_accessions``.

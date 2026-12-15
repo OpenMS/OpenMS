@@ -88,7 +88,7 @@ shared Parquet tables:
 
 | Path | Contents |
 | --- | --- |
-| `manifest.json` | Format and schema version, score and typed metadata columns, run descriptors (UUID, settings, sources, databases, score definitions, metadata descriptors, ID counters) and table slices |
+| `manifest.json` | Format and schema version, score schema (score definitions with their columns, primary score), typed metadata columns, run descriptors (UUID, settings, whether the run is scored, sources, databases, metadata descriptors, ID counters) and table slices |
 | `queries.parquet` | Queries of all runs, with typed metadata columns (`meta_…`) |
 | `matches.parquet` | Matches with typed metadata columns (`meta_…`) and one column per score definition (`score_pep`, `score_q_value`, …) |
 | `database_sequences.parquet` | Optional database sequences (`database` is the index of a database of the run) |
@@ -102,15 +102,49 @@ dataset) in `inputs`, `proteins` and `groups`. Readers check every row against i
 Score columns follow the dataset schema; runs without scores leave them empty. Matches follow their
 query, so readers stream a run without a query-to-match map.
 
+The manifest declares the score schema once for the bundle: `scores` lists the score definitions in
+schema order, each with the name of its column in `matches.parquet`
+(`{"column": "score_q_value", "definition": {"name": "q-value", ...}}`), and `primary_score` is the
+index of the primary score. Each run states whether it declares this schema (`"scored": true`). As
+the score contract requires, a run with matches is scored unless it is a scoreless sequence catalog,
+a catalog is never scored, and a run without matches is scored if it has the score definitions (an
+empty placeholder run without them is not). Readers check that `primary_score` is set exactly when
+`scores` is not empty, and `scores` is not empty exactly when a run is scored; they reject a primary
+score outside the schema, a definition that appears twice, and a column name that is empty or repeats
+another column of `matches.parquet`. They do not derive the names from the definitions.
+
 Score columns are named after their definitions: `score_` plus the name in lower case, with every
 character other than ASCII letters and digits replaced by `_` (`q-value` → `score_q_value`,
 `MS:1002252` → `score_ms_1002252`). Definitions that share a name get their producer appended
 (`score_pep_idposteriorerrorprobability`, `score_pep_percolator`), and a number if that is not
 enough. Such names need no quoting in SQL. DuckDB in particular reads an unquoted `MS:1002252` as an
 alias followed by a number, and treats names that differ only in case as the same. The manifest
-records the names (`score_columns`, in score schema order), readers locate scores by them, and
-`IdentificationDataFile::inspect` returns them per run. Because equal definitions get equal names,
-DuckDB's `union_by_name` combines the same score across bundles.
+records the names (`scores`, in score schema order), readers locate scores by them, and
+`IdentificationDataFile::inspect` returns them per run (none for runs without scores).
+
+The names are unique within a bundle only. They depend on the other definitions of the bundle, so
+one definition can get different names in two bundles (a PEP of IDPosteriorErrorProbability is
+`score_pep`, or `score_pep_idposteriorerrorprobability` next to a PEP of Percolator), and two bundles
+can use one name for different definitions (`score_pep` of IDPosteriorErrorProbability in one bundle,
+of Percolator in the other). Before combining the matches of several bundles by column name, e.g.
+with DuckDB's `union_by_name` or polars' `concat(how="diagonal")`, compare the score definitions of
+the bundles (`scores` in the manifests, or `inspect`) and select or rename the columns, so that a
+name stands for one definition:
+
+```python
+import json
+import duckdb
+
+def columns(bundle):  # the column of each score definition of a bundle
+    with open(f"{bundle}/manifest.json", encoding="utf-8") as stream:
+        return {json.dumps(s["definition"], sort_keys=True): s["column"] for s in json.load(stream)["scores"]}
+
+a, b = columns("a.idparquet"), columns("b.idparquet")
+shared = [(a[definition], b[definition]) for definition in a.keys() & b.keys()]
+select = lambda i: ", ".join(f"{pair[i]} AS {pair[0]}" for pair in shared)  # names of a
+duckdb.sql(f"SELECT run_uuid, match_id, {select(0)} FROM 'a.idparquet/matches.parquet' UNION ALL "
+           f"SELECT run_uuid, match_id, {select(1)} FROM 'b.idparquet/matches.parquet'")
+```
 
 Metadata of queries and matches is stored the same way where it is frequent: every name with a string,
 integer or floating-point value of one unit that at least a tenth of the queries (or matches) of the
@@ -150,7 +184,8 @@ does not need to hold the dataset in memory: `beginRun()` with a run that holds 
 databases, score definitions and database sequences but no identifications, then `add(query, matches)`
 with the records of `scan()`, `endRun()`, and finally `close()`, which publishes the bundle. Records are
 checked as they are added (`Run::checkIdentification()`, `Run::checkMatch()`), duplicate IDs at the end of the run, and the manifest
-before publishing; a writer that is destroyed before `close()` or that rejected a record leaves the
+before publishing. The score schema that the writer is created with is the schema of the bundle: every
+run with score definitions declares it, and the first of them selects the primary score; a writer that is destroyed before `close()` or that rejected a record leaves the
 destination unchanged. The typed metadata columns are chosen from the first row group of records,
 which the writer buffers for this; later frequent names that the first records lack stay in the generic
 list. In Python the writer is a context manager:

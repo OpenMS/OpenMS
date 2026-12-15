@@ -587,36 +587,143 @@ START_SECTION([EXTRA] score columns are named after their definitions)
 }
 END_SECTION
 
-START_SECTION((complete score schema is checked before writing and scanning))
+START_SECTION((the score schema is declared once per bundle and checked before writing and scanning))
 {
   ID data;
   ID::ScoreDefinition score;
   score.name = "common";
-  auto& a = data.addRun("A");
-  a.setPrimaryScore(a.addScore(score));
   auto extra = score;
   extra.name = "extra";
+  ID::MatchData match;
+  match.representation = "PEPTIDE";
+  // A scored run with a match, a scoreless catalog with a match, an empty run with the score definitions and an
+  // empty run without them.
+  auto& a = data.addRun("A");
+  a.setPrimaryScore(a.addScore(score));
   a.addScore(extra);
+  a.addMatch(a.addIdentification(a.addSource({}), {}), match, {1.0, 2.0});
+  auto& catalog = data.addRun("catalog");
+  ID::RunSettings settings;
+  settings.setMetaValue("identification:catalog", "true");
+  catalog.setSettings(settings);
+  catalog.addMatch(catalog.addIdentification(catalog.addSource({}), {}), match);
   auto& b = data.addRun("B");
   b.setPrimaryScore(b.addScore(score));
   b.addScore(extra);
-  std::string directory;
+  data.addRun("unconfigured");
+  std::string directory, filtered;
   NEW_TMP_FILE(directory)
-  Native::store(directory, data);
-  // Individually valid but incompatible definitions fail before streaming any table.
-  replaceText(fs::path(directory) / "manifest.json", "\"name\": \"extra\"", "\"name\": \"different\"");
-  TEST_EXCEPTION(Exception::InvalidValue, Native::scan(directory, {}, {}, {}))
-  TEST_EXCEPTION(Exception::InvalidValue, Native::inspect(directory))
-  ID destination;
-  destination.addRun("preserved");
-  TEST_EXCEPTION(Exception::InvalidValue, Native::load(directory, destination))
-  TEST_EQUAL(destination.getRuns().front().getIdentifier(), "preserved")
-  std::string filtered;
   NEW_TMP_FILE(filtered)
-  TEST_EXCEPTION(Exception::InvalidValue,
-                 Native::filter(directory, filtered, [](const auto&, const auto&) { return true; }, ID::InferencePolicy::DISCARD))
-  TEST_FALSE(fs::exists(filtered))
+  Native::store(directory, data);
+  const auto manifest = fs::path(directory) / "manifest.json";
+  const auto read = [](const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), {});
+  };
+  // The "scored" flags of the runs of a manifest, in order.
+  const auto flags = [&](const fs::path& path) {
+    const auto text = read(path);
+    std::vector<bool> result;
+    for (auto at = text.find("\"scored\": "); at != std::string::npos; at = text.find("\"scored\": ", at + 1))
+      result.push_back(text.compare(at + 10, 4, "true") == 0);
+    return result;
+  };
+  const std::string original = read(manifest);
+  // The manifest declares the schema once, each definition with its column, and the primary score; each run says
+  // whether it declares the schema.
+  TEST_EQUAL(original.find("\"score_columns\""), std::string::npos)
+  TEST_TRUE(original.find("\"scores\": [\n    {\n      \"column\": \"score_common\",\n      \"definition\": {\n        \"name\": \"common\",")
+            != std::string::npos)
+  TEST_TRUE(original.find("\"primary_score\": 0,") != std::string::npos)
+  TEST_TRUE(flags(manifest) == std::vector<bool>({true, false, true, false}))
+  ID loaded;
+  Native::load(directory, loaded);
+  TEST_TRUE(loaded == data)
+  const auto descriptors = Native::inspect(directory);
+  TEST_EQUAL(descriptors.size(), 4)
+  for (Size i = 0; i < descriptors.size(); ++i)
+  {
+    const bool scored = i == 0 || i == 2;
+    TEST_TRUE(descriptors[i].scores == (scored ? a.getScoreDefinitions() : std::vector<ID::ScoreDefinition> {}))
+    TEST_TRUE(descriptors[i].score_columns == (scored ? std::vector<std::string> {"score_common", "score_extra"} : std::vector<std::string> {}))
+    TEST_EQUAL(descriptors[i].primary_score.has_value(), scored)
+  }
+  // A subset keeps the flags: run A stays scored without its match.
+  Native::filter(directory, filtered, [](const auto&, const auto&) { return false; }, ID::InferencePolicy::DISCARD);
+  TEST_TRUE(flags(fs::path(filtered) / "manifest.json") == std::vector<bool>({true, false, true, false}))
+  Native::load(filtered, loaded);
+  TEST_EQUAL(loaded.getRun("A").getNumberOfMatches(), 0)
+  TEST_TRUE(loaded.getRun("A").getScoreDefinitions() == a.getScoreDefinitions())
+  TEST_TRUE(loaded.getRun("catalog").getScoreDefinitions().empty())
+  fs::remove_all(filtered);
+  // A manifest that breaks the score contract fails before any table is read (manifest_only; inspect() fails too),
+  // one that does not match the tables when they are read; load() leaves the destination unchanged.
+  const auto rejected = [&](const std::string& text, bool manifest_only) {
+    {
+      std::ofstream out(manifest, std::ios::binary);
+      out << text;
+    }
+    if (manifest_only)
+    {
+      TEST_EXCEPTION(Exception::InvalidValue, Native::inspect(directory))
+    }
+    else
+    {
+      TEST_FALSE(Native::inspect(directory).empty())
+    }
+    TEST_EXCEPTION(Exception::InvalidValue, Native::scan(directory, {}, {}, {}))
+    ID destination;
+    destination.addRun("preserved");
+    TEST_EXCEPTION(Exception::InvalidValue, Native::load(directory, destination))
+    TEST_EQUAL(destination.getRuns().front().getIdentifier(), "preserved")
+    TEST_EXCEPTION(Exception::InvalidValue,
+                   Native::filter(directory, filtered, [](const auto&, const auto&) { return true; }, ID::InferencePolicy::DISCARD))
+    TEST_FALSE(fs::exists(filtered))
+  };
+  const auto replaced = [](std::string text, const std::string& from, const std::string& to) {
+    const auto at = text.find(from);
+    if (at == std::string::npos) throw std::runtime_error("test replacement not found");
+    return text.replace(at, from.size(), to);
+  };
+  rejected(replaced(original, "\"scored\": false", "\"scored\": true"), true);  // a scored catalog
+  rejected(replaced(original, "\"scored\": true", "\"scored\": false"), true);  // run A with a match, unscored
+  rejected(replaced(original, "\"scored\": true", "\"scored\": 1"), true);      // not a flag
+  rejected(replaced(original, "\"primary_score\": 0", "\"primary_score\": 2"), true); // outside the schema
+  rejected(replaced(original, "\"primary_score\": 0", "\"primary_score\": null"), true); // a schema without primary score
+  rejected(replaced(original, "\"name\": \"extra\"", "\"name\": \"common\""), true);  // a definition twice
+  rejected(replaced(original, "\"column\": \"score_extra\"", "\"column\": \"score_common\""), true); // a column twice
+  // Readers find the score columns of matches.parquet by the names in the manifest.
+  rejected(replaced(original, "\"column\": \"score_extra\"", "\"column\": \"score_other\""), false);
+  {
+    // The manifest without the second score: matches.parquet has a score column more.
+    auto text = original;
+    const auto entry = text.find("{\n      \"column\": \"score_extra\"");
+    const auto begin = text.rfind(',', entry);
+    text.erase(begin, text.find("\n    }", entry) + 6 - begin);
+    rejected(text, false);
+  }
+  {
+    std::ofstream out(manifest, std::ios::binary);
+    out << original;
+  }
+  Native::load(directory, loaded);
+  TEST_TRUE(loaded == data)
   fs::remove_all(directory);
+  // A schema needs a scored run, and a primary score needs a schema.
+  ID planned;
+  auto& empty = planned.addRun("planned");
+  empty.setPrimaryScore(empty.addScore(score));
+  Native::store(directory, planned);
+  TEST_TRUE(flags(manifest) == std::vector<bool>({true}))
+  rejected(replaced(read(manifest), "\"scored\": true", "\"scored\": false"), true);
+  fs::remove_all(directory);
+  ID unscored;
+  unscored.addRun("unconfigured");
+  Native::store(directory, unscored);
+  TEST_TRUE(flags(manifest) == std::vector<bool>({false}))
+  rejected(replaced(read(manifest), "\"primary_score\": null", "\"primary_score\": 0"), true);
+  fs::remove_all(directory);
+  // The runs of a dataset have one score schema.
   score.name = "other";
   score.higher_better = false;
   b.addScore(score);
@@ -1041,6 +1148,19 @@ START_SECTION(([EXTRA] Writer: invalid records and runs are rejected and leave n
     extra.name = "extra score";
     other.addScore(extra);
     w.beginRun(other); // score definitions differ from the schema of the writer
+  });
+  rejected([&](Native::Writer& w) {
+    // The first scored run selects the primary score of the bundle.
+    ID::Run other("other search");
+    for (const auto& definition : scores)
+      other.addScore(definition);
+    other.setPrimaryScore(other.getScoreId(1));
+    w.beginRun(shell);
+    w.beginRun(other);
+  });
+  rejected([&](Native::Writer& w) {
+    w.beginRun(ID::Run("planned")); // no run declares the score schema of the writer
+    w.close();
   });
   rejected([&](Native::Writer& w) {
     w.beginRun(shell);

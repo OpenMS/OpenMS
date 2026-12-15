@@ -1,10 +1,37 @@
 {
   "format": "OpenMS.IdentificationData",
   "schema_version": 1,
-  "score_columns": [
-    "score_masserrorppmscore",
-    "score_masserrordascore"
+  "scores": [
+    {
+      "column": "score_masserrorppmscore",
+      "definition": {
+        "name": "MassErrorPPMScore",
+        "accession": "",
+        "higher_better": false,
+        "scope": 0,
+        "software": "",
+        "software_version": "",
+        "parameters": [],
+        "calibration": "",
+        "aggregation": ""
+      }
+    },
+    {
+      "column": "score_masserrordascore",
+      "definition": {
+        "name": "MassErrorDaScore",
+        "accession": "",
+        "higher_better": false,
+        "scope": 0,
+        "software": "",
+        "software_version": "",
+        "parameters": [],
+        "calibration": "",
+        "aggregation": ""
+      }
+    }
   ],
+  "primary_score": 0,
   "runs": [
     {
       "identifier": "OMS:2",
@@ -223,30 +250,7 @@
           }
         }
       },
-      "scores": [
-        {
-          "name": "MassErrorPPMScore",
-          "accession": "",
-          "higher_better": false,
-          "scope": 0,
-          "software": "",
-          "software_version": "",
-          "parameters": [],
-          "calibration": "",
-          "aggregation": ""
-        },
-        {
-          "name": "MassErrorDaScore",
-          "accession": "",
-          "higher_better": false,
-          "scope": 0,
-          "software": "",
-          "software_version": "",
-          "parameters": [],
-          "calibration": "",
-          "aggregation": ""
-        }
-      ],
+      "scored": true,
       "sources": [
         {
           "identifier": "",
@@ -262,7 +266,6 @@
           "metadata": []
         }
       ],
-      "primary_score": 0,
       "next_query_id": 84,
       "next_match_id": 313,
       "query_count": 83,

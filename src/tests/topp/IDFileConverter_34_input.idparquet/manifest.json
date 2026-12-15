@@ -1,10 +1,37 @@
 {
   "format": "OpenMS.IdentificationData",
   "schema_version": 1,
-  "score_columns": [
-    "score_hyperscore",
-    "score_psm_level_q_value"
+  "scores": [
+    {
+      "column": "score_hyperscore",
+      "definition": {
+        "name": "hyperscore",
+        "accession": "",
+        "higher_better": true,
+        "scope": 0,
+        "software": "",
+        "software_version": "",
+        "parameters": [],
+        "calibration": "",
+        "aggregation": ""
+      }
+    },
+    {
+      "column": "score_psm_level_q_value",
+      "definition": {
+        "name": "PSM-level q-value",
+        "accession": "MS:1002354",
+        "higher_better": false,
+        "scope": 0,
+        "software": "",
+        "software_version": "",
+        "parameters": [],
+        "calibration": "",
+        "aggregation": ""
+      }
+    }
   ],
+  "primary_score": 0,
   "metadata_columns": {
     "queries": [],
     "matches": []
@@ -70,30 +97,7 @@
           }
         }
       },
-      "scores": [
-        {
-          "name": "hyperscore",
-          "accession": "",
-          "higher_better": true,
-          "scope": 0,
-          "software": "",
-          "software_version": "",
-          "parameters": [],
-          "calibration": "",
-          "aggregation": ""
-        },
-        {
-          "name": "PSM-level q-value",
-          "accession": "MS:1002354",
-          "higher_better": false,
-          "scope": 0,
-          "software": "",
-          "software_version": "",
-          "parameters": [],
-          "calibration": "",
-          "aggregation": ""
-        }
-      ],
+      "scored": true,
       "sources": [
         {
           "identifier": "",
@@ -109,7 +113,6 @@
           "metadata": []
         }
       ],
-      "primary_score": 0,
       "next_query_id": 6,
       "next_match_id": 6,
       "query_count": 5,

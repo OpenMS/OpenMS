@@ -168,8 +168,38 @@ namespace
     if (manifest.contains("metadata_columns")) columns->load(manifest.at("metadata_columns").at(table));
     return columns;
   }
-  /// Reader options with the layout of the shared tables of a manifest.
-  void readLayout(const Json& manifest, IO::Options& io);
+  /// The score schema of a bundle (manifest "scores" and "primary_score"): the ordered score definitions that every
+  /// scored run declares, the names of their columns in matches.parquet and the primary score.
+  struct ScoreSchema
+  {
+    std::vector<ID::ScoreDefinition> definitions;
+    std::vector<std::string> columns;
+    std::optional<UInt32> primary;
+  };
+  /// The score schema of a manifest. A schema has a primary score, and only a schema does.
+  ScoreSchema scoreSchema(const Json& manifest)
+  {
+    const auto& scores = manifest.at("scores");
+    if (! scores.is_array()) invalid("The PSM score schema must be an array");
+    ScoreSchema schema;
+    for (const auto& score : scores)
+    {
+      schema.columns.push_back(score.at("column").get<std::string>());
+      auto definition = IO::readScoreJson(score.at("definition"));
+      // A run holds each definition once (Run::addScore() returns an equal one), so it could not declare the schema.
+      if (std::find(schema.definitions.begin(), schema.definitions.end(), definition) != schema.definitions.end())
+        invalid("Duplicate PSM score definition '" + definition.name + "'");
+      schema.definitions.push_back(std::move(definition));
+    }
+    const auto& primary = manifest.at("primary_score");
+    if (! primary.is_null()) schema.primary = IO::integer<UInt32>(primary);
+    if (schema.primary.has_value() == schema.definitions.empty())
+      invalid(schema.primary ? "A primary PSM score needs a score schema" : "A PSM score schema must select a primary score");
+    if (schema.primary && *schema.primary >= schema.definitions.size()) invalid("Primary PSM score is outside the declared schema");
+    return schema;
+  }
+  /// Reader options with the layout of the shared tables of a manifest; returns its score schema.
+  ScoreSchema readLayout(const Json& manifest, IO::Options& io);
   using IO::validateJsonText;
   Json readManifest(const std::string& path)
   try
@@ -223,32 +253,25 @@ namespace
       for (Size i = 1; i < slices.size(); ++i)
         if (slices[i].first < slices[i - 1].second) invalid("Overlapping table slices");
     }
-    std::optional<std::vector<ID::ScoreDefinition>> expected_scores;
-    std::optional<UInt32> expected_primary;
+    // The score contract of IdentificationData: the scored runs declare the score schema of the bundle. A scoreless
+    // sequence catalog is not scored, a run with matches that is not a catalog is, and a run without matches is
+    // scored if it has the score definitions. The schema is empty if (and only if) no run is scored.
+    const auto scores = scoreSchema(manifest);
+    bool scored_runs = false;
     for (const auto& run : manifest.at("runs"))
     {
-      if (! run.at("scores").is_array()) invalid("Run score definitions must be an array");
-      const auto& primary = run.at("primary_score");
+      if (! run.at("scored").is_boolean()) invalid("Run descriptors must state whether the run is scored");
+      const bool scored = run.at("scored").get<bool>();
       const auto settings = IO::readSettingsJson(run.at("settings"));
       const bool catalog
         = settings.metaValueExists("identification:catalog") && settings.getMetaValue("identification:catalog").toString() == "true";
-      if (catalog && (! run.at("scores").empty() || ! primary.is_null())) invalid("A sequence catalog cannot declare PSM scores");
-      if (run.at("scores").empty() && primary.is_null() && (IO::integer<UInt64>(run.at("match_count")) == 0 || catalog)) continue;
-      if (primary.is_null()) invalid("Configured run must select a primary PSM score");
-      const auto column = IO::integer<UInt32>(primary);
-      if (column >= run.at("scores").size()) invalid("Primary PSM score is outside the declared schema");
-      std::vector<ID::ScoreDefinition> scores;
-      for (const auto& value : run.at("scores"))
-        scores.push_back(IO::readScoreJson(value));
-      if (expected_scores && (scores != *expected_scores || column != *expected_primary))
-        invalid("Ordered PSM score schema or primary selection differs between run descriptors");
-      expected_scores = std::move(scores);
-      expected_primary = column;
+      if (scored && catalog) invalid("A sequence catalog cannot declare PSM scores");
+      if (! scored && ! catalog && IO::integer<UInt64>(run.at("match_count")) != 0)
+        invalid("Run '" + run.at("identifier").get<std::string>() + "' has matches and must declare the PSM score schema");
+      scored_runs = scored_runs || scored;
     }
-    // Score columns are named in the manifest, in score schema order; readers find them by name.
-    const auto& columns = manifest.at("score_columns");
-    if (! columns.is_array() || columns.size() != (expected_scores ? expected_scores->size() : 0))
-      invalid("Score columns do not match the score schema");
+    if (scored_runs == scores.definitions.empty())
+      invalid(scored_runs ? "Scored runs need a PSM score schema" : "A PSM score schema needs a scored run");
     // Typed metadata columns are optional (none: every entry is in the generic metadata list).
     if (manifest.contains("metadata_columns"))
     {
@@ -256,8 +279,9 @@ namespace
       if (! typed.is_object() || typed.size() != 2 || ! typed.contains("queries") || ! typed.contains("matches"))
         invalid("Typed metadata columns must be declared for queries and matches");
     }
+    // Readers find the score columns by the names in the manifest, which must not be empty or repeat another column.
     for (const auto& [table, schema] : {std::pair {"queries", querySchema(*metadataColumns(manifest, "queries"))},
-                                        std::pair {"matches", matchSchema(columns.get<std::vector<std::string>>(), *metadataColumns(manifest, "matches"))}})
+                                        std::pair {"matches", matchSchema(scores.columns, *metadataColumns(manifest, "matches"))}})
     {
       std::set<std::string> names {IO::partitionColumn(table)};
       for (const auto& field : schema->fields())
@@ -275,13 +299,13 @@ namespace
   {
     invalid(error.what());
   }
-  std::vector<std::string> scoreColumns(const Json& manifest)
-  { return manifest.at("score_columns").get<std::vector<std::string>>(); }
-  void readLayout(const Json& manifest, IO::Options& io)
+  ScoreSchema readLayout(const Json& manifest, IO::Options& io)
   {
-    io.score_columns = scoreColumns(manifest);
+    auto scores = scoreSchema(manifest);
+    io.score_columns = scores.columns;
     io.query_metadata = metadataColumns(manifest, "queries");
     io.match_metadata = metadataColumns(manifest, "matches");
+    return scores;
   }
   void writeManifest(const fs::path& directory, const Json& manifest)
   {
@@ -459,11 +483,10 @@ namespace
     IO::readMetadataJson(j.at("metadata"), source);
     return source;
   }
+  /// The descriptor of a run; the score definitions of a scored run are the score schema of the bundle (manifestJson()).
   Json runJson(const ID::Run& run)
   {
-    Json scores = Json::array(), sources = Json::array();
-    for (const auto& s : run.getScoreDefinitions())
-      scores.push_back(IO::scoreJson(s));
+    Json sources = Json::array();
     for (const auto& s : run.getSources())
       sources.push_back(sourceJson(s.file));
     Json databases = Json::array();
@@ -473,40 +496,43 @@ namespace
             {"uuid", run.getUuid()},
             {"molecule_kind", run.getMoleculeKind()},
             {"settings", IO::settingsJson(run.getSettings())},
-            {"scores", std::move(scores)},
+            {"scored", ! run.getScoreDefinitions().empty()},
             {"sources", std::move(sources)},
             {"databases", std::move(databases)},
-            {"primary_score", run.getPrimaryScore() ? Json(run.getPrimaryScore()->value) : Json()},
             {"next_query_id", run.getNextQueryId()},
             {"next_match_id", run.getNextMatchId()},
             {"query_count", run.getNumberOfIdentifications()},
             {"match_count", run.getNumberOfMatches()}};
   }
-  ID::Run runShell(const Json& j)
+  /// The run of a descriptor without its identifications; a scored run gets the score schema @p scores of the bundle.
+  ID::Run runShell(const Json& j, const ScoreSchema& scores)
   {
     unsigned kind = IO::integer<unsigned>(j.at("molecule_kind"));
     if (kind > static_cast<unsigned>(ID::MoleculeKind::COMPOUND)) invalid("Unknown molecule kind");
     ID::Run run(j.at("identifier").get<std::string>(), static_cast<ID::MoleculeKind>(kind));
     run.setSettings(IO::readSettingsJson(j.at("settings")));
-    if (! j.at("scores").is_array() || ! j.at("sources").is_array() || ! j.at("databases").is_array()) invalid("Run descriptors must be arrays");
-    for (const auto& s : j.at("scores"))
-      run.addScore(IO::readScoreJson(s));
+    if (! j.at("sources").is_array() || ! j.at("databases").is_array()) invalid("Run descriptors must be arrays");
+    const bool scored = j.at("scored").get<bool>();
+    if (scored)
+      for (const auto& definition : scores.definitions)
+        run.addScore(definition);
     for (const auto& s : j.at("sources"))
       run.addSource(readSourceJson(s));
     for (const auto& database : j.at("databases"))
       if (run.addDatabase(readDatabaseJson(database)).value != run.getDatabases().size() - 1) invalid("Duplicate database of a run");
-    if (! j.at("primary_score").is_null()) run.setPrimaryScore(run.getScoreId(IO::integer<UInt32>(j.at("primary_score"))));
+    if (scored && scores.primary) run.setPrimaryScore(run.getScoreId(*scores.primary));
     return run;
   }
-  File::RunDescriptor descriptor(const Json& j)
+  File::RunDescriptor descriptor(const Json& j, const ScoreSchema& scores)
   {
-    auto shell = runShell(j);
+    auto shell = runShell(j, scores);
     shell.restoreIdentity(j.at("uuid").get<std::string>(), IO::integer<UInt64>(j.at("next_query_id")), IO::integer<UInt64>(j.at("next_match_id")));
     File::RunDescriptor d;
     d.identifier = shell.getIdentifier();
     d.uuid = shell.getUuid();
     d.molecule_kind = shell.getMoleculeKind();
     d.scores = shell.getScoreDefinitions();
+    if (! d.scores.empty()) d.score_columns = scores.columns;
     for (const auto& source : shell.getSources())
       d.sources.push_back(source.file);
     d.databases = shell.getDatabases();
@@ -539,9 +565,10 @@ namespace
   // Both tables retain scientific ordering. A single match row is sufficient lookahead.
   // begin and consume receive a record and its estimated bytes; consume may move the record.
   template<class Begin, class Match, class End>
-  void walkRun(const fs::path& root, const Json& j, const File::ScanOptions& options, const Begin& begin, const Match& consume, const End& end, const IO::Options& io)
+  void walkRun(const fs::path& root, const Json& j, const ScoreSchema& scores, const File::ScanOptions& options, const Begin& begin, const Match& consume,
+               const End& end, const IO::Options& io)
   {
-    const auto d = descriptor(j);
+    const auto d = descriptor(j, scores);
     IO::Dictionary dictionary;
     dictionary.load(j.at("metadata_descriptors"));
     const auto& tables = j.at("tables");
@@ -619,13 +646,13 @@ namespace
   /// (mimalloc or jemalloc) otherwise keeps it, about a quarter of the size of a loaded dataset.
   void releaseDecodedTables()
   { arrow::default_memory_pool()->ReleaseUnused(); }
-  ID::Run readRun(const fs::path& root, const Json& j, const IO::Options& options)
+  ID::Run readRun(const fs::path& root, const Json& j, const ScoreSchema& scores, const IO::Options& options)
   {
-    auto run = runShell(j);
+    auto run = runShell(j, scores);
     File::ScanOptions scan;
     scan.buffering = options;
     walkRun(
-      root, j, scan,
+      root, j, scores, scan,
       [&](File::QueryRecord& q, Size) { run.importIdentification(run.getSourceId(q.source_id), ID::QueryId {q.query_id}, std::move(q.data)); },
       [&](File::MatchRecord& m, Size) {
         // Runs without score definitions (scoreless catalogs) leave the shared score columns null.
@@ -655,7 +682,7 @@ namespace
     return run;
   }
   /// Reads the runs of a manifest in order; with several threads, runs are read concurrently, each by one thread.
-  std::vector<ID::Run> readRuns(const fs::path& root, const Json& runs, const IO::Options& io)
+  std::vector<ID::Run> readRuns(const fs::path& root, const Json& runs, const ScoreSchema& scores, const IO::Options& io)
   {
     const Size count = runs.size(), workers = std::min(io.threads, count);
     std::vector<ID::Run> result;
@@ -663,14 +690,14 @@ namespace
     if (workers <= 1)
     {
       for (const auto& j : runs)
-        result.push_back(readRun(root, j, io));
+        result.push_back(readRun(root, j, scores, io));
       return result;
     }
     // Names get their registry indices in the order of a sequential read, which orders the UserParams of
     // idXML output; reading a run then only looks them up.
     for (const auto& j : runs)
     {
-      runShell(j);
+      runShell(j, scores);
       IO::Dictionary dictionary;
       dictionary.load(j.at("metadata_descriptors"));
     }
@@ -688,7 +715,7 @@ namespace
         {
           try
           {
-            loaded[i].emplace(readRun(root, runs[i], options));
+            loaded[i].emplace(readRun(root, runs[i], scores, options));
           }
           catch (...)
           {
@@ -752,11 +779,16 @@ namespace
     IO::TableWriter queries_, matches_;
     IO::MetadataWriter query_metadata_, match_metadata_;
   };
-  Json manifestJson(const IO::Options& io, Json runs, Json inference)
+  /// The manifest of a bundle with the score schema @p scores (columns io.score_columns) and its primary score.
+  Json manifestJson(const IO::Options& io, const std::vector<ID::ScoreDefinition>& scores, std::optional<UInt32> primary, Json runs, Json inference)
   {
+    Json schema = Json::array();
+    for (Size i = 0; i < scores.size(); ++i)
+      schema.push_back(Json {{"column", io.score_columns.at(i)}, {"definition", IO::scoreJson(scores[i])}});
     return {{"format", FORMAT},
             {"schema_version", 1},
-            {"score_columns", io.score_columns},
+            {"scores", std::move(schema)},
+            {"primary_score", primary ? Json(*primary) : Json()},
             {"metadata_columns", {{"queries", io.query_metadata->toJson()}, {"matches", io.match_metadata->toJson()}}},
             {"runs", std::move(runs)},
             {"inference", std::move(inference)}};
@@ -785,12 +817,10 @@ std::vector<File::RunDescriptor> File::inspect(const std::string& path)
 try
 {
   const Json manifest = readManifest(path);
+  const auto scores = scoreSchema(manifest);
   std::vector<RunDescriptor> result;
   for (const auto& j : manifest.at("runs"))
-  {
-    result.push_back(descriptor(j));
-    if (! result.back().scores.empty()) result.back().score_columns = scoreColumns(manifest);
-  }
+    result.push_back(descriptor(j, scores));
   return result;
 }
 catch (const Json::exception& error)
@@ -806,7 +836,16 @@ void File::store(const std::string& path, const ID& data, const Options& options
   StagedDirectory output(path, options.replace_existing);
   IO::Options io(options);
   io.output = std::make_shared<IO::WritePool>(output.path);
-  io.score_columns = IO::scoreColumns(data.getScoreDefinitions());
+  // The score schema of the scored runs, which select the same primary score (see validate()).
+  const auto& schema = data.getScoreDefinitions();
+  io.score_columns = IO::scoreColumns(schema);
+  std::optional<UInt32> primary;
+  for (const auto& run : data.getRuns())
+    if (! run.getScoreDefinitions().empty())
+    {
+      primary = run.getPrimaryScore()->value;
+      break;
+    }
   // Frequent scalar metadata of the queries and matches of all runs get typed columns.
   auto query_layout = std::make_shared<IO::MetadataColumns>(), match_layout = std::make_shared<IO::MetadataColumns>();
   for (const auto& run : data.getRuns())
@@ -853,7 +892,7 @@ void File::store(const std::string& path, const ID& data, const Options& options
     io.partition = result.identifier;
     inference.push_back(IO::writeInference(output.path, result, io));
   }
-  const auto manifest = manifestJson(io, std::move(runs), std::move(inference));
+  const auto manifest = manifestJson(io, schema, primary, std::move(runs), std::move(inference));
   io.output->close();
   writeManifest(output.path, manifest);
   output.publish();
@@ -869,8 +908,8 @@ try
   {
     IO::Options io(options);
     io.input = std::make_shared<IO::ReadPool>();
-    readLayout(manifest, io);
-    for (auto& run : readRuns(to_path(path), manifest.at("runs"), io))
+    const auto scores = readLayout(manifest, io);
+    for (auto& run : readRuns(to_path(path), manifest.at("runs"), scores, io))
       temporary.addRun(std::move(run));
     for (const auto& j : manifest.at("inference"))
     {
@@ -899,8 +938,8 @@ try
   auto result = [&] {
     IO::Options io(options);
     io.input = std::make_shared<IO::ReadPool>();
-    readLayout(manifest, io);
-    return readRun(to_path(path), *selected.front(), io);
+    const auto scores = readLayout(manifest, io);
+    return readRun(to_path(path), *selected.front(), scores, io);
   }();
   releaseDecodedTables();
   result.validate();
@@ -917,7 +956,7 @@ try
   const auto manifest = readManifest(path);
   IO::Options io(options.buffering);
   io.input = std::make_shared<IO::ReadPool>();
-  readLayout(manifest, io);
+  const auto scores = readLayout(manifest, io);
   ScanStatistics statistics;
   std::error_code size_error;
   statistics.descriptor_bytes = fs::file_size(to_path(path) / "manifest.json", size_error);
@@ -939,7 +978,7 @@ try
       match_bytes = 0;
     };
     walkRun(
-      to_path(path), *j, options,
+      to_path(path), *j, scores, options,
       [&](QueryRecord& q, Size bytes) {
         ++statistics.queries;
         if (on_queries)
@@ -992,7 +1031,8 @@ try
   StagedDirectory staged(output, options.replace_existing);
   IO::Options io(options);
   io.input = std::make_shared<IO::ReadPool>();
-  readLayout(manifest, io);
+  // The subset keeps the score schema and the scored flags of the input: a scored run without matches stays scored.
+  const auto scores = readLayout(manifest, io);
   io.output = std::make_shared<IO::WritePool>(staged.path);
   const auto copyTable = [&](const Json& reference) {
     const auto name = reference.at("path").get<std::string>();
@@ -1023,7 +1063,7 @@ try
     bool kept_any = false, kept_selection = false;
     std::optional<UInt64> selected;
     walkRun(
-      to_path(input), j, scan,
+      to_path(input), j, scores, scan,
       [&](const File::QueryRecord& q, Size) {
         kept_any = false;
         kept_selection = false;
@@ -1102,8 +1142,9 @@ struct File::Writer::Impl
   // Declared first, so it removes an unpublished staging directory after every table is closed.
   StagedDirectory output;
   IO::Options io;
+  /// The score schema of the bundle, which the scored runs declare.
   std::vector<ID::ScoreDefinition> scores;
-  /// Primary score of the runs with scores.
+  /// Primary score of the scored runs, selected by the first one.
   std::optional<UInt32> primary;
   /// Runs not in the manifest yet, in order; only the last one can be open.
   std::deque<RunState> runs;
@@ -1216,9 +1257,11 @@ struct File::Writer::Impl
   void close()
   {
     if (current()) endRun();
+    // The score columns of matches.parquet were laid out for the score schema of the writer.
+    if (! scores.empty() && ! primary) invalid("No run declares the score schema of the writer; for runs without scores, the schema is empty");
     if (! laid_out) layOut();
     io.output->close();
-    writeManifest(output.path, manifestJson(io, std::move(manifest_runs), std::move(inference)));
+    writeManifest(output.path, manifestJson(io, scores, primary, std::move(manifest_runs), std::move(inference)));
     // The checks of load() on the manifest, e.g. of the score contract for runs without scores.
     readManifest(from_path(output.path));
     output.publish();
@@ -1310,19 +1353,13 @@ namespace
     {
       const auto manifest = readManifest(path);
       io_.input = std::make_shared<IO::ReadPool>();
-      readLayout(manifest, io_);
+      const auto scores = readLayout(manifest, io_);
       stored_ = IO::matchSchema(io_.score_columns, *io_.match_metadata);
       columns_ = IO::projectedMatchColumns(options.projection, io_.score_columns, *io_.match_metadata);
-      // The score schema of the dataset: the definitions of the runs with scores (sequence catalogs have none),
-      // which readManifest() checked against the score columns.
-      Json scores = Json::array(), primary = nullptr;
-      for (const auto& j : manifest.at("runs"))
-        if (! j.at("scores").empty())
-        {
-          scores = j.at("scores");
-          primary = j.at("primary_score");
-          break;
-        }
+      // The score schema of the dataset, as the manifest declares it once for the scored runs.
+      Json definitions = Json::array();
+      for (const auto& score : manifest.at("scores"))
+        definitions.push_back(score.at("definition"));
       std::vector<std::shared_ptr<arrow::Field>> fields;
       for (const auto& name : columns_)
         fields.push_back(stored_->GetFieldByName(name));
@@ -1336,7 +1373,7 @@ namespace
       arrow::StringBuilder uuids;
       for (const auto* j : selectRuns(manifest, options.runs))
       {
-        const auto d = descriptor(*j);
+        const auto d = descriptor(*j, scores);
         Run run {j->at("tables").at("matches"), d.next_query_id, d.next_match_id, d.match_count, -1, {}, true};
         if (d.primary_score) run.primary_column = projected->GetFieldIndex(io_.score_columns.at(*d.primary_score));
         if (metadata_column_ >= 0)
@@ -1359,7 +1396,7 @@ namespace
         runs_.push_back(std::move(run));
       }
       uuids_ = IO::value(uuids.Finish());
-      schema_ = projected->WithMetadata(IO::matchTableMetadata(scores, descriptors, io_.match_metadata->toJson(), primary));
+      schema_ = projected->WithMetadata(IO::matchTableMetadata(definitions, descriptors, io_.match_metadata->toJson(), manifest.at("primary_score")));
     }
     std::shared_ptr<arrow::Schema> schema() const override
     { return schema_; }

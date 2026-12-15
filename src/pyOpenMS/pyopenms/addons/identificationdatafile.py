@@ -113,12 +113,13 @@ def psm_table(path, runs=None):
         if missing:
             raise KeyError(f"Unknown runs: {sorted(missing)}")
     uuids = [run["uuid"] for run in descriptors]
-    score_columns = list(manifest.get("score_columns", []))
-
-    # The primary score is the same column in every run with scores (one score schema per dataset).
-    primary = next((run for run in descriptors if run.get("primary_score") is not None), None)
-    primary_column = score_columns[primary["primary_score"]] if primary else None
-    primary_definition = primary["scores"][primary["primary_score"]] if primary else None
+    # The score schema of the bundle: each score column of matches.parquet with its definition, in schema order, and
+    # the primary score. The scored runs declare it; scoreless catalogs and empty runs without scores do not.
+    schema = manifest.get("scores", [])
+    score_columns = [score["column"] for score in schema]
+    primary = manifest.get("primary_score") if any(run["scored"] for run in descriptors) else None
+    primary_column = score_columns[primary] if primary is not None else None
+    primary_definition = schema[primary]["definition"] if primary is not None else None
 
     match_columns = ["run_uuid", "match_id", "query_id", "representation", "encoding", "charge", "calculated_mz",
                      "target_decoy", "sequence_evidence"] + score_columns

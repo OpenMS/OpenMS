@@ -1,9 +1,23 @@
 {
   "format": "OpenMS.IdentificationData",
   "schema_version": 1,
-  "score_columns": [
-    "score_q_value"
+  "scores": [
+    {
+      "column": "score_q_value",
+      "definition": {
+        "name": "q-value",
+        "accession": "",
+        "higher_better": false,
+        "scope": 0,
+        "software": "OMSSA",
+        "software_version": "2.1.4",
+        "parameters": [],
+        "calibration": "",
+        "aggregation": ""
+      }
+    }
   ],
+  "primary_score": 0,
   "runs": [
     {
       "identifier": "OMSSA_2009-11-17T11:11:44_10480017533854911679",
@@ -53,19 +67,7 @@
           }
         }
       },
-      "scores": [
-        {
-          "name": "q-value",
-          "accession": "",
-          "higher_better": false,
-          "scope": 0,
-          "software": "OMSSA",
-          "software_version": "2.1.4",
-          "parameters": [],
-          "calibration": "",
-          "aggregation": ""
-        }
-      ],
+      "scored": true,
       "sources": [
         {
           "identifier": "",
@@ -81,7 +83,6 @@
           "metadata": []
         }
       ],
-      "primary_score": 0,
       "next_query_id": 30,
       "next_match_id": 30,
       "query_count": 29,

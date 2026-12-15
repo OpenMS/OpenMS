@@ -729,6 +729,33 @@ def test_psm_table_resolves_databases_per_run(tmp_path):
     assert [row["protein_databases"] for row in only] == [["a.fasta", "b.fasta"]]
 
 
+def test_psm_table_reads_the_score_schema_of_the_bundle(tmp_path):
+    pytest.importorskip("pyarrow")
+    # The manifest declares the score schema once; a scoreless catalog does not declare it.
+    data = ID()
+    search = data.addRun("search")
+    search.setPrimaryScore(search.addScore(ID.ScoreDefinition(name="pep", higher_better=False)))
+    query = search.addIdentification(search.addSource(ID.SourceFile(path="sample.mzML")), ID.Observation(data_id="scan=1"))
+    search.addMatch(query, ID.MatchData(representation="PEPTIDE", charge=2), [0.01])
+    catalog = data.addRun("catalog")
+    catalog.setSettings(ID.RunSettings(metadata={"identification:catalog": "true"}))
+    entry = catalog.addIdentification(catalog.addSource(ID.SourceFile(path="db.fasta")), ID.Observation(data_id="P1"))
+    catalog.addMatch(entry, ID.MatchData(representation="EDITPEP"))
+    path = tmp_path / "search.idparquet"
+    File.store(str(path), data)
+    manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+    assert [score["column"] for score in manifest["scores"]] == ["score_pep"]
+    assert manifest["scores"][0]["definition"]["name"] == "pep"
+    assert manifest["primary_score"] == 0
+    assert [run["scored"] for run in manifest["runs"]] == [True, False]
+    assert [descriptor.score_columns for descriptor in File.inspect(str(path))] == [["score_pep"], []]
+    rows = File.psm_table(str(path)).to_pylist()
+    assert [row["score"] for row in rows] == [0.01, None]
+    assert [row["score_type"] for row in rows] == ["pep", "pep"]
+    only = File.psm_table(str(path), runs=["catalog"]).to_pylist()
+    assert only[0]["score"] is None and only[0]["score_type"] is None and only[0]["score_pep"] is None
+
+
 def test_matches_as_arrow_table_and_patches():
     pa = pytest.importorskip("pyarrow")
     data = ID()
