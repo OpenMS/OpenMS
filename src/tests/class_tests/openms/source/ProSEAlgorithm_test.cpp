@@ -8172,6 +8172,125 @@ START_SECTION(([EXTRA] a file rescored with the other files gets the tolerance e
 }
 END_SECTION
 
+START_SECTION(([EXTRA] a file whose own Percolator model is rejected by the sanity check gets the model of the other files))
+{
+  // Percolator's sanity check replaces a model it rejects by its best single feature (e.g. the precursor mass), which
+  // can rank the second hits of the spectra above the first and pass no PSM (PXD000865 Lys-C runs, reanalysis PXD089020: about 240 target and
+  // 2-5 decoy PSMs). In a multi-file search such a file is rescored like a file too small for a model of its own: with
+  // a model trained on the other files. The small file: spectra with a PSM in the large one, nearly all targets.
+  PeakMap all;
+  FileHandler().loadExperiment(merge_spectra_file, all, {FileTypes::MZML});
+  ProSEAlgorithm probe;
+  configure_merge(probe, "generate");
+  Param p = probe.getParameters();
+  p.setValue("rescoring:top_hits", 2);
+  probe.setParameters(p);
+  ProSEAlgorithm::MultiFileSearchResult large = probe.searchWithModificationAnalysis(StringList{merge_spectra_file}, merge_database_file);
+  ABORT_IF(large.per_file.size() != 1)
+  std::vector<std::string> target_refs, decoy_refs;
+  for (const PeptideIdentification& id : large.per_file[0].peptide_ids)
+  {
+    if (id.getHits().empty()) continue;
+    (id.getHits()[0].isDecoy() ? decoy_refs : target_refs).push_back(id.getSpectrumReference());
+  }
+  bool found = false;
+  for (const Size n : {250, 300, 400}) // fewer: under 100 PSMs, no Percolator at all
+  {
+    for (const Size decoys : {0, 1})
+    {
+      if (n > target_refs.size() || decoys > decoy_refs.size()) continue;
+      std::set<std::string> keep(target_refs.begin(), target_refs.begin() + n);
+      keep.insert(decoy_refs.begin(), decoy_refs.begin() + decoys);
+      PeakMap some;
+      for (const MSSpectrum& spectrum : all) { if (keep.count(spectrum.getNativeID())) some.addSpectrum(spectrum); }
+      std::string small_file;
+      NEW_TMP_FILE_EXT(small_file, ".mzML")
+      FileHandler().storeExperiment(small_file, some, {FileTypes::MZML});
+      ProSEAlgorithm alone;
+      configure_merge(alone, "generate");
+      alone.setParameters(p);
+      ProSEAlgorithm::MultiFileSearchResult own = alone.searchWithModificationAnalysis(StringList{small_file}, merge_database_file);
+      ABORT_IF(own.per_file.size() != 1)
+      if (!own.per_file[0].percolator.warning.starts_with("Percolator's sanity check rejected")) continue;
+      found = true;
+      ProSEAlgorithm algo;
+      configure_merge(algo, "generate");
+      algo.setParameters(p);
+      ProSEAlgorithm::MultiFileSearchResult result = algo.searchWithModificationAnalysis(StringList{merge_spectra_file, small_file}, merge_database_file);
+      ABORT_IF(result.per_file.size() != 2)
+      TEST_TRUE(result.per_file[0].percolator.applied)
+      TEST_TRUE(result.per_file[1].percolator.applied)
+      TEST_TRUE(result.per_file[1].percolator.warning.starts_with(
+        "Percolator could not rescore this input on its own (Percolator's sanity check rejected"))
+      TEST_TRUE(result.per_file[1].percolator.skipped_reason.empty())
+      // the accepted file: exactly as searched alone
+      const auto psm_tuples = [](const PeptideIdentificationList& ids)
+      {
+        std::vector<std::tuple<std::string, std::string, double>> out;
+        for (const PeptideIdentification& id : ids)
+        {
+          for (const PeptideHit& hit : id.getHits()) { out.emplace_back(id.getSpectrumReference(), hit.getSequence().toString(), hit.getScore()); }
+        }
+        return out;
+      };
+      TEST_TRUE(psm_tuples(result.per_file[0].peptide_ids) == psm_tuples(large.per_file[0].peptide_ids))
+      const auto& rescued = result.per_file[1].peptide_ids;
+      TEST_FALSE(rescued.empty())
+      for (const auto& id : rescued)
+      {
+        ABORT_IF(id.getHits().empty())
+        TEST_FALSE(id.getHits()[0].getPeakAnnotations().empty())
+      }
+
+      // A shared model can also fail its sanity check (PXD000865, 1834 FTMS). Keep its cross-fitted
+      // scores and per-file q-values even when Percolator chose the single-feature direction.
+      ProSEAlgorithm joint;
+      configure_merge(joint, "generate");
+      p.setValue("rescore_reuse:mode", "joint");
+      joint.setParameters(p);
+      const auto shared = joint.searchWithModificationAnalysis(StringList{small_file, small_file}, merge_database_file);
+      ABORT_IF(shared.per_file.size() != 2)
+      for (const auto& file : shared.per_file)
+      {
+        TEST_TRUE(file.percolator.applied)
+        TEST_FALSE(file.percolator.model.empty())
+        TEST_TRUE(file.percolator.skipped_reason.empty())
+        TEST_FALSE(file.percolator.warning.starts_with("Percolator could not rescore"))
+      }
+      // A chunked search cannot reuse models ('joint' falls back to Percolator trained on each file): the rejected
+      // model is retried with the model of the other files, as with 'per_file'.
+      ProSEAlgorithm chunked;
+      configure_merge(chunked, "generate");
+      p.setValue("database:chunk_size", 50); // two chunks of the 49 proteins and their decoys
+      chunked.setParameters(p);
+      const auto in_chunks = chunked.searchWithModificationAnalysis(StringList{merge_spectra_file, small_file}, merge_database_file);
+      ABORT_IF(in_chunks.per_file.size() != 2)
+      TEST_TRUE(in_chunks.per_file[0].percolator.model.empty())
+      TEST_TRUE(in_chunks.per_file[1].percolator.warning.starts_with(
+        "Percolator could not rescore this input on its own (Percolator's sanity check rejected"))
+      // Every file's own model rejected: all are rescored together, with one model.
+      ProSEAlgorithm both;
+      configure_merge(both, "generate");
+      Param q = p;
+      q.setValue("rescore_reuse:mode", "per_file");
+      q.setValue("database:chunk_size", 0);
+      both.setParameters(q);
+      const auto all_rejected = both.searchWithModificationAnalysis(StringList{small_file, small_file}, merge_database_file);
+      ABORT_IF(all_rejected.per_file.size() != 2)
+      for (const auto& file : all_rejected.per_file)
+      {
+        TEST_TRUE(file.percolator.applied)
+        TEST_TRUE(file.percolator.warning.starts_with("Percolator could not rescore any input on its own"))
+      }
+      break;
+    }
+    if (found) break;
+  }
+  TEST_TRUE(found) // the fixture still has a subset whose own model is rejected
+}
+END_SECTION
+
+
 START_SECTION(([EXTRA] files all too small for their own Percolator model are rescored together))
 {
   // Eight inputs of 80 spectra each: none has PSMs enough for a model of its own, together they have. One model for the

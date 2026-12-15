@@ -429,6 +429,14 @@ namespace OpenMS
     bool usedDefaultDirection() const;
 
     /**
+      @brief Whether the sanity check of the last rescore()/train() call rejected the learned model as a whole.
+
+      As usedDefaultDirection(), but false if only some fold models were replaced (out-of-fold capped training checks
+      each fold on its own): then the other folds keep their learned models.
+    */
+    bool rejectedLearnedModel() const;
+
+    /**
       @brief Train a Percolator model on feature rows. No scoring.
 
       Runs the full semi-supervised cross-validation training on @p input.

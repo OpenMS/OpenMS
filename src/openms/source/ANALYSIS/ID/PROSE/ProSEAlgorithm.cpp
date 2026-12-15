@@ -369,11 +369,13 @@ namespace OpenMS
                        "and FDR:PSM and FDR:protein are applied to the rescored PSMs. Needs decoys (see 'decoys') and at least "
                        "100 PSMs: a run without them, or for which Percolator fails, is not rescored and keeps its search engine "
                        "scores, which the FDR filters then use (the ProSE tool warns). If that happens to some files of a "
-                       "multi-file search, the files rescored on their own keep their results, and the others get the "
+                       "multi-file search, the files rescored on their own keep their results (unless Percolator's sanity check rejected "
+                       "the model learned on the file: then it is treated as these), and the others get the "
                        "scores of a model trained on the PSMs of those (on the scale of its training PSMs, with their PEP "
                        "at the same score; q-values by target-decoy competition of each file's PSMs on that score); if "
                        "Percolator can rescore no file on its own, all files are rescored together with one model. Only "
-                       "if that fails too, the files keep their search engine scores, and the pooled evaluation of the "
+                       "if that fails too, the files keep their search engine scores (a file with a rejected model its single-feature "
+                       "Percolator scores), and the pooled evaluation of the "
                        "files (the ProSE tool's -out_merged) scores the proteins by ProSE's score 'ln(hyperscore)' of all "
                        "PSMs instead of Percolator's PEP. See percolator:max_train_psms for the training PSMs. Set to "
                        "'false' to report the search engine scores. Keep it on for intermediates (FDR:protein 0) that "
@@ -1646,9 +1648,8 @@ namespace OpenMS
       sw_annotations.start();
       annotateFragmentPeaks_(spectra, peptide_ids, effective_fragment_tol, fragment_mass_tolerance_unit_,
                              last_calibration_result_.appliedFragmentRecalibration());
-      // A file that Percolator did not rescore on its own may end with its PSMs of before the rescoring
-      // (rescoreFilesTogether_()): they get theirs too.
-      if (pool_rescoring_ && !last_percolator_.applied)
+      // Annotate the pre-FDR copy too when rescoreFilesTogether_() may promote it to the final result.
+      if (pool_rescoring_ && needsFallbackRescoring_(last_percolator_))
       {
         annotateFragmentPeaks_(spectra, pre_fdr_peptide_ids_, effective_fragment_tol, fragment_mass_tolerance_unit_,
                                last_calibration_result_.appliedFragmentRecalibration());
@@ -2684,10 +2685,11 @@ namespace OpenMS
         if (reuse_defer_) { reuse_deferred.push_back(mfres.per_file.size()); }
         mfres.per_file.push_back(std::move(result));
         // (per_file holds all files' places, reserved above: the consumer's result stays where it is)
-        // (with pool_rescoring_, a file that Percolator did not rescore on its own may still change: rescoreFilesTogether_())
+        // (with pool_rescoring_, a file that Percolator did not rescore on its own, or whose own model it rejected, may
+        // still change: rescoreFilesTogether_())
         if (file_result_consumer_ && !reuse_defer_ && i + 1 < in_spectra_files.size()
             && mfres.per_file.back().exit_code == ExitCodes::EXECUTION_OK
-            && (!pool_rescoring_ || mfres.per_file.back().percolator.applied))
+            && (!pool_rescoring_ || !needsFallbackRescoring_(mfres.per_file.back().percolator)))
         {
           file_results.start(file_result_consumer_, i, mfres.per_file.back());
         }

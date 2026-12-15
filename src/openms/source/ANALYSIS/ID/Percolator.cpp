@@ -661,6 +661,11 @@ bool Percolator::usedDefaultDirection() const
   return impl_->last_used_default_direction;
 }
 
+bool Percolator::rejectedLearnedModel() const
+{
+  return impl_->last_rejected_learned_model;
+}
+
 struct RowKeys
 {
   int    scan;
@@ -1248,6 +1253,7 @@ PercolatorModel Percolator::train(const RescoreInput& input)
   // Also covers throws from validateRescoreInput_ below.
   impl_->last_pi0 = -1.0;
   impl_->last_used_default_direction = false;
+  impl_->last_rejected_learned_model = false;
   impl_->weights_text.clear(); // storeWeights() must not write a previous call's models if this one fails
   impl_->weights_error.clear();
 
@@ -1353,6 +1359,7 @@ PercolatorModel Percolator::train(const RescoreInput& input)
     cv.train(normalizer.get());
     cv.postIterationProcessing(train_scores, *sanity);
     impl_->last_used_default_direction = cv.directionOutcome() == P::SanityCheck::DirectionOutcome::FAILED;
+    impl_->last_rejected_learned_model = impl_->last_used_default_direction;
     // getAvgWeights returns un-normalized (raw feature space) averaged weights:
     // size = n_features + 1, bias last. This is what score() will use.
     cv.getAvgWeights(avg_weights, normalizer.get());
@@ -1644,6 +1651,7 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
   // from a prior successful call.
   impl_->last_pi0 = -1.0;
   impl_->last_used_default_direction = false;
+  impl_->last_rejected_learned_model = false;
   impl_->weights_text.clear(); // storeWeights() must not write a previous call's models if this one fails
   impl_->weights_error.clear();
 
@@ -1910,6 +1918,9 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
     cv.postIterationProcessing(all_scores, *sanity);
     impl_->last_used_default_direction = cv.directionOutcome() == P::SanityCheck::DirectionOutcome::FAILED ||
       std::any_of(sanity->reset_folds.begin(), sanity->reset_folds.end(), [](char reset) { return reset != 0; });
+    impl_->last_rejected_learned_model = cv.directionOutcome() == P::SanityCheck::DirectionOutcome::FAILED ||
+      (!sanity->reset_folds.empty()
+       && std::all_of(sanity->reset_folds.begin(), sanity->reset_folds.end(), [](char reset) { return reset != 0; }));
     cv.getAvgWeights(avg_weights, normalizer.get());
     trained.weights_file = printWeights(cv, normalizer.get(), num_folds);
     if (record_test_folds)
@@ -2069,6 +2080,8 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
       // the default direction is reported if a kept fold model is one
       impl_->last_used_default_direction =
         std::any_of(trained.reset_folds.begin(), trained.reset_folds.end(), [](char x) { return x != 0; });
+      impl_->last_rejected_learned_model = !trained.reset_folds.empty()
+        && std::all_of(trained.reset_folds.begin(), trained.reset_folds.end(), [](char x) { return x != 0; });
     }
   }
   else
@@ -3490,6 +3503,7 @@ RescoreOutput Percolator::rescoreReset_(const PeptideIdentificationList& peptide
   impl_->svm_weights.clear();
   if (!rr->weights.empty()) impl_->svm_weights.assign(1, rr->weights); // the linear learner only
   impl_->last_used_default_direction = false;
+  impl_->last_rejected_learned_model = false;
   impl_->last_reset = std::move(rr);
   return ro;
 }
