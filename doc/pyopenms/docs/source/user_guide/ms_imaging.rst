@@ -12,6 +12,10 @@ Loading an imzML file
 pixel and the geometry of the image. :py:class:`~.FileHandler` reads imzML with ``loadImagingExperiment()``, not
 with ``loadExperiment()``.
 
+The m/z and intensity arrays must be in the ``.ibd`` file. A load raises ``RuntimeError`` when an m/z or intensity
+array of a spectrum is not marked as external data (``IMS:1000101``), which includes files that store the arrays inline
+in the XML. A spectrum without arrays and a spectrum with external arrays of length 0 load.
+
 The geometry is two-dimensional and covers the lowest plane (the smallest ``z``) of a data set; a data set with
 several planes gives a warning. Spectra of other planes are loaded too, and ``getMSExperiment()`` returns them, but
 pixel access, regions and ion images leave them out.
@@ -56,6 +60,8 @@ from the end: a negative index raises ``IndexError``, in square brackets (``img[
 images need every spectrum sorted by m/z and give wrong sums without an error otherwise, so a spectrum edited in place
 through ``spectrum_view`` or ``experiment_view``, and every spectrum of an ``MSExperiment`` passed to the
 ``MSImagingExperiment`` constructor, must be sorted with ``MSSpectrum.sortByPosition()``.
+``img.spectrum_view(i).sortByPosition()`` sorts spectrum ``i`` of the experiment in place. ``img.experiment_view()[i]``
+is a copy, as ``img[i]`` is, so sorting or editing it leaves the experiment unchanged.
 
 A pixel has two coordinates, and pyOpenMS keeps their order apart from the order of NumPy arrays by two rules:
 
@@ -121,6 +127,13 @@ width), for example to show it with matplotlib's ``imshow``:
 
     (3, 3)
 
+An ion image is a dense array of the whole raster: 8 bytes per cell for the values and 1 byte per cell for the mask,
+also for an image of a region. The raster is the bounding box of the coordinates of all spectra of the plane, also of
+spectra that a load option emptied, so each ion image of a data set whose pixels lie far apart needs memory for every
+cell of that bounding box, also where nothing was acquired.
+``extractIonImage`` emits no warning for a large image; only ``extractIonImages`` warns, for a stack above 4 GiB (see
+below).
+
 ``data_view()`` returns the same array without a copy, but read-only, and ``mask_view()`` the ``bool`` mask of the
 acquired pixels, so ``ion.data_view()[ion.mask_view()]`` selects their values. To change values, work on the copy
 from ``get_data()``; ``IonImage.fromData(width, height, values, mask, window)`` makes an image from it.
@@ -178,7 +191,8 @@ functions raise ``RuntimeError`` when it is used with an experiment of another r
 
     6 [0, 1, 3]
 
-The image keeps the size of the whole raster; ``get_mask()`` is ``True`` at the acquired pixels inside the region.
+The image keeps the size, and the memory, of the whole raster; ``get_mask()`` is ``True`` at the acquired pixels
+inside the region.
 
 Opening a file on disc
 **********************
@@ -203,7 +217,10 @@ timsTOF imaging data can be opened on disc as well (see `Bruker timsTOF imaging 
 An open file keeps the index and the metadata of every spectrum in memory, and no peak data. This takes about 1.2
 to 2.1 kB per spectrum, measured on five public imzML files of 972 to 168,750 spectra, plus about 18 MB once for
 the first imzML file a process opens. The largest file adds 357 MB to the resident memory of the process and takes
-23 s to open; opening parses its 720 MB XML file.
+23 s to open; opening parses its 720 MB XML file. An imzML file in which an m/z or intensity array of a spectrum is
+not marked as external data raises ``RuntimeError`` when it is opened, on disc as in memory (see `Loading an imzML
+file`_). An ion image or image stack of an on-disc experiment is held in memory with the size it has for an
+in-memory experiment (see `Ion images`_), and ``extractIonImages`` warns for a stack above 4 GiB in the same way.
 
 Everything in the sections above that reads an experiment works on disc in the same way: ``len``, ``disc[i]``,
 ``disc[y, x]``, ``getSpectrum``, iteration, ``iter_spectra``, ``get_peaks``, ``getGeometry``, ``getCoordinates``,
@@ -307,5 +324,11 @@ Writing imzML
     :linenos:
 
     oms.ImzMLFile().store("copy.imzML", img)
+
+A spectrum that a load option emptied (meta value ``filtered_by_load_option``) is not written. The stored file then
+has fewer spectra than the experiment: in a reload, the spectra after the first one left out have lower spectrum
+indices, and the raster is computed from the written spectra only, so it can be smaller than the raster of the
+experiment and can start at another file coordinate, which changes the pixel coordinates of the reloaded spectra
+(their file coordinates stay the same).
 
 The :term:`TOPP tools` and :term:`TOPPView` do not read imzML files yet.

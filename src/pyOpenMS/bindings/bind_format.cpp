@@ -947,12 +947,16 @@ Computes a SHA-1 hash of the file content
             nb::gil_scoped_release release;
             self.loadImagingExperiment(filename, exp);
         }, "filename"_a, "exp"_a,
-           "Load an imaging file (imzML, Bruker MALDI imaging .d) into an MSImagingExperiment; loadExperiment rejects these formats")
+           "Load an imaging file (imzML, Bruker MALDI imaging .d) into an MSImagingExperiment; loadExperiment rejects these formats. "
+           "Raises RuntimeError for an imzML file in which an m/z or intensity array of a spectrum is not marked as external data "
+           "(IMS:1000101), which includes arrays stored inline in the XML.")
         .def("loadImagingExperiment", [](OpenMS::FileHandler& self, const std::string& filename, OpenMS::MSImagingExperiment& exp,
              const std::vector<OpenMS::FileTypes::Type>& allowed_types, OpenMS::ProgressLogger::LogType log) {
             nb::gil_scoped_release release;
             self.loadImagingExperiment(filename, exp, allowed_types, log);
-        }, "filename"_a, "exp"_a, "allowed_types"_a, "log"_a, "Load imaging experiment with options")
+        }, "filename"_a, "exp"_a, "allowed_types"_a, "log"_a,
+           "Load imaging experiment with options. Raises RuntimeError for an imzML file in which an m/z or intensity array of a spectrum "
+           "is not marked as external data (IMS:1000101), which includes arrays stored inline in the XML.")
         .def("openImagingExperiment", [](const OpenMS::FileHandler& self, const std::string& filename, bool in_memory) -> nb::object {
             OpenMS::FileHandler handler = self; // a copy: no other thread can change the options while the lock is released
             if (in_memory)
@@ -982,7 +986,9 @@ Computes a SHA-1 hash of the file content
            "MSImagingExperiment filled by loadImagingExperiment(). For imzML, with setSortSpectraByMZ(False) in the "
            "options the spectra keep the peak order of the file, and ion images of an unsorted spectrum give wrong sums without an error. "
            "Releases the interpreter lock. Raises RuntimeError for a file "
-           "that is not imzML or Bruker timsTOF imaging data, a missing file or .ibd, and a parse error.")
+           "that is not imzML or Bruker timsTOF imaging data, a missing file or .ibd, and a parse error. "
+           "An imzML file in which an m/z or intensity array of a spectrum is not marked as external data (IMS:1000101) raises "
+           "RuntimeError in this call, also on disc.")
 
         .def("storeExperiment", [](OpenMS::FileHandler& self, const std::string& filename, const OpenMS::MSExperiment& exp) {
             nb::gil_scoped_release release;
@@ -1363,11 +1369,17 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
         .def("store", [](OpenMS::ImzMLFile& self, const std::string& filename, const OpenMS::MSExperiment& exp) {
             nb::gil_scoped_release release;
             self.store(filename, exp);
-        }, "filename"_a, "exp"_a, "Store an MSExperiment as imzML (.imzML + .ibd); spectra must carry coordinate_x/y MetaValues")
+        }, "filename"_a, "exp"_a, "Store an MSExperiment as imzML (.imzML + .ibd); spectra must carry coordinate_x/y MetaValues. "
+           "A spectrum that carries filtered_by_load_option (one that a load option emptied) is not written, so a reload has fewer "
+           "spectra, with lower indices for the spectra after the first one left out, and its raster can be smaller and start at "
+           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same).")
         .def("store", [](OpenMS::ImzMLFile& self, const std::string& filename, const OpenMS::MSImagingExperiment& exp) {
             nb::gil_scoped_release release;
             self.store(filename, exp);
-        }, "filename"_a, "exp"_a, "Store an MSImagingExperiment as imzML (.imzML + .ibd); coordinates come from its MSImagingGeometry")
+        }, "filename"_a, "exp"_a, "Store an MSImagingExperiment as imzML (.imzML + .ibd); coordinates come from its MSImagingGeometry. "
+           "A spectrum that carries filtered_by_load_option (one that a load option emptied) is not written, so a reload has fewer "
+           "spectra, with lower indices for the spectra after the first one left out, and its raster can be smaller and start at "
+           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same).")
         .def("getOptions", [](OpenMS::ImzMLFile& self) -> OpenMS::PeakFileOptions { return self.getOptions(); },
              "Returns the options for loading")
         .def("setOptions", [](OpenMS::ImzMLFile& self, const OpenMS::PeakFileOptions& opts) { self.setOptions(opts); }, "options"_a,
@@ -1382,12 +1394,15 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
            "out is kept without peaks, carries the meta value filtered_by_load_option and owns no pixel, so spectrum "
            "indices equal the positions in the file. The raster is the bounding box of the file coordinates of all "
            "spectra on the lowest z plane, including spectra that a load option emptied, so the raster does not "
-           "change with the options; the minimum coordinate is pixel (0, 0). The .ibd file is required also for a metadata-only load.")
+           "change with the options; the minimum coordinate is pixel (0, 0). The .ibd file is required also for a metadata-only load. "
+           "Raises RuntimeError if an m/z or intensity array of a spectrum is not marked as external data (IMS:1000101), "
+           "which includes arrays stored inline in the XML.")
         .def("load", [](OpenMS::ImzMLFile& self, const std::string& filename, nb::object consumer) {
             NanobindMSDataConsumer wrapper(consumer);
             nb::gil_scoped_release release;
             self.load(filename, wrapper);
-        }, "filename"_a, "consumer"_a, "Stream-load imzML; spectra are delivered after spectrumList parsing")
+        }, "filename"_a, "consumer"_a, "Stream-load imzML; spectra are delivered after spectrumList parsing. Raises RuntimeError if an m/z or "
+           "intensity array of a spectrum is not marked as external data (IMS:1000101), which includes arrays stored inline in the XML.")
         .def("loadSpectraIndex", [](OpenMS::ImzMLFile& self, const std::string& filename) {
             OpenMS::ImzMLMeta meta;
             std::vector<OpenMS::ImzMLSpectrumIndex> index;
@@ -2541,7 +2556,8 @@ construction and has no other methods.
                    "pyopenms._pyopenms_format.PeakFileOptions(), ibd_path: str = '') -> None"),
            "Opens the imzML file at path: parses the XML and checks the .ibd file, which is ibd_path if given and otherwise the "
            ".ibd next to path. The options are copied. Releases the interpreter lock. Raises RuntimeError if the .imzML or the .ibd "
-           "cannot be opened or the file cannot be parsed.");
+           "cannot be opened or the file cannot be parsed, which includes an m/z or intensity array of a spectrum that is not marked as "
+           "external data (IMS:1000101).");
 
 
     // -----------------------------------------------------------------------

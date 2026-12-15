@@ -1493,7 +1493,9 @@ MSSpectrum.sortByPosition() first.
       "experiment_view", [](OpenMS::MSImagingExperiment& self) -> OpenMS::MSExperiment& { return self.getMSExperiment(); },
       nb::rv_policy::reference_internal,
       "Returns a live view of the owned MSExperiment. Edits through it are visible immediately, and the parent object is kept alive "
-      "automatically. setMSExperiment() replaces its contents, which invalidates spectrum views taken through it. For an owned copy use getMSExperiment(). "
+      "automatically. view[i] returns a copy of spectrum i, so an edit of it does not reach the experiment; edits through "
+      "exp.spectrum_view(i) reach spectrum i. "
+      "setMSExperiment() replaces its contents, which invalidates spectrum views taken through it. For an owned copy use getMSExperiment(). "
       "Reordering spectra through it pairs pixels with other spectra, so pixel access (exp[y, x], getSpectrum(x=, y=), setSpectrum by "
       "pixel) and ion images are wrong until validate() passes. Removing or inserting spectra before others shifts the pairing as a "
       "reorder does, and removing spectra can leave a geometry index at or above the number of spectra (appending spectra does "
@@ -1599,7 +1601,9 @@ MSSpectrum.sortByPosition() first.
                 "experiment"_a, "region"_a)
     .def("extractIonImage", &OpenMS::MSImagingExperiment::extractIonImage, "mz"_a, "tolerance_ppm"_a,
          "Returns the ion image of the window [mz - dm, mz + dm], dm = (tolerance_ppm / 1e6) * mz, over the whole raster; the same as "
-         "extractIonImage(exp, PeakWindow.fromPpm(mz, tolerance_ppm)). Raises RuntimeError for a negative or non-finite input.")
+         "extractIonImage(exp, PeakWindow.fromPpm(mz, tolerance_ppm)). Raises RuntimeError for a negative or non-finite input. "
+         "The spectra must be sorted by m/z; an unsorted spectrum gives a wrong sum without an error. The image is a dense array "
+         "of the whole raster: 8 bytes per raster cell plus 1 byte per cell for the mask. No ResourceWarning is emitted for its size.")
     .def("validate", &OpenMS::MSImagingExperiment::validate,
          "Checks that every spectrum index of the geometry is in range and that each pixel's file coordinate equals its spectrum's "
          "coordinate keys; raises RuntimeError otherwise. A pixel whose spectrum has no coordinate record is skipped. The same as the "
@@ -1750,6 +1754,8 @@ thread only.
         "False in the mask.\n\n"
         "extractIonImage(experiment, region, window): the same, reading only the region's spectra; the image keeps the full "
         "raster and is 0.0 and masked outside the region.\n\n"
+        "The image is a dense array of the whole raster, also for a region: 8 bytes per raster cell plus 1 byte per cell for the "
+        "mask. No ResourceWarning is emitted for its size. "
         "The spectra must be sorted by m/z; an unsorted spectrum gives a wrong sum without an error. Raises RuntimeError for an "
         "invalid window, a region stamped for another raster, a window "
         "that bounds the ion mobility when a spectrum has peaks but no mobility array or a mobility array of another length than its "
@@ -1770,7 +1776,8 @@ thread only.
     "experiment"_a, "windows"_a,
     "extractIonImages(experiment, windows): one ion image per PeakWindow over the whole raster, as an IonImageStack whose "
     "data_view() has the shape (n, H, W), axis order (image, y, x).\n\n"
-    "extractIonImages(experiment, region, windows): the same, reading only the region's spectra.\n\n"
+    "extractIonImages(experiment, region, windows): the same, reading only the region's spectra; the stack covers the whole "
+    "raster.\n\n"
     "Memory: 8 bytes per raster cell and window plus 1 byte per cell for the mask. When the stack would be larger than 4 GiB "
     "(2**32 bytes), the call emits a ResourceWarning before it allocates the stack. Python hides ResourceWarning by default: "
     "show it with warnings.simplefilter(\"default\", ResourceWarning) or python -W default::ResourceWarning, or turn it into an "
