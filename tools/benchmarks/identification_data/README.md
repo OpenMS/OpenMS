@@ -131,3 +131,46 @@ of many runs would write them; the run settings name a software, charges, modifi
 tolerances. The stream is read through the Arrow C stream interface (`arrow_c_stream.h`), as
 pyOpenMS reads it, so the program links no Arrow library of its own. `summary.md` holds the table,
 `measurements.json` the phases, counts, CPU time and peak RSS of every process.
+
+## Multirun workflow
+
+`IdentificationDataWorkflowBenchmark` runs a workflow over per-run bundles on the owning model and
+reports each step with its time, its peak RSS (the peak is reset before the step through
+`/proc/self/clear_refs`, so it includes what earlier steps left resident; Linux only) and the RSS
+after it:
+
+1. load of the bundles with `FileHandler` and repeated `IdentificationData::merge()` into one
+   dataset, as IDMerger does (load and merge times are also reported separately, with the first and
+   the last merge);
+2. Arrow extraction of the score columns and keys (`ArrowTableStream::exportMatches()` with a
+   projection, i.e. `IdentificationDataArrow::matchTable()`, read through the Arrow C stream
+   interface);
+3. a rescoring patch that adds a score column computed from the extracted scores
+   (`IdentificationDataArrow::applyPatch()` with `add_scores`);
+4. FDR on the new score (`FalseDiscoveryRate::applyToObservationMatches()`, best match per spectrum);
+5. best-match filtering and a q-value filter at 1% (`IDFilter::keepBestMatchPerObservation()`,
+   `IDFilter::filterObservationMatchesByScore()`);
+6. pooled protein inference over all runs (`IdentificationDataInference::infer()`), attached to the
+   dataset;
+7. store as `.idparquet`, and legacy export (`IdentificationDataAdapter::toLegacy()` with
+   `LossPolicy::ALLOW`, since the added scores are secondary) and `IdXMLFile::store()`.
+
+```bash
+python3 tools/benchmarks/identification_data/run_workflow.py \
+  ../id-benchmark/IdentificationDataWorkflowBenchmark ../workflow-results
+```
+
+The defaults are 10 runs of 100,000 matches and 100 runs of 10,000 (`--cases RUNS:MATCHES`) and
+three repetitions, each in a fresh process on the same generated inputs; `summary.md` holds the
+medians. Each input bundle has one run (as a search engine adapter writes it) with two candidates
+per spectrum: 60% of the first candidates are correct targets with higher scores, the others are
+targets or decoys of 20,000 peptides of 4,000 proteins (every seventh peptide shared with a second
+protein), with a search score, a posterior error probability and two metadata values per match.
+The workload is synthetic: score distributions, sequence diversity and protein ambiguity of real
+searches differ.
+
+The `rows` column counts the matches in the dataset after the step, except for the extraction and
+the patch (rows read and written), FDR (matches that received a q-value), inference (proteins) and
+the idXML store (peptide identifications). `applyPatch()` edits copies of the runs it changes and
+swaps them in after the last batch, so the peak of that step includes a second copy of the edited
+runs, and the RSS of the process stays close to that peak after the step.

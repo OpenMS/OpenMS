@@ -7,7 +7,10 @@ target_link_libraries(IdentificationDataBenchmark PRIVATE OpenMS::OpenMS)
 add_executable(IdentificationDataLegacyBenchmark compare_legacy.cpp)
 target_compile_features(IdentificationDataLegacyBenchmark PRIVATE cxx_std_23)
 target_link_libraries(IdentificationDataLegacyBenchmark PRIVATE OpenMS::OpenMS)
-# Exchanges Arrow data with libOpenMS through the Arrow C stream interface (arrow_c_stream.h), so it links no Arrow.
+# These exchange Arrow data with libOpenMS through the Arrow C stream interface (arrow_c_stream.h), so they link no Arrow.
 add_executable(IdentificationDataManyRunsBenchmark many_runs.cpp)
 target_compile_features(IdentificationDataManyRunsBenchmark PRIVATE cxx_std_23)
 target_link_libraries(IdentificationDataManyRunsBenchmark PRIVATE OpenMS::OpenMS)
+add_executable(IdentificationDataWorkflowBenchmark workflow.cpp)
+target_compile_features(IdentificationDataWorkflowBenchmark PRIVATE cxx_std_23)
+target_link_libraries(IdentificationDataWorkflowBenchmark PRIVATE OpenMS::OpenMS)
