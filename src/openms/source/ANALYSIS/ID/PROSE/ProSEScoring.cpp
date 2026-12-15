@@ -1024,6 +1024,7 @@ namespace OpenMS
       // ions:by_activation: only electron-activated spectra are matched against the c and z+1 ions,
       // so that these ions do not change which candidates the other spectra keep
       const MSSpectrum& query = query_spectra != nullptr ? (*query_spectra)[scan_index] : exp_spectrum;
+      if (merger) top_sms.match_floor = merger->floor(pool_stats[scan_index].shortlist);
       fi.querySpectrum(query, db, top_sms, generators.electronIons(exp_spectrum));
 
       auto& shortlist = pool_stats[scan_index].shortlist;

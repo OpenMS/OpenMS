@@ -2156,6 +2156,12 @@ namespace OpenMS
                       << precursor_mass_tolerance_unit_ << ")" << std::endl;
 
       // Phase 1: Load + preprocess all files.
+      const std::string partition = param_.getValue("database:partition_strategy").toString();
+      const bool routed = partition != "protein";
+      std::unique_ptr<TempDir> temporary;
+      const bool compact = partition == "compact" || partition == "scheduled";
+      if (routed) temporary = std::make_unique<TempDir>();
+      const auto evidence_path = [&](Size i) { return temporary->getPath() + "/ions-" + std::to_string(i); };
       std::vector<PeakMap> all_spectra(in_spectra_files.size());
       // annotate:self_trained_ion_priors: the compact peak lists of every file, until its PSMs are annotated
       std::vector<FragmentIonLikelihoodModel::PeakLists> all_ion_evidence(in_spectra_files.size());
@@ -2170,6 +2176,11 @@ namespace OpenMS
         preprocessSearchedSpectra_(all_spectra[i], in_spectra_files[i], all_ion_evidence[i],
                                    retain_evidence ? &all_evidence_spectra[i] : nullptr,
                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr, &all_peak_charges[i]);
+        if (compact)
+        {
+          for (auto& scan : all_spectra[i]) scan.shrink_to_fit();
+          if (self_trained_ion_priors_) all_ion_evidence[i].spill(evidence_path(i));
+        }
       }
 
       // ions:by_activation: the chunk indices, shared by all files, hold c and z+1 ions if any file has
@@ -2293,9 +2304,6 @@ namespace OpenMS
                       << " proteins, " << n_chunks << " chunks, "
                       << in_spectra_files.size() << " files." << std::endl;
 
-      const std::string partition = param_.getValue("database:partition_strategy").toString();
-      const bool routed = partition != "protein";
-      std::unique_ptr<TempDir> temporary;
       FragmentIndex::MassBins bins;
       std::vector<std::vector<ScanRoute_>> routes;
       if (routed)
@@ -2304,7 +2312,7 @@ namespace OpenMS
           throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires an uncalibrated closed search");
         StopWatch prep;
         prep.start();
-        temporary = std::make_unique<TempDir>();
+        bins.compact = compact;
         bins.directory = temporary->getPath();
         FragmentIndex planner;
         planner.setParameters(fragmentIndexParameters_(electron_ions));
@@ -2466,6 +2474,7 @@ namespace OpenMS
         // Optional per-run ion priors, after PeptideIndexing and before FDR (see search()); each file learns its own.
         if (self_trained_ion_priors_)
         {
+          if (compact) all_ion_evidence[i].restore(evidence_path(i));
           annotateIonPriors_(all_spectra[i], all_ion_evidence[i], result.protein_ids, result.peptide_ids);
           all_ion_evidence[i].clear();
         }

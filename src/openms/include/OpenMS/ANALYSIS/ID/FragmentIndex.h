@@ -103,6 +103,7 @@ namespace OpenMS
     {
       std::vector<SpectrumMatch> hits_;     ///< The preliminary candidates
 
+      UInt32 match_floor = 0; ///< Safe lower bound from a full global shortlist, inclusive of ties.
       SpectrumMatchesTopN() = default;
 
       /**
@@ -118,6 +119,7 @@ namespace OpenMS
 
       void clear()
       {
+        match_floor = 0;
         hits_.clear();
       }
     };
@@ -315,6 +317,8 @@ namespace OpenMS
       std::string directory;
       std::vector<Size> counts;
       float width = 64;
+      bool compact = false;
+      bool scheduled = false;
       Size bin(float mass) const { return static_cast<Size>(std::max(0.0f, mass) / width); }
       std::string path(Size i) const { return directory + "/peptides-" + std::to_string(i); }
     };
@@ -755,6 +759,12 @@ protected:
     {
     public:
       ChunkMerger(const FragmentIndex& index, const std::vector<FASTAFile::FASTAEntry>& database, size_t offset);
+      /// A strictly lower match count cannot enter an already full global shortlist.
+      UInt32 floor(const std::vector<RankedPeptide>& retained) const
+      {
+        return index_.unique_keys_ && !retained.empty() && retained.size() == index_.max_processed_hits_
+          ? retained.back().matches : 0;
+      }
       /// Keep at most scoring:max_candidates_per_spectrum distinct hypotheses, in retrieval order.
       void merge(const SpectrumMatchesTopN& local, std::vector<RankedPeptide>& retained) const;
 
@@ -1019,6 +1029,7 @@ protected:
       bool add_z,
       bool add_zp1) const;
 
+    bool unique_keys_ = false; ///< The digest and per-site options uniquely encode each modified peptide.
     std::vector<Peptide> fi_peptides_;   ///< vector of all (digested) peptides
     std::vector<RemovedOccurrence> removed_occurrences_; ///< occurrences removed by peptide:deduplicate (getRemovedOccurrences())
     std::vector<Fragment> fi_fragments_; ///< vector of all theoretical fragments (b- and y- ions); in peptide-mass mode the prefix entries, unless packed_entries_

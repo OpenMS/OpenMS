@@ -973,6 +973,7 @@ namespace OpenMS
 
   void FragmentIndex::clear()
   {
+    unique_keys_ = false;
     releasePagesInParallel(fi_fragments_);
     releasePagesInParallel(electron_fragments_);
     releasePagesInParallel(entry_words_);
@@ -2273,7 +2274,7 @@ namespace OpenMS
       // No discarded candidate can re-enter: each chunk already has distinct hypotheses
       // when deduplication is enabled, and the worst retained rank only improves.
       if (retained.size() == limit && !better(c, retained.back())) break;
-      if (index_.deduplicate_)
+      if (index_.deduplicate_ && !index_.unique_keys_)
       {
         const auto duplicate = [&](const RankedPeptide& old)
         {
@@ -2671,6 +2672,21 @@ namespace OpenMS
         static_assert(std::is_trivially_copyable_v<Peptide>);
         initResidueMassTable_();
         initModificationTables_();
+        // Every base sequence has one global owner. Within it a mask is an exact
+        // key if each site's alternatives have different renderings. No formatted
+        // string comparisons are then needed at index construction or merge time.
+        auto injective = [](const auto& slots, const ResidueModification* fixed)
+        {
+          std::set<std::string> tokens;
+          if (fixed) tokens.insert(fixed->toString());
+          for (const auto& slot : slots)
+            if (!tokens.insert(slot.mod_ptr->toString()).second) return false;
+          return true;
+        };
+        unique_keys_ = bins->compact && injective(variable_nterm_mods_, fixed_nterm_mod_ptr_)
+          && injective(variable_cterm_mods_, fixed_cterm_mod_ptr_);
+        for (Size i = 0; unique_keys_ && i < variable_mod_table_.size(); ++i)
+          unique_keys_ = injective(variable_mod_table_[i], fixed_mod_ptrs_[i]);
         fi_peptides_.resize(bins->counts.at(bin));
         std::ifstream input;
         input.exceptions(std::ios::badbit | std::ios::failbit);
@@ -2734,7 +2750,7 @@ namespace OpenMS
       // (fresh memory would cost more page faults than the comparisons cost time). The portions are then closed up,
       // and the second pass works on what is left of each. Otherwise (a modification configured fixed and variable,
       // or alike rendered ones of different mass or residue) the rendered strings are compared beforehand.
-      const bool deduplicate_requested = deduplicate_ && !is_peptide_mass_mode_;
+      const bool deduplicate_requested = deduplicate_ && !unique_keys_ && !is_peptide_mass_mode_;
       const PeptidoformRendering_ rendering = deduplicate_requested ? peptidoformRendering_() : PeptidoformRendering_{};
       const bool deduplicate_by_string = deduplicate_requested && !rendering.runs_hold_peptidoforms;
       if (deduplicate_by_string)
@@ -4114,7 +4130,7 @@ namespace OpenMS
       // the surviving set unchanged. The threshold is clamped to 1 because a candidate that
       // matched no peak at all carries no information — with min_matched_peaks_ == 0 the
       // unclamped filter would emit the entire precursor window.
-      const uint32_t emit_min = std::max<uint32_t>(min_matched_peaks_, 1u);
+      const uint32_t emit_min = std::max<uint32_t>({min_matched_peaks_, 1u, candidates.match_floor});
 
       auto emit = [&](const CandidateBlock_& block, size_t cell)
       {
