@@ -80,6 +80,10 @@ START_SECTION((const Ribonucleotide& getRibonucleotidePrefix(const std::string& 
   TEST_STRING_EQUAL(ribo->getCode(), "m1Am");
   TEST_EXCEPTION(Exception::ElementNotFound,
                  ptr->getRibonucleotidePrefix("blam1A"));
+  // shorter than the longest code, exact single-letter match, and empty input
+  TEST_STRING_EQUAL(ptr->getRibonucleotidePrefix("A")->getCode(), "A");
+  TEST_STRING_EQUAL(ptr->getRibonucleotidePrefix("AC")->getCode(), "A");
+  TEST_EXCEPTION(Exception::ElementNotFound, ptr->getRibonucleotidePrefix(""));
 }
 END_SECTION
 

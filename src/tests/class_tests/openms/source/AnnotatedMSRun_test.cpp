@@ -340,6 +340,15 @@ START_SECTION((Operator[] functionality))
   TEST_REAL_SIMILAR(const_spectrum.getRT(), 10.0)
   TEST_EQUAL(const_peptide_id.getHits().size(), 1)
   TEST_EQUAL(const_peptide_id.getHits()[0].getSequence().toString(), "PEPTIDER")
+
+  // out of range (exact boundary): both overloads throw
+  TEST_EXCEPTION(Exception::IndexOverflow, annotated_data[2])
+  TEST_EXCEPTION(Exception::IndexOverflow, const_data[2])
+
+  // more peptide IDs than spectra: the spectrum bound check throws
+  annotated_data.getPeptideIdentifications().resize(3);
+  TEST_EXCEPTION(Exception::IndexOverflow, annotated_data[2])
+  TEST_EXCEPTION(Exception::IndexOverflow, const_data[2])
 END_SECTION
 
 START_SECTION((bool operator==(const AnnotatedMSRun& rhs) const))

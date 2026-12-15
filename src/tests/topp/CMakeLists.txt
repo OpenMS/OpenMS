@@ -1505,6 +1505,73 @@ add_test("TOPP_IsobaricWorkflow_normalization" ${TOPP_BIN_PATH}/IsobaricWorkflow
 add_test("TOPP_IsobaricWorkflow_normalization_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_normalization_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_normalization_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_normalization")
 
+# Precursor purities in -out_tsv: a measured purity of 0 is written as 0, an unknown one as NA. In the copy of
+# TMTTenPlexMethod_test.mzML, the isolation window of scan=24218 is moved off its precursor (544.813) onto another MS1
+# peak (551.850), so it isolates only interference (purity 0); that of scan=24221 onto 548.0, where the MS1 has no
+# signal (no precursor signal either: purity 0); scan=24215, which gets a PSM here, is the first spectrum and has no
+# preceding MS1 (unknown).
+add_test("TOPP_IsobaricWorkflow_tsv_purity" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_in.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_input.idXML
+  -out_tsv ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_purity_out.tmp.tsv)
+add_test("TOPP_IsobaricWorkflow_tsv_purity_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_purity_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_out.tsv )
+set_tests_properties("TOPP_IsobaricWorkflow_tsv_purity_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv_purity")
+
+# Reporter signal-to-noise ratios. TMTTenPlexMethod_noise_test.mzML is TMTTenPlexMethod_test.mzML with synthetic
+# sampled-noise arrays (MS:1002743-MS:1002745, on a grid of their own every 50 Th, noise and baseline linear in m/z)
+# in its MS2 spectra, except in scan=24219; in scan=24220 (the decoy PSM) the baseline is above every reporter ion. With
+# 'quant_value sn' the channels carry the S/N; scan=24219 has none and scan=24220 has zero in every channel, so they are
+# not quantified (their identifications become unassigned) instead of mixing in intensities or losing the identification.
+# The inference then drops the decoy protein of the unassigned decoy PSM, which leaves that PSM without hits: the FDR must
+# skip it (as in TOPP_IsobaricWorkflow_decoy_unassigned, on the S/N path). -out_tsv lists
+# the uncorrected and corrected intensities and S/N, noise and baseline of every channel; -store_reporter_values also
+# keeps them in the consensusXML.
+add_test("TOPP_IsobaricWorkflow_sn" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv
+  -quantification:quant_value sn
+  -store_reporter_values
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.consensusXML
+  -out_tsv ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.tsv)
+add_test("TOPP_IsobaricWorkflow_sn_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_sn_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
+add_test("TOPP_IsobaricWorkflow_sn_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_out.tsv )
+set_tests_properties("TOPP_IsobaricWorkflow_sn_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
+# The default (intensity) quantification of the same file: -out_tsv reports the S/N next to the intensities, and the
+# spectrum without noise arrays is quantified (its noise and S/N are NA). The consensusXML is that of
+# TOPP_IsobaricWorkflow_1: the reporter values are not stored without -store_reporter_values. The table's name has
+# characters outside the Windows ANSI code page (Greek, CJK): it is written and read back through a non-ASCII path.
+add_test("TOPP_IsobaricWorkflow_tsv" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.consensusXML
+  -out_tsv "${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out_αβ_中文.tmp.tsv")
+add_test("TOPP_IsobaricWorkflow_tsv_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" "TMTTenPlexMethod" "IsobaricWorkflow_sn" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_1_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_tsv_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv")
+add_test("TOPP_IsobaricWorkflow_tsv_out2" ${DIFF} -in1 "${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out_αβ_中文.tmp.tsv" -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_out.tsv )
+set_tests_properties("TOPP_IsobaricWorkflow_tsv_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv")
+# A table that cannot be written completely is an error, and the partial file is removed. The file size limit (POSIX
+# 'ulimit -f', in 1024-byte blocks, with SIGXFSZ ignored so that writes fail instead) is far below the size of the
+# table: its first full write buffer fails.
+if(UNIX)
+  add_test(NAME "TOPP_IsobaricWorkflow_tsv_write_failure" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 4 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/IsobaricWorkflow;-test;-type;tmt10plex;-in;${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML;-in_id;${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML;-exp_design;${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv;-out_tsv;${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_write_failure.tmp.tsv"
+    -DEXPECTED_CODE=5
+    "-DEXPECTED_OUTPUT_REGEX=Writing the reporter ion table failed"
+    -DABSENT_FILE=${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_write_failure.tmp.tsv
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endif()
+# S/N quantification of a file without any noise arrays is an error, not a silent fallback to intensities.
+add_test("TOPP_IsobaricWorkflow_sn_without_noise" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -quantification:quant_value sn
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_without_noise_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_sn_without_noise" PROPERTIES PASS_REGULAR_EXPRESSION "has the noise sampled by the instrument")
+
 # Same run as TOPP_IsobaricWorkflow_1, but one identification appears twice (same spectrum,
 # peptidoform and charge; the copy scored worse). Without the reduction the copy would count the
 # same match twice (as a PSM in the FDR, protein inference and peptide counts).
@@ -1573,6 +1640,18 @@ add_test("TOPP_IsobaricWorkflow_unassigned" ${TOPP_BIN_PATH}/IsobaricWorkflow -t
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_unassigned_out.tmp.consensusXML)
 add_test("TOPP_IsobaricWorkflow_unassigned_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_unassigned_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_unassigned_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_unassigned_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_unassigned")
+# Same run as TOPP_IsobaricWorkflow_1, but the decoy identification has no spectrum reference (see the input): it is
+# kept as an unassigned identification and is the only one of its protein, DECOY_PROTC. Protein inference (without
+# unassigned identifications) removes that protein and with it the hit of the identification, which is kept without
+# hits. The PSM FDR read the first hit of that empty identification and crashed (or threw "Meta value 'target_decoy'
+# does not exist").
+add_test("TOPP_IsobaricWorkflow_decoy_unassigned" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_unassigned_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_unassigned_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_decoy_unassigned_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_unassigned_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_unassigned_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_decoy_unassigned_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_unassigned")
 # An identified spectrum that is not in the mzML: the identification and spectrum files do not belong
 # together, so the tool fails instead of quantifying what it can.
 add_test(NAME "TOPP_IsobaricWorkflow_missing_spectrum" COMMAND ${CMAKE_COMMAND}
@@ -1991,6 +2070,19 @@ set_tests_properties("TOPP_IDFileConverter_34_2" PROPERTIES DEPENDS "TOPP_IDFile
 set_tests_properties("TOPP_IDFileConverter_34_out" PROPERTIES DEPENDS "TOPP_IDFileConverter_34_2")
 
 #------------------------------------------------------------------------------
+# StaticModification tests
+# N-term, C-term and residue mods are each applied at their own site (C-term mods were ignored and N-term mods were also put on the C-terminus)
+add_test("TOPP_StaticModification_1" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_1_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_1_output.tmp.idXML -mods "Acetyl (N-term)" "Amidated (C-term)" "Oxidation (M)")
+add_test("TOPP_StaticModification_1_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_1_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_1_output.idXML )
+set_tests_properties("TOPP_StaticModification_1_out1" PROPERTIES DEPENDS "TOPP_StaticModification_1")
+# terminal mods respect their origin and protein-terminal specificity: Lys-loss (Protein C-term K) only for a protein C-terminal peptide ending in K
+add_test("TOPP_StaticModification_2" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_2_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_2_output.tmp.idXML -mods "Lys-loss (Protein C-term K)" "Acetyl (Protein N-term)")
+add_test("TOPP_StaticModification_2_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_2_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_2_output.idXML )
+set_tests_properties("TOPP_StaticModification_2_out1" PROPERTIES DEPENDS "TOPP_StaticModification_2")
+add_test("TOPP_StaticModification_3" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_3_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_3_output.tmp.idXML -mods "Gln->pyro-Glu (N-term Q)")
+add_test("TOPP_StaticModification_3_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_3_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_3_output.idXML )
+set_tests_properties("TOPP_StaticModification_3_out1" PROPERTIES DEPENDS "TOPP_StaticModification_3")
+
 # IDFilter tests
 add_test("TOPP_IDFilter_1" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_1_output.tmp.idXML -whitelist:proteins ${DATA_DIR_TOPP}/IDFilter_1_input.fas)
 add_test("TOPP_IDFilter_1_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_1_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_1_output.idXML )

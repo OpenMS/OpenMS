@@ -196,6 +196,36 @@ int main()
       require(scaled[0].coelution > raw[0].coelution + 0.5, "normalized_coelution: the interferer no longer dominates");
     }
 
+    // Two separated peaks with different fragment scales. A zero fragment and overlapping
+    // correlation windows check reinitialisation of the reused smoothing buffer.
+    {
+      constexpr std::size_t n = 21;
+      std::vector<double> rts(n);
+      std::vector<float> z(n * 4, 0.0f);
+      for (std::size_t i = 0; i < n; ++i)
+      {
+        rts[i] = static_cast<double>(i);
+        const auto d = std::min(std::abs(static_cast<int>(i) - 5), std::abs(static_cast<int>(i) - 15));
+        const float h = d < 3 ? 4.0f - d : 0.0f;
+        z[i * 4] = h;
+        z[i * 4 + 1] = h * (i < 10 ? 2.0f : 8.0f);
+        z[i * 4 + 2] = h * (i < 10 ? 4.0f : 0.5f);
+      }
+      XicPickerOptions options;
+      options.correlation_half_window = 6;
+      options.normalized_coelution = true;
+      std::vector<double> scratch;
+      for (std::size_t passes : {0, 1, 2})
+      {
+        options.smoothing_passes = passes;
+        std::size_t found = 0;
+        const auto peaks = pickXicPeaks(z.data(), n, 4, rts.data(), options, found, scratch);
+        require(peaks.size() == 2, "expected two peaks with separate scales");
+        for (const auto& peak : peaks)
+          require(std::abs(peak.coelution - 3.0) < 1e-12, "scaled consensus changed between peaks");
+      }
+    }
+
     // min_profile_scans: two fragments nonzero on one common scan correlate with r = 1 over any window. With the
     // default (2 scans) that coincidence scores 0 and a real but imperfect 2-fragment elution ranks first.
     {

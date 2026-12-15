@@ -7,18 +7,12 @@
 // --------------------------------------------------------------------------
 //
 
-#include <sstream>
-#include <iostream>
-#include <cmath>
-#include <boost/math/special_functions/gamma.hpp>
-#include <boost/math/special_functions/digamma.hpp>
-
-#include <unsupported/Eigen/NonLinearOptimization>
-
 #include <OpenMS/MATH/STATISTICS/GammaDistributionFitter.h>
 
-// #define GAMMA_DISTRIBUTION_FITTER_VERBOSE
-// #undef  GAMMA_DISTRIBUTION_FITTER_VERBOSE
+#include <boost/math/special_functions/digamma.hpp>
+#include <unsupported/Eigen/NonLinearOptimization>
+
+#include <cmath>
 
 namespace OpenMS::Math
 {
@@ -36,87 +30,88 @@ namespace OpenMS::Math
       init_param_ = param;
     }
 
-    struct GammaFunctor
+    namespace // anonymous namespace to prevent name clashes (cf. GumbelDistributionFitter)
     {
-      int inputs() const { return m_inputs; }
-      int values() const { return m_values; }
-
-      GammaFunctor(unsigned dimensions, const std::vector<DPosition<2> >* data) :
-        m_inputs(dimensions), 
-        m_values(static_cast<int>(data->size())), 
-        m_data(data) 
+      struct GammaFunctor
       {
-      }
+        int inputs() const { return m_inputs; }
+        int values() const { return m_values; }
 
-      int operator()(const Eigen::VectorXd& x, Eigen::VectorXd& fvec) const
-      {
-
-        double b = x(0);
-        double p = x(1);
-
-        UInt i = 0;
-
-        // gamma distribution is only defined for positive parameter values
-        if (b > 0.0 && p > 0.0)
+        GammaFunctor(unsigned dimensions, const std::vector<DPosition<2> >* data) :
+          m_inputs(dimensions),
+          m_values(static_cast<int>(data->size())),
+          m_data(data)
         {
-          for (std::vector<DPosition<2> >::const_iterator it = m_data->begin(); it != m_data->end(); ++it, ++i)
-          {
-            double the_x = it->getX();
-            fvec(i) =  std::pow(b, p) / std::tgamma(p) * std::pow(the_x, p - 1) * std::exp(-b * the_x) - it->getY();
-          }
-        }
-        else
-        {
-          for (std::vector<DPosition<2> >::const_iterator it = m_data->begin(); it != m_data->end(); ++it, ++i)
-          {
-            fvec(i) = -it->getY();
-          }
         }
 
-
-        return 0;
-      }
-
-      // compute Jacobian matrix for the different parameters
-      int df(const Eigen::VectorXd& x, Eigen::MatrixXd& J) const
-      {
-
-        double b = x(0);
-        double p = x(1);
-
-        UInt i = 0;
-        // gamma distribution is only defined for positive parameter values
-        if (b > 0.0 && p > 0.0)
+        int operator()(const Eigen::VectorXd& x, Eigen::VectorXd& fvec) const
         {
-          for (std::vector<DPosition<2> >::const_iterator it = m_data->begin(); it != m_data->end(); ++it, ++i)
+          const double b = x(0);
+          const double p = x(1);
+
+          // gamma distribution is only defined for positive parameter values
+          if (b > 0.0 && p > 0.0)
           {
-            double the_x = it->getX();
+            // loop-invariant prefix of b^p / Gamma(p) * x^(p-1) * exp(-b*x), evaluated in the same order as before
+            const double norm = std::pow(b, p) / std::tgamma(p);
+            for (int i = 0; i < m_values; ++i)
+            {
+              const double the_x = (*m_data)[i].getX();
+              fvec(i) = norm * std::pow(the_x, p - 1) * std::exp(-b * the_x) - (*m_data)[i].getY();
+            }
+          }
+          else
+          {
+            for (int i = 0; i < m_values; ++i)
+            {
+              fvec(i) = -(*m_data)[i].getY();
+            }
+          }
+          return 0;
+        }
+
+        // compute Jacobian matrix for the different parameters
+        int df(const Eigen::VectorXd& x, Eigen::MatrixXd& J) const
+        {
+          const double b = x(0);
+          const double p = x(1);
+
+          // gamma distribution is only defined for positive parameter values
+          if (!(b > 0.0 && p > 0.0))
+          {
+            J.setZero();
+            return 0;
+          }
+
+          // loop-invariant terms (the formulas below are kept unchanged to keep results bit-identical)
+          const double gamma_p = std::tgamma(p);
+          const double gamma_p_sq = std::pow(gamma_p, 2);
+          const double b_pow_p = std::pow(b, p);
+          const double b_pow_p1 = std::pow(b, p - 1);
+          const double log_b = std::log(b);
+          const double digamma_p = boost::math::digamma(p);
+
+          for (int i = 0; i < m_values; ++i)
+          {
+            const double the_x = (*m_data)[i].getX();
+            const double x_pow_p1 = std::pow(the_x, p - 1);
+            const double exp_bx = std::exp(-b * the_x);
 
             // partial deviation regarding b
-            double part_dev_b = std::pow(the_x, p - 1) * std::exp(-the_x * b) / std::tgamma(p) * (p * std::pow(b, p - 1) - the_x * std::pow(b, p));
-            J(i, 0) = part_dev_b;
+            J(i, 0) = x_pow_p1 * exp_bx / gamma_p * (p * b_pow_p1 - the_x * b_pow_p);
 
             // partial deviation regarding p
-            double factor = std::exp(-b * the_x) * std::pow(the_x, p - 1) * std::pow(b, p) / std::pow(std::tgamma(p), 2);
-            double argument = (std::log(b) + std::log(the_x)) * std::tgamma(p) - std::tgamma(p) * boost::math::digamma(p);
-            double part_dev_p = factor * argument;
-            J(i, 1) = part_dev_p;
+            const double factor = exp_bx * x_pow_p1 * b_pow_p / gamma_p_sq;
+            const double argument = (log_b + std::log(the_x)) * gamma_p - gamma_p * digamma_p;
+            J(i, 1) = factor * argument;
           }
+          return 0;
         }
-        else
-        {
-          for (std::vector<DPosition<2> >::const_iterator it = m_data->begin(); it != m_data->end(); ++it, ++i)
-          {
-            J(i, 0) = 0.0;
-            J(i, 1) = 0.0;
-          }
-        }
-        return 0;
-      }
 
-      const int m_inputs, m_values;
-      const std::vector<DPosition<2> >* m_data;
-    };
+        const int m_inputs, m_values;
+        const std::vector<DPosition<2> >* m_data;
+      };
+    }
 
     GammaDistributionFitter::GammaDistributionFitResult GammaDistributionFitter::fit(const std::vector<DPosition<2> >& input) const
     {
@@ -133,12 +128,6 @@ namespace OpenMS::Math
       {
         throw Exception::UnableToFit(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "UnableToFit-GammaDistributionFitter", "Could not fit the gamma distribution to the data");
       }
-
-#ifdef GAMMA_DISTRIBUTION_FITTER_VERBOSE
-      std::stringstream formula;
-      formula << "f(x)=" << "(" << x_init(0) << " ** " << x_init(1) << ") / gamma(" << x_init(1) << ") * x ** (" << x_init(1) << " - 1) * exp(- " << x_init(0) << " * x)";
-      std::cout << formula.str() << std::endl;
-#endif
 
       return GammaDistributionFitResult(x_init(0), x_init(1));
     }

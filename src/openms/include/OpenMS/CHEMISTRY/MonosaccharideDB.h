@@ -110,8 +110,8 @@ namespace OpenMS
     /// Map from primary symbol to monosaccharide data
     std::map<std::string, Monosaccharide> monosaccharides_;
 
-    /// Map from synonyms to primary symbol (for lookup)
-    std::map<std::string, std::string> synonym_to_symbol_;
+    /// Map from primary symbols and synonyms to the entry in monosaccharides_ (for lookup)
+    std::map<std::string, const Monosaccharide*> lookup_;
   };
 
 } // namespace OpenMS

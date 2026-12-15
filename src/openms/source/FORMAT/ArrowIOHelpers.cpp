@@ -200,7 +200,10 @@ std::shared_ptr<const arrow::KeyValueMetadata> qpxFileMetadata(
     values.push_back(identity_composite);
   }
 
-  for (const auto& [k, v] : extra)
+  // the caller's keys (config), then the exporter's own (extra), which win for a key both have
+  std::map<std::string, std::string> all_extra = config.qpx_metadata;
+  for (const auto& [k, v] : extra) { all_extra[k] = v; }
+  for (const auto& [k, v] : all_extra)
   {
     // One entry per key. Only identity_composite can replace its generated value. The other generated keys
     // (e.g. file_type) identify the view: a different value for one of them is an error.

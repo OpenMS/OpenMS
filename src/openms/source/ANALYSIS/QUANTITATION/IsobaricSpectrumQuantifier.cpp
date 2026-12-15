@@ -29,6 +29,29 @@ namespace OpenMS
     // (activation, precursor intensity and purity filters) belong to IsobaricChannelExtractor::extractChannels()
     const std::vector<std::string> EXTRACTOR_PARAMETERS = {"reporter_mass_shift", "min_reporter_intensity",
                                                            "precursor_isotope_deviation", "purity_interpolation"};
+
+    // the noise sampled by the instrument, as MzMLHandler and ThermoRawFile store it (PSI-MS MS:1002743 to MS:1002745)
+    const std::string NOISE_MZ = "sampled noise m/z array";
+    const std::string NOISE_INTENSITY = "sampled noise intensity array";
+    const std::string NOISE_BASELINE = "sampled noise baseline array";
+
+    // linear interpolation of @p values (on the ascending grid @p grid) at @p mz; NaN outside the grid and for a
+    // non-finite @p mz (written so that a NaN fails the range check instead of reaching lower_bound)
+    double interpolate(const std::vector<double>& grid, const std::vector<double>& values, double mz)
+    {
+      if (grid.empty() || !(mz >= grid.front() && mz <= grid.back())) return std::numeric_limits<double>::quiet_NaN();
+      const auto upper = std::lower_bound(grid.begin(), grid.end(), mz);
+      const Size right = std::distance(grid.begin(), upper);
+      if (*upper == mz || right == 0) return values[right];
+      const Size left = right - 1;
+      const double fraction = (mz - grid[left]) / (grid[right] - grid[left]);
+      return values[left] + fraction * (values[right] - values[left]);
+    }
+
+    bool allFinite(const std::vector<double>& values)
+    {
+      return std::all_of(values.begin(), values.end(), [](double v) { return std::isfinite(v); });
+    }
   }
 
   IsobaricSpectrumQuantifier::IsobaricSpectrumQuantifier(const IsobaricQuantitationMethod& method) :
@@ -51,6 +74,10 @@ namespace OpenMS
     defaults_.setValue("calculate_ms3_purity", "true", "SPS-MS3 only: compute the purity of the MS3 precursors (the SPS ions) "
                        "in their MS2 spectrum, the purity of the quantification spectrum ('false': unknown, -1).");
     defaults_.setValidStrings("calculate_ms3_purity", {"true", "false"});
+    defaults_.setValue("sn_subtract_baseline", "true", "Signal-to-noise ratio of a reporter ion: subtract the baseline sampled by the instrument "
+                       "from its intensity, (I - B) / N ('false': I / N). Only for spectra with the noise sampled by the instrument "
+                       "(Thermo Orbitrap data converted with noise arrays).");
+    defaults_.setValidStrings("sn_subtract_baseline", {"true", "false"});
 
     defaultsToParam_();
   }
@@ -77,6 +104,7 @@ namespace OpenMS
     isotope_correction_ = param_.getValue("isotope_correction").toBool();
     calculate_id_purity_ = param_.getValue("calculate_id_purity").toBool();
     calculate_ms3_purity_ = param_.getValue("calculate_ms3_purity").toBool();
+    sn_subtract_baseline_ = param_.getValue("sn_subtract_baseline").toBool();
 
     // the correction matrix is parsed (and validated) by the next quantify(), and only if it is used: the
     // constructor sets the default parameters, with the isotope correction on, before the caller can turn it off
@@ -86,6 +114,54 @@ namespace OpenMS
   bool IsobaricSpectrumQuantifier::hasMS3(const MSExperiment& exp)
   {
     return std::any_of(exp.begin(), exp.end(), [](const MSSpectrum& s) { return s.getMSLevel() == 3; });
+  }
+
+  bool IsobaricSpectrumQuantifier::interpolateSampledNoise(const MSSpectrum& spec, const std::vector<double>& mzs,
+                                                          std::vector<double>& noise, std::vector<double>& baseline)
+  {
+    noise.clear();
+    baseline.clear();
+    if (!spec.metaValueExists(NOISE_MZ) || !spec.metaValueExists(NOISE_INTENSITY)) return false;
+    const DataValue& mz_value = spec.getMetaValue(NOISE_MZ);
+    const DataValue& noise_value = spec.getMetaValue(NOISE_INTENSITY);
+    if (mz_value.valueType() != DataValue::DOUBLE_LIST || noise_value.valueType() != DataValue::DOUBLE_LIST) return false;
+    std::vector<double> grid = mz_value.toDoubleList();
+    std::vector<double> grid_noise = noise_value.toDoubleList();
+    std::vector<double> grid_baseline;
+    if (spec.metaValueExists(NOISE_BASELINE) && spec.getMetaValue(NOISE_BASELINE).valueType() == DataValue::DOUBLE_LIST)
+    {
+      grid_baseline = spec.getMetaValue(NOISE_BASELINE).toDoubleList();
+      // a baseline array that does not belong to the grid is not used (the noise itself is still valid)
+      if (grid_baseline.size() != grid.size() || !allFinite(grid_baseline)) { grid_baseline.clear(); }
+    }
+    if (grid.empty() || grid.size() != grid_noise.size() || !allFinite(grid) || !allFinite(grid_noise)) return false;
+
+    // the grid is written in ascending m/z; sort it if not (with the values of each point)
+    if (!std::is_sorted(grid.begin(), grid.end()))
+    {
+      std::vector<Size> order(grid.size());
+      std::iota(order.begin(), order.end(), 0);
+      std::stable_sort(order.begin(), order.end(), [&grid](Size a, Size b) { return grid[a] < grid[b]; });
+      const auto permute = [&order](std::vector<double>& values)
+      {
+        if (values.empty()) return;
+        std::vector<double> sorted(values.size());
+        for (Size k = 0; k < order.size(); ++k) { sorted[k] = values[order[k]]; }
+        values.swap(sorted);
+      };
+      permute(grid_noise);
+      permute(grid_baseline);
+      permute(grid);
+    }
+
+    noise.reserve(mzs.size());
+    baseline.reserve(mzs.size());
+    for (double mz : mzs)
+    {
+      noise.push_back(interpolate(grid, grid_noise, mz));
+      baseline.push_back(grid_baseline.empty() ? std::numeric_limits<double>::quiet_NaN() : interpolate(grid, grid_baseline, mz));
+    }
+    return true;
   }
 
   std::vector<int> IsobaricSpectrumQuantifier::ms3Spectra_(const MSExperiment& exp) const
@@ -281,6 +357,9 @@ namespace OpenMS
       correction_matrix_ = method_->getIsotopeCorrectionMatrix();
     }
     const Size n_channels = method_->getNumberOfChannels();
+    // the noise is interpolated at the theoretical reporter m/z
+    std::vector<double> reporter_mzs;
+    for (const auto& channel : method_->getChannelInformation()) { reporter_mzs.push_back(channel.center); }
     const bool has_ms1 = std::any_of(exp.begin(), exp.end(), [](const MSSpectrum& s) { return s.getMSLevel() == 1; });
     // the reporter ion statistics only for a summary
     const bool collect_qc = summary != nullptr;
@@ -289,6 +368,9 @@ namespace OpenMS
     {
       channel.mz_deltas.assign(results.size(), std::numeric_limits<double>::quiet_NaN());
     }
+
+    // why quantified spectra have no S/N (see Summary)
+    Size sn_no_noise_data = 0, sn_outside_noise_grid = 0, sn_nonpositive_noise = 0, sn_no_baseline = 0;
 
     #pragma omp parallel for
     for (SignedSize i = 0; i < static_cast<SignedSize>(results.size()); ++i)
@@ -330,17 +412,81 @@ namespace OpenMS
         }
       }
 
+      // signal-to-noise ratios from the noise sampled by the instrument: for all channels, or for none
+      std::vector<double> noise, baseline;
+      if (!interpolateSampledNoise(exp[quant_index], reporter_mzs, noise, baseline))
+      {
+        #pragma omp atomic
+        ++sn_no_noise_data;
+      }
+      else
+      {
+        // the noise is NaN exactly for the reporter ions outside the grid (the arrays are finite)
+        const bool outside_grid = !allFinite(noise);
+        const bool nonpositive_noise = !outside_grid && std::any_of(noise.begin(), noise.end(), [](double n) { return n <= 0.0; });
+        const bool no_baseline = !outside_grid && !nonpositive_noise && sn_subtract_baseline_ && !allFinite(baseline);
+        if (outside_grid)
+        {
+          #pragma omp atomic
+          ++sn_outside_noise_grid;
+        }
+        else if (nonpositive_noise)
+        {
+          #pragma omp atomic
+          ++sn_nonpositive_noise;
+        }
+        else if (no_baseline)
+        {
+          #pragma omp atomic
+          ++sn_no_baseline;
+        }
+        else
+        {
+          result.uncorrected_sn.resize(n_channels);
+          for (Size channel = 0; channel < n_channels; ++channel)
+          {
+            // a channel without a reporter ion has an S/N of zero, also below a negative baseline
+            const double signal = extracted[channel] - (sn_subtract_baseline_ ? baseline[channel] : 0.0);
+            result.uncorrected_sn[channel] = extracted[channel] > 0.0 ? std::max(0.0, signal / noise[channel]) : 0.0;
+          }
+          result.noise = std::move(noise);
+          result.baseline = std::move(baseline);
+        }
+      }
+
+      result.uncorrected_intensities = extracted;
       result.intensities = extracted;
+      result.sn = result.uncorrected_sn;
       if (isotope_correction_)
       {
         // NNLS modifies its input, so it gets a copy of the correction matrix
         Matrix<double> m = correction_matrix_;
         NonNegativeLeastSquaresSolver::solve(m, extracted, result.intensities);
+        if (!result.uncorrected_sn.empty())
+        {
+          // the correction matrix A describes how the ions of a label spread over the channels (I = A x). The S/N
+          // divides each channel by its own noise N: with D = diag(N), it mixes by D^-1 A D, not by A (else the
+          // ions of one label leave an S/N in a channel without ions whenever the noise differs between channels)
+          Matrix<double> m_sn = correction_matrix_;
+          for (Size i = 0; i < m_sn.rows(); ++i)
+          {
+            for (Size j = 0; j < m_sn.cols(); ++j)
+            {
+              m_sn(i, j) *= result.noise[j] / result.noise[i];
+            }
+          }
+          std::vector<double> uncorrected_sn = result.uncorrected_sn;
+          NonNegativeLeastSquaresSolver::solve(m_sn, uncorrected_sn, result.sn);
+        }
       }
-      // discard the contribution of channels below the required intensity
-      for (double& intensity : result.intensities)
+      // discard the contribution of channels below the required intensity (also to the S/N)
+      for (Size channel = 0; channel < n_channels; ++channel)
       {
-        if (intensity < min_reporter_intensity_) { intensity = 0.0; }
+        if (result.intensities[channel] < min_reporter_intensity_)
+        {
+          result.intensities[channel] = 0.0;
+          if (!result.sn.empty()) { result.sn[channel] = 0.0; }
+        }
       }
       result.status = Status::QUANTIFIED;
     }
@@ -352,12 +498,19 @@ namespace OpenMS
       {
         switch (result.status)
         {
-          case Status::QUANTIFIED: ++summary->quantified; break;
+          case Status::QUANTIFIED:
+            ++summary->quantified;
+            if (!result.sn.empty()) { ++summary->with_sn; }
+            break;
           case Status::NOT_MS2: ++summary->not_ms2; break;
           case Status::NO_MS3: ++summary->no_ms3; break;
           case Status::SCAN_WINDOW_INCOMPLETE: ++summary->scan_window_incomplete; break;
         }
       }
+      summary->sn_no_noise_data += sn_no_noise_data;
+      summary->sn_outside_noise_grid += sn_outside_noise_grid;
+      summary->sn_nonpositive_noise += sn_nonpositive_noise;
+      summary->sn_no_baseline += sn_no_baseline;
       summary->channel_qc = std::move(qc);
     }
   }

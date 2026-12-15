@@ -62,10 +62,10 @@ public:
     /// get all peakgroup scores
     OpenSwath_Scores & getScores();
 
-    /// get a specified feature
+    /// get a specified feature; throws std::out_of_range if @p key is unknown
     Feature & getFeature(const std::string& key);
 
-    /// get a specified feature (const)
+    /// get a specified feature (const); throws std::out_of_range if @p key is unknown
     const Feature & getFeature(const std::string& key) const;
 
     /// set all peakgroup scores
@@ -93,10 +93,10 @@ public:
     /// get a list of IDs of available precursor features
     void getPrecursorFeatureIDs(std::vector<std::string> & result) const;
 
-    /// get a specified precursor feature
+    /// get a specified precursor feature; throws std::out_of_range if @p key is unknown
     Feature & getPrecursorFeature(const std::string& key);
 
-    /// get a specified precursor feature (const)
+    /// get a specified precursor feature (const); throws std::out_of_range if @p key is unknown
     const Feature & getPrecursorFeature(const std::string& key) const;
 
     void IDScoresAsMetaValue(bool decoy, const OpenSwath_Ind_Scores& idscores);
