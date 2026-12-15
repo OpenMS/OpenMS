@@ -15,6 +15,8 @@
 #include <OpenMS/METADATA/DataArrays.h>
 #include <OpenMS/ANALYSIS/XLMS/OPXLDataStructs.h>
 
+#include <array>
+
 
 namespace OpenMS
 {
@@ -309,5 +311,25 @@ namespace OpenMS
       std::map< std::string, LossIndex > loss_db_;
       double loss_H2O_ = 0;
       double loss_NH3_ = 0;
+
+    private:
+      /// the ion types in the order in which they are added, together with whether they are enabled
+      std::array<std::pair<bool, Residue::ResidueType>, 6> ionTypes_() const;
+
+      /// intensity of the given ion type; throws Exception::InvalidSize for c- and x-ions of peptides shorter than 2 residues
+      double ionIntensity_(Residue::ResidueType res_type, const AASequence& peptide) const;
+
+      /// copies the existing charge and ion name DataArrays of @p spectrum (if enabled) and sets their names
+      void loadDataArrays_(const PeakSpectrum& spectrum, DataArrays::IntegerDataArray& charges, DataArrays::StringDataArray& ion_names) const;
+
+      /// writes the charge and ion name DataArrays back into @p spectrum (if enabled) and sorts it by position
+      void storeDataArraysAndSort_(PeakSpectrum& spectrum, DataArrays::IntegerDataArray& charges, DataArrays::StringDataArray& ion_names) const;
+
+      /// shared implementation of both addXLinkIonPeaks_ overloads; @p losses_peptide2 is combined with the losses of each fragment
+      void addXLinkIonPeaksImpl_(PeakSpectrum& spectrum, DataArrays::IntegerDataArray& charges, DataArrays::StringDataArray& ion_names, const AASequence& peptide, Size link_pos, Size link_pos_B, double precursor_mass, const std::string& ion_type, Residue::ResidueType res_type, const std::vector< LossIndex >& forward_losses, const std::vector< LossIndex >& backward_losses, const LossIndex& losses_peptide2, int charge) const;
+
+      /// adds the H2O and NH3 loss peaks of an ion; @p loss_ion_name maps a loss suffix like "-H2O1]" to the full ion name
+      template <typename LossNameFn>
+      void addLossPeaks_(PeakSpectrum& spectrum, DataArrays::IntegerDataArray& charges, DataArrays::StringDataArray& ion_names, double mono_weight, double intensity, int charge, const LossNameFn& loss_ion_name, const LossIndex& losses) const;
   };
 }

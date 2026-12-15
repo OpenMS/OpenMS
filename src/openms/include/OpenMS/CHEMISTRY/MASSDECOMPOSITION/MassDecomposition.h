@@ -84,7 +84,7 @@ public:
 
 protected:
     std::map<char, Size> decomp_;
-    Size number_of_max_aa_;
+    Size number_of_max_aa_ = 0;
   };
 } // namespace OpenMS
 

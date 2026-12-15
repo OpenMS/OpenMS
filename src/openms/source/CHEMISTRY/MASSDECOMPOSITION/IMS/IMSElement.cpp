@@ -19,18 +19,7 @@ namespace OpenMS::ims
   */
   const IMSElement::mass_type IMSElement::ELECTRON_MASS_IN_U = 0.00054858;
 
-  IMSElement & IMSElement::operator=(const IMSElement & element)
-  {
-    // if one doesn't assign object to itself,
-    // assign all object elements to the elements of the given object
-    if (this != &element)
-    {
-      name_ = element.name_;
-      sequence_ = element.sequence_;
-      isotopes_ = element.isotopes_;
-    }
-    return *this;
-  }
+  IMSElement & IMSElement::operator=(const IMSElement & element) = default;
 
   bool IMSElement::operator==(const IMSElement & element) const
   {
@@ -42,7 +31,7 @@ namespace OpenMS::ims
 
   bool IMSElement::operator!=(const IMSElement & element) const
   {
-    return !this->operator==(element);
+    return !(*this == element);
   }
 
   std::ostream & operator<<(std::ostream & os, const IMSElement & element)

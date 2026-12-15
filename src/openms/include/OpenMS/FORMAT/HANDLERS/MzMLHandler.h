@@ -224,6 +224,9 @@ protected:
       /// Shared implementation of onEndElement() and tryOnEndElementUTF8()
       void endElement_(std::string_view tag_name);
 
+      /// Whether the current spectrum is read without peaks (its MS level is one of PeakFileOptions::getSkipPeaksMSLevels())
+      bool skipSpectrumPeaks_() const;
+
       void populateSpectraWithData_();
 
       /**

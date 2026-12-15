@@ -14,6 +14,7 @@
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
+#include <OpenMS/KERNEL/ConsensusMap.h>
 
 #include <vector>
 ///////////////////////////
@@ -56,6 +57,72 @@ START_SECTION(switchToGeneralScoreType)
   Size c(0);
   switcher.switchToGeneralScoreType(identifications, IDScoreSwitcherAlgorithm::ScoreType::PEP, c);
   TEST_EQUAL(identifications[0].getScoreType(), "Posterior Error Probability");
+}
+END_SECTION
+
+START_SECTION(void switchToGeneralScoreType(ConsensusMap& cmap, ScoreType type, Size& counter, bool unassigned_peptides_too = true))
+{
+  // the first identification has no hits and a PEP as its score type; the others have a q-value and the PEP as a meta value
+  const auto qvalue_id = [](double q, double pep)
+  {
+    PeptideIdentification id;
+    id.setScoreType("q-value");
+    id.setHigherScoreBetter(false);
+    PeptideHit hit;
+    hit.setScore(q);
+    hit.setMetaValue("Posterior Error Probability_score", pep);
+    id.insertHit(hit);
+    return id;
+  };
+  PeptideIdentification hitless;
+  hitless.setScoreType("Posterior Error Probability");
+  hitless.setHigherScoreBetter(false);
+
+  ConsensusMap cmap;
+  ConsensusFeature f1, f2;
+  f1.getPeptideIdentifications().push_back(hitless);
+  f1.getPeptideIdentifications().push_back(qvalue_id(0.01, 0.02));
+  f2.getPeptideIdentifications().push_back(qvalue_id(0.01, 0.3));
+  cmap.push_back(f1);
+  cmap.push_back(f2);
+  cmap.getUnassignedPeptideIdentifications().push_back(qvalue_id(0.01, 0.5));
+
+  IDScoreSwitcherAlgorithm switcher{};
+  Size c(0);
+  switcher.switchToGeneralScoreType(cmap, IDScoreSwitcherAlgorithm::ScoreType::PEP, c);
+  TEST_EQUAL(cmap[0].getPeptideIdentifications()[0].getScoreType(), "Posterior Error Probability")
+  TEST_EQUAL(cmap[0].getPeptideIdentifications()[1].getScoreType(), "Posterior Error Probability")
+  TEST_REAL_SIMILAR(cmap[0].getPeptideIdentifications()[1].getHits()[0].getScore(), 0.02)
+  TEST_EQUAL(cmap[1].getPeptideIdentifications()[0].getScoreType(), "Posterior Error Probability")
+  TEST_REAL_SIMILAR(cmap[1].getPeptideIdentifications()[0].getHits()[0].getScore(), 0.3)
+  TEST_REAL_SIMILAR(cmap.getUnassignedPeptideIdentifications()[0].getHits()[0].getScore(), 0.5)
+  TEST_EQUAL(c, 3)
+
+  // only identifications without hits, with a PEP as the score type: nothing to switch
+  ConsensusMap hitless_only;
+  ConsensusFeature f3;
+  f3.getPeptideIdentifications().push_back(hitless);
+  hitless_only.push_back(f3);
+  c = 0;
+  switcher.switchToGeneralScoreType(hitless_only, IDScoreSwitcherAlgorithm::ScoreType::PEP, c);
+  TEST_EQUAL(hitless_only[0].getPeptideIdentifications()[0].getScoreType(), "Posterior Error Probability")
+  TEST_EQUAL(c, 0)
+
+  // only identifications without hits, with a q-value as the score type: no PEP to switch to
+  hitless_only[0].getPeptideIdentifications()[0].setScoreType("q-value");
+  TEST_EXCEPTION(Exception::MissingInformation, switcher.switchToGeneralScoreType(hitless_only, IDScoreSwitcherAlgorithm::ScoreType::PEP, c))
+
+  // identifications with hits, none with a PEP: a later one without hits and with a PEP as the score type does not
+  // stand in for them, there is no PEP to switch to
+  ConsensusMap no_pep;
+  ConsensusFeature f4, f5;
+  PeptideIdentification qvalue_only = qvalue_id(0.01, 0.0);
+  qvalue_only.getHits()[0].removeMetaValue("Posterior Error Probability_score");
+  f4.getPeptideIdentifications().push_back(qvalue_only);
+  f5.getPeptideIdentifications().push_back(hitless);
+  no_pep.push_back(f4);
+  no_pep.push_back(f5);
+  TEST_EXCEPTION(Exception::MissingInformation, switcher.switchToGeneralScoreType(no_pep, IDScoreSwitcherAlgorithm::ScoreType::PEP, c))
 }
 END_SECTION
 

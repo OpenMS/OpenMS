@@ -942,11 +942,14 @@ namespace OpenMS
     /**
       @brief Calculate m/z for a PeptidoformIon at its specified charge state
 
-      Uses the charge state from the PeptidoformIon if present.
+      Uses the charge state from the PeptidoformIon if present. A plain charge z adds z protons. An adduct list
+      (e.g. "/[Na:z+1,H:z+1]") adds the mass of each adduct ion (formula mass minus charge times the electron mass);
+      the net charge is the sum of the adduct charges times their occurrences.
 
       @param[in] pfi The PeptidoformIon with charge state
       @return m/z value
-      @throws Exception::InvalidValue if mass cannot be calculated or no charge state
+      @throws Exception::InvalidValue if mass cannot be calculated, there is no charge state, the net charge is zero,
+              or an adduct formula cannot be interpreted
     */
     static double getMZ(const PeptidoformIon& pfi);
 
@@ -1034,6 +1037,9 @@ namespace OpenMS
 
     /**
       @brief Try to calculate m/z for a PeptidoformIon with diagnostics
+
+      Charge carriers are handled as in getMZ(const PeptidoformIon&); an adduct formula that cannot be interpreted
+      is reported as an issue.
 
       @param[in] pfi The PeptidoformIon with charge state
       @param[out] issues_out Vector to receive any issues (cleared first)
