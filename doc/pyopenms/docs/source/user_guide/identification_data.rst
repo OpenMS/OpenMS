@@ -280,10 +280,11 @@ scores, not just its payload::
 Method names follow the C++ API (``getRun``, ``addMatch``, ``retainBest``). Getters such as
 ``getRun`` and ``getRuns`` return independent copies (snapshots). To edit a run of a dataset,
 use ``run_view``: its methods act on the run inside the dataset, so there is nothing to write
-back. ``addRun`` returns such a view as well::
+back. ``addRun`` returns such a view as well, and ``run_views()`` gives views of all runs, in
+order, without copying them::
 
     data = oms.FileHandler().loadIdentificationData("search.idXML")
-    run = data.run_view(data.getRuns()[0].getIdentifier())
+    run = data.run_views()[0]
     run.retainBest(run.getPrimaryScore())
     oms.IdentificationDataFile.store("reduced.idparquet", data)
 

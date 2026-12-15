@@ -126,6 +126,26 @@ def test_run_views_edit_the_live_run_and_copies_stay_snapshots():
         gone.getNumberOfMatches()
 
 
+def test_run_views_iterate_the_runs_without_copies():
+    data = ID()
+    for name in ("A", "B"):
+        run, _, first, _, _ = make_run(name)
+        data.addRun(run)
+    assert ID().run_views() == []
+    views = data.run_views()
+    assert all(isinstance(view, ID.RunView) for view in views)
+    assert [view.getIdentifier() for view in views] == ["A", "B"]
+    assert [view.getUuid() for view in views] == [run.getUuid() for run in data.getRuns()]
+    assert views == [data.run_view("A"), data.run_view("B")]
+    # Edits through a view reach the dataset.
+    score = views[1].getPrimaryScore()
+    views[1].setScore(first, score, 0.5)
+    assert data.getRun("B").getScore(first, score) == 0.5
+    # The views are not copies: they see later edits of the dataset.
+    data.filterMatches(lambda match: match.representation == "PEPTIDE", ID.InferencePolicy.DISCARD)
+    assert [view.getNumberOfMatches() for view in views] == [1, 1]
+
+
 def test_map_identification_data_view_edits_the_map():
     run, query, first, _, _ = make_run()
     features = oms.FeatureMap()

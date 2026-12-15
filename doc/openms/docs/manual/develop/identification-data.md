@@ -337,8 +337,9 @@ bundles (`-digest_out`, `-db_out`) and reads digests (`-digest`); AccurateMassSe
   print them. IDs (including `DatabaseId`), references, `MoleculeIdentity` and `QualifiedAccession`
   also hash by value and have read-only fields; mutable records are unhashable. Getters return copies;
   assign edited nested values back to the owning record. Runs are edited through
-  `IdentificationData.run_view()` (also returned by `addRun`), and the identification data of feature
-  and consensus maps through `identification_data_view()`; a copied run is never written back.
+  `IdentificationData.run_view()` (also returned by `addRun`; `run_views()` gives all runs), and the
+  identification data of feature and consensus maps through `identification_data_view()`; a copied
+  run is never written back.
 
 ## Limits
 

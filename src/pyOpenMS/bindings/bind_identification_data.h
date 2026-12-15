@@ -673,6 +673,15 @@ inline void bind(nb::module_& m)
       },
       nb::arg("uuid"))
     .def(
+      "run_views",
+      [](nb::object self) {
+        std::vector<RunView> views;
+        for (const auto& run : nb::cast<ID&>(self).getRuns())
+          views.push_back(RunView {self, run.getUuid()});
+        return views;
+      },
+      "Live views of all runs (see RunView), in run order. Nothing is copied: use this to iterate over the runs.")
+    .def(
       "getRun", [](const ID& self, const std::string& identifier) { return ID::Run(self.getRun(identifier)); }, nb::arg("identifier"),
       "Return an owned copy of a run (a snapshot). Edit runs through run_view().")
     .def(
@@ -682,7 +691,9 @@ inline void bind(nb::module_& m)
         return found ? std::optional<ID::Run>(*found) : std::nullopt;
       },
       nb::arg("uuid"))
-    .def("getRuns", [](const ID& self) { return std::vector<ID::Run>(self.getRuns().begin(), self.getRuns().end()); })
+    .def(
+      "getRuns", [](const ID& self) { return std::vector<ID::Run>(self.getRuns().begin(), self.getRuns().end()); },
+      "Return owned copies of all runs (snapshots). To read or edit the runs without copying them, use run_views().")
     .def(
       "revisions",
       [](const ID& self) {
