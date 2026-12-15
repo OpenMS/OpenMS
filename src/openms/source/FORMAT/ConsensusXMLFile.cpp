@@ -42,16 +42,10 @@ namespace OpenMS
 
   void ConsensusXMLFile::store(const std::string& filename, const ConsensusMap& map)
   {
-    // consensusXML holds legacy identifications. A map with native identification data and no legacy identifications
-    // (which the file would hold otherwise) is written with its native identifications converted, so they are kept.
+    // consensusXML holds legacy identifications: native identification data is written converted. A map with both is
+    // rejected, as its legacy identifications may be stale.
     std::optional<ConsensusMap> converted;
-    if (! map.getIdentificationData().empty() && map.getProteinIdentifications().empty() && map.getUnassignedPeptideIdentifications().empty()
-        && std::none_of(map.begin(), map.end(), [](const ConsensusFeature& feature) { return ! feature.getPeptideIdentifications().empty(); }))
-    {
-      converted.emplace(map);
-      IdentificationDataConverter::exportConsensusIDs(*converted, true);
-    }
-    const ConsensusMap& consensus_map = converted ? *converted : map;
+    const ConsensusMap& consensus_map = IdentificationDataConverter::withPeptideIdentifications(map, converted);
     if (!FileHandler::hasValidExtension(filename, FileTypes::CONSENSUSXML))
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, "invalid file extension, expected '" + FileTypes::typeToName(FileTypes::CONSENSUSXML) + "'");

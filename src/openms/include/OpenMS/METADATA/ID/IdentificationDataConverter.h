@@ -73,6 +73,16 @@ public:
   */
   static bool moveToIdentificationData(FeatureMap& map);
   static bool moveToIdentificationData(ConsensusMap& map);
+  /**
+    @brief Read access to the identifications of a map as peptide identifications, for code that writes them (e.g. featureXML)
+
+    @return @p map if it has no identification data, else @p converted: a copy of @p map with its identification data
+    moved into peptide identifications (exportFeatureIDs())
+
+    @throw Exception::InvalidParameter if @p map has peptide identifications and identification data
+  */
+  static const FeatureMap& withPeptideIdentifications(const FeatureMap& map, std::optional<FeatureMap>& converted);
+  static const ConsensusMap& withPeptideIdentifications(const ConsensusMap& map, std::optional<ConsensusMap>& converted);
   ///@}
 };
 }

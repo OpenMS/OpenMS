@@ -17,7 +17,6 @@
 #include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
-#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
@@ -603,11 +602,7 @@ namespace OpenMS
       fmap.erase(std::remove_if(fmap.begin(), fmap.end(), [](const Feature& f){ return !f.hasPrimaryID(); }), fmap.end());
     }
 
-    // add the identification data to the featureXML
-    // to allow featureXML export (without the use of legacy_ID)
-    // been transferred from the previous data stored within
-    // the feature.
-    IdentificationDataConverter::exportFeatureIDs(fmap, false);
+    // The results stay in the identification data of the map only; a featureXML store converts them.
 
     if (fmap.empty())
     {

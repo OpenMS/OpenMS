@@ -17,6 +17,7 @@
 #include <OpenMS/FORMAT/MzTabFile.h>
 #include <OpenMS/FORMAT/MzTabMFile.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
 using namespace OpenMS;
 using namespace std;
@@ -164,6 +165,8 @@ protected:
 
       if (StringUtils::hasSuffix(file_ann, "featureXML"))
       {
+        // featureXML holds peptide identifications: the results of the ID format replace those of the input
+        if (id_format) IdentificationDataConverter::exportFeatureIDs(ms_feat_map, true);
         FileHandler().storeFeatures(file_ann, ms_feat_map, {FileTypes::FEATUREXML});
       }
       else if (StringUtils::hasSuffix(file_ann, "featureparquet"))

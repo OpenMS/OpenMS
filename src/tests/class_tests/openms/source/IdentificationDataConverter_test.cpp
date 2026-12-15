@@ -545,6 +545,19 @@ START_SECTION(([EXTRA] maps: linked and unassigned identifications follow their 
   both.getUnassignedPeptideIdentifications() = consensus.getUnassignedPeptideIdentifications();
   TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::withIdentificationData(both, again))
   TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::moveToIdentificationData(both))
+
+  // the reverse, for code that writes peptide identifications: maps without identification data are used as they are
+  std::optional<ConsensusMap> legacy;
+  TEST_TRUE(&IdentificationDataConverter::withPeptideIdentifications(consensus, legacy) == &consensus && ! legacy)
+  const auto& exported = IdentificationDataConverter::withPeptideIdentifications(view, legacy);
+  TEST_TRUE(legacy.has_value() && &exported == &*legacy)
+  TEST_TRUE(exported.getIdentificationData().empty() && IdentificationDataConverter::hasPeptideIdentifications(exported))
+  TEST_EQUAL(exported.getUnassignedPeptideIdentifications().size(), consensus.getUnassignedPeptideIdentifications().size())
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidParameter, IdentificationDataConverter::withPeptideIdentifications(both, legacy),
+                              "The map has peptide identifications and identification data; it can hold its identifications in "
+                              "one of them only. Convert the identification data into peptide identifications "
+                              "(IdentificationDataConverter::exportFeatureIDs() or exportConsensusIDs() with clear_original = true), "
+                              "or clear one of the two")
 }
 END_SECTION
 

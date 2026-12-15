@@ -623,8 +623,19 @@ namespace
   {
     if (! hasLegacyIDs(map)) return false;
     if (! map.getIdentificationData().empty())
-      invalid("The map has peptide identifications and identification data; it can hold its identifications in one of them only");
+      invalid("The map has peptide identifications and identification data; it can hold its identifications in one of them only. "
+              "Convert the identification data into peptide identifications (IdentificationDataConverter::exportFeatureIDs() or "
+              "exportConsensusIDs() with clear_original = true), or clear one of the two");
     return true;
+  }
+  template<class Map>
+  const Map& withLegacyIDs(const Map& map, std::optional<Map>& converted)
+  {
+    if (map.getIdentificationData().empty()) return map;
+    checkedLegacyIDs(map); // rejects a map that has both
+    converted = map;
+    exportMap(*converted, true);
+    return *converted;
   }
 } // namespace
 
@@ -646,6 +657,10 @@ const ConsensusMap& IdentificationDataConverter::withIdentificationData(const Co
   importMap(*converted, true);
   return *converted;
 }
+const FeatureMap& IdentificationDataConverter::withPeptideIdentifications(const FeatureMap& map, std::optional<FeatureMap>& converted)
+{ return withLegacyIDs(map, converted); }
+const ConsensusMap& IdentificationDataConverter::withPeptideIdentifications(const ConsensusMap& map, std::optional<ConsensusMap>& converted)
+{ return withLegacyIDs(map, converted); }
 bool IdentificationDataConverter::moveToIdentificationData(FeatureMap& map)
 {
   if (! checkedLegacyIDs(map)) return false;

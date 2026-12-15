@@ -72,28 +72,12 @@ namespace OpenMS
     feature_map.updateRanges();
   }
 
-  namespace
-  {
-    bool hasLegacyIdentifications(const Feature& feature)
-    {
-      return ! feature.getPeptideIdentifications().empty()
-             || std::any_of(feature.getSubordinates().begin(), feature.getSubordinates().end(),
-                            [](const Feature& child) { return hasLegacyIdentifications(child); });
-    }
-  } // namespace
-
   void FeatureXMLFile::store(const std::string& filename, const FeatureMap& map)
   {
-    // featureXML holds legacy identifications. A map with native identification data and no legacy identifications
-    // (which the file would hold otherwise) is written with its native identifications converted, so they are kept.
+    // featureXML holds legacy identifications: native identification data is written converted. A map with both is
+    // rejected, as its legacy identifications may be stale.
     std::optional<FeatureMap> converted;
-    if (! map.getIdentificationData().empty() && map.getProteinIdentifications().empty() && map.getUnassignedPeptideIdentifications().empty()
-        && std::none_of(map.begin(), map.end(), [](const Feature& feature) { return hasLegacyIdentifications(feature); }))
-    {
-      converted.emplace(map);
-      IdentificationDataConverter::exportFeatureIDs(*converted, true);
-    }
-    const FeatureMap& feature_map = converted ? *converted : map;
+    const FeatureMap& feature_map = IdentificationDataConverter::withPeptideIdentifications(map, converted);
 
     if (!FileHandler::hasValidExtension(filename, FileTypes::FEATUREXML))
     {

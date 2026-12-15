@@ -270,8 +270,11 @@ unmatched masses are queries without candidates.
 
 featureXML and consensusXML hold legacy identifications only. A map with native identification data
 and no legacy identifications is written with the native ones converted
-(`IdentificationDataConverter::exportFeatureIDs`/`exportConsensusIDs`) instead of losing them; a map
-with legacy identifications is written as before, without its native data.
+(`IdentificationDataConverter::exportFeatureIDs`/`exportConsensusIDs`) instead of losing them. A map
+with both is rejected (`Exception::InvalidParameter`), as its legacy identifications may be stale:
+convert it with `exportFeatureIDs`/`exportConsensusIDs` (`clear_original = true`), or clear one of the
+two. Legacy identifications here are peptide identifications of features, subordinates or consensus
+features, unassigned peptide identifications and protein identifications.
 
 ## Conversion to and from the established classes
 

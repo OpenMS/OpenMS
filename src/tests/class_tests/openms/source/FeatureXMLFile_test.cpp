@@ -895,11 +895,25 @@ START_SECTION([EXTRA] native identifications of a map without legacy ones are wr
   ABORT_IF(legacy.getHits().size() != 1)
   TEST_EQUAL(legacy.getHits()[0].getSequence().toString(), "PEPTIDE")
   TEST_REAL_SIMILAR(legacy.getHits()[0].getScore(), 0.01)
-  // The map to store is not changed, and a map with legacy identifications is written as it is.
+  // The map to store is not changed.
   TEST_EQUAL(map[0].getPeptideIdentifications().size(), 0)
   TEST_EQUAL(map.getIdentificationData().getRuns().size(), 1)
+
+  // A map with legacy identifications and identification data is rejected before the file is opened: one of them may
+  // be stale (here the legacy score). Protein or unassigned peptide identifications count as legacy identifications.
   loaded[0].getPeptideIdentifications()[0].getHits()[0].setScore(0.5);
-  loaded.getIdentificationData() = map.getIdentificationData();
+  for (int part = 0; part < 3; ++part)
+  {
+    FeatureMap mixed = loaded;
+    mixed.getIdentificationData() = map.getIdentificationData();
+    if (part > 0) mixed[0].getPeptideIdentifications().clear();
+    if (part == 2) mixed.getUnassignedPeptideIdentifications().push_back(loaded[0].getPeptideIdentifications()[0]);
+    std::string mixed_file;
+    NEW_TMP_FILE(mixed_file)
+    TEST_EXCEPTION(Exception::InvalidParameter, FeatureXMLFile().store(mixed_file, mixed))
+    TEST_FALSE(File::exists(mixed_file))
+  }
+  // A map with legacy identifications only is written as it is.
   FeatureXMLFile().store(file, loaded);
   FeatureMap again;
   FeatureXMLFile().load(file, again);
