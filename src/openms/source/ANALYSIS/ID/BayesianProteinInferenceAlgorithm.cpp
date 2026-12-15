@@ -35,6 +35,30 @@ namespace OpenMS
       return pnorm <= 0 ? std::numeric_limits<double>::infinity() : pnorm;
     }
 
+    /// Limits the PSM probabilities that enter the network as evidence to
+    /// [min_psms_extreme_probability, max_psms_extreme_probability].
+    /// Applied to the evidence factors only, so the stored PSM scores (and thus any
+    /// selection of best PSMs based on them) are not affected.
+    struct EvidenceProbabilityClamp
+    {
+      explicit EvidenceProbabilityClamp(const Param& param)
+      {
+        min_ = param.getValue("min_psms_extreme_probability");
+        max_ = param.getValue("max_psms_extreme_probability");
+        active_ = min_ > 0.0 || max_ < 1.0;
+      }
+
+      double operator()(double probability) const
+      {
+        return active_ ? std::clamp(probability, min_, max_) : probability;
+      }
+
+    private:
+      double min_;
+      double max_;
+      bool active_;
+    };
+
     MessagePasserFactory<IDBoostGraph::vertex_t> createFactoryFromParam(const Param& param)
     {
       return MessagePasserFactory<IDBoostGraph::vertex_t>(param.getValue("model_parameters:pep_emission"),
@@ -58,6 +82,7 @@ namespace OpenMS
         param_(param),
         debug_lvl_(debug_lvl),
         mpf_(createFactoryFromParam(param)),
+        clamp_(param),
         update_PSM_probabilities_(param.getValue("update_PSM_probabilities").toBool()),
         annotate_group_posterior_(param.getValue("annotate_group_probabilities").toBool()),
         user_defined_priors_(param.getValue("user_defined_priors").toBool()),
@@ -127,7 +152,7 @@ namespace OpenMS
               bigb.insert_dependency(regularize_ ?
                                      mpf_.createRegularizingSumEvidenceFactor(nr_parents, in[0], *ui) :
                                      mpf_.createSumEvidenceFactor(nr_parents, in[0], *ui));
-              bigb.insert_dependency(mpf_.createPeptideEvidenceFactor(*ui, psm->getScore()));
+              bigb.insert_dependency(mpf_.createPeptideEvidenceFactor(*ui, clamp_(psm->getScore())));
               if (update_PSM_probabilities_)
               {
                 posteriorVars.push_back({*ui});
@@ -273,6 +298,7 @@ namespace OpenMS
 
   private:
     MessagePasserFactory<IDBoostGraph::vertex_t> mpf_;
+    EvidenceProbabilityClamp clamp_;
     bool update_PSM_probabilities_;
     bool annotate_group_posterior_;
     bool user_defined_priors_;
@@ -289,7 +315,8 @@ namespace OpenMS
   {
   public:
     explicit ExtendedGraphInferenceFunctor(const Param& param):
-        mpf_(createFactoryFromParam(param))
+        mpf_(createFactoryFromParam(param)),
+        clamp_(param)
     {
       max_messages_ = param.getValue("loopy_belief_propagation:max_nr_iterations");
       dampening_lambda_ = param.getValue("loopy_belief_propagation:dampening_lambda");
@@ -341,7 +368,7 @@ namespace OpenMS
             if (fg[*ui].which() == 6) // pep hit = psm
             {
               bigb.insert_dependency(mpf_.createSumEvidenceFactor(boost::get<PeptideHit*>(fg[*ui])->getPeptideEvidences().size(), in[0], *ui));
-              bigb.insert_dependency(mpf_.createPeptideEvidenceFactor(*ui, boost::get<PeptideHit*>(fg[*ui])->getScore()));
+              bigb.insert_dependency(mpf_.createPeptideEvidenceFactor(*ui, clamp_(boost::get<PeptideHit*>(fg[*ui])->getScore())));
             }
             else if (fg[*ui].which() == 2 || fg[*ui].which() == 1) // pep group or prot group
             {
@@ -409,6 +436,7 @@ namespace OpenMS
 
   private:
     MessagePasserFactory<IDBoostGraph::vertex_t> mpf_;
+    EvidenceProbabilityClamp clamp_;
     unsigned long max_messages_;
     double dampening_lambda_;
     double convergence_threshold_;
@@ -482,8 +510,8 @@ namespace OpenMS
 
     defaults_.setValue("min_psms_extreme_probability",
                        0.0,
-                       "Set PSMs with probability lower than this to this minimum probability"
-                       " (after removing PSMs below psm_probability_cutoff)."
+                       "PSM probabilities lower than this enter the inference as this minimum probability."
+                       " Only the evidence used in the network is limited; PSM scores and the selection of best PSMs are unchanged."
                        " Moving probabilities away from exactly 0 can help numerical stability of the inference.",
                        {"advanced"});
     defaults_.setMinFloat("min_psms_extreme_probability", 0.0);
@@ -491,7 +519,8 @@ namespace OpenMS
 
     defaults_.setValue("max_psms_extreme_probability",
                        1.0,
-                       "Set PSMs with probability higher than this to this maximum probability."
+                       "PSM probabilities higher than this enter the inference as this maximum probability."
+                       " Only the evidence used in the network is limited; PSM scores and the selection of best PSMs are unchanged."
                        " Moving probabilities away from exactly 1 can help numerical stability of the inference.",
                        {"advanced"});
     defaults_.setMinFloat("max_psms_extreme_probability", 0.0);
@@ -646,9 +675,8 @@ namespace OpenMS
           "min_psms_extreme_probability (" + StringUtils::toStr(min_probability) +
           ") must not be larger than max_psms_extreme_probability (" + StringUtils::toStr(max_probability) + ").");
     }
-    const bool clamp_probabilities = min_probability > 0.0 || max_probability < 1.0;
 
-    checkConvertAndFilterPepHits_ = [probability_cutoff, clamp_probabilities, min_probability, max_probability](PeptideIdentification &pep_id)
+    checkConvertAndFilterPepHits_ = [probability_cutoff](PeptideIdentification &pep_id)
     {
       std::string score_l = pep_id.getScoreType();
       StringUtils::toLower(score_l);
@@ -678,13 +706,6 @@ namespace OpenMS
       IDFilter::removeMatchingItems(pep_id.getHits(),
                                     [&probability_cutoff](PeptideHit &hit)
                                     { return hit.getScore() < probability_cutoff; });
-      if (clamp_probabilities)
-      {
-        for (auto& pep_hit : pep_id.getHits())
-        {
-          pep_hit.setScore(std::clamp(pep_hit.getScore(), min_probability, max_probability));
-        }
-      }
     };
   }
 
