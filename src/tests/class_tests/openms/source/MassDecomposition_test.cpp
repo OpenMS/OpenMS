@@ -53,6 +53,12 @@ START_SECTION((MassDecomposition(const std::string &deco)))
   MassDecomposition md("C3 M4 S200");
 	TEST_EQUAL(md.getNumberOfMaxAA(), 200)
 	TEST_STRING_EQUAL(md.toString(), "C3 M4 S200")
+
+  // additional info in parentheses is ignored (and the remainder trimmed)
+  MassDecomposition md2("C3 M4 (some info)");
+  TEST_EQUAL(md2.getNumberOfMaxAA(), 4)
+  TEST_STRING_EQUAL(md2.toString(), "C3 M4")
+  TEST_EQUAL(md2 == "C3 M4", true)
 }
 END_SECTION
 
@@ -129,6 +135,20 @@ START_SECTION((MassDecomposition operator+(const MassDecomposition &rhs) const )
   MassDecomposition md7 = md1 + md2 + md3;
   TEST_EQUAL(md7.getNumberOfMaxAA(), 200)
   TEST_STRING_EQUAL(md7.toString(), "C3 M4 S200")
+
+  // overlapping keys are summed; operands stay unchanged
+  MassDecomposition md8 = MassDecomposition("C3 M1") + MassDecomposition("C2 M4");
+  TEST_EQUAL(md8.getNumberOfMaxAA(), 5)
+  TEST_STRING_EQUAL(md8.toString(), "C5 M5")
+  TEST_STRING_EQUAL(md1.toString(), "C3")
+
+  // composition of new keys; the maximum is intentionally not asserted here, since operator+
+  // currently compares new keys against the left operand's maximum (pre-existing quirk, see source)
+  MassDecomposition md9 = MassDecomposition("A1") + MassDecomposition("C5 D3");
+  TEST_STRING_EQUAL(md9.toString(), "A1 C5 D3")
+  MassDecomposition md10("A1");
+  md10 += MassDecomposition("C5 D3");
+  TEST_EQUAL(md10.getNumberOfMaxAA(), 5)
 }
 END_SECTION
 
@@ -190,6 +210,9 @@ START_SECTION((bool containsTag(const std::string &tag) const ))
 	TEST_EQUAL(md1.containsTag("CCCC"), false)
 	TEST_EQUAL(md2.containsTag("CMC"), true)
 	TEST_EQUAL(md3.containsTag("CCCSSMSSSSSSSSSSSSSSM"), true)
+	TEST_EQUAL(md2.containsTag("CMMMMM"), false)
+	TEST_EQUAL(md2.containsTag("CMW"), false)
+	TEST_EQUAL(md.containsTag(""), true)
 }
 END_SECTION
 

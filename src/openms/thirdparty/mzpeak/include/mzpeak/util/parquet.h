@@ -9,6 +9,7 @@ directory of this repository.
 #pragma once
 
 #include <arrow/record_batch.h>
+#include <cstdint>
 #include <parquet/metadata.h>
 #include <parquet/statistics.h>
 

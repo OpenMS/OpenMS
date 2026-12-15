@@ -168,6 +168,26 @@ namespace OpenMS
     return ms_levels_;
   }
 
+  void PeakFileOptions::setSkipPeaksMSLevels(const vector<Int>& levels)
+  {
+    skip_peaks_ms_levels_ = levels;
+  }
+
+  bool PeakFileOptions::hasSkipPeaksMSLevels() const
+  {
+    return !skip_peaks_ms_levels_.empty();
+  }
+
+  bool PeakFileOptions::containsSkipPeaksMSLevel(int level) const
+  {
+    return find(skip_peaks_ms_levels_.begin(), skip_peaks_ms_levels_.end(), level) != skip_peaks_ms_levels_.end();
+  }
+
+  const vector<Int>& PeakFileOptions::getSkipPeaksMSLevels() const
+  {
+    return skip_peaks_ms_levels_;
+  }
+
   void PeakFileOptions::setCompression(bool compress)
   {
     zlib_compression_ = compress;
