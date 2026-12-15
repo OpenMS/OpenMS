@@ -18,6 +18,7 @@
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
+#include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/IDMergerAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/PrecursorPurity.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -655,8 +656,12 @@ protected:
    * unassigned identifications) of the identifications of @p cmap, computed on @p population (snapshotPSMs_() of
    * @p cmap before protein inference)
    *
+   * With Bayesian inference, the FDR is computed on the PEPs, as on the map, which that inference switches to the PEP
+   * first (BayesianProteinInferenceAlgorithm::inferPosteriorProbabilities(): e.g. from a main q-value to the PEP of
+   * a meta value). Its filters (e.g. 'psm_probability_cutoff') are not applied to @p population.
+   *
    * The identifications of @p cmap get the score type of theirs in @p population, and their hits the score (FDR or
-   * q-value) and the original score (meta value) of theirs, in the order of the FDR. A hit the FDR
+   * q-value), in the order of the FDR, and keep their score before as a meta value (as the FDR names it). A hit the FDR
    * removed (a decoy hit without 'add_decoy_peptides'; with the peptide-level FDR, the hits that are not the best one)
    * is removed, and the hits that protein inference removed stay removed. The temporary numbers are removed.
    *
@@ -664,9 +669,17 @@ protected:
    * @param[in,out] population its PSMs before protein inference (gets the FDR)
    * @param[in] fdr the FDR (its parameters)
    * @param[in] peptide_level whether the peptide-level FDR is used (FDR_type 'PSM+peptide')
+   * @param[in] bayesian whether Bayesian protein inference was used
    */
-  static void applyPSMFDR_(ConsensusMap& cmap, ConsensusMap& population, FalseDiscoveryRate& fdr, bool peptide_level)
+  static void applyPSMFDR_(ConsensusMap& cmap, ConsensusMap& population, FalseDiscoveryRate& fdr, bool peptide_level,
+                           bool bayesian)
   {
+    if (bayesian)
+    {
+      IDScoreSwitcherAlgorithm switcher;
+      Size counter = 0;
+      switcher.switchToGeneralScoreType(population, IDScoreSwitcherAlgorithm::ScoreType::PEP, counter);
+    }
     if (peptide_level) { fdr.applyBasicPeptideLevel(population, true); }
     else { fdr.applyBasic(population, true); }
 
@@ -1440,7 +1453,7 @@ protected:
     // and they are exported, so they get FDRs/q-values like the others (as in ProteomicsLFQ). The FDR is
     // computed on the PSMs as they were before the features without reporter signal were dropped and
     // before protein inference, which removed hits (see snapshotPSMs_()).
-    applyPSMFDR_(cmap, psm_population, fdr, getStringOption_("FDR_type") == "PSM+peptide");
+    applyPSMFDR_(cmap, psm_population, fdr, getStringOption_("FDR_type") == "PSM+peptide", bayesian);
     
 
     bool rm_pep = getFlag_("delete_unreferenced_peptide_hits");
