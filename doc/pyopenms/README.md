@@ -22,6 +22,6 @@ For the brave nightly build can be found at [our local PyPI server](https://pypi
 
 Documentation
 =============
-The readthedocs pyOpenMS documentation is generated from the master branch of this repository, see [docs/README.md](docs/README.md)
+The readthedocs pyOpenMS documentation is generated from the develop branch of this repository, see [docs/README.md](docs/README.md)
 
 The generated documentation is available here: https://pyopenms.readthedocs.io/en/latest/
