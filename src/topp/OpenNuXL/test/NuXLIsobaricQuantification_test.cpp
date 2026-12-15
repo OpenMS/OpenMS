@@ -297,10 +297,16 @@ START_SECTION((static bool useOriginalPeaks(MSExperiment& searched, MSExperiment
   {
     const std::vector<std::string> ids{"scan=1", "scan=2", "scan=3"};
     MSExperiment searched = recalibrated(ids, false);
-    TEST_TRUE(NuXLIsobaricQuantification::useOriginalPeaks(searched, original_run(ids)))
+    MSExperiment original = original_run(ids);
+    addNoise(original[2], 10.0, 0.0); // the recalibrated spectra have no noise (written from a read without it)
+    TEST_TRUE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(original)))
+    TEST_TRUE(searched[1].metaValueExists("sampled noise intensity array")) // the original's meta values, the noise included
+    TEST_FALSE(searched[2].metaValueExists("sampled noise intensity array"))
     const auto quant = NuXLIsobaricQuantification::quantify(searched, narrow);
     TEST_REAL_SIMILAR(quant.at("scan=2").intensities[5], 600.0)
     TEST_REAL_SIMILAR(quant.at("scan=3").intensities[5], 1200.0)
+    TEST_EQUAL(quant.at("scan=3").sn.size(), 6) // the S/N from the original's noise
+    TEST_EQUAL(quant.at("scan=2").sn.size(), 0)
   }
 
   // SPS-MS3 written and read back as mzML: the writer renews the native IDs (one has no '=') but not the MS3

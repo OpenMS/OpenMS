@@ -1549,13 +1549,16 @@ protected:
     f.loadExperiment(filename, spectra, spectraFileTypes_(), log);
     if (!noise_data)
     {
-      for (MSSpectrum& s : spectra)
-      {
-        s.removeMetaValue("sampled noise m/z array");
-        s.removeMetaValue("sampled noise intensity array");
-        s.removeMetaValue("sampled noise baseline array");
-      }
+      for (MSSpectrum& s : spectra) { removeSampledNoise_(s); }
     }
+  }
+
+  /// Removes the noise sampled by the instrument (the meta values of IsobaricSpectrumQuantifier) from @p spectrum
+  static void removeSampledNoise_(MSSpectrum& spectrum)
+  {
+    spectrum.removeMetaValue("sampled noise m/z array");
+    spectrum.removeMetaValue("sampled noise intensity array");
+    spectrum.removeMetaValue("sampled noise baseline array");
   }
 
   /// The rows per row group of the QPX mz view of -out_qpx (as ProSE's): a viewer reads the peaks of one PSM by decoding
@@ -1737,6 +1740,11 @@ protected:
     // The reporter ions are read from these spectra unless they are the recalibrated ones: then with the noise for their S/N.
     const bool quantify = isobaric_settings.type != "none";
     loadSpectra_(in_spectra, tmp_spectra, PeakFileOptions(), ProgressLogger::NONE, quantify && quant_spectra == in_spectra);
+    // only the reporter ions of the MS2 (or MS3) spectra need it
+    for (MSSpectrum& s : tmp_spectra)
+    {
+      if (s.getMSLevel() == 1) { removeSampledNoise_(s); }
+    }
     int nMS1 = std::count_if(tmp_spectra.begin(), tmp_spectra.end(), [](MSSpectrum& s){ return s.getMSLevel() == 1; });
     OPENMS_LOG_INFO << "Using " << nMS1 << " spectra for precursor purity calculation." << endl;
     if (nMS1 != 0)
