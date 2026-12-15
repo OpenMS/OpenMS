@@ -232,10 +232,10 @@ int main(int argc, char** argv)
     by_library.transitions.push_back(t);
     const std::vector<OpenDIA::TraceWindow> by_windows = {{"w0", "pep", "g", 0, 100}};
     OpenDIA::TraceCollector by(by_windows, by_library);
-    rejects([&] { by.enableByIonCounts(by_library, 10, 300); });  // evidence first
+    rejects([&] { by.enableByIonCounts(by_library, 10); });  // evidence first
     by.enableEvidence(20, 4);
-    rejects([&] { by.enableByIonCounts(by_library, 0, 300); });
-    by.enableByIonCounts(by_library, 10, 300);
+    rejects([&] { by.enableByIonCounts(by_library, 0); });
+    by.enableByIonCounts(by_library, 10);
     const auto ms2 = [](double rt, std::vector<std::pair<double, float>> peaks)
     {
       MSSpectrum s = scan(rt, false);
@@ -245,14 +245,26 @@ int main(int argc, char** argv)
       return s;
     };
     // b2 = 227.1026, b3 = 324.1554, y1 = 147.1128 (below 150.06, never counted), y2 = 276.1554, y3 = 391.1823.
-    // Far spectrum (3 s off apex): every listed ion would match; it is replaced by the nearer one.
-    auto far = ms2(97, {{227.1026, 1000}, {324.1554, 1000}, {276.1554, 1000}, {391.1823, 1000}});
+    // Background peaks (600-640 Th) set each spectrum's median intensity, the floor a matched peak must exceed.
+    // Far spectrum (3 s off apex, median 10): every listed ion would match; it is replaced by the nearer one.
+    auto far = ms2(97, {{227.1026, 1000}, {324.1554, 1000}, {276.1554, 1000}, {391.1823, 1000},
+                        {600, 10}, {610, 10}, {620, 10}, {630, 10}, {640, 10}});
     by.consumeSpectrum(far);
     require(by.evidence(0).byion_b == 2 && by.evidence(0).byion_y == 2, "b/y counts of the only core spectrum wrong");
-    // Near spectrum (0.5 s): b2 at 2 ppm, b3 at 40 ppm (outside 10 ppm), y2 too weak, y3 matched; y1 never in range.
-    auto near = ms2(100.5, {{147.1128, 5000}, {227.1026 * (1 + 2e-6), 1000}, {324.1554 * (1 + 40e-6), 1000}, {276.1554, 100}, {391.1823, 900}});
+    // Near spectrum (0.5 s, median 500): b2 at 2 ppm, b3 at 40 ppm (outside 10 ppm), y2 below the median, y3 matched;
+    // y1 never in range.
+    auto near = ms2(100.5, {{147.1128, 5000}, {227.1026 * (1 + 2e-6), 1000}, {324.1554 * (1 + 40e-6), 1000}, {276.1554, 100},
+                            {391.1823, 900}, {600, 500}, {610, 500}, {620, 500}, {630, 500}});
     by.consumeSpectrum(near);
     require(by.evidence(0).byion_b == 1 && by.evidence(0).byion_y == 1, "nearest spectrum, ppm or intensity rule wrong");
+    // The floor scales with the spectrum: the same peaks at 1e-3 of the intensity give the same counts.
+    OpenDIA::TraceCollector scaled(by_windows, by_library);
+    scaled.enableEvidence(20, 4);
+    scaled.enableByIonCounts(by_library, 10);
+    auto near_scaled = near;
+    for (auto& p : near_scaled) p.setIntensity(p.getIntensity() * 1e-3f);
+    scaled.consumeSpectrum(near_scaled);
+    require(scaled.evidence(0).byion_b == 1 && scaled.evidence(0).byion_y == 1, "b/y counts depend on the intensity scale");
     // Outside the 4 s core: ignored even though it is more intense everywhere.
     auto outside = ms2(105, {{227.1026, 1e6}, {324.1554, 1e6}});
     by.consumeSpectrum(outside);
@@ -260,8 +272,8 @@ int main(int argc, char** argv)
     // The nearest peak decides: a weak exact peak next to a strong one 8 ppm away does not match.
     OpenDIA::TraceCollector nearest(by_windows, by_library);
     nearest.enableEvidence(20, 4);
-    nearest.enableByIonCounts(by_library, 10, 300);
-    auto pair = ms2(100, {{227.1026, 100}, {227.1026 * (1 + 8e-6), 1e5}});
+    nearest.enableByIonCounts(by_library, 10);
+    auto pair = ms2(100, {{227.1026, 100}, {227.1026 * (1 + 8e-6), 1e5}, {600, 500}, {610, 500}, {620, 500}});
     nearest.consumeSpectrum(pair);
     require(nearest.evidence(0).byion_b == 0, "intensity must be taken from the nearest peak");
     // Without enableByIonCounts the counts stay zero (default path unchanged).
@@ -274,7 +286,7 @@ int main(int argc, char** argv)
     no_sequence.compounds[0].sequence.clear();
     OpenDIA::TraceCollector missing(by_windows, no_sequence);
     missing.enableEvidence(20, 4);
-    rejects([&] { missing.enableByIonCounts(no_sequence, 10, 300); });
+    rejects([&] { missing.enableByIonCounts(no_sequence, 10); });
   }
   // Streaming mode: each window's tensor reaches the callback once, after its RT range has passed, equal to the retained
   // tensor; tensors are released after the callback and a spectrum reaching a closed window is rejected.
@@ -362,16 +374,16 @@ int main(int argc, char** argv)
                                     OpenDIA::TraceCollector::DEFAULT_MAX_TENSOR_BYTES);
     legacy.enableEvidence(20, 4);
     indexed.enableEvidence(20, 4);
-    legacy.enableByIonCounts(lib, 10, 300);
-    rejects([&] { indexed.enableByIonCounts(lib, 10, 300); });
+    legacy.enableByIonCounts(lib, 10);
+    rejects([&] { indexed.enableByIonCounts(lib, 10); });
     std::size_t sequence_calls = 0, key_calls = 0;
     rejects([&] { indexed.enableByIonCounts([&](std::size_t) -> const std::string& { return lib.compounds[0].sequence; },
-                                            [](std::size_t) { return std::uint64_t(0); }, 0, 300); });
+                                            [](std::size_t) { return std::uint64_t(0); }, 0); });
     indexed.enableByIonCounts([&](std::size_t w) -> const std::string&
     {
       ++sequence_calls;
       return lib.compounds[precursor_of[w] == 1 ? 0 : 1].sequence;
-    }, [&](std::size_t w) { ++key_calls; return std::uint64_t(precursor_of[w]) + (std::uint64_t(1) << 40); }, 10, 300);
+    }, [&](std::size_t w) { ++key_calls; return std::uint64_t(precursor_of[w]) + (std::uint64_t(1) << 40); }, 10);
     require(key_calls == resolved_windows.size(), "Callback key must be evaluated once per window.");
     require(sequence_calls == 2, "Callback must generate ions once per distinct 64-bit precursor key.");
     for (double rt : {8.0, 10.0, 12.0, 14.0, 16.0})
@@ -379,10 +391,11 @@ int main(int argc, char** argv)
       auto a = scan(rt, mobility);
       a.emplace_back(227.1026, 1000);
       a.emplace_back(391.1823, 900);
+      // Weak background peaks keep the spectrum's median intensity (the b/y floor) below the matched ions.
+      for (double mz : {600.0, 610.0, 620.0, 630.0, 640.0}) a.emplace_back(mz, 1);
       if (mobility)
       {
-        a.getFloatDataArrays()[0].push_back(1.0f);
-        a.getFloatDataArrays()[0].push_back(1.0f);
+        for (int p = 0; p < 7; ++p) a.getFloatDataArrays()[0].push_back(1.0f);
       }
       auto b = a;
       legacy.consumeSpectrum(a);

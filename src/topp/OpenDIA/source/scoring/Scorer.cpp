@@ -17,6 +17,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <thread>
+#include <unordered_set>
 
 namespace OpenMS::OpenDIA
 {
@@ -918,8 +919,12 @@ namespace OpenMS::OpenDIA
       Fit model = fit(source, rows, label, valid, o.seed + 100 + k, fo);
       std::string line = "fold " + std::to_string(k) + ": r0 " + std::to_string(rows.size()) + " " + std::to_string(model.epochs) +
                          " ep crit " + std::to_string(model.criterion);
-      for (std::size_t r = 0; r < o.self_q.size(); ++r)
+      std::size_t last_positives = 0;
+      for (std::size_t r = 0, rounds = o.self_q.empty() ? 0 : o.self_q.size() + o.max_extra_rounds; r < rounds; ++r)
       {
+        // Rounds after self_q repeat its last q while they find more positives than the previous round trained on, by more
+        // than the q share of the positives (a gain inside the expected false positives is noise).
+        const double q_max = o.self_q[std::min(r, o.self_q.size() - 1)];
         scoreRows(model, source, train, round_score, nullptr, threads);
         const auto comp = pooledPairedTDC(in, round_score, train);
         rows.clear();
@@ -928,18 +933,44 @@ namespace OpenMS::OpenDIA
         std::size_t positives = 0;
         for (std::size_t i = 0; i < comp.ranked.size(); ++i)
         {
-          if (comp.q[i] <= o.self_q[r] && !in.decoy[comp.ranked[i]])
+          if (comp.q[i] <= q_max && !in.decoy[comp.ranked[i]])
           {
             rows.push_back(comp.ranked[i]);
             ++positives;
           }
+        }
+        if (r >= o.self_q.size() &&
+            static_cast<double>(positives) <= static_cast<double>(last_positives) + q_max * static_cast<double>(positives))
+        {
+          line += " | r" + std::to_string(r + 1) + " pos " + std::to_string(positives) + ": converged";
+          break;
+        }
+        last_positives = positives;
+        // The first round also keeps the seed positives of the training folds. A weak round-0 model (few seeds, a sparse
+        // feature it over-weights) can rank almost no target at q <= self_q[0] in its training folds; its positives alone
+        // would then teach the next model little or nothing, and that fold collapses.
+        if (r == 0)
+        {
+          std::unordered_set<std::uint32_t> have(rows.begin(), rows.end());
+          for (const auto& s : in.seeds)
+            if (s.positive && in.fold[s.row] != k && have.insert(s.row).second) { rows.push_back(s.row); ++positives; }
         }
         for (std::uint32_t w : comp.winners)
           if (in.decoy[w]) rows.push_back(w);
         label.assign(rows.size(), 0);
         std::fill(label.begin(), label.begin() + positives, 1);
         for (std::uint32_t row : rows) valid.push_back(in.pair_hash[row] % 100 < o.validation_percent);
-        model = fit(source, rows, label, valid, o.seed + 200 + 10 * k + r + 1, fo);
+        // A round with no training or validation positives (a weak run) has nothing to learn from: the fold keeps its
+        // current model and stops self-training, so the run reports what that model finds instead of failing.
+        try
+        {
+          model = fit(source, rows, label, valid, o.seed + 200 + 10 * k + r + 1, fo);
+        }
+        catch (const RunDataError& error)
+        {
+          line += " | r" + std::to_string(r + 1) + " pos " + std::to_string(positives) + ": keeps r" + std::to_string(r) + " (" + error.what() + ")";
+          break;
+        }
         line += " | r" + std::to_string(r + 1) + " pos " + std::to_string(positives) + " neg " + std::to_string(rows.size() - positives) +
                 " " + std::to_string(model.epochs) + " ep crit " + std::to_string(model.criterion);
       }

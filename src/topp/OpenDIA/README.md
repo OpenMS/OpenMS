@@ -49,31 +49,36 @@ Per run:
    The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
    the calibrated width.
-2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 5 peaks per precursor. A
+2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 10 peaks per precursor in the first
+   pass. The later passes keep a count from the co-elution ranks of the first-pass IDs (`-extraction:max_peaks 0`,
+   default; a fixed count otherwise). A
    fragment's value in a scan is the sum of the points inside its m/z and 1/K0 window (on diaPASEF, one fragment is
    many points of a frame), as in the extraction grid and the calibration.
 3. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
 4. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
-   `-scoring:trace_tolerance_ppm`) and apex b/y ions, and the 12-fragment grid of every window. A grid is held only while its
+   `-scoring:trace_tolerance_ppm`) and apex b/y ions (a match counts above the median peak intensity of the spectrum), and the 12-fragment grid of every window. A grid is held only while its
    window is open.
-5. **49 scorer features**:
-   - search 4, boundary 5, b/y ions 2, 12-fragment evidence 6, fragment deficit 3, shared-signal interference 4;
+5. **51 scorer features**:
+   - search 6 (with the co-elution rank of the peak and the peaks in the window), boundary 5, b/y ions 2, 12-fragment evidence 6, fragment deficit 3, shared-signal interference 4;
    - evidence block 12 (core fragment and MS1 mass error, MS1 co-elution, isotope and area, MS2 area, ion-mobility
      centroid, co-elution and share);
    - matched filter 9 (`mt_`; per-fragment robust z, leave-one-out correlation, cosine, dominance, LLR);
    - charge-state siblings 4 (`s_n`, `s_co`, `s_best`, `s_best_d`, from the first scoring pass; see step 6).
 6. **Scoring**:
    - `OpenDIA::CrossFitScorer`, three folds by peptide family. Seeds are the calibration anchors' windows and decoy
-     windows. The scorer is a small network with a decoy-whitened readout and two self-training rounds, then one window
+     windows. The scorer is a small network with a decoy-whitened readout and two self-training rounds (the first also keeps
+     the seed positives; more rounds follow while the positives grow by more than the q share), then one window
      per precursor, decoy-tail calibrated scores and pooled paired target-decoy q-values.
-   - Sibling rescoring: the sibling features are computed from those out-of-fold scores and the network scores again.
+   - Sibling rescoring: the sibling features are computed from those out-of-fold scores and the network scores again,
+     with the first-run targets at `-scoring:gbm_positive_q` as the seed positives.
    - Hard-negative GBM rescoring: up to five cross-fitted histogram gradient boosting rounds on the final features,
      trained on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors of each fold. Each fold has
      its own model, so targets and decoys compete inside each fold (q = (D + 1) / T per fold), not across folds, and the
      hard decoys are also selected inside each fold. The rounds form one chain with a fixed number of rounds: no round
      is chosen by its target count, because that would select on the statistic that gives the q-values. Only a
      degenerate round (no split, no training rows or one held-out score in a fold) stops the chain at the round
-     before. The chain is cross-fitted but not nested: from round 2 on, a fold's model depends on its own decoys
+     before. A fold that loses all its targets at q <= `-scoring:gbm_positive_q` in a round keeps its scores of the
+     round before. The chain is cross-fitted but not nested: from round 2 on, a fold's model depends on its own decoys
      through the labels of the other folds.
      The scores are on the per-fold decoy tail scale (comparable across folds), the q-values come from the competition
      inside each fold. Both are final.

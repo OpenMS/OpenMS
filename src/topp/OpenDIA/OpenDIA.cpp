@@ -287,8 +287,9 @@ protected:
     registerIntOption_("scoring:seed", "<n>", 0, "Scorer seed", false);
     setMinInt_("scoring:seed", 0);
     registerFlag_("calibration:im_array_as_vssc", "Interpret a spectrum ion-mobility array whose unit is not CCS as 1/K0");
-    registerIntOption_("extraction:max_peaks", "<n>", 5, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first", false, true);
-    setMinInt_("extraction:max_peaks", 1);
+    registerIntOption_("extraction:max_peaks", "<n>", 0, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first "
+                       "(0: 10 in the first pass, then from the co-elution ranks of its identifications)", false, true);
+    setMinInt_("extraction:max_peaks", 0);
     registerDoubleOption_("extraction:valley_fraction", "<fraction>", 0.5, "Advanced: in the search, two maxima stay separate candidate peaks only if the valley "
                           "between them is at most this fraction of the lower one (1 keeps every smoothed maximum)", false, true);
     setMinFloat_("extraction:valley_fraction", 0.0);
@@ -303,7 +304,7 @@ protected:
     registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
                        "chosen by the target count; a degenerate round stops early)", false, true);
     setMinInt_("scoring:gbm_rounds", 1);
-    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold)", false, true);
+    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold). The seed positives of the sibling rescoring use the same q", false, true);
     setMinFloat_("scoring:gbm_positive_q", 0.0001);
     setMaxFloat_("scoring:gbm_positive_q", 1.0);
     registerIntOption_("scoring:trace_tensor_gb", "<GiB>", 64, "Advanced: hard cap on the 6-fragment trace tensor in GiB (about 6.1 KiB per candidate window with ion mobility); "

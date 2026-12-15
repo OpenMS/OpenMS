@@ -142,6 +142,36 @@ namespace OpenMS::OpenDIA
 
   }  // namespace
 
+  std::size_t adaptiveMaxPeaks(const std::vector<std::size_t>& counts, std::size_t k, double q, std::size_t cap)
+  {
+    if (k == 0 || counts.size() < k) return k;
+    double n = 0.0;
+    for (std::size_t r = 0; r < k; ++r) n += static_cast<double>(counts[r]);
+    if (!(n > 0.0) || !(q > 0.0)) return k;
+    // True winners per rank: the count less the false winners' even share. Log-linear fit over ranks k/2 .. k-1.
+    const double floor = q * n / static_cast<double>(k);
+    std::vector<double> x, y;
+    for (std::size_t r = k / 2; r < k; ++r)
+    {
+      const double c = static_cast<double>(counts[r]) - floor;
+      if (c > 0.0) x.push_back(static_cast<double>(r)), y.push_back(std::log(c));
+    }
+    if (x.size() < 2) return k;
+    const double mx = std::accumulate(x.begin(), x.end(), 0.0) / x.size(), my = std::accumulate(y.begin(), y.end(), 0.0) / y.size();
+    double sxy = 0.0, sxx = 0.0;
+    for (std::size_t i = 0; i < x.size(); ++i) sxy += (x[i] - mx) * (y[i] - my), sxx += (x[i] - mx) * (x[i] - mx);
+    const std::size_t most = std::max(k, cap);
+    const double slope = sxy / sxx, rho = std::exp(slope);
+    if (!(rho < 1.0)) return most;
+    // Expected true winners at ranks >= k: the fitted count at rank k - 1 times rho / (1 - rho); each extra rank
+    // multiplies that by rho.
+    const double tail = std::exp(my + slope * (static_cast<double>(k - 1) - mx)) * rho / (1.0 - rho);
+    const double allowed = q * n;
+    if (tail <= allowed) return k;
+    const double extra = std::ceil(std::log(allowed / tail) / std::log(rho));
+    return std::min(most, k + static_cast<std::size_t>(extra));
+  }
+
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                                 std::size_t max_fragments, const std::vector<double>* fixed_rt, int threads,
                                 const std::vector<double>& rt_window)
@@ -838,7 +868,8 @@ namespace OpenMS::OpenDIA
   void RunAnalysis::search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                             double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
                             bool normalized_coelution, std::string_view pass, std::size_t max_fragments,
-                            const std::vector<double>* fixed_rt, bool ms1, const std::vector<double>& rt_window)
+                            const std::vector<double>* fixed_rt, bool ms1, const std::vector<double>& rt_window,
+                            std::size_t max_peaks)
   {
     auto& lib = library_;
     const auto t_search = std::chrono::steady_clock::now();
@@ -850,7 +881,7 @@ namespace OpenMS::OpenDIA
       so.fragment_tolerance_ppm = cal.ms2_tolerance_ppm;
       if (cal.has_im) so.ion_mobility_tolerance_vssc = cal.im_tolerance;
       so.ion_mobility_array_as_vssc = options_.im_array_as_vssc;
-      so.picker.max_peaks = options_.max_peaks;
+      so.picker.max_peaks = max_peaks > 0 ? max_peaks : options_.max_peaks > 0 ? options_.max_peaks : AUTO_INITIAL_PEAKS;
       so.picker.valley_fraction = options_.search_valley_fraction;
       so.picker.boundary_half_widths = cal.boundary_half_widths;
       so.picker.normalized_coelution = normalized_coelution;
@@ -1023,6 +1054,29 @@ namespace OpenMS::OpenDIA
       folds.push_back(p.rt_fold);
     }
     const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine", say);
+    if (options_.max_peaks == 0)
+    {
+      // Candidate peaks of the later passes from the co-elution ranks of the first pass's q <= 0.01 target winners
+      // (adaptiveMaxPeaks), at most the 90th percentile of the peaks their RT windows held.
+      std::vector<std::size_t> counts(AUTO_INITIAL_PEAKS, 0), found;
+      for (const auto pi : train)
+      {
+        const auto& peak = result.windows[best[pi]].peak;
+        const auto rank = static_cast<std::size_t>(peak.peak_rank);
+        if (rank < counts.size()) ++counts[rank];
+        found.push_back(static_cast<std::size_t>(peak.peaks_in_window));
+      }
+      std::size_t cap = AUTO_INITIAL_PEAKS;
+      if (!found.empty())
+      {
+        const auto p90 = found.begin() + static_cast<std::ptrdiff_t>(found.size() * 9 / 10);
+        std::nth_element(found.begin(), p90, found.end());
+        cap = *p90;
+      }
+      result.max_peaks = adaptiveMaxPeaks(counts, AUTO_INITIAL_PEAKS, 0.01, cap);
+      say("Candidate peaks: automatic, " + std::to_string(AUTO_INITIAL_PEAKS) + " in the first pass, " + std::to_string(result.max_peaks) +
+          " after it (" + std::to_string(train.size()) + " first-pass IDs, at most " + std::to_string(cap) + ")");
+    }
     if (refined.first.empty())
     {
       finishRun_(path, result, say);
@@ -1309,7 +1363,7 @@ namespace OpenMS::OpenDIA
           candidates.push_back({pi, c});
         }
       };
-      search_(path, cal, rt_correction, rt_tolerance_s, say, collect, false, pass, SIZE_MAX, nullptr, false, rt_window);
+      search_(path, cal, rt_correction, rt_tolerance_s, say, collect, false, pass, SIZE_MAX, nullptr, false, rt_window, result.max_peaks);
 
       // 3. Population: keep every peak of a supported pair, including its original row number.
       const auto supported = [&](const IndexedPeak& c)
@@ -1618,7 +1672,7 @@ namespace OpenMS::OpenDIA
         std::lock_guard<std::mutex> lock(byion_setup);
         traces.enableByIonCounts([&](std::size_t j) -> const std::string& { return lib.precursors[windows[members[j]].precursor].sequence; },
                                  [&](std::size_t j) -> std::uint64_t { return windows[members[j]].precursor; },
-                                 options_.byion_ppm, options_.byion_intensity_min);
+                                 options_.byion_ppm);
       }
       {
         TeeConsumer both(grids, traces);
@@ -1823,6 +1877,8 @@ namespace OpenMS::OpenDIA
         peak.matched_scans = w.peak.matched_scans;
         peak.peak_width_seconds = w.peak.rt_end - w.peak.rt_start;
         peak.abs_rt_error_seconds = lib.precursors[w.precursor].has_library_rt ? std::abs(w.peak.apex_rt_error_seconds) : 0.0;
+        peak.peak_rank = w.peak.peak_rank;
+        peak.peaks_in_window = w.peak.peaks_in_window;
         for (double v : searchFeatures(peak)) f[o++] = static_cast<float>(v);
         for (std::size_t k = 0; k < BOUNDARY_FEATURES; ++k) f[o++] = boundary[i * BOUNDARY_FEATURES + k];
         for (const auto v : byions[i]) f[o++] = static_cast<float>(static_cast<double>(v));
@@ -1975,6 +2031,13 @@ namespace OpenMS::OpenDIA
       }
       for (const char* nm : {"s_n", "s_co", "s_best", "s_best_d"}) result.feature_names.emplace_back(nm);
       input.dimension = d2;
+      // The rescoring starts from the first run: its seed positives are the first run's target winners at the GBM
+      // positive q (out-of-fold scores, as the GBM positives), not the anchors. On a weak run (few anchors) a model that
+      // starts again from the anchors can stay in a low state with the sibling features.
+      std::erase_if(input.seeds, [](const CrossFitScorer::Seed& s) { return s.positive; });
+      for (std::uint32_t i = 0; i < n; ++i)
+        if (!lib.precursors[prec[i]].decoy && scored.q_value[i] <= options_.gbm_positive_q)
+          input.seeds.push_back({i, true, lib.precursors[prec[i]].family_seed});
       scored = CrossFitScorer::run(input, so, [&](const std::string& l) { say("Scorer " + l); });
       say("Sibling features: windows with a co-eluting sibling target=" + std::to_string(co_t) + " decoy=" + std::to_string(co_d) + "; rescored");
     }

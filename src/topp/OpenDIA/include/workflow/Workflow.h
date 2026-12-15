@@ -150,20 +150,21 @@ namespace OpenMS::OpenDIA
   {
     CalibrationOptions calibration;
     std::size_t window_panel_targets = 300000;  ///< Windowed second calibration pass (0 disables).
-    std::size_t max_peaks = 5;
+    /// Candidate peaks per precursor (best co-elution first). 0 = automatic: AUTO_INITIAL_PEAKS in the survey and the
+    /// first pass, then adaptiveMaxPeaks() of the first pass for the later passes.
+    std::size_t max_peaks = 0;
     double search_valley_fraction = 0.5;        ///< XicPickerOptions::valley_fraction of the candidate search.
     /// Multiplies the calibrated 1/K0 half width used by the search, the grid, the trace tensor and the interference
     /// resolver (default 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
     double im_tolerance_scale = 0.6;
     double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (default 10). Must be positive.
     int gbm_rounds = 5;                 ///< GBM rescore rounds (default 5, fixed; only a degenerate round stops the chain early).
-    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this per-fold q (default 0.01).
+    double gbm_positive_q = 0.01;       ///< GBM positives, and the seed positives of the sibling rescoring: target winners at this per-fold q (default 0.01).
     std::size_t min_transitions = 1;
     std::size_t population_min_support = 3;     ///< Pairs whose best candidate has fewer supporting fragments are dropped.
     double grid_half_width_s = 15.0;
     double grid_extraction_ppm = 17.5;
     double byion_ppm = 10.0;
-    double byion_intensity_min = 300.0;
     double core_half_width_s = 4.0;
     double anchor_apex_s = 5.0;                 ///< An anchor labels the window of its precursor with apex within this.
     std::size_t decoy_seeds = 6000;
@@ -222,6 +223,21 @@ namespace OpenMS::OpenDIA
   /// Fixed, so the peptide and protein statistics (quantify) do not depend on the reporting cuts (ReportingOptions).
   inline constexpr double TRANSFER_Q = 0.01;
 
+  /// Candidate peaks per precursor of the survey and the first pass with RunOptions::max_peaks = 0.
+  inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;
+
+  /**
+    @brief Candidate peaks per precursor for the passes after the first (RunOptions::max_peaks = 0).
+
+    @p counts[r] is the number of first-pass target winners at q <= @p q whose peak had co-elution rank r, for r <
+    @p k (the first pass kept @p k peaks). About q x n of the n winners are false, spread evenly over the k ranks
+    (a false winner is a noise peak at any rank): that floor is subtracted. A geometric tail rho^r is fitted (least
+    squares of the log counts) over the ranks k / 2 to k - 1 that stay positive. The result is the smallest K >= k
+    whose expected true winners at ranks >= K are at most q x n (the cut loses no more IDs than the false ones the
+    q-value admits), at most max(k, @p cap). With fewer than two positive ranks, or no winners, the result is k.
+  */
+  std::size_t adaptiveMaxPeaks(const std::vector<std::size_t>& counts, std::size_t k, double q, std::size_t cap);
+
   /// One scored candidate window of the run (the population), with its features and result.
   struct RunWindow
   {
@@ -256,6 +272,8 @@ namespace OpenMS::OpenDIA
     /// none), and the RT window half width of the precursors without their own window.
     std::vector<double> rt_correction;
     double rt_tolerance_s = 0.0;
+    /// Candidate peaks per precursor of the next search pass (0: RunOptions::max_peaks, or AUTO_INITIAL_PEAKS).
+    std::size_t max_peaks = 0;
     /// Per precursor 1 for a target whose windows come from the cross-run RT pass (a transfer, with its decoy partner
     /// scored in the same pass); empty without that pass. IPF fits their peak-group PEPs apart from the other windows.
     std::vector<char> transferred;
@@ -338,12 +356,13 @@ namespace OpenMS::OpenDIA
     /// (precursor ID, run RT).
     std::vector<std::pair<std::string, double>> calibrate_(const std::string& path, RunResult& result, const Log& say,
                                                            std::chrono::steady_clock::time_point t_run);
-    /// Step 2: deliver each library precursor's candidates when its RT window closes.
+    /// Step 2: deliver each library precursor's candidates when its RT window closes. @p max_peaks: candidate peaks
+    /// per precursor (0: RunOptions::max_peaks, else AUTO_INITIAL_PEAKS).
     void search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                  double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
                  bool normalized_coelution = false, std::string_view pass = "initial",
                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr,
-                 bool ms1 = false, const std::vector<double>& rt_window = {});
+                 bool ms1 = false, const std::vector<double>& rt_window = {}, std::size_t max_peaks = 0);
     /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set.
     void openCache_(const Log& say);
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to
