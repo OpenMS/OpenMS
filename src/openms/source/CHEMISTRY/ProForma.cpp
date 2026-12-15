@@ -520,8 +520,9 @@ namespace detail
       if constexpr (std::is_same_v<T, int>) os << arg;
       else if constexpr (std::is_same_v<T, std::vector<AdductIon>>)
       {
+        // ProForma grammar: peptidoformCharge = "/", (SIGNEDINT | "[", adductIon, {",", adductIon}, "]");
+        // the adduct list carries the charge itself, so nothing follows the closing bracket
         os << '[';
-        int total_charge = 0;
         bool first = true;
         for (const auto& adduct : arg)
         {
@@ -531,9 +532,8 @@ namespace detail
           if (adduct.charge >= 0) os << '+';
           os << adduct.charge;
           if (adduct.occurrence.has_value()) os << '^' << adduct.occurrence.value();
-          total_charge += adduct.charge * adduct.occurrence.value_or(1);
         }
-        os << ']' << std::abs(total_charge) << (total_charge >= 0 ? '+' : '-');
+        os << ']';
       }
     }, charge);
   }

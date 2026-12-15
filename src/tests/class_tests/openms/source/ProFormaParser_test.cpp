@@ -3222,6 +3222,78 @@ START_SECTION([EXTRA] mass results do not depend on Formula tags registered by a
 }
 END_SECTION
 
+START_SECTION([EXTRA] PeptidoformIon charge state round trip: parse -> toString -> parse)
+{
+  // the writer must produce the grammar form "/" (SIGNEDINT | "[" adductIon {"," adductIon} "]");
+  // a total charge after the adduct list (e.g. "/[Na:z+1]1+") is not valid ProForma and was rejected by parseIon
+  const std::vector<std::string> inputs = {
+    "PEPTIDE/2",
+    "PEPTIDE/-2",
+    "PEPTIDE/[Na:z+1]",
+    "PEPTIDE/[Na:z+1^2]",
+    "PEPTIDE/[Na:z+1,H:z+1]",
+    "PEPTIDE/[Cl:z-1]",
+  };
+  for (const auto& input : inputs)
+  {
+    PeptidoformIon ion = ProForma::parseIon(input);
+    for (WriteMode mode : {WriteMode::LOSSLESS, WriteMode::CANONICAL})
+    {
+      std::string written = ProForma::toString(ion, mode);
+      TEST_STRING_EQUAL(written, input)
+      PeptidoformIon reparsed = ProForma::parseIon(written);
+      TEST_STRING_EQUAL(ProForma::toString(reparsed, mode), input)
+      TEST_EQUAL(reparsed.charge.has_value(), true)
+      TEST_EQUAL(reparsed.charge.value().index(), ion.charge.value().index())
+      if (const auto* adducts = std::get_if<std::vector<AdductIon>>(&reparsed.charge.value()))
+      {
+        const auto& original = std::get<std::vector<AdductIon>>(ion.charge.value());
+        TEST_EQUAL(adducts->size(), original.size())
+        for (size_t i = 0; i < adducts->size() && i < original.size(); ++i)
+        {
+          TEST_STRING_EQUAL((*adducts)[i].formula, original[i].formula)
+          TEST_EQUAL((*adducts)[i].charge, original[i].charge)
+          TEST_EQUAL((*adducts)[i].occurrence.value_or(-1), original[i].occurrence.value_or(-1))
+        }
+      }
+      else
+      {
+        TEST_EQUAL(std::get<int>(reparsed.charge.value()), std::get<int>(ion.charge.value()))
+      }
+    }
+  }
+
+  // chimeric ions carry a charge per chain; an adduct charge followed by "+" must also round-trip
+  const std::vector<std::string> chimeric_inputs = {
+    "PEPTIDE/[Na:z+1]+EMEVK/2",
+    "PEPTIDE/[Na:z+1,H:z+1]+EMEVK/[Cl:z-1]",
+  };
+  for (const auto& input : chimeric_inputs)
+  {
+    PeptidoformIon ion = ProForma::parseIon(input);
+    TEST_EQUAL(ion.is_chimeric, true)
+    TEST_EQUAL(ion.chains.size(), 2)
+    for (WriteMode mode : {WriteMode::LOSSLESS, WriteMode::CANONICAL})
+    {
+      std::string written = ProForma::toString(ion, mode);
+      TEST_STRING_EQUAL(written, input)
+      PeptidoformIon reparsed = ProForma::parseIon(written);
+      TEST_EQUAL(reparsed.is_chimeric, true)
+      TEST_EQUAL(reparsed.chains.size(), ion.chains.size())
+      for (size_t c = 0; c < reparsed.chains.size() && c < ion.chains.size(); ++c)
+      {
+        TEST_EQUAL(reparsed.chains[c].charge.has_value(), ion.chains[c].charge.has_value())
+        if (reparsed.chains[c].charge.has_value() && ion.chains[c].charge.has_value())
+        {
+          TEST_EQUAL(reparsed.chains[c].charge.value().index(), ion.chains[c].charge.value().index())
+        }
+      }
+      TEST_STRING_EQUAL(ProForma::toString(reparsed, mode), input)
+    }
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] getMZ and tryGetMZ add the mass of adduct ions instead of protons)
 {
   const double M = ProForma::getMonoWeight(ProForma::parse("PEPTIDE"));
