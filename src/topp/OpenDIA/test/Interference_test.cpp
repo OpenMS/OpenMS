@@ -235,6 +235,35 @@ namespace
     const auto one = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32, 1);
     const auto four = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32, 4);
     require(one == four, "result independent of thread count");
+
+    // One search for both feature sets equals the two separate calls, for any thread count and with mobility links.
+    {
+      for (std::size_t p = 0; p < np; ++p) precursors[p].im = u(rng) < 0.2 ? 0.0 : 0.8 + 0.1 * u(rng);
+      std::vector<double> rank(windows.size()), own(windows.size());
+      std::vector<std::uint64_t> family(windows.size());
+      for (std::size_t i = 0; i < windows.size(); ++i)
+      {
+        rank[i] = u(rng) < 0.3 ? std::numeric_limits<double>::quiet_NaN() : u(rng);
+        own[i] = u(rng);
+        family[i] = windows[i].precursor / 4;
+      }
+      const InterferenceResolver::ClaimFilter cf{&rank, &own, &family};
+      InterferenceResolver::Statistics s_plain, s_both;
+      const auto plain = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32, 2, &s_plain, 0.05);
+      const auto claim = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32, 2, nullptr, 0.05, &cf);
+      for (int threads : {1, 3})
+      {
+        std::vector<float> claim_both;
+        const auto plain_both = InterferenceResolver::computeWithClaims(precursors, windows, 7.0, 30.0 / 32, threads, &s_both, 0.05, cf, claim_both);
+        require(plain_both == plain && claim_both == claim, "one search gives both feature sets");
+        require(s_both.pairs_tested == s_plain.pairs_tested && s_both.links == s_plain.links && s_both.used_links == s_plain.used_links &&
+                  s_both.windows_with_claimant == s_plain.windows_with_claimant && s_both.entries_scanned == s_plain.entries_scanned,
+                "statistics describe the plain set");
+      }
+      require(s_plain.entries_scanned >= s_plain.entries_accepted && s_plain.entries_accepted >= s_plain.pairs_tested,
+              "scanned >= accepted >= distinct partner windows");
+      require(claim != plain, "the filter changes some features");
+    }
     // Brute force: every pair, without the sweep.
     const double tol = 7e-6;
     for (std::size_t ai = 0; ai < windows.size(); ++ai)
