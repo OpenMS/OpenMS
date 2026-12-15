@@ -3884,6 +3884,39 @@ START_SECTION(([EXTRA] optional peptidoform deduplication preserves modification
     TEST_EQUAL(candidate.peptide.protein_idx, ref.protein_idx)
   }
 
+  // Fill the cap, then insert a better hit and skip a worse suffix from a later partition.
+  {
+    FragmentIndex part;
+    Param limited = p;
+    limited.setValue("scoring:max_candidates_per_spectrum", 2);
+    part.setParameters(limited);
+    part.build(vector<FASTAFile::FASTAEntry>{db.front()});
+    ABORT_IF(part.getPeptides().empty())
+    FragmentIndex::SpectrumMatchesTopN local;
+    vector<FragmentIndex::RankedPeptide> best;
+    const auto append_hit = [&](int charge, int matches)
+    {
+      auto& hit = local.hits_.emplace_back();
+      hit.peptide_idx_ = 0;
+      hit.precursor_charge_ = charge;
+      hit.isotope_error_ = 0;
+      hit.num_matched_ = matches;
+    };
+    append_hit(2, 8);
+    append_hit(3, 7);
+    FragmentIndex::ChunkMerger(part, db, 0).merge(local, best);
+    ABORT_IF(best.size() != 2)
+    local.clear();
+    append_hit(4, 9);
+    append_hit(5, 6);
+    FragmentIndex::ChunkMerger(part, db, 1).merge(local, best);
+    ABORT_IF(best.size() != 2)
+    TEST_EQUAL(best.front().charge, 4)
+    TEST_EQUAL(best.front().peptide.protein_idx, 1)
+    TEST_EQUAL(best.back().charge, 2)
+    TEST_EQUAL(best.back().peptide.protein_idx, 0)
+  }
+
   // Rebuilding with the default restores every occurrence; clear() carries no identity state.
   fi.clear();
   p.setValue("peptide:deduplicate", "false");

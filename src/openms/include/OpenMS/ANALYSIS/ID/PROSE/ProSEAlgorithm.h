@@ -1062,7 +1062,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       uint16_t applied_charge = 0; ///< precursor charge used for this PSM
       uint16_t matched_prefix_ions = 0; ///< number of matched prefix ions (a/b/c)
       uint16_t matched_suffix_ions = 0; ///< number of matched suffix ions (x/y/z)
-      UInt32 index_peptide = 0; ///< the candidate: its index in FragmentIndex::getPeptides() of the searched index (protein mapping)
+      UInt32 index_peptide = 0; ///< Index in getPeptides() only for unpartitioned mapping. A merged hit has a transient shortlist position.
 
       static bool hasBetterScore(const AnnotatedHit_& a, const AnnotatedHit_& b)
       {
@@ -1562,7 +1562,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *                          (fragment:query_spectrum=raw); scoring always uses @p spectra.
      * @param[in] full_db Complete database for chunked searches. Fragment candidates are merged
      *                     across chunks and scored after the last chunk. Null for a single index.
-     * @param[in] route Optional subset to query, including the final visit of each scan.
+     * @pre For protein partitions, pass contiguous slices of full_db in ascending order, starting at
+     *      offset zero. Reuse the same pool_stats across calls. Only the last slice triggers scoring.
+     * @param[in] route Mass partitions instead use the full database at offset zero and mark
+     *                  the last visit of each scan individually. Each scan occurs at most once per call.
      * @param[in] offset Zero-based index of the first protein of @p db in @p full_db.
      */
     void scoreSpectraAgainstIndex_(
