@@ -3149,13 +3149,20 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
     // rescored again, with best_hit_only: the Percolator scores of the first rescoring are gone from the hits that are
     // not the best now, so that they cannot pass for this rescoring's
     perc.rescorePSMs(all, feature_set, "trypsin", 2, 2, score_type, true);
-    Size ids_with_hits = 0, with_svm = 0;
+    Size ids_with_hits = 0;
+    std::map<std::string, Size> with_value;
     for (const PeptideIdentification& id : all)
     {
       ids_with_hits += !id.getHits().empty();
-      for (const PeptideHit& hit : id.getHits()) { with_svm += hit.metaValueExists("MS:1001492"); }
+      for (const PeptideHit& hit : id.getHits())
+      {
+        for (const char* key : {"MS:1001492", "MS:1001491", "MS:1001493", "percolator_score", "percolator_q_value", "percolator_pep"})
+        {
+          with_value[key] += hit.metaValueExists(key);
+        }
+      }
     }
-    TEST_EQUAL(with_svm, ids_with_hits)
+    for (const auto& [key, n] : with_value) { TEST_EQUAL(n, ids_with_hits) }
   }
 
   // ties: a copy of the first hit after it (same features, same new score, different sequence-free identity): the first

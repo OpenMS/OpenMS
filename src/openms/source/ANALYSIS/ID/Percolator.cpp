@@ -3111,10 +3111,9 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
       }
       else
       {
-        // (Percolator values of an earlier rescoring would pass for this one's; callers find the best hit by them)
-        hit.removeMetaValue(index[4]);
-        hit.removeMetaValue(index[5]);
-        hit.removeMetaValue(index[6]);
+        // (Percolator values of an earlier rescoring would pass for this one's; callers find the best hit by them):
+        // percolator_score/_q_value/_pep and MS:1001492/1/3
+        for (size_t k = 1; k <= 6; ++k) { hit.removeMetaValue(index[k]); }
       }
       hit.setScore(new_score(svm, qval, pep));
     }
