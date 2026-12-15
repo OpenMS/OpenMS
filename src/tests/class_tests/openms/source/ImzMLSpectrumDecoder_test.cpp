@@ -925,4 +925,116 @@ START_SECTION([EXTRA] decoder and in-memory load give the same spectrum metadata
 }
 END_SECTION
 
+
+START_SECTION([EXTRA] open rejects m/z and intensity arrays without IMS:1000101 (external data))
+{
+  // spectrum 1 has one peak, spectrum 2 none (external arrays of length 0)
+  MSExperiment exp;
+  exp.addSpectrum(makePixelSpectrum_(1, 1, 100.0, 10.0f));
+  MSSpectrum no_peaks = makePixelSpectrum_(2, 1, 100.0, 10.0f);
+  no_peaks.clear(false);
+  exp.addSpectrum(no_peaks);
+  std::string stored;
+  NEW_TMP_FILE_EXT(stored, ".imzML");
+  ImzMLFile().store(stored, exp);
+  std::ifstream in(stored.c_str());
+  const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+  // spectrum 1 with both arrays inline: the term IMS:1000101 is removed from both referenceable parameter groups
+  // and the values go into <binary> (100.0 as little-endian 64-bit float, 10.0 as little-endian 32-bit float)
+  std::string inline_text = content;
+  const std::string external = "<cvParam cvRef=\"IMS\" accession=\"IMS:1000101\" name=\"external data\" value=\"true\"/>";
+  for (int k = 0; k < 2; ++k)
+  {
+    const std::string::size_type at = inline_text.find(external);
+    TEST_NOT_EQUAL(at, std::string::npos)
+    inline_text.erase(at, external.size());
+  }
+  // the same without inline values: the arrays keep their .ibd offset and length and an empty <binary/>
+  const std::string not_external_text = inline_text;
+  for (const std::string b64 : {"AAAAAAAAWUA=", "AAAgQQ=="})
+  {
+    const std::string::size_type at = inline_text.find("<binary/>");
+    TEST_NOT_EQUAL(at, std::string::npos)
+    inline_text.replace(at, 9, "<binary>" + b64 + "</binary>");
+  }
+  // spectrum 2 without any data array
+  std::string no_arrays_text = content;
+  const std::string::size_type start = no_arrays_text.find("<binaryDataArrayList", no_arrays_text.find("id=\"spectrum=2\""));
+  const std::string list_end = "</binaryDataArrayList>";
+  no_arrays_text.erase(start, no_arrays_text.find(list_end, start) + list_end.size() - start);
+
+  std::string inline_path;
+  NEW_TMP_FILE_EXT(inline_path, ".imzML");
+  std::string no_arrays_path;
+  NEW_TMP_FILE_EXT(no_arrays_path, ".imzML");
+  std::string not_external_path;
+  NEW_TMP_FILE_EXT(not_external_path, ".imzML");
+  for (const auto& [path, text] : {std::make_pair(inline_path, inline_text), std::make_pair(no_arrays_path, no_arrays_text),
+                                   std::make_pair(not_external_path, not_external_text)})
+  {
+    std::ofstream(path.c_str(), std::ios::trunc) << text;
+    std::ifstream ibd_in(ibdPathFor_(stored).c_str(), std::ios::binary);
+    std::ofstream(ibdPathFor_(path).c_str(), std::ios::binary | std::ios::trunc) << ibd_in.rdbuf();
+  }
+
+  // the error comes at open, also with a metadata-only option
+  auto message = [](const std::string& path)
+  {
+    return "imzML spectrum 'spectrum=1' at pixel (1,1,1) has an m/z array without IMS:1000101 (external data); "
+           "imzML requires the m/z and intensity arrays in the .ibd in: " + path;
+  };
+  PeakFileOptions metadata_only;
+  metadata_only.setMetadataOnly(true);
+  for (const std::string& path : {inline_path, not_external_path})
+  {
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, ImzMLSpectrumDecoder::open(path, PeakFileOptions()), message(path))
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, ImzMLSpectrumDecoder::open(path, metadata_only), message(path))
+  }
+
+  // a spectrum with external arrays of length 0, or without any data array, decodes without peaks
+  for (const std::string& path : {stored, no_arrays_path})
+  {
+    const ImzMLSpectrumDecoder decoder = ImzMLSpectrumDecoder::open(path, PeakFileOptions());
+    TEST_EQUAL(decoder.size(), 2)
+    TEST_EQUAL(decodeOne_(decoder, 0).size(), 1)
+    TEST_EQUAL(decodeOne_(decoder, 1).size(), 0)
+  }
+
+  for (const std::string& path : {stored, inline_path, no_arrays_path, not_external_path})
+  {
+    remove(ibdPathFor_(path).c_str());
+  }
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] a userParam filtered_by_load_option in the file does not mark a spectrum)
+{
+  MSExperiment exp;
+  exp.addSpectrum(makePixelSpectrum_(1, 1, 100.0, 10.0f));
+  exp.addSpectrum(makePixelSpectrum_(2, 1, 101.0, 20.0f));
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, exp);
+  {
+    std::ifstream in(tmp_imzml.c_str());
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const std::string::size_type at = content.find("<scanList"); // in spectrum 1
+    TEST_NOT_EQUAL(at, std::string::npos)
+    content.insert(at, "<userParam name=\"filtered_by_load_option\" value=\"true\"/>\n");
+    std::ofstream(tmp_imzml.c_str(), std::ios::trunc) << content;
+  }
+
+  const ImzMLSpectrumDecoder decoder = ImzMLSpectrumDecoder::open(tmp_imzml, PeakFileOptions());
+  TEST_FALSE(decoder.getSpectrumMetadata(0).metaValueExists("filtered_by_load_option"))
+  const MSSpectrum first = decodeOne_(decoder, 0);
+  TEST_FALSE(first.metaValueExists("filtered_by_load_option"))
+  TEST_EQUAL(first.size(), 1)
+
+  remove(ibdPathFor_(tmp_imzml).c_str());
+}
+END_SECTION
+
 END_TEST

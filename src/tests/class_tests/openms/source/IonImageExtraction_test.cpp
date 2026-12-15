@@ -15,7 +15,9 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
+#include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 
+#include <cmath>
 #include <limits>
 #include <vector>
 
@@ -145,6 +147,31 @@ START_SECTION((IonImageStack extractIonImages(const IMSImagingExperiment& experi
   for (Size i = 0; i < expected.size(); ++i) TEST_REAL_SIMILAR(stack.getData()[i], expected[i])
   const vector<bool> mask {true, false, false, false, true, false};
   for (Size i = 0; i < mask.size(); ++i) TEST_EQUAL(stack.getMask()[i], mask[i])
+}
+END_SECTION
+
+START_SECTION((a window that bounds the ion mobility))
+{
+  // one pixel: m/z 100, 100, 200 with intensities 1, 2, 4 and mobility 0.8, 1.2, 1.0 (1/K0)
+  MSSpectrum s = makeSpec({{100.0, 1.0}, {100.0, 2.0}, {200.0, 4.0}});
+  s.getFloatDataArrays().resize(1);
+  s.getFloatDataArrays()[0].assign({0.8f, 1.2f, 1.0f});
+  IMDataArrayUtils::setIMUnit(s.getFloatDataArrays()[0], DriftTimeUnit::VSSC);
+  MSExperiment one;
+  one.addSpectrum(s);
+  const vector<MSImagingGeometry::Pixel> pixel {{0, 0, SpectrumIndex(0)}};
+  const MSImagingExperiment im_exp(std::move(one), MSImagingGeometry::fromPixels(pixel, PixelSize {}));
+  // unbounded, bounded, and m/z 99 to 201 split at the stored mobility 1.0: the upper half starts at the next double
+  const double inf = numeric_limits<double>::infinity();
+  const double m = 1.0f;
+  const vector<PeakWindow> windows {{99.0, 101.0}, {99.0, 101.0, 0.7, 0.9}, {99.0, 201.0, -inf, m}, {99.0, 201.0, std::nextafter(m, inf), inf}};
+  const vector<double> expected {3.0, 1.0, 5.0, 2.0};
+  const IonImageStack stack = extractIonImages(im_exp, windows);
+  for (Size j = 0; j < windows.size(); ++j)
+  {
+    TEST_REAL_SIMILAR(stack.image(j).getIntensity(0, 0), expected[j])
+    TEST_REAL_SIMILAR(extractIonImage(im_exp, windows[j]).getIntensity(0, 0), expected[j])
+  }
 }
 END_SECTION
 

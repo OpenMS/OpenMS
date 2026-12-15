@@ -11,6 +11,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
+#include <utility>
 #include <vector>
 
 namespace OpenMS
@@ -18,19 +19,19 @@ namespace OpenMS
   namespace
   {
     /**
-      Fills the values and the mask of a block of the experiment's raster: turns the optional
-      region into spectrum indices and flat cell numbers y * width + x, sets the mask at those
-      cells, and sums the windows into @p values.
+      Fills the values and the mask of a block of the experiment's raster: takes the spectra of a
+      region (from getSpectrumIndices()) or, without them, of every pixel, turns them into flat cell
+      numbers y * width + x, sets the mask at those cells, and sums the windows into @p values.
     */
-    void fill(const IMSImagingExperiment& experiment, const MSImagingRegion* region, std::span<const PeakWindow> windows,
+    void fill(const IMSImagingExperiment& experiment, std::vector<SpectrumIndex>* region_spectra, std::span<const PeakWindow> windows,
               std::span<double> values, bool* mask)
     {
       const MSImagingGeometry& geometry = experiment.getGeometry();
       std::vector<SpectrumIndex> spectra;
       std::vector<Size> rows;
-      if (region != nullptr)
+      if (region_spectra != nullptr)
       {
-        spectra = experiment.getSpectrumIndices(*region); // checks the stamp and the geometry indices
+        spectra = std::move(*region_spectra);
         rows.reserve(spectra.size());
         for (const SpectrumIndex k : spectra)
         {
@@ -70,9 +71,10 @@ namespace OpenMS
 
   IonImage extractIonImage(const IMSImagingExperiment& experiment, const MSImagingRegion& region, PeakWindow window)
   {
+    std::vector<SpectrumIndex> spectra = experiment.getSpectrumIndices(region); // checks the stamp before the image is allocated
     const MSImagingGeometry& geometry = experiment.getGeometry();
     IonImageStack stack(geometry.getWidth(), geometry.getHeight(), {window});
-    fill(experiment, &region, stack.block_->windows, stack.block_->values, stack.block_->mask.get());
+    fill(experiment, &spectra, stack.block_->windows, stack.block_->values, stack.block_->mask.get());
     return stack.image(0);
   }
 
@@ -86,9 +88,10 @@ namespace OpenMS
 
   IonImageStack extractIonImages(const IMSImagingExperiment& experiment, const MSImagingRegion& region, std::span<const PeakWindow> windows)
   {
+    std::vector<SpectrumIndex> spectra = experiment.getSpectrumIndices(region); // checks the stamp before the stack is allocated
     const MSImagingGeometry& geometry = experiment.getGeometry();
     IonImageStack stack(geometry.getWidth(), geometry.getHeight(), std::vector<PeakWindow>(windows.begin(), windows.end()));
-    fill(experiment, &region, stack.block_->windows, stack.block_->values, stack.block_->mask.get());
+    fill(experiment, &spectra, stack.block_->windows, stack.block_->values, stack.block_->mask.get());
     return stack;
   }
 } // namespace OpenMS

@@ -275,6 +275,7 @@ public:
       Imaging data is always loaded into an MSImagingExperiment.
       Supported here are imzML (via ImzMLFile) and Bruker
       timsTOF MALDI imaging .d folders and .d.zip archives (via BrukerTimsImagingFile, OpenMS built with WITH_OPENTIMS).
+      For imzML, ImzMLFile::load() describes the sort option of the options of this handler.
 
       @param[in] filename The file name of the file to load.
       @param[out] exp The imaging experiment to load the data into; replaced (not appended).
@@ -297,6 +298,7 @@ public:
       PeakFileOptions for imzML. The spectra stay on disc and are read through cursors; see
       OnDiscMSImagingExperiment. To load a file into memory, use loadImagingExperiment().
       Bruker timsTOF imaging data cannot be opened on disc yet.
+      For imzML, ImzMLImagingReader describes the sort option of the options of this handler.
       This header only declares OnDiscMSImagingExperiment: a caller includes
       @c OpenMS/IMAGING/OnDiscMSImagingExperiment.h to call this function.
 
@@ -305,7 +307,8 @@ public:
 
       @exception Exception::InvalidFileType is thrown if the type is not imzML
       @exception Exception::FileNotFound is thrown if the file or its @c .ibd cannot be opened
-      @exception Exception::ParseError is thrown if an error occurs during parsing
+      @exception Exception::ParseError is thrown if an error occurs during parsing, or if an m/z or intensity array
+                 lacks @c IMS:1000101 "external data"
     */
     OnDiscMSImagingExperiment openImagingExperiment(const std::string& filename) const;
 

@@ -210,6 +210,30 @@ START_SECTION((explicit ImzMLImagingReader(const std::string& path, const PeakFi
     TEST_EQUAL(s.empty(), false)
     TEST_TRUE(s == original.getSpectrum(SpectrumIndex(i)))
   }
+
+  // an m/z or intensity array without IMS:1000101 (external data) is rejected, also with a metadata-only option: a copy of
+  // the fixture without the term in its two referenceable parameter groups; the arrays keep their .ibd offset and length
+  std::string not_external;
+  NEW_TMP_FILE_EXT(not_external, ".imzML")
+  {
+    std::ifstream src(fixture_path.c_str(), std::ios::binary);
+    std::string xml((std::istreambuf_iterator<char>(src)), std::istreambuf_iterator<char>());
+    const std::string external = "<cvParam cvRef=\"IMS\" accession=\"IMS:1000101\" name=\"external data\" value=\"true\"/>";
+    for (int k = 0; k < 2; ++k)
+    {
+      const Size pos = xml.find(external);
+      TEST_NOT_EQUAL(pos, std::string::npos)
+      xml.erase(pos, external.size());
+    }
+    std::ofstream dst(not_external.c_str(), std::ios::binary);
+    dst << xml;
+  }
+  const std::string message = "imzML spectrum 'spectrum=1' at pixel (1,1,1) has an m/z array without IMS:1000101 (external data); "
+                              "imzML requires the m/z and intensity arrays in the .ibd in: " + not_external;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, (ImzMLImagingReader {not_external, PeakFileOptions(), ibdPathFor_(fixture_path)}),
+                              message)
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, (ImzMLImagingReader {not_external, metadata_only, ibdPathFor_(fixture_path)}),
+                              message)
 }
 END_SECTION
 

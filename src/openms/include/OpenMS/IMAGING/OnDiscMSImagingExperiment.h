@@ -32,6 +32,10 @@ namespace Internal
   MSImagingGeometry::fromCoordinates() from the coordinate records and the pixel size that the
   reader reports. Spectra, settings and window sums are taken from the reader.
 
+  Ion images and window sums need every spectrum sorted by m/z (see MSImagingExperiment). The
+  experiment returns the spectra as the reader decodes them: ImzMLImagingReader sorts them unless
+  its options switch this off (PeakFileOptions::setSortSpectraByMZ(false)).
+
   The class is immutable: copies share the reader and the geometry, and getGeometry() returns
   the same object for the lifetime of the experiment and its copies. Several threads may use one
   experiment at once, each with its own cursor. A cursor holds a share of the reader, so it stays

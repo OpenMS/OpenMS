@@ -199,6 +199,8 @@ public:
       // index-only load of ImzMLSpectrumDecoder (stable-index rule): with the filters off in the
       // handler's options, every spectrum is parsed. A filtered one is delivered without peaks and
       // data arrays, with its other metadata, and nothing is read from the .ibd for it.
+      // The key marks a spectrum that this load emptied: a spectrum userParam of that name in the file is removed.
+      s.removeMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION);
       const bool filtered = handler_.keep_filtered_options_ != nullptr
                             && ImzMLSpectrumRules::isFiltered(*handler_.keep_filtered_options_, s);
       if (filtered)
@@ -212,7 +214,7 @@ public:
       if (ims->y > handler_.meta_.max_count_y) handler_.meta_.max_count_y = ims->y;
       if (ims->z > handler_.meta_.max_count_z) handler_.meta_.max_count_z = ims->z;
 
-      // Decode binary arrays from .ibd when either array is external; keep inline arrays from MzMLHandler.
+      // Decode binary arrays from .ibd when either array is external (onEndElement rejects an m/z or intensity array without IMS:1000101).
       if (!filtered && handler_.ibd_ && handler_.decode_ibd_ && (ims->mz_meta.is_ext || ims->int_meta.is_ext))
       {
         std::vector<double> mz_vec;
@@ -539,6 +541,16 @@ void ImzMLHandler::onEndElement(const char16_t* qname)
 
   if (tag == "binaryDataArray" && in_spectrum_)
   {
+    // imzML stores the m/z and intensity arrays in the .ibd (IMS:1000101 external data). An m/z or intensity
+    // array without that term is rejected, whatever its <binary> holds, also in a spectrum that the options filter.
+    if ((cur_array_.is_mz || cur_array_.is_int) && !cur_array_.is_ext)
+    {
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, HTTPInputSource::redactURL(file_),
+        "imzML spectrum '" + spec_.getNativeID() + "' at pixel (" + StringConversions::toString(cur_x_) + ","
+        + StringConversions::toString(cur_y_) + "," + StringConversions::toString(cur_z_) + ") has an "
+        + (cur_array_.is_mz ? "m/z" : "intensity") + " array without IMS:1000101 (external data); imzML requires the m/z "
+        "and intensity arrays in the .ibd");
+    }
     if      (cur_array_.is_mz)  cur_mz_meta_  = cur_array_;
     else if (cur_array_.is_int) cur_int_meta_ = cur_array_;
     // Auxiliary external array (ion mobility, SNR, …). MzMLHandler creates a

@@ -60,7 +60,8 @@ namespace Internal
 
       @p PeakFileOptions spectrum/peak filters (MS level, RT, precursor m/z,
       m/z and intensity ranges, metadata-only, sort-by-m/z) are applied to a
-      temporary copy before export.
+      temporary copy before export. A spectrum that carries the MetaValue
+      @p filtered_by_load_option is not written.
 
       Spectra sharing a pixel coordinate are written out as-is with a warning, matching
       what the reader accepts for the same dataset (readers map only the first spectrum
@@ -71,7 +72,7 @@ namespace Internal
       @param[in] options    Peak file options (filtering, sort, binary precision).
       @param[in] logger     Progress logger for status output.
 
-      @throws Exception::MissingInformation if @p exp has no spectra or lacks coordinate_x/y on any spectrum.
+      @throws Exception::MissingInformation if no spectrum is left to write or a spectrum lacks coordinate_x/y.
       @throws Exception::InvalidValue if pixel coordinates are invalid.
       @throws Exception::InvalidParameter if continuous export is requested but spectra are incompatible.
       @throws Exception::UnableToCreateFile if output files cannot be written.
@@ -86,8 +87,8 @@ namespace Internal
       @brief Apply the @p PeakFileOptions spectrum and peak filters of store() to @p exp.
 
       These are the filters that store() applies to its copy (MS level, RT, precursor m/z,
-      m/z and intensity ranges, metadata-only, sort-by-m/z). A second application does not
-      change @p exp.
+      m/z and intensity ranges, metadata-only, sort-by-m/z). It also removes every spectrum that
+      carries @p filtered_by_load_option. A second application does not change @p exp.
 
       @param[in,out] exp     Experiment to filter in place.
       @param[in] options     Peak file options (filtering, sort).

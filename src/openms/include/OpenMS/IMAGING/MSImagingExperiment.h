@@ -38,6 +38,12 @@ namespace Internal
   documented way around the checks; after a change through it, validate() checks
   the experiment.
 
+  Ion images and sumWindows() need every spectrum sorted by m/z; an unsorted spectrum gives wrong
+  sums without an error. setSpectrum() and transformSpectra() store each spectrum sorted. The
+  constructors from an MSExperiment, operator=(MSExperiment), setMSExperiment(), fromExperiment()
+  and edits through getMSExperiment() keep the peak order they are given: sort each spectrum with
+  MSSpectrum::sortByPosition() first.
+
   A 3D / serial-section experiment is modeled as a collection of
   MSImagingExperiment objects, one per section.
 
@@ -75,7 +81,9 @@ public:
     The geometry is built with MSImagingGeometry::fromCoordinates() from getCoordinates(); the
     pixel size from the meta values @p imzml:pixel_size_x, @p imzml:pixel_size_y and
     @p imzml:pixel_size_unit of @p exp, and unknown without them. An experiment without
-    coordinate keys has an empty 0 x 0 geometry.
+    coordinate keys has an empty 0 x 0 geometry. The peaks keep their order; extraction needs them
+    sorted by m/z (see the class description), for example with @p exp.sortSpectra(true), which may
+    reorder the spectra by retention time before the geometry is built from their keys.
     @param[in] exp MSExperiment to take ownership of (moved in).
     @throws Exception::InvalidValue if MSImagingGeometry::fromCoordinates() rejects the coordinates, or a
             coordinate key of a spectrum is outside the range of Int.
@@ -93,6 +101,8 @@ public:
     Both arguments are consumed also when the constructor throws: objects the caller
     passed with std::move are left moved-from.
 
+    The peaks keep their order; extraction needs them sorted by m/z (see the class description).
+
     @param[in] exp      MSExperiment to take ownership of (moved in).
     @param[in] geometry Geometry of @p exp (moved in).
     @throws Exception::InvalidValue if a spectrum index of @p geometry is not below the number of spectra of @p exp.
@@ -101,6 +111,8 @@ public:
 
   /**
     @brief Replaces the owned MSExperiment and rebuilds the geometry from its coordinate keys, as the constructor from an MSExperiment does.
+
+    The peaks keep their order; extraction needs them sorted by m/z (see the class description).
     @param[in] exp MSExperiment to take ownership of (moved in).
     @return Reference to *this.
     @throws Exception::InvalidValue if MSImagingGeometry::fromCoordinates() rejects the coordinates, or a
@@ -116,7 +128,8 @@ public:
     are wrong until validate() passes. Removing or inserting spectra before others shifts the pairing
     as a reorder does, and removing spectra can leave a geometry index at or above the number of
     spectra (appending spectra does neither). validate() checks both; it detects a reorder only for spectra
-    that carry a coordinate record. Any change invalidates open cursors.
+    that carry a coordinate record. Any change invalidates open cursors. Spectra edited through it
+    must stay sorted by m/z (see the class description); validate() does not check this.
     @return Reference to the owned experiment.
   */
   MSExperiment& getMSExperiment();
@@ -127,6 +140,8 @@ public:
 
   /**
     @brief Replaces the owned MSExperiment and keeps the geometry.
+
+    The peaks keep their order; extraction needs them sorted by m/z (see the class description).
     @param[in] exp New experiment (moved in).
     @throws Exception::InvalidValue if a spectrum index of the geometry is not below the number of spectra of @p exp; *this is unchanged then.
   */
@@ -165,12 +180,16 @@ public:
   /**
     @brief Changes spectra in place: calls @p fn(SpectrumIndex, MSSpectrum&) once per listed index, in list order.
 
-    Every listed index is checked before the first call, so nothing is changed when one is out of
-    range. If @p fn throws, the spectra already processed stay changed. The number and order of
-    spectra cannot change. Invalidates open cursors.
+    After each call the spectrum is sorted by m/z with MSSpectrum::sortByPosition(), which keeps its
+    data arrays aligned with the peaks. Every listed index is checked before the first call, so nothing
+    is changed when one is out of range. If @p fn or the sort throws for a spectrum, the spectra listed
+    before it stay changed and sorted, that spectrum keeps what @p fn did to it (unsorted if the sort
+    threw), and the spectra listed after it are unchanged. The number and order of spectra cannot change.
+    Invalidates open cursors.
     @param[in] indices The spectra to change.
     @param[in] fn      Called as fn(SpectrumIndex, MSSpectrum&).
     @throws Exception::IndexOverflow if a listed index is not below getNrSpectra().
+    @throws Exception::Precondition if @p fn leaves a spectrum unsorted with a non-empty data array of another length than its peaks.
   */
   template <typename Fn>
   void transformSpectra(std::span<const SpectrumIndex> indices, Fn&& fn)
@@ -186,28 +205,39 @@ public:
     for (const SpectrumIndex k : indices)
     {
       fn(k, experiment_[k.value()]);
+      experiment_[k.value()].sortByPosition();
     }
   }
 
   /**
     @brief Replaces the spectrum acquired at a raster cell, and writes the cell's file coordinates onto it.
+
+    The spectrum is stored sorted by m/z (MSSpectrum::sortByPosition(), data arrays kept aligned).
     @param[in] pixel    Raster cell.
     @param[in] spectrum The new spectrum (moved in).
     @throws Exception::IndexOverflow if @p pixel is outside the raster.
     @throws Exception::InvalidValue if the cell has no pixel, or if its geometry index is not below getNrSpectra().
+    @throws Exception::Precondition if @p spectrum is unsorted and has a non-empty data array of another length than its peaks;
+            *this is unchanged then.
   */
   void setSpectrum(PixelCoord pixel, MSSpectrum spectrum);
 
   /**
     @brief Replaces spectrum @p k, and writes its pixel's file coordinates onto it if it has a pixel.
+
+    The spectrum is stored sorted by m/z (MSSpectrum::sortByPosition(), data arrays kept aligned).
     @param[in] k        Spectrum index.
     @param[in] spectrum The new spectrum (moved in).
     @throws Exception::IndexOverflow if @p k is not below getNrSpectra().
+    @throws Exception::Precondition if @p spectrum is unsorted and has a non-empty data array of another length than its peaks;
+            *this is unchanged then.
   */
   void setSpectrum(SpectrumIndex k, MSSpectrum spectrum);
 
   /**
     @brief Copies the experimental settings and every spectrum of an experiment into memory; the spectrum indices and the geometry are kept.
+
+    The peaks keep the order the source delivers; extraction needs them sorted by m/z (see the class description).
     @param[in] experiment The source.
     @return The copy.
     @throws Exception::InvalidValue if a geometry index is not below the number of spectra.
@@ -220,6 +250,7 @@ public:
     Spectrum @p i of the copy is the source spectrum at entry @p i of
     @p experiment.getSpectrumIndices(@p region). The geometry keeps the source's raster and pixel
     size and the pixels inside the region, so a region stamped on the source applies to the copy.
+    The peaks keep the order the source delivers, as in fromExperiment(const IMSImagingExperiment&).
     @param[in] experiment The source.
     @param[in] region     The region.
     @return The copy.
@@ -230,11 +261,12 @@ public:
 
   /**
     @brief Extracts an ion image by summing peak intensities inside
-           [mz - dm, mz + dm], with dm = mz * tolerance_ppm * 1e-6.
+           [mz - dm, mz + dm], with dm = (tolerance_ppm / 1e6) * mz.
 
     Calls the free function extractIonImage() with PeakWindow::fromPpm(). The spectra must be
-    sorted by m/z. Cells without a pixel are 0.0 and not set in the mask; pixels with a spectrum
-    but no peaks in the window are set in the mask with intensity 0.
+    sorted by m/z; an unsorted spectrum gives a wrong sum without an error. Cells without a pixel
+    are 0.0 and not set in the mask; pixels with a spectrum but no peaks in the window are set in
+    the mask with intensity 0.
 
     @param[in] mz             m/z center of the extraction window (>= 0).
     @param[in] tolerance_ppm  Half-window width in ppm (>= 0).

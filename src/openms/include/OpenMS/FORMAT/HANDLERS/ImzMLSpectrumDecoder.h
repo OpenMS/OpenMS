@@ -50,15 +50,20 @@ namespace Internal
       @brief Parses an imzML file into a decoder.
 
       Opens the @c .ibd and checks its UUID against the XML in every case, also for a
-      metadata-only option; a mismatch is a warning, as for ImzMLFile::load(). An auxiliary
-      array that decode() would skip is reported here, once.
+      metadata-only option; a mismatch is a warning, as for ImzMLFile::load(). For each spectrum
+      that the options do not filter, a warning names every uncompressed auxiliary array whose
+      length is not 0 and differs from the peak count, or whose data type is missing or unsupported;
+      decode() skips such an array. The warning comes once, here, whatever @p arrays a later
+      decode() uses. A compressed auxiliary array gets no warning: decode() throws when @p arrays
+      includes it.
 
       @param[in] imzml_path        Path to the @c .imzML file.
       @param[in] options           Options of the parse; they decide which spectra are filtered.
       @param[in] ibd_path_override Path to the @c .ibd; inferred from @p imzml_path when empty.
       @return The decoder.
       @throws Exception::FileNotFound if the @c .imzML or the @c .ibd cannot be opened.
-      @throws Exception::ParseError if the XML is malformed.
+      @throws Exception::ParseError if the XML is malformed, or if an m/z or intensity array lacks
+              @c IMS:1000101 "external data" (see ImzMLFile), also for a metadata-only option.
     */
     static ImzMLSpectrumDecoder open(const std::string& imzml_path, const PeakFileOptions& options,
                                      const std::string& ibd_path_override = "");

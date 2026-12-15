@@ -41,9 +41,10 @@ namespace OpenMS
 
       Reads each spectrum through @p backend and assigns the sum of window @p j for @p spectra[i] to
       @p out[j * n_rows + rows[i]], with n_rows = out.size() / windows.size(). Intensities are added in
-      ascending m/z order in double precision; the spectra must be sorted by m/z. Rows that are not
-      listed are left untouched. A window with a bounded mobility range selects the peaks whose value
-      in the spectrum's mobility array lies inside it; a spectrum without peaks contributes zero.
+      ascending m/z order in double precision; the spectra must be sorted by m/z, and an unsorted
+      spectrum gives a wrong sum without an error. Rows that are not listed are left untouched. A
+      window with a bounded mobility range selects the peaks whose value in the spectrum's mobility
+      array lies inside it; a spectrum without peaks contributes zero.
       The arguments must have passed checkSumWindowsArguments(); returns at once for no windows.
       When it throws, the contents of @p out are unspecified.
 
