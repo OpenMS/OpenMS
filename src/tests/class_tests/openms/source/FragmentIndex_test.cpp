@@ -5572,6 +5572,28 @@ START_SECTION(([EXTRA] mass routing preserves isotope windows at partition bound
   bins.width = static_cast<float>(peptide.getMZ(1)) / 8;
   bins.compact = bins.scheduled = true;
   index.partition(db, 1, bins);
+  // Check that reversing the option order at read time preserves the chemistry
+  // encoded by every stored bitmask, including both alternatives at the same site.
+  const auto phospho = AASequence::fromString("MPEPTIDES(Phospho)K");
+  const auto tmt = AASequence::fromString("MPEPTIDES(TMT6plex)K");
+  Size phospho_hits = 0, tmt_hits = 0;
+  p.setValue("modifications:variable", vector<string>{"TMT6plex (S)", "Phospho (S)"});
+  for (Size b = 0; b < bins.counts.size(); ++b)
+  {
+    if (!bins.counts[b]) continue;
+    FragmentIndex_test sub;
+    sub.setParameters(p);
+    sub.buildBin(db, bins, b);
+    for (const auto& entry : sub.getPeptides())
+    {
+      const auto seq = sub.reconstructModifiedSequence(entry, db);
+      TEST_TRUE(std::abs(seq.getMZ(1) - entry.precursor_mz_) < 0.001)
+      if (seq == phospho) ++phospho_hits;
+      if (seq == tmt) ++tmt_hits;
+    }
+  }
+  TEST_EQUAL(phospho_hits, 1)
+  TEST_EQUAL(tmt_hits, 1)
   MSSpectrum spectrum;
   TheoreticalSpectrumGenerator gen;
   gen.getSpectrum(spectrum, peptide, 1, 1);
@@ -5586,7 +5608,6 @@ START_SECTION(([EXTRA] mass routing preserves isotope windows at partition bound
   for (Size b : visits)
   {
     FragmentIndex_test sub;
-    p.setValue("modifications:variable", vector<string>{"TMT6plex (S)", "Phospho (S)"});
     sub.setParameters(p);
     sub.buildBin(db, bins, b);
     TEST_TRUE(!sub.hasProteinOccurrences(db))
