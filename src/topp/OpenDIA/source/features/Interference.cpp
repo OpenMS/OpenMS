@@ -114,12 +114,22 @@ namespace OpenMS::OpenDIA
     /// all overlap it in RT, are read from a few nearby megabytes instead of the whole run's window and precursor arrays.
     struct Packed
     {
-      std::array<double, Resolver::BINS + 1> cumulative;  ///< Cumulative summed profile.
-      std::array<double, K> core_area;
-      std::array<double, K> library;                      ///< Library intensities of the window's precursor.
       SortedFragments fragments;                          ///< Fragments of the window's precursor, sorted by m/z.
+      std::array<double, K> library;                      ///< Library intensities of the window's precursor.
+      std::array<double, K> core_area;
       double rt_apex;
+      std::array<double, Resolver::BINS + 1> cumulative;  ///< Cumulative summed profile.
     };
+
+    /// Hint that the claimant data at p (fragments, library, core areas and apex: the first 320 bytes) will be read soon.
+    /// No effect where the compiler offers no prefetch.
+    inline void prefetchClaimant([[maybe_unused]] const Packed* p)
+    {
+#if defined(__GNUC__) || defined(__clang__)
+      const char* c = reinterpret_cast<const char*>(p);
+      for (int line = 0; line < 5; ++line) __builtin_prefetch(c + 64 * line);
+#endif
+    }
 
     struct Claim
     {
@@ -273,12 +283,9 @@ namespace OpenMS::OpenDIA
       {
         throw std::invalid_argument("InterferenceResolver: the claim filter needs rank, own and family sized like the windows.");
       }
-      // A claimant b may claim from a (claim competition).
+      // A claimant b may claim from a (claim competition) when rank[b] > own[a] and family[b] != family[a]; the scan reads
+      // these per index entry (see e_rank, e_family).
       const auto claimant = [&](std::uint32_t b) { return std::isfinite((*claims->rank)[b]); };
-      const auto may_claim = [&](std::uint32_t b, std::uint32_t a)
-      {
-        return (*claims->rank)[b] > (*claims->own)[a] && (*claims->family)[b] != (*claims->family)[a];
-      };
       // Only a filtered set: index the claimants only.
       const bool claimants_only = filtered && !plain;
       for (const auto& w : windows)
@@ -360,7 +367,8 @@ namespace OpenMS::OpenDIA
       // separate arrays so that the scan reads only rt_start, rt_end and the precursor of entries that fail.
       std::vector<std::int64_t> key_bin;
       std::vector<std::uint32_t> key_pos, cursor;
-      std::vector<double> e_rt_start, e_rt_end, e_reach, e_im, e_apex;
+      std::vector<double> e_rt_start, e_rt_end, e_reach, e_im, e_apex, e_rank;
+      std::vector<std::uint64_t> e_family;
       std::vector<std::uint32_t> e_pos, e_precursor;
       std::vector<Packed> packed;
       std::vector<std::int32_t> pid_map(precursors.size(), -1);
@@ -416,6 +424,9 @@ namespace OpenMS::OpenDIA
         e_apex.resize(ne);
         e_pos.resize(ne);
         e_precursor.resize(ne);
+        // The claim filter's rank and family of each entry's window, read in index order instead of by window id.
+        e_rank.resize(filtered ? ne : 0);
+        e_family.resize(filtered ? ne : 0);
         for (std::size_t i = 0; i < ne; ++i)
         {
           const std::uint32_t e = cursor[static_cast<std::size_t>(key_bin[i] - bin_min)]++;
@@ -426,6 +437,11 @@ namespace OpenMS::OpenDIA
           e_apex[e] = b.rt_apex;
           e_pos[e] = key_pos[i];
           e_precursor[e] = b.precursor;
+          if (filtered)
+          {
+            e_rank[e] = (*claims->rank)[order[key_pos[i]]];
+            e_family[e] = (*claims->family)[order[key_pos[i]]];
+          }
         }
         for (std::size_t k = 0; k < n_bins; ++k)
         {
@@ -480,6 +496,9 @@ namespace OpenMS::OpenDIA
             // An entry passes when its window is of another precursor, its peak range overlaps a's and (with mobility)
             // its 1/K0 is within the link width: exactly the window tests of a link.
             const bool test_im = im_link_width > 0.0 && pa.im > 0.0;
+            // Claim filter of a: b claims when rank[b] > own[a] and family[b] != family[a].
+            const double own_a = filtered ? (*claims->own)[ai] : 0.0;
+            const std::uint64_t family_a = filtered ? (*claims->family)[ai] : 0;
             for (std::size_t f = 0; f < K; ++f)
             {
               const double mz = pa.fragment_mz[f];
@@ -503,10 +522,11 @@ namespace OpenMS::OpenDIA
                   ++accepted;
                   seen[q] = 1;
                   seen_window.push_back(q);
+                  prefetchClaimant(&packed[q]);
                   const std::uint32_t lp = local_pid[q];
                   const Candidate cand{e_precursor[e], order[e_pos[e]], std::abs(a.rt_apex - e_apex[e]), q, 1};
                   if (plain) red_plain.add(lp, cand);
-                  if (filtered && e_rt_start[e] >= rt_from_claimants && may_claim(order[e_pos[e]], ai)) red_filtered.add(lp, cand);
+                  if (filtered && e_rt_start[e] >= rt_from_claimants && e_rank[e] > own_a && e_family[e] != family_a) red_filtered.add(lp, cand);
                 }
               }
             }
