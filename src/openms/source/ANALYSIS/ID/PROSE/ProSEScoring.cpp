@@ -944,7 +944,7 @@ namespace OpenMS
       const std::string& progress_label,
       const PeakMap* query_spectra,
       const std::vector<FASTAFile::FASTAEntry>* full_db,
-      Size offset) const
+      Size offset, const ScanRoute_* route) const
   {
     if (pool_stats.size() != annotated_hits.size())
     {
@@ -973,12 +973,13 @@ namespace OpenMS
     // it are still scored (to find an earlier failure); every other spectrum is skipped. (Spectra after the failing one
     // that came earlier in the scoring order may have been scored: the results are discarded with the exception.)
     std::exception_ptr scoring_error;
-    const SignedSize n_spectra = static_cast<SignedSize>(spectra.size());
-    std::atomic<SignedSize> first_failed{n_spectra};
+    const SignedSize n_spectra = static_cast<SignedSize>(route ? route->order.size() : spectra.size());
+    std::atomic<SignedSize> first_failed{static_cast<SignedSize>(spectra.size())};
     // The spectra are scored in the order of their precursor mass (scoringOrder_()): neighbouring iterations then probe
     // the same precursor-window slices of the fragment index, which stay in the caches. Every spectrum is scored on its
     // own and its results go to its scan index: the same results in any order.
-    const std::vector<SignedSize> order = scoringOrder_(spectra, query_spectra);
+    const auto local_order = route ? std::vector<SignedSize>{} : scoringOrder_(spectra, query_spectra);
+    const auto& order = route ? route->order : local_order;
     // While a background read lends threads of this thread, in slices, between which this thread takes them back once
     // the read has ended (see BackgroundSpectra). The slices run over positions in the scoring order.
     const SignedSize slice = readLendsThreads() ? std::max<SignedSize>(1, (n_spectra + 15) / 16) : std::max<SignedSize>(1, n_spectra);
@@ -997,7 +998,7 @@ namespace OpenMS
 #else
     [[maybe_unused]] const int chunk = 1; // (only the OpenMP directive uses it)
 #endif
-#pragma omp parallel for schedule(dynamic, chunk) default(none) shared(annotated_hits, pool_stats, query_spectra, count_spectra, scoring_threads, fi, generators, db, fragment_mass_tolerance_unit_ppm, spectra, open_search_mode, proton_mass_u, effective_fragment_tol, keep, deduplicate_chunks, merger, last_chunk, full_db, scoring_error, first_failed, order, slice_begin, slice_end, chunk)
+#pragma omp parallel for schedule(dynamic, chunk) default(none) shared(annotated_hits, pool_stats, query_spectra, count_spectra, scoring_threads, fi, generators, db, fragment_mass_tolerance_unit_ppm, spectra, open_search_mode, proton_mass_u, effective_fragment_tol, keep, deduplicate_chunks, merger, last_chunk, route, full_db, scoring_error, first_failed, order, slice_begin, slice_end, chunk)
     for (SignedSize position = slice_begin; position < slice_end; ++position)
     {
       const SignedSize scan_index = order[position];
@@ -1029,7 +1030,7 @@ namespace OpenMS
       if (merger)
       {
         merger->merge(top_sms, shortlist);
-        if (!last_chunk) continue;
+        if (route ? !route->final_visit[position] : !last_chunk) continue;
         // Score only after the final query, with the same ion series, tolerances and pool features
         // as a one-index search. Chunked protein mapping is performed against the full FASTA.
         top_sms.clear();

@@ -1530,6 +1530,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         std::vector<ProteinIdentification>& protein_ids,
         PeptideIdentificationList& peptide_ids) const;
 
+    struct ScanRoute_
+    {
+      std::vector<SignedSize> order;
+      std::vector<uint8_t> final_visit;
+    };
+
     /**
      * @brief Score all spectra against one FragmentIndex.
      *
@@ -1555,6 +1561,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *                          (fragment:query_spectrum=raw); scoring always uses @p spectra.
      * @param[in] full_db Complete database for chunked searches. Fragment candidates are merged
      *                     across chunks and scored after the last chunk. Null for a single index.
+     * @param[in] route Optional subset to query, including the final visit of each scan.
      * @param[in] offset Zero-based index of the first protein of @p db in @p full_db.
      */
     void scoreSpectraAgainstIndex_(
@@ -1570,7 +1577,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         const std::string& progress_label,
         const PeakMap* query_spectra = nullptr,
         const std::vector<FASTAFile::FASTAEntry>* full_db = nullptr,
-        Size offset = 0) const;
+        Size offset = 0, const ScanRoute_* route = nullptr) const;
 
     /**
      * @brief The order in which scoreSpectraAgainstIndex_() scores the spectra: the scan indices sorted by the neutral

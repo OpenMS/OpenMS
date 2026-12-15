@@ -309,6 +309,23 @@ namespace OpenMS
     void build(const std::vector<FASTAFile::FASTAEntry>& fasta_entries,
                const std::function<const MSExperiment*(Size)>& searched_spectra);
 
+    /// Temporary, process-local partitions of the closed-search peptide index.
+    struct MassBins
+    {
+      std::string directory;
+      std::vector<Size> counts;
+      float width = 64;
+      Size bin(float mass) const { return static_cast<Size>(std::max(0.0f, mass) / width); }
+      std::string path(Size i) const { return directory + "/peptides-" + std::to_string(i); }
+    };
+
+    /// Generate globally owned peptide variants and spool them by precursor mass.
+    void partition(const std::vector<FASTAFile::FASTAEntry>& db, Size batch, MassBins& bins);
+    /// Return all mass bins intersected by the configured precursor hypotheses.
+    std::vector<Size> routes(const MSSpectrum& spectrum, const MassBins& bins) const;
+    /// Build a fragment index over a single partition with full database coordinates.
+    void buildBin(const std::vector<FASTAFile::FASTAEntry>& db, const MassBins& bins, Size bin);
+
     /** @brief Delete fragment index. Sets is_build=false*/
     void clear();
 
@@ -646,6 +663,11 @@ protected:
      * @param[in] fasta_entries
      */
     void generatePeptides(const std::vector<FASTAFile::FASTAEntry>& fasta_entries);
+    using DigestBatch = std::vector<std::vector<std::pair<size_t, size_t>>>;
+    void enumerate_(const std::vector<FASTAFile::FASTAEntry>& fasta_entries, Size first, Size last, const DigestBatch* owners);
+    void sortGenerated_();
+    void buildImpl_(const std::vector<FASTAFile::FASTAEntry>& db, const std::function<const MSExperiment*(Size)>& spectra,
+                    const MassBins* bins, Size bin);
 
     /**@brief Peptide-mass mode peptide enumeration: emit the mother peptides.
      *
