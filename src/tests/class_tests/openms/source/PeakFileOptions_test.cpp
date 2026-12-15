@@ -308,6 +308,26 @@ START_SECTION((skipChromatograms))
 }
 END_SECTION
 
+START_SECTION((void setSampledNoise(SampledNoise sampled_noise)))
+{
+  PeakFileOptions opts;
+  TEST_EQUAL(opts.getSampledNoise() == PeakFileOptions::SampledNoise::FORMAT_DEFAULT, true)
+  opts.setSampledNoise(PeakFileOptions::SampledNoise::SKIP);
+  TEST_EQUAL(opts.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP, true)
+  PeakFileOptions copy(opts);
+  TEST_EQUAL(copy.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP, true)
+  opts.setSampledNoise(PeakFileOptions::SampledNoise::LOAD);
+  TEST_EQUAL(opts.getSampledNoise() == PeakFileOptions::SampledNoise::LOAD, true)
+  TEST_FALSE(opts.hasFilters())
+}
+END_SECTION
+
+START_SECTION((SampledNoise getSampledNoise() const))
+{
+  NOT_TESTABLE // tested above
+}
+END_SECTION
+
 START_SECTION((hasFilters))
 {
   PeakFileOptions opts;

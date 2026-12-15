@@ -2337,7 +2337,15 @@ Attributes:
     // -----------------------------------------------------------------------
     // PeakFileOptions
     // -----------------------------------------------------------------------
-    nb::class_<OpenMS::PeakFileOptions>(m, "PeakFileOptions", "Options for loading files containing peak data")
+    auto peakfileoptions_class = nb::class_<OpenMS::PeakFileOptions>(m, "PeakFileOptions", "Options for loading files containing peak data");
+
+    nb::enum_<OpenMS::PeakFileOptions::SampledNoise>(peakfileoptions_class, "SampledNoise")
+        .value("FORMAT_DEFAULT", OpenMS::PeakFileOptions::SampledNoise::FORMAT_DEFAULT)
+        .value("LOAD", OpenMS::PeakFileOptions::SampledNoise::LOAD)
+        .value("SKIP", OpenMS::PeakFileOptions::SampledNoise::SKIP)
+        ;
+
+    peakfileoptions_class
         .def(nb::init<>())
         .def(nb::init<const OpenMS::PeakFileOptions &>())
         .def("__copy__", [](const OpenMS::PeakFileOptions& self) { return OpenMS::PeakFileOptions(self); })
@@ -2408,6 +2416,10 @@ Attributes:
         .def("getMaxDataPoolSize", [](const OpenMS::PeakFileOptions& self) { return self.getMaxDataPoolSize(); }, "Returns maximal size of the data pool")
         .def("setMaxDataPoolSize", [](OpenMS::PeakFileOptions& self, size_t size) { return self.setMaxDataPoolSize(size); }, "size"_a, "Sets maximal size of the data pool")
         .def("hasFilters", [](const OpenMS::PeakFileOptions& self) { return self.hasFilters(); })
+        .def("setSampledNoise", [](OpenMS::PeakFileOptions& self, OpenMS::PeakFileOptions::SampledNoise sampled_noise) { self.setSampledNoise(sampled_noise); }, "sampled_noise"_a,
+             "Sets whether the sampled noise of the spectra (the meta values 'sampled noise m/z array', 'sampled noise intensity array' and 'sampled noise baseline array') is loaded: "
+             "FORMAT_DEFAULT (mzML: loaded; Thermo .raw via FileHandler: not read), LOAD or SKIP")
+        .def("getSampledNoise", [](const OpenMS::PeakFileOptions& self) { return self.getSampledNoise(); }, "Returns whether the sampled noise of the spectra is loaded")
         ;
 
 

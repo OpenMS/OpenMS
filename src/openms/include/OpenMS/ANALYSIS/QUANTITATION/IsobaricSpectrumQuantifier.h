@@ -56,9 +56,9 @@ namespace OpenMS
     it as the spectrum meta values "sampled noise m/z array", "sampled noise intensity array" (the noise amplitude) and
     "sampled noise baseline array" (PSI-MS MS:1002743 to MS:1002745). They are in an mzML converted with
     ThermoRawFileParser (option '-N') or FileConverter ('-RawToMzML:include_noise'), and in a .raw file loaded with
-    ThermoRawFile::Options::noise_data. The noise N and the baseline B of a channel are interpolated linearly in this
-    grid at the theoretical reporter m/z (the grid is sampled every few Th: the shift of the observed reporter ion does
-    not matter), and the S/N of a channel with the uncorrected intensity I is (I - B) / N (with @p sn_subtract_baseline;
+    ThermoRawFile::Options::noise_data (or by FileHandler with PeakFileOptions::SampledNoise::LOAD). The noise N and the
+    baseline B of a channel are interpolated linearly in this grid at the theoretical reporter m/z (the grid is sampled
+    every few Th: the shift of the observed reporter ion does not matter), and the S/N of a channel with the uncorrected intensity I is (I - B) / N (with @p sn_subtract_baseline;
     else I / N), at least zero: the baseline-corrected signal height over the noise height, as Thermo defines it. A
     channel without a reporter ion has an S/N of zero (also if the baseline is negative). The isotope correction of the S/N uses the same impurities as that
     of the intensities. They describe how the ions of a label spread over the channels (I = A x), and the S/N divides

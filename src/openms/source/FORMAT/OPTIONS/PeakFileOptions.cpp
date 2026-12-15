@@ -357,4 +357,14 @@ namespace OpenMS
     return skip_chromatograms_;
   }
 
+  void PeakFileOptions::setSampledNoise(SampledNoise sampled_noise)
+  {
+    sampled_noise_ = sampled_noise;
+  }
+
+  PeakFileOptions::SampledNoise PeakFileOptions::getSampledNoise() const
+  {
+    return sampled_noise_;
+  }
+
 } // namespace OpenMS

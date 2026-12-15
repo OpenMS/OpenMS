@@ -38,9 +38,6 @@
 #endif
 #include <OpenMS/FORMAT/MzTabFile.h>
 #include <OpenMS/FORMAT/SVOutStream.h>
-#ifdef WITH_THERMO_RAW
-#include <OpenMS/FORMAT/ThermoRawFile.h>
-#endif
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/ANALYSIS/ID/IDConflictResolverAlgorithm.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
@@ -805,27 +802,10 @@ protected:
   /// Load a spectrum file. mzML and Thermo .raw go through FileHandler; Bruker .d additionally
   /// centroids MS1 along m/z and ion mobility (as in ProteomicsLFQ), since the MS1 spectra are only
   /// used for precursor purity and would otherwise contain one peak per ion mobility scan.
-  /// With @p noise, a Thermo .raw file is read with the noise sampled by the instrument (for the S/N).
+  /// With @p noise, the noise sampled by the instrument is loaded (for the S/N): read from a Thermo .raw
+  /// file, or from the noise arrays of an mzML; without it, it is not loaded.
   void loadSpectra_(const std::string& mz_file, PeakMap& exp, bool noise) const
   {
-#ifdef WITH_THERMO_RAW
-    // FileHandler reads .raw without the noise arrays; the options otherwise as there (Thermo's peak picking)
-    if (noise && FileHandler::getType(mz_file) == FileTypes::RAW)
-    {
-      ThermoRawFile raw;
-      raw.setLogType(log_type_);
-      ThermoRawFile::Options options = raw.getOptions();
-      options.centroid = true;
-      options.checksum = false;
-      options.noise_data = true;
-      raw.setOptions(options);
-      raw.load(mz_file, exp);
-      exp.updateRanges();
-      return;
-    }
-#else
-    (void)noise;
-#endif
 #ifdef WITH_OPENTIMS
     // TSF data (timsTOF without ion mobility) is loaded below, as its spectra have no ion mobility to centroid along
     if (FileHandler::getType(mz_file) == FileTypes::BRUKER_TDF
@@ -841,7 +821,9 @@ protected:
       return;
     }
 #endif
-    FileHandler().loadExperiment(mz_file, exp, {FileTypes::MZML, FileTypes::BRUKER_TDF, FileTypes::RAW}, log_type_);
+    FileHandler f;
+    f.getOptions().setSampledNoise(noise ? PeakFileOptions::SampledNoise::LOAD : PeakFileOptions::SampledNoise::SKIP);
+    f.loadExperiment(mz_file, exp, {FileTypes::MZML, FileTypes::BRUKER_TDF, FileTypes::RAW}, log_type_);
   }
 
   /**
@@ -990,7 +972,7 @@ protected:
     const bool use_sn = getParam_().getValue("quantification:quant_value").toString() == "sn";
     // the per-channel reporter values are only kept on the features if they are written
     const bool keep_reporter_values = !out_tsv.empty() || getFlag_("store_reporter_values");
-    // a .raw file is read with the noise arrays only if the S/N is used or reported
+    // the noise sampled by the instrument is loaded only if the S/N is used or reported
     const bool need_noise = use_sn || keep_reporter_values;
     if (!isotope_correction)
     {
