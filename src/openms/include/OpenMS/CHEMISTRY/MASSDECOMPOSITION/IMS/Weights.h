@@ -90,10 +90,7 @@ public:
 
         @param[in] other Weights to be copied.
       */
-      Weights(const Weights & other) :
-        alphabet_masses_(other.alphabet_masses_),
-        precision_(other.precision_),
-        weights_(other.weights_) {}
+      Weights(const Weights & other) = default;
 
       /**
         Assignment operator.
@@ -158,8 +155,7 @@ public:
       */
       weight_type operator[](size_type i) const
       {
-        checkIndex_(i);
-        return weights_[i];
+        return getWeight(i);
       }
 
       /**

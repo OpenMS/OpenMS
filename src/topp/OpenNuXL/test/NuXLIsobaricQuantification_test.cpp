@@ -62,6 +62,14 @@ namespace
     s.sortByPosition();
   }
 
+  // the noise sampled by the instrument (as a Thermo Orbitrap records it): constant @p noise and @p baseline from 100 to 200 Th
+  void addNoise(MSSpectrum& s, double noise, double baseline, bool with_baseline = true)
+  {
+    s.setMetaValue("sampled noise m/z array", vector<double>{100.0, 200.0});
+    s.setMetaValue("sampled noise intensity array", vector<double>{noise, noise});
+    if (with_baseline) { s.setMetaValue("sampled noise baseline array", vector<double>{baseline, baseline}); }
+  }
+
   PeptideHit hit(double score)
   {
     PeptideHit h;
@@ -105,11 +113,13 @@ START_SECTION((static StringList metaValueNames(const std::string& type)))
 {
   TEST_EQUAL(NuXLIsobaricQuantification::metaValueNames("none").size(), 0)
   const StringList names = NuXLIsobaricQuantification::metaValueNames("tmt6plex");
-  TEST_EQUAL(names.size(), 8)
+  TEST_EQUAL(names.size(), 14)
   TEST_EQUAL(names.front(), "isobaric_intensity_126")
   TEST_EQUAL(names[5], "isobaric_intensity_131")
   TEST_EQUAL(names[6], "isobaric_purity")
-  TEST_EQUAL(names.back(), "isobaric_quant_spectrum")
+  TEST_EQUAL(names[7], "isobaric_quant_spectrum")
+  TEST_EQUAL(names[8], "isobaric_sn_126") // after the columns that were there before the S/N
+  TEST_EQUAL(names.back(), "isobaric_sn_131")
 }
 END_SECTION
 
@@ -141,6 +151,51 @@ START_SECTION((static Quantifications quantify(const MSExperiment& exp, const Se
   ABORT_IF(q.count("scan=3") == 0)
   TEST_REAL_SIMILAR(q.at("scan=3").intensities[5], 1200.0)
   TEST_EQUAL(q.at("scan=3").purity, -1.0) // no precursor: unknown
+  TEST_EQUAL(q2.sn.size(), 0) // no noise sampled by the instrument: no S/N (not zero)
+
+  // the S/N of the reporter ions, from the noise sampled by the instrument: (I - B) / N
+  {
+    MSExperiment noisy = exp;
+    addNoise(noisy[1], 10.0, 50.0);
+    const auto sn = NuXLIsobaricQuantification::quantify(noisy, no_correction);
+    ABORT_IF(sn.count("scan=2") == 0)
+    TEST_EQUAL(sn.at("scan=2").sn.size(), 6)
+    for (Size c = 0; c < 6; ++c)
+    {
+      TEST_REAL_SIMILAR(sn.at("scan=2").sn[c], (100.0 * (c + 1) - 50.0) / 10.0)
+    }
+    TEST_REAL_SIMILAR(sn.at("scan=2").intensities[0], 100.0) // the intensities as without noise
+    TEST_EQUAL(sn.at("scan=3").sn.size(), 0)                  // scan=3 has no noise
+
+    // without baseline subtraction: I / N
+    NuXLIsobaricQuantification::Settings no_baseline = no_correction;
+    no_baseline.sn_subtract_baseline = false;
+    const auto sn_nb = NuXLIsobaricQuantification::quantify(noisy, no_baseline);
+    TEST_REAL_SIMILAR(sn_nb.at("scan=2").sn[0], 10.0)
+    TEST_REAL_SIMILAR(sn_nb.at("scan=2").sn[5], 60.0)
+
+    // no baseline array: no S/N if the baseline is to be subtracted, I / N if not
+    MSExperiment no_baseline_array = exp;
+    addNoise(no_baseline_array[1], 10.0, 0.0, false);
+    TEST_EQUAL(NuXLIsobaricQuantification::quantify(no_baseline_array, no_correction).at("scan=2").sn.size(), 0)
+    TEST_REAL_SIMILAR(NuXLIsobaricQuantification::quantify(no_baseline_array, no_baseline).at("scan=2").sn[5], 60.0)
+
+    // a reporter ion outside the sampled noise (no extrapolation), or zero noise: no S/N
+    MSExperiment outside = exp;
+    outside[1].setMetaValue("sampled noise m/z array", vector<double>{127.0, 200.0});
+    outside[1].setMetaValue("sampled noise intensity array", vector<double>{10.0, 10.0});
+    TEST_EQUAL(NuXLIsobaricQuantification::quantify(outside, no_baseline).at("scan=2").sn.size(), 0)
+    MSExperiment zero = exp;
+    addNoise(zero[1], 0.0, 0.0);
+    TEST_EQUAL(NuXLIsobaricQuantification::quantify(zero, no_correction).at("scan=2").sn.size(), 0)
+
+    // with isotope correction, the S/N is corrected too (and stays positive here)
+    NuXLIsobaricQuantification::Settings with_correction = no_correction;
+    with_correction.isotope_correction = true;
+    const auto sn_corrected = NuXLIsobaricQuantification::quantify(noisy, with_correction).at("scan=2").sn;
+    TEST_EQUAL(sn_corrected.size(), 6)
+    for (double v : sn_corrected) { TEST_EQUAL(v > 0.0, true) }
+  }
 
   // isotope correction (the default): the intensities change, but stay positive
   NuXLIsobaricQuantification::Settings correction = no_correction;
@@ -242,10 +297,16 @@ START_SECTION((static bool useOriginalPeaks(MSExperiment& searched, MSExperiment
   {
     const std::vector<std::string> ids{"scan=1", "scan=2", "scan=3"};
     MSExperiment searched = recalibrated(ids, false);
-    TEST_TRUE(NuXLIsobaricQuantification::useOriginalPeaks(searched, original_run(ids)))
+    MSExperiment original = original_run(ids);
+    addNoise(original[2], 10.0, 0.0); // the recalibrated spectra have no noise (written from a read without it)
+    TEST_TRUE(NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(original)))
+    TEST_TRUE(searched[1].metaValueExists("sampled noise intensity array")) // the original's meta values, the noise included
+    TEST_FALSE(searched[2].metaValueExists("sampled noise intensity array"))
     const auto quant = NuXLIsobaricQuantification::quantify(searched, narrow);
     TEST_REAL_SIMILAR(quant.at("scan=2").intensities[5], 600.0)
     TEST_REAL_SIMILAR(quant.at("scan=3").intensities[5], 1200.0)
+    TEST_EQUAL(quant.at("scan=3").sn.size(), 6) // the S/N from the original's noise
+    TEST_EQUAL(quant.at("scan=2").sn.size(), 0)
   }
 
   // SPS-MS3 written and read back as mzML: the writer renews the native IDs (one has no '=') but not the MS3
@@ -360,6 +421,30 @@ START_SECTION((static Size annotate(PeptideIdentificationList& peptide_ids, cons
   TEST_REAL_SIMILAR(h3.getMetaValue("isobaric_intensity_126"), 0.0)
   TEST_EQUAL(h3.metaValueExists("isobaric_purity"), false) // unknown
   TEST_EQUAL(h3.getMetaValue("isobaric_quant_spectrum"), "scan=6")
+
+  for (const PeptideHit& h : ids[0].getHits()) { TEST_EQUAL(h.metaValueExists("isobaric_sn_126"), false) } // no noise data
+
+  // the S/N, if the spectrum has it
+  {
+    NuXLIsobaricQuantification::Quantifications with_sn = q;
+    with_sn["scan=2"].sn = {10.0, 20.0, 30.0, 40.0, 50.0, 0.0};
+    PeptideIdentificationList sn_ids(1);
+    sn_ids[0].setMetaValue("spectrum_reference", "scan=2");
+    sn_ids[0].setHits({hit(2.0), hit(1.0)});
+    TEST_EQUAL(NuXLIsobaricQuantification::annotate(sn_ids, with_sn, channels), 1)
+    for (const PeptideHit& h : sn_ids[0].getHits())
+    {
+      TEST_REAL_SIMILAR(h.getMetaValue("isobaric_sn_126"), 10.0)
+      TEST_REAL_SIMILAR(h.getMetaValue("isobaric_sn_131"), 0.0)
+      TEST_REAL_SIMILAR(h.getMetaValue("isobaric_intensity_131"), 6.0)
+    }
+    // annotated again without S/N: the earlier S/N is removed
+    TEST_EQUAL(NuXLIsobaricQuantification::annotate(sn_ids, q, channels), 1)
+    for (const PeptideHit& h : sn_ids[0].getHits()) { TEST_EQUAL(h.metaValueExists("isobaric_sn_126"), false) }
+    // S/N of another number of channels
+    with_sn["scan=2"].sn.pop_back();
+    TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::annotate(sn_ids, with_sn, channels))
+  }
 
   // annotating again changes nothing
   TEST_EQUAL(NuXLIsobaricQuantification::annotate(ids, q, channels), 2)

@@ -17,6 +17,7 @@
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
@@ -2974,6 +2975,93 @@ START_SECTION(ProForma::tryGetMZ - PeptidoformIon)
 }
 END_SECTION
 
+START_SECTION([EXTRA] invalid residue error positions in sequence and ambiguous region and range)
+{
+  // an invalid residue is always a one-character token, so the error points at that character
+  // in all three contexts
+  auto errorOf = [](const std::string& input) -> std::pair<ErrorCode, size_t>
+  {
+    try { ProForma::parse(input); }
+    catch (const ProForma::ParseError& e) { return {e.getErrorCode(), e.getPosition()}; }
+    return {ErrorCode::INTERNAL_ERROR, std::string::npos};
+  };
+  auto plain = errorOf("PE*K");
+  TEST_EQUAL(plain.first == ErrorCode::INVALID_AMINO_ACID, true)
+  TEST_EQUAL(plain.second, 2)
+  auto ambiguous = errorOf("(?PE*)K");
+  TEST_EQUAL(ambiguous.first == ErrorCode::INVALID_AMINO_ACID, true)
+  TEST_EQUAL(ambiguous.second, 4)
+  auto range = errorOf("(PE*K)[+1]");
+  TEST_EQUAL(range.first == ErrorCode::INVALID_AMINO_ACID, true)
+  TEST_EQUAL(range.second, 3)
+}
+END_SECTION
+
+START_SECTION([EXTRA] global modification locations with term and suffix)
+{
+  Peptidoform pf = ProForma::parse("<[Oxidation]@M,N-term,C-term:K>PEPMK");
+  const auto* gm = std::get_if<GlobalModification>(&pf.global_mods[0]);
+  TEST_NOT_EQUAL(gm, nullptr)
+  TEST_EQUAL(gm->locations.size(), 3)
+  TEST_EQUAL(gm->locations[0], "M")
+  TEST_EQUAL(gm->locations[1], "N-term")
+  TEST_EQUAL(gm->locations[2], "C-term:K")
+  TEST_STRING_EQUAL(ProForma::toString(pf), "<[Oxidation]@M,N-term,C-term:K>PEPMK")
+}
+END_SECTION
+
+START_SECTION([EXTRA] mass of multi-chain ions with per-chain issues)
+{
+  // chain 1 carries a modification without a resolvable mass: every API reports it with the chain prefix
+  PeptidoformIon bad = ProForma::parseIon("PEPTIDE//PEP[Glycan:Hex]TIDE");
+  auto issues = ProForma::getMassCalculationIssues(bad);
+  TEST_EQUAL(issues.size(), 1)
+  TEST_EQUAL(StringUtils::hasPrefix(issues[0].description, "Chain 1: "), true)
+  std::vector<ConversionIssue> try_issues;
+  TEST_EQUAL(ProForma::tryGetMonoWeight(bad, try_issues).has_value(), false)
+  TEST_EQUAL(try_issues.size(), 1)
+  TEST_STRING_EQUAL(try_issues[0].description, issues[0].description)
+  TEST_EXCEPTION(Exception::InvalidValue, ProForma::getMonoWeight(bad))
+  TEST_EQUAL(ProForma::canCalculateMass(bad), false)
+
+  // a resolvable two-chain ion: the cross-linker is counted once, chain masses add up
+  PeptidoformIon good = ProForma::parseIon("PEPTIDEK[+138.068#XL1]//SEQUENCEK[#XL1]/2");
+  double mass = ProForma::getMonoWeight(good);
+  double expected = AASequence::fromString("PEPTIDEK").getMonoWeight() + AASequence::fromString("SEQUENCEK").getMonoWeight() + 138.068;
+  TEST_REAL_SIMILAR(mass, expected)
+  TEST_REAL_SIMILAR(*ProForma::tryGetMonoWeight(good), mass)
+  TEST_REAL_SIMILAR(ProForma::getMZ(good), (mass + 2 * Constants::PROTON_MASS_U) / 2)
+  TEST_REAL_SIMILAR(*ProForma::tryGetMZ(good), ProForma::getMZ(good))
+
+  // adduct charge state: total charge is the sum of charge times occurrence
+  // (proton adducts, so the expected value is simple; other adducts are covered by the getMZ adduct section below)
+  PeptidoformIon adduct = ProForma::parseIon("PEPTIDE/[H:z+1^2,H:z+1]");
+  double pep = ProForma::getMonoWeight(adduct);
+  TEST_REAL_SIMILAR(ProForma::getMZ(adduct), (pep + 3 * Constants::PROTON_MASS_U) / 3)
+  TEST_REAL_SIMILAR(*ProForma::tryGetMZ(adduct), ProForma::getMZ(adduct))
+}
+END_SECTION
+
+START_SECTION([EXTRA] mass results do not depend on Formula tags registered by an earlier call)
+{
+  // resolving a Formula tag registers it in ModificationsDB, which can change how a nearby mass delta resolves;
+  // repeated calls must give the same mass (the formula is not used elsewhere in this test)
+  Peptidoform pf = ProForma::parse("M[+88.0500]M[Formula:C4H8O2]");
+  double first = ProForma::getMonoWeight(pf);
+  double second = ProForma::getMonoWeight(pf);
+  TEST_EQUAL(first == second, true)
+
+  PeptidoformIon ion = ProForma::parseIon("PEPM[+88.0500]K//PEPM[Formula:C4H8O2]K");
+  double ion_first = ProForma::getMonoWeight(ion);
+  double ion_second = ProForma::getMonoWeight(ion);
+  TEST_EQUAL(ion_first == ion_second, true)
+  double try_first = *ProForma::tryGetMonoWeight(ion);
+  double try_second = *ProForma::tryGetMonoWeight(ion);
+  TEST_EQUAL(try_first == try_second, true)
+  TEST_EQUAL(try_first == ion_first, true)
+}
+END_SECTION
+
 START_SECTION(ProForma::tryGetMonoWeight - efficiency test)
 {
   // Verify that tryGetMonoWeight does single-pass (doesn't throw, returns same result)
@@ -3131,6 +3219,116 @@ START_SECTION(ProForma::generateSpectrum - fails for unsupported cases)
   TEST_EQUAL(ProForma::canGenerateSpectrum(pfi), false)
   auto issues2 = ProForma::getSpectrumGenerationIssues(pfi);
   TEST_EQUAL(issues2.empty(), false)
+}
+END_SECTION
+
+START_SECTION([EXTRA] PeptidoformIon charge state round trip: parse -> toString -> parse)
+{
+  // the writer must produce the grammar form "/" (SIGNEDINT | "[" adductIon {"," adductIon} "]");
+  // a total charge after the adduct list (e.g. "/[Na:z+1]1+") is not valid ProForma and was rejected by parseIon
+  const std::vector<std::string> inputs = {
+    "PEPTIDE/2",
+    "PEPTIDE/-2",
+    "PEPTIDE/[Na:z+1]",
+    "PEPTIDE/[Na:z+1^2]",
+    "PEPTIDE/[Na:z+1,H:z+1]",
+    "PEPTIDE/[Cl:z-1]",
+  };
+  for (const auto& input : inputs)
+  {
+    PeptidoformIon ion = ProForma::parseIon(input);
+    for (WriteMode mode : {WriteMode::LOSSLESS, WriteMode::CANONICAL})
+    {
+      std::string written = ProForma::toString(ion, mode);
+      TEST_STRING_EQUAL(written, input)
+      PeptidoformIon reparsed = ProForma::parseIon(written);
+      TEST_STRING_EQUAL(ProForma::toString(reparsed, mode), input)
+      TEST_EQUAL(reparsed.charge.has_value(), true)
+      TEST_EQUAL(reparsed.charge.value().index(), ion.charge.value().index())
+      if (const auto* adducts = std::get_if<std::vector<AdductIon>>(&reparsed.charge.value()))
+      {
+        const auto& original = std::get<std::vector<AdductIon>>(ion.charge.value());
+        TEST_EQUAL(adducts->size(), original.size())
+        for (size_t i = 0; i < adducts->size() && i < original.size(); ++i)
+        {
+          TEST_STRING_EQUAL((*adducts)[i].formula, original[i].formula)
+          TEST_EQUAL((*adducts)[i].charge, original[i].charge)
+          TEST_EQUAL((*adducts)[i].occurrence.value_or(-1), original[i].occurrence.value_or(-1))
+        }
+      }
+      else
+      {
+        TEST_EQUAL(std::get<int>(reparsed.charge.value()), std::get<int>(ion.charge.value()))
+      }
+    }
+  }
+
+  // chimeric ions carry a charge per chain; an adduct charge followed by "+" must also round-trip
+  const std::vector<std::string> chimeric_inputs = {
+    "PEPTIDE/[Na:z+1]+EMEVK/2",
+    "PEPTIDE/[Na:z+1,H:z+1]+EMEVK/[Cl:z-1]",
+  };
+  for (const auto& input : chimeric_inputs)
+  {
+    PeptidoformIon ion = ProForma::parseIon(input);
+    TEST_EQUAL(ion.is_chimeric, true)
+    TEST_EQUAL(ion.chains.size(), 2)
+    for (WriteMode mode : {WriteMode::LOSSLESS, WriteMode::CANONICAL})
+    {
+      std::string written = ProForma::toString(ion, mode);
+      TEST_STRING_EQUAL(written, input)
+      PeptidoformIon reparsed = ProForma::parseIon(written);
+      TEST_EQUAL(reparsed.is_chimeric, true)
+      TEST_EQUAL(reparsed.chains.size(), ion.chains.size())
+      for (size_t c = 0; c < reparsed.chains.size() && c < ion.chains.size(); ++c)
+      {
+        TEST_EQUAL(reparsed.chains[c].charge.has_value(), ion.chains[c].charge.has_value())
+        if (reparsed.chains[c].charge.has_value() && ion.chains[c].charge.has_value())
+        {
+          TEST_EQUAL(reparsed.chains[c].charge.value().index(), ion.chains[c].charge.value().index())
+        }
+      }
+      TEST_STRING_EQUAL(ProForma::toString(reparsed, mode), input)
+    }
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] getMZ and tryGetMZ add the mass of adduct ions instead of protons)
+{
+  const double M = ProForma::getMonoWeight(ProForma::parse("PEPTIDE"));
+  const double na_ion = EmpiricalFormula("Na").getMonoWeight() - Constants::ELECTRON_MASS_U; // Na+
+  const double k_ion  = EmpiricalFormula("K").getMonoWeight() - Constants::ELECTRON_MASS_U;  // K+
+  const double cl_ion = EmpiricalFormula("Cl").getMonoWeight() + Constants::ELECTRON_MASS_U; // Cl-
+
+  struct Case { const char* input; double expected; };
+  const std::vector<Case> cases = {
+    {"PEPTIDE/[Na:z+1]",       M + na_ion},
+    {"PEPTIDE/[K:z+1]",        M + k_ion},
+    {"PEPTIDE/[Na:z+1^2]",     (M + 2 * na_ion) / 2},
+    {"PEPTIDE/[Na:z+1,H:z+1]", (M + na_ion + Constants::PROTON_MASS_U) / 2},
+    {"PEPTIDE/[Cl:z-1]",       M + cl_ion},
+  };
+  for (const auto& c : cases)
+  {
+    PeptidoformIon ion = ProForma::parseIon(c.input);
+    TEST_REAL_SIMILAR(ProForma::getMZ(ion), c.expected)
+    auto mz = ProForma::tryGetMZ(ion);
+    TEST_EQUAL(mz.has_value(), true)
+    TEST_REAL_SIMILAR(*mz, c.expected)
+  }
+
+  // protonated adduct lists give exactly the m/z of the plain charge
+  TEST_EQUAL(ProForma::getMZ(ProForma::parseIon("PEPTIDE/[H:z+1]")) == ProForma::getMZ(ProForma::parseIon("PEPTIDE/1")), true)
+  TEST_EQUAL(ProForma::getMZ(ProForma::parseIon("PEPTIDE/[H:z+1^2]")) == ProForma::getMZ(ProForma::parseIon("PEPTIDE/2")), true)
+
+  // an adduct formula that cannot be interpreted is an error, not a silent proton
+  PeptidoformIon bad = ProForma::parseIon("PEPTIDE/[Xx:z+1]");
+  TEST_EXCEPTION(Exception::InvalidValue, ProForma::getMZ(bad))
+  std::vector<ConversionIssue> issues;
+  TEST_EQUAL(ProForma::tryGetMZ(bad, issues).has_value(), false)
+  TEST_EQUAL(issues.size(), 1)
+  TEST_EQUAL(!issues.empty() && StringUtils::hasSubstring(issues[0].description, "Xx"), true)
 }
 END_SECTION
 

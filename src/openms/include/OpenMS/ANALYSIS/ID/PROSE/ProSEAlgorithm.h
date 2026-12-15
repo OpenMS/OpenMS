@@ -187,8 +187,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// A caveat of an applied rescoring, as a sentence to show to the user (empty if none): Percolator's
       /// sanity check replaced the learned model by the best single feature (Percolator::usedDefaultDirection())
       std::string warning;
-      /// With 'rescore_reuse:mode' other than per_file: the models that scored the PSMs, as a phrase to show to the user (empty: trained
-      /// on the run itself)
+      /// True if Percolator's sanity check rejected the learned model of the final scoring as a whole, so that the best
+      /// single feature scored the PSMs (Percolator::rejectedLearnedModel(); see @c warning). Not set if only some fold
+      /// models were replaced.
+      bool used_default_direction = false;
+      /// With 'rescore_reuse:mode' other than per_file: the models that scored the PSMs, as a phrase to show to the user (empty:
+      /// Percolator trained on the run itself, or a model of the other files, see @c warning)
       std::string model;
     };
 
@@ -293,9 +297,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *    @c aggregate.protein_ids / @c aggregate.peptide_ids are released
      *    afterwards. In closed search nothing is pooled at all.
      *  - With 'rescore', a file that Percolator cannot rescore on its own
-     *    (e.g. fewer than 100 PSMs) gets the scores of a model trained on the
+     *    (e.g. fewer than 100 PSMs, or its own model fails Percolator's sanity
+     *    check) gets the scores of a model trained on the
      *    files it rescored on their own, or if there are none, all files are
-     *    rescored together (see rescoreFilesTogether_()). Only if that fails, the
+     *    rescored together (see rescoreFilesTogether_()). Only if that fails, a
+     *    file with a rejected model keeps Percolator's single-feature scores,
+     *    the others their search engine scores, and the
      *    runs report different search engines (Percolator / ProSE): the pooled
      *    copies of the runs then all get ProSE's engine, so that
      *    IDMergerAlgorithm merges them (see mergeFileResults() for the
@@ -1016,7 +1023,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *
      * Called for every file but the last whose search succeeded, right after its search, unless the search changes
      * the results of the files later: the rescoring is deferred (rescore_reuse 'joint' or 'static', for the files of
-     * the training), Percolator could not rescore the file on its own (with 'rescore', see rescoreFilesTogether_()), or
+     * the training), Percolator could not rescore the file on its own or rejected the model learned on it (with 'rescore', see rescoreFilesTogether_()), or
      * the database is chunked. (The pooled aggregate is built from copies, after the consumers.) The results lack what the file-path
      * overload sets after the search (SearchParameters::db of the first ProteinIdentification). The consumer runs on a
      * helper thread with two of the OpenMP threads of the searching thread (one if it has fewer than 8), which the search takes
@@ -1080,13 +1087,18 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * repeated peptidoform/charge/isotope hypotheses in later chunks are skipped
      * before add(). The per-chunk candidate cap still determines which distinct
      * hypotheses enter the pool; chunked and unchunked pools can therefore differ.
+     *
+     * The mean, SD and count describe every scored candidate. `best` and
+     * `second_best` only count the candidates that can be reported (those with
+     * fragment:min_matched_ions): a candidate that the minimum drops must not
+     * lend the reported best hit its margin (delta score) or its z-score.
      */
     struct OPENMS_DLLAPI CandidatePoolStats_ // exported: the class test calls zScore() (MSVC links nothing of a nested struct without it)
     {
       double sum = 0.0;         ///< sum of all candidate scores
       double sumsq = 0.0;       ///< sum of squared candidate scores
-      double best = 0.0;        ///< best candidate score (HyperScore is non-negative, so 0 doubles as "none seen")
-      double second_best = 0.0; ///< runner-up candidate score
+      double best = 0.0;        ///< best reportable candidate score (HyperScore is non-negative, so 0 doubles as "none seen")
+      double second_best = 0.0; ///< runner-up reportable candidate score
       Size count = 0;           ///< number of candidates scored
       /// Exact peptide/charge/isotope keys already scored in earlier database chunks.
       /// Empty in non-chunked searches; full keys resolve hash collisions by equality.
@@ -1094,11 +1106,15 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// OpenMP thread number that last scored this spectrum (its hits are freed on that thread: see search())
       int scoring_thread = 0;
 
-      /// Fold one freshly scored candidate into the summary.
-      void add(double score)
+      /// Fold one freshly scored candidate into the summary. A candidate that cannot be reported (@p reportable false:
+      /// fewer than fragment:min_matched_ions) counts in the pool's mean, SD and count, not in best and runner-up.
+      void add(double score, bool reportable = true)
       {
-        if (score > best) { second_best = best; best = score; }
-        else if (score > second_best) { second_best = score; }
+        if (reportable)
+        {
+          if (score > best) { second_best = best; best = score; }
+          else if (score > second_best) { second_best = score; }
+        }
         sum += score;
         sumsq += score * score;
         ++count;
@@ -1660,6 +1676,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     int scoring_max_charge_{2};            ///< Upper fragment charge bound (fragment:max_charge)
     bool mass_accuracy_score_{false};      ///< Resolved scoring:method: mass-accuracy weighted HyperScore
     double mass_error_sd_ppm_{7.0};        ///< Width of the mass-accuracy kernel in ppm (scoring:mass_error_sd)
+    /// fragment:min_matched_ions: the matched fragment ions a scored candidate needs (all ions of the scoring, in the
+    /// peaks left after peak selection, not only the matches of the fragment index; see fragmentIndexParameters_())
+    UInt min_matched_ions_{5};
 
     /// Fragment charges that score a candidate of the given precursor charge; also used by the calibration pass.
     int scoringMaxCharge_(int precursor_charge) const
@@ -2250,6 +2269,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// postProcessHits_()); changes nothing if no spectrum has more.
     static void keepTopHits_(PeptideIdentificationList& peptide_ids, Size n);
 
+    /// Helper: sorts the hits of @p pid by their (new) score and puts Percolator's best hit first among those tied with
+    /// the first: one with Percolator scores, a scored one before one Percolator did not score (SVM score -100, q-value
+    /// and PEP 1, e.g. the loser of target-decoy competition), then the highest SVM score. The indices are those of
+    /// MS:1001492, MS:1001491 and MS:1001493 in the meta registry (looked up once by the caller: that takes a lock).
+    static void bestRescoredHitFirst_(PeptideIdentification& pid, UInt svm_index, UInt q_index, UInt pep_index);
+
     /// Helper: the PSM-level FDR of one search run, the last step of every search path. With
     /// 'rescore' on, rescores the PSMs with Percolator first (rescoreWithPercolator()). Then applies
     /// FDR:PSM to Percolator's q-values, or to target-decoy q-values of the search engine scores
@@ -2285,11 +2310,21 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     static void tdcQValues_(PeptideIdentificationList& peptide_ids, bool plus_one = false);
 
 
+    /// The pre-FDR copy may replace the final PSMs. Retry rejected models only for ordinary per-file
+    /// Percolator, also where 'joint'/'static' fall back to it (chunked or open search): an empty
+    /// PercolatorRescoring::model. Models of a reuse mode and RESET keep their selected scoring procedure; so does a
+    /// file that a reuse mode deliberately trains on itself ('trained on the file (...)', e.g. a 'static' file beyond
+    /// rescore_reuse:max_shift: a model of the other files is what that check keeps it from).
+    bool needsFallbackRescoring_(const PercolatorRescoring& result) const
+    {
+      return !result.applied || (result.used_default_direction && result.model.empty() && !percolator_extra_.exists("algorithm"));
+    }
+
     /**
       @brief The end of a multi-file search with 'rescore' (with pool_rescoring_), for the files with PSMs that Percolator
-      could not rescore on their own (e.g. fewer than 100 PSMs, or no decoy PSM).
+      could not rescore on their own (e.g. fewer than 100 PSMs, or no decoy PSM) or whose individual model failed the sanity check.
 
-      The files that Percolator rescored on their own keep their results. If there are some, a Percolator model is
+      Files for which needsFallbackRescoring_() is false keep their results. If there are some, a Percolator model is
       trained (Percolator::trainPSMs()) on their PSMs before the rescoring (SearchResult::pre_fdr_peptide_ids), at most
       at most 'percolator:max_train_psms' / (the input files) of each (transferQuota_(), transferSample_(): reproducible
       random spectra; a file rescored on its own keeps only these after its rescoring, unless setKeepPreFdrPsms()), and
@@ -2299,11 +2334,14 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       Back in its file, each PSM gets the q-value of target-decoy competition of the file's PSMs on the model's SVM
       score, (D + 1) / T as Percolator's own (tdcQValues_(); FDR per run), on which FDR:PSM filters (and FDR:protein_inference_PSM collects); the runs are
       marked as rescored by Percolator, and @c percolator.warning of each such file says how it was rescored. If that
-      fails (e.g. fewer than 100 PSMs in all), the files keep their search engine scores (see mergeFileResults()). In
+      fails (e.g. fewer than 100 PSMs in all), the files keep their previous scores, including any single-feature fallback (see mergeFileResults()). In
       any case the copies are released (unless setKeepPreFdrPsms()); the proteins of each file stay as the search
-      produced them.
+      produced them. The statistics of a rescored file (updateFinalStats(), its tolerance estimates) are those of its
+      new PSMs, and in an open search so is its modification analysis: anew, with the tolerance and output file of
+      @p mod_analysis_of_file (per file; the file's own analysis, see SearchResult::modification_analysis).
     */
-    void rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files) const;
+    void rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files,
+                               const std::vector<std::pair<double, std::string>>& mod_analysis_of_file) const;
 
     /// Helper: copies of the PSMs of @p peptide_ids whose q-values (main scores) are above @p psm_fdr and at most
     /// FDR:protein_inference_PSM, appended to @p inference_only_psms (nothing if that cutoff is not above @p psm_fdr).
@@ -2319,6 +2357,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
                                const std::vector<ProteinIdentification>& protein_ids,
                                const PeptideIdentificationList& peptide_ids,
                                RunStatistics& stats) const;
+
+    /// Helper: the tolerance estimates of @p stats (prec_err_*, frag_err_*, as collectRunStatistics_()) anew from
+    /// @p peptide_ids, e.g. after rescoreFilesTogether_() replaced a file's PSMs; without enough PSMs, none.
+    void refreshToleranceEstimates_(RunStatistics& stats, const PeptideIdentificationList& peptide_ids) const;
 
     /// The MS2 spectra of a spectrum file, those recorded as profile spectra and those that are not searched
     /// because their precursor charge lies outside of precursor:min_charge..max_charge (FragmentIndex::precursorCharges())

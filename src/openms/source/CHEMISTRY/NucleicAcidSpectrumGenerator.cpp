@@ -8,12 +8,46 @@
 
 #include <OpenMS/CHEMISTRY/NucleicAcidSpectrumGenerator.h>
 #include <OpenMS/CONCEPT/Constants.h>
-#include <OpenMS/CONCEPT/LogStream.h>
+
+#include <algorithm>
+#include <functional>
 
 using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    // function-local statics (not namespace-scope constants) to avoid static initialization order issues with ElementDB
+    double hydrogenMass()
+    {
+      static const double mass = EmpiricalFormula("H").getMonoWeight();
+      return mass;
+    }
+
+    /// mass shift of a phosphorothioate linkage (S replaces O)
+    double thiolMass()
+    {
+      static const double mass = EmpiricalFormula("SO-1").getMonoWeight();
+      return mass;
+    }
+
+    /// Make sure @p spectrum has the charge and ion name meta data arrays
+    void initMetaDataArrays(MSSpectrum& spectrum)
+    {
+      // @TODO: what if arrays already exist, but contain different data?
+      if (spectrum.getIntegerDataArrays().empty())
+      {
+        spectrum.getIntegerDataArrays().resize(1);
+        spectrum.getIntegerDataArrays()[0].setName("Charges");
+      }
+      if (spectrum.getStringDataArrays().empty())
+      {
+        spectrum.getStringDataArrays().resize(1);
+        spectrum.getStringDataArrays()[0].setName(Constants::UserParam::IonNames);
+      }
+    }
+  } // anonymous namespace
 
   NucleicAcidSpectrumGenerator::NucleicAcidSpectrumGenerator() : DefaultParamHandler("NucleicAcidSpectrumGenerator")
   {
@@ -87,15 +121,10 @@ namespace OpenMS
   {
     for (Size i = start; i < fragment_masses.size(); ++i)
     {
-      Peak1D peak(fragment_masses[i] + offset, intensity);
-      spectrum.push_back(peak);
-    }
-    if (add_metainfo_)
-    {
-      for (Size i = start; i < fragment_masses.size(); ++i)
+      spectrum.emplace_back(fragment_masses[i] + offset, intensity);
+      if (add_metainfo_)
       {
-        std::string ion_name = ion_type + StringUtils::toStr(i + 1);
-        spectrum.getStringDataArrays()[0].push_back(ion_name);
+        spectrum.getStringDataArrays()[0].push_back(ion_type + StringUtils::toStr(i + 1));
       }
     }
   }
@@ -120,7 +149,7 @@ namespace OpenMS
         // check if the offset should be thiol or not
         if (oligo[i-1]->getCode().back() == '*')
         {
-          mass += EmpiricalFormula("SO-1").getMonoWeight();
+          mass += thiolMass();
         }
       }
       else // first ribonucleotide
@@ -128,7 +157,7 @@ namespace OpenMS
         mass += initial_offset;
         if (oligo.hasFivePrimeMod())
         {
-          mass += oligo.getFivePrimeMod()->getMonoMass() - EmpiricalFormula("H").getMonoWeight();
+          mass += oligo.getFivePrimeMod()->getMonoMass() - hydrogenMass();
         }
       }
       Peak1D peak(mass, aB_intensity_);
@@ -141,19 +170,15 @@ namespace OpenMS
         spectrum.push_back(peak);
         mass += methyl_mass;
         peak.setMZ(mass);
+        if (add_metainfo_) // name of the first of the two peaks
+        {
+          spectrum.getStringDataArrays()[0].push_back("a" + StringUtils::toStr(i + 1) + "-B");
+        }
       }
       spectrum.push_back(peak);
-    }
-    if (add_metainfo_)
-    {
-      for (Size i = start; i < fragment_masses.size(); ++i)
+      if (add_metainfo_)
       {
-        std::string ion_name = "a" + StringUtils::toStr(i + 1) + "-B";
-        spectrum.getStringDataArrays()[0].push_back(ion_name);
-        if (oligo[i]->isAmbiguous()) // two peaks were added
-        {
-          spectrum.getStringDataArrays()[0].push_back(ion_name);
-        }
+        spectrum.getStringDataArrays()[0].push_back("a" + StringUtils::toStr(i + 1) + "-B");
       }
     }
   }
@@ -161,7 +186,7 @@ namespace OpenMS
 
   MSSpectrum NucleicAcidSpectrumGenerator::getUnchargedSpectrum_(const NASequence& oligo) const
   {
-    static const double H_mass = EmpiricalFormula("H").getMonoWeight();
+    const double H_mass = hydrogenMass();
     // phosphate minus water:
     static const double backbone_mass = EmpiricalFormula("H-1PO2").getMonoWeight();
 
@@ -194,16 +219,14 @@ namespace OpenMS
     vector<double> ribo_masses(oligo.size());
     // Create a vector of doubles to represent the phosorothioate linkage mass shift
     vector<double> thiols(oligo.size(), 0.0);
-    Size index = 0;
-    for (const auto& ribo : oligo)
+    for (Size i = 0; i < oligo.size(); ++i)
     {
-      ribo_masses[index] = ribo.getMonoMass();
+      ribo_masses[i] = oligo[i]->getMonoMass();
       // * at the end means phosphorothioate
-      if (ribo.getCode().back() == '*')
+      if (oligo[i]->getCode().back() == '*')
       {
-        thiols[index] = EmpiricalFormula("SO-1").getMonoWeight();
+        thiols[i] = thiolMass();
       }
-      ++index;
     }
 
     spectrum.getStringDataArrays().resize(1);
@@ -339,12 +362,9 @@ namespace OpenMS
 
   void NucleicAcidSpectrumGenerator::getSpectrum(MSSpectrum& spectrum, const NASequence& oligo, Int min_charge, Int max_charge) const
   {
-    Int sign = 1;
-    if (max_charge < 0 && min_charge < 0) // negative mode
-    {
-      sign = -1;
-    }
-    else if (max_charge * min_charge < 0)
+    Int sign = (max_charge < 0 && min_charge < 0) ? -1 : 1; // negative mode?
+    // compare signs directly: a product of the charges could overflow (zero counts as either sign)
+    if ((max_charge < 0 && min_charge > 0) || (max_charge > 0 && min_charge < 0))
     {
       // Signs don't match - we need to quit and throw error here to avoid messing up for loops below
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "min. and max. charge must both be either positive or negative");
@@ -356,24 +376,14 @@ namespace OpenMS
 
     if (add_metainfo_)
     {
-      // @TODO: what if arrays already exist, but contain different data?
-      if (spectrum.getIntegerDataArrays().empty())
-      {
-        spectrum.getIntegerDataArrays().resize(1);
-        spectrum.getIntegerDataArrays()[0].setName("Charges");
-      }
-      if (spectrum.getStringDataArrays().empty())
-      {
-        spectrum.getStringDataArrays().resize(1);
-        spectrum.getStringDataArrays()[0].setName(Constants::UserParam::IonNames);
-      }
+      initMetaDataArrays(spectrum);
     }
 
     MSSpectrum uncharged_spectrum = getUnchargedSpectrum_(oligo);
 
     for (UInt z = (UInt)abs(min_charge); z <= (UInt)abs(max_charge) && z < (UInt)oligo.size(); ++z)
     {
-      bool add_precursor = ((add_precursor_peaks_ && add_all_precursor_charges_) || (add_precursor_peaks_ && (z == (UInt)abs(max_charge))));
+      bool add_precursor = add_precursor_peaks_ && (add_all_precursor_charges_ || (z == (UInt)abs(max_charge)));
       addChargedSpectrum_(spectrum, uncharged_spectrum, z * sign, add_precursor);
     }
 
@@ -394,11 +404,7 @@ namespace OpenMS
     {
       for (Int charge : charges)
       {
-        MSSpectrum& spectrum = spectra[charge];
-        spectrum.getIntegerDataArrays().resize(1);
-        spectrum.getIntegerDataArrays()[0].setName("Charges");
-        spectrum.getStringDataArrays().resize(1);
-        spectrum.getStringDataArrays()[0].setName(Constants::UserParam::IonNames);
+        initMetaDataArrays(spectra[charge]); // spectra were cleared above, so arrays are empty
       }
     }
 
@@ -421,8 +427,8 @@ namespace OpenMS
       while (charge_it != charges.rend())
       {
         const Int requested_charge = *charge_it;
-        MSSpectrum& spectrum = spectra[*charge_it];
-        for (; charge >= *charge_it; --charge)
+        MSSpectrum& spectrum = spectra[requested_charge];
+        for (; charge >= requested_charge; --charge)
         {
           addChargedSpectrum_(spectrum, uncharged_spectrum, charge, add_all_precursors);
         }
@@ -460,8 +466,8 @@ namespace OpenMS
       while (charge_it != charges.end())
       {
         const Int requested_charge = *charge_it;
-        MSSpectrum& spectrum = spectra[*charge_it];
-        for (; charge <= *charge_it; ++charge)
+        MSSpectrum& spectrum = spectra[requested_charge];
+        for (; charge <= requested_charge; ++charge)
         {
           addChargedSpectrum_(spectrum, uncharged_spectrum, charge, add_all_precursors);
         }
