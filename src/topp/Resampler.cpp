@@ -129,15 +129,17 @@ protected:
         lin_resampler.raster(exp[i]);
       }
     }
-    else if(!exp.spectrumRanges().RangeRT::isEmpty())
+    else if (!exp.spectrumRanges().RangeMZ::isEmpty())
     {
-      // start with even position
-      auto start_pos = floor(exp.spectrumRanges().getMinRT());
+      // one common m/z grid for all spectra, spanning the m/z range of the whole map
+      // (start with even position)
+      const double start_pos = floor(exp.spectrumRanges().getMinMZ());
+      const double end_pos = exp.spectrumRanges().getMaxMZ();
 
       // resample every scan
       for (Size i = 0; i < exp.size(); ++i)
       {
-        lin_resampler.raster_align(exp[i], start_pos, exp.spectrumRanges().getMaxRT());
+        lin_resampler.raster_align(exp[i], start_pos, end_pos);
       }
     }
 
