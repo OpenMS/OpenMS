@@ -62,7 +62,8 @@ public:
       a reference, and the channels are put on the scale of that mean. A channel without a usable median ratio (no
       signal in it or in the reference in most features) is left as it is. Intensities that are zero up to rounding (at
       most 1e-9 times the highest one of the feature, e.g. remainders of the isotope correction) count as zero in the
-      ratios.
+      ratios. The intensity of each normalized feature is set to the sum of its channels, as after the isotope
+      correction.
 
       @param[in] consensus_map The map to normalize.
     */

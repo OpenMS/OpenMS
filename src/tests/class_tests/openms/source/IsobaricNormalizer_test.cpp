@@ -267,7 +267,70 @@ START_SECTION([EXTRA] void normalize(ConsensusMap &consensus_map): every channel
     {
       TEST_REAL_SIMILAR(it_normalized->getIntensity(), it->getIntensity() / factors[it->getMapIndex()])
     }
+    // the intensity of the feature is the sum of its normalized channels (it kept the sum before the normalization)
+    double total = 0;
+    for (const FeatureHandle& handle : cm_normalized[i]) { total += handle.getIntensity(); }
+    TEST_REAL_SIMILAR(cm_normalized[i].getIntensity(), total)
   }
+}
+END_SECTION
+
+START_SECTION([EXTRA] void normalize(ConsensusMap &consensus_map): intensities that are small but not zero up to rounding)
+{
+  // The other side of the threshold of the next section: a reference channel of 1e-6 times the highest intensity of
+  // the feature is signal, not a remainder, and gives ratios (here of about 1e6, which the median picks). All
+  // intensities are also scaled by 1e-12 (the highest ones become about 1e-8): the threshold is relative to the
+  // feature, not absolute. The intensities are compared relatively: they are far below the default absolute tolerance.
+  TOLERANCE_ABSOLUTE(1e-30)
+  const Size ref_map = 0; // channel 114, the default reference of iTRAQ 4-plex
+  ConsensusMap cm_in;
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricNormalizer.consensusXML"), cm_in);
+  for (Size i = 0; i < cm_in.size(); ++i)
+  {
+    ConsensusFeature& cf = cm_in[i];
+    ConsensusFeature::HandleSetType handles = cf.getFeatures();
+    double max_intensity = 0;
+    for (const FeatureHandle& handle : handles) { max_intensity = std::max(max_intensity, double(handle.getIntensity())); }
+    cf.clear();
+    for (FeatureHandle handle : handles)
+    {
+      if (handle.getMapIndex() == ref_map && i % 4 != 0) { handle.setIntensity(max_intensity * 1e-6); }
+      handle.setIntensity(handle.getIntensity() * 1e-12);
+      cf.insert(handle);
+    }
+  }
+  std::map<Size, std::vector<double>> ratios;
+  for (const ConsensusFeature& cf : cm_in)
+  {
+    double ref = 0;
+    for (const FeatureHandle& handle : cf) { if (handle.getMapIndex() == ref_map) { ref = handle.getIntensity(); } }
+    for (const FeatureHandle& handle : cf)
+    {
+      if (ref > 0) { ratios[handle.getMapIndex()].push_back(handle.getIntensity() / ref); }
+      else if (handle.getIntensity() > 0) { ratios[handle.getMapIndex()].push_back(std::numeric_limits<double>::infinity()); }
+    }
+  }
+  std::map<Size, double> factors;
+  Size large_factors = 0;
+  for (auto& [map, values] : ratios)
+  {
+    std::sort(values.begin(), values.end());
+    factors[map] = values[values.size() / 2];
+    if (factors[map] == 0 || std::isinf(factors[map])) { factors[map] = 1.0; }
+    if (factors[map] > 1e3) { ++large_factors; }
+  }
+  TEST_NOT_EQUAL(large_factors, 0) // the small reference intensities made it into the median
+
+  ConsensusMap cm_normalized = cm_in;
+  IsobaricNormalizer(&quant_meth).normalize(cm_normalized);
+  for (Size i = 0; i < cm_in.size(); ++i)
+  {
+    auto it_normalized = cm_normalized[i].begin();
+    for (auto it = cm_in[i].begin(); it != cm_in[i].end(); ++it, ++it_normalized)
+    {
+      TEST_REAL_SIMILAR(it_normalized->getIntensity(), it->getIntensity() / factors[it->getMapIndex()])
+    }
+  }  TOLERANCE_ABSOLUTE(1e-5) // the default
 }
 END_SECTION
 
