@@ -120,10 +120,10 @@ namespace OpenMS
       @p rows[i] is the output row of @p spectra[i]. @p out holds one block per window, of length
       n_rows = out.size() / windows.size(); the value of window @p j for row @p r is at
       out[j * n_rows + r]. Rows that are not listed are left untouched. Intensities are added in
-      ascending m/z order in double precision; the spectra must be sorted by m/z. A bounded mobility
-      range selects the peaks whose value in the spectrum's mobility array lies inside it; a spectrum
-      without peaks contributes zero. Returns at once for an empty window list, after the checks that
-      do not need n_rows.
+      ascending m/z order in double precision; the spectra must be sorted by m/z, and an unsorted
+      spectrum gives a wrong sum without an error. A bounded mobility range selects the peaks whose
+      value in the spectrum's mobility array lies inside it; a spectrum without peaks contributes
+      zero. Returns at once for an empty window list, after the checks that do not need n_rows.
 
       The argument checks run before any read; the checks of the mobility arrays run while the spectra
       are read. Whenever the call throws (a check, a read of the backend, or an override of

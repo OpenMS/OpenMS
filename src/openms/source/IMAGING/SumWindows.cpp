@@ -10,6 +10,7 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/MATH/MathFunctions.h>
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +25,7 @@ namespace OpenMS
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "mz and tolerance_ppm must be finite and non-negative",
                                     "mz=" + StringUtils::toStr(mz) + ", tolerance_ppm=" + StringUtils::toStr(tolerance_ppm));
     }
-    const double dm = mz * tolerance_ppm * 1e-6;
+    const double dm = Math::ppmToMass(tolerance_ppm, mz);
     return PeakWindow {mz - dm, mz + dm, im_lo, im_hi};
   }
 

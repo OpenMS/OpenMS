@@ -208,6 +208,7 @@ void MSImagingExperiment::setSpectrum(PixelCoord pixel, MSSpectrum spectrum)
                                   "Geometry spectrum index is not below the number of spectra " + StringUtils::toStr(experiment_.getNrSpectra()),
                                   StringUtils::toStr(k->value()));
   }
+  spectrum.sortByPosition();
   setCoordinateKeys(spectrum, geometry_->toFile(pixel));
   experiment_[k->value()] = std::move(spectrum);
 }
@@ -219,6 +220,7 @@ void MSImagingExperiment::setSpectrum(SpectrumIndex k, MSSpectrum spectrum)
   {
     throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(k.value()), n);
   }
+  spectrum.sortByPosition();
   if (const std::optional<PixelCoord> pixel = geometry_->getPixelOfSpectrum(k))
   {
     setCoordinateKeys(spectrum, geometry_->toFile(*pixel));

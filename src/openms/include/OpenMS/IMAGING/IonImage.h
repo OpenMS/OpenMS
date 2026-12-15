@@ -77,10 +77,13 @@ namespace OpenMS
     UInt getHeight() const;
 
     /**
-      @brief True if the cell at (@p x, @p y) was acquired.
+      @brief True if the mask entry of (@p x, @p y) is true: for an image from extractIonImage() or extractIonImages(), the
+             cell has a pixel and, for an extraction with a region, lies inside the region; for an image from fromData(), the
+             mask entry passed in.
       @param[in] x Column index.
       @param[in] y Row index.
-      @return false for out-of-bounds coordinates or cells without a spectrum.
+      @return false for out-of-bounds coordinates and for cells whose mask entry is false (no pixel, or outside the region of
+              the extraction).
     */
     bool hasPixel(UInt x, UInt y) const;
 

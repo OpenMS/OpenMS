@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace OpenMS
@@ -28,7 +29,15 @@ namespace OpenMS
   An immutable value: it is built with fromCoordinates() or fromPixels() and has no
   mutator besides copy and move. Coordinates are zero-based. The imaging loaders build
   the geometry with fromCoordinates(), which maps the minimum file coordinate of the
-  lowest z plane to pixel (0, 0). The lookup is a dense raster of width x height cells.
+  lowest z plane to pixel (0, 0).
+
+  The lookup from a cell to its spectrum has two forms with the same results. By default it is a
+  dense table of width x height cells, 8 bytes each, and a lookup is one array access. When the
+  raster has more than 2^24 cells and fewer than 1 cell in 16 holds a pixel (fromCoordinates()
+  counts every unfiltered record of the mapped plane, a second record at an occupied coordinate
+  included), it is a hash map with one entry per pixel, about 40 bytes each with libstdc++, and a
+  lookup computes a hash. The ion images and image stacks extracted with a geometry are dense
+  width x height arrays in both forms.
 
   3D MSI is intentionally not modeled here. Serial-section experiments
   should be handled as a collection of MSImagingExperiment objects (one
@@ -59,8 +68,9 @@ public:
     @param[in] records One record per spectrum that has a coordinate.
     @param[in] options The pixel size to record.
     @return The geometry.
-    @throws Exception::InvalidValue if the records are not in strictly ascending spectrum index, or if the
-            extent of the mapped plane along x or y (maximum - minimum + 1) is not representable as UInt.
+    @throws Exception::InvalidValue if the records are not in strictly ascending spectrum index, if a record has the spectrum
+            index std::numeric_limits<Size>::max(), or if the extent of the mapped plane along x or y (maximum - minimum + 1)
+            is not representable as UInt.
   */
   static MSImagingGeometry fromCoordinates(std::span<const CoordinateRecord> records, const BuildOptions& options);
 
@@ -74,7 +84,8 @@ public:
     @param[in] raster_size Width (x) and height (y) of the raster; without it, the bounding box of the pixels from (0, 0).
     @param[in] file_origin File coordinate of pixel (0, 0); its z is the z plane.
     @return The geometry.
-    @throws Exception::InvalidValue on a duplicate pixel, a pixel outside the raster, or two pixels with one spectrum;
+    @throws Exception::InvalidValue on a duplicate pixel, a pixel outside the raster, two pixels with one spectrum, or a pixel
+            with the spectrum index std::numeric_limits<Size>::max();
             if the inferred raster extent along x or y is not representable as UInt; or if, along an axis of
             nonzero extent, the file coordinate of the last cell (origin + extent - 1) is not representable as Int.
   */
@@ -170,6 +181,10 @@ public:
   private:
     /// marks a raster cell without a pixel in raster_
     static constexpr Size NO_PIXEL_ = std::numeric_limits<Size>::max();
+    /// up to this cell count the dense table needs at most 128 MiB, so it is always used
+    static constexpr Size SPARSE_MIN_CELLS_ = Size(1) << 24;
+    /// with fewer than 1 pixel per this many cells the hash map, about 40 bytes per pixel, needs well under half of the table
+    static constexpr Size SPARSE_CELLS_PER_PIXEL_ = 16;
 
     UInt width_ = 0;
     UInt height_ = 0;
@@ -177,13 +192,17 @@ public:
     double pixel_size_y_ = -1.0;
     std::string pixel_size_unit_ = "unknown";
     std::vector<Pixel> pixels_; ///< ascending spectrum index
-    std::vector<Size> raster_;  ///< width_ * height_ cells, row-major: the spectrum index of the cell's pixel, or NO_PIXEL_
+    std::vector<Size> raster_;  ///< width_ * height_ cells, row-major: the spectrum index of the cell's pixel, or NO_PIXEL_; empty in the sparse form
+    std::unordered_map<Size, Size> sparse_raster_; ///< sparse form: row-major cell number -> spectrum index, one entry per pixel
     Int file_origin_x_ = 1; ///< file x coordinate of pixel column 0
     Int file_origin_y_ = 1; ///< file y coordinate of pixel row 0
     Int z_plane_ = 1;       ///< the file's z plane that the raster maps
 
-    /// Allocates raster_ for width_ x height_ cells, all without a pixel.
-    void allocateRaster_();
+    /// Chooses the form of the lookup for width_ x height_ cells and up to @p n_pixels pixels, and allocates it without a pixel.
+    void allocateRaster_(Size n_pixels);
+
+    /// Stores @p spectrum_index for the row-major cell number @p cell; false, and nothing stored, if the cell holds a pixel.
+    bool setCell_(Size cell, Size spectrum_index);
 };
 
 namespace Internal

@@ -30,7 +30,8 @@ namespace OpenMS
     mask is set only at acquired cells inside the region. A region stamped for another raster is
     rejected.
 
-    The spectra must be sorted by m/z. A window from an m/z value and a ppm tolerance is made with
+    The spectra must be sorted by m/z (MSSpectrum::sortByPosition()); an unsorted spectrum gives a
+    wrong sum without an error. A window from an m/z value and a ppm tolerance is made with
     PeakWindow::fromPpm().
   */
   //@{

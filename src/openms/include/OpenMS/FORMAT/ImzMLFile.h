@@ -153,6 +153,11 @@ namespace OpenMS
       range is switched off in the handler so that every spectrum is parsed), while the
       streaming load still trims them.
 
+      The peaks of every spectrum are sorted by m/z unless the options switch this off
+      (PeakFileOptions::setSortSpectraByMZ(false)); then they keep the file's order, and an
+      ion image of an unsorted spectrum has a wrong sum without an error unless it is sorted
+      first (MSSpectrum::sortByPosition()).
+
       Use @p MSImagingExperiment::getSpectrum(PixelCoord) to fetch spectra by pixel
       without re-reading the @c .ibd file.
 
