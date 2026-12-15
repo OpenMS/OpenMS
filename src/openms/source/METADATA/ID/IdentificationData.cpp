@@ -183,6 +183,13 @@ namespace
                            adduct ? adduct->getEmpiricalFormula().toString() : std::string(),
                            adduct ? adduct->getCharge() : 0, adduct ? adduct->getMolMultiplier() : 0u);
   }
+  /// Is @p match with score @p value better than @p best with @p best_value: a better value, or an equal one and first in
+  /// value order (tieKey())?
+  bool isBetter(bool higher_better, double value, const ID::MatchData& match, double best_value, const ID::MatchData& best)
+  {
+    if (value != best_value) return higher_better ? value > best_value : value < best_value;
+    return tieKey(match) < tieKey(best);
+  }
 } // namespace
 
 /// The score values of a run: one column per score definition and one row per match (Match::slot_); NaN is a missing
@@ -838,31 +845,34 @@ Size ID::Run::eraseIdentifications(const std::function<bool(const Identification
   invalidateIndexes_();
   return erased;
 }
+const ID::Match* ID::Run::getBestMatch(const Identification& query, ScoreId score) const
+{
+  checkScore_(score);
+  const auto& column = score_table_->columns[score.value];
+  const bool higher_better = scores_[score.value].higher_better;
+  const Match* best = nullptr;
+  for (const auto& match : query.matches_)
+  {
+    checkRow_(match);
+    const double value = column[match.slot_];
+    if (std::isnan(value)) continue;
+    if (! best || isBetter(higher_better, value, match, column[best->slot_], *best)) best = &match;
+  }
+  return best;
+}
 Size ID::Run::retainBest(ScoreId score, bool keep_ties, bool keep_empty_queries)
 {
   checkMutation_();
   checkScore_(score);
   std::vector<bool> retained;
   retained.reserve(match_count_);
+  const auto& column = score_table_->columns[score.value];
   for (const auto& source : sources_)
     for (const auto& query : source.identifications)
     {
-      const auto& column = score_table_->columns[score.value];
-      std::optional<double> best;
+      const Match* best = getBestMatch(query, score);
       for (const auto& match : query.matches_)
-      {
-        double value = column[match.slot_];
-        if (std::isnan(value)) continue;
-        if (! best || (scores_[score.value].higher_better ? value > *best : value < *best)) best = value;
-      }
-      // without ties, the first of the best matches in value order
-      const Match* representative = nullptr;
-      if (best && ! keep_ties)
-        for (const auto& match : query.matches_)
-          if (column[match.slot_] == *best && (! representative || tieKey(match) < tieKey(*representative)))
-            representative = &match;
-      for (const auto& match : query.matches_)
-        retained.push_back(best && column[match.slot_] == *best && (keep_ties || &match == representative));
+        retained.push_back(best && (keep_ties ? column[match.slot_] == column[best->slot_] : &match == best));
     }
   Size at = 0;
   return filterMatches([&](const Match&) { return retained[at++]; }, keep_empty_queries);
@@ -1098,7 +1108,7 @@ const ID::Match* ID::QueryMatches::getBestMatch() const
   {
     const auto score = run->getScore(match->getId(), *primary);
     if (! score || std::isnan(*score)) continue;
-    if (best && ! (higher_better ? *score > best_score : *score < best_score)) continue;
+    if (best && ! isBetter(higher_better, *score, *match, best_score, *best)) continue;
     best = match;
     best_score = *score;
   }

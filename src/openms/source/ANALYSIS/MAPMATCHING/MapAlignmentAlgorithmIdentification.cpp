@@ -365,23 +365,15 @@ namespace OpenMS
     for (const auto& run : data.getRuns())
     {
       if (run.getScoreDefinitions().empty()) continue;
-      const auto score = run.bindScore(run.findScore(definition));
+      const auto column = run.findScore(definition);
+      const auto score = run.bindScore(column);
       for (const auto& source : run.getSources())
         for (const auto& query : source.identifications)
         {
           if (! query.rt) continue;
-          const IdentificationData::Match* best = nullptr;
-          std::optional<double> value;
-          for (const auto& match : query.getMatches())
-          {
-            auto candidate = score(match);
-            if (candidate && (! value || (definition.higher_better ? *candidate > *value : *candidate < *value)))
-            {
-              best = &match;
-              value = candidate;
-            }
-          }
+          const auto* best = run.getBestMatch(query, column);
           if (! best) continue;
+          const auto value = score(*best);
           empty = false;
           if (score_cutoff_ && (definition.higher_better ? *value < min_score_ : *value > min_score_)) continue;
           std::string molecule = best->representation;

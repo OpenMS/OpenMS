@@ -598,6 +598,54 @@ START_SECTION(([EXTRA] setReference() tells adducts apart according to 'use_addu
 }
 END_SECTION
 
+START_SECTION(([EXTRA] identification data: of tied candidates, the one in value order is aligned, whatever their order))
+{
+  using ID = IdentificationData;
+  // one candidate per spectrum, except a tie at the last spectrum (in the given order)
+  const auto id_data = [](double shift, const std::vector<std::vector<std::string>>& candidates) {
+    ID data;
+    auto& run = data.addRun("search");
+    ID::ScoreDefinition hyperscore;
+    hyperscore.name = "hyperscore";
+    run.setPrimaryScore(run.addScore(hyperscore));
+    const auto source = run.addSource({});
+    for (Size i = 0; i < candidates.size(); ++i)
+    {
+      ID::Observation observation;
+      observation.data_id = "scan=" + StringUtils::toStr(i + 1);
+      observation.rt = 100.0 * double(i + 1) + shift;
+      const auto query = run.addIdentification(source, observation);
+      for (const auto& sequence : candidates[i])
+      {
+        ID::MatchData match;
+        match.representation = sequence;
+        match.charge = 2;
+        run.addMatch(query, match, {10.0});
+      }
+    }
+    return data;
+  };
+  const std::vector<std::vector<std::string>> reference = {{"PEPTIDEA"}, {"PEPTIDEC"}, {"PEPTIDED"}, {"PEPTIDEE"}, {"PEPTIDEF"}, {"AAAK"}};
+  std::vector<std::vector<TransformationDescription::DataPoint>> points;
+  for (const bool reversed : {false, true})
+  {
+    auto candidates = reference;
+    // "AAAK" (in the reference) and "PEPTIDEG" (not) score the same: "AAAK" comes first in value order
+    candidates.back() = reversed ? std::vector<std::string> {"AAAK", "PEPTIDEG"} : std::vector<std::string> {"PEPTIDEG", "AAAK"};
+    MapAlignmentAlgorithmIdentification aligner;
+    aligner.setReference(id_data(0.0, reference));
+    std::vector<ID> inputs;
+    inputs.push_back(id_data(10.0, candidates));
+    std::vector<TransformationDescription> transforms;
+    aligner.align(inputs, transforms);
+    ABORT_IF(transforms.size() != 1)
+    points.push_back(transforms[0].getDataPoints());
+  }
+  TEST_EQUAL(points[0].size(), reference.size())
+  TEST_TRUE(points[0] == points[1])
+}
+END_SECTION
+
 // can't test protected methods...
 
 // START_SECTION((void computeMedians_(SeqToList&, SeqToValue&, bool)))

@@ -638,7 +638,8 @@ namespace OpenMS
     for (const auto& run : data.getRuns())
     {
       if (run.getMoleculeKind() == ID::MoleculeKind::COMPOUND || run.getScoreDefinitions().empty()) continue;
-      const auto view = run.bindScore(run.findScore(score));
+      const auto column = run.findScore(score);
+      const auto view = run.bindScore(column);
       const auto collect = [&](const ID::Match& match) {
         auto value = view(match);
         if (! value) return;
@@ -651,23 +652,14 @@ namespace OpenMS
       for (const auto& source : run.getSources())
         for (const auto& query : source.identifications)
         {
-          const ID::Match* best = nullptr;
-          std::optional<double> best_value;
-          for (const auto& match : query.getMatches())
+          if (all_hits)
           {
-            if (all_hits)
-            {
+            for (const auto& match : query.getMatches())
               collect(match);
-              continue;
-            }
-            auto value = view(match);
-            if (value && (! best_value || (score.higher_better ? *value > *best_value : *value < *best_value)))
-            {
-              best = &match;
-              best_value = value;
-            }
           }
-          if (! all_hits && best) collect(*best);
+          // the match that best-match filtering (IDFilter::keepBestMatchPerObservation) keeps
+          else if (const auto* best = run.getBestMatch(query, column))
+            collect(*best);
         }
     }
     std::map<double, double> fdr;

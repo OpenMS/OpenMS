@@ -1108,6 +1108,87 @@ START_SECTION([EXTRA] peptide-level FDR scores the best hit of an identification
 }
 END_SECTION
 
+START_SECTION(([EXTRA] applyToObservationMatches without 'use_all_hits' scores the match that best-match filtering keeps))
+{
+  using ID = IdentificationData;
+  ID::ScoreDefinition hyperscore;
+  hyperscore.name = "hyperscore";
+  // spectrum 1: two equally scoring candidates (in the given order); spectrum 2: one candidate
+  const auto make = [&](const std::vector<std::pair<std::string, ID::TargetDecoy>>& tie, const std::string& other, ID::TargetDecoy other_state,
+                        double other_score) {
+    ID data;
+    auto& run = data.addRun("search");
+    run.setPrimaryScore(run.addScore(hyperscore));
+    const auto source = run.addSource({});
+    ID::Observation observation;
+    observation.data_id = "scan=1";
+    const auto first = run.addIdentification(source, observation);
+    for (const auto& [sequence, state] : tie)
+    {
+      ID::MatchData match;
+      match.representation = sequence;
+      match.charge = 2;
+      match.target_decoy = state;
+      run.addMatch(first, match, {10.0});
+    }
+    observation.data_id = "scan=2";
+    ID::MatchData match;
+    match.representation = other;
+    match.charge = 2;
+    match.target_decoy = other_state;
+    run.addMatch(run.addIdentification(source, observation), match, {other_score});
+    return data;
+  };
+  // q-values by molecule
+  const auto qvalues = [](const ID& data, const ID::ScoreDefinition& qvalue) {
+    std::map<std::string, std::optional<double>> result;
+    const auto& run = data.getRuns().front();
+    for (const auto& source : run.getSources())
+      for (const auto& query : source.identifications)
+        for (const auto& match : query.getMatches())
+          result[match.representation] = run.getScore(match.getId(), run.findScore(qvalue));
+    return result;
+  };
+  FalseDiscoveryRate fdr;
+  // Tied targets: FDR, best-match filtering and a q-value filter keep the same match in both orders.
+  for (const bool reversed : {false, true})
+  {
+    std::vector<std::pair<std::string, ID::TargetDecoy>> tie = {{"PEPTIDE", ID::TargetDecoy::TARGET}, {"GAS", ID::TargetDecoy::TARGET}};
+    if (reversed) std::swap(tie[0], tie[1]);
+    auto data = make(tie, "DECOYK", ID::TargetDecoy::DECOY, 1.0);
+    const auto qvalue = fdr.applyToObservationMatches(data, hyperscore);
+    IDFilter::keepBestMatchPerObservation(data, hyperscore);
+    IDFilter::filterObservationMatchesByScore(data, qvalue, 0.05);
+    const auto& run = data.getRuns().front();
+    ABORT_IF(run.getNumberOfMatches() != 1)
+    const auto& survivor = run.getSources()[0].identifications[0].getMatches()[0];
+    TEST_EQUAL(survivor.representation, "GAS") // first in value order
+    TEST_TRUE(run.getScore(survivor.getId(), run.findScore(qvalue)).has_value())
+  }
+  // A target/decoy tie: the same q-values in both orders, and the scored match of the tie is the one filtering keeps.
+  auto params = fdr.getParameters();
+  params.setValue("add_decoy_peptides", "true");
+  fdr.setParameters(params);
+  std::map<std::string, std::optional<double>> expected;
+  for (const bool reversed : {false, true})
+  {
+    std::vector<std::pair<std::string, ID::TargetDecoy>> tie = {{"PEPTIDE", ID::TargetDecoy::TARGET}, {"GAS", ID::TargetDecoy::DECOY}};
+    if (reversed) std::swap(tie[0], tie[1]);
+    auto data = make(tie, "SAMPLER", ID::TargetDecoy::TARGET, 5.0);
+    const auto qvalue = fdr.applyToObservationMatches(data, hyperscore);
+    const auto values = qvalues(data, qvalue);
+    if (! reversed) expected = values;
+    TEST_TRUE(values == expected)
+    TEST_TRUE(values.at("GAS").has_value())
+    TEST_FALSE(values.at("PEPTIDE").has_value())
+    IDFilter::keepBestMatchPerObservation(data, hyperscore);
+    const auto& query = data.getRuns().front().getSources()[0].identifications[0];
+    ABORT_IF(query.getMatches().size() != 1)
+    TEST_EQUAL(query.getMatches()[0].representation, "GAS")
+  }
+}
+END_SECTION
+
 delete ptr;
 
 /////////////////////////////////////////////////////////////

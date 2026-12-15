@@ -455,11 +455,19 @@ public:
     /// Evaluates all predicates before committing, like filterMatches().
     Size eraseIdentifications(const std::function<bool(const Identification&)>& remove);
     /**
+      @brief The match of @p query with the best value of @p score, or nullptr if none has a value
+
+      Of equally good matches, the first in value order (molecule encoding and representation, charge, adduct), so the
+      choice does not depend on the order of the matches and prefers neither targets nor decoys. Everything that picks
+      one best match per identification uses this choice (retainBest() without ties, FDR on best matches, alignment).
+      @throw Exception::InvalidValue for a foreign score handle, or an identification that is not of this state of the run
+    */
+    const Match* getBestMatch(const Identification& query, ScoreId score) const;
+    /**
       @brief Keep the matches with the best value of @p score per identification
 
-      Matches without a value of @p score are removed. Without @p keep_ties, one of equally good matches stays: the first
-      in value order (molecule encoding and representation, charge, adduct), so the choice does not depend on the order
-      of the matches and prefers neither targets nor decoys.
+      Matches without a value of @p score are removed. Without @p keep_ties, one of equally good matches stays: the one
+      that getBestMatch() selects.
       @return The number of removed matches
     */
     Size retainBest(ScoreId score, bool keep_ties = true, bool keep_empty_queries = false);
@@ -552,7 +560,8 @@ public:
     const Identification* query = nullptr;
     /// In the order of the identification's matches
     std::vector<const Match*> matches;
-    /// The match with the best primary score (the first of equal ones; matches without a value are skipped), or nullptr
+    /// The match with the best primary score (of equal ones, the first in value order, as Run::getBestMatch() chooses;
+    /// matches without a value are skipped), or nullptr
     const Match* getBestMatch() const;
   };
 
