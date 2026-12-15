@@ -29,6 +29,12 @@ namespace OpenMS
     SPS-MS3 data, "isobaric_quant_spectrum" is the native ID of the MS3 spectrum. Spectra that could not be quantified
     (no MS3 spectrum, a scan window that does not reach all reporter ions) get none of them.
 
+    If the quantification spectrum carries the noise sampled by the instrument (Thermo Orbitrap: the spectrum meta values
+    "sampled noise m/z array", "sampled noise intensity array" and "sampled noise baseline array", see
+    IsobaricSpectrumQuantifier), the signal-to-noise ratio of each reporter ion is annotated too, as
+    "isobaric_sn_<channel>" (isotope corrected like the intensities). A spectrum without usable noise data gets no
+    "isobaric_sn_<channel>" at all: a missing noise measurement is never taken for an S/N of zero.
+
     The intensities are neither normalized nor filtered: that needs all spectra of a run (or of several runs) and is
     left to the downstream analysis.
   */
@@ -41,6 +47,7 @@ namespace OpenMS
       bool isotope_correction = true;      ///< correct the intensities for isotope impurities (with the method's default correction matrix)
       double reporter_mass_shift = 0.002;  ///< maximal m/z deviation of a reporter ion from its theoretical m/z, in Th
       double min_reporter_intensity = 0.0; ///< reporter ions below this intensity are ignored
+      bool sn_subtract_baseline = true;    ///< S/N of a reporter ion: (I - B) / N with the sampled baseline B (false: I / N)
     };
 
     /// The quantification of one MS2 spectrum
@@ -49,6 +56,7 @@ namespace OpenMS
       std::vector<double> intensities; ///< per channel, in the order of channelNames()
       double purity = -1.0;            ///< precursor purity of the MS2 spectrum; -1: unknown
       std::string quant_spectrum;      ///< native ID of the MS3 spectrum the reporter ions were read from (SPS-MS3); empty for MS2
+      std::vector<double> sn;          ///< per channel, in the order of channelNames(): the signal-to-noise ratio; empty if the spectrum has no noise data
     };
 
     /// MS2 native ID -> its quantification
@@ -60,6 +68,8 @@ namespace OpenMS
     static constexpr const char* PURITY = "isobaric_purity";
     /// meta value of the native ID of the MS3 spectrum
     static constexpr const char* QUANT_SPECTRUM = "isobaric_quant_spectrum";
+    /// meta value prefix of the reporter ion signal-to-noise ratios (followed by the channel name)
+    static constexpr const char* SN_PREFIX = "isobaric_sn_";
 
     /// The valid values of the 'isobaric:type' option: "none" and the canonical names of all methods
     static StringList types();
@@ -69,15 +79,18 @@ namespace OpenMS
     static std::vector<std::string> channelNames(const std::string& type);
 
     /// The meta values annotated for method @p type, for the TSV export (empty for "none"): the intensity per channel,
-    /// the purity and the MS3 spectrum (empty cells where a value is not annotated, e.g. the MS3 spectrum of MS2 data)
+    /// the purity, the MS3 spectrum and the S/N per channel (empty cells where a value is not annotated, e.g. the MS3
+    /// spectrum of MS2 data, or the S/N of a spectrum without noise data)
     static StringList metaValueNames(const std::string& type);
 
     /**
       @brief Quantifies every MS2 spectrum of @p exp.
 
-      @param[in] exp the experiment, with its MS1 (for the purity) and MS3 spectra (centroided)
+      @param[in] exp the experiment, with its MS1 (for the purity) and MS3 spectra (centroided); for the S/N with the
+                 noise sampled by the instrument (see the class description)
       @param[in] settings the options; type must not be "none"
-      @return the quantified spectra (status QUANTIFIED), by native ID of the MS2 spectrum
+      @return the quantified spectra (status QUANTIFIED), by native ID of the MS2 spectrum. Logs how many have an S/N,
+              and why the others have none.
 
       @throws Exception::InvalidParameter if the type is unknown or "none"
     */

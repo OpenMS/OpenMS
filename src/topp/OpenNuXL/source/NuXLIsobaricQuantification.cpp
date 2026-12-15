@@ -20,6 +20,7 @@
 #include <cmath>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 
 namespace OpenMS
 {
@@ -63,14 +64,18 @@ namespace OpenMS
   StringList NuXLIsobaricQuantification::metaValueNames(const std::string& type)
   {
     StringList names;
-    for (const std::string& c : channelNames(type))
+    const std::vector<std::string> channels = channelNames(type);
+    if (channels.empty()) return names;
+    for (const std::string& c : channels)
     {
       names.push_back(INTENSITY_PREFIX + c);
     }
-    if (!names.empty())
+    names.push_back(PURITY);
+    names.push_back(QUANT_SPECTRUM);
+    // after the columns that were there before the S/N, so that those keep their place in the TSV report
+    for (const std::string& c : channels)
     {
-      names.push_back(PURITY);
-      names.push_back(QUANT_SPECTRUM);
+      names.push_back(SN_PREFIX + c);
     }
     return names;
   }
@@ -84,6 +89,7 @@ namespace OpenMS
     p.setValue("reporter_mass_shift", settings.reporter_mass_shift);
     p.setValue("min_reporter_intensity", settings.min_reporter_intensity);
     p.setValue("calculate_id_purity", "true"); // for SPS-MS3: the purity of the MS2 spectrum, as IsobaricAnalyzer reports it
+    p.setValue("sn_subtract_baseline", settings.sn_subtract_baseline ? "true" : "false");
     quantifier.setParameters(p);
 
     IsobaricSpectrumQuantifier::Summary summary;
@@ -98,6 +104,7 @@ namespace OpenMS
       q.intensities = r.intensities;
       q.purity = summary.has_ms3 ? r.id_purity : r.quant_purity;
       if (summary.has_ms3) q.quant_spectrum = exp[r.quant_index].getNativeID();
+      q.sn = r.sn; // empty without noise data
       quantifications.emplace(exp[r.id_index].getNativeID(), std::move(q));
     }
 
@@ -107,6 +114,29 @@ namespace OpenMS
     if (summary.no_ms3 > 0) OPENMS_LOG_INFO << ", " << summary.no_ms3 << " without MS3 spectrum";
     if (summary.scan_window_incomplete > 0) OPENMS_LOG_INFO << ", " << summary.scan_window_incomplete << " with a scan window that misses reporter ions";
     OPENMS_LOG_INFO << "." << std::endl;
+    if (summary.quantified > 0)
+    {
+      // why spectra have no S/N, e.g. "3 without usable noise arrays, 2 with a reporter ion outside the sampled noise"
+      std::string sn_missing_reasons;
+      for (const auto& [count, reason] : std::vector<std::pair<Size, std::string>>{
+             {summary.sn_no_noise_data, "without usable noise arrays"},
+             {summary.sn_outside_noise_grid, "with a reporter ion outside the m/z range of the sampled noise"},
+             {summary.sn_nonpositive_noise, "with a noise of zero at a reporter ion"},
+             {summary.sn_no_baseline, "without a baseline array (see 'isobaric:sn_subtract_baseline')"}})
+      {
+        if (count == 0) continue;
+        sn_missing_reasons += (sn_missing_reasons.empty() ? "" : ", ") + std::to_string(count) + " " + reason;
+      }
+      OPENMS_LOG_INFO << "Reporter ion signal-to-noise ratios: " << summary.with_sn << " of " << summary.quantified << " quantified spectra";
+      if (!sn_missing_reasons.empty()) OPENMS_LOG_INFO << " (no S/N: " << sn_missing_reasons << ")";
+      OPENMS_LOG_INFO << "." << std::endl;
+      if (summary.with_sn == 0 && summary.sn_no_noise_data == summary.quantified)
+      {
+        OPENMS_LOG_INFO << "The spectra carry no noise sampled by the instrument. For the S/N of Thermo Orbitrap data, pass the .raw file"
+                           " or an mzML converted with noise arrays (ThermoRawFileParser '-N', FileConverter '-RawToMzML:include_noise')."
+                        << std::endl;
+      }
+    }
     quantifier.printStats(summary);
     return quantifications;
   }
@@ -126,6 +156,11 @@ namespace OpenMS
         throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
           "The quantification has " + std::to_string(q.intensities.size()) + " channels, the method " + std::to_string(channel_names.size()) + ".");
       }
+      if (!q.sn.empty() && q.sn.size() != channel_names.size())
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "The quantification has signal-to-noise ratios of " + std::to_string(q.sn.size()) + " channels, the method " + std::to_string(channel_names.size()) + ".");
+      }
       for (PeptideHit& ph : pi.getHits())
       {
         for (Size c = 0; c < channel_names.size(); ++c)
@@ -134,6 +169,10 @@ namespace OpenMS
         }
         if (q.purity >= 0.0) ph.setMetaValue(PURITY, q.purity);
         if (!q.quant_spectrum.empty()) ph.setMetaValue(QUANT_SPECTRUM, q.quant_spectrum);
+        for (Size c = 0; c < q.sn.size(); ++c) // (none without noise data)
+        {
+          ph.setMetaValue(SN_PREFIX + channel_names[c], q.sn[c]);
+        }
       }
       ++annotated;
     }
