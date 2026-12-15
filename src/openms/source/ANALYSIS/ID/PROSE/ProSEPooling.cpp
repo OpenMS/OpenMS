@@ -230,7 +230,8 @@ namespace OpenMS
     return rows;
   }
 
-  void ProSEAlgorithm::rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files) const
+  void ProSEAlgorithm::rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files,
+                                             const std::vector<std::pair<double, std::string>>& mod_analysis_of_file) const
   {
     // Each file ends as a search without pooling would leave it: no copy of its PSMs before the rescoring unless asked
     // for (setKeepPreFdrPsms()); its proteins stay as the search produced them (see applyPsmFDR_()).
@@ -366,7 +367,14 @@ namespace OpenMS
       pf.percolator.skipped_reason.clear();
       pf.percolator.warning = warning;
       updateFinalStats(pf.stats, pf.peptide_ids, enzyme_, filtered);
-      // (an open search keeps the modification analysis of the PSMs of the file's own scoring)
+      // The tolerance estimates and (open search) the modification analysis of the new PSMs, not of those they replace
+      refreshToleranceEstimates_(pf.stats, pf.peptide_ids);
+      if (pf.is_open_search && i < mod_analysis_of_file.size())
+      {
+        const auto& [tolerance, output_file] = mod_analysis_of_file[i];
+        pf.modification_analysis = OpenSearchModificationAnalysis().analyzeModificationsWithStatistics(
+          pf.peptide_ids, tolerance, precursor_mass_tolerance_unit_ == "ppm", false, output_file);
+      }
     };
 
     // Percolator gets the first rescoring:top_hits hits of a spectrum, as for a file rescored on its own (the copies
@@ -446,7 +454,7 @@ namespace OpenMS
         const std::string transferred = "its PSMs are scored with a model trained on the PSMs of the "
           + StringUtils::toStr(own.size()) + " input(s) that Percolator rescored on their own, on the scale of that "
           "model's training PSMs (their PEP at the same score); the q-values are those of target-decoy competition of "
-          "this input's PSMs on that score." + (perc.usedDefaultDirection() ? " Percolator's sanity check rejected "
+          "this input's PSMs on that score." + (perc.rejectedLearnedModel() ? " Percolator's sanity check rejected "
           "the learned model, so the PSMs are scored with the best single feature." : "");
         // The PSMs of all these files in one call: it scores every PSM on its own (no target-decoy competition among
         // them), and prepares and scores the training PSMs (the reference) once.
@@ -474,7 +482,7 @@ namespace OpenMS
         for (Size i : alone)
         {
           adopt(i, std::move(parts[i]), "Percolator could not rescore this input on its own ("
-                                        + reason(mfres.per_file[i].percolator) + "): " + transferred, perc.usedDefaultDirection());
+                                        + reason(mfres.per_file[i].percolator) + "): " + transferred, perc.rejectedLearnedModel());
         }
       }
       catch (const Exception::BaseException& e)
@@ -487,20 +495,25 @@ namespace OpenMS
       return;
     }
 
-    // Explicit pooled mode or no file could be rescored on its own. Cross-validate as for one file.
-    // 'id_merge_index' keeps the files apart (spectrum file numbers, for the
+    // Explicit pooled scope, or no file could be rescored on its own: the PSMs of all files together, with one model,
+    // cross-validated as for one file (Percolator samples at most percolator:max_train_psms PSMs to train on). Without
+    // pooled scope, the files have too few PSMs for a model of their own, or their own models were rejected; the latter
+    // can be large, and then dominate the sample (ponytail: no per-file quota here as in the transfer above; add one if
+    // mixed-size all-rejected studies matter). 'id_merge_index' keeps the files apart (spectrum file numbers, for the
     // folds and the target-decoy competition of each spectrum).
     PeptideIdentificationList pooled;
     std::vector<Size> file_of; // per element of pooled
     std::vector<ProteinIdentification> runs = mfres.per_file[searched[0]].protein_ids; // the search parameters
     for (Size i : searched)
     {
-      for (const PeptideIdentification& id : mfres.per_file[i].pre_fdr_peptide_ids)
+      // moved unless the copies are to be returned (finish() releases them anyway): a rejected file's are complete
+      for (PeptideIdentification& id : mfres.per_file[i].pre_fdr_peptide_ids)
       {
-        PeptideIdentification& copy = pooled.emplace_back(id);
+        PeptideIdentification& copy = keep_pre_fdr_psms_ ? pooled.emplace_back(id) : pooled.emplace_back(std::move(id));
         copy.setMetaValue(Constants::UserParam::ID_MERGE_INDEX, static_cast<int>(i));
         file_of.push_back(i);
       }
+      if (!keep_pre_fdr_psms_) { mfres.per_file[i].pre_fdr_peptide_ids = PeptideIdentificationList(); }
     }
     if (!pooled_psm_fdr_)
     {

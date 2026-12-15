@@ -470,7 +470,8 @@ namespace OpenMS
     std::vector<Size> training_files;    ///< indices of the files that trained
     std::vector<std::vector<double>> sample; ///< training PSMs (a sample, targets and decoys), for the domain-shift check
     std::vector<Size> used_features;     ///< features with a weight in a model, for the domain-shift check
-    bool used_default_direction = false; ///< Percolator's sanity check replaced a learned model
+    bool used_default_direction = false; ///< Percolator's sanity check replaced a learned model (one or both)
+    bool rejected_learned_model = false; ///< ... both: then the best single feature scores every PSM
 
     std::string describe() const
     {
@@ -488,6 +489,7 @@ namespace OpenMS
     {
       std::string model;
       bool used_default_direction = false;
+      bool rejected_learned_model = false;
       double shift = -1.0;
       std::string fallback; ///< why Percolator is to be trained on the run instead (then the scorer throws)
     };
@@ -668,6 +670,7 @@ namespace OpenMS
       OPENMS_LOG_INFO << "[ProSE] rescore_reuse: model " << h + 1 << " trained on " << train[h].rowCount() << " PSMs in "
                       << sw_train.getClockTime() << " s" << std::endl;
       model->used_default_direction = model->used_default_direction || perc.usedDefaultDirection();
+      model->rejected_learned_model = (h == 0 || model->rejected_learned_model) && perc.rejectedLearnedModel();
     }
     // The scale of each model: its scores of the calibration decoys of its half (not trained on; scored by the other model).
     for (int h = 0; h < 2; ++h)
@@ -803,6 +806,7 @@ namespace OpenMS
         RescoreOutput out = perc.score(one, unit);
         note->model = model.describe();
         note->used_default_direction = model.used_default_direction;
+        note->rejected_learned_model = model.rejected_learned_model;
         return out;
       }
       catch (const Exception::BaseException& e)
@@ -950,13 +954,17 @@ namespace OpenMS
       catch (...) { dropped = nullptr; }
     }
     std::vector<std::exception_ptr> errors(peptide_ids.size());
+    // (the index: looking the name up takes a lock on the registry, which the threads would contend for)
+    const UInt svm_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001492");
+    const UInt q_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001491");
+    const UInt pep_index = MetaInfoInterface::metaRegistry().getIndex("MS:1001493");
 #pragma omp parallel for schedule(dynamic, 256) num_threads(trim_threads)
     for (SignedSize i = 0; i < static_cast<SignedSize>(peptide_ids.size()); ++i)
     {
       try
       {
         PeptideIdentification& pid = peptide_ids[i];
-        pid.sort();
+        bestRescoredHitFirst_(pid, svm_index, q_index, pep_index);
         std::vector<PeptideHit>& hits = pid.getHits();
         if (hits.size() > 1)
         {
@@ -992,11 +1000,20 @@ namespace OpenMS
     }
     if (reuse != nullptr ? reuse->note->used_default_direction : perc.usedDefaultDirection())
     {
-      outcome.used_default_direction = true;
-      outcome.warning = "Percolator's sanity check rejected the learned model (on the held-out folds it found no target "
-                        "PSM at q < " + StringUtils::toStr(static_cast<double>(pp.getValue("test_fdr")))
-                        + ", or fewer than the best single feature; typical for blank runs and runs with few confident "
-                          "PSMs), so the PSMs are scored with that feature alone.";
+      // Out-of-fold capped training checks each fold on its own and may replace only some fold models, and of the two
+      // cross-fitted reuse models only one may be replaced: the others keep their learned models, so that is no
+      // rejection of the model (rescoreFilesTogether_() does not retry it).
+      outcome.used_default_direction = reuse != nullptr ? reuse->note->rejected_learned_model : perc.rejectedLearnedModel();
+      outcome.warning = outcome.used_default_direction
+        ? "Percolator's sanity check rejected the learned model (on the held-out folds it found no target "
+          "PSM at q < " + StringUtils::toStr(static_cast<double>(pp.getValue("test_fdr")))
+          + ", or fewer than the best single feature; typical for blank runs and runs with few confident "
+            "PSMs), so the PSMs are scored with that feature alone."
+        : reuse != nullptr
+          ? std::string("Percolator's sanity check replaced one of the two cross-fitted models by the best single feature "
+                        "of its training PSMs; the PSMs that model scores are scored with that feature.")
+          : std::string("Percolator's sanity check replaced the learned models of some cross-validation folds by the "
+                        "best single feature of their training PSMs; the PSMs of these folds are scored with that feature.");
     }
 
     markRescoredByPercolator_(protein_ids, pp, training, &perc, reuse);
@@ -1397,6 +1414,27 @@ namespace OpenMS
     }
     sw.stop();
     OPENMS_LOG_INFO << "[ProSE] rescore_reuse: " << deferred.size() << " file(s) rescored in " << sw.getClockTime() << " s" << std::endl;
+  }
+
+  // static
+  void ProSEAlgorithm::bestRescoredHitFirst_(PeptideIdentification& pid, UInt svm_index, UInt q_index, UInt pep_index)
+  {
+    // Of hits tied under the new score, Percolator's best one first: one with its scores (best_hit_only writes them to
+    // the best hit only), a scored one before an unscored one (SVM score -100, q-value and PEP 1: e.g. the loser of
+    // the target-decoy competition of its spectrum, which ties with its winner at q-value 1), then the highest SVM score
+    const auto rank = [&](const PeptideHit& h)
+    {
+      if (!h.metaValueExists(svm_index)) return std::make_pair(0, 0.0);
+      const double svm = h.getMetaValue(svm_index);
+      const bool unscored = svm == -100.0 && double(h.getMetaValue(q_index, 0.0)) == 1.0 && double(h.getMetaValue(pep_index, 0.0)) == 1.0;
+      return std::make_pair(unscored ? 1 : 2, svm);
+    };
+    pid.sort();
+    std::vector<PeptideHit>& hits = pid.getHits();
+    for (size_t j = 1; j < hits.size() && hits[j].getScore() == hits[0].getScore(); ++j)
+    {
+      if (rank(hits[j]) > rank(hits[0])) { std::swap(hits[0], hits[j]); }
+    }
   }
 
   // static

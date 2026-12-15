@@ -136,6 +136,7 @@ namespace OpenMS
     /// True if the sanity check of the last rescore()/train() replaced the learned
     /// weights by the default direction. Read by Percolator::usedDefaultDirection().
     bool last_used_default_direction = false;
+    bool last_rejected_learned_model = false; ///< every fold model replaced (see rejectedLearnedModel())
 
     void reset();
   };
