@@ -20,6 +20,7 @@
 #include <concepts>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -95,6 +96,19 @@ inline bool truthy(const nb::object& value)
   const int result = PyObject_IsTrue(value.ptr());
   if (result < 0) throw nb::python_error();
   return result != 0;
+}
+
+/// The match keys of a Python iterable of MatchReference; a key may appear once (as in IdentificationDataArrow::filter()).
+inline std::set<ID::MatchReference> matchKeys(const nb::iterable& keys)
+{
+  std::set<ID::MatchReference> result;
+  for (const auto& key : keys)
+  {
+    const auto reference = nb::cast<ID::MatchReference>(key);
+    if (! result.insert(reference).second)
+      throw nb::value_error(("match " + std::to_string(reference.match.value) + " of run " + reference.run_uuid + " appears more than once").c_str());
+  }
+  return result;
 }
 
 /// Hash for a std::string plus integer identity, consistent with the bound __eq__.
@@ -712,11 +726,43 @@ inline void bind(nb::module_& m)
     .def("merge", &ID::merge, nb::arg("other"))
     .def(
       "filterMatches",
-      [](ID& self, nb::callable keep, ID::InferencePolicy policy, bool keep_empty) {
-        return self.filterMatches([&](const ID::Match& match) { return truthy(keep(nb::cast(match, nb::rv_policy::copy))); }, policy,
-                                  keep_empty);
+      [](nb::object self, nb::callable keep, ID::InferencePolicy policy, bool keep_empty, bool with_run) {
+        auto& data = nb::cast<ID&>(self);
+        if (! with_run)
+          return data.filterMatches([&](const ID::Match& match) { return truthy(keep(nb::cast(match, nb::rv_policy::copy))); }, policy,
+                                    keep_empty);
+        // One view per run, made when the predicate gets the first match of that run.
+        const ID::Run* current = nullptr;
+        nb::object view;
+        return data.filterMatches(
+          [&](const ID::Run& run, const ID::Match& match) {
+            if (&run != current)
+            {
+              current = &run;
+              view = nb::cast(RunView {self, run.getUuid()});
+            }
+            return truthy(keep(view, nb::cast(match, nb::rv_policy::copy)));
+          },
+          policy, keep_empty);
       },
-      nb::arg("keep"), nb::arg("inference_policy"), nb::arg("keep_empty_queries") = false)
+      nb::arg("keep"), nb::arg("inference_policy"), nb::arg("keep_empty_queries") = false, nb::kw_only(), nb::arg("with_run") = false,
+      "Keep the matches for which keep(match) is true, in every run, and return the number removed; all runs change, or none. "
+      "keep is called for every match first, so an exception changes nothing. Queries keep their selected match only if it is "
+      "kept; queries without kept matches are removed unless keep_empty_queries. With with_run=True, keep(run, match) also gets "
+      "the run of the match as a RunView (its UUID tells runs apart, since match IDs repeat between runs; "
+      "run.getScore(match.getId(), run.getPrimaryScore()) reads a score). The runs cannot be edited from keep.")
+    .def(
+      "retainMatches",
+      [](ID& self, nb::iterable keys, ID::InferencePolicy policy, bool keep_empty) { return self.retainMatches(matchKeys(keys), policy, keep_empty); },
+      nb::arg("keys"), nb::arg("inference_policy"), nb::arg("keep_empty_queries") = false,
+      "Keep the matches with the given keys (MatchReference: run UUID and match ID) and remove the others, like filterMatches(); "
+      "return the number removed. Raises ValueError for a repeated key and RuntimeError for a key of an unknown run or match; "
+      "nothing changes then.")
+    .def(
+      "eraseMatches",
+      [](ID& self, nb::iterable keys, ID::InferencePolicy policy, bool keep_empty) { return self.eraseMatches(matchKeys(keys), policy, keep_empty); },
+      nb::arg("keys"), nb::arg("inference_policy"), nb::arg("keep_empty_queries") = false,
+      "Remove the matches with the given keys (MatchReference), like retainMatches(); return the number removed.")
     .def("getScoreDefinitions", &ID::getScoreDefinitions, nb::rv_policy::copy)
     .def("getPrimaryScoreDefinition", &ID::getPrimaryScoreDefinition)
     .def("setPrimaryScore", &ID::setPrimaryScore, nb::arg("definition"))

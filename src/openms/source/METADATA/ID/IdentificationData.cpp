@@ -1305,25 +1305,71 @@ void ID::clearInferenceResults()
   inference_.clear();
 }
 Size ID::filterMatches(const std::function<bool(const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries)
+{ return filterMatches([&](const Run&, const Match& match) { return keep(match); }, policy, keep_empty_queries); }
+Size ID::filterMatches(const std::function<bool(const Run&, const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries)
 {
   checkMutation_();
   if (policy != InferencePolicy::PRESERVE && policy != InferencePolicy::DISCARD) invalid("Invalid inference policy");
-  // Copy runs for an atomic operation across runs; streaming filtering avoids this owning cost.
-  ID replacement(*this);
-  Size removed = 0;
+  // Evaluate first, on the runs of this dataset, which cannot change meanwhile: an exception changes nothing.
+  std::vector<std::vector<bool>> decisions(runs_.size());
   {
     CallbackGuard guard(callback_active_);
     std::vector<std::unique_ptr<CallbackGuard>> guards;
     for (auto& run : runs_)
       guards.push_back(std::make_unique<CallbackGuard>(run.callback_active_));
-    for (auto& run : replacement.runs_)
-      removed += run.filterMatches(keep, keep_empty_queries);
+    for (Size r = 0; r < runs_.size(); ++r)
+    {
+      const auto& run = runs_[r];
+      decisions[r].reserve(run.match_count_);
+      for (const auto& source : run.sources_)
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches())
+            decisions[r].push_back(keep(run, match));
+    }
+  }
+  // Copy runs for an atomic operation across runs; streaming filtering avoids this owning cost.
+  ID replacement(*this);
+  Size removed = 0;
+  for (Size r = 0; r < replacement.runs_.size(); ++r)
+  {
+    Size at = 0;
+    removed += replacement.runs_[r].filterMatches([&](const Match&) { return decisions[r][at++]; }, keep_empty_queries);
   }
   if (policy == InferencePolicy::DISCARD) replacement.inference_.clear();
   for (Size i = 0; i < runs_.size(); ++i)
     runs_[i].swapData_(replacement.runs_[i]);
   inference_.swap(replacement.inference_);
   return removed;
+}
+Size ID::retainMatches(const std::set<MatchReference>& keys, InferencePolicy policy, bool keep_empty_queries)
+{ return selectMatches_(keys, true, policy, keep_empty_queries); }
+Size ID::eraseMatches(const std::set<MatchReference>& keys, InferencePolicy policy, bool keep_empty_queries)
+{ return selectMatches_(keys, false, policy, keep_empty_queries); }
+Size ID::selectMatches_(const std::set<MatchReference>& keys, bool retain, InferencePolicy policy, bool keep_empty_queries)
+{
+  // Every key names a match of this dataset. The keys are ordered by run UUID, then match ID: the IDs of a run are sorted.
+  std::map<std::string, std::vector<MatchId>> selected;
+  for (const auto& key : keys)
+  {
+    const auto* run = findRunByUuid(key.run_uuid);
+    if (! run) invalid("Unknown run " + key.run_uuid + " of a match key");
+    if (! run->findMatch(key.match)) invalid("Run " + run->getIdentifier() + " has no match " + std::to_string(key.match.value));
+    selected[key.run_uuid].push_back(key.match);
+  }
+  const std::vector<MatchId> none;
+  const Run* current = nullptr;
+  const std::vector<MatchId>* ids = &none;
+  return filterMatches(
+    [&](const Run& run, const Match& match) {
+      if (&run != current)
+      {
+        current = &run;
+        const auto found = selected.find(run.getUuid());
+        ids = found == selected.end() ? &none : &found->second;
+      }
+      return std::binary_search(ids->begin(), ids->end(), match.getId()) == retain;
+    },
+    policy, keep_empty_queries);
 }
 const std::vector<ID::ScoreDefinition>& ID::getScoreDefinitions() const
 {

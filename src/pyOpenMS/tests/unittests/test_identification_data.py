@@ -371,6 +371,105 @@ def test_filter_preserves_inference_provenance_or_explicitly_discards():
     assert data.getInferenceResults() == []
 
 
+def make_two_runs():
+    """Two runs with the same match IDs; the second match scores 0.1 in run A and 0.02 in run B."""
+    data = ID()
+    for name in ("A", "B"):
+        run, _, first, second, score = make_run(name)
+        if name == "B":
+            run.setScore(second, score, 0.02)
+        data.addRun(run)
+    return data, first, second
+
+
+def test_dataset_selects_matches_by_keys_or_run_aware_predicates():
+    data, first, second = make_two_runs()
+    a, b = data.getRun("A").getUuid(), data.getRun("B").getUuid()
+
+    def key(uuid, match):
+        return ID.MatchReference(run_uuid=uuid, match=match)
+
+    # A key names the match of one run: the match with the same ID in the other run is kept only if listed.
+    kept = copy.deepcopy(data)
+    assert kept.retainMatches([key(a, first), key(b, second)], ID.InferencePolicy.PRESERVE) == 2
+    assert kept.getRun("A").findMatch(first) is not None and kept.getRun("A").findMatch(second) is None
+    assert kept.getRun("B").findMatch(first) is None and kept.getRun("B").findMatch(second) is not None
+    erased = copy.deepcopy(data)
+    assert erased.eraseMatches({key(b, second)}, ID.InferencePolicy.PRESERVE) == 1
+    assert [run.getNumberOfMatches() for run in erased.getRuns()] == [2, 1]
+    # A repeated key raises ValueError, an unknown run or match RuntimeError; nothing changes then.
+    with pytest.raises(ValueError, match="more than once"):
+        erased.retainMatches([key(a, first), key(a, first)], ID.InferencePolicy.PRESERVE)
+    with pytest.raises(RuntimeError, match="has no match"):
+        erased.eraseMatches([key(a, first), key(b, second)], ID.InferencePolicy.PRESERVE)
+    with pytest.raises(RuntimeError, match="Unknown run"):
+        erased.retainMatches([key("missing", first)], ID.InferencePolicy.PRESERVE)
+    assert [run.getNumberOfMatches() for run in erased.getRuns()] == [2, 1]
+
+    # A predicate with the run of each match (one live view per run) reads its scores.
+    views = []
+
+    def confident(run, match):
+        views.append(run)
+        return run.getScore(match.getId(), run.getPrimaryScore()) < 0.05
+
+    kept = copy.deepcopy(data)
+    assert kept.filterMatches(confident, ID.InferencePolicy.PRESERVE, with_run=True) == 1
+    assert [run.getNumberOfMatches() for run in kept.getRuns()] == [1, 2]
+    assert [type(view).__name__ for view in views] == ["RunView"] * 4
+    assert len({id(view) for view in views}) == 2 and views[0].getUuid() == a
+    # The runs cannot be edited from the predicate; an exception changes nothing.
+    with pytest.raises(RuntimeError, match="callback"):
+        kept.filterMatches(lambda run, match: run.setScore(match.getId(), run.getPrimaryScore(), 0.5), ID.InferencePolicy.PRESERVE, with_run=True)
+    with pytest.raises(TypeError):
+        kept.filterMatches(confident, ID.InferencePolicy.PRESERVE, True, True)  # with_run is keyword-only
+    assert [run.getNumberOfMatches() for run in kept.getRuns()] == [1, 2]
+    run = kept.getRun("B")
+    assert run.getScore(second, run.getPrimaryScore()) == 0.02
+
+    # Inference results are kept or dropped as with filterMatches().
+    pooled, query, first, second = make_data_with_inference()
+    uuid = pooled.getRun("search").getUuid()
+    assert pooled.retainMatches([key(uuid, first)], ID.InferencePolicy.PRESERVE) == 1
+    assert pooled.getRun("search").getIdentification(query).getSelectedMatch() is None
+    assert len(pooled.getInferenceResults()) == 1
+    assert pooled.eraseMatches([key(uuid, first)], ID.InferencePolicy.DISCARD, keep_empty_queries=True) == 1
+    assert pooled.getInferenceResults() == []
+    assert pooled.getRun("search").getNumberOfIdentifications() == 1
+
+
+def test_dataset_filter_by_keys_keeps_the_listed_matches():
+    pa = pytest.importorskip("pyarrow")
+    pc = pytest.importorskip("pyarrow.compute")
+    data, first, second = make_two_runs()
+    pep = "score_posterior_error_probability"
+    table = data.to_arrow(columns=[pep])
+    # Matches selected by a query engine (here pyarrow.compute); the same as a run-aware predicate.
+    selected = table.filter(pc.less(table[pep], 0.05))
+    subset = copy.deepcopy(data)
+    subset.filter_by_keys(selected, ID.InferencePolicy.DISCARD)
+    expected = copy.deepcopy(data)
+    expected.filterMatches(lambda run, match: run.getScore(match.getId(), run.getPrimaryScore()) < 0.05, ID.InferencePolicy.DISCARD, with_run=True)
+    assert subset == expected
+    assert [run.getNumberOfMatches() for run in subset.getRuns()] == [1, 2]
+    # Unknown and repeated keys raise ValueError; nothing changes then.
+    before = copy.deepcopy(subset)
+    unknown = pa.table({"run_uuid": [data.getRun("A").getUuid()], "match_id": pa.array([second.value], pa.uint64())})
+    with pytest.raises(ValueError, match="has no match"):
+        subset.filter_by_keys(unknown, ID.InferencePolicy.DISCARD)
+    with pytest.raises(ValueError, match="more than once"):
+        subset.filter_by_keys(pa.concat_tables([selected, selected.slice(0, 1)]), ID.InferencePolicy.DISCARD)
+    with pytest.raises(TypeError):
+        subset.filter_by_keys([1, 2], ID.InferencePolicy.DISCARD)
+    assert subset == before
+    # Keys from pandas; empty queries stay with keep_empty_queries.
+    pytest.importorskip("pandas")
+    frame = table.to_pandas()
+    subset.filter_by_keys(frame[frame["run_uuid"] == data.getRun("B").getUuid()].iloc[1:], ID.InferencePolicy.DISCARD, keep_empty_queries=True)
+    assert [run.getNumberOfMatches() for run in subset.getRuns()] == [0, 1]
+    assert [run.getNumberOfIdentifications() for run in subset.getRuns()] == [1, 1]
+
+
 @pytest.mark.parametrize("threads", [1, 4])
 def test_native_round_trip_and_nonreused_ids(tmp_path, threads):
     data, query, first, second = make_data_with_inference()

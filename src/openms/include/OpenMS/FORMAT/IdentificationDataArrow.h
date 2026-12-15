@@ -49,7 +49,7 @@ namespace OpenMS
 
   matchStream() reads the same table from a native bundle without loading it, as a stream of record batches, and
   filter() writes the subset of a bundle with the matches of a table of keys (e.g. matches selected from that stream
-  by a query engine such as DuckDB or polars).
+  by a query engine such as DuckDB or polars), or keeps those matches of an in-memory dataset.
   @ingroup FileIO
 */
 class OPENMS_DLLAPI IdentificationDataArrow
@@ -129,6 +129,17 @@ public:
   /// @throw Exception::ConversionError if the stream is already consumed or cannot be read
   static void filter(const std::string& input, const std::string& output, ::ArrowArrayStream* keys,
                      IdentificationData::InferencePolicy inference_policy, bool keep_empty_queries, const IdentificationDataFile::Options& options);
+  /// Keeps the matches of an in-memory dataset that are listed in @p keys (as above) and removes the others, like
+  /// IdentificationData::retainMatches(). @throw Exception::InvalidParameter if a key names an unknown run or match, or
+  /// appears more than once; nothing changes then.
+  static void filter(IdentificationData& data, const arrow::Table& keys, IdentificationData::InferencePolicy inference_policy,
+                     bool keep_empty_queries = false);
+  static void filter(IdentificationData& data, arrow::RecordBatchReader& keys, IdentificationData::InferencePolicy inference_policy,
+                     bool keep_empty_queries = false);
+  /// The same for an Arrow C stream, which is consumed (not its storage), also when the keys are rejected.
+  /// @throw Exception::ConversionError if the stream is already consumed or cannot be read
+  static void filter(IdentificationData& data, ::ArrowArrayStream* keys, IdentificationData::InferencePolicy inference_policy,
+                     bool keep_empty_queries = false);
 
   /// @throw Exception::InvalidParameter for an invalid patch (unknown column, run, match or a repeated key; a value
   /// that is not finite; a missing primary score; a target_decoy out of range; a changed revision). Nothing changes then.

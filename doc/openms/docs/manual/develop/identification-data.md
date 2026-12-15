@@ -54,6 +54,13 @@ rejected merge changes nothing. Only the run inside a dataset allocates new IDs:
 place through `getRun()`, and `Run` is not assignable, so a stale copy cannot replace a run and
 reuse IDs that the run allocated meanwhile.
 
+`IdentificationData::filterMatches()` keeps the matches for which a predicate is true, in every run,
+and keeps or discards the inference results (`InferencePolicy`); all runs change, or none. Match IDs
+repeat between runs, so the predicate can also take the run of each match (to compare its UUID or read
+a score), and `retainMatches()` and `eraseMatches()` select matches by `MatchReference`. Keys of unknown
+runs or matches are rejected. In pyOpenMS, `filterMatches(keep, policy, with_run=True)` calls
+`keep(run, match)` with a `RunView` of each run.
+
 Concurrent const lookups by ID are safe; the first lookup builds an index per run
 (`Run::prepareLookupIndexes()` builds it up front). Mutations need exclusive access.
 
@@ -253,7 +260,9 @@ checked against their queries as `scan` does), and an error ends the stream. `fi
 keys, ...)` writes the subset of a bundle with the matches listed in a table of `run_uuid` and
 `match_id` keys, like `IdentificationDataFile::filter` with a predicate; unknown and repeated keys are
 rejected before anything is published. Together they let a query engine select matches of a bundle
-that does not fit in memory. In pyOpenMS, `IdentificationDataFile.match_stream(path, options=None)`
+that does not fit in memory. `filter(data, keys, ...)` keeps the listed matches of a dataset in memory
+(`IdentificationData::retainMatches()`; in pyOpenMS `IdentificationData.filter_by_keys(keys,
+inference_policy, keep_empty_queries=False)`). In pyOpenMS, `IdentificationDataFile.match_stream(path, options=None)`
 returns a `pyarrow.RecordBatchReader` and `IdentificationDataFile.filter_by_keys(input, output, keys,
 inference_policy, keep_empty_queries=False, options=None)` takes any Arrow table or stream:
 

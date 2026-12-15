@@ -297,6 +297,44 @@ void IdentificationDataArrow::filter(const std::string& input, const std::string
                                      bool keep_empty_queries, const IdentificationDataFile::Options& options)
 { filter(input, output, *importStream(keys), inference_policy, keep_empty_queries, options); }
 
+void IdentificationDataArrow::filter(ID& data, const arrow::Table& keys, ID::InferencePolicy inference_policy, bool keep_empty_queries)
+{
+  arrow::TableBatchReader reader(keys);
+  filter(data, reader, inference_policy, keep_empty_queries);
+}
+
+void IdentificationDataArrow::filter(ID& data, arrow::RecordBatchReader& keys, ID::InferencePolicy inference_policy, bool keep_empty_queries)
+{
+  const auto* context = "filter";
+  std::map<std::string, const ID::Run*> runs;
+  for (const auto& run : data.getRuns())
+    runs.emplace(run.getUuid(), &run);
+  const auto schema = keys.schema();
+  const int uuid_column = schema->GetFieldIndex(IO::partitionColumn("matches")), id_column = schema->GetFieldIndex("match_id");
+  if (uuid_column < 0 || id_column < 0) invalidPatch("the keys need one run_uuid and one match_id column", context);
+  std::set<ID::MatchReference> selected;
+  while (true)
+  {
+    std::shared_ptr<arrow::RecordBatch> batch;
+    IO::check(keys.ReadNext(&batch));
+    if (! batch) break;
+    for (int64_t row = 0; row < batch->num_rows(); ++row)
+    {
+      auto uuid = keyText(*batch->column(uuid_column), row, context);
+      const auto run = runs.find(uuid);
+      if (run == runs.end()) invalidPatch("unknown run " + uuid, context);
+      const ID::MatchId match {unsignedValue(*batch->column(id_column), row, "match_id", context)};
+      if (! run->second->findMatch(match)) invalidPatch("run " + run->second->getIdentifier() + " has no match " + std::to_string(match.value), context);
+      if (! selected.insert({std::move(uuid), match}).second)
+        invalidPatch("match " + std::to_string(match.value) + " of run " + run->second->getIdentifier() + " appears more than once", context);
+    }
+  }
+  data.retainMatches(selected, inference_policy, keep_empty_queries);
+}
+
+void IdentificationDataArrow::filter(ID& data, ::ArrowArrayStream* keys, ID::InferencePolicy inference_policy, bool keep_empty_queries)
+{ filter(data, *importStream(keys), inference_policy, keep_empty_queries); }
+
 IdentificationDataArrow::PatchResult IdentificationDataArrow::applyPatch(ID& data, const arrow::Table& patch)
 { return applyPatch(data, patch, PatchOptions {}); }
 

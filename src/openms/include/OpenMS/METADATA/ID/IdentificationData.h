@@ -631,7 +631,27 @@ public:
   */
   std::vector<QueryMatches> getUnlinked(const std::set<QueryReference>& queries, const std::set<MatchReference>& matches) const;
   bool operator==(const IdentificationData& other) const;
+  /**
+    @brief Keep the matches for which @p keep returns true, in every run; all runs change, or none
+
+    @p keep is called for every match first, with the runs of this dataset, which cannot be edited meanwhile: an
+    exception changes nothing. Queries keep their selected match only if it is kept; queries without kept matches are
+    removed unless @p keep_empty_queries. Inference results are kept or dropped as @p policy says.
+    @return The number of removed matches
+  */
   Size filterMatches(const std::function<bool(const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries = false);
+  /// The same with the run of each match, e.g. for run.getUuid() (match IDs repeat between runs) or
+  /// run.getScore(match.getId(), *run.getPrimaryScore()).
+  Size filterMatches(const std::function<bool(const Run&, const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries = false);
+  /**
+    @brief Keep the matches with the given keys (run UUID and match ID) and remove the others, like filterMatches()
+
+    @throw Exception::InvalidValue if a key names an unknown run or match (rejected, as by IdentificationDataArrow::filter());
+    nothing changes then
+  */
+  Size retainMatches(const std::set<MatchReference>& keys, InferencePolicy policy, bool keep_empty_queries = false);
+  /// Remove the matches with the given keys, like retainMatches().
+  Size eraseMatches(const std::set<MatchReference>& keys, InferencePolicy policy, bool keep_empty_queries = false);
   /** Dataset-wide ordered PSM score contract.
       Configured runs have identical complete ScoreDefinitions in identical column
       order and select the same primary column. Primary values are required;
@@ -655,5 +675,7 @@ private:
   std::vector<InferenceResult> inference_;
   bool callback_active_ = false;
   void checkMutation_() const;
+  /// retainMatches() (@p retain) or eraseMatches()
+  Size selectMatches_(const std::set<MatchReference>& keys, bool retain, InferencePolicy policy, bool keep_empty_queries);
 };
 } // namespace OpenMS

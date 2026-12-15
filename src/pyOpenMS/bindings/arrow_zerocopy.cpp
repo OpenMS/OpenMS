@@ -489,6 +489,18 @@ NB_MODULE(_arrow_zerocopy, m) {
         "Apply a patch of match scores and target/decoy states (IdentificationDataArrow::applyPatch()); "
         "all edits or none. Raises ValueError for an invalid patch.");
 
+    m.def("identification_data_filter_by_keys",
+        [](nb::object data_obj, nb::object keys, nb::object policy_obj, bool keep_empty_queries)
+        {
+            auto& data = nb::cast<OpenMS::IdentificationData&>(data_obj);
+            const auto policy = nb::cast<OpenMS::IdentificationData::InferencePolicy>(policy_obj);
+            const auto source = arrow_stream_of(keys, "Keys must provide the Arrow stream interface (__arrow_c_stream__), e.g. a pyarrow.Table");
+            call_without_gil([&] { OpenMS::IdentificationDataArrow::filter(data, source.stream, policy, keep_empty_queries); });
+        },
+        nb::arg("data"), nb::arg("keys"), nb::arg("inference_policy"), nb::arg("keep_empty_queries"),
+        "Keep the matches of an IdentificationData listed in a table of run_uuid/match_id keys and remove the others "
+        "(IdentificationDataArrow::filter()). Raises ValueError for an unknown or repeated key.");
+
     m.def("identification_data_file_match_stream",
         [](const std::string& path, nb::object options_obj) -> nb::object
         {

@@ -441,6 +441,47 @@ START_SECTION((static void filter(const std::string&, const std::string&, ::Arro
 }
 END_SECTION
 
+START_SECTION((static void filter(IdentificationData&, const arrow::Table&, IdentificationData::InferencePolicy, bool keep_empty_queries = false)))
+{
+  // The in-memory variant keeps what the bundle variant writes for the same keys.
+  Fixture fixture;
+  const auto path = storedFixture(fixture);
+  const auto a = fixture.run("A").getUuid(), b = fixture.run("B").getUuid();
+  const auto keys = patch({b, a}, {fixture.b[1], fixture.a[1]});
+  std::string output;
+  NEW_TMP_FILE(output)
+  Arrow::filter(path, output, *keys, ID::InferencePolicy::DISCARD);
+  ID expected, data(fixture.data);
+  IdentificationDataFile::load(output, expected);
+  Arrow::filter(data, *keys, ID::InferencePolicy::DISCARD);
+  TEST_TRUE(data == expected)
+  TEST_EQUAL(data.getRun("A").getNumberOfMatches(), 1)
+  // The same match ID in another run is kept only if listed.
+  TEST_TRUE(fixture.a[1] == fixture.b[1])
+  TEST_TRUE(data.getRun("A").findMatch(fixture.a[0]) == nullptr)
+
+  // Keys as a C stream, with empty queries kept.
+  data = fixture.data;
+  ArrowArrayStream stream {};
+  TEST_TRUE(arrow::ExportRecordBatchReader(std::make_shared<arrow::TableBatchReader>(patch({b}, {fixture.b[0]})), &stream).ok())
+  Arrow::filter(data, &stream, ID::InferencePolicy::PRESERVE, true);
+  TEST_TRUE(stream.release == nullptr) // consumed
+  TEST_EQUAL(data.getRun("B").getNumberOfMatches(), 1)
+  TEST_EQUAL(data.getRun("A").getNumberOfMatches(), 0)
+  TEST_EQUAL(data.getRun("A").getNumberOfIdentifications(), 3)
+  TEST_EXCEPTION(Exception::ConversionError, Arrow::filter(data, &stream, ID::InferencePolicy::PRESERVE))
+
+  // Unknown runs or matches and repeated keys are rejected; nothing changes then.
+  data = fixture.data;
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(data, *patch({"missing"}, {fixture.a[0]}), ID::InferencePolicy::DISCARD))
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(data, *patch({a}, {ID::MatchId {999}}), ID::InferencePolicy::DISCARD))
+  TEST_EXCEPTION(Exception::InvalidParameter, Arrow::filter(data, *patch({a, b, a}, {fixture.a[0], fixture.b[0], fixture.a[0]}), ID::InferencePolicy::DISCARD))
+  TEST_TRUE(data == fixture.data)
+  std::filesystem::remove_all(path);
+  std::filesystem::remove_all(output);
+}
+END_SECTION
+
 START_SECTION((static PatchResult applyPatch(IdentificationData&, const arrow::Table&)))
 {
   Fixture fixture;

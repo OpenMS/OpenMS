@@ -86,6 +86,31 @@ def to_arrow(self, columns=None):
 
 
 @addon("IdentificationData")
+def filter_by_keys(self, keys, inference_policy, keep_empty_queries=False):
+    """
+    Keep the matches listed in ``keys`` and remove the others, like :meth:`retainMatches`.
+
+    ``keys`` has the columns ``run_uuid`` and ``match_id``, e.g. rows of :meth:`to_arrow` selected with pandas,
+    polars or DuckDB; other columns are ignored. As :meth:`filterMatches`, queries keep their selected match only
+    if it is kept, queries without kept matches are removed unless ``keep_empty_queries``, and inference results
+    are kept or dropped as ``inference_policy`` says. This is :meth:`IdentificationDataFile.filter_by_keys` for a
+    dataset in memory.
+
+    Parameters
+    ----------
+    keys : pyarrow.Table, pandas.DataFrame or any object with ``__arrow_c_stream__``
+    inference_policy : IdentificationData.InferencePolicy
+    keep_empty_queries : bool, optional
+
+    Raises
+    ------
+    ValueError
+        If a key names an unknown run or match, or appears more than once. Nothing changes then.
+    """
+    _zerocopy().identification_data_filter_by_keys(self, _from_pandas(keys, ("run_uuid", "match_id")), inference_policy, bool(keep_empty_queries))
+
+
+@addon("IdentificationData")
 def __arrow_c_stream__(self, requested_schema=None):
     """
     The Arrow stream of :meth:`to_arrow` (Arrow PyCapsule interface), so that Arrow consumers read the
