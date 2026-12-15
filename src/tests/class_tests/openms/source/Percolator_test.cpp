@@ -3187,14 +3187,31 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
     if (score_type == "q-value") { TEST_EQUAL(loser_ties > 0, true) } // (the fixture has such ties)
     // rescored again, with best_hit_only: the Percolator scores of the first rescoring are gone from the hits that are
     // not the best now, so that they cannot pass for this rescoring's
+    PeptideIdentificationList again = all; // the same input, rescored with all hits: tells which hit is the best
     perc.rescorePSMs(all, feature_set, "trypsin", 2, 2, score_type, true);
-    Size ids_with_hits = 0, with_svm = 0;
-    for (const PeptideIdentification& id : all)
+    perc.rescorePSMs(again, feature_set, "trypsin", 2, 2, score_type);
+    // per identification: exactly one hit, the best, carries all six values, the others none
+    Size ids_with_hits = 0, one_hit_with_all = 0;
+    for (Size i = 0; i < all.size(); ++i)
     {
-      ids_with_hits += !id.getHits().empty();
-      for (const PeptideHit& hit : id.getHits()) { with_svm += hit.metaValueExists("MS:1001492"); }
+      if (all[i].getHits().empty()) continue;
+      ++ids_with_hits;
+      Size with_all = 0, with_any = 0;
+      const PeptideHit* carrier = nullptr;
+      for (const PeptideHit& hit : all[i].getHits())
+      {
+        Size n = 0;
+        for (const char* key : {"MS:1001492", "MS:1001491", "MS:1001493", "percolator_score", "percolator_q_value", "percolator_pep"})
+        {
+          n += hit.metaValueExists(key);
+        }
+        if (n == 6) { carrier = &hit; }
+        with_all += n == 6;
+        with_any += n > 0;
+      }
+      one_hit_with_all += with_all == 1 && with_any == 1 && *carrier == best_of(again[i]);
     }
-    TEST_EQUAL(with_svm, ids_with_hits)
+    TEST_EQUAL(one_hit_with_all, ids_with_hits)
   }
 
   // ties: a copy of the first hit after it (same features, same new score, different sequence-free identity): the first
