@@ -1548,6 +1548,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * @param[in] progress_label Label shown by the progress logger for this scoring pass.
      * @param[in] query_spectra Optional spectra for candidate retrieval, aligned with @p spectra
      *                          (fragment:query_spectrum=raw); scoring always uses @p spectra.
+     * @param[in] full_db Complete database for chunked searches. Fragment candidates are merged
+     *                     across chunks and scored after the last chunk. Null for a single index.
+     * @param[in] offset Zero-based index of the first protein of @p db in @p full_db.
      */
     void scoreSpectraAgainstIndex_(
         const PeakMap& spectra,
