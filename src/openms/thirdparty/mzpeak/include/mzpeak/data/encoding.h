@@ -10,6 +10,7 @@ top-level directory of this repository.
 
 #include <arrow/array.h>
 #include <arrow/builder.h>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <ranges>
