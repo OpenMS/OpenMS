@@ -1781,6 +1781,30 @@ foreach(fdr_type PSM PSM+peptide)
   add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out.tmp.consensusXML)
   set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 3")
 endforeach()
+# The same input with the identification of the first feature (scan=24221) without hits: the PEP is found in the next
+# feature, as in the map, not only in the first identification. The FDR rates the three targets left and the decoy:
+# 1/2 for IMTELLERK and MYFINGERK, 2/3 for GIRAFFERK, which -psmFDR 0.6 removes (2 peptides). Before, the run failed
+# ("First encountered ID does not have the requested score type").
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_no_hit_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -inference_method bayesian -psmFDR 0.6
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 2")
+# The same input with two hits for the decoy's spectrum (scan=24220): the decoy with the better main q-value (0.005)
+# but PEP 0.9, then a target (TIGERMYK) with q-value 0.01 but PEP 0.005. Ranked by the PEP, as Bayesian inference ranks
+# the hits, the target is the first hit: five targets and no decoy, 1/5 each, which pass -psmFDR 0.22 (5 peptides).
+# Ranked by the main score, the decoy was the first hit: 1/4 each, and the run failed ("No proteins left").
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_hit_order_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -inference_method bayesian -psmFDR 0.22
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_hit_order_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_hit_order_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 5")
 # Bayesian inference keeping every PSM (keep_best_PSM_only false) leaves each identification all of
 # its hits. The input adds a second identification for scan=24221, listed first: its best hit is a
 # decoy scoring better than ELEFANTK, its second a target (MYFINGERK) scoring worse. The FDR removes

@@ -619,15 +619,16 @@ protected:
    * identifications and hits of @p cmap and of the copy are numbered with temporary meta values for that.
    *
    * @param[in,out] cmap the consensus map (its identifications and hits get the numbers)
-   * @return a map with the protein identifications of @p cmap, one feature with the identifications of its features and
-   *         its unassigned identifications (the FDR takes the score orientation from those of the features), in the
-   *         order of ConsensusMap::applyFunctionOnPeptideIDs()
+   * @return a map with the protein identifications of @p cmap, a feature with the identifications of each of its
+   *         features that has some, and its unassigned identifications, in the order of
+   *         ConsensusMap::applyFunctionOnPeptideIDs(). As in @p cmap, the FDR takes the score orientation from the
+   *         identifications of the features, and IDScoreSwitcherAlgorithm looks for the score type in the first
+   *         identification of each feature (until one has hits).
    */
   static ConsensusMap snapshotPSMs_(ConsensusMap& cmap)
   {
     ConsensusMap population;
     population.setProteinIdentifications(cmap.getProteinIdentifications());
-    ConsensusFeature assigned;
     unsigned long long id_index = 0, hit_index = 0;
     const auto number = [&](PeptideIdentification& id)
     {
@@ -636,18 +637,20 @@ protected:
     };
     for (auto& cf : cmap)
     {
+      if (cf.getPeptideIdentifications().empty()) { continue; }
+      ConsensusFeature copy;
       for (auto& id : cf.getPeptideIdentifications())
       {
         number(id);
-        assigned.getPeptideIdentifications().push_back(id);
+        copy.getPeptideIdentifications().push_back(id);
       }
+      population.push_back(std::move(copy));
     }
     for (auto& id : cmap.getUnassignedPeptideIdentifications())
     {
       number(id);
       population.getUnassignedPeptideIdentifications().push_back(id);
     }
-    if (!assigned.getPeptideIdentifications().empty()) { population.push_back(std::move(assigned)); }
     return population;
   }
 
@@ -658,7 +661,8 @@ protected:
    *
    * With Bayesian inference, the FDR is computed on the PEPs, as on the map, which that inference switches to the PEP
    * first (BayesianProteinInferenceAlgorithm::inferPosteriorProbabilities(): e.g. from a main q-value to the PEP of
-   * a meta value). Its filters (e.g. 'psm_probability_cutoff') are not applied to @p population.
+   * a meta value) and whose hits it then sorts best first by it (the FDR rates the first hit of each identification).
+   * Its filters (e.g. 'psm_probability_cutoff') are not applied to @p population.
    *
    * The identifications of @p cmap get the score type of theirs in @p population, and their hits the score (FDR or
    * q-value), in the order of the FDR, and keep their score before as a meta value (as the FDR names it). A hit the FDR
@@ -679,6 +683,7 @@ protected:
       IDScoreSwitcherAlgorithm switcher;
       Size counter = 0;
       switcher.switchToGeneralScoreType(population, IDScoreSwitcherAlgorithm::ScoreType::PEP, counter);
+      population.applyFunctionOnPeptideIDs([](PeptideIdentification& id) { id.sort(); }, true);
     }
     if (peptide_level) { fdr.applyBasicPeptideLevel(population, true); }
     else { fdr.applyBasic(population, true); }
