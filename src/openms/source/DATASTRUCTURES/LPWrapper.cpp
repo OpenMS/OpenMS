@@ -13,6 +13,8 @@
 
 #include <Highs.h>
 
+#include <utility>
+
 namespace OpenMS
 {
   LPWrapper::LPWrapper()
@@ -26,10 +28,7 @@ namespace OpenMS
     highs_->passModel(std::move(lp));
   }
 
-  LPWrapper::~LPWrapper()
-  {
-    // unique_ptr handles cleanup
-  }
+  LPWrapper::~LPWrapper() = default; // defined here, where Highs is a complete type
 
   Int LPWrapper::addRow(const std::vector<Int>& row_indices, const std::vector<double>& row_values, const std::string& name) // return index
   {
@@ -74,7 +73,7 @@ namespace OpenMS
   {
     const Int index = addRow(row_indices, row_values, name);
     setRowBounds(index, lower_bound, upper_bound, type);
-    return index; // in addRow index is decreased already
+    return index;
   }
 
   Int LPWrapper::addColumn(const std::vector<Int>& column_indices, const std::vector<double>& column_values,
@@ -82,7 +81,7 @@ namespace OpenMS
   {
     const Int index = addColumn(column_indices, column_values, name);
     setColumnBounds(index, lower_bound, upper_bound, type);
-    return index; // in addColumn index is decreased already
+    return index;
   }
 
   void LPWrapper::deleteRow(Int index)
@@ -106,9 +105,9 @@ namespace OpenMS
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid index given",std::string("invalid column_index or row_index"));
     }
-  double value = 0.0;
-  highs_->getCoeff(row_index, column_index, value);
-  return value;
+    double value = 0.0;
+    highs_->getCoeff(row_index, column_index, value);
+    return value;
   }
 
   void LPWrapper::setColumnName(Int index, const std::string& name)
@@ -121,42 +120,27 @@ namespace OpenMS
     highs_->passRowName(index, name);
   }
 
+  namespace
+  {
+    /// Effective (lower, upper) bounds for HiGHS: the bounds that @p type does not use are infinite
+    std::pair<double, double> effectiveBounds(double lower_bound, double upper_bound, LPWrapper::Type type)
+    {
+      const bool has_lower = type != LPWrapper::UNBOUNDED && type != LPWrapper::UPPER_BOUND_ONLY;
+      const bool has_upper = type != LPWrapper::UNBOUNDED && type != LPWrapper::LOWER_BOUND_ONLY;
+      return {has_lower ? lower_bound : -kHighsInf, has_upper ? upper_bound : kHighsInf};
+    }
+  }
+
   void LPWrapper::setColumnBounds(Int index, double lower_bound, double upper_bound, Type type)
   {
-    switch (type)
-    {
-    case UNBOUNDED:
-      highs_->changeColBounds(index, -kHighsInf, kHighsInf);
-      break;
-    case LOWER_BOUND_ONLY:
-      highs_->changeColBounds(index, lower_bound, kHighsInf);
-      break;
-    case UPPER_BOUND_ONLY:
-      highs_->changeColBounds(index, -kHighsInf, upper_bound);
-      break;
-    default: // double-bounded or fixed
-      highs_->changeColBounds(index, lower_bound, upper_bound);
-      break;
-    }
+    const auto [lower, upper] = effectiveBounds(lower_bound, upper_bound, type);
+    highs_->changeColBounds(index, lower, upper);
   }
 
   void LPWrapper::setRowBounds(Int index, double lower_bound, double upper_bound, Type type)
   {
-    switch (type)
-    {
-    case UNBOUNDED:
-      highs_->changeRowBounds(index, -kHighsInf, kHighsInf);
-      break;
-    case LOWER_BOUND_ONLY:
-      highs_->changeRowBounds(index, lower_bound, kHighsInf);
-      break;
-    case UPPER_BOUND_ONLY:
-      highs_->changeRowBounds(index, -kHighsInf, upper_bound);
-      break;
-    default: // double-bounded or fixed
-      highs_->changeRowBounds(index, lower_bound, upper_bound);
-      break;
-    }
+    const auto [lower, upper] = effectiveBounds(lower_bound, upper_bound, type);
+    highs_->changeRowBounds(index, lower, upper);
   }
 
   void LPWrapper::setColumnType(Int index, VariableType type) // 1- continuous, 2- integer, 3- binary
@@ -192,7 +176,7 @@ namespace OpenMS
 
   void LPWrapper::setObjective(Int index, double obj_value)
   {
-  highs_->changeColCost(index, obj_value);
+    highs_->changeColCost(index, obj_value);
   }
 
   void LPWrapper::setObjectiveSense(LPWrapper::Sense sense)
@@ -217,26 +201,25 @@ namespace OpenMS
   {
     std::string name;
     highs_->getColName(index, name);
-    return StringUtils::toStr(name);
+    return name;
   }
 
   std::string LPWrapper::getRowName(Int index)
   {
     std::string name;
     highs_->getRowName(index, name);
-    return StringUtils::toStr(name);
+    return name;
   }
 
   Int LPWrapper::getRowIndex(const std::string& name)
   {
     // Linear search through row names
     const HighsInt num_rows = highs_->getNumRow();
+    std::string rname;
     for (HighsInt i = 0; i < num_rows; ++i)
     {
-      std::string rname;
       highs_->getRowName(i, rname);
-      if (rname == std::string(name.c_str()))
-        return i;
+      if (rname == name) return i;
     }
     return -1;
   }
@@ -245,12 +228,11 @@ namespace OpenMS
   {
     // Linear search through column names
     const HighsInt num_cols = highs_->getNumCol();
+    std::string cname;
     for (HighsInt i = 0; i < num_cols; ++i)
     {
-      std::string cname;
       highs_->getColName(i, cname);
-      if (cname == std::string(name.c_str()))
-        return i;
+      if (cname == name) return i;
     }
     return -1;
   }
@@ -269,9 +251,8 @@ namespace OpenMS
     highs_->readModel(filename.c_str());
   }
 
-  void LPWrapper::writeProblem(const std::string& filename, const WriteFormat format) const
+  void LPWrapper::writeProblem(const std::string& filename, const WriteFormat /*format*/) const
   {
-    (void)format;
     flushIntegrality_();
     // HiGHS can write MPS and LP formats; it auto-detects from extension
     highs_->writeModel(filename.c_str());
@@ -408,29 +389,23 @@ namespace OpenMS
   {
     HighsInt num_row;
     HighsInt num_nz;
-  HighsInt row_start;
-  highs_->getRows(idx, idx, num_row, nullptr, nullptr, num_nz, &row_start, nullptr, nullptr);
+    HighsInt row_start;
+    highs_->getRows(idx, idx, num_row, nullptr, nullptr, num_nz, &row_start, nullptr, nullptr);
     return num_nz;
   }
 
   void LPWrapper::getMatrixRow(Int idx, std::vector<Int>& indexes)
   {
     indexes.clear();
-    HighsInt num_row;
-    HighsInt num_nz;
-  HighsInt row_start;
-  highs_->getRows(idx, idx, num_row, nullptr, nullptr, num_nz, &row_start, nullptr, nullptr);
+    const Int num_nz = getNumberOfNonZeroEntriesInRow(idx);
     if (num_nz == 0) return;
-    std::vector<double> row_lower(1), row_upper(1);
-  std::vector<HighsInt> starts(1);
+    HighsInt num_row;
+    HighsInt num_nz_out;
+    HighsInt row_start;
     std::vector<HighsInt> ind(num_nz);
     std::vector<double> values(num_nz);
-    HighsInt num_nz_out;
-  highs_->getRows(idx, idx, num_row, row_lower.data(), row_upper.data(), num_nz_out, starts.data(), ind.data(), values.data());
-    for (HighsInt i = 0; i < num_nz_out; ++i)
-    {
-      indexes.push_back(static_cast<Int>(ind[i]));
-    }
+    highs_->getRows(idx, idx, num_row, nullptr, nullptr, num_nz_out, &row_start, ind.data(), values.data());
+    indexes.assign(ind.begin(), ind.begin() + num_nz_out);
   }
 
   void LPWrapper::flushIntegrality_() const
@@ -442,11 +417,9 @@ namespace OpenMS
     const HighsInt num_col = highs_->getNumCol();
     // columns added after the last setColumnType() call are continuous
     staged_integrality_.resize(num_col, static_cast<uint8_t>(HighsVarType::kContinuous));
-    std::vector<HighsVarType> integrality(num_col);
-    for (HighsInt i = 0; i < num_col; ++i)
-    {
-      integrality[i] = static_cast<HighsVarType>(staged_integrality_[i]);
-    }
+    std::vector<HighsVarType> integrality;
+    integrality.reserve(num_col);
+    for (uint8_t t : staged_integrality_) integrality.push_back(static_cast<HighsVarType>(t));
     if (num_col > 0)
     {
       highs_->changeColsIntegrality(0, num_col - 1, integrality.data());

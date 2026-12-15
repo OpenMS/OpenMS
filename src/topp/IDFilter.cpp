@@ -17,6 +17,7 @@
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
+#include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/ANALYSIS/ID/IDRipper.h>
 #include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
@@ -24,6 +25,7 @@
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <algorithm>
 #include <limits>
 
 using namespace OpenMS;
@@ -79,6 +81,13 @@ Whether scores should be higher or lower than the cut-off depends on the type/or
 The score that was most recently set by a processing step is considered for filtering.
 For example, it could be a Mascot score (if MascotAdapterOnline was applied) or an FDR (if FalseDiscoveryRate was applied), etc.
 @ref TOPP_IDScoreSwitcher is useful to switch to a particular score before filtering.
+
+<b>Selecting a subset of spectra</b> (@p best:n_spectra, @p random:n_spectra):
+
+@p best:n_spectra keeps the @e n spectra with the best-scoring peptide hits, @p random:n_spectra keeps @e n spectra drawn at random (reproducibly, given @p random:seed).
+Combined with @p best:spectrum_per_peptide, they select spectra of @e n different peptides, e.g. the @e n best-identified peptides
+(<tt>-best:spectrum_per_peptide sequence -best:n_spectra 10</tt>) or @e n random peptides (<tt>-best:spectrum_per_peptide sequence -random:n_spectra 10</tt>).
+This replaces the former tool IDExtractor.
 
 <b>Protein accession filters</b> (@p whitelist:proteins, @p whitelist:protein_accessions, @p blacklist:proteins, @p blacklist:protein_accessions):
 
@@ -204,7 +213,7 @@ protected:
     setValidStrings_("mz:unit", ListUtils::create<std::string>("Da,ppm"));
 
     registerTOPPSubsection_("best", "Filtering best hits per spectrum (for peptides) or from proteins");
-    registerIntOption_("best:n_spectra", "<integer>", 0, "Keep only the 'n' best spectra (i.e., PeptideIdentifications) (for n > 0). A spectrum is considered better if it has a higher scoring peptide hit than the other spectrum.", false);
+    registerIntOption_("best:n_spectra", "<integer>", 0, "Keep only the 'n' best spectra (i.e., PeptideIdentifications) (for n > 0). A spectrum is considered better if it has a higher scoring peptide hit than the other spectrum. Applied after 'spectrum_per_peptide': both together keep the best spectra of 'n' different peptides.", false);
     setMinInt_("best:n_spectra", 0);
     registerIntOption_("best:n_peptide_hits", "<integer>", 0, "Keep only the 'n' highest scoring peptide hits per spectrum (for n > 0).", false);
     setMinInt_("best:n_peptide_hits", 0);
@@ -216,6 +225,11 @@ protected:
                                  "Similar to n_peptide_hits=1, but if there are ties between two or more highest scoring hits, none are kept.");
     registerStringOption_("best:n_to_m_peptide_hits", "[min]:[max]", ":", "Peptide hit rank range to extracts", false, true);
 
+
+    registerTOPPSubsection_("random", "Random subsampling of spectra");
+    registerIntOption_("random:n_spectra", "<integer>", 0, "Keep only 'n' spectra (i.e., PeptideIdentifications) with peptide hits, drawn at random (for n > 0). Applied after all filters on peptide hits (including 'remove_decoys' and 'remove_peptide_hits_by_metavalue'); only 'delete_unreferenced_peptide_hits' can remove some of the drawn spectra afterwards. Combine with 'best:spectrum_per_peptide' to draw spectra of different peptides.", false);
+    setMinInt_("random:n_spectra", 0);
+    registerIntOption_("random:seed", "<integer>", 0, "Seed for 'random:n_spectra'. The same seed and input give the same selection on every platform.", false);
 
     registerFlag_("var_mods", "Keep only peptide hits with variable modifications (as defined in the 'SearchParameters' section of the input file).", false);
 
@@ -606,13 +620,6 @@ protected:
       IDFilter::filterPeptidesByCharge(peptides, min_charge, max_charge);
     }
 
-    const Size best_n_spectra = getIntOption_("best:n_spectra");
-    if (best_n_spectra > 0)
-    {
-      OPENMS_LOG_INFO << "Filtering by best n spectra..." << endl;
-      IDFilter::keepNBestSpectra(peptides, best_n_spectra);
-    }
-
     Size best_n_pep = getIntOption_("best:n_peptide_hits");
     if (best_n_pep > 0)
     {
@@ -639,6 +646,14 @@ protected:
       }
     }
 
+    // after 'spectrum_per_peptide', so that both together keep the best spectra of 'n' different peptides
+    const Size best_n_spectra = getIntOption_("best:n_spectra");
+    if (best_n_spectra > 0)
+    {
+      OPENMS_LOG_INFO << "Filtering by best n spectra..." << endl;
+      IDFilter::keepNBestSpectra(peptides, best_n_spectra);
+    }
+
     Int min_rank = 0, max_rank = 0;
     if (parseRange_(getStringOption_("best:n_to_m_peptide_hits"), min_rank,
                     max_rank))
@@ -659,6 +674,7 @@ protected:
       bool unit_ppm = (getStringOption_("mz:unit") == "ppm");
       IDFilter::filterPeptidesByMZError(peptides, mz_error, unit_ppm);
     }
+
 
 
     // Filtering protein identifications according to set criteria
@@ -771,6 +787,29 @@ protected:
       OPENMS_LOG_INFO << "Removing decoy hits..." << endl;
       IDFilter::removeDecoyHits(peptides);
       IDFilter::removeDecoyHits(proteins);
+    }
+
+    // after all filters on peptide hits: draw only from spectra that pass them
+    const Size random_n_spectra = getIntOption_("random:n_spectra");
+    if (random_n_spectra > 0)
+    {
+      OPENMS_LOG_INFO << "Keeping " << random_n_spectra << " random spectra..." << endl;
+      std::vector<Size> chosen; // indices of spectra with hits
+      for (Size i = 0; i < peptides.size(); ++i)
+      {
+        if (!peptides[i].getHits().empty()) chosen.push_back(i);
+      }
+      if (chosen.size() > random_n_spectra)
+      {
+        Math::RandomShuffler shuffler(getIntOption_("random:seed"));
+        shuffler.portable_random_shuffle(chosen.begin(), chosen.end());
+        chosen.resize(random_n_spectra);
+        std::sort(chosen.begin(), chosen.end()); // keep the input order
+      }
+      PeptideIdentificationList kept;
+      kept.reserve(chosen.size());
+      for (Size i : chosen) kept.push_back(std::move(peptides[i]));
+      std::swap(peptides, kept);
     }
 
     // Clean-up:

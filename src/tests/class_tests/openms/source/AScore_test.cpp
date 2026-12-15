@@ -86,8 +86,8 @@ START_TEST(AScore, "$Id$")
 //=============================================================================
 // create spectrum (see Beausoleil et al. Figure 3)
 //=============================================================================
-PeakSpectrum tmp;
-DTAFile().load(OPENMS_GET_TEST_DATA_PATH("Ascore_test_input3.dta"), tmp);
+const PeakSpectrum fig3_spectrum{{303.1, 1}, {411.1, 1}, {539.2, 1}, {668.3, 1}, {960.5, 1}, {1088.5, 1}};
+PeakSpectrum tmp = fig3_spectrum;
 
 //=============================================================================
   AASequence seq_without_phospho = AASequence::fromString("QSSVTQVTEQSPK");
@@ -629,7 +629,7 @@ START_SECTION(PeptideHit AScore::compute(const PeptideHit& hit, PeakSpectrum& re
   
   // ===========================================================================
   
-  DTAFile().load(OPENMS_GET_TEST_DATA_PATH("Ascore_test_input3.dta"), real_spectrum);
+  real_spectrum = fig3_spectrum;
   PeptideHit hit3(1.0, 1, 1, AASequence::fromString("QSSVTQVTEQS(Phospho)PK"));
   hit3 = ptr_test->compute(hit3, real_spectrum);
   

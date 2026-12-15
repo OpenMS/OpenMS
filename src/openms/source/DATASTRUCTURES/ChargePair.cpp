@@ -7,26 +7,13 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/DATASTRUCTURES/ChargePair.h>
-#include <OpenMS/DATASTRUCTURES/Adduct.h>
 
 #include <ostream>
 
 namespace OpenMS
 {
 
-  ChargePair::ChargePair() :
-    feature0_index_(0),
-    feature1_index_(0),
-    feature0_charge_(0),
-    feature1_charge_(0),
-    compomer_(),
-    mass_diff_(0),
-    score_(1),
-    is_active_(false),
-    feature0_mol_multiplier_(1),
-    feature1_mol_multiplier_(1)
-  {
-  }
+  ChargePair::ChargePair() = default;
 
   /// Constructor from map index, element index and Feature
   ChargePair::ChargePair(const Size& index0,
@@ -42,10 +29,7 @@ namespace OpenMS
     feature1_charge_(charge1),
     compomer_(compomer),
     mass_diff_(mass_diff),
-    score_(1),
-    is_active_(active),
-    feature0_mol_multiplier_(1),
-    feature1_mol_multiplier_(1)
+    is_active_(active)
   {
   }
 
@@ -53,25 +37,7 @@ namespace OpenMS
   ChargePair::ChargePair(const ChargePair& rhs) = default;
 
   /// Assignment operator
-  ChargePair& ChargePair::operator=(const ChargePair& rhs)
-  {
-    if (&rhs == this)
-    {
-      return *this;
-    }
-    feature0_index_ = rhs.feature0_index_;
-    feature1_index_ = rhs.feature1_index_;
-    feature0_charge_ = rhs.feature0_charge_;
-    feature1_charge_ = rhs.feature1_charge_;
-    compomer_ = rhs.compomer_;
-    mass_diff_ = rhs.mass_diff_;
-    score_ = rhs.score_;
-    is_active_ = rhs.is_active_;
-    feature0_mol_multiplier_ = rhs.feature0_mol_multiplier_;
-    feature1_mol_multiplier_ = rhs.feature1_mol_multiplier_;
-
-    return *this;
-  }
+  ChargePair& ChargePair::operator=(const ChargePair& rhs) = default;
 
   //@}
 
@@ -80,53 +46,25 @@ namespace OpenMS
   /// Returns the charge (for element 0 or 1)
   Int ChargePair::getCharge(UInt pairID) const
   {
-    if (pairID == 0)
-    {
-      return feature0_charge_;
-    }
-    else
-    {
-      return feature1_charge_;
-    }
+    return pairID == 0 ? feature0_charge_ : feature1_charge_;
   }
 
   /// Set the charge (for element 0 or 1)
   void ChargePair::setCharge(UInt pairID, Int e)
   {
-    if (pairID == 0)
-    {
-      feature0_charge_ = e;
-    }
-    else
-    {
-      feature1_charge_ = e;
-    }
+    (pairID == 0 ? feature0_charge_ : feature1_charge_) = e;
   }
 
   /// Returns the element index (for element 0 or 1)
   Size ChargePair::getElementIndex(UInt pairID) const
   {
-    if (pairID == 0)
-    {
-      return feature0_index_;
-    }
-    else
-    {
-      return feature1_index_;
-    }
+    return pairID == 0 ? feature0_index_ : feature1_index_;
   }
 
   /// Set the element index (for element 0 or 1)
   void ChargePair::setElementIndex(UInt pairID, Size e)
   {
-    if (pairID == 0)
-    {
-      feature0_index_ = e;
-    }
-    else
-    {
-      feature1_index_ = e;
-    }
+    (pairID == 0 ? feature0_index_ : feature1_index_) = e;
   }
 
   /// Returns the Id of the compomer that explains the mass difference
@@ -178,26 +116,12 @@ namespace OpenMS
 
   Int ChargePair::getMolMultiplier(UInt pairID) const
   {
-    if (pairID == 0)
-    {
-      return feature0_mol_multiplier_;
-    }
-    else
-    {
-      return feature1_mol_multiplier_;
-    }
+    return pairID == 0 ? feature0_mol_multiplier_ : feature1_mol_multiplier_;
   }
 
   void ChargePair::setMolMultiplier(UInt pairID, Int m)
   {
-    if (pairID == 0)
-    {
-      feature0_mol_multiplier_ = m;
-    }
-    else
-    {
-      feature1_mol_multiplier_ = m;
-    }
+    (pairID == 0 ? feature0_mol_multiplier_ : feature1_mol_multiplier_) = m;
   }
 
   //@}
@@ -219,7 +143,7 @@ namespace OpenMS
   /// Equality operator
   bool ChargePair::operator!=(const ChargePair& i) const
   {
-    return !(this->operator==(i));
+    return !(*this == i);
   }
 
   std::ostream& operator<<(std::ostream& os, const ChargePair& cp)

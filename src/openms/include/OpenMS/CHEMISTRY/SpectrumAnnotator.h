@@ -178,7 +178,6 @@ namespace OpenMS
 
       static const RegularExpression nt_regex_;
       static const RegularExpression ct_regex_;
-      static const RegularExpression noloss_regex_;
       static const RegularExpression seriesposition_regex_;
   };
 }

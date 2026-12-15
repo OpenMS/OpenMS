@@ -16,8 +16,24 @@ using namespace std;
 
 namespace OpenMS
 {
-  ProteaseDB::ProteaseDB():
-    DigestionEnzymeDB<DigestionEnzymeProtein, ProteaseDB>()
+  namespace
+  {
+    /// collect the names of all enzymes in @p enzymes for which @p pred is true
+    template<typename Enzymes, typename Pred>
+    void collectNames(const Enzymes& enzymes, vector<std::string>& all_names, Pred pred)
+    {
+      all_names.clear();
+      for (const auto* enzyme : enzymes)
+      {
+        if (pred(*enzyme))
+        {
+          all_names.push_back(enzyme->getName());
+        }
+      }
+    }
+  }
+
+  ProteaseDB::ProteaseDB()
   {
     // Create default providers: built-in enzymes + optional XML file for user overrides
     vector<unique_ptr<DigestionEnzymeDataProvider<DigestionEnzymeProtein>>> providers;
@@ -26,67 +42,39 @@ namespace OpenMS
     loadFromProviders_(providers);
   }
 
-  ProteaseDB::ProteaseDB(vector<unique_ptr<DigestionEnzymeDataProvider<DigestionEnzymeProtein>>> providers):
-    DigestionEnzymeDB<DigestionEnzymeProtein, ProteaseDB>()
+  ProteaseDB::ProteaseDB(vector<unique_ptr<DigestionEnzymeDataProvider<DigestionEnzymeProtein>>> providers)
   {
     loadFromProviders_(providers);
   }
 
   void ProteaseDB::getAllXTandemNames(vector<std::string>& all_names) const
   {
-    all_names.clear();
-    for (ConstEnzymeIterator it = const_enzymes_.begin(); it != const_enzymes_.end(); ++it)
-    {
-      if (!(*it)->getXTandemID().empty())
-      {
-        all_names.push_back((*it)->getName());
-      }
-    }
+    collectNames(const_enzymes_, all_names, [](const DigestionEnzymeProtein& e) { return !e.getXTandemID().empty(); });
   }
 
   void ProteaseDB::getAllCometNames(vector<std::string>& all_names) const
   {
-    all_names.clear();
-    for (ConstEnzymeIterator it = const_enzymes_.begin(); it != const_enzymes_.end(); ++it)
-    {
-      if ((*it)->getCometID() != -1)
-      {
-        all_names.push_back((*it)->getName());
-      }
-    }
+    collectNames(const_enzymes_, all_names, [](const DigestionEnzymeProtein& e) { return e.getCometID() != -1; });
   }
 
   void ProteaseDB::getAllOMSSANames(vector<std::string>& all_names) const
   {
-    all_names.clear();
-    for (ConstEnzymeIterator it = const_enzymes_.begin(); it != const_enzymes_.end(); ++it)
-    {
-      if ((*it)->getOMSSAID() != -1)
-      {
-        all_names.push_back((*it)->getName());
-      }
-    }
+    collectNames(const_enzymes_, all_names, [](const DigestionEnzymeProtein& e) { return e.getOMSSAID() != -1; });
   }
 
   void ProteaseDB::getAllMSGFNames(vector<std::string>& all_names) const
   {
-    all_names.clear();
-    for (ConstEnzymeIterator it = const_enzymes_.begin(); it != const_enzymes_.end(); ++it)
-    {
-      if ((*it)->getMSGFID() != -1) // MS-GF+ starts enzyme numbering at 0
-      {
-        all_names.push_back((*it)->getName());
-      }
-    }
+    // MS-GF+ starts enzyme numbering at 0
+    collectNames(const_enzymes_, all_names, [](const DigestionEnzymeProtein& e) { return e.getMSGFID() != -1; });
   }
 
   void ProteaseDB::writeTSV(std::string const& filename) const
   {
     std::ofstream ofs(to_path(filename), std::ofstream::out);
     ofs << "OpenMS_AllowedEnzymes" << "\n";
-    for (ConstEnzymeIterator it = const_enzymes_.begin(); it != const_enzymes_.end(); ++it)
+    for (const auto* enzyme : const_enzymes_)
     {
-      ofs << (*it)->getName() << "\n";
+      ofs << enzyme->getName() << "\n";
     }
   }
 } // namespace OpenMS

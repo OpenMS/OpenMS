@@ -230,7 +230,8 @@ namespace OpenMS
     return rows;
   }
 
-  void ProSEAlgorithm::rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files) const
+  void ProSEAlgorithm::rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files,
+                                             const std::vector<std::pair<double, std::string>>& mod_analysis_of_file) const
   {
     // Each file ends as a search without pooling would leave it: no copy of its PSMs before the rescoring unless asked
     // for (setKeepPreFdrPsms()); its proteins stay as the search produced them (see applyPsmFDR_()).
@@ -241,16 +242,24 @@ namespace OpenMS
     };
     std::vector<Size> searched, own, alone; // files searched; rescored on their own; with PSMs, but not rescored
     StringList alone_names;
+    const auto reason = [](const PercolatorRescoring& result) -> std::string
+    {
+      return result.applied ? "Percolator's sanity check rejected the model learned on it alone" : result.skipped_reason;
+    };
     for (Size i = 0; i < mfres.per_file.size(); ++i)
     {
       const SearchResult& pf = mfres.per_file[i];
       if (!searched_(pf)) { continue; }
       searched.push_back(i);
-      if (pf.percolator.applied) { own.push_back(i); }
+      // A file whose own model Percolator's sanity check rejected was scored with one feature that the check chose on
+      // its few decoys (e.g. the peptide mass; per fold, and the folds only shifted, not rescaled): that score can rank
+      // a lower hit above the search engine's best of a spectrum, and a decoy among the first PSMs leaves no PSM at
+      // 1 % FDR. Such a file gets the model of the other files, as a file too small for a model of its own.
+      if (!needsFallbackRescoring_(pf.percolator)) { own.push_back(i); }
       else if (hasPSMs_(pf.pre_fdr_peptide_ids))
       {
         alone.push_back(i);
-        alone_names.push_back(File::basename(in_spectra_files[i]) + " (" + pf.percolator.skipped_reason + ")");
+        alone_names.push_back(File::basename(in_spectra_files[i]) + " (" + reason(pf.percolator) + ")");
       }
     }
     // in parallel over the files (27 HeLa runs: their proteins and copies one after another took 12 s)
@@ -286,7 +295,7 @@ namespace OpenMS
     // PSMs on the SVM score (MS:1001492), (D + 1) / T as Percolator's own (tdcQValues_(), also 1/T for a file without
     // a decoy PSM); FDR:PSM filters on them.
     const std::string svm_score = "MS:1001492";
-    const auto adopt = [&](Size i, PeptideIdentificationList&& ids, const std::string& warning)
+    const auto adopt = [&](Size i, PeptideIdentificationList&& ids, const std::string& warning, bool used_default_direction)
     {
       SearchResult& pf = mfres.per_file[i];
       for (PeptideIdentification& id : ids)
@@ -336,10 +345,18 @@ namespace OpenMS
       pf.peptide_ids = std::move(ids);
       markRescoredByPercolator_(pf.protein_ids, pp, percolator_training_);
       pf.percolator.applied = true;
+      pf.percolator.used_default_direction = used_default_direction;
       pf.percolator.skipped_reason.clear();
       pf.percolator.warning = warning;
       updateFinalStats(pf.stats, pf.peptide_ids, enzyme_, filtered);
-      // (an open search keeps the modification analysis of the PSMs of the file's own scoring)
+      // The tolerance estimates and (open search) the modification analysis of the new PSMs, not of those they replace
+      refreshToleranceEstimates_(pf.stats, pf.peptide_ids);
+      if (pf.is_open_search && i < mod_analysis_of_file.size())
+      {
+        const auto& [tolerance, output_file] = mod_analysis_of_file[i];
+        pf.modification_analysis = OpenSearchModificationAnalysis().analyzeModificationsWithStatistics(
+          pf.peptide_ids, tolerance, precursor_mass_tolerance_unit_ == "ppm", false, output_file);
+      }
     };
 
     // Percolator gets the first rescoring:top_hits hits of a spectrum, as for a file rescored on its own (the copies
@@ -419,7 +436,7 @@ namespace OpenMS
         const std::string transferred = "its PSMs are scored with a model trained on the PSMs of the "
           + StringUtils::toStr(own.size()) + " input(s) that Percolator rescored on their own, on the scale of that "
           "model's training PSMs (their PEP at the same score); the q-values are those of target-decoy competition of "
-          "this input's PSMs on that score." + (perc.usedDefaultDirection() ? " Percolator's sanity check rejected "
+          "this input's PSMs on that score." + (perc.rejectedLearnedModel() ? " Percolator's sanity check rejected "
           "the learned model, so the PSMs are scored with the best single feature." : "");
         // The PSMs of all these files in one call: it scores every PSM on its own (no target-decoy competition among
         // them), and prepares and scores the training PSMs (the reference) once.
@@ -447,13 +464,13 @@ namespace OpenMS
         for (Size i : alone)
         {
           adopt(i, std::move(parts[i]), "Percolator could not rescore this input on its own ("
-                                        + mfres.per_file[i].percolator.skipped_reason + "): " + transferred);
+                                        + reason(mfres.per_file[i].percolator) + "): " + transferred, perc.rejectedLearnedModel());
         }
       }
       catch (const Exception::BaseException& e)
       {
-        OPENMS_LOG_WARN << "[ProSE] Percolator cannot score the files too small for a model of their own with a model "
-                        << "of the other files either (" << e.what() << "); they keep their search engine scores."
+        OPENMS_LOG_WARN << "[ProSE] Percolator cannot score the remaining files with a model "
+                        << "of the other files either (" << e.what() << "); they keep their previous scores."
                         << std::endl;
       }
       finish_all();
@@ -461,20 +478,24 @@ namespace OpenMS
     }
 
     // No file could be rescored on its own: the PSMs of all files together, with one model, cross-validated as for one
-    // file (Percolator samples at most percolator:max_train_psms PSMs to train on; every file has too few PSMs for a
-    // model of its own, so none can dominate). 'id_merge_index' keeps the files apart (spectrum file numbers, for the
-    // folds and the target-decoy competition of each spectrum).
+    // file (Percolator samples at most percolator:max_train_psms PSMs to train on). The files have too few PSMs for a
+    // model of their own, or their own models were rejected; the latter can be large, and then dominate the sample
+    // (ponytail: no per-file quota here as in the transfer above; add one if mixed-size all-rejected studies matter).
+    // 'id_merge_index' keeps the files apart (spectrum file numbers, for the folds and the target-decoy competition of
+    // each spectrum).
     PeptideIdentificationList pooled;
     std::vector<Size> file_of; // per element of pooled
     std::vector<ProteinIdentification> runs = mfres.per_file[searched[0]].protein_ids; // the search parameters
     for (Size i : searched)
     {
-      for (const PeptideIdentification& id : mfres.per_file[i].pre_fdr_peptide_ids)
+      // moved unless the copies are to be returned (finish() releases them anyway): a rejected file's are complete
+      for (PeptideIdentification& id : mfres.per_file[i].pre_fdr_peptide_ids)
       {
-        PeptideIdentification& copy = pooled.emplace_back(id);
+        PeptideIdentification& copy = keep_pre_fdr_psms_ ? pooled.emplace_back(id) : pooled.emplace_back(std::move(id));
         copy.setMetaValue(Constants::UserParam::ID_MERGE_INDEX, static_cast<int>(i));
         file_of.push_back(i);
       }
+      if (!keep_pre_fdr_psms_) { mfres.per_file[i].pre_fdr_peptide_ids = PeptideIdentificationList(); }
     }
     OPENMS_LOG_INFO << "[ProSE] Percolator could not rescore any of the " << searched.size()
                     << " input files on its own: " << ListUtils::concatenate(alone_names, ", ")
@@ -487,7 +508,7 @@ namespace OpenMS
     if (!outcome.applied)
     {
       OPENMS_LOG_WARN << "[ProSE] Percolator cannot rescore the PSMs of all input files together either ("
-                      << outcome.skipped_reason << "); they keep their search engine scores." << std::endl;
+                      << outcome.skipped_reason << "); they keep their previous scores." << std::endl;
       finish_all();
       return;
     }
@@ -498,10 +519,10 @@ namespace OpenMS
       parts[file_of[k]].push_back(std::move(pooled[k]));
     }
     pooled = PeptideIdentificationList();
-    const std::string warning = "Percolator could not rescore any input on its own (too few PSMs or decoys); the PSMs of "
+    const std::string warning = "Percolator could not rescore any input on its own (too few PSMs or decoys, or rejected models); the PSMs of "
       "all " + StringUtils::toStr(searched.size()) + " inputs are rescored together, with one model; the q-values are "
       "those of target-decoy competition of this input's PSMs on that model's score." + (outcome.warning.empty() ? std::string() : " " + outcome.warning);
-    for (Size i : searched) { adopt(i, std::move(parts[i]), warning); }
+    for (Size i : searched) { adopt(i, std::move(parts[i]), warning, outcome.used_default_direction); }
     finish_all();
   }
 

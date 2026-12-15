@@ -329,17 +329,9 @@ END_SECTION
 
 START_SECTION((static double computeHyperScore(double, bool, const MSSpectrum&, const MSSpectrum&, double, bool)))
 {
-  MSSpectrum exp_spec;
-  exp_spec.push_back(Peak1D(100.0, 100.0));
-  exp_spec.push_back(Peak1D(200.0, 200.0));
-  exp_spec.push_back(Peak1D(300.0, 300.0));
-  exp_spec.push_back(Peak1D(400.0, 50.0));
+  MSSpectrum exp_spec{{100.0, 100.0}, {200.0, 200.0}, {300.0, 300.0}, {400.0, 50.0}};
 
-  MSSpectrum db_spec;
-  db_spec.push_back(Peak1D(100.0, 999.0));
-  db_spec.push_back(Peak1D(200.0, 999.0));
-  db_spec.push_back(Peak1D(300.0, 999.0));
-  db_spec.push_back(Peak1D(400.0, 999.0));
+  MSSpectrum db_spec{{100.0, 999.0}, {200.0, 999.0}, {300.0, 999.0}, {400.0, 999.0}};
 
   double score = MetaboliteSpectralMatching::computeHyperScore(0.5, false, exp_spec, db_spec, 0.0);
   TEST_EQUAL(score > 0, true)
@@ -428,12 +420,8 @@ START_SECTION((static double computeMVHScore(double, bool, const MSSpectrum&, co
   // matched ion and one unmatched ion, with the theoretical count held fixed.
   // The strongest class contains only one peak, so double credit previously
   // made its binomial coefficient invalid and returned a zero score.
-  MSSpectrum shared_peak;
-  shared_peak.push_back(Peak1D(104.98, 1.0));
-  shared_peak.push_back(Peak1D(105.005, 1.0));
-  MSSpectrum single_match;
-  single_match.push_back(Peak1D(105.005, 1.0));
-  single_match.push_back(Peak1D(105.5, 1.0));
+  MSSpectrum shared_peak{{104.98, 1.0}, {105.005, 1.0}};
+  MSSpectrum single_match{{105.005, 1.0}, {105.5, 1.0}};
   for (bool ppm : {false, true})
   {
     const double tolerance = ppm ? 1000.0 : 0.1;
@@ -474,12 +462,8 @@ START_SECTION((static double computeMVHScore(double, bool, const MSSpectrum&, co
   TEST_REAL_SIMILAR(explicit_single, shared_score)
 
   // A matched peak excluded by the TIC cutoff supplies no accuracy credit.
-  MSSpectrum outside_tic;
-  outside_tic.push_back(Peak1D(100.0, 1.0));
-  outside_tic.push_back(Peak1D(105.0, 1.0));
-  MSSpectrum unmatched_low_peak;
-  unmatched_low_peak.push_back(Peak1D(100.5, 1.0));
-  unmatched_low_peak.push_back(Peak1D(105.0, 1.0));
+  MSSpectrum outside_tic{{100.0, 1.0}, {105.0, 1.0}};
+  MSSpectrum unmatched_low_peak{{100.5, 1.0}, {105.0, 1.0}};
   const double outside_score = MetaboliteSpectralMatching::computeMVHScore(
     0.1, false, exp_spec, outside_tic, 1, 0.5, 0.0, true);
   const double unmatched_score = MetaboliteSpectralMatching::computeMVHScore(
@@ -495,9 +479,7 @@ START_SECTION((static double computeMVHScore(double, bool, const MSSpectrum&, co
   {
     exp_spec.push_back(Peak1D(100.0 + i, i == 5 ? 1000.0 : 10.0 + i));
   }
-  MSSpectrum db_spec;
-  db_spec.push_back(Peak1D(104.98, 1.0));
-  db_spec.push_back(Peak1D(105.005, 1.0));
+  MSSpectrum db_spec{{104.98, 1.0}, {105.005, 1.0}};
   MSSpectrum::StringDataArray names;
   names.setName("IonNames");
   names.push_back("c1");

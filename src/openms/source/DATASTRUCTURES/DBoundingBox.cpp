@@ -7,9 +7,3 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/DATASTRUCTURES/DBoundingBox.h>
-
-namespace OpenMS
-{
-  DBoundingBox<1> default_boundingbox_1;
-  DBoundingBox<2> default_boundingbox_2;
-}

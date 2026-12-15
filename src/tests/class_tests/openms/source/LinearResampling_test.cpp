@@ -102,6 +102,33 @@ START_SECTION([EXTRA] ppm grid retains its relative spacing and exclusive upper 
 }
 END_SECTION
 
+START_SECTION([EXTRA] ppm grid is never empty when all points share one position)
+{
+  // Regression: end_pos == start_pos used to yield an empty ppm grid, and raster() then read past its end.
+  std::vector<ChromatogramPeak> grid;
+  Internal::LinearResampling(10.0, true).populateRaster(grid, 100.0, 100.0, 1);
+  TEST_EQUAL(grid.size(), 1)
+  ABORT_IF(grid.size() != 1)
+  TEST_REAL_SIMILAR(grid[0].getRT(), 100.0)
+  TEST_EQUAL(grid[0].getIntensity(), 0.0f)
+
+  Internal::LinearResampling resampler(10.0, true);
+  MSChromatogram chrom = makeChromatogram({{100.0, 7.0f}});
+  resampler.raster(chrom);
+  TEST_EQUAL(chrom.size(), 1)
+  ABORT_IF(chrom.size() != 1)
+  TEST_REAL_SIMILAR(chrom[0].getRT(), 100.0)
+  TEST_EQUAL(chrom[0].getIntensity(), 7.0f)
+
+  chrom = makeChromatogram({{100.0, 3.0f}, {100.0, 4.0f}, {100.0, 5.0f}});
+  resampler.raster(chrom);
+  TEST_EQUAL(chrom.size(), 1)
+  ABORT_IF(chrom.size() != 1)
+  TEST_REAL_SIMILAR(chrom[0].getRT(), 100.0)
+  TEST_EQUAL(chrom[0].getIntensity(), 12.0f)
+}
+END_SECTION
+
 START_SECTION([EXTRA] spacing warnings respect the shared suppression flag and ppm units)
 {
   const auto raw = makeChromatogram({{100.0, 1.0f}, {102.0, 2.0f}});

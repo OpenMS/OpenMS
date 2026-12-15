@@ -15,6 +15,9 @@
 #include <cassert>
 #include <cmath>  // for nan()
 #include <iosfwd> // for std::ostream
+#include <limits>
+#include <type_traits>
+#include <utility> // for std::as_const
 
 namespace OpenMS
 {
@@ -594,17 +597,7 @@ public:
   template<typename... RangeBasesOther>
   bool assignUnsafe(const RangeManager<RangeBasesOther...>& rhs)
   {
-    bool found = false;
-    for_each_base_([&](auto* base) {
-      using T_BASE = std::decay_t<decltype(*base)>; // remove const/ref qualifiers
-      if constexpr (std::is_base_of_v<T_BASE, RangeManager<RangeBasesOther...>>)
-      {
-        base->operator=((T_BASE&)rhs);
-        found = true;
-      }
-    });
-
-    return found;
+    return for_each_shared_base_(*this, rhs, [](auto* base, const auto& rhs_base) { *base = rhs_base; });
   }
 
   /// copy all overlapping dimensions from @p rhs to this instance.
@@ -628,16 +621,7 @@ public:
   template<typename... RangeBasesOther>
   bool extendUnsafe(const RangeManager<RangeBasesOther...>& rhs)
   {
-    bool found = false;
-    for_each_base_([&](auto* base) {
-      using T_BASE = std::decay_t<decltype(*base)>; // remove const/ref qualifiers
-      if constexpr (std::is_base_of_v<T_BASE, RangeManager<RangeBasesOther...>>)
-      {
-        base->extend((T_BASE&)rhs);
-        found = true;
-      }
-    });
-    return found;
+    return for_each_shared_base_(*this, rhs, [](auto* base, const auto& rhs_base) { base->extend(rhs_base); });
   }
 
   /// extend all dimensions which overlap with @p rhs to contain the range of @p rhs
@@ -681,17 +665,9 @@ public:
   template<typename... RangeBasesOther>
   bool pushIntoUnsafe(const RangeManager<RangeBasesOther...>& rhs)
   {
-    bool found = false;
-    for_each_base_([&](auto* base) {
-      using T_BASE = std::decay_t<decltype(*base)>; // remove const/ref qualifiers
-      if constexpr (std::is_base_of_v<T_BASE, RangeManager<RangeBasesOther...>>)
-      {
-        const auto& rhs_base = (T_BASE&)rhs;
-        if (! rhs_base.isEmpty()) base->pushInto(rhs_base);
-        found = true;
-      }
+    return for_each_shared_base_(*this, rhs, [](auto* base, const auto& rhs_base) {
+      if (! rhs_base.isEmpty()) base->pushInto(rhs_base);
     });
-    return found;
   }
 
   /// Move range of *this to min/max of @p sandbox, without changing the span, if possible.
@@ -716,17 +692,9 @@ public:
   template<typename... RangeBasesOther>
   bool clampToUnsafe(const RangeManager<RangeBasesOther...>& rhs)
   {
-    bool found = false;
-    for_each_base_([&](auto* base) {
-      using T_BASE = std::decay_t<decltype(*base)>; // remove const/ref qualifiers
-      if constexpr (std::is_base_of_v<T_BASE, RangeManager<RangeBasesOther...>>)
-      {
-        const auto& rhs_base = (T_BASE&)rhs;
-        if (! rhs_base.isEmpty()) base->clampTo(rhs_base);
-        found = true;
-      }
+    return for_each_shared_base_(*this, rhs, [](auto* base, const auto& rhs_base) {
+      if (! rhs_base.isEmpty()) base->clampTo(rhs_base);
     });
-    return found;
   }
 
   /// Clamp min/max of all overlapping dimensions to min/max of @p rhs.
@@ -746,11 +714,10 @@ public:
   /// obtain a range dimension at runtime using @p dim
   const RangeBase& getRangeForDim(MSDim dim) const
   {
-    RangeBase* r_base = nullptr;
+    const RangeBase* r_base = nullptr;
 
-    static_for_each_base_([&](auto* base) {
-      using Base = std::decay_t<decltype(*base)>; // remove const/ref qualifiers
-      if (base->DIM == dim) r_base = (Base*)this;
+    for_each_base_([&](const auto* base) {
+      if (base->DIM == dim) r_base = base;
     });
 
     assert((r_base != nullptr) && "No base class has this MSDim!");
@@ -760,15 +727,7 @@ public:
   /// obtain a range dimension at runtime using @p dim
   RangeBase& getRangeForDim(MSDim dim)
   {
-    RangeBase* r_base = nullptr;
-
-    static_for_each_base_([&](auto* base) {
-      using Base = std::decay_t<decltype(*base)>; // remove const/ref qualifiers
-      if (base->DIM == dim) r_base = (Base*)this;
-    });
-
-    assert((r_base != nullptr) && "No base class has this MSDim!");
-    return *r_base;
+    return const_cast<RangeBase&>(std::as_const(*this).getRangeForDim(dim));
   }
 
   /// is any/some/all dimension in this range populated?
@@ -796,16 +755,9 @@ public:
   bool containsAll(const RangeManager<RangeBasesOther...>& rhs) const
   {
     bool contained = true; // assume rhs is contained, until proven otherwise
-    bool has_overlap = false;
-    for_each_base_([&](auto* base) {
-      using T_BASE = std::decay_t<decltype(*base)>; // remove const/ref qualifiers
-      if constexpr (std::is_base_of_v<T_BASE, RangeManager<RangeBasesOther...>>)
-      {
-        has_overlap = true; // at least one dimension overlaps
-        if (((T_BASE&)rhs).isEmpty()) return;
-        if (base->contains((T_BASE&)rhs)) return;
-        contained = false;
-      }
+    // an empty dimension of rhs is considered contained
+    const bool has_overlap = for_each_shared_base_(*this, rhs, [&](const auto* base, const auto& rhs_base) {
+      if (! rhs_base.isEmpty() && ! base->contains(rhs_base)) contained = false;
     });
     if (! has_overlap) throw Exception::InvalidRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
 
@@ -867,11 +819,22 @@ protected:
     (void(visitor(static_cast<const RangeBases*>(this))), ...);
   }
 
-  /// use fold expression to iterate over all RangeBases of RangeManager and apply a lambda (Visitor) for each one (for static members)
-  template<typename Visitor>
-  static void static_for_each_base_(Visitor&& visitor)
+  /// apply @p visitor(base, rhs_base) to each RangeBase of @p self which is also a base of @p rhs.
+  /// @p self is either *this or std::as_const(*this), which determines the constness of 'base'.
+  /// @return true if at least one dimension is shared
+  template<typename Self, typename Visitor, typename... RangeBasesOther>
+  static bool for_each_shared_base_(Self& self, const RangeManager<RangeBasesOther...>& rhs, Visitor&& visitor)
   {
-    (void(visitor(static_cast<const RangeBases*>(nullptr))), ...);
+    bool found = false;
+    self.for_each_base_([&](auto* base) {
+      using T_BASE = std::decay_t<decltype(*base)>; // remove const/ref qualifiers
+      if constexpr (std::is_base_of_v<T_BASE, RangeManager<RangeBasesOther...>>)
+      {
+        visitor(base, static_cast<const T_BASE&>(rhs));
+        found = true;
+      }
+    });
+    return found;
   }
 };
 
@@ -900,13 +863,13 @@ public:
   /// get range of current data (call updateRanges() before to ensure the range is accurate)
   const ThisRangeType& getRange() const
   {
-    return (ThisRangeType&)*this;
+    return *this;
   }
 
   /// get mutable range, provided for efficiency reasons (avoid updateRanges(), if only minor changes were made)
   ThisRangeType& getRange()
   {
-    return (ThisRangeType&)*this;
+    return *this;
   }
 };
 

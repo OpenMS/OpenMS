@@ -10,32 +10,63 @@
 #include <OpenMS/CONCEPT/Macros.h>
 #include <OpenMS/DATASTRUCTURES/GridFeature.h>
 #include <OpenMS/DATASTRUCTURES/QTCluster.h>
-#include <algorithm> // for set_intersection
-#include <iterator>  // for inserter
-#include <numeric>   // for make_pair
+#include <algorithm>
+#include <numeric> // for accumulate
 
-using std::make_pair;
 using std::map;
 using std::min;
 using std::set;
-using std::vector;
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// Do the two sorted sets share at least one element? (stops at the first common element, no allocation)
+    bool sharesAnnotation(const set<AASequence>& a, const set<AASequence>& b)
+    {
+      auto it_a = a.begin();
+      auto it_b = b.begin();
+      while (it_a != a.end() && it_b != b.end())
+      {
+        if (*it_a < *it_b)
+        {
+          ++it_a;
+        }
+        else if (*it_b < *it_a)
+        {
+          ++it_b;
+        }
+        else
+        {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /// Insert @p dist for @p map_index, or keep the smaller one if an entry already exists
+    void emplaceMinDistance(map<Size, double>& dists, Size map_index, double dist)
+    {
+      auto [pos, inserted] = dists.emplace(map_index, dist);
+      if (!inserted)
+      {
+        pos->second = min(pos->second, dist);
+      }
+    }
+  } // namespace
+
   QTCluster::BulkData::BulkData(const OpenMS::GridFeature* const center_point, Size num_maps, double max_distance, Int x_coord, Int y_coord, Size id) :
-      center_point_(center_point), id_(id), neighbors_(), tmp_neighbors_(), max_distance_(max_distance), num_maps_(num_maps), x_coord_(x_coord), y_coord_(y_coord), annotations_()
+      center_point_(center_point), id_(id), max_distance_(max_distance), num_maps_(num_maps), x_coord_(x_coord), y_coord_(y_coord)
   {
   }
 
-  QTCluster::QTCluster(QTCluster::BulkData* const data, bool use_IDs) : quality_(0.0), data_(data), valid_(true), changed_(false), use_IDs_(use_IDs), collect_annotations_(false), finalized_(true)
+  QTCluster::QTCluster(QTCluster::BulkData* const data, bool use_IDs) :
+      quality_(0.0), data_(data), valid_(true), changed_(false), use_IDs_(use_IDs),
+      collect_annotations_(use_IDs && data->center_point_->getAnnotations().size() != 1), finalized_(true)
   {
-    if (use_IDs)
+    if (use_IDs_)
     {
       data_->annotations_ = data_->center_point_->getAnnotations();
-    }
-    if (use_IDs_ && data_->center_point_->getAnnotations().size() != 1)
-    {
-      collect_annotations_ = true;
     }
   }
 
@@ -92,9 +123,6 @@ namespace OpenMS
 
   void QTCluster::add(const OpenMS::GridFeature* const element, double distance)
   {
-    // get reference on member that is used in this function
-    NeighborMapMulti& tmp_neighbors_ = data_->tmp_neighbors_;
-
     OPENMS_PRECONDITION(!finalized_, "Cannot perform operation on cluster that is not initialized")
     // ensure we only add compatible peptide annotations
     OPENMS_PRECONDITION(distance <= data_->max_distance_, "Distance cannot be larger than max_distance")
@@ -110,23 +138,26 @@ namespace OpenMS
     // and select the optimal annotation later (as in the case of multiple annotations), using optimizeAnnotations_
     if (use_IDs_)
     {
-      bool one_empty = (center_point.getAnnotations().empty() || element->getAnnotations().empty());
-      if (!one_empty) // both are annotated
+      const set<AASequence>& center_annotations = center_point.getAnnotations();
+      const set<AASequence>& element_annotations = element->getAnnotations();
+      // if both are annotated, an overlap of at least one sequence is required
+      if (!center_annotations.empty() && !element_annotations.empty() && !sharesAnnotation(center_annotations, element_annotations))
       {
-        set<AASequence> intersect;
-        // overlap of at least one sequence is enough
-        std::set_intersection(center_point.getAnnotations().begin(), center_point.getAnnotations().end(), element->getAnnotations().begin(), element->getAnnotations().end(),
-                              std::inserter(intersect, intersect.begin()));
-        if (intersect.empty())
-          return;
+        return;
       }
+    }
+
+    // elements from the map of the cluster center are never added
+    if (map_index == center_point.getMapIndex())
+    {
+      return;
     }
 
     // We have to store annotations in a temporary map first if we collect all
     // annotations
-    if (collect_annotations_ && map_index != center_point.getMapIndex())
+    if (collect_annotations_)
     {
-      tmp_neighbors_[map_index].insert(make_pair(distance, element));
+      data_->tmp_neighbors_[map_index].emplace(distance, element);
       changed_ = true;
     }
 
@@ -136,15 +167,11 @@ namespace OpenMS
     // TODO This might be wrong now with multiple seqs.
     //  It might need consider the seqTable for every seq of the intersection!
     //  On the other hand this just fills data_->neighbors_ which says it only stores the BEST feature per map.
-    if (map_index != center_point.getMapIndex())
+    auto [pos, inserted] = data_->neighbors_.try_emplace(map_index, Neighbor {distance, element});
+    if (inserted || distance < pos->second.distance)
     {
-      NeighborMap& neighbors_ = data_->neighbors_;
-
-      if (!neighbors_.contains(map_index) || distance < neighbors_[map_index].distance)
-      {
-        neighbors_[map_index] = Neighbor {distance, element};
-        changed_ = true;
-      }
+      pos->second = Neighbor {distance, element};
+      changed_ = true;
     }
   }
 
@@ -154,11 +181,7 @@ namespace OpenMS
 
     // get the neighbors and then insert the cluster center
     Elements elements = getAllNeighbors();
-
-    // add center point to the copy
     elements.push_back({data_->center_point_->getMapIndex(), data_->center_point_});
-
-    // Named return value optimization (no additional copy or move when returning by value)
     return elements;
   }
 
@@ -178,23 +201,16 @@ namespace OpenMS
       }
     }
 
-    // get references on member that is used in this function
-    NeighborMap& neighbors_ = data_->neighbors_;
+    NeighborMap& neighbors = data_->neighbors_;
 
     // update cluster contents, remove those elements we find in our cluster
     for (const auto& removed_element : removed)
     {
-      NeighborMap::iterator pos = neighbors_.find(removed_element.map_index);
-      if (pos == neighbors_.end())
-      {
-        continue; // no points from this map
-      }
-
-      const GridFeature* const current_feature = pos->second.feature;
-      if (current_feature == removed_element.feature) // remove this neighbor
+      auto pos = neighbors.find(removed_element.map_index);
+      if (pos != neighbors.end() && pos->second.feature == removed_element.feature) // remove this neighbor
       {
         changed_ = true;
-        neighbors_.erase(pos);
+        neighbors.erase(pos);
       }
     }
     return changed_;
@@ -225,25 +241,22 @@ namespace OpenMS
     // in that case
     OPENMS_PRECONDITION(!finalized_, "Cannot perform operation on cluster that is finalized")
 
-    // get references on member that is used in this function
-    NeighborMap& neighbors_ = data_->neighbors_;
-
-    // get copy of member that is used in this function
-    double max_distance_ = data_->max_distance_;
+    const NeighborMap& neighbors = data_->neighbors_;
+    const double max_distance = data_->max_distance_;
 
     Size num_other = data_->num_maps_ - 1;
     double internal_distance = 0.0;
-    if (!use_IDs_ || data_->center_point_->getAnnotations().size() == 1 || neighbors_.empty())
+    if (!collect_annotations_ || neighbors.empty())
     {
       // if the cluster center is annotated with one peptide ID, the neighbors can
       // consist only of features with compatible IDs, so we don't need to
       // check again here
-      for (const auto& neighbor : neighbors_)
+      for (const auto& neighbor : neighbors)
       {
         internal_distance += neighbor.second.distance;
       }
       // add max. distance for missing cluster elements:
-      internal_distance += double(num_other - neighbors_.size()) * max_distance_;
+      internal_distance += double(num_other - neighbors.size()) * max_distance;
     }
     else // find the annotation that gives the best quality
     {
@@ -252,27 +265,25 @@ namespace OpenMS
 
     // normalize:
     internal_distance /= num_other;
-    quality_ = (max_distance_ - internal_distance) / max_distance_;
+    quality_ = (max_distance - internal_distance) / max_distance;
   }
 
   QTCluster::Elements QTCluster::getAllNeighbors() const
   {
     OPENMS_PRECONDITION(finalized_, "Cannot perform operation on cluster that is not finalized")
 
-    // copy the important info about the neighbors
     Elements elements;
-    for (const auto& neighbor : data_->neighbors_)
+    elements.reserve(data_->neighbors_.size() + 1); // + 1 for the center added by getElements()
+    for (const auto& [map_index, neighbor] : data_->neighbors_)
     {
-      elements.push_back({neighbor.first, neighbor.second.feature});
+      elements.push_back({map_index, neighbor.feature});
     }
-
-    // Named return value optimization (no additional copy or move when returning by value)
     return elements;
   }
 
   const set<AASequence>& QTCluster::getAnnotations()
   {
-    if (changed_ && use_IDs_ && data_->center_point_->getAnnotations().size() != 1 && !data_->neighbors_.empty())
+    if (changed_ && collect_annotations_ && !data_->neighbors_.empty())
     {
       optimizeAnnotations_();
     }
@@ -290,9 +301,8 @@ namespace OpenMS
 
     makeSeqTable_(seq_table);
 
-    // get copies of members that are used in this function
-    Size num_maps_ = data_->num_maps_;
-    double max_distance_ = data_->max_distance_;
+    const Size num_maps = data_->num_maps_;
+    const double max_distance = data_->max_distance_;
 
     // combine annotation-specific and unspecific distances
     // (all unspecific ones are grouped as empty AASequence):
@@ -302,31 +312,28 @@ namespace OpenMS
       for (auto it = seq_table.begin(); it != seq_table.end(); ++it) // OMS_CODING_TEST_EXCLUDE
       {
         if (it == unspecific)
+        {
           continue;
+        }
         // for all the maps for the "real" sequences, overwrite the distance, if an unspecific one is better or
         // add a new entry, so we can just "sum up" the distances for each seq later.
-        for (const auto& mapidx_unspecdist : unspecific->second)
+        for (const auto& [map_index, unspecific_dist] : unspecific->second)
         {
-          // try to add new entry
-          auto mapidx_inserted = it->second.emplace(mapidx_unspecdist.first, mapidx_unspecdist.second);
-          if (!mapidx_inserted.second) // an entry for that map idx already existed for the sequence, check minimum of both
-          {
-            mapidx_inserted.first->second = min(mapidx_inserted.first->second, mapidx_unspecdist.second);
-          }
+          emplaceMinDistance(it->second, map_index, unspecific_dist);
         }
       }
     }
 
     // compute distance totals -> best annotation set has smallest value:
     auto best_pos = seq_table.begin();
-    double best_total = num_maps_ * max_distance_;
+    double best_total = num_maps * max_distance;
     for (auto it = seq_table.begin(); it != seq_table.end(); ++it) // OMS_CODING_TEST_EXCLUDE
     {
-      OPENMS_PRECONDITION(num_maps_ - 1 >= it->second.size(), "num_maps bigger than map size -1 (center)");
+      OPENMS_PRECONDITION(num_maps - 1 >= it->second.size(), "num_maps bigger than map size -1 (center)");
       // init value is #missing maps times max_distance
       // above, unspecific distances were incorporated into the rest already.
-      double total = std::accumulate(it->second.begin(), it->second.end(), double(num_maps_ - 1 - it->second.size()) * max_distance_,
-                                     [](double val, const std::map<Size, double>::value_type& p) { return val + p.second; });
+      double total = std::accumulate(it->second.begin(), it->second.end(), double(num_maps - 1 - it->second.size()) * max_distance,
+                                     [](double val, const auto& p) { return val + p.second; });
       if (total < best_total)
       {
         best_pos = it;
@@ -356,23 +363,19 @@ namespace OpenMS
 
   void QTCluster::recomputeNeighbors_()
   {
-    // get references on members that are used in this function
-    NeighborMap& neighbors_ = data_->neighbors_;
-    NeighborMapMulti& tmp_neighbors_ = data_->tmp_neighbors_;
-    std::set<AASequence>& annotations_ = data_->annotations_;
+    NeighborMap& neighbors = data_->neighbors_;
+    const set<AASequence>& annotations = data_->annotations_;
 
-    neighbors_.clear();
-    for (NeighborMapMulti::const_iterator n_it = tmp_neighbors_.begin(); n_it != tmp_neighbors_.end(); ++n_it)
+    neighbors.clear();
+    for (const auto& [map_index, neighbor_list] : data_->tmp_neighbors_)
     {
-      for (std::multimap<double, const GridFeature*>::const_iterator df_it = n_it->second.begin(); df_it != n_it->second.end(); ++df_it)
+      for (const auto& [dist, feature] : neighbor_list)
       {
-        std::set<AASequence> intersect;
-        const std::set<AASequence>& current = df_it->second->getAnnotations();
-        std::set_intersection(current.begin(), current.end(), annotations_.begin(), annotations_.end(), std::inserter(intersect, intersect.begin()));
+        const set<AASequence>& current = feature->getAnnotations();
         // if no overlap with the re-calculated IDs in the center, do not re-add neighbor to the updated neighbors anymore.
-        if (!intersect.empty() || current.empty())
+        if (current.empty() || sharesAnnotation(current, annotations))
         {
-          neighbors_[n_it->first] = Neighbor {df_it->first, df_it->second};
+          neighbors[map_index] = Neighbor {dist, feature};
           break; // found the best element for this input map
         }
       }
@@ -381,54 +384,23 @@ namespace OpenMS
 
   void QTCluster::makeSeqTable_(map<AASequence, map<Size, double>>& seq_table) const
   {
-    // get reference on member that is used in this function
-    NeighborMapMulti& tmp_neighbors_ = data_->tmp_neighbors_;
-
     // for all maps contributing to this cluster
-    for (NeighborMapMulti::iterator n_it = tmp_neighbors_.begin(); n_it != tmp_neighbors_.end(); ++n_it)
+    for (const auto& [map_index, neighbor_list] : data_->tmp_neighbors_)
     {
       // for all neighbors relevant for this cluster in this map
-      Size map_index = n_it->first;
-      for (NeighborList::iterator df_it = n_it->second.begin(); df_it != n_it->second.end(); ++df_it)
+      for (const auto& [dist, feature] : neighbor_list)
       {
-        double dist = df_it->first;
-        // for all IDs/annotations of the neighboring feature (skipped if empty)
-        for (const auto& current : df_it->second->getAnnotations())
+        const set<AASequence>& annotations = feature->getAnnotations();
+        // for all IDs/annotations of the neighboring feature (skipped if empty):
+        // keep the minimum distance per ID and input map
+        for (const auto& current : annotations)
         {
-          auto seqit_inserted = seq_table.emplace(current, map<Size, double> {{map_index, dist}});
-          // check if a minimum distance was already set for this ID
-          if (!seqit_inserted.second)
-          {
-            // if so, check if a dist was annotated for that map_index already.
-            auto distit_inserted = seqit_inserted.first->second.emplace(map_index, dist);
-
-            // if so:
-            // new dist. value for this input map
-            // compare with old and set minimum
-            if (!distit_inserted.second)
-            {
-              distit_inserted.first->second = min(dist, distit_inserted.first->second);
-            }
-          }
+          emplaceMinDistance(seq_table[current], map_index, dist);
         }
 
-        if (df_it->second->getAnnotations().empty()) // unannotated feature
+        if (annotations.empty()) // unannotated feature: grouped under the empty ID
         {
-          auto seqit_inserted = seq_table.emplace(AASequence(), map<Size, double> {{map_index, dist}});
-          // check if a minimum distance was already set for empty ID = unannotated
-          if (!seqit_inserted.second)
-          {
-            // if so, check if a dist was annotated for that map_index already.
-            auto distit_inserted = seqit_inserted.first->second.emplace(map_index, dist);
-
-            // if so:
-            // new dist. value for this input map
-            // compare with old and set minimum
-            if (!distit_inserted.second)
-            {
-              distit_inserted.first->second = min(dist, distit_inserted.first->second);
-            }
-          }
+          emplaceMinDistance(seq_table[AASequence()], map_index, dist);
           // As opposed to above IDed features (which could lead to new additional annotations),
           // no need to check further here: all following (also annotation-specific) distances are worse
           // than this unspecific one, since multimap is sorted & dists are already corrected

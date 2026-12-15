@@ -85,13 +85,10 @@ MSExperiment createTestExperiment()
   MSExperiment exp;
 
   // Create MS1 spectrum with 3 peaks
-  MSSpectrum ms1;
+  MSSpectrum ms1{{100.0, 1000.0}, {200.0, 2000.0}, {300.0, 3000.0}};
   ms1.setRT(100.0);
   ms1.setMSLevel(1);
   ms1.setNativeID("spectrum=0");
-  ms1.push_back(Peak1D(100.0, 1000.0));
-  ms1.push_back(Peak1D(200.0, 2000.0));
-  ms1.push_back(Peak1D(300.0, 3000.0));
   exp.addSpectrum(ms1);
 
   // Create MS2 spectrum with precursor info
@@ -113,12 +110,10 @@ MSExperiment createTestExperiment()
   exp.addSpectrum(ms2);
 
   // Create another MS1 spectrum
-  MSSpectrum ms1_2;
+  MSSpectrum ms1_2{{150.0, 1500.0}, {250.0, 2500.0}};
   ms1_2.setRT(200.0);
   ms1_2.setMSLevel(1);
   ms1_2.setNativeID("spectrum=2");
-  ms1_2.push_back(Peak1D(150.0, 1500.0));
-  ms1_2.push_back(Peak1D(250.0, 2500.0));
   exp.addSpectrum(ms1_2);
 
   return exp;

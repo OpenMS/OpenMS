@@ -320,6 +320,41 @@ START_SECTION((bool erase(const name_type &name)))
 }
 END_SECTION
 
+START_SECTION(([EXTRA] duplicate names: lookups, setElement and erase act on the first match only))
+{
+  IMSAlphabet dup;
+  dup.push_back("X", 1.0);
+  dup.push_back("Y", 2.0);
+  dup.push_back("X", 3.0);
+  TEST_REAL_SIMILAR(dup.getMass("X"), 1.0)
+
+  dup.setElement("X", 4.0);
+  TEST_EQUAL(dup.size(), 3)
+  TEST_REAL_SIMILAR(dup.getMass(0), 4.0)
+  TEST_REAL_SIMILAR(dup.getMass(2), 3.0)
+
+  // forced setElement on an existing name replaces, does not append
+  dup.setElement("Y", 5.0, true);
+  TEST_EQUAL(dup.size(), 3)
+  TEST_REAL_SIMILAR(dup.getMass("Y"), 5.0)
+
+  TEST_EQUAL(dup.erase("X"), true)
+  TEST_EQUAL(dup.size(), 2)
+  TEST_REAL_SIMILAR(dup.getMass("X"), 3.0)
+  TEST_EQUAL(dup.erase("X"), true)
+  TEST_EQUAL(dup.hasName("X"), false)
+  TEST_EXCEPTION(Exception::InvalidValue, dup.getElement("X"))
+  TEST_EQUAL(dup.erase("X"), false)
+
+  IMSAlphabet empty;
+  TEST_EQUAL(empty.erase("X"), false)
+  empty.setElement("X", 1.0, false);
+  TEST_EQUAL(empty.size(), 0)
+  empty.setElement("X", 1.0, true);
+  TEST_EQUAL(empty.size(), 1)
+}
+END_SECTION
+
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////

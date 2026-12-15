@@ -1031,6 +1031,77 @@ START_SECTION([EXTRA] FDRs and q-values on a ConsensusMap are lower-is-better wh
 }
 END_SECTION
 
+START_SECTION([EXTRA] PSM-level FDR skips identifications without hits)
+{
+  // An identification can lose all its hits, e.g. when protein inference removes the only (decoy) protein of an
+  // unassigned PSM and the hit with its dangling reference. The PSM-level FDR must skip it (it read the first hit of
+  // the empty list before, and threw or crashed).
+  auto make_hit = [](const std::string& sequence, double score, const std::string& target_decoy)
+  {
+    PeptideHit hit;
+    hit.setSequence(AASequence::fromString(sequence));
+    hit.setScore(score);
+    hit.setCharge(2);
+    hit.setMetaValue("target_decoy", target_decoy);
+    return hit;
+  };
+  auto make_id = [](const std::vector<PeptideHit>& hits)
+  {
+    PeptideIdentification id;
+    id.setIdentifier("run");
+    id.setScoreType("Posterior Error Probability");
+    id.setHigherScoreBetter(false);
+    id.setHits(hits);
+    return id;
+  };
+
+  ConsensusMap cmap;
+  ProteinIdentification run;
+  run.setIdentifier("run");
+  cmap.getProteinIdentifications().push_back(run);
+  for (const auto& [sequence, score, target_decoy] : std::vector<std::tuple<std::string, double, std::string>>{
+         {"AAAAAAAK", 0.01, "target"}, {"CCCCCCCK", 0.02, "target"}, {"FFFFFFFK", 0.5, "decoy"}})
+  {
+    ConsensusFeature feature;
+    feature.setPeptideIdentifications({make_id({make_hit(sequence, score, target_decoy)})});
+    cmap.push_back(feature);
+  }
+  cmap.getUnassignedPeptideIdentifications().push_back(make_id({make_hit("EEEEEEEK", 0.03, "target")}));
+  // the same map with identifications without hits, assigned and unassigned
+  ConsensusMap with_empty = cmap;
+  ConsensusFeature without_hits;
+  without_hits.setPeptideIdentifications({make_id({})});
+  with_empty.push_back(without_hits);
+  with_empty.getUnassignedPeptideIdentifications().insert(with_empty.getUnassignedPeptideIdentifications().begin(),
+                                                          make_id({}));
+
+  FalseDiscoveryRate fdr;
+  fdr.applyBasic(cmap, true);
+  fdr.applyBasic(with_empty, true);
+  TEST_EQUAL(with_empty[3].getPeptideIdentifications()[0].getHits().empty(), true)
+  TEST_EQUAL(with_empty.getUnassignedPeptideIdentifications()[0].getHits().empty(), true)
+  // the empty identifications change nothing
+  for (Size i = 0; i < 2; ++i)
+  {
+    const PeptideIdentification& id = with_empty[i].getPeptideIdentifications()[0];
+    TEST_EQUAL(id.getScoreType(), "q-value")
+    TEST_EQUAL(id.getHits().size(), 1)
+    TEST_REAL_SIMILAR(id.getHits()[0].getScore(), cmap[i].getPeptideIdentifications()[0].getHits()[0].getScore())
+  }
+  const PeptideIdentification& unassigned = with_empty.getUnassignedPeptideIdentifications()[1];
+  TEST_EQUAL(unassigned.getScoreType(), "q-value")
+  TEST_REAL_SIMILAR(unassigned.getHits()[0].getScore(),
+                    cmap.getUnassignedPeptideIdentifications()[0].getHits()[0].getScore())
+
+  // the same for an identification list
+  PeptideIdentificationList ids = {make_id({make_hit("AAAAAAAK", 0.01, "target")}), make_id({}),
+                                   make_id({make_hit("FFFFFFFK", 0.5, "decoy")})};
+  fdr.applyBasic(ids, false);
+  TEST_EQUAL(ids[0].getScoreType(), "q-value")
+  TEST_EQUAL(ids[1].getHits().empty(), true)
+}
+END_SECTION
+
 START_SECTION([EXTRA] peptide-level FDR scores the best hit of an identification and the hits tied with it)
 {
   // Only the best hit of each identification, and a hit tied with it whose peptide has a q-value,
