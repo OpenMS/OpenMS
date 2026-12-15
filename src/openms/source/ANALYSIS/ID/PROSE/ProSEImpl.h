@@ -61,11 +61,13 @@ namespace OpenMS
   {
     /// The FragmentIndex parameters that ProSEAlgorithm does not share with it: it sets them itself when it passes its
     /// parameters on (fragmentIndexParameters_()). 'decoys' is ProSE's own enum (auto/generate/ignore), the FragmentIndex
-    /// gets 'false'; 'ions:electron_ions' follows from the spectra of the index. Every other FragmentIndex parameter is
-    /// one of ProSE's, defined in the same way (checked in the constructor, FragmentIndex::checkSharedParameters()).
+    /// gets 'false'; 'ions:electron_ions' follows from the spectra of the index; 'fragment:min_matched_ions' is ProSE's
+    /// minimum over all scored ions, the FragmentIndex gets 1 (a candidate needs one matched index ion). Every other
+    /// FragmentIndex parameter is one of ProSE's, defined in the same way (checked in the constructor,
+    /// FragmentIndex::checkSharedParameters()).
     inline const std::vector<std::string>& fragmentIndexParametersNotShared()
     {
-      static const std::vector<std::string> names{"decoys", "ions:electron_ions"};
+      static const std::vector<std::string> names{"decoys", "ions:electron_ions", "fragment:min_matched_ions"};
       return names;
     }
 
