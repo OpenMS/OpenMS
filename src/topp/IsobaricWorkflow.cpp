@@ -623,7 +623,7 @@ protected:
    *         features that has some, and its unassigned identifications, in the order of
    *         ConsensusMap::applyFunctionOnPeptideIDs(). As in @p cmap, the FDR takes the score orientation from the
    *         identifications of the features, and IDScoreSwitcherAlgorithm looks for the score type in the first
-   *         identification of each feature (until one has hits).
+   *         identification with hits of each feature.
    */
   static ConsensusMap snapshotPSMs_(ConsensusMap& cmap)
   {
