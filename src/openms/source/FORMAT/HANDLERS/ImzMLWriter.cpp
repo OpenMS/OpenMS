@@ -468,6 +468,12 @@ namespace
 
   void applyStoreOptions_(MSExperiment& exp, const PeakFileOptions& options)
   {
+    // a spectrum that a load option emptied is not written (it has no peaks; a continuous file could not hold it)
+    exp.getSpectra().erase(
+      std::remove_if(exp.getSpectra().begin(), exp.getSpectra().end(),
+                     [](const MSSpectrum& s) { return s.metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION); }),
+      exp.getSpectra().end());
+
     if (options.hasMSLevels())
     {
       exp.getSpectra().erase(

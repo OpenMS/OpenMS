@@ -163,7 +163,7 @@ namespace OpenMS
                                     tdf, "MaldiFrameInfo table missing");
       }
 
-      // ZIndexPos is an optional column; without it z keeps its default of 1
+      // ZIndexPos is an optional column; without it z keeps its default of 0
       const bool has_z = conn.columnExists("MaldiFrameInfo", "ZIndexPos");
       sqlite3_stmt* stmt = nullptr;
       Internal::SqliteHelper::prepareStatement(conn, &stmt,

@@ -2424,8 +2424,227 @@ START_SECTION([EXTRA] store leaves out the spectra a load option emptied)
   }
   TEST_EQUAL(static_cast<Int>(exp[1].getMetaValue("coordinate_x")), 3)
 
+  // the MSExperiment overload, with a new ImzMLFile (without the load options), leaves them out as well
+  std::string tmp_stored_exp;
+  NEW_TMP_FILE_EXT(tmp_stored_exp, ".imzML");
+  ImzMLFile().store(tmp_stored_exp, img.getMSExperiment());
+  MSImagingExperiment reloaded_exp;
+  ImzMLFile().load(tmp_stored_exp, reloaded_exp);
+  TEST_EQUAL(reloaded_exp.getMSExperiment().getMetaValue("imzml:imaging_mode"), "continuous")
+  TEST_EQUAL(reloaded_exp.getMSExperiment().getNrSpectra(), 2)
+  TEST_EQUAL(reloaded_exp.getGeometry().getNumberOfPixels(), 2)
+  for (const MSSpectrum& s : reloaded_exp.getMSExperiment())
+  {
+    TEST_EQUAL(s.getMSLevel(), 1)
+    TEST_EQUAL(s.size(), 2)
+  }
+
+  // a processed file (one m/z axis per spectrum): the same store writes no empty spectra
+  MSExperiment processed;
+  for (Int i = 0; i < 4; ++i)
+  {
+    MSSpectrum s = makePixelSpectrum_(1 + i, 1, 100.0 + i, 10.0f);
+    s.setMSLevel(i % 2 == 0 ? 1 : 2);
+    processed.addSpectrum(s);
+  }
+  std::string tmp_processed;
+  NEW_TMP_FILE_EXT(tmp_processed, ".imzML");
+  ImzMLFile().store(tmp_processed, processed);
+  MSImagingExperiment img_processed;
+  f.load(tmp_processed, img_processed);
+  std::string tmp_processed_stored;
+  NEW_TMP_FILE_EXT(tmp_processed_stored, ".imzML");
+  ImzMLFile().store(tmp_processed_stored, img_processed.getMSExperiment());
+  MSImagingExperiment reloaded_processed;
+  ImzMLFile().load(tmp_processed_stored, reloaded_processed);
+  TEST_EQUAL(reloaded_processed.getMSExperiment().getMetaValue("imzml:imaging_mode"), "processed")
+  TEST_EQUAL(reloaded_processed.getMSExperiment().getNrSpectra(), 2)
+  TEST_EQUAL(reloaded_processed.getGeometry().getNumberOfPixels(), 2)
+  for (const MSSpectrum& s : reloaded_processed.getMSExperiment())
+  {
+    TEST_EQUAL(s.getMSLevel(), 1)
+    TEST_EQUAL(s.size(), 1)
+  }
+
   remove(ibdPathFor_(tmp_imzml).c_str());
   remove(ibdPathFor_(tmp_stored).c_str());
+  remove(ibdPathFor_(tmp_stored_exp).c_str());
+  remove(ibdPathFor_(tmp_processed).c_str());
+  remove(ibdPathFor_(tmp_processed_stored).c_str());
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] load rejects m/z and intensity arrays without IMS:1000101 (external data))
+{
+  // spectrum 1 has one peak, spectrum 2 none (external arrays of length 0)
+  MSExperiment exp;
+  exp.addSpectrum(makePixelSpectrum_(1, 1, 100.0, 10.0f));
+  MSSpectrum no_peaks = makePixelSpectrum_(2, 1, 100.0, 10.0f);
+  no_peaks.clear(false);
+  exp.addSpectrum(no_peaks);
+  std::string stored;
+  NEW_TMP_FILE_EXT(stored, ".imzML");
+  ImzMLFile().store(stored, exp);
+  std::ifstream in(stored.c_str());
+  const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  // writes text as an .imzML at path, next to a copy of the stored .ibd
+  auto writeCopy = [&](const std::string& path, const std::string& text)
+  {
+    std::ofstream(path.c_str(), std::ios::trunc) << text;
+    std::ifstream ibd_in(ibdPathFor_(stored).c_str(), std::ios::binary);
+    std::ofstream(ibdPathFor_(path).c_str(), std::ios::binary | std::ios::trunc) << ibd_in.rdbuf();
+  };
+  const std::string external = "<cvParam cvRef=\"IMS\" accession=\"IMS:1000101\" name=\"external data\" value=\"true\"/>";
+  auto message = [](const std::string& array, const std::string& path)
+  {
+    return "imzML spectrum 'spectrum=1' at pixel (1,1,1) has an " + array + " array without IMS:1000101 (external data); "
+           "imzML requires the m/z and intensity arrays in the .ibd in: " + path;
+  };
+  // spectrum 1 with its m/z array (or only its intensity array) inline: the term IMS:1000101 is removed from the
+  // referenceable parameter group and the values go into <binary> (100.0 as little-endian 64-bit float, 10.0 as
+  // little-endian 32-bit float)
+  auto inlineArrays = [&](bool mz_too)
+  {
+    std::string text = content;
+    const std::string::size_type first = text.find(external);
+    TEST_NOT_EQUAL(first, std::string::npos)
+    const std::string::size_type second = text.find(external, first + 1);
+    TEST_NOT_EQUAL(second, std::string::npos)
+    text.erase(second, external.size()); // intensityArray group
+    if (mz_too)
+    {
+      text.erase(first, external.size()); // mzArray group
+    }
+    std::string::size_type at = text.find("<binary/>");
+    if (mz_too)
+    {
+      text.replace(at, 9, "<binary>AAAAAAAAWUA=</binary>");
+    }
+    at = text.find("<binary/>", at + 9);
+    text.replace(at, 9, "<binary>AAAgQQ==</binary>");
+    return text;
+  };
+
+  std::string inline_mz;
+  NEW_TMP_FILE_EXT(inline_mz, ".imzML");
+  writeCopy(inline_mz, inlineArrays(true));
+  const std::string message_mz = message("m/z", inline_mz);
+  MSImagingExperiment img;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, ImzMLFile().load(inline_mz, img), message_mz)
+  struct NullConsumer : public Interfaces::IMSDataConsumer
+  {
+    void setExpectedSize(Size, Size) override {}
+    void setExperimentalSettings(const ExperimentalSettings&) override {}
+    void consumeChromatogram(MSChromatogram&) override {}
+    void consumeSpectrum(MSSpectrum&) override {}
+  } null_consumer;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, ImzMLFile().load(inline_mz, null_consumer), message_mz)
+  ImzMLMeta meta;
+  std::vector<ImzMLSpectrumIndex> index;
+  MSExperiment spectra;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, ImzMLFile().loadSpectraIndex(inline_mz, meta, index, spectra, "", true), message_mz)
+  // also a metadata-only load
+  PeakFileOptions metadata_only;
+  metadata_only.setMetadataOnly(true);
+  ImzMLFile f_metadata;
+  f_metadata.setOptions(metadata_only);
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f_metadata.load(inline_mz, img), message_mz)
+
+  // only the intensity array inline
+  std::string inline_int;
+  NEW_TMP_FILE_EXT(inline_int, ".imzML");
+  writeCopy(inline_int, inlineArrays(false));
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, ImzMLFile().load(inline_int, img), message("intensity", inline_int))
+
+  // inline arrays on a spectrum that the options filter out (MS level 2, options MS level 1): also the streaming load
+  // and the index without keep_filtered, which skip that spectrum, throw
+  std::string inline_ms2;
+  NEW_TMP_FILE_EXT(inline_ms2, ".imzML");
+  {
+    std::string text = inlineArrays(true);
+    const std::string ms1 = "name=\"ms level\" value=\"1\"";
+    text.replace(text.find(ms1), ms1.size(), "name=\"ms level\" value=\"2\"");
+    writeCopy(inline_ms2, text);
+  }
+  PeakFileOptions ms1_only;
+  ms1_only.setMSLevels({1});
+  ImzMLFile f_ms1;
+  f_ms1.setOptions(ms1_only);
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f_ms1.load(inline_ms2, null_consumer), message("m/z", inline_ms2))
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f_ms1.loadSpectraIndex(inline_ms2, meta, index, spectra, "", false),
+                              message("m/z", inline_ms2))
+
+  // IMS:1000101 missing from both groups while the arrays keep their .ibd offset and length and an empty <binary/>
+  std::string not_external;
+  NEW_TMP_FILE_EXT(not_external, ".imzML");
+  {
+    std::string text = content;
+    for (std::string::size_type at = text.find(external); at != std::string::npos; at = text.find(external))
+    {
+      text.erase(at, external.size());
+    }
+    writeCopy(not_external, text);
+  }
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, ImzMLFile().load(not_external, img), message("m/z", not_external))
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, ImzMLFile().loadSpectraIndex(not_external, meta, index, spectra, "", true),
+                              message("m/z", not_external))
+
+  // a spectrum with external arrays of length 0, or without any data array, loads as a pixel without peaks
+  std::string no_arrays;
+  NEW_TMP_FILE_EXT(no_arrays, ".imzML");
+  {
+    std::string text = content;
+    const std::string::size_type start = text.find("<binaryDataArrayList", text.find("id=\"spectrum=2\""));
+    const std::string::size_type end = text.find("</binaryDataArrayList>", start) + std::string("</binaryDataArrayList>").size();
+    text.erase(start, end - start);
+    writeCopy(no_arrays, text);
+  }
+  for (const std::string& path : {stored, no_arrays})
+  {
+    MSImagingExperiment loaded;
+    ImzMLFile().load(path, loaded);
+    TEST_EQUAL(loaded.getMSExperiment().getNrSpectra(), 2)
+    TEST_EQUAL(loaded.getGeometry().getNumberOfPixels(), 2)
+    TEST_EQUAL(loaded.getMSExperiment()[0].size(), 1)
+    TEST_EQUAL(loaded.getMSExperiment()[1].size(), 0)
+  }
+
+  for (const std::string& path : {stored, inline_mz, inline_int, inline_ms2, not_external, no_arrays})
+  {
+    remove(ibdPathFor_(path).c_str());
+  }
+}
+END_SECTION
+
+
+START_SECTION([EXTRA] a userParam filtered_by_load_option in the file does not mark a spectrum)
+{
+  MSExperiment exp;
+  exp.addSpectrum(makePixelSpectrum_(1, 1, 100.0, 10.0f));
+  exp.addSpectrum(makePixelSpectrum_(2, 1, 101.0, 20.0f));
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, exp);
+  {
+    std::ifstream in(tmp_imzml.c_str());
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const std::string::size_type at = content.find("<scanList"); // in spectrum 1
+    TEST_NOT_EQUAL(at, std::string::npos)
+    content.insert(at, "<userParam name=\"filtered_by_load_option\" value=\"true\"/>\n");
+    std::ofstream(tmp_imzml.c_str(), std::ios::trunc) << content;
+  }
+
+  MSImagingExperiment img;
+  ImzMLFile().load(tmp_imzml, img);
+  const MSSpectrum& first = img.getMSExperiment()[0];
+  TEST_FALSE(first.metaValueExists("filtered_by_load_option"))
+  TEST_EQUAL(first.size(), 1)
+  TEST_EQUAL(img.getGeometry().getNumberOfPixels(), 2)
+  TEST_EQUAL(img.getGeometry().getSpectrumIndex(0, 0), 0u)
+
+  remove(ibdPathFor_(tmp_imzml).c_str());
 }
 END_SECTION
 
