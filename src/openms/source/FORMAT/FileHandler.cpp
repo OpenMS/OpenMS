@@ -1898,7 +1898,9 @@ namespace OpenMS
     std::vector<ProteinIdentification> proteins;
     PeptideIdentificationList peptides;
     loadIdentifications(filename, proteins, peptides, allowed_types, log);
-    auto converted = IdentificationDataAdapter::fromLegacy(proteins, peptides);
+    // The converter also reads oligonucleotide and compound identifications (idXML 'molecule_type' and 'label').
+    IdentificationData converted;
+    IdentificationDataConverter::importIDs(converted, proteins, peptides);
     data.swap(converted);
   }
 
@@ -1974,8 +1976,11 @@ namespace OpenMS
       case FileTypes::IDPARQUET:
       {
         // .idparquet is the native format only: the identifications are imported (which keeps every value and
-        // their order, see IdentificationDataAdapter) and written as a native bundle.
-        storeIdentifications(filename, IdentificationDataAdapter::fromLegacy(additional_proteins, additional_peptides), {FileTypes::IDPARQUET}, log);
+        // their order, see IdentificationDataAdapter; oligonucleotides and compounds as IdentificationDataConverter
+        // reads them) and written as a native bundle.
+        IdentificationData converted;
+        IdentificationDataConverter::importIDs(converted, additional_proteins, additional_peptides);
+        storeIdentifications(filename, converted, {FileTypes::IDPARQUET}, log);
       }
       break;
 

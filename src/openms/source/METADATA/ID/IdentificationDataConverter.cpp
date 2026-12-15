@@ -405,12 +405,10 @@ void IdentificationDataConverter::importIDs(ID& data, const std::vector<ProteinI
   const bool generic = std::any_of(peptides.begin(), peptides.end(), [](const auto& query) {
     return std::any_of(query.getHits().begin(), query.getHits().end(), [](const auto& hit) { return hit.metaValueExists("molecule_type"); });
   });
-  if (! generic)
-  {
-    data.merge(Adapter::fromLegacy(proteins, peptides));
-    return;
-  }
-  data.merge(importGeneric(proteins, peptides).data);
+  auto imported = generic ? importGeneric(proteins, peptides).data : Adapter::fromLegacy(proteins, peptides);
+  // Into an empty dataset, the import is the result: merging would copy it.
+  if (data.empty()) data.swap(imported);
+  else data.merge(imported);
 }
 
 void IdentificationDataConverter::exportIDs(const ID& data,

@@ -635,6 +635,18 @@ def test_file_handler_loads_and_stores_native_owning_values(tmp_path, log_option
     assert loaded.getRun("search").getMatch(first).representation == "PEPTIDE"
 
 
+def test_file_handler_loads_rna_idxml_as_oligonucleotides(openms_test_data_dir):
+    # NucleicAcidSearchEngine output: an empty peptide sequence, the oligonucleotide in 'label', 'molecule_type' RNA
+    path = str(Path(openms_test_data_dir) / "NucleicAcidSearchEngine_11_out.idXML")
+    data = oms.FileHandler().loadIdentificationData(path)
+    run = data.getRuns()[0]
+    assert run.getMoleculeKind() == ID.MoleculeKind.OLIGONUCLEOTIDE
+    match = run.getSources()[0].identifications[0].getMatches()[0]
+    assert match.representation == "UGAGGUAGUAGGUUGUAUAGU"
+    assert match.encoding == ID.Encoding.NA_SEQUENCE
+    assert run.getScoreDefinition(run.getPrimaryScore()).name == "hyperscore"
+
+
 def test_psm_table_flattens_a_native_bundle(tmp_path):
     pa = pytest.importorskip("pyarrow")
     run, query, first, second, _ = make_run()
