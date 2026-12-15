@@ -3106,6 +3106,19 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
       PeptideHit& hit = hits[j];
       double svm, qval, pep;
       scores_of(j, svm, qval, pep);
+      if (row_of[i][j] == NO_ROW)
+      {
+        // not scored now: percolator_score/_q_value/_pep of an earlier rescoring would pass for this one's (removed
+        // before the original score is kept, which may be under one of these names)
+        if (index.empty())
+        {
+          for (const char* name : {"percolator_score", "percolator_q_value", "percolator_pep"}) hit.removeMetaValue(name);
+        }
+        else
+        {
+          for (size_t k = 1; k <= 3; ++k) hit.removeMetaValue(index[k]);
+        }
+      }
       if (index.empty())
       {
         hit.setMetaValue(old_score_type, hit.getScore());  // preserve original

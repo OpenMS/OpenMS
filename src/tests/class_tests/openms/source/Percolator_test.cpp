@@ -3023,6 +3023,33 @@ START_SECTION((Size rescorePSMs(PeptideIdentificationList& peptide_ids, const St
   perc.rescorePSMs(ids_mixed_svm, feature_set, "trypsin", 2, 2, "svm");
   TEST_REAL_SIMILAR(ids_mixed_svm[1].getHits()[1].getScore(), -100.0)
 
+  // a hit scored by an earlier rescoring and not by this one loses its percolator_score/_q_value/_pep, which would
+  // pass for this rescoring's; in the first identification with hits (updated serially, by name) and in a later one
+  // (updated in parallel, by name index)
+  for (bool best_hit_only : {false, true})
+  {
+    PeptideIdentificationList ids_stale = makeMixedIds();
+    ids_stale[5].getHits().push_back(ids_stale[1].getHits()[1]);
+    for (Size i : {1, 5})
+    {
+      PeptideHit& stale = ids_stale[i].getHits()[1];
+      stale.setMetaValue("percolator_score", 3.0);
+      stale.setMetaValue("percolator_q_value", 0.001);
+      stale.setMetaValue("percolator_pep", 0.002);
+    }
+    perc.rescorePSMs(ids_stale, feature_set, "trypsin", 2, 2, "q-value", best_hit_only);
+    Size stale_left = 0;
+    for (Size i : {1, 5})
+    {
+      const PeptideHit& unscored = ids_stale[i].getHits()[1];
+      if (!best_hit_only) { TEST_REAL_SIMILAR(double(unscored.getMetaValue("MS:1001492")), -100.0) } // (not scored)
+      for (const char* key : {"percolator_score", "percolator_q_value", "percolator_pep"}) stale_left += unscored.metaValueExists(key);
+    }
+    TEST_EQUAL(stale_left, 0)
+    // the scored hits keep theirs (without best_hit_only)
+    if (!best_hit_only) { TEST_EQUAL(ids_stale[5].getHits()[0].metaValueExists("percolator_score"), true) }
+  }
+
   // errors leave the input untouched
   PeptideIdentificationList only_empty;
   only_empty.push_back(no_hits);
