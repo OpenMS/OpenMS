@@ -3626,6 +3626,37 @@ START_SECTION(([EXTRA] rescorePSMs with peptide_level: percolator_peptide_q_valu
   TEST_EQUAL(ids_reset[0].getHits()[0].metaValueExists("RESET:peptide_q_value"), true)
   // RESET trains no Percolator model to write as the executable's weights file
   TEST_EXCEPTION(Exception::MissingInformation, perc.storeWeights(reset_weights))
+  // RESET values of an earlier rescoring do not stay where this one writes none: on a hit it does not score, as the
+  // decoy role of a target, and on every hit after a rescoring with algorithm 'percolator'
+  PeptideIdentificationList ids_stale = makeIds();
+  PeptideHit no_evidence = ids_stale[2].getHits()[0]; // (a target)
+  no_evidence.setPeptideEvidences({});
+  ids_stale[2].getHits().push_back(no_evidence);
+  for (PeptideHit& hit : ids_stale[2].getHits())
+  {
+    hit.setMetaValue("RESET:peptide_q_value", 0.5);
+    hit.setMetaValue("RESET:decoy_role", "training");
+  }
+  perc.rescorePSMs(ids_stale, feature_set, "trypsin", 2, 2, "q-value");
+  const PeptideHit& target = ids_stale[2].getHits()[0];
+  const PeptideHit& unscored = ids_stale[2].getHits()[1];
+  TEST_EQUAL(target.isDecoy(), false)
+  TEST_EQUAL(target.metaValueExists("RESET:peptide_q_value") && double(target.getMetaValue("RESET:peptide_q_value")) != 0.5, true)
+  TEST_EQUAL(target.metaValueExists("RESET:decoy_role"), false)
+  TEST_REAL_SIMILAR(double(unscored.getMetaValue("MS:1001492")), -100.0) // (not scored)
+  TEST_EQUAL(unscored.metaValueExists("RESET:peptide_q_value") || unscored.metaValueExists("RESET:decoy_role"), false)
+  prm.setValue("algorithm", "percolator");
+  perc.setParameters(prm);
+  perc.rescorePSMs(ids_reset, feature_set, "trypsin", 2, 2, "q-value");
+  Size reset_left = 0;
+  for (const PeptideIdentification& id : ids_reset)
+  {
+    for (const PeptideHit& hit : id.getHits())
+    {
+      reset_left += hit.metaValueExists("RESET:peptide_q_value") + hit.metaValueExists("RESET:decoy_role");
+    }
+  }
+  TEST_EQUAL(reset_left, 0)
 }
 END_SECTION
 
