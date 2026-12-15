@@ -28,6 +28,31 @@ def _accessions(evidence):
     return pa.chunked_array(chunks, type=pa.list_(pa.string()))
 
 
+def _databases(evidence, run, descriptors):
+    """
+    The database paths of a sequence_evidence column, parallel to _accessions(). The database of a sequence evidence
+    is an index into the databases of its run; ``run`` is the position of each row's run in ``descriptors``.
+    """
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    paths = pa.array([database["path"] for descriptor in descriptors for database in descriptor["databases"]], pa.string())
+    counts = pa.array([len(descriptor["databases"]) for descriptor in descriptors], pa.int64())
+    # Per row: the position of the first database of its run in paths, and the number of databases of its run.
+    first = pc.subtract(pc.cumulative_sum(counts), counts).take(run)
+    count = counts.take(run)
+    chunks, start = [], 0
+    for chunk in evidence.chunks:
+        rows = pc.add(pc.list_parent_indices(chunk), start)
+        local = pc.cast(pc.struct_field(chunk.flatten(), "database"), pa.int64())
+        if pc.any(pc.greater_equal(local, count.take(rows))).as_py():
+            raise ValueError("Sequence evidence refers to an unknown database of its run")
+        offsets = pc.subtract(chunk.offsets, chunk.offsets[0])
+        chunks.append(pa.ListArray.from_arrays(offsets, paths.take(pc.add(first.take(rows), local))))
+        start += len(chunk)
+    return pa.chunked_array(chunks, type=pa.list_(pa.string()))
+
+
 @addon("IdentificationDataFile", "psm_table")
 @staticmethod
 def psm_table(path, runs=None):
@@ -47,6 +72,8 @@ def psm_table(path, runs=None):
       ``calculated_mz``
     - ``target_decoy`` (``"target"``, ``"decoy"``, ``"target+decoy"`` or ``""``) and ``is_decoy``
     - ``protein_accessions``: the accessions of the candidate's sequence evidence
+    - ``protein_databases``: the database path of each sequence evidence, parallel to ``protein_accessions``
+      (the same accession can come from different databases)
     - ``score``, ``score_type``, ``higher_score_better``: the primary score of the dataset
     - every score column of ``matches.parquet`` (``score_<name>``), unchanged
 
@@ -123,6 +150,7 @@ def psm_table(path, runs=None):
     names = names.join(runs_table, keys="run_uuid", join_type="left outer")
     names = names.join(sources_table, keys=["run_uuid", "source_id"], join_type="left outer").sort_by("__match")
 
+    run_position = pc.index_in(run_uuid, value_set=pa.array(uuids, pa.string())).combine_chunks()
     target_decoy = pa.array(_TARGET_DECOY).take(pc.cast(matches["target_decoy"], pa.int64()))
     if primary_column is not None:
         score = matches[primary_column]
@@ -149,6 +177,7 @@ def psm_table(path, runs=None):
         "target_decoy": target_decoy,
         "is_decoy": pc.equal(matches["target_decoy"], 2),
         "protein_accessions": _accessions(matches["sequence_evidence"]),
+        "protein_databases": _databases(matches["sequence_evidence"], run_position, descriptors),
         "score": score,
         "score_type": score_type,
         "higher_score_better": higher_better,

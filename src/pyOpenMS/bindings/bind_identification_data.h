@@ -748,6 +748,7 @@ inline void bind(nb::module_& m)
   field(rundescriptor, "scores", &File::RunDescriptor::scores);
   field(rundescriptor, "score_columns", &File::RunDescriptor::score_columns);
   field(rundescriptor, "sources", &File::RunDescriptor::sources);
+  field(rundescriptor, "databases", &File::RunDescriptor::databases);
   field(rundescriptor, "primary_score", &File::RunDescriptor::primary_score);
   field(rundescriptor, "query_count", &File::RunDescriptor::query_count);
   field(rundescriptor, "match_count", &File::RunDescriptor::match_count);

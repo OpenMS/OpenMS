@@ -665,7 +665,7 @@ def test_psm_table_flattens_a_native_bundle(tmp_path):
     assert row["spectrum_reference"] == "scan=1"
     assert row["rt"] == 12.5 and row["observed_mz"] == 400.2
     assert row["peptidoform"] == "PEPTIDE" and row["precursor_charge"] == 2
-    assert row["protein_accessions"] == ["P1"]
+    assert row["protein_accessions"] == ["P1"] and row["protein_databases"] == ["db.fasta"]
     assert row["target_decoy"] == "" and row["is_decoy"] is False
     assert row["score_type"] == "posterior error probability" and row["higher_score_better"] is False
     assert row["score"] == 0.01 and row["score_posterior_error_probability"] == 0.01
@@ -679,6 +679,34 @@ def test_psm_table_flattens_a_native_bundle(tmp_path):
     (legacy / "psms.parquet").write_bytes(b"PAR1")
     with pytest.raises(ValueError, match="OpenMS 3.6"):
         File.psm_table(str(legacy))
+
+
+def test_psm_table_resolves_databases_per_run(tmp_path):
+    pytest.importorskip("pyarrow")
+    # The database of a sequence evidence is an index into the databases of its run. Both runs list the same two
+    # databases in a different order, and each match has the same accession from both.
+    data = ID()
+    for name, paths in (("A", ["a.fasta", "b.fasta"]), ("B", ["b.fasta", "a.fasta"])):
+        run = data.addRun(name)
+        run.setPrimaryScore(run.addScore(ID.ScoreDefinition(name="pep", higher_better=False)))
+        source = run.addSource(ID.SourceFile(path="sample.mzML"))
+        databases = {path: run.addDatabase(ID.Database(path=path)) for path in paths}
+        query = run.addIdentification(source, ID.Observation(data_id="scan=1"))
+        evidence = [ID.SequenceEvidence(database=databases[path], accession="P1") for path in ("a.fasta", "b.fasta")]
+        run.addMatch(query, ID.MatchData(representation="PEPTIDE", charge=2, sequence_evidence=evidence), [0.01])
+    path = str(tmp_path / "search.idparquet")
+    File.store(path, data)
+    descriptors = File.inspect(path)
+    assert [[database.path for database in descriptor.databases] for descriptor in descriptors] == [
+        ["a.fasta", "b.fasta"], ["b.fasta", "a.fasta"]]
+    assert descriptors[0].databases[0] == ID.Database(path="a.fasta")
+    rows = File.psm_table(path).to_pylist()
+    assert [row["run_identifier"] for row in rows] == ["A", "B"]
+    for row in rows:
+        assert row["protein_accessions"] == ["P1", "P1"]
+        assert row["protein_databases"] == ["a.fasta", "b.fasta"]
+    only = File.psm_table(path, runs=["B"]).to_pylist()
+    assert [row["protein_databases"] for row in only] == [["a.fasta", "b.fasta"]]
 
 
 def test_matches_as_arrow_table_and_patches():
