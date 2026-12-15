@@ -670,12 +670,12 @@ protected:
    * is removed, and the hits that protein inference removed stay removed. The temporary numbers are removed.
    *
    * @param[in,out] cmap the consensus map after protein inference
-   * @param[in,out] population its PSMs before protein inference (gets the FDR)
+   * @param[in] population its PSMs before protein inference (taken by value: moved in, it is freed on return)
    * @param[in] fdr the FDR (its parameters)
    * @param[in] peptide_level whether the peptide-level FDR is used (FDR_type 'PSM+peptide')
    * @param[in] bayesian whether Bayesian protein inference was used
    */
-  static void applyPSMFDR_(ConsensusMap& cmap, ConsensusMap& population, FalseDiscoveryRate& fdr, bool peptide_level,
+  static void applyPSMFDR_(ConsensusMap& cmap, ConsensusMap population, FalseDiscoveryRate& fdr, bool peptide_level,
                            bool bayesian)
   {
     if (bayesian)
@@ -1458,7 +1458,8 @@ protected:
     // and they are exported, so they get FDRs/q-values like the others (as in ProteomicsLFQ). The FDR is
     // computed on the PSMs as they were before the features without reporter signal were dropped and
     // before protein inference, which removed hits (see snapshotPSMs_()).
-    applyPSMFDR_(cmap, psm_population, fdr, getStringOption_("FDR_type") == "PSM+peptide", bayesian);
+    // the snapshot is moved in, so that its copy of the identifications is freed before quantification and export
+    applyPSMFDR_(cmap, std::move(psm_population), fdr, getStringOption_("FDR_type") == "PSM+peptide", bayesian);
     
 
     bool rm_pep = getFlag_("delete_unreferenced_peptide_hits");
