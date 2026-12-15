@@ -105,3 +105,29 @@ operation remains the default.
 The output includes the method, raw phase timings, process CPU time and peak RSS.
 Process CPU/RSS includes verification and, for writes, generation and conversion;
 the separate I/O wall-clock phases exclude that work.
+
+## Many runs
+
+`IdentificationDataManyRunsBenchmark` measures reading bundles with many small runs: `inspect()`,
+the size of `manifest.json`, the time to the first batch and to the end of
+`IdentificationDataArrow::matchStream()` over all runs (score columns only, and score plus metadata
+columns), `loadRun()` of the last run and `load()`. The driver writes one bundle per number of runs
+and kind of metadata keys, then runs each operation in its own process (one warmup, then the median
+of `--repetitions`, default three) and checks that the streams and `load()` reproduce the written
+rows and primary scores:
+
+```bash
+python3 tools/benchmarks/identification_data/run_many_runs.py \
+  ../id-benchmark/IdentificationDataManyRunsBenchmark ../many-runs-results
+```
+
+The defaults are 1,000 and 10,000 runs (`--runs`) of 100 queries with one match each
+(`--matches-per-run`). Every other match has one value in the generic metadata list; `--keys`
+selects how many distinct keys the bundle has: `0` (none), a number (keys shared by the runs, each
+run uses up to 50 consecutive ones) or `own` (every value has its own key, so every run has 50 keys
+of its own, as converter traces had). Each key is in under 10% of the matches, so the writer chooses
+no typed `meta_` column for it. Runs are written with `IdentificationDataFile::Writer`, as a producer
+of many runs would write them; the run settings name a software, charges, modifications and
+tolerances. The stream is read through the Arrow C stream interface (`arrow_c_stream.h`), as
+pyOpenMS reads it, so the program links no Arrow library of its own. `summary.md` holds the table,
+`measurements.json` the phases, counts, CPU time and peak RSS of every process.
