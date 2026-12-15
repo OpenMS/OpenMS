@@ -186,10 +186,17 @@ public:
     /**
        @brief Calculate FDR on the level of observation matches (e.g. peptide-spectrum matches) for "general" identification data
 
+       If the runs have a column for the FDR score already (e.g. from an earlier calculation), it is overwritten: the
+       matches scored now get their new values, and every other match (e.g. one that is no longer the best of its
+       spectrum, or a decoy without "add_decoy_peptides") loses its old value.
+
        @param[in,out] data Identification data; every run with scores gains a column for the FDR score
        @param[in] score Definition of the score to use for FDR calculation
 
        @return Definition of the added FDR score (q-value, or FDR with "no_qvalues")
+
+       @throw Exception::IllegalArgument if the FDR score is the primary score of a run and a match would lose its value;
+       @p data is unchanged then
     */
     IdentificationData::ScoreDefinition applyToObservationMatches(IdentificationData& data, const IdentificationData::ScoreDefinition& score) const;
 

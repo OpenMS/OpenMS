@@ -1189,6 +1189,73 @@ START_SECTION(([EXTRA] applyToObservationMatches without 'use_all_hits' scores t
 }
 END_SECTION
 
+START_SECTION(([EXTRA] applyToObservationMatches overwrites the FDR scores of an earlier calculation))
+{
+  using ID = IdentificationData;
+  ID::ScoreDefinition hyperscore;
+  hyperscore.name = "hyperscore";
+  // spectrum 1: targets A (better) and B; spectrum 2: a decoy
+  ID data;
+  ID::MatchId a, b, decoy;
+  {
+    auto& run = data.addRun("search");
+    run.setPrimaryScore(run.addScore(hyperscore));
+    const auto source = run.addSource({});
+    ID::Observation observation;
+    observation.data_id = "scan=1";
+    const auto first = run.addIdentification(source, observation);
+    ID::MatchData match;
+    match.charge = 2;
+    match.target_decoy = ID::TargetDecoy::TARGET;
+    match.representation = "PEPTIDEA";
+    a = run.addMatch(first, match, {10.0});
+    match.representation = "PEPTIDEB";
+    b = run.addMatch(first, match, {5.0});
+    observation.data_id = "scan=2";
+    match.representation = "DECOYK";
+    match.target_decoy = ID::TargetDecoy::DECOY;
+    decoy = run.addMatch(run.addIdentification(source, observation), match, {1.0});
+  }
+  const auto has_qvalue = [&](ID::MatchId match, const ID::ScoreDefinition& qvalue) {
+    const auto& run = data.getRun("search");
+    return run.getScore(match, run.findScore(qvalue)).has_value();
+  };
+  FalseDiscoveryRate fdr;
+  auto qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  TEST_TRUE(has_qvalue(a, qvalue))
+  TEST_FALSE(has_qvalue(b, qvalue))
+  // After rescoring, B is the best match: A loses its q-value.
+  auto& rescored = data.getRun("search");
+  rescored.setScore(b, rescored.findScore(hyperscore), 20.0);
+  qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  TEST_FALSE(has_qvalue(a, qvalue))
+  TEST_TRUE(has_qvalue(b, qvalue))
+  // Decoys included, then excluded: the decoy loses its q-value.
+  auto params = fdr.getParameters();
+  params.setValue("add_decoy_peptides", "true");
+  fdr.setParameters(params);
+  qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  TEST_TRUE(has_qvalue(decoy, qvalue))
+  params.setValue("add_decoy_peptides", "false");
+  fdr.setParameters(params);
+  qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  TEST_FALSE(has_qvalue(decoy, qvalue))
+  TEST_TRUE(has_qvalue(b, qvalue))
+  // The q-values of all matches as the primary score: a calculation that would remove one is rejected and changes nothing.
+  params.setValue("add_decoy_peptides", "true");
+  params.setValue("use_all_hits", "true");
+  fdr.setParameters(params);
+  qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  data.setPrimaryScore(qvalue);
+  const ID before(data);
+  params.setValue("add_decoy_peptides", "false");
+  fdr.setParameters(params);
+  TEST_EXCEPTION(Exception::IllegalArgument, fdr.applyToObservationMatches(data, hyperscore))
+  TEST_TRUE(data == before)
+  TEST_TRUE(has_qvalue(decoy, qvalue))
+}
+END_SECTION
+
 delete ptr;
 
 /////////////////////////////////////////////////////////////
