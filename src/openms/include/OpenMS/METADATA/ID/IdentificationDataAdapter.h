@@ -80,7 +80,16 @@ public:
     std::vector<std::string> losses;
   };
 
-  /// Import with exact observation mappings, including identifications with no hits.
+  /**
+    @brief Import with exact observation mappings, including identifications with no hits.
+
+    A run takes the score type of the first peptide identification of its legacy protein run; identifications of
+    other score types get runs of their own (written into that protein run by export). An identification without hits
+    whose score type is not empty and is that of no identification with hits of its protein run joins the run of that
+    protein run instead (a run of its own would declare a score that the one score schema of the data rejects); its
+    score type stays metadata of the identification ("identification:legacy_score_type",
+    "identification:legacy_higher_score_better"), which export restores while it has no matches.
+  */
   static ImportResult importLegacy(const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides);
   /// Convenience import without the optional legacy-order mapping.
   static IdentificationData fromLegacy(const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides);
@@ -153,7 +162,8 @@ public:
     the run @p identifier, e.g. of spectra without identification (as IDMapper adds them)
 
     A legacy peptide identification has a score type even without hits. Import gives peptide identifications whose
-    score type is not the first one of their protein run a run of their own, which export writes into that protein run.
+    score type is not the first one of their protein run a run of their own, which export writes into that protein run
+    (except for identifications without hits of a score type that no identification with hits has, see importLegacy()).
     This is the run that import makes for an empty score type: the run @p identifier itself if it has no primary score,
     else a run without scores that has its legacy protein run, settings, sources and databases and is an input of its
     inference results (an existing one, or a new one).

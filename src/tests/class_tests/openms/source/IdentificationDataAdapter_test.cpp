@@ -136,6 +136,48 @@ START_SECTION((static ImportResult importLegacy(const std::vector<ProteinIdentif
 }
 END_SECTION
 
+START_SECTION([EXTRA] an identification without hits of a score type that no hit has joins the run of its protein run)
+{
+  // e.g. a spectrum without identification for which a tool reported a PEP, among q-values: a run of its own would
+  // declare a second score, which the score schema of the data rejects
+  auto unidentified = peptide("PEP");
+  unidentified.getHits().clear();
+  const auto identified = peptide("q-value", 0.01);
+  const PeptideIdentificationList peptides {unidentified, identified};
+  const auto imported = Adapter::importLegacy({protein()}, peptides);
+  ABORT_IF(imported.data.getRuns().size() != 1)
+  const auto& run = imported.data.getRuns()[0];
+  TEST_EQUAL(run.getIdentifier(), "search")
+  ABORT_IF(run.getScoreDefinitions().size() != 1)
+  TEST_EQUAL(run.getScoreDefinition(*run.getPrimaryScore()).name, "q-value")
+  const auto& query = run.getIdentification(imported.queries[0].query);
+  TEST_EQUAL(query.getMetaValue("identification:legacy_score_type").toString(), "PEP")
+  TEST_EQUAL(query.getMetaValue("identification:legacy_higher_score_better").toString(), "false")
+  // export restores its score type (and nothing else changes)
+  const auto exported = Adapter::toLegacy(imported.data);
+  TEST_TRUE(exported.losses.empty())
+  TEST_TRUE(exported.peptides == peptides)
+
+  // with the score type of an identification with hits, or none, it keeps a run of that score
+  auto unscored = unidentified;
+  unscored.setScoreType("");
+  unscored.setHigherScoreBetter(true); // (the legacy default, which an identification without score type exports)
+  auto same = unidentified;
+  same.setScoreType("q-value");
+  const auto kept = Adapter::importLegacy({protein()}, {unscored, identified, same});
+  ABORT_IF(kept.data.getRuns().size() != 2)
+  TEST_TRUE(kept.data.getRuns()[0].getScoreDefinitions().empty())
+  TEST_EQUAL(kept.queries[2].run_uuid, kept.queries[1].run_uuid)
+  for (const auto& reference : kept.queries)
+  {
+    TEST_FALSE(kept.data.findRunByUuid(reference.run_uuid)->getIdentification(reference.query).metaValueExists("identification:legacy_score_type"))
+  }
+  TEST_TRUE(Adapter::toLegacy(kept.data).peptides == PeptideIdentificationList({unscored, identified, same}))
+  // identifications with hits of another score type are rejected, as before
+  TEST_EXCEPTION(Exception::InvalidValue, Adapter::importLegacy({protein()}, {unidentified, identified, peptide("PEP", 0.2)}))
+}
+END_SECTION
+
 START_SECTION((static LegacyResult toLegacy(const IdentificationData&, const ExportOptions&)))
 {
   auto data = Adapter::fromLegacy({protein()}, {peptide()});
