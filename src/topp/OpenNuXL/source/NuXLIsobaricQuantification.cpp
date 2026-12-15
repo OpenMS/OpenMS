@@ -72,7 +72,8 @@ namespace OpenMS
     }
     names.push_back(PURITY);
     names.push_back(QUANT_SPECTRUM);
-    // after the columns that were there before the S/N, so that those keep their place in the TSV report
+    // after the isobaric columns that were there before the S/N, so that those keep their place in the TSV report (the
+    // columns that follow the isobaric ones, e.g. those of the label-free quantification, move by the number of channels)
     for (const std::string& c : channels)
     {
       names.push_back(SN_PREFIX + c);
@@ -169,9 +170,10 @@ namespace OpenMS
         }
         if (q.purity >= 0.0) ph.setMetaValue(PURITY, q.purity);
         if (!q.quant_spectrum.empty()) ph.setMetaValue(QUANT_SPECTRUM, q.quant_spectrum);
-        for (Size c = 0; c < q.sn.size(); ++c) // (none without noise data)
+        for (Size c = 0; c < channel_names.size(); ++c)
         {
-          ph.setMetaValue(SN_PREFIX + channel_names[c], q.sn[c]);
+          if (q.sn.empty()) { ph.removeMetaValue(SN_PREFIX + channel_names[c]); } // none without noise data (not that of an earlier annotation)
+          else { ph.setMetaValue(SN_PREFIX + channel_names[c], q.sn[c]); }
         }
       }
       ++annotated;

@@ -432,6 +432,9 @@ START_SECTION((static Size annotate(PeptideIdentificationList& peptide_ids, cons
       TEST_REAL_SIMILAR(h.getMetaValue("isobaric_sn_131"), 0.0)
       TEST_REAL_SIMILAR(h.getMetaValue("isobaric_intensity_131"), 6.0)
     }
+    // annotated again without S/N: the earlier S/N is removed
+    TEST_EQUAL(NuXLIsobaricQuantification::annotate(sn_ids, q, channels), 1)
+    for (const PeptideHit& h : sn_ids[0].getHits()) { TEST_EQUAL(h.metaValueExists("isobaric_sn_126"), false) }
     // S/N of another number of channels
     with_sn["scan=2"].sn.pop_back();
     TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::annotate(sn_ids, with_sn, channels))

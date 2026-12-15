@@ -1518,7 +1518,10 @@ protected:
     With @p noise_data, a Thermo .raw file is read with the noise sampled by the instrument (the spectrum meta values
     "sampled noise ... array", for the S/N of isobaric reporter ions), which FileHandler does not read; otherwise as
     FileHandler reads it (Thermo's peak picking). Only the MS levels of @p options are applied to it then: OpenNuXL sets
-    no other options for these reads. Other formats are read as they are (an mzML carries the noise arrays if it has them).
+    no other options for these reads. An mzML carries the noise arrays if it has them. Without @p noise_data, they are
+    removed after loading: only the isobaric quantification needs them, and the reads for the search and the other
+    steps would otherwise hold them in memory (three arrays per spectrum, e.g. of a .raw converted with
+    ThermoRawFileParser '-N').
   */
   static void loadSpectra_(const std::string& filename, PeakMap& spectra, const PeakFileOptions& options = PeakFileOptions(),
                            ProgressLogger::LogType log = ProgressLogger::NONE, bool noise_data = false)
@@ -1544,6 +1547,15 @@ protected:
     FileHandler f;
     f.getOptions() = options;
     f.loadExperiment(filename, spectra, spectraFileTypes_(), log);
+    if (!noise_data)
+    {
+      for (MSSpectrum& s : spectra)
+      {
+        s.removeMetaValue("sampled noise m/z array");
+        s.removeMetaValue("sampled noise intensity array");
+        s.removeMetaValue("sampled noise baseline array");
+      }
+    }
   }
 
   /// The rows per row group of the QPX mz view of -out_qpx (as ProSE's): a viewer reads the peaks of one PSM by decoding
@@ -1750,7 +1762,7 @@ protected:
     if (!NuXLIsobaricQuantification::useOriginalPeaks(searched, std::move(original)))
     {
       OPENMS_LOG_WARN << "Warning: the spectra of '" << original_file << "' do not match the recalibrated ones; "
-                      << "the reporter ions are read from the recalibrated spectra." << endl;
+                      << "the reporter ions are read from the recalibrated spectra (which have no noise arrays: no signal-to-noise ratios)." << endl;
     }
   }
 
@@ -4614,7 +4626,16 @@ protected:
     std::vector<std::string> arguments;
     std::string out = in + ".mzML";
     // check if this file exists and not empty so we can skip further conversions
-    if (!File::empty(out)) { return out; }
+    if (!File::empty(out))
+    {
+      if (noise_data)
+      {
+        OPENMS_LOG_WARN << "Warning: reusing '" << out << "', converted from the .raw file by an earlier run. If it was converted "
+                           "without the noise arrays (before OpenNuXL asked ThermoRawFileParser for them with '-N', or without "
+                           "isobaric:type), the reporter ions get no signal-to-noise ratios: delete it to convert the .raw file again." << endl;
+      }
+      return out;
+    }
 #ifdef OPENMS_WINDOWSPLATFORM
     if (net_executable.empty())
     { // default on Windows: if no mono executable is set use the "native" .NET one
