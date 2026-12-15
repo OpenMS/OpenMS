@@ -331,6 +331,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// Configuration / database / fragment-index facts shared across all input
       /// files (the index is built once and reused), for the end-of-search report.
       SharedSearchStats shared;
+      /// Whether all inputs shared one PSM and peptide FDR competition, including automatic pooling.
+      bool pooled_psm_fdr = false;
     };
 
     /// The pooled evaluation of a multi-file search (the ProSE tool's -out_merged).
@@ -1714,6 +1716,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     PercolatorTraining percolator_training_; ///< rescoring:...: options of Percolator's training
     Param percolator_extra_; ///< rescore_method 'reset': Percolator's RESET parameters (empty: Percolator)
     mutable std::string reset_run_name_; ///< spectra file of the run being rescored (names its RESET stem table)
+    bool pooled_psm_fdr_ = false; ///< FDR:PSM_scope pooled keeps the all-input Percolator q-values
     std::string reuse_mode_{"per_file"}; ///< rescore_reuse:mode
     Size reuse_max_train_{250000};       ///< rescore_reuse:max_train
     Size reuse_static_files_{1};         ///< rescore_reuse:static_files
