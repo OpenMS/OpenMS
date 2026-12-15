@@ -88,6 +88,24 @@ namespace OpenMS::OpenDIA
       return any;
     }
 
+    /**
+      First entry in [e0, e1) of a non-decreasing reach with reach >= x (std::lower_bound), searched from a previous
+      answer c in [e0, e1]: backwards by binary search when x is below it, else forward by doubling steps.
+    */
+    std::size_t scanStart(const std::vector<double>& reach, std::size_t e0, std::size_t e1, std::size_t c, double x)
+    {
+      const auto at = [&](std::size_t lo, std::size_t hi)
+      { return static_cast<std::size_t>(std::lower_bound(reach.begin() + lo, reach.begin() + hi, x) - reach.begin()); };
+      if (c > e0 && reach[c - 1] >= x) return at(e0, c);
+      std::size_t lo = c, step = 1;
+      while (lo + step < e1 && reach[lo + step - 1] < x)
+      {
+        lo += step;
+        step *= 2;
+      }
+      return at(lo, std::min(lo + step, e1));
+    }
+
     /// Median of at most K values (insertion sort; n is small).
     double medianInPlace(double* v, std::size_t n)
     {
@@ -486,6 +504,10 @@ namespace OpenMS::OpenDIA
           std::vector<std::uint32_t> seen_window;  ///< Windows (group positions) already counted for a, to skip repeats.
           std::vector<std::uint8_t> seen(h - g, 0);
           std::vector<Claim> claim_buffer;
+          // Per bin, this thread's last scan start. Its windows come in rising rt_start, so a bin's start (the first entry
+          // whose running-max rt_end reaches a.rt_start) usually only moves forward: a gallop from the last start replaces
+          // the binary search over the whole bin. Any start it returns is the lower_bound, whatever the order.
+          std::vector<std::uint32_t> bin_cursor(bin_offset.begin(), bin_offset.end() - 1);
           Counts counts, ignored;
 #pragma omp for schedule(dynamic, 512)
           for (std::ptrdiff_t pos = static_cast<std::ptrdiff_t>(g); pos < static_cast<std::ptrdiff_t>(h); ++pos)
@@ -514,7 +536,8 @@ namespace OpenMS::OpenDIA
                 const std::size_t e0 = bin_offset[static_cast<std::size_t>(bin - bin_min)];
                 const std::size_t e1 = bin_offset[static_cast<std::size_t>(bin - bin_min) + 1];
                 if (e0 == e1) continue;
-                std::size_t e = static_cast<std::size_t>(std::lower_bound(e_reach.begin() + e0, e_reach.begin() + e1, a.rt_start) - e_reach.begin());
+                std::size_t e = scanStart(e_reach, e0, e1, bin_cursor[static_cast<std::size_t>(bin - bin_min)], a.rt_start);
+                bin_cursor[static_cast<std::size_t>(bin - bin_min)] = static_cast<std::uint32_t>(e);
                 for (; e < e1 && e_rt_start[e] <= a.rt_end; ++e)
                 {
                   ++scanned;
