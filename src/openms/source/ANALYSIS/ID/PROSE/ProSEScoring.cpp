@@ -993,8 +993,11 @@ namespace OpenMS
     // grows with the mass, so the last chunks of the ascending-mass order left the other threads idle (at 64 threads the
     // last 2 of 10 s ran on 37 -> 12 cores): one spectrum per chunk then, the dispatch costs nothing against such spectra.
 #ifdef _OPENMP
+    // A small mass slice can hold very different numbers of candidate peptides per scan.
+    // Finer scheduling reduces idle threads at the heavy end while preserving contiguous work.
+    const bool fine = route && route->scheduled;
     const int chunk = fi.isPeptideMassMode() ? 1 : static_cast<int>(std::clamp<SignedSize>(
-      (slice_end - slice_begin) / (SignedSize(8) * std::max(1, omp_get_max_threads())), 1, 64));
+      (slice_end - slice_begin) / (SignedSize(fine ? 16 : 8) * std::max(1, omp_get_max_threads())), 1, fine ? 16 : 64));
 #else
     [[maybe_unused]] const int chunk = 1; // (only the OpenMP directive uses it)
 #endif

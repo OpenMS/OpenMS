@@ -1029,6 +1029,7 @@ protected:
       bool add_z,
       bool add_zp1) const;
 
+    std::vector<Size> bucket_directory_; ///< First b/y bucket at each integer m/z, plus a sentinel.
     bool unique_keys_ = false; ///< The digest and per-site options uniquely encode each modified peptide.
     std::vector<Peptide> fi_peptides_;   ///< vector of all (digested) peptides
     std::vector<RemovedOccurrence> removed_occurrences_; ///< occurrences removed by peptide:deduplicate (getRemovedOccurrences())

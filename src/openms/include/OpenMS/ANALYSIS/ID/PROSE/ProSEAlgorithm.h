@@ -1534,6 +1534,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     {
       std::vector<SignedSize> order;
       std::vector<uint8_t> final_visit;
+      bool scheduled = false;
     };
 
     /**

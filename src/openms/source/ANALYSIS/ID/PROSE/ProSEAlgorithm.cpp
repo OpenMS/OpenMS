@@ -2313,6 +2313,7 @@ namespace OpenMS
         StopWatch prep;
         prep.start();
         bins.compact = compact;
+        bins.scheduled = partition == "scheduled";
         bins.directory = temporary->getPath();
         FragmentIndex planner;
         planner.setParameters(fragmentIndexParameters_(electron_ions));
@@ -2326,6 +2327,7 @@ namespace OpenMS
             const auto visits = planner.routes(raw ? (*raw)[scan] : all_spectra[i][scan], bins);
             for (Size b : visits)
             {
+              routes[b][i].scheduled = bins.scheduled;
               routes[b][i].order.push_back(scan);
               routes[b][i].final_visit.push_back(b == visits.back());
             }

@@ -973,6 +973,7 @@ namespace OpenMS
 
   void FragmentIndex::clear()
   {
+    bucket_directory_.clear();
     unique_keys_ = false;
     releasePagesInParallel(fi_fragments_);
     releasePagesInParallel(electron_fragments_);
@@ -2638,6 +2639,17 @@ namespace OpenMS
   void FragmentIndex::buildBin(const std::vector<FASTAFile::FASTAEntry>& db, const MassBins& bins, Size bin)
   {
     buildImpl_(db, {}, &bins, bin);
+    if (bins.scheduled && !bucket_min_mz_.empty())
+    {
+      // Mark half-open spans of bucket minima. Queries outside the directory
+      // (including electron-ion queries) retain the full-range lookup.
+      Size cursor = 0;
+      for (Size edge = 0; edge <= 8192; ++edge)
+      {
+        while (cursor < bucket_min_mz_.size() && bucket_min_mz_[cursor] < edge) ++cursor;
+        bucket_directory_.push_back(cursor);
+      }
+    }
   }
 
   void FragmentIndex::buildImpl_(const std::vector<FASTAFile::FASTAEntry>& fasta_entries,
@@ -4050,7 +4062,16 @@ namespace OpenMS
           const float* const minima = bucket_min_mz.data();
           size_t bucket_begin = 0;
           size_t bucket_end = 0;
-          if (!bucket_min_mz.empty())
+          if (!bucket_directory_.empty() && &bucket_min_mz == &bucket_min_mz_ &&
+              mz_lo >= 0 && mz_lo <= mz_hi && mz_hi < 8192)
+          {
+            const auto first = minima + bucket_directory_[static_cast<Size>(mz_lo)];
+            const auto last = minima + bucket_directory_[static_cast<Size>(mz_hi) + 1];
+            const auto lower = std::lower_bound(first, last, mz_lo);
+            bucket_begin = lower - minima;
+            bucket_end = std::upper_bound(lower, last, mz_hi) - minima;
+          }
+          else if (!bucket_min_mz.empty())
           {
             const float* first = minima;
             for (size_t len = bucket_min_mz.size(); len > 1; )
