@@ -53,6 +53,34 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
         }
     END_SECTION
 
+    START_SECTION(BayesianProteinInferenceAlgorithm clamping of extreme PSM probabilities)
+        {
+          // input PEPs are 0.4 (first PSM) and 0.2 (all others), i.e. probabilities 0.6 and 0.8
+          vector<ProteinIdentification> prots;
+          PeptideIdentificationList peps;
+          IdXMLFile idf;
+          idf.load(OPENMS_GET_TEST_DATA_PATH("BayesianProteinInference_test.idXML"),prots,peps);
+          BayesianProteinInferenceAlgorithm bpia;
+          Param p = bpia.getParameters();
+          p.setValue("update_PSM_probabilities", "false");
+          p.setValue("min_psms_extreme_probability", 0.7);
+          p.setValue("max_psms_extreme_probability", 0.75);
+          bpia.setParameters(p);
+          bpia.inferPosteriorProbabilities(prots,peps,false);
+          TEST_EQUAL(peps.size(), 9)
+          TEST_REAL_SIMILAR(peps[0].getHits()[0].getScore(), 0.7)
+          for (Size i = 1; i < peps.size(); ++i)
+          {
+            TEST_REAL_SIMILAR(peps[i].getHits()[0].getScore(), 0.75)
+          }
+
+          // minimum larger than maximum is rejected
+          p.setValue("min_psms_extreme_probability", 0.8);
+          p.setValue("max_psms_extreme_probability", 0.75);
+          TEST_EXCEPTION(Exception::InvalidParameter, bpia.setParameters(p))
+        }
+    END_SECTION
+
     START_SECTION(BayesianProteinInferenceAlgorithm test2)
         {
           vector<ProteinIdentification> prots;

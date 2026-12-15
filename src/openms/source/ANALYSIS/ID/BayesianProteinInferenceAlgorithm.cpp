@@ -19,6 +19,8 @@
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 
+#include <algorithm>
+
 using namespace std;
 using namespace OpenMS::Internal;
 
@@ -478,6 +480,23 @@ namespace OpenMS
     defaults_.setMinFloat("psm_probability_cutoff", 0.0);
     defaults_.setMaxFloat("psm_probability_cutoff", 1.0);
 
+    defaults_.setValue("min_psms_extreme_probability",
+                       0.0,
+                       "Set PSMs with probability lower than this to this minimum probability"
+                       " (after removing PSMs below psm_probability_cutoff)."
+                       " Moving probabilities away from exactly 0 can help numerical stability of the inference.",
+                       {"advanced"});
+    defaults_.setMinFloat("min_psms_extreme_probability", 0.0);
+    defaults_.setMaxFloat("min_psms_extreme_probability", 1.0);
+
+    defaults_.setValue("max_psms_extreme_probability",
+                       1.0,
+                       "Set PSMs with probability higher than this to this maximum probability."
+                       " Moving probabilities away from exactly 1 can help numerical stability of the inference.",
+                       {"advanced"});
+    defaults_.setMinFloat("max_psms_extreme_probability", 0.0);
+    defaults_.setMaxFloat("max_psms_extreme_probability", 1.0);
+
     defaults_.setValue("top_PSMs",
                        1,
                        "Consider only top X PSMs per spectrum. 0 considers all.");
@@ -616,12 +635,20 @@ namespace OpenMS
 
   void BayesianProteinInferenceAlgorithm::updateMembers_()
   {
-    //Note: the following lambda function can be changed, e.g. when we want to do a extremum removal etc. beforehand
     //TODO also convert potential PEPs to PPs in ProteinHits? In case you want to use them as priors or
     // emergency posteriors?
-    //TODO test performance of getting the probability cutoff every time vs capture free lambda
     double probability_cutoff = param_.getValue("psm_probability_cutoff");
-    checkConvertAndFilterPepHits_ = [probability_cutoff](PeptideIdentification &pep_id)
+    double min_probability = param_.getValue("min_psms_extreme_probability");
+    double max_probability = param_.getValue("max_psms_extreme_probability");
+    if (min_probability > max_probability)
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "min_psms_extreme_probability (" + StringUtils::toStr(min_probability) +
+          ") must not be larger than max_psms_extreme_probability (" + StringUtils::toStr(max_probability) + ").");
+    }
+    const bool clamp_probabilities = min_probability > 0.0 || max_probability < 1.0;
+
+    checkConvertAndFilterPepHits_ = [probability_cutoff, clamp_probabilities, min_probability, max_probability](PeptideIdentification &pep_id)
     {
       std::string score_l = pep_id.getScoreType();
       StringUtils::toLower(score_l);
@@ -651,6 +678,13 @@ namespace OpenMS
       IDFilter::removeMatchingItems(pep_id.getHits(),
                                     [&probability_cutoff](PeptideHit &hit)
                                     { return hit.getScore() < probability_cutoff; });
+      if (clamp_probabilities)
+      {
+        for (auto& pep_hit : pep_id.getHits())
+        {
+          pep_hit.setScore(std::clamp(pep_hit.getScore(), min_probability, max_probability));
+        }
+      }
     };
   }
 

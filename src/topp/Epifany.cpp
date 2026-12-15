@@ -144,15 +144,6 @@ protected:
                        " Also adds the resolved ambiguity groups to output.", false, false);
     setValidStrings_("greedy_group_resolution", {"none","remove_associations_only","remove_proteins_wo_evidence"});
 
-    registerDoubleOption_("min_psms_extreme_probability",
-        "<float>",
-        0.0,
-        "Set PSMs with probability lower than this to this minimum probability.", false, true);
-    registerDoubleOption_("max_psms_extreme_probability",
-        "<float>",
-        1.0,
-        "Set PSMs with probability higher than this to this maximum probability.", false, false);
-
     addEmptyLine_();
 
     registerSubsection_("algorithm", "Parameters for the Algorithm section");
