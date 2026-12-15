@@ -282,16 +282,12 @@ void ImzMLFile::store(const std::string& filename, const MSImagingExperiment& ex
     s.setMetaValue(MSImagingKeys::COORDINATE_Z, c.z);
   }
 
-  // A spectrum emptied by a load option is not written (it has no peaks, and today's loader
-  // would have removed it). After the coordinates: the geometry addresses spectra by their
-  // index before this erase.
-  std::vector<MSSpectrum>& spectra = out.getSpectra();
-  spectra.erase(std::remove_if(spectra.begin(), spectra.end(),
-                               [](const MSSpectrum& s) { return s.metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION); }),
-                spectra.end());
-  // the spectra that the store options exclude are not written: they take no part in the shift
-  // and the range check below (the writer applies the same options again, which changes nothing)
+  // the spectra that the store options exclude and the spectra that carry filtered_by_load_option
+  // are not written: they take no part in the shift and the range check below (the writer applies
+  // the same filter again, which changes nothing). After the coordinates: the geometry addresses
+  // spectra by their index before this filter.
   Internal::ImzMLWriter::applyStoreOptions(out, options_);
+  std::vector<MSSpectrum>& spectra = out.getSpectra();
   // the writer writes a spectrum with coordinate_x/y and without coordinate_z on plane 1
   for (MSSpectrum& s : spectra)
   {

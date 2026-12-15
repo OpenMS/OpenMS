@@ -19,14 +19,15 @@ pytestmark = pytest.mark.skipif(
 
 def _make_fake_d(parent: Path, name: str, maldi_application_type: str,
                  rows: list[tuple[int, int, int, int]],
-                 with_z_column: bool = False, spot_size_um: str = "") -> str:
-    """Writes ``<parent>/<name>.d/analysis.tdf`` with GlobalMetadata and MaldiFrameInfo.
+                 with_z_column: bool = False, spot_size_um: str = "", db_file: str = "analysis.tdf") -> str:
+    """Writes ``<parent>/<name>.d/<db_file>`` with GlobalMetadata and MaldiFrameInfo.
 
     Each row in ``rows`` is (frame, x, y, z); z is only written with ``with_z_column``.
+    ``db_file`` "analysis.tsf" makes TSF data (timsTOF without ion mobility).
     """
     d = parent / f"{name}.d"
     d.mkdir(parents=True)
-    conn = sqlite3.connect(str(d / "analysis.tdf"))
+    conn = sqlite3.connect(str(d / db_file))
     conn.execute("CREATE TABLE GlobalMetadata (Key TEXT PRIMARY KEY, Value TEXT)")
     if maldi_application_type:
         conn.execute("INSERT INTO GlobalMetadata VALUES ('MaldiApplicationType', ?)", (maldi_application_type,))
@@ -83,10 +84,10 @@ def test_config_field_assignment():
 
 def test_maldi_pixel_fields():
     px = pyopenms.BrukerTimsImagingFile.MaldiPixel()
-    assert (px.frame_id, px.x, px.y, px.z) == (0, 0, 0, 1)
+    assert (px.frame_id, px.x, px.y, px.z) == (0, 0, 0, 0)
     px.frame_id, px.x, px.y = 3, 4, 5
     assert (px.frame_id, px.x, px.y) == (3, 4, 5)
-    assert repr(px) == "MaldiPixel(frame_id=3, x=4, y=5, z=1)"
+    assert repr(px) == "MaldiPixel(frame_id=3, x=4, y=5, z=0)"
 
 
 def test_is_imaging_dataset(tmp_path):
@@ -118,9 +119,9 @@ def test_read_maldi_frame_info(tmp_path):
     rows = pyopenms.BrukerTimsImagingFile.readMaldiFrameInfo(d)
     assert [(r.frame_id, r.x, r.y) for r in rows] == [(10, 10, 5), (11, 11, 5), (12, 10, 6), (13, 11, 6)]
 
-    # a ZIndexPos column is read: z is the value of the column (0 here), not the default 1
-    d_z = _make_fake_d(tmp_path, "withz", "Imaging", [(1, 3, 4, 0), (2, 3, 5, 0)], with_z_column=True)
-    assert [(r.x, r.y, r.z) for r in pyopenms.BrukerTimsImagingFile.readMaldiFrameInfo(d_z)] == [(3, 4, 0), (3, 5, 0)]
+    # a ZIndexPos column is read: z is the value of the column (2 here), not the default 0
+    d_z = _make_fake_d(tmp_path, "withz", "Imaging", [(1, 3, 4, 2), (2, 3, 5, 2)], with_z_column=True)
+    assert [(r.x, r.y, r.z) for r in pyopenms.BrukerTimsImagingFile.readMaldiFrameInfo(d_z)] == [(3, 4, 2), (3, 5, 2)]
 
     d_empty = _make_fake_d(tmp_path, "empty", "Imaging", [])
     with pytest.raises(Exception):
@@ -136,3 +137,40 @@ def test_load_non_imaging_strict_raises(tmp_path):
     d_dd = _make_fake_d(tmp_path, "rej", "SingleSpectra", [(1, 0, 0, 0), (2, 1, 0, 0)])
     _load_both_ways(d_dd, "Not a MALDI imaging dataset")
     _load_both_ways(d_dd, "Not a MALDI imaging dataset", pyopenms.BrukerTimsImagingFile.Config())
+
+
+def test_load_two_z_planes(tmp_path):
+    """A run with two z planes loads: the geometry maps the lowest plane, and the spectra of the other plane
+    are kept without a pixel (as the C++ test of the lowest z plane)."""
+    d = _make_fake_d(tmp_path, "two_planes", "Imaging", [(1, 0, 0, 0), (2, 1, 0, 0), (3, 0, 1, 1), (4, 1, 1, 1)],
+                     with_z_column=True, db_file="analysis.tsf")
+    # four frames without peaks: an m/z calibration, a Frames row each, and an 8-byte block header each in analysis.tsf_bin
+    conn = sqlite3.connect(str(Path(d) / "analysis.tsf"))
+    conn.execute("INSERT INTO GlobalMetadata VALUES ('TimsCompressionType', '3')")
+    conn.execute("CREATE TABLE MzCalibration (Id INTEGER PRIMARY KEY, ModelType INTEGER, DigitizerTimebase REAL, "
+                 "DigitizerDelay REAL, T1 REAL, T2 REAL, dC1 REAL, dC2 REAL, C0 REAL, C1 REAL, C2 REAL, C3 REAL, C4 REAL)")
+    conn.execute("INSERT INTO MzCalibration VALUES (1, 1, 0.2, 25627.6, 25.66, 27.37, 20.0, 0.0, 314.2, 156059.2, -0.002, 0.0, 0.0)")
+    conn.execute("CREATE TABLE Frames (Id INTEGER PRIMARY KEY, Time REAL, Polarity CHAR(1), MsMsType INTEGER, "
+                 "TimsId INTEGER, NumPeaks INTEGER, MzCalibration INTEGER, T1 REAL, T2 REAL)")
+    conn.executemany("INSERT INTO Frames VALUES (?, ?, '+', 0, ?, 0, 1, 25.69, 27.49)",
+                     [(i, i + 0.5, 8 * (i - 1)) for i in range(1, 5)])
+    conn.commit()
+    conn.close()
+    (Path(d) / "analysis.tsf_bin").write_bytes((b"\x08" + bytes(7)) * 4)  # per frame: block size 8, no peak data
+
+    img = pyopenms.BrukerTimsImagingFile().load(d)
+    spectra = img.getMSExperiment()
+    assert spectra.getNrSpectra() == 4
+
+    geom = img.getGeometry()
+    stamp = geom.getRasterStamp()
+    assert (stamp.width, stamp.height, stamp.origin_x, stamp.origin_y, stamp.z) == (2, 1, 0, 0, 0)
+    assert geom.getNumberOfPixels() == 2
+    assert geom.find(x=0, y=0) == 0
+    assert geom.find(x=1, y=0) == 1
+    assert geom.getPixelOfSpectrum(2) is None
+    assert geom.getPixelOfSpectrum(3) is None
+    for p in geom.pixels_struct():
+        c = geom.toFile(x=int(p["x"]), y=int(p["y"]))
+        spec = spectra.getSpectrum(int(p["spectrum_index"]))
+        assert (c.x, c.y, c.z) == tuple(spec.getMetaValue(k) for k in ("coordinate_x", "coordinate_y", "coordinate_z"))
