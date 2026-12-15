@@ -267,6 +267,27 @@ START_SECTION((static std::shared_ptr<arrow::RecordBatchReader> matchStream(cons
     TEST_EQUAL(ids->Value(i), fixture.b[i].value)
   const auto& uuids = static_cast<const arrow::DictionaryArray&>(*projected->column(3)->chunk(0));
   TEST_EQUAL(uuids.dictionary()->length(), 1)
+  // Only the metadata column refers to the metadata descriptors. Without it, the stream has the same values and
+  // no descriptors; with it, the descriptors of both runs and the mapped metadata column, as above.
+  options.runs.clear();
+  options.projection.all_scores = true;
+  options.projection.score_ids.clear();
+  const auto scores_only = Arrow::matchStream(path, options);
+  const auto scored = scores_only->ToTable().ValueOrDie();
+  TEST_TRUE(scored->schema()->field_names() == (std::vector<std::string> {"match_id", "query_id", "score_score", "score_q_value", "run_uuid"}))
+  for (const auto& name : scored->schema()->field_names())
+    TEST_TRUE(scored->GetColumnByName(name)->Equals(*streamed->GetColumnByName(name)))
+  TEST_EQUAL(scores_only->schema()->metadata()->Get("openms:metadata_descriptors").ValueOrDie(), "[]")
+  options.projection.metadata = true;
+  const auto with_metadata = Arrow::matchStream(path, options);
+  const auto described = with_metadata->ToTable().ValueOrDie();
+  TEST_TRUE(described->schema()->field_names()
+            == (std::vector<std::string> {"match_id", "query_id", "metadata", "meta_rank", "score_score", "score_q_value", "run_uuid"}))
+  for (const auto& name : described->schema()->field_names())
+    TEST_TRUE(described->GetColumnByName(name)->Equals(*streamed->GetColumnByName(name)))
+  TEST_EQUAL(with_metadata->schema()->metadata()->Get("openms:metadata_descriptors").ValueOrDie(),
+             stream->schema()->metadata()->Get("openms:metadata_descriptors").ValueOrDie())
+  options.projection.metadata = options.projection.all_scores = false;
 
   // The manifest, the run selection and the projection are checked first.
   options.runs = {"missing"};

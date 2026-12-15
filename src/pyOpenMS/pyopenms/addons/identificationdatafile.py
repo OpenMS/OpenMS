@@ -198,7 +198,8 @@ def match_stream(path, options=None):
     ``score_<name>`` columns and ``run_uuid``), without loading the bundle. ``options.projection`` selects
     columns (the keys always stay), ``options.runs`` selects runs (all if empty), and
     ``options.buffering.batch_rows`` / ``batch_bytes`` limit the size of a batch. The schema metadata is that
-    of ``to_arrow()`` without ``openms:revisions``.
+    of ``to_arrow()`` without ``openms:revisions``; ``openms:metadata_descriptors`` is empty if the projection
+    leaves out ``metadata``.
 
     The reader is an Arrow stream: pass it to DuckDB, polars or ``pyarrow.dataset`` for queries, or call
     ``read_all()`` for a table. Select matches there and write them to a new bundle with

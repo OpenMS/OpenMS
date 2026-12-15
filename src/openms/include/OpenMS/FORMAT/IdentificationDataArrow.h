@@ -79,7 +79,8 @@ public:
     of ScanOptions::runs (every run if empty) in stored order, at most ScanOptions::buffering.batch_rows rows each (fewer
     for large rows, see IdentificationDataFile::Options::batch_bytes). The schema metadata is that of matchTable(), but
     without "openms:revisions" (stored runs have no revision); "openms:metadata_descriptors" lists the descriptors of the
-    selected runs. The dictionary of run_uuid lists the UUIDs of the selected runs.
+    selected runs, or none if the projection leaves out the metadata column (the only column that refers to them). The
+    dictionary of run_uuid lists the UUIDs of the selected runs.
 
     The manifest is checked first. The tables are checked as they are read: their schema, the run that owns the rows,
     the match and query IDs (unique match IDs with ScanOptions::validate_unique_ids) and the primary score. Unlike

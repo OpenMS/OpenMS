@@ -208,7 +208,8 @@ data.apply_patch(frame[["run_uuid", "match_id", "score_rescored"]],
 `arrow::RecordBatchReader` (or an exported Arrow C stream) over `matches.parquet` that yields batches
 of at most `batch_rows` matches of the selected runs, with the projected columns. The descriptor
 indices of the `metadata` column are mapped from the dictionary of their run to one dictionary for the
-stream; `openms:revisions` is missing, since stored runs have no revision. The manifest is checked
+stream. Without that column, the reader skips the dictionary and `openms:metadata_descriptors` is
+empty. `openms:revisions` is missing, since stored runs have no revision. The manifest is checked
 first, the tables as they are read (schema, owning run, ID ranges, primary score; the matches are not
 checked against their queries as `scan` does), and an error ends the stream. `filter(input, output,
 keys, ...)` writes the subset of a bundle with the matches listed in a table of `run_uuid` and

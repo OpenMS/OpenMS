@@ -1329,7 +1329,8 @@ namespace
       fields.push_back(arrow::field(IO::partitionColumn("matches"), IO::keyType(), false));
       const auto projected = arrow::schema(fields);
       metadata_column_ = projected->GetFieldIndex("metadata"); // -1 if not projected
-      // One dictionary of metadata descriptors for the stream, in the order of the runs.
+      // One dictionary of metadata descriptors for the stream, in the order of the runs. Only the metadata column
+      // refers to it, so it is built only if that column is read.
       std::map<std::tuple<std::string, unsigned, unsigned, Int32>, UInt32> ids;
       Json descriptors = Json::array();
       arrow::StringBuilder uuids;
@@ -1338,18 +1339,21 @@ namespace
         const auto d = descriptor(*j);
         Run run {j->at("tables").at("matches"), d.next_query_id, d.next_match_id, d.match_count, -1, {}, true};
         if (d.primary_score) run.primary_column = projected->GetFieldIndex(io_.score_columns.at(*d.primary_score));
-        if (! j->at("metadata_descriptors").is_array()) invalid("Metadata dictionary must be an array");
-        std::set<UInt32> listed;
-        for (const auto& entry : j->at("metadata_descriptors"))
+        if (metadata_column_ >= 0)
         {
-          const auto desc = IO::Dictionary::parse(entry);
-          if (descriptors.size() >= std::numeric_limits<UInt32>::max()) invalid("Too many metadata descriptors");
-          const auto [found, added] = ids.emplace(
-            std::make_tuple(desc.name, static_cast<unsigned>(desc.type), static_cast<unsigned>(desc.unit_type), desc.unit), static_cast<UInt32>(descriptors.size()));
-          if (added) descriptors.push_back(IO::Dictionary::toJson(desc));
-          if (! listed.insert(found->second).second) invalid("Duplicate metadata descriptor");
-          run.identity = run.identity && found->second == run.descriptors.size();
-          run.descriptors.push_back(found->second);
+          if (! j->at("metadata_descriptors").is_array()) invalid("Metadata dictionary must be an array");
+          std::set<UInt32> listed;
+          for (const auto& entry : j->at("metadata_descriptors"))
+          {
+            const auto desc = IO::Dictionary::parse(entry);
+            if (descriptors.size() >= std::numeric_limits<UInt32>::max()) invalid("Too many metadata descriptors");
+            const auto [found, added] = ids.emplace(
+              std::make_tuple(desc.name, static_cast<unsigned>(desc.type), static_cast<unsigned>(desc.unit_type), desc.unit), static_cast<UInt32>(descriptors.size()));
+            if (added) descriptors.push_back(IO::Dictionary::toJson(desc));
+            if (! listed.insert(found->second).second) invalid("Duplicate metadata descriptor");
+            run.identity = run.identity && found->second == run.descriptors.size();
+            run.descriptors.push_back(found->second);
+          }
         }
         IO::check(uuids.Append(d.uuid));
         runs_.push_back(std::move(run));
