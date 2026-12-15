@@ -2211,6 +2211,63 @@ namespace OpenMS
     return tokens_a == tokens_b;
   }
 
+  FragmentIndex::ChunkMerger::ChunkMerger(const FragmentIndex& index,
+                                           const std::vector<FASTAFile::FASTAEntry>& database, size_t offset)
+    : index_(index), database_(database), offset_(offset), rendering_(index.peptidoformRendering_())
+  {
+    if (index.isPeptideMassMode() || database.size() > std::numeric_limits<UInt32>::max() || offset > database.size())
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid database for fragment-index merging");
+    }
+  }
+
+  void FragmentIndex::ChunkMerger::merge(const SpectrumMatchesTopN& local, std::vector<RankedPeptide>& retained) const
+  {
+    // trimHits() breaks ties by peptide index. Expand that index into the sort key used by
+    // sortPeptides_() and orderRunsByPosition() so ties are comparable across partitions.
+    const auto better = [](const RankedPeptide& a, const RankedPeptide& b)
+    {
+      if (a.matches != b.matches) return a.matches > b.matches;
+      if (std::abs(a.isotope) != std::abs(b.isotope)) return std::abs(a.isotope) < std::abs(b.isotope);
+      const auto& x = a.peptide;
+      const auto& y = b.peptide;
+      return std::tie(a.isotope, a.charge, x.precursor_mz_, x.protein_idx, x.sequence_.first, x.sequence_.second, x.mod_bitmask_)
+           < std::tie(b.isotope, b.charge, y.precursor_mz_, y.protein_idx, y.sequence_.first, y.sequence_.second, y.mod_bitmask_);
+    };
+
+    const Size limit = index_.max_processed_hits_;
+    std::vector<uint32_t> lhs, rhs;
+    for (const auto& hit : local.hits_)
+    {
+      RankedPeptide c{index_.fi_peptides_[hit.peptide_idx_], hit.num_matched_, hit.precursor_charge_, hit.isotope_error_};
+      c.peptide.protein_idx += static_cast<UInt32>(offset_);
+      // No discarded candidate can re-enter: each chunk already has distinct hypotheses
+      // when deduplication is enabled, and the worst retained rank only improves.
+      if (retained.size() == limit && !better(c, retained.back())) break;
+      if (index_.deduplicate_)
+      {
+        const auto duplicate = [&](const RankedPeptide& old)
+        {
+          if (c.charge != old.charge || c.isotope != old.isotope) return false;
+          if (!rendering_.runs_hold_peptidoforms)
+          {
+            return index_.reconstructModifiedSequence(c.peptide, database_).toString()
+                == index_.reconstructModifiedSequence(old.peptide, database_).toString();
+          }
+          return c.peptide.precursor_mz_ == old.peptide.precursor_mz_
+              && index_.samePeptidoform_(c.peptide, old.peptide, database_, rendering_, lhs, rhs);
+        };
+        if (std::any_of(retained.begin(), retained.end(), duplicate)) continue;
+      }
+      if (retained.size() == limit) retained.pop_back();
+      if (retained.capacity() < limit && retained.size() == retained.capacity())
+      {
+        retained.reserve(std::min(limit, std::max(Size(8), 2 * retained.size())));
+      }
+      retained.insert(std::lower_bound(retained.begin(), retained.end(), c, better), c);
+    }
+  }
+
   Size FragmentIndex::deduplicateByString_(const std::vector<FASTAFile::FASTAEntry>& fasta_entries)
   {
     // The definition of peptide:deduplicate, literally (OpenMS #10394): group by a hash of the rendered sequence,

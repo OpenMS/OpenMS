@@ -831,14 +831,16 @@ namespace OpenMS
       "Split the protein database into chunks of at most this many proteins for fragment index "
       "building. 0 = disabled (load entire database at once). Enable for very large databases "
       "(e.g. MHC-II immunopeptidomics with variants) that exceed available memory. Each chunk "
-      "builds its own fragment index; results are merged across chunks before post-processing. "
+      "builds its own fragment index. Fragment-index searches merge candidates across chunks "
+      "before detailed scoring, applying scoring:max_candidates_per_spectrum once per spectrum. "
+      "Nonspecific peptide-mass searches retain per-chunk scoring. "
       "Calibration (when enabled) runs on a strided, size-bounded sample of the full "
       "decoy-augmented database — sample size is tied to chunk_size so calibration memory "
       "respects the same budget as main-search chunks. In multi-file mode (-in a.mzML b.mzML), "
-      "the chunk-major path builds each chunk's fragment index once and scores all files "
+      "the chunk-major path builds each chunk's fragment index once and queries all files "
       "against it before moving to the next chunk. Note that chunk_size bounds only the "
       "fragment-index memory: the chunk-major schedule holds ALL input files' preprocessed "
-      "MS2 spectra in memory for the whole search, so budget for their sum as well, or split "
+      "MS2 spectra and retained candidates in memory, so budget for their sum as well, or split "
       "very large cohorts across separate ProSE invocations.");
     defaults_.setMinInt("database:chunk_size", 0);
 
@@ -2327,29 +2329,12 @@ namespace OpenMS
                                     fragment_mass_tolerance_unit_ppm, open_search_mode,
                                     per_file_hits[i], per_file_pool_stats[i],
                                     "  file " + StringUtils::toStr(i + 1) + " chunk " + StringUtils::toStr(chunk_idx),
-                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr);
+                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr, &full_db, start);
         }
         // Restore base FI params for next chunk (in case calibration modified them).
         if (calibration_enabled_ && !open_search_mode)
           chunk_fi.setParameters(base_fi_params);
 
-        // Per-chunk pruning for each file.
-        const Size keep = std::max(searchTopHits_(), Size(2));
-        for (Size i = 0; i < in_spectra_files.size(); ++i)
-        {
-#pragma omp parallel for default(none) shared(per_file_hits, i, keep)
-          for (SignedSize si = 0; si < (SignedSize)per_file_hits[i].size(); ++si)
-          {
-            if (per_file_hits[i][si].size() > keep)
-            {
-              std::partial_sort(per_file_hits[i][si].begin(),
-                                per_file_hits[i][si].begin() + keep,
-                                per_file_hits[i][si].end(),
-                                AnnotatedHit_::hasBetterScore);
-              per_file_hits[i][si].resize(keep);
-            }
-          }
-        }
       } // end chunk loop
 
       // Phase 3: Per-file postprocess with per-file calibrated tolerances.

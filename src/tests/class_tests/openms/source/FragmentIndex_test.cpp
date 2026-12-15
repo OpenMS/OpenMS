@@ -3844,6 +3844,40 @@ START_SECTION(([EXTRA] optional peptidoform deduplication preserves modification
   TEST_TRUE(observed == expected)
   TEST_EQUAL(fi.getPeptides().size(), expected.size())
 
+  // Destroy each fragment index before building the next. The shortlist must survive
+  // and collapse protein copies without merging sites, charge or isotope hypotheses.
+  vector<FragmentIndex::RankedPeptide> retained;
+  for (Size offset = 0; offset < db.size(); ++offset)
+  {
+    FragmentIndex part;
+    part.setParameters(p);
+    vector<FASTAFile::FASTAEntry> chunk{db[offset]};
+    part.build(chunk);
+    FragmentIndex::SpectrumMatchesTopN local;
+    for (const auto& [charge, isotope] : vector<pair<int, int>>{{2, 0}, {3, 0}, {2, -1}, {2, 1}})
+    {
+      for (Size i = 0; i < part.getPeptides().size(); ++i)
+      {
+        auto& hit = local.hits_.emplace_back();
+        hit.num_matched_ = 7;
+        hit.peptide_idx_ = i;
+        hit.precursor_charge_ = charge;
+        hit.isotope_error_ = isotope;
+      }
+    }
+    FragmentIndex::ChunkMerger(part, db, offset).merge(local, retained);
+  }
+  ABORT_IF(retained.size() != 4 * expected.size())
+  for (Size i = 0; i < retained.size(); ++i)
+  {
+    const auto& candidate = retained[i];
+    const auto& ref = fi.getPeptides()[i % expected.size()];
+    TEST_EQUAL(candidate.charge, i / expected.size() == 1 ? 3 : 2)
+    TEST_EQUAL(candidate.isotope, i / expected.size() < 2 ? 0 : (i / expected.size() == 2 ? -1 : 1))
+    TEST_EQUAL(fi.reconstructModifiedSequence(candidate.peptide, db), fi.reconstructModifiedSequence(ref, db))
+    TEST_EQUAL(candidate.peptide.protein_idx, ref.protein_idx)
+  }
+
   // Rebuilding with the default restores every occurrence; clear() carries no identity state.
   fi.clear();
   p.setValue("peptide:deduplicate", "false");

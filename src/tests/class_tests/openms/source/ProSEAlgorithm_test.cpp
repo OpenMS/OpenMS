@@ -5262,6 +5262,36 @@ START_SECTION(([EXTRA] peptidoform deduplication preserves protein evidence and 
       TEST_TRUE(file.peptide_ids[0].getHits() == reference)
     }
   }
+  // More distinct matches than the cap. Put the best peptide in a later partition.
+  // Local scoring would inflate the pool (and its z-score and delta-score features).
+  std::rotate(db.begin(), db.begin() + 9, db.end());
+  p.setValue("scoring:max_candidates_per_spectrum", 2);
+  for (const auto& dedup : {"true", "false"})
+  {
+    p.setValue("peptide:deduplicate", dedup);
+    for (Int chunk_size : {0, 1, 3})
+    {
+      p.setValue("database:chunk_size", chunk_size);
+      algo.setParameters(p);
+      spectra = input;
+      PeptideIdentificationList ids;
+      algo.search(spectra, db, proteins, ids);
+      ABORT_IF(ids.size() != 1)
+      const auto& hits = ids[0].getHits();
+      ABORT_IF(hits.size() != 2)
+      TEST_EQUAL(hits[0].getSequence(), peptide)
+      TEST_REAL_SIMILAR(static_cast<double>(hits[0].getMetaValue(Constants::UserParam::LN_NUM_CANDIDATES)), std::log1p(2.0))
+      if (chunk_size == 0) reference = hits;
+      else TEST_TRUE(hits == reference)
+      const auto multi = algo.searchWithModificationAnalysis(vector<string> {input_file, input_file}, db, vector<string> {}, "", false);
+      TEST_EQUAL(multi.per_file.size(), 2)
+      for (const auto& file : multi.per_file)
+      {
+        ABORT_IF(file.peptide_ids.size() != 1)
+        TEST_TRUE(file.peptide_ids[0].getHits() == reference)
+      }
+    }
+  }
 }
 END_SECTION
 
