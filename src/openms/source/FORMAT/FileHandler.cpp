@@ -1164,7 +1164,10 @@ namespace OpenMS
         f.getOptions() = options_;
         f.setLogType(log);
         f.load(filename, exp);
-        ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true); // as for mzML
+        // as for mzML: SRM scans become chromatograms, and the ranges the reader computed are refreshed
+        const Size chromatograms = exp.getNrChromatograms();
+        ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
+        if (exp.getNrChromatograms() != chromatograms) { exp.updateRanges(); }
       }
       break;
 
