@@ -673,7 +673,8 @@ protected:
    * longer in it (e.g. in a feature without reporter signal). The peptide-level FDR already counts one PSM per peptide
    * (unmodified sequence, the best one).
    *
-   * The identifications of @p cmap get the score type of theirs in @p population, and their hits the score (FDR or
+   * The identifications of @p cmap get the score type of theirs in @p population if the FDR set it (the peptide-level
+   * FDR leaves an identification without hits, or whose hits it removes, as it is), and their hits the score (FDR or
    * q-value), in the order of the FDR, and keep their score before as a meta value (as the FDR names it). A hit the FDR
    * removed (a decoy hit without 'add_decoy_peptides'; with the peptide-level FDR, the hits that are not the best one)
    * is removed, and the hits that protein inference removed stay removed. The temporary numbers are removed.
@@ -696,6 +697,11 @@ protected:
       switcher.switchToGeneralScoreType(population, IDScoreSwitcherAlgorithm::ScoreType::PEP, counter);
       population.applyFunctionOnPeptideIDs([](PeptideIdentification& id) { id.sort(); }, true);
     }
+    // the score types before the FDR, by number: an identification whose score type the FDR leaves as it is (the
+    // peptide-level FDR skips one without hits, and one whose hits it removes) keeps its own in the map, as with an FDR
+    // run on the map (with Bayesian inference, the posterior probability there and the PEP here)
+    std::vector<std::string> score_types_before;
+    population.applyFunctionOnPeptideIDs([&](const PeptideIdentification& id) { score_types_before.push_back(id.getScoreType()); }, true);
     if (peptide_level) { fdr.applyBasicPeptideLevel(population, true); }
     else if (best_psm_per_peptide)
     {
@@ -745,15 +751,19 @@ protected:
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                       "A peptide identification is not in the population of the PSM-level FDR.", "");
       }
-      const PeptideIdentification& scored = *population_ids.at(static_cast<Size>(static_cast<unsigned long long>(id.getMetaValue(PSM_FDR_ID_INDEX_))));
+      const Size index = static_cast<Size>(static_cast<unsigned long long>(id.getMetaValue(PSM_FDR_ID_INDEX_)));
+      const PeptideIdentification& scored = *population_ids.at(index);
       id.removeMetaValue(PSM_FDR_ID_INDEX_);
       // The FDR keeps the score a hit had before as a meta value named after that score type (applyBasic(): with
       // '_score' appended). That is the score of the hit here, which Bayesian inference converts (PEP to posterior
       // probability, renaming the score type): as an FDR run on this map would have, keep it, not the snapshot's.
       const std::string old_score_type = id.getScoreType();
       const std::string old_score_key = peptide_level ? old_score_type : old_score_type + "_score";
-      id.setScoreType(scored.getScoreType());
-      id.setHigherScoreBetter(scored.isHigherScoreBetter());
+      if (scored.getScoreType() != score_types_before.at(index))
+      {
+        id.setScoreType(scored.getScoreType());
+        id.setHigherScoreBetter(scored.isHigherScoreBetter());
+      }
 
       // the hits that are left (after protein inference), by number
       std::map<unsigned long long, PeptideHit*> left;

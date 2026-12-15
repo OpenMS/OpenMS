@@ -1820,6 +1820,10 @@ foreach(fdr_type PSM PSM+peptide)
   add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out.tmp.consensusXML)
   set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 3")
 endforeach()
+# The decoy's identification, whose hit the peptide-level FDR removes, keeps the score type it has in the map (the
+# posterior probability, as on develop), not that of the snapshot (the PEP).
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide_out2" ${CMAKE_COMMAND} -E cat ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide" PASS_REGULAR_EXPRESSION "score_type=\"Posterior Probability\" higher_score_better=\"true\" significance_threshold=\"0\" MZ=\"479\\.744303406726\"")
 # With keep_best_PSM_only false, Bayesian inference keeps every PSM, and the FDR counts them all, as on develop: 1/5 and
 # 1/3, GIRAFFERK is kept (4 peptides).
 add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
