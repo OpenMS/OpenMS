@@ -875,6 +875,9 @@ IdentificationDataAdapter::LegacyResult IdentificationDataAdapter::toLegacy(cons
       loss(result, options, "Legacy peptide/protein export cannot represent non-peptide run " + run.getIdentifier());
       continue;
     }
+    // A legacy run has the path, version and taxonomy of its database (see settingsToLegacy()), but no metadata of it.
+    for (const auto& database : run.getDatabases())
+      if (! database.isMetaEmpty()) loss(result, options, "Legacy export cannot retain database metadata: " + run.getIdentifier());
     const LegacyInference* shared = nullptr;
     if (const auto* inference = selectInference(data, run, options))
     {
@@ -943,6 +946,7 @@ IdentificationDataAdapter::LegacyResult IdentificationDataAdapter::toLegacy(cons
     {
       const bool known = ! source.file.path.empty();
       if (! source.file.isMetaEmpty()) loss(result, options, "Legacy export cannot retain source-level metadata: " + run.getIdentifier());
+      if (! source.file.identifier.empty()) loss(result, options, "Legacy export cannot retain source identifiers: " + run.getIdentifier());
       if (! known && legacy_paths.size() == 1)
         loss(result, options, "An unknown source cannot be represented in a legacy run with exactly one known source: " + run.getIdentifier());
       exported.files.push_back(known ? std::optional<Size>(file_offset + file_index++) : std::nullopt);
