@@ -26,6 +26,10 @@ namespace OpenMS::OpenDIA
     constexpr long NB = static_cast<long>(Resolver::BINS);
     /// Scans closer than this to a window apex are the apex scan (the apex is written with ~1e-5 s precision).
     constexpr double APEX_SNAP_S = 1e-3;
+    /// Upper limit of fragment index bins over the m/z span of the fragments (16 MiB per bin table).
+    constexpr double MAX_INDEX_BINS = 1 << 22;
+    /// Upper limit of bins for the per-thread scan cursors (4 MiB per thread). Above it, each search starts at the bin start.
+    constexpr std::size_t MAX_CURSOR_BINS = 1 << 20;
 
     /// Fragments of one precursor sorted by m/z, with their slots, for the binary-search shared-fragment test.
     struct SortedFragments
@@ -313,31 +317,52 @@ namespace OpenMS::OpenDIA
       {
         if (w.precursor >= precursors.size()) throw std::invalid_argument("InterferenceResolver: window precursor index out of range.");
       }
-      const double bin_width = std::log1p(tol);
       const double lo_shift = std::log1p(-tol), hi_shift = std::log1p(tol);
       const auto np = static_cast<std::ptrdiff_t>(precursors.size());
       // Fragments of each precursor sorted by m/z, and the log(m/z) index bin of each sorted fragment.
       std::vector<SortedFragments> sorted(precursors.size());
-      std::vector<std::array<std::int32_t, K>> fragment_bin(precursors.size());
+      std::vector<std::array<std::int64_t, K>> fragment_bin(precursors.size());
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t p = 0; p < np; ++p) sorted[p] = sortFragments(precursors[p]);
+      // Index bin width: the tolerance, but at least the log(m/z) span / MAX_INDEX_BINS. Thus the bin tables stay small
+      // for any tolerance. A wider bin only adds index entries that the shared-fragment test then rejects, so the features
+      // do not change. Only the search counters (pairs_tested, entries_scanned, entries_accepted) can change.
+      double log_min = std::numeric_limits<double>::infinity(), log_max = -std::numeric_limits<double>::infinity();
+      for (const auto& s : sorted)
+      {
+        if (s.count == 0) continue;
+        const double lo = std::log(s.mz[0]), hi = std::log(s.mz[s.count - 1]);
+        if (std::isfinite(lo)) log_min = std::min(log_min, lo);
+        if (std::isfinite(hi)) log_max = std::max(log_max, hi);
+      }
+      const double bin_width = log_max > log_min ? std::max(std::log1p(tol), (log_max - log_min) / MAX_INDEX_BINS) : std::log1p(tol);
 #pragma omp parallel for num_threads(threads) schedule(static)
       for (std::ptrdiff_t p = 0; p < np; ++p)
       {
-        sorted[p] = sortFragments(precursors[p]);
         for (std::size_t k = 0; k < sorted[p].count; ++k)
-          fragment_bin[p][k] = static_cast<std::int32_t>(std::floor(std::log(sorted[p].mz[k]) / bin_width));
+          fragment_bin[p][k] = static_cast<std::int64_t>(std::floor(std::log(sorted[p].mz[k]) / bin_width));
       }
 
       // Windows of linked isolation windows sorted by rt_start (groups of one isolation window). Each window computes its
       // own features from its partners, so results are written by exactly one iteration and do not depend on the thread
       // count or schedule. The windows are bucketed by isolation window (in window order), then each bucket is sorted by
-      // (rt_start, window index): the order of one sort by (isolation window, rt_start, window index).
-      std::int32_t max_isolation = -1;
-      for (const auto& p : precursors) max_isolation = std::max(max_isolation, p.isolation);
-      std::vector<std::uint32_t> bucket_start(static_cast<std::size_t>(max_isolation) + 2, 0);
+      // (rt_start, window index): the order of one sort by (isolation window, rt_start, window index). The buckets are the
+      // isolation windows that the windows use, in ascending order, so sparse isolation indices cost no memory.
+      std::vector<std::int32_t> isolations;
       for (const auto& w : windows)
       {
-        const auto iso = precursors[w.precursor].isolation;
-        if (iso >= 0) ++bucket_start[static_cast<std::size_t>(iso) + 1];
+        if (precursors[w.precursor].isolation >= 0) isolations.push_back(precursors[w.precursor].isolation);
+      }
+      std::sort(isolations.begin(), isolations.end());
+      isolations.erase(std::unique(isolations.begin(), isolations.end()), isolations.end());
+      std::vector<std::int32_t> bucket_of(n, -1);
+      std::vector<std::uint32_t> bucket_start(isolations.size() + 1, 0);
+      for (std::size_t i = 0; i < n; ++i)
+      {
+        const auto iso = precursors[windows[i].precursor].isolation;
+        if (iso < 0) continue;
+        bucket_of[i] = static_cast<std::int32_t>(std::lower_bound(isolations.begin(), isolations.end(), iso) - isolations.begin());
+        ++bucket_start[static_cast<std::size_t>(bucket_of[i]) + 1];
       }
       for (std::size_t b = 0; b + 1 < bucket_start.size(); ++b) bucket_start[b + 1] += bucket_start[b];
       const std::size_t m = bucket_start.back();
@@ -346,8 +371,7 @@ namespace OpenMS::OpenDIA
         std::vector<std::uint32_t> fill(bucket_start.begin(), bucket_start.end() - 1);
         for (std::uint32_t i = 0; i < n; ++i)
         {
-          const auto iso = precursors[windows[i].precursor].isolation;
-          if (iso >= 0) order[fill[static_cast<std::size_t>(iso)]++] = i;
+          if (bucket_of[i] >= 0) order[fill[static_cast<std::size_t>(bucket_of[i])]++] = i;
         }
       }
       const auto n_buckets = static_cast<std::ptrdiff_t>(bucket_start.size()) - 1;
@@ -460,7 +484,9 @@ namespace OpenMS::OpenDIA
           e_precursor[e] = b.precursor;
           if (filtered)
           {
-            e_rank[e] = (*claims->rank)[order[key_pos[i]]];
+            // A window with a rank that is not finite is not a claimant: NaN fails every claim test below.
+            const double r = (*claims->rank)[order[key_pos[i]]];
+            e_rank[e] = std::isfinite(r) ? r : std::numeric_limits<double>::quiet_NaN();
             e_family[e] = (*claims->family)[order[key_pos[i]]];
           }
         }
@@ -506,8 +532,11 @@ namespace OpenMS::OpenDIA
           std::vector<Claim> claim_buffer;
           // Per bin, this thread's last scan start. Its windows come in rising rt_start, so a bin's start (the first entry
           // whose running-max rt_end reaches a.rt_start) usually only moves forward: a gallop from the last start replaces
-          // the binary search over the whole bin. Any start it returns is the lower_bound, whatever the order.
-          std::vector<std::uint32_t> bin_cursor(bin_offset.begin(), bin_offset.end() - 1);
+          // the binary search over the whole bin. Any start it returns is the lower_bound, whatever the order. Above
+          // MAX_CURSOR_BINS bins there are no cursors, and each search gallops from the bin start.
+          const bool use_cursor = n_bins <= MAX_CURSOR_BINS;
+          std::vector<std::uint32_t> bin_cursor;
+          if (use_cursor) bin_cursor.assign(bin_offset.begin(), bin_offset.end() - 1);
           Counts counts, ignored;
 #pragma omp for schedule(dynamic, 512)
           for (std::ptrdiff_t pos = static_cast<std::ptrdiff_t>(g); pos < static_cast<std::ptrdiff_t>(h); ++pos)
@@ -536,8 +565,9 @@ namespace OpenMS::OpenDIA
                 const std::size_t e0 = bin_offset[static_cast<std::size_t>(bin - bin_min)];
                 const std::size_t e1 = bin_offset[static_cast<std::size_t>(bin - bin_min) + 1];
                 if (e0 == e1) continue;
-                std::size_t e = scanStart(e_reach, e0, e1, bin_cursor[static_cast<std::size_t>(bin - bin_min)], a.rt_start);
-                bin_cursor[static_cast<std::size_t>(bin - bin_min)] = static_cast<std::uint32_t>(e);
+                const std::size_t slot = static_cast<std::size_t>(bin - bin_min);
+                std::size_t e = scanStart(e_reach, e0, e1, use_cursor ? bin_cursor[slot] : e0, a.rt_start);
+                if (use_cursor) bin_cursor[slot] = static_cast<std::uint32_t>(e);
                 for (; e < e1 && e_rt_start[e] <= a.rt_end; ++e)
                 {
                   ++scanned;

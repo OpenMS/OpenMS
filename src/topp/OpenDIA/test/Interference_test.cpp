@@ -197,6 +197,33 @@ namespace
     require(threw, "mis-sized filter throws");
   }
 
+  /// Index edge cases: an unused precursor with a very large isolation index, a very small tolerance (64-bit bin keys and
+  /// wider index bins), and a rank of +infinity (not a claimant, as in the filtered-only search).
+  void testIndexEdgeCases()
+  {
+    auto pb = precursor(300.0, 0), pa = precursor(1300.0, 0);
+    pb.fragment_mz[0] = pa.fragment_mz[0] = 500.0;
+    const auto prof = gaussian(15.5, 2.0);
+    const auto b = window(0, pb, 100.0, prof), a = window(1, pa, 10.0, prof);
+    const auto ref = InterferenceResolver::compute({pb, pa}, {b, a}, 7.0, 30.0 / 32);
+    require(ref[4] > 0.0f, "reference: b claims a");
+    const auto unused = precursor(2300.0, 1000000000);
+    require(InterferenceResolver::compute({pb, pa, unused}, {b, a}, 7.0, 30.0 / 32) == ref, "unused sparse isolation index: same result");
+    InterferenceResolver::Statistics stats;
+    require(InterferenceResolver::compute({pb, pa}, {b, a}, 0.001, 30.0 / 32, 2, &stats) == ref, "0.001 ppm: the exact match links");
+    require(stats.links == 2, "0.001 ppm: both directions link");
+
+    // +infinity rank: not a claimant, in the filtered-only search and in the combined search.
+    std::vector<double> rank{std::numeric_limits<double>::infinity(), 1.0}, own{0.0, 0.0};
+    std::vector<std::uint64_t> family{10, 20};
+    const InterferenceResolver::ClaimFilter cf{&rank, &own, &family};
+    const auto filtered = InterferenceResolver::compute({pb, pa}, {b, a}, 7.0, 30.0 / 32, 1, nullptr, 0.0, &cf);
+    require(filtered[4] == 0.0f, "+infinity rank does not claim");
+    std::vector<float> claims;
+    InterferenceResolver::computeWithClaims({pb, pa}, {b, a}, 7.0, 30.0 / 32, 1, nullptr, 0.0, cf, claims);
+    require(claims == filtered, "+infinity rank: combined search equals the filtered search");
+  }
+
   /// Brute-force reference (all pairs) against the sweep, on random data; also thread independence.
   void testRandomAgainstBruteForce()
   {
@@ -243,7 +270,11 @@ namespace
       std::vector<std::uint64_t> family(windows.size());
       for (std::size_t i = 0; i < windows.size(); ++i)
       {
-        rank[i] = u(rng) < 0.3 ? std::numeric_limits<double>::quiet_NaN() : u(rng);
+        const double r = u(rng);
+        rank[i] = r < 0.2 ? std::numeric_limits<double>::quiet_NaN()
+                  : r < 0.25 ? std::numeric_limits<double>::infinity()
+                  : r < 0.3  ? -std::numeric_limits<double>::infinity()
+                             : u(rng);
         own[i] = u(rng);
         family[i] = windows[i].precursor / 4;
       }
@@ -344,6 +375,7 @@ int main()
     testExplainedShare();
     testNoOverlapNoSharedNoUnshared();
     testClaimFilter();
+    testIndexEdgeCases();
     testRandomAgainstBruteForce();
   }
   catch (const std::exception& error)
