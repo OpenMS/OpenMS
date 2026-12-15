@@ -318,7 +318,12 @@ definitions of the inference result (protein, group and input score) are stored 
 `identification:inference:*` metadata of the protein run, and import restores them.
 
 `IdentificationDataConverter` keeps the RNA and compound conventions of idXML and mzTab, and
-converts feature annotations (`importFeatureIDs`, `exportFeatureIDs`).
+converts feature annotations (`importFeatureIDs`, `exportFeatureIDs`). `exportIDs` writes peptide
+runs through `toLegacy`, and oligonucleotide and compound runs in the idXML convention. With a
+`LossPolicy` it is strict in the same way: what the legacy classes cannot hold (e.g. the definition
+of a second score such as a q-value, whose values stay meta values of the hits; source identifiers;
+database metadata; a second database of a run) is rejected, or with `LossPolicy::ALLOW` returned as
+a list of losses. The overload without a policy logs each loss as a warning.
 
 `FileHandler::loadIdentifications(filename, IdentificationData&)` reads native bundles directly and
 imports other identification formats through the adapter.
@@ -328,6 +333,9 @@ and other formats through strict export.
 TOPP tools using the owning model: IDMerger and MapAlignerIdentification merge or align native
 bundles when all inputs are native; NucleicAcidSearchEngine writes its digest and results as native
 bundles (`-digest_out`, `-db_out`) and reads digests (`-digest`); AccurateMassSearch as above.
+IDFileConverter reads `.idparquet` natively. It writes another bundle unchanged, and converts to
+other formats with `exportIDs`. If the conversion would lose information, it fails and lists the
+losses; with the flag `-allow_loss` it converts and reports each loss as a warning.
 
 ## Migration
 

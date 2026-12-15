@@ -166,13 +166,73 @@ START_SECTION((RNA idXML convention and mzTab export retain molecular identity))
   TEST_EQUAL(peptides[0].getHits()[0].getSequence().empty(), true);
   TEST_EQUAL(peptides[0].getHits()[0].getMetaValue("label"), "ACUGp");
   TEST_EQUAL(peptides[0].getHits()[0].getMetaValue("molecule_type"), "RNA");
+  ABORT_IF(proteins.size() != 1 || proteins[0].getHits().size() != 1)
+  proteins[0].getHits()[0].setCoverage(50.0);
   ID restored;
   IdentificationDataConverter::importIDs(restored, proteins, peptides);
   TEST_EQUAL(restored.getRuns().front().getMoleculeKind() == ID::MoleculeKind::OLIGONUCLEOTIDE, true);
   TEST_EQUAL(restored.getRuns().front().getSources()[0].identifications[0].getMatches()[0].representation, "ACUGp");
+  // a second export loses nothing, and the coverage is the coverage attribute of the protein hit only
+  std::vector<ProteinIdentification> proteins2;
+  PeptideIdentificationList peptides2;
+  TEST_TRUE(IdentificationDataConverter::exportIDs(restored, proteins2, peptides2, IdentificationDataAdapter::LossPolicy::REJECT).empty())
+  ABORT_IF(proteins2.size() != 1 || proteins2[0].getHits().size() != 1)
+  TEST_REAL_SIMILAR(proteins2[0].getHits()[0].getCoverage(), 50.0)
+  TEST_FALSE(proteins2[0].getHits()[0].metaValueExists("coverage"))
   const auto tab = IdentificationDataConverter::exportMzTab(data);
   TEST_EQUAL(tab.getOSMSectionRows().size(), 1);
   TEST_EQUAL(tab.getOSMSectionRows()[0].sequence.get(), "ACUGp");
+}
+END_SECTION
+START_SECTION((static std::vector<std::string> exportIDs(const IdentificationData& data, std::vector<ProteinIdentification>& proteins, PeptideIdentificationList& peptides, IdentificationDataAdapter::LossPolicy policy, bool export_ids_wo_scores = false)))
+{
+  using Policy = IdentificationDataAdapter::LossPolicy;
+  // an RNA run that the idXML convention holds completely: nothing is lost
+  {
+    std::vector<ProteinIdentification> proteins;
+    PeptideIdentificationList peptides;
+    TEST_TRUE(IdentificationDataConverter::exportIDs(fixture(ID::MoleculeKind::OLIGONUCLEOTIDE), proteins, peptides, Policy::REJECT).empty())
+    ABORT_IF(peptides.size() != 1 || peptides[0].getHits().size() != 1)
+    TEST_EQUAL(peptides[0].getHits()[0].getMetaValue("label"), "ACUGp")
+  }
+  // a second score (e.g. a q-value after FDR): its values are meta values, its definition is lost
+  for (const auto kind : {ID::MoleculeKind::PEPTIDE, ID::MoleculeKind::OLIGONUCLEOTIDE})
+  {
+    auto data = fixture(kind);
+    auto& run = data.getRun("search");
+    ID::ScoreDefinition qvalue;
+    qvalue.name = "q-value";
+    qvalue.higher_better = false;
+    run.setScore(run.getSources()[0].identifications[0].getMatches()[0].getId(), run.addScore(qvalue), 0.01);
+    const std::string message = "Legacy export cannot retain complete secondary score definitions: search";
+    std::vector<ProteinIdentification> proteins;
+    PeptideIdentificationList peptides;
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidParameter, IdentificationDataConverter::exportIDs(data, proteins, peptides, Policy::REJECT), message)
+    TEST_TRUE(proteins.empty() && peptides.empty())
+    TEST_EQUAL(ListUtils::concatenate(IdentificationDataConverter::exportIDs(data, proteins, peptides, Policy::ALLOW), "|"), message)
+    ABORT_IF(peptides.size() != 1 || peptides[0].getHits().size() != 1)
+    TEST_REAL_SIMILAR(peptides[0].getHits()[0].getMetaValue("q-value"), 0.01)
+  }
+  // RNA: a source identifier and database metadata (here of a second database) are not written
+  {
+    auto data = fixture(ID::MoleculeKind::OLIGONUCLEOTIDE);
+    auto& run = data.getRun("search");
+    ID::SourceFile source;
+    source.identifier = "raw_1";
+    source.path = "other.mzML";
+    run.addSource(source);
+    ID::Database database;
+    database.path = "contaminants";
+    database.setMetaValue("origin", "cRAP");
+    run.addDatabase(database);
+    std::vector<ProteinIdentification> proteins;
+    PeptideIdentificationList peptides;
+    TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::exportIDs(data, proteins, peptides, Policy::REJECT))
+    TEST_EQUAL(ListUtils::concatenate(IdentificationDataConverter::exportIDs(data, proteins, peptides, Policy::ALLOW), "|"),
+               "Legacy export can name only one database per run: search|Legacy export cannot retain database metadata: search|"
+               "Legacy export cannot retain source identifiers: search")
+    TEST_EQUAL(peptides.size(), 1)
+  }
 }
 END_SECTION
 START_SECTION(([EXTRA] RNA mzTab calculated m/z includes the assigned adduct))

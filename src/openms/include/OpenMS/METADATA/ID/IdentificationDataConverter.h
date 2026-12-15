@@ -22,10 +22,34 @@ class OPENMS_DLLAPI IdentificationDataConverter
 {
 public:
   static void importIDs(IdentificationData& data, const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides);
+  /// Export (see the overload with a loss policy) that logs a warning for each loss.
   static void exportIDs(const IdentificationData& data,
                         std::vector<ProteinIdentification>& proteins,
                         PeptideIdentificationList& peptides,
                         bool export_ids_wo_scores = false);
+  /**
+    @brief Export to peptide and protein identifications, with the information that they cannot hold
+
+    Peptide runs are exported with IdentificationDataAdapter::toLegacy(). Data with other runs is exported run by run,
+    oligonucleotide and compound runs in the idXML convention: the representation as meta value 'label', the
+    molecule kind as 'molecule_type', further fields as 'identification:*' meta values and secondary scores as meta
+    values named after their score. What this cannot hold (e.g. secondary score definitions, source identifiers,
+    database metadata) is a loss, as in IdentificationDataAdapter::LegacyResult::losses.
+
+    @param[in] data Identification data to export
+    @param[out] proteins The protein identifications are appended here
+    @param[out] peptides The peptide identifications are appended here
+    @param[in] policy LossPolicy::REJECT throws at the first loss, LossPolicy::ALLOW returns the losses
+    @param[in] export_ids_wo_scores Write matches without a primary score (with score 0) instead of leaving them out
+    @return The losses (empty if nothing was lost)
+
+    @throw Exception::InvalidParameter with LossPolicy::REJECT if information would be lost
+  */
+  static std::vector<std::string> exportIDs(const IdentificationData& data,
+                                            std::vector<ProteinIdentification>& proteins,
+                                            PeptideIdentificationList& peptides,
+                                            IdentificationDataAdapter::LossPolicy policy,
+                                            bool export_ids_wo_scores = false);
   /**
     @brief Export to mzTab with caller-selected optional metadata columns
 

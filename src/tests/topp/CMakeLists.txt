@@ -1990,6 +1990,31 @@ add_test("TOPP_IDFileConverter_33_File_Conversion" ${TOPP_BIN_PATH}/FileConverte
 set_tests_properties("TOPP_IDFileConverter_33_File_Conversion" PROPERTIES DEPENDS "TOPP_IDFileConverter_33")
 add_test("TOPP_IDFileConverter_33_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFileConverter_33_output_mgf.tmp.mgf -in2 ${DATA_DIR_TOPP}/IDFileConverter_33_output.mgf  -whitelist "TITLE")
 set_tests_properties("TOPP_IDFileConverter_33_out1" PROPERTIES DEPENDS "TOPP_IDFileConverter_33_File_Conversion")
+# Native bundles (.idparquet): another bundle is written unchanged; other formats are converted, which fails if the
+# format cannot hold everything the bundle has, unless -allow_loss is given.
+# The input bundle has a peptide search with two score definitions (see IDFileConverter_34_input_generate.py). idXML
+# cannot hold the definition of the second score (the q-value), so the conversion fails without -allow_loss.
+add_test("TOPP_IDFileConverter_34_strict" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${DATA_DIR_TOPP}/IDFileConverter_34_input.idparquet -out ${TESTS_TEMP_DIR}/IDFileConverter_34_strict.tmp.idXML)
+set_tests_properties("TOPP_IDFileConverter_34_strict" PROPERTIES WILL_FAIL 1)
+# With -allow_loss: the output equals IsobaricWorkflow_hyperscore_input.idXML converted to idXML, with the q-values as
+# meta values of the target hits (the decoy has none).
+add_test("TOPP_IDFileConverter_34" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${DATA_DIR_TOPP}/IDFileConverter_34_input.idparquet -out ${TESTS_TEMP_DIR}/IDFileConverter_34_output.tmp.idXML -allow_loss)
+add_test("TOPP_IDFileConverter_34_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFileConverter_34_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFileConverter_34_output.idXML)
+set_tests_properties("TOPP_IDFileConverter_34_out1" PROPERTIES DEPENDS "TOPP_IDFileConverter_34")
+# RNA: idXML -> .idparquet -> idXML loses nothing. The output equals the input (NucleicAcidSearchEngine_11_out.idXML),
+# except that the 'target_decoy' meta value of the hit comes last: the bundle holds it as the target/decoy state of
+# the match, and export writes it back after the other meta values.
+add_test("TOPP_IDFileConverter_35_write" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${DATA_DIR_TOPP}/NucleicAcidSearchEngine_11_out.idXML -out ${TESTS_TEMP_DIR}/IDFileConverter_35.tmp.idparquet)
+add_test("TOPP_IDFileConverter_35" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${TESTS_TEMP_DIR}/IDFileConverter_35.tmp.idparquet -out ${TESTS_TEMP_DIR}/IDFileConverter_35_output.tmp.idXML)
+set_tests_properties("TOPP_IDFileConverter_35" PROPERTIES DEPENDS "TOPP_IDFileConverter_35_write")
+add_test("TOPP_IDFileConverter_35_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFileConverter_35_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFileConverter_35_output.idXML)
+set_tests_properties("TOPP_IDFileConverter_35_out1" PROPERTIES DEPENDS "TOPP_IDFileConverter_35")
+# .idparquet -> .idparquet keeps the bundle, including both score definitions (in manifest.json) and the matches.
+add_test("TOPP_IDFileConverter_36" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${DATA_DIR_TOPP}/IDFileConverter_34_input.idparquet -out ${TESTS_TEMP_DIR}/IDFileConverter_36_output.tmp.idparquet)
+add_test("TOPP_IDFileConverter_36_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFileConverter_36_output.tmp.idparquet/manifest.json -in2 ${DATA_DIR_TOPP}/IDFileConverter_34_input.idparquet/manifest.json)
+set_tests_properties("TOPP_IDFileConverter_36_out1" PROPERTIES DEPENDS "TOPP_IDFileConverter_36")
+add_test("TOPP_IDFileConverter_36_out2" ${TOPP_BIN_PATH}/ParquetDiff -in1 ${TESTS_TEMP_DIR}/IDFileConverter_36_output.tmp.idparquet/matches.parquet -in2 ${DATA_DIR_TOPP}/IDFileConverter_34_input.idparquet/matches.parquet -pk run_uuid match_id -min_rows 5)
+set_tests_properties("TOPP_IDFileConverter_36_out2" PROPERTIES DEPENDS "TOPP_IDFileConverter_36")
 
 #------------------------------------------------------------------------------
 # IDFilter tests
