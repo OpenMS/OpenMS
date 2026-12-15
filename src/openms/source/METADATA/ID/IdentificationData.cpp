@@ -13,8 +13,10 @@
 #include <limits>
 #include <random>
 #include <set>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 
 namespace OpenMS
@@ -1048,6 +1050,34 @@ ID::Run& ID::addRun(Run run)
   }
   runs_.push_back(std::move(run));
   return runs_.back();
+}
+void ID::addRuns_(std::vector<Run>&& runs)
+{
+  checkMutation_();
+  std::unordered_set<std::string_view> uuids, identifiers, provenance;
+  for (const auto& existing : runs_)
+  {
+    uuids.insert(existing.uuid_);
+    identifiers.insert(existing.identifier_);
+  }
+  for (const auto& result : inference_)
+    for (const auto& input : result.inputs)
+      provenance.insert(input.run_uuid);
+  std::vector<const Run*> contract;
+  contract.reserve(runs.size() + 1);
+  const auto reference = std::find_if(runs_.begin(), runs_.end(), isConfigured);
+  if (reference != runs_.end()) contract.push_back(&*reference);
+  for (const auto& run : runs)
+  {
+    if (! uuids.insert(run.uuid_).second || ! identifiers.insert(run.identifier_).second) invalid("Duplicate run UUID or display identifier");
+    run.validate();
+    contract.push_back(&run);
+  }
+  checkScoreContract(contract);
+  for (const auto& run : runs)
+    if (provenance.contains(run.uuid_)) invalid("An independent run cannot reuse an unresolved provenance UUID");
+  for (auto& run : runs)
+    runs_.push_back(std::move(run));
 }
 ID::Run& ID::getRun(const std::string& identifier)
 {

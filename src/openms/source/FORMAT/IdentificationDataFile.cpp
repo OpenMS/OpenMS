@@ -916,8 +916,7 @@ try
     IO::Options io(options);
     io.input = std::make_shared<IO::ReadPool>();
     const auto scores = readLayout(manifest, io);
-    for (auto& run : readRuns(to_path(path), manifest.at("runs"), scores, io))
-      temporary.addRun(std::move(run));
+    temporary.addRuns_(readRuns(to_path(path), manifest.at("runs"), scores, io));
     for (const auto& j : manifest.at("inference"))
     {
       auto result = IO::readInference(to_path(path), j, io);
@@ -925,7 +924,7 @@ try
     }
   }
   releaseDecodedTables();
-  // addRun validates each run and the dataset score/identity contract; adding
+  // addRuns_() validates each run and the dataset score/identity contract; adding
   // inference validates its provenance without changing those runs. Do not repeat
   // the full per-record validation after these checked construction boundaries.
   data.swap(temporary);

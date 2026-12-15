@@ -675,6 +675,10 @@ private:
   std::vector<InferenceResult> inference_;
   bool callback_active_ = false;
   void checkMutation_() const;
+  /// addRun() for each of @p runs, in time linear in the number of runs (addRun() compares a run with every run of
+  /// the dataset); checks everything before it appends. IdentificationDataFile::load() reads bundles with it.
+  void addRuns_(std::vector<Run>&& runs);
+  friend class IdentificationDataFile;
   /// retainMatches() (@p retain) or eraseMatches()
   Size selectMatches_(const std::set<MatchReference>& keys, bool retain, InferencePolicy policy, bool keep_empty_queries);
 };
