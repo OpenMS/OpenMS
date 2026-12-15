@@ -682,9 +682,11 @@ protected:
       }
       const PeptideIdentification& scored = *population_ids.at(static_cast<Size>(static_cast<unsigned long long>(id.getMetaValue(PSM_FDR_ID_INDEX_))));
       id.removeMetaValue(PSM_FDR_ID_INDEX_);
-      // the FDR keeps the original score of a hit as a meta value named after the original score type (applyBasic():
-      // with '_score' appended)
+      // The FDR keeps the score a hit had before as a meta value named after that score type (applyBasic(): with
+      // '_score' appended). That is the score of the hit here, which Bayesian inference converts (PEP to posterior
+      // probability, renaming the score type): as an FDR run on this map would have, keep it, not the snapshot's.
       const std::string old_score_type = id.getScoreType();
+      const std::string old_score_key = peptide_level ? old_score_type : old_score_type + "_score";
       id.setScoreType(scored.getScoreType());
       id.setHigherScoreBetter(scored.isHigherScoreBetter());
 
@@ -702,11 +704,8 @@ protected:
         if (it == left.end()) { continue; }
         PeptideHit hit = std::move(*it->second);
         hit.removeMetaValue(PSM_FDR_HIT_INDEX_);
+        hit.setMetaValue(old_score_key, hit.getScore());
         hit.setScore(scored_hit.getScore());
-        for (const std::string& key : {old_score_type + "_score", old_score_type})
-        {
-          if (scored_hit.metaValueExists(key)) { hit.setMetaValue(key, scored_hit.getMetaValue(key)); }
-        }
         hits.push_back(std::move(hit));
       }
       id.setHits(std::move(hits));
