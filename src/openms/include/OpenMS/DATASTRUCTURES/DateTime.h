@@ -172,6 +172,8 @@ public:
        @brief Creates a DateTime object from string representation (an invalid one if parsing fails).
        @param[in] date The date (and time) string to parse
        @param[in] format "yyyy-MM-ddThh:mm:ss" corresponds to ISO 8601 and should be preferred.
+                  With "yyyy-MM-ddThh:mm:ss.zzz", the fraction of a second may have any number of digits; more than 3
+                  are truncated to milliseconds.
     */
     static DateTime fromString(const std::string& date, const std::string& format = "yyyy-MM-ddThh:mm:ss");
 
@@ -189,9 +191,12 @@ public:
         - MM/dd/yyyy hh:mm:ss
         - dd.MM.yyyy hh:mm:ss
         - yyyy-MM-dd hh:mm:ss
-        - yyyy-MM-ddThh:mm:ss (ISO 8601 format)
+        - yyyy-MM-ddThh:mm:ss[.zzz] (ISO 8601 format; a time zone suffix starting with '+' is ignored)
         - yyyy-MM-ddZ (ISO 8601 format)
         - yyyy-MM-dd+hh:mm (ISO 8601 format)
+
+        Fractional seconds are kept as milliseconds: shorter fractions are scaled (".5" is 500 ms), longer ones
+        are truncated (".1234567" is 123 ms). A digit must follow the '.'.
 
         @exception Exception::ParseError
       */
