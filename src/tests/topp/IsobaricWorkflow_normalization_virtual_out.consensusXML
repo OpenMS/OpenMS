@@ -139,7 +139,7 @@
 	</mapList>
 	<consensusElementList>
 		<consensusElement id="e_17749660155506638460" quality="0.0" charge="2">
-			<centroid rt="4881.494759999999587" mz="436.70350000000002" it="9.891816e04"/>
+			<centroid rt="4881.494759999999587" mz="436.70350000000002" it="1.04670805e05"/>
 			<groupedElementList>
 				<element map="0" id="0" rt="4881.494759999999587" mz="126.127725999999996" it="9891.81543"/>
 				<element map="1" id="1" rt="4881.494759999999587" mz="127.124761000000007" it="1.0955402e04"/>
@@ -165,7 +165,7 @@
 			<UserParam type="float" name="precursor_intensity" value="3.4732815625e05"/>
 		</consensusElement>
 		<consensusElement id="e_7804704400743266335" quality="0.0" charge="2">
-			<centroid rt="4880.568540000000212" mz="768.950003899738022" it="1.6297831e05"/>
+			<centroid rt="4880.568540000000212" mz="768.950003899738022" it="1.7481248e05"/>
 			<groupedElementList>
 				<element map="0" id="0" rt="4880.568540000000212" mz="126.127725999999996" it="1.659122e04"/>
 				<element map="1" id="1" rt="4880.568540000000212" mz="127.124761000000007" it="1.6297832e04"/>
@@ -191,7 +191,7 @@
 			<UserParam type="float" name="precursor_intensity" value="2.6571885e06"/>
 		</consensusElement>
 		<consensusElement id="e_15004869347769368353" quality="0.0" charge="2">
-			<centroid rt="4880.800140000000283" mz="544.812999999999988" it="9455.597656"/>
+			<centroid rt="4880.800140000000283" mz="544.812999999999988" it="9383.646484"/>
 			<groupedElementList>
 				<element map="0" id="0" rt="4880.800140000000283" mz="126.127725999999996" it="0.0"/>
 				<element map="1" id="1" rt="4880.800140000000283" mz="127.124761000000007" it="2747.340088"/>
@@ -217,7 +217,7 @@
 			<UserParam type="float" name="precursor_intensity" value="2.60765953125e05"/>
 		</consensusElement>
 		<consensusElement id="e_3332699010107892018" quality="0.0" charge="2">
-			<centroid rt="4881.031619999999748" mz="489.278535890616979" it="1.2365164e05"/>
+			<centroid rt="4881.031619999999748" mz="489.278535890616979" it="1.2885744e05"/>
 			<groupedElementList>
 				<element map="0" id="0" rt="4881.031619999999748" mz="126.127725999999996" it="1.4459642e04"/>
 				<element map="1" id="1" rt="4881.031619999999748" mz="127.124761000000007" it="1.0502014e04"/>
@@ -243,7 +243,7 @@
 			<UserParam type="float" name="precursor_intensity" value="5.108075625e05"/>
 		</consensusElement>
 		<consensusElement id="e_13440783915218733453" quality="0.0" charge="2">
-			<centroid rt="4881.263160000000425" mz="479.744303406725976" it="3563.425781"/>
+			<centroid rt="4881.263160000000425" mz="479.744303406725976" it="3268.80127"/>
 			<groupedElementList>
 				<element map="0" id="0" rt="4881.263160000000425" mz="126.127725999999996" it="3.60204e-13"/>
 				<element map="1" id="1" rt="4881.263160000000425" mz="127.124761000000007" it="0.0"/>

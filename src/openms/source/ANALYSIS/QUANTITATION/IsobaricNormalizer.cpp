@@ -247,12 +247,16 @@ namespace OpenMS
       // copying the whole feature (with its peptide identifications) would be expensive. Every channel is divided by
       // its median ratio to the reference, which puts it on the scale of the reference; the reference channel itself
       // (median ratio 1) keeps its intensity. It was set to 1 before, off the scale of the others.
+      Peak2D::IntensityType total_intensity = 0;
       for (ConsensusFeature::HandleSetType::iterator it_elements = consensus_map[i].begin();
            it_elements != consensus_map[i].end();
            ++it_elements)
       {
         it_elements->asMutable().setIntensity(it_elements->getIntensity() / normalization_factors[map_to_vec_index_[it_elements->getMapIndex()]]);
+        total_intensity += it_elements->getIntensity();
       }
+      // the intensity of the feature stays the sum of its channels (as set by the isotope correction)
+      consensus_map[i].setIntensity(total_intensity);
     } // ! adjust ratios
   }
 
