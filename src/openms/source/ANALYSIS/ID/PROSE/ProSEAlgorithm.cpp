@@ -850,6 +850,11 @@ namespace OpenMS
       "a match-count bound. scheduled adds a bucket directory and smaller scheduling blocks.",
       {"advanced"});
     defaults_.setValidStrings("database:partition_strategy", {"protein", "mass", "compact", "scheduled"});
+    defaults_.setValue("database:mass_bin_width", 64,
+      "Precursor mass interval per disk-backed partition in Da. Smaller intervals reduce the largest "
+      "fragment index at the expense of additional boundary queries and more temporary files.", {"advanced"});
+    defaults_.setMinInt("database:mass_bin_width", 16);
+    defaults_.setMaxInt("database:mass_bin_width", 512);
     defaults_.setMinInt("database:chunk_size", 0);
 
     defaults_.setValue("chimeric:enabled", "false",
@@ -2317,6 +2322,7 @@ namespace OpenMS
       {
         StopWatch prep;
         prep.start();
+        bins.width = static_cast<float>(static_cast<int>(param_.getValue("database:mass_bin_width")));
         bins.compact = compact;
         bins.scheduled = partition == "scheduled";
         bins.directory = temporary->getPath();
