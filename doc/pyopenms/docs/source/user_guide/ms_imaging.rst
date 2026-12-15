@@ -60,6 +60,8 @@ from the end: a negative index raises ``IndexError``, in square brackets (``img[
 images need every spectrum sorted by m/z and give wrong sums without an error otherwise, so a spectrum edited in place
 through ``spectrum_view`` or ``experiment_view``, and every spectrum of an ``MSExperiment`` passed to the
 ``MSImagingExperiment`` constructor, must be sorted with ``MSSpectrum.sortByPosition()``.
+``img.spectrum_view(i).sortByPosition()`` sorts spectrum ``i`` of the experiment in place. ``img.experiment_view()[i]``
+is a copy, as ``img[i]`` is, so sorting or editing it leaves the experiment unchanged.
 
 A pixel has two coordinates, and pyOpenMS keeps their order apart from the order of NumPy arrays by two rules:
 
@@ -125,6 +127,13 @@ width), for example to show it with matplotlib's ``imshow``:
 
     (3, 3)
 
+An ion image is a dense array of the whole raster: 8 bytes per cell for the values and 1 byte per cell for the mask,
+also for an image of a region. The raster is the bounding box of the coordinates of all spectra of the plane, also of
+spectra that a load option emptied, so each ion image of a data set whose pixels lie far apart needs memory for every
+cell of that bounding box, also where nothing was acquired.
+``extractIonImage`` emits no warning for a large image; only ``extractIonImages`` warns, for a stack above 4 GiB (see
+below).
+
 ``data_view()`` returns the same array without a copy, but read-only, and ``mask_view()`` the ``bool`` mask of the
 acquired pixels, so ``ion.data_view()[ion.mask_view()]`` selects their values. To change values, work on the copy
 from ``get_data()``; ``IonImage.fromData(width, height, values, mask, window)`` makes an image from it.
@@ -182,7 +191,8 @@ functions raise ``RuntimeError`` when it is used with an experiment of another r
 
     6 [0, 1, 3]
 
-The image keeps the size of the whole raster; ``get_mask()`` is ``True`` at the acquired pixels inside the region.
+The image keeps the size, and the memory, of the whole raster; ``get_mask()`` is ``True`` at the acquired pixels
+inside the region.
 
 Writing imzML
 *************
