@@ -81,6 +81,7 @@ namespace OpenMS
     if (score_cutoff_ && score_type_.empty())
     {
       score_type_ = StringUtils::toStr(param_.getValue("score_type"));
+      score_definition_.reset();
     }
     min_score_ = param_.getValue("min_score");
     use_adducts_ = param_.getValue("use_adducts").toBool();
@@ -345,16 +346,40 @@ namespace OpenMS
 
   IdentificationData::ScoreDefinition MapAlignmentAlgorithmIdentification::handleIdDataScoreType_(const IdentificationData& data)
   {
+    const auto& definitions = data.getScoreDefinitions();
+    // the definitions with the name of the score (and its direction, if given)
+    const auto named = [&](const std::string& name, std::optional<bool> higher_better) {
+      std::vector<IdentificationData::ScoreDefinition> found;
+      for (const auto& definition : definitions)
+        if (definition.name == name && (! higher_better || definition.higher_better == *higher_better)) found.push_back(definition);
+      return found;
+    };
+    if (score_definition_) // selected by an earlier input
+    {
+      if (std::find(definitions.begin(), definitions.end(), *score_definition_) != definitions.end()) return *score_definition_;
+      const auto found = named(score_definition_->name, score_definition_->higher_better);
+      if (found.size() > 1)
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                         "Several score definitions named '" + score_definition_->name +
+                                         "' differ from the score of the first input; the score to align by is ambiguous");
+      if (found.empty()) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Score type not found: " + score_type_);
+      return found.front();
+    }
     if (score_type_.empty())
     {
       auto primary = data.getPrimaryScoreDefinition();
       if (! primary) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No primary score configured");
       score_type_ = primary->name;
+      score_definition_ = primary;
       return *primary;
     }
-    for (const auto& definition : data.getScoreDefinitions())
-      if (definition.name == score_type_) return definition;
-    throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Score type not found: " + score_type_);
+    const auto found = named(score_type_, std::nullopt);
+    if (found.size() > 1)
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "Parameter 'score_type' is ambiguous: several score definitions are named '" + score_type_ + "'");
+    if (found.empty()) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Score type not found: " + score_type_);
+    score_definition_ = found.front();
+    return found.front();
   }
 
   bool MapAlignmentAlgorithmIdentification::getRetentionTimes_(const IdentificationData& data, SeqToList& rt_data)
