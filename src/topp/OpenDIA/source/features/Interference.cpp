@@ -9,6 +9,7 @@
 #include <features/Interference.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -56,9 +57,8 @@ namespace OpenMS::OpenDIA
       Shared-fragment maps of the ordered pair (a, b), as features_I.py: a_to_b[i] is the lowest slot of b within
       tol x mz_a[i] of a's fragment i, b_to_a[j] the lowest slot of a whose window contains b's fragment j (-1 none).
       The tolerance is always relative to a's fragment m/z. Returns whether any fragment is shared.
-      Both fragment lists are sorted by m/z, so one merge visits the same candidates as a binary search per fragment of a:
-      the window start m x (1 - tol) rises with m, so b's first candidate only moves forward. The maps take minima, so
-      the visiting order does not change them.
+      Every fragment of a is tested against all K slots of b without branches (a test on sorted lists mispredicts too
+      often, and at most 12 x 12 pairs is cheap). The maps take minima, so the visiting order does not change them.
     */
     bool sharedFragments(const SortedFragments& sa, const SortedFragments& sb, double tol, std::array<std::int8_t, K>& a_to_b,
                          std::array<std::int8_t, K>& b_to_a)
@@ -66,18 +66,21 @@ namespace OpenMS::OpenDIA
       a_to_b.fill(-1);
       b_to_a.fill(-1);
       bool any = false;
-      std::size_t start = 0;
+      // Unused slots of sb hold m/z 0, which never matches (|m - 0| = m > tol x m).
       for (std::size_t ia = 0; ia < sa.count; ++ia)
       {
         const double m = sa.mz[ia];
         const double half = tol * m;
-        while (start < sb.count && sb.mz[start] < m - half) ++start;
+        std::uint8_t hit[K];
+        for (std::size_t p = 0; p < K; ++p) hit[p] = std::abs(m - sb.mz[p]) <= half;  // exact form of the reference test
+        std::uint32_t mask = 0;
+        for (std::size_t p = 0; p < K; ++p) mask |= static_cast<std::uint32_t>(hit[p]) << p;
+        if (mask == 0) continue;
+        any = true;
         const auto i = static_cast<std::int8_t>(sa.slot[ia]);
-        for (std::size_t p = start; p < sb.count && sb.mz[p] <= m + half; ++p)
+        for (; mask != 0; mask &= mask - 1)
         {
-          if (!(std::abs(m - sb.mz[p]) <= half)) continue;  // exact form of the reference test
-          const auto j = static_cast<std::int8_t>(sb.slot[p]);
-          any = true;
+          const auto j = static_cast<std::int8_t>(sb.slot[static_cast<std::size_t>(std::countr_zero(mask))]);
           if (a_to_b[i] < 0 || j < a_to_b[i]) a_to_b[i] = j;
           if (b_to_a[j] < 0 || i < b_to_a[j]) b_to_a[j] = i;
         }
