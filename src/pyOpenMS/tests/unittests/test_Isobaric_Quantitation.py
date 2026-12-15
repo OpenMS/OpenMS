@@ -227,6 +227,58 @@ class TestIsobaricNormalizer(unittest.TestCase):
             assert inst.normalize is not None
             inst.normalize(map1)
 
+    @staticmethod
+    def _fourplex_map(rows):
+        # one consensus feature per row, one handle per channel (map index = channel of the iTRAQ 4-plex)
+        cmap = pyopenms.ConsensusMap()
+        headers = {}
+        for channel in range(4):
+            header = pyopenms.ColumnHeader()
+            header.setMetaValue("channel_name", str(114 + channel))
+            headers[channel] = header
+        cmap.setColumnHeaders(headers)
+        for row_id, row in enumerate(rows):
+            feature = pyopenms.ConsensusFeature()
+            for channel, intensity in enumerate(row):
+                peak = pyopenms.Peak2D()
+                peak.setIntensity(intensity)
+                feature.insert(pyopenms.FeatureHandle(channel, peak, row_id))
+            cmap.push_back(feature)
+        return cmap
+
+    @staticmethod
+    def _intensities(cmap):
+        return [[h.getIntensity() for h in sorted(f.getFeatureList(), key=lambda h: h.getMapIndex())] for f in cmap]
+
+    def testReference(self):
+        Reference = pyopenms.IsobaricNormalizer.Reference
+        # the third feature has no signal in the reference channel 114
+        rows = [[100.0, 200.0, 50.0, 400.0], [200.0, 400.0, 100.0, 800.0], [0.0, 300.0, 150.0, 600.0]]
+
+        # reference channel (the default): the median ratios to 114 are 1, 2, 0.5 and 4 (the third feature gives no
+        # ratio to it), so the first feature becomes 100 in every channel
+        for inst in [pyopenms.IsobaricNormalizer(self.fourplex),
+                     pyopenms.IsobaricNormalizer(self.fourplex, Reference.CHANNEL),
+                     pyopenms.IsobaricNormalizer(self.fourplex, reference=Reference.CHANNEL)]:
+            cmap = self._fourplex_map(rows)
+            inst.normalize(cmap)
+            values = self._intensities(cmap)
+            for got, expected in zip(values[0], [100.0, 100.0, 100.0, 100.0]):
+                self.assertAlmostEqual(got, expected, places=3)
+            for got, expected in zip(values[2], [0.0, 150.0, 300.0, 150.0]):
+                self.assertAlmostEqual(got, expected, places=3)
+
+        # virtual reference (the mean of all channels, 187.5 in the first feature): the median ratios to the mean
+        # are 100/187.5, 200/187.5, 50/187.5 and 400/187.5, so the first feature becomes 187.5 in every channel; the
+        # third feature (mean 262.5) is normalized too
+        cmap = self._fourplex_map(rows)
+        pyopenms.IsobaricNormalizer(self.fourplex, Reference.VIRTUAL).normalize(cmap)
+        values = self._intensities(cmap)
+        for got, expected in zip(values[0], [187.5, 187.5, 187.5, 187.5]):
+            self.assertAlmostEqual(got, expected, places=3)
+        for got, expected in zip(values[2], [0.0, 281.25, 562.5, 281.25]):
+            self.assertAlmostEqual(got, expected, places=3)
+
 #class TestIsobaricIsotopeCorrector(unittest.TestCase):
 
 #    def setUp(self):
