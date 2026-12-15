@@ -20,7 +20,9 @@ namespace OpenMS
   all selected runs. Protein/group results and run-level input provenance are retained.
   The original matches and their search evidence remain unchanged. Repeated peptidoforms
   must map to the same proteins (sequence evidence) across inputs; conflicting mappings
-  are rejected. This is an in-memory algorithm.
+  are rejected. Proteins are identified by database path and accession, so input runs that
+  name different versions of a database are rejected as well (a database without a version
+  agrees with any). This is an in-memory algorithm.
   @ingroup Analysis_ID
 */
 class OPENMS_DLLAPI IdentificationDataInference
