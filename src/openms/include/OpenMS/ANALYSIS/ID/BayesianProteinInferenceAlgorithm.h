@@ -7,8 +7,6 @@
 // --------------------------------------------------------------------------
 #pragma once
 
-//#define INFERENCE_BENCH
-
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <OpenMS/METADATA/ExperimentalDesign.h>
 #include <OpenMS/CONCEPT/ProgressLogger.h>
@@ -137,13 +135,10 @@ namespace OpenMS
 
     /// function initialized based on the algorithm parameters that is used to filter PeptideHits
     /// @todo extend to allow filtering only for the current run
-    std::function<void(PeptideIdentification&/*, const std::string& run_id*/)> checkConvertAndFilterPepHits_;
+    std::function<void(PeptideIdentification&)> checkConvertAndFilterPepHits_;
 
     unsigned int debug_lvl_;
 
-    #ifdef INFERENCE_BENCH
-    std::vector<std::pair<double,Size>> debug_times_;
-    #endif
 
   };
 }
