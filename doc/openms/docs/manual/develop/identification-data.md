@@ -374,7 +374,9 @@ database metadata; a second database of a run) is rejected, or with `LossPolicy:
 a list of losses. The overload without a policy logs each loss as a warning.
 
 `FileHandler::loadIdentifications(filename, IdentificationData&)` reads native bundles directly and
-imports other identification formats through the adapter.
+imports other identification formats with `IdentificationDataConverter::importIDs()`: peptide
+identifications through the adapter (`fromLegacy`), and oligonucleotide and compound identifications
+of idXML in their convention (`molecule_type`, `label`).
 `FileHandler::storeIdentifications(filename, const IdentificationData&)` writes `.idparquet` natively
 and other formats through strict export.
 
@@ -387,8 +389,45 @@ losses; with the flag `-allow_loss` it converts and reports each loss as a warni
 
 ## Migration
 
-- `.oms` files are no longer supported. Convert them with OpenMS 3.6: IDFileConverter for
-  identifications (e.g. to idXML) and FileConverter for feature maps (to featureXML).
+- `.oms` files are no longer supported. Convert them with OpenMS 3.6:
+  - Identifications: `IDFileConverter -in data.oms -out data.idXML` of OpenMS 3.6. The idXML file
+    loads with `FileHandler::loadIdentifications()` (IDFileConverter of this version converts it to
+    `.idparquet`). `IdentificationDataMigration_test` checks files converted this way: a peptide
+    search and an RNA search. A dataset has one PSM score schema, so a file whose runs, or peptide
+    identifications within a run, have different scores (name, direction, software or version)
+    loads only as legacy identifications (`IdXMLFile`) until the scores are made uniform (e.g. with
+    IDScoreSwitcher or a rescoring tool).
+  - Feature and consensus maps: no tool of OpenMS 3.6 reads them from `.oms` (FileConverter 3.6
+    lists the format as input, but only writes it), and pyOpenMS 3.6 has no `OMSFile`. Convert them
+    with a small program against the OpenMS 3.6 library:
+
+    ```cpp
+    // Built against OpenMS 3.6: oms2featurexml in.oms out.featureXML
+    #include <OpenMS/FORMAT/FeatureXMLFile.h>
+    #include <OpenMS/FORMAT/OMSFile.h>
+    #include <OpenMS/KERNEL/FeatureMap.h>
+    #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
+
+    int main(int argc, char** argv)
+    {
+      if (argc != 3) return 1;
+      OpenMS::FeatureMap features;
+      OpenMS::OMSFile().load(argv[1], features);
+      OpenMS::IdentificationDataConverter::exportFeatureIDs(features);
+      OpenMS::FeatureXMLFile().store(argv[2], features);
+      return 0;
+    }
+    ```
+
+    For a consensus map, use `ConsensusMap`, `exportConsensusIDs()` and `ConsensusXMLFile`. In this
+    version, load the featureXML (consensusXML) with `FeatureXMLFile` (`ConsensusXMLFile`) and move its
+    identifications into the identification data of the map with
+    `IdentificationDataConverter::importFeatureIDs()` (`importConsensusIDs()`); `.featureparquet`
+    (`.consensusparquet`) then stores them natively. `IdentificationDataMigration_test` checks a
+    feature map with compound identifications converted this way. Their representation is the
+    database identifier; name and formula stay in the meta values that AccurateMassSearch wrote
+    (`description`, `chemical_formula`), the adduct in `adduct`, and further scores are meta values,
+    so exports that read molecule details (e.g. mzTab-M) leave them empty.
 - Code using the reference graph needs to move to IDs: `ObservationMatchRef` becomes
   `MatchReference`, iteration over `getObservationMatches()` becomes iteration over runs, sources,
   queries and matches, and score lookups go through `ScoreId` or a bound `ScoreView`.

@@ -108,6 +108,7 @@ set(metadata_executables_list
   IdentificationDataFileHandler_test
   IdentificationDataConverter_test
   IdentificationDataRoundTrip_test
+  IdentificationDataMigration_test
   InstrumentSettings_test
   Instrument_test
   IonDetector_test

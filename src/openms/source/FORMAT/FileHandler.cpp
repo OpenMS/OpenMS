@@ -103,8 +103,11 @@ namespace OpenMS
     {
       throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
         "The OpenMS SQLite format (.oms) is no longer supported. Convert existing files with OpenMS 3.6: "
-        "IDFileConverter for identifications (e.g. to idXML) and FileConverter for feature maps (to featureXML). "
-        "Use idparquet, featureparquet or consensusparquet to store identification data natively.");
+        "identifications with IDFileConverter (e.g. to idXML); feature and consensus maps, which no OpenMS 3.6 tool "
+        "reads from .oms, with the OpenMS 3.6 library (OMSFile::load, IdentificationDataConverter::exportFeatureIDs or "
+        "exportConsensusIDs, then FeatureXMLFile or ConsensusXMLFile::store; see the migration notes of the "
+        "identification data documentation). Use idparquet, featureparquet or consensusparquet to store "
+        "identification data natively.");
     }
 
     /// The four-table .idparquet layout of OpenMS 3.6 was dropped without an importer; point users to the release that reads it.
