@@ -2642,7 +2642,7 @@ START_SECTION([EXTRA] a userParam filtered_by_load_option in the file does not m
   TEST_FALSE(first.metaValueExists("filtered_by_load_option"))
   TEST_EQUAL(first.size(), 1)
   TEST_EQUAL(img.getGeometry().getNumberOfPixels(), 2)
-  TEST_EQUAL(img.getGeometry().getSpectrumIndex(0, 0), 0u)
+  TEST_TRUE(img.getGeometry().find(PixelCoord{0, 0}) == SpectrumIndex(0))
 
   remove(ibdPathFor_(tmp_imzml).c_str());
 }
