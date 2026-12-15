@@ -212,6 +212,22 @@ namespace
     InterferenceResolver::Statistics stats;
     require(InterferenceResolver::compute({pb, pa}, {b, a}, 0.001, 30.0 / 32, 2, &stats) == ref, "0.001 ppm: the exact match links");
     require(stats.links == 2, "0.001 ppm: both directions link");
+    // All fragments at one m/z (log span 0) and 1e-13 ppm: the bin keys stay in range, and the exact match links.
+    InterferenceResolver::Precursor p1, p2;
+    p1.isolation = p2.isolation = 0;
+    p1.fragment_mz[0] = p2.fragment_mz[0] = 500.0;
+    p1.library[0] = p2.library[0] = 1.0;
+    const auto w1 = window(0, p1, 100.0, prof), w2 = window(1, p2, 10.0, prof);
+    InterferenceResolver::Statistics tiny;
+    InterferenceResolver::compute({p1, p2}, {w1, w2}, 1e-13, 30.0 / 32, 1, &tiny);
+    require(tiny.links == 2, "1e-13 ppm, one m/z: both directions link");
+    p1.isolation = -1;
+    const auto alone = InterferenceResolver::compute({p1}, {w1}, 1e-13, 30.0 / 32);
+    require(alone[0] == 0.0f && alone[3] == 0.0f, "1e-13 ppm, no isolation window: default features");
+    // A tolerance of 10^6 ppm or more is not a relative tolerance.
+    bool threw = false;
+    try { InterferenceResolver::compute({pb, pa}, {b, a}, 1e6, 30.0 / 32); } catch (const std::invalid_argument&) { threw = true; }
+    require(threw, "10^6 ppm throws");
 
     // +infinity rank: not a claimant, in the filtered-only search and in the combined search.
     std::vector<double> rank{std::numeric_limits<double>::infinity(), 1.0}, own{0.0, 0.0};
@@ -295,8 +311,12 @@ namespace
               "scanned >= accepted >= distinct partner windows");
       require(claim != plain, "the filter changes some features");
     }
-    // Brute force: every pair, without the sweep.
-    const double tol = 7e-6;
+    // Brute force: every pair, without the sweep. The tolerances cover the three index paths: 7 ppm (scan cursors),
+    // 2 ppm (more than 2^20 index bins: no cursors) and 0.5 ppm (more than 2^22 bins: wider index bins). With a claim
+    // filter, only windows that pass it are candidates.
+    const auto brute = [&](double ppm, const InterferenceResolver::ClaimFilter* cf, const std::vector<float>& got)
+    {
+    const double tol = ppm * 1e-6;
     for (std::size_t ai = 0; ai < windows.size(); ++ai)
     {
       const auto& a = windows[ai];
@@ -310,6 +330,7 @@ namespace
         const auto& b = windows[bi];
         if (b.precursor == a.precursor || precursors[b.precursor].isolation != pa.isolation) continue;
         if (b.rt_start > a.rt_end || b.rt_end < a.rt_start) continue;
+        if (cf && !(std::isfinite((*cf->rank)[bi]) && (*cf->rank)[bi] > (*cf->own)[ai] && (*cf->family)[bi] != (*cf->family)[ai])) continue;
         bool shared = false;
         for (std::size_t i = 0; i < K && !shared; ++i)
           for (std::size_t j = 0; j < K && !shared; ++j)
@@ -362,9 +383,30 @@ namespace
         explained += std::min(a.core_area[f], contribution[f]);
       }
       const double share = observed > 0.0 ? explained / observed : 0.0;
-      require(near(one[ai * 4 + 0], share, 1e-4), "explained share equals brute force");
-      require(near(one[ai * 4 + 3], std::log1p(static_cast<double>(claimants)), 1e-5), "claimant count equals brute force");
+      require(near(got[ai * 4 + 0], share, 1e-4), "explained share equals brute force");
+      require(near(got[ai * 4 + 3], std::log1p(static_cast<double>(claimants)), 1e-5), "claimant count equals brute force");
     }
+    };
+    for (double ppm : {7.0, 2.0, 0.5})
+    {
+      std::vector<double> rank(windows.size()), own(windows.size());
+      std::vector<std::uint64_t> family(windows.size());
+      for (std::size_t i = 0; i < windows.size(); ++i)
+      {
+        const double r = u(rng);
+        rank[i] = r < 0.2 ? std::numeric_limits<double>::quiet_NaN() : r < 0.25 ? std::numeric_limits<double>::infinity() : u(rng);
+        own[i] = u(rng);
+        family[i] = windows[i].precursor / 4;
+      }
+      const InterferenceResolver::ClaimFilter cf{&rank, &own, &family};
+      std::vector<float> claims;
+      const auto plain = InterferenceResolver::computeWithClaims(precursors, windows, ppm, 30.0 / 32, 2, nullptr, 0.0, cf, claims);
+      require(plain == InterferenceResolver::compute(precursors, windows, ppm, 30.0 / 32, 3), "combined plain set equals compute");
+      require(claims == InterferenceResolver::compute(precursors, windows, ppm, 30.0 / 32, 1, nullptr, 0.0, &cf), "combined claim set equals compute");
+      brute(ppm, nullptr, plain);
+      brute(ppm, &cf, claims);
+    }
+    require(one == InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32, 2, nullptr, 0.0), "mobility values without links change nothing");
   }
 }
 

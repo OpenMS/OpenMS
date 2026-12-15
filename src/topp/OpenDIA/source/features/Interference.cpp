@@ -28,6 +28,9 @@ namespace OpenMS::OpenDIA
     constexpr double APEX_SNAP_S = 1e-3;
     /// Upper limit of fragment index bins over the m/z span of the fragments (16 MiB per bin table).
     constexpr double MAX_INDEX_BINS = 1 << 22;
+    /// Lower limit of the index bin width in log(m/z) (about 0.001 ppm). |log(m/z)| <= 745 for a positive finite double,
+    /// so every bin key is below 10^12 in magnitude.
+    constexpr double MIN_INDEX_BIN_WIDTH = 1e-9;
     /// Upper limit of bins for the per-thread scan cursors (4 MiB per thread). Above it, each search starts at the bin start.
     constexpr std::size_t MAX_CURSOR_BINS = 1 << 20;
 
@@ -45,7 +48,8 @@ namespace OpenMS::OpenDIA
       std::array<std::uint8_t, K> order{};
       for (std::size_t k = 0; k < K; ++k)
       {
-        if (p.fragment_mz[k] > 0.0) order[s.count++] = static_cast<std::uint8_t>(k);
+        // Absent fragments (m/z 0) and m/z values that are not finite match nothing, so they are left out.
+        if (std::isfinite(p.fragment_mz[k]) && p.fragment_mz[k] > 0.0) order[s.count++] = static_cast<std::uint8_t>(k);
       }
       std::stable_sort(order.begin(), order.begin() + s.count,
                        [&](std::uint8_t x, std::uint8_t y) { return p.fragment_mz[x] < p.fragment_mz[y]; });
@@ -296,10 +300,11 @@ namespace OpenMS::OpenDIA
     {
       using Window = Resolver::Window;
       using Precursor = Resolver::Precursor;
-      if (!std::isfinite(fragment_tolerance_ppm) || !(fragment_tolerance_ppm > 0.0) || !std::isfinite(rt_bin_seconds) ||
-          !(rt_bin_seconds > 0.0) || threads < 1 || !std::isfinite(im_link_width) || im_link_width < 0.0)
+      if (!std::isfinite(fragment_tolerance_ppm) || !(fragment_tolerance_ppm > 0.0) || !(fragment_tolerance_ppm < 1e6) ||
+          !std::isfinite(rt_bin_seconds) || !(rt_bin_seconds > 0.0) || threads < 1 || !std::isfinite(im_link_width) || im_link_width < 0.0)
       {
-        throw std::invalid_argument("InterferenceResolver: the fragment tolerance, bin width and thread count must be positive.");
+        throw std::invalid_argument("InterferenceResolver: the fragment tolerance must be in (0, 10^6) ppm, and the bin width and thread count "
+                                    "must be positive.");
       }
       const double tol = fragment_tolerance_ppm * 1e-6;
       const std::size_t n = windows.size();
@@ -324,21 +329,29 @@ namespace OpenMS::OpenDIA
       std::vector<std::array<std::int64_t, K>> fragment_bin(precursors.size());
 #pragma omp parallel for num_threads(threads) schedule(static)
       for (std::ptrdiff_t p = 0; p < np; ++p) sorted[p] = sortFragments(precursors[p]);
-      // Index bin width: the tolerance, but at least the log(m/z) span / MAX_INDEX_BINS. Thus the bin tables stay small
-      // for any tolerance. A wider bin only adds index entries that the shared-fragment test then rejects, so the features
-      // do not change. Only the search counters (pairs_tested, entries_scanned, entries_accepted) can change.
-      double log_min = std::numeric_limits<double>::infinity(), log_max = -std::numeric_limits<double>::infinity();
-      for (const auto& s : sorted)
+      // Only precursors of windows in an isolation window go into the index and need bin keys.
+      std::vector<std::uint8_t> indexed(precursors.size(), 0);
+      for (const auto& w : windows)
       {
-        if (s.count == 0) continue;
-        const double lo = std::log(s.mz[0]), hi = std::log(s.mz[s.count - 1]);
-        if (std::isfinite(lo)) log_min = std::min(log_min, lo);
-        if (std::isfinite(hi)) log_max = std::max(log_max, hi);
+        if (precursors[w.precursor].isolation >= 0) indexed[w.precursor] = 1;
       }
-      const double bin_width = log_max > log_min ? std::max(std::log1p(tol), (log_max - log_min) / MAX_INDEX_BINS) : std::log1p(tol);
+      // Index bin width: the tolerance, but at least the log(m/z) span / MAX_INDEX_BINS and MIN_INDEX_BIN_WIDTH. Thus the
+      // bin tables stay small and the 64-bit keys stay in range for any tolerance. A wider bin only adds index entries that
+      // the shared-fragment test then rejects, so the features do not change. Only the search counters (pairs_tested,
+      // entries_scanned, entries_accepted) can change.
+      double log_min = std::numeric_limits<double>::infinity(), log_max = -std::numeric_limits<double>::infinity();
+      for (std::size_t p = 0; p < precursors.size(); ++p)
+      {
+        if (!indexed[p] || sorted[p].count == 0) continue;
+        log_min = std::min(log_min, std::log(sorted[p].mz[0]));
+        log_max = std::max(log_max, std::log(sorted[p].mz[sorted[p].count - 1]));
+      }
+      double bin_width = std::max(std::log1p(tol), MIN_INDEX_BIN_WIDTH);
+      if (log_max > log_min) bin_width = std::max(bin_width, (log_max - log_min) / MAX_INDEX_BINS);
 #pragma omp parallel for num_threads(threads) schedule(static)
       for (std::ptrdiff_t p = 0; p < np; ++p)
       {
+        if (!indexed[p]) continue;
         for (std::size_t k = 0; k < sorted[p].count; ++k)
           fragment_bin[p][k] = static_cast<std::int64_t>(std::floor(std::log(sorted[p].mz[k]) / bin_width));
       }
@@ -556,7 +569,7 @@ namespace OpenMS::OpenDIA
             for (std::size_t f = 0; f < K; ++f)
             {
               const double mz = pa.fragment_mz[f];
-              if (!(mz > 0.0)) continue;
+              if (!(mz > 0.0) || !std::isfinite(mz)) continue;  // absent, or matches nothing (see sortFragments)
               const double l = std::log(mz);
               const auto first_bin = static_cast<std::int64_t>(std::floor((l + lo_shift) / bin_width)) - 1;
               const auto last_bin = static_cast<std::int64_t>(std::floor((l + hi_shift) / bin_width)) + 1;
