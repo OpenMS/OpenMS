@@ -327,7 +327,7 @@ START_SECTION((std::vector<CoordinateRecord> getCoordinates() const))
       TEST_EQUAL(records[i].spectrum_index.value(), i)
       TEST_EQUAL(records[i].coord.x, static_cast<Int>(i % 2))
       TEST_EQUAL(records[i].coord.y, static_cast<Int>(i / 2))
-      TEST_EQUAL(records[i].coord.z, 1) // no ZIndexPos column
+      TEST_EQUAL(records[i].coord.z, 0) // no ZIndexPos column
       TEST_EQUAL(records[i].filtered, false)
     }
   }

@@ -275,6 +275,7 @@ public:
       Imaging data is always loaded into an MSImagingExperiment.
       Supported here are imzML (via ImzMLFile) and Bruker
       timsTOF MALDI imaging .d folders and .d.zip archives (via BrukerTimsImagingFile, OpenMS built with WITH_OPENTIMS).
+      For imzML, ImzMLFile::load() describes the sort option of the options of this handler.
 
       @param[in] filename The file name of the file to load.
       @param[out] exp The imaging experiment to load the data into; replaced (not appended).
@@ -301,6 +302,7 @@ public:
       OnDiscMSImagingExperiment. To load a file into memory, use loadImagingExperiment(). A '.d.zip' archive is unpacked
       completely when it is opened, also the archive of a run that is not MALDI imaging, which is rejected only after
       that, with the disc space and the time of its uncompressed size (see BrukerTimsImagingReader).
+      For imzML, ImzMLImagingReader describes the sort option of the options of this handler.
       This header only declares OnDiscMSImagingExperiment: a caller includes
       @c OpenMS/IMAGING/OnDiscMSImagingExperiment.h to call this function.
 
@@ -312,7 +314,8 @@ public:
                  cannot be opened
       @exception Exception::FileNotReadable is thrown if the Bruker data cannot be opened
       @exception Exception::InvalidValue is thrown for a .d folder that is not MALDI imaging
-      @exception Exception::ParseError is thrown if an error occurs during parsing
+      @exception Exception::ParseError is thrown if an error occurs during parsing, or if an m/z or intensity array of an
+                 imzML file lacks @c IMS:1000101 "external data"
     */
     OnDiscMSImagingExperiment openImagingExperiment(const std::string& filename) const;
 

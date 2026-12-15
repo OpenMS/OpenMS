@@ -598,7 +598,7 @@ feature-detect at runtime.
         .def_rw("frame_id", &OpenMS::BrukerTimsImagingFile::MaldiPixel::frame_id, "Bruker frame ID (1-based)")
         .def_rw("x", &OpenMS::BrukerTimsImagingFile::MaldiPixel::x, "Raw XIndexPos")
         .def_rw("y", &OpenMS::BrukerTimsImagingFile::MaldiPixel::y, "Raw YIndexPos")
-        .def_rw("z", &OpenMS::BrukerTimsImagingFile::MaldiPixel::z, "Raw ZIndexPos; 1 if the table has no such column")
+        .def_rw("z", &OpenMS::BrukerTimsImagingFile::MaldiPixel::z, "Raw ZIndexPos; 0 if the table has no such column")
         .def("__repr__", [](const OpenMS::BrukerTimsImagingFile::MaldiPixel& self) -> std::string {
             std::ostringstream oss;
             oss << "MaldiPixel(frame_id=" << self.frame_id << ", x=" << self.x << ", y=" << self.y << ", z=" << self.z << ")";
@@ -979,7 +979,9 @@ Computes a SHA-1 hash of the file content
            "without the handler's PeakFileOptions, as loadImagingExperiment() reads it; on disc, a .d.zip archive is unpacked "
            "completely, also that of a run that is not MALDI imaging, which is rejected only after that, with the disc space "
            "and the time of its uncompressed size. With in_memory=True the result is a new "
-           "MSImagingExperiment filled by loadImagingExperiment(). Releases the interpreter lock. Raises RuntimeError for a file "
+           "MSImagingExperiment filled by loadImagingExperiment(). For imzML, with setSortSpectraByMZ(False) in the "
+           "options the spectra keep the peak order of the file, and ion images of an unsorted spectrum give wrong sums without an error. "
+           "Releases the interpreter lock. Raises RuntimeError for a file "
            "that is not imzML or Bruker timsTOF imaging data, a missing file or .ibd, and a parse error.")
 
         .def("storeExperiment", [](OpenMS::FileHandler& self, const std::string& filename, const OpenMS::MSExperiment& exp) {
@@ -2524,8 +2526,10 @@ the defaults, and pass it to OnDiscMSImagingExperiment:
 A spectrum that an MS-level, retention-time or precursor filter rejects is kept
 without peaks, so spectrum indices equal the positions in the file. An m/z,
 intensity or ion mobility range in the options is not applied, as in the
-in-memory imaging load. The reader cannot be changed after construction and has
-no other methods.
+in-memory imaging load. The peaks of each spectrum are sorted by m/z unless the
+options switch this off (setSortSpectraByMZ(False)); ion images of an unsorted
+spectrum give wrong sums without an error. The reader cannot be changed after
+construction and has no other methods.
 )doc")
         .def("__init__", [](OpenMS::ImzMLImagingReader* self, const std::string& path, const OpenMS::PeakFileOptions& options,
                             const std::string& ibd_path) {

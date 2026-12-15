@@ -41,7 +41,7 @@ namespace OpenMS
     (TDF: with the 1/K0 array, see below), native ID, MS level, spectrum type CENTROID, polarity, spot name
     (@c maldi_spot_id), for a TSF MS/MS frame the precursor, RT -1, @c scan_start_time from @c Frames.Time if that time
     is not negative, and @c coordinate_x, @c coordinate_y and @c coordinate_z from the frame's @c MaldiFrameInfo row
-    (z is 1 without a @c ZIndexPos column; a frame without a row has no coordinate keys). A frame outside the frame or
+    (z is 0 without a @c ZIndexPos column; a frame without a row has no coordinate keys). A frame outside the frame or
     retention-time range is not decoded: it is returned without peaks and data arrays, with native ID, MS level, spectrum
     type CENTROID, RT -1, @c scan_start_time, the coordinate keys and @c filtered_by_load_option; its coordinate record
     has @p filtered set.

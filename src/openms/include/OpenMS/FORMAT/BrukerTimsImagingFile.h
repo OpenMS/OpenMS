@@ -46,7 +46,7 @@ namespace OpenMS
     Coordinates: each spectrum carries the @c XIndexPos, @c YIndexPos and
     @c ZIndexPos of its @c MaldiFrameInfo row as the MetaValues
     @p coordinate_x, @p coordinate_y and @p coordinate_z, as the file states
-    them (not normalized). Without a @c ZIndexPos column @p coordinate_z is 1.
+    them (not normalized). Without a @c ZIndexPos column @p coordinate_z is 0.
     A spectrum whose frame has no @c MaldiFrameInfo row gets no coordinate
     keys and no pixel. The key names are defined in MSImagingKeys.h.
 
@@ -71,7 +71,7 @@ namespace OpenMS
       Int frame_id = 0; ///< Bruker frame ID (1-based in .tdf).
       Int x = 0;        ///< Raw XIndexPos as stored in MaldiFrameInfo.
       Int y = 0;        ///< Raw YIndexPos as stored in MaldiFrameInfo.
-      Int z = 1;        ///< Raw ZIndexPos as stored in MaldiFrameInfo; 1 if the table has no such column.
+      Int z = 0;        ///< Raw ZIndexPos as stored in MaldiFrameInfo; 0 if the table has no such column.
     };
 
     /// Processing and export configuration.
@@ -157,7 +157,7 @@ namespace OpenMS
     /**
       @brief Reads @c MaldiFrameInfo and returns rows in @c Frame.Id order.
 
-      The @c ZIndexPos column is read if present; without it z is 1.
+      The @c ZIndexPos column is read if present; without it z is 0.
 
       @param[in] d_folder The path to the Bruker .d directory or '.d.zip' archive.
       @return Pixel rows sorted ascending by frame id.

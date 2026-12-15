@@ -177,6 +177,18 @@ START_SECTION((static MSImagingGeometry fromCoordinates(std::span<const Coordina
     TEST_EQUAL(g.find({0, 0}) == SpectrumIndex(0), true)
     TEST_EQUAL(g.getPixelOfSpectrum(SpectrumIndex(1)).has_value(), false)
   }
+  // the same in a raster above 2^24 cells with fewer than 1 pixel in 16 cells, where the lookup is a hash map
+  {
+    const vector<CoordinateRecord> records {rec(1, 1, 1, 0), rec(1, 1, 1, 1), rec(5000, 5000, 1, 2)};
+    const MSImagingGeometry g = MSImagingGeometry::fromCoordinates(records, BuildOptions {});
+    TEST_EQUAL(g.getRasterStamp() == (RasterStamp {5000, 5000, 1, 1, 1}), true)
+    TEST_EQUAL(g.getNumberOfPixels(), 2u)
+    TEST_EQUAL(g.find({0, 0}) == SpectrumIndex(0), true)
+    TEST_EQUAL(g.find({4999, 4999}) == SpectrumIndex(2), true)
+    TEST_EQUAL(g.getPixelOfSpectrum(SpectrumIndex(1)).has_value(), false)
+    TEST_EQUAL(g.toPixel(FileCoord {5000, 5000, 1}).value().x, 4999u)
+    TEST_EQUAL(g.toFile(PixelCoord {4999, 4999}).y, 5000)
+  }
   // a filtered record counts for the extent and gets no pixel
   {
     const vector<CoordinateRecord> records {rec(1, 1, 1, 0), rec(5, 3, 1, 1, true)};
@@ -201,6 +213,14 @@ START_SECTION((static MSImagingGeometry fromCoordinates(std::span<const Coordina
     TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromCoordinates(unsorted, BuildOptions {}))
     const vector<CoordinateRecord> repeated {rec(1, 1, 1, 0), rec(2, 1, 1, 0)};
     TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromCoordinates(repeated, BuildOptions {}))
+  }
+  // the largest Size is not a spectrum index, also for a filtered record
+  {
+    const Size reserved = numeric_limits<Size>::max();
+    const vector<CoordinateRecord> records {rec(1, 1, 1, 0), rec(2, 1, 1, reserved)};
+    TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromCoordinates(records, BuildOptions {}))
+    const vector<CoordinateRecord> filtered {rec(1, 1, 1, reserved, true)};
+    TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromCoordinates(filtered, BuildOptions {}))
   }
   // an extent of 2^32 is not representable as UInt
   {
@@ -268,6 +288,17 @@ START_SECTION((static MSImagingGeometry fromPixels(std::span<const Pixel> pixels
   TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(outside, PixelSize {}, PixelCoord {2, 2}))
   const vector<MSImagingGeometry::Pixel> one_spectrum {px(0, 0, 3), px(1, 0, 3)};
   TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(one_spectrum, PixelSize {}))
+  // the same rules in a raster above 2^24 cells with fewer than 1 pixel in 16 cells, where the lookup is a hash map
+  const vector<MSImagingGeometry::Pixel> sparse_duplicate {px(1, 1, 0), px(4999, 4999, 1), px(1, 1, 2)};
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, MSImagingGeometry::fromPixels(sparse_duplicate, PixelSize {}),
+                              "the value '1,1' was used but is not valid; Duplicate pixel coordinate")
+  const vector<MSImagingGeometry::Pixel> sparse_outside {px(0, 0, 0), px(5000, 0, 1)};
+  TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(sparse_outside, PixelSize {}, PixelCoord {5000, 5000}))
+  const vector<MSImagingGeometry::Pixel> sparse_one_spectrum {px(0, 0, 3), px(4999, 4999, 3)};
+  TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(sparse_one_spectrum, PixelSize {}))
+  // the largest Size is not a spectrum index
+  const vector<MSImagingGeometry::Pixel> reserved {px(0, 0, 0), px(1, 0, numeric_limits<Size>::max())};
+  TEST_EXCEPTION(Exception::InvalidValue, MSImagingGeometry::fromPixels(reserved, PixelSize {}))
 
   // the file coordinate of the last cell, origin + extent - 1, must be an Int
   const Int hi = numeric_limits<Int>::max();
@@ -316,6 +347,23 @@ START_SECTION((std::optional<SpectrumIndex> find(PixelCoord pixel) const noexcep
   TEST_EQUAL(g.find({1, 1}) == SpectrumIndex(1), true)
   TEST_EQUAL(g.find({1, 0}).has_value(), false) // empty cell
   TEST_EQUAL(g.find({5, 0}).has_value(), false) // outside the raster
+
+  // two pixels at the corners of a 5000 x 5000 raster: above 2^24 cells and fewer than 1 pixel in 16 cells, so the lookup is a
+  // hash map; it answers as the dense table does, also in a copy and after a move
+  const vector<MSImagingGeometry::Pixel> corners {px(4999, 4999, 0), px(0, 0, 1)};
+  const MSImagingGeometry sparse = MSImagingGeometry::fromPixels(corners, PixelSize {});
+  MSImagingGeometry copied(sparse);
+  const MSImagingGeometry moved(std::move(copied));
+  for (const MSImagingGeometry* s : {&sparse, &moved})
+  {
+    TEST_EQUAL(s->getRasterStamp() == (RasterStamp {5000, 5000, 1, 1, 1}), true)
+    TEST_EQUAL(s->find({4999, 4999}) == SpectrumIndex(0), true)
+    TEST_EQUAL(s->find({0, 0}) == SpectrumIndex(1), true)
+    TEST_EQUAL(s->find({1, 0}).has_value(), false)    // empty cell
+    TEST_EQUAL(s->find({0, 4999}).has_value(), false) // empty cell
+    TEST_EQUAL(s->find({5000, 0}).has_value(), false) // outside the raster
+    TEST_EQUAL(s->find({0, 5000}).has_value(), false) // outside the raster
+  }
 }
 END_SECTION
 

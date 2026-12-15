@@ -43,7 +43,11 @@ namespace OpenMS
     aux arrays without a supported binary data type.
 
     The @c .ibd path is derived from the @c .imzML path (same basename,
-    extension replaced with @c .ibd, case-insensitive).
+    extension replaced with @c .ibd, case-insensitive). An m/z or intensity array without
+    @c IMS:1000101 "external data" (in the array or in its referenceable parameter group) is
+    outside the imzML format: every load path, metadata only included, throws
+    @p Exception::ParseError for it, also when its @c binary element is empty, when it
+    carries @c .ibd offset and length, and when the options filter its spectrum.
 
     Parsing reuses @p MzMLHandler via @p Internal::ImzMLHandler, which
     decodes IMS-specific terms and reads peak data from the @c .ibd file.
@@ -143,12 +147,16 @@ namespace OpenMS
       MS-level, retention-time or precursor filter of the options rejects (see
       @p ImzMLSpectrumRules::isFiltered) comes without peaks and data arrays, with its other
       metadata and the MetaValue @p filtered_by_load_option, and owns no pixel; its
-      coordinate keys stay. The m/z, intensity and ion mobility ranges of the options are not
-      applied to peaks read from the @c .ibd; peaks stored inline in the XML are filtered by
-      the base mzML handler, by the m/z and intensity ranges only.
-      With a retention-time range, chromatogram peaks are not trimmed (the
-      range is switched off in the handler so that every spectrum is parsed), while the
-      streaming load still trims them.
+      coordinate keys stay. A spectrum userParam of that name in the file is ignored. The
+      m/z, intensity and ion mobility ranges of the options are not applied to the peaks,
+      which are read from the @c .ibd. With a retention-time range, chromatogram peaks are
+      not trimmed (the range is switched off in the handler so that every spectrum is
+      parsed), while the streaming load still trims them.
+
+      The peaks of every spectrum are sorted by m/z unless the options switch this off
+      (PeakFileOptions::setSortSpectraByMZ(false)); then they keep the file's order, and an
+      ion image of an unsorted spectrum has a wrong sum without an error unless it is sorted
+      first (MSSpectrum::sortByPosition()).
 
       Use @p MSImagingExperiment::getSpectrum(PixelCoord) to fetch spectra by pixel
       without re-reading the @c .ibd file.
@@ -157,8 +165,9 @@ namespace OpenMS
       @param[out] exp       Target imaging experiment (replaced on success).
 
       @throws Exception::FileNotFound if the @c .imzML or @c .ibd cannot be opened.
-      @throws Exception::ParseError   if the XML is malformed, or if a pixel coordinate is
-              above the largest 32-bit signed integer.
+      @throws Exception::ParseError   if the XML is malformed, if a pixel coordinate is
+              above the largest 32-bit signed integer, or if an m/z or intensity array lacks
+              @c IMS:1000101 "external data".
     */
     void load(const std::string& filename, MSImagingExperiment& exp);
 
@@ -173,8 +182,9 @@ namespace OpenMS
       @param[in] consumer Receiver for spectra and experimental settings.
 
       @throws Exception::FileNotFound if the @c .imzML or @c .ibd cannot be opened.
-      @throws Exception::ParseError   if the XML is malformed, or if a pixel coordinate is
-              above the largest 32-bit signed integer.
+      @throws Exception::ParseError   if the XML is malformed, if a pixel coordinate is
+              above the largest 32-bit signed integer, or if an m/z or intensity array lacks
+              @c IMS:1000101 "external data".
     */
     void load(const std::string& filename, Interfaces::IMSDataConsumer& consumer);
 
@@ -203,8 +213,9 @@ namespace OpenMS
                            If false, filtered spectra are left out.
 
       @throws Exception::FileNotFound if the @c .imzML or @c .ibd cannot be opened.
-      @throws Exception::ParseError   if the XML is malformed, or if a pixel coordinate is
-              above the largest 32-bit signed integer.
+      @throws Exception::ParseError   if the XML is malformed, if a pixel coordinate is
+              above the largest 32-bit signed integer, or if an m/z or intensity array lacks
+              @c IMS:1000101 "external data".
     */
     void loadSpectraIndex(const std::string& filename,
                           ImzMLMeta& meta,
@@ -241,7 +252,8 @@ namespace OpenMS
       file: a load takes @p imzml:max_count_z from the largest @p position z. Dataset imaging metadata
       (@p imzml:scan_pattern, @p imzml:polarity, grid dimensions, etc.) and per-spectrum RT/MS level are
       written when present. @p PeakFileOptions control binary precision and
-      optional spectrum/peak filtering during export.
+      optional spectrum/peak filtering during export. A spectrum that carries
+      @p filtered_by_load_option (a spectrum that a load option emptied) is not written.
 
       Spectra sharing a pixel coordinate are written out as-is with a warning, matching
       what @p load accepts for the same dataset.
@@ -249,7 +261,7 @@ namespace OpenMS
       @param[in] filename Path to the output @c .imzML file.
       @param[in] exp      Experiment with spectra and optional imzML MetaValues.
 
-      @throws Exception::MissingInformation if @p exp has no spectra or lacks coordinate_x/y.
+      @throws Exception::MissingInformation if no spectrum is left to write or a spectrum lacks coordinate_x/y.
       @throws Exception::InvalidValue if pixel coordinates are invalid, e.g. a coordinate below 1
               (raw Bruker @c XIndexPos and @c YIndexPos that start at 0).
       @throws Exception::ConversionError if a coordinate_x/y/z MetaValue is not of integer type,
@@ -267,14 +279,15 @@ namespace OpenMS
       Unlike the @p MSExperiment overload, this does not require @p coordinate_x/y MetaValues on
       the spectra that own a pixel: each spectrum that owns a pixel gets
       @p geometry.toFile(pixel) as its coordinates. Other spectra keep their coordinate keys.
-      Spectra that carry @p filtered_by_load_option are not written. imzML coordinates start
-      at 1: if the smallest coordinate of an axis over all written spectra is below 1, every
-      coordinate of that axis is shifted by the same amount so that the smallest becomes 1
-      (a written spectrum with coordinate_x/y and without coordinate_z has z = 1, as in the
-      @p MSExperiment overload).
+      Spectra that carry @p filtered_by_load_option are not written, as in the @p MSExperiment
+      overload. imzML coordinates start at 1: if the smallest coordinate of an axis over all
+      written spectra is below 1, every coordinate of that axis is shifted by the same amount
+      so that the smallest becomes 1 (a written spectrum with coordinate_x/y and without
+      coordinate_z has z = 1, as in the @p MSExperiment overload).
       So a file whose coordinates all start at 1 or above is written back unchanged, and data
       with a coordinate of 0 or below on an axis (e.g. raw Bruker @c XIndexPos and
-      @c YIndexPos that start at 0) is written shifted on that axis.
+      @c YIndexPos that start at 0, and z of a Bruker run without a @c ZIndexPos column,
+      which is 0) is written shifted on that axis.
       Dataset-level imzML metadata already present on
       the wrapped experiment (scan geometry, ...) is preserved; the imaging mode and the binary
       data types are chosen as in the @p MSExperiment overload;

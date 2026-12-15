@@ -15,6 +15,7 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
+#include <OpenMS/MATH/MathFunctions.h>
 
 #include <cmath>
 #include <limits>
@@ -234,6 +235,11 @@ START_SECTION((static PeakWindow PeakWindow::fromPpm(double mz, double tolerance
   TEST_REAL_SIMILAR(im.mz_hi, 500.0)
   TEST_REAL_SIMILAR(im.im_lo, 0.8)
   TEST_REAL_SIMILAR(im.im_hi, 0.9)
+  // the half width is Math::ppmToMass(); for this input, both bounds differ by one ulp from those of mz * tolerance_ppm * 1e-6
+  const double mz = 713.1951603957988;
+  const PeakWindow exact = PeakWindow::fromPpm(mz, 50.0);
+  TEST_EQUAL(exact.mz_lo == mz - Math::ppmToMass(50.0, mz), true)
+  TEST_EQUAL(exact.mz_hi == mz + Math::ppmToMass(50.0, mz), true)
 
   TEST_EXCEPTION(Exception::InvalidValue, PeakWindow::fromPpm(-1.0, 10.0))
   TEST_EXCEPTION(Exception::InvalidValue, PeakWindow::fromPpm(500.0, -1.0))

@@ -858,6 +858,10 @@ A closed window on the m/z axis and on the ion-mobility axis.
 The mobility range is unbounded by default, which selects every peak, with or
 without mobility data. A bounded mobility range selects the peaks whose mobility
 value lies inside it, in the unit of the spectrum's mobility array.
+
+Two windows that share a bound both contain a peak at exactly that value; to split
+a range without counting such a peak twice, start the second window at the next
+representable value above the first window's upper bound (math.nextafter).
 )doc")
     .def(
       "__init__",
@@ -873,7 +877,7 @@ value lies inside it, in the unit of the spectrum's mobility array.
     .def_rw("im_hi", &OpenMS::PeakWindow::im_hi, "Upper ion-mobility bound (inclusive); inf by default.")
     .def_static("fromPpm", &OpenMS::PeakWindow::fromPpm, "mz"_a, "tolerance_ppm"_a, "im_lo"_a = -std::numeric_limits<double>::infinity(),
                 "im_hi"_a = std::numeric_limits<double>::infinity(),
-                "Returns the window [mz - dm, mz + dm] with dm = mz * tolerance_ppm * 1e-6, and the mobility range [im_lo, im_hi]. "
+                "Returns the window [mz - dm, mz + dm] with dm = (tolerance_ppm / 1e6) * mz, and the mobility range [im_lo, im_hi]. "
                 "Raises RuntimeError if mz or tolerance_ppm is negative or not finite.");
 
   nb::enum_<OpenMS::SpectrumContent>(m, "SpectrumContent", nb::is_flag(),
@@ -947,8 +951,9 @@ cells. Build an image from your own data with IonImage.fromData().
         return isUIntCell(x, y) && self.hasPixel(static_cast<OpenMS::UInt>(x), static_cast<OpenMS::UInt>(y));
       },
       nb::kw_only(), "x"_a, "y"_a,
-      "True if the cell (x, y) was acquired; False for a cell that was not acquired and for a position outside the image, also "
-      "for a negative coordinate. x and y are keyword-only.")
+      "True if the mask entry of (x, y) is true: for an image from extractIonImage() or extractIonImages(), the cell has a pixel "
+      "and, for an extraction with a region, lies inside the region; for an image from fromData(), the mask entry passed in. "
+      "False for a position outside the image, also for a negative coordinate. x and y are keyword-only.")
     .def(
       "getIntensity",
       [](const OpenMS::IonImage& self, int64_t x, int64_t y) {
@@ -1453,14 +1458,23 @@ iteration yields copies in spectrum order. A position is given as [y, x] in
 square brackets (array order, as for an ion image) and as the keyword-only
 arguments x= and y= in calls: exp[y, x] equals exp.getSpectrum(x=x, y=y) and is
 None where nothing was acquired. A spectrum without a pixel is still spectrum i.
+
+Ion images need every spectrum sorted by m/z; an unsorted spectrum gives wrong
+sums without an error. exp[i] = s and setSpectrum store a sorted copy; the
+constructors, setMSExperiment, fromExperiment and edits through experiment_view()
+or spectrum_view() keep the peak order they are given: sort each spectrum with
+MSSpectrum.sortByPosition() first.
 )doc")
     .def(nb::init<>())
     .def(nb::init<OpenMS::MSExperiment>(), "exp"_a,
          "Wraps an MSExperiment. The geometry is built from the spectra's coordinate keys (coordinate_x, coordinate_y, "
          "coordinate_z) and the pixel size from the meta values imzml:pixel_size_x, imzml:pixel_size_y and imzml:pixel_size_unit; "
-         "an experiment without coordinate keys has an empty 0 x 0 geometry.")
+         "an experiment without coordinate keys has an empty 0 x 0 geometry. The peaks keep their order; unsorted spectra give "
+         "wrong sums without an error (see the class description). exp.sortSpectra(True) sorts them and also orders the spectra by "
+         "retention time, before the geometry is built from their keys.")
     .def(nb::init<OpenMS::MSExperiment, OpenMS::MSImagingGeometry>(), "exp"_a, "geometry"_a,
-         "Spectra and their geometry together. Raises RuntimeError if a spectrum index of the geometry is not below the number of spectra.")
+         "Spectra and their geometry together. Raises RuntimeError if a spectrum index of the geometry is not below the number of spectra. "
+         "The peaks keep their order; unsorted spectra give wrong sums without an error (see the class description).")
     .def(nb::init<const OpenMS::MSImagingExperiment&>())
     .def("__copy__", [](const OpenMS::MSImagingExperiment& self) { return OpenMS::MSImagingExperiment(self); })
     .def(
@@ -1470,7 +1484,8 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
       "Returns a copy of the owned MSExperiment")
     .def("setMSExperiment", &OpenMS::MSImagingExperiment::setMSExperiment, "exp"_a,
          "Replaces the owned MSExperiment and keeps the geometry. Raises RuntimeError if a spectrum index of the geometry is not "
-         "below the number of spectra of exp; the experiment is unchanged then.")
+         "below the number of spectra of exp; the experiment is unchanged then. The peaks keep their order; unsorted spectra give "
+         "wrong sums without an error (see the class description).")
     .def("setGeometry", &OpenMS::MSImagingExperiment::setGeometry, "geom"_a,
          "Replaces the geometry. Raises RuntimeError if a spectrum index of geom is not below the number of spectra; the experiment "
          "is unchanged then. Geometry objects and pixel arrays taken before keep referring to the old geometry.")
@@ -1483,7 +1498,9 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
       "pixel) and ion images are wrong until validate() passes. Removing or inserting spectra before others shifts the pairing as a "
       "reorder does, and removing spectra can leave a geometry index at or above the number of spectra (appending spectra does "
       "neither). "
-      "validate() checks both; it detects a reorder only for spectra that carry a coordinate record.")
+      "validate() checks both; it detects a reorder only for spectra that carry a coordinate record. Spectra edited through it must "
+      "stay sorted by m/z (MSSpectrum.sortByPosition()): ion images of an unsorted spectrum have wrong sums without an error, and "
+      "validate() does not check the order.")
     .def("__iter__", [](nb::object self) -> pyopenms_iter::IndexValueIterator<OpenMS::MSImagingExperiment> {
         return pyopenms_iter::make_index_value_iterator<OpenMS::MSImagingExperiment>(self);
       }, "Iterates over copies of the spectra in spectrum order. The iterator keeps the experiment alive.")
@@ -1513,7 +1530,10 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
       "coordinates are written onto the new spectrum. Raises IndexError for an index out of range (also for a negative index, "
       "which is not counted from the end) or a pixel outside the raster (also for a negative coordinate), ValueError for a pixel "
       "where nothing was acquired, TypeError for a PixelCoord named tuple, and RuntimeError if the pixel's spectrum index is not "
-      "below the number of spectra (after spectra were removed through experiment_view()).")
+      "below the number of spectra (after spectra were removed through experiment_view()). The stored spectrum is a copy sorted by "
+      "m/z, its data arrays kept aligned: the spectrum passed in keeps its order, and a spectrum_view of the replaced spectrum shows "
+      "the new, sorted one. Raises RuntimeError for an unsorted spectrum with a data array of another length than its peaks; the "
+      "experiment is unchanged then.")
     .def(
       "__setitem__",
       [pixel_coord_type](OpenMS::MSImagingExperiment& self, const nb::tuple& pos, const OpenMS::MSSpectrum& spectrum) {
@@ -1532,7 +1552,8 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
       "setSpectrum(spectrum, *, x, y) replaces the spectrum at pixel (x, y); IndexError for a pixel outside the raster (also "
       "for a negative coordinate), ValueError for a pixel where nothing was acquired, RuntimeError if the pixel's spectrum index "
       "is not below the number of spectra. x and y are keyword-only.\n\n"
-      "Both write the pixel's file coordinates onto the new spectrum.")
+      "Both write the pixel's file coordinates onto the new spectrum and store a copy sorted by m/z, as exp[i] = spectrum does, "
+      "and raise RuntimeError for an unsorted spectrum with a data array of another length than its peaks.")
     .def(
       "setSpectrum",
       [](OpenMS::MSImagingExperiment& self, const OpenMS::MSSpectrum& spectrum, int64_t x, int64_t y) {
@@ -1551,7 +1572,8 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
       "view aliases this object's "
       "storage: edits through it are visible immediately, and it stays valid only until the spectrum list is resized or reordered "
       "(setMSExperiment and add/set/sort operations through experiment_view() invalidate it). The parent object is kept alive "
-      "automatically. For an owned, hazard-free copy use exp[i] or getSpectrum(x=, y=).")
+      "automatically. For an owned, hazard-free copy use exp[i] or getSpectrum(x=, y=). An edit through the view must leave the "
+      "spectrum sorted by m/z, as for experiment_view().")
     .def("spectrum_view", [](OpenMS::MSImagingExperiment& self, int64_t x, int64_t y) -> OpenMS::MSSpectrum* {
         const auto k = self.getGeometry().find(checkedCell(self.getGeometry(), x, y));
         if (! k) return nullptr;
@@ -1570,12 +1592,13 @@ None where nothing was acquired. A spectrum without a pixel is still spectrum i.
                 "indices and the geometry are kept.\n\n"
                 "fromExperiment(experiment, region): a copy of the spectra inside region. Spectrum i of the copy is entry i of "
                 "experiment.getSpectrumIndices(region); the geometry keeps the raster, so a region stamped on the source applies to the "
-                "copy. Raises RuntimeError for a region stamped for another raster.")
+                "copy. Raises RuntimeError for a region stamped for another raster. The peaks keep the order of the source; ion images "
+                "need them sorted by m/z (see the class description).")
     .def_static("fromExperiment",
                 nb::overload_cast<const OpenMS::IMSImagingExperiment&, const OpenMS::MSImagingRegion&>(&OpenMS::MSImagingExperiment::fromExperiment),
                 "experiment"_a, "region"_a)
     .def("extractIonImage", &OpenMS::MSImagingExperiment::extractIonImage, "mz"_a, "tolerance_ppm"_a,
-         "Returns the ion image of the window [mz - dm, mz + dm], dm = mz * tolerance_ppm * 1e-6, over the whole raster; the same as "
+         "Returns the ion image of the window [mz - dm, mz + dm], dm = (tolerance_ppm / 1e6) * mz, over the whole raster; the same as "
          "extractIonImage(exp, PeakWindow.fromPpm(mz, tolerance_ppm)). Raises RuntimeError for a negative or non-finite input.")
     .def("validate", &OpenMS::MSImagingExperiment::validate,
          "Checks that every spectrum index of the geometry is in range and that each pixel's file coordinate equals its spectrum's "
@@ -1633,7 +1656,10 @@ constructed with options, such as
 OnDiscMSImagingExperiment(ImzMLImagingReader(path, options)) or
 OnDiscMSImagingExperiment(BrukerTimsImagingReader(path, config)) (only in a
 build with opentims). The geometry is built once, when the experiment is
-constructed, from the file coordinates that the reader reports.
+constructed, from the file coordinates that the reader reports. Ion images need
+every spectrum sorted by m/z and give wrong sums without an error otherwise;
+ImzMLImagingReader sorts the spectra unless its options switch this off
+(setSortSpectraByMZ(False)); BrukerTimsImagingReader always sorts them.
 
 A container of spectra by spectrum index, as MSImagingExperiment is: len(exp) is
 the number of spectra, exp[i] is a copy of spectrum i read from disc, and
@@ -1724,7 +1750,8 @@ thread only.
         "False in the mask.\n\n"
         "extractIonImage(experiment, region, window): the same, reading only the region's spectra; the image keeps the full "
         "raster and is 0.0 and masked outside the region.\n\n"
-        "The spectra must be sorted by m/z. Raises RuntimeError for an invalid window, a region stamped for another raster, a window "
+        "The spectra must be sorted by m/z; an unsorted spectrum gives a wrong sum without an error. Raises RuntimeError for an "
+        "invalid window, a region stamped for another raster, a window "
         "that bounds the ion mobility when a spectrum has peaks but no mobility array or a mobility array of another length than its "
         "peaks, or a geometry index that is not below the number of spectra. Releases the interpreter lock for an "
         "OnDiscMSImagingExperiment.");
@@ -1747,7 +1774,8 @@ thread only.
     "Memory: 8 bytes per raster cell and window plus 1 byte per cell for the mask. When the stack would be larger than 4 GiB "
     "(2**32 bytes), the call emits a ResourceWarning before it allocates the stack. Python hides ResourceWarning by default: "
     "show it with warnings.simplefilter(\"default\", ResourceWarning) or python -W default::ResourceWarning, or turn it into an "
-    "exception that stops the call with warnings.simplefilter(\"error\", ResourceWarning). The spectra must be sorted by m/z. "
+    "exception that stops the call with warnings.simplefilter(\"error\", ResourceWarning). The spectra must be sorted by m/z; an "
+    "unsorted spectrum gives a wrong sum without an error. "
     "Raises RuntimeError for an invalid window, a region stamped for another raster, a window "
     "that bounds the ion mobility when a spectrum has peaks but no mobility array or a mobility array of another length than its "
     "peaks, or a geometry index that is not below the number of spectra. Releases the interpreter lock for an "

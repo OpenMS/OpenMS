@@ -85,17 +85,18 @@ START_SECTION(static std::vector<MaldiPixel> readMaldiFrameInfo(const String& d_
   TEST_EQUAL(rows[3].frame_id, 13)
   TEST_EQUAL(rows[3].x, 11)
   TEST_EQUAL(rows[3].y, 6)
+  TEST_EQUAL(rows[0].z, 0) // the table has no ZIndexPos column
 
-  // ZIndexPos column is present: z is the value of the column (0 here), not the default 1.
+  // ZIndexPos column is present: z is the value of the column (2 here), not the default 0.
   const std::string d_with_z = createFakeD(tmp.getPath(), "withz", "Imaging",
-                                       {{1, 3, 4, 0}, {2, 3, 5, 0}}, /*with_z_column=*/true);
+                                       {{1, 3, 4, 2}, {2, 3, 5, 2}}, /*with_z_column=*/true);
   auto rows_z = BrukerTimsImagingFile::readMaldiFrameInfo(d_with_z);
   TEST_EQUAL(rows_z.size(), 2)
   TEST_EQUAL(rows_z[0].x, 3)
   TEST_EQUAL(rows_z[0].y, 4)
   TEST_EQUAL(rows_z[1].y, 5)
-  TEST_EQUAL(rows_z[0].z, 0)
-  TEST_EQUAL(rows_z[1].z, 0)
+  TEST_EQUAL(rows_z[0].z, 2)
+  TEST_EQUAL(rows_z[1].z, 2)
 
   // Empty MaldiFrameInfo -> ParseError
   const std::string d_empty = createFakeD(tmp.getPath(), "empty", "Imaging", {});
@@ -213,9 +214,11 @@ START_SECTION(void load(const String& path, MSImagingExperiment& exp))
 
   // Every spectrum carries the coordinates of its MaldiFrameInfo row as the file states them (not shifted to zero) as
   // coordinate_x/y/z, and the time of its frame (see addTsfFrames()) as scan_start_time. The table has no ZIndexPos
-  // column, so z is 1
+  // column, so z is 0, and the geometry maps plane 0
   const std::map<std::string, std::tuple<int, int, int, double>> expected = {
-    {"frame=1", {12, 11, 1, 1.5}}, {"frame=2", {13, 11, 1, 2.5}}, {"frame=3", {12, 12, 1, 3.5}}};
+    {"frame=1", {12, 11, 0, 1.5}}, {"frame=2", {13, 11, 0, 2.5}}, {"frame=3", {12, 12, 0, 3.5}}};
+  TEST_TRUE(exp.getGeometry().getRasterStamp() == (RasterStamp{2, 2, 12, 11, 0}))
+  TEST_EQUAL(exp.getGeometry().toFile(PixelCoord{1, 0}).z, 0)
   for (const MSSpectrum& spec : exp.getMSExperiment())
   {
     const auto row = expected.find(spec.getNativeID());
@@ -582,7 +585,7 @@ START_SECTION([EXTRA] load: a MaldiFrameInfo row without a frame is left out wit
   OPENMS_LOG_WARN.remove(warnings);
   TEST_TRUE(warnings.str().find("left out 1 MaldiFrameInfo row") != std::string::npos)
   TEST_EQUAL(exp.getMSExperiment().getNrSpectra(), 2)
-  TEST_TRUE(exp.getGeometry().getRasterStamp() == (RasterStamp{2, 1, 0, 0, 1}))
+  TEST_TRUE(exp.getGeometry().getRasterStamp() == (RasterStamp{2, 1, 0, 0, 0}))
   TEST_EQUAL(exp.getGeometry().getPixels().size(), 2)
 
   // loading into an experiment that already holds more spectra
@@ -598,12 +601,13 @@ START_SECTION([EXTRA] load: a MaldiFrameInfo row without a frame is left out wit
 }
 END_SECTION
 
-START_SECTION([EXTRA] an experiment with ZIndexPos 0 or above 1 is stored to imzML and loads back with all its pixels)
+START_SECTION([EXTRA] an experiment with ZIndexPos 0 or above 1 or without ZIndexPos is stored to imzML and loads back with all its pixels)
 {
-  for (const int z : {0, 3})
+  // without the column z is 0; the store shifts it to 1
+  for (const auto& [z, with_z] : std::vector<std::pair<int, bool>>{{0, true}, {3, true}, {0, false}})
   {
-    const std::string d = createFakeD(tmp.getPath(), "tsf_z" + StringUtils::toStr(z), "Imaging",
-                                      {{1, 0, 0, z}, {2, 1, 0, z}, {3, 0, 1, z}}, true, "20", "analysis.tsf");
+    const std::string d = createFakeD(tmp.getPath(), "tsf_z" + StringUtils::toStr(z) + (with_z ? "" : "_no_column"), "Imaging",
+                                      {{1, 0, 0, z}, {2, 1, 0, z}, {3, 0, 1, z}}, with_z, "20", "analysis.tsf");
     addTsfFrames(d, 3);
     MSImagingExperiment exp;
     BrukerTimsImagingFile().load(d, exp);
@@ -618,6 +622,13 @@ START_SECTION([EXTRA] an experiment with ZIndexPos 0 or above 1 is stored to imz
     TEST_EQUAL(reloaded.getMSExperiment().getNrSpectra(), 3)
     TEST_EQUAL(reloaded.getGeometry().getPixels().size(), 3)
     TEST_EQUAL(reloaded.getGeometry().getRasterStamp().z, z < 1 ? 1 : z)
+    for (const MSSpectrum& s : reloaded.getMSExperiment()) TEST_EQUAL(static_cast<Int>(s.getMetaValue("coordinate_z")), z < 1 ? 1 : z)
+    for (Size i = 0; i < 3; ++i)
+    {
+      const MSImagingGeometry::Pixel& a = exp.getGeometry().getPixels()[i];
+      const MSImagingGeometry::Pixel& b = reloaded.getGeometry().getPixels()[i];
+      TEST_TRUE(a.x == b.x && a.y == b.y && a.spectrum_index == b.spectrum_index)
+    }
     std::filesystem::remove(imzml.substr(0, imzml.size() - 6) + ".ibd");
   }
 }

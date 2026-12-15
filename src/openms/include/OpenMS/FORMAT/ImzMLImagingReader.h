@@ -34,7 +34,10 @@ namespace OpenMS
       (stable-index rule): it is returned without peaks and data arrays, with all of its stored
       metadata and the meta value @c filtered_by_load_option, and is never read from the @c .ibd.
       Its coordinate record has @p filtered set.
-    - With getSortSpectraByMZ() a decoded spectrum is sorted by m/z if it is not sorted.
+    - With getSortSpectraByMZ() a decoded spectrum is sorted by m/z if it is not sorted. Without it
+      (PeakFileOptions::setSortSpectraByMZ(false)) the peaks keep the file's order; ion images and
+      window sums need every spectrum sorted by m/z and give wrong sums without an error otherwise
+      (see MSImagingExperiment).
     - With getMetadataOnly(), or without getFillData(), every spectrum is returned with its stored
       metadata and empty arrays, and nothing is read from the @c .ibd.
     - The m/z, intensity and ion mobility ranges are not applied.
@@ -50,6 +53,8 @@ namespace OpenMS
     type of the file (MSSpectrum::getIMPeakType()): the type describes the file, not the delivered arrays.
 
     Compressed external arrays are not supported: a read of such a spectrum throws Exception::ParseError.
+    An m/z or intensity array without @c IMS:1000101 "external data" is outside the imzML format: construction
+    throws Exception::ParseError for it under every option (see ImzMLFile).
   */
   class OPENMS_DLLAPI ImzMLImagingReader final : public IMSImagingReader
   {
@@ -63,7 +68,8 @@ namespace OpenMS
       @param[in] options  Options of the load (see class description).
       @param[in] ibd_path Path to the @c .ibd; inferred from @p path when empty.
       @throws Exception::FileNotFound if the @c .imzML or the @c .ibd cannot be opened.
-      @throws Exception::ParseError if the XML is malformed or a pixel coordinate is above the range of Int.
+      @throws Exception::ParseError if the XML is malformed, if a pixel coordinate is above the range of Int, or if
+              an m/z or intensity array lacks @c IMS:1000101 "external data".
     */
     explicit ImzMLImagingReader(const std::string& path, const PeakFileOptions& options = PeakFileOptions(), const std::string& ibd_path = "");
 

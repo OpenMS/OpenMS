@@ -10,6 +10,7 @@ import copy
 import gc
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import warnings
@@ -96,6 +97,24 @@ def _non_square(make=_in_memory):
 
 def _in_memory_class(exp):
     return isinstance(exp, pyopenms.MSImagingExperiment)
+
+
+def test_far_apart_pixels_open_and_are_found():
+    # a 5000 x 5000 raster with two pixels: more than 2**24 cells and fewer than 1 pixel in 16 cells, so the geometry
+    # uses its hash map lookup; every geometry and pixel accessor answers as with the dense table
+    exp = _experiment([(1, 1), (5000, 5000)])
+    for geom in (exp.getGeometry(), pyopenms.MSImagingGeometry.fromPixels([0, 4999], [0, 4999], [0, 1])):
+        assert (geom.getWidth(), geom.getHeight(), len(geom)) == (5000, 5000, 2)
+        assert geom.find(x=4999, y=4999) == 1
+        assert geom.find(x=1, y=0) is None
+        assert geom.find(x=5000, y=0) is None
+        assert geom.getPixelOfSpectrum(1) == (4999, 4999)
+        assert geom.toPixel(x=5000, y=5000, z=1) == (4999, 4999)
+        assert geom.toFile(x=4999, y=4999) == (5000, 5000, 1)
+        assert geom.pixels_struct()["x"].tolist() == [0, 4999]
+        assert exp.getSpectrumIndices(geom.makeRegion([1])) == [1]
+    assert exp.getSpectrum(x=4999, y=4999).getRT() == 1.0
+    assert exp.getSpectrum(x=1, y=0) is None
 
 
 def test_container_goes_by_spectrum_index_when_spectra_own_no_pixel():
@@ -266,6 +285,46 @@ def test_write_back_inside_a_loop_changes_every_spectrum():
         s.setRT(-1.0)
         exp[i] = s
     assert {s.getRT() for s in exp} == {-1.0}
+
+
+def test_assigned_spectrum_is_stored_sorted():
+    # m/z 300, 100, 200 with intensities 1, 5, 7: on the unsorted peaks the window around 100 sums 6
+    exp = _non_square()
+    s = pyopenms.MSSpectrum()
+    s.set_peaks(([300.0, 100.0, 200.0], [1.0, 5.0, 7.0]))
+    exp[0] = s
+    assert list(exp[0].get_peaks()[0]) == [100.0, 200.0, 300.0]
+    assert list(s.get_peaks()[0]) == [300.0, 100.0, 200.0]  # the caller's spectrum keeps its order
+    assert pyopenms.extractIonImage(exp, pyopenms.PeakWindow(99.9, 100.1)).data_view()[0, 0] == 5.0
+
+
+def test_windows_that_bound_the_ion_mobility():
+    # m/z 100, 100, 200 with intensities 1, 2, 4 and mobility 0.8, 1.2, 1.0
+    s = pyopenms.MSSpectrum()
+    s.set_peaks(([100.0, 100.0, 200.0], [1.0, 2.0, 4.0]), ion_mobility=np.array([0.8, 1.2, 1.0]),
+                ion_mobility_unit=pyopenms.DriftTimeUnit.VSSC)
+    for key in ("coordinate_x", "coordinate_y", "coordinate_z"):
+        s.setMetaValue(key, 1)
+    one = pyopenms.MSExperiment()
+    one.addSpectrum(s)
+    exp = pyopenms.MSImagingExperiment(one)
+    windows = [pyopenms.PeakWindow(99.0, 101.0), pyopenms.PeakWindow(99.0, 101.0, 0.7, 0.9),
+               pyopenms.PeakWindow.fromPpm(100.0, 10.0, im_lo=1.0)]
+    assert list(pyopenms.extractIonImages(exp, windows).data_view()[:, 0, 0]) == [3.0, 1.0, 2.0]
+    assert [pyopenms.extractIonImage(exp, w).data_view()[0, 0] for w in windows] == [3.0, 1.0, 2.0]
+
+
+def test_validate_finds_spectra_that_left_their_pixels():
+    exp = _non_square()
+    exp.validate()
+    pyopenms.validate(exp)
+    view = exp.experiment_view()
+    first, second = view[0], view[1]
+    view[0], view[1] = second, first  # spectra 0 and 1 swap, the geometry does not
+    with pytest.raises(RuntimeError):
+        exp.validate()
+    with pytest.raises(RuntimeError):
+        pyopenms.validate(exp)
 
 
 def test_iterators_keep_their_experiment_alive(make):
@@ -546,7 +605,8 @@ def test_large_results_warn_before_allocating(make):
     s.set_peaks((np.arange(2**20, dtype=float), np.ones(2**20)))
     big_exp = make([s])
     if resource is not None:
-        peak_rss_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        rss_unit = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
+        peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     with warnings.catch_warnings():
         warnings.simplefilter("error", ResourceWarning)
         with pytest.raises(ResourceWarning, match="larger than 4 GiB"):
@@ -555,7 +615,7 @@ def test_large_results_warn_before_allocating(make):
             big_exp.get_peaks([0] * 360)
     # the 4.3 GB stack and the 4.5 GB peaks were not allocated
     if resource is not None:
-        assert resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - peak_rss_kib < 1024 * 1024
+        assert (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - peak_rss) * rss_unit < 2**30
 
     # a small result does not warn
     with warnings.catch_warnings(record=True) as caught:
@@ -563,6 +623,42 @@ def test_large_results_warn_before_allocating(make):
         big_exp.get_peaks([0])
         pyopenms.extractIonImages(exp, windows[:2])
     assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
+
+
+_FOREIGN_REGION_UNDER_LIMIT = """
+import resource
+import pyopenms
+ms = pyopenms.MSExperiment()
+s = pyopenms.MSSpectrum()
+s.set_peaks(([100.0], [1.0]))
+ms.addSpectrum(s)
+exp = pyopenms.MSImagingExperiment(ms, pyopenms.MSImagingGeometry.fromPixels([0], [0], [0], width=4096, height=4096))
+stamp = pyopenms.MSImagingGeometry.fromPixels([0], [0], [0], width=1, height=1).getRasterStamp()
+region = pyopenms.MSImagingRegion.rectangle(0, "r", min_x=0, min_y=0, max_x=0, max_y=0, stamp=stamp)
+window = pyopenms.PeakWindow(99.0, 101.0)
+with open("/proc/self/statm") as f:
+    used = int(f.read().split()[0]) * resource.getpagesize()
+# 64 MiB more address space; one image of the 4096 x 4096 raster needs 151 MB, the stack of 8 windows 1.1 GB
+resource.setrlimit(resource.RLIMIT_AS, (used + 2**26, resource.getrlimit(resource.RLIMIT_AS)[1]))
+for call in (lambda: pyopenms.extractIonImage(exp, region, window), lambda: pyopenms.extractIonImages(exp, region, [window] * 8)):
+    try:
+        call()
+        print("no error")
+    except Exception as e:
+        print(type(e).__name__, e)
+"""
+
+
+@pytest.mark.skipif(resource is None or not os.path.exists("/proc/self/statm"), reason="needs resource and /proc/self/statm")
+def test_foreign_region_is_rejected_before_the_output_is_allocated():
+    # In a child process, so that the address-space limit cannot affect the other tests
+    env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+    out = subprocess.run([sys.executable, "-c", _FOREIGN_REGION_UNDER_LIMIT], env=env, capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0, out.stderr
+    lines = out.stdout.splitlines()
+    assert len(lines) == 2, out.stdout
+    for line in lines:
+        assert line.startswith("RuntimeError") and "made for another raster" in line, line
 
 
 def test_unaligned_arrays_give_the_same_results_as_aligned_ones():

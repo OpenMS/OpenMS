@@ -17,6 +17,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/IMAGING/IonImageExtraction.h>
 #include <OpenMS/IMAGING/MSImagingKeys.h>
+#include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <cmath>
@@ -50,6 +51,24 @@ MSImagingExperiment makeFixture()
   const vector<MSImagingGeometry::Pixel> pixels {{0, 0, SpectrumIndex(0)}, {1, 0, SpectrumIndex(1)}, {0, 1, SpectrumIndex(2)}};
   return MSImagingExperiment(std::move(exp), MSImagingGeometry::fromPixels(pixels, PixelSize {}, PixelCoord {2, 2}));
 }
+
+// the review's example: m/z 300, 100, 200 with intensities 1, 5, 7; the window around 100 sums 5 only if the peaks are sorted
+MSSpectrum makeUnsorted()
+{
+  return makeSpec({{300.0, 1.0}, {100.0, 5.0}, {200.0, 7.0}});
+}
+
+// the same with an ion mobility array 3, 1, 2 (1/K0), one value per peak
+MSSpectrum makeUnsortedIM()
+{
+  MSSpectrum s = makeUnsorted();
+  s.getFloatDataArrays().resize(1);
+  s.getFloatDataArrays()[0].assign({3.0f, 1.0f, 2.0f});
+  IMDataArrayUtils::setIMUnit(s.getFloatDataArrays()[0], DriftTimeUnit::VSSC);
+  return s;
+}
+
+const PeakWindow around_100 {99.9, 100.1};
 
 MSSpectrum withCoordinate(MSSpectrum s, Int x, Int y)
 {
@@ -431,6 +450,14 @@ START_SECTION((template <typename Fn> void transformSpectra(std::span<const Spec
   Size calls = 0;
   TEST_EXCEPTION(Exception::IndexOverflow, mie.transformSpectra(bad, [&calls](SpectrumIndex, MSSpectrum&) { ++calls; }))
   TEST_EQUAL(calls, 0u)
+
+  // a spectrum that fn leaves unsorted is stored sorted, with its ion mobility array aligned
+  const vector<SpectrumIndex> first {SpectrumIndex(0)};
+  mie.transformSpectra(first, [](SpectrumIndex, MSSpectrum& s) { s = makeUnsorted(); });
+  TEST_EQUAL(mie.getMSExperiment()[0].isSorted(), true)
+  TEST_REAL_SIMILAR(extractIonImage(mie, around_100).getIntensity(0, 0), 5.0)
+  mie.transformSpectra(first, [](SpectrumIndex, MSSpectrum& s) { s = makeUnsortedIM(); });
+  TEST_REAL_SIMILAR(mie.getMSExperiment()[0].getFloatDataArrays()[0][0], 1.0) // the value of m/z 100
 }
 END_SECTION
 
@@ -454,6 +481,13 @@ START_SECTION((void setSpectrum(PixelCoord pixel, MSSpectrum spectrum)))
   TEST_EXCEPTION(Exception::IndexOverflow, mie.setSpectrum(PixelCoord {2, 0}, MSSpectrum()))
   TEST_EXCEPTION(Exception::IndexOverflow, mie.setSpectrum(PixelCoord {0, 2}, MSSpectrum()))
   TEST_EXCEPTION(Exception::InvalidValue, mie.setSpectrum(PixelCoord {1, 0}, MSSpectrum())) // no pixel
+
+  // an unsorted spectrum is stored sorted, with its ion mobility array aligned
+  mie.setSpectrum(PixelCoord {0, 0}, makeUnsorted());
+  TEST_EQUAL(mie.getMSExperiment()[0].isSorted(), true)
+  TEST_REAL_SIMILAR(extractIonImage(mie, around_100).getIntensity(0, 0), 5.0)
+  mie.setSpectrum(PixelCoord {0, 0}, makeUnsortedIM());
+  TEST_REAL_SIMILAR(mie.getMSExperiment()[0].getFloatDataArrays()[0][0], 1.0) // the value of m/z 100
 }
 END_SECTION
 
@@ -467,6 +501,13 @@ START_SECTION((void setSpectrum(SpectrumIndex k, MSSpectrum spectrum)))
   TEST_EQUAL(static_cast<Int>(s.getMetaValue(MSImagingKeys::COORDINATE_Y)), 2)
 
   TEST_EXCEPTION(Exception::IndexOverflow, mie.setSpectrum(SpectrumIndex(3), MSSpectrum()))
+
+  // an unsorted spectrum is stored sorted, with its ion mobility array aligned
+  mie.setSpectrum(SpectrumIndex(0), makeUnsorted());
+  TEST_EQUAL(mie.getMSExperiment()[0].isSorted(), true)
+  TEST_REAL_SIMILAR(extractIonImage(mie, around_100).getIntensity(0, 0), 5.0)
+  mie.setSpectrum(SpectrumIndex(0), makeUnsortedIM());
+  TEST_REAL_SIMILAR(mie.getMSExperiment()[0].getFloatDataArrays()[0][0], 1.0) // the value of m/z 100
 }
 END_SECTION
 
