@@ -106,7 +106,8 @@ Runs and inference results share physical tables and row groups. The manifest re
 a row: `run_uuid` in `queries`, `matches` and `database_sequences`, and `inference_identifier` (unique within a
 dataset) in `inputs`, `proteins` and `groups`. Readers check every row against its slice, so
 `SELECT ... FROM 'x.idparquet/matches.parquet' WHERE run_uuid = '...'` needs no manifest lookup.
-Score columns follow the dataset schema; runs without scores leave them empty. Matches follow their
+Score columns follow the dataset schema; runs without scores leave them empty (null), and readers reject
+a score value in a row of such a run, also when a projection omits the scores. Matches follow their
 query, so readers stream a run without a query-to-match map.
 
 The manifest declares the score schema once for the bundle: `scores` lists the score definitions in

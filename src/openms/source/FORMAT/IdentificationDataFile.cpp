@@ -581,16 +581,33 @@ namespace
       for (Size i = 0; i < query_layout.size(); ++i)
         query_columns.push_back(query_layout.name(i));
     IO::TableReader queries(root, tables.at("queries"), querySchema(query_layout), io, query_columns);
-    IO::TableReader matches(root, tables.at("matches"), matchSchema(io.score_columns, match_layout), io,
-                            projectedMatchColumns(options.projection, io.score_columns, match_layout));
+    // The score columns are shared by the runs of the bundle. A run without score definitions must leave them
+    // null, so they are read for its rows also if the projection omits them, and checked batch by batch.
+    const bool scored = ! d.scores.empty();
+    auto match_columns = projectedMatchColumns(options.projection, io.score_columns, match_layout);
+    if (! scored) match_columns.insert(match_columns.end(), io.score_columns.begin(), io.score_columns.end());
+    IO::TableReader matches(root, tables.at("matches"), matchSchema(io.score_columns, match_layout), io, match_columns);
     const Size first_score = IO::MATCH_FIXED_COLUMNS + match_layout.size();
     if (queries.rows() != d.query_count || matches.rows() != d.match_count) invalid("Manifest and table row counts disagree");
     std::set<UInt64> query_ids, match_ids;
     IO::BoundMetadata query_metadata(QUERY_FIXED_COLUMNS - 1, &query_layout), match_metadata(IO::MATCH_FIXED_COLUMNS - 1, &match_layout);
-    bool has_match = matches.next();
     File::MatchRecord pending;
+    UInt64 checked_batch = 0;
+    const auto read = [&] {
+      if (! scored && matches.batch() != checked_batch)
+      {
+        checked_batch = matches.batch();
+        for (Size i = 0; i < io.score_columns.size(); ++i)
+        {
+          const auto& column = matches.column(first_score + i);
+          if (column.null_count() != column.length()) invalid("Score value in run " + d.identifier + ", which has no score definitions");
+        }
+      }
+      return readMatch(matches, match_metadata, dictionary, first_score, d.scores.size(), pending);
+    };
+    bool has_match = matches.next();
     Size pending_bytes = 0;
-    if (has_match) pending_bytes = readMatch(matches, match_metadata, dictionary, first_score, d.scores.size(), pending);
+    if (has_match) pending_bytes = read();
     UInt64 seen_queries = 0, seen_matches = 0;
     UInt32 prior_source = 0;
     File::QueryRecord q;
@@ -635,7 +652,7 @@ namespace
         consume(pending, pending_bytes);
         ++seen_matches;
         has_match = matches.next();
-        if (has_match) pending_bytes = readMatch(matches, match_metadata, dictionary, first_score, d.scores.size(), pending);
+        if (has_match) pending_bytes = read();
       }
       if (! found_selected) invalid("Selected match does not belong to its query");
       end(q);
@@ -654,17 +671,7 @@ namespace
     walkRun(
       root, j, scores, scan,
       [&](File::QueryRecord& q, Size) { run.importIdentification(run.getSourceId(q.source_id), ID::QueryId {q.query_id}, std::move(q.data)); },
-      [&](File::MatchRecord& m, Size) {
-        // Runs without score definitions (scoreless catalogs) leave the shared score columns null.
-        const Size declared = run.getScoreDefinitions().size();
-        if (m.scores.size() > declared)
-        {
-          if (std::any_of(m.scores.begin() + declared, m.scores.end(), [](const auto& value) { return value.has_value(); }))
-            invalid("Score value outside the run's declared score definitions");
-          m.scores.resize(declared);
-        }
-        run.importMatch(ID::QueryId {m.query_id}, ID::MatchId {m.match_id}, std::move(m.data), m.scores);
-      },
+      [&](File::MatchRecord& m, Size) { run.importMatch(ID::QueryId {m.query_id}, ID::MatchId {m.match_id}, std::move(m.data), m.scores); },
       [&](const File::QueryRecord& q) {
         if (q.selected_match_id) run.setSelectedMatch(ID::QueryId {q.query_id}, ID::MatchId {*q.selected_match_id});
       },
@@ -1356,6 +1363,10 @@ namespace
       const auto scores = readLayout(manifest, io_);
       stored_ = IO::matchSchema(io_.score_columns, *io_.match_metadata);
       columns_ = IO::projectedMatchColumns(options.projection, io_.score_columns, *io_.match_metadata);
+      // Runs without score definitions must leave the shared score columns null: they are read for such a run, as
+      // in walkRun(), checked and removed if not projected.
+      unscored_columns_ = columns_;
+      unscored_columns_.insert(unscored_columns_.end(), io_.score_columns.begin(), io_.score_columns.end());
       // The score schema of the dataset, as the manifest declares it once for the scored runs.
       Json definitions = Json::array();
       for (const auto& score : manifest.at("scores"))
@@ -1374,7 +1385,7 @@ namespace
       for (const auto* j : selectRuns(manifest, options.runs))
       {
         const auto d = descriptor(*j, scores);
-        Run run {j->at("tables").at("matches"), d.next_query_id, d.next_match_id, d.match_count, -1, {}, true};
+        Run run {j->at("tables").at("matches"), d.identifier, ! d.scores.empty(), d.next_query_id, d.next_match_id, d.match_count, -1, {}, true};
         if (d.primary_score) run.primary_column = projected->GetFieldIndex(io_.score_columns.at(*d.primary_score));
         if (metadata_column_ >= 0)
         {
@@ -1412,7 +1423,7 @@ namespace
         {
           if (! reader_)
           {
-            reader_ = std::make_unique<IO::TableReader>(root_, runs_[next_].matches, stored_, io_, columns_);
+            reader_ = std::make_unique<IO::TableReader>(root_, runs_[next_].matches, stored_, io_, runs_[next_].scored ? columns_ : unscored_columns_);
             if (reader_->rows() != runs_[next_].match_count) invalid("Manifest and table row counts disagree");
             rows_ = 0;
             match_ids_.clear();
@@ -1420,7 +1431,8 @@ namespace
           }
           if (reader_->nextBatch())
           {
-            *batch = convert_(*reader_->currentBatch(), runs_[next_]);
+            const auto& run = runs_[next_];
+            *batch = convert_(run.scored ? *reader_->currentBatch() : *withoutScores_(reader_->currentBatch(), run), run);
             return arrow::Status::OK();
           }
           if (rows_ != reader_->rows()) invalid("Manifest and table row counts disagree");
@@ -1455,6 +1467,9 @@ namespace
     {
       /// The slice of the run in matches.parquet
       Json matches;
+      std::string identifier;
+      /// Whether the run has score definitions
+      bool scored;
       UInt64 next_query_id, next_match_id, match_count;
       /// The primary score column in the stream, or -1
       int primary_column;
@@ -1495,6 +1510,19 @@ namespace
       columns.push_back(std::make_shared<arrow::DictionaryArray>(IO::keyType(), run_indices_->Slice(0, rows), uuids_));
       return arrow::RecordBatch::Make(schema_, rows, std::move(columns));
     }
+    /// A batch of a run without score definitions, whose score columns must be null, without those not projected.
+    std::shared_ptr<arrow::RecordBatch> withoutScores_(std::shared_ptr<arrow::RecordBatch> stored, const Run& run) const
+    {
+      for (const auto& name : io_.score_columns)
+      {
+        const int index = stored->schema()->GetFieldIndex(name);
+        if (index < 0) invalid("Unexpected projected match columns");
+        const auto& column = *stored->column(index);
+        if (column.null_count() != column.length()) invalid("Score value in run " + run.identifier + ", which has no score definitions");
+        if (std::find(columns_.begin(), columns_.end(), name) == columns_.end()) stored = IO::value(stored->RemoveColumn(index));
+      }
+      return stored;
+    }
     /// The metadata list column with the descriptor indices of the stream (the column itself if they are the same).
     std::shared_ptr<arrow::Array> mapDescriptors_(const arrow::Array& column, const Run& run) const
     {
@@ -1526,7 +1554,7 @@ namespace
     fs::path root_;
     bool validate_unique_ids_;
     IO::Options io_;
-    std::vector<std::string> columns_;
+    std::vector<std::string> columns_, unscored_columns_;
     /// The columns of matches.parquet, and those of the stream
     std::shared_ptr<arrow::Schema> stored_, schema_;
     std::vector<Run> runs_;

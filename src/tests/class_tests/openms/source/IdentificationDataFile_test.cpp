@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // $Maintainer: Timo Sachsenberg $
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/FORMAT/IdentificationDataArrow.h>
 #include <OpenMS/FORMAT/IdentificationDataFile.h>
 #include <OpenMS/METADATA/MetaInfoRegistry.h>
 #include <arrow/api.h>
@@ -1021,6 +1022,55 @@ START_SECTION((scoreless catalog runs share the score columns of scored runs))
     TEST_EQUAL(statistics.matches, 9)
     fs::remove_all(path);
   }
+
+  // A run without score definitions leaves the shared score columns null. Every reader rejects a bundle whose
+  // catalog row has a score value, also with a projection without scores.
+  std::string path, filtered;
+  NEW_TMP_FILE(path)
+  NEW_TMP_FILE(filtered)
+  Native::store(path, data);
+  {
+    auto source = arrow::io::ReadableFile::Open(path + "/matches.parquet").ValueOrDie();
+    auto table = parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie();
+    TEST_TRUE(source->Close().ok())
+    const int index = table->schema()->GetFieldIndex("score_hyperscore");
+    const auto scores = arrow::Concatenate(table->column(index)->chunks()).ValueOrDie();
+    const auto& values = static_cast<const arrow::DoubleArray&>(*scores);
+    arrow::DoubleBuilder builder;
+    for (int64_t row = 0; row < values.length(); ++row)
+      TEST_TRUE((row + 1 == values.length() ? builder.Append(1.0) : values.IsNull(row) ? builder.AppendNull() : builder.Append(values.Value(row))).ok())
+    TEST_TRUE(values.IsNull(values.length() - 1)) // the last row of catalog-after
+    std::shared_ptr<arrow::Array> tampered;
+    TEST_TRUE(builder.Finish(&tampered).ok())
+    table = table->SetColumn(index, table->schema()->field(index), std::make_shared<arrow::ChunkedArray>(tampered)).ValueOrDie();
+    auto sink = arrow::io::FileOutputStream::Open(path + "/matches.parquet").ValueOrDie();
+    TEST_TRUE(parquet::arrow::WriteTable(*table, arrow::default_memory_pool(), sink, table->num_rows(), parquet::default_writer_properties(),
+                                         parquet::ArrowWriterProperties::Builder().store_schema()->build())
+                .ok())
+    TEST_TRUE(sink->Close().ok())
+  }
+  Native::ScanOptions keys;
+  keys.projection.molecule = keys.projection.evidence = keys.projection.annotations = keys.projection.metadata = false;
+  keys.projection.all_scores = false;
+  ID loaded;
+  TEST_EXCEPTION(Exception::InvalidValue, Native::load(path, loaded))
+  TEST_EXCEPTION(Exception::InvalidValue, Native::loadRun(path, "catalog-after"))
+  TEST_EXCEPTION(Exception::InvalidValue, Native::scan(path, {}, {}, {}))
+  TEST_EXCEPTION(Exception::InvalidValue, Native::scan(path, keys, {}, {}))
+  TEST_EXCEPTION(Exception::InvalidValue, Native::filter(path, filtered, [](const auto&, const auto&) { return true; }, ID::InferencePolicy::DISCARD))
+  TEST_FALSE(fs::exists(filtered))
+  for (const auto& options : {Native::ScanOptions {}, keys})
+  {
+    const auto stream = IdentificationDataArrow::matchStream(path, options)->ToTable();
+    TEST_FALSE(stream.ok())
+    TEST_TRUE(stream.status().message().find("Score value in run catalog-after, which has no score definitions") != std::string::npos)
+  }
+  // The other runs are read as before.
+  TEST_EQUAL(Native::loadRun(path, "search").getNumberOfMatches(), 3)
+  keys.runs = {"catalog-before", "search"};
+  TEST_EQUAL(Native::scan(path, keys, {}, {}).matches, 6)
+  TEST_EQUAL(IdentificationDataArrow::matchStream(path, keys)->ToTable().ValueOrDie()->num_rows(), 6)
+  fs::remove_all(path);
 }
 END_SECTION
 
