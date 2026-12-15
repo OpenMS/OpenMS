@@ -68,7 +68,16 @@ public:
     std::vector<FeatureAssociation> associations;
   };
 
-  /// Import with exact observation mappings, including identifications with no hits.
+  /**
+    @brief Import with exact observation mappings, including identifications with no hits.
+
+    A run takes the score type of the first peptide identification of its legacy protein run; identifications of
+    other score types get runs of their own (written into that protein run by export). An identification without hits
+    whose score type is not empty and is that of no identification with hits of its protein run joins the run of that
+    protein run instead (a run of its own would declare a score that the one score schema of the data rejects); its
+    score type stays metadata of the identification ("identification:legacy_score_type",
+    "identification:legacy_higher_score_better"), which export restores while it has no matches.
+  */
   static ImportResult importLegacy(const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides);
   /// Convenience import without the optional legacy-order mapping.
   static IdentificationData fromLegacy(const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides);

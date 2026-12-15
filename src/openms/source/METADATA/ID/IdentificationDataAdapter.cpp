@@ -39,6 +39,10 @@ namespace
   /// without an inference result, if they are not those of the run's primary score (see settingsToLegacy()).
   const std::string LEGACY_PROTEIN_SCORE_TYPE = "identification:legacy_protein_score_type";
   const std::string LEGACY_PROTEIN_HIGHER_BETTER = "identification:legacy_protein_higher_score_better";
+  /// Metadata with the score type and direction ("true"/"false") of a legacy peptide identification without hits that
+  /// import put into a run of another score (see importLegacy())
+  const std::string LEGACY_SCORE_TYPE = "identification:legacy_score_type";
+  const std::string LEGACY_HIGHER_BETTER = "identification:legacy_higher_score_better";
 
   /// Add the database of a legacy search to @p run, if the search names one.
   void addLegacyDatabase(ID::Run& run, const SearchParameters& search)
@@ -594,21 +598,33 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
 
   // The runs follow the legacy protein runs, so export lists the protein runs in their original order. A run
   // takes the score of the first identification that refers to it; identifications with other scores get runs of their own.
-  std::map<std::string, const PeptideIdentification*> first_peptides;
+  // An identification without hits scores nothing: if its score type is not empty and no identification with hits of
+  // its protein run has it (e.g. a spectrum without identification for which a tool reported another score), a run of
+  // its own would declare a score that the one score schema of the data rejects. It joins the run of its protein run
+  // then, and keeps its score type as metadata, which export restores.
+  std::map<std::string, std::set<std::pair<std::string, bool>>> hit_scores;
   for (const auto& item : peptides)
-    first_peptides.try_emplace(item.getIdentifier(), &item);
+    if (! item.getHits().empty()) hit_scores[item.getIdentifier()].emplace(item.getScoreType(), item.isHigherScoreBetter());
+  const auto own_score = [&](const PeptideIdentification& item) {
+    if (! item.getHits().empty() || item.getScoreType().empty()) return true;
+    const auto found = hit_scores.find(item.getIdentifier());
+    return found == hit_scores.end() || found->second.contains({item.getScoreType(), item.isHigherScoreBetter()});
+  };
+  std::map<std::string, Contract> first_contracts;
+  for (const auto& item : peptides)
+    if (own_score(item)) first_contracts.try_emplace(item.getIdentifier(), Contract {item.getIdentifier(), item.getScoreType(), item.isHigherScoreBetter()});
   for (const auto& protein : proteins)
   {
     // Protein-only runs are legitimate and remain representable after an empty search.
-    const auto first = first_peptides.find(protein.getIdentifier());
-    if (first == first_peptides.end()) create_run({protein.getIdentifier(), "", true});
-    else create_run({protein.getIdentifier(), first->second->getScoreType(), first->second->isHigherScoreBetter()});
+    const auto first = first_contracts.find(protein.getIdentifier());
+    create_run(first == first_contracts.end() ? Contract {protein.getIdentifier(), "", true} : first->second);
   }
 
   for (Size index = 0; index < peptides.size(); ++index)
   {
     const auto& item = peptides[index];
-    auto& run = create_run({item.getIdentifier(), item.getScoreType(), item.isHigherScoreBetter()});
+    const bool own = own_score(item);
+    auto& run = create_run(own ? Contract {item.getIdentifier(), item.getScoreType(), item.isHigherScoreBetter()} : first_contracts.at(item.getIdentifier()));
     // Multiple files without an explicit index leave the file unknown. Neither basename
     // matching nor consensus map indices resolve this.
     const auto source = legacySource(run, file_counts.at(item.getIdentifier()), item);
@@ -619,6 +635,11 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
     if (file_counts.at(item.getIdentifier()) > 1) observation.removeMetaValue(Constants::UserParam::ID_MERGE_INDEX);
     observation.data_id = item.getSpectrumReference();
     dropRestoredMetaValue(observation, Constants::UserParam::SPECTRUM_REFERENCE, observation.data_id);
+    if (! own)
+    {
+      observation.setMetaValue(LEGACY_SCORE_TYPE, item.getScoreType());
+      observation.setMetaValue(LEGACY_HIGHER_BETTER, item.isHigherScoreBetter() ? "true" : "false");
+    }
     if (item.hasRT()) observation.rt = item.getRT();
     if (item.hasMZ()) observation.mz = item.getMZ();
     // Query IDs follow the legacy order across all runs, so export restores that order (see queryOrder()).
@@ -665,7 +686,7 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
     // the run's database sequences, the run needs no inference result. (A protein run without peptide
     // identifications keeps one.)
     const auto& scores = inference_scores[name];
-    if (first_peptides.contains(name) && input_runs[name].size() == 1 && ! scores.protein && ! scores.group && ! scores.input
+    if (first_contracts.contains(name) && input_runs[name].size() == 1 && ! scores.protein && ! scores.group && ! scores.input
         && representsLegacyProteins(result.data.getRun(input_runs[name].front()), original))
       continue;
     ID::InferenceResult inference;
@@ -968,6 +989,17 @@ IdentificationDataAdapter::LegacyResult IdentificationDataAdapter::toLegacy(cons
     {
       item.setScoreType(run.getScoreDefinition(*primary).name);
       item.setHigherScoreBetter(run.getScoreDefinition(*primary).higher_better);
+    }
+    // the score type of an identification without hits in a run of another score (see importLegacy())
+    if (item.metaValueExists(LEGACY_SCORE_TYPE))
+    {
+      if (query.getMatches().empty())
+      {
+        item.setScoreType(item.getMetaValue(LEGACY_SCORE_TYPE).toString());
+        item.setHigherScoreBetter(item.getMetaValue(LEGACY_HIGHER_BETTER).toString() != "false");
+      }
+      item.removeMetaValue(LEGACY_SCORE_TYPE);
+      item.removeMetaValue(LEGACY_HIGHER_BETTER);
     }
     if (query.rt) item.setRT(*query.rt);
     if (query.mz) item.setMZ(*query.mz);
