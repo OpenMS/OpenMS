@@ -1,0 +1,922 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TraML version="1.0.0" xmlns="http://psi.hupo.org/ms/traml" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://psi.hupo.org/ms/traml TraML1.0.0.xsd">
+  <cvList>
+    <cv id="MS" fullName="Proteomics Standards Initiative Mass Spectrometry Ontology" version="unknown" URI="http://psidev.cvs.sourceforge.net/*checkout*/psidev/psi/psi-ms/mzML/controlledVocabulary/psi-ms.obo"/>
+    <cv id="UO" fullName="Unit Ontology" version="unknown" URI="http://obo.cvs.sourceforge.net/obo/obo/ontology/phenotype/unit.obo"/>
+  </cvList>
+  <ProteinList>
+    <Protein id="O76013|KRT36_HUMAN">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="O76014|KRT37_HUMAN">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="O76015|KRT38_HUMAN">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="P02769|ALBU_BOVIN">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="Q14525|KT33B_HUMAN">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="Q14532|K1H2_HUMAN">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="Q15323|K1H1_HUMAN">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="Q92764|KRT35_HUMAN">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="tr|A9FUD7|A9FUD7_SORC5">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="tr|A9G0B6|A9G0B6_SORC5">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="P00761|TRYP_PIG">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="P02769|ALBU_BOVIN">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="tr|A9G8G1|A9G8G1_SORC5">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="tr|A9GID7|A9GID7_SORC5">
+      <Sequence></Sequence>
+    </Protein>
+    <Protein id="tr|A9GN44|A9GN44_SORC5">
+      <Sequence></Sequence>
+    </Protein>
+  </ProteinList>
+  <CompoundList>
+    <Peptide id="GAC(Carbamidomethyl)LLPK/2" sequence="GAC(Carbamidomethyl)LLPK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="GAC(Carbamidomethyl)LLPK/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1890.87902832031"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2189.04321289062"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="LAADDFR/2" sequence="LAADDFR">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="LAADDFR/2"/>
+      <ProteinRef ref="O76013|KRT36_HUMAN"/>
+      <ProteinRef ref="O76014|KRT37_HUMAN"/>
+      <ProteinRef ref="O76015|KRT38_HUMAN"/>
+      <ProteinRef ref="Q14525|KT33B_HUMAN"/>
+      <ProteinRef ref="Q14532|K1H2_HUMAN"/>
+      <ProteinRef ref="Q15323|K1H1_HUMAN"/>
+      <ProteinRef ref="Q92764|KRT35_HUMAN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1883.33984375"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2123.33984375"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="LC(Carbamidomethyl)VLHEK/2" sequence="LC(Carbamidomethyl)VLHEK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="LC(Carbamidomethyl)VLHEK/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1656.05004882812"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2090.11474609375"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="LC(Carbamidomethyl)VLHEK/3" sequence="LC(Carbamidomethyl)VLHEK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="3"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="LC(Carbamidomethyl)VLHEK/3"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1656.05004882812"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2090.11474609375"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="LVTDLTK/2" sequence="LVTDLTK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="LVTDLTK/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1813.40515136719"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2053.40515136719"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="YLYEIAR/2" sequence="YLYEIAR">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="YLYEIAR/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2201.49926757812"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2518.77709960938"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="AEFVEVTK/2" sequence="AEFVEVTK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="AEFVEVTK/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1895.59265136719"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2158.95886230469"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="AGAFSLPK/2" sequence="AGAFSLPK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="AGAFSLPK/2"/>
+      <ProteinRef ref="tr|A9G0B6|A9G0B6_SORC5"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1965.73901367188"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2205.73901367188"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="AGDLLFFK/2" sequence="AGDLLFFK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="AGDLLFFK/2"/>
+      <ProteinRef ref="tr|A9FUD7|A9FUD7_SORC5"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2035.63891601562"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2275.63891601562"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="DDSPDLPK/2" sequence="DDSPDLPK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="DDSPDLPK/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1618.03344726562"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1858.03344726562"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="DLGEEHFK/2" sequence="DLGEEHFK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="DLGEEHFK/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1720.79333496094"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2133.36364746094"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="DLGEEHFK/3" sequence="DLGEEHFK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="3"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="DLGEEHFK/3"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1720.79333496094"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2133.36364746094"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="LALDLVVR/3" sequence="LALDLVVR">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="3"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="LALDLVVR/3"/>
+      <ProteinRef ref="tr|A9GN44|A9GN44_SORC5"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1652.36950683594"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1892.36950683594"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="VATVSLPR/2" sequence="VATVSLPR">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="VATVSLPR/2"/>
+      <ProteinRef ref="P00761|TRYP_PIG"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1971.08642578125"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2211.08642578125"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="C(Carbamidomethyl)C(Carbamidomethyl)TESLVNR/2" sequence="C(Carbamidomethyl)C(Carbamidomethyl)TESLVNR">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="C(Carbamidomethyl)C(Carbamidomethyl)TESLVNR/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1630.91589355469"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1913.82604980469"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="SHC(Carbamidomethyl)IAEVEK/3" sequence="SHC(Carbamidomethyl)IAEVEK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="3"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="SHC(Carbamidomethyl)IAEVEK/3"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1434.4921875"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1674.4921875"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="EAC(Carbamidomethyl)FAVEGPK/2" sequence="EAC(Carbamidomethyl)FAVEGPK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="EAC(Carbamidomethyl)FAVEGPK/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1938.83471679688"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2218.17504882812"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/2" sequence="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1639.0947265625"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1924.53405761719"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/3" sequence="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="3"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/3"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1639.0947265625"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1924.53405761719"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="KSDDGGEVEK/2" sequence="KSDDGGEVEK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="KSDDGGEVEK/2"/>
+      <ProteinRef ref="tr|A9G8G1|A9G8G1_SORC5"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1534.26513671875"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1774.26513671875"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="LAMTLAEAER/3" sequence="LAMTLAEAER">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="3"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="LAMTLAEAER/3"/>
+      <ProteinRef ref="tr|A9GID7|A9GID7_SORC5"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1487.2958984375"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1817.94360351562"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="LVVSTQTALA/2" sequence="LVVSTQTALA">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="LVVSTQTALA/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2311.52172851562"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2551.52172851562"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="HLVDEPQNLIK/2" sequence="HLVDEPQNLIK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="HLVDEPQNLIK/2"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2175.90209960938"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2610.31689453125"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="HLVDEPQNLIK/3" sequence="HLVDEPQNLIK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="3"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="HLVDEPQNLIK/3"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2175.90209960938"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2610.31689453125"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="YIC[47.021464]D[10.0]NQDTISSK/2" sequence="YIC[47.021464]D[10.0]NQDTISSK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="2"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="YIC[47.021464]D[10.0]NQDTISSK/2"/>
+      <ProteinRef ref="not_available"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="1616.66821289062"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2038.60864257812"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+    <Peptide id="LKPDPNTLC(Carbamidomethyl)DEFK/3" sequence="LKPDPNTLC(Carbamidomethyl)DEFK">
+      <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="3"/>
+      <cvParam cvRef="MS" accession="MS:1000893" name="peptide group label" value="LKPDPNTLC(Carbamidomethyl)DEFK/3"/>
+      <ProteinRef ref="P02769|ALBU_BOVIN"/>
+      <RetentionTimeList>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2375.662109375"/>
+        </RetentionTime>
+        <RetentionTime>
+          <cvParam cvRef="MS" accession="MS:1000896" name="normalized retention time" value="2615.662109375"/>
+        </RetentionTime>
+      </RetentionTimeList>
+    </Peptide>
+  </CompoundList>
+  <TransitionList>
+    <Transition id="GAC(Carbamidomethyl)LLPK/2_i1" peptideRef="GAC(Carbamidomethyl)LLPK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="379.715100772820961" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="379.715100772821" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.710034966468811"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="GAC(Carbamidomethyl)LLPK/2_i2" peptideRef="GAC(Carbamidomethyl)LLPK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="379.715100772820961" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="380.216778191721" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.289965033531189"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="LAADDFR/2_i1" peptideRef="LAADDFR/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="404.203412328071011" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="404.203412328071" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.701130390167236"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="LAADDFR/2_i2" peptideRef="LAADDFR/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="404.203412328071011" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="404.705089746971" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.298869580030441"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="LC(Carbamidomethyl)VLHEK/2_i1" peptideRef="LC(Carbamidomethyl)VLHEK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="449.74438990042097" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="449.744389900421" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.67460685968399"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="LC(Carbamidomethyl)VLHEK/2_i2" peptideRef="LC(Carbamidomethyl)VLHEK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="449.74438990042097" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="450.246067319321" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.32539314031601"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="LC(Carbamidomethyl)VLHEK/3_i1" peptideRef="LC(Carbamidomethyl)VLHEK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="300.165352089204305" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="300.165352089204" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.67460685968399"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="LC(Carbamidomethyl)VLHEK/3_i2" peptideRef="LC(Carbamidomethyl)VLHEK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="300.165352089204305" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="300.499803701804" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.32539314031601"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="LVTDLTK/2_i1" peptideRef="LVTDLTK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="395.239463487570902" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="395.239463487571" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.704209864139557"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="LVTDLTK/2_i2" peptideRef="LVTDLTK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="395.239463487570902" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="395.741140906471" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.295790106058121"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="YLYEIAR/2_i1" peptideRef="YLYEIAR/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="464.250362519471025" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="464.250362519471" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.655742049217224"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="YLYEIAR/2_i2" peptideRef="YLYEIAR/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="464.250362519471025" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="464.752039938371" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.344257980585098"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="AEFVEVTK/2_i1" peptideRef="AEFVEVTK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="461.747653035420967" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="461.747653035421" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.666425943374634"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="AEFVEVTK/2_i2" peptideRef="AEFVEVTK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="461.747653035420967" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="462.249330454321" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.333574026823044"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="AGAFSLPK/2_i1" peptideRef="AGAFSLPK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="395.726522907820936" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="395.726522907821" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.692511558532715"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="AGAFSLPK/2_i2" peptideRef="AGAFSLPK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="395.726522907820936" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="396.228200326721" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.307488471269608"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="AGDLLFFK/2_i1" peptideRef="AGDLLFFK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="455.75528053542098" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="455.755280535421" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.652807056903839"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="AGDLLFFK/2_i2" peptideRef="AGDLLFFK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="455.75528053542098" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="456.256957954321" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.347192943096161"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="DDSPDLPK/2_i1" peptideRef="DDSPDLPK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="443.711267907820911" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="443.711267907821" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.691417157649994"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="DDSPDLPK/2_i2" peptideRef="DDSPDLPK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="443.711267907820911" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="444.212945326721" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.308582842350006"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="DLGEEHFK/2_i1" peptideRef="DLGEEHFK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="487.732534471620966" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="487.732534471621" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.658472776412964"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="DLGEEHFK/2_i2" peptideRef="DLGEEHFK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="487.732534471620966" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="488.234211890521" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.341527193784714"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="DLGEEHFK/3_i1" peptideRef="DLGEEHFK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="325.490781803337711" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="325.490781803338" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.658472776412964"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="DLGEEHFK/3_i2" peptideRef="DLGEEHFK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="325.490781803337711" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="325.825233415938" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.341527193784714"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="LALDLVVR/3_i1" peptideRef="LALDLVVR/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="300.195528597604323" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="300.195528597604" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.668051540851593"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="LALDLVVR/3_i2" peptideRef="LALDLVVR/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="300.195528597604323" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="300.529980210204" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.331948459148407"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="VATVSLPR/2_i1" peptideRef="VATVSLPR/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="421.758354535420949" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="421.758354535421" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.688369810581207"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="VATVSLPR/2_i2" peptideRef="VATVSLPR/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="421.758354535420949" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="422.260031954321" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.311630189418793"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="C(Carbamidomethyl)C(Carbamidomethyl)TESLVNR/2_i1" peptideRef="C(Carbamidomethyl)C(Carbamidomethyl)TESLVNR/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="569.752618393021066" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="569.752618393021" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.644498646259308"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="C(Carbamidomethyl)C(Carbamidomethyl)TESLVNR/2_i2" peptideRef="C(Carbamidomethyl)C(Carbamidomethyl)TESLVNR/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="569.752618393021066" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="570.254295811921" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.355501353740692"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="SHC(Carbamidomethyl)IAEVEK/3_i1" peptideRef="SHC(Carbamidomethyl)IAEVEK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="358.174576486337685" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="358.174576486338" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.646660983562469"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="SHC(Carbamidomethyl)IAEVEK/3_i2" peptideRef="SHC(Carbamidomethyl)IAEVEK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="358.174576486337685" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="358.509028098938" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.353339046239853"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="EAC(Carbamidomethyl)FAVEGPK/2_i1" peptideRef="EAC(Carbamidomethyl)FAVEGPK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="554.26060201207099" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="554.260602012071" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.630481362342834"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="EAC(Carbamidomethyl)FAVEGPK/2_i2" peptideRef="EAC(Carbamidomethyl)FAVEGPK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="554.26060201207099" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="554.762279430971" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.369518637657166"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/2_i1" peptideRef="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="646.30468413227095" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="646.304684132271" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.602938294410706"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/2_i2" peptideRef="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="646.30468413227095" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="646.806361551171" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.397061675786972"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/3_i1" peptideRef="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="431.20554824377092" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="431.205548243771" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.602938294410706"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/3_i2" peptideRef="EC(Carbamidomethyl)C(Carbamidomethyl)DKPLLEK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="431.20554824377092" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="431.539999856371" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.397061675786972"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="KSDDGGEVEK/2_i1" peptideRef="KSDDGGEVEK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="532.248746583270986" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="532.248746583271" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.660391569137573"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="KSDDGGEVEK/2_i2" peptideRef="KSDDGGEVEK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="532.248746583270986" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="532.750424002171" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.339608430862427"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="LAMTLAEAER/3_i1" peptideRef="LAMTLAEAER/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="368.862109904737679" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="368.862109904738" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.637366056442261"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="LAMTLAEAER/3_i2" peptideRef="LAMTLAEAER/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="368.862109904737679" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="369.196561517338" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.362633943557739"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="LVVSTQTALA/2_i1" peptideRef="LVVSTQTALA/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="501.795134726820947" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="501.795134726821" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.653030693531036"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="LVVSTQTALA/2_i2" peptideRef="LVVSTQTALA/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="501.795134726820947" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="502.296812145721" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.346969306468964"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="HLVDEPQNLIK/2_i1" peptideRef="HLVDEPQNLIK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="653.361704997970946" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="653.361704997971" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.586748540401459"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="HLVDEPQNLIK/2_i2" peptideRef="HLVDEPQNLIK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="653.361704997970946" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="653.863382416871" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.413251459598541"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="HLVDEPQNLIK/3_i1" peptideRef="HLVDEPQNLIK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="435.910228820904251" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="435.910228820904" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.586748540401459"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="HLVDEPQNLIK/3_i2" peptideRef="HLVDEPQNLIK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="435.910228820904251" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="436.244680433504" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.413251459598541"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="YIC[47.021464]D[10.0]NQDTISSK/2_i1" peptideRef="YIC[47.021464]D[10.0]NQDTISSK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="613.30659575872096" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="613.306595758721" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.588535189628601"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="YIC[47.021464]D[10.0]NQDTISSK/2_i2" peptideRef="YIC[47.021464]D[10.0]NQDTISSK/2">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="613.30659575872096" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="613.808273177621" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.411464840173721"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+    <Transition id="LKPDPNTLC(Carbamidomethyl)DEFK/3_i1" peptideRef="LKPDPNTLC(Carbamidomethyl)DEFK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="526.260710535804378" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="526.260710535804" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.543957114219666"/>
+      <userParam name="annotation" type="xsd:string" value="i1"/>
+    </Transition>
+    <Transition id="LKPDPNTLC(Carbamidomethyl)DEFK/3_i2" peptideRef="LKPDPNTLC(Carbamidomethyl)DEFK/3">
+      <Precursor>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="526.260710535804378" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Precursor>
+      <Product>
+        <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="526.595162148404" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+      </Product>
+      <cvParam cvRef="MS" accession="MS:1001226" name="product ion intensity" value="0.456042855978012"/>
+      <userParam name="annotation" type="xsd:string" value="i2"/>
+    </Transition>
+  </TransitionList>
+</TraML>
