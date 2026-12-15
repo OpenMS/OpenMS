@@ -1440,6 +1440,28 @@ START_SECTION([EXTRA] loadExperiment() refreshes the spectrum ranges after turni
   TEST_REAL_SIMILAR(loaded.spectrumRanges().getMaxMZ(), 501.0)
   TEST_REAL_SIMILAR(loaded.spectrumRanges().getMinRT(), 1.0)
   TEST_REAL_SIMILAR(loaded.spectrumRanges().getMaxRT(), 1.0)
+
+  // SRM scans without a precursor are removed without becoming chromatograms; the ranges must still be refreshed
+  PeakMap no_precursor;
+  no_precursor.addSpectrum(survey);
+  MSSpectrum orphan;
+  orphan.setRT(4.0);
+  orphan.setMSLevel(2);
+  orphan.setNativeID("scan=4");
+  orphan.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SRM);
+  orphan.push_back(Peak1D(50.0, 5.0f));
+  no_precursor.addSpectrum(orphan);
+  std::string no_precursor_file;
+  NEW_TMP_FILE(no_precursor_file);
+  no_precursor_file += ".mzML";
+  MzMLFile().store(no_precursor_file, no_precursor);
+
+  PeakMap loaded_no_precursor;
+  FileHandler().loadExperiment(no_precursor_file, loaded_no_precursor);
+  TEST_EQUAL(loaded_no_precursor.size(), 1)
+  TEST_EQUAL(loaded_no_precursor.getChromatograms().size(), 0)
+  TEST_REAL_SIMILAR(loaded_no_precursor.spectrumRanges().getMinMZ(), 500.0)
+  TEST_REAL_SIMILAR(loaded_no_precursor.spectrumRanges().getMaxRT(), 1.0)
 }
 END_SECTION
 
