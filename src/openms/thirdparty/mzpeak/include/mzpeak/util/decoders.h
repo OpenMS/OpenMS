@@ -9,6 +9,7 @@ top-level directory of this repository.
 #pragma once
 
 #include <arrow/array.h>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <ranges>

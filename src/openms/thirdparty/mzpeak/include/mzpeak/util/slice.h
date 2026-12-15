@@ -9,6 +9,7 @@ top-level directory of this repository.
 #pragma once
 
 #include <arrow/array.h>
+#include <cstdint>
 
 #include "mzpeak/schema/group.h"
 #include "mzpeak/util/compat.h" // IWYU pragma: keep
