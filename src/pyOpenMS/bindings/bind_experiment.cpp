@@ -1499,8 +1499,14 @@ MSSpectrum.sortByPosition() first.
       },
       "i"_a, "spectrum"_a,
       "exp[i] = spectrum replaces spectrum i; exp[y, x] = spectrum replaces the spectrum at pixel (x, y). The pixel's file "
-      "coordinates are written onto the new spectrum. Raises IndexError for an index out of range (also for a negative index, "
-      "which is not counted from the end) or a pixel outside the raster (also for a negative coordinate), ValueError for a pixel "
+      "coordinates are written onto the new spectrum. For a spectrum i without a pixel, exp[i] = spectrum writes the coordinate "
+      "keys of the replaced spectrum onto the new one if the replaced spectrum has coordinate_x and coordinate_y (coordinate_z "
+      "is 1 if it has none); "
+      "the spectrum still has no pixel. exp[i] = spectrum and exp[y, x] = spectrum with peaks remove the meta value "
+      "filtered_by_load_option from the stored spectrum, so that ImzMLFile.store writes it; peaks added in place through "
+      "spectrum_view() or experiment_view() keep it, and store leaves such a spectrum out. Raises IndexError for an index out "
+      "of range (also for a negative index, which is not counted from the end) or a pixel outside the raster (also for a negative "
+      "coordinate), ValueError for a pixel "
       "where nothing was acquired, TypeError for a PixelCoord named tuple, and RuntimeError if the pixel's spectrum index is not "
       "below the number of spectra (after spectra were removed through experiment_view()). The stored spectrum is a copy sorted by "
       "m/z, its data arrays kept aligned: the spectrum passed in keeps its order, and a spectrum_view of the replaced spectrum shows "
@@ -1525,7 +1531,9 @@ MSSpectrum.sortByPosition() first.
       "for a negative coordinate), ValueError for a pixel where nothing was acquired, RuntimeError if the pixel's spectrum index "
       "is not below the number of spectra. x and y are keyword-only.\n\n"
       "Both write the pixel's file coordinates onto the new spectrum and store a copy sorted by m/z, as exp[i] = spectrum does, "
-      "and raise RuntimeError for an unsorted spectrum with a data array of another length than its peaks.")
+      "and raise RuntimeError for an unsorted spectrum with a data array of another length than its peaks. Both remove "
+      "filtered_by_load_option from a new spectrum with peaks, and setSpectrum(i, spectrum) keeps the coordinate keys of a "
+      "spectrum i without a pixel, as exp[i] = spectrum and exp[y, x] = spectrum do.")
     .def(
       "setSpectrum",
       [](OpenMS::MSImagingExperiment& self, const OpenMS::MSSpectrum& spectrum, int64_t x, int64_t y) {

@@ -1279,7 +1279,8 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
         }, "filename"_a, "exp"_a, "Store an MSImagingExperiment as imzML (.imzML + .ibd); coordinates come from its MSImagingGeometry. "
            "A spectrum that carries filtered_by_load_option (one that a load option emptied) is not written, so a reload has fewer "
            "spectra, with lower indices for the spectra after the first one left out, and its raster can be smaller and start at "
-           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same).")
+           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same). exp[i] = s and "
+           "exp[y, x] = s with a spectrum s that has peaks remove the meta value; peaks added in place keep it.")
         .def("getOptions", [](OpenMS::ImzMLFile& self) -> OpenMS::PeakFileOptions { return self.getOptions(); },
              "Returns the options for loading")
         .def("setOptions", [](OpenMS::ImzMLFile& self, const OpenMS::PeakFileOptions& opts) { self.setOptions(opts); }, "options"_a,

@@ -99,6 +99,57 @@ def test_container_on_a_file_with_a_duplicate_coordinate(tmp_path):
         assert mz[0] == pytest.approx(100.0 + i)
 
 
+def _load_with_spectrum_1_emptied(tmp_path):
+    """Spectra at (1, 1), (2, 1), (1, 2), loaded with an MS-level filter that empties spectrum 1 (MS2)."""
+    exp = pyopenms.MSExperiment()
+    for k, (x, y) in enumerate([(1, 1), (2, 1), (1, 2)]):
+        s = _spectrum(k, x, y)
+        s.setMSLevel(2 if k == 1 else 1)
+        exp.addSpectrum(s)
+    path = str(tmp_path / "levels.imzML")
+    pyopenms.ImzMLFile().store(path, exp)
+    f = pyopenms.ImzMLFile()
+    opts = f.getOptions()
+    opts.setMSLevels([1])
+    f.setOptions(opts)
+    img = pyopenms.MSImagingExperiment()
+    f.load(path, img)
+    assert img[1].metaValueExists("filtered_by_load_option")
+    return img
+
+
+def test_edited_copy_of_a_spectrum_emptied_by_a_load_option_is_stored(tmp_path):
+    img = _load_with_spectrum_1_emptied(tmp_path)
+    s = img[1]
+    s.set_peaks(([500.0], [30.0]))
+    img[1] = s
+    assert not img[1].metaValueExists("filtered_by_load_option")
+    out = str(tmp_path / "edited.imzML")
+    pyopenms.ImzMLFile().store(out, img)
+    back = pyopenms.MSImagingExperiment()
+    pyopenms.ImzMLFile().load(out, back)
+    assert len(back) == 3
+    mz, _ = back[1].get_peaks()
+    assert mz.tolist() == [500.0]
+    assert (back[1].getMetaValue("coordinate_x"), back[1].getMetaValue("coordinate_y")) == (2, 1)
+
+
+def test_copy_of_an_emptied_spectrum_set_at_a_pixel_is_stored(tmp_path):
+    img = _load_with_spectrum_1_emptied(tmp_path)
+    s = img[1]
+    s.set_peaks(([500.0], [30.0]))
+    img[0, 0] = s
+    assert not img[0].metaValueExists("filtered_by_load_option")
+    out = str(tmp_path / "pixel.imzML")
+    pyopenms.ImzMLFile().store(out, img)
+    back = pyopenms.MSImagingExperiment()
+    pyopenms.ImzMLFile().load(out, back)
+    assert len(back) == 2  # spectrum 1 is still emptied and not written
+    mz, _ = back[0].get_peaks()
+    assert mz.tolist() == [500.0]
+    assert (back[0].getMetaValue("coordinate_x"), back[0].getMetaValue("coordinate_y")) == (1, 1)
+
+
 def test_brackets_and_keywords_name_the_same_cell_on_a_non_square_raster():
     exp = _non_square()
     geom = exp.getGeometry()
