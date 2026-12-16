@@ -179,6 +179,12 @@ namespace OpenMS
         const Int64 frame = sqlite3_column_int64(stmt, 0);
         constexpr Int64 int_min = std::numeric_limits<Int>::min();
         p.frame_id = intColumn(stmt, 0, 0, tdf, "MaldiFrameInfo", frame); // a frame id is not negative, as in Frames
+        // the rows come ordered by Frame, so a repeated frame follows its first row
+        if (!rows.empty() && rows.back().frame_id == p.frame_id)
+        {
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                      tdf, "MaldiFrameInfo has more than one row for frame " + StringUtils::toStr(frame));
+        }
         p.x        = intColumn(stmt, 1, int_min, tdf, "MaldiFrameInfo", frame);
         p.y        = intColumn(stmt, 2, int_min, tdf, "MaldiFrameInfo", frame);
         if (has_z) { p.z = intColumn(stmt, 3, int_min, tdf, "MaldiFrameInfo", frame); }
