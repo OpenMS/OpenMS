@@ -157,8 +157,8 @@ their frames, without the positions.) In the library and in pyOpenMS,
 A `.d.zip` archive is unpacked into the temporary directory of OpenMS (the directory in the environment
 variable `OPENMS_TMPDIR`, if it is set) when it is opened and takes disc
 space until the reader is destroyed: the `OnDiscMSImagingExperiment`, its copies and its cursors keep the
-reader alive. `openImagingExperiment` unpacks the archive of a run that is not MALDI imaging completely too,
-with the disc space and the time of its uncompressed size, before it rejects it. The `PeakFileOptions` of
+reader alive. `openImagingExperiment` rejects the archive of a run that is not MALDI imaging before it is
+unpacked; only its analysis database is extracted for this check. The `PeakFileOptions` of
 the `FileHandler` are not applied to Bruker imaging data, neither by
 `loadImagingExperiment` nor by `openImagingExperiment`: both read it with the default
 `BrukerTimsImagingFile::Config`. For other options, construct a `BrukerTimsImagingReader` with a

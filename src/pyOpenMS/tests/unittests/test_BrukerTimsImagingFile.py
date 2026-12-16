@@ -6,8 +6,11 @@ The metadata readers and the error paths of load() run on a fake .d folder
 (an ``analysis.tdf`` SQLite file without frame data), mirroring the C++
 ``BrukerTimsImagingFile_test``.
 """
+import gc
 import sqlite3
+import zipfile
 from pathlib import Path
+import numpy as np
 import pytest
 import pyopenms
 
@@ -154,9 +157,8 @@ def test_reader_rejected_option_raises(tmp_path):
         pyopenms.BrukerTimsImagingReader(d, config)
 
 
-def test_load_two_z_planes(tmp_path):
-    """A run with two z planes loads: the geometry maps the lowest plane, and the spectra of the other plane
-    are kept without a pixel (as the C++ test of the lowest z plane)."""
+def _make_two_planes(tmp_path: Path) -> str:
+    """Writes a TSF imaging run that loads, with two pixels on each of two z planes, and returns its .d folder."""
     d = _make_fake_d(tmp_path, "two_planes", "Imaging", [(1, 0, 0, 0), (2, 1, 0, 0), (3, 0, 1, 1), (4, 1, 1, 1)],
                      with_z_column=True, db_file="analysis.tsf")
     # four frames without peaks: an m/z calibration, a Frames row each, and an 8-byte block header each in analysis.tsf_bin
@@ -172,6 +174,13 @@ def test_load_two_z_planes(tmp_path):
     conn.commit()
     conn.close()
     (Path(d) / "analysis.tsf_bin").write_bytes((b"\x08" + bytes(7)) * 4)  # per frame: block size 8, no peak data
+    return d
+
+
+def test_load_two_z_planes(tmp_path):
+    """A run with two z planes loads: the geometry maps the lowest plane, and the spectra of the other plane
+    are kept without a pixel (as the C++ test of the lowest z plane)."""
+    d = _make_two_planes(tmp_path)
 
     img = pyopenms.BrukerTimsImagingFile().load(d)
     spectra = img.getMSExperiment()
@@ -189,3 +198,63 @@ def test_load_two_z_planes(tmp_path):
         c = geom.toFile(x=int(p["x"]), y=int(p["y"]))
         spec = spectra.getSpectrum(int(p["spectrum_index"]))
         assert (c.x, c.y, c.z) == tuple(spec.getMetaValue(k) for k in ("coordinate_x", "coordinate_y", "coordinate_z"))
+
+
+def _assert_same_experiment(on_disc: "pyopenms.OnDiscMSImagingExperiment", in_memory: "pyopenms.MSImagingExperiment") -> None:
+    assert type(on_disc) is pyopenms.OnDiscMSImagingExperiment
+    assert len(on_disc) == len(in_memory) == 4
+    assert on_disc.getGeometry().getRasterStamp() == in_memory.getGeometry().getRasterStamp()
+    assert np.array_equal(on_disc.getGeometry().pixels_struct(), in_memory.getGeometry().pixels_struct())
+    assert np.array_equal(on_disc.getCoordinates(), in_memory.getCoordinates())
+    assert list(on_disc) == list(in_memory)
+
+
+def test_open_on_disc_equals_load(tmp_path):
+    # The fixture frames have no peaks, so this compares spectrum metadata only; peaks are compared in BrukerTimsImagingReader_test (C++).
+    d = _make_two_planes(tmp_path)
+    in_memory = pyopenms.BrukerTimsImagingFile().load(d)
+    assert in_memory.getCoordinates()["filtered"].tolist() == [False] * 4
+    _assert_same_experiment(pyopenms.OnDiscMSImagingExperiment(pyopenms.BrukerTimsImagingReader(d)), in_memory)
+    _assert_same_experiment(pyopenms.FileHandler().openImagingExperiment(d), in_memory)
+
+
+def test_reader_frame_range_flags_excluded_records(tmp_path):
+    d = _make_two_planes(tmp_path)
+    config = pyopenms.BrukerTimsImagingFile.Config()
+    config.inner_config.frame_id_max = 1
+    on_disc = pyopenms.OnDiscMSImagingExperiment(pyopenms.BrukerTimsImagingReader(d, config))
+    assert on_disc.getCoordinates()["filtered"].tolist() == [False, True, True, True]
+    assert [s.metaValueExists("filtered_by_load_option") for s in on_disc] == [False, True, True, True]
+    assert on_disc.getGeometry().pixels_struct()["spectrum_index"].tolist() == [0]
+    _assert_same_experiment(on_disc, pyopenms.BrukerTimsImagingFile().load(d, config))
+
+
+def test_zipped_run_stays_readable_without_the_reader_object(tmp_path, monkeypatch):
+    """The experiment, and then an iterator alone, keep the unpacked copy of a .d.zip; it is deleted with the last of them."""
+    d = _make_two_planes(tmp_path)
+    expected = list(pyopenms.BrukerTimsImagingFile().load(d))
+    archive = str(tmp_path / "run.d.zip")
+    with zipfile.ZipFile(archive, "w") as z:
+        for f in Path(d).iterdir():
+            z.write(f, f"run.d/{f.name}")
+    unpacked = tmp_path / "openms_tmp"
+    unpacked.mkdir()
+    monkeypatch.setenv("OPENMS_TMPDIR", str(unpacked))
+
+    reader = pyopenms.BrukerTimsImagingReader(archive)
+    on_disc = pyopenms.OnDiscMSImagingExperiment(reader)
+    del reader
+    gc.collect()
+    # the frames have no peaks, so reading them does not open analysis.tsf_bin: the files themselves are looked at too
+    assert len(list(unpacked.rglob("analysis.tsf_bin"))) == 1
+    assert list(on_disc) == expected
+
+    it = iter(on_disc)
+    del on_disc
+    gc.collect()
+    assert len(list(unpacked.rglob("analysis.tsf_bin"))) == 1
+    assert next(it) == expected[0]
+    assert list(it) == expected[1:]
+    del it
+    gc.collect()
+    assert list(unpacked.iterdir()) == []

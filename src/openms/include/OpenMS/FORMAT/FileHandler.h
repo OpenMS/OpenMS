@@ -300,8 +300,8 @@ public:
       opentims) a BrukerTimsImagingReader with the default BrukerTimsImagingFile::Config, without the handler's
       PeakFileOptions, as loadImagingExperiment() reads it. The spectra stay on disc and are read through cursors; see
       OnDiscMSImagingExperiment. To load a file into memory, use loadImagingExperiment(). A '.d.zip' archive is unpacked
-      completely when it is opened, also the archive of a run that is not MALDI imaging, which is rejected only after
-      that, with the disc space and the time of its uncompressed size (see BrukerTimsImagingReader).
+      completely when it is opened; the archive of a run that is not MALDI imaging is rejected before that (see
+      BrukerTimsImagingReader).
       For imzML, ImzMLImagingReader describes the sort option of the options of this handler.
       This header only declares OnDiscMSImagingExperiment: a caller includes
       @c OpenMS/IMAGING/OnDiscMSImagingExperiment.h to call this function.

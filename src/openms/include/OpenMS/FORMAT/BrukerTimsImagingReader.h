@@ -32,9 +32,10 @@ namespace OpenMS
     resident memory of the process grows by up to the size of that file as frames are read, in file-backed pages that
     the operating system can drop). A '.d.zip' archive is unpacked into a temporary directory at
     construction (SystemSettings::getTempDirectory()); the unpacked copy takes disc space until the reader is destroyed
-    (an OnDiscMSImagingExperiment and its cursors keep the reader alive). The archive of a run that is not MALDI imaging
-    is also unpacked completely, with the disc space and the time of its uncompressed size, before
-    @p strict_imaging_only rejects it. Pass the reader to OnDiscMSImagingExperiment, or open a folder with
+    (an OnDiscMSImagingExperiment and its cursors keep the reader alive). With @p strict_imaging_only, the analysis
+    database is extracted alone first, and the archive of a run that is not MALDI imaging is rejected before the archive is unpacked;
+    for an accepted archive the database is extracted twice, alone and with the archive.
+    Pass the reader to OnDiscMSImagingExperiment, or open a folder with
     FileHandler::openImagingExperiment().
 
     A spectrum is what BrukerTimsImagingFile::load() gives for the same frame under the same configuration: the peaks
@@ -105,10 +106,9 @@ namespace OpenMS
       @throws Exception::InvalidValue if @p strict_imaging_only is set (the default) and
               BrukerTimsImagingFile::isImagingDataset() returns false: the data is not marked as MALDI imaging, or the
               analysis database (@c analysis.tdf or @c analysis.tsf) of a .d directory is missing or cannot be read. For
-              a @c .d.zip archive the check runs in the directory it was unpacked into, after the unpacking and before
-              the data is opened, so each file of the archive is extracted once: an archive of a run that is not MALDI
-              imaging is unpacked completely, with the disc space and the time of its uncompressed size, before it is
-              rejected. With either value of @p strict_imaging_only, for an entry of a @c .d.zip archive that cannot be extracted
+              a @c .d.zip archive the check runs on its analysis database, extracted alone, before the archive is
+              unpacked; only an archive whose database SQLite cannot read is rejected after the unpacking. With
+              either value of @p strict_imaging_only, for an entry of a @c .d.zip archive that cannot be extracted
               (ZipArchiveFile::unzipDirectory()).
       @throws Exception::ParseError for BAF data; for a @c .d.zip archive whose list of entries cannot be read or that
               holds no .d directory with @c analysis.tdf or @c analysis.tsf, with either value of

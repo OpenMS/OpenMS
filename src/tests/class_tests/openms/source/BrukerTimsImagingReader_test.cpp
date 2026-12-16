@@ -275,7 +275,7 @@ START_SECTION((explicit BrukerTimsImagingReader(const std::string& path, const B
     message = e.what();
   }
   TEST_EQUAL(message.find("no_bin.d/analysis.tdf_bin (opentims") != std::string::npos, true)
-  // archives: the exception of BrukerTimsImagingFile::load, from the checks between the unpacking and the opening of the data
+  // archives: the exception of BrukerTimsImagingFile::load, from the checks before the opening of the data
   MSImagingExperiment zip_exp;
   // a run that is not MALDI imaging, with an ion-mobility range, which TSF data rejects when it is opened
   BrukerTimsImagingFile::Config tsf_im;
@@ -284,6 +284,20 @@ START_SECTION((explicit BrukerTimsImagingReader(const std::string& path, const B
   const std::string not_imaging_zip = zipped_(not_imaging);
   TEST_EXCEPTION(Exception::InvalidValue, BrukerTimsImagingFile().load(not_imaging_zip, zip_exp, tsf_im))
   TEST_EXCEPTION(Exception::InvalidValue, (BrukerTimsImagingReader {not_imaging_zip, tsf_im}))
+  // a run that is not MALDI imaging is rejected before the archive is unpacked: an entry that cannot be extracted (a changed
+  // byte of the stored analysis.tsf_bin, so that its checksum is wrong) is only reported when strict_imaging_only is off
+  const std::string broken_bin = writeFakeTsf(tmp.getPath() + "/broken_bin.d", {{1.0, 0, {0}, {1.0f}}});
+  std::ofstream(to_path(broken_bin + "/analysis.tsf_bin"), std::ios::trunc) << "the frame data";
+  const std::string broken_bin_zip = zipped_(broken_bin);
+  std::ostringstream zip_bytes;
+  zip_bytes << std::ifstream(to_path(broken_bin_zip), std::ios::binary).rdbuf();
+  const Size bin_pos = zip_bytes.str().find("the frame data");
+  ABORT_IF(bin_pos == std::string::npos)
+  std::fstream(to_path(broken_bin_zip), std::ios::binary | std::ios::in | std::ios::out).seekp(bin_pos).put('T');
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, (BrukerTimsImagingReader {broken_bin_zip, lenient}),
+    "the value 'run.d/analysis.tsf_bin' was used but is not valid; Failed to read zip entry")
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, BrukerTimsImagingReader {broken_bin_zip},
+    "the value '" + broken_bin_zip + "' was used but is not valid; Not a MALDI imaging dataset (MaldiApplicationType != 'Imaging')")
   // an analysis.tdf that is not a SQLite file
   const std::string not_sqlite = makeTdfImagingRun(tmp.getPath() + "/not_sqlite.d");
   std::ofstream(to_path(not_sqlite + "/analysis.tdf"), std::ios::trunc) << "not a database\n";

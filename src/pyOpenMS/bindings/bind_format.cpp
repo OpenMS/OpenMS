@@ -637,9 +637,10 @@ the meta value filtered_by_load_option, so the spectrum index does not depend on
 the options. A .d.zip archive is unpacked at construction into the temporary
 directory of OpenMS (OPENMS_TMPDIR if it is set). The unpacked copy takes disc
 space until the reader is destroyed; an OnDiscMSImagingExperiment and its
-iterators keep the reader alive. The archive of a run that is not MALDI imaging
-is also unpacked completely, with the disc space and the time of its
-uncompressed size, before strict_imaging_only rejects it.
+iterators keep the reader alive. With strict_imaging_only, the analysis database
+is extracted alone first, and the archive of a run that is not MALDI imaging is
+rejected before the archive is unpacked; for an accepted archive the database is
+extracted twice, alone and with the archive.
 
 Each field of BrukerTimsImagingFile.Config and of its inner_config
 (BrukerTimsFile.Config) is in one of three lists:
@@ -981,8 +982,7 @@ Computes a SHA-1 hash of the file content
            "each spectrum from the file when it is needed. imzML is read with this handler's PeakFileOptions; a Bruker timsTOF "
            "imaging .d directory or .d.zip archive (in a build with opentims) is read with the default BrukerTimsImagingFile.Config, "
            "without the handler's PeakFileOptions, as loadImagingExperiment() reads it; on disc, a .d.zip archive is unpacked "
-           "completely, also that of a run that is not MALDI imaging, which is rejected only after that, with the disc space "
-           "and the time of its uncompressed size. With in_memory=True the result is a new "
+           "completely; that of a run that is not MALDI imaging is rejected before that. With in_memory=True the result is a new "
            "MSImagingExperiment filled by loadImagingExperiment(). For imzML, with setSortSpectraByMZ(False) in the "
            "options the spectra keep the peak order of the file, and ion images of an unsorted spectrum give wrong sums without an error. "
            "Releases the interpreter lock. Raises RuntimeError for a file "
